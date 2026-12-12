@@ -3,6 +3,7 @@ import { withoutGithubSignIn, writesToGithub } from "../github/agent-guard";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { gitEnv, gitGuardArgs } from "./git-guard";
 import type { Sandbox } from "./isolation";
 
 // What agents may do in one run, and which actions the person approves one at a time.
@@ -97,15 +98,26 @@ export type CommandRunner = (command: string, opts: { cwd: string; timeoutMs: nu
 // (`args`, no shell) for git and gh. The output is kept to its last OUTPUT_LIMIT characters.
 // Agents' commands never carry the person's GitHub sign-in (github/agent-guard.ts). The one exception is gh with
 // fixed read-only arguments (tools.ts: view a pull request, its checks, an issue).
-export const runCommand: CommandRunner = (command, opts) => collect(
-  opts.args
-    ? spawn(command, opts.args, { cwd: opts.cwd, env: command === "gh" ? commandEnv() : withoutGithubSignIn(commandEnv()), shell: false, windowsHide: true })
-    : spawn(command, { cwd: opts.cwd, env: withoutGithubSignIn(commandEnv()), shell: true, windowsHide: true }),
-  opts,
-);
+// git runs outside the sandbox, so with its hooks off and the repository's own config kept from naming programs
+// (git-guard.ts): the sandbox may have written both.
+export const runCommand: CommandRunner = async (command, opts) => {
+  if (opts.args && command === "git") {
+    const env = gitEnv(withoutGithubSignIn(commandEnv()));
+    const guard = await gitGuardArgs(opts.cwd, env);
+    if ("refuse" in guard) return { code: 1, output: guard.refuse, ended: null, ms: 0 };
+    return collect(spawn("git", [...guard.args, ...opts.args], { cwd: opts.cwd, env, shell: false, windowsHide: true }), opts);
+  }
+  return collect(
+    opts.args
+      ? spawn(command, opts.args, { cwd: opts.cwd, env: command === "gh" ? commandEnv() : withoutGithubSignIn(commandEnv()), shell: false, windowsHide: true })
+      : spawn(command, { cwd: opts.cwd, env: withoutGithubSignIn(commandEnv()), shell: true, windowsHide: true }),
+    opts,
+  );
+};
 
 // Runs agents' commands in the sandbox (isolation.ts), each with its own empty home folder that is removed
-// afterwards. git and gh (a fixed program with fixed arguments) run as before: they need the person's sign-in.
+// afterwards. git and gh (a fixed program with fixed arguments) run outside it, as runCommand runs them: they need
+// the person's sign-in and git config. git there is guarded against what the sandbox wrote in .git (git-guard.ts).
 export function sandboxedRunner(sandbox: Sandbox): CommandRunner {
   return async (command, opts) => {
     if (opts.args) return runCommand(command, opts);

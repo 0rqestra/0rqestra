@@ -360,8 +360,8 @@ export const TOOLS: Tool[] = [
       const writes = ["init", "add", "commit", "create_branch"].includes(action);
       if (writes && !ctx.permissions.write) return { content: "You may only read here." };
       let argv: string[];
-      if (action === "status") argv = ["status", "--short", "--branch"];
-      else if (action === "diff") argv = ["diff", "--", ...paths];
+      if (action === "status") argv = ["status", "--short", "--branch", "--ignore-submodules=all"];
+      else if (action === "diff") argv = ["diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--", ...paths];
       else if (action === "log") argv = ["log", "--oneline", "-n", "20"];
       else if (action === "init") argv = ["init"];
       else if (action === "add") {
@@ -372,7 +372,7 @@ export const TOOLS: Tool[] = [
       } else if (action === "commit") {
         const message = str(args.message, 2000).trim();
         if (!message) return { content: "Give a commit message." };
-        argv = ["commit", "-m", message];
+        argv = ["commit", "--no-verify", "-m", message];
       } else if (action === "create_branch") {
         const branch = str(args.branch, 80);
         if (!BRANCH.test(branch) || branch.startsWith("-") || branch.includes("..")) return { content: "That is not a valid branch name." };
