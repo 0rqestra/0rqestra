@@ -1,0 +1,290 @@
+# Driftsättning av Commercial: körplan
+
+Status 14 december 2026: **planen är klar, ingenting är driftsatt.** Philip godkände den 14 december:
+
+- en DigitalOcean-droplet Basic Regular, 2 vCPU och 4 GB, för högst 24 USD i månaden före skatt;
+- en egen förhandsvisningsdomän för högst 15 USD om året;
+- Cloudflares gratisplan;
+- en AI-testbudget på totalt 5 USD för de sex molntesterna.
+
+Inget annat kostar pengar i den här planen. Inga riktiga betalningar och ingen offentlig lansering.
+
+## Vem gör vad
+
+| Vem | Gör |
+|---|---|
+| **Claude i Chrome** (på Philips dator) | Stegen i webbpaneler: Supabase, DigitalOcean, Cloudflare, Stripe (testläge) |
+| **Claude Code** (på Philips dator, eller i molnet med datorn ansluten via Remote Control) | Kommandon: Supabase CLI, `ssh`, `deploy.sh`, `verify-server.sh`, kontrollerna |
+| **Philip** | Logga in, skriva in lösenord och nycklar direkt i panelerna, och **slutföra varje köp själv** |
+
+**Regler under hela körningen:**
+1. **Stoppa före varje köp.** Visa totalpriset, det återkommande priset (per månad eller år, även förnyelsen efter
+   första året) och vad som ingår. Philip klickar själv på köpknappen. Fortsätt först när Philip säger att köpet är klart.
+2. **Nycklar och lösenord** skrivs bara in i panelerna eller i `/etc/orqestra/*.env` på servern, aldrig i chatten, git eller
+   en fil i repot. Kopiera dem inte via skärmbilder.
+3. **Dev-projektet** (`wlwspolislzdkdqukdfd`) och Tentify ändras inte. Allt nedan gäller bara Commercial
+   (`pcvfhmoedimxzpvsybkh`).
+4. **Molnet är avstängt** tills alla kontroller på den riktiga servern går igenom (steg 9).
+5. Första testomgången görs med **testkonton och påhittade projektfiler**, aldrig riktiga kunders data.
+
+## Läget i Commercial före driftsättningen
+
+Kontrollerat från Claude Code den 14 december med testkontot och `supabase/tests/live-api-probe.py` (läser bara):
+- alla migreringar till och med `20261208220000` finns;
+- de sex nya saknas helt: 72 tabeller, kolumner och funktioner;
+- användarnas tokens signeras med en asymmetrisk nyckel (ES256). Därför använder workern ett eget konto och en
+  access token hook, inte den gamla JWT-hemligheten ([molnproduktion.md](molnproduktion.md), avsnitt 4).
+
+## Steg 1. Säkerhetskopia (Claude i Chrome och Philip)
+
+1. Öppna Supabase → projektet **orqestra-commercial** → Database → Backups.
+2. Kontrollera planen överst. Läs av datum och tid för den senaste säkerhetskopian.
+   - **Finns en från de senaste 24 timmarna:** skriv ned tiden. Den är återställningspunkten.
+   - **Finns ingen** (gratisplanen saknar säkerhetskopior som kan hämtas): gör en egen kopia på Philips dator innan något
+     ändras. Supabase CLI frågar efter databasens lösenord:
+
+     ```bash
+     supabase db dump --project-ref pcvfhmoedimxzpvsybkh -f commercial-schema-2026-12-14.sql
+     ```
+
+     ```bash
+     supabase db dump --project-ref pcvfhmoedimxzpvsybkh --data-only -f commercial-data-2026-12-14.sql
+     ```
+
+     Filerna innehåller användardata. Lägg dem utanför repot, i en mapp bara Philip når, och radera dem när
+     driftsättningen är klar och provad.
+3. **Stopp om ingen kopia finns.** Kör inga migreringar då.
+
+## Steg 2. Migreringarna (Claude i Chrome i SQL-redigeraren)
+
+Kör blocken ett i taget och i den här ordningen. Klistra in **hela** filen och kör. Varje block är en transaktion med
+migreringen och raden i historiken. Antingen går allt in eller ingenting. Ett block som redan är kört avbryts utan ändring.
+
+| # | Fil i `supabase/deploy/` | Innehåll |
+|---|---|---|
+| 1 | `commercial-20261211120000_account_sync.sql` | Kontosynk mellan webb och skrivbord |
+| 2 | `commercial-20261212100000_billing_stripe.sql` | Stripe, krediter, prenumerationer |
+| 3 | `commercial-20261213100000_beta_guard.sql` | Testare, admin, skydd mot missbruk av gratiskrediter |
+| 4 | `commercial-20261214100000_cloud_runs.sql` | Molnkörningar: kö, händelser, godkännanden |
+| 5 | `commercial-20261215100000_cloud_c1.sql` | Workerns roll, körningstoken, kostnadsredovisning |
+| 6 | `commercial-20261216100000_cloud_production.sql` | Workerns konto och hook, filer per körning, avstängning. **Stänger av molnet** |
+
+Efter varje block: kontrollera att det står "Success" och inget fel. Vid ett fel: stoppa, kopiera felmeddelandet (inga
+data) och kör inget mer.
+
+Kontroll efteråt (läser bara):
+
+```sql
+select version, name from supabase_migrations.schema_migrations where version >= '20261211000000' order by version;
+select public.admin_cloud_status();
+```
+
+- Sex rader.
+- `admin_cloud_status` visar `"enabled": false`.
+
+Claude Code kör sedan `live-api-probe.py` igen och ska få 0 saknade.
+
+**Återställning** om något går fel efter körningen: Supabase återställer från säkerhetskopian (Database → Backups), eller
+`supabase/rollback/` för kontosynken.
+
+## Steg 3. Edge Functions (Claude Code på Philips dator)
+
+Från en ren checkout av `main`, med Supabase CLI inloggad som Philip. Driftsätt bara mot Commercial:
+
+```bash
+supabase functions deploy ai-gateway --project-ref pcvfhmoedimxzpvsybkh
+```
+
+```bash
+supabase functions deploy billing --project-ref pcvfhmoedimxzpvsybkh
+```
+
+`cloud-preview` driftsätts i steg 8, när förhandsvisningsdomänen finns.
+
+Kontroll: Claude Code loggar in med testkontot och läser modellistan från gatewayen. Ett litet textanrop till en billig
+modell kostar under 0,01 USD och visas i AI & Billing. Gatewayens nuvarande hemligheter och flaggor lämnas orörda.
+
+## Steg 4. Konton: admin, testare och e-post (Claude i Chrome och SQL)
+
+1. **Admin och testare.** Philip och Edwin loggar in i appen minst en gång, så att kontona finns. Sedan i SQL-redigeraren:
+
+   ```sql
+   insert into private.admins (user_id) select id from auth.users where email = '<Philips e-post>';
+   insert into public.billing_testers (user_id) select id from auth.users where email in ('<Philips e-post>', '<Edwins e-post>');
+   ```
+
+2. **E-post.** Resend kräver en egen domän för appen. Den ingår inte i godkännandet, eftersom förhandsvisningsdomänen
+   inte får vara appens domän ([molnproduktion.md](molnproduktion.md), avsnitt 5).
+   - Tills vidare: Supabases inbyggda e-post. Den skickar bara till medlemmar i Supabase-organisationen. Räcker för
+     Philip och Edwin om båda är medlemmar (Organization → Team). Gränsen är några brev i timmen.
+   - Resend tas i bruk enligt [epost.md](epost.md) när en appdomän är godkänd och köpt.
+3. **Inloggningsinställningar** enligt [epost.md](epost.md), steg 7–8. Site URL är webbappens adress från steg 6.
+
+## Steg 5. Stripe i testläge (Claude i Chrome och Philip)
+
+Bara testläge (testnycklar, testkort 4242 …). Inga riktiga betalningar.
+
+1. Stripe → slå på **Test mode**.
+2. Skapa de två begränsade testnycklarna enligt [betalning.md](betalning.md). Philip skriver in dem.
+3. Claude Code kör `tools/billing/stripe-setup.mjs --portal` med adminnyckeln och klistrar in SQL:en som skrivs ut.
+4. Hemligheterna för funktionen `billing` (namnen står överst i `supabase/functions/billing/index.ts`). Philip skriver
+   in värdena under Edge Functions → Secrets.
+5. Webhooken mot `https://pcvfhmoedimxzpvsybkh.supabase.co/functions/v1/billing/webhook`, med händelserna i
+   [betalning.md](betalning.md). Sedan `STRIPE_WEBHOOK_SECRET`.
+6. **Prova:** en testare köper Pro med testkortet. Krediterna kommer en gång, och adminpanelen visar betalningen.
+
+## Steg 6. Webbappen och hemsidan (Claude Code)
+
+Webbappen körs på den befintliga dropleten (201.79.3.175), där Live-servern redan körs. Det kostar inget extra
+([webbhosting.md](webbhosting.md), alternativ A). Den ska **inte** ligga på workerns droplet.
+
+1. Kontrollera först att det finns plats: `free -m`, `df -h /` och `uptime`. Cirka 200 MB ledigt minne och 1 GB disk räcker.
+2. Bygg paketet på Philips dator (`apps/web/deploy/bundle.sh`), kopiera det och kör `install.sh --check` och sedan
+   `install.sh` på dropleten.
+3. Öppna `https://web.201-79-3-175.sslip.io`. Hemsidan visas på `/`, och **Start Orqestra** öppnar appen på `/app/`.
+4. Adminpanelen körs helst lokalt hos Philip ([beta-skydd.md](beta-skydd.md)), inte på den öppna servern.
+
+En egen domän för webbappen kan läggas till senare. Den kräver ett nytt godkännande.
+
+## Steg 7. Workerns droplet (Claude i Chrome och Philip)
+
+1. DigitalOcean → Create → Droplets:
+   - Region: Amsterdam (AMS3) eller Frankfurt (FRA1).
+   - Image: Ubuntu 24.04 LTS x64.
+   - Size: **Basic → Regular → 2 vCPU / 4 GB / 80 GB SSD**.
+   - Authentication: **SSH key** (Philips; Edwins om han ska kunna logga in). Inget lösenord.
+   - **Backups: av.** Det skulle kosta 20 % extra och ingår inte i godkännandet. Workern har ingen egen data.
+   - Monitoring: på (gratis).
+   - User data: hela `apps/cloud/deploy/cloud-init.yaml`.
+   - Hostname: `orqestra-worker-1`.
+2. **Stopp före Create Droplet.** Visa priset på sidan, som ska vara 24 USD i månaden, plus eventuell skatt. Inga andra
+   tillval: ingen volym, inga backups, ingen lastbalanserare. Philip klickar själv på **Create Droplet**.
+3. Skriv ned dropletens IP-adress. Den är inte hemlig.
+4. Vänta cirka fem minuter, så att cloud-init hinner klart. Logga sedan in och kör maskinkontrollen. Den ska gå igenom
+   allt utom workerns inställningar, som inte finns än:
+
+   ```bash
+   ssh root@<ip> 'cloud-init status --wait; bash -s' < apps/cloud/deploy/verify-server.sh
+   ```
+
+## Steg 8. Förhandsvisningsdomänen, Cloudflare och HTTPS (Claude i Chrome och Philip)
+
+Förhandsvisningar kör kod som modellerna har skrivit. Därför ska de ligga på en egen registrerbar domän, skild från appen.
+
+1. **Cloudflare-konto**, gratisplanen. Philip loggar in eller skapar kontot.
+2. **Domänen** via Cloudflare Registrar (Domain Registration → Register Domains). Cloudflare tar samma pris vid
+   förnyelse som första året. Välj ett neutralt namn, till exempel `orqestra-preview.com` eller ett liknande som är ledigt.
+   **Stopp före köpet.** Visa:
+   - priset första året;
+   - priset för förnyelse per år;
+   - eventuell skatt;
+   - totalen.
+
+   Förnyelsen måste också vara högst 15 USD per år. Annars väljs en annan toppdomän. Philip slutför köpet själv.
+3. **DNS** i Cloudflare för domänen:
+   - en post `A`, namn `*`, värde dropletens IP, **Proxied** (orange moln);
+   - SSL/TLS → läge **Full (strict)**.
+4. **Origin-certifikat:** SSL/TLS → Origin Server → Create Certificate, för `*.<domän>` och `<domän>`, i 15 år.
+   Certifikatet och nyckeln läggs bara på servern i `/etc/orqestra/preview-origin.pem` och
+   `/etc/orqestra/preview-origin.key` (root, mode 600). Visa dem inte i chatten.
+5. **Servern:** kopiera skriptet och kör det. Det installerar Caddy på 443 med origin-certifikatet, skickar vidare till
+   `127.0.0.1:8080` och öppnar 443 bara för Cloudflares adresser:
+
+   ```bash
+   scp apps/cloud/deploy/preview-cloudflare.sh root@<ip>:/usr/local/sbin/orqestra-previews
+   ```
+
+   ```bash
+   ssh root@<ip> 'bash /usr/local/sbin/orqestra-previews <domän>'
+   ```
+6. **Funktionen `cloud-preview`:**
+   - En slumpad `ORQ_PREVIEW_SECRET` på minst 32 tecken (`openssl rand -base64 48`). Den genereras på servern och
+     skrivs in i Supabase av Philip.
+   - Samma två värden (`ORQ_PREVIEW_DOMAIN` och `ORQ_PREVIEW_SECRET`) som hemligheter i Commercial.
+   - Driftsätt funktionen:
+
+     ```bash
+     supabase functions deploy cloud-preview --project-ref pcvfhmoedimxzpvsybkh
+     ```
+
+## Steg 9. Workern, kontrollerna och påslag (Claude Code, Claude i Chrome för Supabase)
+
+1. **Workerns konto** i Supabase ([molnproduktion.md](molnproduktion.md), avsnitt 4):
+   - Authentication → Users → Add user → `worker-do-ams3-1@<förhandsvisningsdomänen>`, med Auto Confirm.
+   - Lösenordet genereras på servern (`openssl rand -base64 33`) och skrivs in av Philip.
+2. **Registrera** i SQL-redigeraren:
+
+   ```sql
+   select public.admin_cloud_worker_register('do-ams3-1', 'worker-do-ams3-1@<förhandsvisningsdomänen>', 30);
+   ```
+
+3. **Hooken:** Authentication → Hooks → Customize Access Token (JWT) Claims → Postgres →
+   `public` / `cloud_access_token_hook` → Enable.
+   - Logga sedan ut och in i appen med testkontot. Inloggningen ska fungera som förut. Hooken ändrar ingenting för
+     andra än workern.
+4. **`/etc/orqestra/worker.env`** på servern utifrån `worker.env.example` (root, mode 600). Bara:
+   - URL:en och den publika nyckeln;
+   - workerns e-post och lösenord;
+   - förhandsvisningens domän och hemlighet.
+
+   Ingen servicenyckel och inga AI-nycklar.
+5. **Driftsätt** från Philips dator:
+
+   ```bash
+   apps/cloud/deploy/deploy.sh root@<ip>
+   ```
+
+6. **Alla kontroller** på servern:
+
+   ```bash
+   ssh root@<ip> 'orqestra-verify --previews'
+   ```
+
+   - Varje rad ska vara `PASS`.
+   - Workerns inloggning mot Supabase ska visa att token är `cloud_worker`, att workerns egen funktion svarar och att
+     allt annat nekas.
+   - **Ett enda `FAIL` betyder att molnet förblir avstängt.**
+7. **Slå på** med låga gränser i SQL-redigeraren:
+
+   ```sql
+   update private.cloud_settings set max_concurrent = 1, runs_per_day = 5;
+   select public.admin_cloud_resume();
+   ```
+
+## Steg 10. Första testomgången (Claude Code och Philip)
+
+Testplanen för de sex scenarierna finns i [molnproduktion.md](molnproduktion.md), avsnitt 8.
+
+**Budget**
+- Totalt högst 5 USD.
+- Varje körning startas med en egen budget på 0,25–1 USD, så att summan aldrig kan passera 5 USD.
+- Gatewayens globala månadstak ligger kvar som ett extra skydd. Kontrollera först hur mycket av månadens tak som redan
+  är använt.
+
+**Data:** bara testkonton och påhittade projektfiler.
+
+**Efter varje körning:** kör `apps/cloud/deploy/verify-costs.sql` i SQL-redigeraren. Den läser bara, och ska inte ge
+några fynd.
+
+## Steg 11. Övervakning och avstängning
+
+- **Hälsokontroll:** var femte minut på servern. DigitalOceans Monitoring larmar för CPU, minne och disk till Philips
+  e-post. Ställ in larmen under Monitoring → Create Alert, gratis.
+- **Avstängning:** se nedan, och [molnproduktion.md](molnproduktion.md), avsnitt 6.
+
+  ```sql
+  select public.admin_cloud_kill('Orsak');
+  ```
+
+- **Misstänkt intrång på servern:**
+
+  ```sql
+  select public.admin_cloud_worker_revoke('do-ams3-1', 'Orsak');
+  ```
+
+  Spärra sedan workerns konto (Authentication → Users → Ban), och stäng av dropleten i DigitalOcean.
+
+## Efter driftsättningen: molnkörning i gemensamma projekt
+
+När steg 10 har gått igenom byggs molnkörning för gemensamma Friends-projekt, så att Philip och Edwin kan arbeta med
+samma agenter i samma projekt. Det är utveckling, och planeras då. Det ingår inte i den här driftsättningen.

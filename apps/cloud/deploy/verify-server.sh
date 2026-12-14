@@ -8,6 +8,7 @@ PREVIEWS=0
 [ "${1:-}" = "--previews" ] && PREVIEWS=1
 IMAGE=${ORQ_VERIFY_IMAGE:-node:22-bookworm}
 ENV_FILE=${ORQ_WORKER_ENV:-/etc/orqestra/worker.env}
+APP=${ORQ_WORKER_APP:-/opt/orqestra-worker/current/worker.cjs}
 fails=0
 pass() { printf 'PASS  %s\n' "$1"; }
 fail() { printf 'FAIL  %s\n' "$1"; fails=$((fails + 1)); }
@@ -58,6 +59,11 @@ for p in 3128 3129 8080; do
   if ufw status | grep -qE "^$p(/tcp)? .*ALLOW"; then fail "port $p (proxy, mirror or preview backend) is open to the internet"; fi
 done
 pass "the proxy, the package mirror and the preview backend are not open to the internet"
+if [ "$PREVIEWS" = 1 ]; then
+  # Behind Cloudflare (preview-cloudflare.sh): 443 only from Cloudflare's ranges, and the preview server only local.
+  check "443 is open only to Cloudflare, not to anyone" '! ufw status | grep -qE "^443(/tcp)? +ALLOW( IN)? +Anywhere"'
+  check "the preview server listens only on 127.0.0.1" '! ss -ltnH "sport = :8080" | awk "{print \$4}" | grep -vq "^127\.0\.0\.1:"'
+fi
 for net in 169.254.0.0/16 10.0.0.0/8 100.64.0.0/10; do
   check "containers cannot reach $net (DOCKER-USER)" "iptables -C DOCKER-USER -d $net -j DROP"
 done
@@ -92,10 +98,16 @@ fi
 echo "== The worker"
 if [ -f "$ENV_FILE" ]; then
   check "$ENV_FILE is root's and mode 600" '[ "$(stat -c %U:%a "$ENV_FILE")" = root:600 ]'
-  payload=$(grep -E '^ORQ_WORKER_JWT=' "$ENV_FILE" | cut -d= -f2- | cut -d. -f2 | tr '_-' '/+')
-  while [ $(( ${#payload} % 4 )) -ne 0 ]; do payload="$payload="; done
-  role=$(printf '%s' "$payload" | base64 -d 2>/dev/null | grep -o '"role":"[a-z_]*"')
-  [ "$role" = '"role":"cloud_worker"' ] && pass "the worker's token has the role cloud_worker (never service_role)" || fail "the worker's token has the role cloud_worker (never service_role)"
+  check "the worker signs in with its own account, not a token or key" 'grep -qE "^ORQ_WORKER_EMAIL=.+@" "$ENV_FILE" && grep -qE "^ORQ_WORKER_PASSWORD=.{24,}" "$ENV_FILE" && ! grep -qE "^ORQ_WORKER_JWT=" "$ENV_FILE"'
+  # Against the real Supabase: the token is cloud_worker for this worker, its own function answers, a person's
+  # function and the admin functions are refused (apps/cloud/src/main.ts checkAuth). Prints no token.
+  if [ -f "$APP" ]; then
+    # shellcheck source=/dev/null
+    if out=$(set -a; . "$ENV_FILE"; set +a; node "$APP" --check-auth 2>&1); then pass "the worker's access in Supabase is only a worker's"; else fail "the worker's access in Supabase is only a worker's"; fi
+    printf '%s\n' "$out" | sed 's/^/    /'
+  else
+    note "$APP is not installed yet: the worker's access in Supabase was not checked"
+  fi
   check "no service role key in the worker's settings" '! grep -qiE "service_role|SERVICE_ROLE_KEY|sb_secret_" "$ENV_FILE"'
   check "gVisor and isolation are on" 'grep -qx "ORQ_RUNTIME=runsc" "$ENV_FILE" && ! grep -qx "ORQ_ISOLATION=off" "$ENV_FILE"'
   check "no AI provider key on this machine" '! grep -qiE "^(OPENAI|ANTHROPIC|GOOGLE|GEMINI|XAI|GROQ|DEEPSEEK|OPENROUTER|MOONSHOT|COHERE)[A-Z_]*KEY=" "$ENV_FILE"'

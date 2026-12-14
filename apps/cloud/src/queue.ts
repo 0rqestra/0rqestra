@@ -59,14 +59,17 @@ export function parseClaim(raw: unknown): ClaimedRun | null {
 }
 
 // In production the worker uses its own role (cloud_worker, 20261215100000_cloud_c1.sql): `apiKey` is the project's
-// public (anon) key and `workerToken` a JWT with role cloud_worker, which reaches the worker functions and nothing
-// else. The service role (serviceKey) still works, for tests and local runs.
-export type SupabaseAuth = { url: string; serviceKey: string; fetch?: typeof fetch } | { url: string; apiKey: string; workerToken: string; fetch?: typeof fetch };
+// public key and `workerToken` the worker's session token with role cloud_worker (worker-session.ts), which reaches
+// the worker functions and nothing else; a session is read on every request, so a renewed token is used at once.
+// The service role (serviceKey) still works, for tests and local runs.
+export type SupabaseAuth =
+  | { url: string; serviceKey: string; fetch?: typeof fetch }
+  | { url: string; apiKey: string; workerToken: string | { current(): string }; fetch?: typeof fetch };
 
 export function supabaseHeaders(o: SupabaseAuth): Record<string, string> {
   return "serviceKey" in o
     ? { apikey: o.serviceKey, authorization: `Bearer ${o.serviceKey}` }
-    : { apikey: o.apiKey, authorization: `Bearer ${o.workerToken}` };
+    : { apikey: o.apiKey, authorization: `Bearer ${typeof o.workerToken === "string" ? o.workerToken : o.workerToken.current()}` };
 }
 
 export class SupabaseQueue implements CloudQueue {

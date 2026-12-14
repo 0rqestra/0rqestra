@@ -40,7 +40,9 @@ const execAs = (claims: Record<string, unknown>, stmt: string) =>
   db.psql(`begin; set local role cloud_worker; select set_config('request.jwt.claims', ${lit(JSON.stringify(claims))}, true) is null; ${stmt}; commit;`);
 const person = (user: string) => as("authenticated", { role: "authenticated", sub: user });
 const service = as("service_role", { role: "service_role" });
-const worker = (id: string, jti: string) => as("cloud_worker", { role: "cloud_worker", worker_id: id, jti });
+// A worker's session token as Supabase Auth makes it with the access token hook: the worker's own auth user (sub),
+// the role cloud_worker and the worker's id.
+const worker = (id: string, sub: string) => as("cloud_worker", { role: "cloud_worker", worker_id: id, sub });
 const one = async (sql: string) => lastLine(await db.psql(sql));
 const fails = async (p: Promise<unknown>) => {
   try {
@@ -51,8 +53,15 @@ const fails = async (p: Promise<unknown>) => {
   }
 };
 const start = (user: string, project = "p1") => person(user)<string>("cloud_run_start", project, "Build a page", 200_000, [], null, {});
-const register = (id: string, jti: string, days = 30) =>
-  person(ADMIN)("admin_cloud_worker_register", id, jti, new Date(Date.now() + days * 86_400_000).toISOString());
+// A Supabase Auth user made for a worker alone (Dashboard → Authentication → Users → Add user).
+const workerUser = async (): Promise<string> => {
+  const id = randomUUID();
+  await db.psql(`insert into auth.users (id, email) values ('${id}', '${id}@workers.test')`);
+  return id;
+};
+const register = (id: string, user: string, days = 30) => person(ADMIN)("admin_cloud_worker_register", id, `${user}@workers.test`, days);
+const hook = async (user: string, claims: Record<string, unknown> = { role: "authenticated", sub: user, aud: "authenticated" }) =>
+  JSON.parse(await one(`select public.cloud_access_token_hook(${lit(JSON.stringify({ user_id: user, claims, authentication_method: "password" }))}::jsonb)::text`)) as Record<string, unknown>;
 
 describe.skipIf(!enabled)("Cloud Production in PostgreSQL", () => {
   beforeAll(async () => {
@@ -77,15 +86,15 @@ describe.skipIf(!enabled)("Cloud Production in PostgreSQL", () => {
   });
 
   it("a worker acts only with its own registered, valid token, and only as itself", async () => {
-    const jti = randomUUID();
+    const jti = await workerUser();
     // Not registered: refused even with a valid signature (the role claim alone is not enough).
     expect(await fails(worker("w1", jti)("cloud_run_claim", "w1", 120))).toMatch(/worker_not_allowed/);
     expect(await fails(as("cloud_worker", { role: "cloud_worker" })("cloud_run_claim", "w1", 120))).toMatch(/worker_not_allowed/);
     // Only an admin registers tokens.
-    expect(await fails(person(A)("admin_cloud_worker_register", "w1", jti, new Date(Date.now() + 86_400_000).toISOString()))).toMatch(/not_admin/);
-    expect(await fails(person(ADMIN)("admin_cloud_worker_register", "w1", jti, new Date(Date.now() + 200 * 86_400_000).toISOString()))).toMatch(/bad_token/);
+    expect(await fails(person(A)("admin_cloud_worker_register", "w1", `${jti}@workers.test`, 30))).toMatch(/not_admin/);
+    expect(await fails(register("w1", jti, 200))).toMatch(/bad_days/);
     await register("w1", jti);
-    await register("w2", randomUUID());
+    await register("w2", await workerUser());
     const run = await start(A);
     const claimed = await worker("w1", jti)<{ id: string }>("cloud_run_claim", "w1", 120);
     expect(claimed.id).toBe(run);
@@ -98,8 +107,8 @@ describe.skipIf(!enabled)("Cloud Production in PostgreSQL", () => {
     const token = await worker("w1", jti)<string>("cloud_run_token", run, "w1", 600);
     expect(await service<{ user_id: string }>("gateway_run_token", token)).toMatchObject({ user_id: A, run_id: run });
 
-    // Rotation: the new token works, the old stops at once.
-    const next = randomUUID();
+    // Moved to a new account: the new one works, the old stops at once, even with a token that has not run out.
+    const next = await workerUser();
     await register("w1", next);
     expect(await fails(worker("w1", jti)("cloud_run_heartbeat", run, "w1", 120))).toMatch(/worker_not_allowed/);
     expect(await worker("w1", next)("cloud_run_heartbeat", run, "w1", 120)).toEqual({ stop: false });
@@ -113,8 +122,8 @@ describe.skipIf(!enabled)("Cloud Production in PostgreSQL", () => {
   });
 
   it("a worker reaches only the files of the runs it holds now", async () => {
-    const j1 = randomUUID();
-    const j2 = randomUUID();
+    const j1 = await workerUser();
+    const j2 = await workerUser();
     await register("w1", j1);
     await register("w2", j2);
     const runA = await start(A);
@@ -124,18 +133,18 @@ describe.skipIf(!enabled)("Cloud Production in PostgreSQL", () => {
     await db.psql(`insert into storage.objects (bucket_id, name) values
       ('cloud-projects', '${A}/p1/index.html'), ('cloud-projects', '${A}/p2/secret.txt'), ('cloud-projects', '_runs/${runA}/manifests/1.json'),
       ('cloud-projects', '${B}/p1/index.html'), ('cloud-projects', '_runs/${runB}/manifests/1.json');`);
-    const seen = (id: string, jti: string) => sqlAs("cloud_worker", { role: "cloud_worker", worker_id: id, jti },
+    const seen = (id: string, jti: string) => sqlAs("cloud_worker", { role: "cloud_worker", worker_id: id, sub: jti },
       "select coalesce(string_agg(name, ',' order by name), '') from storage.objects where bucket_id = 'cloud-projects'");
     expect((await seen("w1", j1)).split(",").sort()).toEqual([`${A}/p1/index.html`, `_runs/${runA}/manifests/1.json`].sort());
     expect((await seen("w2", j2)).split(",").sort()).toEqual([`${B}/p1/index.html`, `_runs/${runB}/manifests/1.json`].sort());
     // Writing outside its runs is refused; inside is allowed.
-    const write = async (name: string) => lastLine(await execAs({ role: "cloud_worker", worker_id: "w1", jti: j1 },
+    const write = async (name: string) => lastLine(await execAs({ role: "cloud_worker", worker_id: "w1", sub: j1 },
       `insert into storage.objects (bucket_id, name) values ('cloud-projects', '${name}') returning name`));
     expect(await fails(write(`${B}/p1/evil.js`))).toMatch(/row-level security/);
     expect(await fails(write(`_runs/${runB}/manifests/2.json`))).toMatch(/row-level security/);
     expect(await write(`${A}/p1/new.js`)).toBe(`${A}/p1/new.js`);
     // Deleting another person's file is not possible (the row is not even visible).
-    await execAs({ role: "cloud_worker", worker_id: "w1", jti: j1 }, `delete from storage.objects where name = '${B}/p1/index.html'`);
+    await execAs({ role: "cloud_worker", worker_id: "w1", sub: j1 }, `delete from storage.objects where name = '${B}/p1/index.html'`);
     expect(await one(`select count(*) from storage.objects where name = '${B}/p1/index.html'`)).toBe("1");
     // When the run is over, the worker reaches none of it.
     await worker("w1", j1)("cloud_run_finish", runA, "w1", "done", "ok", {});
@@ -146,7 +155,7 @@ describe.skipIf(!enabled)("Cloud Production in PostgreSQL", () => {
   });
 
   it("the kill switch stops new runs, queued runs, running runs and their AI at once, and comes back on", async () => {
-    const j = randomUUID();
+    const j = await workerUser();
     await register("w1", j);
     const running = await start(A);
     await worker("w1", j)("cloud_run_claim", "w1", 120);
@@ -180,14 +189,15 @@ describe.skipIf(!enabled)("Cloud Production in PostgreSQL", () => {
     expect(await one(`select enabled from private.cloud_settings`)).toBe("t");
     // Not by a key that only reads and writes data, nor by a worker, nor by the owner acting for a request.
     expect(await fails(service("admin_cloud_kill", "x"))).toMatch(/permission denied|not_admin/);
-    await register("w1", "8b0c3a52-6a39-4d55-9a0b-0f3c2f1e9a11");
-    expect(await fails(worker("w1", "8b0c3a52-6a39-4d55-9a0b-0f3c2f1e9a11")("admin_cloud_kill", "x"))).toMatch(/permission denied|not_admin/);
+    const w = await workerUser();
+    await register("w1", w);
+    expect(await fails(worker("w1", w)("admin_cloud_kill", "x"))).toMatch(/permission denied|not_admin/);
     expect(await fails(db.psql(`begin; select set_config('request.jwt.claims', '{"role":"authenticated","sub":"${A}"}', true); select public.admin_cloud_kill('x'); commit;`))).toMatch(/not_admin/);
     expect(await one(`select enabled from private.cloud_settings`)).toBe("t");
   });
 
   it("revoking a worker fails its runs and ends its run tokens", async () => {
-    const j = randomUUID();
+    const j = await workerUser();
     await register("w1", j);
     const run = await start(A);
     await worker("w1", j)("cloud_run_claim", "w1", 120);
@@ -199,5 +209,47 @@ describe.skipIf(!enabled)("Cloud Production in PostgreSQL", () => {
     expect(await fails(worker("w1", j)("cloud_run_claim", "w1", 120))).toMatch(/worker_not_allowed/);
     // The person sees why (the summary is one of the columns they can read).
     expect(await one(`select summary from public.cloud_runs where id = '${run}'`)).toMatch(/operator for safety/);
+  });
+
+  it("the access token hook gives the cloud_worker role only to a registered, valid worker's own account", async () => {
+    const w = await workerUser();
+    // Everyone else: the claims come back exactly as they were.
+    const plain = { user_id: A, claims: { role: "authenticated", sub: A, aud: "authenticated" }, authentication_method: "password" };
+    expect(JSON.parse(await one(`select public.cloud_access_token_hook(${lit(JSON.stringify(plain))}::jsonb)::text`))).toEqual(plain);
+    expect(await hook(w)).toMatchObject({ claims: { role: "authenticated" } });
+    // A broken event changes nothing and does not stop the sign-in.
+    const odd = { user_id: "not-a-uuid", claims: { role: "authenticated" } };
+    expect(JSON.parse(await one(`select public.cloud_access_token_hook(${lit(JSON.stringify(odd))}::jsonb)::text`))).toEqual(odd);
+
+    await register("w1", w, 30);
+    const c = (await hook(w)).claims as Record<string, unknown>;
+    expect(c).toMatchObject({ role: "cloud_worker", worker_id: "w1", sub: w, aud: "authenticated" });
+    expect(Number(c.worker_until)).toBeGreaterThan(Date.now() / 1000 + 29 * 86_400);
+    // Revoked or run out: anon, which reaches nothing of the worker's.
+    await person(ADMIN)("admin_cloud_worker_revoke", "w1", "test");
+    expect(await hook(w)).toMatchObject({ claims: { role: "anon" } });
+    await register("w1", w, 30);
+    await db.psql(`update private.cloud_workers set expires_at = now() - interval '1 second' where id = 'w1'`);
+    expect(await hook(w)).toMatchObject({ claims: { role: "anon" } });
+    // People and the worker's own token cannot call the hook; only Supabase Auth can.
+    expect(await fails(person(A)("cloud_access_token_hook", { user_id: A, claims: {} }))).toMatch(/permission denied/);
+    expect(await fails(worker("w1", w)("cloud_access_token_hook", { user_id: w, claims: {} }))).toMatch(/permission denied/);
+  });
+
+  it("a worker is never a person's account, and revoking it ends its sessions", async () => {
+    // An admin, a person with credits, an unknown address and an account that already is another worker are refused.
+    expect(await fails(person(ADMIN)("admin_cloud_worker_register", "w1", await one(`select email from auth.users where id = '${ADMIN}'`), 30))).toMatch(/not_a_worker_account/);
+    expect(await fails(person(ADMIN)("admin_cloud_worker_register", "w1", await one(`select email from auth.users where id = '${A}'`), 30))).toMatch(/not_a_worker_account/);
+    expect(await fails(person(ADMIN)("admin_cloud_worker_register", "w1", "nobody@workers.test", 30))).toMatch(/unknown_user/);
+    const w = await workerUser();
+    await register("w1", w);
+    expect(await fails(register("w2", w))).toMatch(/user_is_another_worker/);
+    // Sessions (and with them the refresh tokens) are deleted, so the worker cannot renew its token.
+    await db.psql(`create table if not exists auth.sessions (id uuid primary key, user_id uuid not null);
+      insert into auth.sessions values ('${randomUUID()}', '${w}'), ('${randomUUID()}', '${A}');`);
+    await person(ADMIN)("admin_cloud_worker_revoke", "w1", "test");
+    expect(await one(`select count(*) from auth.sessions where user_id = '${w}'`)).toBe("0");
+    expect(await one(`select count(*) from auth.sessions where user_id = '${A}'`)).toBe("1");
+    await db.psql(`drop table auth.sessions`);
   });
 });

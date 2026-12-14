@@ -11,9 +11,9 @@ problems=()
 
 systemctl is-active -q "$SERVICE" || problems+=("the worker is not running")
 errors=$(journalctl -u "$SERVICE" --since "-10 min" -o cat 2>/dev/null | grep -c '^worker error:' || true)
-[ "${errors:-0}" -ge 5 ] && problems+=("$errors worker errors in 10 minutes (a revoked or expired token shows up here)")
-if journalctl -u "$SERVICE" --since "-1 day" -o cat 2>/dev/null | grep -q "^the worker's token expires in"; then
-  problems+=("the worker's token expires within 7 days")
+[ "${errors:-0}" -ge 5 ] && problems+=("$errors worker errors in 10 minutes (a revoked worker or a refused sign-in shows up here)")
+if journalctl -u "$SERVICE" --since "-1 day" -o cat 2>/dev/null | grep -q "^the worker's registration ends in"; then
+  problems+=("the worker's registration ends within 7 days (admin_cloud_worker_register)")
 fi
 used=$(df --output=pcent "$WORK" | tail -1 | tr -dc 0-9)
 [ "${used:-0}" -ge 85 ] && problems+=("disk ${used}% full")

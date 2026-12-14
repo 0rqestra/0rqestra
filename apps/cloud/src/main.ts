@@ -14,6 +14,7 @@ import { SupabaseQueue, type SupabaseAuth } from "./queue";
 import { RegistryMirror } from "./registry-mirror";
 import { sweepLeftovers } from "./run-box";
 import { CloudWorker } from "./worker";
+import { WorkerSession } from "./worker-session";
 
 // The cloud worker as a service (deploy/README.md): reads its settings from the environment, starts the egress proxy,
 // the package mirror and the preview server, and takes runs from the queue one at a time until it is told to stop.
@@ -23,9 +24,11 @@ import { CloudWorker } from "./worker";
 export interface WorkerConfig {
   id: string;
   supabaseUrl: string;
-  // The project's public key, and the worker's own JWT (role cloud_worker). Never the service role key.
+  // The project's public key, and the worker's own Supabase Auth account (made for it alone; the access token hook
+  // gives it the role cloud_worker). Never the service role or a secret key.
   apiKey: string;
-  workerToken: string;
+  email: string;
+  password: string;
   workRoot: string;
   runtime: string;
   // Where the proxy and the mirror listen: an address the run containers reach (the Docker bridge's side).
@@ -58,7 +61,8 @@ export function readConfig(env: NodeJS.ProcessEnv): { config: WorkerConfig } | {
   const id = need("ORQ_WORKER_ID", (v) => ID.test(v));
   const supabaseUrl = need("ORQ_SUPABASE_URL", (v) => /^https:\/\/[a-z0-9.-]+(:\d+)?\/?$/.test(v) || (env.ORQ_ALLOW_HTTP === "1" && /^http:\/\/[a-z0-9.-]+(:\d+)?\/?$/.test(v)));
   const apiKey = need("ORQ_SUPABASE_PUBLISHABLE_KEY");
-  const workerToken = need("ORQ_WORKER_JWT");
+  const email = need("ORQ_WORKER_EMAIL", (v) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v));
+  const password = need("ORQ_WORKER_PASSWORD", (v) => v.length >= 24);
   const workRoot = need("ORQ_WORK_ROOT", (v) => v.startsWith("/") && v.length > 1);
   const runtime = (env.ORQ_RUNTIME ?? "runsc").trim();
   if (!/^[a-z0-9-]{1,32}$/.test(runtime)) problems.push("ORQ_RUNTIME");
@@ -91,7 +95,7 @@ export function readConfig(env: NodeJS.ProcessEnv): { config: WorkerConfig } | {
   }
   const pollMs = port("ORQ_POLL_MS", 3000);
   if (problems.length) return { problems };
-  return { config: { id, supabaseUrl: supabaseUrl.replace(/\/+$/, ""), apiKey, workerToken, workRoot, runtime, listenHost, egressPort, mirrorPort, preview, github, isolation, pollMs } };
+  return { config: { id, supabaseUrl: supabaseUrl.replace(/\/+$/, ""), apiKey, email, password, workRoot, runtime, listenHost, egressPort, mirrorPort, preview, github, isolation, pollMs } };
 }
 
 // The models the gateway offers this run's owner, read with the run's token (prices are what the person pays).
@@ -112,18 +116,11 @@ export async function gatewayModels(o: { url: string; apiKey: string; token: str
   return out;
 }
 
-// Days until the worker's own token expires (from its exp claim; the signature is the database's to check), or null.
-export function tokenDaysLeft(token: string, now = Date.now()): number | null {
-  try {
-    const exp = (JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as { exp?: unknown }).exp;
-    return typeof exp === "number" ? (exp * 1000 - now) / 86_400_000 : null;
-  } catch {
-    return null;
-  }
-}
-
 export async function startWorker(config: WorkerConfig, log: (line: string) => void = (l) => console.log(l)): Promise<{ stop: () => Promise<void> }> {
-  const auth: SupabaseAuth = { url: config.supabaseUrl, apiKey: config.apiKey, workerToken: config.workerToken };
+  // Signed in first: a worker that is not registered, revoked, or whose token is not cloud_worker does not start.
+  const session = new WorkerSession({ url: config.supabaseUrl, apiKey: config.apiKey, email: config.email, password: config.password, workerId: config.id, log });
+  await session.start();
+  const auth: SupabaseAuth = { url: config.supabaseUrl, apiKey: config.apiKey, workerToken: session };
   const queue = new SupabaseQueue(auth);
   const files = new SupabaseProjectFiles(new StorageClient(auth));
   const proxy = new EgressProxy();
@@ -143,8 +140,8 @@ export async function startWorker(config: WorkerConfig, log: (line: string) => v
     if (isMountPoint(disk)) await execFile("umount", ["-l", disk]);
   }
   if (swept.containers || swept.networks) log(`removed what an earlier run of this worker left: ${swept.containers} containers, ${swept.networks} networks`);
-  const left = tokenDaysLeft(config.workerToken);
-  if (left !== null && left < 7) log(`the worker's token expires in ${Math.max(0, Math.floor(left))} days: make a new one (apps/cloud/deploy/worker-token.mjs)`);
+  const left = session.daysLeft();
+  if (left !== null && left < 7) log(`the worker's registration ends in ${Math.max(0, Math.floor(left))} days: renew it (admin_cloud_worker_register)`);
   log(`worker ${config.id} ready`);
 
   // One token holder per run, so a run's token is renewed rather than asked for on every call.
@@ -208,9 +205,48 @@ export async function startWorker(config: WorkerConfig, log: (line: string) => v
       stopping = true;
       (idle as (() => void) | null)?.();
       await loop;
+      session.stop();
       await Promise.allSettled([proxy.close(), mirror?.close(), previews?.close()]);
     },
   };
+}
+
+// The checks verify-server.sh runs on the real server, before the worker is turned on: the worker signs in, its token
+// is a cloud_worker token for this worker, a worker function answers, and a person's function and the admin
+// functions are refused. Prints one line per check; true when all pass. Never prints a token.
+export async function checkAuth(config: WorkerConfig, out: (line: string) => void = (l) => console.log(l), fetchFn: typeof fetch = fetch): Promise<boolean> {
+  const session = new WorkerSession({ url: config.supabaseUrl, apiKey: config.apiKey, email: config.email, password: config.password, workerId: config.id, fetch: fetchFn });
+  let ok = true;
+  const say = (pass: boolean, what: string) => {
+    ok &&= pass;
+    out(`${pass ? "PASS" : "FAIL"} ${what}`);
+  };
+  try {
+    await session.start();
+    say(true, `signed in; the token's role is cloud_worker for ${config.id}`);
+  } catch (e) {
+    say(false, e instanceof Error ? e.message : "sign-in failed");
+    return false;
+  }
+  session.stop();
+  const call = async (fn: string, args: Record<string, unknown>) => {
+    const res = await fetchFn(`${config.supabaseUrl}/rest/v1/rpc/${fn}`, {
+      method: "POST",
+      headers: { apikey: config.apiKey, authorization: `Bearer ${session.current()}`, "content-type": "application/json" },
+      body: JSON.stringify(args),
+    });
+    return { status: res.status, text: (await res.text()).slice(0, 200) };
+  };
+  const nobody = "00000000-0000-4000-8000-000000000000";
+  const own = await call("cloud_run_heartbeat", { p_run: nobody, p_worker: config.id, p_lease_seconds: 60 });
+  say(own.status === 200, `a worker function answers (cloud_run_heartbeat: ${own.status})`);
+  const other = await call("cloud_run_heartbeat", { p_run: nobody, p_worker: `${config.id}-other`, p_lease_seconds: 60 });
+  say(other.status >= 400 && /worker_not_allowed/.test(other.text), `acting as another worker is refused (${other.status})`);
+  for (const [fn, args] of [["my_ai_billing", {}], ["admin_cloud_status", {}], ["admin_cloud_kill", { p_reason: "check" }], ["gateway_run_token", { p_token: "orqrun_x" }]] as const) {
+    const r = await call(fn, args);
+    say(r.status >= 400, `${fn} is refused (${r.status})`);
+  }
+  return ok;
 }
 
 if (require.main === module) {
@@ -219,7 +255,9 @@ if (require.main === module) {
     console.error(`The worker's settings are missing or wrong: ${read.problems.join(", ")}`);
     process.exit(2);
   }
-  void startWorker(read.config).then((w) => {
+  if (process.argv.includes("--check-auth")) {
+    void checkAuth(read.config).then((ok) => process.exit(ok ? 0 : 1), () => process.exit(1));
+  } else void startWorker(read.config).then((w) => {
     let once = false;
     const stop = () => {
       if (once) return;
@@ -229,5 +267,8 @@ if (require.main === module) {
     };
     process.on("SIGTERM", stop);
     process.on("SIGINT", stop);
+  }, (e: unknown) => {
+    console.error(`worker error: ${e instanceof Error ? e.message.slice(0, 300) : "could not start"}`);
+    process.exit(1);
   });
 }

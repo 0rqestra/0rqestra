@@ -104,8 +104,8 @@ Workerns funktioner (service role):
 `supabase/migrations/20261215100000_cloud_c1.sql` gäller bara Commercial och är **inte körd**.
 
 - **Workerns egen roll `cloud_worker`.** Den får bara workerns funktioner och bucketen `cloud-projects`, inget annat
-  (inte service role). PostgREST byter till rollen med en JWT som har `role: cloud_worker`. Philip signerar den med
-  projektets JWT-hemlighet, och den ligger bara på workermaskinen.
+  (inte service role). PostgREST byter till rollen med en JWT som har `role: cloud_worker`. Workern får den genom att logga in med ett
+  eget Supabase-konto, och databasens access token hook sätter rollen (se [molnproduktion.md](molnproduktion.md), avsnitt 4).
 - **Körningstoken för AI-gatewayen.** `cloud_run_token(run, worker, sekunder)` ger workern en token (`orqrun_…`, högst
   en timme) för en körning som den själv håller. Bara en hash sparas. Gatewayen tar emot den i rubriken
   `x-orqestra-run-token` och frågar `gateway_run_token`, som bara service role får anropa. Anropet räknas då mot körningens

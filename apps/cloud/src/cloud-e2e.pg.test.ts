@@ -296,6 +296,24 @@ async function previewFunction(req: http.IncomingMessage, res: http.ServerRespon
   void res.writeHead(answer.status, { "content-type": "application/json" }).end(JSON.stringify(answer.body));
 }
 
+// ---- Supabase Auth: password and refresh grants, with the database's access token hook deciding the claims ----
+const authUsers = new Map<string, { id: string; password: string }>();
+const refreshTokens = new Map<string, string>();
+async function authToken(req: http.IncomingMessage, res: http.ServerResponse, grant: string): Promise<void> {
+  const input = JSON.parse((await readBody(req)).toString("utf8")) as { email?: string; password?: string; refresh_token?: string };
+  let user: string | undefined;
+  if (grant === "password") {
+    const u = authUsers.get(String(input.email ?? ""));
+    if (u && u.password === input.password) user = u.id;
+  } else if (grant === "refresh_token") user = refreshTokens.get(String(input.refresh_token ?? ""));
+  if (!user) return void res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: "invalid_grant" }));
+  const event = { user_id: user, claims: { role: "authenticated", sub: user, aud: "authenticated" }, authentication_method: grant };
+  const hooked = JSON.parse(await psql(`select public.cloud_access_token_hook(${lit(JSON.stringify(event))}::jsonb)::text`)) as { claims: Record<string, unknown> };
+  const refresh = randomUUID();
+  refreshTokens.set(refresh, user);
+  void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ access_token: jwt(hooked.claims), refresh_token: refresh, expires_in: 3600 }));
+}
+
 // ---- the project's front door: the paths Supabase serves ----
 async function startFront(): Promise<number> {
   const server = http.createServer((req, res) => {
@@ -316,6 +334,7 @@ async function startFront(): Promise<number> {
       }
       else if (p.startsWith("/functions/v1/ai-gateway/")) await gateway(req, res, p.slice("/functions/v1/ai-gateway/".length));
       else if (p === "/functions/v1/cloud-preview") await previewFunction(req, res);
+      else if (p === "/auth/v1/token") await authToken(req, res, url.searchParams.get("grant_type") ?? "");
       else res.writeHead(404).end();
     })().catch((e) => {
       if (!res.headersSent) res.writeHead(500, { "content-type": "application/json" }).end(JSON.stringify({ message: String(e).slice(0, 300) }));
@@ -343,18 +362,21 @@ function device(user: string): CloudRuns {
 
 // ---- the worker as it ships ----
 const workerLog: string[] = [];
-// A worker's token as worker-token.mjs makes it (role, worker id, token id), registered in the database first.
-const workerTokens = new Map<string, string>();
+// A worker's own Auth account, registered as in production (the owner in the SQL editor). The worker signs in with
+// it, and the access token hook in the database decides its token's claims.
+const workerAccounts = new Map<string, { email: string; password: string }>();
 async function registerWorker(id: string): Promise<void> {
-  const jti = randomUUID();
-  await psql(`insert into private.cloud_workers (id, token_id, expires_at) values ('${id}', '${jti}', now() + interval '1 day')
-    on conflict (id) do update set token_id = excluded.token_id, expires_at = excluded.expires_at`);
-  workerTokens.set(id, jwt({ role: "cloud_worker", worker_id: id, jti }));
+  const user = randomUUID();
+  const email = `${id}-${user.slice(0, 8)}@workers.test`;
+  await psql(`insert into auth.users (id, email) values ('${user}', '${email}')`);
+  await psql(`select public.admin_cloud_worker_register('${id}', '${email}', 1)`);
+  workerAccounts.set(id, { email, password: randomUUID() + randomUUID() });
+  authUsers.set(email, { id: user, password: workerAccounts.get(id)!.password });
 }
-function workerToken(id: string): string {
-  const token = workerTokens.get(id);
-  if (!token) throw new Error(`Worker ${id} is not registered.`);
-  return token;
+function workerAccount(id: string): { email: string; password: string } {
+  const a = workerAccounts.get(id);
+  if (!a) throw new Error(`Worker ${id} is not registered.`);
+  return a;
 }
 let workerPorts: { egress: number; mirror: number; preview: number };
 function startWorker(id: string): ChildProcess {
@@ -362,7 +384,7 @@ function startWorker(id: string): ChildProcess {
     env: {
       PATH: process.env.PATH, HOME: process.env.HOME,
       ORQ_WORKER_ID: id, ORQ_SUPABASE_URL: `http://127.0.0.1:${front}`, ORQ_ALLOW_HTTP: "1",
-      ORQ_SUPABASE_PUBLISHABLE_KEY: ANON(), ORQ_WORKER_JWT: workerToken(id),
+      ORQ_SUPABASE_PUBLISHABLE_KEY: ANON(), ORQ_WORKER_EMAIL: workerAccount(id).email, ORQ_WORKER_PASSWORD: workerAccount(id).password,
       ORQ_WORK_ROOT: path.join(work, id), ORQ_RUNTIME: process.env.ORQ_CLOUD_RUNTIME ?? "runsc", ORQ_ISOLATION: "on",
       ORQ_LISTEN_HOST: "0.0.0.0", ORQ_EGRESS_PORT: String(workerPorts.egress), ORQ_MIRROR_PORT: String(workerPorts.mirror),
       ORQ_PREVIEW_DOMAIN: PREVIEW.domain, ORQ_PREVIEW_SECRET: PREVIEW.secret, ORQ_PREVIEW_PORT: String(workerPorts.preview), ORQ_POLL_MS: "300",
