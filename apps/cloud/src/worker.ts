@@ -125,7 +125,7 @@ export class CloudWorker {
         ...(o.mirror ? { mirror: o.mirror } : {}), ...(o.firewall ? { firewall: o.firewall } : {}), owner: o.id });
     let engine: ToolEngine | null = null;
     let lost = false;
-    let stopReason: "person" | "time" | null = null;
+    let stopReason = null as "person" | "time" | null; // set from callbacks: not narrowed
     const events: Promise<unknown>[] = [];
     const send = (kind: Parameters<CloudQueue["event"]>[2], data: unknown) => {
       events.push(o.queue.event(run.id, o.id, kind, data).catch(() => false));
@@ -168,8 +168,14 @@ export class CloudWorker {
         // The files first, then the journal: a journal never says more happened than the checkpoint holds.
         save: async (j: RunJournal) => {
           if (lost) return;
-          const checkpoint = await o.files.checkpoint(run.id, run.attempt, folder);
-          if (!(await o.queue.save(run.id, o.id, { attempt: run.attempt, journal: j, checkpoint }))) { lost = true; engine?.stop(); }
+          try {
+            const checkpoint = await o.files.checkpoint(run.id, run.attempt, folder);
+            if (!(await o.queue.save(run.id, o.id, { attempt: run.attempt, journal: j, checkpoint }))) { lost = true; engine?.stop(); }
+          } catch (e) {
+            // The engine goes on when a save fails (the next step saves again), but the operator should see it.
+            log(`run ${run.id}: could not save the journal: ${e instanceof Error ? e.message : String(e)}`);
+            throw e;
+          }
         },
       };
       engine = new ToolEngine({
@@ -201,6 +207,12 @@ export class CloudWorker {
       clearInterval(beat);
       clearTimeout(wall);
     }
+    // The person may have stopped the run just as it started (the gateway then refuses the run's token, which is
+    // what failed): that is a stop, not a failure.
+    if (failure && !stopReason && !lost) {
+      const h = await o.queue.heartbeat(run.id, o.id, o.leaseSeconds ?? 120).catch(() => null);
+      if (h?.stop) stopReason = "person";
+    }
     // The container is stopped before anything is read from the folder: nothing in it can change the files while
     // they are published.
     const appAddress = box.ip;
@@ -227,7 +239,7 @@ export class CloudWorker {
     let summary = result?.summary ?? `The run could not start: ${failure ?? "unknown error"}`;
     if (box.overLimit) { status = "limit"; summary = `${box.overLimit} ${summary}`; }
     else if (stopReason === "time") { status = "limit"; summary = `Stopped at the run's time limit (${Math.round(limits.runMs / 60_000)} minutes). ${summary}`; }
-    else if (stopReason === "person") { status = "stopped"; summary = `Stopped by you. ${summary}`; }
+    else if (stopReason === "person") { status = "stopped"; summary = result ? `Stopped by you. ${summary}` : "Stopped by you before the work started."; }
 
     let published: Published | null = null;
     const previews: RunOutcome["previews"] = [];
@@ -246,7 +258,10 @@ export class CloudWorker {
     }
     const usage = result ? { totals: result.totals, perAgent: result.usage.map((u) => ({ agent: u.agentName, model: u.model, turns: u.turns, chargedMicros: u.chargedMicros })) } : null;
     const measured = measuredUsage(used, limits, Date.now() - started, networkBytes);
-    await o.queue.finish(run.id, o.id, status, summary, { files: result?.files ?? [], published, previews, usage, egress: egress.slice(-50), attempt: run.attempt, measured });
+    // The engine's list, and what was really saved to the project: a write that was under way when an earlier
+    // attempt's worker was lost is in the files (the checkpoint holds it) but not always in the resumed journal.
+    const files = [...new Set([...(result?.files ?? []), ...(published?.written ?? [])])];
+    await o.queue.finish(run.id, o.id, status, summary, { files, published, previews, usage, egress: egress.slice(-50), attempt: run.attempt, measured });
     await o.files.dropCheckpoint(run.id);
     // The preview copy stays (it is outside the run's disk); everything else of the run goes.
     await disk?.destroy().catch(() => {});

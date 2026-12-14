@@ -128,8 +128,9 @@ const objects = new Map<string, Buffer>();
 const NAME = /^[A-Za-z0-9._/-]{1,900}$/;
 async function asCaller(claims: Record<string, unknown>, sql: string): Promise<string[]> {
   const role = claims.role === "authenticated" || claims.role === "cloud_worker" || claims.role === "service_role" ? claims.role : "anon";
-  const out = await psql(`begin; set local role ${role}; select set_config('request.jwt.claims', ${lit(JSON.stringify(claims))}, true); ${sql}; commit;`);
-  return out.split(/\r?\n/).filter((l) => l && l !== "BEGIN" && l !== "COMMIT" && l !== "SET");
+  // The claims are set in a DO block, which prints nothing: every line of output is a row of the query.
+  const out = await psql(`begin; set local role ${role}; do $c$ begin perform set_config('request.jwt.claims', ${lit(JSON.stringify(claims))}, true); end $c$; ${sql}; commit;`);
+  return out.split(/\r?\n/).filter(Boolean);
 }
 async function storage(req: http.IncomingMessage, res: http.ServerResponse, rest: string): Promise<void> {
   const claims = claimsOf(bearer(req));
@@ -306,8 +307,13 @@ async function startFront(): Promise<number> {
         const headers: Record<string, string> = {};
         for (const h of ["authorization", "content-type", "accept", "prefer"]) if (typeof req.headers[h] === "string") headers[h] = req.headers[h] as string;
         const r = await fetch(`http://127.0.0.1:${pgrst}${p.slice("/rest/v1".length)}${url.search}`, { method: req.method ?? "GET", headers, ...(body ? { body: new Uint8Array(body) } : {}) });
-        res.writeHead(r.status, { "content-type": r.headers.get("content-type") ?? "application/json" }).end(Buffer.from(await r.arrayBuffer()));
-      } else if (p.startsWith("/storage/v1/")) await storage(req, res, p.slice("/storage/v1/".length));
+        const answer = Buffer.from(await r.arrayBuffer());
+        if (process.env.ORQ_E2E_LOG && r.status >= 300) process.stdout.write(`[rest] ${req.method} ${p} -> ${r.status} ${answer.toString("utf8").slice(0, 200)}\n`);
+        res.writeHead(r.status, { "content-type": r.headers.get("content-type") ?? "application/json" }).end(answer);
+      } else if (p.startsWith("/storage/v1/")) {
+        await storage(req, res, p.slice("/storage/v1/".length));
+        if (process.env.ORQ_E2E_LOG && res.statusCode >= 300) process.stdout.write(`[storage] ${req.method} ${p.replace(/[0-9a-f]{40,}/g, "<h>")} -> ${res.statusCode}\n`);
+      }
       else if (p.startsWith("/functions/v1/ai-gateway/")) await gateway(req, res, p.slice("/functions/v1/ai-gateway/".length));
       else if (p === "/functions/v1/cloud-preview") await previewFunction(req, res);
       else res.writeHead(404).end();
@@ -337,13 +343,26 @@ function device(user: string): CloudRuns {
 
 // ---- the worker as it ships ----
 const workerLog: string[] = [];
+// A worker's token as worker-token.mjs makes it (role, worker id, token id), registered in the database first.
+const workerTokens = new Map<string, string>();
+async function registerWorker(id: string): Promise<void> {
+  const jti = randomUUID();
+  await psql(`insert into private.cloud_workers (id, token_id, expires_at) values ('${id}', '${jti}', now() + interval '1 day')
+    on conflict (id) do update set token_id = excluded.token_id, expires_at = excluded.expires_at`);
+  workerTokens.set(id, jwt({ role: "cloud_worker", worker_id: id, jti }));
+}
+function workerToken(id: string): string {
+  const token = workerTokens.get(id);
+  if (!token) throw new Error(`Worker ${id} is not registered.`);
+  return token;
+}
 let workerPorts: { egress: number; mirror: number; preview: number };
 function startWorker(id: string): ChildProcess {
   const child = spawn(process.execPath, [path.resolve("apps/cloud/dist/worker.cjs")], {
     env: {
       PATH: process.env.PATH, HOME: process.env.HOME,
       ORQ_WORKER_ID: id, ORQ_SUPABASE_URL: `http://127.0.0.1:${front}`, ORQ_ALLOW_HTTP: "1",
-      ORQ_SUPABASE_PUBLISHABLE_KEY: ANON(), ORQ_WORKER_JWT: jwt({ role: "cloud_worker" }),
+      ORQ_SUPABASE_PUBLISHABLE_KEY: ANON(), ORQ_WORKER_JWT: workerToken(id),
       ORQ_WORK_ROOT: path.join(work, id), ORQ_RUNTIME: process.env.ORQ_CLOUD_RUNTIME ?? "runsc", ORQ_ISOLATION: "on",
       ORQ_LISTEN_HOST: "0.0.0.0", ORQ_EGRESS_PORT: String(workerPorts.egress), ORQ_MIRROR_PORT: String(workerPorts.mirror),
       ORQ_PREVIEW_DOMAIN: PREVIEW.domain, ORQ_PREVIEW_SECRET: PREVIEW.secret, ORQ_PREVIEW_PORT: String(workerPorts.preview), ORQ_POLL_MS: "300",
@@ -411,6 +430,7 @@ describe.skipIf(!enabled)("Cloud Execution end to end (real PostgREST, Postgres,
       "-e", `PGRST_JWT_SECRET=${JWT_SECRET}`, "-e", `PGRST_SERVER_PORT=${pgrst}`, "-e", "PGRST_SERVER_HOST=127.0.0.1", PGRST_IMAGE], { stdio: "ignore" });
     await waitFor("PostgREST", async () => (await fetch(`http://127.0.0.1:${pgrst}/`)).ok, 60_000);
     front = await startFront();
+    await registerWorker("w1");
     workerPorts = { egress: await freePort(), mirror: await freePort(), preview: await freePort() };
   }, 300_000);
 
@@ -420,7 +440,7 @@ describe.skipIf(!enabled)("Cloud Execution end to end (real PostgREST, Postgres,
     hold.release?.();
     for (const s of servers) s.close();
     if (pgrstName) execFileSync("docker", ["rm", "-f", pgrstName], { stdio: "ignore" });
-    await drop?.();
+    if (!process.env.ORQ_E2E_KEEP_DB) await drop?.();
     // The killed worker's run disk is still mounted here (a restarted worker unmounts it, main.ts).
     for (const line of fs.readFileSync("/proc/mounts", "utf8").split("\n")) {
       const at = line.split(" ")[1];
