@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { gatewayModels, readConfig } from "./main";
+import { gatewayModels, readConfig, tokenDaysLeft } from "./main";
 
 const BASE = {
   ORQ_WORKER_ID: "do-ams3-1",
@@ -45,5 +45,15 @@ describe("gateway models", () => {
     const models = await gatewayModels({ url: "https://example.supabase.co/", apiKey: "pk", token: "orqrun_x", fetch: fetchFake });
     expect(models.map((m) => [m.id, m.outputPrice, m.inputPrice])).toEqual([["model-a", 2, 0.5]]);
     expect(seen[0]?.["x-orqestra-run-token"]).toBe("orqrun_x");
+  });
+});
+
+describe("the worker's token expiry", () => {
+  it("reads the days left from the token's exp claim, and nothing from a malformed token", () => {
+    const now = Date.UTC(2026, 11, 14);
+    const body = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
+    expect(tokenDaysLeft(`h.${body({ exp: now / 1000 + 3 * 86_400 })}.s`, now)).toBe(3);
+    expect(tokenDaysLeft(`h.${body({ role: "cloud_worker" })}.s`, now)).toBeNull();
+    expect(tokenDaysLeft("not a token", now)).toBeNull();
   });
 });

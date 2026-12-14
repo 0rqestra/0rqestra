@@ -64,6 +64,16 @@ export function clampLimits(asked: unknown, ceiling: CloudLimits = CLOUD_CEILING
   return out;
 }
 
+// The ceiling on this machine: a run never gets more CPU than the machine has, nor more memory than it has after
+// what the worker, Docker, gVisor and the system need (1.5 GB kept back), so one run cannot starve the host.
+export function ceilingFor(machine: { cpus: number; memoryMb: number }, ceiling: CloudLimits = CLOUD_CEILING): CloudLimits {
+  const cpus = Math.max(MIN.cpus, Math.min(ceiling.cpus, machine.cpus));
+  const memoryMb = Math.max(MIN.memoryMb, Math.min(ceiling.memoryMb, Math.floor(machine.memoryMb - 1536)));
+  // Memory-backed /tmp counts against the same memory.
+  const tmpMb = Math.max(MIN.tmpMb, Math.min(ceiling.tmpMb, Math.floor(memoryMb / 4)));
+  return { ...ceiling, cpus, memoryMb, tmpMb };
+}
+
 // Hosts that a command the person approved for the network may reach, through the egress proxy: package registries
 // only. GitHub is not on it: a command that could push could send the project anywhere on GitHub, so cloning is done
 // by the worker itself (GITHUB_HOSTS), outside the agents' reach.
