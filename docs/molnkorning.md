@@ -4,6 +4,8 @@ Status december 2026: **lokal prototyp med automatiska tester.** Inget är drift
 migreringen `20261214100000_cloud_runs.sql` är inte körd mot någon databas. Planen finns i
 [plan-ai-arbetsmiljo.md](plan-ai-arbetsmiljo.md) (C0, §3.4).
 
+**Driftsättning, säkerhetsgranskning, testplan och listan över externa resurser:** [molnproduktion.md](molnproduktion.md).
+
 Målet är att webbappen på sikt ska kunna arbeta som desktopappen utan att användaren har installerat något. Personen ger
 en uppgift, stänger datorn och ser resultatet senare.
 

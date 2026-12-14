@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 import { abilitiesOf } from "../../desktop/src/main/orqestra-ai/orqestra-ai";
 import type { OfferedModel } from "../../desktop/src/main/tool-engine/router";
 import { execFile, isMountPoint } from "./disk-quota";
@@ -7,6 +8,7 @@ import { dockerCli } from "./docker";
 import { EgressProxy } from "./egress-proxy";
 import type { GitHubApp } from "./github-app";
 import { PreviewServer } from "./preview";
+import { ceilingFor } from "./limits";
 import { gatewayClient, RunTokens, StorageClient, SupabaseProjectFiles } from "./production";
 import { SupabaseQueue, type SupabaseAuth } from "./queue";
 import { RegistryMirror } from "./registry-mirror";
@@ -110,6 +112,16 @@ export async function gatewayModels(o: { url: string; apiKey: string; token: str
   return out;
 }
 
+// Days until the worker's own token expires (from its exp claim; the signature is the database's to check), or null.
+export function tokenDaysLeft(token: string, now = Date.now()): number | null {
+  try {
+    const exp = (JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as { exp?: unknown }).exp;
+    return typeof exp === "number" ? (exp * 1000 - now) / 86_400_000 : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function startWorker(config: WorkerConfig, log: (line: string) => void = (l) => console.log(l)): Promise<{ stop: () => Promise<void> }> {
   const auth: SupabaseAuth = { url: config.supabaseUrl, apiKey: config.apiKey, workerToken: config.workerToken };
   const queue = new SupabaseQueue(auth);
@@ -131,6 +143,9 @@ export async function startWorker(config: WorkerConfig, log: (line: string) => v
     if (isMountPoint(disk)) await execFile("umount", ["-l", disk]);
   }
   if (swept.containers || swept.networks) log(`removed what an earlier run of this worker left: ${swept.containers} containers, ${swept.networks} networks`);
+  const left = tokenDaysLeft(config.workerToken);
+  if (left !== null && left < 7) log(`the worker's token expires in ${Math.max(0, Math.floor(left))} days: make a new one (apps/cloud/deploy/worker-token.mjs)`);
+  log(`worker ${config.id} ready`);
 
   // One token holder per run, so a run's token is renewed rather than asked for on every call.
   const tokens = new Map<string, RunTokens>();
@@ -157,6 +172,7 @@ export async function startWorker(config: WorkerConfig, log: (line: string) => v
     ...(previews ? { previews } : {}),
     ...(mirror && iptables ? { mirror: { mirror, port: config.mirrorPort }, firewall: iptables, diskQuota: true } : {}),
     ...(config.github ? { github: config.github } : {}),
+    ceiling: ceilingFor({ cpus: os.cpus().length, memoryMb: os.totalmem() / 1_048_576 }),
     log,
   });
 

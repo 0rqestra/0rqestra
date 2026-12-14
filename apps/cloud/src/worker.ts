@@ -55,6 +55,8 @@ export interface WorkerOptions {
   github?: GitHubApp & { git?: GitRun };
   // Another place to run commands than a Docker container on this worker (environment.ts); RunBox when unset.
   environment?: EnvironmentFactory;
+  // The most a run may use on this machine (limits.ts ceilingFor); CLOUD_CEILING when unset.
+  ceiling?: CloudLimits;
   leaseSeconds?: number;
   heartbeatMs?: number;
   approvalWaitMs?: number;
@@ -96,7 +98,8 @@ export class CloudWorker {
   async runClaimed(run: ClaimedRun): Promise<RunOutcome> {
     const o = this.o;
     const log = o.log ?? (() => {});
-    const limits = { ...clampLimits(run.limits), budgetMicros: Math.min(clampLimits(run.limits).budgetMicros, run.budgetMicros) };
+    const asked = clampLimits(run.limits, o.ceiling);
+    const limits = { ...asked, budgetMicros: Math.min(asked.budgetMicros, run.budgetMicros) };
     const root = path.join(o.workRoot, run.id);
     const started = Date.now();
     await new LoopDisk(root, limits.diskMb).destroy().catch(() => {});

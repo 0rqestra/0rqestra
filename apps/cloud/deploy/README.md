@@ -10,7 +10,8 @@ nät utan väg ut, sin egen brandvägg och sin egen disk. Ändå är en körning
 Därför körs workern **aldrig på webbappens maskin** i kommersiell drift. Maskinen har ingen databas, inga
 användarsessioner och inga nycklar utom workerns egna:
 
-- workerns JWT med rollen `cloud_worker`, som bara når kön, körningarnas tokens och projektlagringen;
+- workerns token med rollen `cloud_worker`, registrerad och återkallbar. Den når bara de körningar som workern själv
+  håller just nu: deras filer, journaler och AI-tokens;
 - GitHub-appens nyckel, om privata repon ska stödjas;
 - förhandsvisningarnas signeringsnyckel.
 
@@ -21,50 +22,42 @@ Workern håller inga AI-nycklar. AI-anropen går via gatewayen, med en token per
 | Fil | Vad |
 |---|---|
 | `cloud-init.yaml` | Användardata för en ny droplet: Docker med gVisor (runsc), Node 24 (kontrollsummeverifierad), IPv6 av, värdbrandvägg (bara SSH in), regler som stoppar containrar från metadatatjänsten och privata nät |
-| `orqestra-worker.service` | systemd-tjänsten. Den körs som root, eftersom brandväggen per körning och disken per körning kräver det |
+| `orqestra-worker.service` | systemd-tjänsten. Den kör `/opt/orqestra-worker/current/worker.cjs` som root, eftersom brandväggen och disken per körning kräver det |
 | `worker.env.example` | Workerns inställningar. Fylls i på servern i `/etc/orqestra/worker.env` (chmod 600) |
-| `Caddyfile.example` | Förhandsvisningar på egna origins (`<token>.preview.<domän>`) med wildcard-certifikat. Inte provad mot en riktig domän |
+| `worker-token.mjs` | Skapar workerns token (roll `cloud_worker`, worker-id, token-id, giltighetstid) i en fil med mode 600, och skriver ut SQL-raden som registrerar den |
+| `deploy.sh` | Från en dator med repot: testar, bygger och installerar en ny version på servern, och kan gå tillbaka (`rollback`) eller visa läget (`status`) |
+| `install-release.sh` | På servern: kontrollerar kontrollsumman, byter version atomiskt och går tillbaka själv om den nya inte startar |
+| `verify-server.sh` | På servern: prövar gVisor, IPv6, brandväggen, metadataregler, isolering mellan körningar, diskkvoten och workerns inställningar |
+| `orqestra-health.sh`, `.service`, `.timer` | Hälsokontroll var femte minut. Skriver till journalen och kan larma via en webhook. Stoppar workern vid full disk |
+| `verify-costs.sql` | Efter riktiga körningar: skrivskyddade kontroller av att rätt person debiterades, en gång, inom budget |
+| `Caddyfile.example` | Förhandsvisningar på egna origins (`<token>.<förhandsvisningsdomän>`) med wildcard-certifikat. Inte provad mot en riktig domän |
 
-## Steg (när Philip har godkänt en droplet)
+## Steg
 
-1. Skapa en droplet med Ubuntu 24.04, minst 4 vCPU och 8 GB, och `cloud-init.yaml` som användardata. Använd SSH-nyckel och inget lösenord.
-2. Bygg workern lokalt och kopiera den till servern:
+Hela ordningen, med migreringar, token, förhandsvisningar och testplanen, finns i
+[docs/molnproduktion.md](../../../docs/molnproduktion.md). Kortversionen:
+
+1. Skapa en droplet med Ubuntu 24.04, 2 vCPU och 4 GB, och `cloud-init.yaml` som användardata. Använd SSH-nyckel och
+   inget lösenord, och slå på Monitoring.
+2. Skapa workerns token med `worker-token.mjs`, och registrera den med SQL-raden som verktyget skriver ut.
+3. Fyll i `/etc/orqestra/worker.env` utifrån exemplet.
+4. Driftsätt från en dator med repot:
 
    ```bash
-   npm --prefix apps/cloud run build
+   apps/cloud/deploy/deploy.sh root@<droplet>
    ```
 
-   ```bash
-   scp apps/cloud/dist/worker.cjs root@<droplet>:/opt/orqestra-worker/worker.cjs
-   ```
-
-3. Lägg `orqestra-worker.service` i `/etc/systemd/system/`, och fyll i `/etc/orqestra/worker.env` utifrån exemplet.
-4. Starta tjänsten och följ loggen:
+5. Kontrollera maskinen:
 
    ```bash
-   systemctl enable --now orqestra-worker
-   ```
-
-   ```bash
-   journalctl -u orqestra-worker -f
+   ssh root@<droplet> orqestra-verify
    ```
 
    Saknas en inställning stoppar workern direkt och visar inställningens namn, aldrig dess värde.
-5. Kontrollera gVisor på maskinen:
-
-   ```bash
-   docker run --rm --runtime=runsc node:22-bookworm dmesg
-   ```
-
-   Utskriften ska komma från gVisor, inte från värdens kärna.
 
 ## Vad som behövs från Philip
 
-- Migreringen `20261215100000_cloud_c1.sql` i Commercial (Philip kör den själv).
-- En JWT med `role: cloud_worker`, signerad med projektets JWT-hemlighet. Den läggs bara i `worker.env`.
-- En droplet, när den behövs. Det första steget kostar ungefär en droplet med 4 vCPU och 8 GB.
-- För förhandsvisningar: en domän eller underdomän med wildcard-DNS och en DNS-token som bara når den zonen.
-- För privata repon: en GitHub App med bara `contents` och `metadata`, och appens privata nyckel som fil på servern.
+Se listan i [docs/molnproduktion.md](../../../docs/molnproduktion.md#10-externa-konton-resurser-och-kostnader-att-godkänna).
 
 ## Byta leverantör
 

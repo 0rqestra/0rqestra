@@ -1,0 +1,6 @@
+[Unit]
+Description=Orqestra worker health check
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/orqestra-health
