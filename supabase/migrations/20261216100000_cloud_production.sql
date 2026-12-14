@@ -176,14 +176,27 @@ create policy "Cloud workers keep project files" on storage.objects for all to c
   with check (bucket_id = 'cloud-projects' and private.cloud_worker_may(name));
 
 -- ---------------------------------------------------------------------------------------------------------------
--- For the operator (admins).
+-- For the operator: an admin signed in to Orqestra, or the database owner in Supabase's SQL editor (no request, no
+-- role set: only someone who already holds the database can be there), so the kill switch works even when the app
+-- or the admins' accounts do not.
+create or replace function private.cloud_operator() returns void
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if session_user in ('postgres', 'supabase_admin') and coalesce(current_setting('role', true), 'none') = 'none'
+     and coalesce(current_setting('request.jwt.claims', true), '') = '' then
+    return;
+  end if;
+  perform private.require_admin();
+end $$;
+revoke all on function private.cloud_operator() from public, anon, authenticated, cloud_worker;
+
 
 -- Registers a worker's token (new worker, or rotation: the old token stops at once). The token itself is made
 -- outside the database (apps/cloud/deploy/worker-token.mjs); only its id and expiry are kept here.
 create or replace function public.admin_cloud_worker_register(p_worker text, p_token_id uuid, p_expires_at timestamptz) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 begin
-  perform private.require_admin();
+  perform private.cloud_operator();
   if p_worker is null or p_worker !~ '^[A-Za-z0-9_.-]{1,64}$' then raise exception 'bad_worker' using errcode = 'P0001'; end if;
   if p_token_id is null or p_expires_at is null or p_expires_at <= now() or p_expires_at > now() + interval '90 days' then
     raise exception 'bad_token' using errcode = 'P0001';
@@ -200,7 +213,7 @@ language plpgsql security definer set search_path = '' as $$
 declare
   n integer;
 begin
-  perform private.require_admin();
+  perform private.cloud_operator();
   update private.cloud_workers set revoked_at = now(), revoked_reason = left(coalesce(p_reason, ''), 300), updated_at = now() where id = p_worker;
   if not found then raise exception 'unknown_worker' using errcode = 'P0001'; end if;
   update public.cloud_runs set status = 'failed', summary = 'Stopped by the operator for safety. Nothing more was charged.', finished_at = now(), updated_at = now(),
@@ -219,7 +232,7 @@ declare
   cancelled integer;
   stopping integer;
 begin
-  perform private.require_admin();
+  perform private.cloud_operator();
   if coalesce(trim(p_reason), '') = '' then raise exception 'reason_needed' using errcode = 'P0001'; end if;
   update private.cloud_settings set enabled = false, stopped_reason = left(p_reason, 300), stopped_at = now() where id;
   update public.cloud_runs set status = 'cancelled', summary = 'The cloud was switched off by the operator.', finished_at = now(), updated_at = now()
@@ -233,7 +246,7 @@ end $$;
 create or replace function public.admin_cloud_resume() returns jsonb
 language plpgsql security definer set search_path = '' as $$
 begin
-  perform private.require_admin();
+  perform private.cloud_operator();
   update private.cloud_settings set enabled = true, stopped_reason = null, stopped_at = null where id;
   return jsonb_build_object('enabled', true);
 end $$;
@@ -243,7 +256,7 @@ language plpgsql stable security definer set search_path = '' as $$
 declare
   s private.cloud_settings;
 begin
-  perform private.require_admin();
+  perform private.cloud_operator();
   select * into s from private.cloud_settings where id;
   return jsonb_build_object(
     'enabled', s.enabled, 'stopped_reason', s.stopped_reason, 'stopped_at', s.stopped_at,

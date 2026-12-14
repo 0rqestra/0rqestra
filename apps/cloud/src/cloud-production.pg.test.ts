@@ -172,6 +172,20 @@ describe.skipIf(!enabled)("Cloud Production in PostgreSQL", () => {
     expect(await worker("w1", j)<{ id: string }>("cloud_run_claim", "w1", 120)).toMatchObject({ id: queued });
   });
 
+  it("the database owner can use the kill switch from the SQL editor; the service role and workers cannot", async () => {
+    // Supabase's SQL editor: the owner, no role set and no request.
+    expect(JSON.parse(await one(`select public.admin_cloud_kill('From the SQL editor')::text`))).toEqual({ cancelled: 0, stopping: 0 });
+    expect(JSON.parse(await one(`select public.admin_cloud_status()::text`))).toMatchObject({ enabled: false, stopped_reason: "From the SQL editor" });
+    await one(`select public.admin_cloud_resume()::text`);
+    expect(await one(`select enabled from private.cloud_settings`)).toBe("t");
+    // Not by a key that only reads and writes data, nor by a worker, nor by the owner acting for a request.
+    expect(await fails(service("admin_cloud_kill", "x"))).toMatch(/permission denied|not_admin/);
+    await register("w1", "8b0c3a52-6a39-4d55-9a0b-0f3c2f1e9a11");
+    expect(await fails(worker("w1", "8b0c3a52-6a39-4d55-9a0b-0f3c2f1e9a11")("admin_cloud_kill", "x"))).toMatch(/permission denied|not_admin/);
+    expect(await fails(db.psql(`begin; select set_config('request.jwt.claims', '{"role":"authenticated","sub":"${A}"}', true); select public.admin_cloud_kill('x'); commit;`))).toMatch(/not_admin/);
+    expect(await one(`select enabled from private.cloud_settings`)).toBe("t");
+  });
+
   it("revoking a worker fails its runs and ends its run tokens", async () => {
     const j = randomUUID();
     await register("w1", j);
