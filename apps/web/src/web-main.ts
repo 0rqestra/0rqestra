@@ -13,6 +13,7 @@ import { registerCapabilitiesIpc } from "../../desktop/src/main/capabilities/cap
 import { createConnectionService, registerConnectionsIpc } from "../../desktop/src/main/connections/connections-ipc";
 import { registerAccountsIpc } from "../../desktop/src/main/accounts/accounts-ipc";
 import { registerSyncIpc } from "../../desktop/src/main/sync/sync-ipc";
+import { registerCloudIpc } from "../../desktop/src/main/cloud/cloud-ipc";
 import { registerTeamsIpc, setCheckoutGrant, setProjectFolders, setSeedFolder, type TeamsWiring } from "../../desktop/src/main/teams/teams-ipc";
 import { OrqestraAI, withOrqestraAI } from "../../desktop/src/main/orqestra-ai/orqestra-ai";
 import { registerOrqestraAIIpc } from "../../desktop/src/main/orqestra-ai/orqestra-ai-ipc";
@@ -74,6 +75,14 @@ const teams = registerTeamsIpc(fromPage, getWindow, { refuseHosts: DEV_BACKEND_H
 teamsWiring = teams;
 // Account sync: the same projects and chats on every device of the account (main/sync).
 registerSyncIpc(fromPage, getWindow, { rpc: (fn, args) => teams.service.syncRpc(fn, args), signedInUser: () => teams.service.currentUserId() });
+// Cloud runs: work that needs a terminal or a workspace runs in the cloud by default here (main/cloud).
+registerCloudIpc(fromPage, {
+  rpc: (fn, args) => teams.service.cloudRpc(fn, args),
+  select: (table, query) => teams.service.cloudSelect(table, query),
+  download: (name) => teams.service.cloudDownload(name),
+  preview: (run, token) => teams.service.cloudPreview(run, token),
+  userId: () => teams.service.currentUserId(),
+}, { web: true });
 // Stripe's pages open in the same tab; Stripe sends the person back to the app afterwards.
 registerOrqestraAIIpc(fromPage, orqestraAI, () => chatService.invalidate(), async (url) => {
   // tsconfig.main.json has no DOM types; this file still runs in the page.

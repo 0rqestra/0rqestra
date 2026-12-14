@@ -29,6 +29,17 @@ contextBridge.exposeInMainWorld("orqestra", {
   },
   // App updates (main/update/index.ts). The page receives state messages and can only ask for a
   // check or answer the "Restart now / Later" question; the main process decides everything else.
+  // Cloud runs (main/cloud/cloud-ipc.ts): started, followed and stopped with the person's session.
+  cloud: {
+    defaults: () => ipcRenderer.invoke("cloud:defaults"),
+    start: (input: unknown) => ipcRenderer.invoke("cloud:start", input),
+    view: (runId: string, after?: number) => ipcRenderer.invoke("cloud:view", String(runId), Number(after) || 0),
+    runs: (projectId: string) => ipcRenderer.invoke("cloud:runs", String(projectId)),
+    answer: (questionId: string, allow: boolean) => ipcRenderer.invoke("cloud:answer", String(questionId), allow === true),
+    stop: (runId: string) => ipcRenderer.invoke("cloud:stop", String(runId)),
+    file: (runId: string, filePath: string) => ipcRenderer.invoke("cloud:file", String(runId), String(filePath)),
+    preview: (runId: string, token: string) => ipcRenderer.invoke("cloud:preview", String(runId), String(token)),
+  },
   updates: {
     subscribe: (listener: (message: unknown) => void) => {
       ipcRenderer.removeAllListeners("update:state");

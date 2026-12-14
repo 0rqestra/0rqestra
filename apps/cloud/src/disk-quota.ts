@@ -9,14 +9,26 @@ import path from "node:path";
 
 export type Exec = (file: string, args: string[]) => Promise<{ code: number | null; stderr: string }>;
 
-export const execFile: Exec = (file, args) =>
+export const execFile = (file: string, args: string[]): Promise<{ code: number | null; stderr: string; stdout: string }> =>
   new Promise((resolve) => {
-    const child = spawn(file, args, { stdio: ["ignore", "ignore", "pipe"] });
+    const child = spawn(file, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stderr = "";
+    let stdout = "";
+    child.stdout.on("data", (b: Buffer) => { if (stdout.length < 1_000_000) stdout += b.toString("utf8"); });
     child.stderr.on("data", (b: Buffer) => { if (stderr.length < 10_000) stderr += b.toString("utf8"); });
-    child.on("error", (e) => resolve({ code: 1, stderr: e.message }));
-    child.on("close", (code) => resolve({ code, stderr }));
+    child.on("error", (e) => resolve({ code: 1, stderr: e.message, stdout }));
+    child.on("close", (code) => resolve({ code, stderr, stdout }));
   });
+
+// Whether a path is a mount point now (from the kernel's own list).
+export function isMountPoint(dir: string): boolean {
+  try {
+    const target = fs.realpathSync(dir);
+    return fs.readFileSync("/proc/self/mounts", "utf8").split("\n").some((l) => l.split(" ")[1]?.replace(/\\040/g, " ") === target);
+  } catch {
+    return false;
+  }
+}
 
 export class LoopDisk {
   readonly image: string;
@@ -52,8 +64,9 @@ export class LoopDisk {
     return work;
   }
 
+  // Also unmounts a disk left mounted by a worker that was killed (this.mounted is then false in this process).
   async destroy(): Promise<void> {
-    if (this.mounted) await this.exec("umount", ["-l", this.mountPoint]);
+    if (this.mounted || isMountPoint(this.mountPoint)) await this.exec("umount", ["-l", this.mountPoint]);
     this.mounted = false;
     fs.rmSync(this.image, { force: true });
   }

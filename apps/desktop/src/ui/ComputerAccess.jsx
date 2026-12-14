@@ -320,6 +320,11 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack, backLab
       {!view ? <p className="agent-muted">Loading…</p> : <>
         <section className="access-section">
           <h3>Workspace</h3>
+        {runsOn && onRunsOn && <div className="backup-mode" role="radiogroup" aria-label="Where the team works">
+          <label title={localAvailable ? 'On this computer, in its sandbox' : 'Local work needs the desktop app'}><input type="radio" name="runs-on" checked={runsOn === 'local'} disabled={!localAvailable} onChange={() => onRunsOn('local')}/> Local</label>
+          <label title="In an isolated cloud container; keeps going when you close the app"><input type="radio" name="runs-on" checked={runsOn === 'cloud'} onChange={() => onRunsOn('cloud')}/> Cloud</label>
+        </div>}
+        {runsOn === 'cloud' && <p className="agent-muted">The team works in an isolated cloud container. You can close the app and follow the work from any device.</p>}
           <SharedWorkspace project={project} notify={notify}/>
           <WorkspaceLocations projectId={project.id} notify={notify}/>
         </section>
@@ -391,7 +396,7 @@ const lastPart = (p) => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).po
 
 // A strip under the project title, like Claude's Environment: the folder or repository this project
 // works in on this computer, so it is clear at a glance what the agents can see.
-export function ProjectEnvironment({ project, Icon, onOpen, onShare, onClose, onAddAgent, onConfigureAgent, onRemoveAgent, onExport, onGithub, onNetwork, notify }) {
+export function ProjectEnvironment({ project, Icon, onOpen, onShare, onClose, onAddAgent, onConfigureAgent, onRemoveAgent, onExport, onGithub, onNetwork, notify, runsOn = null, localAvailable = true, onRunsOn }) {
   const { api, view, busy, run } = useAccess(project.id, notify);
   // Publish release: the repository's own release workflow, started on GitHub from the checkout's branch.
   const [release, setRelease] = useState(null);

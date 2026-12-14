@@ -1,7 +1,8 @@
 import fs from "node:fs";
+import path from "node:path";
 import { abilitiesOf } from "../../desktop/src/main/orqestra-ai/orqestra-ai";
 import type { OfferedModel } from "../../desktop/src/main/tool-engine/router";
-import { execFile } from "./disk-quota";
+import { execFile, isMountPoint } from "./disk-quota";
 import { dockerCli } from "./docker";
 import { EgressProxy } from "./egress-proxy";
 import type { GitHubApp } from "./github-app";
@@ -9,6 +10,7 @@ import { PreviewServer } from "./preview";
 import { gatewayClient, RunTokens, StorageClient, SupabaseProjectFiles } from "./production";
 import { SupabaseQueue, type SupabaseAuth } from "./queue";
 import { RegistryMirror } from "./registry-mirror";
+import { sweepLeftovers } from "./run-box";
 import { CloudWorker } from "./worker";
 
 // The cloud worker as a service (deploy/README.md): reads its settings from the environment, starts the egress proxy,
@@ -119,6 +121,16 @@ export async function startWorker(config: WorkerConfig, log: (line: string) => v
   const previews = config.preview ? new PreviewServer(Date.now, { domain: config.preview.domain, secret: config.preview.secret }) : undefined;
   if (previews && config.preview) await previews.listen("127.0.0.1", config.preview.port);
   fs.mkdirSync(config.workRoot, { recursive: true, mode: 0o700 });
+  // What this worker left behind if it was killed before (same machine, same id): containers, networks, firewall
+  // rules and mounted run disks. The runs themselves go back to the queue when their lease runs out.
+  const docker = dockerCli();
+  const iptables = config.isolation ? (args: string[]) => execFile("iptables", args) : undefined;
+  const swept = await sweepLeftovers(docker, config.id, iptables);
+  for (const name of fs.readdirSync(config.workRoot)) {
+    const disk = path.join(config.workRoot, name, "disk");
+    if (isMountPoint(disk)) await execFile("umount", ["-l", disk]);
+  }
+  if (swept.containers || swept.networks) log(`removed what an earlier run of this worker left: ${swept.containers} containers, ${swept.networks} networks`);
 
   // One token holder per run, so a run's token is renewed rather than asked for on every call.
   const tokens = new Map<string, RunTokens>();
@@ -136,14 +148,14 @@ export async function startWorker(config: WorkerConfig, log: (line: string) => v
     id: config.id,
     queue,
     files,
-    docker: dockerCli(),
+    docker,
     egress: { proxy, port: config.egressPort },
     workRoot: config.workRoot,
     runtime: config.runtime,
     client: (run) => gatewayClient({ url: config.supabaseUrl, apiKey: config.apiKey, tokens: tokensFor(run.id) }),
     models: async (run) => gatewayModels({ url: config.supabaseUrl, apiKey: config.apiKey, token: await tokensFor(run.id).get() }),
     ...(previews ? { previews } : {}),
-    ...(mirror ? { mirror: { mirror, port: config.mirrorPort }, firewall: (args: string[]) => execFile("iptables", args), diskQuota: true } : {}),
+    ...(mirror && iptables ? { mirror: { mirror, port: config.mirrorPort }, firewall: iptables, diskQuota: true } : {}),
     ...(config.github ? { github: config.github } : {}),
     log,
   });
@@ -156,7 +168,7 @@ export async function startWorker(config: WorkerConfig, log: (line: string) => v
         const outcome = await worker.runOnce();
         if (outcome) {
           tokens.delete(outcome.runId);
-          log(`run ${outcome.runId}: ${outcome.status}`);
+          log(`run ${outcome.runId}: ${outcome.status}${outcome.status === "done" ? "" : ` (${outcome.summary.replace(/\s+/g, " ").slice(0, 300)})`}`);
           continue;
         }
       } catch (e) {

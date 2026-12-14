@@ -2,6 +2,8 @@ import http from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bridgeName, firewallRules, RunFirewall } from "./firewall";
 import { RegistryMirror, type MirrorFetch } from "./registry-mirror";
+import { sweepLeftovers } from "./run-box";
+import type { Docker } from "./docker";
 
 // The read-only package mirror with a stand-in registry (no network), and the run firewall's rules.
 
@@ -130,5 +132,55 @@ describe("the run firewall", () => {
     const bad = new RunFirewall(async (a) => { half.push(a); return { code: a[1] === "-I" && ++n === 2 ? 1 : 0, stderr: "no" }; }, "orqb-0123456789", [3128]);
     await expect(bad.apply()).rejects.toThrow(/firewall/);
     expect(half.filter((a) => a[1] === "-D")).toHaveLength(1);
+  });
+});
+
+describe("what a killed worker left behind", () => {
+  it("clears every rule for the run's bridge, also those with ports this worker does not use", async () => {
+    const b = bridgeName("run-1");
+    const other = bridgeName("run-2");
+    const rules = [
+      "-P INPUT ACCEPT",
+      `-A INPUT -i ${b} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT`,
+      `-A INPUT -i ${b} -p tcp -m tcp --dport 9999 -j ACCEPT`,
+      `-A INPUT -i ${other} -j DROP`,
+      `-A INPUT -i ${b} -j DROP`,
+      "-A INPUT -i eth0 -p tcp -m tcp --dport 22 -j ACCEPT",
+    ];
+    const deleted: string[][] = [];
+    const ipt = async (a: string[]) => {
+      if (a[1] === "-S") return { code: 0, stderr: "", stdout: rules.join("\n") };
+      deleted.push(a.slice(2));
+      return { code: 0, stderr: "" };
+    };
+    expect(await RunFirewall.clear(ipt, b)).toBe(3);
+    expect(deleted.every((d) => d[0] === "INPUT" && d[d.indexOf("-i") + 1] === b)).toBe(true);
+    expect(deleted.map((d) => d.join(" "))).toContain("INPUT -i " + b + " -p tcp -m tcp --dport 9999 -j ACCEPT");
+    // A new firewall for the run starts from nothing of the old one.
+    const order: string[] = [];
+    await new RunFirewall(async (a) => { order.push(a[1]!); return a[1] === "-S" ? { code: 0, stderr: "", stdout: rules.join("\n") } : { code: 0, stderr: "" }; }, b, [3128]).apply();
+    expect(order.indexOf("-I")).toBeGreaterThan(order.lastIndexOf("-D"));
+    await expect(RunFirewall.clear(ipt, "eth0 -j ACCEPT")).rejects.toThrow(/Invalid bridge/);
+  });
+
+  it("removes only this worker's own containers and networks, and their firewall rules", async () => {
+    const calls: string[][] = [];
+    const docker: Docker = {
+      run: async (args) => {
+        calls.push(args);
+        if (args[0] === "ps") return { code: 0, stdout: "aaaaaaaaaaaa\nbbbbbbbbbbbb\n", stderr: "" };
+        if (args[0] === "network" && args[1] === "ls") return { code: 0, stdout: "cccccccccccc\n", stderr: "" };
+        if (args[0] === "network" && args[1] === "inspect") return { code: 0, stdout: "run-1\n", stderr: "" };
+        return { code: 0, stdout: "", stderr: "" };
+      },
+      start: () => { throw new Error("not used"); },
+    };
+    const ipt: string[][] = [];
+    const swept = await sweepLeftovers(docker, "worker-7", async (a) => { ipt.push(a); return { code: 0, stderr: "", stdout: `-A INPUT -i ${bridgeName("run-1")} -j DROP` }; });
+    expect(swept).toEqual({ containers: 2, networks: 1 });
+    expect(calls.filter((c) => c[0] === "ps" || c[1] === "ls").every((c) => c.includes("label=dev.orqestra.owner=worker-7"))).toBe(true);
+    expect(calls).toContainEqual(["rm", "-f", "aaaaaaaaaaaa", "bbbbbbbbbbbb"]);
+    expect(calls).toContainEqual(["network", "rm", "cccccccccccc"]);
+    expect(ipt).toContainEqual(["-w", "-D", "INPUT", "-i", bridgeName("run-1"), "-j", "DROP"]);
   });
 });

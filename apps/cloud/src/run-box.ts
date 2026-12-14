@@ -46,6 +46,8 @@ export interface RunBoxOptions {
   // Runs iptables (as root) for the run's firewall; without it the network is internal but the worker's other ports
   // are reachable from the container (test machines only).
   firewall?: IptablesRun;
+  // The worker that made the container and network (a label), so it can remove what it left behind after a crash.
+  owner?: string;
 }
 
 // Bytes under a folder, without following links; stops counting once it is past `stopAt`.
@@ -137,7 +139,12 @@ export class RunBox implements RunEnvironment {
   async start(): Promise<void> {
     const { docker, limits } = this.o;
     if (this.user === "1000:1000" && process.getuid?.() === 0) openToContainer(this.o.folder);
-    const label = ["--label", "dev.orqestra.cloud=1", "--label", `dev.orqestra.run=${this.o.runId}`];
+    const label = ["--label", "dev.orqestra.cloud=1", "--label", `dev.orqestra.run=${this.o.runId}`,
+      ...(this.o.owner ? ["--label", `dev.orqestra.owner=${this.o.owner}`] : [])];
+    // An earlier attempt of this run on this machine, whose worker was killed, may have left its container and network:
+    // the run is this worker's now (its lease), so they go first.
+    await docker.run(["rm", "-f", this.name]);
+    await docker.run(["network", "rm", this.network]);
     const bridge = ["-o", `com.docker.network.bridge.name=${bridgeName(this.o.runId)}`];
     const net = await docker.run(["network", "create", "--internal", ...bridge, ...label, this.network]);
     if (net.code !== 0) throw new Error(`Could not create the run's network: ${net.stderr.trim()}`);
@@ -298,3 +305,21 @@ export class RunBox implements RunEnvironment {
   }
 }
 
+
+// What a worker left behind when it was killed (machine kept, worker restarted under the same id): its run containers,
+// keep running agent commands with nothing watching them, their networks, and the firewall rules for their bridges.
+// Only what carries this worker's own label is removed, so other workers on the same Docker are left alone.
+export async function sweepLeftovers(docker: Docker, owner: string, firewall?: IptablesRun): Promise<{ containers: number; networks: number }> {
+  const filter = ["--filter", `label=dev.orqestra.owner=${owner}`];
+  const ids = (r: { code: number | null; stdout: string }) => (r.code === 0 ? r.stdout.split(/\s+/).filter((v) => /^[0-9a-f]{12,64}$/.test(v)) : []);
+  const containers = ids(await docker.run(["ps", "-aq", ...filter]));
+  if (containers.length) await docker.run(["rm", "-f", ...containers]);
+  const nets = await docker.run(["network", "ls", "-q", ...filter]);
+  let networks = 0;
+  for (const id of ids(nets)) {
+    const run = (await docker.run(["network", "inspect", id, "--format", '{{index .Labels "dev.orqestra.run"}}'])).stdout.trim();
+    if ((await docker.run(["network", "rm", id])).code === 0) networks++;
+    if (firewall && RUN_ID.test(run)) await RunFirewall.clear(firewall, bridgeName(run)).catch(() => 0);
+  }
+  return { containers: containers.length, networks };
+}

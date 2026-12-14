@@ -122,7 +122,7 @@ export class CloudWorker {
     const box: RunEnvironment = o.environment
       ? o.environment({ runId: run.id, folder, limits })
       : new RunBox({ runId: run.id, folder, limits, docker: o.docker, egress: o.egress, ...(o.image ? { image: o.image } : {}), ...(o.runtime ? { runtime: o.runtime } : {}),
-        ...(o.mirror ? { mirror: o.mirror } : {}), ...(o.firewall ? { firewall: o.firewall } : {}) });
+        ...(o.mirror ? { mirror: o.mirror } : {}), ...(o.firewall ? { firewall: o.firewall } : {}), owner: o.id });
     let engine: ToolEngine | null = null;
     let lost = false;
     let stopReason: "person" | "time" | null = null;
