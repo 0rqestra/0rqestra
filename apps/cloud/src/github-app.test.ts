@@ -39,7 +39,8 @@ describe("Orqestra's GitHub App in the cloud", () => {
     expect(repoOf("https://github.com/acme/..")).toBeNull();
   });
 
-  it("gives git the token only as a header in its environment, never in an argument, and only over HTTPS", async () => {
+  // The worker runs on Linux (apps/cloud/deploy); git's null device differs on Windows.
+  it.skipIf(process.platform === "win32")("gives git the token only as a header in its environment, never in an argument, and only over HTTPS", async () => {
     const calls: { args: string[]; env: NodeJS.ProcessEnv }[] = [];
     const git: GitRun = async (args, o) => { calls.push({ args, env: o.env }); return { code: 0, output: `remote: using ${TOKEN}` }; };
     const r = await cloneRepo(TOKEN, "https://github.com/acme/padel", "/tmp/run/work/padel", git);

@@ -24,7 +24,8 @@ describe("worker settings", () => {
     expect(JSON.stringify(r)).not.toContain("short");
   });
 
-  it("reads the GitHub App key from a file", () => {
+  // The worker runs on Linux: its settings take absolute Linux paths.
+  it.skipIf(process.platform === "win32")("reads the GitHub App key from a file", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-main-"));
     const key = path.join(dir, "app.pem");
     fs.writeFileSync(key, "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n");
