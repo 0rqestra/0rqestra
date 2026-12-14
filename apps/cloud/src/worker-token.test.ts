@@ -26,7 +26,8 @@ describe("worker-token.mjs", () => {
     const r = run("--worker", "do-ams3-1", "--secret-file", "secret", "--out", "worker.jwt", "--days", "30");
     expect(r.ok).toBe(true);
     const token = fs.readFileSync(path.join(dir, "worker.jwt"), "utf8").trim();
-    expect(fs.statSync(path.join(dir, "worker.jwt")).mode & 0o777).toBe(0o600);
+    // Windows has no Unix file modes; the worker runs on Linux.
+    if (process.platform !== "win32") expect(fs.statSync(path.join(dir, "worker.jwt")).mode & 0o777).toBe(0o600);
     expect(r.out).not.toContain(token);
     expect(r.out).not.toContain(secret);
     const [h, b, sig] = token.split(".");
