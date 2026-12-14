@@ -6,12 +6,16 @@ import type { OfferedModel } from "../../desktop/src/main/tool-engine/router";
 import type { ModelClient } from "../../desktop/src/main/tool-engine/standard";
 import { findProducts } from "../../desktop/src/main/preview/products";
 import { cloudApprover } from "./approvals";
+import { LoopDisk } from "./disk-quota";
 import type { Docker } from "./docker";
 import type { EgressProxy } from "./egress-proxy";
+import { measuredUsage, type EnvironmentFactory, type RunEnvironment } from "./environment";
+import type { IptablesRun } from "./firewall";
 import { clampLimits, GITHUB_HOSTS, type CloudLimits } from "./limits";
 import type { PreviewServer } from "./preview";
 import type { ProjectFiles, Published } from "./project-files";
 import type { ClaimedRun, CloudQueue, EndStatus } from "./queue";
+import type { RegistryMirror } from "./registry-mirror";
 import { RunBox } from "./run-box";
 
 // The cloud worker: takes one run at a time from the queue and does it with the desktop app's Tool Engine, the same
@@ -40,12 +44,21 @@ export interface WorkerOptions {
   image?: string;
   // See RunBoxOptions.runtime.
   runtime?: string;
+  // Production isolation (each needs a worker that runs as root; docs/molnkorning.md): the read-only package mirror,
+  // the run's firewall, and a disk of its own per run.
+  mirror?: { mirror: RegistryMirror; port: number };
+  firewall?: IptablesRun;
+  diskQuota?: boolean | LoopDiskFactory;
+  // Another place to run commands than a Docker container on this worker (environment.ts); RunBox when unset.
+  environment?: EnvironmentFactory;
   leaseSeconds?: number;
   heartbeatMs?: number;
   approvalWaitMs?: number;
   approvalPollMs?: number;
   log?: (line: string) => void;
 }
+
+export type LoopDiskFactory = (root: string, sizeMb: number) => LoopDisk;
 
 export interface RunOutcome {
   runId: string;
@@ -56,12 +69,14 @@ export interface RunOutcome {
   resumed: boolean;
 }
 
-// What the worker keeps in the queue's journal column: the engine's journal and the attempt whose checkpoint matches it.
-export function savedJournal(raw: unknown): { attempt: number; journal: RunJournal } | null {
+// What the worker keeps in the queue's journal column: the engine's journal, the attempt whose checkpoint matches it,
+// and that checkpoint's digest (project-files.ts), so a checkpoint changed in storage is never resumed from.
+export function savedJournal(raw: unknown): { attempt: number; journal: RunJournal; checkpoint: string | null } | null {
   if (!raw || typeof raw !== "object") return null;
-  const r = raw as { attempt?: unknown; journal?: unknown };
+  const r = raw as { attempt?: unknown; journal?: unknown; checkpoint?: unknown };
   const journal = parseJournal(r.journal);
-  return journal && typeof r.attempt === "number" && Number.isInteger(r.attempt) && r.attempt >= 1 ? { attempt: r.attempt, journal } : null;
+  const checkpoint = typeof r.checkpoint === "string" && /^[0-9a-f]{64}$/.test(r.checkpoint) ? r.checkpoint : null;
+  return journal && typeof r.attempt === "number" && Number.isInteger(r.attempt) && r.attempt >= 1 ? { attempt: r.attempt, journal, checkpoint } : null;
 }
 
 export class CloudWorker {
@@ -79,17 +94,31 @@ export class CloudWorker {
     const log = o.log ?? (() => {});
     const limits = { ...clampLimits(run.limits), budgetMicros: Math.min(clampLimits(run.limits).budgetMicros, run.budgetMicros) };
     const root = path.join(o.workRoot, run.id);
-    const folder = path.join(root, "work");
+    const started = Date.now();
+    await new LoopDisk(root, limits.diskMb).destroy().catch(() => {});
     fs.rmSync(root, { recursive: true, force: true });
-    fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
-    // A run tried before goes on from its journal and the checkpoint saved with it; otherwise it starts from the
-    // project.
+    fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+    // A disk of its own when the worker can make one; otherwise the folder on the worker's disk, watched.
+    let disk: LoopDisk | null = null;
+    let folder = path.join(root, "work");
+    if (o.diskQuota) {
+      disk = typeof o.diskQuota === "function" ? o.diskQuota(root, limits.diskMb) : new LoopDisk(root, limits.diskMb);
+      const uid = process.getuid?.() ?? 1000;
+      folder = await disk.create(uid === 0 ? { uid: 1000, gid: 1000 } : { uid, gid: process.getgid?.() ?? 1000 });
+    } else fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+    // A run tried before goes on from its journal and the checkpoint saved with it (when the checkpoint is exactly
+    // what the journal says); otherwise it starts again from the project, without the journal.
     const saved = savedJournal(run.journal);
-    const journal = run.attempt > 1 && saved ? saved.journal : null;
-    const resumed = Boolean(journal && saved && (await o.files.restore(run.id, saved.attempt, folder)));
+    const restored = Boolean(run.attempt > 1 && saved && (await o.files.restore(run.id, saved.attempt, folder, saved.checkpoint ?? undefined)));
+    const resumed = restored;
+    const journal = resumed ? saved!.journal : null;
     if (!resumed) await o.files.pull(run.userId, run.projectId, folder, run.id);
     o.egress.proxy.open(run.id, limits.egressBytes);
-    const box = new RunBox({ runId: run.id, folder, limits, docker: o.docker, egress: o.egress, ...(o.image ? { image: o.image } : {}), ...(o.runtime ? { runtime: o.runtime } : {}) });
+    o.mirror?.mirror.open(run.id, (n) => o.egress.proxy.spend(run.id, n));
+    const box: RunEnvironment = o.environment
+      ? o.environment({ runId: run.id, folder, limits })
+      : new RunBox({ runId: run.id, folder, limits, docker: o.docker, egress: o.egress, ...(o.image ? { image: o.image } : {}), ...(o.runtime ? { runtime: o.runtime } : {}),
+        ...(o.mirror ? { mirror: o.mirror } : {}), ...(o.firewall ? { firewall: o.firewall } : {}) });
     let engine: ToolEngine | null = null;
     let lost = false;
     let stopReason: "person" | "time" | null = null;
@@ -121,8 +150,8 @@ export class CloudWorker {
         // The files first, then the journal: a journal never says more happened than the checkpoint holds.
         save: async (j: RunJournal) => {
           if (lost) return;
-          await o.files.checkpoint(run.id, run.attempt, folder);
-          if (!(await o.queue.save(run.id, o.id, { attempt: run.attempt, journal: j }))) { lost = true; engine?.stop(); }
+          const checkpoint = await o.files.checkpoint(run.id, run.attempt, folder);
+          if (!(await o.queue.save(run.id, o.id, { attempt: run.attempt, journal: j, checkpoint }))) { lost = true; engine?.stop(); }
         },
       };
       engine = new ToolEngine({
@@ -157,15 +186,23 @@ export class CloudWorker {
     // The container is stopped before anything is read from the folder: nothing in it can change the files while
     // they are published.
     const appAddress = box.ip;
+    const used = await box.usage().catch(() => ({ cpuSeconds: null, memoryPeakBytes: null }));
     await box.stop().catch(() => {});
-    const egress = o.egress.proxy.run(run.id)?.log ?? [];
+    const egressRun = o.egress.proxy.run(run.id);
+    const egress = [...(egressRun?.log ?? []), ...(o.mirror?.mirror.log(run.id) ?? []).map((m) => ({ at: m.at, host: "package-mirror", port: 0, outcome: m.status < 400 ? "allowed" : "refused", bytes: m.bytes, path: m.path }))];
+    const networkBytes = Math.max(0, limits.egressBytes - (egressRun?.bytesLeft ?? limits.egressBytes));
     o.egress.proxy.end(run.id);
+    o.mirror?.mirror.end(run.id);
     if (appAddress) o.previews?.revokeHost(appAddress);
     await Promise.all(events);
 
+    const cleanUp = async () => {
+      await disk?.destroy().catch(() => {});
+      fs.rmSync(root, { recursive: true, force: true });
+    };
     if (lost) {
       // Another worker has the run now (or will): leave the checkpoint for it, publish nothing.
-      fs.rmSync(root, { recursive: true, force: true });
+      await cleanUp();
       return { runId: run.id, status: "stopped", summary: "This worker lost the run.", published: null, previews: [], resumed };
     }
     let status: EndStatus = result?.status ?? "failed";
@@ -190,9 +227,13 @@ export class CloudWorker {
       }
     }
     const usage = result ? { totals: result.totals, perAgent: result.usage.map((u) => ({ agent: u.agentName, model: u.model, turns: u.turns, chargedMicros: u.chargedMicros })) } : null;
-    await o.queue.finish(run.id, o.id, status, summary, { files: result?.files ?? [], published, previews, usage, egress: egress.slice(-50), attempt: run.attempt });
+    const measured = measuredUsage(used, limits, Date.now() - started, networkBytes);
+    await o.queue.finish(run.id, o.id, status, summary, { files: result?.files ?? [], published, previews, usage, egress: egress.slice(-50), attempt: run.attempt, measured });
     await o.files.dropCheckpoint(run.id);
+    // The preview copy stays (it is outside the run's disk); everything else of the run goes.
+    await disk?.destroy().catch(() => {});
     fs.rmSync(folder, { recursive: true, force: true });
+    if (disk) fs.rmSync(disk.mountPoint, { recursive: true, force: true });
     return { runId: run.id, status, summary, published, previews, resumed };
   }
 }

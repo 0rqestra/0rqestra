@@ -4,13 +4,14 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { OfferedModel } from "../../desktop/src/main/tool-engine/router";
 import type { EngineMessage, ModelClient, ModelTurn, ToolCall, TurnRequest } from "../../desktop/src/main/tool-engine/standard";
+import { execFile } from "./disk-quota";
 import { dockerCli, type Docker } from "./docker";
 import { fakeDocker } from "./fake-docker";
 import { EgressProxy } from "./egress-proxy";
 import { PreviewServer } from "./preview";
 import { LocalProjectFiles } from "./project-files";
 import { MemoryQueue } from "./queue";
-import { CloudWorker } from "./worker";
+import { CloudWorker, savedJournal } from "./worker";
 
 // A whole cloud run with a scripted AI in place of a real model: no AI company is called and nothing costs money.
 // Several agents work in one container, a test suite runs there, a question goes to the person, the result lands in
@@ -18,6 +19,8 @@ import { CloudWorker } from "./worker";
 // journal. With ORQ_CLOUD_DOCKER=1 the container is a real Docker container; otherwise a stand-in runs the commands
 // on this machine (fake-docker.ts), so the worker's logic is tested everywhere and the isolation where Docker is.
 const real = process.env.ORQ_CLOUD_DOCKER === "1";
+// As in production (a worker that runs as root): the run's own disk and its firewall. ORQ_CLOUD_ROOT=1 with Docker.
+const production = real && process.env.ORQ_CLOUD_ROOT === "1";
 const ABLE = { tools: true, vision: true, pdf: true, reasoning: true };
 const MODELS: OfferedModel[] = [
   { id: "claude-opus-x", abilities: ABLE, outputPrice: 75 },
@@ -72,7 +75,9 @@ describe.skipIf(process.platform !== "linux")(`the cloud worker (${real ? "real 
     const files = new LocalProjectFiles(path.join(root, "store"));
     const workRoot = path.join(root, `work-${id}`);
     const docker: Docker = real ? dockerCli() : fakeDocker((c) => path.join(workRoot, c.replace(/^orq-run-/, ""), "work"));
-    const worker = new CloudWorker({ id, queue, files, docker, egress: { proxy, port }, workRoot, client, models: async () => MODELS, previews, heartbeatMs: 200, approvalPollMs: 50, approvalWaitMs: 20_000 });
+    const worker = new CloudWorker({ id, queue, files, docker, egress: { proxy, port }, workRoot, client, models: async () => MODELS, previews, heartbeatMs: 200, approvalPollMs: 50, approvalWaitMs: 20_000,
+      ...(process.env.ORQ_CLOUD_RUNTIME ? { runtime: process.env.ORQ_CLOUD_RUNTIME } : {}),
+      ...(production ? { diskQuota: true, firewall: (a: string[]) => execFile("iptables", a) } : {}) });
     return { worker, files };
   };
   const project = (p: string) => path.join(root, "store", "users", USER, "projects", p);
@@ -131,8 +136,11 @@ describe.skipIf(process.platform !== "linux")(`the cloud worker (${real ? "real 
     const agents = queue.events.filter((e) => e.run === runId && e.kind === "agent").map((e) => (e.data as { name: string }).name);
     expect(new Set(agents)).toEqual(new Set(["Lead", "Builder 1", "Designer 2"]));
     expect(queue.runs.get(runId)).toMatchObject({ status: "done" });
-    const result = queue.runs.get(runId)!.result as { usage: { totals: { chargedMicros: number } } };
+    const result = queue.runs.get(runId)!.result as { usage: { totals: { chargedMicros: number } }; measured: Record<string, number> };
     expect(result.usage.totals.chargedMicros).toBe(12 * 2000);
+    // What the cost line is made of (cloud_run_finish): CPU used, memory and disk held for the run's time, network.
+    expect(result.measured).toMatchObject({ cpu_seconds: expect.any(Number), memory_gb_seconds: expect.any(Number), storage_gb_hours: expect.any(Number), network_bytes: expect.any(Number) });
+    expect(result.measured.wall_seconds).toBeGreaterThanOrEqual(0);
     // The preview shows the page, and nothing outside it.
     const page = out.previews.find((p) => p.kind === "web")!;
     const res = await fetch(`http://127.0.0.1:${previewPort}/p/${page.token}/${page.entry}`);
@@ -182,9 +190,14 @@ describe.skipIf(process.platform !== "linux")(`the cloud worker (${real ? "real 
     expect(lastTool(seen[1]!)!.content).toContain("a");
     expect(fs.readFileSync(path.join(project("resume"), "a.txt"), "utf8")).toBe("a");
     expect(fs.readFileSync(path.join(project("resume"), "b.txt"), "utf8")).toBe("b");
-    expect(fs.readFileSync(path.join(project("resume"), "log.txt"), "utf8")).toBe("once\n");
-    // What the lost worker did after it lost the run is not in the project.
+    // The command's file is there only if the checkpoint the journal names holds it (the checkpoint is taken while
+    // the next step may already run), and never twice.
+    const log = path.join(project("resume"), "log.txt");
+    if (fs.existsSync(log)) expect(fs.readFileSync(log, "utf8")).toBe("once\n");
+    // What the lost worker did after it lost the run is not in the project: its later checkpoints are not the one
+    // the journal in the queue names, so they are never resumed from.
     expect(fs.existsSync(path.join(project("resume"), "late.txt"))).toBe(false);
+    expect(savedJournal(queue.runs.get(runId)!.journal)!.checkpoint).toMatch(/^[0-9a-f]{64}$/);
     expect(queue.runs.get(runId)).toMatchObject({ status: "done" });
   }, 180_000);
 });

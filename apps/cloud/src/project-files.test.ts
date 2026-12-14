@@ -78,6 +78,32 @@ describe.skipIf(process.platform === "win32")("saving a run's work to the projec
     await expect(files.checkpoint("../x", 1, work)).rejects.toThrow(/Invalid run/);
     await expect(files.pull(USER, "../p", work, "r2")).rejects.toThrow(/Invalid project/);
   });
+
+  it("restores exactly the checkpoint the journal names, and nothing that was changed or written after it", async () => {
+    const files = new LocalProjectFiles(path.join(root, "store2"));
+    const work = path.join(root, "work2");
+    write(work, "a.txt", "first");
+    const digest = await files.checkpoint("r3", 1, work);
+    // A worker that lost the run goes on: a later checkpoint never changes the one the journal names.
+    write(work, "a.txt", "later");
+    write(work, "late.txt", "x");
+    const later = await files.checkpoint("r3", 1, work);
+    expect(later).not.toBe(digest);
+    const back = path.join(root, "back3");
+    expect(await files.restore("r3", 1, back, digest)).toBe(true);
+    expect(fs.readdirSync(back)).toEqual(["a.txt"]);
+    expect(fs.readFileSync(path.join(back, "a.txt"), "utf8")).toBe("first");
+    // A file changed in storage, a manifest changed in storage, or a digest nobody made: nothing is restored.
+    const store = path.join(root, "store2", "runs", "r3");
+    const blob = fs.readdirSync(path.join(store, "blobs")).find((b) => fs.readFileSync(path.join(store, "blobs", b), "utf8") === "first")!;
+    fs.writeFileSync(path.join(store, "blobs", blob), "tampered");
+    const bad = path.join(root, "back4");
+    expect(await files.restore("r3", 1, bad, digest)).toBe(false);
+    expect(fs.readdirSync(bad)).toEqual([]);
+    fs.writeFileSync(path.join(store, "manifests", `${later}.json`), JSON.stringify([["../../etc/x", "0".repeat(64)]]));
+    expect(await files.restore("r3", 1, path.join(root, "back5"), later)).toBe(false);
+    expect(await files.restore("r3", 1, path.join(root, "back6"), "f".repeat(64))).toBe(false);
+  });
 });
 
 describe("questions to the person in a cloud run", () => {

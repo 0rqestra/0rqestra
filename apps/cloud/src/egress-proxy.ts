@@ -116,6 +116,14 @@ export class EgressProxy {
     this.passes.delete(id);
   }
 
+  // Bytes moved for the run by something else (the package mirror): false once the run's limit is used up.
+  spend(runId: string, bytes: number): boolean {
+    const run = this.runs.get(runId);
+    if (!run) return false;
+    run.bytesLeft -= bytes;
+    return run.bytesLeft >= 0;
+  }
+
   run(runId: string): EgressRun | undefined {
     return this.runs.get(runId);
   }
