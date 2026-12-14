@@ -26,6 +26,7 @@ import { chooseLead, readLead, type Lead, type LeadDecision } from "./lead";
 import type { Advisor } from "./orqestra-ai/complexity-advisor";
 import { DETAIL_OPEN, detailFor, detailRequest, parseCoordination, type Coordination } from "./manager-context";
 import { ASK_ANYTHING_BLOCKER, canCoordinateOnly, CoordinatorFilter, directSpecialists, isSpecialistWork, isTeamConfigured, KIMI_BLOCKER, NO_SPECIALIST_BLOCKER, withoutSpecialistOutput, type DirectSpecialist } from "./manager-role";
+import { gitSettingsProblemSync, SAFE_GIT_ARGS, safeGitEnv } from "./git-safety";
 
 // The chat between the window and the provider tools, free of Electron so it is unit-tested.
 // Everything that arrives from the window is validated here before any tool is started.
@@ -1101,7 +1102,11 @@ export function addUsage(a: Usage | null, b: Usage | null): Usage | null {
 // reply. Nothing when the folder is not a git checkout or nothing is changed.
 export async function changedFiles(folder: string): Promise<string | null> {
   const out = await new Promise<string>((resolve) => {
-    execFile("git", ["-C", folder, "status", "--porcelain", "--untracked-files=all"], { timeout: 15_000, maxBuffer: 1_000_000, windowsHide: true, env: providerEnv(process.env) }, (error, stdout) => resolve(error ? "" : String(stdout)));
+    // Agents may have written this folder's .git: git runs without hooks or fsmonitor, and not at all when the
+    // repository's own settings could start a program (git-safety.ts).
+    const env = safeGitEnv(providerEnv(process.env));
+    if (gitSettingsProblemSync(folder, env)) return resolve("");
+    execFile("git", [...SAFE_GIT_ARGS, "-C", folder, "status", "--porcelain", "--untracked-files=all"], { timeout: 15_000, maxBuffer: 1_000_000, windowsHide: true, env }, (error, stdout) => resolve(error ? "" : String(stdout)));
   });
   const lines = out.split(/\r?\n/).filter((l) => l.trim()).map((l) => ({ code: l.slice(0, 2).trim(), file: l.slice(3).replace(/^"|"$/g, "") }));
   if (!lines.length) return null;

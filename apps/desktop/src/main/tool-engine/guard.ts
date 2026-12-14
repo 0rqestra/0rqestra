@@ -20,6 +20,71 @@ export function isSecretPath(rel: string): boolean {
   return SECRET_NAME.test(name) && !SAFE_ENV.test(name);
 }
 
+// Files and folders at the top of a project that configure the person's own tools: Claude Code, Codex, agy and Gemini,
+// Cursor, VS Code, dev containers, direnv. Several of them can make that tool start a program (hooks, MCP servers,
+// tasks run when a folder opens, an .envrc run on cd), on this computer and outside any sandbox. Agents do not change
+// them: the file tools refuse, a sandboxed command's changes to them are put back (protectedSnapshot), and a cloud run
+// never publishes them.
+export const TOOL_CONFIG = [".claude", ".mcp.json", ".codex", ".gemini", ".agent", ".agents", ".cursor", ".vscode", ".idea", ".devcontainer", ".envrc"];
+
+export function isToolConfigPath(rel: string): boolean {
+  const first = rel.replace(/\\/g, "/").split("/")[0]!.toLowerCase();
+  return TOOL_CONFIG.includes(first);
+}
+
+// What the tool-config entries at the top of `root` hold now, to put back after a command. Links are kept as links.
+export type ProtectedSnapshot = Map<string, Buffer | { link: string } | "dir">;
+
+const SNAPSHOT_LIMIT = 8 * 1024 * 1024;
+
+export function protectedSnapshot(root: string): ProtectedSnapshot {
+  const out: ProtectedSnapshot = new Map();
+  let bytes = 0;
+  const walk = (rel: string, depth: number) => {
+    const full = path.join(root, ...rel.split("/"));
+    let st: fs.Stats;
+    try { st = fs.lstatSync(full); } catch { return; }
+    if (st.isSymbolicLink()) { out.set(rel, { link: fs.readlinkSync(full) }); return; }
+    if (st.isDirectory()) {
+      out.set(rel, "dir");
+      if (depth > 6) return;
+      for (const name of fs.readdirSync(full)) walk(`${rel}/${name}`, depth + 1);
+      return;
+    }
+    if (st.isFile() && bytes + st.size <= SNAPSHOT_LIMIT) {
+      bytes += st.size;
+      out.set(rel, fs.readFileSync(full));
+    }
+  };
+  for (const name of fs.readdirSync(root)) if (TOOL_CONFIG.includes(name.toLowerCase())) walk(name, 0);
+  return out;
+}
+
+// Puts the tool-config entries back as they were in `before`; returns what was changed (empty when nothing).
+export function restoreProtected(root: string, before: ProtectedSnapshot): string[] {
+  const after = protectedSnapshot(root);
+  const same = (a: ProtectedSnapshot extends Map<string, infer V> ? V : never, b: typeof a) =>
+    a === b || (Buffer.isBuffer(a) && Buffer.isBuffer(b) && a.equals(b)) || (typeof a === "object" && typeof b === "object" && !Buffer.isBuffer(a) && !Buffer.isBuffer(b) && a.link === b.link);
+  const changed = new Set<string>();
+  for (const [rel, now] of after) if (!before.has(rel) || !same(before.get(rel)!, now)) changed.add(rel);
+  for (const rel of before.keys()) if (!after.has(rel)) changed.add(rel);
+  if (!changed.size) return [];
+  // Remove what is new or different (deepest first), then write back what was there.
+  for (const rel of [...changed].sort((a, b) => b.length - a.length)) {
+    const full = path.join(root, ...rel.split("/"));
+    const was = before.get(rel);
+    if (was === "dir" && after.get(rel) === "dir") continue;
+    fs.rmSync(full, { recursive: true, force: true });
+  }
+  for (const [rel, was] of [...before].sort((a, b) => a[0].length - b[0].length)) {
+    const full = path.join(root, ...rel.split("/"));
+    if (was === "dir") fs.mkdirSync(full, { recursive: true });
+    else if (Buffer.isBuffer(was)) { if (changed.has(rel)) fs.writeFileSync(full, was); }
+    else if (changed.has(rel)) fs.symlinkSync(was.link, full);
+  }
+  return [...changed].sort();
+}
+
 export class GuardError extends Error {}
 
 export class WorkspaceGuard {
@@ -77,6 +142,7 @@ export class WorkspaceGuard {
     if (!rel) throw new GuardError("Name a file, not the folder itself.");
     if (isSecretPath(rel)) throw new GuardError(`${rel} may hold secrets, so agents do not write it. Ask the person to do it.`);
     if (rel.split("/")[0] === ".git") throw new GuardError("Use the git tool for .git.");
+    if (isToolConfigPath(rel)) throw new GuardError(`${rel.split("/")[0]} configures the person's own tools (it can make them run programs on this computer), so agents do not change it. Ask the person.`);
     let current = this.root;
     for (const part of rel.split("/")) {
       current = path.join(current, part);

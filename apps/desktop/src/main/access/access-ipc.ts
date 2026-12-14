@@ -15,6 +15,7 @@ import { reposFolder, reposFolderFile } from "../github/repos-folder";
 import { addKnownFolders, folderChoices } from "../folders/folders-ipc";
 import { repoOf } from "../folders/local-folders";
 import { workspaceDir, workspaces } from "../workspace";
+import { commandSandbox } from "../tool-engine/command-sandbox";
 
 // Electron wiring for Project → Computer access. Requests come only from the app's window, and the
 // window never sends a path: a folder is granted only after the user chose it in the app's folder
@@ -39,6 +40,7 @@ export function registerAccessIpc(
     checkoutFor: (projectId) => teams.linkFor(projectId)?.path ?? null,
     onChanges: (projectId) => send("access:event", { projectId, kind: "changes" }),
     git: gitRunner(path.join(base(), "git-no-hooks")),
+    sandbox: commandSandbox,
   });
   addKnownFolders(() => service.store.allFolderPaths());
   useAccess(service);

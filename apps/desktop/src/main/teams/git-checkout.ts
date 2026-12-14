@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import type { RemoteInfo } from "./repo-identity";
+import { gitSettingsProblemSync, readsRepoSettings, SAFE_GIT_ARGS, safeGitEnv } from "../git-safety";
 
 // Reads what Teams needs from a local checkout with plain Git commands that only read configuration:
 // the top folder, the current branch, and the remotes. Nothing is fetched, changed or checked out.
@@ -18,7 +19,10 @@ export type CheckoutRead = { ok: true; facts: CheckoutFacts } | { ok: false; pro
 export function gitRunner(env: () => NodeJS.ProcessEnv): GitRunner {
   return (cwd, args) =>
     new Promise((resolve) => {
-      execFile("git", ["-C", cwd, ...args], { env: { ...env(), GIT_TERMINAL_PROMPT: "0" }, windowsHide: true, timeout: 15_000, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
+      const gitEnv = safeGitEnv(env());
+      const refused = readsRepoSettings(args) ? gitSettingsProblemSync(cwd, gitEnv) : null;
+      if (refused) return resolve({ ok: false, error: refused, missingGit: false });
+      execFile("git", [...SAFE_GIT_ARGS, "-C", cwd, ...args], { env: gitEnv, windowsHide: true, timeout: 15_000, maxBuffer: 1024 * 1024 }, (error, stdout, stderr) => {
         if (!error) return resolve({ ok: true, stdout: String(stdout) });
         const code = (error as NodeJS.ErrnoException).code;
         resolve({ ok: false, error: String(stderr || error.message).trim(), missingGit: code === "ENOENT" });

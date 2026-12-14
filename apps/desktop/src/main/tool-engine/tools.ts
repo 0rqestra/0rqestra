@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { GITHUB_REFUSAL } from "../github/agent-guard";
+import { parseSettings, repoSettingProblem, SAFE_GIT_ARGS } from "../git-safety";
 import path from "node:path";
 import { hashOf, type WorkAreas } from "./areas";
 import { GuardError, isSecretPath, SKIP_DIRS, type WorkspaceGuard } from "./guard";
@@ -153,6 +154,30 @@ async function commandProblem(ctx: ToolContext, command: string, install: boolea
     : { kind: "command" as const, title: `${ctx.agentName} wants to run a command that reaches outside the project folder` };
   const ok = await ctx.approve({ kind: why.kind, agent: ctx.agentName, title: why.title, detail: command });
   return ok ? null : "The person did not approve this command. Do the work without it, or explain in finish why it is needed.";
+}
+
+// Before git (or gh) runs in the project: the repository must be the project folder's own (not a folder above it, and
+// with its git folder inside the project, not a link to another repository on this computer), and its own settings
+// must not be able to start a program (git-safety.ts). Agents can write .git; this keeps git from becoming their way
+// out of the sandbox. `needRepo`: a folder that is not a repository yet is refused (true) or left to git (false).
+async function repositoryProblem(ctx: ToolContext, needRepo: boolean): Promise<string | null> {
+  const opts = { cwd: ctx.guard.root, timeoutMs: 30_000, signal: ctx.signal };
+  const where = await ctx.run("git", { ...opts, args: [...SAFE_GIT_ARGS, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir", "--show-prefix"] });
+  if (where.code === 0) {
+    const lines = where.output.replace(/\r/g, "").split("\n");
+    const [top, dir, common] = lines.map((l) => l.trim().replace(/\\/g, "/"));
+    const prefix = lines[3]?.trim() ?? "";
+    const inside = (p: string | undefined) => Boolean(top && p && (p === `${top}/.git` || p.startsWith(`${top}/.git/`)));
+    if (prefix !== "" || !inside(dir) || !inside(common)) {
+      return "git here would work on a repository outside this project (a folder above it, a worktree or a link to another repository). Agents only use git on a repository inside the project.";
+    }
+  } else if (needRepo && where.code !== null && !/not a git repository/i.test(where.output)) {
+    return "git could not read this folder's repository.";
+  }
+  const settings = await ctx.run("git", { ...opts, args: [...SAFE_GIT_ARGS, "config", "--list", "-z", "--show-scope", "--includes"] });
+  if (settings.code === null) return null;
+  if (settings.code !== 0) return "git's settings in this folder could not be read, so git is not run here.";
+  return repoSettingProblem(parseSettings(settings.output));
 }
 
 function runResult(command: string, r: { code: number | null; output: string; ended: string | null; ms: number }): string {
@@ -380,8 +405,11 @@ export const TOOLS: Tool[] = [
         argv = ["switch", "-c", branch];
       } else if (action === "push") return { content: GITHUB_REFUSAL };
       else return { content: "Unknown git action." };
+      if (action === "diff") argv.splice(1, 0, "--no-ext-diff", "--no-textconv");
+      const refused = await repositoryProblem(ctx, action !== "init");
+      if (refused) return { content: refused };
       ctx.step(`› Ran ${code(`git ${argv.join(" ")}`)}`);
-      const r = await ctx.run("git", { args: argv, cwd: ctx.guard.root, timeoutMs: 120_000, signal: ctx.signal });
+      const r = await ctx.run("git", { args: [...SAFE_GIT_ARGS, ...argv], cwd: ctx.guard.root, timeoutMs: 120_000, signal: ctx.signal });
       return { content: runResult(`git ${argv.join(" ")}`, r).slice(0, 30_000) };
     },
   },
@@ -397,6 +425,9 @@ export const TOOLS: Tool[] = [
         argv = action === "pr_view" ? ["pr", "view", n] : action === "pr_checks" ? ["pr", "checks", n] : ["issue", "view", n];
       } else if (action === "pr_create") return { content: GITHUB_REFUSAL };
       else return { content: "Unknown GitHub action." };
+      // gh runs on this computer with the person's sign-in, and runs git in the folder: the same check as git.
+      const refused = await repositoryProblem(ctx, false);
+      if (refused) return { content: refused };
       ctx.step(`› Ran ${code(`gh ${argv.slice(0, 3).join(" ")}`)}`);
       const r = await ctx.run("gh", { args: argv, cwd: ctx.guard.root, timeoutMs: 120_000, signal: ctx.signal });
       return { content: runResult(`gh ${argv.slice(0, 3).join(" ")}`, r).slice(0, 30_000) };
