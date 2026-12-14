@@ -751,6 +751,7 @@ export class OrqestraAI {
 export function withOrqestraAI(connections: ConnectionAdapters, ai: OrqestraAI): ConnectionAdapters {
   const adapter = ai.adapter();
   return {
+    billing: (id) => connections.billing?.(id) ?? "api",
     adapter: (id) => (id === ORQESTRA_AI_ID ? adapter : connections.adapter(id)),
     statuses: async () => {
       await ai.refresh();

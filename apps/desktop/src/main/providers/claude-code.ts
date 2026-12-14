@@ -196,6 +196,8 @@ export function workPrompt(history: ChatTurn[], text: string, memory: string[], 
 // session window and the weekly one, as a fraction used. Newer versions list every window, older ones
 // only the window that limits right now. Unknown shapes give nothing rather than a wrong number.
 const CLAUDE_WINDOWS: Record<string, { label: string; minutes: number }> = {
+  seven_day_opus: { label: "7-day Opus limit", minutes: 7 * 1440 },
+  seven_day_sonnet: { label: "7-day Sonnet limit", minutes: 7 * 1440 },
   five_hour: { label: "5-hour limit", minutes: 300 },
   seven_day: { label: "7-day limit", minutes: 7 * 1440 },
 };
@@ -208,7 +210,7 @@ export function limitsFromClaude(info: unknown, known: Map<string, RateLimit> = 
     const v = raw as { utilization?: unknown; resetsAt?: unknown } | null;
     if (!w || !v || typeof v.utilization !== "number" || !Number.isFinite(v.utilization) || v.utilization < 0) return;
     const usedPercent = v.utilization > 5 ? v.utilization : v.utilization * 100;
-    next.set(kind, { label: w.label, usedPercent: Math.round(usedPercent * 10) / 10, windowMinutes: w.minutes, resetsAt: typeof v.resetsAt === "number" ? v.resetsAt : null });
+    next.set(kind, { ...(kind === "seven_day_opus" ? {model:"opus"} : kind === "seven_day_sonnet" ? {model:"sonnet"} : {}), label: w.label, usedPercent: Math.round(usedPercent * 10) / 10, windowMinutes: w.minutes, resetsAt: typeof v.resetsAt === "number" ? v.resetsAt : null });
   };
   const i = info as Record<string, unknown>;
   // unifiedWindows: every window at once (current Claude Code), read from the subscription's own headers.
@@ -470,8 +472,8 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
           const message = typeof event.result === "string" && event.result ? event.result : `Claude Code ended with ${String(event.subtype)}.`;
           const limit = /limit|quota|usage/i.test(message);
           // The window that is used up says when it resets (rate_limit_event), if Claude Code sent one.
-          const full = [...windows.values()].filter((w) => w.usedPercent >= 100 && typeof w.resetsAt === "number").sort((a, b) => (b.resetsAt ?? 0) - (a.resetsAt ?? 0))[0];
-          return finish({ type: "failed", reason: limit ? "usage_limit" : "provider_error", message, text, ...(limit && full ? { resetsAt: full.resetsAt ?? null } : {}) });
+          const full = [...windows.values()].filter((w) => w.usedPercent >= 100 && (!w.model || !request.model || request.model === w.model)).sort((a, b) => Number(Boolean(a.model)) - Number(Boolean(b.model)) || (b.resetsAt ?? 0) - (a.resetsAt ?? 0))[0];
+          return finish({ type: "failed", reason: limit ? "usage_limit" : "provider_error", message, text, ...(limit && full ? { resetsAt: full.resetsAt ?? null, ...(full.model ? {limitModel: full.model} : {}) } : {}) });
         }
         const answer = text || (typeof event.result === "string" ? event.result : "");
         finish({ type: "completed", text: answer, usage: claudeUsage(event), limits: [...windows.values()] });

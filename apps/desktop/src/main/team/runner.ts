@@ -1,3 +1,4 @@
+import { sharedLimits } from "../providers/limits-store";
 import { chainInOrder, chooseMode, type ModeChoice, type ModeDecision } from "./team-mode";
 import { createHash, randomUUID } from "node:crypto";
 import { availableChecks, errorsIn, isCheckId, type CheckId, type CheckOutcome, type CheckRunner } from "./project-checks";
@@ -514,7 +515,7 @@ export class TeamRun {
       this.status.set(t.id, status);
       this.cause.set(t.id, status === "stopped" ? "halted" : "own");
       const out = r.outputs[t.id];
-      if (out && (status === "done" || status === "unverified")) this.outputs.set(t.id, out);
+      if (out && (status === "done" || status === "unverified" || r.tasks[t.id]?.pendingReview)) this.outputs.set(t.id, out);
       const cp = r.tasks[t.id];
       if (cp) this.checkpoints.set(t.id, cp);
       if (cp && status !== "done" && status !== "unverified") {
@@ -624,7 +625,7 @@ export class TeamRun {
     // A decision point (orchestration.ts): only for a task's own blocker the rules cannot settle, once per fingerprint.
     // Everything else (queue, dependency, retry, backup, a changed file) is routine and never reaches the Manager.
     if (["done", "unverified", "failed", "blocked"].includes(status)) this.publishResult(task, status, note, reason);
-    const decision = reason && cause === "own" && (status === "blocked" || status === "failed") ? decisionFor(task, reason, this.waitingFor(task.id), reason.kind === "agent_missing" ? teamSignature(this.team()) : "", this.triedFor(task, reason)) : null;
+    const decision = reason && reason.kind !== "usage_limit" && cause === "own" && (status === "blocked" || status === "failed") ? decisionFor(task, reason, this.waitingFor(task.id), reason.kind === "agent_missing" ? teamSignature(this.team()) : "", this.triedFor(task, reason)) : null;
     if (decision) {
       if (this.decisions.raise(decision)) this.o.emit({ type: "decision", decision });
     } else this.decisions.settle(task.id);
@@ -886,14 +887,14 @@ The user answered: ${q.answer}`);
     const stable = typeof input === "string" ? "" : input.stable;
     let prompt = typeof input === "string" ? input : input.text;
     // The task's model when the Manager chose one and this agent's tool offers it; else the agent's own.
-    const managerChose = Boolean(meta.model && agent.models?.includes(meta.model));
+    const managerChose = Boolean(meta.model && this.allowed(agent.tool, meta.model) && agent.models?.includes(meta.model));
     let model = managerChose ? meta.model! : agent.model;
     let effort = agent.effort;
     // Routing fills in where the agent runs on its AI's default model (a model set by the person always wins).
     const planTask = this.o.plan.tasks.find((t) => t.id === meta.taskId);
     const task = this.o.routing && !managerChose && (!agent.model || agent.model === "default" || agent.model === "auto") ? planTask : undefined;
     if (task && this.o.routing) {
-      const offered = this.o.toolModels?.[agent.tool] ?? [];
+      const offered = (this.o.toolModels?.[agent.tool] ?? []).filter(m => this.allowed(agent.tool, m.id));
       const retryLevel = Math.max(0, meta.attempt - 1);
       const need = routingNeed(this.o.routing, task, meta.kind, retryLevel);
       const routeSignals: RoutingTask = { surface: "team", text: [task.title, task.goal, ...task.deliverables, ...(task.handoff?.acceptance ?? []), task.handoff?.verify].filter(Boolean).join("\n"), role: task.role, deliverables: task.deliverables.length, dependencies: task.dependsOn.length, acceptanceChecks: task.handoff?.acceptance.length ?? 0, review: meta.kind === "review", discovery: Boolean(task.discovery), panel: Boolean(task.panel), retryLevel };
@@ -929,6 +930,10 @@ The user answered: ${q.answer}`);
     // whole prompt as one text with the fixed part first.
     const apart = Boolean(stable && adapter.takesStable);
     const session = this.sessionFor(agent, meta.kind, adapter, stable, prompt.length);
+    if (!this.allowed(agent.tool, model)) {
+      const limit = sharedLimits.limit(agent.tool, model);
+      throw new ProviderFailure(limit ? "Out of usage" : "Route disabled by your provider settings", limit ? "usage_limit" : "not_subscription", agent.tool, agent.id, agent.name, model, limit?.reset ?? null, model && !sharedLimits.limit(agent.tool) ? model : undefined);
+    }
     const handle = adapter.chat({ provider: agent.tool, model, effort, history: [], text: apart ? prompt : joinPrompt({ stable, text: prompt }), ...(apart ? { stable } : {}), ...(session ? { session: { id: session.id, resume: session.resume } } : {}), cwd: this.o.cwd, raw: true });
     this.calls += 1;
     const seq = this.ledger.open();
@@ -993,7 +998,7 @@ The user answered: ${q.answer}`);
     if (last?.type === "completed") text = last.text || text;
     output(true, last?.type === "failed" ? last.message : last?.type === "completed" ? undefined : this.stopped || last?.type === "cancelled" ? "Stopped." : "No answer.");
     if (this.stopped || last?.type === "cancelled") throw new Stopped();
-    if (last?.type === "failed") throw new ProviderFailure(`${agent.name}: ${last.message}`, last.reason, agent.tool, agent.id, agent.name, model, last.resetsAt ?? null);
+    if (last?.type === "failed") throw new ProviderFailure(`${agent.name}: ${last.message}`, last.reason, agent.tool, agent.id, agent.name, model, last.resetsAt ?? null, last.limitModel);
     if (last?.type !== "completed") throw new Error(`${agent.name} gave no answer.`);
     return last.text;
   }
@@ -1009,6 +1014,81 @@ The user answered: ${q.answer}`);
     }
   }
 
+  private billing(tool: ToolId) {
+    if (!isConnectionId(tool)) return "Included subscription";
+    if (tool === "conn_orqestraai") return "0rqestra AI";
+    return this.o.adapters.connections?.billing?.(tool) === "local" ? "Local" : "Metered API";
+  }
+
+  private allowed(tool: ToolId, model?: string | null) {
+    return (!this.o.plan.codexOnly || tool === "codex") &&
+      (this.billing(tool) !== "Metered API" || sharedLimits.allowMetered) &&
+      !sharedLimits.limit(tool, model);
+  }
+
+  preview() {
+    const solo = this.o.mode && chooseMode(this.o.plan, this.o.mode).mode === "solo";
+    return this.o.plan.tasks.map(task => {
+      const workers = this.candidates(task).filter(a => a.ready !== false);
+      const worker = workers[0];
+      const routes: string[] = [];
+      const describe = (role: string, a: TeamAgent) => {
+        const author = role === task.role || role.startsWith("Retry ");
+        const usesPool = author ? !task.handoff?.tools?.length : !task.panel && !solo;
+        const pool = usesPool && this.pooled(a) ? this.o.pool! : [a.tool];
+        routes.push([role, a.name, "Prefers " + toolLabel(a) + " / " + (a.model || "default"),
+          this.billing(a.tool), "Can run on " + pool.map(tool => TOOL_NAME[tool] ?? toolLabel(a)).join(", ")].join(" · "));
+      };
+      let problem = "";
+      if (!worker) {
+        const qualifiedAgents = qualified(withoutManager(this.o.agents), needsOf(task));
+        const reasons = qualifiedAgents.map(a => {
+          const limit = sharedLimits.limit(a.tool, a.model);
+          const why = this.o.plan.codexOnly && a.tool !== "codex" ? "Codex only" :
+            limit ? "Out of usage" + (limit.reset ? " until " + new Date(limit.reset * 1000).toLocaleString() : "") :
+            this.billing(a.tool) === "Metered API" && !sharedLimits.allowMetered ? "Metered API is off" : "not connected";
+          return a.name + " (" + toolLabel(a) + ") · " + why;
+        });
+        problem = [task.title + " needs an available " + task.role + " with the required permissions.", ...reasons].join(" ");
+      }
+      else {
+        describe(task.role, worker);
+        for (const other of workers.slice(1)) describe("Retry " + task.role, other);
+        const review = this.reviewersFor(task, worker, solo ? 1 : null);
+        if (this.o.reviewByRisk && !task.open && !task.panel)
+          routes.push(solo ? "One final review if the changes need it" : "Review depends on the files delivered");
+        for (const r of review.reviewers) {
+          const label = review.kinds.get(r.id)?.map(k => k === "security-review" ? "Security review" : "Code review").join(", ") || r.role;
+          describe(label, r);
+          for (const alt of review.options.get(r.id) ?? []) if (alt.id !== r.id) describe("Alternate " + label, alt);
+        }
+        if (!review.reviewers.length && !task.review?.length) routes.push("No independent reviewer · work will be unverified");
+        if (review.missing.length && (task.review?.length || withoutManager(this.o.agents).some(a => a.id !== worker.id && capabilitiesOf(a).includes("review")))) problem = task.title + " needs an independent agent for " + review.missing.join(", ");
+      }
+      return { id: task.id, assigned: worker?.name, routes, problem };
+    });
+  }
+
+  canReplace(task: PlanTask, a: TeamAgent) {
+    if (a.ready === false || !this.allowed(a.tool, a.model) || a.role === "Manager") return false;
+    const cp = this.checkpoints.get(task.id);
+    if (cp?.pendingReview) return a.id !== cp.agentId && (!this.o.playbook || !this.o.virtualResources || this.mayReadWorkspace(a)) && (task.handoff?.reviewSkills ?? []).every(id => this.liveSkills(a).some(skill => skill.id === id)) && cp.pendingReview.kinds.every(k => capabilitiesOf(a).includes(k));
+    return a.role === task.role && this.matchesTaskCapabilities(task, a) && qualifies(a, needsOf(task)) && (!task.review?.length || !this.reviewersFor(task, a).missing.length);
+  }
+
+  replacements(task: PlanTask, agents: TeamAgent[]) {
+    return withoutManager(agents).filter(a => this.canReplace(task,a) && !this.exhausted.has(a.tool))
+      .map(a => ({ id: a.id, label: [a.name, a.role, toolLabel(a), a.model || "default", this.billing(a.tool)].join(" · ") }));
+  }
+
+  private approvedForRetry(task: PlanTask, agent: TeamAgent) {
+    const cp = this.checkpoints.get(task.id);
+    return !(cp?.pendingReview || cp?.step === "switching") || this.billing(agent.tool) !== "Metered API" ||
+      this.selected.get(task.id) === agent.id;
+  }
+
+  private selected = new Map<string, string>();
+
   // The team as it is now, never with the Manager (phase 2) and never anyone else after a change (phase 3).
   private mayReadWorkspace(agent: TeamAgent): boolean {
     const current = this.team().find((member) => member.id === agent.id);
@@ -1016,7 +1096,7 @@ The user answered: ${q.answer}`);
   }
 
   private team(): TeamAgent[] {
-    return withoutManager(this.o.agentsNow?.() ?? this.o.agents);
+    return withoutManager(this.o.agentsNow?.() ?? this.o.agents).filter(a => this.allowed(a.tool, a.model));
   }
 
   // Who may do a task, in the order they are chosen (assignment.ts): qualified by capability and permission, the
@@ -1031,7 +1111,7 @@ The user answered: ${q.answer}`);
   }
 
   private candidates(task: PlanTask): TeamAgent[] {
-    const list = this.roleIndex().candidates(task, needsOf(task), (agent) => this.matchesTaskCapabilities(task, agent));
+    const list = this.roleIndex().candidates(task, needsOf(task), (agent) => this.approvedForRetry(task,agent) && this.matchesTaskCapabilities(task, agent));
     const named = task.agentId ? list.find((a) => a.id === task.agentId) : task.agent ? list.find((a) => a.name.toLowerCase() === task.agent!.toLowerCase()) : undefined;
     const ordered = named ? [named, ...list.filter((a) => a !== named)] : list;
     const balanced = balanceWorkers(ordered, this.o.usageLeft?.() ?? {});
@@ -1043,13 +1123,20 @@ The user answered: ${q.answer}`);
   // queue, when every qualified agent that can work is busy; or the person's decision, when no agent qualifies or
   // none of them can work. The agent the person chose on Retry, or a named agent, is waited for when busy.
   private assign(task: PlanTask): { agent: TeamAgent; workers: TeamAgent[] } | { queued: string } | { missing: string; unavailable: boolean } {
+    // A delivered task needs only a reviewer. The original author is attribution
+    // for the handoff, and need not have remaining usage to read the saved work.
+    const delivery = this.checkpoints.get(task.id);
+    if (delivery?.pendingReview) {
+      const author = this.o.agents.find(a => a.id === delivery.agentId);
+      if (author) return { agent: author, workers: [author] };
+    }
     const workers = this.candidates(task);
     if (!workers.length) return { missing: missingText(this.team(), needsOf(task)) ||
       "No qualified agent has the skills or tools required by this task.", unavailable: false };
     const able = workers.filter((a) => a.ready !== false && !this.exhausted.has(a.tool));
     if (!able.length) return { missing: `${workers.map((a) => a.name).join(", ")} can do this work but cannot work now (signed out, or out of usage). Sign one in, wait for its limit to reset, or add an agent.`, unavailable: true };
     // Step 4, solo mode: the one builder takes every task it qualifies for.
-    if (this.mode?.mode === "solo") {
+    if (this.mode?.mode === "solo" && !this.pin.has(task.id)) {
       const solo = this.soloAgent ? able.find((a) => a.id === this.soloAgent) : undefined;
       if (solo) {
         if (!this.locks.claim(solo.id, task.id)) return { queued: `Queued: waiting for ${solo.name}, the run's one builder.` };
@@ -1159,6 +1246,43 @@ The user answered: ${q.answer}`);
     const asked = new Set<string>();
     let rounds = 0;
     // A retry of this task starts from the last findings and the last submitted files.
+    const delivery = this.checkpoints.get(task.id);
+    const pending = delivery?.pendingReview;
+    if (pending && delivery) {
+      const worker = this.o.agents.find(a => a.id === delivery.agentId);
+      const brief = this.outputs.get(task.id)?.brief;
+      const versions = fileVersions(workspace, delivery.files);
+      if (!worker || !brief || pending.versions.some(([file, version]) => versions.get(file) !== version)) {
+        this.checkpoint(task, {pendingReview: null});
+        this.set(task, "blocked", null, 0, "The delivery changed. Retry to rebuild it.", {kind:"unknown", title:"The delivery changed. Retry to rebuild it.", detail:"The saved review no longer matches the files or author."});
+        return;
+      }
+      const selected = this.selected.get(task.id);
+      const reviewers = this.reviewersFor(task, worker);
+      if (selected) {
+        const replacement = this.team().find(a => a.id === selected);
+        if (!replacement || !this.canReplace(task, replacement)) throw new Error("That reviewer is unavailable.");
+        reviewers.reviewers = [replacement, ...reviewers.reviewers.filter(r => r.id !== selected &&
+          !(reviewers.kinds.get(r.id) ?? []).every(k => pending.kinds.includes(k)))];
+        reviewers.kinds.set(selected, pending.kinds);
+        reviewers.options.set(selected, [replacement]);
+        reviewers.missing = reviewers.missing.filter(label => !pending.kinds.includes(label === "security review" ? "security-review" : "review"));
+      }
+      if (!reviewers.reviewers.length || reviewers.missing.length) {
+        this.set(task, "blocked", null, 0, "Review paused", {kind:"usage_limit", title:"An independent reviewer with available usage is needed.", detail:"Review paused.", suggestions:this.replacements(task, this.team())});
+        return;
+      }
+      this.release(task);
+      const changes = readFiles(workspace, delivery.files, Number.MAX_SAFE_INTEGER).map(f => ({...f, diff:null, isNew:false}));
+      const rejected = await this.reviewDelivery(task, worker, delivery.attempt, resolved, changes, pending.checks, brief, reviewers, "");
+      if (!rejected) return;
+      this.carry.set(task.id, {problems: rejected.problems, files: changes});
+      if (!this.team().some(a => a.id === worker.id && a.ready !== false && qualifies(a, needsOf(task)))) {
+        this.set(task, "blocked", worker.id, delivery.attempt, "The review needs changes.", rejected.lastReason ??
+          {kind:"unknown", title:"The review needs a response.", detail:rejected.problems.join(" ")});
+        return;
+      }
+    }
     const carried = this.carry.get(task.id);
     this.carry.delete(task.id);
     let problems: string[] = carried?.problems ?? [];
@@ -1279,9 +1403,9 @@ The user answered: ${q.answer}`);
         // The provider's usage limit: a configured backup continues from the checkpoint. Whatever the
         // agent wrote before it stopped is unfinished and is not used.
         if (error instanceof ProviderFailure && action === "switch") {
-          this.exhausted.set(error.provider, error.resetsAt);
+          if (!error.limitModel) this.exhausted.set(error.provider, error.resetsAt);
           // With the AI pool, another free AI continues the task at once (not a failed attempt).
-          if (this.pooled(worker) && this.poolLeft()) {
+          if (!error.limitModel && this.pooled(worker) && this.poolLeft()) {
             this.notices.push(`${toolLabel(worker)} reached its usage limit during ${task.title}; another AI in the pool continued.`);
             attempt -= 1;
             continue;
@@ -1606,6 +1730,22 @@ The user answered: ${q.answer}`);
         ...(panel.length > 1 ? [`${panel.length} reviewers (${panel.map((r) => TOOL_NAME[r.tool] ?? r.tool).join(", ")}) review this at the same time; the author gets all your points together. Approve only when you would hand this in as it is.`] : []),
         ...(own.ran.length ? [`The app ran the project's checks on this version (${this.o.checks?.mode === "local" ? "on this computer" : "in a locked container"}): ${own.notes.join(", ")}.`] : ["No code was run: agents cannot run tools in this version, so any test results in the author's brief are agent-reported."]),
       ];
+      const rejected = await this.reviewDelivery(task, worker, attempt, resolved, changes, checks, brief, chosen, approvedText, rechecking);
+      if (!rejected) return;
+      problems = rejected.problems;
+      lastReason = rejected.lastReason;
+    }
+    this.carry.set(task.id, { problems, files: current });
+    this.set(task, "failed", null, maxAttempts, problems[0] ?? "Not approved.", lastReason ?? { kind: "unknown", title: "The task did not pass.", detail: problems.join(" ") || "Not approved." });
+  }
+
+  private async reviewDelivery(task: PlanTask, worker: TeamAgent, attempt: number, resolved: ResolvedHandoff,
+    changes: {path: string; content: string; diff: string | null; isNew: boolean}[], checks: string[], brief: ReturnBrief,
+    chosen: ReturnType<TeamRun["reviewersFor"]>, approvedText: string, rechecking: TeamAgent[] = []) {
+      const workspace = this.o.workspace;
+      const plan = this.o.plan;
+      const panel = chosen.reviewers;
+      let problems: string[];
       // Delivered, review pending: the tasks that build on it may start now; it is done only when the review approves.
       const waitingOnThis = plan.tasks.filter((t) => t.dependsOn.includes(task.id)).length;
       this.set(task, "reviewing", panel[0]!.id, attempt, [panel.length > 1 ? `Reviewed at the same time by ${panel.map((r) => r.name).join(", ")}` : "", waitingOnThis ? "Delivered, review pending: the tasks that build on it have started" : ""].filter(Boolean).join(". ") || undefined);
@@ -1734,6 +1874,20 @@ The user answered: ${q.answer}`);
           return { reviewer, kinds: slotKinds, review: null, error: error as Error };
         }
       }));
+      const limited = results.find(r => r.error instanceof ProviderFailure && r.error.reason === "usage_limit");
+      if (limited && limited.error instanceof ProviderFailure) {
+        const error = limited.error;
+        if (!error.limitModel) this.exhausted.set(error.provider, error.resetsAt);
+        const pendingReview = { kinds: limited.kinds,
+          versions: [...fileVersions(this.o.workspace, changes.map(c => c.path))], checks };
+        this.checkpoint(task, {pendingReview});
+        const suggestions = this.replacements(task, this.team());
+        this.set(task, "blocked", limited.reviewer.id, attempt, "Review paused. Out of usage.", {
+          ...providerReason(error), suggestions, title: toolLabel(limited.reviewer) + " is out of usage. Switch reviewer to continue."
+        });
+        return;
+      }
+      this.checkpoint(task, {pendingReview: null});
       const budget = results.find((r) => r.error && /limit of \d+ agent requests/.test(r.error.message));
       if (budget) throw budget.error!;
       const answered = results.filter((r) => r.review);
@@ -1745,19 +1899,7 @@ The user answered: ${q.answer}`);
           return;
         }
         problems = results.map((r) => `${r.reviewer.name}: ${r.error?.message ?? "no review"}`);
-        if (reviewResolved.virtualReads || reviewResolved.attachments.some((a) => a.version)) {
-          resolved = resolveHandoff(plan, task, workspace, this.outputs, handoffBudget, this.o.virtualResources, this.mayReadWorkspace(worker));
-          if (resolved.problems.length) {
-            this.set(task, "blocked", worker.id, attempt, resolved.problems.join(" "));
-            return;
-          }
-          this.addGraphSource(task, resolved);
-          this.addResearchedFiles(task, resolved);
-          this.addCommunication(task, resolved);
-          this.noteReads(task, resolved);
-          asked.clear();
-        }
-        continue;
+        return { problems, lastReason: null };
       }
       for (const r of answered) this.o.emit({ type: "review", taskId: task.id, reviewerId: r.reviewer.id, approved: r.review!.approved, problems: r.review!.problems });
       const approvedBy = answered.filter((r) => r.review!.approved).map((r) => r.reviewer);
@@ -1790,7 +1932,7 @@ The user answered: ${q.answer}`);
         this.approvedBy.set(task.id, approvedBy.map((r) => r.name));
         this.rejected.delete(task.id);
         this.rejectedBy.delete(task.id);
-        this.reviewedFiles.set(task.id, outgoing.map((f) => ({ path: f.path, content: f.content })));
+        this.reviewedFiles.set(task.id, changes.map((f) => ({ path: f.path, content: f.content })));
         if (chosen.missing.length) {
           this.set(task, "unverified", worker.id, attempt, `Approved by ${names}, but no agent in the team can do the ${chosen.missing.join(" and ")} this task needs.`);
           return;
@@ -1810,14 +1952,12 @@ The user answered: ${q.answer}`);
       // Step 3: who rejected this version, and the version they saw, so the fix is re-checked by them from the diff.
       this.rejectedBy.set(task.id, against.map((r) => r.reviewer.id));
       for (const r of against) this.rejectedKinds.set(`${task.id}:${r.reviewer.id}`, chosen.kinds.get(r.reviewer.id) ?? ["review"]);
-      this.reviewedFiles.set(task.id, outgoing.map((f) => ({ path: f.path, content: f.content })));
+      this.reviewedFiles.set(task.id, changes.map((f) => ({ path: f.path, content: f.content })));
       this.reviewNotes.set(task.id, [...(this.reviewNotes.get(task.id) ?? []), ...problems.map((p) => `Attempt ${attempt} (${against.map((r) => r.reviewer.name).join(", ")}): ${p}`)].slice(-12));
       this.checkpoint(task, { findings: problems, pending: ["Fix the review findings", "Pass review"] });
       const who = against.map((r) => r.reviewer.name).join(", ");
-      lastReason = { kind: "review_rejected", title: `${who} did not approve the work after ${attempt} attempt${attempt === 1 ? "" : "s"}.`, detail: problems.join(" ") || "Not approved.", findings: problems, reviewer: who, agentId: worker.id, agentName: worker.name };
-    }
-    this.carry.set(task.id, { problems, files: current });
-    this.set(task, "failed", null, maxAttempts, problems[0] ?? "Not approved.", lastReason ?? { kind: "unknown", title: "The task did not pass.", detail: problems.join(" ") || "Not approved." });
+      const lastReason: TaskReason = { kind: "review_rejected", title: `${who} did not approve the work after ${attempt} attempt${attempt === 1 ? "" : "s"}.`, detail: problems.join(" ") || "Not approved.", findings: problems, reviewer: who, agentId: worker.id, agentName: worker.name };
+      return { problems, lastReason };
   }
 
   // A usage limit on a task's agent. Only the backups configured for the task's primary agent are
@@ -1839,26 +1979,27 @@ The user answered: ${q.answer}`);
       next = b;
       break;
     }
+    const suggestions = this.replacements(task, agents).filter(a => !tried.has(a.id));
     const base = providerReason(error ?? new ProviderFailure(why, "usage_limit", worker.tool, worker.id, worker.name, worker.model, resetsAt));
     this.carry.set(task.id, { problems, files: current });
     const sw = next ? { fromId: worker.id, fromName: worker.name, toId: next.id, toName: next.name, reason: `${why}`, at: new Date().toISOString() } : null;
     const prev = this.checkpoints.get(task.id);
     const cp = this.checkpoint(task, { step: "switching", ...(sw ? { switches: [...(prev?.switches ?? []), sw] } : {}), findings: problems, files: current.map((f) => f.path).length ? current.map((f) => f.path) : prev?.files ?? [] });
     const resets = resetsAt ? { resetsAt } : {};
-    if (next && (primary.backupMode ?? "auto") === "auto") {
+    if (next && this.billing(next.tool) !== "Metered API" && (primary.backupMode ?? "auto") === "auto") {
       this.o.emit({ type: "switch", taskId: task.id, fromId: worker.id, fromName: worker.name, fromTool: worker.tool, toId: next.id, toName: next.name, toTool: next.tool, reason: why, resetsAt, step: prev?.step === "switching" ? "started" : prev?.step ?? "started" });
       this.set(task, "working", next.id, attempt, `${toolLabel(worker)} reached its usage limit. ${next.name} resumed from the last checkpoint.`);
       return { agent: next, note: checkpointPrompt(cp) };
     }
     if (next) {
       this.set(task, "blocked", worker.id, attempt, `${toolLabel(worker)} reached its usage limit. ${next.name} can continue from the last checkpoint.`, {
-        ...base, ...resets, kind: "usage_limit", title: `${toolLabel(worker)} reached its usage limit. ${next.name} can continue from the last checkpoint when you switch.`, backup: { id: next.id, name: next.name, tool: next.tool },
+        ...base, suggestions, ...resets, kind: "usage_limit", title: `${toolLabel(worker)} reached its usage limit. ${next.name} can continue from the last checkpoint when you switch.`, backup: { id: next.id, name: next.name, tool: next.tool },
       });
       return null;
     }
     const detail = [base.detail, configured.length ? "" : "No backup agents are set for this agent.", ...skipped].filter(Boolean).join(" ");
     this.set(task, "failed", worker.id, attempt, `${toolLabel(worker)} reached its usage limit and no backup agent can continue.`, {
-      ...base, ...resets, kind: "usage_limit", detail, title: configured.length ? `${toolLabel(worker)} reached its usage limit, and none of ${primary.name}'s backup agents can continue.` : `${toolLabel(worker)} reached its usage limit, and ${primary.name} has no backup agents.`,
+      ...base, suggestions, ...resets, kind: "usage_limit", detail, title: configured.length ? `${toolLabel(worker)} reached its usage limit, and none of ${primary.name}'s backup agents can continue.` : `${toolLabel(worker)} reached its usage limit, and ${primary.name} has no backup agents.`,
     });
     return null;
   }
@@ -2123,17 +2264,17 @@ The user answered: ${q.answer}`);
   }
 
   private poolLeft(): boolean {
-    return (this.o.pool ?? []).some((t) => !this.exhausted.has(t) && !this.out.has(t));
+    return (this.o.pool ?? []).some((t) => this.allowed(t) && !this.exhausted.has(t) && !this.out.has(t));
   }
 
   // The AI an agent works on for this request (see RunOptions.pool).
   private seat(agent: TeamAgent, avoid: string[] = [], task?: PlanTask, attempt = 1): TeamAgent {
-    if (!this.pooled(agent)) return agent;
+    if (!this.pooled(agent) || (task && this.selected.get(task.id) === agent.id)) return agent;
     if (this.o.routing === "automatic" && task && this.o.router) {
       const left = this.o.usageLeft?.() ?? {};
-      const candidates = (this.o.pool ?? []).filter((tool) => !avoid.includes(tool) && !this.exhausted.has(tool as ToolId) && !this.out.has(tool)).flatMap((tool) => {
+      const candidates = (this.o.pool ?? []).filter((tool) => this.allowed(tool) && !avoid.includes(tool) && !this.exhausted.has(tool as ToolId) && !this.out.has(tool)).flatMap((tool) => {
         const models = this.o.toolModels?.[tool] ?? [];
-        const available = models.filter((model) => model.id !== "auto" && model.id !== "default");
+        const available = models.filter((model) => this.allowed(tool, model.id) && model.id !== "auto" && model.id !== "default");
         const strengths: NonNullable<RoutingCandidate["strengths"]> = tool === "codex" ? ["code", "test", "security", "data"] : tool === "claude" ? ["chat", "writing", "research", "design", "security"] : tool === "gemini" ? ["chat", "research"] : ["chat"];
         return (available.length ? available : [{ id: "default", efforts: [] }]).map((model) => ({
           provider: tool, model: model.id, efforts: model.efforts, tier: model.id === "default" ? "standard" as const : modelTier(model.id),
@@ -2147,7 +2288,7 @@ The user answered: ${q.answer}`);
       const choice = this.o.router.choose({ surface: "team", text: [task.title, task.goal, ...task.deliverables].join("\n"), deliverables: task.deliverables.length, dependencies: task.dependsOn.length, acceptanceChecks: task.handoff?.acceptance.length ?? 0, review: Boolean(task.review?.length), discovery: Boolean(task.discovery), panel: Boolean(task.panel), retryLevel: Math.max(0, attempt - 1), explicitNeed: need }, candidates, { avoid });
       if (choice) return { ...agent, tool: choice.provider as ToolId, model: choice.model === "default" ? null : choice.model, effort: choice.effort, models: [], ready: true };
     }
-    const tool = pickAI(this.o.pool!, { preferred: agent.tool, avoid, load: this.load, used: this.used, unavailable: (t) => this.exhausted.has(t as ToolId) || this.out.has(t) });
+    const tool = pickAI(this.o.pool!, { preferred: agent.tool, avoid, load: this.load, used: this.used, unavailable: (t) => !this.allowed(t as ToolId) || this.exhausted.has(t as ToolId) || this.out.has(t) });
     if (!tool || tool === agent.tool) return agent;
     // Another AI: its own default model and effort (the agent's are for its own AI).
     return { ...agent, tool, model: null, effort: null, models: [], ready: true };
@@ -2156,7 +2297,7 @@ The user answered: ${q.answer}`);
   // Who reviews a task: the tree's reviewer, and for a panel task one reviewer per connected AI, so Claude,
   // Codex and Gemini all read it at once. An AI with no agent in the tree reviews as "<AI> reviewer".
   private reviewersFor(task: PlanTask, worker: TeamAgent, level: ReviewLevel | null = null): { reviewers: TeamAgent[]; kinds: Map<string, Capability[]>; missing: string[]; options: Map<string, TeamAgent[]> } {
-    const agents = this.team();
+    const agents = this.team().filter(a => this.approvedForRetry(task,a));
     const reviewSkills = task.handoff?.reviewSkills ?? [];
     const usable = (a: TeamAgent) => a.ready !== false && !this.exhausted.has(a.tool) &&
       (!this.o.playbook || !this.o.virtualResources || this.mayReadWorkspace(a)) &&
@@ -2209,6 +2350,7 @@ The user answered: ${q.answer}`);
     const tools = [...new Set([...(this.o.panelTools ?? []), ...(usual ? [usual.tool] : [])])];
     const panel: TeamAgent[] = [];
     for (const tool of tools) {
+      if (!this.allowed(tool)) continue;
       const own = (usual && usual.tool === tool ? usual : null)
         ?? agents.filter((a) => a.tool === tool && a.id !== worker.id && capabilitiesOf(a).includes("review")).sort(byPriority)[0]
         ?? agents.filter((a) => a.tool === tool && a.id !== worker.id).sort(byPriority)[0];
@@ -2569,6 +2711,21 @@ The user answered: ${q.answer}`);
       text = await this.ask(reviewer, parts, { taskId: last.id, kind: "review", attempt: this.finalRounds + 1 });
     } catch (error) {
       if (error instanceof Stopped) throw error;
+      if (error instanceof ProviderFailure && error.reason === "usage_limit") {
+        if (!error.limitModel) this.exhausted.set(error.provider, error.resetsAt);
+        for (const t of waiting) {
+          this.soloPending.delete(t.id);
+          const delivered = this.outputs.get(t.id)?.files ?? [];
+          const author = this.holderOf.get(t.id) ?? builder.id;
+          this.checkpoint(t, {step:"delivered", agentId:author, files:delivered, attempt:1, pendingReview:{
+            kinds:["review"], versions:[...fileVersions(workspace,delivered)], checks:["Delivery checks passed before the final review."]
+          }});
+          this.set(t, "blocked", reviewer.id, 1, "Review paused. Out of usage.", {
+            ...providerReason(error), suggestions:this.replacements(t,this.team())
+          });
+        }
+        return false;
+      }
       for (const t of waiting) { this.soloPending.delete(t.id); this.set(t, "unverified", null, 0, `The review of the whole job could not run: ${(error as Error).message}`.slice(0, 300)); }
       return false;
     }
@@ -3046,7 +3203,7 @@ The user answered: ${q.answer}`);
     }
     const { plan, emit } = this.o;
     const assignments = plan.tasks.map((t) => {
-      const agent = this.candidates(t)[0];
+      const agent = this.candidates(t).find(a => a.ready !== false);
       return { id: t.id, title: t.title, role: t.role, agentId: agent?.id ?? "", agentName: agent?.name ?? "", deliverables: t.deliverables };
     });
     emit({ type: "run-started", tasks: assignments });
@@ -3092,10 +3249,12 @@ The user answered: ${q.answer}`);
     if (!["failed", "blocked", "stopped"].includes(this.status.get(taskId) ?? "")) throw new Error("Only a task that failed or is blocked can be retried.");
     const lacking = unassignable({ ...plan, tasks: [task] }, agents);
     if (lacking.length) throw new Error(lacking[0]!.missing);
+    this.selected.delete(taskId);
     if (options.switchTo) {
       const to = withoutManager(agents).find((a) => a.id === options.switchTo);
-      if (!to || to.role !== task.role || !qualifies(to, needsOf(task)) || !this.matchesTaskCapabilities(task, to)) throw new Error("That backup agent does not have this task's role, capability or permission.");
-      this.pin.set(taskId, to.id);
+      if (!to || !this.canReplace(task, to)) throw new Error("That backup agent does not have this task's role, capability or permission.");
+      if (!this.checkpoints.get(taskId)?.pendingReview) this.pin.set(taskId, to.id);
+      this.selected.set(taskId, to.id);
       this.resumed.add(taskId);
     }
     this.o.agents = withoutManager(agents);
@@ -3184,6 +3343,18 @@ The user answered: ${q.answer}`);
               continue;
             }
             if ("missing" in pick) {
+              const exhausted = qualified(withoutManager(this.o.agentsNow?.() ?? this.o.agents), needsOf(t))
+                .find(a => (!plan.codexOnly || a.tool === "codex") && sharedLimits.limit(a.tool, a.model));
+              if (exhausted) {
+                this.checkpoint(t, {step:"switching"});
+                this.set(t, "blocked", exhausted.id, 0, "Out of usage", {
+                  kind:"usage_limit", title:toolLabel(exhausted) + " is out of usage. Switch agent to continue.",
+                  detail:pick.missing, provider:exhausted.tool, agentId:exhausted.id,
+                  resetsAt:sharedLimits.limit(exhausted.tool, exhausted.model)?.reset ?? null,
+                  suggestions:this.replacements(t, this.team())
+                });
+                continue;
+              }
               this.set(t, "blocked", null, 0, pick.missing, { kind: pick.unavailable ? "signed_out" : "agent_missing", title: pick.unavailable ? pick.missing : `No agent in the team may do this task now. ${pick.missing}`, detail: pick.missing, role: t.role });
               continue;
             }

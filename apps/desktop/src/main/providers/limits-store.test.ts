@@ -69,3 +69,32 @@ it("sparar ett kvotfel utan procentsvar och släpper det vid återställning ell
     store.record("claude", []); expect(store.left()).toEqual({});
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+it("guards each dispatch, isolates model limits and accepts a confirmed reset", async () => {
+  const store = new LimitsStore();
+  let calls = 0;
+  let metered = false;
+  const adapter = recordLimits<ProviderAdapter>({id:"claude",status:async()=>status("claude"),
+    chat:()=>{ calls++; const q = new EventQueue<ChatEvent>(); q.end(); return {events:q,stop(){}}; }
+  },store,()=>metered);
+  const ask = (model:string) => adapter.chat({provider:"claude",model,effort:null,history:[],text:"fixture",cwd:"."});
+  store.exhausted("claude", null, "opus");
+  ask("opus"); ask("sonnet");
+  expect(calls).toBe(1);
+  store.record("claude",[{...five, model:"opus"}]);
+  ask("opus");
+  expect(calls).toBe(2);
+  store.exhausted("claude");
+  ask("sonnet");
+  expect(calls).toBe(2);
+  store.record("claude",[five]);
+  ask("sonnet");
+  metered = true;
+  ask("sonnet");
+  expect(calls).toBe(3);
+  store.setMetered(true);
+  ask("sonnet");
+  store.setMetered(false);
+  ask("sonnet");
+  expect(calls).toBe(4);
+});

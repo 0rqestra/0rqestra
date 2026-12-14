@@ -989,3 +989,18 @@ describe("several models on one complex answer", () => {
     expect(r.asks.length).toBeLessThanOrEqual(2);
   });
 });
+
+it("keeps an automatic Codex-only continuation on Codex after a usage failure", async () => {
+  const {sharedLimits} = await import("./providers/limits-store.js");
+  const {service, claude, codex, emit, emitted} = setup();
+  await service.providers(false);
+  try {
+    service.start({...valid, codexOnly:true, team:[{name:"Builder",role:"Builder",ready:true}]},emit);
+    expect(codex.requests).toHaveLength(1);
+    codex.queues[0]!.push({type:"failed",reason:"usage_limit",message:"limit",text:""});
+    codex.queues[0]!.end();
+    await tick();
+    expect(claude.requests).toHaveLength(0);
+    expect(emitted.at(-1)?.[1]).toMatchObject({type:"failed",reason:"usage_limit"});
+  } finally { sharedLimits.record("codex",[]); }
+});

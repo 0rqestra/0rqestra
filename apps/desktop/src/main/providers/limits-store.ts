@@ -1,11 +1,38 @@
 import fs from "node:fs";
-import { isProviderId, PROVIDER_IDS, TOOL_DISPLAY, type ChatEvent, type ChatHandle, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus, type RateLimit } from "./types";
+import { isProviderId, PROVIDER_IDS, TOOL_DISPLAY, type ToolId, type ChatEvent, type ChatHandle, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus, type RateLimit } from "./types";
 
 // The last usage windows each tool reported in a reply. Claude Code reports them only while it
 // answers, so the window shows the latest values with their time; Codex can also be asked directly.
 
 export class LimitsStore {
-  private blocked = new Map<ProviderId, number>();
+  private metered = false;
+  get allowMetered() { return this.metered; }
+  setMetered(value: boolean) {
+    this.metered = value;
+    this.flush();
+  }
+
+  // Explicit failures and measured usage windows are independent evidence. A narrow
+  // window must never disable a sibling model, even if they share a subscription.
+  private routes = new Map<string, number | null>();
+
+  limit(tool: ToolId, model?: string | null, nowMs = this.now()) {
+    const resets: (number | null)[] = [];
+    for (const key of model ? [tool, tool + "/" + model] : [tool]) {
+      const reset = this.routes.get(key);
+      if (reset !== undefined && (!reset || reset * 1000 > nowMs)) resets.push(reset);
+    }
+    if (isProviderId(tool)) {
+      for (const window of this.latest.get(tool)?.limits ?? []) {
+        if (window.model && window.model !== model) continue;
+        if (window.usedPercent >= 100 && (!window.resetsAt || window.resetsAt * 1000 > nowMs))
+          resets.push(window.resetsAt ?? null);
+      }
+    }
+    if (!resets.length) return null;
+    return { reset: resets.includes(null) ? null : Math.max(...resets as number[]) };
+  }
+
   private latest = new Map<ProviderId, { limits: RateLimit[]; at: number }>();
 
   constructor(private readonly now: () => number = Date.now) {}
@@ -18,10 +45,13 @@ export class LimitsStore {
     this.file = file;
     try {
       const saved = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, { limits?: unknown; at?: unknown }>;
+      const prefs = saved as unknown as { __metered?: boolean; __routes?: Record<string, number | null> };
+      this.metered = prefs.__metered === true;
+      this.routes = new Map(Object.entries(prefs.__routes ?? {}));
       const blocks = (saved as unknown as { __blocked?: Record<string, unknown> }).__blocked;
       for (const id of PROVIDER_IDS) {
         const until = blocks?.[id];
-        if (typeof until === "number" && Number.isFinite(until) && until > this.now()) this.blocked.set(id, until);
+        if (typeof until === "number" && Number.isFinite(until) && until > this.now()) this.routes.set(id, until / 1000);
         const v = saved[id];
         if (v && Array.isArray(v.limits) && typeof v.at === "number" && !this.latest.has(id)) {
           const limits = (v.limits as RateLimit[]).filter((l) => l && typeof l.label === "string" && typeof l.usedPercent === "number" && Number.isFinite(l.usedPercent));
@@ -34,25 +64,31 @@ export class LimitsStore {
   }
 
   record(provider: ProviderId, limits: RateLimit[]): void {
-    const cleared = this.blocked.delete(provider);
-    if (!limits.length) { if (cleared) this.flush(); return; }
+    if (!limits.length) {
+      // A completed subscription request confirms access even without percentages.
+      if (this.routes.delete(provider)) this.flush();
+      return;
+    }
+    for (const l of limits) {
+      this.routes.delete(l.model ? provider + "/" + l.model : provider);
+    }
     const old = this.latest.get(provider)?.limits ?? [];
     // A reply can report only the window that limits right now: keep the other window's last value.
-    const merged = [...old.filter((o) => !limits.some((l) => l.label === o.label)), ...limits];
+    const merged = [...old.filter((o) => !limits.some((l) => l.label === o.label && l.model === o.model)), ...limits];
     this.latest.set(provider, { limits: merged, at: this.now() });
     this.flush();
   }
 
-  // Ett verkligt kvotfel räcker även när leverantören inte skickar procenttal.
-  // Utan känd återställning gör Auto ett nytt försök efter fem minuters nedkylning.
-  exhausted(provider: ProviderId, resetsAt?: number | null): void {
-    this.blocked.set(provider, typeof resetsAt === "number" && Number.isFinite(resetsAt) && resetsAt * 1000 > this.now() ? resetsAt * 1000 : this.now() + 5 * 60_000);
+  exhausted(provider: ToolId, resetsAt?: number | null, model?: string): void {
+    const key = model ? provider + "/" + model : provider;
+    const until = resetsAt && resetsAt * 1000 > this.now() ? resetsAt : null;
+    this.routes.set(key, until);
     this.flush();
   }
 
   private flush(): void {
     if (this.file) {
-      try { fs.writeFileSync(this.file, JSON.stringify({ ...Object.fromEntries(this.latest), __blocked: Object.fromEntries(this.blocked) })); }
+      try { fs.writeFileSync(this.file, JSON.stringify({ ...Object.fromEntries(this.latest), __metered: this.metered, __routes: Object.fromEntries(this.routes) })); }
       catch { /* Inställningen finns kvar i denna session. */ }
     }
   }
@@ -62,14 +98,14 @@ export class LimitsStore {
   left(nowMs: number = this.now()): Partial<Record<ProviderId, number>> {
     const out: Partial<Record<ProviderId, number>> = {};
     for (const [id, { limits }] of this.latest) {
-      const open = limits.filter((l) => !(typeof l.resetsAt === "number" && l.resetsAt > 0 && l.resetsAt * 1000 <= nowMs));
+      const open = limits.filter((l) => !l.model && !(typeof l.resetsAt === "number" && l.resetsAt > 0 && l.resetsAt * 1000 <= nowMs));
       if (open.length) out[id] = Math.max(0, Math.min(100, Math.round(Math.min(...open.map((l) => 100 - l.usedPercent)))));
     }
     return { ...out, ...this.blockedLeft(nowMs) };
   }
 
   blockedLeft(nowMs: number = this.now()): Partial<Record<ProviderId, number>> {
-    return Object.fromEntries([...this.blocked].filter(([, until]) => until > nowMs).map(([id]) => [id, 0]));
+    return Object.fromEntries(PROVIDER_IDS.filter(id => this.limit(id, null, nowMs)).map(id => [id, 0]));
   }
 
   get(provider: ProviderId): { limits: RateLimit[]; at: number } | null {
@@ -79,7 +115,12 @@ export class LimitsStore {
   // Statuses with the newest limits: what the tool reported in its status check when it has some,
   // otherwise the last ones seen in a reply, with their time.
   merge(statuses: ProviderStatus[]): ProviderStatus[] {
-    return statuses.map((status) => {
+    return statuses.map((original) => {
+      const limit = this.limit(original.provider);
+      const disabled = original.billing === "api" && !this.allowMetered;
+      const status = { ...original, models: original.models.map(m => ({ ...m, exhausted: this.limit(original.provider, m.id) })),
+        exhausted: limit, meteredDisabled: disabled,
+        ...(limit || disabled ? { problem: disabled ? "Metered API disabled" : "Out of usage" } : {}) };
       // Connections (Add AI) report no usage windows; only the subscription tools have them.
       const seen = isProviderId(status.provider) ? this.latest.get(status.provider) : undefined;
       if (status.limits.length || !seen) return { ...status, limitsAt: null };
@@ -99,14 +140,23 @@ export function usageLeftText(left: Partial<Record<ProviderId, number>>): string
 }
 
 // Makes an adapter tell the store about the limits in each completed reply (chat, planning and team runs).
-export function recordLimits<T extends ProviderAdapter>(adapter: T, store: LimitsStore): T {
+export function recordLimits<T extends ProviderAdapter>(adapter: T, store: LimitsStore, metered = () => false): T {
   const chat = adapter.chat.bind(adapter);
   adapter.chat = (request: ChatRequest): ChatHandle => {
+    const limit = store.limit(adapter.id, request.model);
+    if (limit || (metered() && !store.allowMetered)) {
+      async function* denied(): AsyncGenerator<ChatEvent> {
+        yield { type: "failed", reason: limit ? "usage_limit" : "not_subscription", text: "",
+          message: limit ? "Out of usage" : "Allow metered API usage in AI & Billing first.",
+          ...(limit ? { resetsAt: limit.reset, ...(request.model && !store.limit(adapter.id) ? {limitModel: request.model} : {}) } : {}) };
+      }
+      return { events: denied(), stop() {} };
+    }
     const handle = chat(request);
     async function* events(): AsyncGenerator<ChatEvent> {
       for await (const event of handle.events) {
         if (event.type === "completed" && isProviderId(adapter.id)) store.record(adapter.id, event.limits);
-        if (event.type === "failed" && event.reason === "usage_limit" && isProviderId(adapter.id)) store.exhausted(adapter.id, event.resetsAt);
+        if (event.type === "failed" && event.reason === "usage_limit") store.exhausted(adapter.id, event.resetsAt, event.limitModel);
         yield event;
       }
     }

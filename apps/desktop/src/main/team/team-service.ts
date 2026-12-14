@@ -197,6 +197,13 @@ export class TeamService {
   }
 
   // Validates a start request without starting anything (so a reservation can be made first).
+  preview(p: Prepared) {
+    return new TeamRun({ plan: p.plan, agents: p.agents, adapters: this.adapters,
+      projectId:p.projectId, reviewByRisk:true, mode:p.mode ?? "auto", ...(p.playbook ? {playbook:p.playbook} : {}),
+      workspace: this.workspaceFor(p.projectId), cwd: this.cwd(), emit() {},
+      usageLeft: () => sharedLimits.left(), pool: p.panelTools ?? [], panelTools: p.panelTools ?? [] }).preview();
+  }
+
   prepare(raw: unknown): Prepared {
     const v = (raw ?? {}) as Record<string, unknown>;
     if (typeof v.runId !== "string" || !ID.test(v.runId)) throw new Error("Invalid run id.");
@@ -227,6 +234,8 @@ export class TeamService {
     if ([...this.runs.values()].some((r) => r.projectId === projectId)) throw new Error("The team is already working in this project. Stop it or wait.");
     // The AIs that review a "panel" task: the tools connected with a subscription on this computer.
     const panelTools = Array.isArray(v.panelTools) ? [...new Set(v.panelTools.filter((t): t is ProviderId => PROVIDER_IDS.includes(t as ProviderId)))] : [];
+    if (v.codexOnly === true) plan.codexOnly = true;
+    plan.pool = panelTools.filter(t => (!plan.codexOnly || t === "codex") && !sharedLimits.limit(t));
     // AI & Billing: how Orqestra chooses a model for each request (routing.ts), and the models to choose from.
     const routing = isRoutingMode(v.routing) ? v.routing : null;
     const toolModels = routing ? toolModelsWithModelsOff(parseToolModels(v.toolModels), this.modelsOff.get(v.projectId as string)) : {};
@@ -240,7 +249,7 @@ export class TeamService {
     if (budget && budget.spentMicros >= budget.maxMicros) throw new Error(`The cost budget of $${(budget.maxMicros / 1_000_000).toFixed(2)} for this piece of work is used up.`);
     // Step 4: solo or team for this run, as the person chose under Settings (auto by default).
     const mode: ModeChoice = isModeChoice(v.mode) ? v.mode : "auto";
-    return { mode, runId, projectId, playbook, plan, agents, ...(spentCalls ? { spentCalls } : {}), ...(budget ? { budget } : {}), ...(panelTools.length ? { panelTools } : {}), ...(routing ? { routing, toolModels } : {}) };
+    return { mode, runId, projectId, playbook, plan, agents, ...(spentCalls ? { spentCalls } : {}), ...(budget ? { budget } : {}), ...(plan.pool.length ? { panelTools: plan.pool } : {}), ...(routing ? { routing, toolModels } : {}) };
   }
 
   // A request the user gives one agent directly, from its panel in the tree: a one-task plan for that agent.
@@ -347,7 +356,7 @@ export class TeamService {
   private restored(runId: string, projectId: string, agents: TeamAgent[]): KeptRun | null {
     const cp = this.checkpoints?.load(runId);
     if (!cp || cp.projectId !== projectId) return null;
-    const kept: KeptRun = { projectId, run: null as unknown as TeamRun, plan: cp.plan, coordId: runId, retries: 0, emit: null };
+    const kept: KeptRun = { projectId, run: null as unknown as TeamRun, plan: cp.plan, ...(cp.plan.pool ? {panelTools: cp.plan.pool} : {}), coordId: runId, retries: 0, emit: null };
     kept.run = this.makeRun(runId, kept, agents, undefined, cp);
     this.keep(runId, kept);
     return kept;
@@ -361,6 +370,16 @@ export class TeamService {
 
   // Validates a retry of one task of a finished run, without starting it. Throws with a message the
   // card shows; the caller then checks the tools and Teams reservations and calls launchRetry.
+  suggestions(raw: unknown) {
+    const v = (raw ?? {}) as Record<string, unknown>;
+    if (typeof v.runId !== "string" || !ID.test(v.runId) || typeof v.projectId !== "string" || !ID.test(v.projectId)) return [];
+    const agents = parseAgents(v.agents);
+    const kept = this.kept.get(v.runId) ?? this.restored(v.runId, v.projectId, agents);
+    if (!kept || kept.projectId !== v.projectId) return [];
+    const task = kept.plan.tasks.find(t => t.id === v.taskId);
+    return task ? kept.run.replacements(task, agents) : [];
+  }
+
   prepareRetry(raw: unknown): RetryPrepared {
     const v = (raw ?? {}) as Record<string, unknown>;
     if (typeof v.runId !== "string" || !ID.test(v.runId)) throw new Error("Invalid run id.");
@@ -377,7 +396,7 @@ export class TeamService {
     const agents = agentsNow;
     // Retry with a backup agent the card offered after a usage limit.
     const switchTo = typeof v.switchTo === "string" && ID.test(v.switchTo) ? v.switchTo : undefined;
-    if (switchTo && !agents.some((a) => a.id === switchTo && a.role === task.role)) throw new Error("That backup agent is no longer in the team with this task's role.");
+    if (switchTo && !agents.some((a) => a.id === switchTo && kept.run.canReplace(task, a))) throw new Error("That backup agent is no longer in the team with this task's role.");
     this.retrying.add(v.runId);
     kept.retries += 1;
     // Coordinated under a new id: the earlier attempt's reservation and brief are final.
@@ -395,7 +414,9 @@ export class TeamService {
     // Phase 3: the agents qualified by capability and permission (assignment.ts), in the order they are chosen.
     const workers = chosen.length ? chosen : qualified(withoutManager(p.agents), needsOf(task));
     if (!workers.length) { const missing = missingText(withoutManager(p.agents), needsOf(task)); return { kind: "agent_missing", title: `No agent in the team may do this task. ${missing}`, detail: missing, role: task.role }; }
-    const reviewer = reviewerFor(workers[0]!, p.agents, task.review?.[0] ?? "review");
+    const reviewer = p.kept.run.checkpointOf(task.id)?.pendingReview && p.switchTo ? null :
+      reviewerFor(workers[0]!, p.agents, task.review?.[0] ?? "review", a => a.ready !== false &&
+        (!p.kept.plan.codexOnly || a.tool === "codex") && !sharedLimits.limit(a.tool, a.model));
     const tools = [...new Set([workers[0]!.tool, ...(reviewer ? [reviewer.tool] : [])])];
     for (const tool of tools) {
       let ready = false;
@@ -625,6 +646,10 @@ export class TeamService {
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
     if (typeof v.brief !== "string" || !v.brief.trim() || v.brief.length > 6000) throw new Error("The brief is empty or too long.");
     const [planner] = this.agentsIn(v, [v.planner]);
+    if (v.codexOnly === true && planner!.tool !== "codex") throw new Error("This continuation needs a Codex Planner.");
+    if (isConnectionId(planner!.tool) && this.adapters.connections?.billing?.(planner!.tool) === "api" && !sharedLimits.allowMetered)
+      throw new Error("Metered API is off. Enable it in AI & Billing.");
+    if (sharedLimits.limit(planner!.tool, planner!.model)) throw new Error("The Planner is out of usage. Choose another available Planner.");
     if (planner!.role !== "Planner") throw new Error("The plan can only be made by a Planner.");
     const agents = this.agentsIn(v);
     const team = parseTeamMembers(v.team);

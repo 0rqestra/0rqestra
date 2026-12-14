@@ -1,3 +1,4 @@
+import { routeLabel } from './live-chat.mjs';
 // The Agents page: agents you name and set up once (role, AI, model, instructions and skills) and then
 // place in any project's tree, without opening a project first. The profiles live in the main process
 // (main/capabilities/profile-store.ts); a profile's id is the agent's permanent key, so its skills are
@@ -170,10 +171,10 @@ export function AgentsPage({ profiles, projects, statuses, modelsOff = null, Ico
           </select>
         </div>
         <ul className="agents-list">
-          {shown.map((p) => { const n = usedCount(p.id); return <li key={p.id}>
+          {shown.map((p) => { const n = usedCount(p.id); const status = statuses?.find(s => s.provider === p.agent?.tool); return <li key={p.id}>
             <button type="button" className={`agents-item ${current?.id === p.id ? 'is-active' : ''}`} aria-current={current?.id === p.id ? 'true' : undefined} onClick={() => open(p.id)}>
               <span className="agents-avatar" aria-hidden="true">{(p.name || '?').trim()[0]?.toUpperCase()}</span>
-              <span className="agents-item-main"><strong>{p.name}</strong><small>{p.role} · {runsOnText(p)}</small>{agentWarning(p, statuses, modelsOff) && <small className="agent-model-off">{agentWarning(p, statuses, modelsOff)}</small>}</span>
+              <span className="agents-item-main"><strong>{p.name}</strong><small>{p.role} · {runsOnText(p)}{status && " · " + routeLabel(status,p.agent.model)}</small>{agentWarning(p, statuses, modelsOff) && <small className="agent-model-off">{agentWarning(p, statuses, modelsOff)}</small>}</span>
               <span className="agents-item-used">{n ? `${n} ${n === 1 ? 'project' : 'projects'}` : 'Not used'}</span>
             </button>
           </li>; })}

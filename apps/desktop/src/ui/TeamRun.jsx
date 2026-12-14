@@ -52,9 +52,19 @@ function Coordination({ coordination, onRecheck, onReplan }) {
   );
 }
 
-export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan, kept = [] }) {
+export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan, kept = [] }) {
   // Roles the app cannot create (only the plan's team roles are made automatically) and no agent has.
   const missing = [...new Set(assignments.filter((t) => !t.agent && !TEAM_ROLES.includes(t.role)).map((t) => t.role))];
+  const [routing, setRouting] = useState([]);
+  const key = JSON.stringify(preview);
+  useEffect(() => {
+    if (startedRunId || !window.orqestra?.team?.preview) return;
+    let active = true;
+    setRouting(null);
+    window.orqestra.team.preview(preview).then(rows => { if (active) setRouting(rows); })
+      .catch(e => { if (active) setRouting([{problem: e.message}]); });
+    return () => { active = false; };
+  }, [key, startedRunId, busy]);
   const [details, setDetails] = useState(false);
   const inTeam = (name) => (plan.team || []).some((m) => m.name.toLowerCase() === String(name).toLowerCase());
   const who = (t) => (t.planned && inTeam(t.planned) ? t.planned : t.agent?.name || t.planned || (plan.team || []).find((m) => m.role === t.role)?.name || t.role);
@@ -62,13 +72,14 @@ export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTre
   return (
     <div className="plan-card chat-work-inline" role="group" aria-label="Plan">
       {!startedRunId && <div className="plan-head"><strong>{plan.goal}</strong></div>}
-      {details && <div className="chat-work-details">
+      {(!startedRunId || details) && <div className="chat-work-details">
       {plannedBy && <small className="plan-agent">Plan by {plannedBy}</small>}
       {startedRunId && <p className="plan-agent">{plan.goal}</p>}
       <ol className="plan-tasks">
         {assignments.map((t) => (
           <li key={t.id} className="plan-task">
-            <div className="plan-task-main"><strong>{t.title}</strong><span className="plan-agent">{who(t)}</span></div>
+            <div className="plan-task-main"><strong>{t.title}</strong><span className="plan-agent">{routing?.find(r => r.id === t.id)?.assigned || who(t)}</span></div>
+            {routing?.find(r => r.id === t.id)?.routes?.map(line => <div key={line} className="plan-task-goal">{line}</div>)}
             {details && <div className="plan-task-goal">{t.goal}</div>}
           </li>
         ))}
@@ -76,11 +87,13 @@ export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTre
       {kept.length > 0 && <p className="plan-kept" role="note">Kept from the earlier run, so nothing is left out: {kept.join(', ')}.</p>}
       </div>}
       {!startedRunId && (coord !== 'clear' && coord !== 'solo' || details) && <Coordination coordination={coordination} onRecheck={onRecheck} onReplan={onReplan}/>}
+      {!startedRunId && routing?.filter(r => r.problem).map(r => <p role="alert" key={r.id || 'problem'}>{r.problem}</p>)}
       <div className="plan-actions">
         <button type="button" className="show-more" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? 'Hide plan' : 'Plan'}</button>
         {onAutoStart && !startedRunId && <label className="plan-auto" title="Plans in this project start as soon as they are made"><input type="checkbox" checked={autoStart} onChange={(e) => onAutoStart(e.target.checked)}/> Start automatically</label>}
+        {!startedRunId && <label className="plan-auto" style={{marginRight:0,marginLeft:'auto'}}><input type="checkbox" checked={codexOnly} onChange={e => onCodexOnly(e.target.checked)}/> Codex only</label>}
         {!startedRunId && missing.length > 0 && <button type="button" className="shell-button" onClick={onTree}>Set up {missing.join(', ')}</button>}
-        {!startedRunId && <button type="button" className="shell-button primary" disabled={busy || missing.length > 0 || coord === 'blocked'} onClick={onStart}>{coord === 'blocked' ? 'Waiting for files' : coord === 'warn' ? 'Start anyway' : 'Start'}</button>}
+        {!startedRunId && <button type="button" className="shell-button primary" disabled={busy || !routing || routing.some(r => r.problem) || missing.length > 0 || coord === 'blocked'} onClick={onStart}>{coord === 'blocked' ? 'Waiting for files' : coord === 'warn' ? 'Start anyway' : 'Start'}</button>}
       </div>
     </div>
   );
@@ -181,6 +194,17 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
   const [pending, setPending] = useState(false);
   const shown = check?.reason || reason;
   const kind = shown.kind;
+  const [choices, setChoices] = useState(null);
+  const request = JSON.stringify(recovery?.routeRequest);
+  useEffect(() => {
+    if (kind !== 'usage_limit' || !request || !window.orqestra?.team?.suggestions) return;
+    let active = true;
+    setChoices([]);
+    window.orqestra.team.suggestions({...JSON.parse(request),taskId:task.id})
+      .then(rows => { if (active) setChoices(rows); }).catch(() => {});
+    return () => { active = false; };
+  }, [kind, request, task.id, run.status]);
+  const suggestions = choices ?? shown.suggestions;
   // A signed-out tool: check it again now, so "ready" is never based on an earlier status.
   useEffect(() => { if (kind === 'signed_out') recovery?.onRecheck?.(); }, [kind]);
   const providerReady = shown.provider ? recovery?.providerReady?.(shown.provider) : true;
@@ -204,9 +228,14 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
   const computerNeed = (shown.needs || []).some((n) => /computer access|read access|granted folder|approved check/i.test(n)) || /computer access|read access/i.test(shown.detail || '');
   return (
     <div className={`task-recovery reason-${kind}`} role="group" aria-label={`What happened to ${task.title}`}>
-      <p className="recovery-title">{check?.reason && check.reason !== reason ? <strong>Not retried: </strong> : null}{shown.title}</p>
+      {kind !== 'usage_limit' && <p className="recovery-title">{check?.reason && check.reason !== reason ? <strong>Not retried: </strong> : null}{shown.title}</p>}
       {kind === 'signed_out' && <p className="recovery-line">{providerReady ? `${tool} is ready now. Retry to continue.` : `Sign in to ${tool}, then come back here.`}</p>}
-      {kind === 'usage_limit' && <p className="recovery-line">{[resetText(shown.resetsAt), shown.backup ? `${shown.backup.name} (${TOOL_NAME[shown.backup.tool] || shown.backup.tool}) continues from the last checkpoint; finished work is kept.` : 'Finished work is kept. Retry when the limit has reset, or set backup agents in this agent’s settings.'].filter(Boolean).join(' ')}</p>}
+      {kind === 'usage_limit' && <div className="recovery-line">
+        <strong>{tool} · Out of usage</strong> {resetText(shown.resetsAt)}
+        <p>Switch this task to an available agent to continue. Finished work is kept.</p>
+        {suggestions?.length ? <><strong>Switch agent</strong>{suggestions.map(s => <div key={s.id}><button className="shell-button" disabled={!canRetry} onClick={() => retry({switchTo:s.id})}>{s.label}</button></div>)}</> :
+          <p>No eligible replacement. Connect an agent with the required permissions and available usage under this run’s provider settings.</p>}
+      </div>}
       {kind === 'needs_context' && shown.needs?.length > 0 && <div className="recovery-needs"><span>What is needed from you or the Manager:</span><ul>{shown.needs.map((n) => <li key={n}>{n}</li>)}</ul></div>}
       {kind === 'dependency' && <p className="recovery-line">Nothing to do here: it runs once {shown.after?.length ? shown.after.map((id) => `“${run.tasks.find((x) => x.id === id)?.title || id}”`).join(', ') : 'the tasks before it'} pass{shown.after?.length === 1 ? 'es' : ''}.</p>}
       {open === 'conflict' && kind === 'reservation' && <div className="recovery-panel">
@@ -223,14 +252,13 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
       <div className="recovery-actions">
         {kind === 'signed_out' && !providerReady && recovery?.onSignIn && button(`Sign in to ${tool}`, () => recovery.onSignIn(shown.provider), true)}
         {kind === 'signed_out' && recovery?.onRecheck && button('Check again', () => recovery.onRecheck())}
-        {kind === 'usage_limit' && shown.backup && recovery?.onRetry && button(pending ? 'Switching…' : `Switch to ${shown.backup.name}`, () => retry({ switchTo: shown.backup.id }), true, !canRetry)}
         {kind === 'usage_limit' && recovery?.onSignIn && button('See usage', () => recovery.onSignIn(shown.provider))}
         {['agent_missing', 'model_unavailable'].includes(kind) && recovery?.onConfigure && button(shown.agentId ? `Configure ${shown.agentName || nameOf?.(shown.agentId) || 'agent'}` : 'Configure agent', () => recovery.onConfigure(shown.agentId || null, shown.role || task.role), true)}
         {kind === 'reservation' && button(open === 'conflict' ? 'Hide conflict' : 'View conflict', () => setOpen(open === 'conflict' ? null : 'conflict'), true)}
         {kind === 'review_rejected' && button(open === 'findings' ? 'Hide findings' : 'See findings', () => setOpen(open === 'findings' ? null : 'findings'), true)}
         {kind === 'needs_context' && recovery?.onTellManager && button('Answer the Manager', () => recovery.onTellManager(`For the task “${task.title}”: ${(shown.needs || []).join(' ')}\n\nHere is what you need: `), true)}
         {kind === 'needs_context' && computerNeed && recovery?.onAccess && button('Open Computer access', () => recovery.onAccess())}
-        {kind !== 'dependency' && recovery?.onRetry && button(retryLabel, retry, false, !canRetry)}
+        {kind !== 'dependency' && recovery?.onRetry && button(kind === "usage_limit" ? "Retry after reset" : retryLabel, retry, false, !canRetry)}
         {['unknown', 'reservation', 'needs_context', 'limit'].includes(kind) && onReplan && button(kind === 'unknown' ? 'Ask the Manager to fix it' : 'Ask the Manager to change the plan', onReplan)}
       </div>
       {(shown.detail || check?.error) && <details className="recovery-details"><summary>Technical details</summary><pre>{[shown.detail, shown.agentName ? `Agent: ${shown.agentName}` : '', shown.model ? `Model: ${shown.model}` : '', shown.provider ? `Tool: ${tool}` : ''].filter(Boolean).join('\n')}</pre></details>}

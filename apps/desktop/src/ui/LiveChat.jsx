@@ -1,3 +1,4 @@
+import { routeLabel } from './live-chat.mjs';
 // The parts of the real chat that are shown: the choice of tool, model and effort under the
 // message box, and a reply from a real model while it is written and after.
 import React, { useEffect, useRef, useState } from 'react';
@@ -62,7 +63,8 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
     rows[next].focus();
   };
   const choose = (next, close = true) => { onChange(next); if (close) { setOpen(false); setView(null); } };
-  if (ready.length === 0) return <span className="chat-target"><button type="button" className="chat-connect" onClick={onAccounts}>Connect an AI</button></span>;
+  const unavailable = (statuses || []).filter(t => t.exhausted || t.meteredDisabled);
+  if (!unavailable.length && ready.length === 0) return <span className="chat-target"><button type="button" className="chat-connect" onClick={onAccounts}>Connect an AI</button></span>;
   const auto = target.provider === 'auto' && !onAgent;
   // The button says what answers: "Auto", "Claude · Auto" or the model's own name ("Claude Sonnet 5.5"), or a saved agent.
   // Orqestra AI on Auto without a company is plain Auto: the person never has to think about "Orqestra AI".
@@ -95,6 +97,7 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
         <button type="button" role="menuitemradio" aria-checked={plainAuto} onClick={() => choose({ provider: 'auto', model: 'auto', effort: null })}>
           <span className="picker-text" title={TOOL_INFO.auto}><strong>Auto</strong><small>Picks the best AI for each message</small></span><Check on={plainAuto} />
         </button>
+        {unavailable.map(t => <button key={t.provider} disabled type="button" role="menuitem"><span className="picker-text"><strong>{t.name}</strong><small>{routeLabel(t)}</small></span></button>)}
         {agents.auto.length > 0 && <>
           <div className="picker-heading" role="presentation">Agents <small>0rqestra picks the AI</small></div>
           {agents.auto.map((row) => <AgentRow key={row.key} row={row} />)}
@@ -102,7 +105,7 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
         <div className="picker-line" />
         {groups.map((g) => <button type="button" role="menuitem" key={g.key} className="picker-group" onClick={() => setView(g.key)}>
           {logoOf(g) ? <AILogo id={logoOf(g)} size={16} className="picker-logo"/> : <span className="picker-logo-blank"/>}
-          <span className="picker-text" title={TOOL_INFO[g.provider] || ''}><strong>{g.name}</strong></span>
+          <span className="picker-text" title={TOOL_INFO[g.provider] || ''}><strong>{g.name}</strong><small>{routeLabel(ready.find(t=>t.provider===g.provider))}</small></span>
           {!onAgent && chosenGroup?.key === g.key && <Check on />}<span className="picker-more" aria-hidden="true">›</span>
         </button>)}
       </div>}
@@ -112,12 +115,12 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
           <span className="picker-text"><strong>Auto</strong><small>The best {inGroup.name} model for each message</small></span><Check on={!onAgent && chosenGroup?.key === inGroup.key && target.model === 'auto'} />
         </button>}
         {inGroup.models.map((m) => {
-          const off = isModelOff(modelsOff, inGroup.provider, m.id);
+          const off = Boolean(m.exhausted) || isModelOff(modelsOff, inGroup.provider, m.id);
           const picked = !onAgent && target.provider === inGroup.provider && target.model === m.id;
-          const switchable = onToggleModel && m.id !== 'default' && m.id !== 'auto';
+          const switchable = !m.exhausted && onToggleModel && m.id !== 'default' && m.id !== 'auto';
           return <div key={m.id} className={`picker-model-row ${off ? 'is-off' : ''}`}>
             <button type="button" role="menuitemradio" aria-checked={picked} aria-disabled={off || undefined} title={off ? 'Turned off in this project. Turn it on to pick it.' : modelInfo(m) || undefined} onClick={() => { if (!off) choose({ provider: inGroup.provider, model: m.id, effort: null }, !m.efforts.length); }}>
-              <span className="picker-text"><strong>{short(inGroup, m)}</strong>{off && <small>Off in this project</small>}</span><Check on={picked} />
+              <span className="picker-text"><strong>{short(inGroup, m)}</strong>{off && <small>{m.exhausted ? routeLabel(current,m.id) : "Off in this project"}</small>}</span><Check on={picked} />
             </button>
             {switchable && <button type="button" role="switch" className="picker-switch" aria-checked={!off} aria-label={`Use ${short(inGroup, m)} in this project`} title={off ? 'Turn on for this project' : 'Turn off for this project'} onClick={() => onToggleModel(inGroup.provider, m.id, off)}><i aria-hidden="true"/></button>}
           </div>;

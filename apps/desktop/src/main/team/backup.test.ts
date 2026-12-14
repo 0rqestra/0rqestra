@@ -1,3 +1,4 @@
+import { sharedLimits } from "../providers/limits-store.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -209,5 +210,144 @@ describe("checkpoints", () => {
     expect(codex.prompts.filter(isNotes)).toHaveLength(notesAsked);
     expect(codex.prompts.at(-1)).toContain("Checkpoint: continue from here");
     expect(fs.readFileSync(path.join(projectDir, "index.html"), "utf8")).toContain("resumed");
+  });
+});
+
+describe("run route policy", () => {
+  const single = { ...plan, tasks: [plan.tasks[0]!] };
+  it("previews the connected pool and keeps implementation and review on Codex after restart", async () => {
+    const store = new CheckpointStore(path.join(dir, "checkpoints"));
+    const claude = new Tool("claude", () => approve);
+    const codex = new Tool("codex", (p, n) => n === 1 ? {limit:true} : p.includes("<orqestra-review>") ? approve : file("notes.js","const notes = 1;"));
+    const service = () => new TeamService({codex, claude}, () => dir, () => dir, undefined, () => null, store);
+    const first = service();
+    const agents = [bea, {...vera, tool:"codex"}];
+    const payload = {runId:"restricted", projectId:"project", agents, mode:"team", plan:{...single,tasks:[{...single.tasks[0]!,deliverables:["notes.js"]}]}, panelTools:["codex","claude"]};
+    const preview = first.preview(first.prepare(payload))[0]!;
+    const dispatches=preview.routes.filter(row=>row.includes("Can run on"));
+    expect(dispatches).toHaveLength(2);
+    expect(dispatches.every(row => row.includes("Claude Code"))).toBe(true);
+    const restricted = first.prepare({...payload, codexOnly:true});
+    expect(first.preview(restricted)[0]!.routes.join(" ")).not.toContain("Claude Code");
+    await new Promise<void>(resolve => first.launch(restricted, (_,e) => {if (e.type === "run-finished") resolve();}));
+    const second = service();
+    const retry = {...payload, taskId:"t1", agents:[...agents,cleo]};
+    expect(() => second.prepareRetry({...retry, switchTo:cleo.id})).toThrow();
+    await new Promise<void>(resolve => second.launchRetry(second.prepareRetry(retry), (_,e) => {if(e.type === "run-finished") resolve();}));
+    expect(claude.prompts).toHaveLength(0);
+    expect(codex.prompts).toHaveLength(3);
+  });
+
+  it("switches only the independent review after a usage failure", async () => {
+    const codex = new Tool("codex", () => file("notes.md","ok"));
+    const claude = new Tool("claude", () => approve);
+    const gemini = new Tool("gemini", () => ({limit:true}));
+    const events: TeamEvent[] = [];
+    const agents: TeamAgent[] = [bea, vera, {...vera, id:"r2", priority:2, tool:"claude"}];
+    const team = run(agents,{codex,claude,gemini},events,{plan:single});
+    await team.start();
+    expect(last(events,"t1").reason?.suggestions?.map(s => s.id)).toEqual(["r2"]);
+    await team.retry("t1",agents,undefined,{switchTo:"r2"});
+    expect(last(events,"t1").status).toBe("done");
+    expect(codex.prompts).toHaveLength(1);
+    expect(claude.prompts).toHaveLength(1);
+  });
+
+  it("can finish a review when the exhausted subscription also belongs to the author", async () => {
+    const codex = new Tool("codex", (_, n) => n === 1 ? file("notes.md","ok") : {limit:true});
+    const claude = new Tool("claude", () => approve);
+    const events: TeamEvent[] = [];
+    const agents: TeamAgent[] = [bea, {...vera, tool:"codex"}];
+    const team = run(agents,{codex,claude},events,{plan:single});
+    await team.start();
+    expect(last(events,"t1").reason?.kind).toBe("usage_limit");
+    const updated: TeamAgent[] = [...agents.map(a => ({...a, ready:false})), {...vera,id:"r2", tool:"claude"}];
+    await team.retry("t1",updated,undefined,{switchTo:"r2"});
+    expect(last(events,"t1").status).toBe("done");
+    expect(codex.prompts).toHaveLength(2);
+    expect(claude.prompts).toHaveLength(1);
+  });
+
+  it("recovers a solo final review without repeating the delivery", async () => {
+    const codex = new Tool("codex", () => file("notes.js","const notes = 1;"));
+    const claude = new Tool("claude", () => approve);
+    const gemini = new Tool("gemini", () => ({limit:true}));
+    const events: TeamEvent[] = [];
+    const agents = [bea,vera];
+    const solo = {...single,tasks:[{...single.tasks[0]!,deliverables:["notes.js"]}]};
+    const team = run(agents,{codex,claude,gemini},events,{plan:solo,mode:"solo",reviewByRisk:true});
+    await team.start();
+    expect(last(events,"t1").reason?.kind).toBe("usage_limit");
+    await team.retry("t1",[...agents,{...vera,id:"r2", tool:"claude"}],undefined,{switchTo:"r2"});
+    expect(last(events,"t1").status).toBe("done");
+    expect(codex.prompts).toHaveLength(1);
+    expect(claude.prompts).toHaveLength(1);
+  });
+
+  it("keeps both concurrent limits out of the replacement list", async () => {
+    const codex = new Tool("codex", () => ({limit:true}));
+    const claude = new Tool("claude", () => ({limit:true}));
+    const agents = [bea, cleo, vera];
+    const parallel = {...plan, tasks: plan.tasks.map((t,i) => ({
+      ...t, dependsOn: [], agentId: i ? cleo.id : bea.id
+    }))};
+    const events: TeamEvent[] = [];
+    const team = run(agents, {codex,claude}, events, {plan:parallel, limits:{maxParallel:2}});
+    await team.start();
+    expect(codex.prompts).toHaveLength(1);
+    expect(claude.prompts).toHaveLength(1);
+    for (const task of parallel.tasks) {
+      expect(last(events,task.id).reason?.kind).toBe("usage_limit");
+      expect(team.replacements(task,agents)).toEqual([]);
+    }
+  });
+
+  it("revokes metered access between implementation and review while leaving subscriptions available", async () => {
+    const api = new Tool("claude", () => approve);
+    const codex = new Tool("codex", () => {
+      sharedLimits.setMetered(false);
+      return file("notes.md","ok");
+    });
+    const gemini = new Tool("gemini", () => approve);
+    const paid: TeamAgent = {...vera, id:"paid", tool:"conn_abcdefghijk",toolName:"Hosted"};
+    const agents = [bea, paid, {...vera, priority:2}];
+    const events: TeamEvent[] = [];
+    const team = run(agents,{},events,{plan:single, adapters:{codex,claude:api,gemini,
+      connections:{adapter:()=>api, billing:()=>"api", statuses:async()=>[]}}});
+    try {
+      sharedLimits.setMetered(true);
+      expect(team.preview()[0]?.routes.join(" ")).toContain("Metered API");
+      await team.start();
+      expect(api.prompts).toHaveLength(0);
+      expect(gemini.prompts).toHaveLength(1);
+      expect(last(events,"t1").status).toBe("done");
+    } finally { sharedLimits.setMetered(false); }
+  });
+
+  it("requires explicit selection for metered recovery and rechecks consent", async () => {
+    const api = new Tool("claude", () => file("notes.md","ok"));
+    const codex = new Tool("codex", () => ({limit:true}));
+    const gemini = new Tool("gemini", () => approve);
+    const paid: TeamAgent = {...cleo, tool:"conn_abcdefghijk",toolName:"Hosted"};
+    const agents: TeamAgent[] = [{...bea, backups:[paid.id]}, paid, {...bo,tool:"kimi", permissions:[]}, vera];
+    const events: TeamEvent[] = [];
+    const team = run(agents,{},events,{plan:single, adapters:{codex,claude:api,gemini,
+      connections:{adapter:()=>api, billing:()=>"api", statuses:async()=>[]}}});
+    expect(sharedLimits.allowMetered).toBe(false);
+    await team.start();
+    expect(last(events,"t1").reason?.suggestions).toEqual([]);
+    try {
+      sharedLimits.setMetered(true);
+      expect(team.replacements(single.tasks[0]!,agents)).toEqual([{id:paid.id,label:expect.stringContaining("Metered API")}]);
+      expect(api.prompts).toHaveLength(0);
+      sharedLimits.setMetered(false);
+      await expect(team.retry("t1",agents,undefined,{switchTo:paid.id})).rejects.toThrow();
+      expect(api.prompts).toHaveLength(0);
+      sharedLimits.setMetered(true);
+      await team.retry("t1",agents,undefined,{switchTo:paid.id});
+      expect(api.prompts).toHaveLength(1);
+      expect(api.prompts[0]).toContain("Checkpoint");
+      expect(last(events,"t1").status).toBe("done");
+    } finally { sharedLimits.setMetered(false); }
   });
 });

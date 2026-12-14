@@ -1,3 +1,4 @@
+import { recordLimits, sharedLimits } from "../providers/limits-store";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -306,6 +307,11 @@ export class ConnectionService implements ConnectionAdapters {
     };
   }
 
+  billing(id: ConnectionId) {
+    const c = this.store.get(id);
+    return c ? this.statusOf(c).billing as "api" | "local" : "api" as const;
+  }
+
   adapter(id: ConnectionId): ProviderAdapter | null {
     const c = this.store.get(id);
     if (!c) return null;
@@ -317,6 +323,7 @@ export class ConnectionService implements ConnectionAdapters {
         status: () => this.statusOf(this.store.get(id) ?? c),
         fetch: this.fetchImpl,
       });
+      recordLimits(adapter, sharedLimits, () => this.billing(id) === "api");
       this.adapters.set(id, adapter);
     }
     return adapter;

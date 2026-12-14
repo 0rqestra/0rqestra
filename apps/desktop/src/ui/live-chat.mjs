@@ -12,8 +12,14 @@ export const CONNECTION_ID = /^conn_[a-z0-9]{10,32}$/;
 export const isConnectionId = (value) => typeof value === 'string' && CONNECTION_ID.test(value);
 export const isToolId = (value) => PROVIDERS.includes(value) || isConnectionId(value);
 
+export function routeLabel(status, model) {
+  const limit = status?.exhausted || status?.models?.find(m => m.id === model)?.exhausted;
+  const billing = status?.billing === 'api' ? 'Metered API' : status?.billing === 'local' ? 'Local' : status?.billing === 'orqestra' ? '0rqestra AI' : 'Included subscription';
+  return [billing, status?.meteredDisabled && 'Off', limit && 'Out of usage', limit?.reset && 'Resets ' + new Date(limit.reset * 1000).toLocaleString()].filter(Boolean).join(' · ');
+}
+
 export function readyProviders(statuses) {
-  return (Array.isArray(statuses) ? statuses : []).filter((s) => s && s.installed && s.subscription);
+  return (Array.isArray(statuses) ? statuses : []).filter((s) => s && s.installed && s.subscription && !s.exhausted && !s.meteredDisabled);
 }
 
 export function readTarget(storage) {

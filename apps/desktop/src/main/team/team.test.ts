@@ -85,7 +85,14 @@ describe("workspace", () => {
   it("never writes through a symbolic link", () => {
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "orq-outside-"));
     try {
-      fs.symlinkSync(outside, path.join(dir, "linked"), "dir");
+      try {
+        fs.symlinkSync(outside, path.join(dir, "linked"), "dir");
+      } catch (error) {
+        // Windows without symlink privileges still supports directory junctions.
+        // Exercise the same escape and the same assertions on that configuration.
+        if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+        fs.symlinkSync(outside, path.join(dir, "linked"), "junction");
+      }
       expect(() => writeFiles(dir, [{ path: "linked/x.txt", content: "x" }])).toThrow(/link/);
       expect(fs.readdirSync(outside)).toEqual([]);
     } finally {

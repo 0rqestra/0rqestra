@@ -92,6 +92,9 @@ contextBridge.exposeInMainWorld("orqestra", {
   },
   // Team runs (main/team/team-ipc.ts): start an approved plan, stop it, open the project's folder.
   team: {
+    metered: (value?: boolean) => ipcRenderer.invoke("team:metered", value),
+    suggestions: (payload: unknown) => ipcRenderer.invoke("team:suggestions", payload),
+    preview: (payload: unknown) => ipcRenderer.invoke("team:preview", payload),
     start: (payload: unknown) => ipcRenderer.invoke("team:start", payload),
     direct: (payload: unknown) => ipcRenderer.invoke("team:direct", payload),
     undo: (payload: unknown) => ipcRenderer.invoke("team:undo", payload),
