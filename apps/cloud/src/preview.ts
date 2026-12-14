@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import { contentType, MAX_PREVIEW_BYTES, PREVIEW_HEADERS } from "../../desktop/src/main/preview/products";
@@ -10,15 +10,36 @@ import { inside } from "../../desktop/src/main/team/workspace";
 //   files only, no other site, no forms, never through a link);
 // - app: a server the run started in its container (npm run dev, python -m http.server), forwarded to while the run's
 //   container is up. Only the worker can reach a container (each run's network is its own).
-// In production every link gets its own origin (<token>.preview.<domain>), so one preview can never read another's
-// cookies or storage; the prototype uses paths on one port (docs/molnkorning.md).
+// With `origins` (production), every link is its own origin, https://<token>.<domain>/, so one preview can never read
+// another's cookies or storage, nor the app's; and the link alone is not enough: the person who owns the run enters
+// with a grant (previewGrant, made by Orqestra's backend for a signed-in person who owns the run, valid for minutes),
+// which sets a cookie for that one origin only. Without `origins` (tests, a worker on one machine): paths on one port,
+// /p/<token>/.
 
 export type PreviewTarget = { kind: "files"; root: string } | { kind: "app"; host: string; port: number };
 
 interface Link {
   target: PreviewTarget;
   expires: number;
+  owner: string | null;
 }
+
+export interface PreviewOrigins {
+  // The parent domain: links are <token>.<domain>.
+  domain: string;
+  // The key that grants and cookies are signed with (the backend has the same one; never in a run's container).
+  secret: string;
+}
+
+const sign = (secret: string, text: string) => createHmac("sha256", secret).update(text).digest("hex");
+const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+// A grant to enter one preview as its owner, until `expiresAt` (ms). Made by the backend after it checked the person.
+export function previewGrant(secret: string, token: string, userId: string, expiresAt: number): string {
+  return `${expiresAt}.${sign(secret, `grant|${token}|${userId}|${expiresAt}`)}`;
+}
+
+const COOKIE = "orq_preview";
 
 const TOKEN = /^[a-f0-9]{32}$/;
 // Request headers never passed on to a run's own server.
@@ -28,12 +49,21 @@ export class PreviewServer {
   private readonly links = new Map<string, Link>();
   private server: http.Server | null = null;
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(private readonly now: () => number = Date.now, private readonly origins: PreviewOrigins | null = null) {
+    if (origins && (!/^[a-z0-9.-]{3,200}$/.test(origins.domain) || origins.secret.length < 32)) throw new Error("Invalid preview origins.");
+  }
 
-  link(target: PreviewTarget, ttlMs = 60 * 60_000): string {
+  // `owner`: the person who may open it (required with origins).
+  link(target: PreviewTarget, ttlMs = 60 * 60_000, owner: string | null = null): string {
+    if (this.origins && !owner) throw new Error("A preview on its own origin needs its owner.");
     const token = randomBytes(16).toString("hex");
-    this.links.set(token, { target, expires: this.now() + ttlMs });
+    this.links.set(token, { target, expires: this.now() + ttlMs, owner });
     return token;
+  }
+
+  // Where the person opens a link.
+  url(token: string, entry = ""): string {
+    return this.origins ? `https://${token}.${this.origins.domain}/${entry}` : `/p/${token}/${entry}`;
   }
 
   revoke(token: string): void {
@@ -58,14 +88,53 @@ export class PreviewServer {
   handle(req: http.IncomingMessage, res: http.ServerResponse): void {
     const fail = (status: number, text: string): void => void res.writeHead(status, { ...PREVIEW_HEADERS, "content-type": "text/plain; charset=utf-8" }).end(`${text}\n`);
     const url = new URL(req.url ?? "/", "http://preview");
-    const m = url.pathname.match(/^\/p\/([^/]+)(\/.*)?$/);
-    if (!m || !TOKEN.test(m[1]!)) return fail(404, "Not found.");
-    const link = this.links.get(m[1]!);
+    let token: string;
+    let rest: string;
+    if (this.origins) {
+      // The token is the host's first label, and the host must be exactly <token>.<domain>.
+      const host = String(req.headers.host ?? "").toLowerCase().replace(/:\d+$/, "");
+      const suffix = `.${this.origins.domain}`;
+      if (!host.endsWith(suffix)) return fail(404, "Not found.");
+      token = host.slice(0, -suffix.length);
+      rest = url.pathname;
+    } else {
+      const m = url.pathname.match(/^\/p\/([^/]+)(\/.*)?$/);
+      if (!m) return fail(404, "Not found.");
+      token = m[1]!;
+      rest = m[2] ?? "/";
+    }
+    if (!TOKEN.test(token)) return fail(404, "Not found.");
+    const link = this.links.get(token);
     if (!link || link.expires < this.now()) {
-      this.links.delete(m[1]!);
+      this.links.delete(token);
       return fail(404, "This preview has ended.");
     }
-    const rest = m[2] ?? "/";
+    if (this.origins) {
+      const o = this.origins;
+      if (rest === "/__orq/enter") {
+        // The owner's grant becomes a cookie for this origin only; then on to the page.
+        const g = url.searchParams.get("g") ?? "";
+        const [exp, mac] = g.split(".");
+        const expires = Number(exp);
+        const next = url.searchParams.get("next") ?? "/";
+        if (!link.owner || !mac || !Number.isFinite(expires) || expires < this.now() || expires > this.now() + 10 * 60_000 ||
+          !same(mac, sign(o.secret, `grant|${token}|${link.owner}|${expires}`))) return fail(403, "This preview link is not yours, or it has run out. Open it again from Orqestra.");
+        const until = Math.min(link.expires, this.now() + 8 * 60 * 60_000);
+        const value = `${until}.${sign(o.secret, `cookie|${token}|${link.owner}|${until}`)}`;
+        res.writeHead(303, {
+          ...PREVIEW_HEADERS,
+          location: /^\/[A-Za-z0-9._~\/-]*$/.test(next) && !next.startsWith("//") ? next : "/",
+          // No Domain attribute: the cookie belongs to this one origin.
+          "set-cookie": `${COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=${Math.floor((until - this.now()) / 1000)}`,
+        });
+        return void res.end();
+      }
+      const cookie = String(req.headers.cookie ?? "").split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1) ?? "";
+      const [until, mac] = cookie.split(".");
+      if (!link.owner || !mac || Number(until) < this.now() || !same(mac, sign(o.secret, `cookie|${token}|${link.owner}|${until}`))) {
+        return fail(403, "Open this preview from Orqestra.");
+      }
+    }
     if (link.target.kind === "files") {
       if (req.method !== "GET" && req.method !== "HEAD") return fail(405, "Read only.");
       let rel: string;

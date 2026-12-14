@@ -11,6 +11,7 @@ import type { Docker } from "./docker";
 import type { EgressProxy } from "./egress-proxy";
 import { measuredUsage, type EnvironmentFactory, type RunEnvironment } from "./environment";
 import type { IptablesRun } from "./firewall";
+import { cloneRepo, repoToken, type GitHubApp, type GitRun } from "./github-app";
 import { clampLimits, GITHUB_HOSTS, type CloudLimits } from "./limits";
 import type { PreviewServer } from "./preview";
 import type { ProjectFiles, Published } from "./project-files";
@@ -49,6 +50,9 @@ export interface WorkerOptions {
   mirror?: { mirror: RegistryMirror; port: number };
   firewall?: IptablesRun;
   diskQuota?: boolean | LoopDiskFactory;
+  // Orqestra's GitHub App: private repositories are cloned by the worker with a read token for that one repository
+  // (github-app.ts). Without it, public repositories are cloned in the container through the proxy.
+  github?: GitHubApp & { git?: GitRun };
   // Another place to run commands than a Docker container on this worker (environment.ts); RunBox when unset.
   environment?: EnvironmentFactory;
   leaseSeconds?: number;
@@ -136,9 +140,23 @@ export class CloudWorker {
     let result: EngineResult | null = null;
     let failure: string | null = null;
     try {
+      let cloned = false;
+      if (run.repoUrl && !resumed && o.github) {
+        // Before the container exists: the worker's own git, a read token for this one repository, never an agent.
+        const name = run.repoUrl.split("/").pop()!.replace(/\.git$/, "");
+        const target = fs.readdirSync(folder).length ? path.join(folder, name) : folder;
+        try {
+          const t = await repoToken(o.github, run.repoUrl, "read");
+          const c = await cloneRepo(t.token, run.repoUrl, target, o.github.git);
+          send("step", { agent: "Orqestra", text: c.ok ? `Cloned ${run.repoUrl}.` : `Could not clone ${run.repoUrl}: ${c.output.slice(-300)}` });
+        } catch (e) {
+          send("step", { agent: "Orqestra", text: `Could not clone ${run.repoUrl}: ${e instanceof Error ? e.message : String(e)}` });
+        }
+        cloned = true;
+      }
       await box.start();
       send("status", { text: resumed ? `Resumed (attempt ${run.attempt}).` : "Started in an isolated container." });
-      if (run.repoUrl && !resumed) {
+      if (run.repoUrl && !resumed && !cloned) {
         // The worker clones (never an agent): only GitHub's hosts, only for this command.
         const name = run.repoUrl.split("/").pop()!.replace(/\.git$/, "");
         const target = fs.readdirSync(folder).length ? `/work/${name}` : "/work";
@@ -222,7 +240,7 @@ export class CloudWorker {
         fs.cpSync(folder, shown, { recursive: true, filter: (src) => !/[/\\](node_modules|\.git|\.venv)([/\\]|$)/.test(src) && !fs.lstatSync(src).isSymbolicLink() });
       }
       for (const p of products) {
-        const token = o.previews && p.kind === "web" ? o.previews.link({ kind: "files", root: shown }) : null;
+        const token = o.previews && p.kind === "web" ? o.previews.link({ kind: "files", root: shown }, undefined, run.userId) : null;
         previews.push({ name: p.name, kind: p.kind, token, entry: p.entry });
       }
     }
