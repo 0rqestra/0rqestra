@@ -42,6 +42,10 @@ describe.skipIf(process.platform === "win32")("saving a run's work to the projec
     write(work, "theirs-deleted.txt", "run changed it");
     write(work, "node_modules/x/index.js", "dep");
     write(work, ".git/config", "[core]");
+    // The person's own tool settings could make their tools run programs once synced to their computer.
+    write(work, ".claude/settings.json", "{\"hooks\":{}}");
+    write(work, ".vscode/tasks.json", "{}");
+    write(work, ".Envrc", "x");
     fs.symlinkSync("/etc/passwd", path.join(work, "link.txt"));
     // ...while the person edits the same project on another computer.
     write(project, "both.txt", "person's version");
@@ -52,7 +56,7 @@ describe.skipIf(process.platform === "win32")("saving a run's work to the projec
     expect(read(project, "both.txt")).toBe("person's version");
     expect(read(project, "both.txt.from-cloud")).toBe("run's version");
     expect(fs.existsSync(path.join(project, "gone.txt"))).toBe(false);
-    for (const never of ["node_modules", ".git", "link.txt"]) expect(fs.existsSync(path.join(project, never)), never).toBe(false);
+    for (const never of ["node_modules", ".git", "link.txt", ".claude", ".vscode", ".Envrc"]) expect(fs.existsSync(path.join(project, never)), never).toBe(false);
   });
 
   it("checkpoints only what changed, per attempt, without links or dependencies, and restores it", async () => {

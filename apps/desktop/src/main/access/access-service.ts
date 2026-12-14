@@ -12,6 +12,8 @@ import { ChangeLedger, type ChangeEntry, type TaskOutcome } from "./change-ledge
 import { gitRunner } from "../teams/git-checkout";
 import { folderOutline, SKIP } from "./folder-info";
 import { gitCommit, gitPush, gitState, gitUpdate, insideGitFolder, type GitRunner, type GitState, type PullResult } from "./git";
+import type { Sandbox, SandboxPolicy } from "../tool-engine/isolation";
+import { sandboxedRunner } from "../tool-engine/permissions";
 
 // The boundary where agents touch this computer. Agents never get the folders themselves: they ask
 // (a need in their answer), and this service checks the agent's permission in the project and the
@@ -64,6 +66,9 @@ export interface AccessOptions {
   onChanges?: (projectId: string) => void;
   // Runs git for the user's Commit and Push buttons (null: not available here).
   git?: GitRunner | null;
+  // The computer's command sandbox, and whether one is required (the customer app). Approved checks run in it: the
+  // folder holds files agents wrote, and a check such as `npm test` runs them.
+  sandbox?: () => { sandbox: Sandbox | null; policy: SandboxPolicy };
 }
 
 const READ_CHARS = 40_000;
@@ -415,8 +420,10 @@ export class AccessService {
     }
     const env: NodeJS.ProcessEnv = {};
     for (const [k, v] of Object.entries(process.env)) if (!SECRET_ENV.test(k)) env[k] = v;
-    this.record({ projectId, agent: agentName, action: "check", target: `${command.command} (in ${cwd})`, allowed: true, detail: "started" });
-    const result = await new Promise<{ code: number | null; out: string; ended: string | null }>((resolve) => {
+    const box = this.options.sandbox?.() ?? { sandbox: null, policy: "preferred" as const };
+    if (!box.sandbox && box.policy === "required") return deny("Checks need a sandbox on this computer, and none works here.");
+    this.record({ projectId, agent: agentName, action: "check", target: `${command.command} (in ${cwd})`, allowed: true, detail: box.sandbox ? `started in ${box.sandbox.label}` : "started" });
+    const result = box.sandbox ? await this.checkInSandbox(box.sandbox, projectId, agentKey, commandId, folder.id, command.command, cwd) : await new Promise<{ code: number | null; out: string; ended: string | null }>((resolve) => {
       let out = "";
       let ended: string | null = null;
       const child = spawn(command.command, { cwd, env, shell: true, windowsHide: true });
@@ -443,6 +450,21 @@ export class AccessService {
     // Evidence for the run's review: this check really ran, with this result.
     if (runId) this.ledger.check(projectId, runId, { commandId, label: command.label, command: command.command, cwd, agent: agentName, exitCode: result.code, ended: result.ended, at: new Date().toISOString() });
     return { ok: true, label: `the check ${command.label}`, content: `--- ${command.label}: ${command.command} (in ${cwd}) ---\n${result.ended ?? `Exit code ${result.code}`}\n${tail}` };
+  }
+
+  // An approved check in the sandbox: no home folder, no network, writes only in its folder. Revoking access stops it.
+  private async checkInSandbox(sandbox: Sandbox, projectId: string, agentKey: string | undefined, commandId: string, folderId: string, commandLine: string, cwd: string): Promise<{ code: number | null; out: string; ended: string | null }> {
+    const stop = new AbortController();
+    const watch = setInterval(() => {
+      const now = this.store.project(projectId);
+      if (!this.store.agent(projectId, agentKey).commands || !now.commands.some((c) => c.id === commandId) || !now.folders.some((f) => f.id === folderId)) stop.abort();
+    }, 500);
+    try {
+      const r = await sandboxedRunner(sandbox)(commandLine, { cwd, timeoutMs: CHECK_TIMEOUT_MS, signal: stop.signal });
+      return { code: r.code, out: r.output, ended: stop.signal.aborted ? "Stopped: access was revoked." : r.ended };
+    } finally {
+      clearInterval(watch);
+    }
   }
 
   // ---- Applying delivered files to a granted folder -----------------------------------------

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { TOOL_CONFIG } from "../../desktop/src/main/tool-engine/guard";
 
 // Where a person's project files live, and the checkpoints of a run in progress. The prototype keeps both in folders
 // on the worker (LocalProjectFiles); in production the project is the person's managed workspace in Supabase Storage
@@ -41,8 +42,9 @@ const hashOf = (file: string): string | null => {
 
 // Rebuilt by installing or building; kept out of checkpoints and projects.
 export const NOT_KEPT = new Set(["node_modules", ".venv", "venv", "__pycache__", ".cache", ".turbo", ".next", ".nuxt", "target", ".pytest_cache", ".mypy_cache"]);
-// Also kept out of the project (but in checkpoints, so a resumed run keeps its git history).
-export const NOT_PUBLISHED = new Set([...NOT_KEPT, ".git"]);
+// Also kept out of the project (but in checkpoints, so a resumed run keeps its git history): .git, and the person's
+// own tool settings (guard.ts, TOOL_CONFIG), which could make their tools run programs on their computer once synced.
+export const NOT_PUBLISHED = new Set([...NOT_KEPT, ".git", ...TOOL_CONFIG]);
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -57,7 +59,7 @@ export function plainFiles(root: string, skip: Set<string>): Map<string, { size:
       return;
     }
     for (const e of entries) {
-      if (skip.has(e.name)) continue;
+      if (skip.has(e.name) || skip.has(e.name.toLowerCase())) continue;
       const p = path.join(dir, e.name);
       const r = rel ? `${rel}/${e.name}` : e.name;
       const st = fs.lstatSync(p);
@@ -108,7 +110,7 @@ export class LocalProjectFiles implements ProjectFiles {
     const base: Record<string, string> = {};
     for (const [rel] of plainFiles(src, new Set())) {
       copyFile(path.join(src, rel), path.join(into, rel));
-      if (!NOT_PUBLISHED.has(rel.split("/")[0]!)) base[rel] = hashOf(path.join(src, rel)) ?? "";
+      if (!NOT_PUBLISHED.has(rel.split("/")[0]!.toLowerCase())) base[rel] = hashOf(path.join(src, rel)) ?? "";
     }
     fs.mkdirSync(this.runDir(runId), { recursive: true });
     fs.writeFileSync(this.basePath(runId), JSON.stringify(base));

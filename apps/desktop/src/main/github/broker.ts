@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { builtinExclusion } from "../workspace/sync-policy";
 import { ghEnv, type GhRun } from "./github";
+import { gitSettingsProblemSync, readsRepoSettings, SAFE_GIT_ARGS, safeGitEnv } from "../git-safety";
 
 // The GitHub broker (docs/github-agents-plan.md). Agents never hold a GitHub credential and never run git or gh
 // themselves: the app does their git work here, with the person's own git and gh sign-in, after checking each step
@@ -117,9 +118,13 @@ export function refusedPath(rel: string): string | null {
 
 export function realGitRun(env: () => NodeJS.ProcessEnv = () => ghEnv()): GitRun {
   return (args, options = {}) => new Promise((resolve) => {
+    // The project's .git is written by agents; git here carries the person's GitHub sign-in (git-safety.ts).
+    const gitEnv = safeGitEnv(env());
+    const refused = readsRepoSettings(args) ? gitSettingsProblemSync(options.cwd, gitEnv) : null;
+    if (refused) return resolve({ code: 1, stdout: "", stderr: refused, error: refused });
     let child;
     try {
-      child = spawn("git", args, { cwd: options.cwd, env: env(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+      child = spawn("git", [...SAFE_GIT_ARGS, ...args], { cwd: options.cwd, env: gitEnv, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     } catch (error) {
       return resolve({ code: null, stdout: "", stderr: "", error: (error as Error).message });
     }
@@ -246,6 +251,8 @@ export class GithubBroker {
     const fetch = await this.o.git(["remote", "get-url", "--all", "origin"], { cwd, timeoutMs: 15_000 });
     const push = await this.o.git(["remote", "get-url", "--push", "--all", "origin"], { cwd, timeoutMs: 15_000 });
     const urls = (r: { code: number | null; stdout: string }) => (r.code === 0 ? r.stdout.split("\n").map((u) => u.trim()).filter(Boolean) : []);
+    // The repository's own settings were refused before git ran (git-safety.ts): say that, not a wrong origin.
+    if (fetch.code !== 0 && /send to another place/.test(fetch.stderr)) return fetch.stderr;
     const fetchUrls = urls(fetch);
     const pushUrls = urls(push);
     if (!fetchUrls.length || fetchUrls.some((u) => of(u) !== want)) return `The folder's origin is not ${link.owner}/${link.name}, so nothing is written there.`;

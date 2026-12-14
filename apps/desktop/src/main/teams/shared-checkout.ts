@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { readCheckout, type GitRunner as ReadRunner } from "./git-checkout";
 import { remoteMatching } from "./repo-identity";
+import { gitSettingsProblemSync, readsRepoSettings, SAFE_GIT_ARGS, safeGitEnv } from "../git-safety";
 
 // The local copy of a shared project's repository, managed by 0rqestra: cloned on first open into
 // the folder for repositories (no picker), reused afterwards once it is confirmed to be a clone of
@@ -21,10 +22,14 @@ export function gitSpawner(env: () => NodeJS.ProcessEnv, urlBase: string | null 
       const rewrite = urlBase ? ["-c", `url.${urlBase}.insteadOf=https://github.com/`] : [];
       let out = "";
       let child;
+      // Agents work in this checkout and can write its .git (git-safety.ts).
+      const gitEnv = { ...safeGitEnv(env()), GIT_MERGE_AUTOEDIT: "no", LC_ALL: "C" };
+      const refused = readsRepoSettings(args) ? gitSettingsProblemSync(cwd, gitEnv) : null;
+      if (refused) return resolve({ code: 1, out: refused });
       try {
-        child = spawn("git", [...rewrite, ...args], {
+        child = spawn("git", [...SAFE_GIT_ARGS, ...rewrite, ...args], {
           cwd,
-          env: { ...env(), GIT_TERMINAL_PROMPT: "0", GIT_EDITOR: "true", GIT_PAGER: "cat", GIT_MERGE_AUTOEDIT: "no", LC_ALL: "C" },
+          env: gitEnv,
           windowsHide: true,
           shell: false,
         });

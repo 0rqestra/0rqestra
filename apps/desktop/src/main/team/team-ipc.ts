@@ -30,6 +30,7 @@ import { AutonomyStore, GithubBroker, realGitRun } from "../github/broker";
 import { GithubPublisher, linkedRepo } from "../github/publish";
 import { realGhRun } from "../github/github";
 import { workspaces } from "../workspace";
+import { commandSandbox } from "../tool-engine/command-sandbox";
 
 // Electron wiring for team runs: start, stop, and open the project's folder. Requests are accepted
 // only from the app's own window.
@@ -63,7 +64,7 @@ export function registerTeamIpc(
   service.useTests({ docker: testDocker, extraInstall: extraInstallArgs(process.env) });
   // Step 1: agents check their own work: in Docker, else on this computer only when the project turned it on.
   const accessStore = new AccessStore(base());
-  service.useChecks((projectId) => chooseCheckRunner({ docker: testDocker, localEnabled: () => accessStore.localChecks(projectId) }));
+  service.useChecks((projectId) => chooseCheckRunner({ docker: testDocker, localEnabled: () => accessStore.localChecks(projectId), sandbox: commandSandbox }));
   // GitHub (github/broker.ts): a finished run in a project linked to a repository is committed on a work branch and,
   // by the project's level (1 by default: ask first), pushed with a pull request. Nothing is merged.
   const autonomy = new AutonomyStore(path.join(base(), "github-autonomy.json"));

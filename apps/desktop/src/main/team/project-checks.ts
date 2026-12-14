@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { NODE_IMAGE, type TestDocker } from "./test-check";
+import type { Sandbox, SandboxPolicy } from "../tool-engine/isolation";
+import { sandboxedRunner, shellQuote } from "../tool-engine/permissions";
 
 // The project's own checks, which builders and testers may run on their work before it goes to review: installing the
 // packages, the type check and the tests. One fixed list, built from package.json; never a command from a model.
@@ -12,9 +14,10 @@ import { NODE_IMAGE, type TestDocker } from "./test-check";
 // - With Docker: in a locked container on a copy of the project (as test-check.ts): no environment from this computer,
 //   no network except for the install, an unprivileged user, limits on memory, processes and time.
 // - Without Docker: on this computer, only when the project's "local checks" switch is on (off by default). Then they run
-//   in the run's workspace, with an environment without keys or tokens, install scripts off and time limits, but NOT in
-//   a sandbox: the type check and test scripts come from package.json, and tests and packages are code that runs as
-//   the user, with the user's files and network (like Claude Code running commands). See the commit note.
+//   in the run's workspace, with an environment without keys or tokens, install scripts off and time limits, and in
+//   the computer's command sandbox when there is one (bubblewrap, the macOS sandbox). Without a sandbox (Orqestra Dev
+//   on a computer without one) they run as the user, with the user's files and network; the customer app, which
+//   requires a sandbox, does not run them then.
 
 export type CheckId = "install" | "typecheck" | "test";
 export const CHECK_IDS: readonly CheckId[] = ["install", "typecheck", "test"];
@@ -101,9 +104,19 @@ const spawnFixed: Spawner = (cmd, cwd, env, timeoutMs) => new Promise((resolve) 
   child.on("close", (code) => { clearTimeout(timer); resolve({ code, out, timedOut }); });
 });
 
+// In the computer's command sandbox (tool-engine/isolation.ts) when there is one: the project's scripts are code that
+// agents wrote, so they get the agents' own limits (no home folder, no network except for the install).
+function sandboxSpawner(sandbox: Sandbox): Spawner {
+  return async (cmd, cwd, _env, timeoutMs) => {
+    const r = await sandboxedRunner(sandbox)(cmd.map(shellQuote).join(" "), { cwd, timeoutMs, signal: new AbortController().signal, network: cmd[1] === "ci" || cmd[1] === "install" });
+    return { code: r.code, out: r.output, timedOut: Boolean(r.ended) };
+  };
+}
+
 // On this computer (see the note at the top). `enabled` is read before every check, so switching it off stops new ones.
-export function localCheckRunner(o: { enabled: () => boolean; spawn?: Spawner; env?: NodeJS.ProcessEnv }): CheckRunner & { enabled: () => boolean } {
-  const run = o.spawn ?? spawnFixed;
+// `sandbox`: the computer's command sandbox and whether one is required (the customer app): with one, checks run in
+// it; without one where it is required, they do not run.
+export function localCheckRunner(o: { enabled: () => boolean; spawn?: Spawner; env?: NodeJS.ProcessEnv; sandbox?: () => { sandbox: Sandbox | null; policy: SandboxPolicy } }): CheckRunner & { enabled: () => boolean } {
   return {
     mode: "local",
     enabled: o.enabled,
@@ -113,6 +126,9 @@ export function localCheckRunner(o: { enabled: () => boolean; spawn?: Spawner; e
       if (!isCheckId(id)) return { id, ok: false, code: null, output: "", ms: 0, note: `"${String(id)}" is not one of the project's checks (${CHECK_IDS.join(", ")}).` };
       const cmd = checkCommand(id, workspace);
       if (!cmd) return { id, ok: false, code: null, output: "", ms: 0, note: `The project has no ${id} check.` };
+      const box = o.sandbox?.() ?? { sandbox: null, policy: "preferred" as const };
+      if (!o.spawn && !box.sandbox && box.policy === "required") return { id, ok: false, code: null, output: "", ms: 0, note: "Local checks need a sandbox on this computer, and none works here." };
+      const run = o.spawn ?? (box.sandbox ? sandboxSpawner(box.sandbox) : spawnFixed);
       const r = await run(cmd, workspace, cleanEnv(o.env), CHECK_TIMEOUT_MS[id]);
       const ok = r.code === 0 && !r.timedOut;
       return { id, ok, code: r.code, output: trim(r.out), ms: Date.now() - t0, note: r.timedOut ? `${id} stopped after ${CHECK_TIMEOUT_MS[id] / 60_000} minutes` : summary(id, ok, r.out) };
@@ -147,9 +163,9 @@ export function dockerCheckRunner(docker: TestDocker): CheckRunner {
 }
 
 // Docker when it is there; else this computer when the project allows it; else nothing runs.
-export function chooseCheckRunner(o: { docker: TestDocker | null; localEnabled: () => boolean }): CheckRunner | null {
+export function chooseCheckRunner(o: { docker: TestDocker | null; localEnabled: () => boolean; sandbox?: () => { sandbox: Sandbox | null; policy: SandboxPolicy } }): CheckRunner | null {
   if (o.docker?.available()) return dockerCheckRunner(o.docker);
-  if (o.localEnabled()) return localCheckRunner({ enabled: o.localEnabled });
+  if (o.localEnabled()) return localCheckRunner({ enabled: o.localEnabled, ...(o.sandbox ? { sandbox: o.sandbox } : {}) });
   return null;
 }
 
