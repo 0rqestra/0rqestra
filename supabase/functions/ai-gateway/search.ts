@@ -84,11 +84,12 @@ export async function handleSearch(user: string, body: unknown, deps: Deps & { s
   const query = typeof b.query === "string" ? b.query.replace(/\s+/g, " ").trim() : "";
   if (!query || query.length > 500) return err(400, "invalid_request", "Give a search of at most 500 characters.");
   const context = typeof b.context === "string" ? b.context.trim().slice(0, 2000) : "";
-  const project = typeof b.project_id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(b.project_id) ? b.project_id : null;
+  const run = deps.run ?? null;
+  const project = run ? run.projectId : typeof b.project_id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(b.project_id) ? b.project_id : null;
   const rate = config.rates[search.model]!;
   const key = config.keys.anthropic!;
   const most = providerMicros(rate, { input: SEARCH_INPUT_BOUND, output: SEARCH_MAX_OUTPUT, cacheRead: 0, cacheWrite: 0 }) + SEARCH_MAX_USES * SEARCH_FEE_MICROS;
-  const hold = await db.reserve(user, "anthropic", search.model, project, chargeFor(config, most), most, null, null, null);
+  const hold = await db.reserve(user, "anthropic", search.model, project, chargeFor(config, most), most, null, null, run ? { id: run.id, capMicros: run.capMicros } : null);
   if (!hold.ok || !hold.hold_id) return err(402, hold.reason ?? "no_credits", "Not enough Orqestra AI left for a web search.");
   const settle = (outcome: "ok" | "failed" | "unknown", usage: Usage, cost: number, status: number | null) =>
     db.settle(hold.hold_id!, outcome, usage, cost, outcome === "ok" ? Math.min(chargeFor(config, most), chargeFor(config, cost)) : 0, { estimated: false, status }).catch(() => null);

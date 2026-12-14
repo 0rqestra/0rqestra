@@ -264,6 +264,12 @@
         "commercial"
       ],
       "reason": "Cloud Execution prototype: queue, events and approvals for cloud runs, invited testers only (docs/molnkorning.md). Not deployed until Philip approves."
+    },
+    "20261215100000_cloud_c1.sql": {
+      "environments": [
+        "commercial"
+      ],
+      "reason": "Cloud Execution C1: worker role, run tokens for the AI gateway, budget reserved across concurrent runs, cost per run and project storage; builds on the commercial-only cloud queue (docs/molnkorning.md). Not deployed until Philip approves."
     }
   }
 }

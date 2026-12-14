@@ -10,9 +10,11 @@
 //   supabase secrets set GATEWAY_ENABLED=true
 // SUPABASE_URL, SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase. The caller sends their
 // Orqestra sign-in (Authorization: Bearer <access token>); Supabase checks it (verify_jwt) and so does this function.
-// See docs/orqestra-ai.md.
+// A cloud worker sends the anon key as Authorization (so verify_jwt passes) and its run's token as
+// x-orqestra-run-token: the request is the run owner's, counted against that run (gateway_run_token). It never holds
+// the person's sign-in. See docs/orqestra-ai.md and docs/molnkorning.md.
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
-import { configFrom, handle, modelList, type Database, type Fetch } from "./core.ts";
+import { cloudRunOf, configFrom, handle, modelList, type Database, type Fetch } from "./core.ts";
 import { handleSearch, searchConfig } from "./search.ts";
 
 declare const Deno: { env: { get(name: string): string | undefined }; serve(handler: (req: Request) => Promise<Response>): void };
@@ -31,14 +33,25 @@ Deno.serve(async (req) => {
   const anon = env("SUPABASE_ANON_KEY");
   const service = env("SUPABASE_SERVICE_ROLE_KEY");
   if (!url || !anon || !service) return refuse(503, "not_enabled", "Orqestra AI is not switched on yet.");
-  const token = /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "")?.[1];
-  if (!token) return refuse(401, "not_signed_in", "Sign in to Orqestra first.");
-  const { data, error } = await createClient(url, anon).auth.getUser(token);
-  if (error || !data.user) return refuse(401, "not_signed_in", "Sign in to Orqestra first.");
-  const config = configFrom(env);
-  if (models) return json(200, modelList(config, data.user.id));
-
   const admin = createClient(url, service, { auth: { persistSession: false } });
+  const runToken = req.headers.get("x-orqestra-run-token");
+  let userId: string;
+  let run: ReturnType<typeof cloudRunOf> = null;
+  if (runToken !== null) {
+    const r = await admin.rpc("gateway_run_token", { p_token: runToken });
+    run = r.error ? null : cloudRunOf(r.data);
+    if (!run) return refuse(401, "run_token_invalid", "This cloud run's token is not valid any more.");
+    userId = run.userId;
+  } else {
+    const token = /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "")?.[1];
+    if (!token) return refuse(401, "not_signed_in", "Sign in to Orqestra first.");
+    const { data, error } = await createClient(url, anon).auth.getUser(token);
+    if (error || !data.user) return refuse(401, "not_signed_in", "Sign in to Orqestra first.");
+    userId = data.user.id;
+  }
+  const config = configFrom(env);
+  if (models) return json(200, modelList(config, userId));
+
   const rpc = async <T>(fn: string, args: Record<string, unknown>): Promise<T> => {
     const r = await admin.rpc(fn, args);
     if (r.error) throw new Error(r.error.message);
@@ -58,10 +71,10 @@ Deno.serve(async (req) => {
   }
   try {
     if (search) {
-      const found = await handleSearch(data.user.id, body, { config, db, fetch: fetch as unknown as Fetch, signal: req.signal, search: searchConfig(env, config) });
+      const found = await handleSearch(userId, body, { config, db, run, fetch: fetch as unknown as Fetch, signal: req.signal, search: searchConfig(env, config) });
       return json(found.status, "body" in found ? found.body : {});
     }
-    const reply = await handle(data.user.id, body, { config, db, fetch: fetch as unknown as Fetch, signal: req.signal });
+    const reply = await handle(userId, body, { config, db, run, fetch: fetch as unknown as Fetch, signal: req.signal });
     if ("stream" in reply) return new Response(reply.stream, { status: reply.status, headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } });
     return json(reply.status, reply.body);
   } catch {

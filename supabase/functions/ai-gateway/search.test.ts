@@ -23,10 +23,10 @@ const REPLY = {
 
 function fakes(reply: unknown = REPLY, status = 200) {
   const settled: { outcome: string; cost: number; charged: number }[] = [];
-  const reserved: { micros: number; model: string }[] = [];
+  const reserved: { micros: number; model: string; project: string | null; run: unknown }[] = [];
   const sent: Record<string, unknown>[] = [];
   const db: Database = {
-    reserve: async (_u, _p, model, _project, micros) => { reserved.push({ micros, model }); return { ok: true, hold_id: "h1" }; },
+    reserve: async (_u, _p, model, project, micros, _pm, _a, _t, run) => { reserved.push({ micros, model, project, run: run ?? null }); return { ok: true, hold_id: "h1" }; },
     settle: async (_h, outcome, _usage, cost, charged) => { settled.push({ outcome, cost, charged }); return { settled: true, balance_micros: 1 }; },
   };
   const fetch: Fetch = async (_url, init) => { sent.push(JSON.parse(init.body)); return { ok: status < 300, status, body: new Response(JSON.stringify(reply)).body }; };
@@ -64,6 +64,13 @@ describe("central web search", () => {
     const cost = Math.ceil(12000 * 0.5 + 400 * 2.5) + 2 * SEARCH_FEE_MICROS;
     expect(f.settled[0]).toMatchObject({ outcome: "ok", cost, charged: cost });
     expect(f.reserved[0]!.micros).toBeGreaterThanOrEqual(cost);
+  });
+  it("a cloud run's search counts against that run and its project", async () => {
+    const f = fakes();
+    const config = configFrom(env());
+    const run = { id: "11111111-2222-4333-8444-555555555555", capMicros: 200_000, projectId: "cloudproj" };
+    await handleSearch("u1", { query: "x", project_id: "other" }, { config, db: f.db, fetch: f.fetch, search: searchConfig(env(), config), run });
+    expect(f.reserved[0]).toMatchObject({ project: "cloudproj", run: { id: run.id, capMicros: 200_000 } });
   });
   it("refuses when off or for a bad query, and charges nothing when Anthropic refuses", async () => {
     const off = configFrom(env({ GATEWAY_SEARCH_ENABLED: "" }));
