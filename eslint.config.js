@@ -16,4 +16,10 @@ export default tseslint.config(
     files: ["tools/e2e/**/*.cjs"],
     rules: { "@typescript-eslint/no-require-imports": "off" },
   },
+  {
+    // The desktop app's smoke scripts are plain CommonJS run by Electron: Node, and pages through executeJavaScript.
+    files: ["apps/desktop/scripts/**/*.cjs"],
+    languageOptions: { globals: { ...globals.node, ...globals.browser } },
+    rules: { "@typescript-eslint/no-require-imports": "off" },
+  },
 );

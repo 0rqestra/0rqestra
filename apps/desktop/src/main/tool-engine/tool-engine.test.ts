@@ -588,6 +588,24 @@ describe("a run", () => {
     expect(r).toMatchObject({ status: "limit", summary: expect.stringContaining("This run's budget is used up.") });
   });
 
+  it("waits for the run's other agents when Orqestra AI calls the run busy, without spending a turn", async () => {
+    const busy = () => errorFor(429, JSON.stringify({ error: { code: "run_busy", message: "Other agents in this run are still waiting for answers; trying again shortly." } }));
+    let refusals = 0;
+    const inner = scripted({});
+    const client: ModelClient = { name: "x", turn: async (r) => { if (refusals < 3) { refusals += 1; throw busy(); } return inner.turn(r); } };
+    const waits: number[] = [];
+    const r = await new ToolEngine({ folder: dir, goal: "Look", client, models: MODELS, commands: false, browse: false, sleep: async (ms) => { waits.push(ms); } }).run();
+    expect(r.status).toBe("done");
+    expect(waits).toEqual([2000, 4000, 8000]);
+
+    const always: ModelClient = { name: "x", turn: async () => { throw busy(); } };
+    const waited: number[] = [];
+    const s = await new ToolEngine({ folder: dir, goal: "Look", client: always, models: MODELS, commands: false, browse: false, sleep: async (ms) => { waited.push(ms); } }).run();
+    expect(s).toMatchObject({ status: "limit", summary: expect.stringContaining("too small for its agents to work at the same time") });
+    expect(waited.length).toBe(10);
+    expect(Math.max(...waited)).toBe(15_000);
+  });
+
   it("counts a run's usage per agent and task, and stops on turns, tokens or time", () => {
     let now = 0;
     const b = new RunBudget({ ...DEFAULT_LIMITS, maxTurns: 3, maxMs: 1000 }, () => now);

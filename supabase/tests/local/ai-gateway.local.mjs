@@ -302,11 +302,12 @@ await check("a run's own cap holds for requests at the same time, and counts wha
   const RUN = "6f1d2c3b-0a9e-4c7d-8b6a-5e4f3d2c1b0a";
   const r = (micros, run = RUN, cap = 5000) => gateway("gateway_reserve", A, "anthropic", "claude-test", "p1", micros, micros, "Builder 1", "t1", run, cap);
   // Two at the same time fit (2000 + 2000), a third (2000) would make 6000: refused, even before either settles.
+  // Only held, not charged: the run is busy (the engine waits for the others), not used up.
   const one = await r(2000);
   const two = await r(2000);
   assert(one.ok && two.ok, JSON.stringify([one, two]));
   const three = await r(2000);
-  assert(!three.ok && three.reason === "run_budget", JSON.stringify(three));
+  assert(!three.ok && three.reason === "run_busy", JSON.stringify(three));
   // Settled for less than held: only the charge counts afterwards (500 + 2000 held), so 2000 more fits again.
   await settle(one.hold_id, "ok", 500, 500);
   const four = await r(2000);
@@ -319,10 +320,13 @@ await check("a run's own cap holds for requests at the same time, and counts wha
   const held = Number(last(await psql(`select count(*) from public.gateway_holds where run_id = '${RUN}'`)));
   assert(held === 3, `three holds of the run were recorded, got ${held}`);
   for (const h of [two, four]) await settle(h.hold_id, "failed", 0, 0, 0, 0, false, 400);
+  // What was charged (500) plus a request past the cap: used up, whatever else is held.
+  const over = await r(4600);
+  assert(!over.ok && over.reason === "run_budget", JSON.stringify(over));
   // Really at the same time: five connections ask at once for 2000 each under a cap of 5000; exactly two get it.
   const PAR = "1a2b3c4d-0a9e-4c7d-8b6a-5e4f3d2c1b0a";
   const all = await Promise.all([1, 2, 3, 4, 5].map(() => r(2000, PAR)));
-  assert(all.filter((x) => x.ok).length === 2 && all.filter((x) => x.reason === "run_budget").length === 3, JSON.stringify(all));
+  assert(all.filter((x) => x.ok).length === 2 && all.filter((x) => x.reason === "run_busy").length === 3, JSON.stringify(all));
   for (const h of all.filter((x) => x.ok)) await settle(h.hold_id, "failed", 0, 0, 0, 0, false, 400);
 });
 

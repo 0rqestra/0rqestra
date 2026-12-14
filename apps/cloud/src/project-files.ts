@@ -68,7 +68,13 @@ export function plainFiles(root: string, skip: Set<string>): Map<string, { size:
       if (skip.has(e.name) || skip.has(e.name.toLowerCase())) continue;
       const p = path.join(dir, e.name);
       const r = rel ? `${rel}/${e.name}` : e.name;
-      const st = fs.lstatSync(p);
+      // A file a command removes while the folder is read (a test's temporary file) is simply not there.
+      let st: fs.Stats;
+      try {
+        st = fs.lstatSync(p);
+      } catch {
+        continue;
+      }
       if (st.isSymbolicLink()) continue;
       if (st.isDirectory()) walk(p, r);
       else if (st.isFile()) out.set(r, { size: st.size, mtimeMs: st.mtimeMs });

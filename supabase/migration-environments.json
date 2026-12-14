@@ -270,6 +270,12 @@
         "commercial"
       ],
       "reason": "Cloud Execution C1: worker role, run tokens for the AI gateway, budget reserved across concurrent runs, cost per run and project storage; builds on the commercial-only cloud queue (docs/molnkorning.md). Not deployed until Philip approves."
+    },
+    "20261216100000_cloud_production.sql": {
+      "environments": [
+        "commercial"
+      ],
+      "reason": "Cloud Production: worker token registry with expiry and revocation, worker functions bound to their own token, storage only for held runs, a central kill switch and run_busy for concurrent agents; builds on the commercial-only cloud migrations (docs/molnkorning.md). Not deployed until Philip approves."
     }
   }
 }

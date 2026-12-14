@@ -138,8 +138,18 @@ describe.skipIf(!enabled)("cloud C1 in PostgreSQL", () => {
     const r = await service<{ user_id: string; run_id: string; cap_micros: number; project_id: string }>("gateway_run_token", token);
     const reserve = (micros: number) => service<{ ok: boolean; reason?: string }>("gateway_reserve", r.user_id, "anthropic", "claude-x", r.project_id, micros, micros, null, null, r.run_id, r.cap_micros);
     expect(await reserve(60_000)).toMatchObject({ ok: true });
-    expect(await reserve(60_000)).toMatchObject({ ok: false, reason: "run_budget" });
+    // Only held, not spent: the run is busy, not used up (the engine waits and asks again).
+    expect(await reserve(60_000)).toMatchObject({ ok: false, reason: "run_busy" });
     expect(await reserve(40_000)).toMatchObject({ ok: true });
+    // Spent: what is already charged plus the new request passes the cap, and the budget is used up.
+    await db.psql(`delete from public.gateway_holds where run_id = '${run}' and settled_at is null`);
+    await spend(A, run, 70_000, 0);
+    await db.psql(`delete from public.gateway_holds where run_id = '${run}' and settled_at is null`);
+    expect(await reserve(40_000)).toMatchObject({ ok: false, reason: "run_budget" });
+    expect(await reserve(30_000)).toMatchObject({ ok: true });
+    // Nobody but the gateway reaches the reservation, wrapped or not.
+    expect(await fails(person(A)("gateway_reserve", A, "anthropic", "claude-x", "p1", 1, 1, null, null, run, 100_000))).toMatch(/permission denied/);
+    expect(await fails(db.psql(`set role service_role; select private.gateway_reserve('${A}', 'anthropic', 'claude-x', 'p1', 1, 1, null, null, '${run}', 100000);`))).toMatch(/permission denied/);
   });
 
   it("writes each finished run's cost, split by kind, from the gateway's books and the worker's measurements", async () => {

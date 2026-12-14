@@ -93,6 +93,8 @@ const COMPACT_TO = 0.6;
 // Notes the agents share with each other: a cap on how many and how much reaches each agent.
 const TEAM_NOTES = 40;
 const AGENT_TURNS = 80;
+// How many times an agent waits for the other agents of its run when Orqestra AI calls the run busy (about two minutes).
+const RUN_BUSY_WAITS = 10;
 const MAX_TOKENS = 8000;
 // Tools that change nothing: no need to write the journal before they run.
 const READ_ONLY_TOOLS = new Set(["list_files", "read_file", "search_files", "github", "browse", "wait_for_agents", "finish"]);
@@ -621,6 +623,7 @@ export class ToolEngine {
     if (resumed) this.emit({ type: "step", agentId: agent.id, name: agent.name, text: "Continuing where the work stopped." });
     let nudges = 0;
     let lastText = "";
+    let busyWaits = 0;
     for (let step = 0; ; step++) {
       if (this.abort.signal.aborted) return end({ status: "stopped", summary: "Stopped." });
       const limit = this.budget.stopReason() ?? (step >= AGENT_TURNS ? `${agent.name} reached its limit of ${AGENT_TURNS} turns.` : null);
@@ -639,9 +642,17 @@ export class ToolEngine {
         const e = error as ModelError;
         this.budget.release(held, null);
         if (e.kind === "cancelled") return end({ status: "stopped", summary: "Stopped." });
+        // Orqestra AI holds the highest possible cost of every open request of the run: while other agents wait for
+        // answers the run can be "busy" although little is spent. Wait for them and ask again; this is not a turn.
+        if (e.code === "run_busy" && busyWaits < RUN_BUSY_WAITS) {
+          busyWaits += 1;
+          await (this.o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(Math.min(2000 * 2 ** (busyWaits - 1), 15_000));
+          step -= 1;
+          continue;
+        }
         this.budget.record(agent, agent.model, null);
         // Orqestra AI refused the turn for the run's own limit: the run is at its limit, it did not fail.
-        if (e.code === "run_budget") return end({ status: "limit", summary: `${e.message}${lastText ? `\n\nWhere ${agent.name} was: ${lastText.slice(0, 1500)}` : ""}` });
+        if (e.code === "run_budget" || e.code === "run_busy") return end({ status: "limit", summary: `${e.code === "run_busy" ? "This run's budget is too small for its agents to work at the same time." : e.message}${lastText ? `\n\nWhere ${agent.name} was: ${lastText.slice(0, 1500)}` : ""}` });
         // The person's own choice of lead model is kept: a busy model is not swapped for another behind their back.
         if (isUpstreamFailure(e.code) && this.o.qualityFirst && !(agent.kind === "lead" && this.o.leadModel)) {
           this.unavailableFamilies.add(upstreamFamily(modelUsed));
@@ -657,6 +668,7 @@ export class ToolEngine {
         }
         return end({ status: "failed", summary: e.message, failure: { kind: e.kind, message: e.message } });
       }
+      busyWaits = 0;
       const stats = statsOf(modelUsed);
       stats.elapsedMs += Date.now() - turnStartedAt;
       if (typeof turn.usage?.chargedMicros === "number") { stats.costMicros += turn.usage.chargedMicros; stats.costSamples += 1; }

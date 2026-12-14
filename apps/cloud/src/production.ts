@@ -192,7 +192,14 @@ export class SupabaseProjectFiles implements ProjectFiles {
         now.set(rel, old);
         continue;
       }
-      const body = fs.readFileSync(path.join(from, rel));
+      let body: Buffer;
+      try {
+        body = fs.readFileSync(path.join(from, rel));
+      } catch (e) {
+        // Removed since the folder was read: not part of this checkpoint.
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") { bytes -= f.size; continue; }
+        throw e;
+      }
       const hash = sha(body);
       if (![...before.values()].some((b) => b.hash === hash)) await this.store.put(`${run}/blobs/${hash}`, body);
       now.set(rel, { size: f.size, mtimeMs: f.mtimeMs, hash });

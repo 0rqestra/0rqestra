@@ -1141,6 +1141,7 @@ const REFUSED: Record<string, { status: number; message: string }> = {
   budget: { status: 402, message: "Your own monthly AI budget is used up. Raise it in AI & Billing." },
   project_budget: { status: 402, message: "This project's shared AI budget is used up for this month. The team owner can raise it." },
   run_budget: { status: 402, message: "This run's budget is used up." },
+  run_busy: { status: 429, message: "Other agents in this run are still waiting for answers; trying again shortly." },
   rate_limited: { status: 429, message: "Too many requests in a minute. Wait a moment." },
   too_many_open: { status: 429, message: "Too many requests at the same time for your plan." },
   unconfirmed: { status: 403, message: "Confirm your email address first." },

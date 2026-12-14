@@ -156,6 +156,80 @@ describe.skipIf(process.platform !== "linux")(`the cloud worker (${real ? "real 
     expect(nets.stdout.trim()).toBe("");
   }, 180_000);
 
+  it("calls a run stopped by the person just as it started a stop, not a failure", async () => {
+    fs.mkdirSync(project("early-stop"), { recursive: true });
+    const queue = new MemoryQueue();
+    const runId = queue.add({ user_id: USER, project_id: "early-stop", goal: "Anything", budget_micros: 100_000 });
+    const files = new LocalProjectFiles(path.join(root, "store"));
+    const workRoot = path.join(root, "work-early");
+    const worker = new CloudWorker({ id: "w-early", queue, files, docker: fakeDocker((c) => path.join(workRoot, c.replace(/^orq-run-/, ""), "work")),
+      egress: { proxy, port }, workRoot, client: () => scripted({}), heartbeatMs: 60_000,
+      // The person presses Stop; the gateway then refuses the run's token, so the models cannot be listed.
+      models: async () => {
+        queue.runs.get(runId)!.stop = true;
+        throw new Error("The gateway did not list models (401).");
+      } });
+    const out = await worker.runOnce();
+    expect(out).toMatchObject({ runId, status: "stopped", summary: "Stopped by you before the work started." });
+  });
+
+  it("keeps the journal in order when agents save at the same moment and an early save is slow", async () => {
+    fs.mkdirSync(project("order"), { recursive: true });
+    const queue = new MemoryQueue();
+    const runId = queue.add({ user_id: USER, project_id: "order", goal: "Write three files", budget_micros: 500_000 });
+    // Two agents work at the same time, so their saves come at the same moment.
+    const { worker, files } = setup(queue, () => scripted({
+      lead: [
+        () => turn([
+          call("delegate", { title: "A", instructions: "Write a files.", role: "Builder", areas: ["a"], need: "light" }),
+          call("delegate", { title: "B", instructions: "Write b files.", role: "Designer", areas: ["b"], need: "light" }),
+        ]),
+        () => turn([call("wait_for_agents", {})]),
+        () => turn([call("finish", { status: "done", summary: "All written." })]),
+      ],
+      "Builder 1": [
+        () => turn([call("write_file", { path: "a/1.txt", content: "a1" })]),
+        () => turn([call("write_file", { path: "a/2.txt", content: "a2" })]),
+        () => turn([call("finish", { status: "done", summary: "a done" })]),
+      ],
+      "Designer 2": [
+        () => turn([call("write_file", { path: "b/1.txt", content: "b1" })]),
+        () => turn([call("write_file", { path: "b/2.txt", content: "b2" })]),
+        () => turn([call("finish", { status: "done", summary: "b done" })]),
+      ],
+    }), "w-order");
+    // The first checkpoint is slow (as a storage upload can be); the ones after it are quick.
+    let open = 0;
+    let most = 0;
+    let calls = 0;
+    const checkpoint = files.checkpoint.bind(files);
+    files.checkpoint = async (...a: Parameters<typeof files.checkpoint>) => {
+      open++;
+      most = Math.max(most, open);
+      // The first save after the agents started is slow.
+      if (++calls === 2) await new Promise((r) => setTimeout(r, 400));
+      try {
+        return await checkpoint(...a);
+      } finally {
+        open--;
+      }
+    };
+    const saved: string[] = [];
+    const save = queue.save.bind(queue);
+    queue.save = async (run, w, j) => {
+      saved.push(JSON.stringify(j));
+      return save(run, w, j);
+    };
+    const done = await worker.runOnce();
+    expect(done!.status).toBe("done");
+    expect(most).toBe(1);
+    expect(calls).toBeGreaterThan(1);
+    // Each journal saved is at least as far along as the one before, and the last one saved is the one kept.
+    const sizes = saved.map((j) => j.length);
+    expect(sizes).toEqual([...sizes].sort((a, b) => a - b));
+    expect(JSON.stringify(queue.runs.get(runId)!.journal)).toBe(saved.at(-1));
+  });
+
   it("resumes a run on another worker when its worker disappears, from the journal and the checkpoint, without doing work twice", async () => {
     fs.mkdirSync(project("resume"), { recursive: true });
     const queue = new MemoryQueue();
