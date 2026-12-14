@@ -80,6 +80,34 @@ Workerns funktioner (service role):
 - `cloud_run_claim`, med `SKIP LOCKED` och lån;
 - `cloud_run_heartbeat`, `cloud_run_save`, `cloud_run_event`, `cloud_run_ask`, `cloud_run_answer`, `cloud_run_finish`.
 
+## C1: tokens, budget, kostnader och lagring
+
+`supabase/migrations/20261215100000_cloud_c1.sql` gäller bara Commercial och är **inte körd**.
+
+- **Workerns egen roll `cloud_worker`.** Den får bara workerns funktioner och bucketen `cloud-projects`, inget annat
+  (inte service role). PostgREST byter till rollen med en JWT som har `role: cloud_worker`. Philip signerar den med
+  projektets JWT-hemlighet, och den ligger bara på workermaskinen.
+- **Körningstoken för AI-gatewayen.** `cloud_run_token(run, worker, sekunder)` ger workern en token (`orqrun_…`, högst
+  en timme) för en körning som den själv håller. Bara en hash sparas. Gatewayen tar emot den i rubriken
+  `x-orqestra-run-token` och frågar `gateway_run_token`, som bara service role får anropa. Anropet räknas då mot körningens
+  ägare, körningens projekt och körningens budget som hårt tak, oavsett vad anropet själv säger. Token slutar gälla när
+  körningen är stoppad, avslutad, har tagits över av en annan worker eller har gått ut. Workern har aldrig personens
+  inloggning eller leverantörsnycklar.
+- **Flera körningar samtidigt utan att lova mer än kontot har.** `max_concurrent` (standard 1) i `cloud_settings`. Vid
+  start räknas det som de andra aktiva körningarna fortfarande får använda (budget minus det som redan är reserverat
+  eller debiterat i gatewayen) av från saldot. Bara en körning åt gången per projekt. Två starter i samma ögonblick
+  räknas en i taget (advisory lock).
+- **Kostnad per körning** i `cloud_run_costs`: AI (från gatewayens bokföring), CPU, minne, lagring, nätverk och totalt,
+  med workerns mätvärden och de satser som användes. Satserna i `cloud_settings.rates` är **platshållare** tills en
+  riktig worker körs och dess faktura är känd. I dag debiteras personen bara för AI (via gatewayen). De andra
+  posterna är underlag för prissättning. Personen ser sina egna rader.
+- **`admin_cloud_costs(dagar)`** för adminpanelen: antal körningar per status, summor per kostnadsslag, snitt per
+  körning och per dag.
+- **Projektlagring** i den privata bucketen `cloud-projects/<user>/<project>/…`. Personen läser sina egna filer, bara
+  workerns roll skriver.
+
+Test: `cloud-c1.pg.test.ts` (8 tester mot riktig Postgres) och gatewayens `core.test.ts` och `search.test.ts`.
+
 ## Tester
 
 | Test | Vad | Kör |
@@ -88,6 +116,7 @@ Workerns funktioner (service role):
 | `project-files.test.ts` | Sammanslagning, konflikter, länkar, kontrollpunkter, frågor | som ovan, utom på Windows |
 | `worker.test.ts` | Hela workern med skriptad AI: tre agenter bygger och testar en sida, en fråga till personen, förhandsvisning, sparande. Sedan en tappad worker och återupptagning | som ovan på Linux (med en ersättare för Docker), eller med riktig Docker (se nedan) |
 | `run-box.docker.test.ts` | Gränser, inget nätverk, isolering mellan körningar, tidsgräns, diskgräns, git i containern, bara registret via proxyn | `ORQ_CLOUD_DOCKER=1 ORQ_CLOUD_NETWORK=1 npx vitest run apps/cloud/src` |
+| `cloud-c1.pg.test.ts` | C1: samtidiga körningar och saldo, körningstoken, budgettak i gatewayen, kostnader, adminöversikt, workerns roll, lagring per person | som raden nedan, med `cloud-c1.pg.test.ts` |
 | `cloud-runs.pg.test.ts` | Hela migreringen mot riktig Postgres: vem får starta, en åt gången, dygnstak, saldo, claim, lån, stopp, frågor, att ingen ser någon annans körning | `PG_BIN=/usr/lib/postgresql/16/bin PG_PORT=<port> npx vitest run apps/cloud/src/cloud-runs.pg.test.ts` |
 
 Arbetsflödet `.github/workflows/cloud.yml` kör Docker-testerna på en Linux-runner när `apps/cloud` eller Tool Engine
@@ -98,11 +127,9 @@ Inget test använder en riktig modell.
 
 ## Kvar innan riktiga användare
 
-1. **AI-anrop utan nycklar i workern.** Workern får en `ModelClient` per körning. I drift ska den gå till gatewayen med
-   en kortlivad token som gäller bara för den personen och den körningen, och debiteras som vanligt. Workern ska aldrig ha
-   personens JWT eller leverantörsnycklar.
-2. **Projektlagring.** `LocalProjectFiles` är en mapp på workern. I drift ska den läsa från och skriva till synkade
-   projekt (Supabase Storage eller managed workspace).
+1. **AI-anrop utan nycklar i workern** finns nu i databasen och gatewayen (C1, se nedan). Workern behöver kopplas till
+   dem (`ModelClient` mot gatewayen med körningens token).
+2. **Projektlagring.** Bucketen `cloud-projects` finns i C1-migreringen. Workerns adapter mot den är inte skriven än.
 3. **Brandvägg på värden.** Containern får bara nå proxyns port på workern, inga andra portar. Det kräver en regel i
    värdens brandvägg, som prototypen inte sätter.
 4. **Diskkvot.** Projektdisken bevakas men har ingen hård kvot. I drift behövs en kvot, till exempel en egen volym per

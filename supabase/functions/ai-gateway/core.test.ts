@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { anthropicMessages, carriedContent, contentOfCarried, fableRates, chargeFor, providerPieces, configFrom, deepseekRates, opusRates, gptFamilyRates, geminiRates, handle, inputBound, maxProviderMicros, modelList, parseRates, parseRequest, providerMicros, readUpstreamError, responsesInput, upstreamFailure, safetyIdOf, wireOf, type Database, type Fetch, type GatewayConfig, type Outcome, type Reply, type SettleInfo, type Usage } from "./core.ts";
+import { cloudRunOf, anthropicMessages, carriedContent, contentOfCarried, fableRates, chargeFor, providerPieces, configFrom, deepseekRates, opusRates, gptFamilyRates, geminiRates, handle, inputBound, maxProviderMicros, modelList, parseRates, parseRequest, providerMicros, readUpstreamError, responsesInput, upstreamFailure, safetyIdOf, wireOf, type Database, type Fetch, type GatewayConfig, type Outcome, type Reply, type SettleInfo, type Usage } from "./core.ts";
 
 // A fake AI company and a fake database: no real requests, no real keys. Rates are made-up test numbers, in USD per
 // million tokens.
@@ -147,6 +147,21 @@ describe("rates and requests", () => {
     const ai = fakeAI({ status: 400 });
     await handle("u1", { ...ask, metadata: { run_id: "6f1d2c3b-0a9e-4c7d-8b6a-5e4f3d2c1b0a", run_budget_micros: 900_000 } }, { config: config(), db, fetch: ai.fetch, sleep: noSleep });
     expect(reserved[0]!.run).toEqual({ id: "6f1d2c3b-0a9e-4c7d-8b6a-5e4f3d2c1b0a", capMicros: 900_000 });
+  });
+  it("a cloud run's token decides the run, its cap and its project, whatever the request says", async () => {
+    const { db, reserved } = fakeDb();
+    const ai = fakeAI({ status: 400 });
+    const run = { id: "11111111-2222-4333-8444-555555555555", capMicros: 300_000, projectId: "cloudproj" };
+    await handle("u1", { ...ask, metadata: { project_id: "other", run_id: "6f1d2c3b-0a9e-4c7d-8b6a-5e4f3d2c1b0a", run_budget_micros: 900_000 } }, { config: config(), db, fetch: ai.fetch, sleep: noSleep, run });
+    expect(reserved[0]!.run).toEqual({ id: run.id, capMicros: 300_000 });
+    expect(reserved[0]!.project).toBe("cloudproj");
+  });
+  it("reads gateway_run_token's answer and refuses anything else", () => {
+    const ok = { user_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", run_id: "11111111-2222-4333-8444-555555555555", cap_micros: 5000, project_id: "p1" };
+    expect(cloudRunOf(ok)).toEqual({ userId: ok.user_id, id: ok.run_id, capMicros: 5000, projectId: "p1" });
+    expect(cloudRunOf({ ...ok, project_id: "../x" })).toMatchObject({ projectId: null });
+    for (const bad of [null, "x", {}, { ...ok, user_id: "u1" }, { ...ok, run_id: 5 }, { ...ok, cap_micros: 0 }, { ...ok, cap_micros: 1.5 }, { ...ok, cap_micros: "5000" }])
+      expect(cloudRunOf(bad)).toBeNull();
   });
   it("refuses a model without a rate, broken messages and a request that does not end with the person", () => {
     const c = config();

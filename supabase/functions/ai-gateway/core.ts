@@ -1221,6 +1221,22 @@ export interface Deps {
   signal?: AbortSignal;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  // A cloud run's own token (x-orqestra-run-token, see cloud_run_token): every request counts against that run, with
+  // its budget as the hard cap and its project, whatever the request itself says.
+  run?: CloudRun | null;
+}
+
+export interface CloudRun { id: string; capMicros: number; projectId: string | null }
+
+// What gateway_run_token answered, or null when it is not a usable run.
+export function cloudRunOf(v: unknown): (CloudRun & { userId: string }) | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  if (typeof o.user_id !== "string" || !uuid.test(o.user_id) || typeof o.run_id !== "string" || !uuid.test(o.run_id)) return null;
+  if (typeof o.cap_micros !== "number" || !Number.isInteger(o.cap_micros) || o.cap_micros < 1) return null;
+  const project = typeof o.project_id === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(o.project_id) ? o.project_id : null;
+  return { userId: o.user_id, id: o.run_id, capMicros: o.cap_micros, projectId: project };
 }
 
 // A stable one-way id for a person, for OpenAI's safety_identifier: their account id is never sent.
@@ -1239,8 +1255,9 @@ export const REASONING_TOKENS_PER_SECOND = 200;
 export async function handle(user: string, body: unknown, deps: Deps): Promise<Reply> {
   const { config, db } = deps;
   if (!config.enabled) return error(503, "not_enabled", "Orqestra AI is not switched on yet.");
-  const req = parseRequest(body, config);
-  if ("error" in req) return error(400, req.error, BAD_REQUEST[req.error] ?? "The request could not be read.");
+  const parsed = parseRequest(body, config);
+  if ("error" in parsed) return error(400, parsed.error, BAD_REQUEST[parsed.error] ?? "The request could not be read.");
+  const req = deps.run ? { ...parsed, runId: deps.run.id, runCapMicros: deps.run.capMicros, projectId: deps.run.projectId } : parsed;
   const rate = config.rates[req.model]!;
   if (rate.provider === "cohere" && (!cohereAllowed(config, user) || req.projectId !== null)) return error(400, "model_not_offered", "This model is not offered for this account or project.");
   const key = config.keys[rate.provider];
