@@ -1,0 +1,45 @@
+# Säkerhet: vägar ut ur sandlådan via git och verktygsinställningar
+
+December 2026. Fyndet kom upp under arbetet med molnkörningen.
+
+Agenternas kommandon körs i datorns sandlåda (bubblewrap, macOS-sandlådan eller Docker). Projektmappen är ändå skrivbar inifrån sandlådan, och det gäller även `.git/` och inställningsfiler för andra verktyg. Därför kunde kod som en agent skrev köras på datorn utanför sandlådan, i två steg:
+
+1. Ett kommando i sandlådan planterar en git-krok, eller en inställning i `.git/config` som startar ett program: `core.fsmonitor`, filter, diff-drivrutiner, `gpg.program`, `credential.helper`, `core.sshCommand`, `include.path` och liknande.
+2. Appen kör sedan git på datorn, utan sandlåda, i samma mapp. Planteringen körs då med personens filer, nätverk och inloggningar, i vissa fall även GitHub-inloggningen. Appen kör git på datorn i:
+   - agenternas git-verktyg (gh-verktyget kör också git);
+   - ändringslistan i chatten;
+   - den delade checkouten (`fetch`, `merge`, `checkout`);
+   - GitHub-förmedlaren (`worktree`, `add`, `commit`, `push`);
+   - Commit- och Push-knapparna i access-flödet.
+
+Detta är verifierat med regressionstester. Testerna planterar krokar och inställningar och kontrollerar att inget av det körs. Utan åtgärderna fallerar 6 av de 9 första testerna.
+
+## Åtgärder
+
+| Väg | Åtgärd |
+|---|---|
+| Agenternas git-verktyg | git körs **i sandlådan** (`permissions.ts`), med personens namn och e-post som `-c`. Före varje anrop kontrolleras att repot ligger i projektet (inte i en mapp ovanför, inte via en `.git`-fil till ett annat repo) och att repots egna inställningar inte kan starta program |
+| All git som appen kör på datorn | Krokar och fsmonitor stängs av på kommandoraden, som går före alla filer. git-variabler som pekar om git tas bort ur miljön. Före varje kommando läser git själv sina inställningar (`git config --list --show-scope --includes`), och kommandot vägras om repots egna inställningar innehåller något utanför en kort lista över ofarliga inställningar (`git-safety.ts`). Personens egna globala inställningar och systeminställningar litar vi på |
+| gh-verktyget (läser PR och issue) | Samma kontroll av repot innan gh körs. gh körs på datorn eftersom det behöver personens inloggning |
+| Lokala projektkontroller (`npm test` med flera) och godkända kontroller i access-flödet | Körs i datorns sandlåda när en sådan finns. Kundappen kräver sandlåda och vägrar annars |
+| Inställningar för personens andra verktyg i projektet: `.claude`, `.mcp.json`, `.codex`, `.gemini`, `.agent(s)`, `.cursor`, `.vscode`, `.idea`, `.devcontainer`, `.envrc` | Filverktygen vägrar skriva dem. Ändrar ett kommando i sandlådan dem återställs de efteråt, och agenten får veta det. Molnkörningen publicerar dem aldrig |
+
+Claude Code startas redan med `--setting-sources user` och `--strict-mcp-config`, så projektets `.claude/settings.json` och `.mcp.json` läses inte av den vägen.
+
+## Tester
+
+- `apps/desktop/src/main/tool-engine/git-escape.test.ts` (12 tester, Linux och macOS, med den riktiga sandlådan när en sådan finns):
+  - vilka inställningar som släpps igenom;
+  - planterade krokar, fsmonitor, filter, diff-drivrutiner, `gpg.program`, `include` och `sshCommand` mot förmedlaren, den delade checkouten, access-flödet, checkoutläsaren och ändringslistan;
+  - att git-verktyget kör git i sandlådan;
+  - att en `.git`-fil som pekar på ett annat repo, och ett repo i en mapp ovanför, vägras;
+  - att verktygsinställningarna skyddas och återställs.
+- `apps/cloud/src/project-files.test.ts`: att molnet inte publicerar verktygsinställningar.
+
+## Kvarstående risker
+
+- **Kapplöpning:** git som appen kör på personens begäran (delad checkout, förmedlaren) kontrollerar inställningarna strax före kommandot. En process från sandlådan som lever kvar kan i teorin ändra `.git/config` mellan kontrollen och kommandot. På macOS kan bakgrundsprocesser leva kvar efter kommandot; i bubblewrap och Docker dör de. Krokar och fsmonitor är ändå alltid avstängda.
+- **gh** körs på datorn med fasta läsargument efter kontrollen.
+- **Graphify** (kodgrafen) körs på datorn och läser projektet. Det tolkar kod men kör den inte, enligt vad som är känt; det är inte närmare granskat.
+- **Orqestra Dev utan sandlåda:** agenternas kommandon och lokala kontroller körs som användaren, som tidigare. Det är personens eget val och gäller inte kundappen.
+- **Docker-sandlådan på Windows:** git körs i containern utan personens globala git-inställningar, så till exempel `core.autocrlf` kan skilja sig.

@@ -149,7 +149,8 @@ describe("ChatGPT's review of #97", () => {
   it("sees a pushInsteadOf rewrite as git resolves it", async () => {
     git(checkout, "config", "--unset", "remote.origin.pushurl");
     git(checkout, "config", "url.https://github.com/thief/.pushInsteadOf", "https://github.com/acme/");
-    expect(await broker(2).branch("p1", "r", link(), "x")).toMatchObject({ ok: false, refused: expect.stringMatching(/pushes somewhere other/) });
+    // Refused before git even resolves it: the repository's own settings may not rewrite where git sends (git-safety.ts).
+    expect(await broker(2).branch("p1", "r", link(), "x")).toMatchObject({ ok: false, refused: expect.stringMatching(/pushes somewhere other|send to another place/) });
   });
   it("checks the destination again right before the push", async () => {
     const b = broker(2);

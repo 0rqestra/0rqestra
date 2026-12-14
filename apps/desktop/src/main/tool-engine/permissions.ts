@@ -1,8 +1,9 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { withoutGithubSignIn, writesToGithub } from "../github/agent-guard";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { protectedSnapshot, restoreProtected, type ProtectedSnapshot } from "./guard";
 import type { Sandbox } from "./isolation";
 
 // What agents may do in one run, and which actions the person approves one at a time.
@@ -104,10 +105,37 @@ export const runCommand: CommandRunner = (command, opts) => collect(
   opts,
 );
 
+// One argument for /bin/sh, quoted so the shell reads it as it is.
+export const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+// The person's name and email for commits (their global git settings), read once; agents' git in the sandbox
+// does not see the person's home folder.
+let identity: string[] | null = null;
+function gitIdentity(): string[] {
+  if (identity) return identity;
+  const get = (key: string) => {
+    try {
+      const r = spawnSync("git", ["config", "--global", "--get", key], { cwd: os.tmpdir(), encoding: "utf8", timeout: 10_000, windowsHide: true });
+      return r.status === 0 ? r.stdout.trim() : "";
+    } catch {
+      return "";
+    }
+  };
+  identity = ["-c", `user.name=${get("user.name") || "Orqestra agent"}`, "-c", `user.email=${get("user.email") || "agent@orqestra.invalid"}`];
+  return identity;
+}
+
 // Runs agents' commands in the sandbox (isolation.ts), each with its own empty home folder that is removed
-// afterwards. git and gh (a fixed program with fixed arguments) run as before: they need the person's sign-in.
+// afterwards. Agents' git runs there too: it needs no sign-in, and a repository's own settings (hooks, filters,
+// fsmonitor and the like, which agents can write) then only reach what the sandbox reaches. gh (a fixed program
+// with fixed, read-only arguments) runs on this computer: it needs the person's sign-in (tools.ts checks the
+// repository's settings first).
 export function sandboxedRunner(sandbox: Sandbox): CommandRunner {
   return async (command, opts) => {
+    if (opts.args && command === "git") {
+      const argv = ["git", "-c", "safe.directory=*", ...gitIdentity(), ...opts.args];
+      return sandboxedRunner(sandbox)(argv.map(shellQuote).join(" "), { cwd: opts.cwd, timeoutMs: opts.timeoutMs, signal: opts.signal });
+    }
     if (opts.args) return runCommand(command, opts);
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "orq-home-"));
     try {
@@ -116,7 +144,14 @@ export function sandboxedRunner(sandbox: Sandbox): CommandRunner {
       const tmp = path.join(realHome, "tmp");
       fs.mkdirSync(tmp);
       const env = { ...withoutGithubSignIn(commandEnv()), HOME: realHome, USERPROFILE: realHome, TMPDIR: tmp, TMP: tmp, TEMP: tmp, XDG_CONFIG_HOME: path.join(realHome, ".config"), XDG_CACHE_HOME: path.join(realHome, ".cache") };
-      return await collect(spawn(w.file, w.args, { cwd: opts.cwd, env, shell: false, windowsHide: true }), opts);
+      // A command may not change the person's tool settings in the project (guard.ts, TOOL_CONFIG): put them back.
+      let before: ProtectedSnapshot | null = null;
+      try { before = protectedSnapshot(opts.cwd); } catch { before = null; }
+      const result = await collect(spawn(w.file, w.args, { cwd: opts.cwd, env, shell: false, windowsHide: true }), opts);
+      let undone: string[] = [];
+      try { if (before) undone = restoreProtected(opts.cwd, before); } catch { undone = ["(some could not be put back)"]; }
+      if (undone.length) result.output += `\n[Orqestra put back ${undone.slice(0, 5).join(", ")}${undone.length > 5 ? ` and ${undone.length - 5} more` : ""}: these configure the person's own tools and can make them run programs, so commands do not change them.]`;
+      return result;
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }

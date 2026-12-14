@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { PlanTask } from "./plan";
+import { SAFE_GIT_ARGS } from "../git-safety";
 
 // Selective repository navigation with Graphify (checklist item 5). Agents have no tools, so the runner
 // queries the project's code graph in code and gives the discovery agent a short, bounded map: a few
@@ -198,7 +199,7 @@ export function cliGraph(options: { bin?: string; run?: Run; now?: () => number 
       const done = (status: GraphStatus, note: string, rest: Partial<GraphContext> = {}): GraphContext => ({ status, files: [], lines: [], refreshed: false, note, ...rest, ms: now() - t0 });
       const graph = path.join(workspace, GRAPH_DIR, "graph.json");
       if (!fs.existsSync(graph)) return done("absent", `No code graph in this project yet. Build it once with Graphify ("graphify extract . --code-only" in the project folder); later runs reuse it.`);
-      const headRun = await run("git", ["rev-parse", "HEAD"], workspace, 10_000);
+      const headRun = await run("git", [...SAFE_GIT_ARGS, "rev-parse", "HEAD"], workspace, 10_000);
       const head = headRun.code === 0 ? headRun.stdout.trim() : null;
       const stampFile = path.join(workspace, GRAPH_DIR, STAMP);
       let stamp: { fingerprint?: string } = {};
