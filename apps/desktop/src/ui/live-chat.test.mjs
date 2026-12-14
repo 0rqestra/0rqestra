@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyChatEvent, NO_TOOL, routeInfo, TOOL_NAMES, effectiveTarget, historyFor, newAssistant, readTarget, readyProviders, saveTarget, settleInterrupted, TARGET_KEY, usageLine } from './live-chat.mjs';
+import { routeLabel, applyChatEvent, NO_TOOL, routeInfo, TOOL_NAMES, effectiveTarget, historyFor, newAssistant, readTarget, readyProviders, saveTarget, settleInterrupted, TARGET_KEY, usageLine } from './live-chat.mjs';
 
 const memory = (entries = {}) => ({ data: new Map(Object.entries(entries)), getItem(k) { return this.data.has(k) ? this.data.get(k) : null; }, setItem(k, v) { this.data.set(k, v); } });
 const claude = { provider: 'claude', name: 'Claude Code', installed: true, subscription: true, models: [{ id: 'default', label: 'Default', efforts: [], isDefault: true }, { id: 'opus', label: 'Opus', efforts: [], isDefault: false }] };
@@ -1261,4 +1261,15 @@ describe('web search card on a waiting reply', () => {
   it('ignores a question about anything but web search', () => {
     expect(applyChatEvent(newAssistant('a1', { provider: 'auto', model: 'auto', effort: null }), { ...ask, need: 'files' }).permission).toBeNull();
   });
+});
+
+it('displays the affected model and excludes exhausted subscriptions and disabled API connections', () => {
+  const full = { ...claude, exhausted: {reset: 1800000000} };
+  const api = { ...codex, billing:'api', provider:'conn_abcdefghijk', meteredDisabled:true };
+  expect(readyProviders([full,api,codex])).toEqual([codex]);
+  expect(routeLabel(full)).toContain('Out of usage · Resets');
+  expect(routeLabel(api)).toContain('Metered API · Off');
+  const scoped = {...claude,models:[{id:'opus',exhausted:{reset:null}},{id:'sonnet'}]};
+  expect(routeLabel(scoped,'opus')).toContain('Out of usage');
+  expect(routeLabel(scoped,'sonnet')).toBe('Included subscription');
 });

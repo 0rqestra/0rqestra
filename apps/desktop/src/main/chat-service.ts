@@ -202,7 +202,7 @@ export function autoModelChoice(provider: ToolId, payload: { text: string; histo
 // The models one connected provider offers, as the router's candidates (Auto and the Lead use the same list).
 export function modelCandidates(provider: ToolId, statuses: ProviderStatus[]): RoutingCandidate[] {
   const status = statuses.find((item) => item.provider === provider);
-  const offered = status?.models.filter((model) => model.id !== "auto" && model.id !== "default") ?? [];
+  const offered = status?.models.filter((model) => !sharedLimits.limit(provider, model.id) && model.id !== "auto" && model.id !== "default") ?? [];
   return offered.map((model) => ({
     provider, model: model.id, efforts: model.efforts, tier: modelTier(model.id), strengths: isProviderId(provider) ? providerStrengths(provider) : ["chat"],
     // A gateway model says what it takes and costs; a subscription tool's models take files through the tool.
@@ -211,7 +211,7 @@ export function modelCandidates(provider: ToolId, statuses: ProviderStatus[]): R
     ...(model.inputPrice !== undefined ? { inputPrice: model.inputPrice } : {}),
     ...(model.outputPrice !== undefined ? { outputPrice: model.outputPrice } : {}),
     ...(model.retentionDays ? { retentionDays: model.retentionDays } : {}),
-    quotaRemaining: status?.limits?.length ? Math.max(0, 100 - Math.max(...status.limits.map((limit) => limit.usedPercent))) : null,
+    quotaRemaining: status?.limits?.length ? Math.max(0, 100 - Math.max(0, ...status.limits.filter(l => !l.model || l.model === model.id).map((limit) => limit.usedPercent))) : null,
   }));
 }
 
@@ -259,7 +259,7 @@ export const EXHAUSTED_PERCENT = 5;
 export function usageLeft(statuses: ProviderStatus[], nowMs: number): Partial<Record<ProviderId, number>> {
   const left: Partial<Record<ProviderId, number>> = {};
   for (const st of statuses) {
-    const open = st.limits.filter((l) => !(l.resetsAt && l.resetsAt * 1000 <= nowMs));
+    const open = st.limits.filter((l) => !l.model && !(l.resetsAt && l.resetsAt * 1000 <= nowMs));
     if (open.length && isProviderId(st.provider)) left[st.provider] =Math.max(0, Math.min(...open.map((l) => 100 - l.usedPercent)));
   }
   return left;
@@ -276,7 +276,7 @@ export function pickTool(text: string, attachments: { kind: string }[], ready: P
   const task = chatTask(text, attachments, history);
   const candidates: RoutingCandidate[] = compatible.flatMap((provider) => {
     const status = statuses.find((item) => item.provider === provider);
-    const offered = status?.models.filter((model) => model.id !== "auto" && model.id !== "default") ?? [];
+    const offered = status?.models.filter((model) => !sharedLimits.limit(provider, model.id) && model.id !== "auto" && model.id !== "default") ?? [];
     const models = offered.length ? offered : [{ id: provider === "gemini" ? "gemini-flash" : provider === "claude" ? "sonnet" : provider === "codex" ? "gpt-standard" : "default", efforts: [] }];
     const quotaRemaining = left[provider] ?? null;
     return models.map((model) => ({
@@ -339,6 +339,9 @@ export class ChatService {
     }))));
     // Connections added under Add AI, after the subscription tools (read from disk; no network).
     if (this.adapters.connections) value.push(...await this.adapters.connections.statuses().catch(() => []));
+    for (const status of value) {
+      if (isProviderId(status.provider) && status.limits.length) sharedLimits.record(status.provider, status.limits);
+    }
     this.statusCache = { at: this.now(), value };
     return value;
   }
@@ -356,6 +359,15 @@ export class ChatService {
     const emit: Emit = smallTalk(parsed.text) ? (id, e) => emitRaw(id, e.type === "completed" ? { ...e, text: withoutQuestion(e.text) } : e) : emitRaw;
     // A native visual is an answer drawn in the chat: it needs no files, commands or browser, even with Work directly on.
     const payload = inlineVisualRequest(parsed.text) ? { ...parsed, direct: false, directCommands: false, directBrowser: false } : parsed;
+    const codexOnly = (raw as { codexOnly?: unknown }).codexOnly === true;
+    if (codexOnly) {
+      payload.provider = "codex";
+      delete payload.agent;
+      delete payload.family;
+      payload.effort = null;
+      payload.direct = false;
+      payload.model = null;
+    }
     if (this.running.has(payload.requestId)) throw new Error("This request is already running.");
     if ([...this.running.values()].some((r) => r.projectId === payload.projectId)) throw new Error("A reply is already being written in this project. Stop it or wait.");
     if (this.running.size >= MAX_RUNNING) throw new Error("Too many replies are running. Wait for one to finish.");
@@ -376,6 +388,10 @@ export class ChatService {
     // tool is connected.
     // Strict Manager role (manager-role.ts): with an agent team the Manager only plans, delegates, coordinates and
     // talks, whatever tool and model the person chose for it. Busy or unavailable agents do not change that.
+    if (isConnectionId(payload.provider) && !sharedLimits.allowMetered &&
+      (this.adapters.connections?.billing?.(payload.provider) === "api" || this.statusCache?.value.some(s => s.provider === payload.provider && s.billing === "api"))) {
+      return this.block(payload, emit, "Metered API is off. Enable it under AI & Billing to use this connection.");
+    }
     const strict = !payload.agent && isTeamConfigured(payload.team, payload.teamConfigured === true);
     const ready = statuses().filter((s) => s.installed && s.subscription).map((s) => s.provider).filter(isProviderId).filter((p) => !strict || canCoordinateOnly(p));
     if (strict) {
@@ -742,6 +758,7 @@ export class ChatService {
           }
           if (!limitFailure) break;
           const failure = limitFailure as Extract<ChatEvent, { type: "failed" }>;
+          if (codexOnly) { emit(payload.requestId, failure); break; }
           if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); break; }
           if (tool === builtIn) {
             // A real account, project, service or concurrency limit is not a model failure.
@@ -796,7 +813,7 @@ export class ChatService {
             emit(payload.requestId, { type: "route", route: { ...routeDetails(tool, next), ...(presentation ? { presentation } : {}) } });
             continue;
           }
-          if (isProviderId(tool)) sharedLimits.exhausted(tool, failure.resetsAt);
+          if (isProviderId(tool)) sharedLimits.exhausted(tool, failure.resetsAt, failure.limitModel);
           const remaining = ready.filter(p => !tried.has(p));
           let next: ReturnType<typeof pickTool>;
           try { next = pickTool(payload.text, attachments, remaining, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(statuses(), this.now()), ...sharedLimits.blockedLeft(this.now()) }, this.router, statuses()); }
@@ -897,7 +914,7 @@ export class ChatService {
           let retry: Extract<ChatEvent, { type: "failed" }> | null = null;
           for await (const event of current.events) {
             if (event.type === "failed" && event.reason === "usage_limit") {
-              sharedLimits.exhausted(tool, event.resetsAt);
+              sharedLimits.exhausted(tool, event.resetsAt, event.limitModel);
               if (payload.provider === AUTO) { retry = event; continue; }
             }
             if (event.type === "completed" || event.type === "cancelled" || event.type === "failed") {
@@ -949,7 +966,9 @@ export class ChatService {
     const known = Boolean(this.statusCache);
     const left = () => ({ ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? statuses, this.now()), ...sharedLimits.blockedLeft(this.now()) });
     const usable = (tool: ToolId, out: Set<ToolId>) => {
-      if (out.has(tool)) return false;
+      if (out.has(tool) || sharedLimits.limit(tool)) return false;
+      if (isConnectionId(tool) && (this.adapters.connections?.billing?.(tool) === "api" || statuses.some(s => s.provider === tool && s.billing === "api")) &&
+          (!sharedLimits.allowMetered || out.size > 0)) return false;
       if (isConnectionId(tool)) return !known || statuses.some((s) => s.provider === tool && s.installed);
       return (!known || statuses.some((s) => s.provider === tool && s.installed && s.subscription)) && ((left() as Partial<Record<string, number>>)[tool] ?? 100) > EXHAUSTED_PERCENT;
     };
@@ -977,7 +996,7 @@ export class ChatService {
           let retry: Extract<ChatEvent, { type: "failed" }> | null = null;
           for await (const event of current.events) {
             if (event.type === "failed" && event.reason === "usage_limit") {
-              if (isProviderId(who.tool)) sharedLimits.exhausted(who.tool, event.resetsAt);
+              if (isProviderId(who.tool)) sharedLimits.exhausted(who.tool, event.resetsAt, event.limitModel);
               retry = event;
               continue;
             }

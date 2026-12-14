@@ -111,7 +111,8 @@ function limitsFrom(snapshot: unknown): RateLimit[] {
     if (!w || typeof w.usedPercent !== "number") return;
     const minutes = typeof w.windowDurationMins === "number" ? w.windowDurationMins : null;
     const label = minutes === null ? "Usage" : minutes <= 24 * 60 ? `${Math.round(minutes / 60)}-hour limit` : `${Math.round(minutes / 1440)}-day limit`;
-    out.push({ label, usedPercent: w.usedPercent, windowMinutes: minutes });
+    const {resetsAt} = w as {resetsAt?: number};
+    out.push({ label, usedPercent: w.usedPercent, windowMinutes: minutes, ...(typeof resetsAt === "number" ? {resetsAt} : {}) });
   };
   add(s?.primary);
   add(s?.secondary);
@@ -329,7 +330,7 @@ export class CodexAdapter implements ProviderAdapter {
         else {
           const info = JSON.stringify(turn?.error?.codexErrorInfo ?? "");
           const limit = /usageLimitExceeded/i.test(info);
-          finish({ type: "failed", reason: limit ? "usage_limit" : "provider_error", message: turn?.error?.message ?? (limit ? "The ChatGPT plan's usage limit is reached." : "Codex could not finish the answer."), text });
+          finish({ type: "failed", reason: limit ? "usage_limit" : "provider_error", ...(limit ? { resetsAt: limits.find(l => l.usedPercent >= 100)?.resetsAt ?? null } : {}), message: turn?.error?.message ?? (limit ? "The ChatGPT plan's usage limit is reached." : "Codex could not finish the answer."), text });
         }
       } else if (method === "error" && params.willRetry === false) {
         const message = (params.error as { message?: string } | undefined)?.message ?? "Codex reported an error.";

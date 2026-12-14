@@ -129,6 +129,7 @@ export interface Usage {
 }
 
 export interface RateLimit {
+  model?: string;
   label: string;
   usedPercent: number;
   windowMinutes: number | null;
@@ -169,7 +170,7 @@ export type ChatEvent =
   | { type: "completed"; text: string; usage: Usage | null; limits: RateLimit[]; elapsedMs?: number; calls?: ReplyCall[] }
   | { type: "cancelled"; text: string; calls?: ReplyCall[] }
   // resetsAt: when a usage limit resets (seconds since the epoch), only when the provider reported it.
-  | { type: "failed"; reason: FailureReason; message: string; text: string; resetsAt?: number | null; calls?: ReplyCall[]; failureCode?: FailureCode };
+  | { type: "failed"; reason: FailureReason; limitModel?: string; message: string; text: string; resetsAt?: number | null; calls?: ReplyCall[]; failureCode?: FailureCode };
 
 // An AI company behind Orqestra AI refused a call (supabase/functions/ai-gateway/core.ts): out of credit, set up
 // wrong, busy, refused the request as sent, or failed. None of these is the person's own limit and none was charged,
@@ -323,6 +324,7 @@ export interface ProviderAdapter {
 // example in a test that only needs two tools. A missing tool answers as "not installed".
 // `connections` serves the connections added under Add AI (main/connections), when the app has them.
 export interface ConnectionAdapters {
+  billing?(id: ConnectionId): "api" | "local";
   adapter(id: ConnectionId): ProviderAdapter | null;
   statuses(): Promise<ProviderStatus[]>;
 }

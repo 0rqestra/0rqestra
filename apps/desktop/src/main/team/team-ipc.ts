@@ -1,3 +1,4 @@
+import { sharedLimits } from "../providers/limits-store";
 import { AccessStore } from "../access/access-store";
 import { chooseCheckRunner } from "./project-checks";
 import { splitSharedScope } from "../teams/shared-tasks";
@@ -123,6 +124,19 @@ export function registerTeamIpc(
       throw error;
     }
   };
+  ipcMain.handle("team:metered", (event, value: unknown) => {
+    guard(event);
+    if (typeof value === "boolean") sharedLimits.setMetered(value);
+    return sharedLimits.allowMetered;
+  });
+  ipcMain.handle("team:suggestions", (event, payload: unknown) => {
+    guard(event);
+    return service.suggestions(payload);
+  });
+  ipcMain.handle("team:preview", (event, payload: unknown) => {
+    guard(event);
+    return service.preview(service.prepare(payload));
+  });
   ipcMain.handle("team:start", async (event, payload: unknown) => {
     guard(event);
     const localId = (payload as { projectId?: unknown } | null)?.projectId;
@@ -130,7 +144,10 @@ export function registerTeamIpc(
       const context = await orchestration?.load(localId);
       if (context?.status === "offline") throw new Error("Refresh the shared project before starting a new team run.");
     }
-    return launch(event.sender, service.prepare(payload));
+    const prepared = service.prepare(payload);
+    const blocker = service.preview(prepared).find(row => row.problem);
+    if (blocker) throw new Error(blocker.problem);
+    return launch(event.sender, prepared);
   });
   // A request the user gives one agent directly, from its panel in the tree.
   ipcMain.handle("team:direct", async (event, payload: unknown) => {

@@ -446,6 +446,9 @@ function UsageCard({ projects, now, commercial = false }) {
 export function AddAIPage({ projects = [], sharedProjects = [], nodes = [], chatTool = null, notify, onChanged, onUseForManager, onUseForAgent, onBack, backLabel = null, focus = null, onProvidersChanged, managerProvider, agents, flavor = null, aiSettings = { off: [], mode: 'balanced' }, onAISettings }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.capabilities?.connections : null;
   const { api: accountsApi, accounts, loading, refresh, now } = useAccounts(onProvidersChanged);
+  const [metered, setMetered] = useState(null);
+  const billingApi = window.orqestra?.team?.metered;
+  useEffect(() => { billingApi?.().then(setMetered); }, []);
   const [catalog, setCatalog] = useState([]);
   const [connections, setConnections] = useState([]);
   const [open, setOpen] = useState(null);
@@ -480,6 +483,13 @@ export function AddAIPage({ projects = [], sharedProjects = [], nodes = [], chat
           <button className={`button${backLabel ? ' primary-button' : ''}`} onClick={onBack}>{backLabel || 'Back'}</button>
         </div>
       </div>
+      <section className="billing-card">
+        <label><input type="checkbox" checked={metered === true} disabled={metered === null}
+          onChange={async e => { setMetered(await billingApi(e.target.checked)); await onChanged?.(); }}/> Allow metered API usage</label>
+        <p>Metered API calls are billed per use by the provider.</p>
+        {connections.map(c => <div key={c.id}>{c.name} · {c.billing === 'api' ? 'Metered API' : 'Local'}</div>)}
+        {subs.filter(t => t.tone === 'is-ready').map(t => <div key={t.id}>{t.name || t.tool} · Included subscription</div>)}
+      </section>
       {!commercial && <section className="billing-card" aria-label="How Orqestra chooses a model">
         <div className="billing-card-head"><h2>How Orqestra chooses a model</h2><span>For team work</span></div>
         <div className="billing-modes" role="radiogroup" aria-label="Routing">

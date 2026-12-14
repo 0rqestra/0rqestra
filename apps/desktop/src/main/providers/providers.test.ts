@@ -331,6 +331,7 @@ describe("Claude Code usage windows", () => {
     const { limitsFromClaude } = await import("./claude-code.js");
     const all = limitsFromClaude({ windows: { five_hour: { utilization: 0.5 }, seven_day: { utilization: 1.2, resetsAt: 9 }, seven_day_opus: { utilization: 0.1 } } });
     expect([...all.values()]).toEqual([
+      { label: "7-day Opus limit", model: "opus", usedPercent: 10, windowMinutes: 10080, resetsAt: null },
       { label: "5-hour limit", usedPercent: 50, windowMinutes: 300, resetsAt: null },
       { label: "7-day limit", usedPercent: 120, windowMinutes: 10080, resetsAt: 9 },
     ]);

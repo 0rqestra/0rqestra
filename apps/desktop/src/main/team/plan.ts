@@ -96,6 +96,9 @@ export interface PlanProduct {
 }
 
 export interface Plan {
+  // Trusted run settings, attached after parsing and saved with the checkpoint.
+  codexOnly?: boolean;
+  pool?: import("../providers/types").ProviderId[];
   goal: string;
   tasks: PlanTask[];
   // Project rules every agent must follow.
