@@ -4,6 +4,8 @@ Status 14 december 2026: **förberett och provat lokalt, inte driftsatt.** Ingen
 resurs är skapad. Ingen migrering är körd mot Dev eller Commercial. Ingen riktig AI-körning i molnet är gjord. Allt nedan
 som kräver pengar, konton eller produktionsdata väntar på Philips godkännande (sista avsnittet).
 
+Körplanen för driftsättningen, steg för steg: [driftsattning.md](driftsattning.md).
+
 Bakgrund: [molnkorning.md](molnkorning.md) (hur molnkörningen fungerar) och [apps/cloud/deploy/](../apps/cloud/deploy/README.md)
 (filerna för servern).
 
@@ -18,7 +20,7 @@ Gör stegen i den här ordningen. Varje steg går att stanna efter.
 | 3 | Kör SQL-blocken för molnet i ordning (avsnitt 2) | Philip | – |
 | 4 | Lägg in Philip och Edwin som testare. Molnet är avstängt tills `cloud_settings.enabled` sätts på | Philip | – |
 | 5 | Skapa dropleten (avsnitt 3), kör `verify-server.sh` | Philip | droplet |
-| 6 | Skapa workerns token och registrera den (avsnitt 4), driftsätt workern med `deploy.sh` | Philip | – |
+| 6 | Skapa workerns konto, registrera det och slå på hooken (avsnitt 4), driftsätt workern med `deploy.sh` | Philip | – |
 | 7 | Förhandsvisningar: domän, DNS och TLS (avsnitt 5), funktionen `cloud-preview` och dess två hemligheter | Philip | domän |
 | 8 | Slå på molnet med en låg testbudget och kör testplanen (avsnitt 8) | Philip och Claude | AI-budget |
 
@@ -107,7 +109,7 @@ steg sparar journalen och kontrollpunkten.
    - riktiga prov från gVisor-containrar: en körning når inte en annan körning, inte internet direkt och inte
      metadatatjänsten;
    - att en egen disk stoppar skrivningar vid sin gräns;
-   - workerns inställningar: rätt roll i token, inga AI-nycklar, ingen servicenyckel och filrättigheter.
+   - workerns inställningar: inloggning med eget konto, och mot Supabase att token är `cloud_worker` och inte når mer än en workers funktioner, inga AI-nycklar, ingen servicenyckel och filrättigheter.
 
    Kör om den efter varje ändring av maskinen.
 
@@ -126,7 +128,7 @@ steg sparar journalen och kontrollpunkten.
   går den tillbaka till föregående version och tar bort den trasiga.
 - `deploy.sh root@<droplet> rollback` går tillbaka till versionen innan, och `status` visar historiken. De fem senaste
   versionerna som har startat sparas.
-- **Maskinen förlorad:** skapa en ny droplet med samma `cloud-init.yaml`, en ny token (avsnitt 4) och `deploy.sh`.
+- **Maskinen förlorad:** skapa en ny droplet med samma `cloud-init.yaml`, ett nytt lösenord för workerns konto (avsnitt 4) och `deploy.sh`.
   Körningar som var igång tas över från sina journaler när deras lån går ut.
 
 Provat här med låtsade `systemctl` och `journalctl`: installation, fel kontrollsumma (ingenting installeras), en version
@@ -141,8 +143,8 @@ Edwins dator, med deras egen SSH-nyckel.
 
 - **Hälsokontrollen** (`orqestra-health.timer`, var femte minut) kontrollerar:
   - att workern kör;
-  - upprepade fel, till exempel en återkallad eller utgången token;
-  - en token som går ut inom 7 dagar;
+  - upprepade fel, till exempel en återkallad worker eller en nekad inloggning;
+  - en registrering som går ut inom 7 dagar;
   - disk och minne;
   - containrar äldre än tre timmar;
   - att gVisor och metadataregeln finns.
@@ -153,40 +155,41 @@ Edwins dator, med deras egen SSH-nyckel.
   med när den senast hördes av och hur många körningar den har.
 - **DigitalOcean Monitoring** (ingår): larm på CPU, minne och disk till Philips e-post.
 
-## 4. Workerns token
+## 4. Workerns inloggning
 
-En token har rollen `cloud_worker`, workerns id och ett eget token-id (`jti`), och gäller i högst 90 dagar. Databasen
-godtar den bara om token-id:t är registrerat för just den workern, inte har gått ut och inte är återkallat. Med token kan
-workern bara arbeta med körningar som den själv håller just nu. Se avsnitt 7.
+**Commercial signerar med asymmetriska nycklar (ES256)**, kontrollerat 14 december: projektets nyckellista har en
+ES256-nyckel och användarnas tokens signeras med den. Den gamla delade JWT-hemligheten (HS256) ska därför inte användas
+till något nytt. En egen token signerad med den skulle tvinga projektet att fortsätta lita på hemligheten, och vem som
+helst med den kan göra sig till vilken användare som helst. Supabase avråder från den, och hemligheten går inte att
+plocka ut ur det nya nyckelsystemet.
 
-**Skapa** (på Philips dator; hemligheten läggs i en fil och syns aldrig på skärmen):
+Därför loggar workern in som en vanlig Supabase-användare som är gjord bara för den:
 
-```bash
-node apps/cloud/deploy/worker-token.mjs --worker do-ams3-1 --secret-file ./jwt-secret.txt --out ./worker.jwt --days 30
-```
+1. **Konto:** ett eget konto i Supabase Auth per worker (Authentication → Users → Add user, med "Auto Confirm"),
+   till exempel `worker-do-ams3-1@<appens domän>`, och ett slumpat lösenord på minst 24 tecken som inte används någon
+   annanstans (`openssl rand -base64 33`). Lösenordet skrivs bara in i Supabase och i `worker.env` på servern.
+2. **Registrering** i SQL-redigeraren. Funktionen vägrar administratörer och konton som har krediter eller körningar:
 
-Verktyget skriver token till `worker.jwt` med mode 600, och skriver bara ut SQL-raden som registrerar den:
+   ```sql
+   select public.admin_cloud_worker_register('do-ams3-1', 'worker-do-ams3-1@<appens domän>', 30);
+   ```
 
-```sql
-select public.admin_cloud_worker_register('do-ams3-1', '<token-id>', '<giltig till>');
-```
+3. **Hooken:** Authentication → Hooks → Customize Access Token (JWT) Claims → Postgres → `public.cloud_access_token_hook`.
+   Den ger en registrerad, giltig workers token rollen `cloud_worker`, workerns id och slutdatum. En återkallad eller
+   utgången worker får rollen `anon`. Alla andras tokens lämnas exakt som de var, även om något i hooken skulle gå fel.
+4. **Kontroll** på servern: `verify-server.sh` loggar in som workern och kontrollerar att token är `cloud_worker` för
+   rätt worker, att workerns egen funktion svarar, att den inte kan agera som en annan worker, och att en persons
+   funktion och adminfunktionerna nekas. Workern själv vägrar starta om token inte är `cloud_worker`.
 
-Kör raden i Commercials SQL-redigerare. Lägg sedan token i `worker.env` som `ORQ_WORKER_JWT`, och ta bort
-`jwt-secret.txt` och `worker.jwt`.
+**Säkerheten jämfört med en egen token:**
+- Token signeras med projektets aktuella nyckel, gäller en timme och förnyas med en refresh-token.
+- Den gamla hemligheten kan vara återkallad.
+- Databasen kontrollerar registreringen vid varje anrop, så en token som återkallas slutar gälla direkt, även om dess
+  timme inte har gått ut.
 
-**Osäkert, Philip behöver kontrollera:** verktyget signerar med projektets JWT-hemlighet (HS256). Under
-Supabase-projektets inställningar för JWT-nycklar ska det finnas en legacy JWT-hemlighet som fortfarande godtas. Har
-projektet bara asymmetriska nycklar, och den gamla hemligheten är återkallad, fungerar inte en egen token så här. Säg
-till i så fall.
-
-**Rotera** (var 30:e dag; hälsokontrollen varnar 7 dagar innan):
-
-1. Stoppa workern: `systemctl stop orqestra-worker`. Den gör först färdigt körningen den håller på med, i högst
-   15 minuter.
-2. Skapa en ny token för samma worker, och registrera den. Den gamla slutar gälla direkt.
-3. Lägg in den nya i `worker.env`, och starta workern: `systemctl start orqestra-worker`.
-
-Körningar som var igång fortsätter från sina journaler.
+**Förnya** (var 30:e dag; hälsokontrollen varnar 7 dagar innan): kör registreringen igen med samma e-post. Workern behöver
+inte startas om. Byt gärna lösenordet samtidigt: ändra det i Supabase och i `worker.env`, och starta om workern med
+`systemctl restart orqestra-worker`. Den gör först färdigt körningen den håller på med.
 
 **Återkalla** (om maskinen kan vara komprometterad):
 
@@ -194,8 +197,13 @@ Körningar som var igång fortsätter från sina journaler.
 select public.admin_cloud_worker_revoke('do-ams3-1', 'Möjligen komprometterad');
 ```
 
-Workerns token slutar gälla direkt. Dess pågående körningar avslutas som misslyckade, i stället för att lämnas över:
-en komprometterad worker kan ha ändrat deras journaler. Körningarnas AI-tokens tas bort, så gatewayen nekar dem.
+- Registreringen återkallas och workerns sessioner raderas, så den kan inte förnya sin token.
+- Token den redan har nekas av databasen vid nästa anrop.
+- Dess pågående körningar avslutas som misslyckade, i stället för att lämnas över: en komprometterad worker kan ha
+  ändrat deras journaler.
+- Körningarnas AI-tokens tas bort, så gatewayen nekar dem.
+
+Spärra också kontot i Supabase (Authentication → Users → Ban user) och byt lösenordet.
 
 ## 5. Förhandsvisningar: domän, DNS och HTTPS
 
@@ -341,7 +349,7 @@ Priser är ungefärliga och måste kontrolleras. Jag har inte kunnat nå leveran
 | 4 | **Commercial-migreringar**: account_sync, billing, beta_guard (om de saknas), cloud_runs, cloud_c1, cloud_production | Molnet, krediter, synk | 0 | Philip kör dem |
 | 5 | **Edge Functions**: ny `ai-gateway` (före migreringarna), `cloud-preview` | `run_busy`, förhandsvisningslänkar | 0 | Philip |
 | 6 | **Hemligheter i Commercial**: `ORQ_PREVIEW_DOMAIN`, `ORQ_PREVIEW_SECRET` | `cloud-preview` | 0 | Philip |
-| 7 | **Workerns token** (avsnitt 4), och kontroll av att legacy JWT-hemligheten finns | Workern | 0 | Philip |
+| 7 | **Workerns konto** och access token hooken (avsnitt 4). Ingen delad JWT-hemlighet behövs | Workern | 0 | Philip |
 | 8 | **AI-testbudget** för de sex scenarierna | Första riktiga körningarna | 5 USD | Väntar på godkännande |
 | 9 | **Webbhosting** för webbappen ([webbhosting.md](webbhosting.md)): Edwins droplet (0), egen droplet (ca 7 USD/mån) eller App Platform (ca 5 USD/mån) | Öppna Orqestra i webbläsaren | 0–7 USD/mån | Väntar |
 | 10 | **Appens domän** (om den inte redan finns) | Webbappen, e-post | ca 10–15 USD/år | Väntar |

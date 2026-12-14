@@ -2,13 +2,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { gatewayModels, readConfig, tokenDaysLeft } from "./main";
+import { checkAuth, gatewayModels, readConfig, type WorkerConfig } from "./main";
 
 const BASE = {
   ORQ_WORKER_ID: "do-ams3-1",
   ORQ_SUPABASE_URL: "https://example.supabase.co",
   ORQ_SUPABASE_PUBLISHABLE_KEY: "pk-test",
-  ORQ_WORKER_JWT: "jwt-test",
+  ORQ_WORKER_EMAIL: "worker-do-ams3-1@workers.example.com",
+  ORQ_WORKER_PASSWORD: "a-long-random-password-for-tests",
   ORQ_WORK_ROOT: "/var/lib/orqestra/runs",
 };
 
@@ -19,8 +20,8 @@ describe("worker settings", () => {
   });
 
   it("names what is missing or wrong, never the values", () => {
-    const r = readConfig({ ...BASE, ORQ_WORKER_JWT: "", ORQ_SUPABASE_URL: "http://example.com", ORQ_RUNTIME: "runc", ORQ_PREVIEW_DOMAIN: "preview.example.com", ORQ_PREVIEW_SECRET: "short" });
-    expect("problems" in r && r.problems).toEqual(["ORQ_SUPABASE_URL", "ORQ_WORKER_JWT", "ORQ_RUNTIME (runsc is required while ORQ_ISOLATION is on)", "ORQ_PREVIEW_SECRET"]);
+    const r = readConfig({ ...BASE, ORQ_WORKER_PASSWORD: "short", ORQ_SUPABASE_URL: "http://example.com", ORQ_RUNTIME: "runc", ORQ_PREVIEW_DOMAIN: "preview.example.com", ORQ_PREVIEW_SECRET: "short" });
+    expect("problems" in r && r.problems).toEqual(["ORQ_SUPABASE_URL", "ORQ_WORKER_PASSWORD", "ORQ_RUNTIME (runsc is required while ORQ_ISOLATION is on)", "ORQ_PREVIEW_SECRET"]);
     expect(JSON.stringify(r)).not.toContain("short");
   });
 
@@ -48,12 +49,34 @@ describe("gateway models", () => {
   });
 });
 
-describe("the worker's token expiry", () => {
-  it("reads the days left from the token's exp claim, and nothing from a malformed token", () => {
-    const now = Date.UTC(2026, 11, 14);
-    const body = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
-    expect(tokenDaysLeft(`h.${body({ exp: now / 1000 + 3 * 86_400 })}.s`, now)).toBe(3);
-    expect(tokenDaysLeft(`h.${body({ role: "cloud_worker" })}.s`, now)).toBeNull();
-    expect(tokenDaysLeft("not a token", now)).toBeNull();
+describe("the auth check on the server", () => {
+  const body = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const token = (claims: object) => `h.${body(claims)}.s`;
+  const config = (readConfig({ ...BASE }) as { config: WorkerConfig }).config;
+  // Supabase as the checks see it: the sign-in, then PostgREST answering in the token's role.
+  const supabase = (claims: object, answer: (fn: string, args: Record<string, unknown>) => number) =>
+    (async (url: string, init: { body?: string }) => {
+      if (url.includes("/auth/v1/token")) return new Response(JSON.stringify({ access_token: token(claims), refresh_token: "r", expires_in: 3600 }), { status: 200 });
+      const fn = url.split("/rpc/")[1] ?? "";
+      const args = JSON.parse(init.body ?? "{}") as Record<string, unknown>;
+      const status = answer(fn, args);
+      return new Response(status === 200 ? "null" : JSON.stringify({ message: fn === "cloud_run_heartbeat" ? "worker_not_allowed" : "permission denied" }), { status });
+    }) as unknown as typeof fetch;
+
+  it("passes when the worker signs in as cloud_worker, may do its own work and nothing else", async () => {
+    const lines: string[] = [];
+    const ok = await checkAuth(config, (l) => lines.push(l), supabase({ role: "cloud_worker", worker_id: "do-ams3-1" }, (fn, a) => (fn === "cloud_run_heartbeat" && a.p_worker === "do-ams3-1" ? 200 : 403)));
+    expect(ok).toBe(true);
+    expect(lines.every((l) => l.startsWith("PASS"))).toBe(true);
+    expect(lines.join("\n")).not.toMatch(/h\.[A-Za-z0-9_-]+\.s/);
+  });
+
+  it("fails when the hook is off (an ordinary user's token), and when a person's function answers", async () => {
+    const lines: string[] = [];
+    expect(await checkAuth(config, (l) => lines.push(l), supabase({ role: "authenticated" }, () => 200))).toBe(false);
+    expect(lines[0]).toMatch(/FAIL .*access token hook/);
+    const more: string[] = [];
+    expect(await checkAuth(config, (l) => more.push(l), supabase({ role: "cloud_worker", worker_id: "do-ams3-1" }, (fn, a) => (fn === "my_ai_billing" || (fn === "cloud_run_heartbeat" && a.p_worker === "do-ams3-1") ? 200 : 403)))).toBe(false);
+    expect(more.filter((l) => l.startsWith("FAIL"))).toEqual(["FAIL my_ai_billing is refused (200)"]);
   });
 });

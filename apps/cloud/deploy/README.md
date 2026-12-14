@@ -10,7 +10,8 @@ nät utan väg ut, sin egen brandvägg och sin egen disk. Ändå är en körning
 Därför körs workern **aldrig på webbappens maskin** i kommersiell drift. Maskinen har ingen databas, inga
 användarsessioner och inga nycklar utom workerns egna:
 
-- workerns token med rollen `cloud_worker`, registrerad och återkallbar. Den når bara de körningar som workern själv
+- workerns eget Supabase-konto, registrerat och återkallbart. Dess tokens får rollen `cloud_worker` av databasens
+  access token hook, signeras med projektets vanliga nyckel och förnyas varje timme. Den når bara de körningar som workern själv
   håller just nu: deras filer, journaler och AI-tokens;
 - GitHub-appens nyckel, om privata repon ska stödjas;
 - förhandsvisningarnas signeringsnyckel.
@@ -24,11 +25,11 @@ Workern håller inga AI-nycklar. AI-anropen går via gatewayen, med en token per
 | `cloud-init.yaml` | Användardata för en ny droplet: Docker med gVisor (runsc), Node 24 (kontrollsummeverifierad), IPv6 av, värdbrandvägg (bara SSH in), regler som stoppar containrar från metadatatjänsten och privata nät |
 | `orqestra-worker.service` | systemd-tjänsten. Den kör `/opt/orqestra-worker/current/worker.cjs` som root, eftersom brandväggen och disken per körning kräver det |
 | `worker.env.example` | Workerns inställningar. Fylls i på servern i `/etc/orqestra/worker.env` (chmod 600) |
-| `worker-token.mjs` | Skapar workerns token (roll `cloud_worker`, worker-id, token-id, giltighetstid) i en fil med mode 600, och skriver ut SQL-raden som registrerar den |
 | `deploy.sh` | Från en dator med repot: testar, bygger och installerar en ny version på servern, och kan gå tillbaka (`rollback`) eller visa läget (`status`) |
 | `install-release.sh` | På servern: kontrollerar kontrollsumman, byter version atomiskt och går tillbaka själv om den nya inte startar |
 | `verify-server.sh` | På servern: prövar gVisor, IPv6, brandväggen, metadataregler, isolering mellan körningar, diskkvoten och workerns inställningar |
 | `orqestra-health.sh`, `.service`, `.timer` | Hälsokontroll var femte minut. Skriver till journalen och kan larma via en webhook. Stoppar workern vid full disk |
+| `preview-cloudflare.sh` | På servern: Caddy på 443 med Cloudflares origin-certifikat för förhandsvisningarna, och 443 öppen bara för Cloudflares adresser |
 | `verify-costs.sql` | Efter riktiga körningar: skrivskyddade kontroller av att rätt person debiterades, en gång, inom budget |
 | `Caddyfile.example` | Förhandsvisningar på egna origins (`<token>.<förhandsvisningsdomän>`) med wildcard-certifikat. Inte provad mot en riktig domän |
 
@@ -39,7 +40,8 @@ Hela ordningen, med migreringar, token, förhandsvisningar och testplanen, finns
 
 1. Skapa en droplet med Ubuntu 24.04, 2 vCPU och 4 GB, och `cloud-init.yaml` som användardata. Använd SSH-nyckel och
    inget lösenord, och slå på Monitoring.
-2. Skapa workerns token med `worker-token.mjs`, och registrera den med SQL-raden som verktyget skriver ut.
+2. Skapa workerns konto i Supabase (Authentication → Users → Add user), registrera det med
+   `select public.admin_cloud_worker_register('do-ams3-1', '<kontots e-post>', 30);` och slå på access token hooken.
 3. Fyll i `/etc/orqestra/worker.env` utifrån exemplet.
 4. Driftsätt från en dator med repot:
 

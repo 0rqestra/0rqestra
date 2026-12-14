@@ -5,8 +5,11 @@ begin;
 
 -- Cloud Production: the least a worker can do, and a way to stop the cloud.
 --
---   cloud_workers        every worker token is registered (worker id, token id, expiry). A token that is not the
---                        registered one, has run out or is revoked gets nothing, even while its signature is valid.
+--   cloud_workers        every worker is a registered Supabase Auth user (worker id, auth user, valid until). Its
+--                        ordinary session tokens (signed with the project's current signing key, one hour) get the
+--                        role cloud_worker from the access token hook below. No shared JWT secret is needed, so the
+--                        legacy secret can stay revoked. A worker that is not registered, has run out or is revoked
+--                        gets nothing, even while its token's signature is valid.
 --   worker functions     act only as the worker named in the token: a worker cannot claim, heartbeat or finish runs
 --                        as another worker. (Each one checks the token, then does what it did before.)
 --   storage              a worker reads and writes only the files of runs it holds right now, not every person's
@@ -15,14 +18,19 @@ begin;
 --                        gateway refuses every run token at once. admin_cloud_resume turns the cloud back on.
 --
 -- Direct SQL (the service role, or postgres in tests and maintenance) has no worker token and is not limited.
+--
+-- After this migration, turn the hook on: Dashboard → Authentication → Hooks → Customize Access Token (JWT) Claims →
+-- Postgres function public.cloud_access_token_hook. Until then a worker signs in as an ordinary user and refuses to
+-- start (apps/cloud/src/worker-session.ts).
 
 -- ---------------------------------------------------------------------------------------------------------------
--- Worker tokens.
+-- Workers.
 
 create table if not exists private.cloud_workers (
   id text primary key check (id ~ '^[A-Za-z0-9_.-]{1,64}$'),
-  -- The `jti` of the one valid token. Rotation registers a new one, which ends the old at once.
-  token_id uuid not null,
+  -- The Supabase Auth user the worker signs in as. One user is one worker, and never a person's account.
+  auth_user uuid not null unique,
+  -- The registration's end: after it the worker gets no cloud_worker token and its old ones stop working.
   expires_at timestamptz not null,
   revoked_at timestamptz,
   revoked_reason text,
@@ -35,6 +43,11 @@ revoke all on private.cloud_workers from public, anon, authenticated;
 alter table private.cloud_settings add column if not exists stopped_reason text;
 alter table private.cloud_settings add column if not exists stopped_at timestamptz;
 
+-- The cloud starts off in production: it is turned on (admin_cloud_resume) only after every check on the real server
+-- has passed (apps/cloud/deploy/verify-server.sh, docs/molnproduktion.md).
+update private.cloud_settings set enabled = false, stopped_reason = 'Off until the checks on the real server pass', stopped_at = now()
+where id and stopped_at is null;
+
 -- The worker named in the request's token, when the request comes from a worker (role cloud_worker); null for a
 -- request with no token at all (direct SQL). Raises when the token is not the registered, valid one for that worker.
 create or replace function private.cloud_worker_id() returns text
@@ -46,7 +59,7 @@ begin
   if coalesce(current_setting('role', true), '') <> 'cloud_worker' then return null; end if;
   if claims is null then return null; end if;
   select * into w from private.cloud_workers
-  where id = claims ->> 'worker_id' and token_id::text = claims ->> 'jti' and revoked_at is null and expires_at > now();
+  where id = claims ->> 'worker_id' and auth_user::text = claims ->> 'sub' and revoked_at is null and expires_at > now();
   if not found then raise exception 'worker_not_allowed' using errcode = '42501'; end if;
   return w.id;
 end $$;
@@ -196,22 +209,59 @@ end $$;
 revoke all on function private.cloud_operator() from public, anon, authenticated, cloud_worker;
 
 
--- Registers a worker's token (new worker, or rotation: the old token stops at once). The token itself is made
--- outside the database (apps/cloud/deploy/worker-token.mjs); only its id and expiry are kept here.
-create or replace function public.admin_cloud_worker_register(p_worker text, p_token_id uuid, p_expires_at timestamptz) returns jsonb
+-- Registers a worker (new worker, or renewal: a new end date). The worker is a Supabase Auth user made for it alone
+-- (Dashboard → Authentication → Users → Add user), never a person's account: an admin, or a user with credits,
+-- projects or friends, is refused.
+create or replace function public.admin_cloud_worker_register(p_worker text, p_email text, p_days integer default 30) returns jsonb
 language plpgsql security definer set search_path = '' as $$
+declare
+  u uuid;
+  until timestamptz;
 begin
   perform private.cloud_operator();
   if p_worker is null or p_worker !~ '^[A-Za-z0-9_.-]{1,64}$' then raise exception 'bad_worker' using errcode = 'P0001'; end if;
-  if p_token_id is null or p_expires_at is null or p_expires_at <= now() or p_expires_at > now() + interval '90 days' then
-    raise exception 'bad_token' using errcode = 'P0001';
+  if p_days is null or p_days < 1 or p_days > 90 then raise exception 'bad_days' using errcode = 'P0001'; end if;
+  select id into u from auth.users where lower(email) = lower(trim(p_email));
+  if u is null then raise exception 'unknown_user' using errcode = 'P0001'; end if;
+  if exists (select 1 from private.admins where user_id = u)
+     or (to_regclass('public.billing_accounts') is not null and exists (select 1 from public.billing_accounts where user_id = u))
+     or (to_regclass('public.cloud_runs') is not null and exists (select 1 from public.cloud_runs where user_id = u)) then
+    raise exception 'not_a_worker_account' using errcode = 'P0001';
   end if;
-  insert into private.cloud_workers (id, token_id, expires_at) values (p_worker, p_token_id, p_expires_at)
-  on conflict (id) do update set token_id = excluded.token_id, expires_at = excluded.expires_at, revoked_at = null, revoked_reason = null, updated_at = now();
-  return jsonb_build_object('worker', p_worker, 'expires_at', p_expires_at);
+  if exists (select 1 from private.cloud_workers where auth_user = u and id <> p_worker) then
+    raise exception 'user_is_another_worker' using errcode = 'P0001';
+  end if;
+  until := now() + make_interval(days => p_days);
+  insert into private.cloud_workers (id, auth_user, expires_at) values (p_worker, u, until)
+  on conflict (id) do update set auth_user = excluded.auth_user, expires_at = excluded.expires_at, revoked_at = null, revoked_reason = null, updated_at = now();
+  return jsonb_build_object('worker', p_worker, 'expires_at', until);
 end $$;
 
--- Revokes a worker's token. Its runs are failed rather than handed to another worker: a worker that may be
+-- Supabase Auth's "Customize Access Token (JWT) Claims" hook. A registered, valid worker's token gets the role
+-- cloud_worker, its worker id and its end date. A worker that is revoked or has run out gets the role anon (nothing).
+-- Every other user's claims are returned unchanged, also if anything here fails, so a fault can never stop people
+-- signing in or give anyone more than they had.
+create or replace function public.cloud_access_token_hook(event jsonb) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  claims jsonb := event -> 'claims';
+  w private.cloud_workers;
+begin
+  begin
+    select * into w from private.cloud_workers where auth_user = (event ->> 'user_id')::uuid;
+    if not found then return event; end if;
+    if w.revoked_at is null and w.expires_at > now() then
+      claims := claims || jsonb_build_object('role', 'cloud_worker', 'worker_id', w.id, 'worker_until', extract(epoch from w.expires_at)::bigint);
+    else
+      claims := claims || jsonb_build_object('role', 'anon');
+    end if;
+    return jsonb_build_object('claims', claims);
+  exception when others then
+    return event;
+  end;
+end $$;
+
+-- Revokes a worker. Its runs are failed rather than handed to another worker: a worker that may be
 -- compromised may also have changed their journals.
 create or replace function public.admin_cloud_worker_revoke(p_worker text, p_reason text default null) returns jsonb
 language plpgsql security definer set search_path = '' as $$
@@ -221,6 +271,10 @@ begin
   perform private.cloud_operator();
   update private.cloud_workers set revoked_at = now(), revoked_reason = left(coalesce(p_reason, ''), 300), updated_at = now() where id = p_worker;
   if not found then raise exception 'unknown_worker' using errcode = 'P0001'; end if;
+  -- Its sessions end too, so it cannot renew a token. Tokens it already has are refused by cloud_worker_id().
+  if to_regclass('auth.sessions') is not null then
+    execute 'delete from auth.sessions where user_id = (select auth_user from private.cloud_workers where id = $1)' using p_worker;
+  end if;
   update public.cloud_runs set status = 'failed', summary = 'Stopped by the operator for safety. Nothing more was charged.', finished_at = now(), updated_at = now(),
     worker = null, lease_until = null
   where worker = p_worker and status in ('running', 'waiting');
@@ -301,12 +355,20 @@ grant execute on function public.cloud_run_finish(uuid, text, text, text, jsonb)
 grant execute on function public.cloud_run_token(uuid, text, integer) to cloud_worker, service_role;
 grant execute on function public.gateway_run_token(text) to service_role;
 
-revoke all on function public.admin_cloud_worker_register(text, uuid, timestamptz) from public, anon;
+revoke all on function public.admin_cloud_worker_register(text, text, integer) from public, anon;
+revoke all on function public.cloud_access_token_hook(jsonb) from public, anon, authenticated, cloud_worker;
+do $$
+begin
+  if exists (select 1 from pg_roles where rolname = 'supabase_auth_admin') then
+    grant usage on schema public to supabase_auth_admin;
+    grant execute on function public.cloud_access_token_hook(jsonb) to supabase_auth_admin;
+  end if;
+end $$;
 revoke all on function public.admin_cloud_worker_revoke(text, text) from public, anon;
 revoke all on function public.admin_cloud_kill(text) from public, anon;
 revoke all on function public.admin_cloud_resume() from public, anon;
 revoke all on function public.admin_cloud_status() from public, anon;
-grant execute on function public.admin_cloud_worker_register(text, uuid, timestamptz) to authenticated;
+grant execute on function public.admin_cloud_worker_register(text, text, integer) to authenticated;
 grant execute on function public.admin_cloud_worker_revoke(text, text) to authenticated;
 grant execute on function public.admin_cloud_kill(text) to authenticated;
 grant execute on function public.admin_cloud_resume() to authenticated;
