@@ -135,6 +135,10 @@ Test: `cloud-c1.pg.test.ts` (8 tester mot riktig Postgres) och gatewayens `core.
 | `run-box.docker.test.ts` | Gränser, inget nätverk, isolering mellan körningar, tidsgräns, diskgräns, git i containern, bara registret via proxyn | `ORQ_CLOUD_DOCKER=1 ORQ_CLOUD_NETWORK=1 npx vitest run apps/cloud/src` |
 | `registry-mirror.test.ts` | Spegeln: bara under godkänt kommando, länkar tillbaka till spegeln, ingen publicering eller inloggning, ingen frågesträng, ingen omdirigering bort, byte- och anropsgräns. Brandväggsreglerna och att de tas bort | `npx vitest run apps/cloud/src` (även i CI) |
 | `run-box.docker.test.ts`, nya fall | Installation med npm och pip via spegeln, `npm publish` och PUT nekas, ingen tunnel. Brandväggen stänger andra portar på workern men inte förhandsvisningen. Hård diskkvot | `ORQ_CLOUD_DOCKER=1 ORQ_CLOUD_NETWORK=1 ORQ_CLOUD_ROOT=1` (som root), med `ORQ_CLOUD_RUNTIME=runsc` för gVisor |
+| `preview.test.ts` | Förhandsvisning på eget origin: inträde med signerad grant, cookie bara för den värden, fel person eller utgången grant nekas | `npx vitest run apps/cloud/src` (även i CI) |
+| `github-app.test.ts` | Token för ett repo med bara `contents` och `metadata`, token aldrig i argument, push bara till `orqestra/<körning>` | som ovan |
+| `production.test.ts` | Gatewayklienten skickar körningens token. Projektlagringen: hämtning, kontrollpunkter adresserade efter innehåll, återställning bara med rätt digest, konflikter som `.from-cloud` | som ovan |
+| `main.test.ts` | Workerns inställningar (saknade namn, gVisor krävs, GitHub-nyckel som fil) och modellistan från gatewayen | som ovan. CI-jobbet `gvisor` bygger också workern och provar att den vägrar starta utan inställningar |
 | `cloud-c1.pg.test.ts` | C1: samtidiga körningar och saldo, körningstoken, budgettak i gatewayen, kostnader, adminöversikt, workerns roll, lagring per person | som raden nedan, med `cloud-c1.pg.test.ts` |
 | `cloud-runs.pg.test.ts` | Hela migreringen mot riktig Postgres: vem får starta, en åt gången, dygnstak, saldo, claim, lån, stopp, frågor, att ingen ser någon annans körning | `PG_BIN=/usr/lib/postgresql/16/bin PG_PORT=<port> npx vitest run apps/cloud/src/cloud-runs.pg.test.ts` |
 
@@ -146,24 +150,48 @@ Inget test använder en riktig modell.
 
 ## Kvar innan riktiga användare
 
-1. **AI-anrop utan nycklar i workern** finns nu i databasen och gatewayen (C1, se nedan). Workern behöver kopplas till
-   dem (`ModelClient` mot gatewayen med körningens token).
-2. **Projektlagring.** Bucketen `cloud-projects` finns i C1-migreringen. Workerns adapter mot den är inte skriven än.
-3. **Brandvägg, diskkvot och paketspegel** finns (C1b, se ovan). De måste slås på i workerns start
-   (`firewall`, `diskQuota`, `mirror`).
-4. Ingen IPv6-regel: körningarnas nät är bara IPv4. Om Docker får IPv6 på workern behövs samma regler i `ip6tables`.
-5. **Kända restrisker:**
+**Klart i C1b:**
+
+- Workern har en startpunkt för drift (`apps/cloud/src/main.ts`, som byggs till en fil med `npm --prefix apps/cloud run build`).
+  Den kopplar ihop följande:
+  - kön, med workerns egen JWT och inte service role;
+  - projektlagringen i `cloud-projects` (`production.ts`);
+  - gatewayen, med körningens token och modellerna som gatewayen listar för körningens ägare;
+  - spegeln, brandväggen och disken per körning;
+  - gVisor, förhandsvisningar på egna origins och GitHub-appen.
+- Gör tillsammans med `ORQ_ISOLATION=on` (standard) så vägrar workern att starta utan `runsc`.
+- Driftsättningspaketet för en egen maskin hos DigitalOcean ligger i [apps/cloud/deploy/](../apps/cloud/deploy/README.md).
+  Det är inte driftsatt.
+
+**Kvar:**
+
+1. **Philip:**
+   - migreringen i Commercial;
+   - workerns JWT;
+   - en droplet;
+   - en domän med wildcard-certifikat för förhandsvisningar;
+   - en GitHub App.
+
+   Se deploy-README:n.
+2. **IPv6.** Körningarnas nät är bara IPv4, och `cloud-init.yaml` stänger av IPv6 på maskinen. Om IPv6 slås på behövs
+   samma regler i `ip6tables`.
+3. **Kända restrisker:**
    - Medan ett godkänt kommando kör får också andra processer i samma container läsa paket via spegeln (spegeln
      känner igen containern på adressen). De kan läsa, men inte skicka något.
-   - Ett paketnamn som läses syns i registrets egna loggar. En kommando skulle alltså kunna stava data i namn. Loggarna
+   - Ett paketnamn som läses syns i registrets egna loggar. Ett kommando skulle alltså kunna stava data i namn. Loggarna
      är inte läsbara utifrån, men det är en smal kanal ut.
-   - GitHub-hämtningen (workerns egen klon) går fortfarande via proxyn med ett pass.
-6. **Förhandsvisningar** ska i drift ligga på en egen domän per förhandsvisning (eget origin), inte på samma värd som
-   appen.
-7. **Inte kopplat än:**
-   - privata repon och push (via GitHub-förmedlaren);
+   - Publika repon klonas fortfarande i containern via proxyn med ett pass. Privata repon klonas av workern med
+     GitHub-appens token, som bara gäller för det repot.
+4. **Inte provat:**
+   - Workern mot ett riktigt Supabase-projekt.
+   - Caddy med wildcard-certifikat.
+   - `cloud-init.yaml` på en riktig droplet. Delar av den är provade här:
+     - skriptet för nätverksreglerna;
+     - syntaxen i systemd-tjänsten;
+     - gVisor-installationen, som är samma som i CI.
+5. **Inte kopplat än:**
    - ett agentverktyg som startar en appserver för förhandsvisning medan körningen pågår;
-   - startknapp och vy i webbappen och desktopappen.
+   - val av Local/Cloud och molnkörningen i chatten (C1c).
 
 ## Driftsättning: jämförelse
 

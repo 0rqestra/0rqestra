@@ -123,7 +123,7 @@ export class PreviewServer {
         const value = `${until}.${sign(o.secret, `cookie|${token}|${link.owner}|${until}`)}`;
         res.writeHead(303, {
           ...PREVIEW_HEADERS,
-          location: /^\/[A-Za-z0-9._~\/-]*$/.test(next) && !next.startsWith("//") ? next : "/",
+          location: /^\/[A-Za-z0-9._~/-]*$/.test(next) && !next.startsWith("//") ? next : "/",
           // No Domain attribute: the cookie belongs to this one origin.
           "set-cookie": `${COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=${Math.floor((until - this.now()) / 1000)}`,
         });

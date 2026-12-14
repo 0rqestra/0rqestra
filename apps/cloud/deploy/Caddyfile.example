@@ -1,0 +1,9 @@
+# Previews on the worker machine (only when ORQ_PREVIEW_DOMAIN is set). Not tested against a real domain yet.
+# A wildcard certificate needs a DNS challenge: Caddy built with the DigitalOcean DNS module, and a DNS token with
+# access to that zone only, in Caddy's environment (never in git).
+*.preview.example.com {
+	tls {
+		dns digitalocean {env.DO_DNS_TOKEN}
+	}
+	reverse_proxy 127.0.0.1:8080
+}

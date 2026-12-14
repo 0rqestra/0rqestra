@@ -52,6 +52,11 @@ jobs:
           sudo runsc install
           sudo systemctl restart docker
           docker run --rm --runtime=runsc node:22-bookworm uname -r
+      - name: Bygg workern (apps/cloud/deploy)
+        run: |
+          npm --prefix apps/cloud run build
+          set +e; node apps/cloud/dist/worker.cjs; code=$?; set -e
+          test "$code" -eq 2
       - run: docker pull node:22-bookworm
       - run: sudo -E env "PATH=$PATH" npx vitest run apps/cloud/src/run-box.docker.test.ts apps/cloud/src/worker.test.ts
         env:
