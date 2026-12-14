@@ -649,6 +649,25 @@ export class TeamsService {
     return this.call((api, token) => api.rpc(token, fn, args));
   }
 
+  // Cloud runs (main/cloud): the person's own runs, under the tables' row-level security.
+  cloudRpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
+    if (!["cloud_run_start", "cloud_run_stop", "cloud_approval_answer"].includes(fn)) throw new Error("Unknown cloud call.");
+    return this.call((api, token) => api.rpc(token, fn, args));
+  }
+
+  cloudSelect(table: string, query: string): Promise<unknown[]> {
+    if (!["cloud_runs", "cloud_run_events", "cloud_approvals", "cloud_run_costs"].includes(table)) throw new Error("Unknown cloud table.");
+    return this.call((api, token) => api.select<unknown>(token, table, query));
+  }
+
+  cloudPreview(run: string, token: string): Promise<unknown> {
+    return this.call((api, t) => api.invoke(t, "cloud-preview", { run, token }));
+  }
+
+  cloudDownload(name: string): Promise<Buffer> {
+    return this.call((api, token) => api.downloadObject(token, "cloud-projects", name));
+  }
+
   orchestrationRpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
     if (fn !== "shared_orchestration_view" && fn !== "write_shared_orchestration") throw new Error("Unknown orchestration call.");
     return this.call((api, token) => api.rpc(token, fn, args));

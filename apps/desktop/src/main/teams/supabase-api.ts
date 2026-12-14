@@ -201,6 +201,11 @@ export class SupabaseApi {
     return (rows as { name?: unknown }[]).map((x) => String(x.name ?? "")).filter(Boolean);
   }
 
+  // An Edge Function of the project, with the caller's session (cloud-preview).
+  invoke(token: string, fn: "cloud-preview", body: unknown): Promise<unknown> {
+    return this.request("POST", `/functions/v1/${fn}`, { token, body });
+  }
+
   select<T>(token: string, table: string, query: string): Promise<T[]> {
     return this.request("GET", `/rest/v1/${table}?${query}`, { token }) as Promise<T[]>;
   }

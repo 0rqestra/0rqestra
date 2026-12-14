@@ -140,10 +140,12 @@ Test: `cloud-c1.pg.test.ts` (8 tester mot riktig Postgres) och gatewayens `core.
 | `production.test.ts` | Gatewayklienten skickar körningens token. Projektlagringen: hämtning, kontrollpunkter adresserade efter innehåll, återställning bara med rätt digest, konflikter som `.from-cloud` | som ovan |
 | `main.test.ts` | Workerns inställningar (saknade namn, gVisor krävs, GitHub-nyckel som fil) och modellistan från gatewayen | som ovan. CI-jobbet `gvisor` bygger också workern och provar att den vägrar starta utan inställningar |
 | `cloud-c1.pg.test.ts` | C1: samtidiga körningar och saldo, körningstoken, budgettak i gatewayen, kostnader, adminöversikt, workerns roll, lagring per person | som raden nedan, med `cloud-c1.pg.test.ts` |
+| `cloud-e2e.pg.test.ts` | Hela kedjan, se avsnittet C1c och C1d nedan | `ORQ_CLOUD_DOCKER=1 ORQ_CLOUD_ROOT=1 ORQ_CLOUD_RUNTIME=runsc PG_BIN=… PG_PORT=…` som root. Körs också i CI-jobbet `gvisor` |
+| `cloud-runs.test.ts` (desktop), `cloud-run.test.mjs` (gränssnitt), `cloud-preview/core.test.ts` | Appens klient för molnkörningar (sökvägar, länkar, vem som får vad), chattkortets sammanslagning och kostnadstext, förhandsvisningslänken och att workerns förhandsvisning tar emot den | `npx vitest run apps/desktop/src/main/cloud supabase/functions/cloud-preview` och `npm test` i desktop |
 | `cloud-runs.pg.test.ts` | Hela migreringen mot riktig Postgres: vem får starta, en åt gången, dygnstak, saldo, claim, lån, stopp, frågor, att ingen ser någon annans körning | `PG_BIN=/usr/lib/postgresql/16/bin PG_PORT=<port> npx vitest run apps/cloud/src/cloud-runs.pg.test.ts` |
 
 Arbetsflödet `.github/workflows/cloud.yml` kör Docker-testerna på en Linux-runner när `apps/cloud` eller Tool Engine
-ändras. Postgres-testerna körs bara lokalt. Bakom en TLS-avlyssnande proxy behövs `ORQ_CLOUD_TEST_CA=<ca-fil>` för
+ändras. Av Postgres-testerna körs bara `cloud-e2e.pg.test.ts` i CI (jobbet `gvisor`, med runnerns egen PostgreSQL); de andra körs lokalt. Bakom en TLS-avlyssnande proxy behövs `ORQ_CLOUD_TEST_CA=<ca-fil>` för
 nätverkstestet.
 
 Inget test använder en riktig modell.
@@ -189,9 +191,81 @@ Inget test använder en riktig modell.
      - skriptet för nätverksreglerna;
      - syntaxen i systemd-tjänsten;
      - gVisor-installationen, som är samma som i CI.
-5. **Inte kopplat än:**
-   - ett agentverktyg som startar en appserver för förhandsvisning medan körningen pågår;
-   - val av Local/Cloud och molnkörningen i chatten (C1c).
+5. **Inte kopplat än:** ett agentverktyg som startar en appserver för förhandsvisning medan körningen pågår.
+6. **Funktionen `cloud-preview`** (förhandsvisningslänkar) är inte driftsatt. Den behöver hemligheterna
+   `ORQ_PREVIEW_DOMAIN` och `ORQ_PREVIEW_SECRET` (samma som workerns) i Commercial. Det gör Philip.
+
+## C1c och C1d: molnet i appen, och hela kedjan provad
+
+**I appen (Commercial, desktop och webb).** Inga nya menyer:
+
+- Projektets befintliga dialog **Environment** har fått valet **Local / Cloud** under Workspace. Webbappen har
+  Cloud som standard (Local går inte att välja där, eftersom webbläsaren inte har någon dator att köra på).
+  Desktopappen har Local som standard.
+- När en plan startar i ett Cloud-projekt startas en molnkörning i stället (`cloud_run_start` med personens
+  egen inloggning, under RLS). Budgeten är det som är kvar av kedjans budget.
+- I chatten visas körningen som ett kort med samma utseende som teamkortet: status, frågor med Allow/Don't allow,
+  Stop, Open preview, kostnad (AI, beräkning, lagring, nätverk och totalt) och Details (agenter, steg och filer).
+  Kortet läser bara från databasen, så det går att stänga webbläsaren och öppna kortet igen på en annan enhet.
+- Filer läses bara om körningen listar dem, och bara under personens egen mapp i `cloud-projects`.
+- **Open preview** ber funktionen `cloud-preview` om en länk. Den ger en signerad länk med två minuters livstid,
+  bara till ägaren av körningen och bara för en förhandsvisning som körningen listar. Länken leder till
+  förhandsvisningens egen sida.
+
+**Hela kedjan (`apps/cloud/src/cloud-e2e.pg.test.ts`).** Testet går igenom följande:
+
+1. En person startar en uppgift med appens egen klient (`CloudRuns` över `SupabaseApi`, samma som webbappen).
+2. Tre agenter (Lead, Builder, Designer) bygger en modul, ett test och en sida i molnet, med gVisor, brandväggen och
+   en egen disk.
+3. Personen slutar titta (som när webbläsaren stängs).
+4. Workerns process dödas mitt i körningen, precis innan testerna. Workern startar om med samma id. Den tar bort det
+   som den dödade processen lämnade (container, nätverk, brandväggsregler, monterad disk) och fortsätter från
+   journalen (försök 2). Testerna körs och går igenom.
+5. Personen öppnar körningen från en annan enhet och svarar Allow på körningens fråga.
+6. Resultatet, filerna och förhandsvisningen finns där.
+7. Kostnaden har dragits från rätt konto:
+   - AI-kostnaden i `cloud_run_costs` är lika med det som gatewayen debiterade för körningen;
+   - saldot minskade med exakt det beloppet;
+   - anropet som avbröts när workern dog debiterades inte;
+   - den andra personens saldo är oförändrat.
+
+Den andra personen kan inte se körningen, svara på frågan, stoppa körningen, läsa filerna eller öppna
+förhandsvisningen, inte ens med en egen giltig länk. Den andra personens egen körning går att stoppa. Efteråt finns
+ingenting kvar på workern.
+
+**Det som är äkta i testet:**
+
+- Postgres med alla migreringar bakom den riktiga PostgREST (roller och RLS som i Supabase);
+- gatewayens egen kod och bokföring;
+- workern som den levereras (`dist/worker.cjs`);
+- Docker med gVisor;
+- appens klient.
+
+**Det som är ersatt:**
+
+- Supabase Storage är en liten ersättare som frågar Postgres om varje läsning och skrivning i anroparens roll (bucketens riktiga regler avgör), men håller byten i minnet;
+- inloggningen är JWT:er signerade i testet i stället för Supabase Auth;
+- AI-företaget är en skriptad modell;
+- förhandsvisningens domän (`preview.test`) anropas direkt på workerns port, utan Caddy och TLS.
+
+**Fel som e2e-testet hittade och som är rättade:**
+
+- En worker som dödades lämnade körningens nätverk kvar. Nästa försök på samma maskin misslyckades då med "network
+  already exists". Nu tar ett nytt försök bort sina egna rester först. En worker som startar tar också bort det som
+  den själv lämnade (bara det som har dess id som etikett), plus brandväggsregler och monterade diskar.
+- Gamla brandväggsregler för en körnings brygga kunde ligga kvar med andra portar. Nu tas alla regler för bryggan
+  bort innan nya läggs in.
+- Länken **Open preview** ledde alltid till `/`. En sida i `web/index.html` gav därför "Not a project file". Nu leder
+  länken till förhandsvisningens egen sida (bara en enkel sökväg inne i projektet).
+- Workerns logg sa bara "failed". Nu står orsaken med.
+
+**Inte provat:**
+
+- gränssnittet i en riktig webbläsare mot ett riktigt Supabase-projekt (kortet och valet är provade med enhetstester
+  och bygget);
+- Storage, Auth och Edge Functions på riktigt;
+- Caddy;
+- en riktig AI-modell i molnet.
 
 ## Driftsättning: jämförelse
 

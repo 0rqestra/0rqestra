@@ -13,6 +13,7 @@ import { registerCapabilitiesIpc } from "./capabilities/capabilities-ipc";
 import { createConnectionService, registerConnectionsIpc } from "./connections/connections-ipc";
 import { registerAccountsIpc } from "./accounts/accounts-ipc";
 import { registerSyncIpc } from "./sync/sync-ipc";
+import { registerCloudIpc } from "./cloud/cloud-ipc";
 import { registerTeamsIpc, setCheckoutGrant, setProjectFolders, setSeedFolder, type TeamsWiring } from "./teams/teams-ipc";
 import { OrqestraAI, withOrqestraAI } from "./orqestra-ai/orqestra-ai";
 import { registerOrqestraAIIpc } from "./orqestra-ai/orqestra-ai-ipc";
@@ -176,6 +177,14 @@ teamsWiring = teams;
 // Account sync: the same projects and chats on every device of the account (main/sync). Customer app only: the
 // tables exist in Commercial, not in Dev, so in Dev no account is ever synced.
 registerSyncIpc(isFromMainWindow, () => mainWindow, { rpc: (fn, args) => teams.service.syncRpc(fn, args), signedInUser: () => (FLAVOR.flavor === "commercial" ? teams.service.currentUserId() : null) });
+// Cloud runs (main/cloud): Commercial only, where the tables are; in Dev no account is signed in for them.
+registerCloudIpc(isFromMainWindow, {
+  rpc: (fn, args) => teams.service.cloudRpc(fn, args),
+  select: (table, query) => teams.service.cloudSelect(table, query),
+  download: (name) => teams.service.cloudDownload(name),
+  preview: (run, token) => teams.service.cloudPreview(run, token),
+  userId: () => (FLAVOR.flavor === "commercial" ? teams.service.currentUserId() : null),
+}, { web: false });
 registerOrqestraAIIpc(isFromMainWindow, orqestraAI, () => chatService.invalidate(), (url) => shell.openExternal(url));
 
 // The Tool Engine's questions (install packages, push, read a page on another site, delete a file): one at a time, in
