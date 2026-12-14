@@ -58,13 +58,31 @@ export function parseClaim(raw: unknown): ClaimedRun | null {
   };
 }
 
+// In production the worker uses its own role (cloud_worker, 20261215100000_cloud_c1.sql): `apiKey` is the project's
+// public (anon) key and `workerToken` a JWT with role cloud_worker, which reaches the worker functions and nothing
+// else. The service role (serviceKey) still works, for tests and local runs.
+export type SupabaseAuth = { url: string; serviceKey: string; fetch?: typeof fetch } | { url: string; apiKey: string; workerToken: string; fetch?: typeof fetch };
+
+export function supabaseHeaders(o: SupabaseAuth): Record<string, string> {
+  return "serviceKey" in o
+    ? { apikey: o.serviceKey, authorization: `Bearer ${o.serviceKey}` }
+    : { apikey: o.apiKey, authorization: `Bearer ${o.workerToken}` };
+}
+
 export class SupabaseQueue implements CloudQueue {
-  constructor(private readonly o: { url: string; serviceKey: string; fetch?: typeof fetch }) {}
+  constructor(private readonly o: SupabaseAuth) {}
+
+  // A short-lived token for the AI gateway for a run this worker holds (cloud_run_token).
+  async runToken(run: string, worker: string, seconds = 3600): Promise<string> {
+    const t = await this.rpc("cloud_run_token", { p_run: run, p_worker: worker, p_seconds: seconds });
+    if (typeof t !== "string" || !/^orqrun_[0-9a-f]{64}$/.test(t)) throw new Error("The run's token could not be read.");
+    return t;
+  }
 
   private async rpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
     const res = await (this.o.fetch ?? fetch)(`${this.o.url.replace(/\/+$/, "")}/rest/v1/rpc/${fn}`, {
       method: "POST",
-      headers: { apikey: this.o.serviceKey, authorization: `Bearer ${this.o.serviceKey}`, "content-type": "application/json" },
+      headers: { ...supabaseHeaders(this.o), "content-type": "application/json" },
       body: JSON.stringify(args),
     });
     const text = await res.text();

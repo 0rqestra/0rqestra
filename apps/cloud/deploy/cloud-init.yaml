@@ -1,0 +1,80 @@
+#cloud-config
+# Orqestra Cloud worker on its own droplet (apps/cloud/deploy/README.md). Not the web app's machine.
+# What this sets up:
+#   - Docker with gVisor (runsc) as the run containers' runtime, IPv6 off
+#   - Node 24 from nodejs.org, verified against its SHASUMS256
+#   - the host firewall: nothing in but SSH (and 443 when this machine serves previews)
+#   - the worker as a systemd service; its settings go in /etc/orqestra/worker.env (by hand, never in this file)
+# Nothing here holds a key or a token.
+
+package_update: true
+packages:
+  - docker.io
+  - iptables
+  - ufw
+  - curl
+  - gnupg
+  - ca-certificates
+  - e2fsprogs
+  - xz-utils
+
+write_files:
+  - path: /etc/docker/daemon.json
+    permissions: "0644"
+    content: |
+      { "ipv6": false, "ip6tables": true, "live-restore": true, "log-driver": "local", "log-opts": { "max-size": "10m" } }
+  - path: /etc/sysctl.d/90-orqestra.conf
+    permissions: "0644"
+    content: |
+      # The run firewall covers IPv4 only (docs/molnkorning.md): IPv6 is off on this machine.
+      net.ipv6.conf.all.disable_ipv6 = 1
+      net.ipv6.conf.default.disable_ipv6 = 1
+  - path: /usr/local/sbin/orqestra-net
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      # Containers never reach the provider's metadata service or other private networks through this machine.
+      set -e
+      for net in 169.254.0.0/16 10.0.0.0/8 100.64.0.0/10; do
+        iptables -C DOCKER-USER -d "$net" -j DROP 2>/dev/null || iptables -I DOCKER-USER -d "$net" -j DROP
+      done
+  - path: /etc/systemd/system/orqestra-net.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Orqestra worker network rules
+      After=docker.service
+      Requires=docker.service
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/orqestra-net
+      RemainAfterExit=yes
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  - sysctl --system
+  # gVisor from its apt repository, signed with its key.
+  - curl -fsSL https://gvisor.dev/archive.key | gpg --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg
+  - echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases release main" > /etc/apt/sources.list.d/gvisor.list
+  - apt-get update && apt-get install -y runsc
+  - runsc install
+  - systemctl restart docker
+  # Node 24, checked against the release's checksums.
+  - |
+    set -e
+    V=v24.11.1; A=linux-x64; cd /tmp
+    curl -fsSLO "https://nodejs.org/dist/$V/node-$V-$A.tar.xz"
+    curl -fsSL "https://nodejs.org/dist/$V/SHASUMS256.txt" | grep " node-$V-$A.tar.xz\$" | sha256sum -c -
+    mkdir -p /opt/node && tar -xJf "node-$V-$A.tar.xz" -C /opt/node --strip-components=1
+    ln -sf /opt/node/bin/node /usr/local/bin/node
+  # Host firewall: SSH only (open 443 by hand when this machine serves previews, see README).
+  - ufw default deny incoming
+  - ufw default allow outgoing
+  - ufw limit OpenSSH
+  - ufw --force enable
+  - mkdir -p /etc/orqestra /opt/orqestra-worker /var/lib/orqestra/runs
+  - chmod 700 /etc/orqestra /var/lib/orqestra
+  - docker pull node:22-bookworm
+  - systemctl daemon-reload
+  - systemctl enable --now orqestra-net.service

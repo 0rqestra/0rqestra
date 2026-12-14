@@ -30,3 +30,37 @@ jobs:
         env:
           ORQ_CLOUD_DOCKER: "1"
           ORQ_CLOUD_NETWORK: "1"
+
+  gvisor:
+    # Som i drift: gVisor (runsc) som containerns körmiljö, och workern som root med brandvägg och egen disk per körning.
+    # Körs på GitHubs Linux-maskin (en riktig virtuell maskin), inte i en container.
+    name: gVisor (root)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Installera gVisor
+        run: |
+          curl -fsSL https://gvisor.dev/archive.key | sudo gpg --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases release main" | sudo tee /etc/apt/sources.list.d/gvisor.list
+          sudo apt-get update && sudo apt-get install -y runsc
+          sudo runsc install
+          sudo systemctl restart docker
+          docker run --rm --runtime=runsc node:22-bookworm uname -r
+      - name: Bygg workern (apps/cloud/deploy)
+        run: |
+          npm --prefix apps/cloud run build
+          set +e; node apps/cloud/dist/worker.cjs; code=$?; set -e
+          test "$code" -eq 2
+      - run: docker pull node:22-bookworm
+      - run: sudo -E env "PATH=$PATH" npx vitest run apps/cloud/src/run-box.docker.test.ts apps/cloud/src/worker.test.ts
+        env:
+          ORQ_CLOUD_DOCKER: "1"
+          ORQ_CLOUD_NETWORK: "1"
+          ORQ_CLOUD_ROOT: "1"
+          ORQ_CLOUD_RUNTIME: runsc

@@ -5,7 +5,10 @@ import { OUTPUT_LIMIT, type CommandResult, type CommandRunner } from "../../desk
 import type { Sandbox } from "../../desktop/src/main/tool-engine/isolation";
 import type { Docker } from "./docker";
 import type { EgressProxy } from "./egress-proxy";
+import type { RunEnvironment, RunUsage } from "./environment";
+import { bridgeName, RunFirewall, type IptablesRun } from "./firewall";
 import { REGISTRY_HOSTS, type CloudLimits } from "./limits";
+import { RegistryMirror } from "./registry-mirror";
 
 // One run's container: the place where every command of every agent of the run is executed. The Tool Engine itself
 // (the models, the file tools, the budget) runs in the worker, outside it; the container gets the project folder at
@@ -16,9 +19,12 @@ import { REGISTRY_HOSTS, type CloudLimits } from "./limits";
 //   only a command approved for the network gets (egress-proxy.ts);
 // - CPU, memory (no swap), number of processes, and memory-backed /tmp and home of a fixed size;
 // - a read-only system, no Linux capabilities, no new privileges, and never root;
-// - no keys: commands get a clean environment (CI, HOME, PATH), never the worker's.
-// The project folder's size is watched from outside while commands run (diskBytes); in production each run's
-// machine has a disk of its own fixed size as well (docs/molnkorning.md).
+// - no keys: commands get a clean environment (CI, HOME, PATH), never the worker's;
+// - with `firewall`, the run's bridge reaches the worker only on the proxy's and the mirror's ports (firewall.ts);
+// - with `mirror`, an approved install reads packages through the read-only mirror (registry-mirror.ts) and gets no
+//   tunnel at all, so nothing can be published or sent out through a registry.
+// The project folder's size is watched from outside while commands run (diskBytes); with a disk of its own
+// (disk-quota.ts) the kernel stops writes at the limit as well.
 
 export const RUN_IMAGE = "node:22-bookworm";
 const WORK = "/work";
@@ -36,6 +42,10 @@ export interface RunBoxOptions {
   runtime?: string;
   // Checks the folder's size this often while a command runs.
   diskEveryMs?: number;
+  mirror?: { mirror: RegistryMirror; port: number };
+  // Runs iptables (as root) for the run's firewall; without it the network is internal but the worker's other ports
+  // are reachable from the container (test machines only).
+  firewall?: IptablesRun;
 }
 
 // Bytes under a folder, without following links; stops counting once it is past `stopAt`.
@@ -78,12 +88,13 @@ export function openToContainer(root: string): void {
   }
 }
 
-export class RunBox {
+export class RunBox implements RunEnvironment {
   readonly name: string;
   readonly network: string;
   private gateway: string | null = null;
   private address: string | null = null;
   private readonly user: string;
+  private wall: RunFirewall | null = null;
   // Why the run must stop (the disk limit), once that happened.
   overLimit: string | null = null;
 
@@ -127,8 +138,18 @@ export class RunBox {
     const { docker, limits } = this.o;
     if (this.user === "1000:1000" && process.getuid?.() === 0) openToContainer(this.o.folder);
     const label = ["--label", "dev.orqestra.cloud=1", "--label", `dev.orqestra.run=${this.o.runId}`];
-    const net = await docker.run(["network", "create", "--internal", ...label, this.network]);
+    const bridge = ["-o", `com.docker.network.bridge.name=${bridgeName(this.o.runId)}`];
+    const net = await docker.run(["network", "create", "--internal", ...bridge, ...label, this.network]);
     if (net.code !== 0) throw new Error(`Could not create the run's network: ${net.stderr.trim()}`);
+    if (this.o.firewall) {
+      this.wall = new RunFirewall(this.o.firewall, bridgeName(this.o.runId), [this.o.egress.port, ...(this.o.mirror ? [this.o.mirror.port] : [])]);
+      try {
+        await this.wall.apply();
+      } catch (e) {
+        await this.stop();
+        throw e;
+      }
+    }
     const info = await docker.run(["network", "inspect", this.network, "--format", "{{(index .IPAM.Config 0).Gateway}}"]);
     this.gateway = info.stdout.trim() || null;
     if (!this.gateway) throw new Error("The run's network has no gateway address.");
@@ -157,6 +178,18 @@ export class RunBox {
   async stop(): Promise<void> {
     await this.o.docker.run(["rm", "-f", this.name]);
     await this.o.docker.run(["network", "rm", this.network]);
+    await this.wall?.remove();
+    this.wall = null;
+  }
+
+  // CPU time and highest memory of the container so far, from its own cgroup (v2 or v1); null where not reported.
+  async usage(): Promise<RunUsage> {
+    const r = await this.o.docker.run(["exec", this.name, "sh", "-c",
+      "cat /sys/fs/cgroup/cpu.stat 2>/dev/null | grep usage_usec; cat /sys/fs/cgroup/cpuacct/cpuacct.usage 2>/dev/null | sed 's/^/ns /'; cat /sys/fs/cgroup/memory.peak 2>/dev/null | sed 's/^/peak /'; cat /sys/fs/cgroup/memory/memory.max_usage_in_bytes 2>/dev/null | sed 's/^/peak /'; true"]);
+    const num = (re: RegExp) => { const m = re.exec(r.stdout); return m ? Number(m[1]) : null; };
+    const usec = num(/usage_usec (\d+)/);
+    const ns = num(/^ns (\d+)/m);
+    return { cpuSeconds: usec !== null ? usec / 1e6 : ns !== null ? ns / 1e9 : null, memoryPeakBytes: num(/^peak (\d+)/m) };
   }
 
   // A path on the worker, inside the run's folder, as the container sees it. null: outside the folder.
@@ -187,8 +220,11 @@ export class RunBox {
       if (!cwd) return done("The command must run in the project folder.");
       if (opts.args && command !== "git") return done(`${command} is not available in cloud runs. GitHub is reached through Orqestra's GitHub step after the run.`);
       const id = randomBytes(6).toString("hex");
-      const pass = opts.network ? this.o.egress.proxy.grant(this.o.runId, REGISTRY_HOSTS) : null;
+      const mirror = opts.network && this.o.mirror && this.address && this.gateway ? this.o.mirror : null;
+      const window = mirror ? mirror.mirror.allow(this.o.runId, this.address!) : null;
+      const pass = opts.network && !mirror ? this.o.egress.proxy.grant(this.o.runId, REGISTRY_HOSTS) : null;
       const env: string[] = ["CI=1", "NO_COLOR=1", "FORCE_COLOR=0", "HOME=/home/run", "TMPDIR=/tmp"];
+      if (mirror) env.push(...RegistryMirror.env(`http://${this.gateway}:${mirror.port}`));
       if (pass && this.gateway) {
         const url = `http://${pass.id}:${pass.secret}@${this.gateway}:${this.o.egress.port}`;
         for (const k of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "npm_config_https_proxy", "npm_config_proxy"]) env.push(`${k}=${url}`);
@@ -234,6 +270,7 @@ export class RunBox {
       clearInterval(watch);
       opts.signal.removeEventListener("abort", onAbort);
       if (pass) this.o.egress.proxy.revoke(pass.id);
+      if (window) mirror!.mirror.disallow(window);
       const over = this.overLimit ?? this.overDisk();
       if (over && !ended) {
         this.overLimit = over;
