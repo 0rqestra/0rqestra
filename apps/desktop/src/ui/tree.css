@@ -29,7 +29,7 @@
 .pt-box{box-sizing:border-box}
 .pt-person{height:44px}.pt-orq{height:52px}.pt-fam{height:46px}.pt-agent{height:52px}.pt-prod{height:52px}
 .pt-box:focus-visible{outline:2px solid var(--pt-violet);outline-offset:2px}
-.pt-box.is-leaving{opacity:0;transform:translate(-50%,-50%) scale(.85);pointer-events:none}
+.pt-box.is-leaving,.pt-fam.is-off.is-leaving{opacity:0;transform:translate(-50%,-50%) scale(.85);pointer-events:none}
 @keyframes pt-in{from{opacity:0;transform:translate(-50%,-50%) scale(.6)}}
 
 .pt-text{display:flex;flex-direction:column;min-width:0;flex:1}
