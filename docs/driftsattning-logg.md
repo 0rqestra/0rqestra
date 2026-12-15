@@ -25,7 +25,8 @@ Inga köp görs av Claude. Philip klickar själv på köpknappen efter att ha se
 |---|---|---|---|
 | Förberedelser | Klart | 14–15 dec | PR 152, 153, 154 och 157 mergade. Workern loggar in med eget konto och access token hook (ES256) |
 | Avläsning av Commercial | Klart | 14 dec | Bara läsning: alla migreringar till och med 20261208220000 finns, de sex nya saknas (72 objekt) |
-| 1. Säkerhetskopia | Väntar | | Kräver Supabase-panelen |
+| Inventering i panelerna | Klart | 15 dec | Philips Claude i Chrome, bara läsning. Se avsnittet nedan |
+| 1. Säkerhetskopia | Delvis | 15 dec | Daglig fysisk backup finns, senast 15 dec 02:07 UTC. PITR är av. Ny backup tas före migreringen |
 | 2. Migreringar | Väntar | | Efter steg 1 och Philips godkännande |
 | 3. Edge Functions | Väntar | | Kräver Supabase CLI på Philips dator |
 | 4. Admin, testare, e-post | Väntar | | |
@@ -44,3 +45,39 @@ Inga köp görs av Claude. Philip klickar själv på köpknappen efter att ha se
 | – | Inget köpt ännu | 0 |
 
 AI-testbudget använd: 0 av 5 USD.
+
+## Inventering 15 december (bara läsning)
+
+**Supabase Commercial**
+
+- Planen är Pro. Organisationen ligger över kvoten för Realtime Messages (6,63 M av 5 M) med spend cap på, så Realtime kan strypas. Allt annat ligger långt under gränserna. Orsaken utreds separat, eftersom 9 aktiva användare inte borde ge så många meddelanden.
+- Dagliga backups finns för 8–15 dec. Point in Time Recovery är av.
+- JWT: den aktuella nyckeln är ECC P-256 (ES256). Den gamla HS256-hemligheten står som "previously used" och är inte återkallad. Om den ska återkallas avgörs efter att vi har kontrollerat att inget längre använder de gamla JWT-baserade nycklarna.
+- Inga Auth hooks finns än. Workerns hook slås på i steg 9.
+- Edge Functions: bara `ai-gateway`, som driftsattes omkring 11 dec.
+- Databasen: 3 användare (alla bekräftade), 3 betalkonton, 905 rader i `ai_usage`, 39 migreringar, den senaste 20261208220000.
+- E-post: egen SMTP är av, så projektet använder Supabase inbyggda e-post. Site URL är `http://localhost:3000` och det finns inga Redirect URLs. Båda måste ändras när webbappen har en domän (steg 4 och 8).
+
+**DigitalOcean**
+
+- Det finns en droplet, 201.79.3.175 i FRA1, med 2 vCPU, 4 GB RAM och 120 GB disk. Den kostar cirka 32 USD/mån plus backup cirka 6,40 USD/mån, exklusive moms.
+- Senaste 7 dagarna: CPU oftast under 1 %, minne 18–19 %, disk 2–3 %. Det finns gott om plats för webbappen och hemsidan.
+- Veckovisa backups och övervakning är på.
+
+**Domäner (Cloudflare Registrar, USD, utan moms)**
+
+Alla `orqestra.*` och `getorqestra.com`, `orqestrahq.com` och `useorqestra.com` är upptagna. Lediga inom budget:
+
+| Domän | År 1 | Förnyelse/år | Till |
+|---|---|---|---|
+| getorqestra.app | 8,20 | 14,20 | webbappen och hemsidan |
+| getorqestra.dev | 8,20 | 12,20 | webbappen och hemsidan |
+| orqestrahq.app | 8,20 | 14,20 | webbappen och hemsidan |
+| orqestrahq.dev | 8,20 | 12,20 | webbappen och hemsidan |
+| useorqestra.dev | 8,20 | 12,20 | webbappen och hemsidan |
+| orqestra-preview.com | 11,17 | 11,17 | förhandsvisningar |
+| orqestrapreview.com | 11,17 | 11,17 | förhandsvisningar |
+| orqestra-sites.com | 11,17 | 11,17 | förhandsvisningar |
+| orqestra-preview.app | 8,20 | 14,20 | förhandsvisningar |
+
+Inget är köpt.
