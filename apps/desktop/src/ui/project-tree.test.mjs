@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, peopleFor, projectTree, spread, treeLayout, treeLights, relayout, between, WRAP } from './project-tree.mjs';
+import { FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, peopleFor, projectTree, thumbSource, spread, treeLayout, treeLights, relayout, between, WRAP } from './project-tree.mjs';
 
 const tools = [{ provider: 'conn_orqestraai', name: 'Orqestra AI', models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-haiku-5-5' }, { id: 'gpt-6.2-sol' }] }];
 const catalog = [
@@ -450,4 +450,15 @@ describe('family rows', () => {
       expect(Math.abs(centre(top) - centre(low))).toBeLessThanOrEqual(50);
     });
   }
+});
+
+describe('the product picture', () => {
+  it('comes from the product’s own files, and is nothing until there are files', () => {
+    expect(thumbSource({ kind: 'web', entry: 'game/index.html', files: ['game/index.html'], updatedAt: 5 })).toEqual({ type: 'page', entry: 'game/index.html', at: 5 });
+    expect(thumbSource({ kind: 'web', entry: 'art/logo.svg', files: ['art/logo.svg'] })).toMatchObject({ type: 'image' });
+    expect(thumbSource({ kind: 'document', entry: 'r.md', files: ['r.md'], projectId: 'p' })).toMatchObject({ type: 'doc', projectId: 'p' });
+    expect(thumbSource({ kind: 'app', app: { host: 'h1', status: { state: 'running' } } })).toMatchObject({ type: 'app', host: 'h1' });
+    expect(thumbSource({ kind: 'app', app: { status: { state: 'stopped' } } })).toEqual({ type: 'none', app: 'stopped' });
+    expect(thumbSource({ kind: 'web', entry: 'x/index.html', files: [] })).toEqual({ type: 'none' });
+  });
 });

@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { AILogo } from './AddAI.jsx';
 import { Pic } from './Avatars.jsx';
 import { useNow } from './Activity.jsx';
-import { elapsed } from './live-chat.mjs';
+import { elapsed, previewUrl } from './live-chat.mjs';
 import { useLiveWork } from './LiveWork.jsx';
 import { actionsFor, between, FAMILIES, lightsPending, MOVE_MS, projectTree, relayout, treeLayout, treeLights, WORLD } from './project-tree.mjs';
 
@@ -87,6 +87,38 @@ function useLeaving(items) {
     timers.current.add(t);
   }, [items]);
   return leaving.filter((x) => !items.some((i) => i.id === x.id));
+}
+
+// The product's picture in its box (thumbSource, project-tree.mjs): its own entry page or running app in a small locked
+// frame, its image, or the start of its document. It is read from this computer only (no server), and drawn again at
+// most every 15 s while the files change, so a busy team does not keep reloading it.
+const THUMB_MS = 15000;
+function useSettled(value, ms) {
+  const [shown, setShown] = useState(value);
+  const last = useRef(0);
+  useEffect(() => {
+    if (value === shown) return undefined;
+    const wait = Math.max(0, last.current + ms - Date.now());
+    const t = setTimeout(() => { last.current = Date.now(); setShown(value); }, wait);
+    return () => clearTimeout(t);
+  }, [value, shown, ms]);
+  return shown;
+}
+function ProductThumb({ thumb, host, kind }) {
+  const at = useSettled(thumb.at || 0, THUMB_MS);
+  const [text, setText] = useState(null);
+  const read = typeof window !== 'undefined' ? window.orqestra?.team?.readDocument : null;
+  useEffect(() => {
+    if (thumb.type !== 'doc' || !read || !thumb.projectId) return undefined;
+    let alive = true;
+    read(thumb.projectId, thumb.entry).then((d) => { if (alive) setText(String(d?.text || '').replace(/[#*_`>|-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 220)); }).catch(() => {});
+    return () => { alive = false; };
+  }, [thumb.type, thumb.projectId, thumb.entry, at]);
+  const url = thumb.type === 'app' ? `orqestra-preview://${thumb.host}/?v=${at}` : (thumb.type === 'page' || thumb.type === 'image') && host ? previewUrl(host, { entry: thumb.entry }, at) : null;
+  if (thumb.type === 'image' && url) return <span className="pt-thumb"><img src={url} alt="" draggable={false}/></span>;
+  if ((thumb.type === 'page' || thumb.type === 'app') && url) return <span className="pt-thumb is-page"><iframe src={url} title="" tabIndex={-1} aria-hidden="true" sandbox="allow-scripts allow-same-origin" loading="lazy"/></span>;
+  if (thumb.type === 'doc' && text) return <span className="pt-thumb is-doc"><span>{text}</span></span>;
+  return <span className="pt-thumb is-empty"><ProductIcon kind={kind}/></span>;
 }
 
 const ProductIcon = ({ kind }) => (
@@ -181,7 +213,7 @@ function useMoving(target) {
   return useMemo(() => relayout(target, shown === target.pos ? target.pos : between(shown, target.pos, 0)), [target, shown]);
 }
 
-export function ProjectTree({ tools, messages, graph, lead, people, products, liveProjectId = null, selfId = null, Mark, onOpenProduct, onOpenLink = null, collab = null }) {
+export function ProjectTree({ tools, messages, graph, lead, people, products, liveProjectId = null, selfId = null, Mark, onOpenProduct, onOpenLink = null, collab = null, host = null }) {
   const catalog = useCatalog();
   // Teammates' agents from Live Sync (only in a shared project with a Live Event Server; otherwise none).
   const { work: liveWork, connection } = useLiveWork(liveProjectId);
@@ -326,13 +358,14 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
       icon = <span className="pt-ic pt-prod-ic"><ProductIcon kind={d.kind}/></span>;
       name = d.name;
       line = d.line;
+      extra = d.thumb ? <ProductThumb thumb={d.thumb} host={host} kind={d.kind}/> : null;
     }
     if (gone) cls += ' is-leaving';
     if (picked === item.id) cls += ' is-picked';
     const off = item.kind === 'fam' && !d.connected;
     return (
       <div key={item.id} className="pt-node" style={{ left: at.x, top: at.y }} data-id={item.id}>
-        <button type="button" className={cls} aria-pressed={picked === item.id} title={`${name} · ${line}`} tabIndex={gone ? -1 : 0} onClick={(e) => { e.stopPropagation(); setPicked(picked === item.id ? null : item.id); }} aria-disabled={off || undefined}>
+        <button type="button" className={cls} aria-pressed={picked === item.id} title={`${name} · ${line}`} tabIndex={gone ? -1 : 0} onClick={(e) => { e.stopPropagation(); setPicked(picked === item.id ? null : item.id); if (item.kind === 'prod' && picked !== item.id && onOpenProduct) onOpenProduct(d.productId); }} aria-disabled={off || undefined}>
           {icon}
           <span className="pt-text"><span className="pt-name">{name}</span><span className="pt-line">{line}</span></span>
           {extra}
