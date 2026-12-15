@@ -879,7 +879,7 @@ describe('Live Sync phase 3: a start waiting for coordination', () => {
   });
 });
 
-import { planTeam, productProgress, teamForPlan } from './live-chat.mjs';
+import { planTeam, productProgress, progressText, teamForPlan } from './live-chat.mjs';
 
 describe('the team fits the task', () => {
   const manager = { id: 'm', name: 'Manager', role: 'Manager' };
@@ -929,13 +929,13 @@ describe('how far a product has come', () => {
     expect(productProgress(product, [run('working', [{ product: 'other', status: 'done' }])])).toBeNull();
   });
 
-  it('counts done tasks fully and working ones partly, and is 100 only when the run is done', () => {
+  it('counts only what can be checked: done, in review and working tasks of the latest run', () => {
     const tasks = [{ product: 'p1', status: 'done' }, { product: 'p1', status: 'working' }, { product: 'p1', status: 'waiting' }, { product: 'p1', status: 'reviewing' }];
-    expect(productProgress(product, [run('working', tasks)])).toBe(56);
-    expect(productProgress(product, [run('working', tasks.map((t) => ({ ...t, status: 'done' })))])).toBe(99);
-    expect(productProgress(product, [run('done', tasks)])).toBe(100);
-  });
-});
+    expect(productProgress(product, [run('working', tasks)])).toEqual({ done: 1, review: 1, working: 1, total: 4, finished: false });
+    expect(progressText(productProgress(product, [run('working', tasks)]))).toBe('1 of 4 tasks done · 1 in review');
+    expect(productProgress(product, [run('done', tasks.map((t) => ({ ...t, status: 'done' })))])).toMatchObject({ done: 4, total: 4, finished: true });
+    expect(progressText(null)).toBeNull();
+  });});
 
 import { wantsDocument } from './live-chat.mjs';
 describe('wantsDocument', () => {

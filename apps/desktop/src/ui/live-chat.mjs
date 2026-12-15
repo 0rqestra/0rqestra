@@ -1683,9 +1683,9 @@ export function teamForPlan(graph, plan, statuses, makeId = (i) => `a${Date.now(
   return { graph: withTools, plan: { ...plan, tasks }, added: added.map((a) => a.id), removed };
 }
 
-// How far a product has come in the latest run that works on it, in percent: done tasks count fully, a task
-// in review most of the way, one being worked on half. null when no run has worked on it.
-const TASK_WEIGHT = { done: 1, unverified: 1, reviewing: 0.8, working: 0.45, waiting_context: 0.45 };
+// How far a product has come, only from what can be checked: in the latest run that works on it, how many of its
+// tasks are done (reviewed or finished), how many are in review and how many are being worked on now. No estimated
+// percent. null when no run has worked on it. { done, review, working, total, finished }
 export function productProgress(product, messages) {
   for (const m of [...(messages || [])].reverse()) {
     if (m.kind !== 'team' || !m.run) continue;
@@ -1694,11 +1694,18 @@ export function productProgress(product, messages) {
       return (t.product && (product.plannedIds || []).includes(t.product)) || files.some((f) => inProduct(f, product));
     });
     if (!tasks.length) continue;
-    if (m.run.status === 'done') return 100;
-    const sum = tasks.reduce((n, t) => n + (TASK_WEIGHT[t.status] ?? 0), 0);
-    return Math.max(0, Math.min(99, Math.round((sum / tasks.length) * 100)));
+    const count = (...states) => tasks.filter((t) => states.includes(t.status)).length;
+    return { done: count('done', 'unverified'), review: count('reviewing'), working: count('working', 'waiting_context'), total: tasks.length, finished: m.run.status === 'done' };
   }
   return null;
+}
+
+// The product's status in words, from productProgress: "2 of 5 tasks done · 1 in review".
+export function progressText(progress) {
+  if (!progress || !progress.total) return null;
+  const parts = [`${progress.done} of ${progress.total} ${progress.total === 1 ? 'task' : 'tasks'} done`];
+  if (progress.review) parts.push(`${progress.review} in review`);
+  return parts.join(' · ');
 }
 
 // A request for a written document (a report, an essay, a thesis): the whole team writes it, also when the project

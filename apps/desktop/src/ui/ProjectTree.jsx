@@ -186,9 +186,8 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
   // Teammates' agents from Live Sync (only in a shared project with a Live Event Server; otherwise none).
   const { work: liveWork, connection } = useLiveWork(liveProjectId);
   const partners = useMemo(() => (liveProjectId && connection !== 'off' ? (liveWork?.agents || []).filter((a) => a.userId !== selfId) : []), [liveProjectId, connection, liveWork, selfId]);
-  const [open, setOpen] = useState({});
   const [picked, setPicked] = useState(null);
-  const tree = useMemo(() => projectTree({ tools, catalog, messages, graph, lead, people, products, partners, open }), [tools, catalog, messages, graph, lead, people, products, partners, open]);
+  const tree = useMemo(() => projectTree({ tools, catalog, messages, graph, lead, people, products, partners }), [tools, catalog, messages, graph, lead, people, products, partners]);
   // Compact families when the panel is narrow; decided by the panel's width only, never by the work shown.
   const [compact, setCompact] = useState(false);
   const target = useMemo(() => treeLayout(tree, { compact }), [tree, compact]);
@@ -196,7 +195,9 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
   // in each step, so a branch never comes loose from its box while the tree rearranges (relayout, project-tree.mjs).
   const layout = useMoving(target);
   // The clock ticks only while something works or a light runs.
-  const now = useNow(tree.counts.working > 0 || lightsPending(tree));
+  // The clock ticks only for a one-off light, or while a working box's details (its time) are open: the steady
+  // lights are CSS, so a working tree does not re-render every second.
+  const now = useNow(lightsPending(tree) || (picked !== null && tree.counts.working > 0));
   const lights = useMemo(() => treeLights(tree, layout, now), [tree, layout, now]);
 
   // The camera: fitted to the panel when it opens and when the panel changes size (until the person zooms or pans
@@ -337,8 +338,8 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
           {extra}
         </button>
         {item.kind === 'fam' && d.earlier > 0 && !gone && (
-          <button type="button" className="pt-hist" aria-expanded={d.open} title={d.open ? 'Hide the earlier work' : `Show ${d.earlier} earlier`} onClick={(e) => { e.stopPropagation(); setOpen((o) => ({ ...o, [d.id]: !o[d.id] })); }}>
-            {d.open ? 'Hide' : `${d.earlier} earlier`}
+          <button type="button" className="pt-hist" aria-expanded={picked === item.id} title={`Show the ${d.earlier} finished jobs`} onClick={(e) => { e.stopPropagation(); setPicked(picked === item.id ? null : item.id); }}>
+            {`${d.earlier} earlier`}
           </button>
         )}
       </div>
@@ -350,7 +351,7 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
       <div className="pt-world" style={{ width: WORLD.width, transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.z})` }}>
         <svg className="pt-edges" width={WORLD.width} height="2000" aria-hidden="true">
           {layout.edges.map((e) => <path key={e.id} className={`pt-edge ${e.kind}`} d={e.d} pathLength="100"/>)}
-          {lights.map((l) => <path key={`light:${l.id}`} className={`pt-light ${l.tone}`} d={l.d} pathLength="100"/>)}
+          {lights.map((l) => <path key={`light:${l.id}`} className={`pt-light ${l.tone} is-${l.kind}`} d={l.d} pathLength="100"/>)}
         </svg>
         {items.map((i) => box(i))}
         {leaving.map((i) => box(i, true))}
@@ -365,7 +366,12 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
         <div className="pt-details" role="dialog" aria-label={`${chosen.data.name || 'Orqestra'}: details`} onClick={(e) => e.stopPropagation()}>
           <div className="pt-details-head"><strong>{chosen.kind === 'orq' ? 'Orqestra' : chosen.data.name}</strong><button type="button" aria-label="Close" onClick={() => setPicked(null)}>×</button></div>
           <dl>{factsFor(chosen, tree, now).map((r) => <div key={r.label}><dt>{r.label}</dt><dd>{r.value}</dd></div>)}</dl>
-          {chosen.kind === 'fam' && chosen.data.earlier > 0 && <button type="button" className="pt-action" onClick={() => setOpen((o) => ({ ...o, [chosen.data.id]: !o[chosen.data.id] }))}>{chosen.data.open ? 'Hide earlier work' : `Show ${chosen.data.earlier} earlier`}</button>}
+          {chosen.kind === 'fam' && chosen.data.history.length > 0 && (
+            <div className="pt-history"><strong>Finished</strong>
+              <ol>{chosen.data.history.map((h) => <li key={h.id} className={h.failed ? 'is-failed' : undefined}><span>{h.agentName ? `${h.agentName} · ${h.name}` : h.name}</span><span>{h.failed ? 'Failed' : h.line}</span>{h.at ? <time>{elapsed(Math.max(0, now - h.at))} ago</time> : null}</li>)}</ol>
+              {chosen.data.earlier > chosen.data.history.length && <small>{chosen.data.earlier - chosen.data.history.length} earlier not shown</small>}
+            </div>
+          )}
           {chosen.kind === 'prod' && chosen.data.facts.history.length > 0 && (
             <div className="pt-history"><strong>History</strong>
               <ol>{chosen.data.facts.history.map((h) => <li key={h.id}><span>{h.what}</span><span>{h.who}</span>{h.at ? <time>{elapsed(Math.max(0, now - h.at))} ago</time> : null}</li>)}</ol>

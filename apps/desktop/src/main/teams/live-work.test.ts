@@ -285,3 +285,50 @@ describe("LiveWorkStore", () => {
     expect(store.view(SHARED).agents).toEqual([]);
   });
 });
+
+describe("chat replies as content-free status for teammates", () => {
+  const SECRET = "Ask about my salary 52000 and the file C:\\Users\\Me\\notes.txt";
+  it("publishes that work goes on, with model and agents, never the text", async () => {
+    const h = harness({ model: true });
+    h.pub.onChatEvent("local-1", "req-1", { type: "started", model: "auto" });
+    h.pub.onChatEvent("local-1", "req-1", { type: "working", activity: "answering", provider: "claude", model: "claude-haiku-4-5" });
+    h.pub.onChatEvent("local-1", "req-1", { type: "delta", text: SECRET } as never);
+    h.pub.onChatEvent("local-1", "req-1", { type: "agent", agent: { id: "w1", status: "working", kind: "worker", model: "gpt-6.1", provider: "codex", task: SECRET } as never });
+    await h.flush();
+    const statuses = h.sent.filter((s) => s.kind === "agent.status").map((s) => s.payload);
+    expect(statuses.length).toBe(2);
+    expect(JSON.stringify(h.sent)).not.toMatch(/salary|notes\.txt|52000/);
+    expect(statuses[0]).toMatchObject({ title: "Working with Orqestra", status: "working", model: "claude-haiku-4-5", provider: "claude", role: "Manager" });
+    expect(statuses[1]).toMatchObject({ title: "Working directly", status: "working", model: "gpt-6.1", provider: "codex", role: "Agent" });
+    for (const s of statuses) expect(parseAgentStatus(s)).not.toBeNull();
+    // No activity feed lines for chat replies: the feed is about team runs.
+    expect(h.sent.some((s) => s.kind === "activity")).toBe(false);
+    // The reply ends: its agents are no longer shown as working.
+    h.pub.onChatEvent("local-1", "req-1", { type: "failed", message: SECRET } as never);
+    await h.flush();
+    const last = h.sent.slice(2).map((s) => s.payload);
+    expect(last.map((s) => s.status).sort()).toEqual(["failed", "stopped"]);
+    expect(JSON.stringify(h.sent)).not.toMatch(/salary|notes\.txt|52000/);
+  });
+
+  it("a plan being written says so; nothing is published for a solo project", async () => {
+    const h = harness();
+    h.pub.onChatEvent("local-1", "req-2", { type: "working", activity: "planning", provider: "codex", model: "gpt-6.3" });
+    await h.flush();
+    expect(h.sent[0]!.payload).toMatchObject({ title: "Writing a plan", status: "working" });
+    const solo = harness({ linked: false });
+    solo.pub.onChatEvent("local-1", "req-3", { type: "working", provider: "claude" });
+    await solo.flush();
+    expect(solo.sent).toEqual([]);
+  });
+
+  it("many events in a moment become one status; an unchanged event sends nothing", async () => {
+    const h = harness();
+    for (let i = 0; i < 50; i++) h.pub.onChatEvent("local-1", "req-4", { type: "working", provider: "claude", model: "claude-sonnet-5-5" });
+    await h.flush();
+    expect(h.sent.length).toBe(1);
+    h.pub.onChatEvent("local-1", "req-4", { type: "working", provider: "claude", model: "claude-sonnet-5-5" });
+    await h.flush();
+    expect(h.sent.length).toBe(1);
+  });
+});
