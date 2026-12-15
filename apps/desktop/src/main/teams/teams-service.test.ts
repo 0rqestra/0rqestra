@@ -7,7 +7,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { gitRunner, readCheckout } from "./git-checkout";
 import { LinkStore, SessionStore, type SecretBox } from "./local-store";
 import type { PresenceTarget } from "./presence";
-import { TeamsService, type TeamsView } from "./teams-service";
+import { announceVersion, TeamsService, type TeamsView } from "./teams-service";
 import { FakeSupabase } from "./fake-supabase.fixture";
 import { gitSpawner } from "./shared-checkout";
 
@@ -1374,5 +1374,25 @@ describe("Each member's own tree", () => {
     await a.service.refreshTrees(projectId);
     expect(a.service.view().trees[projectId]).toMatchObject({ needsUpdate: true, legacy: { version: 4 } });
     expect(a.service.view().trees[projectId]!.problem).toMatch(/member_trees\.sql/);
+  });
+});
+
+describe("announcing the workspace version", () => {
+  const none = { downloaded: [], uploaded: [], removed: [], renamed: [] };
+  it("announces the first version, and after a cycle that moved files", () => {
+    expect(announceVersion(null, { version: 4 }, none)).toBe(true);
+    expect(announceVersion(4, { version: 6 }, { ...none, downloaded: ["a.txt"] })).toBe(true);
+    expect(announceVersion(4, { version: 6 }, { ...none, uploaded: ["a.txt"] })).toBe(true);
+  });
+  it("never answers its own announcement: a version moved only by work entries is not announced", () => {
+    // The loop: announce v5 → the entry makes v6 → the broadcast starts a cycle → v6 announced → v7 …
+    let last: number | null = 5;
+    let writes = 0;
+    for (let v = 6; v < 50; v += 1) {
+      if (announceVersion(last, { version: v }, none)) { writes += 1; last = v; }
+    }
+    expect(writes).toBe(0);
+    expect(announceVersion(5, { version: 5 }, { ...none, downloaded: ["a"] })).toBe(false);
+    expect(announceVersion(5, { version: null }, none)).toBe(false);
   });
 });
