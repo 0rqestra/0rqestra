@@ -276,6 +276,12 @@
         "commercial"
       ],
       "reason": "Cloud Production: worker token registry with expiry and revocation, worker functions bound to their own token, storage only for held runs, a central kill switch and run_busy for concurrent agents; builds on the commercial-only cloud migrations (docs/molnkorning.md). Not deployed until Philip approves."
+    },
+    "20261217100000_traffic_guard.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
     }
   }
 }
