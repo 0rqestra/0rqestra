@@ -70,14 +70,21 @@ function useCatalog() {
 function useLeaving(items) {
   const last = useRef(new Map());
   const [leaving, setLeaving] = useState([]);
+  // One timer per departure, cleared only on unmount: a re-render before it fires must not cancel it, or the box
+  // would stay behind for good (drawn over the boxes that took its place).
+  const timers = useRef(new Set());
+  useEffect(() => () => { for (const t of timers.current) clearTimeout(t); timers.current.clear(); }, []);
   useEffect(() => {
     const ids = new Set(items.map((i) => i.id));
     const gone = [...last.current.values()].filter((i) => !ids.has(i.id));
     last.current = new Map(items.map((i) => [i.id, i]));
-    if (!gone.length) return undefined;
+    if (!gone.length) return;
     setLeaving((l) => [...l.filter((x) => !ids.has(x.id) && !gone.some((g) => g.id === x.id)), ...gone]);
-    const t = setTimeout(() => setLeaving((l) => l.filter((x) => !gone.some((g) => g.id === x.id))), LEAVE_MS);
-    return () => clearTimeout(t);
+    const t = setTimeout(() => {
+      timers.current.delete(t);
+      setLeaving((l) => l.filter((x) => !gone.some((g) => g.id === x.id)));
+    }, LEAVE_MS);
+    timers.current.add(t);
   }, [items]);
   return leaving.filter((x) => !items.some((i) => i.id === x.id));
 }

@@ -44,3 +44,15 @@ describe('arranging the tree', () => {
     expect(arrangeTree({ nodes: [], edges: [] })).toEqual({});
   });
 });
+
+// A family that leaves the tree (for example the dimmed ones once the AI list has loaded) must fade out completely:
+// the dimmed style may not keep it half visible on top of the boxes that took its place.
+import { readFileSync as readCss } from 'node:fs';
+describe('leaving boxes', () => {
+  it('fade out even when they are dimmed families', () => {
+    const css = readCss(new URL('./tree.css', import.meta.url), 'utf8');
+    const rule = css.split('\n').find((l) => l.includes('.is-leaving{'));
+    expect(rule).toContain('.pt-fam.is-off.is-leaving');
+    expect(rule).toContain('opacity:0');
+  });
+});
