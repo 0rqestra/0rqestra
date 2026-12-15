@@ -15,6 +15,12 @@ const base = {
 };
 
 describe("Team right now", () => {
+  it("tells the Manager that teammates' files are already in the shared folder and that waiting needs nobody", () => {
+    const note = teamNowText({ ...base, reservations: [{ userId: "u2", paths: ["src/game.ts"] }] } as never)!;
+    expect(note).toContain("Never ask the user or a teammate to attach, send or upload the project folder");
+    expect(note).toContain("waits by itself and starts when the teammate's run is done");
+  });
+
   it("is empty for a team of one", () => {
     expect(teamNowText({ ...base, members: [{ userId: "me", name: "ann" }] })).toBeNull();
   });
