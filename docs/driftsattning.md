@@ -1,6 +1,6 @@
 # Driftsättning av Commercial: körplan
 
-Status 14 december 2026: **planen är klar, ingenting är driftsatt.** Philip godkände den 14 december:
+Status 14 december 2026: **planen är klar, ingenting är driftsatt.** Vad som är gjort står i [driftsattning-logg.md](driftsattning-logg.md). Philip godkände den 14 december:
 
 - en DigitalOcean-droplet Basic Regular, 2 vCPU och 4 GB, för högst 24 USD i månaden före skatt;
 - en egen förhandsvisningsdomän för högst 15 USD om året;
