@@ -212,7 +212,8 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
     const builders = makers.filter((w) => w !== maker && !w.failed);
     const visible = (w) => w && shownIds.has(w.id);
     const kind = p.kind === 'document' ? 'Document' : p.kind === 'app' ? 'App' : 'Website';
-    const state = p.building ? progressText(p.progress) || 'Building' : p.planned ? 'Planned' : 'Ready';
+    const appStopped = p.kind === 'app' && p.app?.status?.state !== 'running';
+    const state = p.building ? progressText(p.progress) || 'Building' : p.planned ? 'Planned' : appStopped ? 'Not running' : 'Ready';
     const contributors = [maker, ...builders].filter(Boolean);
     // The product's history, newest first: who made it, built on it and reviewed it, from the runs (nothing invented).
     const who = (w) => (w.agentName && w.agentName !== w.name ? `${w.name} (${w.agentName})` : w.name);
@@ -223,6 +224,7 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
     const madeIn = contributors.map((w) => w.name).filter((n, i, all) => all.indexOf(n) === i);
     return {
       id: `prod:${p.id}`, productId: p.id, name: p.name || p.entry || 'Product', kind, state, line: p.building ? state : `${kind} · ${state}`, building: Boolean(p.building),
+      thumb: thumbSource(p),
       maker: maker?.id || null, makerShown: visible(maker), family: maker?.family || null,
       builtBy: builders.filter(visible).map((w) => w.id), reviewedBy: reviewers.filter(visible).map((w) => w.id),
       facts: { madeBy: maker ? [maker.name] : [], builtBy: madeIn.filter((n) => n !== maker?.name), reviewedBy: reviewers.map((w) => w.name).filter((n, i, all) => all.indexOf(n) === i), updatedAt: p.updatedAt || 0, history, changes: makers.length + reviewers.length },
@@ -286,7 +288,9 @@ export function peopleFor({ linked = null, selfName = 'You', selfId = null, stat
 // The world: 1440 wide, with the fixed layer on top. COL is one family column; the second row of families is shifted
 // half a column, so a branch from the first row drops through the gap in the second and never crosses a box.
 export const WORLD = { width: 1440, mid: 720, COL: 196, PEOPLE: 56, ORQ: 152, RAIL: 238, ROW1: 300, ROW2: 372, LANE: 508, STEP: 120, GAP: 30, MIN: 110, MAX: 1330 };
-export const BOX = { person: { w: 168, h: 44 }, orq: { w: 216, h: 52 }, fam: { w: 150, h: 46 }, agent: { w: 184, h: 52 }, prod: { w: 178, h: 52 }, gh: { w: 196, h: 52 } };
+// A product box is taller than the others: it carries a picture of the product (thumbSource).
+export const BOX = { person: { w: 168, h: 44 }, orq: { w: 216, h: 52 }, fam: { w: 150, h: 46 }, agent: { w: 184, h: 52 }, prod: { w: 178, h: 108 }, gh: { w: 196, h: 52 } };
+const PROD_WRAP = BOX.prod.h + 32;
 const SLOT = 196;
 
 // In a narrow panel the families are compact (logo and name), so the whole tree stays readable.
@@ -433,12 +437,12 @@ export function treeLayout(tree, { compact = false } = {}) {
     return { id: p.id, want: anchor ? anchor.x : mid, order: String(i).padStart(4, '0') };
   });
   const prodRows = placeRows(plist, lo, hi);
-  for (const p of plist) { put(p.id, 'prod', p.x, prodY + p.row * WRAP); if (p.row > 0) via[p.id] = { up: p.row * WRAP, gutter: (p.step || SLOT) / 2 }; }
+  for (const p of plist) { put(p.id, 'prod', p.x, prodY + p.row * PROD_WRAP); if (p.row > 0) via[p.id] = { up: p.row * PROD_WRAP, gutter: (p.step || SLOT) / 2 }; }
 
   // GitHub under the products the run made (else under the run's work), where the team's work goes in the end.
   const runWork = (runKey) => (tree.work || []).filter((w) => w.source === 'run' && w.runKey === runKey && pos[w.id]);
   const runProducts = (runKey) => (tree.products || []).filter((p) => (p.facts?.history || []).some((h) => String(h.id).startsWith(`run:${runKey}:`)) && pos[p.id]);
-  const ghY = (plist.length ? prodY + (prodRows - 1) * WRAP : workBottom) + 152;
+  const ghY = (plist.length ? prodY + (prodRows - 1) * PROD_WRAP + (BOX.prod.h - BOX.gh.h) / 2 : workBottom) + 152;
   const glist = (tree.github || []).map((g, i) => {
     const from = g.runKey != null ? [...runProducts(g.runKey), ...runWork(g.runKey)][0] : null;
     return { id: g.id, want: from ? pos[from.id].x : mid, order: String(i).padStart(4, '0') };
@@ -644,4 +648,21 @@ export function addressed(name, text, about = null) {
 export function taskTitle(text) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
   return t && t.length <= TASK_TITLE_MAX ? t : null;
+}
+
+// What a product box shows as its picture, from the product's real files only (Friends §6):
+//   image  the product is a picture (its entry file), shown as it is
+//   page   a website or game made of files: its entry page, drawn small in a locked frame
+//   app    a running app: its own preview address; a stopped app shows its state instead
+//   doc    a document: the start of its text
+//   none   nothing to show yet (no files): an icon and the state
+const IMAGE = /\.(png|jpe?g|gif|webp|svg)$/i;
+export function thumbSource(p) {
+  if (!p) return { type: 'none' };
+  const files = Array.isArray(p.files) ? p.files.length : 0;
+  const at = p.updatedAt || 0;
+  if (p.kind === 'document') return files ? { type: 'doc', entry: p.entry, projectId: p.projectId || null, at } : { type: 'none' };
+  if (p.kind === 'app') return p.app?.status?.state === 'running' && p.app.host ? { type: 'app', host: p.app.host, at } : { type: 'none', app: p.app?.status?.state || 'stopped' };
+  if (!files || !p.entry) return { type: 'none' };
+  return { type: IMAGE.test(p.entry) ? 'image' : 'page', entry: p.entry, at };
 }

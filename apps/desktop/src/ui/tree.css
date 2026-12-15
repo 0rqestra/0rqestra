@@ -31,7 +31,7 @@
 /* Boxes move in steps the view draws (useMoving in ProjectTree.jsx), with their lines; no CSS transition here. Each
    box has the exact height the layout gives it (BOX in project-tree.mjs), so a line ends on its border. */
 .pt-box{box-sizing:border-box}
-.pt-person{height:44px}.pt-orq{height:52px}.pt-fam{height:46px}.pt-agent{height:52px}.pt-prod{height:52px}
+.pt-person{height:44px}.pt-orq{height:52px}.pt-fam{height:46px}.pt-agent{height:52px}.pt-prod{height:108px}
 .pt-box:focus-visible{outline:2px solid var(--pt-violet);outline-offset:2px}
 .pt-box.is-leaving,.pt-fam.is-off.is-leaving{opacity:0;transform:translate(-50%,-50%) scale(.85);pointer-events:none}
 @keyframes pt-in{from{opacity:0;transform:translate(-50%,-50%) scale(.6)}}
@@ -126,3 +126,14 @@
 .pt-gh-ic{background:color-mix(in srgb,var(--pt-ink,#111) 8%,transparent)}
 .pt-gh.is-ask{border-color:color-mix(in srgb,var(--pt-gold) 55%,var(--pt-line))}
 .pt-gh.is-refused .pt-line{color:var(--orq-accent,#b42318)}
+
+/* The product's picture (ProductThumb): its own page, app, image or document, above its name. */
+.pt-prod{flex-wrap:wrap;align-content:flex-start;padding:6px 10px 8px;gap:6px 10px}
+.pt-prod .pt-thumb{order:-1;flex:0 0 100%;height:54px;border-radius:8px;overflow:hidden;position:relative;pointer-events:none;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--pt-gold) 6%,var(--pt-card));border:1px solid var(--pt-line)}
+.pt-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.pt-thumb.is-page{background:#fff}
+.pt-thumb.is-page iframe{position:absolute;left:0;top:0;width:1000px;height:346px;border:0;transform:scale(.156);transform-origin:0 0;background:#fff}
+.pt-thumb.is-doc{justify-content:flex-start;align-items:flex-start;background:var(--pt-card)}
+.pt-thumb.is-doc span{font-size:7.5px;line-height:1.35;padding:4px 7px;color:var(--shell-muted);text-align:left;overflow:hidden;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical}
+.pt-thumb.is-empty svg{width:22px;height:22px;color:var(--pt-gold);opacity:.55}
+.pt-prod.is-building .pt-thumb{border-color:color-mix(in srgb,var(--pt-gold) 55%,var(--pt-line))}
