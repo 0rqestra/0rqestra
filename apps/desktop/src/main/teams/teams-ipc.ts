@@ -19,7 +19,7 @@ import { PresenceHub, type PresenceTarget, type SocketLike } from "./presence";
 import { LinkStore, SessionStore } from "./local-store";
 import { dropStaleLiveUrl, resolveLiveUrl } from "./live-config";
 import { LiveSyncClient, type LiveSocket } from "./live-sync";
-import { LiveWorkPublisher, LiveWorkStore } from "./live-work";
+import { LiveWorkPublisher, LiveWorkStore, type ChatWorkEvent } from "./live-work";
 import { WorkLogPublisher } from "./work-log";
 import type { FetchLike } from "./supabase-api";
 import { loadTeamsConfig } from "./teams-config";
@@ -56,6 +56,8 @@ export interface TeamsWiring {
   beforeStart: (info: { runId: string; localProjectId: string; plan: Plan }, notify?: (notice: StartNotice) => void) => Promise<Gate>;
   // Stop pressed while a start still waits for coordination.
   cancelStart: (runId: string) => void;
+  // A chat reply's event in a local project: content-free status for teammates (live-work.ts onChatEvent).
+  onChatEvent: (localProjectId: string, requestId: string, event: ChatWorkEvent) => void;
 }
 
 // The folders a local project already works in (Computer access), set once access is wired in main.ts.
@@ -873,6 +875,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   return {
     service,
     orchestration,
+    onChatEvent: (localProjectId, requestId, event) => workPublisher.onChatEvent(localProjectId, requestId, event),
     backend: () => {
       const c = config();
       return c.ok ? { url: c.config.url, publishableKey: c.config.publishableKey } : null;

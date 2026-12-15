@@ -18,6 +18,10 @@
 .pt-light{fill:none;stroke-linecap:round;stroke-width:3.4;stroke-dasharray:2.2 200;animation:pt-travel 1.6s linear infinite}
 .pt-light.v{stroke:var(--pt-violet)}
 .pt-light.g{stroke:var(--pt-gold)}
+/* A steady flow of pulses while work goes on (several on a line at once), fading in so it never pops. */
+.pt-light.is-stream{stroke-width:3;stroke-dasharray:1.8 23.2;animation:pt-stream 2.6s linear infinite,pt-fade .5s ease-out backwards;opacity:.9}
+@keyframes pt-stream{from{stroke-dashoffset:0}to{stroke-dashoffset:-25}}
+@keyframes pt-fade{from{opacity:0}}
 @keyframes pt-travel{from{stroke-dashoffset:3}to{stroke-dashoffset:-100}}
 @keyframes pt-grow{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
 
@@ -113,7 +117,7 @@
   .pt-box,.pt-edge{transition:none}
   .pt-box,.pt-agent.is-work,.pt-edge.link,.pt-edge.make{animation:none}
   .pt-edge.link,.pt-edge.make{stroke-dasharray:none}
-  .pt-light{animation:none;stroke-dasharray:none;stroke-width:2;opacity:.8}
+  .pt-light,.pt-light.is-stream{animation:none;stroke-dasharray:none;stroke-width:2;opacity:.8}
 }
 /* A new box under a branch grows down from where its branch ends, so the branch meets it from the first frame. */
 .pt-agent,.pt-prod{transform-origin:50% 0}
