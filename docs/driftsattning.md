@@ -7,6 +7,10 @@ Status 14 december 2026: **planen är klar, ingenting är driftsatt.** Philip go
 - Cloudflares gratisplan;
 - en AI-testbudget på totalt 5 USD för de sex molntesterna.
 
+Beslut den 15 december: molnworkern får en **egen droplet**. Webbappen, hemsidan och Live-servern körs på den
+befintliga dropleten (201.79.3.175), utan extra kostnad. Workern kör kod som AI-modellerna har skrivit och kräver root.
+På en egen maskin når den varken Live-servern, webbappen eller deras nycklar.
+
 Inget annat kostar pengar i den här planen. Inga riktiga betalningar och ingen offentlig lansering.
 
 ## Vem gör vad
