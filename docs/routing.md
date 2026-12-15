@@ -10,6 +10,10 @@ The aim is **the cheapest choice expected to be good enough**. The dearest model
    design) and a score. Analysis, multi-step reasoning, several deliverables, review, attached images or PDFs, and
    earlier failed attempts each raise the score. Small edits lower it. Swedish and English words both count. The score
    gives the **quality needed**, on a 1–5 scale: 2.5 for a quick question, 0.8 more per point, at most 4.6.
+   Building a product counts as substantial code work: a website, web app, app or game ("bygg en hemsida", "en riktigt
+   bra webbsida", "massa coola animationer"). A high quality bar ("i klass med Stripe", "world-class", "snygg") raises the
+   score once more, so an ambitious site gets a strong model to plan it and the plan splits it over several models
+   (`WEB_PLAN_RULE`). A small edit ("ändra färgen på knappen på hemsidan") or a question stays light.
    In a chat, a hybrid assessment can adjust the score; see below.
 2. **Every model × level is rated** for expected quality:
    - the model's profile for that kind of task (`model-profiles.ts`), averaged with its agentic score for Tool
