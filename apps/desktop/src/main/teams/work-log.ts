@@ -4,6 +4,7 @@ import type { Plan } from "../team/plan";
 import type { TaskStatus, TeamEvent } from "../team/runner";
 import { shortText } from "./briefs";
 import { DIRECT_TITLE, stableId, taskAction, type ActivityAction } from "./live-work";
+import { RateGate } from "./traffic-guard";
 
 // Universal Workspace phase 4: the team's work, durably and in order, next to the file changes
 // (workspace_events, migration …_workspace_sync.sql). The Live Event Server (phase 2) shows the same
@@ -36,14 +37,23 @@ export interface WorkLogPublisherDeps {
   append: Append;
   // A refusal that will never succeed (not a member, read-only, bad entry): the entry is dropped.
   permanent?: (error: unknown) => boolean;
+  // At most this many entries a minute per project (default 60); more wait for the next minute, none is dropped.
+  perMinute?: number;
+  now?: () => number;
+  setTimer?: (fn: () => void, ms: number) => unknown;
 }
 
 export class WorkLogPublisher {
   private runs = new Map<string, RunInfo>();
   private outbox: { projectId: string; opId: string; kind: WorkKind; info: Record<string, unknown> }[] = [];
   private flushing: Promise<void> | null = null;
+  private retry: unknown = null;
+  private inFlight: { projectId: string; opId: string; kind: WorkKind; info: Record<string, unknown> } | null = null;
+  private readonly gate: RateGate;
 
-  constructor(private readonly deps: WorkLogPublisherDeps) {}
+  constructor(private readonly deps: WorkLogPublisherDeps) {
+    this.gate = new RateGate(deps.perMinute ?? 60, deps.now);
+  }
 
   pending(): number {
     return this.outbox.length;
@@ -51,6 +61,8 @@ export class WorkLogPublisher {
 
   private queue(projectId: string, opId: string, kind: WorkKind, info: Record<string, unknown>): void {
     if (this.outbox.some((e) => e.opId === opId)) return;
+    // Only the newest workspace version matters: an older one still waiting is replaced.
+    if (kind === "workspace.version") this.outbox = this.outbox.filter((e) => e === this.inFlight || !(e.kind === kind && e.projectId === projectId));
     this.outbox.push({ projectId, opId, kind, info });
     if (this.outbox.length > MAX_OUTBOX) this.outbox.splice(0, this.outbox.length - MAX_OUTBOX);
     void this.flush();
@@ -132,12 +144,22 @@ export class WorkLogPublisher {
     this.flushing = (async () => {
       while (this.outbox.length) {
         const e = this.outbox[0]!;
+        const wait = this.gate.wait(e.projectId);
+        if (wait > 0) {
+          // Over the bound: try again when the oldest send of the last minute has left the window.
+          if (!this.retry) this.retry = (this.deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms)))(() => { this.retry = null; void this.flush(); }, wait);
+          return;
+        }
+        this.gate.pass(e.projectId);
+        this.inFlight = e;
         try {
           await this.deps.append(e.projectId, e.opId, e.kind, e.info);
         } catch (error) {
           if (!this.deps.permanent?.(error)) return;
+        } finally {
+          this.inFlight = null;
         }
-        this.outbox.shift();
+        this.outbox = this.outbox.filter((x) => x !== e);
       }
     })().finally(() => {
       this.flushing = null;

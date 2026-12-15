@@ -10,6 +10,7 @@
 // about being online: it never touches anyone's work.
 
 import { aggregate, type FriendState, type MyStatus } from "./friend-status";
+import { Coalescer, traffic } from "./traffic-guard";
 
 export interface SocketLike {
   send(data: string): void;
@@ -138,11 +139,13 @@ export class PresenceHub {
   private readonly setTimer: (fn: () => void, ms: number) => Timer;
   private readonly clearTimer: (timer: Timer) => void;
   private readonly now: () => number;
+  private readonly coalesce: Coalescer;
 
   constructor(private readonly deps: PresenceDeps) {
     this.setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
     this.clearTimer = deps.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>));
     this.now = deps.now ?? Date.now;
+    this.coalesce = new Coalescer({ meter: traffic, now: this.now, setTimer: this.setTimer });
   }
 
   // The projects to watch. An empty list (signed out, no shared projects) closes the connection.
@@ -499,16 +502,23 @@ export class PresenceHub {
         ch.synced = true;
         this.markLiveIfReady();
         break;
-      case "broadcast":
-        if (ch.kind === "briefs" && (payload.event === "brief_changed" || payload.event === "reservation_changed" || payload.event === "registry_changed" || payload.event === "tasks_changed")) this.deps.onBriefs?.(ch.projectId);
-        if (ch.kind === "briefs" && payload.event === "team_changed") this.deps.onTeamChanged?.(ch.projectId);
-        if (ch.kind === "inbox" && payload.event === "friends_changed") this.deps.onFriendsChanged?.();
-        if (ch.kind === "briefs" && payload.event === "message_added") this.deps.onChat?.(ch.projectId);
-        if (ch.kind === "briefs" && payload.event === "checklist_changed") this.deps.onChecklist?.(ch.projectId);
-        if (ch.kind === "briefs" && (payload.event === "tree_changed" || payload.event === "member_tree_changed")) this.deps.onTree?.(ch.projectId);
-        if (ch.kind === "briefs" && payload.event === "decision_changed") this.deps.onOrchestration?.(ch.projectId);
-        if (ch.kind === "briefs" && payload.event === "workspace_changed") this.deps.onWorkspace?.(ch.projectId);
+      case "broadcast": {
+        // Every broadcast is counted, and the refresh it starts is coalesced per thing and project: the first
+        // runs at once, a burst becomes one more refresh a moment later (traffic-guard.ts).
+        const event = typeof payload.event === "string" ? payload.event : "unknown";
+        traffic.note(`rt:${event}`);
+        const p = ch.projectId;
+        const once = (handler: string, fn: (() => void) | undefined) => { if (fn) this.coalesce.run(`${event}|${handler}|${p}`, fn); };
+        if (ch.kind === "briefs" && (event === "brief_changed" || event === "reservation_changed" || event === "registry_changed" || event === "tasks_changed")) once("briefs", this.deps.onBriefs && (() => this.deps.onBriefs?.(p)));
+        if (ch.kind === "briefs" && event === "team_changed") once("team", this.deps.onTeamChanged && (() => this.deps.onTeamChanged?.(p)));
+        if (ch.kind === "inbox" && event === "friends_changed") once("friends", this.deps.onFriendsChanged && (() => this.deps.onFriendsChanged?.()));
+        if (ch.kind === "briefs" && event === "message_added") once("chat", this.deps.onChat && (() => this.deps.onChat?.(p)));
+        if (ch.kind === "briefs" && event === "checklist_changed") once("checklist", this.deps.onChecklist && (() => this.deps.onChecklist?.(p)));
+        if (ch.kind === "briefs" && (event === "tree_changed" || event === "member_tree_changed")) once("tree", this.deps.onTree && (() => this.deps.onTree?.(p)));
+        if (ch.kind === "briefs" && event === "decision_changed") once("orchestration", this.deps.onOrchestration && (() => this.deps.onOrchestration?.(p)));
+        if (ch.kind === "briefs" && event === "workspace_changed") once("workspace", this.deps.onWorkspace && (() => this.deps.onWorkspace?.(p)));
         return;
+      }
       case "presence_diff": {
         if (ch.kind !== "presence") return;
         const joins = (payload.joins ?? {}) as Record<string, unknown>;
