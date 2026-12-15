@@ -1,4 +1,5 @@
 import type { TeamsConfig } from "./teams-config";
+import { requestKey, traffic } from "./traffic-guard";
 
 // A small client for the parts of Supabase that Teams uses: Auth (email one-time code, refresh,
 // sign-out) and the Data API (tables and database functions). It follows the HTTP API that
@@ -78,6 +79,7 @@ export class SupabaseApi {
     if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
     if (opts.body !== undefined) headers["Content-Type"] = "application/json";
     if (opts.prefer) headers.Prefer = opts.prefer;
+    traffic.note(requestKey(method, path));
     let response;
     try {
       response = await this.fetchImpl(`${this.config.url}${path}`, {
@@ -161,6 +163,7 @@ export class SupabaseApi {
     const headers: Record<string, string> = { apikey: this.config.publishableKey, Authorization: `Bearer ${token}` };
     if (contentType) headers["Content-Type"] = contentType;
     if (method === "POST") headers["x-upsert"] = "false";
+    traffic.note(requestKey(method, `/storage/v1${path}`));
     let response;
     try {
       response = await this.fetchImpl(`${this.config.url}/storage/v1${path}`, { method, headers, ...(body !== undefined ? { body } : {}), signal: AbortSignal.timeout(120_000) });

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run.sh <prepare|launch|seed|pair|scenario>: runs one phase of the two-user test with both app instances.
+# run.sh <prepare|launch|seed|pair|scenario|soak>: runs one phase of the two-user test with both app instances.
 # Must run as root (it switches to the two test users and cuts user B's network with iptables).
 # Settings come from the environment (see tools/e2e/README.md):
 #   E2E_DIR       work folder (user-data folders, logs, hand-off files)       required
@@ -60,6 +60,7 @@ case "$phase" in
   seed) steps_a=steps/seed.cjs; steps_b=steps/seed.cjs ;;
   pair) steps_a=steps/pair-a.cjs; steps_b=steps/pair-b.cjs ;;
   scenario) steps_a=steps/scenario-a.cjs; steps_b=steps/scenario-b.cjs ;;
+  soak) steps_a=steps/soak.cjs; steps_b=steps/soak.cjs ;;
   *) echo "unknown phase $phase"; exit 2 ;;
 esac
 

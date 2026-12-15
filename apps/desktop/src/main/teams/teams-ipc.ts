@@ -1,3 +1,4 @@
+import { logTrafficEvery } from "./traffic-guard";
 import { folderChoices } from "../folders/folders-ipc";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -91,6 +92,9 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   // Presence (phase 2): one Realtime connection for this app session, created when Teams is
   // configured and there is something to watch.
   let hub: PresenceHub | null = null;
+  // Whether the Realtime connection is live: then changes arrive as broadcasts, and the safety-net polling
+  // below can run less often.
+  let realtimeLive = false;
   const sessionKey = crypto.randomUUID();
   const ensureHub = (): PresenceHub | null => {
     if (hub) return hub;
@@ -103,6 +107,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
       createSocket: (u) => new WebSocket(u) as unknown as SocketLike,
       getToken: () => service.accessToken(),
       onChange: (snapshot) => {
+        realtimeLive = Object.values(snapshot).some((p) => p.connection === "live");
         service.setPresence(snapshot);
         // Connected again: send any brief that is still waiting.
         if (Object.values(snapshot).some((p) => p.connection === "live")) {
@@ -833,17 +838,28 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   const tokenTimer = setInterval(() => void hub?.refreshToken(), 4 * 60_000);
   // A safety net: re-read the teams (members, briefs, reservations) once a minute, in case a change
   // broadcast was missed.
+  // While Realtime is live, every change arrives as a broadcast and the safety net runs every third minute.
+  let lastFull = Date.now();
   const briefsTimer = setInterval(() => {
-    if (service.currentUserId()) void service.refresh();
+    if (!service.currentUserId() || (realtimeLive && Date.now() - lastFull < 3 * 60_000 - 1_000)) return;
+    lastFull = Date.now();
+    void service.refresh();
   }, 60_000);
-  // Friend requests and team invitations arrive without a restart: read them every 20 seconds.
+  // Friend requests and team invitations arrive without a restart: read every 20 seconds, or every minute
+  // while Realtime is live (friend changes are also announced on the inbox channel).
+  let lastSocial = Date.now();
   const socialTimer = setInterval(() => {
-    if (service.currentUserId()) void service.refreshSocial();
+    if (!service.currentUserId() || (realtimeLive && Date.now() - lastSocial < 60_000 - 1_000)) return;
+    lastSocial = Date.now();
+    void service.refreshSocial();
   }, 20_000);
+  // Traffic per minute in the main log, for measuring (ORQ_TRAFFIC_LOG=1).
+  const stopTrafficLog = process.env.ORQ_TRAFFIC_LOG === "1" ? logTrafficEvery() : () => undefined;
   app.on("before-quit", () => {
     clearInterval(socialTimer);
     clearInterval(tokenTimer);
     clearInterval(briefsTimer);
+    stopTrafficLog();
     stopFriendTicks();
     activity.stop();
     // Closing the connection tells teammates right away that this session is gone.
