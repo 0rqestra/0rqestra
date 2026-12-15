@@ -427,6 +427,16 @@ export interface TeamsDeps {
   onWorkspaceVersion?: (sharedProjectId: string, userId: string, version: number, files: number) => void;
 }
 
+// Whether to tell the team which workspace version this computer reached. Only the first time, and after a
+// cycle that really moved files: the version also counts the team's work entries, and the announcement is
+// itself such an entry. Announcing every new version made each announcement start the next one (an endless
+// loop of database writes and Realtime broadcasts, millions a day).
+export function announceVersion(last: number | null, status: { version: number | null }, report: { downloaded: unknown[]; uploaded: unknown[]; removed: unknown[]; renamed: unknown[] }): boolean {
+  if (status.version === null || status.version === last) return false;
+  if (last === null) return true;
+  return report.downloaded.length + report.uploaded.length + report.removed.length + report.renamed.length > 0;
+}
+
 export class TeamsService {
   private session: AuthSession | null = null;
   private pendingEmail: string | null = null;
@@ -2227,7 +2237,7 @@ export class TeamsService {
     if (kept) kept.status = status;
     else if (this.deps.workspaceDir) this.syncs.set(id, { key: "", sync: this.engine(id), controller: null, status, lastVersion: null });
     const entry = this.syncs.get(id);
-    if (entry && report && status.version !== null && status.version !== entry.lastVersion && this.session) {
+    if (entry && report && this.session && status.version !== null && announceVersion(entry.lastVersion, status, report)) {
       entry.lastVersion = status.version;
       this.deps.onWorkspaceVersion?.(id, this.session.user.id, status.version, status.files);
     }
