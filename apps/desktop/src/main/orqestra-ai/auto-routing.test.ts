@@ -27,6 +27,12 @@ describe("automatic model choice for Orqestra AI", () => {
     const hard = pick("Analysera säkerheten i vår autentisering och databasmigrering, och föreslå en åtgärdsplan med prioriteringar.");
     expect(hard.model).toMatch(/sol|sonnet/);
   });
+  it("never gives an ambitious website to the light models (reply and plan)", () => {
+    for (const text of ["skapa istället ett riktigt bra hemsida i klass med ett ai tech bolag", "mer så massa coola animationer, i klass med stripe"]) {
+      expect(pick(text).model).not.toMatch(/haiku|luna/);
+      expect(autoModelChoice(ORQESTRA_AI_ID as never, { text, history: [] }, [], [STATUS], undefined, "planning").model).not.toMatch(/haiku|luna/);
+    }
+  });
   it("never picks a model that cannot read the attached PDF, and never assumes the dearest is best", () => {
     expect(pick("Sammanfatta dokumentet.", [{ kind: "pdf" }]).model).not.toBe("gpt-5.6-terra");
     for (const text of ["Hej", "Skriv ett kort mejl", "Fixa buggen i inloggningen", "Analysera säkerheten i databasen"]) expect(pick(text).model).not.toBe("gpt-5.6-terra");
