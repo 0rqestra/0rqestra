@@ -191,10 +191,10 @@ export class TaskRegistryClient {
     const warnings = parseWarnings(r.warnings, tasks);
     const blocking = parseBlockers(r.blocking, tasks);
     if (blocking.length) {
-      return { kind: "blocked", advice: ["wait", "replan"], blocking, warnings, checkedAt, message: `Assignment waits: ${blocking.map(blockerText).join(" ")} Start when the files are free, or ask the Manager to plan around them.` };
+      return { kind: "blocked", advice: ["wait", "replan"], blocking, warnings, checkedAt, message: `Assignment waits: ${blocking.map(blockerText).join(" ")} These tasks start by themselves when the files are free; the rest of the plan starts now.` };
     }
     if (warnings.length) {
-      return { kind: "warn", advice: ["review", "replan"], warnings, checkedAt, message: `Possible overlap: ${warnings.map(warningText).join(" ")} Review it before you start, or ask the Manager to split the work.` };
+      return { kind: "warn", advice: ["review", "replan"], warnings, checkedAt, message: `Possible overlap: ${warnings.map(warningText).join(" ")} Each file is reserved when its task starts, so nobody writes the same file.` };
     }
     return { kind: "clear", advice: ["start"], checkedAt };
   }

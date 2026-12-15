@@ -879,7 +879,7 @@ describe('Live Sync phase 3: a start waiting for coordination', () => {
   });
 });
 
-import { planTeam, productProgress, progressText, teamForPlan } from './live-chat.mjs';
+import { planTeam, productProgress, progressText, splitForCoordination, teamForPlan } from './live-chat.mjs';
 
 describe('the team fits the task', () => {
   const manager = { id: 'm', name: 'Manager', role: 'Manager' };
@@ -1272,4 +1272,28 @@ it('displays the affected model and excludes exhausted subscriptions and disable
   const scoped = {...claude,models:[{id:'opus',exhausted:{reset:null}},{id:'sonnet'}]};
   expect(routeLabel(scoped,'opus')).toContain('Out of usage');
   expect(routeLabel(scoped,'sonnet')).toBe('Included subscription');
+});
+
+describe('splitForCoordination', () => {
+  const plan = { goal: 'g', tasks: [{ id: 'a', title: 'A' }, { id: 'b', title: 'B', dependsOn: ['a'] }, { id: 'c', title: 'C' }, { id: 'd', title: 'D', dependsOn: ['c'] }] };
+  it('starts the whole plan when nothing holds its files, also on a possible overlap', () => {
+    for (const kind of ['clear', 'solo', 'unavailable', 'warn']) expect(splitForCoordination(plan, { kind }).now).toBe(plan);
+    expect(splitForCoordination(plan, { kind: 'not_allowed' }).now).toBeNull();
+  });
+  it('starts the free tasks now and queues the held ones with everything that depends on them', () => {
+    const r = splitForCoordination(plan, { kind: 'blocked', blocking: [{ name: 'Edwin', tasks: [{ id: 'c', title: 'C' }] }] });
+    expect(r.now.tasks.map((t) => t.id)).toEqual(['a', 'b']);
+    expect(r.later.tasks.map((t) => t.id)).toEqual(['c', 'd']);
+    expect(r.waitingFor).toEqual(['Edwin']);
+  });
+  it('drops a dependency on a task that runs in the other part', () => {
+    const p = { tasks: [{ id: 'a' }, { id: 'b', dependsOn: ['a', 'x'] }, { id: 'x' }] };
+    const r = splitForCoordination(p, { kind: 'blocked', blocking: [{ name: 'E', tasks: [{ id: 'a' }] }] });
+    expect(r.now.tasks).toEqual([{ id: 'x' }]);
+    expect(r.later.tasks.find((t) => t.id === 'b').dependsOn).toEqual(['a']);
+  });
+  it('waits with the whole plan when the register names no task', () => {
+    const r = splitForCoordination(plan, { kind: 'blocked', blocking: [{ name: 'E', tasks: [] }] });
+    expect(r).toEqual({ now: null, later: plan, waitingFor: ['E'] });
+  });
 });
