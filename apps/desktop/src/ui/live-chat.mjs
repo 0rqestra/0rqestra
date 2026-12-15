@@ -1826,3 +1826,31 @@ export function failureView(m) {
   }
   return { kind: 'error', title: 'The reply did not finish', text: raw || 'Something went wrong. Try again.', detail: null };
 }
+
+// Automatic coordination in a shared project (Friends §3). The register's answer for a plan decides what starts:
+// - clear, solo, unavailable (the server still refuses a reserved file at Start) and warn (a shared area or a file a
+//   teammate only plans to touch; Start reserves the files atomically, so two runs can never write the same file):
+//   the whole plan starts.
+// - blocked (a teammate holds files): the tasks that need those files, and every task that depends on them, wait;
+//   the rest of the plan starts now. The waiting part starts by itself once the register says the files are free.
+// Returns { now, later, waitingFor } where now and later are plans (or null) and waitingFor names who holds the files.
+export const AUTO_START_KINDS = ['clear', 'solo', 'unavailable', 'warn'];
+export function splitForCoordination(plan, result) {
+  if (!plan || !Array.isArray(plan.tasks)) return { now: null, later: null, waitingFor: [] };
+  if (!result || result.kind !== 'blocked') return { now: AUTO_START_KINDS.includes(result?.kind) ? plan : null, later: null, waitingFor: [] };
+  const held = new Set((result.blocking || []).flatMap((b) => (b.tasks || []).map((t) => t.id)));
+  // A task that names no blocked task by id but whose files are reserved is not in held; the server refuses it at Start,
+  // so nothing can overlap. Without any task ids the whole plan waits.
+  if (!held.size) return { now: null, later: plan, waitingFor: names(result) };
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const t of plan.tasks) if (!held.has(t.id) && (t.dependsOn || []).some((d) => held.has(d))) { held.add(t.id); grew = true; }
+  }
+  const part = (keep) => {
+    const tasks = plan.tasks.filter((t) => keep(t.id)).map((t) => ({ ...t, ...(t.dependsOn ? { dependsOn: t.dependsOn.filter((d) => keep(d)) } : {}) }));
+    return tasks.length ? { ...plan, tasks } : null;
+  };
+  return { now: part((id) => !held.has(id)), later: part((id) => held.has(id)), waitingFor: names(result) };
+  function names(r) { return [...new Set((r.blocking || []).map((b) => b.name).filter(Boolean))]; }
+}

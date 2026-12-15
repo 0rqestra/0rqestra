@@ -75,7 +75,7 @@ describe("checking a plan before it is assigned", () => {
     expect(r.kind).toBe("blocked");
     expect(r.advice).toEqual(["wait", "replan"]);
     expect(r.blocking[0]).toMatchObject({ name: "seastick", task: "Session refactor", tasks: [{ id: "t1", title: "Login form" }] });
-    expect(r.message).toBe("Assignment waits: src/auth/ is reserved by seastick for “Session refactor” (branch main), needed by “Login form”. Start when the files are free, or ask the Manager to plan around them.");
+    expect(r.message).toBe("Assignment waits: src/auth/ is reserved by seastick for “Session refactor” (branch main), needed by “Login form”. These tasks start by themselves when the files are free; the rest of the plan starts now.");
   });
 
   it("warns about a shared work area or a planned file, naming the other task and its owner", async () => {
