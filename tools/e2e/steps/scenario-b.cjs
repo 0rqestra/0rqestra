@@ -65,8 +65,9 @@ module.exports = async ({ win, shot, text, check, signal, waitFor, until }) => {
   await L.openGroupChat(win, name).catch(() => {});
   const back = await until(async () => { const s = await L.liveStatus(text); return s && /Connected/.test(s) ? s : null; }, 120000, 2000);
   check("B is connected again after the cut", Boolean(back), back);
-  await until(async () => (await text()).includes(`Medan du var borta: meddelande från A ${L.RUN}`), 90000, 2000);
-  const times = (await text()).split(`Medan du var borta: meddelande från A ${L.RUN}`).length - 1;
+  const missedText = `Medan du var borta: meddelande från A ${L.RUN} ${L.readSignal("missed-tag")}`;
+  await until(async () => (await text()).includes(missedText), 90000, 2000);
+  const times = (await text()).split(missedText).length - 1;
   check("B gets the team chat message it missed, once", times === 1, times);
   const missed = await until(async () => L.read(ws, L.n("under-avbrott.md")), 120000, 2000);
   check("B gets the file A wrote during the cut", missed === "Skrivet medan B var utan nät\n", missed);
