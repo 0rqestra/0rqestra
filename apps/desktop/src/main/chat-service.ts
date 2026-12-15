@@ -1,3 +1,4 @@
+import { asSignInProblem } from "./providers/auth-failure";
 import { DirectApprovals, directNeeds, type DirectNeeds } from "./access/direct-approvals";
 import { sharedBook, sharedManagerDecisions, type SharedContext } from "./teams/multiplayer/shared-orchestration";
 import { managerProtocol } from "./team/orchestration-context";
@@ -576,10 +577,14 @@ export class ChatService {
             if (event.type === "failed") {
               modelAttempt.failed = true;
               modelAttempt.finishedAt = Date.now();
+              // An expired or refused sign-in while answering (auth-failure.ts): in Auto another signed-in AI takes over;
+              // a tool the person chose is kept, and the message says how to sign in again.
+              if (tool !== builtIn) event = asSignInProblem(event, tool);
               if (tool === builtIn && canTryAnotherModel(event.failureCode)) {
                 limitFailure = event;
                 busyModel = modelAttempt.model;
               } else if (event.reason === "usage_limit") { limitFailure = event; modelAttempt.limit = true; }
+              else if (event.reason === "not_signed_in" && payload.provider === AUTO && tool !== builtIn) limitFailure = event;
               else { const out = shown({ ...event, calls: callsSoFar() }); if (out) emit(payload.requestId, out); }
             } else {
               if (event.type === "cancelled") { modelAttempt.failed = true; modelAttempt.cancelled = true; modelAttempt.finishedAt = Date.now(); event = { ...event, calls: callsSoFar() }; }
@@ -813,7 +818,8 @@ export class ChatService {
             emit(payload.requestId, { type: "route", route: { ...routeDetails(tool, next), ...(presentation ? { presentation } : {}) } });
             continue;
           }
-          if (isProviderId(tool)) sharedLimits.exhausted(tool, failure.resetsAt, failure.limitModel);
+          const signedOut = failure.reason === "not_signed_in";
+          if (isProviderId(tool) && !signedOut) sharedLimits.exhausted(tool, failure.resetsAt, failure.limitModel);
           const remaining = ready.filter(p => !tried.has(p));
           let next: ReturnType<typeof pickTool>;
           try { next = pickTool(payload.text, attachments, remaining, Boolean(payload.team), payload.history, { ...sharedLimits.left(this.now()), ...usageLeft(statuses(), this.now()), ...sharedLimits.blockedLeft(this.now()) }, this.router, statuses()); }
@@ -822,7 +828,7 @@ export class ChatService {
           const nextChoice = autoModelChoice(tool, payload, attachments, statuses(), this.router);
           selectedModel = nextChoice.model;
           selectedEffort = nextChoice.effort;
-          emit(payload.requestId, { type: "routed", provider: tool, model: selectedModel, reason: "The previous AI reached its usage limit; switching to an available AI.", restart: true });
+          emit(payload.requestId, { type: "routed", provider: tool, model: selectedModel, reason: signedOut ? "The previous AI's sign-in has expired; switching to another signed-in AI. Sign in to it again in AI accounts." : "The previous AI reached its usage limit; switching to an available AI.", restart: true });
         }
       } catch (error) {
 

@@ -1,3 +1,4 @@
+import { asSignInProblem } from "../providers/auth-failure";
 import { sharedLimits } from "../providers/limits-store";
 import { chainInOrder, chooseMode, type ModeChoice, type ModeDecision } from "./team-mode";
 import { createHash, randomUUID } from "node:crypto";
@@ -998,7 +999,8 @@ The user answered: ${q.answer}`);
     if (last?.type === "completed") text = last.text || text;
     output(true, last?.type === "failed" ? last.message : last?.type === "completed" ? undefined : this.stopped || last?.type === "cancelled" ? "Stopped." : "No answer.");
     if (this.stopped || last?.type === "cancelled") throw new Stopped();
-    if (last?.type === "failed") throw new ProviderFailure(`${agent.name}: ${last.message}`, last.reason, agent.tool, agent.id, agent.name, model, last.resetsAt ?? null, last.limitModel);
+    // An expired sign-in while working is a sign-in problem (signed_out), not a vague provider error (auth-failure.ts).
+    if (last?.type === "failed") { const f = asSignInProblem(last, agent.tool); throw new ProviderFailure(`${agent.name}: ${f.message}`, f.reason, agent.tool, agent.id, agent.name, model, f.resetsAt ?? null, f.limitModel); }
     if (last?.type !== "completed") throw new Error(`${agent.name} gave no answer.`);
     return last.text;
   }
