@@ -43,8 +43,23 @@ Skydden ligger i `apps/desktop/src/main/teams/traffic-guard.ts`. Inget av dem ä
 
 - **I appen:** sök efter `[traffic] abnormal` i huvudloggen.
 - **I Supabase:** gå till Observability → Realtime → Reports och titta på Broadcast Events per timme. Organisationens Usage visar Realtime Messages per projekt. Ett ledigt projekt ska ligga nära 0 broadcasts.
-- **Ett gränsvärde på servern** för `append_work_event`, till exempel ett tak per användare och minut, skulle stoppa även gamla klienter. Det kräver en migrering och därmed Philips godkännande, för Dev separat. Det är inte gjort.
+- **I databasen:** `select * from private.traffic_report(60);` i SQL-editorn visar de senaste 60 minuterna per projekt, användare och typ: hur mycket som släpptes igenom (`allowed`) och hur mycket som stoppades (`dropped`). Allt som har `dropped > 0` är onormalt.
+
+## Skydd på servern
+
+Migreringen `supabase/migrations/20261217100000_traffic_guard.sql` stoppar även gamla och felaktiga klienter. Den är testad mot en lokal PostgreSQL 16 med alla migreringar (`apps/desktop/src/main/teams/traffic-guard.pg.test.ts` och `supabase/tests/local/*.local.mjs`). Den körs mot Commercial först när Philip har godkänt den, och mot Dev bara med separat tillstånd.
+
+| Skydd | Gräns | Vad klienten märker |
+|---|---|---|
+| `workspace.version` skickar ingen broadcast | – | Inget. Ingen behöver hämta filer för att någon annan nått en version. Detta bryter slingan från december även i gamla klienter. |
+| En versionspost per medlem och projekt | var 15:e sekund | Svaret är ok, som en upprepning av den senaste posten. Lagkamraternas versionsvisning kan ligga upp till 15 sekunder efter. |
+| Arbetsposter (`append_work_event`) per medlem och projekt | 120 per minut | Svaret är ok med `throttled: true` och inget skrivs, så att klienten inte försöker igen. |
+| Broadcasts `workspace_changed` och `member_tree_changed` per projekt | 120 per minut och typ | Inget i normal användning. Över gränsen skickas ingen broadcast, men ändringen finns i loggen och hämtas vid nästa avläsning. |
+
+Filändringar, versionsnummer, reservationer och behörigheter fungerar som tidigare. Räknarna ligger i `private.traffic_counts`, som ingen klient kan läsa. Rader äldre än 7 dagar rensas bort.
+
+Simuleringen av en gammal klients slinga (40 meddelanden i rad om version) ger 0 broadcasts och 1 lagrad post i stället för 40 poster och 40 broadcasts till varje mottagare.
 
 ## Kvar
 
-Klienter som redan är installerade och har den gamla koden fortsätter slingan tills de uppdateras eller stängs.
+Klienter som redan är installerade och har den gamla koden fortsätter att anropa servern tills de uppdateras eller stängs. När migreringen har körts blir anropen nästan gratis: inga broadcasts och ingen ny post.
