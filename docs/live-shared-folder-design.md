@@ -275,4 +275,5 @@ som du kör själv, **Bara titta** som läge när du startar live-vyn).
   inte blivit en filversion städas bort efter ett dygn. (2) `live_mode` har även värdet `off` (standard), så inget ändras för projekt som inte startat live-vyn.
   (3) "Öppna förhandsvisning" hämtar en skrivskyddad kopia av live-filerna och kör appen i Docker på partnerns dator, och öppnar den i webbläsaren;
   den visas inte i förhandsvisningsrutan. Sidor och dokument utan server har ingen separat förhandsvisning än. (4) Sammanslagningen av `workspace_changed`
-  till högst 1 per 2 s är inte gjord (du fick inte bestämma om den än; den hör hemma i `…090000`).
+  till högst 1 per 2 s ligger nu i förslaget `…090000` (kolumnen `file_signal_at`), provkörd lokalt: 20 filhändelser i en följd gav 2 signaler.
+  En ändring inom fönstret annonseras inte själv; mottagarna hittar den vid nästa läsning (var 30:e s, var 20:e s med live-vyn öppen).
