@@ -16,6 +16,7 @@ export const BLOCKS = [
   { migration: "20261214100000_cloud_runs.sql", project: "Commercial", ref: "pcvfhmoedimxzpvsybkh", out: "commercial-20261214100000_cloud_runs.sql" },
   { migration: "20261215100000_cloud_c1.sql", project: "Commercial", ref: "pcvfhmoedimxzpvsybkh", out: "commercial-20261215100000_cloud_c1.sql" },
   { migration: "20261216100000_cloud_production.sql", project: "Commercial", ref: "pcvfhmoedimxzpvsybkh", out: "commercial-20261216100000_cloud_production.sql" },
+  { migration: "20261217100000_traffic_guard.sql", project: "Commercial", ref: "pcvfhmoedimxzpvsybkh", out: "commercial-20261217100000_traffic_guard.sql" },
 ];
 
 export function block({ migration, project, ref }) {

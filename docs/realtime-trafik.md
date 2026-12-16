@@ -61,7 +61,10 @@ Taken gäller per medlem. En användare med många aktiva agenter påverkar allt
 
 ### Klientens utkorg (`work-log.ts`)
 
-- **Kritiska poster kastas aldrig av platsskäl.** Bara löpande förlopp och versionsposter kan ge vika när utkorgen har fler än 200 poster. Det enda yttre taket är ett minnesskydd på 20 000 kritiska poster.
+- **Kritiska poster kastas aldrig av platsskäl.** Bara löpande förlopp och versionsposter kan ge vika när utkorgen har fler än 200 poster. Det enda yttre taket är ett minnesskydd på 20 000 kritiska poster per konto och projekt. Ett projekt kan alltså inte tränga undan ett annat projekts poster.
+- **Ingenting försvinner tyst vid minnesskyddet.** Om taket nås ges de äldsta kritiska posterna i just det projektet upp. Antalet räknas, sparas på disk och visas i projektets Team-vy ("N updates about finished work … were not shared"). Taket motsvarar mer än en halvtimme med serverns högsta takt utan att något kommer fram.
+- **Varje post hör till ett konto och en miljö.** Posten märks med backendens värdnamn och användarens id när den skapas. Den skickas bara när samma konto är inloggat mot samma backend. Efter utloggning eller kontobyte väntar den, och skickas först när det kontot loggar in igen. Dev och Commercial är olika ägare även för samma användare. En post på disk utan ägare skickas aldrig.
+- **Ett projekt som väntar blockerar inte andra.** Poster skickas i ordning per konto och projekt. Om ett projekt måste vänta, på servern, den egna takten eller efter ett fel, fortsätter de andra projekten.
 - **Löpande förlopp slås ihop**, så att bara det senaste per uppgift väntar. Det gäller också versionsposter (senaste per projekt).
 - **Utkorgen sparas på disk** (`teams/work-outbox.json`), så poster som väntar överlever en omstart eller en krasch.
 - **Nya försök startar av sig själva.** Klienten väntar den tid servern anger, eller en växande paus på 2–60 sekunder efter ett nätfel. Den väntar alltså inte på nästa händelse.
@@ -73,7 +76,11 @@ Filändringar, versionsnummer, reservationer och behörigheter fungerar som tidi
 
 Simuleringen av en gammal klients slinga (40 meddelanden i rad om version) ger 0 broadcasts och 1 lagrad post i stället för 40 poster och 40 broadcasts till varje mottagare.
 
-Tester: `traffic-guard.pg.test.ts` har 8 fall mot riktig PostgreSQL 16. De visar bland annat att en kritisk post över taket ger `rate_limited` och sparas exakt en gång vid nytt försök, och att en medlems tak inte påverkar en annan medlem. `work-outbox.test.ts` har 7 fall: en post som inte sparats skickas igen, nätfel försöks igen, 300 kritiska poster vid hög last försvinner inte, förlopp slås ihop och utkorgen överlever en omstart.
+Tester: `traffic-guard.pg.test.ts` har 8 fall mot riktig PostgreSQL 16. De visar bland annat att en kritisk post över taket ger `rate_limited` och sparas exakt en gång vid nytt försök, och att en medlems tak inte påverkar en annan medlem. `work-outbox.test.ts` har 11 fall: en post som inte sparats skickas igen, nätfel försöks igen, 300 kritiska poster vid hög last försvinner inte, förlopp slås ihop, utkorgen överlever en omstart, poster skickas bara under sitt eget konto och sin egen backend, ett väntande projekt blockerar inte andra, och vid minnesskyddet räknas och visas varje uppgiven post.
+
+**Återställning.** `supabase/deploy/rollback-commercial-20261217100000_traffic_guard.sql` tar bort trafikskyddet och återställer exakt de tidigare funktionerna i en transaktion. Inga rader i `workspace_events` rörs. `supabase/tests/local/traffic-guard-rollback.local.mjs` visar mot PostgreSQL 16 tre saker: att schemat efter återställningen är identiskt med schemat före migreringen (funktioner, tabeller, policyer, triggers och behörigheter), att raden i migreringshistoriken försvinner, och att migreringen kan köras igen.
+
+**Med riktiga klienter.** `traffic-guard.live.test.ts` kör samma klientkod som appen med två testkonton i ett testprojekt. Den hoppas över i CI. Före migreringen mot Commercial, 16 dec, gick 2 av 5 igenom: samtidiga medlemmar och kontoisoleringen. De tre som kräver serverskyddet föll, som väntat.
 
 En känd begränsning: när servern ger `rate_limited` rullas transaktionen tillbaka. Därför räknas just den stoppade kritiska posten inte i `private.traffic_counts`. Den syns i stället i Supabases API-loggar som fel 400 med `rate_limited`.
 

@@ -195,6 +195,8 @@ export interface TeamsView {
   sync: Record<string, SyncStatus>;
   // The team's work log per shared project (phase 4): recent activity, task progress, reviews, versions.
   workLog: Record<string, WorkLogView>;
+  // Critical work log entries this computer had to give up (outbox memory guard), per shared project. Normally empty.
+  workLogLost?: Record<string, number>;
   // Opening (cloning) and updating this computer's copy, per shared project.
   checkouts: Record<string, CheckoutStateView>;
   // Automatic project joins (Accept & Join Project) in progress, waiting for a sign-in, failed, or
@@ -425,6 +427,7 @@ export interface TeamsDeps {
   autoSync?: boolean;
   workLogFile?: string;
   onWorkspaceVersion?: (sharedProjectId: string, userId: string, version: number, files: number) => void;
+  workLogLost?: () => Record<string, number>;
 }
 
 // Whether to tell the team which workspace version this computer reached. Only the first time, and after a
@@ -557,6 +560,7 @@ export class TeamsService {
       trees: status === "signed_in" ? this.trees : {},
       sync: status === "signed_in" ? Object.fromEntries([...this.syncs].map(([id, x]) => [id, x.status])) : {},
       workLog: status === "signed_in" && this.workLog ? Object.fromEntries(this.teams.flatMap((t) => t.projects).map((p) => [p.id, this.workLog!.view(p.id)])) : {},
+      workLogLost: status === "signed_in" ? (this.deps.workLogLost?.() ?? {}) : {},
       checkouts: status === "signed_in" ? this.checkouts : {},
       joins: this.visibleJoins(status),
     };

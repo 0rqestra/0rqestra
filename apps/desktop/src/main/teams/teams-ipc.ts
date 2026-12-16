@@ -288,10 +288,20 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   });
   // Universal Workspace phase 4: the same work, durably and in order, for teammates who were offline
   // (catch-up), plus the workspace version this computer's copy reached. No AI calls (work-log.ts).
-  const workLog = new WorkLogPublisher({
+  const workLog: WorkLogPublisher = new WorkLogPublisher({
     linkFor: (localProjectId) => service.sharedLinkFor(localProjectId),
     append: (projectId, opId, kind, info) => service.appendWorkEvent(projectId, opId, kind, info),
     file: path.join(dir(), "work-outbox.json"),
+    // Entries belong to the account (and backend) they were made under and are never sent under another one.
+    owner: (): string | null => {
+      const c = config();
+      const user: string | null = service.currentUserId();
+      return c.ok && user ? `${new URL(c.config.url).host}|${user}` : null;
+    },
+    onLost: (projectId: string, count: number): void => {
+      console.warn(`[work-log] ${count} critical entries for project ${projectId} were given up at the outbox limit`);
+      sendToWindow("teams:event", { view: service.view() });
+    },
     permanent: (error) => /not_project_member|project_read_only|bad_work_event|PGRST202/.test(`${(error as { code?: string })?.code ?? ""} ${(error as Error)?.message ?? ""}`),
   });
   // The user's own checklist change: publish each item whose version changed, so teammates re-read it.
@@ -371,6 +381,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     seedFolder: (localProjectId) => seedFolder(localProjectId),
     workLogFile: path.join(dir(), "work-log.json"),
     onWorkspaceVersion: (sharedProjectId, userId, version, files) => workLog.versionReached(sharedProjectId, userId, version, files),
+    workLogLost: (): Record<string, number> => workLog.lostView(),
     emit: (view) => {
       const window = getWindow();
       if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send("teams:event", { view });
