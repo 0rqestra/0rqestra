@@ -6,7 +6,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Pic } from './Avatars.jsx';
 import { LiveTestSection } from './LiveTest.jsx';
-import { LiveAgentBadge, LiveWorkSection } from './LiveWork.jsx';
+import { LiveAgentBadge, LiveWorkSection, useLiveWork } from './LiveWork.jsx';
+import { WorkRing, WorkIcon, WorkTrail, useLinger } from './WorkPulse.jsx';
+import { activeLinks, agentIsWorking, linkId } from './work-pulse.mjs';
 import { BRIEF_STATUS_TEXT, REGISTRY_STATUS_TEXT, sharedTaskStatus, NODE_H, NODE_W, STATUS_TEXT, ago, briefsNotice, unsyncedBriefs, bridgeSummary, displayName, memberLabel, memberStatus, personBoxes, repoName, bridgeBackend, checklistProgress, teamCanvasLayout, bridgeCoordination } from './teams-ui.mjs';
 
 // The teammates whose trees are drawn: everyone in the project but me, with their tree from the server (null
@@ -50,21 +52,29 @@ const side = (a, b) => (b.x >= a.x ? edgePath(a.x + NODE_W, a.y + NODE_H / 2, b.
 const readiness = (node) => node.available === true ? "Ready on their computer" : node.available === false ? "Unavailable on their computer" : "Availability unknown";
 
 // The compact label above a Manager: the person's name and a live status, always with text.
-function ManagerLabel({ at, name, status, you, title, onClick }) {
+function ManagerLabel({ at, name, status, you, title, onClick, work }) {
+  const phase = work?.phase && work.phase !== 'idle' ? work.phase : null;
   return (
-    <div className={`manager-label ${you ? 'is-you' : ''} ${onClick ? 'is-clickable' : ''}`} style={{ left: at.x, top: at.y - 30, width: NODE_W }} title={title || undefined}
+    <div className={`manager-label ${you ? 'is-you' : ''} ${onClick ? 'is-clickable' : ''} ${phase ? `has-work work-${phase}` : ''}`} style={{ left: at.x, top: at.y - 30, width: NODE_W }} title={title || undefined}
       {...(onClick ? { role: 'button', tabIndex: 0, 'aria-label': `${name}: open the logbook`, onPointerDown: (e) => e.stopPropagation(), onClick, onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') onClick(e); } } : {})}>
+      {phase && <WorkRing phase={phase} color={work.color}/>}
       <span className={`status-dot team-dot-${status}`} aria-hidden="true"/>
       <span className="manager-label-name">{name}</span>
-      <span className="manager-label-status">{STATUS_TEXT[status] || status}</span>
+      {phase && <WorkIcon phase={phase} color={work.color}/>}
+      <span className="manager-label-status" title={phase ? work.text : undefined}>{phase ? work.text : (STATUS_TEXT[status] || status)}</span>
     </div>
   );
 }
 
-export function TeamOverlay({ graph, linked, view, onOpen, onPerson, managerAt, team, Icon, unread = 0, showLegacy = false }) {
-  const [inspect, setInspect] = useState(null);
-  const l = layoutFor(graph, linked, view, managerAt, { showLegacy });
+export function TeamOverlay(props) {
+  const l = layoutFor(props.graph, props.linked, props.view, props.managerAt, { showLegacy: props.showLegacy });
   if (!l?.layout) return null;
+  return <TeamOverlayBody {...props} l={l}/>;
+}
+
+function TeamOverlayBody({ l, linked, view, onOpen, onPerson, team, Icon, unread = 0, shared = null, myLinks = false }) {
+  const [inspect, setInspect] = useState(null);
+  const live = useLiveWork(linked.project.id).work;
   const { manager, people } = l;
   // A dragged bridge or tree follows the pointer (the position is kept for this project).
   const place = (key, pos) => (team ? team.at(key, pos) : pos);
@@ -77,17 +87,47 @@ export function TeamOverlay({ graph, linked, view, onOpen, onPerson, managerAt, 
   });
   const open = (e) => { e.stopPropagation(); if (team?.wasDragged()) return; onOpen(); };
   // A person's box opens that person's loggbok; the bridge box opens the Team Bridge.
-  const openPerson = (p) => (e) => { e.stopPropagation(); if (team?.wasDragged()) return; if (onPerson) onPerson(p); else onOpen(); };
+  const openPerson = (p) => (e) => { e.stopPropagation(); if (team?.wasDragged()) return; shared?.ack(p.userId); if (onPerson) onPerson(p); else onOpen(); };
   const grab = (key, pos) => (team ? { onPointerDown: (e) => { e.stopPropagation(); team.down(e, key, pos); }, onPointerMove: team.move, onPointerUp: (e) => { e.stopPropagation(); team.up(); } } : { onPointerDown: (e) => e.stopPropagation() });
   const me = (linked.team.members || []).find((m) => m.userId === view.userId) || { userId: view.userId, name: view.username || 'you' };
   const work = Object.fromEntries(personBoxes(view, linked).map((p) => [p.userId, p]));
   const workText = (userId) => { const p = work[userId]; return p?.work.length ? `Working on ${p.work.map((w) => w.title).join(', ')}${p.more ? ` and ${p.more} more` : ''}` : 'No team run right now'; };
+  // Shared work (work-pulse.mjs): the links that carry someone's work, drawn as waves of pulses in their colour.
+  const phaseOf = (userId) => shared?.phases?.[userId] || { phase: 'idle' };
+  const treeOf = Object.fromEntries(trees.map((t) => [t.userId, t]));
+  const edgeKey = (e) => e.id || `${e.from}-${e.to}`;
+  const mid = (d) => { const n = (d.match(/-?\d+(?:\.\d+)?/g) || []).map(Number); return { x: (n[0] + n[n.length - 2]) / 2, y: (n[1] + n[n.length - 1]) / 2 }; };
+  const centre = (at) => at.x + NODE_W / 2;
+  const geometry = {};
+  const agentLinks = {};
+  const everyone = [{ userId: view.userId, manager }, ...trees.filter((t) => !people.find((p) => p.userId === t.userId)?.legacy).map((t) => ({ userId: t.userId, manager: t.manager }))];
+  for (const p of everyone) {
+    geometry[linkId.person(p.userId)] = `M ${centre(p.manager)} ${p.manager.y - 19} L ${centre(p.manager)} ${p.manager.y + 8}`;
+    geometry[linkId.bridge(p.userId)] = side(p.manager, bridge);
+  }
+  agentLinks[view.userId] = myLinks ? [{ id: 'tree' }] : [];
+  for (const t of trees) {
+    const up = new Map(t.edges.map((e) => [e.to, e]));
+    const ids = new Set();
+    for (const a of (live?.agents || []).filter((x) => x.userId === t.userId && agentIsWorking(x.status))) {
+      for (let at = a.agentId, guard = 0; up.has(at) && guard < 20; guard += 1) { const e = up.get(at); ids.add(edgeKey(e)); at = e.from; }
+    }
+    agentLinks[t.userId] = [...ids].map((id) => ({ id: linkId.child(t.userId, id) }));
+    for (const e of t.edges) {
+      const a = t.nodes.find((n) => n.id === e.from); const b = t.nodes.find((n) => n.id === e.to);
+      if (a && b) geometry[linkId.child(t.userId, edgeKey(e))] = downPath(a, b);
+    }
+  }
+  const wanted = activeLinks({ people: everyone.map((p) => ({ userId: p.userId, phase: phaseOf(p.userId).phase })), agents: agentLinks })
+    .filter((l2) => geometry[l2.id]).map((l2) => ({ ...l2, d: geometry[l2.id], lock: l2.paused && l2.kind === 'bridge' ? mid(geometry[l2.id]) : null }));
+  const trails = useLinger(wanted);
   const shown = inspect && trees.find((t) => t.userId === inspect.userId)?.nodes.find((n) => n.id === inspect.nodeId);
   const owner = inspect && people.find((p) => p.userId === inspect.userId);
   return (
     <>
       <svg className="edges team-edges" width="5000" height="4000" aria-hidden="true">
         <path className="edge-line team-edge" d={side(manager, bridge)}/>
+        {trails.map((l2) => <WorkTrail key={l2.id} d={l2.d} color={shared?.phases?.[l2.owner]?.color || { light: '#5b5b5b', dark: '#a4a4a4' }} paused={l2.paused} leaving={l2.leaving} lock={l2.lock}/>)}
         {trees.map((t) => (
           <g key={t.userId}>
             {!people.find((p) => p.userId === t.userId)?.legacy && <path className="edge-line team-edge" d={side(bridge, t.manager)}/>}
@@ -95,7 +135,7 @@ export function TeamOverlay({ graph, linked, view, onOpen, onPerson, managerAt, 
           </g>
         ))}
       </svg>
-      <ManagerLabel at={manager} you name={`${memberLabel(view, me)} (you)`} status={memberStatus(view, linked.project.id, view.userId)} title={workText(view.userId)} onClick={openPerson({ userId: view.userId, name: memberLabel(view, me), you: true })}/>
+      <ManagerLabel at={manager} you work={phaseOf(view.userId)} name={`${memberLabel(view, me)} (you)`} status={memberStatus(view, linked.project.id, view.userId)} title={workText(view.userId)} onClick={openPerson({ userId: view.userId, name: memberLabel(view, me), you: true })}/>
       <div className="agent-node team-node team-bridge-node" style={{ left: bridge.x, top: bridge.y }} role="button" tabIndex={0} aria-label={`Team Bridge for ${linked.project.name}. Open project context.`}
         {...grab('bridge', bridge)} onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') open(e); }}>
         <div className="node-heading"><span className="node-avatar team-bridge-avatar"><Icon name="link" size={19}/></span><div><span className="node-role">Team Bridge</span><strong>{linked.project.name}</strong></div></div>
@@ -112,7 +152,7 @@ export function TeamOverlay({ graph, linked, view, onOpen, onPerson, managerAt, 
           <React.Fragment key={t.userId}>
             {who?.legacy
               ? <div className="manager-label is-reference" style={{ left: t.manager.x, top: t.manager.y - 30, width: NODE_W }}><span className="manager-label-name">Earlier shared tree</span><span className="manager-label-status">Read-only</span></div>
-              : <ManagerLabel at={t.manager} name={name} status={status} title={workText(t.userId)} onClick={openPerson({ userId: t.userId, name })}/>}
+              : <ManagerLabel at={t.manager} work={phaseOf(t.userId)} name={name} status={status} title={workText(t.userId)} onClick={openPerson({ userId: t.userId, name })}/>}
             {t.nodes.map((n) => {
               const isManager = n.id === t.manager.id;
               const label = n.placeholder ? `${name}'s Manager (no tree yet)` : `${n.name || n.role}${isManager ? '' : ` (${n.role})`}`;
