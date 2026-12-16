@@ -7,8 +7,9 @@
 --  1. shared_projects.live_mode: 'off' (default: nothing changes for the project), 'watch' or
 --     'collaborate', set only by the project's owner or a workspace admin (the people who build).
 --  2. live_notes: ONE table for what a partner leaves in the live view: a comment on a file or line, an
---     idea for the agents, or a proposed edit of a file (its new text, at most 200,000 characters, and the
---     version it was made from). It carries the idea queue's status.
+--     idea for the agents, or a proposed edit of a file (its new text, at most 50,000 characters, and the
+--     version it was made from). A larger file cannot be proposed as an edit; it can still be discussed in a
+--     comment or an idea. It carries the idea queue's status.
 --  3. Three functions: add_live_note (partner), decide_live_note (the builder, or the builder's Manager
 --     with the builder's session), set_live_mode (builder).
 --  4. One signal, "live_changed", on the project's existing private briefs topic: at most once per 5
@@ -21,7 +22,8 @@
 -- Rules that keep it from looping (see the design, section 3): the functions write one row and send at
 -- most one throttled signal; nothing in the database reacts to live_notes by writing live_notes; a status
 -- only moves forward (waiting -> merged | rejected | blocked, blocked -> merged | rejected); at most 30
--- notes per user and project per minute.
+-- notes per user and project per minute, 300 open notes and 20 open edits per project; decided notes are
+-- removed after 14 days, never-queued ones after 30, and a decided edit loses its text at once.
 
 alter table public.shared_projects add column if not exists live_mode text not null default 'off' check (live_mode in ('off', 'watch', 'collaborate'));
 alter table public.shared_projects add column if not exists live_signal_at timestamptz;
@@ -39,7 +41,7 @@ create table if not exists public.live_notes (
   sha text check (sha is null or sha ~ '^[0-9a-f]{64}$'),
   body text not null check (char_length(btrim(body)) between 1 and 1000),
   -- kind 'edit': the proposed new text of the file; sha (above) is the version it was made from.
-  edit_text text check (edit_text is null or char_length(edit_text) <= 200000),
+  edit_text text check (edit_text is null or char_length(edit_text) <= 50000),
   -- noted: kept for the builder, never queued (watch mode, and comments). waiting: in the idea queue.
   status text not null default 'noted' check (status in ('noted', 'waiting', 'merged', 'rejected', 'blocked')),
   -- Why it waits (blocked): the paths in the way, and a short reason the builder sees.
@@ -51,7 +53,8 @@ create table if not exists public.live_notes (
   version integer not null default 1,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  check (kind <> 'edit' or (path is not null and edit_text is not null and sha is not null)),
+  -- The text of a decided edit is dropped (decide_live_note), so it does not keep taking space.
+  check (kind <> 'edit' or (path is not null and sha is not null and (edit_text is not null or status in ('merged', 'rejected')))),
   check (kind <> 'comment' or status = 'noted')
 );
 create index if not exists live_notes_project_idx on public.live_notes (project_id, status, created_at desc);
@@ -134,6 +137,19 @@ begin
   if (select count(*) from public.live_notes n where n.project_id = p_project_id and n.author_id = (select auth.uid()) and n.created_at > now() - interval '1 minute') >= 30 then
     raise exception 'live_rate_limited' using errcode = '54000';
   end if;
+  -- Housekeeping, a few rows at a time, by the same call that adds one (no scheduled job): decided notes
+  -- go after 14 days, comments and notes that were never queued after 30.
+  delete from public.live_notes d where d.id in (
+    select n.id from public.live_notes n where n.project_id = p_project_id
+      and ((n.status in ('merged', 'rejected') and n.updated_at < now() - interval '14 days') or (n.status = 'noted' and n.created_at < now() - interval '30 days'))
+    limit 50);
+  -- Caps per project: 300 open notes in all, 20 of them proposed edits (an edit carries up to 50,000 characters).
+  if (select count(*) from public.live_notes n where n.project_id = p_project_id and n.status in ('noted', 'waiting', 'blocked')) >= 300 then
+    raise exception 'live_project_full' using errcode = '54000';
+  end if;
+  if p_kind = 'edit' and (select count(*) from public.live_notes n where n.project_id = p_project_id and n.kind = 'edit' and n.status in ('noted', 'waiting', 'blocked')) >= 20 then
+    raise exception 'live_too_many_edits' using errcode = '54000';
+  end if;
   select live_mode into v_mode from public.shared_projects where id = p_project_id;
   if v_mode = 'off' and p_kind <> 'comment' then
     raise exception 'live_view_off' using errcode = '55000';
@@ -193,7 +209,8 @@ begin
     end if;
   end if;
   update public.live_notes set status = p_status, reason = left(p_reason, 300), blocked_paths = coalesce(p_paths, '{}'),
-      task_key = p_task_key, decided_by = (select auth.uid()), version = version + 1, evaluations = least(evaluations + 1, 5)
+      task_key = p_task_key, decided_by = (select auth.uid()), version = version + 1, evaluations = least(evaluations + 1, 5),
+      edit_text = case when p_status in ('merged', 'rejected') then null else edit_text end
     where id = p_note_id;
   perform private.announce_live_change(v_note.project_id);
   return jsonb_build_object('ok', true, 'status', p_status, 'version', v_note.version + 1);

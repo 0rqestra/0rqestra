@@ -274,7 +274,7 @@ export class LiveService {
     let editText: string | null = null;
     if (kind === "edit") {
       if (!rel || !entry?.sha || typeof v.text !== "string") throw new Error("Open a file to propose an edit of it.");
-      if (v.text.length > 200_000) throw new Error("The proposed file is too large.");
+      if (v.text.length > 50_000) throw new Error("This file is too large to propose as an edit (50,000 characters at most). Comment on it or send an idea instead.");
       editText = v.text;
     }
     const res = await r.notes.add({ kind, path: rel, line, sha: entry?.sha ?? null, body, editText });

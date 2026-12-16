@@ -182,7 +182,7 @@ export function LiveDialog({ api, sharedProjectId, Icon, notify, onClose }) {
               <div className="lv-tabs" role="tablist" aria-label="View">
                 <button role="tab" type="button" aria-selected={tab === 'file'} onClick={() => setTab('file')}>File</button>
                 <button role="tab" type="button" aria-selected={tab === 'changes'} onClick={() => setTab('changes')} disabled={!file.diff}>Changes{file.diff ? ` (+${file.diff.added} −${file.diff.removed})` : ''}</button>
-                {!isBuilder && !editing && view.you && <button type="button" className="lv-link" onClick={() => { setDraft(file.text); setEditing(true); setTab('file'); }}>Propose an edit</button>}
+                {!isBuilder && !editing && view.you && file.text.length <= 50000 && <button type="button" className="lv-link" onClick={() => { setDraft(file.text); setEditing(true); setTab('file'); }}>Propose an edit</button>}
               </div>
               {tab === 'changes' && file.diff && !file.baseKnown && <p className="agent-muted lv-small">The version you saw before is no longer stored, so the whole file counts as new.</p>}
               {editing ? <div className="lv-edit">

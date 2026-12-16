@@ -92,4 +92,30 @@ describe.skipIf(!enabled)("live view: the database rules (real PostgreSQL)", () 
     expect(await asUser(h.USERS.v)).toBeGreaterThan(0);
     expect(await asUser(h.USERS.x)).toBe(0);
   });
+
+  it("caps and housekeeping: edit size, open notes and edits per project, old notes removed, a decided edit loses its text", async () => {
+    const note = (kind: string, extra: Record<string, unknown> = {}) => rpc("b")("add_live_note", { p_project_id: P, p_kind: kind, p_path: "src/big.js", p_line: null, p_sha: "c".repeat(64), p_body: "x", ...extra });
+    await db.psql(`delete from public.live_notes where project_id = '${P}'`);
+    await db.psql(`update public.shared_projects set live_mode = 'collaborate' where id = '${P}'`);
+    // An edit above 50,000 characters is refused by the table itself.
+    expect(await fails(note("edit", { p_edit_text: "x".repeat(50_001) }))).toMatch(/violates check|edit_text/);
+    // 20 open edits, then no more.
+    for (let i = 0; i < 20; i++) await db.psql(`insert into public.live_notes (project_id, author_id, kind, path, sha, body, edit_text, status, created_at) values ('${P}', '${h.USERS.b}', 'edit', 'src/f${i}.js', '${"d".repeat(64)}', 'e', 'text', 'waiting', now() - interval '5 minutes')`);
+    expect(await fails(note("edit", { p_edit_text: "y" }))).toMatch(/live_too_many_edits/);
+    // 300 open notes in all, then no more.
+    await db.psql(`insert into public.live_notes (project_id, author_id, kind, body, status, created_at) select '${P}', '${h.USERS.b}', 'idea', 'i' || g, 'waiting', now() - interval '5 minutes' from generate_series(1, 280) g`);
+    expect(await fails(note("idea"))).toMatch(/live_project_full/);
+    // Housekeeping: decided notes older than 14 days and never-queued ones older than 30 go when the next note is added.
+    await db.psql(`update public.live_notes set status = 'merged', edit_text = null, updated_at = now() - interval '15 days' where project_id = '${P}' and body like 'i1%'`);
+    await db.psql(`update public.live_notes set status = 'noted', created_at = now() - interval '31 days' where project_id = '${P}' and body like 'i2%'`);
+    const before = Number(await q(`select count(*) from public.live_notes where project_id = '${P}'`));
+    await note("comment", { p_edit_text: null });
+    const after = Number(await q(`select count(*) from public.live_notes where project_id = '${P}'`));
+    expect(after).toBeLessThan(before);
+    // Deciding an edit drops its text.
+    const e = (await q(`select id from public.live_notes where project_id = '${P}' and kind = 'edit' limit 1`)).split(/\r?\n/).pop()!;
+    await rpc("a")("decide_live_note", { p_note_id: e, p_version: 1, p_status: "rejected" });
+    expect(await q(`select (edit_text is null)::text from public.live_notes where id = '${e}'`)).toBe("true");
+    await db.psql(`delete from public.live_notes where project_id = '${P}'`);
+  });
 });
