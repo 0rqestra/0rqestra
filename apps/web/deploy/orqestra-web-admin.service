@@ -1,0 +1,25 @@
+# systemd unit for the admin panel on admin.<domain> (deploy/domain.sh). The same files as the web app, with the
+# admin panel switched on. Port 8791 on 127.0.0.1, reached only through Cloudflare Access and a password in Caddy.
+# The panel itself shows data only to accounts with the admin role (checked by the database).
+[Unit]
+Description=Orqestra admin panel (admin.<domain>, behind Cloudflare Access)
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+ExecStartPre=-/usr/bin/docker rm -f orqestra-web-admin
+ExecStart=/usr/bin/docker run --rm --name orqestra-web-admin \
+  --env-file /etc/orqestra-web/env -e PORT=8080 -e ORQESTRA_TRUST_PROXY=1 -e ORQESTRA_WEB_ADMIN=1 \
+  -v /opt/orqestra-web:/app:ro -w /app \
+  -p 127.0.0.1:8791:8080 \
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 \
+  --memory 192m --pids-limit 64 \
+  --log-driver journald \
+  node:22-alpine node server.mjs
+ExecStop=/usr/bin/docker stop -t 10 orqestra-web-admin
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

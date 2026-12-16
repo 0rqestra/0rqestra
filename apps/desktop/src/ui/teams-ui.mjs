@@ -263,6 +263,13 @@ export function briefsNotice(view, projectId, now = Date.now()) {
   return `Shown as of ${ago(at, now)}. It may be out of date until the connection is back.`;
 }
 
+// Finished-task updates this computer had to give up (its outbox was full for a very long time): never silent.
+export function workLogLostNotice(view, projectId) {
+  const n = view?.workLogLost?.[projectId] || 0;
+  if (n <= 0) return null;
+  return `${n} ${n === 1 ? 'update' : 'updates'} about finished work on this computer could not be kept and ${n === 1 ? 'was' : 'were'} not shared with the team. Teammates may not see ${n === 1 ? 'it' : 'them'} in the activity history.`;
+}
+
 // This computer's briefs that the server does not have yet.
 export function unsyncedBriefs(view, projectId) {
   return (view?.localBriefs?.[projectId] || []).filter((b) => b.sync !== 'synced');

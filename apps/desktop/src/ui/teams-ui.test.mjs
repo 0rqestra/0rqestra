@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ago, briefsNotice, unsyncedBriefs, bridgeLayout, bridgeSummary, displayName, errorText, inviteLine, linkedTeamProject, memberStatus, linkLine, localName, projectChoices, repoName, selectionMatches, signInTitle, friendGroups, incomingTeamInvites, invitableFriends, outgoingTeamInvites, waitingCount, friendLabel, candidateState, sendOutcomeText, togetherChoices, projectInvitesWith, incomingProjectInvites, projectsTogether, togetherStatus, bridgeBackend, checklistProgress, checklistItems, checklistRunState, planPrompt, claimText, initialsOf, friendsTabCounts, friendsLayout, friendStatus, shareOptions, visibleFriends, togglePin, lastActiveText, unreadItems, notesWith, unreadNotesFrom } from './teams-ui.mjs';
+import { ago, briefsNotice, workLogLostNotice, unsyncedBriefs, bridgeLayout, bridgeSummary, displayName, errorText, inviteLine, linkedTeamProject, memberStatus, linkLine, localName, projectChoices, repoName, selectionMatches, signInTitle, friendGroups, incomingTeamInvites, invitableFriends, outgoingTeamInvites, waitingCount, friendLabel, candidateState, sendOutcomeText, togetherChoices, projectInvitesWith, incomingProjectInvites, projectsTogether, togetherStatus, bridgeBackend, checklistProgress, checklistItems, checklistRunState, planPrompt, claimText, initialsOf, friendsTabCounts, friendsLayout, friendStatus, shareOptions, visibleFriends, togglePin, lastActiveText, unreadItems, notesWith, unreadNotesFrom } from './teams-ui.mjs';
 
 describe('Teams page text', () => {
   it('says whether this computer has a linked checkout', () => {
@@ -461,5 +461,14 @@ describe('bridgeCoordination (phase 8.8)', () => {
     expect(off.stale).toBe(true);
     expect(off.line).toMatch(/last known, not live$/);
     expect(bridgeCoordination(live, project([])).line).toBe('No shared tasks right now');
+  });
+});
+
+describe('workLogLostNotice', () => {
+  it('says nothing normally and tells the user when finished-work updates had to be given up', () => {
+    expect(workLogLostNotice({}, 'p')).toBeNull();
+    expect(workLogLostNotice({ workLogLost: { p: 0 } }, 'p')).toBeNull();
+    expect(workLogLostNotice({ workLogLost: { p: 1 } }, 'p')).toMatch(/^1 update .* was not shared/);
+    expect(workLogLostNotice({ workLogLost: { p: 5 } }, 'p')).toMatch(/^5 updates .* were not shared/);
   });
 });

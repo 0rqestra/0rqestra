@@ -7,7 +7,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pic } from './Avatars.jsx';
 import { LiveTestSection } from './LiveTest.jsx';
 import { LiveAgentBadge, LiveWorkSection } from './LiveWork.jsx';
-import { BRIEF_STATUS_TEXT, REGISTRY_STATUS_TEXT, sharedTaskStatus, NODE_H, NODE_W, STATUS_TEXT, ago, briefsNotice, unsyncedBriefs, bridgeSummary, displayName, memberLabel, memberStatus, personBoxes, repoName, bridgeBackend, checklistProgress, teamCanvasLayout, bridgeCoordination } from './teams-ui.mjs';
+import { BRIEF_STATUS_TEXT, REGISTRY_STATUS_TEXT, sharedTaskStatus, NODE_H, NODE_W, STATUS_TEXT, ago, briefsNotice, workLogLostNotice, unsyncedBriefs, bridgeSummary, displayName, memberLabel, memberStatus, personBoxes, repoName, bridgeBackend, checklistProgress, teamCanvasLayout, bridgeCoordination } from './teams-ui.mjs';
 
 // The teammates whose trees are drawn: everyone in the project but me, with their tree from the server (null
 // until they have one), plus the earlier shared tree when it is shown as a reference.
@@ -207,6 +207,7 @@ export function BridgePanel({ linked, view, onClose, Icon, onSend, onSort, onChe
   const presence = view.presence?.[project.id];
   const nameOf = (userId) => displayName(team.members.find((m) => m.userId === userId)?.name);
   const notice = briefsNotice(view, project.id);
+  const lostNotice = workLogLostNotice(view, project.id);
   const unsynced = unsyncedBriefs(view, project.id);
   return (
     <aside className="task-drawer team-bridge-panel" aria-label={`Team Bridge for ${team.name}`}>
@@ -292,6 +293,7 @@ export function BridgePanel({ linked, view, onClose, Icon, onSend, onSort, onChe
         <section>
           <h3>Active work</h3>
           {notice && <p className="team-muted team-stale" role="status">{notice}</p>}
+          {lostNotice && <div className="team-sync-problem" role="alert"><p>{lostNotice}</p></div>}
           {unsynced.length > 0 && (
             <div className="team-sync-problem" role="alert">
               {unsynced.map((b) => <p key={b.runId}><strong>Your brief “{b.title}” ({BRIEF_STATUS_TEXT[b.status] || b.status}) {b.sync === 'failed' ? 'has not synced' : 'is being sent'}.</strong> {b.sync === 'failed' ? `It is sent again automatically when the connection works.${b.error ? ` (${b.error})` : ''}` : ''}{b.outcome && ['completed', 'stopped', 'failed'].includes(b.status) ? ` Outcome: ${b.outcome}` : ''}</p>)}

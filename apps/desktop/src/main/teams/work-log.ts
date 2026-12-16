@@ -28,7 +28,30 @@ type Append = (projectId: string, opId: string, kind: WorkKind, info: Record<str
 
 const line = (text: unknown, max: number) => shortText([...String(text ?? "")].map((c) => (c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127 ? " " : c)).join(""), max);
 const SHORT_ID = /^[A-Za-z0-9_-]{1,80}$/;
+// The outbox keeps every critical entry (a finished, failed, blocked or stopped task or run, a review result, an
+// agent's status): they are never dropped for space. Running progress and workspace versions are coalesced (only the
+// newest per task and project matters) and are the only entries that may be dropped when the outbox is very full.
 const MAX_OUTBOX = 200;
+// A memory guard only, per account and project: far above what one computer can produce before it reaches the server
+// again (the server takes 600 critical entries a minute per member and project). Reaching it is never silent: the
+// entries given up are counted per project, reported through onLost and shown to the user (lostView).
+const MAX_CRITICAL = 20_000;
+const TERMINAL = new Set(["done", "unverified", "failed", "blocked", "stopped"]);
+// owner: the account (and backend) the entry was made under. It is only ever sent under that same account, so after a
+// sign-out or a switch to another account (or another backend) it waits until its own account signs in again.
+type Entry = { projectId: string; opId: string; kind: WorkKind; info: Record<string, unknown>; owner: string };
+// The same rule as the server (private.work_event_critical).
+export const isCritical = (e: Pick<Entry, "kind" | "info">): boolean =>
+  e.kind === "workspace.version" ? false : e.kind === "task.progress" ? TERMINAL.has(String(e.info.status ?? "")) : true;
+const lane = (e: Pick<Entry, "owner" | "projectId">) => `${e.owner}\n${e.projectId}`;
+const progressKey = (e: Entry) => (e.kind === "task.progress" && !isCritical(e) ? `${e.owner}|${e.projectId}|${String(e.info.runId)}|${String(e.info.taskId)}` : null);
+
+// The server did not store an entry now and says when to try again (rate limit). The entry stays in the outbox.
+export class WorkNotStored extends Error {
+  constructor(readonly retryAfterMs: number) {
+    super("The work entry was not stored yet (rate limit); it is sent again later.");
+  }
+}
 
 interface RunInfo { projectId: string; userId: string; title: string; tasks: Map<string, { title: string; status: TaskStatus; attempt: number }>; names: Map<string, string> }
 
@@ -37,6 +60,13 @@ export interface WorkLogPublisherDeps {
   append: Append;
   // A refusal that will never succeed (not a member, read-only, bad entry): the entry is dropped.
   permanent?: (error: unknown) => boolean;
+  // Where entries still waiting are kept, so a restart or a crash does not lose them.
+  file?: string;
+  // The signed-in account as "<backend host>|<user id>", or null while signed out. Entries are stamped with it and
+  // sent only under it. Left out (tests, one account), every entry belongs to the same owner.
+  owner?: () => string | null;
+  // Critical entries given up at the memory guard (MAX_CRITICAL): never silent.
+  onLost?: (projectId: string, count: number) => void;
   // At most this many entries a minute per project (default 60); more wait for the next minute, none is dropped.
   perMinute?: number;
   now?: () => number;
@@ -45,27 +75,112 @@ export interface WorkLogPublisherDeps {
 
 export class WorkLogPublisher {
   private runs = new Map<string, RunInfo>();
-  private outbox: { projectId: string; opId: string; kind: WorkKind; info: Record<string, unknown> }[] = [];
+  private outbox: Entry[] = [];
+  private failures = new Map<string, number>();
+  private blockedUntil = new Map<string, number>();
   private flushing: Promise<void> | null = null;
-  private retry: unknown = null;
-  private inFlight: { projectId: string; opId: string; kind: WorkKind; info: Record<string, unknown> } | null = null;
+  private retryAt = 0;
+  private inFlight: Entry | null = null;
+  private lost: Record<string, number> = {};
+  private savePending = false;
   private readonly gate: RateGate;
 
   constructor(private readonly deps: WorkLogPublisherDeps) {
     this.gate = new RateGate(deps.perMinute ?? 60, deps.now);
+    this.outbox = this.load();
+    if (this.outbox.length) queueMicrotask(() => void this.flush());
   }
 
   pending(): number {
     return this.outbox.length;
   }
 
+  // Critical entries given up at the memory guard, per shared project (kept on disk with the outbox).
+  lostView(): Record<string, number> {
+    return { ...this.lost };
+  }
+
+  private me(): string | null {
+    return this.deps.owner ? this.deps.owner() : "";
+  }
+
+  private now(): number {
+    return (this.deps.now ?? Date.now)();
+  }
+
+  private load(): Entry[] {
+    if (!this.deps.file) return [];
+    try {
+      const v = JSON.parse(fs.readFileSync(this.deps.file, "utf8")) as { outbox?: unknown; lost?: unknown };
+      if (v.lost && typeof v.lost === "object") for (const [k, n] of Object.entries(v.lost)) if (Number.isSafeInteger(n) && (n as number) > 0) this.lost[k] = n as number;
+      // An entry without its owner cannot be attributed to an account, so it is not sent under any.
+      return Array.isArray(v.outbox) ? (v.outbox as Entry[]).filter((e) => e && typeof e.opId === "string" && typeof e.projectId === "string" && typeof e.owner === "string" && KINDS.includes(e.kind) && e.info && typeof e.info === "object") : [];
+    } catch {
+      return [];
+    }
+  }
+
+  // Many entries queued in one go are written once (the write happens before anything else runs).
+  private saveSoon(): void {
+    if (this.savePending || !this.deps.file) return;
+    this.savePending = true;
+    queueMicrotask(() => { this.savePending = false; this.save(); });
+  }
+
+  private save(): void {
+    if (!this.deps.file) return;
+    try {
+      fs.mkdirSync(path.dirname(this.deps.file), { recursive: true });
+      const tmp = `${this.deps.file}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ outbox: this.outbox, lost: this.lost }));
+      fs.renameSync(tmp, this.deps.file);
+    } catch { /* the entries are still in memory and are sent from there */ }
+  }
+
   private queue(projectId: string, opId: string, kind: WorkKind, info: Record<string, unknown>): void {
-    if (this.outbox.some((e) => e.opId === opId)) return;
-    // Only the newest workspace version matters: an older one still waiting is replaced.
-    if (kind === "workspace.version") this.outbox = this.outbox.filter((e) => e === this.inFlight || !(e.kind === kind && e.projectId === projectId));
-    this.outbox.push({ projectId, opId, kind, info });
-    if (this.outbox.length > MAX_OUTBOX) this.outbox.splice(0, this.outbox.length - MAX_OUTBOX);
+    const owner = this.me();
+    // Signed out: there is no account to attribute the entry to (a shared project's run needs one anyway).
+    if (owner === null) return;
+    if (this.outbox.some((e) => e.opId === opId && e.owner === owner)) return;
+    const entry: Entry = { projectId, opId, kind, info, owner };
+    // Only the newest workspace version and the newest running progress of a task matter: an older one still
+    // waiting is replaced (never the one being sent, and never another account's).
+    if (kind === "workspace.version") this.outbox = this.outbox.filter((e) => e === this.inFlight || !(e.kind === kind && e.projectId === projectId && e.owner === owner));
+    const key = progressKey(entry);
+    if (key) this.outbox = this.outbox.filter((e) => e === this.inFlight || e.owner !== owner || progressKey(e) !== key);
+    this.outbox.push(entry);
+    this.trim();
+    this.saveSoon();
     void this.flush();
+  }
+
+  // Over the bound: drop the oldest running progress and versions first. Critical entries are kept.
+  private trim(): void {
+    let over = this.outbox.length - MAX_OUTBOX;
+    if (over <= 0) return;
+    this.outbox = this.outbox.filter((e) => {
+      if (over > 0 && e !== this.inFlight && !isCritical(e)) { over -= 1; return false; }
+      return true;
+    });
+    // The memory guard is per account and project, so one busy project never pushes out another's entries.
+    if (this.outbox.length <= MAX_CRITICAL) return;
+    const critical = new Map<string, number>();
+    for (const e of this.outbox) if (isCritical(e)) critical.set(lane(e), (critical.get(lane(e)) ?? 0) + 1);
+    for (const [l, n] of critical) {
+      if (n <= MAX_CRITICAL) continue;
+      let drop = n - MAX_CRITICAL;
+      let projectId = "";
+      this.outbox = this.outbox.filter((e) => {
+        if (drop > 0 && e !== this.inFlight && lane(e) === l && isCritical(e)) { drop -= 1; projectId = e.projectId; return false; }
+        return true;
+      });
+      const given = n - MAX_CRITICAL - drop;
+      if (given > 0) {
+        this.lost[projectId] = (this.lost[projectId] ?? 0) + given;
+        this.save();
+        this.deps.onLost?.(projectId, given);
+      }
+    }
   }
 
   private progress(run: RunInfo, runId: string, taskId: string): void {
@@ -138,28 +253,66 @@ export class WorkLogPublisher {
     this.queue(projectId, stableId(userId, projectId, "workspace.version", version), "workspace.version", { version, files: Math.max(0, files | 0) });
   }
 
-  // Sends what is waiting, in order; stops at the first entry that cannot be sent now (tried again later).
+  private later(ms: number): void {
+    const at = this.now() + Math.max(0, ms);
+    // One timer is enough when one is already due sooner.
+    if (this.retryAt && this.retryAt <= at) return;
+    this.retryAt = at;
+    (this.deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms)))(() => {
+      if (this.retryAt === at) this.retryAt = 0;
+      void this.flush();
+    }, Math.max(0, ms));
+  }
+
+  // Sends what is waiting. Entries are sent in order per account and project ("lane"); a lane that must wait (the
+  // server's wait, this computer's own limit, or a growing pause after a failure) does not hold up other projects.
+  // Only the signed-in account's entries are sent; others wait for their own account. Retries are scheduled here,
+  // so nothing waits for the next event.
   flush(): Promise<void> {
     if (this.flushing) return this.flushing;
     this.flushing = (async () => {
-      while (this.outbox.length) {
-        const e = this.outbox[0]!;
-        const wait = this.gate.wait(e.projectId);
-        if (wait > 0) {
-          // Over the bound: try again when the oldest send of the last minute has left the window.
-          if (!this.retry) this.retry = (this.deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms)))(() => { this.retry = null; void this.flush(); }, wait);
+      for (;;) {
+        const me = this.me();
+        const now = this.now();
+        let wake = Infinity;
+        let next: Entry | null = null;
+        const passed = new Set<string>();
+        for (const e of this.outbox) {
+          const l = lane(e);
+          if (passed.has(l)) continue;
+          passed.add(l);
+          if (e.owner !== me) continue;
+          const wait = Math.max((this.blockedUntil.get(l) ?? 0) - now, this.gate.wait(e.projectId));
+          if (wait > 0) { wake = Math.min(wake, wait); continue; }
+          next = e;
+          break;
+        }
+        if (!next) {
+          if (wake !== Infinity) this.later(wake);
+          // Entries of another account wait for it; checked again now and then (nothing is sent meanwhile).
+          else if (this.outbox.length && this.deps.owner) this.later(30_000);
           return;
         }
+        const e = next;
+        const l = lane(e);
         this.gate.pass(e.projectId);
         this.inFlight = e;
         try {
           await this.deps.append(e.projectId, e.opId, e.kind, e.info);
+          this.failures.delete(l);
+          this.blockedUntil.delete(l);
         } catch (error) {
-          if (!this.deps.permanent?.(error)) return;
+          if (!this.deps.permanent?.(error)) {
+            const n = (this.failures.get(l) ?? 0) + 1;
+            this.failures.set(l, n);
+            this.blockedUntil.set(l, this.now() + (error instanceof WorkNotStored ? error.retryAfterMs : Math.min(60_000, 2_000 * 2 ** Math.min(5, n - 1))));
+            continue;
+          }
         } finally {
           this.inFlight = null;
         }
         this.outbox = this.outbox.filter((x) => x !== e);
+        this.save();
       }
     })().finally(() => {
       this.flushing = null;
