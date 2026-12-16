@@ -1029,3 +1029,26 @@ it("keeps an automatic Codex-only continuation on Codex after a usage failure", 
     expect(emitted.at(-1)?.[1]).toMatchObject({type:"failed",reason:"usage_limit"});
   } finally { sharedLimits.record("codex",[]); }
 });
+
+// The planning model is chosen by what the work is, not by its words: when the answering model decides a request
+// needs a plan, the planner is never a light model, however the request is worded.
+describe("planning model for work the rules do not recognise", () => {
+  for (const team of [false, true]) it(`a plan asked for by the answering model is never made by a light model${team ? " (with an agent team)" : ""}`, async () => {
+    const asked: { model: string; plan: boolean }[] = [];
+    const models = ["claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.2-sol", "gpt-6-luna"];
+    const off = (id: string) => ({ id, status: async () => ({ provider: id, installed: false, subscription: false, models: [], limits: [] }), chat: () => { throw Error("No subscription tool available"); } });
+    const builtIn = { id: "conn_orqestraai", status: async () => ({ provider: "conn_orqestraai", name: "Orqestra AI", installed: true, signedIn: true, subscription: true, billing: "orqestra", models: models.map((id) => ({ id, abilities: ["pdf", "vision"], efforts: ["medium"] })), limits: [], problem: null }), chat: (r: { model: string; planMode?: boolean }) => {
+      asked.push({ model: r.model, plan: Boolean(r.planMode) });
+      return { events: (async function* () { yield { type: "completed", text: r.planMode ? "Plan." : "<orqestra-plan-needed/>", usage: null, limits: [] }; })(), stop() {} };
+    } };
+    const connections = { adapter: (id: string) => (id === builtIn.id ? builtIn : null), statuses: async () => [await builtIn.status()] };
+    const { ChatService } = await import("./chat-service.js");
+    const service = new ChatService({ claude: off("claude"), codex: off("codex"), connections } as never, () => "/tmp");
+    await service.providers(true);
+    // Words the rules give no weight to: no product, no build verb they know.
+    await new Promise<void>((resolve) => service.start({ ...valid, provider: "conn_orqestraai", model: "auto", text: "Fixa något fint till föreningen", ...(team ? { team: [{ name: "Manager", role: "Manager", ready: true }, { name: "Builder", role: "Builder", ready: true, tool: "conn_orqestraai" }] } : {}) }, (_id, e) => { if (e.type === "completed" || e.type === "failed") resolve(); }));
+    const planner = asked.find((a) => a.plan);
+    expect(planner).toBeDefined();
+    expect(planner!.model).not.toMatch(/haiku|luna/);
+  });
+});

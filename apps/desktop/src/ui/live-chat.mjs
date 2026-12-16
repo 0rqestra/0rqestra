@@ -589,6 +589,8 @@ export function teamAgents(graph, statuses = []) {
     return {
       id: n.id, name: String(n.name).slice(0, 48), role: n.role, priority: Number(n.priority) || 0,
       tool: n.agent.tool, ...(isConnectionId(n.agent.tool) && n.provider ? { toolName: String(n.provider).slice(0, 48) } : {}), model: n.agent.model ?? null, effort: n.agent.effort ?? null, ...(models.length ? { models } : {}), ...skillRefs(n, graph),
+      // The person's own agent with a model they chose: the run keeps that model (runner.ts modelPinned).
+      ...(n.agent.model && n.agent.model !== 'auto' && n.agent.model !== 'default' && !madeByApp(n) ? { modelPinned: true } : {}),
       ...(backups.length ? { backups, backupMode: n.backupMode === 'ask' ? 'ask' : 'auto' } : {}),
       ...specialistFields(n),
       ...(known && !ready.has(n.agent.tool) ? { ready: false } : {}),

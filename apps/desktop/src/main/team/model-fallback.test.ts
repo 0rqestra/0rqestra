@@ -36,14 +36,14 @@ beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-fallback-"))
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 const plan = () => parsePlan({ goal: "Site", tasks: [{ id: "t1", title: "Build the page", role: "Builder", goal: "Write index.html.", dependsOn: [], deliverables: ["index.html"] }] }, ["Builder", "Code Reviewer"]);
-const toolModels = { conn_orqestraai: [{ id: "kimi-k2.6", efforts: [] }, { id: "claude-sonnet-4-6", efforts: [] }, { id: "gpt-5.5", efforts: [] }] };
+const toolModels = { conn_orqestraai: [{ id: "kimi-k2.6", efforts: [] }, { id: "claude-opus-5-5", efforts: [] }, { id: "claude-fable-5-2", efforts: [] }, { id: "claude-sonnet-4-6", efforts: [] }, { id: "gpt-5.5", efforts: [] }] };
 const unused = () => { throw new Error("not used"); };
 
-async function run(broken: string[]) {
+async function run(broken: string[], pinned = false) {
   const gateway = new Gateway(new Set(broken));
   const events: TeamEvent[] = [];
   const agents = parseAgents([
-    { id: "b", name: "Ängsdesigner", role: "Builder", priority: 1, tool: "conn_orqestraai", model: "kimi-k2.6", effort: null },
+    { id: "b", name: "Ängsdesigner", role: "Builder", priority: 1, tool: "conn_orqestraai", model: "kimi-k2.6", effort: null, ...(pinned ? { modelPinned: true } : {}) },
     { id: "r", name: "Reviewer", role: "Code Reviewer", priority: 1, tool: "conn_orqestraai", model: "gpt-5.5", effort: null },
   ]);
   const adapters = { claude: { status: unused, chat: unused } as unknown as ProviderAdapter, codex: { status: unused, chat: unused } as unknown as ProviderAdapter, connections: { adapter: () => gateway, statuses: async () => [] } };
@@ -60,6 +60,20 @@ describe("a failing model on a multi-model connection", () => {
     expect(work.slice(1).every((m) => m !== "kimi-k2.6")).toBe(true);
     expect(finished.status).toBe("done");
     expect(finished.summary).toContain("continued on");
+  });
+
+  it("never switches to a frontier model or a dearer class than the one that failed", async () => {
+    const { gateway } = await run(["kimi-k2.6"]);
+    const retries = gateway.asked.filter((a) => !a.review).slice(1).map((a) => a.model);
+    expect(retries).not.toContain("claude-fable-5-2");
+    expect(retries).not.toContain("claude-opus-5-5");
+  });
+
+  it("keeps a model the person chose for their own agent, and says how to change it", async () => {
+    const { gateway, finished } = await run(["kimi-k2.6"], true);
+    expect(gateway.asked.filter((a) => !a.review).every((a) => a.model === "kimi-k2.6")).toBe(true);
+    expect(finished.status).not.toBe("done");
+    expect(finished.summary).toContain("the model you chose for Ängsdesigner");
   });
 
   it("keeps a model that works", async () => {

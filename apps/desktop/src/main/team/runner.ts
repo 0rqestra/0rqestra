@@ -70,6 +70,8 @@ export interface TeamAgent extends AgentRef {
   // Phase 3 (assignment.ts): capabilities it declares beyond its role's, and its permissions (replacing the role's).
   capabilities?: string[];
   permissions?: string[];
+  // The person chose this model for their own agent: the run never swaps it for another on its own.
+  modelPinned?: boolean;
 }
 
 export type TaskStatus = "waiting" | "queued" | "working" | "waiting_context" | "reviewing" | "done" | "unverified" | "failed" | "blocked" | "stopped";
@@ -932,7 +934,8 @@ The user answered: ${q.answer}`);
     }
     // A model on a multi-model connection that failed with a provider error in this run is not asked again: the agent
     // continues on another family's model on the same connection, so one model's outage does not fail the run.
-    if (isConnectionId(agent.tool) && model && this.brokenModels.has(`${agent.tool}:${model}`)) {
+    // A model the person chose for their own agent is kept: the failure is reported with a way out instead.
+    if (isConnectionId(agent.tool) && model && this.brokenModels.has(`${agent.tool}:${model}`) && !(agent.modelPinned && model === agent.model)) {
       const swap = this.replacementModel(agent.tool, model, planTask, meta.kind, meta.attempt);
       if (swap) {
         this.notices.push(`${model} could not answer for ${agent.name}; ${agent.name} continued on ${swap.model}.`);
@@ -1014,7 +1017,11 @@ The user answered: ${q.answer}`);
     output(true, last?.type === "failed" ? last.message : last?.type === "completed" ? undefined : this.stopped || last?.type === "cancelled" ? "Stopped." : "No answer.");
     if (this.stopped || last?.type === "cancelled") throw new Stopped();
     // An expired sign-in while working is a sign-in problem (signed_out), not a vague provider error (auth-failure.ts).
-    if (last?.type === "failed" && model && isConnectionId(agent.tool) && (last.reason === "provider_error" || last.reason === "crashed") && !CONCURRENCY_ERROR.test(last.message ?? "")) this.brokenModels.add(`${agent.tool}:${model}`);
+    if (last?.type === "failed" && model && isConnectionId(agent.tool) && (last.reason === "provider_error" || last.reason === "crashed") && !CONCURRENCY_ERROR.test(last.message ?? "")) {
+      const key = `${agent.tool}:${model}`;
+      if (agent.modelPinned && model === agent.model && !this.brokenModels.has(key)) this.notices.push(`${model}, the model you chose for ${agent.name}, could not answer. Choose another model for ${agent.name}, or set it to Auto so Orqestra can switch by itself.`);
+      this.brokenModels.add(key);
+    }
     if (last?.type === "failed") { const f = asSignInProblem(last, agent.tool); throw new ProviderFailure(`${agent.name}: ${f.message}`, f.reason, agent.tool, agent.id, agent.name, model, f.resetsAt ?? null, f.limitModel); }
     if (last?.type !== "completed") throw new Error(`${agent.name} gave no answer.`);
     return last.text;
@@ -1026,8 +1033,12 @@ The user answered: ${q.answer}`);
     const broken = new Set([...this.brokenModels].filter((k) => k.startsWith(`${tool}:`)).map((k) => k.slice(tool.length + 1)));
     const families = new Set([...broken].map(upstreamFamily));
     const open = (this.o.toolModels?.[tool] ?? []).filter((m) => m.id !== "auto" && m.id !== "default" && !broken.has(m.id) && this.allowed(tool, m.id) && !EXPLICIT_ONLY.has(m.id) && !FRONTIER_ONLY.has(m.id));
-    const other = open.filter((m) => !families.has(upstreamFamily(m.id)));
-    const choices = other.length ? other : open;
+    // Never a dearer class than the model that failed when a model of its class or lighter is offered (the run's
+    // budget and the server's run cap still apply to every call).
+    const rank = { light: 0, standard: 1, strong: 2 } as const;
+    const atMost = (list: ToolModel[]) => { const fit = list.filter((m) => rank[modelTier(m.id)] <= rank[modelTier(failed)]); return fit.length ? fit : list; };
+    const other = atMost(open.filter((m) => !families.has(upstreamFamily(m.id))));
+    const choices = other.length ? other : atMost(open);
     if (!choices.length) return null;
     const need = task ? routingNeed("automatic", task, kind, Math.max(0, attempt - 1)) : modelTier(failed);
     const routed = routeModel(need, choices, this.o.router, task ? { surface: "team", text: [task.title, task.goal, ...task.deliverables].join("\n"), role: task.role } : undefined, tool);

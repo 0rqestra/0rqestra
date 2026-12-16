@@ -305,6 +305,14 @@ export function assessTask(task: RoutingTask): RouteAssessment {
   return { need, taskType, score, requiredQuality, reasons, certainty: certaintyOf(task, score, reasons), complexity: complexityOf(score) };
 }
 
+// An assessment raised to at least a score (never lowered): for work that is known to be substantial whatever its words
+// say, such as planning a build the answering model itself decided needs a plan.
+export function atLeast(a: RouteAssessment, score: number, reason: string): RouteAssessment {
+  if (a.score >= score) return a;
+  const need: RoutingNeed = score <= 0 ? "light" : score >= 2 ? "strong" : "standard";
+  return { ...a, score, need, requiredQuality: Math.max(a.requiredQuality, qualityForScore(score)), reasons: [...a.reasons, reason], complexity: Math.max(a.complexity ?? 1, complexityOf(score)) };
+}
+
 // Sentences, questions and instructions in a request.
 const parts = (text: string) => text.split(/[.?!;]+(?:\s|$)|\n+/).filter((part) => part.trim().split(/\s+/).length >= 3).length;
 const complexityOf = (score: number) => Math.max(1, Math.min(5, Math.round(score) + 1));

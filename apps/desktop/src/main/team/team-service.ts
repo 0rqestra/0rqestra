@@ -71,7 +71,7 @@ export function parseAgents(value: unknown): TeamAgent[] {
     // replaces the role's); unknown words are dropped.
     const capabilities = Array.isArray(a.capabilities) ? [...new Set(a.capabilities.filter(isCapability))] : [];
     const permissions = Array.isArray(a.permissions) ? [...new Set(a.permissions.filter(isPermission))] : null;
-    return { id: a.id, name: a.name.trim(), role: a.role, priority: a.priority as number, tool: a.tool as ToolId, ...(toolName ? { toolName } : {}), model: model as string | null, effort: effort as string | null, ...(models.length ? { models } : {}), ...refs, ...(skills.length ? { skills } : {}), ...(instructions ? { instructions } : {}), ...(backups.length ? { backups, backupMode } : {}), ...(a.ready === false ? { ready: false } : {}), ...(capabilities.length ? { capabilities } : {}), ...(permissions ? { permissions } : {}) };
+    return { id: a.id, name: a.name.trim(), role: a.role, priority: a.priority as number, tool: a.tool as ToolId, ...(toolName ? { toolName } : {}), model: model as string | null, effort: effort as string | null, ...(models.length ? { models } : {}), ...refs, ...(skills.length ? { skills } : {}), ...(instructions ? { instructions } : {}), ...(backups.length ? { backups, backupMode } : {}), ...(a.ready === false ? { ready: false } : {}), ...(capabilities.length ? { capabilities } : {}), ...(permissions ? { permissions } : {}), ...(a.modelPinned === true && model ? { modelPinned: true } : {}) };
   });
 }
 
