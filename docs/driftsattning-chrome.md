@@ -234,8 +234,49 @@ Om något villkor inte kan uppfyllas, till exempel om Stripe ska gå över till 
 en egen backend.
 
 
-Kommandona körs av Philip på sin dator. Claude Code ger dem färdiga, eftersom molnsessionen inte har SSH till
-dropleten. Din del i Chrome:
+Kommandona körs av Philip på sin dator, från repots rot på main, eftersom molnsessionen inte har SSH till dropleten.
+`<D>` är huvuddomänen.
+
+1. Bygg paketet med webbappen. Inga nycklar ingår.
+
+   ```bash
+   bash apps/web/deploy/bundle.sh
+   ```
+
+2. Kopiera paketet och packa upp det:
+
+   ```bash
+   scp orqestra-web.tar.gz root@201.79.3.175:/root/ && ssh root@201.79.3.175 'rm -rf /root/orqestra-web && mkdir /root/orqestra-web && tar -xzf /root/orqestra-web.tar.gz -C /root/orqestra-web'
+   ```
+
+3. Uppdatera webbappen och installera staging:
+   - Den första körningen frågar efter den publika nyckeln och lösenorden för betan.
+   - Staging får samma publika inställningar, se [staging.md](staging.md).
+
+   ```bash
+   ssh -t root@201.79.3.175 'bash /root/orqestra-web/deploy/install.sh && bash /root/orqestra-web/deploy/install.sh --staging'
+   ```
+
+4. Origin-certifikatet från del C. Klistra in certifikatet och nyckeln direkt i terminalen, inte i chatten:
+
+   ```bash
+   ssh -t root@201.79.3.175 'install -d -m 700 /etc/orqestra-web && cat > /etc/orqestra-web/origin.pem && cat > /etc/orqestra-web/origin.key && chmod 600 /etc/orqestra-web/origin.*'
+   ```
+
+   Klistra in certifikatet och tryck Ctrl-D. Klistra sedan in nyckeln och tryck Ctrl-D.
+5. Domänen. Kontrollera först, och kör sedan:
+
+   ```bash
+   ssh root@201.79.3.175 'bash /root/orqestra-web/deploy/domain.sh <D> --check && bash /root/orqestra-web/deploy/domain.sh <D>'
+   ```
+
+   Skriptet gör följande:
+   - Hemsidan, `app.`, `admin.` och `staging.` svarar bara på trafik som kommer via Cloudflare. Ett direktanrop mot
+     IP-adressen får inget svar, så ingen kan gå runt Access.
+   - `app.`, `admin.` och `staging.` kräver dessutom betans lösenord.
+   - Den gamla sslip.io-adressen och Live-servern lämnas orörda.
+
+Din del i Chrome:
 
 1. När Philip säger att installationen är klar öppnar du:
    - `https://<D>` (hemsidan, `apps/web/site`);

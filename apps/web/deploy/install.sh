@@ -5,6 +5,9 @@
 #   bash deploy/install.sh --check      only checks that the droplet has room (changes nothing)
 #   bash deploy/install.sh              installs or updates, keeping the previous version for --rollback
 #   bash deploy/install.sh --rollback   goes back to the previous version
+#   bash deploy/install.sh --staging    installs or updates private staging instead (docs/staging.md): its own folder,
+#                                       settings and port (8792); domain.sh serves it on staging.<domain>
+#   bash deploy/install.sh --staging --rollback
 #
 # Asks for the publishable key and the two passwords the first time only; nothing secret is written to the screen,
 # the logs or this folder. Port 8790 on 127.0.0.1; Caddy in front gives HTTPS and the passwords.
@@ -14,6 +17,17 @@ target=/opt/orqestra-web
 envfile=/etc/orqestra-web/env
 caddyfile=/etc/caddy/orqestra-web.caddy
 host="${ORQESTRA_WEB_HOST:-web.201-79-3-175.sslip.io}"
+service=orqestra-web
+port=8790
+staging=no
+if [ "${1:-}" = "--staging" ]; then
+  shift
+  staging=yes
+  target=/opt/orqestra-web-staging
+  envfile=/etc/orqestra-web/staging.env
+  service=orqestra-web-staging
+  port=8792
+fi
 say() { printf '\n== %s\n' "$*"; }
 fail() { printf 'STOPPED: %s\n' "$*" >&2; exit 1; }
 
@@ -29,8 +43,8 @@ check() {
   echo "free memory: ${mem} MB (needs 200), free disk: ${disk} MB (needs 1024), load: $(cut -d' ' -f1-3 /proc/loadavg)"
   [ "$mem" -ge 200 ] || fail "not enough free memory"
   [ "$disk" -ge 1024 ] || fail "not enough free disk"
-  if ss -ltn 2>/dev/null | awk '{print $4}' | grep -q ':8790$' && ! systemctl is-active --quiet orqestra-web; then
-    fail "port 8790 is used by something else"
+  if ss -ltn 2>/dev/null | awk '{print $4}' | grep -q ":$port\$" && ! systemctl is-active --quiet "$service"; then
+    fail "port $port is used by something else"
   fi
   echo "ok"
 }
@@ -39,21 +53,21 @@ rollback() {
   [ -d "$target.prev" ] || fail "there is no previous version"
   say "Going back to the previous version"
   rm -rf "$target.failed" && mv "$target" "$target.failed" && mv "$target.prev" "$target"
-  systemctl restart orqestra-web
+  systemctl restart "$service"
   health
 }
 
 health() {
   say "Checking that it answers"
   for _ in $(seq 1 20); do
-    if curl -fsS -o /dev/null http://127.0.0.1:8790/ 2>/dev/null && curl -fsS http://127.0.0.1:8790/app/config.js 2>/dev/null | grep -q supabaseUrl; then
-      echo "ok: http://127.0.0.1:8790 answers"
+    if curl -fsS -o /dev/null "http://127.0.0.1:$port/" 2>/dev/null && curl -fsS "http://127.0.0.1:$port/app/config.js" 2>/dev/null | grep -q supabaseUrl; then
+      echo "ok: http://127.0.0.1:$port answers"
       return 0
     fi
     sleep 1
   done
-  journalctl -u orqestra-web -n 30 --no-pager || true
-  fail "the web app does not answer; run: bash deploy/install.sh --rollback"
+  journalctl -u "$service" -n 30 --no-pager || true
+  fail "the web app does not answer; run: bash deploy/install.sh $([ "$staging" = yes ] && echo "--staging ")--rollback"
 }
 
 case "${1:-}" in
@@ -76,7 +90,13 @@ echo "installed in $target"
 
 say "Settings ($envfile)"
 mkdir -p /etc/orqestra-web
-if [ ! -f "$envfile" ]; then
+if [ ! -f "$envfile" ] && [ "$staging" = yes ] && [ -f /etc/orqestra-web/env ]; then
+  # Staging uses Commercial for now, with only test accounts (docs/staging.md): the same public settings.
+  umask 077
+  grep -E '^ORQESTRA_SUPABASE_(URL|PUBLISHABLE_KEY)=' /etc/orqestra-web/env > "$envfile"
+  echo 'ORQESTRA_WEB_ADMIN=0' >> "$envfile"
+  echo "written from the web app's settings (Commercial, test accounts only)"
+elif [ ! -f "$envfile" ]; then
   read -rsp "Commercial's publishable key (sb_publishable_…): " key; echo
   case "$key" in sb_publishable_*) ;; *) fail "that is not a publishable key" ;; esac
   umask 077
@@ -89,7 +109,9 @@ fi
 chmod 600 "$envfile"
 
 say "Caddy ($caddyfile)"
-if [ ! -f "$caddyfile" ]; then
+if [ "$staging" = yes ]; then
+  echo "staging is served by deploy/domain.sh on staging.<domain>"
+elif [ ! -f "$caddyfile" ]; then
   hashes=""
   for name in philip edwin; do
     read -rsp "Password for $name: " pw; echo
@@ -107,13 +129,18 @@ if [ ! -f "$caddyfile" ]; then
 else
   echo "kept as it is"
 fi
-caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null || fail "caddy validate failed; nothing reloaded"
-systemctl reload caddy
+if [ "$staging" = no ]; then
+  caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null || fail "caddy validate failed; nothing reloaded"
+  systemctl reload caddy
+fi
 
 say "Service"
-cp "$here/deploy/orqestra-web.service" /etc/systemd/system/orqestra-web.service
+cp "$here/deploy/$service.service" "/etc/systemd/system/$service.service"
 systemctl daemon-reload
-systemctl enable orqestra-web >/dev/null 2>&1
-systemctl restart orqestra-web
+systemctl enable "$service" >/dev/null 2>&1
+systemctl restart "$service"
+# The admin panel (domain.sh) runs from the same files: it gets the new version too.
+if [ "$staging" = no ] && systemctl is-enabled --quiet orqestra-web-admin 2>/dev/null; then systemctl restart orqestra-web-admin; fi
 health
+[ "$staging" = yes ] && { say "Done: staging on 127.0.0.1:$port (https://staging.<domain> once deploy/domain.sh has run)"; exit 0; }
 say "Done: https://$host (the browser asks for the password; /app/ is the app, /admin/ only with ORQESTRA_WEB_ADMIN=1 in $envfile)"
