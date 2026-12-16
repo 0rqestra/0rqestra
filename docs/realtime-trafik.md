@@ -87,6 +87,29 @@ Tester: `traffic-guard.pg.test.ts` har 8 fall mot riktig PostgreSQL 16. De visar
 
 En känd begränsning: när servern ger `rate_limited` rullas transaktionen tillbaka. Därför räknas just den stoppade kritiska posten inte i `private.traffic_counts`. Den syns i stället i Supabases API-loggar som fel 400 med `rate_limited`.
 
+## Samordning med förslaget 20261216090000
+
+Edwins förslag `supabase/proposed/20261216090000_stop_workspace_log_loop.sql` skrevs före trafikskyddet och skriver om
+samma funktioner. Körs det efter skyddet försvinner skyddet. Det ersätts av
+`supabase/proposed/20261218100000_work_log_cleanup.sql`, och den gamla filen ligger kvar oförändrad som historik.
+
+| Förslagets punkt | Beslut | Varför |
+|---|---|---|
+| `workspace_changed` bara för filer, `work_changed` högst var 5:e sekund för loggposter | Inte med nu | Ingen klient på main lyssnar på `work_changed`, så alla appar skulle se arbetsloggen först vid nästa avläsning. En throttling som bara släpper den första signalen i fönstret gör också att den sista posten väntar. Skyddet stoppar redan slingan och har ett tak på 120 broadcasts per projekt och minut. Kan tas upp i två steg: först en klient som lyssnar, sedan servern med en avslutande signal |
+| Högst 30 loggposter per minut, svaret `ok: true` | Nej | Tyst förlust. Skyddet svarar `stored: false` med `retry_after_ms` för löpande förlopp (120 per minut) och felet `rate_limited` för kritiska poster (600 per minut), så att ingenting försvinner utan att klienten vet det |
+| En `workspace.version` per användare och 60 sekunder | Täcks | Skyddet har 15 sekunder och svarar `stored: false`, så klienten skickar sin senaste version igen |
+| Rensning efter 7 dagar | Med, men bara för poster som får försvinna | `workspace.version` och löpande `task.progress`. Filposter och kritiska poster (avslutade uppgifter, granskningar, agentstatus) sparas som förut i 30 dagar |
+
+Det nya förslaget är skyddets `private.append_workspace_event` ordagrant, med ett villkor tillagt i rensningen.
+Det är provat lokalt på PostgreSQL 16 ovanpå alla migreringar i Commercials ordning: rensningen
+(`supabase/tests/local/work-log-cleanup.local.mjs`, 6/6) och alla 97 PostgreSQL-tester med förslaget pålagt
+(`PG_PROPOSED=20261218100000_work_log_cleanup.sql`). Det är inte kört i någon databas.
+
+`tools/traffic-guard/guard.test.mjs` körs i CI och läser varje SQL-fil i `migrations/`, `deploy/` och `proposed/`.
+Den fäller bygget om en fil definierar om `append_work_event`, `append_workspace_event` eller
+`announce_member_tree_change` utan skyddets delar, gör det med en tidsstämpel före skyddet, ändrar skyddets
+hjälpfunktioner, eller om det gamla förslaget flyttas ut ur `proposed/`.
+
 ## Kvar
 
 Klienter som redan är installerade och har den gamla koden fortsätter att anropa servern tills de uppdateras eller stängs. När migreringen har körts blir anropen nästan gratis: inga broadcasts och ingen ny post.
