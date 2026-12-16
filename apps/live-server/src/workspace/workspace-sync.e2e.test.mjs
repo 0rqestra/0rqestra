@@ -415,7 +415,10 @@ describe("Phase 4 work log and automatic propagation (managed workspace)", () =>
     await bob.service.catchUpWorkLog(project.id);
     const log = bob.service.view().workLog[project.id];
     const kinds = log.entries.map((e) => `${e.kind}:${e.info.action ?? e.info.status ?? e.info.version}`);
-    expect(kinds).toEqual(expect.arrayContaining(["agent.activity:run_started", "agent.activity:task_started", "task.progress:working", "review.status:in_review", "review.status:approved", "agent.activity:task_done", "task.progress:done", "workspace.version:7"]));
+    expect(kinds).toEqual(expect.arrayContaining(["agent.activity:run_started", "agent.activity:task_started", "review.status:in_review", "review.status:approved", "agent.activity:task_done", "task.progress:done", "workspace.version:7"]));
+    // Running progress is coalesced in the outbox (only the newest unsent one is kept), so depending on timing either
+    // "working" or "reviewing" reaches the server, but always at least one of them, and "done" always does.
+    expect(kinds.filter((k) => k === "task.progress:working" || k === "task.progress:reviewing").length).toBeGreaterThanOrEqual(1);
     expect(log.versions[supa.users.get("ann@example.test")]).toBe(7);
     // Reading again (a duplicate "workspace_changed", or a rejoin) changes nothing.
     const n = log.entries.length;
