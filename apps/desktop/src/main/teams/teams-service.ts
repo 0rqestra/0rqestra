@@ -15,7 +15,7 @@ import { teamNowText } from "./team-now";
 import { pathsOverlap } from "./reservations";
 import { checkEndpoint, RemoteMirror, RemoteWorkspaceClient, type SyncBackend, type SyncReport } from "../workspace/remote-workspace";
 import { WorkspaceSync, WorkspaceSyncController, type CycleReport, type SyncStatus } from "../workspace/workspace-sync";
-import { WorkLogReader, type WorkKind, type WorkLogView } from "./work-log";
+import { WorkLogReader, WorkNotStored, type WorkKind, type WorkLogView } from "./work-log";
 import { cleanupOrphans, ManagedWorkspaceClient, type ManagedCalls, type ManagedUsage } from "../workspace/managed-workspace";
 import { JoinStore, joinView, needsGithub, type JoinRecord, type JoinView } from "./project-join";
 import { prepareCheckout, updateFromOrigin, type CloneProgress, type GitSpawner, type SyncResult } from "./shared-checkout";
@@ -1502,6 +1502,10 @@ export class TeamsService {
     if (this.session) {
       await this.load();
       this.resumeJoins("sign_in");
+      // The safety net also reads each shared project's work log: the server caps announcements per minute, so an
+      // entry whose announcement was not sent still reaches teammates here, at the latest.
+      const log = this.workLog;
+      if (log) for (const team of this.teams) for (const project of team.projects) void log.catchUp(project.id).catch(() => undefined);
     } else await this.checkServer();
     return this.changed();
   }
@@ -2335,7 +2339,16 @@ export class TeamsService {
 
   // Records one entry of this computer's work in the shared project's log (work-log.ts).
   async appendWorkEvent(projectId: string, opId: string, kind: WorkKind, info: Record<string, unknown>): Promise<void> {
-    await this.call((api, token) => api.rpc(token, "append_work_event", { p_project_id: projectId, p_op_id: opId, p_kind: kind, p_info: info }));
+    let answer: { stored?: boolean; throttled?: boolean; retry_after_ms?: number } | null;
+    try {
+      answer = await this.call((api, token) => api.rpc<{ stored?: boolean; throttled?: boolean; retry_after_ms?: number } | null>(token, "append_work_event", { p_project_id: projectId, p_op_id: opId, p_kind: kind, p_info: info }));
+    } catch (error) {
+      // A critical entry over the server's cap: kept and sent again when the minute turns.
+      if (/rate_limited/.test(error instanceof Error ? error.message : "")) throw new WorkNotStored(60_000 - (this.now() % 60_000) + 1_000);
+      throw error;
+    }
+    // The server answered but did not store it (traffic guard): the entry stays in the outbox and is sent again.
+    if (answer && answer.stored === false) throw new WorkNotStored(Math.max(1_000, Math.min(120_000, Number(answer.retry_after_ms) || 15_000)));
   }
 
   // Owner: ends (or gives back) one member's access to the workspace; they stay in the project.

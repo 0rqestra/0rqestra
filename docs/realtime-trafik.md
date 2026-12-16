@@ -52,13 +52,30 @@ Migreringen `supabase/migrations/20261217100000_traffic_guard.sql` stoppar även
 | Skydd | Gräns | Vad klienten märker |
 |---|---|---|
 | `workspace.version` skickar ingen broadcast | – | Inget. Ingen behöver hämta filer för att någon annan nått en version. Detta bryter slingan från december även i gamla klienter. |
-| En versionspost per medlem och projekt | var 15:e sekund | Svaret är ok, som en upprepning av den senaste posten. Lagkamraternas versionsvisning kan ligga upp till 15 sekunder efter. |
-| Arbetsposter (`append_work_event`) per medlem och projekt | 120 per minut | Svaret är ok med `throttled: true` och inget skrivs, så att klienten inte försöker igen. |
-| Broadcasts `workspace_changed` och `member_tree_changed` per projekt | 120 per minut och typ | Inget i normal användning. Över gränsen skickas ingen broadcast, men ändringen finns i loggen och hämtas vid nästa avläsning. |
+| En versionspost per medlem och projekt | var 15:e sekund | Svaret säger att posten inte sparades (`ok: false`, `stored: false`, `throttled: true`, `retry_after_ms`). Klienten behåller sin senaste version och skickar den igen efter väntetiden. |
+| Kritiska arbetsposter per medlem och projekt: avslutade, misslyckade, blockerade eller stoppade uppgifter och körningar, granskningsresultat och agentstatus | 600 per minut | Över gränsen ger servern felet `rate_limited`, aldrig ett lyckat svar. Alla klienter, även gamla, behåller då posten och skickar den igen. Samma operations-id sparas en gång, så nya försök ger inga dubbletter. |
+| Löpande förlopp (`task.progress` som inte är slutstatus) per medlem och projekt | 120 per minut | Svaret säger att posten inte sparades, med `retry_after_ms`. Klienten behåller bara det senaste förloppet per uppgift och skickar det igen. |
+| Broadcasts `workspace_changed` och `member_tree_changed` per projekt | 120 per minut och typ | Inget i normal användning. Över gränsen skickas ingen broadcast, men ändringen finns i loggen. Klienternas återkommande kontroll, som körs varje till var tredje minut, läser också varje delat projekts arbetslogg, så ingenting fastnar. |
+
+Taken gäller per medlem. En användare med många aktiva agenter påverkar alltså inte en annan användares poster.
+
+### Klientens utkorg (`work-log.ts`)
+
+- **Kritiska poster kastas aldrig av platsskäl.** Bara löpande förlopp och versionsposter kan ge vika när utkorgen har fler än 200 poster. Det enda yttre taket är ett minnesskydd på 20 000 kritiska poster.
+- **Löpande förlopp slås ihop**, så att bara det senaste per uppgift väntar. Det gäller också versionsposter (senaste per projekt).
+- **Utkorgen sparas på disk** (`teams/work-outbox.json`), så poster som väntar överlever en omstart eller en krasch.
+- **Nya försök startar av sig själva.** Klienten väntar den tid servern anger, eller en växande paus på 2–60 sekunder efter ett nätfel. Den väntar alltså inte på nästa händelse.
+- Klienten skickar högst 60 poster per minut och projekt (`RateGate`). Det ligger under serverns tak, så taket nås bara av felaktiga eller mycket ovanliga klienter, till exempel samma konto på flera datorer samtidigt.
+
+Den snabba kanalen (Live Event Server, `live-work.ts`) visar samma arbete direkt men glömmer det. Det är arbetsloggen ovan som är den varaktiga vägen, och det är där ingenting får försvinna.
 
 Filändringar, versionsnummer, reservationer och behörigheter fungerar som tidigare. Räknarna ligger i `private.traffic_counts`, som ingen klient kan läsa. Rader äldre än 7 dagar rensas bort.
 
 Simuleringen av en gammal klients slinga (40 meddelanden i rad om version) ger 0 broadcasts och 1 lagrad post i stället för 40 poster och 40 broadcasts till varje mottagare.
+
+Tester: `traffic-guard.pg.test.ts` har 8 fall mot riktig PostgreSQL 16. De visar bland annat att en kritisk post över taket ger `rate_limited` och sparas exakt en gång vid nytt försök, och att en medlems tak inte påverkar en annan medlem. `work-outbox.test.ts` har 7 fall: en post som inte sparats skickas igen, nätfel försöks igen, 300 kritiska poster vid hög last försvinner inte, förlopp slås ihop och utkorgen överlever en omstart.
+
+En känd begränsning: när servern ger `rate_limited` rullas transaktionen tillbaka. Därför räknas just den stoppade kritiska posten inte i `private.traffic_counts`. Den syns i stället i Supabases API-loggar som fel 400 med `rate_limited`.
 
 ## Kvar
 

@@ -27,7 +27,9 @@ const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
 const sent = async (event: string) => Number(await db.psql(`select count(*) from realtime.sent where event = '${event}' and topic = 'teams:${P}:briefs'`));
 const rows = async (kind: string, user: string) => Number(await db.psql(`select count(*) from public.workspace_events where project_id = '${P}' and kind = '${kind}' and actor = '${user}'`));
 const head = async () => Number(await db.psql(`select seq from public.workspace_heads where project_id = '${P}'`));
-const version = (rpc: Rpc, v: number) => rpc("append_work_event", { p_project_id: P, p_op_id: id(), p_kind: "workspace.version", p_info: { version: v, files: 3 } }) as Promise<{ ok: boolean; seq?: number; throttled?: boolean; replayed?: boolean }>;
+type Answer = { ok: boolean; stored?: boolean; seq?: number; throttled?: boolean; replayed?: boolean; retry_after_ms?: number; last_seq?: number };
+const version = (rpc: Rpc, v: number) => rpc("append_work_event", { p_project_id: P, p_op_id: id(), p_kind: "workspace.version", p_info: { version: v, files: 3 } }) as Promise<Answer>;
+const progress = (rpc: Rpc, n: number, status = "working") => rpc("append_work_event", { p_project_id: P, p_op_id: id(), p_kind: "task.progress", p_info: { runId: "run1", taskId: `t${n}`, status, done: 0, total: 3, title: "A task" } }) as Promise<Answer>;
 const activity = (rpc: Rpc, n: number) => rpc("append_work_event", { p_project_id: P, p_op_id: id(), p_kind: "agent.activity", p_info: { action: "task_started", runId: "run1", taskId: `t${n}`, title: "A task" } }) as Promise<{ ok: boolean; seq?: number; throttled?: boolean }>;
 
 describe.skipIf(!enabled)("server-side traffic guard (real PostgreSQL)", () => {
@@ -52,13 +54,13 @@ describe.skipIf(!enabled)("server-side traffic guard (real PostgreSQL)", () => {
     for (let i = 0; i < 40; i++) {
       const r = await version(a, v);
       answers.push(r);
-      v = r.seq ?? v;
+      v = r.seq ?? r.last_seq ?? v;
     }
     expect(await sent("workspace_changed")).toBe(before);
     expect(await rows("workspace.version", h.USERS.a)).toBe(1);
-    // The rest were answered ok, as a repeat of the stored row, so the client does not retry.
-    expect(answers.every((r) => r.ok)).toBe(true);
-    expect(answers.slice(1).every((r) => r.throttled === true && r.replayed === true)).toBe(true);
+    // The rest say they were not stored and when to send the newest version again (never a silent ok).
+    expect(answers[0]!.ok).toBe(true);
+    expect(answers.slice(1).every((r) => r.ok === false && r.stored === false && r.throttled === true && (r.retry_after_ms ?? 0) >= 1000)).toBe(true);
     // Another member's version is their own and is stored.
     expect((await version(b, v)).throttled).toBeUndefined();
     expect(await rows("workspace.version", h.USERS.b)).toBe(1);
@@ -71,16 +73,20 @@ describe.skipIf(!enabled)("server-side traffic guard (real PostgreSQL)", () => {
     expect(dropped).toBe(39);
   });
 
-  it("at most 120 work entries per member and minute; the rest are answered ok without a write", async () => {
-    const start = await rows("agent.activity", h.USERS.b);
+  it("running progress: at most 120 per member and minute; the rest say they were not stored", async () => {
+    const start = await rows("task.progress", h.USERS.b);
     const answers = [];
-    for (let i = 0; i < 130; i++) answers.push(await activity(b, i));
-    expect(await rows("agent.activity", h.USERS.b)).toBe(start + 119); // the version entry above already used one
+    for (let i = 0; i < 130; i++) answers.push(await progress(b, i));
+    expect(await rows("task.progress", h.USERS.b)).toBe(start + 119); // the version entry above already used one
     const throttled = answers.filter((r) => r.throttled);
     expect(throttled.length).toBe(11);
-    expect(throttled.every((r) => r.ok && r.seq === undefined)).toBe(true);
+    expect(throttled.every((r) => r.ok === false && r.stored === false && r.seq === undefined && (r.retry_after_ms ?? 0) >= 1000)).toBe(true);
     // Another member is not affected.
-    expect((await activity(a, 1)).throttled).toBeUndefined();
+    expect((await progress(a, 1)).throttled).toBeUndefined();
+    // A finished task is critical: it is stored even though running progress is over its cap.
+    const finished = await progress(b, 999, "done");
+    expect(finished).toMatchObject({ ok: true, stored: true });
+    expect(typeof (await activity(b, 999)).seq).toBe("number");
     // A real change still goes through: files are not limited by the work-entry cap.
     const content = "hello";
     const begun = (await b("begin_workspace_upload", { p_project_id: P, p_sha256: sha(content), p_size: content.length })) as { status: string };
@@ -89,6 +95,33 @@ describe.skipIf(!enabled)("server-side traffic guard (real PostgreSQL)", () => {
     }
     const put = (await b("sync_put_file", { p_project_id: P, p_op_id: id(), p_path: "src/a.ts", p_base: null, p_sha256: sha(content) })) as { ok: boolean };
     expect(put.ok).toBe(true);
+  });
+
+  it("critical entries are never dropped silently: over their own cap they fail with rate_limited and are stored on retry", async () => {
+    await db.psql(`delete from private.traffic_counts`);
+    // 600 critical entries this minute already (set directly: sending 600 here would be slow).
+    await db.psql(`insert into private.traffic_counts (minute, project_id, actor, kind, allowed, dropped) values (date_trunc('minute', now()), '${P}', '${h.USERS.a}', 'work:critical', 600, 0)`);
+    const op = id();
+    const review = () => a("append_work_event", { p_project_id: P, p_op_id: op, p_kind: "review.status", p_info: { runId: "run1", taskId: "r1", status: "approved", title: "A task", round: 1 } }) as Promise<Answer>;
+    const before = await rows("review.status", h.USERS.a);
+    await expect(review()).rejects.toThrow(/rate_limited/);
+    expect(await rows("review.status", h.USERS.a)).toBe(before);
+    // Running progress has its own cap and still goes through.
+    expect((await progress(a, 5)).stored).toBe(true);
+    // Next minute (simulated by clearing the counts), the same operation is stored once, and a repeat is a replay.
+    await db.psql(`delete from private.traffic_counts`);
+    const stored = await review();
+    expect(stored).toMatchObject({ ok: true, stored: true });
+    expect(await review()).toMatchObject({ seq: stored.seq, replayed: true });
+    expect(await rows("review.status", h.USERS.a)).toBe(before + 1);
+  });
+
+  it("many members with many agents: each member has their own caps, so one busy member never slows another", async () => {
+    await db.psql(`delete from private.traffic_counts`);
+    for (let i = 0; i < 120; i++) await progress(a, 2000 + i);
+    expect((await progress(a, 3000)).stored).toBe(false);
+    expect((await progress(b, 3000)).stored).toBe(true);
+    expect((await activity(b, 3001)).seq).toBeGreaterThan(0);
   });
 
   it("broadcasts for the workspace are capped per project and minute; the log keeps every change", async () => {

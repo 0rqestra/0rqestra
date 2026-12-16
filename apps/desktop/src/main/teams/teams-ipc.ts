@@ -289,6 +289,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   const workLog = new WorkLogPublisher({
     linkFor: (localProjectId) => service.sharedLinkFor(localProjectId),
     append: (projectId, opId, kind, info) => service.appendWorkEvent(projectId, opId, kind, info),
+    file: path.join(dir(), "work-outbox.json"),
     permanent: (error) => /not_project_member|project_read_only|bad_work_event|PGRST202/.test(`${(error as { code?: string })?.code ?? ""} ${(error as Error)?.message ?? ""}`),
   });
   // The user's own checklist change: publish each item whose version changed, so teammates re-read it.

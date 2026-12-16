@@ -28,7 +28,25 @@ type Append = (projectId: string, opId: string, kind: WorkKind, info: Record<str
 
 const line = (text: unknown, max: number) => shortText([...String(text ?? "")].map((c) => (c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127 ? " " : c)).join(""), max);
 const SHORT_ID = /^[A-Za-z0-9_-]{1,80}$/;
+// The outbox keeps every critical entry (a finished, failed, blocked or stopped task or run, a review result, an
+// agent's status): they are never dropped for space. Running progress and workspace versions are coalesced (only the
+// newest per task and project matters) and are the only entries that may be dropped when the outbox is very full.
 const MAX_OUTBOX = 200;
+// A memory guard only: far above what one computer can produce before it reaches the server again.
+const MAX_CRITICAL = 20_000;
+const TERMINAL = new Set(["done", "unverified", "failed", "blocked", "stopped"]);
+type Entry = { projectId: string; opId: string; kind: WorkKind; info: Record<string, unknown> };
+// The same rule as the server (private.work_event_critical).
+export const isCritical = (e: Pick<Entry, "kind" | "info">): boolean =>
+  e.kind === "workspace.version" ? false : e.kind === "task.progress" ? TERMINAL.has(String(e.info.status ?? "")) : true;
+const progressKey = (e: Entry) => (e.kind === "task.progress" && !isCritical(e) ? `${e.projectId}|${String(e.info.runId)}|${String(e.info.taskId)}` : null);
+
+// The server did not store an entry now and says when to try again (rate limit). The entry stays in the outbox.
+export class WorkNotStored extends Error {
+  constructor(readonly retryAfterMs: number) {
+    super("The work entry was not stored yet (rate limit); it is sent again later.");
+  }
+}
 
 interface RunInfo { projectId: string; userId: string; title: string; tasks: Map<string, { title: string; status: TaskStatus; attempt: number }>; names: Map<string, string> }
 
@@ -37,6 +55,8 @@ export interface WorkLogPublisherDeps {
   append: Append;
   // A refusal that will never succeed (not a member, read-only, bad entry): the entry is dropped.
   permanent?: (error: unknown) => boolean;
+  // Where entries still waiting are kept, so a restart or a crash does not lose them.
+  file?: string;
   // At most this many entries a minute per project (default 60); more wait for the next minute, none is dropped.
   perMinute?: number;
   now?: () => number;
@@ -45,27 +65,70 @@ export interface WorkLogPublisherDeps {
 
 export class WorkLogPublisher {
   private runs = new Map<string, RunInfo>();
-  private outbox: { projectId: string; opId: string; kind: WorkKind; info: Record<string, unknown> }[] = [];
+  private outbox: Entry[] = [];
+  private failures = 0;
   private flushing: Promise<void> | null = null;
   private retry: unknown = null;
-  private inFlight: { projectId: string; opId: string; kind: WorkKind; info: Record<string, unknown> } | null = null;
+  private inFlight: Entry | null = null;
   private readonly gate: RateGate;
 
   constructor(private readonly deps: WorkLogPublisherDeps) {
     this.gate = new RateGate(deps.perMinute ?? 60, deps.now);
+    this.outbox = this.load();
+    if (this.outbox.length) queueMicrotask(() => void this.flush());
   }
 
   pending(): number {
     return this.outbox.length;
   }
 
+  private load(): Entry[] {
+    if (!this.deps.file) return [];
+    try {
+      const v = JSON.parse(fs.readFileSync(this.deps.file, "utf8")) as { outbox?: unknown };
+      return Array.isArray(v.outbox) ? (v.outbox as Entry[]).filter((e) => e && typeof e.opId === "string" && typeof e.projectId === "string" && KINDS.includes(e.kind) && e.info && typeof e.info === "object") : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private save(): void {
+    if (!this.deps.file) return;
+    try {
+      fs.mkdirSync(path.dirname(this.deps.file), { recursive: true });
+      const tmp = `${this.deps.file}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ outbox: this.outbox }));
+      fs.renameSync(tmp, this.deps.file);
+    } catch { /* the entries are still in memory and are sent from there */ }
+  }
+
   private queue(projectId: string, opId: string, kind: WorkKind, info: Record<string, unknown>): void {
     if (this.outbox.some((e) => e.opId === opId)) return;
-    // Only the newest workspace version matters: an older one still waiting is replaced.
+    const entry: Entry = { projectId, opId, kind, info };
+    // Only the newest workspace version and the newest running progress of a task matter: an older one still
+    // waiting is replaced (never the one being sent).
     if (kind === "workspace.version") this.outbox = this.outbox.filter((e) => e === this.inFlight || !(e.kind === kind && e.projectId === projectId));
-    this.outbox.push({ projectId, opId, kind, info });
-    if (this.outbox.length > MAX_OUTBOX) this.outbox.splice(0, this.outbox.length - MAX_OUTBOX);
+    const key = progressKey(entry);
+    if (key) this.outbox = this.outbox.filter((e) => e === this.inFlight || progressKey(e) !== key);
+    this.outbox.push(entry);
+    this.trim();
+    this.save();
     void this.flush();
+  }
+
+  // Over the bound: drop the oldest running progress and versions first. Critical entries are kept.
+  private trim(): void {
+    let over = this.outbox.length - MAX_OUTBOX;
+    if (over <= 0) return;
+    this.outbox = this.outbox.filter((e) => {
+      if (over > 0 && e !== this.inFlight && !isCritical(e)) { over -= 1; return false; }
+      return true;
+    });
+    const critical = this.outbox.filter(isCritical).length;
+    if (critical > MAX_CRITICAL) {
+      let drop = critical - MAX_CRITICAL;
+      this.outbox = this.outbox.filter((e) => !(drop > 0 && e !== this.inFlight && isCritical(e) && drop-- > 0));
+    }
   }
 
   private progress(run: RunInfo, runId: string, taskId: string): void {
@@ -138,7 +201,13 @@ export class WorkLogPublisher {
     this.queue(projectId, stableId(userId, projectId, "workspace.version", version), "workspace.version", { version, files: Math.max(0, files | 0) });
   }
 
-  // Sends what is waiting, in order; stops at the first entry that cannot be sent now (tried again later).
+  private later(ms: number): void {
+    if (this.retry) return;
+    this.retry = (this.deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms)))(() => { this.retry = null; void this.flush(); }, ms);
+  }
+
+  // Sends what is waiting, in order; stops at the first entry that cannot be sent now and tries again later by
+  // itself (after the server's wait, or with a growing pause after a failure), so nothing waits for the next event.
   flush(): Promise<void> {
     if (this.flushing) return this.flushing;
     this.flushing = (async () => {
@@ -147,19 +216,25 @@ export class WorkLogPublisher {
         const wait = this.gate.wait(e.projectId);
         if (wait > 0) {
           // Over the bound: try again when the oldest send of the last minute has left the window.
-          if (!this.retry) this.retry = (this.deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms)))(() => { this.retry = null; void this.flush(); }, wait);
+          this.later(wait);
           return;
         }
         this.gate.pass(e.projectId);
         this.inFlight = e;
         try {
           await this.deps.append(e.projectId, e.opId, e.kind, e.info);
+          this.failures = 0;
         } catch (error) {
-          if (!this.deps.permanent?.(error)) return;
+          if (!this.deps.permanent?.(error)) {
+            this.failures += 1;
+            this.later(error instanceof WorkNotStored ? error.retryAfterMs : Math.min(60_000, 2_000 * 2 ** Math.min(5, this.failures - 1)));
+            return;
+          }
         } finally {
           this.inFlight = null;
         }
         this.outbox = this.outbox.filter((x) => x !== e);
+        this.save();
       }
     })().finally(() => {
       this.flushing = null;

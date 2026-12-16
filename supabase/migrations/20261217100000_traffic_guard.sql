@@ -1,15 +1,25 @@
 -- Trafikskydd på servern (docs/realtime-trafik.md). Ett gammalt eller felaktigt klientprogram ska inte
--- kunna skapa miljontals poster eller Realtime-meddelanden, även om det loopar.
+-- kunna skapa miljontals poster eller Realtime-meddelanden, även om det loopar. Samtidigt får inga
+-- viktiga statusuppdateringar försvinna.
 --
 -- 1. workspace.version-poster (en medlems "jag har nått version N") skickar inte längre någon
 --    broadcast. Ingen klient behöver hämta filer för att någon annan nått en version, och utan
 --    broadcasten kan en gammal klient inte trigga sig själv i en slinga.
 -- 2. Samma medlem i samma projekt får högst en workspace.version-post per 15 sekunder. Ett tätare
---    anrop svarar ok med den senaste posten (som en upprepning), utan att skriva något.
--- 3. append_work_event: högst 120 poster per medlem, projekt och minut. Därutöver svarar servern
---    ok med throttled = true och skriver ingenting, så att en klient inte försöker igen i en slinga.
+--    anrop sparas inte. Svaret säger det (ok = false, stored = false, throttled = true, retry_after_ms)
+--    och klienten skickar sin senaste version igen efter väntetiden.
+-- 3. append_work_event delar posterna i två slag:
+--    - Kritiska: avslutade, misslyckade, blockerade eller stoppade uppgifter och körningar,
+--      granskningsresultat och agentstatus (allt utom löpande förlopp). De har ett högt tak, 600 per
+--      medlem, projekt och minut. Över taket ger servern felet rate_limited i stället för ett lyckat
+--      svar, så att varje klient, även en gammal, behåller posten och skickar den igen senare.
+--      Samma operation-id sparas aldrig två gånger, så ett nytt försök skapar ingen dubblett.
+--    - Löpande förlopp (task.progress som inte är slutstatus): högst 120 per medlem, projekt och
+--      minut. Över taket sparas posten inte. Svaret säger det, med retry_after_ms, och klienten
+--      behåller bara det senaste förloppet per uppgift.
 -- 4. Broadcasts för arbetsytan och medlemsträd: högst 120 per projekt och minut. Därutöver skickas
---    ingen broadcast. Ändringen finns kvar i loggen och klienterna hämtar den vid nästa avläsning.
+--    ingen broadcast. Ändringen finns kvar i loggen, och klienterna hämtar den vid nästa avläsning
+--    (senast vid klientens återkommande kontroll).
 -- 5. private.traffic_counts räknar per minut vad som släpptes igenom och vad som stoppades, så att
 --    onormal trafik syns (private.traffic_report). Rader äldre än 7 dagar rensas bort.
 --
@@ -103,6 +113,24 @@ revoke all on function private.append_workspace_event(uuid, uuid, text, text, te
 
 create index if not exists workspace_events_actor_kind on public.workspace_events (project_id, actor, kind, seq desc);
 
+-- En post som aldrig får försvinna: allt utom löpande förlopp och versionsposter.
+create or replace function private.work_event_critical(p_kind text, p_info jsonb) returns boolean
+language sql immutable set search_path = '' as $$
+  select case
+    when p_kind = 'workspace.version' then false
+    when p_kind = 'task.progress' then coalesce(p_info->>'status', '') in ('done', 'unverified', 'failed', 'blocked', 'stopped')
+    else true
+  end;
+$$;
+revoke all on function private.work_event_critical(text, jsonb) from public, anon, authenticated;
+
+-- Millisekunder tills nästa minut börjar (då räknas taken om).
+create or replace function private.ms_to_next_minute() returns integer
+language sql volatile set search_path = '' as $$
+  select greatest(1000, ceil(extract(epoch from (date_trunc('minute', now()) + interval '1 minute' - now())) * 1000)::integer);
+$$;
+revoke all on function private.ms_to_next_minute() from public, anon, authenticated;
+
 create or replace function public.append_work_event(p_project_id uuid, p_op_id uuid, p_kind text, p_info jsonb)
 returns jsonb
 language plpgsql security definer set search_path = '' as $$
@@ -121,24 +149,31 @@ begin
   if p_kind not in ('agent.activity', 'task.progress', 'review.status', 'workspace.version') or not coalesce(private.work_info_ok(p_kind, p_info), false) then
     raise exception 'bad_work_event' using errcode = '22023';
   end if;
+  -- Samma operation sparas en gång; ett nytt försök svarar med den sparade posten.
   v_done := private.workspace_op(p_project_id, p_op_id);
   if v_done.seq is not null then
-    return jsonb_build_object('ok', true, 'seq', v_done.seq, 'replayed', true);
+    return jsonb_build_object('ok', true, 'stored', true, 'seq', v_done.seq, 'replayed', true);
   end if;
-  -- Högst en versionspost per medlem och 15 sekunder.
+  -- Högst en versionspost per medlem och 15 sekunder. Klienten skickar sin senaste version igen.
   if p_kind = 'workspace.version' then
     select * into v_last from public.workspace_events e
       where e.project_id = p_project_id and e.actor = v_me and e.kind = 'workspace.version'
       order by e.seq desc limit 1;
     if v_last.seq is not null and v_last.created_at > now() - interval '15 seconds' then
       perform private.traffic_take(p_project_id, v_me, 'work:' || p_kind, 0);
-      return jsonb_build_object('ok', true, 'seq', v_last.seq, 'replayed', true, 'throttled', true);
+      return jsonb_build_object('ok', false, 'stored', false, 'throttled', true, 'last_seq', v_last.seq,
+        'retry_after_ms', greatest(1000, ceil(extract(epoch from (v_last.created_at + interval '15 seconds' - now())) * 1000)::integer));
     end if;
   end if;
-  if not private.traffic_take(p_project_id, v_me, 'work', 120) then
-    return jsonb_build_object('ok', true, 'throttled', true);
+  if private.work_event_critical(p_kind, p_info) then
+    -- Kritiska poster sparas inte tyst bort: över taket blir det ett fel som alla klienter försöker igen efter.
+    if not private.traffic_take(p_project_id, v_me, 'work:critical', 600) then
+      raise exception 'rate_limited' using errcode = 'P0001', hint = 'retry_after_ms=' || private.ms_to_next_minute();
+    end if;
+  elsif not private.traffic_take(p_project_id, v_me, 'work', 120) then
+    return jsonb_build_object('ok', false, 'stored', false, 'throttled', true, 'retry_after_ms', private.ms_to_next_minute());
   end if;
-  return jsonb_build_object('ok', true, 'seq', private.append_workspace_event(p_project_id, p_op_id, p_kind, null, null, null, null, null, p_info));
+  return jsonb_build_object('ok', true, 'stored', true, 'seq', private.append_workspace_event(p_project_id, p_op_id, p_kind, null, null, null, null, null, p_info));
 end;
 $$;
 revoke all on function public.append_work_event(uuid, uuid, text, jsonb) from public, anon;
