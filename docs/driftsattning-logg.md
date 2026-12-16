@@ -27,7 +27,7 @@ Inga köp görs av Claude. Philip klickar själv på köpknappen efter att ha se
 | Avläsning av Commercial | Klart | 14 dec | Bara läsning: alla migreringar till och med 20261208220000 finns, de sex nya saknas (72 objekt) |
 | Inventering i panelerna | Klart | 15 dec | Philips Claude i Chrome, bara läsning. Se avsnittet nedan |
 | 1. Säkerhetskopia | Delvis | 15 dec | Daglig fysisk backup finns, senast 15 dec 02:07 UTC. PITR är av. Ny backup tas före migreringen |
-| 2. Migreringar | Förberedda, väntar | 16 dec | Alla sex filer identiska med main (SHA-256, Claude i Chrome). Körs först när Philip skrivit "godkänd migrering Commercial" |
+| 2. Migreringar | Förberedda, väntar | 16 dec | Alla sex filer identiska med main (SHA-256, Claude i Chrome). Körs först när Philip skrivit "godkänd migrering Commercial". Kompatibla med trafikskyddet: i Commercials ordning (skyddet först, sedan de sex deploy-blocken) går alla igenom, skyddets funktioner, triggers och rättigheter är oförändrade och slutschemat är detsamma som i filnamnsordning (`supabase/tests/local/commercial-order.local.mjs`, 10/10). Alla 97 PostgreSQL-tester går igenom i den ordningen. Ingen av de sex rör skyddets funktioner |
 | Trafikskyddet (20261217100000) | Kört i Commercial | 16 dec ca 19:10 | Claude i Chrome, del 0. Backup 16 dec 02:07 UTC med Restore-knapp. Kontroll före: 20261208220000 / true / 3. Filen identisk med main (SHA-256), "Success". Kontroll efter: true / 5 / true, senaste migrering 20261217100000. Supabase föreslog RLS på `private.traffic_counts`; inte gjort, eftersom schemat `private` inte nås via API:t och filen återkallar alla rättigheter. **Inte provat:** live-testet med två testkonton. Återställning: `supabase/deploy/rollback-commercial-20261217100000_traffic_guard.sql`. Dev: inte kört |
 | 3. Edge Functions | Väntar | | Kräver Supabase CLI på Philips dator |
 | 4. Admin, testare, e-post | Väntar | | |
@@ -43,7 +43,11 @@ Staging får tillfälligt använda Commercial enligt villkoren i [staging.md](st
 
 **Varning, 16 dec:** förslaget `supabase/proposed/20261216090000_stop_workspace_log_loop.sql` skriver om
 `public.append_work_event` och `private.append_workspace_event`, samma funktioner som trafikskyddet. Om det körs som det
-är tas trafikskyddet bort. Det får bara köras efter att det har slagits ihop med trafikskyddet.
+är tas trafikskyddet bort. **Samordnat 16 dec:** det ersätts av `supabase/proposed/20261218100000_work_log_cleanup.sql`,
+som behåller skyddet ordagrant och bara lägger till den del som inte krockar (rensning efter 7 dagar av poster som får
+försvinna). Se [realtime-trafik.md](realtime-trafik.md#samordning-med-förslaget-20261216090000). Inte kört någonstans; kräver
+Philips godkännande per databas. Testet `tools/traffic-guard/guard.test.mjs` fäller CI om en fil som kan köras skulle ta
+bort skyddet, eller om det gamla förslaget flyttas till `migrations/` eller `deploy/`.
 
 ## Kostnader hittills
 

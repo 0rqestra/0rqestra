@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-  Sets up the two-user test against Orqestra Dev (docs/e2e-dev-setup.md) from Philip's computer, then starts it.
+  Sets up the two-user test against Orqestra Dev (docs/e2e-dev-setup.md) or, with -Target commercial, against
+  Orqestra Commercial (docs/e2e-commercial.md) from Philip's computer, then starts it.
 
 .DESCRIPTION
   In this order, stopping at the first problem:
@@ -14,13 +15,27 @@
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\tools\e2e\setup-e2e-dev.ps1
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File .\tools\e2e\setup-e2e-dev.ps1 -Target commercial
 #>
 [CmdletBinding()]
 param(
   [string]$Repo = 'SEASTICK/0rqestra',
-  [string]$Environment = 'e2e-dev',
+  [ValidateSet('dev', 'commercial')][string]$Target = 'dev',
+  [string]$Environment = '',
   [switch]$NoStart
 )
+
+# Dev: the Dev test accounts, environment e2e-dev, workflow e2e-dev.yml. Commercial: the Commercial test accounts,
+# environment e2e-commercial, workflow e2e-commercial.yml. The two never share accounts or secrets.
+if ($Target -eq 'commercial') {
+  $Backend = 'Orqestra Commercial'; $ConfigPath = 'tools/releasing/commercial-backend.json'; $Workflow = 'e2e-commercial.yml'; $Doc = 'docs/e2e-commercial.md'
+  if (-not $Environment) { $Environment = 'e2e-commercial' }
+} else {
+  $Backend = 'Orqestra Dev'; $ConfigPath = 'apps/desktop/teams-config.json'; $Workflow = 'e2e-dev.yml'; $Doc = 'docs/e2e-dev-setup.md'
+  if (-not $Environment) { $Environment = 'e2e-dev' }
+}
 
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
@@ -62,7 +77,7 @@ if ($admin.Out -ne 'true') { Stop-Script "Your gh account is not an admin of $Re
 Ok "signed in with admin rights on $Repo"
 
 # 2. The two accounts
-Step 'The two Dev test accounts (created in the Dev Supabase dashboard, see docs/e2e-dev-setup.md)'
+Step "The two $Backend test accounts (see $Doc)"
 $accounts = @()
 foreach ($who in @('A', 'B')) {
   $email = (Read-Host -Prompt "Email address of test account $who").Trim()
@@ -73,16 +88,16 @@ foreach ($who in @('A', 'B')) {
 }
 if ($accounts[0].Email -eq $accounts[1].Email) { Stop-Script 'A and B must be two different accounts.' }
 
-# 3. Sign in to Orqestra Dev with each (the address and the publishable key are public, in the repository).
-Step 'Signing in to Orqestra Dev'
-$config = Invoke-RestMethod -Uri "https://raw.githubusercontent.com/$Repo/main/apps/desktop/teams-config.json"
+# 3. Sign in with each (the address and the publishable key are public, in the repository).
+Step "Signing in to $Backend"
+$config = Invoke-RestMethod -Uri "https://raw.githubusercontent.com/$Repo/main/$ConfigPath"
 foreach ($a in $accounts) {
   $body = @{ email = $a.Email; password = $a.Password } | ConvertTo-Json -Compress
   try {
     $null = Invoke-RestMethod -Method Post -Uri "$($config.supabaseUrl)/auth/v1/token?grant_type=password" -Headers @{ apikey = $config.publishableKey } -ContentType 'application/json' -Body $body
     Ok "account $($a.Who) signs in"
   } catch {
-    Stop-Script "Account $($a.Who) could not sign in to Orqestra Dev. Check the password, and that the user was created with ""Auto Confirm User"" in Authentication > Users."
+    Stop-Script "Account $($a.Who) could not sign in to $Backend. Check the password, and that the user was created with ""Auto Confirm User"" in Authentication > Users."
   }
 }
 
@@ -101,11 +116,11 @@ foreach ($a in $accounts) {
 $accounts = $null
 
 # 5. Start the test
-if ($NoStart) { Write-Host ''; Write-Host 'Done. Start the test later under Actions > "Two-user test (Orqestra Dev)" > Run workflow.'; exit 0 }
+if ($NoStart) { Write-Host ''; Write-Host "Done. Start the test later under Actions > ""Two-user test ($Backend)"" > Run workflow."; exit 0 }
 Step 'Starting the test'
-$run = Invoke-Gh @('workflow', 'run', 'e2e-dev.yml', '--repo', $Repo, '--ref', 'main')
+$run = Invoke-Gh @('workflow', 'run', $Workflow, '--repo', $Repo, '--ref', 'main')
 if ($run.Code -ne 0) { Stop-Script "Could not start the workflow: $($run.Err)" }
-Ok 'started. It takes about 25 minutes.'
+Ok 'started. It takes 25 to 60 minutes.'
 Write-Host ''
-Write-Host "Follow it here: https://github.com/$Repo/actions/workflows/e2e-dev.yml"
+Write-Host "Follow it here: https://github.com/$Repo/actions/workflows/$Workflow"
 Write-Host 'The result is the table at the bottom of the run summary. Claude reads it too; nothing more is needed from you.'
