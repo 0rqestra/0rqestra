@@ -198,6 +198,10 @@ describe('plans and team runs', () => {
     // Phase 3: each member carries its priority, so the main process chooses by the team's configured order.
     expect(teamMembers(graph)).toEqual([{ name: 'Backup builder', role: 'Builder', ready: true, tool: 'claude', model: 'opus', priority: 2 }, { name: 'Code builder', role: 'Builder', ready: true, tool: 'codex', model: 'gpt-6.1-sol', priority: 1 }, { name: 'Reviewer', role: 'Code Reviewer', ready: false, priority: 1 }]);
     expect(teamAgents(graph).map((a) => [a.id, a.tool, a.model])).toEqual([['b2', 'claude', 'opus'], ['b1', 'codex', 'gpt-6.1-sol']]);
+    // The person's own agents with a chosen model keep it in a run; an agent the app made may switch.
+    expect(teamAgents(graph).map((a) => a.modelPinned === true)).toEqual([true, true]);
+    const made = { ...graph, nodes: graph.nodes.map((n) => (n.id === 'b2' ? { ...n, auto: true } : n)) };
+    expect(teamAgents(made).find((a) => a.id === 'b2').modelPinned).toBeUndefined();
     expect(planAssignments(parsePlan(reply).plan, graph).map((t) => t.agent?.id)).toEqual(['b1', 'b1']);
   });
 

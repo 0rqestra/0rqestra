@@ -17,7 +17,7 @@ import { isModelOff, parseModelsOff, statusesWithModelsOff, type ModelsOff } fro
 import { adapterOf, canTryAnotherModel, isConnectionId, isProviderId, isToolId, PROVIDER_IDS, type AdapterSet, type ChatEvent, type ChatHandle, type ChatTurn, type ManagerSkills, type ProviderId, type ProviderStatus, type ReplyCall, type RouteDetails, type TeamMember, type ToolId, type Usage } from "./providers/types";
 import { MODEL_ID } from "./connections/openai-compatible";
 import { modelTier } from "./team/routing";
-import { adviseAssessment, explainChoice, FRONTIER_ONLY, FRONTIER_SCORE, IntelligentRouter, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
+import { adviseAssessment, atLeast, explainChoice, FRONTIER_ONLY, FRONTIER_SCORE, IntelligentRouter, type RouteAssessment, type RoutingCandidate, type RoutingChoice, type RoutingTask } from "./intelligent-routing";
 import { needsPeerReview, upstreamFamily } from "./quality-policy";
 import { runEnsemble, wantsEnsemble, type Part, type Pick } from "./chat-ensemble";
 import { profileOf } from "./model-profiles";
@@ -536,12 +536,14 @@ export class ChatService {
           else Object.assign(request, { webContext: found && "error" in found && found.code === "declined" ? DECLINED_SEARCH_RULE : NO_SEARCH_RULE });
         }
         let routeChoice = automaticChoice?.choice ?? null;
+        let advisedAssessment: RouteAssessment | null = null;
         if (checkFirst && this.advisor) {
           emit(payload.requestId, { type: "working", activity: "assessing", provider, model: null, effort: null });
           const advice = await this.advisor(payload.text, payload.sharedProjectId ? { sharedProjectId: payload.sharedProjectId } : {}).catch(() => null);
           checkCost += advice?.costMicros ?? 0;
           if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); return; }
           const advised = frontierCheck ? (advice?.level === 5 ? { ...checkFirst, advice } : checkFirst) : adviseAssessment(checkFirst, advice);
+          advisedAssessment = advised;
           const nextLead = leadDecision ? decideLead({ ...advised, taskType: leadDecision.choice.taskType }) : null;
           // The quick check may change the Lead's level and who answers, never the tool the reply was sent to.
           if (nextLead && nextLead.lead.provider === provider) leadDecision = nextLead;
@@ -748,7 +750,20 @@ export class ChatService {
             // With a team, planning is the Lead's job: a plan asked of a cheaper model that answered goes to the Lead (on
             // the same tool). A harder task is the specialists' work, so the plan is never moved to a stronger model.
             const leadPlans = strict && leadDecision && answering && !answering.byLead && leadDecision.lead.provider === tool;
-            const planChoice = leadPlans ? { model: leadDecision!.choice.model, effort: leadDecision!.choice.effort } : strict || (tool === builtIn && unavailableFamilies.size > 0) || !(payload.model === AUTO || routed) ? { model: selectedModel, effort: selectedEffort } : autoModelChoice(tool, { text: payload.text, history: payload.history }, attachments, statuses(), this.router, "planning");
+            // How hard the planning is, whatever words the request uses: the quick check's verdict when it was asked
+            // (asked now if it was not and one is available), and never light, since the answering model itself
+            // decided this is work for a plan. The rules alone are only the starting point.
+            const planAssessment = async (): Promise<RouteAssessment> => {
+              let base = advisedAssessment;
+              if (!base && this.advisor && paidByOrqestra) {
+                const rulesNow = this.router.assess({ ...answerTask, discovery: true });
+                const advice = await this.advisor(payload.text, payload.sharedProjectId ? { sharedProjectId: payload.sharedProjectId } : {}).catch(() => null);
+                checkCost += advice?.costMicros ?? 0;
+                base = adviseAssessment(rulesNow, advice);
+              }
+              return atLeast(base ?? this.router.assess({ ...answerTask, discovery: true }), 1.5, "planning work the answering model asked for");
+            };
+            const planChoice = leadPlans ? { model: leadDecision!.choice.model, effort: leadDecision!.choice.effort } : (tool === builtIn && unavailableFamilies.size > 0) || !(payload.model === AUTO || routed) ? { model: selectedModel, effort: selectedEffort } : autoModelChoice(tool, { text: payload.text, history: payload.history }, attachments, statuses(), this.router, "planning", await planAssessment());
             const planModel = planChoice.model ?? selectedModel;
             const planAttempt = beginModelAttempt(planModel, "plan", planChoice.effort ?? null);
             const second = adapterOf(this.adapters, tool).chat({ ...request, provider: tool, model: planModel, effort: planChoice.effort, planMode: true });
