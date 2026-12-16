@@ -51,7 +51,7 @@ const ensureDir = (dir: string): string => {
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 };
-import { registerSandboxIpc } from "./sandbox/sandbox-ipc";
+import { registerSandboxIpc, setLivePreviewDir } from "./sandbox/sandbox-ipc";
 import { registerAccessIpc } from "./access/access-ipc";
 import { registerFolderIpc } from "./folders/folders-ipc";
 import { accessService } from "./access/registry";
@@ -204,6 +204,7 @@ setApprover((request: ApprovalRequest) => {
   return ask.catch(() => false);
 });
 registerSandboxIpc(isFromMainWindow, () => mainWindow);
+setLivePreviewDir((sharedProjectId) => teams.live.previewCopy(sharedProjectId));
 // What teammates do now, and the code this project works on (Computer access), for the Manager and the Planner.
 teamNow = (projectId) => [teams.service.teamNow(projectId), accessService()?.overview(projectId) ?? null].filter(Boolean).join("\n\n") || null;
 // Computer access stays on this computer; Teams only answers which checkout is linked and what is reserved.

@@ -260,3 +260,19 @@ tillfällig lokal PostgreSQL med alla 30 migrationer, som sedan stängdes).
   innehåll + cache, diff), `live/live-notes.ts` (kommentar/idé/kö/utvärdering), `live/publish.ts` (sammanfattning, commit, push). IPC + preload.
 - UI: `LiveView.jsx` (rubrik "Edwin bygger · Live", filträd, filvy, diff, aktivitetsrad, kö, lägesväxlare), ljust/mörkt, tangentbord, skärmläsare, Motion-inställningen.
 - Tester med fake-Supabase och två klienter enligt din lista, inklusive meddelanderäkning för 200 filsparningar.
+
+## Del 2: vad som byggdes (och avvikelser från ovan)
+
+Byggt enligt designen, med mina rekommendationer som svar på de fyra frågorna (bro, filter bara för live-vyn, databasförslaget
+som du kör själv, **Bara titta** som läge när du startar live-vyn).
+
+- `main/live/`: `live-filter` (strängare filter), `live-outbox` (bron), `live-feed` (ändringsflöde, innehåll hämtas vid öppning), `live-diff`,
+  `live-notes` (kommentar/idé/redigering, kö och utvärdering), `live-publish` (sammanfattning, commit, push), `live-service` (allt samlat).
+  Kopplat via `teams-service.ts` (`liveContext`, partnerns kopia blir skrivskyddad medan live-vyn är på), `teams-ipc.ts`, `presence.ts`
+  (`live_changed`), `preload.ts` (`teams.live`) och `sandbox-ipc.ts` (`live:preview-start`).
+- UI: `LiveView.jsx`, `live-ui.mjs`, `live-view.css`; knappen **Live** i projektets huvud och **Live view…** i projektmenyn (bara för projekt med Cloud).
+- Avvikelser: (1) redigeringsförslag lagras som text i `live_notes.edit_text` (högst 200 000 tecken), inte som Cloud-innehåll: ett Cloud-innehåll som
+  inte blivit en filversion städas bort efter ett dygn. (2) `live_mode` har även värdet `off` (standard), så inget ändras för projekt som inte startat live-vyn.
+  (3) "Öppna förhandsvisning" hämtar en skrivskyddad kopia av live-filerna och kör appen i Docker på partnerns dator, och öppnar den i webbläsaren;
+  den visas inte i förhandsvisningsrutan. Sidor och dokument utan server har ingen separat förhandsvisning än. (4) Sammanslagningen av `workspace_changed`
+  till högst 1 per 2 s är inte gjord (du fick inte bestämma om den än; den hör hemma i `…090000`).

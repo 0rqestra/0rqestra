@@ -4,11 +4,11 @@
 -- (…_workspace_sync.sql) and multiplayer coordination (…_multiplayer_coordination.sql) migrations.
 --
 -- Live view of a shared project (docs/live-shared-folder-design.md). What it adds, and nothing more:
---  1. shared_projects.live_mode: 'watch' (default) or 'collaborate', set only by the project's owner or
---     a workspace admin (the people who build).
+--  1. shared_projects.live_mode: 'off' (default: nothing changes for the project), 'watch' or
+--     'collaborate', set only by the project's owner or a workspace admin (the people who build).
 --  2. live_notes: ONE table for what a partner leaves in the live view: a comment on a file or line, an
---     idea for the agents, or a proposed edit of a file (its content is stored like any file version, in the
---     workspace storage; only its hash is here). It carries the idea queue's status.
+--     idea for the agents, or a proposed edit of a file (its new text, at most 200,000 characters, and the
+--     version it was made from). It carries the idea queue's status.
 --  3. Three functions: add_live_note (partner), decide_live_note (the builder, or the builder's Manager
 --     with the builder's session), set_live_mode (builder).
 --  4. One signal, "live_changed", on the project's existing private briefs topic: at most once per 5
@@ -23,7 +23,7 @@
 -- only moves forward (waiting -> merged | rejected | blocked, blocked -> merged | rejected); at most 30
 -- notes per user and project per minute.
 
-alter table public.shared_projects add column if not exists live_mode text not null default 'watch' check (live_mode in ('watch', 'collaborate'));
+alter table public.shared_projects add column if not exists live_mode text not null default 'off' check (live_mode in ('off', 'watch', 'collaborate'));
 alter table public.shared_projects add column if not exists live_signal_at timestamptz;
 
 create table if not exists public.live_notes (
@@ -38,8 +38,8 @@ create table if not exists public.live_notes (
   line integer check (line is null or line between 1 and 1000000),
   sha text check (sha is null or sha ~ '^[0-9a-f]{64}$'),
   body text not null check (char_length(btrim(body)) between 1 and 1000),
-  -- kind 'edit': the proposed new content (a stored workspace blob) and the version it was made from.
-  blob_sha text check (blob_sha is null or blob_sha ~ '^[0-9a-f]{64}$'),
+  -- kind 'edit': the proposed new text of the file; sha (above) is the version it was made from.
+  edit_text text check (edit_text is null or char_length(edit_text) <= 200000),
   -- noted: kept for the builder, never queued (watch mode, and comments). waiting: in the idea queue.
   status text not null default 'noted' check (status in ('noted', 'waiting', 'merged', 'rejected', 'blocked')),
   -- Why it waits (blocked): the paths in the way, and a short reason the builder sees.
@@ -51,7 +51,7 @@ create table if not exists public.live_notes (
   version integer not null default 1,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  check (kind <> 'edit' or (path is not null and blob_sha is not null and sha is not null)),
+  check (kind <> 'edit' or (path is not null and edit_text is not null and sha is not null)),
   check (kind <> 'comment' or status = 'noted')
 );
 create index if not exists live_notes_project_idx on public.live_notes (project_id, status, created_at desc);
@@ -94,25 +94,25 @@ end;
 $$;
 revoke all on function private.announce_live_change(uuid) from public, anon, authenticated;
 
-create or replace function public.set_live_mode(p_project_id uuid, p_mode text) returns text
+create or replace function public.set_live_mode(p_project_id uuid, p_mode text) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 begin
   if not private.is_live_builder(p_project_id) then
     raise exception 'not_live_builder' using errcode = '42501';
   end if;
-  if p_mode not in ('watch', 'collaborate') then
+  if p_mode not in ('off', 'watch', 'collaborate') then
     raise exception 'bad_live_mode' using errcode = '22023';
   end if;
   update public.shared_projects set live_mode = p_mode where id = p_project_id and live_mode <> p_mode;
   perform private.announce_live_change(p_project_id);
-  return p_mode;
+  return jsonb_build_object('ok', true, 'mode', p_mode);
 end;
 $$;
 
 -- A partner's comment, idea or proposed edit. Everyone in the project may comment (viewers too); ideas and
--- edits need an editor. In watch mode an idea or edit is only 'noted': it is kept for the builder and
+-- edits need an editor and a live view that is on. In watch mode an idea or edit is only 'noted': it is kept for the builder and
 -- never queued, merged or applied by anything.
-create or replace function public.add_live_note(p_project_id uuid, p_kind text, p_path text, p_line integer, p_sha text, p_body text, p_blob_sha text default null)
+create or replace function public.add_live_note(p_project_id uuid, p_kind text, p_path text, p_line integer, p_sha text, p_body text, p_edit_text text default null)
 returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -134,14 +134,14 @@ begin
   if (select count(*) from public.live_notes n where n.project_id = p_project_id and n.author_id = (select auth.uid()) and n.created_at > now() - interval '1 minute') >= 30 then
     raise exception 'live_rate_limited' using errcode = '54000';
   end if;
-  if p_kind = 'edit' and not exists (select 1 from public.workspace_blobs b where b.project_id = p_project_id and b.sha256 = p_blob_sha and b.state = 'stored') then
-    raise exception 'workspace_blob_missing' using errcode = 'P0002';
-  end if;
   select live_mode into v_mode from public.shared_projects where id = p_project_id;
+  if v_mode = 'off' and p_kind <> 'comment' then
+    raise exception 'live_view_off' using errcode = '55000';
+  end if;
   v_status := case when p_kind = 'comment' or v_mode = 'watch' then 'noted' else 'waiting' end;
   select coalesce(nullif(btrim(m.username), ''), '') into v_name from public.profiles m where m.user_id = (select auth.uid());
-  insert into public.live_notes (project_id, author_id, author_name, kind, path, line, sha, body, blob_sha, status)
-    values (p_project_id, (select auth.uid()), left(coalesce(v_name, ''), 80), p_kind, p_path, p_line, p_sha, p_body, p_blob_sha, v_status)
+  insert into public.live_notes (project_id, author_id, author_name, kind, path, line, sha, body, edit_text, status)
+    values (p_project_id, (select auth.uid()), left(coalesce(v_name, ''), 80), p_kind, p_path, p_line, p_sha, p_body, p_edit_text, v_status)
     returning id into v_id;
   perform private.announce_live_change(p_project_id);
   return jsonb_build_object('ok', true, 'id', v_id, 'status', v_status);
