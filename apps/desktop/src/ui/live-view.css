@@ -1,0 +1,69 @@
+/* The live view (LiveView.jsx). Light and dark through light-dark(); status is never colour alone (a sign and a
+   word go with it). It adds no animation, so the Motion setting and reduced motion have nothing to switch off. */
+.modal:has(.lv){width:min(1180px,96vw);max-width:96vw;max-height:94vh;overflow:auto}
+.lv{--lv-add:light-dark(#176a3b,#8bd9a8);--lv-del:light-dark(#a1261f,#f2a29d);--lv-surface:light-dark(#ffffff,#242424);--lv-hover:light-dark(#f2f2f2,#303030);--lv-pick:light-dark(#fff6cc,#4a4320);--lv-focus:light-dark(#1a4fd6,#8fb4ff);display:flex;flex-direction:column;gap:10px;min-width:0}
+.lv h2,.lv h3{margin:0}
+.lv h3{font-size:13px}
+.lv-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.lv-head-actions{display:flex;gap:8px;align-items:center}
+.lv-sub{margin:2px 0 0;color:var(--muted)}
+.lv-mode{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.lv-modes{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.lv-modes button{border:0;border-right:1px solid var(--line);background:var(--lv-surface);padding:5px 11px}
+.lv-modes button:last-child{border-right:0}
+.lv-modes button.is-on{background:light-dark(#1a1a1a,#dddddd);color:light-dark(#ffffff,#1a1a1a);font-weight:600}
+.lv-off{color:var(--muted)!important}
+.lv-badge{border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-weight:600}
+.lv-body{display:grid;grid-template-columns:minmax(190px,250px) minmax(0,1fr) minmax(220px,290px);gap:10px;min-height:340px}
+@media(max-width:900px){.lv-body{grid-template-columns:1fr}}
+.lv-tree,.lv-file,.lv-ideas{border:1px solid var(--line);border-radius:10px;background:var(--lv-surface);padding:8px;min-width:0;overflow:auto;max-height:62vh}
+.lv-tree-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}
+.lv-link{border:0;background:none;color:inherit;text-decoration:underline;padding:0;font-size:12px}
+.lv-row{display:flex;align-items:center;gap:6px;width:100%;border:0;background:none;text-align:left;padding:3px 6px;border-radius:6px;min-height:26px}
+.lv-row:hover{background:var(--lv-hover)}
+.lv-row.is-open{background:var(--lv-hover);font-weight:600}
+.lv-row.is-unseen .lv-name{font-weight:600}
+.lv-row:focus-visible,.lv-ln:focus-visible,.lv-modes button:focus-visible,.lv-tabs button:focus-visible,.lv-link:focus-visible{outline:2px solid var(--lv-focus);outline-offset:1px}
+.lv-twisty{width:12px;color:var(--muted)}
+.lv-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lv-count{border:1px solid var(--line);border-radius:999px;padding:0 6px;font-size:11px}
+.lv-mark{display:inline-flex;gap:4px;align-items:center;font-size:11px;white-space:nowrap}
+.lv-mark.lv-new,.lv-mark.lv-add{color:var(--lv-add)}
+.lv-mark.lv-deleted,.lv-mark.lv-del{color:var(--lv-del)}
+.lv-who{color:var(--muted)}
+.lv-sr{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.lv-small{font-size:12px}
+.lv-held ul,.lv-pub-files{list-style:none;margin:6px 0;padding:0}
+.lv-held li small{display:block;color:var(--muted)}
+.lv-file-head{display:flex;gap:10px;flex-wrap:wrap;align-items:baseline;margin-bottom:6px}
+.lv-tabs{display:flex;gap:4px;align-items:center;margin-bottom:6px;border-bottom:1px solid var(--line)}
+.lv-tabs [role=tab]{border:0;background:none;padding:4px 10px;border-bottom:2px solid transparent}
+.lv-tabs [role=tab][aria-selected=true]{border-bottom-color:currentColor;font-weight:600}
+.lv-code{list-style:none;margin:0;padding:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}
+.lv-code li{display:flex;flex-wrap:wrap;gap:8px;padding:0 4px}
+.lv-code code{white-space:pre-wrap;word-break:break-word;flex:1;min-width:0}
+.lv-code li.is-picked{background:var(--lv-pick)}
+.lv-ln{min-width:34px;text-align:right;border:0;background:none;color:var(--muted);padding:0 4px;font:inherit}
+.lv-diff .lv-add{background:light-dark(#e6f6ec,#1c3a28)}
+.lv-diff .lv-del{background:light-dark(#fbe9e8,#472422)}
+.lv-sign{width:10px;font-weight:700}
+.lv-bubble{flex-basis:100%;margin:2px 0 4px 44px;padding:3px 8px;border-left:3px solid var(--line);font-family:inherit;color:var(--muted)}
+.lv-comment{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
+.lv-comment input{flex:1;min-width:160px}
+.lv-edit textarea,.lv-ideas textarea{width:100%;font-family:inherit}
+.lv-edit textarea{font-family:ui-monospace,Consolas,monospace;font-size:12px}
+.lv-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.lv-check{display:flex;gap:6px;align-items:center;margin:6px 0;font-size:12px}
+.lv-queue{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.lv-note{border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+.lv-note p{margin:4px 0}
+.lv-note small{color:var(--muted)}
+.lv-note-top{display:flex;justify-content:space-between;gap:2px 8px;font-size:11px;flex-wrap:wrap}
+.lv-kind{white-space:nowrap}
+.lv-status{font-weight:600}
+.lv-st-merged{color:var(--lv-add)}
+.lv-st-rejected{color:var(--muted)}
+.lv-st-blocked{color:var(--lv-del)}
+.lv-publish{border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--lv-surface)}
+.lv-publish input{width:100%}
+.lv-publish label{display:block;margin:10px 0 4px}.lv-publish ul{margin:6px 0}

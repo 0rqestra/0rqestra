@@ -14,6 +14,10 @@
 --     review.status, workspace.version) send "work_changed" instead, at most once per 5 seconds per project.
 --     New apps listen to it and only read the work log. Old apps do not know it: their live work log updates
 --     when they next catch up (reconnect, or a file change) instead of instantly. Files are unaffected.
+--  1b. (added for the live view) "workspace_changed" for file changes is sent at most once per 2 seconds per
+--     project. A change inside that window is not announced on its own: the receivers find it with their
+--     regular look (every 30 s, and every 20 s while the live view is open) or with the next announcement.
+--     Files are never lost, only seen a moment later in a burst. 200 saves in a burst cost a few messages.
 --  2. append_work_event is rate limited: more than 30 log rows per user and project in a minute are NOT
 --     stored; the call still succeeds with {"ok": true, "limited": true, "reason": "rate_limited"}.
 --     (A real error would make every installed app retry the same row forever, which is the very thing
@@ -29,6 +33,7 @@
 
 -- Throttle state for work_changed.
 alter table public.workspace_heads add column if not exists work_signal_at timestamptz;
+alter table public.workspace_heads add column if not exists file_signal_at timestamptz;
 
 create or replace function private.append_workspace_event(p_project_id uuid, p_op_id uuid, p_kind text, p_path text, p_from text,
   p_sha256 text, p_base text, p_size bigint, p_info jsonb) returns bigint
@@ -36,15 +41,19 @@ language plpgsql security definer set search_path = '' as $$
 declare
   v_seq bigint;
   v_signal timestamptz;
+  v_file_signal timestamptz;
 begin
   -- The head row is locked until the transaction ends, so versions are handed out in commit order.
   insert into public.workspace_heads as h (project_id, seq) values (p_project_id, 1)
     on conflict (project_id) do update set seq = h.seq + 1
-    returning h.seq, h.work_signal_at into v_seq, v_signal;
+    returning h.seq, h.work_signal_at, h.file_signal_at into v_seq, v_signal, v_file_signal;
   insert into public.workspace_events (project_id, seq, op_id, kind, path, from_path, sha256, base, size, info, actor)
     values (p_project_id, v_seq, p_op_id, p_kind, p_path, p_from, p_sha256, p_base, p_size, p_info, auth.uid());
   if p_kind like 'file.%' then
-    perform realtime.send(jsonb_build_object('seq', v_seq), 'workspace_changed', 'teams:' || p_project_id::text || ':briefs', true);
+    if v_file_signal is null or v_file_signal < now() - interval '2 seconds' then
+      perform realtime.send(jsonb_build_object('seq', v_seq), 'workspace_changed', 'teams:' || p_project_id::text || ':briefs', true);
+      update public.workspace_heads h set file_signal_at = now() where h.project_id = p_project_id;
+    end if;
   elsif v_signal is null or v_signal < now() - interval '5 seconds' then
     perform realtime.send(jsonb_build_object('seq', v_seq), 'work_changed', 'teams:' || p_project_id::text || ':briefs', true);
     update public.workspace_heads h set work_signal_at = now() where h.project_id = p_project_id;

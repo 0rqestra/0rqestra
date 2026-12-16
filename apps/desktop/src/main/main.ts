@@ -51,7 +51,7 @@ const ensureDir = (dir: string): string => {
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 };
-import { registerSandboxIpc } from "./sandbox/sandbox-ipc";
+import { registerSandboxIpc, setLivePreviewDir } from "./sandbox/sandbox-ipc";
 import { registerAccessIpc } from "./access/access-ipc";
 import { registerFolderIpc } from "./folders/folders-ipc";
 import { accessService } from "./access/registry";
@@ -95,15 +95,21 @@ function senderInfo(event: IpcMainEvent | IpcMainInvokeEvent): SenderInfo {
 }
 
 function isFromMainWindow(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
-  return (
+  const trusted =
     mainWindow !== null &&
     !mainWindow.isDestroyed() &&
     isTrustedSender(senderInfo(event), {
       webContentsId: mainWindow.webContents.id,
       rendererUrl,
       caseInsensitivePaths,
-    })
-  );
+    });
+  // Smoke runs only: say who was refused, so an intermittent "Rejected IPC" failure explains itself
+  // (the frame's address, whether it is the main frame, and whether the window exists yet).
+  if (!trusted && smoke) {
+    const info = senderInfo(event);
+    console.error(`[smoke] refused IPC: frame ${info.frameUrl ?? "(none)"}, main frame ${info.isMainFrame}, sender ${info.webContentsId}, window ${mainWindow === null ? "not made yet" : mainWindow.isDestroyed() ? "destroyed" : `#${mainWindow.webContents.id}`}`);
+  }
+  return trusted;
 }
 
 function onStartupFailure(error: unknown): void {
@@ -204,6 +210,7 @@ setApprover((request: ApprovalRequest) => {
   return ask.catch(() => false);
 });
 registerSandboxIpc(isFromMainWindow, () => mainWindow);
+setLivePreviewDir((sharedProjectId) => teams.live.previewCopy(sharedProjectId));
 // What teammates do now, and the code this project works on (Computer access), for the Manager and the Planner.
 teamNow = (projectId) => [teams.service.teamNow(projectId), accessService()?.overview(projectId) ?? null].filter(Boolean).join("\n\n") || null;
 // Computer access stays on this computer; Teams only answers which checkout is linked and what is reserved.

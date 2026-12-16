@@ -14,6 +14,7 @@ import type { MyStatus } from "./friend-status";
 import { teamNowText } from "./team-now";
 import { pathsOverlap } from "./reservations";
 import { checkEndpoint, RemoteMirror, RemoteWorkspaceClient, type SyncBackend, type SyncReport } from "../workspace/remote-workspace";
+import type { LiveContext } from "../live/live-service";
 import { WorkspaceSync, WorkspaceSyncController, type CycleReport, type SyncStatus } from "../workspace/workspace-sync";
 import { WorkLogReader, WorkNotStored, type WorkKind, type WorkLogView } from "./work-log";
 import { cleanupOrphans, ManagedWorkspaceClient, type ManagedCalls, type ManagedUsage } from "../workspace/managed-workspace";
@@ -428,6 +429,8 @@ export interface TeamsDeps {
   workLogFile?: string;
   onWorkspaceVersion?: (sharedProjectId: string, userId: string, version: number, files: number) => void;
   workLogLost?: () => Record<string, number>;
+  // The live view (main/live): its notes or mode changed, or the workspace did; it only READS on this.
+  onLiveSignal?: (sharedProjectId: string, kind: "files" | "live") => void;
 }
 
 // Whether to tell the team which workspace version this computer reached. Only the first time, and after a
@@ -2222,7 +2225,57 @@ export class TeamsService {
   private engine(sharedProjectId: string): WorkspaceSync {
     if (!this.deps.workspaceDir) throw new Error("This copy of 0rqestra cannot keep remote workspaces.");
     const found = this.sharedProject(sharedProjectId);
-    return new WorkspaceSync({ dir: this.deps.workspaceDir(sharedProjectId), backend: this.backend(sharedProjectId), canWrite: found ? this.myRole(found) !== "viewer" : true, now: this.now });
+    return new WorkspaceSync({ dir: this.deps.workspaceDir(sharedProjectId), backend: this.backend(sharedProjectId), canWrite: found ? this.myRole(found) !== "viewer" && !this.liveReadOnly(sharedProjectId) : true, now: this.now });
+  }
+
+  // ---- Live view (main/live) ------------------------------------------------------------------------
+
+  private liveModes = new Map<string, "off" | "watch" | "collaborate">();
+
+  // While a project's live view is on, a member who is not a builder only receives: whatever they want to add
+  // goes through a comment, an idea or a proposed edit, never straight into the shared files.
+  private liveReadOnly(sharedProjectId: string): boolean {
+    const mode = this.liveModes.get(sharedProjectId);
+    if (!mode || mode === "off") return false;
+    const found = this.sharedProject(sharedProjectId);
+    return !found || !(found.team.isOwner || found.project.canConfigureWorkspace);
+  }
+
+  // The live view learned a project's mode: partners' copies become read-only (or writable again).
+  setLiveMode(sharedProjectId: string, mode: "off" | "watch" | "collaborate"): void {
+    const before = this.liveReadOnly(sharedProjectId);
+    this.liveModes.set(sharedProjectId, mode);
+    if (before !== this.liveReadOnly(sharedProjectId)) this.ensureSyncs();
+  }
+
+  liveChanged(projectId: string): void {
+    if (UUID.test(projectId) && this.session) this.deps.onLiveSignal?.(projectId, "live");
+  }
+
+  // What the live view needs of one shared project: this member's own session, the workspace backend and the
+  // folders involved. Refuses when the project has no ready 0rqestra Cloud workspace.
+  liveContext(raw: unknown): LiveContext {
+    const id = this.uuid(raw, "shared project");
+    const found = this.sharedProject(id);
+    const ws = found?.project.workspace;
+    if (!found || !ws || ws.kind !== "managed" || ws.status !== "ready" || !this.deps.workspaceDir || !this.session) throw new Error("The live view needs the project's files in 0rqestra Cloud.");
+    const me = this.session.user.id;
+    const link = this.myLinks().find((l) => l.sharedProjectId === id);
+    const dir = this.deps.workspaceDir(id);
+    const seed = link ? this.deps.seedFolder?.(link.localProjectId) ?? null : null;
+    const owner = found.team.members.find((m) => m.role === "owner");
+    const names = new Map(found.team.members.map((m) => [m.userId, m.name]));
+    return {
+      sharedProjectId: id, userId: me, userName: names.get(me) ?? this.username ?? "you", builderName: owner?.name ?? "The owner",
+      isBuilder: found.team.isOwner || found.project.canConfigureWorkspace === true,
+      backend: this.backend(id), calls: this.managedCalls(), dir, mirrorFiles: path.join(dir, "files"),
+      workDir: seed && !this.isMirror(seed) ? seed : null,
+      nameOf: (u) => (u ? names.get(u) ?? null : null),
+      workLines: () => (this.workLog?.view(id).entries ?? []).filter((e) => e.kind === "agent.activity").slice(-5).map((e) => ({
+        text: `${names.get(e.actor ?? "") ?? "A teammate"}: ${String(e.info.action ?? "").replace(/_/g, " ")} ${String(e.info.title ?? "")}`.trim().slice(0, 140),
+        at: Date.parse(e.at) || 0,
+      })),
+    };
   }
 
   // One cycle for a project: through its controller when it has one (never two at once).
@@ -2279,7 +2332,7 @@ export class TeamsService {
       }
       if (ws.status !== "ready") continue;
       wanted.add(id);
-      const key = `${ws.kind}|${ws.endpoint ?? ""}|${this.myRole(found)}`;
+      const key = `${ws.kind}|${ws.endpoint ?? ""}|${this.myRole(found)}|${this.liveReadOnly(id) ? "live" : ""}`;
       if (kept && kept.key === key) continue;
       kept?.controller?.stop();
       const sync = this.engine(id);
@@ -2318,6 +2371,8 @@ export class TeamsService {
   // after a connection loss: bring in what changed (files and the work log).
   workspaceChanged(projectId: string): void {
     if (!UUID.test(projectId) || !this.session) return;
+    // The live view reads the change feed on a file signal (it has its own debounce and only reads).
+    this.deps.onLiveSignal?.(projectId, "files");
     this.syncs.get(projectId)?.controller?.trigger(0);
     if (this.workLog && this.sharedProject(projectId)) void this.workLog.catchUp(projectId).catch(() => undefined);
   }
