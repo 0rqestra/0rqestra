@@ -27,19 +27,23 @@ Inga köp görs av Claude. Philip klickar själv på köpknappen efter att ha se
 | Avläsning av Commercial | Klart | 14 dec | Bara läsning: alla migreringar till och med 20261208220000 finns, de sex nya saknas (72 objekt) |
 | Inventering i panelerna | Klart | 15 dec | Philips Claude i Chrome, bara läsning. Se avsnittet nedan |
 | 1. Säkerhetskopia | Delvis | 15 dec | Daglig fysisk backup finns, senast 15 dec 02:07 UTC. PITR är av. Ny backup tas före migreringen |
-| 2. Migreringar | Väntar | | Efter steg 1 och Philips godkännande |
-| Trafikskyddet (20261217100000) | Godkänt, inte kört | 16 dec | PR 163 mergad. Två riktiga klienter mot Commercial med nya klientkoden: 20/20, och 4 poster på 6 lediga minuter. Philip godkände för Commercial, med krav på verifierad säkerhetskopia och återställning. Fristående från de sex i steg 2. Återställningsskript provat lokalt. Live-test före: 2 av 5 (de tre som kräver serverskyddet föll som väntat). Dev godkänns separat. Instruktion: [driftsattning-chrome.md](driftsattning-chrome.md), del 0 |
+| 2. Migreringar | Förberedda, väntar | 16 dec | Alla sex filer identiska med main (SHA-256, Claude i Chrome). Körs först när Philip skrivit "godkänd migrering Commercial" |
+| Trafikskyddet (20261217100000) | Kört i Commercial | 16 dec ca 19:10 | Claude i Chrome, del 0. Backup 16 dec 02:07 UTC med Restore-knapp. Kontroll före: 20261208220000 / true / 3. Filen identisk med main (SHA-256), "Success". Kontroll efter: true / 5 / true, senaste migrering 20261217100000. Supabase föreslog RLS på `private.traffic_counts`; inte gjort, eftersom schemat `private` inte nås via API:t och filen återkallar alla rättigheter. **Inte provat:** live-testet med två testkonton. Återställning: `supabase/deploy/rollback-commercial-20261217100000_traffic_guard.sql`. Dev: inte kört |
 | 3. Edge Functions | Väntar | | Kräver Supabase CLI på Philips dator |
 | 4. Admin, testare, e-post | Väntar | | |
 | 5. Stripe (testläge) | Väntar | | Philip har inget Stripe-konto än |
 | 6. Webbappen på befintliga dropleten | Väntar | | Edwins godkännande och kapacitetskontroll först |
 | 7. Workerns droplet | Väntar | | Köp: Philip |
-| 8. Domäner, Cloudflare, HTTPS | Väntar | | Köp: Philip |
+| 8. Domäner, Cloudflare, HTTPS | I kassan | 16 dec | Valda av Philip: getorqestra.app (8,20 USD år 1, 14,20/år) och orqestra-preview.com (11,17 USD år 1 och per år). Delsumma 19,37 USD plus moms. Köp: Philip |
 | 9. Workern, kontroller, påslag | Väntar | | Molnet är avstängt tills alla kontroller går igenom |
 | 10. Tester | Väntar | | |
 | 11. Övervakning | Väntar | | |
 
 Staging får tillfälligt använda Commercial enligt villkoren i [staging.md](staging.md) (Philip, 16 dec). På sikt får den en egen backend.
+
+**Varning, 16 dec:** förslaget `supabase/proposed/20261216090000_stop_workspace_log_loop.sql` skriver om
+`public.append_work_event` och `private.append_workspace_event`, samma funktioner som trafikskyddet. Om det körs som det
+är tas trafikskyddet bort. Det får bara köras efter att det har slagits ihop med trafikskyddet.
 
 ## Kostnader hittills
 
