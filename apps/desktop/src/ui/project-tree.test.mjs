@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, peopleFor, projectTree, spread, treeLayout, treeLights, relayout, between, WRAP } from './project-tree.mjs';
+import { FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, peopleFor, projectTree, thumbSource, spread, treeLayout, treeLights, relayout, between, WRAP } from './project-tree.mjs';
 
 const tools = [{ provider: 'conn_orqestraai', name: 'Orqestra AI', models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-haiku-5-5' }, { id: 'gpt-6.2-sol' }] }];
 const catalog = [
@@ -76,14 +76,14 @@ describe('work boxes come only from real work', () => {
     expect(tree.orq.line).toBe('3 models working');
   });
 
-  it('folds finished work into the family history and shows it again when the family is opened', () => {
+  it('folds finished work into the family history list, never back into the tree', () => {
     const tasks = [{ id: 't1', title: 'The report', status: 'done' }];
     const messages = [runMessage('done', [out('t1', 'work', 'claude-sonnet-5-5', { done: true })], tasks), { id: 'a1', kind: 'assistant', status: 'done', startedAt: 5, calls: [{ provider: 'conn_orqestraai', model: 'claude-haiku-5-5' }] }];
     const closed = projectTree({ tools, messages });
     expect(closed.work).toEqual([]);
-    expect(closed.families.find((f) => f.id === 'claude')).toMatchObject({ earlier: 2, open: false });
-    const opened = projectTree({ tools, messages, open: { claude: true } });
-    expect(opened.work.map((w) => [w.state, w.line])).toEqual([['past', 'Worked on The report'], ['past', 'Answered in the chat']]);
+    const claude = closed.families.find((f) => f.id === 'claude');
+    expect(claude.earlier).toBe(2);
+    expect(claude.history.map((h) => h.line)).toEqual(['Worked on The report', 'Answered in the chat']);
   });
 
   it('shows the model that answers the chat now, with the Lead mark when it leads', () => {
@@ -136,15 +136,15 @@ describe('work boxes come only from real work', () => {
 describe('products', () => {
   const tasks = [{ id: 't1', title: 'Write', status: 'reviewing', deliverables: ['rapport/rapport.md'] }, { id: 't2', title: 'Chart', status: 'done', deliverables: ['rapport/chart.svg'] }];
   const outputs = [out('t1', 'work', 'claude-sonnet-5-5', { done: true, at: 5 }), out('t2', 'work', 'gpt-6.2-sol', { done: true, at: 7 }), out('t1', 'review', 'gemini-3.8-flash')];
-  const products = [{ id: 'p1', name: 'KU2 report', kind: 'document', folder: 'rapport', files: ['rapport/rapport.md'], plannedIds: [], building: true, progress: 60 }];
+  const products = [{ id: 'p1', name: 'KU2 report', kind: 'document', folder: 'rapport', files: ['rapport/rapport.md'], plannedIds: [], building: true, progress: { done: 2, review: 1, working: 1, total: 5, finished: false } }];
 
   it('records who made, built on and reviewed a product', () => {
-    const tree = projectTree({ tools, products, messages: [runMessage('running', outputs, tasks)], open: { claude: true, openai: true } });
+    const tree = projectTree({ tools, products, messages: [runMessage('running', outputs, tasks)] });
     const [p] = tree.products;
     expect(p.facts).toMatchObject({ madeBy: ['Sonnet 5.5'], builtBy: ['GPT-6.2 Sol'], reviewedBy: ['Flash 3.8'] });
-    expect(p.line).toBe('Building 60%');
+    expect(p.line).toBe('2 of 5 tasks done · 1 in review');
     const kinds = treeLayout(tree).edges.filter((e) => e.to === p.id).map((e) => e.kind).sort();
-    expect(kinds).toEqual(['make', 'make', 'rev']);
+    expect(kinds).toEqual(['quiet', 'rev']);
   });
 
   it('hangs a product from its maker’s family by a quiet line once the maker folds away', () => {
@@ -263,25 +263,43 @@ describe('lights run only for real events', () => {
     expect(lightsPending(tree, 1000)).toBe(false);
   });
 
-  it('runs a gold light from the person to Orqestra and a violet one to the model when a reply starts, then stops', () => {
+  it('runs a steady flow from the person to Orqestra and on to the model for as long as the reply works', () => {
     const messages = [{ id: 'a1', kind: 'assistant', status: 'streaming', text: '', startedAt: 1000, working: { provider: 'conn_orqestraai', model: 'claude-sonnet-5-5', activity: 'answering' } }];
     const tree = projectTree({ tools, people, messages });
     const layout = treeLayout(tree);
-    const at = (t) => treeLights(tree, layout, t).map((l) => [l.id, l.tone]);
-    expect(at(1500)).toEqual([['person:u1>orq', 'g'], ['orq>fam:claude', 'v'], ['fam:claude>chat:a1', 'v']]);
+    const at = (t) => treeLights(tree, layout, t).map((l) => [l.id, l.tone, l.kind]);
+    const flow = [['person:u1>orq', 'g', 'stream'], ['orq>fam:claude', 'v', 'stream'], ['fam:claude>chat:a1', 'v', 'stream']];
+    expect(at(1500)).toEqual(flow);
+    // Still running long after it started: the lights do not stop while the work goes on.
+    expect(at(1000 + 10 * LIGHT_MS)).toEqual(flow);
+    // Only the one-off light needs the clock; the steady flow is CSS.
     expect(lightsPending(tree, 1500)).toBe(true);
-    expect(at(1000 + LIGHT_MS + 1)).toEqual([]);
     expect(lightsPending(tree, 1000 + LIGHT_MS + 1)).toBe(false);
+    // Done: no light.
+    const done = projectTree({ tools, people, messages: [{ ...messages[0], status: 'done', calls: [{ model: 'claude-sonnet-5-5', provider: 'conn_orqestraai' }] }] });
+    expect(treeLights(done, treeLayout(done), 1500)).toEqual([]);
   });
 
-  it('runs a gold light while a product is written and while it is reviewed', () => {
+  it('runs the flow from a teammate to Orqestra while their agents work (Live Sync)', () => {
+    const two = [...people, { id: 'u2', name: 'Edwin', you: false, presence: 'online', line: 'Online' }];
+    const partners = [{ userId: 'u2', agentId: 'manager', agentName: 'Orqestra', status: 'working', title: 'Working with Orqestra', model: 'claude-haiku-4-5', provider: 'claude', sentAt: new Date(1000).toISOString() }];
+    const tree = projectTree({ tools, people: two, partners });
+    const ids = treeLights(tree, treeLayout(tree), 5000).map((l) => l.id);
+    expect(ids).toEqual(['person:u2>orq', 'orq>fam:claude', 'fam:claude>partner:u2:manager']);
+    // Edwin's box says what he does; yours has no light.
+    expect(tree.people.find((p) => p.id === 'person:u2').line).toBe('Working · Working with Orqestra');
+    expect(ids).not.toContain('person:u1>orq');
+  });
+
+  it('runs a gold flow while a product is written and while it is reviewed', () => {
     const tasks = [{ id: 't1', title: 'Write', status: 'working', deliverables: ['r/a.md'] }, { id: 't2', title: 'Check', status: 'reviewing', deliverables: ['r/b.md'] }];
     const outputs = [out('t1', 'work', 'claude-sonnet-5-5', { startedAt: 1 }), out('t2', 'work', 'gpt-6.2-sol', { done: true, startedAt: 1 }), out('t2', 'review', 'gemini-3.8-flash', { startedAt: 1 })];
     const products = [{ id: 'p', name: 'R', kind: 'document', folder: 'r', files: [], plannedIds: [], building: true }];
     const tree = projectTree({ tools, people, messages: [runMessage('running', outputs, tasks)], products });
     const lights = treeLights(tree, treeLayout(tree), 1e12);
-    expect(lights.map((l) => l.tone)).toEqual(['g', 'g']);
-    expect(lights.every((l) => l.id.endsWith('>prod:p'))).toBe(true);
+    const toProduct = lights.filter((l) => l.id.endsWith('>prod:p'));
+    expect(toProduct.map((l) => l.tone)).toEqual(['g', 'g']);
+    expect(lights.every((l) => l.kind === 'stream')).toBe(true);
   });
 });
 
@@ -432,4 +450,15 @@ describe('family rows', () => {
       expect(Math.abs(centre(top) - centre(low))).toBeLessThanOrEqual(50);
     });
   }
+});
+
+describe('the product picture', () => {
+  it('comes from the product’s own files, and is nothing until there are files', () => {
+    expect(thumbSource({ kind: 'web', entry: 'game/index.html', files: ['game/index.html'], updatedAt: 5 })).toEqual({ type: 'page', entry: 'game/index.html', at: 5 });
+    expect(thumbSource({ kind: 'web', entry: 'art/logo.svg', files: ['art/logo.svg'] })).toMatchObject({ type: 'image' });
+    expect(thumbSource({ kind: 'document', entry: 'r.md', files: ['r.md'], projectId: 'p' })).toMatchObject({ type: 'doc', projectId: 'p' });
+    expect(thumbSource({ kind: 'app', app: { host: 'h1', status: { state: 'running' } } })).toMatchObject({ type: 'app', host: 'h1' });
+    expect(thumbSource({ kind: 'app', app: { status: { state: 'stopped' } } })).toEqual({ type: 'none', app: 'stopped' });
+    expect(thumbSource({ kind: 'web', entry: 'x/index.html', files: [] })).toEqual({ type: 'none' });
+  });
 });

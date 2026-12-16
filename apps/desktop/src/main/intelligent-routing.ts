@@ -191,6 +191,29 @@ export function offeredModelTier(model: Pick<RoutingCandidate, "model" | "output
   return at === 0 ? "light" : at === priced.length - 1 ? "strong" : "standard";
 }
 
+// Building a product someone will look at or use: a website, a web app, an app or a game. Long, specific stems are found
+// inside compounds too ("företagshemsidan", "webbutiken"); short words only as whole words ("app", "spel", "sajt").
+const PRODUCT_STEMS = "hemsid|webbsid|webbplats|landningssid|webbutik|webshop|nätbutik|webbapp|webapp|website|web site|webpage|web page|landing page|landing-page|homepage|home page|portfolio|webbspel|browser game";
+const PRODUCT_WORDS = "sajt|sajten|site|app|appen|appar|apps|application|applications|applikation[a-zåäö]*|mobilapp[a-zåäö]*|spel|spelet|game|games|dashboard|instrumentpanel[a-zåäö]*";
+const BUILD_VERBS = "build|develop|create|make|implement|design|code|bygg|bygga|skapa|gör|göra|utveckla|designa|koda|programmera|ta fram";
+// Front-end work that takes real craft: animations, parallax, scroll effects, interactive parts.
+const CRAFT_STEMS = "animat|animer|parallax|scrolleffekt|scroll-effekt|scroll effect|mikrointeraktion|micro-interaction|microinteraction|interaktiv|interactive|3d-";
+// A high quality bar: "riktigt bra", "i klass med Stripe", "world-class", "lots of cool animations".
+const AMBITION = /(?:^|[^a-zåäö])(?:riktigt (?:bra|snygg|fin|proffsig)|jättebra|grym[a-zåäö]*|snygg[a-zåäö]*|cool[a-zåäö]*|häftig[a-zåäö]*|imponerande|proffsig[a-zåäö]*|professionell[a-zåäö]*|i klass med|i nivå med|lika bra som|i världsklass|världsklass|massa|mängder|world[- ]class|high[- ]end|premium|polished|stunning|beautiful|impressive|professional|production[- ]ready|on par with|as good as|top[- ]notch|state of the art|avancerad[a-zåäö]*|advanced|komplex[a-zåäö]*|complex|lots of|tons of|full[- ]featured|great|amazing|awesome|fantastic|gorgeous|sleek|modern[a-zåäö]*|fantastisk[a-zåäö]*|grymt)(?:[^a-zåäö]|$)/i;
+const productNoun = (text: string) => within(text, PRODUCT_STEMS) || word(text, PRODUCT_WORDS);
+const buildsProduct = (text: string) => new RegExp("(?:^|[^a-zåäö])(?:" + BUILD_VERBS + ")(?:[^a-zåäö][^.?!\\n]{0,60})?(?:" + PRODUCT_STEMS + ")", "i").test(text) ||
+  new RegExp("(?:^|[^a-zåäö])(?:" + BUILD_VERBS + ")(?:[^a-zåäö][^.?!\\n]{0,60})?[^a-zåäö](?:" + PRODUCT_WORDS + ")(?:[^a-zåäö]|$)", "i").test(text);
+// A product build in any of three forms: "bygg en hemsida", "en riktigt bra hemsida", "massa coola animationer".
+export function productBuild(text: string): { build: boolean; ambitious: boolean } {
+  const ambitious = AMBITION.test(text);
+  const craft = within(text, CRAFT_STEMS);
+  const noun = productNoun(text);
+  // A small edit to something that exists ("ändra färgen på knappen i appen", "make the heading bigger") is not a build.
+  const edit = !ambitious && word(text, "change|adjust|rename|fix|tweak|move|ändra|justera|byt|fixa|flytta|bigger|smaller|larger|större|mindre");
+  const build = !edit && (buildsProduct(text) || (noun && ambitious) || (craft && (noun || ambitious || word(text, BUILD_VERBS))));
+  return { build, ambitious: build && ambitious };
+}
+
 // Engineering terms that contain "säkerhet" but are about strength calculations, not IT security.
 const NOT_SECURITY = /(?<![a-zåäö])(?:säkerhets(?:faktor|marginal|klass|koefficient)[a-zåäö]*|safety (?:factor|margin)s?)(?![a-zåäö])/giu;
 
@@ -198,6 +221,7 @@ function taskTypeOf(text: string): RoutingTaskType {
   if (word(text.replace(NOT_SECURITY, " "), "security|privacy|authentication|authorization|encryption|compliance|säkerhet[a-zåäö]*|integritet[a-zåäö]*|autentisering[a-zåäö]*|kryptering[a-zåäö]*|behörighet[a-zåäö]*")) return "security";
   if (word(text, "database|sql|migration|schema|data|databas[a-zåäö]*|migrering[a-zåäö]*")) return "data";
   if (word(text, "test|tests|pytest|vitest|jest|verify|verification|testa|tester|testerna|testet|verifiera")) return "test";
+  if (productBuild(text).build) return "code";
   if (word(text, "design|layout|color|colour|button|spacing|css|style|designa|färg|knapp|layout|mellanrum") && !word(text, "bug|bugg|debug|error|exception|typeerror|api|function|funktion|typescript|javascript|python|compile|refactor|programmera|kod")) return "design";
   if (word(text, "build|develop|create|implement|utveckla|bygg|skapa") && word(text, "app|application|website|webapp|mobilapp")) return "code";
   if (word(text, "code|coding|bug|bugg[a-z]*|debug|stacktrace|typeerror|exception|error|function|script|api|compile|refactor|typescript|javascript|python|rust|kod|programmera|funktion|implement|```")) return "code";
@@ -244,12 +268,14 @@ export function assessTask(task: RoutingTask): RouteAssessment {
     if (taskType === "code") {
       score += 1;
       reasons.push("code change");
-      if ((word(lower, "build|develop|create|implement|utveckla|bygg|skapa") && word(lower, "app|application|website|webapp|mobilapp")) || word(lower, "multiple agents|parallel agents|new application|ny applikation")) { score += 1; reasons.push("substantial implementation"); }
+      const product = productBuild(lower);
+      if (product.build || (word(lower, "build|develop|create|implement|utveckla|bygg|skapa") && word(lower, "app|application|website|webapp|mobilapp")) || word(lower, "multiple agents|parallel agents|new application|ny applikation")) { score += 1; reasons.push("substantial implementation"); }
+      if (product.ambitious) { score += 1; reasons.push("a high quality bar"); }
       if (word(lower, "bugg[a-z]*|bug|debug|stacktrace|typeerror|exception|error|race condition|deadlock|regression|kraschar|felsök|databas|migration|migrering")) {
         score += 1;
         reasons.push("diagnosis or stateful code change");
       }
-      if (word(lower, "change|adjust|rename|color|colour|spacing|button label|copy|text|färg|knapptext|mellanrum|byt namn|justera")) score -= 1;
+      if (!product.build && word(lower, "change|adjust|rename|color|colour|spacing|button label|copy|text|färg|knapptext|mellanrum|byt namn|justera")) score -= 1;
     }
     if (task.deliverables !== undefined && task.deliverables >= 3) { score += 1; reasons.push("multiple deliverables"); }
     if (task.dependencies !== undefined && task.dependencies >= 2) { score += 1; reasons.push("dependent subtasks"); }

@@ -71,7 +71,8 @@ module.exports = async ({ win, shot, text, check, signal, waitFor, until }) => {
   await waitFor("cut.done", 30000);
   await win.waitForTimeout(8000);
   await L.openGroupChat(win, name).catch(() => {});
-  await L.teamSay(win, `Medan du var borta: meddelande från A ${L.RUN}`);
+  L.signalValue("missed-tag", L.ONCE);
+  await L.teamSay(win, `Medan du var borta: meddelande från A ${L.RUN} ${L.ONCE}`);
   L.write(ws, L.n("under-avbrott.md"), "Skrivet medan B var utan nät\n");
   await win.waitForTimeout(25000);
   const during = await until(async () => { const t = await L.accessText(win); return /Offline/.test(t) ? t : null; }, 90000, 5000);
@@ -79,7 +80,8 @@ module.exports = async ({ win, shot, text, check, signal, waitFor, until }) => {
   signal("restore");
   await waitFor("restore.done", 30000);
   await waitFor("b-back", 300000).catch(() => {});
-  const after = await until(async () => { const t = await L.accessText(win); return /Online/.test(t) ? t : null; }, 150000, 5000);
+  // Back means present again: Online, or Idle/Away when nobody has touched B's computer for a while (a test machine).
+  const after = await until(async () => { const t = await L.accessText(win); return /\b(Online|Idle|Away)\b/.test(t) && !/Offline/.test(t) ? t : null; }, 150000, 5000);
   check("A sees B online again after the cut", Boolean(after), after);
   await shot("scenario-end");
   signal("a-done");

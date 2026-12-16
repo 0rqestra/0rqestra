@@ -168,7 +168,7 @@ let teamNow: (projectId: string) => string | null = () => null;
 // The customer app's quick check of uncertain messages (hybrid assessment, docs/routing.md): Orqestra AI's cheapest model.
 const complexityAdvisor = orqestraAI ? (message: string, opts?: { sharedProjectId?: string }) => orqestraAI.judgeComplexity(message, opts) : null;
 const projectDecisions = new ProjectDecisions(path.join(app.getPath("userData"), "team-decisions"));
-const chatService = registerChatIpc(isFromMainWindow, () => mainWindow, providerAdapters, (projectId) => teamNow(projectId), replyNotifications, intelligentRouter, complexityAdvisor, projectDecisions, async (id) => (await teamsWiring?.orchestration.load(id)) ?? null);
+const chatService = registerChatIpc(isFromMainWindow, () => mainWindow, providerAdapters, (projectId) => teamNow(projectId), replyNotifications, intelligentRouter, complexityAdvisor, projectDecisions, async (id) => (await teamsWiring?.orchestration.load(id)) ?? null, (projectId, requestId, event) => teamsWiring?.onChatEvent(projectId, requestId, event));
 if (orqestraAI) chatService.webSearch = (query, context, opts) => orqestraAI.webSearch(query, context, opts);
 registerConnectionsIpc(isFromMainWindow, connections, () => chatService.invalidate());
 registerAccountsIpc(isFromMainWindow, () => mainWindow, providerAdapters, () => chatService.invalidate());

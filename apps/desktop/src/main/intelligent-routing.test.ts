@@ -284,3 +284,36 @@ describe("frontier models and data rules", () => {
     expect(router.rank(hard, [fable, luna], { noRetention: true }).length).toBeGreaterThan(0);
   });
 });
+
+// A website, app or game with a high quality bar is complex work: a strong model plans it and the team builds it, not
+// a light model alone. Small edits and plain questions stay light.
+describe("product builds", () => {
+  const chat = (message: string) => assessTask({ surface: "chat", message, text: message });
+  it.each([
+    "skapa istället ett riktigt bra hemsida i klass med ett ai tech bolag",
+    "mer så massa coola animationer, i klass med stripe",
+    "Bygg en snygg webbsida för mitt café med meny och bokning",
+    "build a landing page like Linear with great animations",
+  ])("an ambitious build is strong and clear: %s", (message) => {
+    const a = chat(message);
+    expect(a.taskType).toBe("code");
+    expect(a.need).toBe("strong");
+    expect(a.certainty).toBe("clear");
+    expect(a.reasons).toContain("a high quality bar");
+  });
+  it("a plain build is strong too", () => {
+    expect(chat("gör ett spel i webbläsaren").need).toBe("strong");
+    expect(chat("skapa en hemsida för min förening").need).toBe("strong");
+  });
+  it.each([
+    "Ändra färgen på knappen på hemsidan",
+    "make the heading bigger in the app",
+    "vad är en bra hemsida för recept?",
+  ])("an edit or a question is not a build: %s", (message) => {
+    expect(chat(message).need).toBe("light");
+  });
+  it("a team task that builds an ambitious page gets a strong model", () => {
+    const a = assessTask({ surface: "team", text: "Hero section with lots of animations\nBuild a polished landing page\nindex.html" });
+    expect(a.need).toBe("strong");
+  });
+});

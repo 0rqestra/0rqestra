@@ -35,24 +35,42 @@ function Coordination({ coordination, onRecheck, onReplan }) {
   if (coordination.checking && !coordination.result) return <div className="plan-coord" role="status">Checking your team's planned and active work…</div>;
   const r = coordination.result;
   if (!r || r.kind === 'solo') return null;
-  const recheck = onRecheck && <button type="button" className="shell-button" disabled={coordination.checking} onClick={onRecheck}>{coordination.checking ? 'Checking…' : 'Check again'}</button>;
+  // Checking again happens by itself (on every change in the team's register and every 30 s while waiting); the
+  // button is only a quiet way to do it now.
+  const recheck = onRecheck && <button type="button" className="show-more" disabled={coordination.checking} onClick={onRecheck}>{coordination.checking ? 'Checking…' : 'Check now'}</button>;
   if (r.kind === 'clear') return <div className="plan-coord plan-coord-clear" role="status">No overlap with your team's planned or active work.</div>;
   if (r.kind === 'unavailable' || r.kind === 'not_allowed') return <div className="plan-coord plan-coord-warn" role="status"><p>{r.message}</p>{r.kind === 'unavailable' && <div className="plan-coord-actions">{recheck}</div>}</div>;
   const theirs = (xs) => [...new Set(xs.map((o) => o.theirs.replace(/^(folder|product):/, '')))].join(', ');
   return (
     <div className={`plan-coord ${r.kind === 'blocked' ? 'plan-coord-blocked' : 'plan-coord-warn'}`} role="alert">
-      <strong>{r.kind === 'blocked' ? 'Waits for a teammate' : 'Possible overlap — review before you start'}</strong>
+      <strong>{r.kind === 'blocked' ? `Waits for ${[...new Set((r.blocking || []).map((b) => b.name).filter(Boolean))].join(' and ') || 'a teammate'} · starts by itself when the files are free` : 'Shares an area with your team · each file is reserved when it starts, so nobody writes the same file'}</strong>
       <ul>
         {(r.blocking || []).map((b, i) => <li key={`b-${i}`}><span className="plan-coord-kind">Reserved</span> {theirs(b.overlaps)} · <strong>{b.name}</strong>, “{b.task || 'a team run'}”{b.branch ? ` on ${b.branch}` : ''}{b.tasks?.length ? <small> Needed by {b.tasks.map((t) => `“${t.title}”`).join(', ')}</small> : null}</li>)}
         {(r.warnings || []).map((w, i) => <li key={`w-${i}`}><span className="plan-coord-kind">{w.kind === 'file' ? 'Same file' : 'Same area'}</span> {theirs(w.overlaps)} · <strong>{w.other.yours ? 'you' : w.other.name}</strong>, “{w.other.title || 'a task'}” ({w.other.status === 'active' ? 'working' : w.other.status})<small> Your task “{w.taskTitle}”</small></li>)}
       </ul>
-      <p className="plan-coord-advice">{r.kind === 'blocked' ? 'Start when the files are free (Check again), or ask the Manager to plan around them.' : 'Split the work with the Manager, or review it and start anyway.'}</p>
+      <p className="plan-coord-advice">{r.kind === 'blocked' ? 'Tasks that do not need these files start now. You do not need to ask your teammate or attach anything: their files are in the shared workspace.' : 'With Start automatically on, it starts now.'}</p>
       <div className="plan-coord-actions">{recheck}{onReplan && <button type="button" className="shell-button" onClick={onReplan}>{r.kind === 'blocked' ? 'Ask the Manager to plan around them' : 'Ask the Manager to split the work'}</button>}</div>
     </div>
   );
 }
 
-export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan, kept = [] }) {
+// A part of a started plan that waits for a teammate's files (App.jsx, splitForCoordination): what waits, for whom, and
+// that it starts by itself.
+function Queued({ queued }) {
+  if (!queued?.plan?.tasks?.length) return null;
+  const n = queued.plan.tasks.length;
+  const who = (queued.waitingFor || []).join(' and ') || 'a teammate';
+  if (queued.started) return <div className="plan-coord plan-coord-clear" role="status">The {n === 1 ? 'task' : `${n} tasks`} that waited for {who} started when the files were free.</div>;
+  if ((queued.tries || 0) >= 3) return <div className="plan-coord plan-coord-warn" role="status">{n === 1 ? 'One task' : `${n} tasks`} waiting for {who} could not start. Ask the Manager to plan them again.</div>;
+  return (
+    <div className="plan-coord plan-coord-warn" role="status">
+      <strong>{n === 1 ? '1 task waits' : `${n} tasks wait`} for {who}</strong>
+      <p className="plan-coord-advice">{queued.plan.tasks.map((t) => t.title).join(', ')}. {n === 1 ? 'It starts' : 'They start'} by itself when the files are free and this run is done.</p>
+    </div>
+  );
+}
+
+export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan, kept = [], queued = null }) {
   // Roles the app cannot create (only the plan's team roles are made automatically) and no agent has.
   const missing = [...new Set(assignments.filter((t) => !t.agent && !TEAM_ROLES.includes(t.role)).map((t) => t.role))];
   const [routing, setRouting] = useState([]);
@@ -87,6 +105,7 @@ export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, s
       {kept.length > 0 && <p className="plan-kept" role="note">Kept from the earlier run, so nothing is left out: {kept.join(', ')}.</p>}
       </div>}
       {!startedRunId && (coord !== 'clear' && coord !== 'solo' || details) && <Coordination coordination={coordination} onRecheck={onRecheck} onReplan={onReplan}/>}
+      {startedRunId && <Queued queued={queued}/>}
       {!startedRunId && routing?.filter(r => r.problem).map(r => <p role="alert" key={r.id || 'problem'}>{r.problem}</p>)}
       <div className="plan-actions">
         <button type="button" className="show-more" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? 'Hide plan' : 'Plan'}</button>

@@ -525,6 +525,31 @@ describe("Auto byter AI när kvoten är slut", () => {
     expect(sharedLimits.left().claude).toBe(0);
     sharedLimits.record("claude", []);
   });
+  it("går vidare till Codex i Auto när Claudes inloggning har gått ut medan den svarar", async () => {
+    const { sharedLimits } = await import("./providers/limits-store.js");
+    const { service, claude, codex, emitted, emit } = setup();
+    await service.providers(true);
+    service.start({ ...valid, provider: "auto", model: "auto", text: "Skriv ett brev" }, emit);
+    claude.queues[0]!.push({ type: "failed", reason: "provider_error", message: "Failed to authenticate: OAuth session expired", text: "" }); claude.queues[0]!.end();
+    await tick();
+    expect(codex.requests).toHaveLength(1);
+    codex.queues[0]!.push({ type: "completed", text: "Ett färdigt brev", usage: null, limits: [] }); codex.queues[0]!.end(); await tick();
+    const routed = emitted.map(([, e]) => e).find((e) => e.type === "routed" && e.provider === "codex");
+    expect(routed).toMatchObject({ restart: true, reason: expect.stringContaining("sign-in has expired") });
+    expect(emitted.some(([, e]) => e.type === "failed")).toBe(false);
+    expect(emitted.at(-1)?.[1]).toMatchObject({ type: "completed", text: "Ett färdigt brev" });
+    // A sign-in problem is not a usage limit: Claude's limits are untouched.
+    expect(sharedLimits.left().claude ?? 1).not.toBe(0);
+  });
+  it("behåller ett manuellt val av Claude när inloggningen har gått ut och säger hur man loggar in igen", async () => {
+    const { service, claude, codex, emitted, emit } = setup();
+    await service.providers(true);
+    service.start({ ...valid, provider: "claude", text: "Skriv ett brev" }, emit);
+    claude.queues[0]!.push({ type: "failed", reason: "provider_error", message: "Failed to authenticate: OAuth session expired", text: "" }); claude.queues[0]!.end();
+    await tick();
+    expect(codex.requests).toHaveLength(0);
+    expect(emitted.at(-1)?.[1]).toMatchObject({ type: "failed", reason: "not_signed_in", message: expect.stringContaining("/login") });
+  });
   it("byter aldrig bort ett manuellt val av Codex vid arbete direkt", async () => {
     const claude = new FakeAdapter("claude"), codex = new FakeAdapter("codex");
     const service = new ChatService({ claude, codex }, () => "/tmp", Date.now, () => null, () => null, () => "/tmp");

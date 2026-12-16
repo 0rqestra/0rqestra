@@ -70,6 +70,13 @@ export const WEB_RULES = [
   "project has several products), plain HTML, CSS and JavaScript with relative links, and no build step. It cannot load",
   "anything from the internet (no CDNs, web fonts or APIs), so everything it needs must be in its own files.",
 ].join("\n");
+// Only for whoever plans: an ambitious site is split so several models build it together.
+export const WEB_PLAN_RULE = [
+  "An ambitious site or game (a high quality bar such as \"like Stripe\", many animations, several sections) is never one task:",
+  "split it into parts that run side by side, for example the visual design and shared styles (styles.css), the page",
+  "sections and their content (index.html) and the animations and interactions (app.js), with one Developer per part on",
+  "different AIs when two or more are connected; the review then checks the whole page.",
+].join("\n");
 
 // Apps with a server or packages run in a locked container in the app (main/sandbox). They need these to start.
 export const APP_RULES = [
@@ -130,6 +137,7 @@ export const PLAN_RULES = [
   "What does not fit in the agent's prompt is given in batches when it asks, so nothing is left out.",
   HANDOFF_RULES,
   WEB_RULES,
+  WEB_PLAN_RULE,
   APP_RULES,
   "Name what the user will see in \"products\" (at most 6; a short lowercase id, a name for the user, and the folder its files",
   "go in) and set \"product\" on each task that builds it; the user sees each product in the tree while the team works.",
@@ -357,6 +365,7 @@ export const COMPACT_PLAN_RULES = [
   "Products the user will see go in \"products\" ({id, name, folder}): a web page is a plain index.html without internet or build",
   "step; a server or npm packages need a Node app (package.json with a dev script); a document is {\"kind\": \"document\"}, written",
   "as Markdown by one writer for a short document, or several Developers only for truly independent sections; one task joins and checks them.",
+  WEB_PLAN_RULE,
   "A task's \"model\" may only be one its agent's tool offers (strong for hard work, light for simple).",
   "Size the plan to the work: a small change is one task with a short goal and its acceptance. Use complementary agents",
   "for genuinely independent parts, explicit dependencies for shared results, and a final integration check for complex work.",

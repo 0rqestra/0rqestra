@@ -51,7 +51,7 @@ export function setWorkFolder(fn: (projectId: string) => string | null): void {
   workFolder = fn;
 }
 
-export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, adapters: AdapterSet = createAdapters(), teamNow: (projectId: string) => string | null = () => null, notifications?: ReplyNotifications, router?: IntelligentRouter, advisor?: Advisor | null, projectDecisions?: ProjectDecisions, loadOrchestration?: (projectId: string) => Promise<SharedContext | null>): ChatService {
+export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, adapters: AdapterSet = createAdapters(), teamNow: (projectId: string) => string | null = () => null, notifications?: ReplyNotifications, router?: IntelligentRouter, advisor?: Advisor | null, projectDecisions?: ProjectDecisions, loadOrchestration?: (projectId: string) => Promise<SharedContext | null>, onChatWork?: (projectId: string, requestId: string, event: { type: string }) => void): ChatService {
   // An empty folder that is the working directory of every chat. The tools get no tools in a
   // chat, but if one ever looked around, there is nothing here to find.
   const cwd = () => {
@@ -85,7 +85,16 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
     await service!.providers(false);
     const sender = event.sender;
     const notify = (payload as { notifyOnCompletion?: unknown } | null)?.notifyOnCompletion === true ? notifications?.watch() : undefined;
+    const projectId = (payload as { projectId?: unknown } | null)?.projectId;
     return service!.start(payload, (requestId, chatEvent) => {
+      // Teammates in a linked project see that work goes on (status only, never the text: live-work.ts).
+      if (typeof projectId === "string" && onChatWork) {
+        try {
+          onChatWork(projectId, requestId, chatEvent as { type: string });
+        } catch {
+          /* status for teammates never stops the reply */
+        }
+      }
       const window = getWindow();
       if (window && !window.isDestroyed() && window.webContents === sender && !sender.isDestroyed()) {
         sender.send("chat:event", { requestId, event: chatEvent });

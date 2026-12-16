@@ -1683,9 +1683,9 @@ export function teamForPlan(graph, plan, statuses, makeId = (i) => `a${Date.now(
   return { graph: withTools, plan: { ...plan, tasks }, added: added.map((a) => a.id), removed };
 }
 
-// How far a product has come in the latest run that works on it, in percent: done tasks count fully, a task
-// in review most of the way, one being worked on half. null when no run has worked on it.
-const TASK_WEIGHT = { done: 1, unverified: 1, reviewing: 0.8, working: 0.45, waiting_context: 0.45 };
+// How far a product has come, only from what can be checked: in the latest run that works on it, how many of its
+// tasks are done (reviewed or finished), how many are in review and how many are being worked on now. No estimated
+// percent. null when no run has worked on it. { done, review, working, total, finished }
 export function productProgress(product, messages) {
   for (const m of [...(messages || [])].reverse()) {
     if (m.kind !== 'team' || !m.run) continue;
@@ -1694,11 +1694,18 @@ export function productProgress(product, messages) {
       return (t.product && (product.plannedIds || []).includes(t.product)) || files.some((f) => inProduct(f, product));
     });
     if (!tasks.length) continue;
-    if (m.run.status === 'done') return 100;
-    const sum = tasks.reduce((n, t) => n + (TASK_WEIGHT[t.status] ?? 0), 0);
-    return Math.max(0, Math.min(99, Math.round((sum / tasks.length) * 100)));
+    const count = (...states) => tasks.filter((t) => states.includes(t.status)).length;
+    return { done: count('done', 'unverified'), review: count('reviewing'), working: count('working', 'waiting_context'), total: tasks.length, finished: m.run.status === 'done' };
   }
   return null;
+}
+
+// The product's status in words, from productProgress: "2 of 5 tasks done · 1 in review".
+export function progressText(progress) {
+  if (!progress || !progress.total) return null;
+  const parts = [`${progress.done} of ${progress.total} ${progress.total === 1 ? 'task' : 'tasks'} done`];
+  if (progress.review) parts.push(`${progress.review} in review`);
+  return parts.join(' · ');
 }
 
 // A request for a written document (a report, an essay, a thesis): the whole team writes it, also when the project
@@ -1818,4 +1825,32 @@ export function failureView(m) {
     return { kind: 'offline', title: 'No connection', text: 'The AI could not be reached. Check your internet connection, then try again.', detail: code };
   }
   return { kind: 'error', title: 'The reply did not finish', text: raw || 'Something went wrong. Try again.', detail: null };
+}
+
+// Automatic coordination in a shared project (Friends §3). The register's answer for a plan decides what starts:
+// - clear, solo, unavailable (the server still refuses a reserved file at Start) and warn (a shared area or a file a
+//   teammate only plans to touch; Start reserves the files atomically, so two runs can never write the same file):
+//   the whole plan starts.
+// - blocked (a teammate holds files): the tasks that need those files, and every task that depends on them, wait;
+//   the rest of the plan starts now. The waiting part starts by itself once the register says the files are free.
+// Returns { now, later, waitingFor } where now and later are plans (or null) and waitingFor names who holds the files.
+export const AUTO_START_KINDS = ['clear', 'solo', 'unavailable', 'warn'];
+export function splitForCoordination(plan, result) {
+  if (!plan || !Array.isArray(plan.tasks)) return { now: null, later: null, waitingFor: [] };
+  if (!result || result.kind !== 'blocked') return { now: AUTO_START_KINDS.includes(result?.kind) ? plan : null, later: null, waitingFor: [] };
+  const held = new Set((result.blocking || []).flatMap((b) => (b.tasks || []).map((t) => t.id)));
+  // A task that names no blocked task by id but whose files are reserved is not in held; the server refuses it at Start,
+  // so nothing can overlap. Without any task ids the whole plan waits.
+  if (!held.size) return { now: null, later: plan, waitingFor: names(result) };
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const t of plan.tasks) if (!held.has(t.id) && (t.dependsOn || []).some((d) => held.has(d))) { held.add(t.id); grew = true; }
+  }
+  const part = (keep) => {
+    const tasks = plan.tasks.filter((t) => keep(t.id)).map((t) => ({ ...t, ...(t.dependsOn ? { dependsOn: t.dependsOn.filter((d) => keep(d)) } : {}) }));
+    return tasks.length ? { ...plan, tasks } : null;
+  };
+  return { now: part((id) => !held.has(id)), later: part((id) => held.has(id)), waitingFor: names(result) };
+  function names(r) { return [...new Set((r.blocking || []).map((b) => b.name).filter(Boolean))]; }
 }

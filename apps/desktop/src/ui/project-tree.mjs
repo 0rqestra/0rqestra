@@ -14,6 +14,7 @@
 // This module is pure: projectTree() builds the model, treeLayout() places it. Positions depend only on what is
 // shown, in a stable order, so nothing jumps while work changes.
 import { modelLabel, vendorOf } from './reply-facts.mjs';
+import { progressText } from './live-chat.mjs';
 
 // The twelve families, in their fixed order: id, name, and the company (vendor) behind each.
 export const FAMILIES = [
@@ -51,7 +52,7 @@ export function vendorFor(model, provider) {
 }
 export const familyOf = (model, provider) => BY_VENDOR[vendorFor(model, provider)] || null;
 
-// How many finished boxes a family shows when its history is open (the counter still says how many there were).
+// How many finished jobs a family's history list (and a product's history) shows; the counter still says how many there were.
 export const HISTORY_SHOWN = 8;
 const BUSY_TASK = new Set(['working', 'reviewing', 'waiting_context']);
 const ACTIVE_AGENT = new Set(['working', 'reviewing']);
@@ -64,7 +65,7 @@ const inProduct = (file, p) => (p.files || []).includes(file) || (p.folder && p.
 // The model behind the tree. people: [{ id, name, you, presence, line, avatarId }] (already resolved by the caller,
 // see peopleFor). products: the project's placed products (App.jsx placedProducts). partners: teammates' agents
 // from Live Sync ([{ userId, agentId, agentName, model?, provider?, status, title }]).
-export function projectTree({ tools = [], catalog = [], messages = [], graph = null, lead = null, people = [], products = [], partners = [], open = {}, now = Date.now() } = {}) {
+export function projectTree({ tools = [], catalog = [], messages = [], graph = null, lead = null, people = [], products = [], partners = [], now = Date.now() } = {}) {
   // Which families are connected: any tool, or any model a tool offers, from that company.
   const connected = new Set();
   for (const t of tools || []) {
@@ -181,14 +182,16 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
     const leadHere = lead?.model && familyOf(lead.model, lead.provider) === f.id;
     const on = connected.has(f.id) || mine.length > 0;
     return {
-      ...f, connected: on, available: available.has(f.id), working: mine.length, earlier: earlier.length, open: Boolean(open[f.id]) && earlier.length > 0,
+      ...f, connected: on, available: available.has(f.id), working: mine.length, earlier: earlier.length,
+      // Finished work never takes a place in the tree (it would crowd and cover the active boxes): it is a list in the
+      // family's details, newest first.
+      history: earlier.slice(0, HISTORY_SHOWN).map((w) => ({ id: w.id, name: w.name, task: w.task, line: w.line, at: w.at || 0, failed: Boolean(w.failed), agentName: w.agentName || null })),
       line: !on ? 'Not connected' : mine.length ? `${mine.length} working` : leadHere ? `Lead · ${shortName(lead.model)}` : 'Connected',
     };
   });
 
-  // What is shown: all active work, and the newest finished work of each family whose history is open.
+  // What is shown: only active work. Finished work is in the families' history lists.
   const shown = [...active];
-  for (const f of families) if (f.open) shown.push(...past.filter((w) => w.family === f.id).slice(0, HISTORY_SHOWN));
   const shownIds = new Set(shown.map((w) => w.id));
 
   // Products: who made each one, who built on it, who reviewed it, from the run tasks that wrote its files.
@@ -209,7 +212,8 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
     const builders = makers.filter((w) => w !== maker && !w.failed);
     const visible = (w) => w && shownIds.has(w.id);
     const kind = p.kind === 'document' ? 'Document' : p.kind === 'app' ? 'App' : 'Website';
-    const state = p.building ? `Building${Number.isFinite(p.progress) ? ` ${p.progress}%` : ''}` : p.planned ? 'Planned' : 'Ready';
+    const appStopped = p.kind === 'app' && p.app?.status?.state !== 'running';
+    const state = p.building ? progressText(p.progress) || 'Building' : p.planned ? 'Planned' : appStopped ? 'Not running' : 'Ready';
     const contributors = [maker, ...builders].filter(Boolean);
     // The product's history, newest first: who made it, built on it and reviewed it, from the runs (nothing invented).
     const who = (w) => (w.agentName && w.agentName !== w.name ? `${w.name} (${w.agentName})` : w.name);
@@ -220,6 +224,7 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
     const madeIn = contributors.map((w) => w.name).filter((n, i, all) => all.indexOf(n) === i);
     return {
       id: `prod:${p.id}`, productId: p.id, name: p.name || p.entry || 'Product', kind, state, line: p.building ? state : `${kind} · ${state}`, building: Boolean(p.building),
+      thumb: thumbSource(p),
       maker: maker?.id || null, makerShown: visible(maker), family: maker?.family || null,
       builtBy: builders.filter(visible).map((w) => w.id), reviewedBy: reviewers.filter(visible).map((w) => w.id),
       facts: { madeBy: maker ? [maker.name] : [], builtBy: madeIn.filter((n) => n !== maker?.name), reviewedBy: reviewers.map((w) => w.name).filter((n, i, all) => all.indexOf(n) === i), updatedAt: p.updatedAt || 0, history, changes: makers.length + reviewers.length },
@@ -234,6 +239,8 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
   const askedAt = Math.max(0, ...(messages || []).filter((m) => m.kind === 'assistant' && m.status === 'streaming').map((m) => m.startedAt || 0));
   const orq = {
     busy: working > 0 || replying || running, askedAt,
+    // Whether this person's own work runs (a teammate's work keeps Orqestra busy too, but runs no light from you).
+    mine: active.some((w) => w.source !== 'partner') || replying || running,
     line: working > 1 ? `${working} models working` : working === 1 ? `${active[0].name} working` : assessing ? 'Assessing the task' : running ? 'Conducting the team' : replying ? 'Conducting' : 'Ready',
   };
 
@@ -281,7 +288,9 @@ export function peopleFor({ linked = null, selfName = 'You', selfId = null, stat
 // The world: 1440 wide, with the fixed layer on top. COL is one family column; the second row of families is shifted
 // half a column, so a branch from the first row drops through the gap in the second and never crosses a box.
 export const WORLD = { width: 1440, mid: 720, COL: 196, PEOPLE: 56, ORQ: 152, RAIL: 238, ROW1: 300, ROW2: 372, LANE: 508, STEP: 120, GAP: 30, MIN: 110, MAX: 1330 };
-export const BOX = { person: { w: 168, h: 44 }, orq: { w: 216, h: 52 }, fam: { w: 150, h: 46 }, agent: { w: 184, h: 52 }, prod: { w: 178, h: 52 }, gh: { w: 196, h: 52 } };
+// A product box is taller than the others: it carries a picture of the product (thumbSource).
+export const BOX = { person: { w: 168, h: 44 }, orq: { w: 216, h: 52 }, fam: { w: 150, h: 46 }, agent: { w: 184, h: 52 }, prod: { w: 178, h: 108 }, gh: { w: 196, h: 52 } };
+const PROD_WRAP = BOX.prod.h + 32;
 const SLOT = 196;
 
 // In a narrow panel the families are compact (logo and name), so the whole tree stays readable.
@@ -428,12 +437,12 @@ export function treeLayout(tree, { compact = false } = {}) {
     return { id: p.id, want: anchor ? anchor.x : mid, order: String(i).padStart(4, '0') };
   });
   const prodRows = placeRows(plist, lo, hi);
-  for (const p of plist) { put(p.id, 'prod', p.x, prodY + p.row * WRAP); if (p.row > 0) via[p.id] = { up: p.row * WRAP, gutter: (p.step || SLOT) / 2 }; }
+  for (const p of plist) { put(p.id, 'prod', p.x, prodY + p.row * PROD_WRAP); if (p.row > 0) via[p.id] = { up: p.row * PROD_WRAP, gutter: (p.step || SLOT) / 2 }; }
 
   // GitHub under the products the run made (else under the run's work), where the team's work goes in the end.
   const runWork = (runKey) => (tree.work || []).filter((w) => w.source === 'run' && w.runKey === runKey && pos[w.id]);
   const runProducts = (runKey) => (tree.products || []).filter((p) => (p.facts?.history || []).some((h) => String(h.id).startsWith(`run:${runKey}:`)) && pos[p.id]);
-  const ghY = (plist.length ? prodY + (prodRows - 1) * WRAP : workBottom) + 152;
+  const ghY = (plist.length ? prodY + (prodRows - 1) * PROD_WRAP + (BOX.prod.h - BOX.gh.h) / 2 : workBottom) + 152;
   const glist = (tree.github || []).map((g, i) => {
     const from = g.runKey != null ? [...runProducts(g.runKey), ...runWork(g.runKey)][0] : null;
     return { id: g.id, want: from ? pos[from.id].x : mid, order: String(i).padStart(4, '0') };
@@ -534,34 +543,51 @@ function pathBetween(a, b, pos, kinds, fam, row2, rail, via = null) {
 // How long a light runs after a one-off event (a message reaching Orqestra, work handed to a model, a delegation).
 export const LIGHT_MS = 3200;
 
-// The lights that run now, each along a line the layout drew, only for real events: the person's message reaching
-// Orqestra, work handed to a model (Orqestra → family → box) or to a sub-agent, a product being written by its maker,
-// and a review of a product (gold). [{ id, d, tone: 'v' | 'g' }]
+// The lights that run now, each along a line the layout drew, only for real work. Two kinds:
+//   stream  a steady flow of pulses for as long as the work goes on: from the person who asked to Orqestra, from
+//           Orqestra to the family and on to each box that works (or from the agent that started it), from a maker to
+//           the product it writes, from a reviewer to what it reviews. It stops when the work is done, blocked or
+//           stopped. Drawn by CSS, so the view does not re-render for it.
+//   burst   one quick light when something starts (a message reaches Orqestra, work is handed to a model).
+// Teammates' work (Live Sync) runs the same lights from their box, so both people see the same thing.
+// [{ id, d, tone: 'v' | 'g', kind: 'stream' | 'burst' }]
 export function treeLights(tree, layout, now = Date.now()) {
   const out = [];
   const edge = (from, to) => layout.edges.find((e) => e.from === from && e.to === to);
-  const light = (from, to, tone) => { const e = edge(from, to); if (e && !out.some((l) => l.id === e.id)) out.push({ id: e.id, d: e.d, tone }); };
+  const light = (from, to, tone, kind) => {
+    const e = edge(from, to);
+    if (!e) return;
+    const had = out.find((l) => l.id === e.id);
+    if (!had) out.push({ id: e.id, d: e.d, tone, kind });
+    else if (kind === 'stream' && had.kind === 'burst') Object.assign(had, { tone, kind });
+  };
   const fresh = (t) => Number.isFinite(t) && t > 0 && now - t >= 0 && now - t < LIGHT_MS;
-  if (fresh(tree.orq.askedAt)) {
-    const you = tree.people.find((p) => p.you);
-    if (you) light(you.id, 'orq', 'g');
-  }
-  for (const w of tree.work || []) {
-    if (w.state === 'past' || !fresh(w.since)) continue;
-    if (w.parent) light(w.parent, w.id, 'v');
-    else { light('orq', `fam:${w.family}`, 'v'); light(`fam:${w.family}`, w.id, w.state === 'review' ? 'g' : 'v'); }
+  const active = (tree.work || []).filter((w) => w.state !== 'past');
+  // Who asked: the person whose work it is (a teammate's agents carry their user id; everything else is yours).
+  const you = tree.people.find((p) => p.you);
+  const personOf = (w) => (w.source === 'partner' ? tree.people.find((p) => p.personId === w.userId) : you);
+  const asking = new Set();
+  for (const w of active) { const p = personOf(w); if (p) asking.add(p.id); }
+  if (tree.orq.mine && you) asking.add(you.id);
+  for (const id of asking) light(id, 'orq', 'g', 'stream');
+  if (fresh(tree.orq.askedAt) && you) light(you.id, 'orq', 'g', 'burst');
+  for (const w of active) {
+    const tone = w.state === 'review' ? 'g' : 'v';
+    if (w.parent) light(w.parent, w.id, tone, 'stream');
+    else { light('orq', `fam:${w.family}`, 'v', 'stream'); light(`fam:${w.family}`, w.id, tone, 'stream'); }
   }
   for (const p of tree.products || []) {
-    if (p.building && p.makerShown && tree.work.some((w) => w.id === p.maker && w.state === 'work')) light(p.maker, p.id, 'g');
-    for (const r of p.reviewedBy) if (tree.work.some((w) => w.id === r && w.state === 'review')) light(r, p.id, 'g');
+    if (p.building && p.makerShown && active.some((w) => w.id === p.maker && w.state === 'work')) light(p.maker, p.id, 'g', 'stream');
+    for (const b of p.builtBy || []) if (active.some((w) => w.id === b && w.state === 'work')) light(b, p.id, 'g', 'stream');
+    for (const r of p.reviewedBy) if (active.some((w) => w.id === r && w.state === 'review')) light(r, p.id, 'g', 'stream');
   }
   return out;
 }
 
-// Whether any light depends on the clock now (so the view only ticks while one runs).
+// Whether a light depends on the clock now (a burst), so the view only ticks while one runs. Streams are CSS.
 export function lightsPending(tree, now = Date.now()) {
   const soon = (t) => Number.isFinite(t) && t > 0 && now - t < LIGHT_MS;
-  return soon(tree.orq.askedAt) || (tree.work || []).some((w) => w.state !== 'past' && soon(w.since));
+  return soon(tree.orq.askedAt);
 }
 
 // ---- working together from the tree (phase 4) -----------------------------------------------------------------------
@@ -622,4 +648,21 @@ export function addressed(name, text, about = null) {
 export function taskTitle(text) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
   return t && t.length <= TASK_TITLE_MAX ? t : null;
+}
+
+// What a product box shows as its picture, from the product's real files only (Friends §6):
+//   image  the product is a picture (its entry file), shown as it is
+//   page   a website or game made of files: its entry page, drawn small in a locked frame
+//   app    a running app: its own preview address; a stopped app shows its state instead
+//   doc    a document: the start of its text
+//   none   nothing to show yet (no files): an icon and the state
+const IMAGE = /\.(png|jpe?g|gif|webp|svg)$/i;
+export function thumbSource(p) {
+  if (!p) return { type: 'none' };
+  const files = Array.isArray(p.files) ? p.files.length : 0;
+  const at = p.updatedAt || 0;
+  if (p.kind === 'document') return files ? { type: 'doc', entry: p.entry, projectId: p.projectId || null, at } : { type: 'none' };
+  if (p.kind === 'app') return p.app?.status?.state === 'running' && p.app.host ? { type: 'app', host: p.app.host, at } : { type: 'none', app: p.app?.status?.state || 'stopped' };
+  if (!files || !p.entry) return { type: 'none' };
+  return { type: IMAGE.test(p.entry) ? 'image' : 'page', entry: p.entry, at };
 }

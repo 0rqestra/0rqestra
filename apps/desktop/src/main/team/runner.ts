@@ -1,3 +1,6 @@
+import { asSignInProblem } from "../providers/auth-failure";
+import { upstreamFamily } from "../quality-policy";
+import { EXPLICIT_ONLY, FRONTIER_ONLY } from "../intelligent-routing";
 import { sharedLimits } from "../providers/limits-store";
 import { chainInOrder, chooseMode, type ModeChoice, type ModeDecision } from "./team-mode";
 import { createHash, randomUUID } from "node:crypto";
@@ -353,6 +356,8 @@ export class TeamRun {
   private readonly graphNotes = new Map<string, LoadedSkill>();
   private readonly graphFound = new Map<string, { path: string; content: string }[]>();
   private readonly notices: string[] = [];
+  // Models on a multi-model connection (Orqestra AI) that failed with a provider error in this run ("tool:model").
+  private readonly brokenModels = new Set<string>();
   // Why a task is blocked or stopped: its own problem, an earlier task it needs, or the run halting.
   private readonly cause = new Map<string, "own" | "dependency" | "halted">();
   // A failed task's last findings and submitted files, so a retry fixes them instead of starting over.
@@ -925,6 +930,16 @@ The user answered: ${q.answer}`);
         meta.sections = { ...meta.sections, orchestration: extra.length + 2 };
       }
     }
+    // A model on a multi-model connection that failed with a provider error in this run is not asked again: the agent
+    // continues on another family's model on the same connection, so one model's outage does not fail the run.
+    if (isConnectionId(agent.tool) && model && this.brokenModels.has(`${agent.tool}:${model}`)) {
+      const swap = this.replacementModel(agent.tool, model, planTask, meta.kind, meta.attempt);
+      if (swap) {
+        this.notices.push(`${model} could not answer for ${agent.name}; ${agent.name} continued on ${swap.model}.`);
+        model = swap.model;
+        effort = swap.effort;
+      }
+    }
     const adapter = adapterOf(this.o.adapters, agent.tool);
     // An adapter that takes the fixed part apart (Claude Code: its cached system prompt) gets it so; any other gets the
     // whole prompt as one text with the fixed part first.
@@ -998,9 +1013,26 @@ The user answered: ${q.answer}`);
     if (last?.type === "completed") text = last.text || text;
     output(true, last?.type === "failed" ? last.message : last?.type === "completed" ? undefined : this.stopped || last?.type === "cancelled" ? "Stopped." : "No answer.");
     if (this.stopped || last?.type === "cancelled") throw new Stopped();
-    if (last?.type === "failed") throw new ProviderFailure(`${agent.name}: ${last.message}`, last.reason, agent.tool, agent.id, agent.name, model, last.resetsAt ?? null, last.limitModel);
+    // An expired sign-in while working is a sign-in problem (signed_out), not a vague provider error (auth-failure.ts).
+    if (last?.type === "failed" && model && isConnectionId(agent.tool) && (last.reason === "provider_error" || last.reason === "crashed") && !CONCURRENCY_ERROR.test(last.message ?? "")) this.brokenModels.add(`${agent.tool}:${model}`);
+    if (last?.type === "failed") { const f = asSignInProblem(last, agent.tool); throw new ProviderFailure(`${agent.name}: ${f.message}`, f.reason, agent.tool, agent.id, agent.name, model, f.resetsAt ?? null, f.limitModel); }
     if (last?.type !== "completed") throw new Error(`${agent.name} gave no answer.`);
     return last.text;
+  }
+
+  // Another model on the same connection for a model that failed: a different upstream family, not one that failed in
+  // this run, and never a trial or frontier model Auto does not choose on its own. Routed for the task as usual.
+  private replacementModel(tool: ToolId, failed: string, task: PlanTask | undefined, kind: CallKind, attempt: number): { model: string; effort: string | null } | null {
+    const broken = new Set([...this.brokenModels].filter((k) => k.startsWith(`${tool}:`)).map((k) => k.slice(tool.length + 1)));
+    const families = new Set([...broken].map(upstreamFamily));
+    const open = (this.o.toolModels?.[tool] ?? []).filter((m) => m.id !== "auto" && m.id !== "default" && !broken.has(m.id) && this.allowed(tool, m.id) && !EXPLICIT_ONLY.has(m.id) && !FRONTIER_ONLY.has(m.id));
+    const other = open.filter((m) => !families.has(upstreamFamily(m.id)));
+    const choices = other.length ? other : open;
+    if (!choices.length) return null;
+    const need = task ? routingNeed("automatic", task, kind, Math.max(0, attempt - 1)) : modelTier(failed);
+    const routed = routeModel(need, choices, this.o.router, task ? { surface: "team", text: [task.title, task.goal, ...task.deliverables].join("\n"), role: task.role } : undefined, tool);
+    const model = routed.model ?? choices[0]!.id;
+    return { model, effort: routed.model ? routed.effort : null };
   }
 
   // A worker's answer came back (technical success); what the checks and reviewers then said is its verified quality:
