@@ -20,6 +20,9 @@ Mätningen gjordes med två riktiga skrivbordsappar mot Commercial, med testkont
 |---|---|---|---|
 | Före (main före PR 161) | 1 386 | 259, 398, 408 | bara `workspace.version` |
 | Efter (PR 161 och skydden nedan) | 0 | 0, 0, 0, 0 | – |
+| PR 163 (utkorg per konto och projekt), 16 dec, servern fortfarande utan trafikskydd | 4 på 6 minuter | 4, 0, 0, 0, 0 | 3 `workspace.version`, 1 `file.put`, alla vid start |
+
+Samma dag, 16 dec, gav scenariofasen med två klienter byggda från PR 163 mot Commercial 20/20 godkända kontroller. Den omfattar avbrott och återanslutning, missat meddelande exakt en gång och samtidiga ändringar.
 
 Före rättningen skrev två lediga klienter alltså omkring 24 000 poster i timmen. Med en sändare och två mottagare blir det omkring 72 000 Realtime-meddelanden i timmen. Det stämmer med de cirka 140 000 i timmen som Supabase visade för Dev.
 
