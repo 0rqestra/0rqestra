@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-require-imports */
 // Screenshots of the live view with two simulated people (Edwin builds, Anna looks), made with the real
 // LiveView component and the real stylesheets. The data comes from the simulator:
 //   $env:LIVE_SHOTS_OUT="<abs path>\data.json"; npx vitest run apps/desktop/src/main/live/live-shots.test.ts
