@@ -95,15 +95,21 @@ function senderInfo(event: IpcMainEvent | IpcMainInvokeEvent): SenderInfo {
 }
 
 function isFromMainWindow(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
-  return (
+  const trusted =
     mainWindow !== null &&
     !mainWindow.isDestroyed() &&
     isTrustedSender(senderInfo(event), {
       webContentsId: mainWindow.webContents.id,
       rendererUrl,
       caseInsensitivePaths,
-    })
-  );
+    });
+  // Smoke runs only: say who was refused, so an intermittent "Rejected IPC" failure explains itself
+  // (the frame's address, whether it is the main frame, and whether the window exists yet).
+  if (!trusted && smoke) {
+    const info = senderInfo(event);
+    console.error(`[smoke] refused IPC: frame ${info.frameUrl ?? "(none)"}, main frame ${info.isMainFrame}, sender ${info.webContentsId}, window ${mainWindow === null ? "not made yet" : mainWindow.isDestroyed() ? "destroyed" : `#${mainWindow.webContents.id}`}`);
+  }
+  return trusted;
 }
 
 function onStartupFailure(error: unknown): void {
