@@ -28,7 +28,7 @@ Inga köp görs av Claude. Philip klickar själv på köpknappen efter att ha se
 | Inventering i panelerna | Klart | 15 dec | Philips Claude i Chrome, bara läsning. Se avsnittet nedan |
 | 1. Säkerhetskopia | Delvis | 15 dec | Daglig fysisk backup finns, senast 15 dec 02:07 UTC. PITR är av. Ny backup tas före migreringen |
 | 2. Migreringar | Väntar | | Efter steg 1 och Philips godkännande |
-| Trafikskyddet (20261217100000) | Godkänt, inte kört | 16 dec | Philip godkände för Commercial, med krav på verifierad säkerhetskopia och återställning. Fristående från de sex i steg 2. Återställningsskript provat lokalt. Live-test före: 2 av 5 (de tre som kräver serverskyddet föll som väntat). Dev godkänns separat. Instruktion: [driftsattning-chrome.md](driftsattning-chrome.md), del 0 |
+| Trafikskyddet (20261217100000) | Godkänt, inte kört | 16 dec | PR 163 mergad. Två riktiga klienter mot Commercial med nya klientkoden: 20/20, och 4 poster på 6 lediga minuter. Philip godkände för Commercial, med krav på verifierad säkerhetskopia och återställning. Fristående från de sex i steg 2. Återställningsskript provat lokalt. Live-test före: 2 av 5 (de tre som kräver serverskyddet föll som väntat). Dev godkänns separat. Instruktion: [driftsattning-chrome.md](driftsattning-chrome.md), del 0 |
 | 3. Edge Functions | Väntar | | Kräver Supabase CLI på Philips dator |
 | 4. Admin, testare, e-post | Väntar | | |
 | 5. Stripe (testläge) | Väntar | | Philip har inget Stripe-konto än |
