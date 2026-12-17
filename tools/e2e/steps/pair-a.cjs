@@ -37,14 +37,33 @@ module.exports = async ({ win, shot, text, log, check, signal, waitFor, until })
   // 2. This run's shared project, with its files in the Cloud workspace.
   await win.keyboard.press("Escape").catch(() => {});
   await L.dismissFirstRun(win);
-  // The sidebar has a "New project" button and a plus icon with the same name; both open the same dialog.
+  // The sidebar has a "New project" button and a plus icon with the same name; both open the same wizard:
+  // name, where the files live (0rqestra Cloud), repository (none), friends and team (skipped), Create.
   await win.getByRole("button", { name: "New project" }).first().click();
-  await win.waitForTimeout(1200);
-  await win.getByText(/^(0rqestra|Orqestra) Cloud$/).first().click();
-  await win.waitForTimeout(600);
-  await win.locator("input[type=text], input:not([type])").last().fill(name);
-  await win.getByRole("button", { name: "Create project" }).click();
-  const created = await until(async () => /lives in (0rqestra|Orqestra) Cloud/.test(await text()), 120000, 2000);
+  const wizard = win.locator("form.new-project-wizard");
+  await wizard.waitFor({ timeout: 30000 });
+  const next = () => wizard.getByRole("button", { name: "Next", exact: true }).click();
+  await wizard.getByLabel("Project name").fill(name);
+  await next();
+  await wizard.locator('[data-choice="cloud"]').click();
+  await next();
+  await wizard.locator('[data-choice="none"]').click();
+  await next();
+  await next();
+  await wizard.getByRole("button", { name: "Create", exact: true }).click();
+  // The wizard closes itself when every step is done; a failed step stays open with "One step did not work".
+  let failed = null;
+  const created = await until(async () => {
+    if (await win.getByText("One step did not work").count()) {
+      failed = (await win.locator(".new-project-wizard").innerText()).slice(0, 400);
+      return true;
+    }
+    return (await win.locator(".new-project-wizard").count()) === 0;
+  }, 120000, 2000);
+  if (failed) {
+    await shot("pair-create-failed");
+    throw new Error(`creating the project failed: ${failed}`);
+  }
   await shot("pair-created");
   const links = await until(async () => {
     const all = JSON.parse(fs.readFileSync(path.join(L.DIR, "ud", "a", "teams", "links.json"), "utf8")).links;
@@ -56,7 +75,13 @@ module.exports = async ({ win, shot, text, log, check, signal, waitFor, until })
 
   // 3. Invite B from Access.
   await L.openProject(win, name);
-  await win.getByRole("button", { name: /^Access/ }).first().click();
+  // Access is in the project's ⋯ menu in the sidebar ("Access…"); older versions had a button.
+  const accessButton = win.getByRole("button", { name: /^Access/ });
+  if (await accessButton.count()) await accessButton.first().click();
+  else {
+    await win.getByRole("button", { name: `More for ${name}` }).first().click();
+    await win.getByRole("menuitem", { name: /^Access/ }).first().click();
+  }
   await win.waitForTimeout(1500);
   const dialog = win.locator("[role=dialog]").last();
   await dialog.getByText(`@${peer.username}`).first().click();
