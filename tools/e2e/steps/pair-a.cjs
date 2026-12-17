@@ -4,7 +4,7 @@ const L = require("../lib.cjs");
 const fs = require("fs");
 const path = require("path");
 
-module.exports = async ({ win, shot, text, log, check, signal, waitFor, until }) => {
+module.exports = async ({ win, shot, log, check, signal, waitFor, until }) => {
   const me = L.state("a");
   const peer = L.state("b");
   const name = `E2E ${L.RUN}`;
