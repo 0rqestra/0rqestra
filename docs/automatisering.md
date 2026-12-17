@@ -61,8 +61,23 @@ behörigheter kommandona kräver (`supabase functions deploy --help`):
    Om sidan inte erbjuder projekt och behörigheter är tokenen inte scopad. Skapa den då inte. Säg till, så används reserven nedan.
 2. Philip sparar tokenen själv som `SUPABASE_FUNCTIONS_TOKEN` i GitHub-miljön `supabase-commercial` (Settings →
    Environments). Miljön skapas av `bootstrap-ci.sh`. Bara main får använda den, och varje körning kräver godkännande.
-3. Arbetsflödet **kontrollerar** själv omfånget innan något driftsätts. Om tokenen kan se ett annat projekt än Commercial,
-   till exempel Dev eller Tentify, stoppar jobbet.
+3. Innan något driftsätts **bevisar** arbetsflödet omfånget (`.github/scripts/supabase-token-scope.sh`). Det gör bara
+   läsande anrop:
+   - Commercial måste svara.
+   - Dev och Tentify måste **neka** (401, 403 eller 404). Ett svar 200, eller ett oklart svar som 500, stoppar jobbet.
+     Att tokenen inte får lista projekt räcker alltså inte som bevis.
+   - Om tokenen får lista projekt måste listan bara innehålla Commercial.
+4. **Uttrycklig granskning:** jobbet driftsätter bara med *exakt den token* som Philip har granskat.
+   - Den första körningen stoppar och skriver ut tokenens fingeravtryck, de första 16 tecknen av dess SHA-256. Tokenen
+     kan inte räknas fram ur avtrycket.
+   - Philip kontrollerar på Supabases sida Access Tokens att tokenen gäller bara orqestra-commercial, bara Edge Functions
+     och har en utgångstid.
+   - Därefter sätter han variabeln `SUPABASE_TOKEN_REVIEWED=<avtrycket>` i miljön `supabase-commercial`.
+   - En ny eller bytt token stoppar på samma sätt tills den har granskats.
+
+   Provat med en lokal ersättning för Supabases API (`tools/deploy/supabase-token-scope.test.mjs`, 4/4). Inte provat
+   mot Supabase: svarskoderna för en token utan åtkomst till ett projekt är antagna (401, 403 eller 404). Om Supabase
+   svarar på annat sätt stoppar kontrollen och driftsätter inte.
 
 Tokenen kan varken nå databasen eller ändra hemligheter. Databaslösenordet omfattas inte av tokens, och det finns aldrig i
 GitHub. **Reserv:** en separat Supabase-användare som bara är medlem i den organisation som innehåller Commercial.

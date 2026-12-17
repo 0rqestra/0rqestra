@@ -5,16 +5,19 @@
 #   orqestra-worker-ci deploy <version> <sha256>   worker.cjs on stdin; checked, installed, switched, restored if it fails
 #   orqestra-worker-ci rollback                    back to the release before
 #   orqestra-worker-ci status                      which release runs
-#   orqestra-worker-ci verify                      the machine checks (verify-server.sh); changes nothing
+#   orqestra-worker-ci verify                      the machine checks (verify-server.sh, with --previews when the
+#                                                  worker serves previews); changes nothing
 # Testing: when it does NOT run as root, ORQ_WORKER_CI_BIN points at stand-ins for the installer and the checks.
 set -euo pipefail
 if [ "$(id -u)" = 0 ]; then
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
   BIN=/usr/local/sbin
   TMP_BASE=/var/lib/orqestra-worker-ci
+  WORKER_ENV=/etc/orqestra/worker.env
 else
   BIN="${ORQ_WORKER_CI_BIN:?not root: set ORQ_WORKER_CI_BIN for a test}"
   TMP_BASE="${ORQ_WORKER_CI_TMP:-$(mktemp -d)}"
+  WORKER_ENV="${ORQ_WORKER_ENV:-/nonexistent}"
 fi
 MAX_BYTES=$((64 * 1024 * 1024))
 
@@ -34,6 +37,9 @@ case "${1:-}:$#" in
     "$BIN/orqestra-install-release" install "$file" "$sum" "$version" ;;
   rollback:1) exec "$BIN/orqestra-install-release" rollback ;;
   status:1) exec "$BIN/orqestra-install-release" status ;;
-  verify:1) exec "$BIN/orqestra-verify" ;;
+  verify:1)
+    # A machine that serves previews (ORQ_PREVIEW_DOMAIN set) is checked with them: 443 open only to Cloudflare, Caddy.
+    if grep -qE '^ORQ_PREVIEW_DOMAIN=.+' "$WORKER_ENV" 2>/dev/null; then exec "$BIN/orqestra-verify" --previews; fi
+    exec "$BIN/orqestra-verify" ;;
   *) echo "usage: orqestra-worker-ci deploy <version> <sha256> | rollback | status | verify" >&2; exit 2 ;;
 esac

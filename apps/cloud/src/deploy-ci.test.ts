@@ -21,7 +21,7 @@ describe.skipIf(process.platform !== "linux")("worker CI deploy tools", () => {
     for (const t of ["orqestra-worker-ci", "orqestra-worker-ssh"]) fs.copyFileSync(path.join(DEPLOY, t), path.join(box, t));
     // The installer stand-in records its arguments and keeps a copy of the file it was given.
     fs.writeFileSync(path.join(box, "bin/orqestra-install-release"), `#!/bin/bash\necho "install-release $*" >> "${box}/log"\n[ "$1" = install ] && cp "$2" "${box}/installed.cjs"\nexit 0\n`, { mode: 0o755 });
-    fs.writeFileSync(path.join(box, "bin/orqestra-verify"), `#!/bin/bash\necho "verify" >> "${box}/log"\nexit 0\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(box, "bin/orqestra-verify"), `#!/bin/bash\necho "verify $*" >> "${box}/log"\nexit 0\n`, { mode: 0o755 });
     fs.chmodSync(box, 0o777);
     if (AS_ROOT) execFileSync("chown", ["-R", "65534:65534", box]);
   });
@@ -55,7 +55,11 @@ describe.skipIf(process.platform !== "linux")("worker CI deploy tools", () => {
 
   it("passes rollback, status and verify on, and refuses anything else", () => {
     for (const a of ["rollback", "status", "verify"]) expect(run("orqestra-worker-ci", [a]).code).toBe(0);
-    expect(log()).toBe("install-release rollback\ninstall-release status\nverify\n");
+    expect(log()).toBe("install-release rollback\ninstall-release status\nverify \n");
+    // With previews configured, the checks include them.
+    fs.writeFileSync(path.join(box, "worker.env"), "ORQ_WORKER_ID=do-fra1-1\nORQ_PREVIEW_DOMAIN=orqestra-sites.se\n", { mode: 0o644 });
+    expect(run("orqestra-worker-ci", ["verify"], "", { ORQ_WORKER_ENV: path.join(box, "worker.env") }).code).toBe(0);
+    expect(log().endsWith("verify --previews\n")).toBe(true);
     expect(run("orqestra-worker-ci", ["rm", "-rf"]).code).toBe(2);
     expect(run("orqestra-worker-ci", ["status", "extra"]).code).toBe(2);
   });
