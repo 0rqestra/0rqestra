@@ -41,7 +41,7 @@ Hela ordningen, med migreringar, token, förhandsvisningar och testplanen, finns
 1. Skapa en droplet med Ubuntu 24.04, 2 vCPU och 4 GB, och `cloud-init.yaml` som användardata. Använd SSH-nyckel och
    inget lösenord, och slå på Monitoring.
 2. Skapa workerns konto i Supabase (Authentication → Users → Add user), registrera det med
-   `select public.admin_cloud_worker_register('do-ams3-1', '<kontots e-post>', 30);` och slå på access token hooken.
+   `select public.admin_cloud_worker_register('do-fra1-1', '<kontots e-post>', 30);` och slå på access token hooken.
 3. Fyll i `/etc/orqestra/worker.env` utifrån exemplet.
 4. Driftsätt från en dator med repot:
 

@@ -123,26 +123,21 @@ scp apps/cloud/deploy/preview-cloudflare.sh root@161.35.194.152:/usr/local/sbin/
 
 Tills workern är igång svarar `https://<något>.orqestra-sites.se` med 502 från Cloudflare. Det är väntat.
 
-## 4. Molnworkern (efter godkänd migrering)
+## 4. Efter "godkänd migrering Commercial": Stripe, workern och påslag
 
-Görs först när de sex migreringarna är körda. Ordningen står i [driftsattning.md](driftsattning.md), steg 9:
+Så mycket som möjligt går via GitHub Actions. Varje körning mot produktion väntar på Philips godkännande i Actions.
+SSH behövs bara för `bootstrap-ci.sh` (en gång) och för `worker.env` (en gång).
 
-1. Workerns konto i Supabase, `worker-do-fra1-1@workers.orqestra.se`, med Auto Confirm. Registrera det:
-
-   ```sql
-   select public.admin_cloud_worker_register('do-fra1-1', 'worker-do-fra1-1@workers.orqestra.se', 30);
-   ```
-
-2. `/etc/orqestra/worker.env` från `apps/cloud/deploy/worker.env.example`, med `ORQ_WORKER_ID=do-fra1-1` och
-   `ORQ_PREVIEW_DOMAIN=orqestra-sites.se`. Fyll i på servern (`nano`, chmod 600), inte i chatten.
-3. Installera och kontrollera:
-
-   ```bash
-   apps/cloud/deploy/deploy.sh root@161.35.194.152
-   ```
-
-   ```bash
-   ssh root@161.35.194.152 orqestra-verify
-   ```
-
-4. Molnet är avstängt (`admin_cloud_status` enabled false) tills alla kontroller går igenom.
+| # | Vem | Vad |
+|---|---|---|
+| 1 | Claude i Chrome | De sex blocken i SQL-redigeraren, i ordning, och kontrollerna efteråt ([driftsattning.md](driftsattning.md), steg 2). Claude Code kör `live-api-probe.py` och ska få 3 saknade, bara `shared_orchestration_resources`, som inte körs i Commercial |
+| 2 | Philip | En scopad Supabase-token (bara Commercial, bara Edge Functions, med utgångstid) som `SUPABASE_FUNCTIONS_TOKEN` i miljön `supabase-commercial` ([automatisering.md](automatisering.md)) |
+| 3 | Actions | **Deploy Edge Functions** → `billing`. Den första körningen stoppar och skriver ut tokenens fingeravtryck. Philip sätter `SUPABASE_TOKEN_REVIEWED` och kör igen |
+| 4 | Philip eller Claude i Chrome | Testarna: Philip och Edwin i `billing_testers`, via adminpanelen (Make tester) eller SQL ([beta-skydd.md](beta-skydd.md)) |
+| 5 | Philip | Ett testköp av Pro med kortet 4242 i appen. Adminpanelen ska visa betalningen och krediterna ska komma en gång |
+| 6 | Claude i Chrome och Philip | Workerns konto `worker-do-fra1-1@workers.orqestra.se` (Auto Confirm, lösenord genererat på servern). Registrering med `admin_cloud_worker_register('do-fra1-1', …, 30)` och påslag av hooken `cloud_access_token_hook` ([driftsattning.md](driftsattning.md), steg 9). Logga sedan ut och in i appen och kontrollera att inloggningen fungerar som förut |
+| 7 | Philip (SSH, en gång) | `/etc/orqestra/worker.env` på workern enligt `worker.env.example`, med `ORQ_WORKER_ID=do-fra1-1` och `ORQ_PREVIEW_DOMAIN=orqestra-sites.se`. Mode 600, fylls i på servern och aldrig i chatten. Origin-certifikatet för förhandsvisningar och `preview-cloudflare.sh` enligt steg 3 ovan |
+| 8 | Philip | `ORQ_PREVIEW_DOMAIN` och `ORQ_PREVIEW_SECRET`, samma värde som på servern, som hemligheter för funktionerna i Commercial. Sedan **Deploy Edge Functions** → `cloud-preview` |
+| 9 | Actions | **Deploy cloud worker** → `deploy`. Sedan `verify`, som körs med `--previews` när `ORQ_PREVIEW_DOMAIN` är satt. Varje rad ska vara PASS. Ett enda FAIL betyder att molnet förblir avstängt |
+| 10 | Claude i Chrome | Påslag med låga gränser: `update private.cloud_settings set max_concurrent = 1, runs_per_day = 5; select public.admin_cloud_resume();` |
+| 11 | Claude Code | En molnkörning med testkontot, inom AI-budgeten på högst 5 USD totalt, och en förhandsvisning på `<token>.orqestra-sites.se` |

@@ -166,12 +166,12 @@ plocka ut ur det nya nyckelsystemet.
 Därför loggar workern in som en vanlig Supabase-användare som är gjord bara för den:
 
 1. **Konto:** ett eget konto i Supabase Auth per worker (Authentication → Users → Add user, med "Auto Confirm"),
-   till exempel `worker-do-ams3-1@workers.orqestra.se`, och ett slumpat lösenord på minst 24 tecken som inte används någon
+   till exempel `worker-do-fra1-1@workers.orqestra.se`, och ett slumpat lösenord på minst 24 tecken som inte används någon
    annanstans (`openssl rand -base64 33`). Lösenordet skrivs bara in i Supabase och i `worker.env` på servern.
 2. **Registrering** i SQL-redigeraren. Funktionen vägrar administratörer och konton som har krediter eller körningar:
 
    ```sql
-   select public.admin_cloud_worker_register('do-ams3-1', 'worker-do-ams3-1@workers.orqestra.se', 30);
+   select public.admin_cloud_worker_register('do-fra1-1', 'worker-do-fra1-1@workers.orqestra.se', 30);
    ```
 
 3. **Hooken:** Authentication → Hooks → Customize Access Token (JWT) Claims → Postgres → `public.cloud_access_token_hook`.
@@ -194,7 +194,7 @@ inte startas om. Byt gärna lösenordet samtidigt: ändra det i Supabase och i `
 **Återkalla** (om maskinen kan vara komprometterad):
 
 ```sql
-select public.admin_cloud_worker_revoke('do-ams3-1', 'Möjligen komprometterad');
+select public.admin_cloud_worker_revoke('do-fra1-1', 'Möjligen komprometterad');
 ```
 
 - Registreringen återkallas och workerns sessioner raderas, så den kan inte förnya sin token.

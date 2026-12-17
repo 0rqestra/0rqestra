@@ -279,12 +279,12 @@ Förhandsvisningar kör kod som modellerna har skrivit. Därför ska de ligga p�
 ## Steg 9. Workern, kontrollerna och påslag (Claude Code, Claude i Chrome för Supabase)
 
 1. **Workerns konto** i Supabase ([molnproduktion.md](molnproduktion.md), avsnitt 4):
-   - Authentication → Users → Add user → `worker-do-ams3-1@workers.orqestra.se`, med Auto Confirm. Adressen tar aldrig emot e-post.
+   - Authentication → Users → Add user → `worker-do-fra1-1@workers.orqestra.se`, med Auto Confirm. Adressen tar aldrig emot e-post.
    - Lösenordet genereras på servern (`openssl rand -base64 33`) och skrivs in av Philip.
 2. **Registrera** i SQL-redigeraren:
 
    ```sql
-   select public.admin_cloud_worker_register('do-ams3-1', 'worker-do-ams3-1@workers.orqestra.se', 30);
+   select public.admin_cloud_worker_register('do-fra1-1', 'worker-do-fra1-1@workers.orqestra.se', 30);
    ```
 
 3. **Hooken:** Authentication → Hooks → Customize Access Token (JWT) Claims → Postgres →
@@ -348,7 +348,7 @@ några fynd.
 - **Misstänkt intrång på servern:**
 
   ```sql
-  select public.admin_cloud_worker_revoke('do-ams3-1', 'Orsak');
+  select public.admin_cloud_worker_revoke('do-fra1-1', 'Orsak');
   ```
 
   Spärra sedan workerns konto (Authentication → Users → Ban), och stäng av dropleten i DigitalOcean.
