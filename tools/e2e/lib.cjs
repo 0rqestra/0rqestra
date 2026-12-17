@@ -69,10 +69,11 @@ exports.openProject = async (win, name) => {
   await win.getByText(name, { exact: true }).first().click();
   await win.waitForTimeout(2500);
 };
-// First-run steps a newer version shows once ("Run and preview apps"): answered with Later.
+// First-run steps a newer version shows once ("Run and preview apps"): answered with Later (Continue when Docker is ready).
 exports.dismissFirstRun = async (win) => {
   for (let i = 0; i < 3; i += 1) {
-    const later = win.locator(".account-screen").getByRole("button", { name: /^(Later|Not now|Skip)$/ });
+    const later = win.locator(".account-screen").getByRole("button", { name: /^(Later|Not now|Skip)$/ })
+      .or(win.locator(".docker-welcome").getByRole("button", { name: "Continue", exact: true }));
     if (!(await later.count())) break;
     await later.first().click();
     await win.waitForTimeout(1500);
