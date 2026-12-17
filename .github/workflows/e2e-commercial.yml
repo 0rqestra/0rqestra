@@ -129,7 +129,7 @@ jobs:
         if: always()
         run: |
           sudo "$(command -v node)" tools/e2e/traffic-observer.mjs "$E2E_DIR" "$E2E_APP" "$SOAK_MINUTES" > observer.json &
-          sudo -E env "PATH=$PATH" SOAK_MS="$SOAK_MS" tools/e2e/run.sh soak
+          sudo -E env "PATH=$PATH" SOAK_MS="$SOAK_MS" STEP_TIMEOUT="$((SOAK_MS + 600000))" tools/e2e/run.sh soak
           wait
           cat observer.json
 
