@@ -106,3 +106,16 @@ export function isDevToolsShortcut(input: KeyInput): boolean {
   if (input.key === "F12") return !input.control && !input.shift;
   return input.control && input.shift && input.key.toLowerCase() === "i";
 }
+
+// Games in the preview. Every permission stays refused except two, and only in the app's own window: pointer lock
+// for a preview page (its own orqestra-preview:// origin, in the sandboxed frame), so a 3D game can capture the
+// mouse after a click in it, and fullscreen for the app's own page, which puts the preview panel (never the
+// page itself) in fullscreen. Chromium still asks for a click before either one.
+export function previewPermission(permission: string, requestingUrl: string | undefined, isRenderer: (url: string) => boolean): boolean {
+  if (!requestingUrl) return false;
+  let protocol: string;
+  try { protocol = new URL(requestingUrl).protocol; } catch { return false; }
+  if (permission === "pointerLock") return protocol === "orqestra-preview:";
+  if (permission === "fullscreen") return protocol === "file:" && isRenderer(requestingUrl);
+  return false;
+}

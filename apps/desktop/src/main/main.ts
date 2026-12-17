@@ -1,8 +1,8 @@
 import { ProjectDecisions } from "./team/communication";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
-import { isDevToolsShortcut, isSameFileUrl, isTrustedSender, mainWindowOptions, nextZoom, ZOOM_MAX, ZOOM_MIN, zoomShortcut, type SenderInfo } from "./security";
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, type IpcMainEvent, type WebContents, type IpcMainInvokeEvent } from "electron";
+import { isDevToolsShortcut, isSameFileUrl, isTrustedSender, mainWindowOptions, nextZoom, previewPermission, ZOOM_MAX, ZOOM_MIN, zoomShortcut, type SenderInfo } from "./security";
 import { runSmoke } from "./smoke";
 import { registerNotificationIpc } from "./notifications-ipc";
 import { registerUpdateIpc, startUpdater } from "./update";
@@ -251,8 +251,12 @@ if (!smoke) {
 }
 
 function createMainWindow(): void {
-  session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  session.defaultSession.setPermissionCheckHandler(() => false);
+  // Refused, except pointer lock for a preview page and fullscreen for the preview panel (security.ts).
+  const inMainWindow = (contents: WebContents | null) => Boolean(contents) && contents === mainWindow?.webContents;
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) =>
+    callback(inMainWindow(contents) && previewPermission(permission, details?.requestingUrl, isRendererUrl)));
+  session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
+    inMainWindow(contents) && previewPermission(permission, details?.requestingUrl, isRendererUrl));
   handlePreviewScheme();
 
   // No File/Edit/View menu bar on Windows and Linux. (macOS needs its system menu; see update/index.ts.)
