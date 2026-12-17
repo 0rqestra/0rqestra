@@ -40,11 +40,36 @@ module.exports = async ({ win, shot, text, log, check, signal, waitFor, until })
   // The sidebar has a "New project" button and a plus icon with the same name; both open the same dialog.
   await win.getByRole("button", { name: "New project" }).first().click();
   await win.waitForTimeout(1200);
-  await win.getByText(/^(0rqestra|Orqestra) Cloud$/).first().click();
-  await win.waitForTimeout(600);
-  await win.locator("input[type=text], input:not([type])").last().fill(name);
-  await win.getByRole("button", { name: "Create project" }).click();
-  const created = await until(async () => /lives in (0rqestra|Orqestra) Cloud/.test(await text()), 120000, 2000);
+  // The New project wizard (ui/NewProject.jsx): Name → Where the files live → Repository → Friends and team → Create.
+  const wizard = win.locator("form.new-project-wizard");
+  const next = async (label) => {
+    const button = wizard.getByRole("button", { name: "Next", exact: true });
+    await until(async () => (await button.isEnabled()) || null, 30000, 500);
+    await button.click();
+    await win.waitForTimeout(800);
+    log("wizard", label);
+  };
+  await wizard.getByLabel(/^Project name/).fill(name);
+  await next("name");
+  await wizard.locator('[role=radio][data-choice="cloud"]').click();
+  await next("storage: Cloud");
+  await wizard.locator('[role=radio][data-choice="none"]').click();
+  await next("repository: none");
+  await next("team: just the Manager, no invite here (Access invites B below)");
+  await wizard.getByRole("button", { name: "Create", exact: true }).click();
+  // After Create the form becomes a progress list (div.new-project-wizard) titled "Creating the project…", then
+  // "Done", or "One step did not work" with Retry. The dialog may also close on its own when it is done.
+  const panel = win.locator(".new-project-wizard");
+  const created = await until(async () => {
+    if (!(await panel.count())) return "closed";
+    const title = (await panel.locator("#dialog-title").first().innerText().catch(() => "")).trim();
+    if (title === "Done") return "done";
+    if (title === "One step did not work") return `failed: ${(await panel.innerText()).replace(/\s+/g, " ").slice(0, 300)}`;
+    return null;
+  }, 120000, 2000);
+  log("wizard result", created);
+  if (String(created).startsWith("failed")) throw new Error(`the New project wizard stopped (${created})`);
+  await win.keyboard.press("Escape").catch(() => {});
   await shot("pair-created");
   const links = await until(async () => {
     const all = JSON.parse(fs.readFileSync(path.join(L.DIR, "ud", "a", "teams", "links.json"), "utf8")).links;
