@@ -29,7 +29,15 @@ if (!publishableKey.startsWith("sb_publishable_") && !publishableKey.startsWith(
   console.error("Set ORQESTRA_SUPABASE_PUBLISHABLE_KEY to the project's publishable key.");
   process.exit(1);
 }
+// The deploy tool (deploy/orqestra-web-deploy) writes version.txt (gh-<commit>), so a deploy can see that the new
+// release is the one answering.
 const version = process.env.ORQESTRA_WEB_VERSION || (() => {
+  try {
+    const v = fs.readFileSync(path.join(here, "version.txt"), "utf8").trim();
+    if (/^[A-Za-z0-9._-]{1,64}$/.test(v)) return v;
+  } catch {
+    // no version.txt: an install by hand
+  }
   try {
     return JSON.parse(fs.readFileSync(path.join(dist, "..", "..", "desktop", "package.json"), "utf8")).version;
   } catch {

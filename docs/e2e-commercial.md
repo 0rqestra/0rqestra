@@ -33,9 +33,13 @@ Skriptet gör följande:
 
 1. Frågar efter de två e-postadresserna och lösenorden. Lösenorden skrivs dolt.
 2. Provar att logga in i Commercial med båda kontona.
-3. Skapar GitHub-miljön `e2e-commercial` (gratis) och sparar de fyra värdena som dess hemligheter. Värdena skickas
-   direkt till `gh`. De hamnar aldrig på skärmen, i en fil eller i chatten.
-4. Startar testet.
+3. Kontrollerar att inget av kontona är administratör. Ett adminkonto stoppar skriptet. Testkontona ska vara vanliga
+   kunder.
+4. Skapar GitHub-miljön `e2e-commercial` (gratis) och begränsar den till grenen `main`, så att bara körningar från
+   main kan läsa hemligheterna.
+5. Sparar de fyra värdena som miljöns hemligheter. Värdena skickas direkt till `gh` och hamnar aldrig på skärmen,
+   i en fil eller i chatten.
+6. Startar testet.
 
 Efter det kan Claude starta om testet själv. Resultatet står i en tabell längst ner i körningens sammanfattning under
 **Actions → Two-user test (Orqestra Commercial)**. Loggarna sparas i 7 dagar, men inga skärmbilder eftersom repot är

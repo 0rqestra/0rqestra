@@ -8,8 +8,8 @@
 # Serves, all with Cloudflare's origin certificate (/etc/orqestra-web/origin.pem and .key, root, mode 600):
 #   <domain>, www.<domain>   the website (www goes to <domain>)
 #   app.<domain>             the web app (/app/), with the private beta's passwords from the private test
-#   admin.<domain>           the admin panel (port 8791), behind Cloudflare Access and the same passwords
-#   staging.<domain>         private staging (port 8792), behind Cloudflare Access and the same passwords
+#   admin.<domain>           the admin panel (port 8811), behind Cloudflare Access and the same passwords
+#   staging.<domain>         private staging (port 8812), behind Cloudflare Access and the same passwords
 # Every one of them answers only requests that come through Cloudflare (its address list): a visitor who goes to
 # the droplet's address directly gets no answer, so Access cannot be gone around. The visitor's own address for the
 # web app's per-visitor limits comes from Cloudflare's CF-Connecting-IP header, which is trusted for that reason only.
@@ -89,7 +89,7 @@ $domain {
 		abort @direct
 		redir /app* https://app.$domain{uri} permanent
 		redir /admin* https://admin.$domain/ permanent
-		reverse_proxy 127.0.0.1:8790 {
+		reverse_proxy 127.0.0.1:8810 {
 			header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
 		}
 	}
@@ -100,7 +100,7 @@ app.$domain {
 		abort @direct
 		redir / /app/ 302
 		import orq_passwords
-		reverse_proxy 127.0.0.1:8790 {
+		reverse_proxy 127.0.0.1:8810 {
 			header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
 		}
 	}
@@ -111,7 +111,7 @@ admin.$domain {
 		abort @direct
 		redir / /admin/ 302
 		import orq_passwords
-		reverse_proxy 127.0.0.1:8791 {
+		reverse_proxy 127.0.0.1:8811 {
 			header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
 		}
 	}
@@ -124,7 +124,7 @@ staging.$domain {
 	route {
 		abort @direct
 		import orq_passwords
-		reverse_proxy 127.0.0.1:8792 {
+		reverse_proxy 127.0.0.1:8812 {
 			header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
 		}
 	}
@@ -149,7 +149,7 @@ fi
 systemctl reload caddy
 
 say "Checking that they answer on this machine"
-for p in 8790 8791 $([ "$staging" = yes ] && echo 8792); do
+for p in 8810 8811 $([ "$staging" = yes ] && echo 8812); do
   ok=no
   for _ in $(seq 1 20); do
     if curl -fsS -o /dev/null "http://127.0.0.1:$p/"; then ok=yes; break; fi

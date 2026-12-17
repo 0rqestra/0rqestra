@@ -1,5 +1,5 @@
 # systemd unit for private staging on staging.<domain> (docs/staging.md): the next version, from /opt/orqestra-web-staging,
-# with its own settings in /etc/orqestra-web/staging.env. Port 8792 on 127.0.0.1, reached only through Cloudflare
+# with its own settings in /etc/orqestra-web/staging.env. Port 8812 on 127.0.0.1, reached only through Cloudflare
 # Access and a password in Caddy. Installed with: bash deploy/install.sh --staging
 [Unit]
 Description=Orqestra web app, private staging (staging.<domain>)
@@ -12,7 +12,7 @@ ExecStartPre=-/usr/bin/docker rm -f orqestra-web-staging
 ExecStart=/usr/bin/docker run --rm --name orqestra-web-staging \
   --env-file /etc/orqestra-web/staging.env -e PORT=8080 -e ORQESTRA_TRUST_PROXY=1 \
   -v /opt/orqestra-web-staging:/app:ro -w /app \
-  -p 127.0.0.1:8792:8080 \
+  -p 127.0.0.1:8812:8080 \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 \
   --memory 192m --pids-limit 64 \
   --log-driver journald \

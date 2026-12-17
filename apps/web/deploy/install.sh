@@ -6,11 +6,11 @@
 #   bash deploy/install.sh              installs or updates, keeping the previous version for --rollback
 #   bash deploy/install.sh --rollback   goes back to the previous version
 #   bash deploy/install.sh --staging    installs or updates private staging instead (docs/staging.md): its own folder,
-#                                       settings and port (8792); domain.sh serves it on staging.<domain>
+#                                       settings and port (8812); domain.sh serves it on staging.<domain>
 #   bash deploy/install.sh --staging --rollback
 #
 # Asks for the publishable key and the two passwords the first time only; nothing secret is written to the screen,
-# the logs or this folder. Port 8790 on 127.0.0.1; Caddy in front gives HTTPS and the passwords.
+# the logs or this folder. Port 8810 on 127.0.0.1; Caddy in front gives HTTPS and the passwords.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 target=/opt/orqestra-web
@@ -18,7 +18,7 @@ envfile=/etc/orqestra-web/env
 caddyfile=/etc/caddy/orqestra-web.caddy
 host="${ORQESTRA_WEB_HOST:-web.201-79-3-175.sslip.io}"
 service=orqestra-web
-port=8790
+port=8810
 staging=no
 if [ "${1:-}" = "--staging" ]; then
   shift
@@ -26,7 +26,7 @@ if [ "${1:-}" = "--staging" ]; then
   target=/opt/orqestra-web-staging
   envfile=/etc/orqestra-web/staging.env
   service=orqestra-web-staging
-  port=8792
+  port=8812
 fi
 say() { printf '\n== %s\n' "$*"; }
 fail() { printf 'STOPPED: %s\n' "$*" >&2; exit 1; }
