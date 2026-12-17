@@ -35,7 +35,8 @@ module.exports = async ({ win, shot, text, log, check, signal, waitFor, until })
 
   // 2. This run's shared project, with its files in the Cloud workspace.
   await win.keyboard.press("Escape").catch(() => {});
-  await win.getByRole("button", { name: "New project" }).click();
+  // Two buttons open the same wizard (the nav "New project" and the Projects heading +); take the first.
+  await win.getByRole("button", { name: "New project" }).first().click();
   await win.waitForTimeout(1200);
   await win.getByText(/^(0rqestra|Orqestra) Cloud$/).first().click();
   await win.waitForTimeout(600);
