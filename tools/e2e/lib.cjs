@@ -94,12 +94,20 @@ exports.openGroupChat = async (win, name) => {
 exports.teamSay = async (win, msg) => {
   const box = win.getByPlaceholder("Message the team…").or(win.getByPlaceholder("Message the team...")).first();
   await box.fill(msg);
-  await win.locator('button:has-text("Send")').last().click();
+  await win.locator(".team-chat-form").getByRole("button", { name: "Send", exact: true }).last().click();
 };
-// The connection line of the Live Sync panel in a shared project: "Connected · Live", "Reconnecting…", ...
-exports.liveStatus = async (text) => {
-  const m = (await text()).match(/Live Sync \(test\)\s*\|\s*([^|]+)/);
-  return m ? m[1].trim() : null;
+// The Live Sync connection for this run's shared project, as the old "Live Sync (test)" panel worded it:
+// "Connected · Live", "Reconnecting…", ... The panel left the group chat on 16 Dec 2026 (a068bf3), so this asks
+// the app itself (window.orqestra.teams.liveState(), the same source the panel used) instead of reading the screen.
+const LIVE_CONNECTION = { connecting: "Connecting…", live: "Connected", reconnecting: "Reconnecting…", off: "Off" };
+const LIVE_PROJECT = { joining: "Joining…", live: "Live", forbidden: "No access to this project", unavailable: "Access could not be checked; retrying" };
+exports.liveStatus = async (win) => {
+  const id = exports.project()?.sharedProjectId;
+  const s = await win.evaluate(() => globalThis.orqestra?.teams?.liveState?.()).catch(() => null);
+  if (!s || !s.connection) return null;
+  const project = id ? s.projects?.[id] : null;
+  const conn = LIVE_CONNECTION[s.connection] || s.connection;
+  return s.connection === "live" ? `${conn} · ${LIVE_PROJECT[project] || project || "not joined"}` : conn;
 };
 // The Access dialog's text (people, roles, Online/Offline), closed again afterwards.
 // The project's Access dialog (Environment → Access since December 2026), as one line of text. Panels that may cover

@@ -2,13 +2,13 @@
 // Team chat, the shared checklist, file sync both ways, simultaneous edits, and B's network being cut.
 const L = require("../lib.cjs");
 
-module.exports = async ({ win, shot, text, check, signal, waitFor, until }) => {
+module.exports = async ({ win, shot, text, log, check, signal, waitFor, until }) => {
   const peer = L.state("b");
   const { name } = L.project();
   const item = `Skriv README för projektet ${L.RUN}`;
   await win.waitForTimeout(5000);
   await L.openGroupChat(win, name);
-  const live = await until(async () => { const s = await L.liveStatus(text); return s && /Connected/.test(s) ? s : null; }, 60000, 2000);
+  const live = await until(async () => { const s = await L.liveStatus(win); return s && /Connected/.test(s) ? s : null; }, 60000, 2000);
   check("A: Live Sync connected", Boolean(live), live);
   const ws = L.workspace("a");
   check("A: the project's files are linked after a restart", Boolean(ws), Boolean(ws));
@@ -27,11 +27,13 @@ module.exports = async ({ win, shot, text, check, signal, waitFor, until }) => {
   await win.getByRole("button", { name: "Add item" }).click();
   await win.waitForTimeout(1000);
   await win.getByPlaceholder("What needs doing?").fill(item);
-  const select = win.locator("select:visible").last();
+  // Assignee (ChecklistPanel.jsx): "Unassigned", the members by name, "(you)" after A's own name.
+  const select = win.locator(".checklist-form select");
   const options = await select.locator("option").allInnerTexts();
-  const forB = options.find((o) => o.includes(peer.username));
+  const forB = options.find((o) => o.includes(peer.username)) ?? options.find((o) => o !== "Unassigned" && !o.endsWith("(you)"));
   if (forB) await select.selectOption({ label: forB });
-  await win.getByRole("button", { name: "Add", exact: true }).click();
+  log("checklist assignee", { options, chosen: forB ?? null });
+  await win.locator(".checklist-form").getByRole("button", { name: "Add", exact: true }).click();
   await win.waitForTimeout(2000);
   signal("a-item");
   await waitFor("b-item-done", 180000).catch(() => {});
