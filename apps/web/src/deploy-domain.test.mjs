@@ -41,8 +41,8 @@ describe('the domain settings for Caddy', () => {
     for (const m of proxies) expect(m[1]).toMatch(/header_up X-Forwarded-For \{http\.request\.header\.CF-Connecting-IP\}/);
   });
   it('sends each private site to its own instance', () => {
-    expect(site('app.$domain')).toMatch(/127\.0\.0\.1:8790/);
-    expect(site('admin.$domain')).toMatch(/127\.0\.0\.1:8791/);
-    expect(site('staging.$domain')).toMatch(/127\.0\.0\.1:8792/);
+    expect(site('app.$domain')).toMatch(/127\.0\.0\.1:8810/);
+    expect(site('admin.$domain')).toMatch(/127\.0\.0\.1:8811/);
+    expect(site('staging.$domain')).toMatch(/127\.0\.0\.1:8812/);
   });
 });

@@ -166,8 +166,10 @@ betalkort, stanna och fråga.
    1. de sex filerna `commercial-20261211120000_account_sync.sql` … `commercial-20261216100000_cloud_production.sql`;
    2. trafikskyddet är redan kört i del 0, och körs inte igen.
 
-   Efter varje fil rapporterar du "Success" eller hela felmeddelandet, och **stannar vid fel**. Kör sedan
-   kontrollfrågorna i steg 2. De ska ge 6 rader och visa att `admin_cloud_status` är enabled false.
+   Före den första filen kör du md5-frågan för trafikskyddet i steg 2 och rapporterar svaret. Jämför varje fils
+   SHA-256 med tabellen där. Efter varje fil rapporterar du "Success" eller hela felmeddelandet, och **stannar vid
+   fel**. Kör sedan kontrollfrågorna i steg 2. De ska ge 7 rader (de sex plus trafikskyddet), visa att
+   `admin_cloud_status` är enabled false, och ge samma md5-värden som före.
 3. **URL Configuration** (Authentication → URL Configuration):
    - Site URL: `https://app.<D>`;
    - Redirect URLs: `https://app.<D>/**`, `https://staging.<D>/**`, `https://admin.<D>/**`, och `orqestra://**` för

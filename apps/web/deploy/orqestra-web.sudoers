@@ -1,0 +1,4 @@
+# /etc/sudoers.d/orqestra-web (root:root 440, checked with visudo -c before it is installed).
+# Each web deploy user may run the trusted deploy tool as root for its own environment, nothing else.
+orqweb-staging ALL=(root) NOPASSWD: /usr/local/sbin/orqestra-web-deploy deploy staging *, /usr/local/sbin/orqestra-web-deploy rollback staging, /usr/local/sbin/orqestra-web-deploy status staging
+orqweb-production ALL=(root) NOPASSWD: /usr/local/sbin/orqestra-web-deploy deploy production *, /usr/local/sbin/orqestra-web-deploy rollback production, /usr/local/sbin/orqestra-web-deploy status production

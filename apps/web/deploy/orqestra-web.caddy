@@ -8,7 +8,7 @@ web.201-79-3-175.sslip.io {
 		philip REPLACE_WITH_HASH_FROM_CADDY_HASH_PASSWORD
 		edwin REPLACE_WITH_HASH_FROM_CADDY_HASH_PASSWORD
 	}
-	reverse_proxy 127.0.0.1:8790 {
+	reverse_proxy 127.0.0.1:8810 {
 		header_up X-Forwarded-For {remote_host}
 	}
 	log {

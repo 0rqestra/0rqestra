@@ -1,5 +1,13 @@
 # Live-vyn och slingfixen: testmiljö, återställning och körordning
 
+> **Samordning med trafikskyddet (Claude Code, 17 dec).** Trafikskyddet `20261217100000_traffic_guard.sql` är kört i
+> orqestra-commercial sedan 16 dec. Steg 2 nedan (090000 i orqestra-commercial) ska **inte** köras: filen skriver om
+> samma funktioner och skulle ta bort skyddet. md5-kontrollen i steg 2 stoppar det också, eftersom Commercials
+> funktioner nu är skyddets. I Commercial ersätts 090000 av `supabase/proposed/20261218100000_work_log_cleanup.sql`.
+> Se [realtime-trafik.md](realtime-trafik.md#samordning-med-förslaget-20261216090000). 2 s-sammanslagningen av
+> filsignaler (punkt 1b) kan läggas till där ovanpå skyddet, med en avslutande signal så att den sista filen i en
+> skur inte väntar på kontrollen var 30:e sekund. Dev beslutar du och Edwin om.
+
 Inget i det här dokumentet har körts mot Supabase. De enda frågor jag ställt mot projektet 0rqestra
 (`wlwspolislzdkdqukdfd`) är läsande `select`-frågor (funktionsdefinitioner, kolumner, migrationslistan, antal rader).
 Filerna det handlar om:

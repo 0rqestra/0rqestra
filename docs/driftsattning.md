@@ -73,6 +73,29 @@ migreringen och raden i historiken. Antingen går allt in eller ingenting. Ett b
 | 5 | `commercial-20261215100000_cloud_c1.sql` | Workerns roll, körningstoken, kostnadsredovisning |
 | 6 | `commercial-20261216100000_cloud_production.sql` | Workerns konto och hook, filer per körning, avstängning. **Stänger av molnet** |
 
+**Före det första blocket:** kör frågan nedan och skriv av svaret (åtta rader med namn och md5). Den visar
+trafikskyddets funktioner, som redan är körda (del 0). Efter det sjätte blocket körs samma fråga igen, och svaret ska
+vara exakt detsamma. De sex blocken är kontrollerade att inte röra skyddet
+(`supabase/tests/local/commercial-order.local.mjs`). Ett annat svar betyder stopp.
+
+```sql
+select p.proname, md5(pg_get_functiondef(p.oid)) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+where n.nspname in ('public', 'private') and p.proname in ('append_work_event', 'append_workspace_event',
+  'announce_member_tree_change', 'traffic_take', 'send_limited', 'work_event_critical', 'ms_to_next_minute', 'traffic_report')
+order by 1;
+```
+
+SHA-256 (de första 16 tecknen) för filerna på main, så att det går att se att rätt fil klistras in:
+
+| Fil | SHA-256 |
+|---|---|
+| `commercial-20261211120000_account_sync.sql` | `4ccc3e0e3c039c56` |
+| `commercial-20261212100000_billing_stripe.sql` | `e721291a468a6d76` |
+| `commercial-20261213100000_beta_guard.sql` | `634fbc6e42e2ab59` |
+| `commercial-20261214100000_cloud_runs.sql` | `3b05a8b2ee309c59` |
+| `commercial-20261215100000_cloud_c1.sql` | `335f0c87b730fb16` |
+| `commercial-20261216100000_cloud_production.sql` | `6eab3b4c5df24c85` |
+
 Efter varje block: kontrollera att det står "Success" och inget fel. Vid ett fel: stoppa, kopiera felmeddelandet (inga
 data) och kör inget mer.
 
@@ -83,8 +106,9 @@ select version, name from supabase_migrations.schema_migrations where version >=
 select public.admin_cloud_status();
 ```
 
-- Sex rader.
+- Sju rader: de sex och trafikskyddet `20261217100000`.
 - `admin_cloud_status` visar `"enabled": false`.
+- Trafikskyddets md5-värden är desamma som före det första blocket.
 
 Claude Code kör sedan `live-api-probe.py` igen och ska få 0 saknade.
 

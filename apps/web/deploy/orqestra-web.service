@@ -1,5 +1,5 @@
 # systemd unit for the private web test of Orqestra on the droplet (docs/webbhosting.md).
-# The built site is in /opt/orqestra-web (server.mjs, src/server/, dist/), read only. Port 8790 on 127.0.0.1;
+# The built site is in /opt/orqestra-web (server.mjs, src/server/, dist/), read only. Port 8810 on 127.0.0.1;
 # Caddy in front adds HTTPS and the password. The env file holds only the public project URL and publishable key.
 [Unit]
 Description=Orqestra web app (private test)
@@ -12,7 +12,7 @@ ExecStartPre=-/usr/bin/docker rm -f orqestra-web
 ExecStart=/usr/bin/docker run --rm --name orqestra-web \
   --env-file /etc/orqestra-web/env -e PORT=8080 -e ORQESTRA_TRUST_PROXY=1 \
   -v /opt/orqestra-web:/app:ro -w /app \
-  -p 127.0.0.1:8790:8080 \
+  -p 127.0.0.1:8810:8080 \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 \
   --memory 192m --pids-limit 64 \
   --log-driver journald \

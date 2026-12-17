@@ -94,10 +94,34 @@ $config = Invoke-RestMethod -Uri "https://raw.githubusercontent.com/$Repo/main/$
 foreach ($a in $accounts) {
   $body = @{ email = $a.Email; password = $a.Password } | ConvertTo-Json -Compress
   try {
-    $null = Invoke-RestMethod -Method Post -Uri "$($config.supabaseUrl)/auth/v1/token?grant_type=password" -Headers @{ apikey = $config.publishableKey } -ContentType 'application/json' -Body $body
+    $grant = Invoke-RestMethod -Method Post -Uri "$($config.supabaseUrl)/auth/v1/token?grant_type=password" -Headers @{ apikey = $config.publishableKey } -ContentType 'application/json' -Body $body
     Ok "account $($a.Who) signs in"
   } catch {
     Stop-Script "Account $($a.Who) could not sign in to $Backend. Check the password, and that the user was created with ""Auto Confirm User"" in Authentication > Users."
+  }
+}
+
+# Test accounts must be ordinary customers: an account that can open the admin panel is refused here.
+if ($Target -eq 'commercial') {
+  Step 'The test accounts are not administrators'
+  foreach ($a in $accounts) {
+    $body = @{ email = $a.Email; password = $a.Password } | ConvertTo-Json -Compress
+    $grant = Invoke-RestMethod -Method Post -Uri "$($config.supabaseUrl)/auth/v1/token?grant_type=password" -Headers @{ apikey = $config.publishableKey } -ContentType 'application/json' -Body $body
+    $isAdmin = $false
+    try {
+      $null = Invoke-RestMethod -Method Post -Uri "$($config.supabaseUrl)/rest/v1/rpc/admin_overview" -Headers @{ apikey = $config.publishableKey; Authorization = "Bearer $($grant.access_token)" } -ContentType 'application/json' -Body '{"p_days":1}'
+      $isAdmin = $true
+    } catch {
+      # not_admin (403/400 once the admin migration is applied) or no such function (404, not applied yet): an
+      # ordinary account. Anything else (no answer, a server error) stops the setup instead of guessing.
+      $status = 0
+      if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode }
+      if ($status -lt 400 -or $status -gt 404) { Stop-Script "Could not check whether test account $($a.Who) is an administrator (answer $status)." }
+      $isAdmin = $false
+    }
+    $grant = $null
+    if ($isAdmin) { Stop-Script "Test account $($a.Who) is an administrator. Use a separate test account without admin rights." }
+    Ok "account $($a.Who) is not an administrator"
   }
 }
 
@@ -106,6 +130,20 @@ Step "GitHub environment $Environment"
 $created = Invoke-Gh @('api', '-X', 'PUT', "repos/$Repo/environments/$Environment", '--silent')
 if ($created.Code -ne 0) { Stop-Script "Could not create the environment: $($created.Err)" }
 Ok "environment $Environment exists"
+if ($Target -eq 'commercial') {
+  # Only runs from main may read these secrets.
+  $policy = Invoke-Gh @('api', '-X', 'PUT', "repos/$Repo/environments/$Environment", '--input', '-', '--silent') '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}'
+  if ($policy.Code -ne 0) { Stop-Script "Could not limit the environment to main: $($policy.Err)" }
+  $branches = Invoke-Gh @('api', "repos/$Repo/environments/$Environment/deployment-branch-policies", '--jq', '[.branch_policies[].name] | join(",")')
+  if ($branches.Code -ne 0) { Stop-Script "Could not read the environment's branch rules: $($branches.Err)" }
+  if (($branches.Out -split ',') -notcontains 'main') {
+    $add = Invoke-Gh @('api', '-X', 'POST', "repos/$Repo/environments/$Environment/deployment-branch-policies", '-f', 'name=main', '-f', 'type=branch', '--silent')
+    if ($add.Code -ne 0) { Stop-Script "Could not allow main: $($add.Err)" }
+  }
+  $branches = Invoke-Gh @('api', "repos/$Repo/environments/$Environment/deployment-branch-policies", '--jq', '[.branch_policies[].name] | join(",")')
+  if ($branches.Out -ne 'main') { Stop-Script "The environment allows other branches than main: $($branches.Out). Remove them under Settings > Environments > $Environment." }
+  Ok "only main may use $Environment"
+}
 foreach ($a in $accounts) {
   foreach ($pair in @(@("E2E_$($a.Who)_EMAIL", $a.Email), @("E2E_$($a.Who)_PASSWORD", $a.Password))) {
     $r = Invoke-Gh @('secret', 'set', $pair[0], '--env', $Environment, '--repo', $Repo) $pair[1]

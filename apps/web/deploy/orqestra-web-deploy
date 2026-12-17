@@ -1,0 +1,246 @@
+#!/bin/bash
+# Trusted deploy tool for the web app (website, web app, admin panel, staging) on the droplet. Installed as root from
+# a reviewed copy of main by setup-ci.sh (/usr/local/sbin/orqestra-web-deploy, root, 755). The CI deploy users may run
+# it only through sudo, and only for their own environment (docs/webb-uppdateringar.md).
+#
+#   orqestra-web-deploy deploy   <staging|production> gh-<commit>   < bundle.tar.gz
+#   orqestra-web-deploy rollback <staging|production>
+#   orqestra-web-deploy status   <staging|production>
+#
+# What a deploy key can and cannot do through this tool:
+# - It sends a bundle (bytes on stdin): the built site, app and admin panel and the small Node server. Nothing in it
+#   runs on the host. The server runs in the same locked-down container as before (read-only, no capabilities, user
+#   nobody, 192 MB) on 127.0.0.1.
+# - It cannot choose paths, ports, units, env files or the Supabase project: they come from the fixed table below,
+#   keyed by the environment, which the SSH forced command and sudoers pin.
+# - The bundle is checked before it is unpacked: size, only regular files and folders, only known top-level names,
+#   no "..", no absolute names, no links.
+# - Every release is start-tested on a separate port with the environment's own settings and must pass the
+#   acceptance checks (accept_checks) before the running service is switched. After the switch the checks run again
+#   on the real port; if they fail, the previous release is put back automatically.
+#
+# Testing: when the tool does NOT run as root, ORQ_WEB_TEST_ROOT prefixes every path and the PATH is kept, so the
+# tests (apps/web/src/deploy-tools.test.mjs) can use a sandbox with stand-ins for docker, systemctl and curl.
+set -euo pipefail
+umask 022
+
+if [ "$(id -u)" = 0 ]; then
+  ROOT=""
+  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  export PATH
+  AS_ROOT=1
+else
+  ROOT="${ORQ_WEB_TEST_ROOT:-}"
+  [ -n "$ROOT" ] || { echo "orqestra-web-deploy: run as root (through sudo)" >&2; exit 2; }
+  AS_ROOT=""
+fi
+
+MAX_BUNDLE_BYTES=$((40 * 1024 * 1024))
+MAX_UNPACKED_BYTES=$((150 * 1024 * 1024))
+MAX_ENTRIES=5000
+PROJECT_REF=pcvfhmoedimxzpvsybkh   # both environments use Commercial for now (docs/staging.md)
+
+die() { echo "refused: $*" >&2; exit 2; }
+fail() { echo "failed: $*" >&2; exit 1; }
+usage() { die "usage: orqestra-web-deploy deploy <staging|production> gh-<commit> | rollback <env> | status <env>"; }
+
+ACTION="${1:-}"
+ENVIRONMENT="${2:-}"
+case "$ACTION" in
+  deploy) [ "$#" -eq 3 ] || usage; TAG="$3" ;;
+  rollback|status) [ "$#" -eq 2 ] || usage; TAG="" ;;
+  *) usage ;;
+esac
+
+# The fixed table. PORTS are the services that run this release; ADMIN_PORT (production) serves the admin panel from
+# the same files.
+case "$ENVIRONMENT" in
+  staging)
+    TARGET="$ROOT/opt/orqestra-web-staging"; ENVFILE="$ROOT/etc/orqestra-web/staging.env"
+    SERVICES="orqestra-web-staging"; PORT=8812; ADMIN_PORT=""; CHECK_PORT=8813 ;;
+  production)
+    TARGET="$ROOT/opt/orqestra-web"; ENVFILE="$ROOT/etc/orqestra-web/env"
+    SERVICES="orqestra-web orqestra-web-admin"; PORT=8810; ADMIN_PORT=8811; CHECK_PORT=8814 ;;
+  *) usage ;;
+esac
+say() { echo "[$ENVIRONMENT] $*"; }
+CHECK_NAME="orqestra-web-check-$ENVIRONMENT"
+
+if [ -n "$TAG" ]; then
+  [[ "$TAG" =~ ^gh-[0-9a-f]{7,40}$ ]] || die "the tag must be gh-<commit>"
+fi
+
+mkdir -p "$ROOT/run/lock"
+exec 9>"$ROOT/run/lock/orqestra-web-$ENVIRONMENT.lock"
+flock -w 600 9 || fail "another deploy of $ENVIRONMENT is still running"
+
+# The env file is written by an administrator (install.sh), never by a deploy. It must point at Commercial and hold
+# only public values.
+check_env_file() {
+  [ -f "$ENVFILE" ] && [ ! -L "$ENVFILE" ] || fail "$ENVFILE is missing (install by hand once: deploy/install.sh)"
+  if [ -n "$AS_ROOT" ]; then
+    [ "$(stat -c '%u %a' "$ENVFILE")" = "0 600" ] || fail "$ENVFILE must be owned by root with mode 600"
+  fi
+  local url
+  url="$(sed -n 's/^ORQESTRA_SUPABASE_URL=//p' "$ENVFILE" | tail -n 1)"
+  [ "${url%/}" = "https://$PROJECT_REF.supabase.co" ] || fail "ORQESTRA_SUPABASE_URL in $ENVFILE is not Commercial"
+  if grep -Eq '^[A-Z_]*(SECRET|SERVICE_ROLE)[A-Z_]*=|sb_secret_' "$ENVFILE"; then
+    fail "$ENVFILE holds a secret key; the web app needs only the publishable key"
+  fi
+  if [ "$ENVIRONMENT" = staging ] && grep -q '^ORQESTRA_WEB_ADMIN=1' "$ENVFILE"; then
+    fail "staging must not switch on the admin panel"
+  fi
+}
+
+# accept_checks <port> <expected version or empty> [admin port]: the acceptance checks a release must pass.
+#   - the website answers and is the Orqestra site;
+#   - the app's page and its config answer, the config names Commercial and a publishable key, never a secret, and
+#     (when given) the version of this release;
+#   - the security headers are there;
+#   - the admin panel is off on the public ports and, in production, on on its own port;
+#   - /supabase/ forwards only known paths (an unknown one is refused).
+accept_checks() {
+  local port="$1" want="$2" admin="${3:-}" body headers cfg code
+  body="$(curl -fsS --max-time 5 "http://127.0.0.1:$port/" 2>/dev/null)" || { echo "the website does not answer"; return 1; }
+  [[ "$body" == *Orqestra* ]] || { echo "the website is not the Orqestra site"; return 1; }
+  headers="$(curl -fsS --max-time 5 -o /dev/null -D - "http://127.0.0.1:$port/" 2>/dev/null)" || { echo "no headers"; return 1; }
+  for h in content-security-policy x-content-type-options strict-transport-security; do
+    grep -qi "^$h:" <<< "$headers" || { echo "header $h is missing"; return 1; }
+  done
+  curl -fsS --max-time 5 -o /dev/null "http://127.0.0.1:$port/app/" 2>/dev/null || { echo "the app does not answer"; return 1; }
+  cfg="$(curl -fsS --max-time 5 "http://127.0.0.1:$port/app/config.js" 2>/dev/null)" || { echo "the app's config does not answer"; return 1; }
+  [[ "$cfg" == *"https://$PROJECT_REF.supabase.co"* ]] || { echo "the app's config is not Commercial"; return 1; }
+  [[ "$cfg" == *'"publishableKey":"sb_publishable_'* ]] || { echo "the app's config has no publishable key"; return 1; }
+  [[ "$cfg" != *sb_secret_* ]] || { echo "the app's config holds a secret key"; return 1; }
+  if [ -n "$want" ]; then [[ "$cfg" == *"\"version\":\"$want\""* ]] || { echo "the answering version is not $want"; return 1; }; fi
+  code="$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/admin/" 2>/dev/null || true)"
+  [ "$code" = 404 ] || { echo "the admin panel is reachable on the public port ($code)"; return 1; }
+  code="$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/supabase/not-a-path" 2>/dev/null || true)"
+  [[ "$code" =~ ^4[0-9][0-9]$ ]] || { echo "an unknown backend path was not refused ($code)"; return 1; }
+  if [ -n "$admin" ]; then
+    curl -fsS --max-time 5 -o /dev/null "http://127.0.0.1:$admin/admin/" 2>/dev/null || { echo "the admin panel does not answer on its port"; return 1; }
+  fi
+  return 0
+}
+
+wait_accept() { # wait_accept <tries> <args for accept_checks...>; prints the last reason on failure
+  local tries="$1" i why=""
+  shift
+  for ((i = 0; i < tries; i++)); do
+    if why="$(accept_checks "$@")"; then return 0; fi
+    sleep 1
+  done
+  echo "$why"
+  return 1
+}
+
+release_of() { [ -f "$1/version.txt" ] && head -c 64 "$1/version.txt" | tr -cd 'A-Za-z0-9._-' || echo "by-hand"; }
+
+restart_services() {
+  local s
+  for s in $SERVICES; do
+    # The admin panel runs only where domain.sh switched it on.
+    if [ "$s" = orqestra-web-admin ] && ! systemctl is-enabled --quiet "$s" 2>/dev/null; then continue; fi
+    systemctl restart "$s"
+  done
+}
+admin_running() { [ -n "$ADMIN_PORT" ] && systemctl is-enabled --quiet orqestra-web-admin 2>/dev/null; }
+
+check_bundle() { # check_bundle <file>
+  local size entries unpacked bad names
+  size="$(stat -c %s "$1")"
+  [ "$size" -gt 0 ] || die "the bundle is empty"
+  [ "$size" -le "$MAX_BUNDLE_BYTES" ] || die "the bundle is larger than $MAX_BUNDLE_BYTES bytes"
+  unpacked="$( (gzip -dc < "$1" 2>/dev/null || true) | head -c $((MAX_UNPACKED_BYTES + 1)) | wc -c)"
+  [ "$unpacked" -le "$MAX_UNPACKED_BYTES" ] || die "the bundle unpacks to more than $MAX_UNPACKED_BYTES bytes"
+  # The listings are read once into variables: grep -q on a pipe would stop tar early (SIGPIPE under pipefail).
+  names="$(tar -tzf "$1" 2>/dev/null)" || die "the bundle is not a tar.gz"
+  entries="$(wc -l <<< "$names")"
+  [ "$entries" -le "$MAX_ENTRIES" ] || die "the bundle has more than $MAX_ENTRIES entries"
+  # Only regular files and folders (tar -tv's first letter), and only these top-level names.
+  bad="$(tar -tvzf "$1" | awk '{ t = substr($1, 1, 1); if (t != "-" && t != "d") print }')"
+  [ -z "$bad" ] || die "the bundle holds something that is not a file or folder"
+  if grep -Eq '(^|/)\.\.(/|$)|^/' <<< "$names"; then die "the bundle holds a path with .. or an absolute name"; fi
+  bad="$(grep -Ev '^(\./)?(server\.mjs|(src/server|dist|site|admin)(/[A-Za-z0-9._@+-]+)*/?|src/?)$' <<< "$names" || true)"
+  [ -z "$bad" ] || die "the bundle holds an unexpected path"
+  grep -Eq '^(\./)?server\.mjs$' <<< "$names" || die "the bundle has no server.mjs"
+  grep -Eq '^(\./)?dist/index\.html$' <<< "$names" || die "the bundle has no dist/index.html"
+}
+
+# Starts a release on the check port with this environment's settings, in the same container as the service.
+start_check() { # start_check <folder>
+  docker rm -f "$CHECK_NAME" >/dev/null 2>&1 || true
+  docker run -d --rm --name "$CHECK_NAME" \
+    --env-file "$ENVFILE" -e PORT=8080 -e ORQESTRA_TRUST_PROXY=1 -e ORQESTRA_WEB_ADMIN=0 \
+    -v "$1:/app:ro" -w /app -p "127.0.0.1:$CHECK_PORT:8080" \
+    --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 \
+    --memory 192m --pids-limit 64 \
+    node:22-alpine node server.mjs >/dev/null
+}
+stop_check() { docker rm -f "$CHECK_NAME" >/dev/null 2>&1 || true; }
+
+restore_previous() {
+  say "putting the previous release back"
+  rm -rf "$TARGET.failed"
+  mv "$TARGET" "$TARGET.failed"
+  mv "$TARGET.prev" "$TARGET"
+  restart_services
+  if wait_accept 30 "$PORT" "" >/dev/null; then say "previous release ($(release_of "$TARGET")) answers again"; else say "WARNING: the previous release does not answer either"; fi
+}
+
+case "$ACTION" in
+  status)
+    say "release: $(release_of "$TARGET" 2>/dev/null || echo none)"
+    [ -d "$TARGET.prev" ] && say "previous: $(release_of "$TARGET.prev")" || say "previous: none"
+    for s in $SERVICES; do say "$s: $(systemctl is-active "$s" 2>/dev/null || true)"; done
+    if why="$(accept_checks "$PORT" "" "$(admin_running && echo "$ADMIN_PORT" || true)")"; then say "acceptance checks: pass"; else say "acceptance checks: FAIL ($why)"; exit 1; fi
+    ;;
+
+  rollback)
+    [ -d "$TARGET.prev" ] || fail "there is no previous release"
+    check_env_file
+    say "rolling back from $(release_of "$TARGET") to $(release_of "$TARGET.prev")"
+    rm -rf "$TARGET.failed"
+    mv "$TARGET" "$TARGET.failed"
+    mv "$TARGET.prev" "$TARGET"
+    # The rolled-back-from release becomes the previous one, so a second rollback goes forward again.
+    mv "$TARGET.failed" "$TARGET.prev"
+    restart_services
+    if why="$(wait_accept 30 "$PORT" "" "$(admin_running && echo "$ADMIN_PORT" || true)")"; then say "rolled back; acceptance checks pass"; else fail "rolled back, but the acceptance checks fail: $why"; fi
+    ;;
+
+  deploy)
+    check_env_file
+    work="$ROOT/var/lib/orqestra-web/$ENVIRONMENT"
+    mkdir -p "$work"
+    bundle="$work/incoming.tar.gz"
+    head -c $((MAX_BUNDLE_BYTES + 1)) > "$bundle"
+    check_bundle "$bundle"
+    say "bundle ok ($(stat -c %s "$bundle") bytes)"
+    rm -rf "$TARGET.new" && mkdir -p "$TARGET.new"
+    tar -xzf "$bundle" -C "$TARGET.new" --no-same-owner --no-same-permissions
+    printf '%s\n' "$TAG" > "$TARGET.new/version.txt"
+    chmod -R a+rX,go-w "$TARGET.new"
+    rm -f "$bundle"
+
+    say "start test on 127.0.0.1:$CHECK_PORT"
+    start_check "$TARGET.new" || { stop_check; rm -rf "$TARGET.new"; fail "the release did not start"; }
+    if ! why="$(wait_accept 30 "$CHECK_PORT" "$TAG")"; then
+      stop_check; rm -rf "$TARGET.new"
+      fail "the release did not pass the acceptance checks before the switch ($why); nothing was changed"
+    fi
+    stop_check
+    say "acceptance checks pass before the switch"
+
+    if [ -d "$TARGET" ]; then rm -rf "$TARGET.prev" && mv "$TARGET" "$TARGET.prev"; fi
+    mv "$TARGET.new" "$TARGET"
+    restart_services
+    if why="$(wait_accept 30 "$PORT" "$TAG" "$(admin_running && echo "$ADMIN_PORT" || true)")"; then
+      say "deployed $TAG; acceptance checks pass on 127.0.0.1:$PORT"
+    else
+      say "the switched release fails the acceptance checks: $why"
+      if [ -d "$TARGET.prev" ]; then restore_previous; fi
+      fail "deploy of $TAG failed and was rolled back"
+    fi
+    ;;
+esac

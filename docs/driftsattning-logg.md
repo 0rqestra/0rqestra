@@ -32,7 +32,7 @@ Inga köp görs av Claude. Philip klickar själv på köpknappen efter att ha se
 | 3. Edge Functions | Väntar | | Kräver Supabase CLI på Philips dator |
 | 4. Admin, testare, e-post | Väntar | | |
 | 5. Stripe (testläge) | Väntar | | Philip har inget Stripe-konto än |
-| 6. Webbappen på befintliga dropleten | Väntar | | Edwins godkännande och kapacitetskontroll först |
+| 6. Webbappen på befintliga dropleten | Väntar | | Edwins godkännande och kapacitetskontroll först. 17 dec: webbens portar flyttade till 8810–8812, eftersom 8790 är Live-serverns kontrollport för Commercial. Uppdateringar sker sedan via GitHub Actions med staging, acceptanstester och rollback ([webb-uppdateringar.md](webb-uppdateringar.md)). Nycklarna sätts av Philip efter den första installationen |
 | 7. Workerns droplet | Väntar | | Köp: Philip |
 | 8. Domäner, Cloudflare, HTTPS | I kassan | 16 dec | Valda av Philip: getorqestra.app (8,20 USD år 1, 14,20/år) och orqestra-preview.com (11,17 USD år 1 och per år). Delsumma 19,37 USD plus moms. Köp: Philip |
 | 9. Workern, kontroller, påslag | Väntar | | Molnet är avstängt tills alla kontroller går igenom |
