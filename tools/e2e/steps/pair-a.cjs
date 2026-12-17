@@ -9,6 +9,7 @@ module.exports = async ({ win, shot, text, log, check, signal, waitFor, until })
   const peer = L.state("b");
   const name = `E2E ${L.RUN}`;
   await win.waitForTimeout(5000);
+  await L.dismissFirstRun(win); // the "Run and preview apps" step covers the window until answered
 
   // 1. Friends. The relation comes from the account itself (seed), so a second run skips what is done.
   const before = me.friends.find((f) => f.username === peer.username)?.state ?? "none";

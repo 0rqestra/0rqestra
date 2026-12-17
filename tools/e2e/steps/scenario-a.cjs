@@ -7,6 +7,7 @@ module.exports = async ({ win, shot, text, check, signal, waitFor, until }) => {
   const { name } = L.project();
   const item = `Skriv README för projektet ${L.RUN}`;
   await win.waitForTimeout(5000);
+  await L.dismissFirstRun(win); // the "Run and preview apps" step covers the window until answered
   await L.openGroupChat(win, name);
   const live = await until(async () => { const s = await L.liveStatus(text); return s && /Connected/.test(s) ? s : null; }, 60000, 2000);
   check("A: Live Sync connected", Boolean(live), live);

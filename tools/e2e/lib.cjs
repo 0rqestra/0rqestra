@@ -72,7 +72,9 @@ exports.openProject = async (win, name) => {
 // First-run steps a newer version shows once ("Run and preview apps"): answered with Later.
 exports.dismissFirstRun = async (win) => {
   for (let i = 0; i < 3; i += 1) {
-    const later = win.locator(".account-screen").getByRole("button", { name: /^(Later|Not now|Skip)$/ });
+    // When Docker is already running (GitHub's Ubuntu runners), the Docker step offers Continue instead of Later.
+    const later = win.locator(".account-screen").getByRole("button", { name: /^(Later|Not now|Skip)$/ })
+      .or(win.locator('.account-screen[aria-labelledby="docker-step-title"]').getByRole("button", { name: "Continue" }));
     if (!(await later.count())) break;
     await later.first().click();
     await win.waitForTimeout(1500);
