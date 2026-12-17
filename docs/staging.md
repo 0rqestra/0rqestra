@@ -1,17 +1,17 @@
 # Privat staging
 
-Staging är en privat kopia av webbappen på `staging.<domän>`. Där provas uppdateringar innan de når `app.<domän>`.
+Staging är en privat kopia av webbappen på `staging.orqestra.se`. Där provas uppdateringar innan de når `app.orqestra.se`.
 Den nås bara av Philip och Edwin.
 
 ## Nu: tillfälligt mot Commercial (beslut 16 dec)
 
 Staging får tillfälligt använda Commercial (`pcvfhmoedimxzpvsybkh`) som backend, **bara så länge alla villkor nedan
-gäller**. Om ett villkor inte längre gäller stängs staging av, det vill säga `staging.<domän>` tas bort ur Caddy, tills
+gäller**. Om ett villkor inte längre gäller stängs staging av, det vill säga `staging.orqestra.se` tas bort ur Caddy, tills
 den har en egen backend.
 
 | Villkor | Hur det upprätthålls |
 |---|---|
-| Bara Philip och Edwin når staging | Cloudflare Access framför `staging.<domän>` med bara deras e-postadresser. Inget annat sätt in |
+| Bara Philip och Edwin når staging | Cloudflare Access framför `staging.orqestra.se` med bara deras e-postadresser. Inget annat sätt in |
 | Bara testkonton loggar in på staging | Särskilda testkonton med en egen adress per person, till exempel `philip+staging@…`. Riktiga kundkonton används aldrig på staging |
 | Bara testdata | Testkontona skapar egna testprojekt. De bjuds aldrig in till kunders projekt, och kunder bjuds aldrig in till testprojekt |
 | Bara testbetalningar | Stripe i Commercial är i **testläge**. Innan Stripe går över till Live mode måste staging ha en egen backend. Live-nycklar får aldrig finnas där staging når dem |

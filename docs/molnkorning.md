@@ -173,7 +173,7 @@ Inget test använder en riktig modell.
    - migreringen i Commercial;
    - workerns JWT;
    - en droplet;
-   - en domän med wildcard-certifikat för förhandsvisningar;
+   - domänen `orqestra-sites.se` med wildcard-certifikat (`*.orqestra-sites.se`) för förhandsvisningar;
    - en GitHub App.
 
    Se deploy-README:n.

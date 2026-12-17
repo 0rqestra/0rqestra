@@ -10,8 +10,8 @@ personuppgifter här.
 |---|---|
 | DigitalOcean-droplet för workern, 2 vCPU, 4 GB, 80 GB | 24 USD/månad |
 | Hemsidan och webbappen på den befintliga dropleten | 0 (om Edwin godkänner och kapaciteten räcker) |
-| Förhandsvisningsdomän | 15 USD/år |
-| Hemsidans domän | cirka 10–15 USD/år, efter Philips val bland alternativ |
+| Förhandsvisningsdomän (`orqestra-sites.se`) | 15 USD/år, även vid förnyelse |
+| Huvuddomän (`orqestra.se`) | cirka 10–15 USD/år |
 | Cloudflare, Resend | gratisplan |
 | Stripe | bara testläge |
 | Supabase | befintlig plan |
@@ -34,7 +34,7 @@ Inga köp görs av Claude. Philip klickar själv på köpknappen efter att ha se
 | 5. Stripe (testläge) | Väntar | | Philip har inget Stripe-konto än |
 | 6. Webbappen på befintliga dropleten | Väntar | | Edwins godkännande och kapacitetskontroll först. 17 dec: webbens portar flyttade till 8810–8812, eftersom 8790 är Live-serverns kontrollport för Commercial. Uppdateringar sker sedan via GitHub Actions med staging, acceptanstester och rollback ([webb-uppdateringar.md](webb-uppdateringar.md)). Nycklarna sätts av Philip efter den första installationen |
 | 7. Workerns droplet | Väntar | | Köp: Philip |
-| 8. Domäner, Cloudflare, HTTPS | I kassan | 16 dec | Valda av Philip: getorqestra.app (8,20 USD år 1, 14,20/år) och orqestra-preview.com (11,17 USD år 1 och per år). Delsumma 19,37 USD plus moms. Köp: Philip |
+| 8. Domäner, Cloudflare, HTTPS | Väntar på köp | 17 dec | **Slutligt val av Philip 17 dec:** `orqestra.se` (huvuddomän: hemsida, app, admin, staging, e-post) och `orqestra-sites.se` (bara användargenererade webbplatser, wildcard `*.orqestra-sites.se`). Ersätter getorqestra.app och orqestra-preview.com från 16 dec, som ska tas bort ur Cloudflares kassa utan köp. `.se` säljs inte av Cloudflare Registrar: köps hos en `.se`-registrar, sedan namnservrar till Cloudflare. Pris och tillgänglighet är inte kontrollerade av Claude. Köp: Philip. Inga DNS-, certifikat- eller Cloudflare-steg förrän Philip skrivit "köpt: orqestra.se, orqestra-sites.se" |
 | 9. Workern, kontroller, påslag | Väntar | | Molnet är avstängt tills alla kontroller går igenom |
 | 10. Tester | Väntar | | |
 | 11. Övervakning | Väntar | | |
@@ -75,7 +75,7 @@ AI-testbudget använd: 0 av 5 USD.
 - Senaste 7 dagarna: CPU oftast under 1 %, minne 18–19 %, disk 2–3 %. Det finns gott om plats för webbappen och hemsidan.
 - Veckovisa backups och övervakning är på.
 
-**Domäner (Cloudflare Registrar, USD, utan moms)**
+**Domäner (Cloudflare Registrar, USD, utan moms).** Historik från 15 dec. Slutligt val 17 dec: `orqestra.se` och `orqestra-sites.se` (se steg 8).
 
 Alla `orqestra.*` och `getorqestra.com`, `orqestrahq.com` och `useorqestra.com` är upptagna. Lediga inom budget:
 

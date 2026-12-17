@@ -31,7 +31,7 @@ Workern håller inga AI-nycklar. AI-anropen går via gatewayen, med en token per
 | `orqestra-health.sh`, `.service`, `.timer` | Hälsokontroll var femte minut. Skriver till journalen och kan larma via en webhook. Stoppar workern vid full disk |
 | `preview-cloudflare.sh` | På servern: Caddy på 443 med Cloudflares origin-certifikat för förhandsvisningarna, och 443 öppen bara för Cloudflares adresser |
 | `verify-costs.sql` | Efter riktiga körningar: skrivskyddade kontroller av att rätt person debiterades, en gång, inom budget |
-| `Caddyfile.example` | Förhandsvisningar på egna origins (`<token>.<förhandsvisningsdomän>`) med wildcard-certifikat. Inte provad mot en riktig domän |
+| `Caddyfile.example` | Förhandsvisningar på egna origins (`<token>.orqestra-sites.se`) med wildcard-certifikat. Inte provad mot en riktig domän |
 
 ## Steg
 

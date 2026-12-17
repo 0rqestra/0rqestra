@@ -8,6 +8,8 @@
 set -euo pipefail
 domain=${1:-}
 [[ "$domain" =~ ^[a-z0-9-]+(\.[a-z0-9-]+)+$ ]] || { echo "usage: preview-cloudflare.sh <preview-domain>" >&2; exit 2; }
+# Previews run model-written code: never on the app's domain (orqestra.se) or under it.
+case "$domain" in orqestra.se|*.orqestra.se) echo "the preview domain must be separate from the app's domain (orqestra.se), e.g. orqestra-sites.se" >&2; exit 2;; esac
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 2; }
 cert=/etc/orqestra/preview-origin.pem
 key=/etc/orqestra/preview-origin.key

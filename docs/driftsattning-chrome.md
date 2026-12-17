@@ -6,7 +6,7 @@ närmare i [driftsattning.md](driftsattning.md).
 
 **Redan klart, gör inte om:**
 - förberedelserna, avläsningen av Commercial och inventeringen i panelerna (14–15 dec);
-- domänkontrollen 15 dec, med nio lediga alternativ i loggen;
+- domänkontrollen 15 dec. Domänerna är valda 17 dec: `orqestra.se` och `orqestra-sites.se`;
 - ingenting är köpt.
 
 **Ordning:** Del 0 först, eftersom den har Philips godkännande (16 dec). Sedan del A och framåt.
@@ -17,8 +17,8 @@ närmare i [driftsattning.md](driftsattning.md).
    klickar själv.
 2. **Kostnadstak:**
    - workerns droplet högst 24 USD/mån;
-   - förhandsvisningsdomän högst 15 USD/år, även vid förnyelse;
-   - huvuddomän cirka 10–15 USD/år;
+   - `orqestra-sites.se` högst 15 USD/år, även vid förnyelse;
+   - `orqestra.se` cirka 10–15 USD/år;
    - Cloudflare och Resend bara gratisplan;
    - Stripe bara testläge, aldrig Live mode;
    - inga andra tillval: inga backups på workern, inga volymer, ingen lastbalanserare, ingen Cloudflare-uppgradering.
@@ -84,30 +84,32 @@ tre funktioner som fanns före 8 dec och lägger till en tabell för räknare.
 
 **Dev** körs inte nu. Dev godkänns separat när Commercial fungerar.
 
-## Del A. Domäner (bara läsning, inga köp)
+## Del A. Domäner (slutligt val 17 dec, köps av Philip)
 
-Var: Cloudflare → Domain Registration → Register Domains. Cloudflare säljer till självkostnad och tar samma pris vid
-förnyelse.
+Philip har valt domänerna. Sök inte fler alternativ.
 
-1. **Huvuddomän** för hemsidan, webbappen och e-posten.
-   - Kontrollera igen att de fem från 15 dec fortfarande är lediga: `getorqestra.app`, `getorqestra.dev`,
-     `orqestrahq.app`, `orqestrahq.dev`, `useorqestra.dev`.
-   - Sök fram minst fem till, så att listan blir **minst tio faktiskt lediga**. Förslag att pröva: `orqestra.ai`,
-     `orqestra.io`, `orqestra.co`, `orqestra.se`, `orqestraapp.com`, `tryorqestra.com`, `orqestra.studio`,
-     `orqestra.team`, `orqestra.work`, `orqestrahq.com`, `joinorqestra.com`, `orqestra.so`.
-   - `.se` säljs inte av Cloudflare. Om du kontrollerar en `.se`, skriv vilken registrar och vilket pris den visar.
-     Köp inte där.
-   - Ta med alternativ över 15 USD om de är intressanta (till exempel `.ai` eller `.io`), men märk dem **"över taket"**.
-2. **Förhandsvisningsdomän.** Den ska vara skild från huvuddomänen, eftersom den kör kod som modellerna skrivit.
-   - Kontrollera igen `orqestra-preview.com`, `orqestrapreview.com`, `orqestra-sites.com` och `orqestra-preview.app`.
-   - Sök **kortare** namn, till exempel `orqprev.com`, `orqsite.com`, `orqbox.com`, `orq.page`, `orqpv.dev`,
-     `orqlab.dev`, `orqview.app`, `orq-sites.com`.
-   - Bara de vars **förnyelse** är högst 15 USD/år får föreslås.
-3. **Rapportera en tabell och stanna:** domän, år 1, förnyelse/år, skatt, till vad, kommentar.
-   - Philip väljer en huvuddomän och en förhandsvisningsdomän och köper dem själv.
-   - Fortsätt med del B först när han har skrivit "köpt: <huvuddomän>, <förhandsvisningsdomän>".
+| Domän | Till |
+|---|---|
+| `orqestra.se` | huvuddomänen: hemsidan, `app.`, `admin.`, `staging.` och e-posten `mail.` |
+| `orqestra-sites.se` | bara användargenererade webbplatser: varje förhandsvisning på `<token>.orqestra-sites.se` (wildcard `*.orqestra-sites.se`) |
 
-I resten av instruktionen står `<D>` för huvuddomänen och `<P>` för förhandsvisningsdomänen.
+1. **Var de köps.** Cloudflare Registrar säljer inte `.se`. Båda köps hos en registrar för `.se` som Philip väljer. Därefter
+   byts namnservrarna till Cloudflares (gratisplanen): Cloudflare → Add a site → Free, och sedan anges de två
+   namnservrar som Cloudflare visar hos registraren.
+2. **Stopp före köpet.** Visa för båda:
+   - pris första året;
+   - förnyelsepris per år;
+   - moms;
+   - total.
+
+   Taken gäller också vid förnyelse: `orqestra-sites.se` högst 15 USD/år och `orqestra.se` cirka 10–15 USD/år. Om
+   en förnyelse ligger över taket, stanna och fråga Philip. Philip klickar själv.
+3. **Ta bort de gamla valen** `getorqestra.app` och `orqestra-preview.com` ur Cloudflares kassa, utan att köpa.
+4. **Rapportera och stanna.** Fortsätt med del B först när Philip har skrivit "köpt: orqestra.se, orqestra-sites.se" och
+   båda zonerna är aktiva i Cloudflare.
+
+**Isoleringen behålls.** `orqestra-sites.se` är en egen registrerbar domän, så kod i en förhandsvisning kan inte sätta
+cookies för `orqestra.se`. Lägg aldrig förhandsvisningar under `orqestra.se`; workern och skripten vägrar det.
 
 ## Del B. Workerns droplet (stopp före köp)
 
@@ -127,7 +129,7 @@ Följ `docs/driftsattning.md` steg 7 exakt:
 
 Båda domänerna ligger redan i Cloudflare efter köpet.
 
-**Huvuddomänen `<D>`** (DNS → Records). Alla poster ska vara **Proxied**.
+**Huvuddomänen `orqestra.se`** (DNS → Records). Alla poster ska vara **Proxied**.
 
 | Typ | Namn | Värde | Till |
 |---|---|---|---|
@@ -139,21 +141,22 @@ Båda domänerna ligger redan i Cloudflare efter köpet.
 
 - SSL/TLS → Overview → **Full (strict)**.
 - Edge Certificates: Always Use HTTPS på, minsta TLS 1.2.
-- SSL/TLS → Origin Server → Create Certificate för `<D>` och `*.<D>`, 15 år.
+- SSL/TLS → Origin Server → Create Certificate för `orqestra.se` och `*.orqestra.se`, 15 år.
   - Certifikat och nyckel visas en gång. Visa dem inte i chatten.
   - Säg till Philip att spara dem på den befintliga dropleten som `/etc/orqestra-web/origin.pem` och
     `/etc/orqestra-web/origin.key` (root, mode 600). Claude Code ger honom kommandot.
 
-**Förhandsvisningsdomänen `<P>`.** Följ steg 8 i `docs/driftsattning.md`:
-- en `A`-post `*` → workerns IP, Proxied;
+**Förhandsvisningsdomänen `orqestra-sites.se`.** Följ steg 8 i `docs/driftsattning.md`:
+- en `A`-post `*` → workerns IP, Proxied (täcker `<token>.orqestra-sites.se`; Cloudflares gratiscertifikat täcker en nivå under domänen);
+- ingen post för `@` behövs: själva domänen svarar 404;
 - Full (strict);
-- ett origin-certifikat för `*.<P>` och `<P>`, som Philip lägger i `/etc/orqestra/preview-origin.*` på workern.
+- ett origin-certifikat för `*.orqestra-sites.se` och `orqestra-sites.se`, som Philip lägger i `/etc/orqestra/preview-origin.*` på workern.
 
 **Cloudflare Zero Trust** (gratis upp till 50 användare). Philip skapar teamet och väljer gratisplanen. Om sidan begär
 betalkort, stanna och fråga.
-- Access → Applications → Self-hosted, för `staging.<D>` och `admin.<D>`.
+- Access → Applications → Self-hosted, för `staging.orqestra.se` och `admin.orqestra.se`.
 - Policy: Allow, bara Philips och Edwins e-postadresser (Philip fyller i dem), inloggning med engångskod.
-- Hemsidan och `app.<D>` ska **inte** ha Access. Webbappen har redan egen inloggning plus Caddys lösenord under den
+- Hemsidan och `app.orqestra.se` ska **inte** ha Access. Webbappen har redan egen inloggning plus Caddys lösenord under den
   privata betan.
 
 ## Del D. Supabase Commercial
@@ -171,8 +174,8 @@ betalkort, stanna och fråga.
    fel**. Kör sedan kontrollfrågorna i steg 2. De ska ge 7 rader (de sex plus trafikskyddet), visa att
    `admin_cloud_status` är enabled false, och ge samma md5-värden som före.
 3. **URL Configuration** (Authentication → URL Configuration):
-   - Site URL: `https://app.<D>`;
-   - Redirect URLs: `https://app.<D>/**`, `https://staging.<D>/**`, `https://admin.<D>/**`, och `orqestra://**` för
+   - Site URL: `https://app.orqestra.se`;
+   - Redirect URLs: `https://app.orqestra.se/**`, `https://staging.orqestra.se/**`, `https://admin.orqestra.se/**`, och `orqestra://**` för
      desktopappen, om den finns i `docs/epost.md` eller i appens inloggningskod.
 
    Claude Code bekräftar den exakta listan innan du sparar.
@@ -184,12 +187,12 @@ betalkort, stanna och fråga.
 Följ `docs/epost.md` punkt 2–8 exakt.
 
 1. Philip loggar in eller skapar ett gratiskonto. Om sidan begär betalkort, stanna.
-2. Domains → Add Domain → `mail.<D>`, region EU (Ireland).
-3. Lägg in DNS-posterna som Resend visar i Cloudflare för `<D>`. DKIM `TXT`, SPF `MX` och `TXT`, och DMARC `TXT`
+2. Domains → Add Domain → `mail.orqestra.se`, region EU (Ireland).
+3. Lägg in DNS-posterna som Resend visar i Cloudflare för `orqestra.se`. DKIM `TXT`, SPF `MX` och `TXT`, och DMARC `TXT`
    `_dmarc` `v=DMARC1; p=none;` ska alla vara **DNS only** (grått moln). Vänta tills Resend visar Verified.
 4. API Keys → Create:
    - Sending access;
-   - bara domänen `mail.<D>`;
+   - bara domänen `mail.orqestra.se`;
    - namnet `supabase-commercial-smtp`.
 
    Philip klistrar in nyckeln direkt i Supabase → Authentication → Emails → SMTP Settings, med värdena i tabellen i
@@ -237,7 +240,6 @@ en egen backend.
 
 
 Kommandona körs av Philip på sin dator, från repots rot på main, eftersom molnsessionen inte har SSH till dropleten.
-`<D>` är huvuddomänen.
 
 1. Bygg paketet med webbappen. Inga nycklar ingår.
 
@@ -269,7 +271,7 @@ Kommandona körs av Philip på sin dator, från repots rot på main, eftersom mo
 5. Domänen. Kontrollera först, och kör sedan:
 
    ```bash
-   ssh root@201.79.3.175 'bash /root/orqestra-web/deploy/domain.sh <D> --check && bash /root/orqestra-web/deploy/domain.sh <D>'
+   ssh root@201.79.3.175 'bash /root/orqestra-web/deploy/domain.sh orqestra.se --check && bash /root/orqestra-web/deploy/domain.sh orqestra.se'
    ```
 
    Skriptet gör följande:
@@ -281,10 +283,10 @@ Kommandona körs av Philip på sin dator, från repots rot på main, eftersom mo
 Din del i Chrome:
 
 1. När Philip säger att installationen är klar öppnar du:
-   - `https://<D>` (hemsidan, `apps/web/site`);
-   - `https://app.<D>` (webbappen);
-   - `https://admin.<D>`, som ska kräva Cloudflare Access och sedan visa admin bara för konton med adminroll;
-   - `https://staging.<D>`, som ska kräva Cloudflare Access.
+   - `https://orqestra.se` (hemsidan, `apps/web/site`);
+   - `https://app.orqestra.se` (webbappen);
+   - `https://admin.orqestra.se`, som ska kräva Cloudflare Access och sedan visa admin bara för konton med adminroll;
+   - `https://staging.orqestra.se`, som ska kräva Cloudflare Access.
 
    Bekräfta för varje adress att HTTPS-låset visar ett giltigt certifikat, att sidan laddar och att konsolen saknar
    fel.
@@ -308,10 +310,10 @@ Rapportera PASS eller FAIL per rad, med en mening om varför.
 
 | # | Prov |
 |---|---|
-| 1 | `http://<D>` och `http://app.<D>` går till https |
+| 1 | `http://orqestra.se` och `http://app.orqestra.se` går till https |
 | 2 | `https://201.79.3.175` direkt svarar inte med appen. Bara Cloudflare når origin |
-| 3 | `admin.<D>` och `staging.<D>` kräver Access. Ett konto utan adminroll ser ingen admindata |
-| 4 | `https://<x>.<P>` visar en förhandsvisning bara med giltig signerad länk och har ingen cookie från `<D>` |
+| 3 | `admin.orqestra.se` och `staging.orqestra.se` kräver Access. Ett konto utan adminroll ser ingen admindata |
+| 4 | `https://<x>.orqestra-sites.se` visar en förhandsvisning bara med giltig signerad länk och har ingen cookie från `orqestra.se` |
 | 5 | Registrering kräver bekräftad e-post innan Free-krediter ges |
 | 6 | Stripe Dashboard står i Test mode och har inga Live-händelser |
 | 7 | Supabase → Advisors → Security: rapportera alla varningar (åtgärda inget själv) |
