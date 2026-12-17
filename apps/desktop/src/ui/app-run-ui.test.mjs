@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DOCKER_STEP_KEY, dockerCard, frameSize, inContainer, requestProblem, saveKind, savedKind, showBody, showDockerStep } from './app-run-ui.mjs';
+import { DOCKER_STEP_KEY, dockerCard, gameEscape, readGameMessage, frameSize, inContainer, requestProblem, saveKind, savedKind, showBody, showDockerStep } from './app-run-ui.mjs';
 
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }; };
 
@@ -40,5 +40,22 @@ describe('apps in the preview', () => {
     expect(requestProblem({ method: 'POST', path: '/items', body: '{bad' })).toMatch(/not valid JSON/);
     expect(showBody('{"a":1}', 'application/json')).toBe('{\n  "a": 1\n}');
     expect(showBody('hi', 'text/plain')).toBe('hi');
+  });
+});
+
+describe('games in the preview', () => {
+  it('reads only the two messages from the page script', () => {
+    expect(readGameMessage({ type: 'orqestra-escape', locked: true })).toEqual({ kind: 'escape', locked: true });
+    expect(readGameMessage({ type: 'orqestra-pointer-lock', locked: false })).toEqual({ kind: 'lock', locked: false });
+    expect(readGameMessage({ type: 'orqestra-escape', locked: 'yes' })).toBe(null);
+    expect(readGameMessage({ type: 'orqestra-picked', locked: true })).toBe(null);
+    expect(readGameMessage(null)).toBe(null);
+    expect(readGameMessage('orqestra-escape')).toBe(null);
+  });
+  it('releases the mouse before leaving fullscreen', () => {
+    expect(gameEscape({ full: true, locked: true })).toBe('release');
+    expect(gameEscape({ full: true, locked: false })).toBe('leave');
+    expect(gameEscape({ full: false, locked: true })).toBe('release');
+    expect(gameEscape({ full: false, locked: false })).toBe(null);
   });
 });

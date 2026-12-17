@@ -4,7 +4,7 @@ import { Markdown, MarkdownImages } from './Markdown.jsx';
 import { OpenAs } from './OpenAs.jsx';
 import { askConfirm } from './Confirm.jsx';
 import { DockerCard, useDocker } from './DockerSetup.jsx';
-import { KINDS, KIND_LABEL, METHODS, frameSize, inContainer, inFrame, nativeHelp, requestProblem, saveKind, savedKind, showBody } from './app-run-ui.mjs';
+import { KINDS, KIND_LABEL, METHODS, frameSize, gameEscape, readGameMessage, inContainer, inFrame, nativeHelp, requestProblem, saveKind, savedKind, showBody } from './app-run-ui.mjs';
 
 // A document product's text, read again when its files change, and every few seconds while the team
 // writes it, so the page fills in live.
@@ -25,7 +25,9 @@ function useDocument(product, version) {
 
 // A product the team builds, as a node in the tree and as a live preview beside the chat. The page runs
 // in a frame on its own origin (orqestra-preview://), with no access to the app, the network or keys.
-const SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-modals';
+// allow-pointer-lock lets a game capture the mouse after a click in it (the main process allows it only for
+// orqestra-preview:// pages); the frame still cannot go fullscreen itself, only the panel around it can.
+const SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-modals allow-pointer-lock';
 
 const timeOf = (ms) => (ms ? new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null);
 const problemCount = (n) => `${n} ${n === 1 ? 'problem' : 'problems'}`;
@@ -199,11 +201,43 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState(null);
   const frame = useRef(null);
+  // Fullscreen for games: the same panel and the same frame fill the screen (the game keeps running), and the
+  // chat, the sidebar and the team tree are out of view. The page's script reports Escape and the pointer lock.
+  const panel = useRef(null);
+  const [full, setFull] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const game = useRef({ full: false, locked: false });
+  game.current = { full, locked };
+  const leaveFull = () => {
+    setFull(false);
+    setLocked(false);
+    try { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); } catch { /* not supported */ }
+  };
+  const enterFull = () => {
+    setFull(true);
+    try { panel.current?.requestFullscreen?.({ navigationUI: 'hide' })?.catch(() => {}); } catch { /* the panel still fills the window */ }
+    setTimeout(() => frame.current?.focus(), 50);
+  };
+  useEffect(() => {
+    if (!full) return undefined;
+    // Escape while the app itself has the keyboard (a click on the fullscreen bar): leave, before the app's own
+    // Escape (which closes dialogs) sees it.
+    const onKey = (e) => { if (e.key === 'Escape' && gameEscape(game.current) === 'leave') { e.preventDefault(); e.stopPropagation(); leaveFull(); } };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [full]);
   const frameHost = product?.kind === 'app' ? product.app?.host : host;
   const tell = (on) => { try { frame.current?.contentWindow?.postMessage({ type: 'orqestra-pick', on }, `orqestra-preview://${frameHost}`); } catch { /* the page is gone */ } };
   useEffect(() => {
     const onMessage = (e) => {
       if (!frame.current || e.source !== frame.current.contentWindow) return;
+      const g = readGameMessage(e.data);
+      if (g?.kind === 'lock') { setLocked(g.locked); return; }
+      if (g?.kind === 'escape') {
+        if (gameEscape({ full: game.current.full, locked: g.locked }) === 'leave') leaveFull();
+        else setLocked(false);
+        return;
+      }
       const next = readPicked(e.data);
       if (next) { setPicked(next); setPicking(false); tell(false); }
     };
@@ -238,7 +272,7 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
   const size = frameSize(isApp ? kind : 'web', device, landscape);
   const stageClass = isApp && kind === 'mobile-web' ? `preview-phone-frame ${landscape ? 'is-landscape' : ''}` : `preview-${device}`;
   const showFrame = Boolean(url) && (isApp ? appState === 'running' : product.files.length > 0);
-  return <section className="tree-panel preview-panel" aria-label={`Preview of ${product.name}`}>
+  return <section ref={panel} className={`tree-panel preview-panel ${full ? 'preview-fullscreen' : ''}`} aria-label={`Preview of ${product.name}`}>
     <div className="panel-header">
       <div className="tree-panel-title"><Icon name={isApp && kind === 'desktop' ? 'desktop' : isApp && kind.startsWith('mobile') ? 'phone' : 'globe'} size={17} /><strong>{product.name}</strong><span className={`count-label ${product.building || appState === 'running' ? 'preview-live' : ''}`}>{isApp ? `${KIND_LABEL[kind]} · ${APP_LABEL[appState]}` : product.building ? 'Building · updates live' : product.entry}</span></div>
       <div className="inline-actions">
@@ -251,6 +285,7 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
         {isApp && appState === 'running' && inContainer(kind) && <button className="icon-button" title="Open in your browser" aria-label="Open in your browser" onClick={() => team?.appOpenBrowser?.({ projectId: product.projectId, productId: product.id }).catch(() => {})}><Icon name="link" size={15} /></button>}
         {isApp && live && <button className="preview-select" title="Stop the app and start it again" onClick={restart}>Restart</button>}
         {isApp && live && <button className="preview-select" title={kind === 'desktop' ? 'End the app and everything it started' : 'Stop the app and remove its container'} onClick={onStopApp}>Stop</button>}
+        {frameKind && <button className="icon-button" title="Fullscreen: the preview fills the screen. Click a game to capture the mouse; Esc releases it, Esc again leaves" aria-label="Fullscreen preview" disabled={!showFrame} onClick={enterFull}><Icon name="expand" size={15} /></button>}
         {frameKind && <button className={`preview-select ${picking ? 'is-active' : ''}`} title="Click a part of the page to change it" aria-pressed={picking} disabled={!showFrame} onClick={() => { setPicked(null); setPicking(!picking); }}><Icon name="cursor" size={14} />{picking ? 'Click a part…' : 'Select'}</button>}
         {frameKind && <button className="icon-button" title="Reload" aria-label="Reload the preview" onClick={reload}><Icon name="refresh" size={15} /></button>}
         <button className="icon-button" title="Open project folder" aria-label="Open project folder" onClick={onOpenFolder}><Icon name="folder" size={15} /></button>
@@ -264,9 +299,13 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
         : isApp && appState === 'running' && kind === 'desktop' ? <DesktopRunning product={product} Icon={Icon} />
         : isApp && !showFrame ? <AppStage product={product} kind={kind} onStart={start} Icon={Icon} />
         : showFrame
-        ? <iframe key={url} ref={frame} className="preview-frame" style={size ? { width: size.width, maxWidth: 'calc(100% - 32px)', ...(size.height ? { height: size.height, maxHeight: 'calc(100% - 36px)' } : {}) } : undefined} src={url} title={`Preview of ${product.name}`} sandbox={SANDBOX} referrerPolicy="no-referrer" onLoad={() => tell(picking)} />
+        ? <iframe key={url} ref={frame} className="preview-frame" style={size && !full ? { width: size.width, maxWidth: 'calc(100% - 32px)', ...(size.height ? { height: size.height, maxHeight: 'calc(100% - 36px)' } : {}) } : undefined} src={url} title={`Preview of ${product.name}`} sandbox={SANDBOX} referrerPolicy="no-referrer" onLoad={() => tell(picking)} />
         : <div className="preview-empty"><Icon name="globe" size={22} /><strong>{product.building ? 'The team is building this.' : 'Nothing to show yet.'}</strong><p>{product.building ? 'The preview appears here as soon as the first files are written, and updates while the team works.' : `The plan names this product, but ${product.entry} has not been written.`}</p></div>}
     </div>
+    {full && <div className={`preview-game-bar ${locked ? 'is-locked' : ''}`} role="status">
+      <span>{locked ? 'Esc releases the mouse' : showFrame ? 'Click the game to play · Esc leaves fullscreen' : 'The preview stopped'}</span>
+      <button type="button" className="preview-select" onClick={leaveFull}><Icon name="minimize" size={14} />Exit fullscreen</button>
+    </div>}
     {isApp && live && showLog && kind !== 'api' && <pre className="app-log app-log-running" aria-label="App log">{(product.app.status.log || []).slice(-60).join('\n') || 'No output yet.'}</pre>}
     {picked && <EditBar key={picked.path + picked.text} picked={picked} busy={busy} onCancel={() => setPicked(null)} onSend={(request) => { onEdit?.(picked, request); setPicked(null); }} />}
     <ProblemsBar problems={product.problems || []} building={product.building} onFix={onFix} onDismiss={onClearProblems} />
