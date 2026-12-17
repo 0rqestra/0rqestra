@@ -103,7 +103,7 @@ const LIVE_CONNECTION = { connecting: "Connecting…", live: "Connected", reconn
 const LIVE_PROJECT = { joining: "Joining…", live: "Live", forbidden: "No access to this project", unavailable: "Access could not be checked; retrying" };
 exports.liveStatus = async (win) => {
   const id = exports.project()?.sharedProjectId;
-  const s = await win.evaluate(() => window.orqestra?.teams?.liveState?.()).catch(() => null);
+  const s = await win.evaluate(() => globalThis.orqestra?.teams?.liveState?.()).catch(() => null);
   if (!s || !s.connection) return null;
   const project = id ? s.projects?.[id] : null;
   const conn = LIVE_CONNECTION[s.connection] || s.connection;
