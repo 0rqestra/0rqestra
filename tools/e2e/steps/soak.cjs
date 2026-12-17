@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const L = require("../lib.cjs");
 
-module.exports = async ({ win, text, check, signal, until, inst }) => {
+module.exports = async ({ win, check, signal, until, inst }) => {
   const { name } = L.project();
   await win.waitForTimeout(5000);
   // First-run steps a newer version shows once ("Run and preview apps"): answered with Later.
@@ -17,12 +17,12 @@ module.exports = async ({ win, text, check, signal, until, inst }) => {
     await win.waitForTimeout(1500);
   }
   await L.openGroupChat(win, name);
-  const live = await until(async () => { const s = await L.liveStatus(text); return s && /Connected/.test(s) ? s : null; }, 60000, 2000);
+  const live = await until(async () => { const s = await L.liveStatus(win); return s && /Connected/.test(s) ? s : null; }, 60000, 2000);
   check(`${inst}: Live Sync connected`, Boolean(live), live);
   const ws = L.workspace(inst);
   if (inst === "a" && ws) fs.writeFileSync(path.join(ws, `soak-${L.RUN}.txt`), `soak ${new Date().toISOString()}\n`);
   signal(`${inst}-soak`);
   await win.waitForTimeout(Number(process.env.SOAK_MS || 300000));
-  const after = await L.liveStatus(text);
+  const after = await L.liveStatus(win);
   check(`${inst}: still connected after the idle period`, Boolean(after && /Connected/.test(after)), after);
 };
