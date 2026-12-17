@@ -8,6 +8,7 @@ import { AILogo } from './AddAI.jsx';
 import { modelChoices, TEAM_SIZES, toggleAI, toggleModel } from './ai-settings.mjs';
 import { FAMILIES, familyOf } from './project-tree.mjs';
 import { modelLabel } from './reply-facts.mjs';
+import { MOTIONS, MOTION_LABEL, MOTION_HELP } from './work-pulse.mjs';
 
 const PATHS = {
   bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></>,
@@ -221,7 +222,7 @@ function AIModelSettings({ statuses, aiSettings, onAISettings, onAccounts }) {
   </>;
 }
 
-export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, name, onName, updates, appInfo, profile, usage, onAccounts, statuses = [], aiSettings = { off: [], offModels: [], mode: 'balanced' }, onAISettings, projects = [] }) {
+export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, motion = 'system', onMotion, name, onName, updates, appInfo, profile, usage, onAccounts, statuses = [], aiSettings = { off: [], offModels: [], mode: 'balanced' }, onAISettings, projects = [] }) {
   const ref = useRef(null);
   useEffect(() => {
     // Escape closes only the top window: while the update dialog is open over Settings, it closes that.
@@ -259,7 +260,13 @@ export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, name, onNa
                   </button>
                 ))}
               </div>
-              
+              <h4>Motion</h4>
+              <div className="theme-cards motion-options" role="radiogroup" aria-label="Motion">
+                {MOTIONS.map((value) => (
+                  <button key={value} type="button" role="radio" aria-checked={motion === value} className={`shell-button motion-option ${motion === value ? 'is-active primary' : ''}`} onClick={() => onMotion?.(value)}>{MOTION_LABEL[value]}</button>
+                ))}
+              </div>
+              <p className="settings-note">{MOTION_HELP[motion] || MOTION_HELP.system}</p>
             </>}
             {tab === 'notifications' && <NotificationSettings/>}
             {tab === 'docker' && <DockerSettings/>}

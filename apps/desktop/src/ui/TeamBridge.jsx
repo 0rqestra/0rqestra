@@ -5,9 +5,11 @@
 // Solo projects do not show any of this.
 import React, { useEffect, useRef, useState } from 'react';
 import { Pic } from './Avatars.jsx';
-import { LiveTestSection } from './LiveTest.jsx';
-import { LiveAgentBadge, LiveWorkSection } from './LiveWork.jsx';
-import { BRIEF_STATUS_TEXT, REGISTRY_STATUS_TEXT, sharedTaskStatus, NODE_H, NODE_W, STATUS_TEXT, ago, briefsNotice, workLogLostNotice, unsyncedBriefs, bridgeSummary, displayName, memberLabel, memberStatus, personBoxes, repoName, bridgeBackend, checklistProgress, teamCanvasLayout, bridgeCoordination } from './teams-ui.mjs';
+import { LiveAgentBadge, useLiveWork } from './LiveWork.jsx';
+import { WorkRing, WorkIcon, WorkTrail, useLinger } from './WorkPulse.jsx';
+import { memberRows } from './bridge-panel.mjs';
+import { activeLinks, agentIsWorking, linkId } from './work-pulse.mjs';
+import { NODE_H, NODE_W, STATUS_TEXT, ago, bridgeSummary, displayName, memberLabel, memberStatus, personBoxes, repoName, teamCanvasLayout, bridgeCoordination } from './teams-ui.mjs';
 
 // The teammates whose trees are drawn: everyone in the project but me, with their tree from the server (null
 // until they have one), plus the earlier shared tree when it is shown as a reference.
@@ -50,21 +52,29 @@ const side = (a, b) => (b.x >= a.x ? edgePath(a.x + NODE_W, a.y + NODE_H / 2, b.
 const readiness = (node) => node.available === true ? "Ready on their computer" : node.available === false ? "Unavailable on their computer" : "Availability unknown";
 
 // The compact label above a Manager: the person's name and a live status, always with text.
-function ManagerLabel({ at, name, status, you, title, onClick }) {
+function ManagerLabel({ at, name, status, you, title, onClick, work }) {
+  const phase = work?.phase && work.phase !== 'idle' ? work.phase : null;
   return (
-    <div className={`manager-label ${you ? 'is-you' : ''} ${onClick ? 'is-clickable' : ''}`} style={{ left: at.x, top: at.y - 30, width: NODE_W }} title={title || undefined}
+    <div className={`manager-label ${you ? 'is-you' : ''} ${onClick ? 'is-clickable' : ''} ${phase ? `has-work work-${phase}` : ''}`} style={{ left: at.x, top: at.y - 30, width: NODE_W }} title={title || undefined}
       {...(onClick ? { role: 'button', tabIndex: 0, 'aria-label': `${name}: open the logbook`, onPointerDown: (e) => e.stopPropagation(), onClick, onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') onClick(e); } } : {})}>
+      {phase && <WorkRing phase={phase} color={work.color}/>}
       <span className={`status-dot team-dot-${status}`} aria-hidden="true"/>
       <span className="manager-label-name">{name}</span>
-      <span className="manager-label-status">{STATUS_TEXT[status] || status}</span>
+      {phase && <WorkIcon phase={phase} color={work.color}/>}
+      <span className="manager-label-status" title={phase ? work.text : undefined}>{phase ? work.text : (STATUS_TEXT[status] || status)}</span>
     </div>
   );
 }
 
-export function TeamOverlay({ graph, linked, view, onOpen, onPerson, managerAt, team, Icon, unread = 0, showLegacy = false }) {
-  const [inspect, setInspect] = useState(null);
-  const l = layoutFor(graph, linked, view, managerAt, { showLegacy });
+export function TeamOverlay(props) {
+  const l = layoutFor(props.graph, props.linked, props.view, props.managerAt, { showLegacy: props.showLegacy });
   if (!l?.layout) return null;
+  return <TeamOverlayBody {...props} l={l}/>;
+}
+
+function TeamOverlayBody({ l, linked, view, onOpen, onPerson, team, Icon, unread = 0, shared = null, myLinks = false }) {
+  const [inspect, setInspect] = useState(null);
+  const live = useLiveWork(linked.project.id).work;
   const { manager, people } = l;
   // A dragged bridge or tree follows the pointer (the position is kept for this project).
   const place = (key, pos) => (team ? team.at(key, pos) : pos);
@@ -77,17 +87,47 @@ export function TeamOverlay({ graph, linked, view, onOpen, onPerson, managerAt, 
   });
   const open = (e) => { e.stopPropagation(); if (team?.wasDragged()) return; onOpen(); };
   // A person's box opens that person's loggbok; the bridge box opens the Team Bridge.
-  const openPerson = (p) => (e) => { e.stopPropagation(); if (team?.wasDragged()) return; if (onPerson) onPerson(p); else onOpen(); };
+  const openPerson = (p) => (e) => { e.stopPropagation(); if (team?.wasDragged()) return; shared?.ack(p.userId); if (onPerson) onPerson(p); else onOpen(); };
   const grab = (key, pos) => (team ? { onPointerDown: (e) => { e.stopPropagation(); team.down(e, key, pos); }, onPointerMove: team.move, onPointerUp: (e) => { e.stopPropagation(); team.up(); } } : { onPointerDown: (e) => e.stopPropagation() });
   const me = (linked.team.members || []).find((m) => m.userId === view.userId) || { userId: view.userId, name: view.username || 'you' };
   const work = Object.fromEntries(personBoxes(view, linked).map((p) => [p.userId, p]));
   const workText = (userId) => { const p = work[userId]; return p?.work.length ? `Working on ${p.work.map((w) => w.title).join(', ')}${p.more ? ` and ${p.more} more` : ''}` : 'No team run right now'; };
+  // Shared work (work-pulse.mjs): the links that carry someone's work, drawn as waves of pulses in their colour.
+  const phaseOf = (userId) => shared?.phases?.[userId] || { phase: 'idle' };
+  const treeOf = Object.fromEntries(trees.map((t) => [t.userId, t]));
+  const edgeKey = (e) => e.id || `${e.from}-${e.to}`;
+  const mid = (d) => { const n = (d.match(/-?\d+(?:\.\d+)?/g) || []).map(Number); return { x: (n[0] + n[n.length - 2]) / 2, y: (n[1] + n[n.length - 1]) / 2 }; };
+  const centre = (at) => at.x + NODE_W / 2;
+  const geometry = {};
+  const agentLinks = {};
+  const everyone = [{ userId: view.userId, manager }, ...trees.filter((t) => !people.find((p) => p.userId === t.userId)?.legacy).map((t) => ({ userId: t.userId, manager: t.manager }))];
+  for (const p of everyone) {
+    geometry[linkId.person(p.userId)] = `M ${centre(p.manager)} ${p.manager.y - 19} L ${centre(p.manager)} ${p.manager.y + 8}`;
+    geometry[linkId.bridge(p.userId)] = side(p.manager, bridge);
+  }
+  agentLinks[view.userId] = myLinks ? [{ id: 'tree' }] : [];
+  for (const t of trees) {
+    const up = new Map(t.edges.map((e) => [e.to, e]));
+    const ids = new Set();
+    for (const a of (live?.agents || []).filter((x) => x.userId === t.userId && agentIsWorking(x.status))) {
+      for (let at = a.agentId, guard = 0; up.has(at) && guard < 20; guard += 1) { const e = up.get(at); ids.add(edgeKey(e)); at = e.from; }
+    }
+    agentLinks[t.userId] = [...ids].map((id) => ({ id: linkId.child(t.userId, id) }));
+    for (const e of t.edges) {
+      const a = t.nodes.find((n) => n.id === e.from); const b = t.nodes.find((n) => n.id === e.to);
+      if (a && b) geometry[linkId.child(t.userId, edgeKey(e))] = downPath(a, b);
+    }
+  }
+  const wanted = activeLinks({ people: everyone.map((p) => ({ userId: p.userId, phase: phaseOf(p.userId).phase })), agents: agentLinks })
+    .filter((l2) => geometry[l2.id]).map((l2) => ({ ...l2, d: geometry[l2.id], lock: l2.paused && l2.kind === 'bridge' ? mid(geometry[l2.id]) : null }));
+  const trails = useLinger(wanted);
   const shown = inspect && trees.find((t) => t.userId === inspect.userId)?.nodes.find((n) => n.id === inspect.nodeId);
   const owner = inspect && people.find((p) => p.userId === inspect.userId);
   return (
     <>
       <svg className="edges team-edges" width="5000" height="4000" aria-hidden="true">
         <path className="edge-line team-edge" d={side(manager, bridge)}/>
+        {trails.map((l2) => <WorkTrail key={l2.id} d={l2.d} color={shared?.phases?.[l2.owner]?.color || { light: '#5b5b5b', dark: '#a4a4a4' }} paused={l2.paused} leaving={l2.leaving} lock={l2.lock}/>)}
         {trees.map((t) => (
           <g key={t.userId}>
             {!people.find((p) => p.userId === t.userId)?.legacy && <path className="edge-line team-edge" d={side(bridge, t.manager)}/>}
@@ -95,7 +135,7 @@ export function TeamOverlay({ graph, linked, view, onOpen, onPerson, managerAt, 
           </g>
         ))}
       </svg>
-      <ManagerLabel at={manager} you name={`${memberLabel(view, me)} (you)`} status={memberStatus(view, linked.project.id, view.userId)} title={workText(view.userId)} onClick={openPerson({ userId: view.userId, name: memberLabel(view, me), you: true })}/>
+      <ManagerLabel at={manager} you work={phaseOf(view.userId)} name={`${memberLabel(view, me)} (you)`} status={memberStatus(view, linked.project.id, view.userId)} title={workText(view.userId)} onClick={openPerson({ userId: view.userId, name: memberLabel(view, me), you: true })}/>
       <div className="agent-node team-node team-bridge-node" style={{ left: bridge.x, top: bridge.y }} role="button" tabIndex={0} aria-label={`Team Bridge for ${linked.project.name}. Open project context.`}
         {...grab('bridge', bridge)} onClick={open} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') open(e); }}>
         <div className="node-heading"><span className="node-avatar team-bridge-avatar"><Icon name="link" size={19}/></span><div><span className="node-role">Team Bridge</span><strong>{linked.project.name}</strong></div></div>
@@ -112,7 +152,7 @@ export function TeamOverlay({ graph, linked, view, onOpen, onPerson, managerAt, 
           <React.Fragment key={t.userId}>
             {who?.legacy
               ? <div className="manager-label is-reference" style={{ left: t.manager.x, top: t.manager.y - 30, width: NODE_W }}><span className="manager-label-name">Earlier shared tree</span><span className="manager-label-status">Read-only</span></div>
-              : <ManagerLabel at={t.manager} name={name} status={status} title={workText(t.userId)} onClick={openPerson({ userId: t.userId, name })}/>}
+              : <ManagerLabel at={t.manager} work={phaseOf(t.userId)} name={name} status={status} title={workText(t.userId)} onClick={openPerson({ userId: t.userId, name })}/>}
             {t.nodes.map((n) => {
               const isManager = n.id === t.manager.id;
               const label = n.placeholder ? `${name}'s Manager (no tree yet)` : `${n.name || n.role}${isManager ? '' : ` (${n.role})`}`;
@@ -184,131 +224,23 @@ function TeamChat({ chat, view, onSend, onSort }) {
   </div>;
 }
 
-function SharedPlaybookStatus({ localProjectId }) {
-  const [shared, setShared] = useState(null);
-  useEffect(() => {
-    const api = window.orqestra?.team;
-    if (!localProjectId || !api?.projectOrchestration) return undefined;
-    let active = true;
-    const show = (value) => { if (active) setShared(value?.shared ?? null); };
-    void api.projectOrchestration(localProjectId).then(show).catch(() => undefined);
-    const stop = api.subscribeOrchestration?.(() => {
-      void api.orchestrationSnapshot(localProjectId).then(show).catch(() => undefined);
-    });
-    return () => { active = false; stop?.(); };
-  }, [localProjectId]);
-  if (!shared) return null;
-  const book = shared.resources.find(({ key, status }) => key === "vf7.playbook" && status === "active");
-  return <p className="team-muted" role="status">{book ? "Shared playbook v" + book.version : "Shared playbook"} · {shared.status}</p>;
-}
-
-export function BridgePanel({ linked, view, onClose, Icon, onSend, onSort, onChecklist }) {
+export function BridgePanel({ linked, view, onClose, Icon, onSend, onSort }) {
   const { team, project } = linked;
   const presence = view.presence?.[project.id];
-  const nameOf = (userId) => displayName(team.members.find((m) => m.userId === userId)?.name);
-  const notice = briefsNotice(view, project.id);
-  const lostNotice = workLogLostNotice(view, project.id);
-  const unsynced = unsyncedBriefs(view, project.id);
+  const rows = memberRows(view, team, project);
   return (
     <aside className="task-drawer team-bridge-panel" aria-label={`Team Bridge for ${team.name}`}>
       <div className="task-drawer-top"><div><span className="eyebrow">TEAM BRIDGE</span><h2>{team.name}</h2></div><button className="icon-button" title="Close Team Bridge" aria-label="Close Team Bridge" onClick={onClose}><Icon name="close"/></button></div>
       <div className="task-drawer-scroll team-bridge-body">
-        {onChecklist && (() => {
-          const pr = checklistProgress(view, project.id);
-          return <section className="bridge-checklist">
-            <h3>Checklist</h3>
-            <p><strong>{pr.done} of {pr.total} done</strong>{view.checklist?.[project.id]?.needsUpdate ? <span className="team-muted"> · not on this server yet</span> : null}</p>
-            <button type="button" className="button" onClick={onChecklist}>Open checklist</button>
-          </section>;
-        })()}
-        <LiveTestSection projectId={project.id} nameOf={nameOf}/>
-        <LiveWorkSection projectId={project.id} nameOf={nameOf} selfId={view.userId}/>
-        {onSend && <section>
-          <h3>Team chat</h3>
+        <section aria-label="People">
+          {presence && presence.connection !== 'live' && <p className="team-muted" role="status">{presence.connection === 'unavailable' ? (presence.problem || 'Status unavailable.') : STATUS_TEXT[presence.connection]}</p>}
+          <ul className="team-people team-people-compact">
+            {rows.map((r) => <li key={r.userId}><span className={`status-dot team-dot-${r.status}`} aria-hidden="true"/><span>@{r.name}{r.you ? ' (you)' : ''}</span><small>{r.statusText}</small></li>)}
+          </ul>
+        </section>
+        {onSend && <section aria-label="Team chat">
           <TeamChat chat={view.chat?.[project.id]} view={view} onSend={onSend} onSort={onSort}/>
         </section>}
-        <section>
-          <h3>Shared repository</h3>
-          <p><strong>{project.name}</strong><br/><span className="team-muted">{project.repo ? `github.com/${repoName(project.repo)}` : "Shared project"}</span></p>
-          {project.link?.branch && <p className="team-muted">Your checkout is on branch {project.link.branch}.</p>}
-        </section>
-        <section>
-          <h3>Connected through</h3>
-          <p className="team-muted">{bridgeBackend(view.server)}. Each person runs their own Manager and agents. This project shares coordination and approved resources.</p>
-          <SharedPlaybookStatus key={project.id} localProjectId={project.link?.localProjectId}/>
-        </section>
-        <section>
-          <h3>People</h3>
-          {presence && presence.connection !== 'live' && <p className="team-muted" role="status">{presence.connection === 'unavailable' ? (presence.problem || 'Status unavailable.') : STATUS_TEXT[presence.connection]}</p>}
-          <ul className="team-people">
-            {team.members.map((m) => {
-              const status = memberStatus(view, project.id, m.userId);
-              return <li key={m.userId}><span className={`status-dot team-dot-${status}`}/><span>@{m.name}{m.userId === view.userId ? ' (you)' : ''}</span><small>{STATUS_TEXT[status]}</small></li>;
-            })}
-          </ul>
-          
-        </section>
-        <section>
-          <h3>Reserved files</h3>
-          {project.reservations?.length
-            ? <ul className="team-briefs">{project.reservations.map((r) => (
-                <li key={r.id}>
-                  <div className="team-brief-head"><strong>{r.task || 'Team run'}</strong><span className="team-brief-status">until {new Date(r.expiresAt).toLocaleTimeString()}</span></div>
-                  <small>{r.name || nameOf(r.userId)}{r.userId === view.userId ? ' (you)' : ''}{r.branch ? ` · branch ${r.branch}` : ''}</small>
-                  <small className="team-brief-paths" title={r.paths.join('\n')}>{r.paths.slice(0, 5).join(', ')}{r.paths.length > 5 ? ` and ${r.paths.length - 5} more` : ''}</small>
-                </li>
-              ))}</ul>
-            : <p className="team-muted">No files reserved.</p>}
-          
-        </section>
-        {/* Universal Workspace phase 5: shared tasks, who holds each one, and what blocks it. */}
-        {project.sharedTasks?.tasks?.length > 0 && (
-          <section>
-            <h3>Shared tasks</h3>
-            <ul className="team-briefs">{project.sharedTasks.tasks.map((t) => (
-              <li key={t.key}>
-                <div className="team-brief-head"><strong>{t.title || t.key}</strong><span className={`team-brief-status team-shared-${t.status}`}>{sharedTaskStatus(t)}</span></div>
-                {t.blockedBy.length > 0 && <small className="team-muted">Waiting for {t.blockedBy.map((b) => `${b.title || b.key}${b.owner ? ` (${b.owner})` : b.status === 'open' ? ' (not claimed yet)' : ''}`).join(', ')}</small>}
-                {t.paths.length > 0 && <small className="team-brief-paths" title={t.paths.join('\n')}>{t.paths.slice(0, 4).join(', ')}{t.paths.length > 4 ? ` and ${t.paths.length - 4} more` : ''}</small>}
-              </li>
-            ))}</ul>
-            <p className="team-muted">A run claims its tasks before it starts. A task held by someone else, or waiting for an unfinished task, cannot start.</p>
-          </section>
-        )}
-        {/* Live Sync phase 3: every Manager's planned, waiting and active tasks in this project. */}
-        <section>
-          <h3>Task register</h3>
-          {project.registry?.length
-            ? <ul className="team-briefs">{project.registry.map((r) => (
-                <li key={r.id}>
-                  <div className="team-brief-head"><strong>{r.title || 'Task'}</strong><span className={`team-brief-status team-registry-${r.status}`}>{REGISTRY_STATUS_TEXT[r.status] || r.status}</span></div>
-                  <small>{r.name || nameOf(r.userId)}{r.userId === view.userId ? ' (you)' : ''} · updated {ago(r.updatedAt)}</small>
-                  {r.paths.length > 0 && <small className="team-brief-paths" title={r.paths.join('\n')}>{r.paths.slice(0, 4).join(', ')}{r.paths.length > 4 ? ` and ${r.paths.length - 4} more` : ''}</small>}
-                  {r.areas.length > 0 && <small className="team-muted">Areas: {r.areas.map((a) => a.replace(/^(folder|product):/, '')).join(', ')}</small>}
-                </li>
-              ))}</ul>
-            : <p className="team-muted">No planned or active tasks right now.</p>}
-          <p className="team-muted">Each Manager's plan is checked against this list before it is assigned: a reserved file makes the plan wait, a shared file or area is shown so you can split the work.</p>
-        </section>
-        <section>
-          <h3>Active work</h3>
-          {notice && <p className="team-muted team-stale" role="status">{notice}</p>}
-          {lostNotice && <div className="team-sync-problem" role="alert"><p>{lostNotice}</p></div>}
-          {unsynced.length > 0 && (
-            <div className="team-sync-problem" role="alert">
-              {unsynced.map((b) => <p key={b.runId}><strong>Your brief “{b.title}” ({BRIEF_STATUS_TEXT[b.status] || b.status}) {b.sync === 'failed' ? 'has not synced' : 'is being sent'}.</strong> {b.sync === 'failed' ? `It is sent again automatically when the connection works.${b.error ? ` (${b.error})` : ''}` : ''}{b.outcome && ['completed', 'stopped', 'failed'].includes(b.status) ? ` Outcome: ${b.outcome}` : ''}</p>)}
-            </div>
-          )}
-          {project.briefs?.length
-            ? <ul className="team-briefs">{project.briefs.map((b) => (
-                <li key={b.id}>
-                  <div className="team-brief-head"><strong>{b.title}</strong><span className={`team-brief-status team-brief-${b.status}`}>{BRIEF_STATUS_TEXT[b.status] || b.status}</span></div>
-                  <small>{b.authorName || nameOf(b.authorId)}{b.authorId === view.userId ? ' (you)' : ''}{b.branch ? ` · branch ${b.branch}` : ''} · updated {ago(b.updatedAt)}</small>
-                  {b.paths?.length > 0 && <small className="team-brief-paths" title={b.paths.join('\n')}>{b.paths.slice(0, 4).join(', ')}{b.paths.length > 4 ? ` and ${b.paths.length - 4} more` : ''}</small>}
-                </li>
-              ))}</ul>
-            : <p className="team-muted">Nobody is working right now.</p>}
-        </section>
       </div>
     </aside>
   );
