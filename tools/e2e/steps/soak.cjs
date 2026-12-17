@@ -10,7 +10,8 @@ module.exports = async ({ win, text, check, signal, until, inst }) => {
   await win.waitForTimeout(5000);
   // First-run steps a newer version shows once ("Run and preview apps"): answered with Later.
   for (let i = 0; i < 3; i += 1) {
-    const later = win.locator(".account-screen").getByRole("button", { name: /^(Later|Not now|Skip)$/ });
+    const later = win.locator(".account-screen").getByRole("button", { name: /^(Later|Not now|Skip)$/ })
+      .or(win.locator(".docker-welcome").getByRole("button", { name: "Continue", exact: true }));
     if (!(await later.count())) break;
     await later.first().click();
     await win.waitForTimeout(1500);
