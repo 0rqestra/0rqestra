@@ -6,7 +6,8 @@
 .DESCRIPTION
   In this order, stopping at the first problem:
     1. Checks that gh is installed and signed in with admin rights on the repository.
-    2. Asks for the two Dev test accounts' email addresses and passwords (passwords are typed hidden).
+    2. Asks for the two test accounts' email addresses and passwords (passwords are typed hidden); with
+       -ThirdAccount also a third (C), for the three-person Friends demo.
     3. Signs in to Orqestra Dev with each account, so a wrong password or an unconfirmed account is found now.
     4. Creates the GitHub environment e2e-dev (free) if it is missing, and stores the four values as its secrets.
        The values go from memory straight to gh's standard input: never on a command line, in a file or on screen.
@@ -18,13 +19,18 @@
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\tools\e2e\setup-e2e-dev.ps1 -Target commercial
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File .\tools\e2e\setup-e2e-dev.ps1 -Target commercial -ThirdAccount
 #>
 [CmdletBinding()]
 param(
   [string]$Repo = 'SEASTICK/0rqestra',
   [ValidateSet('dev', 'commercial')][string]$Target = 'dev',
   [string]$Environment = '',
-  [switch]$NoStart
+  [switch]$NoStart,
+  # Also asks for a third test account (C), for the three-person Friends demo. Stored as E2E_C_EMAIL / E2E_C_PASSWORD.
+  [switch]$ThirdAccount
 )
 
 # Dev: the Dev test accounts, environment e2e-dev, workflow e2e-dev.yml. Commercial: the Commercial test accounts,
@@ -77,16 +83,18 @@ if ($admin.Out -ne 'true') { Stop-Script "Your gh account is not an admin of $Re
 Ok "signed in with admin rights on $Repo"
 
 # 2. The two accounts
-Step "The two $Backend test accounts (see $Doc)"
+$whoList = @('A', 'B')
+if ($ThirdAccount) { $whoList += 'C' }
+Step "The $($whoList.Count) $Backend test accounts (see $Doc)"
 $accounts = @()
-foreach ($who in @('A', 'B')) {
+foreach ($who in $whoList) {
   $email = (Read-Host -Prompt "Email address of test account $who").Trim()
   if ($email -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$') { Stop-Script "That is not an email address." }
   $password = Read-Plain "Password of test account $who (hidden)"
   if (-not $password) { Stop-Script 'The password is empty.' }
   $accounts += [pscustomobject]@{ Who = $who; Email = $email; Password = $password }
 }
-if ($accounts[0].Email -eq $accounts[1].Email) { Stop-Script 'A and B must be two different accounts.' }
+if (@($accounts | ForEach-Object { $_.Email.ToLowerInvariant() } | Select-Object -Unique).Count -ne $accounts.Count) { Stop-Script 'The test accounts must be different accounts.' }
 
 # 3. Sign in with each (the address and the publishable key are public, in the repository).
 Step "Signing in to $Backend"
