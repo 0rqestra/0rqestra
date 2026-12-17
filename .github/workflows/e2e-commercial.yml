@@ -78,7 +78,8 @@ jobs:
           # The commercial identity and backend, as a commercial release build gets them. Nothing is published.
           node tools/releasing/prepare-release.mjs commercial "$(node -p "require('./apps/desktop/package.json').version")"
           grep -q pcvfhmoedimxzpvsybkh apps/desktop/teams-config.json || { echo "::error::Not the commercial backend"; exit 1; }
-          npm run build -w @0rqestra/desktop
+          # By path, not by name: prepare-release renames the package to @0rqestra/desktop-commercial above.
+          npm run build -w apps/desktop
           (cd apps/desktop && node -e "require('electron')" >/dev/null)
           electron="$(cd apps/desktop && node -p "require('electron')")"
           test -x "$electron" || { echo "::error::No Electron binary at $electron"; exit 1; }
