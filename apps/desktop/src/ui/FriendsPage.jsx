@@ -245,7 +245,7 @@ export function FriendsPage({ view, onView: setView, onBack, notify, projects = 
         <div className="accounts-heading"><div><div className="eyebrow">FRIENDS</div><h1>Friends</h1></div><div className="accounts-actions"><button className="button" onClick={onBack}>Back</button></div></div>
         {!api ? <div className="simulated-notice" role="note"><strong>Preview</strong><h2>Friends works in the installed app.</h2></div>
           : !view ? <p className="provider-line">Loading…</p>
-          : view.status === 'unconfigured' ? <div className="provider-card teams-card"><h2>Friends is not available in this build</h2><p className="provider-line">{view.configProblem || 'This build has no 0rqestra server.'}</p></div>
+          : view.status === 'unconfigured' ? <div className="provider-card teams-card"><h2>Friends is not available in this build</h2><p className="provider-line">{view.configProblem || 'This build has no Orqestra server.'}</p></div>
           : view.status !== 'signed_in' ? <div className="provider-card teams-card">{view.serverProblem && <div className="setup-error" role="alert"><span>{view.serverProblem}</span></div>}<AccountForms api={api} view={view} onView={onView} initialStep="sign_in"/></div>
           : <div className="provider-card teams-card">{view.needsUsername ? <UsernameForm api={api} view={view} onView={onView}/> : <p className="provider-line">Loading your account…</p>}</div>}
       </section>
@@ -270,7 +270,7 @@ export function FriendsPage({ view, onView: setView, onBack, notify, projects = 
             </span>
           </span>
         </div>
-        {view.serverProblem && <div className="setup-error" role="alert"><span>Could not reach the 0rqestra server: {view.serverProblem}</span></div>}
+        {view.serverProblem && <div className="setup-error" role="alert"><span>Could not reach the Orqestra server: {view.serverProblem}</span></div>}
       </header>
 
       <div className="fr-body">

@@ -140,8 +140,8 @@ export function registerAccessIpc(
     if (process.platform !== "win32" && process.platform !== "darwin") return false;
     const command = kind === "install" ? (process.platform === "win32" ? "winget install --id GitHub.cli" : "brew install gh") : "gh auth login --web --git-protocol https";
     return openTerminalWindow(kind === "install"
-      ? { title: "0rqestra: install GitHub CLI", intro: ["This window installs GitHub's official command line tool, gh:"], command, confirm: true }
-      : { title: "0rqestra: sign in to GitHub", intro: ["This window runs gh's own sign-in. 0rqestra never sees your password or token.", "Choose GitHub.com, HTTPS, and Login with a web browser. Say yes to authenticating git."], command, confirm: false }, ghEnv());
+      ? { title: "Orqestra: install GitHub CLI", intro: ["This window installs GitHub's official command line tool, gh:"], command, confirm: true }
+      : { title: "Orqestra: sign in to GitHub", intro: ["This window runs gh's own sign-in. Orqestra never sees your password or token.", "Choose GitHub.com, HTTPS, and Login with a web browser. Say yes to authenticating git."], command, confirm: false }, ghEnv());
   });
   // Where cloned repositories go: ~/repos unless the user chose another folder (kept in the app's own data).
   const folderFile = () => reposFolderFile(app.getPath("userData"));

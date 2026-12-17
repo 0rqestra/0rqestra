@@ -82,9 +82,9 @@ export function checklist({ project, graph, providers, access, runChanges = {} }
   if (folder) {
     steps.push({ id: 'folder', status: folder.available ? 'done' : 'warn', title: 'Choose a project folder', detail: folder.available ? `${folder.path}${folder.write ? '' : ' · agents may read it; allow changes in Computer access to apply reviewed files there'}` : `${folder.path} · ${folder.problem || 'not available'}`, action: folder.write ? null : { kind: 'access', label: 'Computer access' } });
   } else if (onboarding.workspace) {
-    steps.push({ id: 'folder', status: 'done', title: 'Choose a project folder', detail: `Building something new in 0rqestra's workspace${access?.workspace ? `: ${access.workspace}` : ''}.`, action: { kind: 'pick-folder', label: 'Use a folder instead' } });
+    steps.push({ id: 'folder', status: 'done', title: 'Choose a project folder', detail: `Building something new in Orqestra's workspace${access?.workspace ? `: ${access.workspace}` : ''}.`, action: { kind: 'pick-folder', label: 'Use a folder instead' } });
   } else {
-    steps.push({ id: 'folder', status: 'todo', title: 'Choose a project folder', detail: 'Pick the folder you work in, or build something new in 0rqestra’s own workspace.', action: { kind: 'pick-folder', label: 'Choose folder' }, alt: { kind: 'workspace', label: 'Build something new' } });
+    steps.push({ id: 'folder', status: 'todo', title: 'Choose a project folder', detail: 'Pick the folder you work in, or build something new in Orqestra’s own workspace.', action: { kind: 'pick-folder', label: 'Choose folder' }, alt: { kind: 'workspace', label: 'Build something new' } });
   }
 
   // 2. A tool that answers.

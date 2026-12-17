@@ -101,7 +101,7 @@ function AccountSettings({ profile = {} }) {
     </div>
     <input ref={file} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={async e => { const selected = e.target.files?.[0]; e.target.value = ''; if (!selected) return; setError(''); try { profile.onAvatar?.(await squareAvatar(selected)); } catch (e) { setError(e?.message || 'Could not load this picture.'); } }}/>
     {error && <p role="alert">{error}</p>}
-    {profile.account && profile.onSetAway && <><h4>Presence</h4><p>{profile.myStatus?.manual ? 'Away (set by you)' : 'Automatic: Online while you use 0rqestra'}</p><button type="button" className="shell-button" onClick={() => profile.onSetAway(!profile.myStatus?.manual)}>{profile.myStatus?.manual ? 'Back to automatic' : 'Set me away'}</button></>}
+    {profile.account && profile.onSetAway && <><h4>Presence</h4><p>{profile.myStatus?.manual ? 'Away (set by you)' : 'Automatic: Online while you use Orqestra'}</p><button type="button" className="shell-button" onClick={() => profile.onSetAway(!profile.myStatus?.manual)}>{profile.myStatus?.manual ? 'Back to automatic' : 'Set me away'}</button></>}
   </>;
 }
 
@@ -110,7 +110,7 @@ const TABS = [['general', 'General', 'user'], ['account', 'Account', 'user'], ['
 // Settings → Docker: the same status and buttons as the first-time setup step (DockerSetup.jsx).
 function DockerSettings() {
   const docker = useDocker();
-  return <><h3>Docker</h3><DockerCard docker={docker}/><p className="settings-note">Docker is used to run and preview the apps the team builds and to run their tests. 0rqestra never installs or starts it without your click.</p></>;
+  return <><h3>Docker</h3><DockerCard docker={docker}/><p className="settings-note">Docker is used to run and preview the apps the team builds and to run their tests. Orqestra never installs or starts it without your click.</p></>;
 }
 
 function NotificationSettings() {
@@ -129,11 +129,11 @@ function NotificationSettings() {
   };
   return <>
     <h3>Notifications</h3>
-    <label className="settings-row"><span><strong>Reply ready</strong><small>Notify me when 0rqestra finishes a reply while I am using another app.</small></span><input type="checkbox" role="switch" aria-label="Notify when a reply is ready" checked={Boolean(settings?.replies)} disabled={!settings?.supported || saving} onChange={e => void change(e.target.checked)}/></label>
+    <label className="settings-row"><span><strong>Reply ready</strong><small>Notify me when Orqestra finishes a reply while I am using another app.</small></span><input type="checkbox" role="switch" aria-label="Notify when a reply is ready" checked={Boolean(settings?.replies)} disabled={!settings?.supported || saving} onChange={e => void change(e.target.checked)}/></label>
     {!api && <p className="settings-note">Desktop notifications are available in the installed app.</p>}
     {api && !settings && !error && <p className="settings-note" role="status">Loading…</p>}
     {settings && !settings.supported && <p className="settings-note">Desktop notifications are not supported on this system.</p>}
-    <p className="settings-note">Your message stays private: notifications only say that a reply is ready. Click a notification to return to 0rqestra. Your computer’s notification and Do Not Disturb settings also apply.</p>
+    <p className="settings-note">Your message stays private: notifications only say that a reply is ready. Click a notification to return to Orqestra. Your computer’s notification and Do Not Disturb settings also apply.</p>
     {error && <p className="settings-note" role="alert">{error}</p>}
   </>;
 }

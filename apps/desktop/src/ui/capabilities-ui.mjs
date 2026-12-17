@@ -91,14 +91,14 @@ export function connectorCatalog({ node, access, github, projectName }) {
     id: 'github', name: 'GitHub', attached: false,
     description: signedIn ? `Your GitHub account${github.account ? ` (${github.account})` : ''} is connected on this computer for cloning, and for committing and pushing what you approved.` : 'Used on this computer to clone repositories and to commit and push what you approved.',
     state: 'unavailable', stateText: 'Unavailable for agents',
-    why: `Agents cannot use GitHub themselves yet: ${provider?.name || 'the agent'} runs without network or tools in 0rqestra, so access could not be limited to this agent. You commit and push yourself after reviewing changes.`,
+    why: `Agents cannot use GitHub themselves yet: ${provider?.name || 'the agent'} runs without network or tools in Orqestra, so access could not be limited to this agent. You commit and push yourself after reviewing changes.`,
     next: signedIn ? null : { label: 'Sign in to GitHub (for you)', action: 'github_sign_in' },
   };
   const mcpEntry = {
     id: 'mcp', name: 'MCP servers', attached: false,
     description: `Tools added to ${provider?.name || 'the AI tool'} with its own setup commands.`,
     state: 'unavailable', stateText: 'Unavailable for one agent',
-    why: `An MCP server added with ${provider?.name || 'a tool'}'s own commands applies to every agent on this computer that uses it, and 0rqestra starts agents without tools, so it could not be limited to this agent.`,
+    why: `An MCP server added with ${provider?.name || 'a tool'}'s own commands applies to every agent on this computer that uses it, and Orqestra starts agents without tools, so it could not be limited to this agent.`,
     next: { label: 'Advanced setup', action: 'advanced' },
   };
   return [folderEntry, githubEntry, mcpEntry];

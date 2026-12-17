@@ -14,7 +14,7 @@ export const isToolId = (value) => PROVIDERS.includes(value) || isConnectionId(v
 
 export function routeLabel(status, model) {
   const limit = status?.exhausted || status?.models?.find(m => m.id === model)?.exhausted;
-  const billing = status?.billing === 'api' ? 'Metered API' : status?.billing === 'local' ? 'Local' : status?.billing === 'orqestra' ? '0rqestra AI' : 'Included subscription';
+  const billing = status?.billing === 'api' ? 'Metered API' : status?.billing === 'local' ? 'Local' : status?.billing === 'orqestra' ? 'Orqestra AI' : 'Included subscription';
   return [billing, status?.meteredDisabled && 'Off', limit && 'Out of usage', limit?.reset && 'Resets ' + new Date(limit.reset * 1000).toLocaleString()].filter(Boolean).join(' · ');
 }
 
@@ -339,7 +339,7 @@ export function routeInfo(message) {
 export const FAILURE_HELP = {
   not_installed: 'Install the tool and sign in. AI accounts shows how.',
   not_signed_in: 'Sign in to the tool in a terminal, then try again. AI accounts shows how.',
-  not_subscription: 'The tool is signed in with an API key. 0rqestra only uses subscriptions, so nothing was sent.',
+  not_subscription: 'The tool is signed in with an API key. Orqestra only uses subscriptions, so nothing was sent.',
   usage_limit: "Your plan's usage limit is reached. It resets after a while, or choose another tool below.",
   timeout: 'No answer in time. Try again.',
   provider_error: 'The tool could not answer. Try again.',
@@ -408,7 +408,7 @@ export function agentBadge(node) {
   return [node.provider, node.model, node.agent.effort].filter(Boolean).join(' · ');
 }
 
-export const TEST_PROMPT = 'Reply with one short sentence: say which model you are and that this is a test of a 0rqestra agent.';
+export const TEST_PROMPT = 'Reply with one short sentence: say which model you are and that this is a test of an Orqestra agent.';
 
 export const isTerminal = (event) => Boolean(event) && ['completed', 'cancelled', 'failed'].includes(event.type);
 

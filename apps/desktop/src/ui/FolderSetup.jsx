@@ -39,7 +39,7 @@ export function FolderSetup({ project, Icon, notify, onClose, onDone, initial = 
   return <div className="folder-setup">
     <div className="dialog-heading"><span className="dialog-icon"><Icon name="folder" size={21}/></span><button className="icon-button" type="button" aria-label="Close folder setup" onClick={onClose}><Icon name="close"/></button></div>
     <h2 id="dialog-title">Work in a folder</h2>
-    <p className="dialog-description">{initial ? `${initial.repo || 'The repository'} is ready on this computer${initial.reused ? ' (it was already there)' : ''}.` : 'Choose the folder of an app you already have, for example your checkout of 0rqestra.'} The team reads the code and proposes changes; you see each change as a diff and decide what reaches the folder. Then you can commit and push.</p>
+    <p className="dialog-description">{initial ? `${initial.repo || 'The repository'} is ready on this computer${initial.reused ? ' (it was already there)' : ''}.` : 'Choose the folder of an app you already have, for example your checkout of Orqestra.'} The team reads the code and proposes changes; you see each change as a diff and decide what reaches the folder. Then you can commit and push.</p>
     {!info ? <div className="folder-step">
       <FolderMenu className="button primary-button" disabled={busy} menuLabel="Choose the folder of the app to work on" onPick={choose}><Icon name="folder" size={15}/> {busy ? 'Choosing…' : 'Choose folder'}</FolderMenu>
     </div> : <>

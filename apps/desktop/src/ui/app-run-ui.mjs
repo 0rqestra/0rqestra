@@ -16,7 +16,7 @@ export function dockerCard(view) {
     const title = { starting: 'Starting Docker…', downloading: 'Downloading Docker Desktop…', verifying: 'Checking the installer…', installing: 'Installing Docker Desktop…' }[view.state];
     return { tone: 'busy', title, text: view.message || '', action: null, busy: true, license: false, progress: view.state === 'downloading' ? view.progress ?? 0 : null };
   }
-  if (view.state === 'not_running') return { tone: 'todo', title: 'Docker is installed but not running', text: view.restartNeeded ? view.message : 'Start Docker Desktop; 0rqestra waits until it is ready.', action: { kind: 'start', label: 'Start Docker' }, busy: false, license: false };
+  if (view.state === 'not_running') return { tone: 'todo', title: 'Docker is installed but not running', text: view.restartNeeded ? view.message : 'Start Docker Desktop; Orqestra waits until it is ready.', action: { kind: 'start', label: 'Start Docker' }, busy: false, license: false };
   if (view.state === 'not_installed') {
     return view.canInstall
       ? { tone: 'todo', title: 'Docker is not installed', text: 'Install Docker Desktop from docker.com. Windows asks for your approval, and Docker’s installer shows each step.', action: { kind: 'install', label: 'Install Docker' }, busy: false, license: true }

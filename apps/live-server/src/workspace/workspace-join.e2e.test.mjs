@@ -90,7 +90,7 @@ async function friends(a, b, bEmail) {
 
 const shared = (service, name) => service.view().teams.flatMap((t) => t.projects).find((p) => p.name === name);
 
-describe("Managed workspaces (0rqestra Cloud in Supabase Storage), end to end", () => {
+describe("Managed workspaces (Orqestra Cloud in Supabase Storage), end to end", () => {
   it("sets up, joins without an address, shares files, survives reconnecting, warns about the quota, cleans up old versions, and revokes", async () => {
     const supa = new FakeSupabase();
     const annFolder = path.join(tmp, `ann-project-${crypto.randomUUID()}`);
@@ -129,7 +129,7 @@ describe("Managed workspaces (0rqestra Cloud in Supabase Storage), end to end", 
     const { join } = await bob.service.joinProject(invite.id);
     const bobFiles = path.join(bob.dir, "workspaces", "remote", project.id, "files");
     expect(join).toMatchObject({ state: "joined", role: "member", workspace: { kind: "managed", path: bobFiles } });
-    expect(join.message).toMatch(/0rqestra Cloud workspace/);
+    expect(join.message).toMatch(/Orqestra Cloud workspace/);
     expect(read(path.join(bobFiles, "src", "app.js"))).toBe("console.log('hi')\n");
     expect(fs.existsSync(path.join(bobFiles, "node_modules"))).toBe(false);
     expect(bobGrants).toEqual([[`shared-${project.id}`, bobFiles]]);

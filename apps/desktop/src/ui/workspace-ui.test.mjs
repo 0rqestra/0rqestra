@@ -11,7 +11,7 @@ describe('workspace in the window', () => {
   });
 
   it('says where Work directly happens, and why it fell back', () => {
-    expect(directSummary({ direct: { dir: '/x', source: 'app', fallbackReason: null }, locations: [] })).toBe('Work directly uses the project folder inside 0rqestra.');
+    expect(directSummary({ direct: { dir: '/x', source: 'app', fallbackReason: null }, locations: [] })).toBe('Work directly uses the project folder inside Orqestra.');
     expect(directSummary({ direct: { dir: '/Users/ana/app', source: 'primary', fallbackReason: null }, locations: [] })).toBe('Work directly uses /Users/ana/app.');
     expect(directSummary({ direct: { dir: '/x', source: 'app', fallbackReason: 'Not granted.' }, locations: [{ label: 'Dev', primary: true }] })).toMatch(/Dev: Not granted\.$/);
     expect(directSummary(null)).toBe('');

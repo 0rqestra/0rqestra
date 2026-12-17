@@ -243,7 +243,7 @@ describe("signing in", () => {
     const t = setup({ claude: SIGNED_OUT, terminal: false });
     await t.service.refresh();
     expect(t.service.signIn("claude")).toBe(false);
-    expect(t.card("claude")).toMatchObject({ canOpenTerminal: false, error: { message: "0rqestra could not open a terminal window here." } });
+    expect(t.card("claude")).toMatchObject({ canOpenTerminal: false, error: { message: "Orqestra could not open a terminal window here." } });
     expect(t.card("claude").commands.signIn).toBe("& 'C:\\Users\\Min Dator\\.local\\bin\\claude.exe' auth login");
   });
 
@@ -298,18 +298,18 @@ describe("official commands and the terminal", () => {
   });
 
   it("builds a terminal window that shows the command before it runs it", () => {
-    const request = { title: "0rqestra: install Codex", intro: ["Official installer:"], command: "irm https://chatgpt.com/codex/install.ps1 | iex", confirm: true };
+    const request = { title: "Orqestra: install Codex", intro: ["Official installer:"], command: "irm https://chatgpt.com/codex/install.ps1 | iex", confirm: true };
     const script = terminalScript(request);
     expect(script).toContain("Write-Host '  irm https://chatgpt.com/codex/install.ps1 | iex' -ForegroundColor Cyan");
     expect(script.indexOf("Read-Host")).toBeLessThan(script.lastIndexOf("irm https://chatgpt.com/codex/install.ps1 | iex\n"));
     const args = windowsTerminalArgs(request, { SystemRoot: "C:\\Windows" });
     expect(args.slice(0, 3)).toEqual(["/d", "/s", "/c"]);
-    expect(args[3]).toMatch(/^"start "0rqestra" "C:\\Windows\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe" -NoLogo -NoProfile -NoExit -ExecutionPolicy Bypass -EncodedCommand [A-Za-z0-9+/=]+"$/);
+    expect(args[3]).toMatch(/^"start "Orqestra" "C:\\Windows\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe" -NoLogo -NoProfile -NoExit -ExecutionPolicy Bypass -EncodedCommand [A-Za-z0-9+/=]+"$/);
     expect(Buffer.from(encodePowerShell(script), "base64").toString("utf16le")).toBe(script);
   });
 
   it("marks a finished sign-in only when the login command succeeded", () => {
-    const request = { title: "0rqestra: sign in to Kimi", intro: [], command: "& 'C:\\k\\kimi.exe' login", confirm: false, doneFile: "C:\\data\\kimi-signed-in.marker" };
+    const request = { title: "Orqestra: sign in to Kimi", intro: [], command: "& 'C:\\k\\kimi.exe' login", confirm: false, doneFile: "C:\\data\\kimi-signed-in.marker" };
     const script = terminalScript(request);
     const run = script.indexOf("& 'C:\\k\\kimi.exe' login\n");
     const mark = script.indexOf("Set-Content -LiteralPath 'C:\\data\\kimi-signed-in.marker'");

@@ -53,7 +53,7 @@ export interface AccountView extends ProviderStatus {
 
 export const LABELS: Record<ProviderId, string> = { claude: "Claude via Claude Code", codex: "ChatGPT via Codex", gemini: "Gemini via Antigravity CLI", copilot: "GitHub Copilot via Copilot CLI", kimi: "Kimi via Kimi Code CLI" };
 
-export const TEST_PROMPT = "Reply with one short sentence that confirms this connection test from 0rqestra works.";
+export const TEST_PROMPT = "Reply with one short sentence that confirms this connection test from Orqestra works.";
 export const MAX_LOG_LINES = 14;
 export const POLL_MS = 3000;
 export const SIGN_IN_WAIT_MS = 10 * 60_000;
@@ -329,7 +329,7 @@ export class AccountsService {
       if (spawnError) return this.end(provider, { message: `The installer could not start: ${spawnError}`, advice: installAdvice(spawnError, code) });
       if (code === 0) {
         return this.end(provider, {
-          message: `The installer finished, but 0rqestra cannot find ${status.name} yet.`,
+          message: `The installer finished, but Orqestra cannot find ${status.name} yet.`,
           advice: "Choose Check again in a moment. If it still is not found, open a new terminal and run the version command shown below.",
         });
       }
@@ -379,8 +379,8 @@ export class AccountsService {
     // An old mark must not count for this sign-in.
     if (marker) try { fs.rmSync(marker, { force: true }); } catch { /* checked again below */ }
     const opened = open !== null && open(kind === "install"
-      ? { title: `0rqestra: install ${name}`, intro: [`This window runs the official ${name} installer from ${{ claude: "Anthropic", gemini: "Google", codex: "OpenAI", copilot: "GitHub (Microsoft)", kimi: "Moonshot AI" }[provider]}:`], command: commands.terminalInstall, confirm: true }
-      : { title: `0rqestra: sign in to ${name}`, intro: [`This window runs ${name}'s own sign-in. 0rqestra never sees your password or tokens.`, signInHint(provider)], command: commands.terminalSignIn, confirm: false, ...(marker ? { doneFile: marker } : {}) });
+      ? { title: `Orqestra: install ${name}`, intro: [`This window runs the official ${name} installer from ${{ claude: "Anthropic", gemini: "Google", codex: "OpenAI", copilot: "GitHub (Microsoft)", kimi: "Moonshot AI" }[provider]}:`], command: commands.terminalInstall, confirm: true }
+      : { title: `Orqestra: sign in to ${name}`, intro: [`This window runs ${name}'s own sign-in. Orqestra never sees your password or tokens.`, signInHint(provider)], command: commands.terminalSignIn, confirm: false, ...(marker ? { doneFile: marker } : {}) });
     if (kind === "install") {
       this.watch(provider, "waiting_install", INSTALL_WAIT_MS, (s) => s.installed, {
         message: `${name} was not found after 15 minutes.`, advice: "If the installer finished, choose Check again. Otherwise run the command again.",
@@ -392,7 +392,7 @@ export class AccountsService {
     }
     // Waiting goes on: the user can run the copied command, and the card still notices the result.
     if (!opened) {
-      entry.error = { message: "0rqestra could not open a terminal window here.", advice: "Copy the command below and run it in a terminal yourself. This card checks again by itself." };
+      entry.error = { message: "Orqestra could not open a terminal window here.", advice: "Copy the command below and run it in a terminal yourself. This card checks again by itself." };
       this.publish();
     }
     return opened;

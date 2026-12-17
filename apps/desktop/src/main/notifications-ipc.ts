@@ -2,7 +2,7 @@ import path from "node:path";
 import { app, ipcMain, Notification, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { ReplyNotifications } from "./notifications";
 
-export function registerNotificationIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null): ReplyNotifications {
+export function registerNotificationIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, appName = "Orqestra"): ReplyNotifications {
   const notices = new Set<Notification>();
   const service = new ReplyNotifications(path.join(app.getPath("userData"), "notifications.json"), {
     supported: () => Notification.isSupported(),
@@ -11,7 +11,7 @@ export function registerNotificationIpc(isTrusted: (event: IpcMainInvokeEvent) =
       return !window || window.isDestroyed() || (window.isFocused() && !window.isMinimized());
     },
     show: () => {
-      const notice = new Notification({ title: "0rqestra", body: "Your reply is ready. Open 0rqestra to read it." });
+      const notice = new Notification({ title: appName, body: `Your reply is ready. Open ${appName} to read it.` });
       notices.add(notice);
       const release = () => notices.delete(notice);
       notice.once("close", release);

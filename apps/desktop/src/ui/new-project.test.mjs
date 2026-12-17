@@ -34,7 +34,7 @@ describe('wizard steps', () => {
   it('shows unavailable storage with its reason and a way to sign in', () => {
     const out = storageChoices({ teams: 'signed_out' });
     expect(out.map((c) => [c.id, c.available])).toEqual([['local', true], ['cloud', false], ['server', false]]);
-    expect(out[1]).toMatchObject({ reason: 'Sign in to your 0rqestra account first.', signIn: true });
+    expect(out[1]).toMatchObject({ reason: 'Sign in to your Orqestra account first.', signIn: true });
     expect(storageChoices({ teams: null })[1]).toMatchObject({ available: false, reason: expect.stringMatching(/not connected/), signIn: false });
     expect(stepProblem('storage', { ...NEW_STATE, storage: 'cloud' }, { teams: 'signed_out' })).toMatch(/Sign in/);
     expect(storageChoices({ teams: 'signed_in' }).every((c) => c.available)).toBe(true);

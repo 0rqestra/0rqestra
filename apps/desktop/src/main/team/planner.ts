@@ -47,7 +47,7 @@ export function plannerPrompt(brief: string, planner: AgentRef, team: TeamMember
 // then this request's brief, files and team.
 export function plannerPromptParts(brief: string, planner: AgentRef, team: TeamMember[], existing: string[], teamNow: string | null = null, usageLeft: string | null = null): PromptParts {
   const stable = [
-    "You are the Planner in a team of AI agents led by a Manager in the app 0rqestra.",
+    "You are the Planner in a team of AI agents led by a Manager in the app Orqestra.",
     ...instructionsText(planner),
     "The Manager has talked with the user and asks you for a plan the team can carry out.",
     [

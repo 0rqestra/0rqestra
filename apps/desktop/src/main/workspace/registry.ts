@@ -49,6 +49,13 @@ function cleanLabel(raw: unknown, fallback: string): string {
   return s || fallback;
 }
 
+// The app's own folder and Orqestra Cloud were saved with the old spelling "0rqestra" as their default label: those read
+// as the app's name now. Other labels (a folder that is really called 0rqestra) stay as they are.
+function appLabel(raw: unknown, fallback: string): string {
+  const s = cleanLabel(raw, fallback);
+  return s === "0rqestra" ? "Orqestra" : s === "0rqestra Cloud" ? "Orqestra Cloud" : s;
+}
+
 // A location from the file or from input, checked field by field; null when it is not valid.
 export function parseLocation(raw: unknown, platform: PathPlatform = currentPlatform()): WorkspaceLocation | null {
   const v = (raw ?? {}) as Record<string, unknown>;
@@ -58,7 +65,7 @@ export function parseLocation(raw: unknown, platform: PathPlatform = currentPlat
   const recorded = (p: unknown): PathPlatform | null => (typeof p === "string" && PLATFORMS.includes(p as PathPlatform) ? (p as PathPlatform) : null);
   switch (v.kind) {
     case "app":
-      return { id, kind: "app", label: cleanLabel(v.label, "0rqestra"), addedAt };
+      return { id, kind: "app", label: appLabel(v.label, "Orqestra"), addedAt };
     case "local": {
       const pf = recorded(v.platform) ?? platform;
       const p = normalizeLocalPath(v.path, pf);
@@ -95,7 +102,7 @@ export function parseLocation(raw: unknown, platform: PathPlatform = currentPlat
       const pf = v.mountPath == null ? null : recorded(v.platform) ?? platform;
       const mount = pf ? normalizeLocalPath(v.mountPath, pf) : null;
       if (v.mountPath != null && !mount) return null;
-      return { id, kind: "cloud", label: cleanLabel(v.label, "0rqestra Cloud"), addedAt, workspaceId: v.workspaceId, region, endpoint, mountPath: mount, platform: mount ? pf : null };
+      return { id, kind: "cloud", label: appLabel(v.label, "Orqestra Cloud"), addedAt, workspaceId: v.workspaceId, region, endpoint, mountPath: mount, platform: mount ? pf : null };
     }
     case "network": {
       if (v.protocol !== "smb" && v.protocol !== "nfs" && v.protocol !== "webdav") return null;
@@ -126,7 +133,7 @@ function parseConfig(projectId: string, raw: unknown): WorkspaceConfig | null {
 }
 
 function appLocation(): WorkspaceLocation {
-  return { id: "app", kind: "app", label: "0rqestra", addedAt: now() };
+  return { id: "app", kind: "app", label: "Orqestra", addedAt: now() };
 }
 
 // The same place as an existing location (same folder, same repository, same server folder).
@@ -307,7 +314,7 @@ export class WorkspaceRegistry {
     return this.change(projectId, (c) => {
       const loc = c.locations.find((l) => l.id === locationId);
       if (!loc) return;
-      if (loc.kind === "app") throw new Error("The project's own folder in 0rqestra cannot be removed.");
+      if (loc.kind === "app") throw new Error("The project's own folder in Orqestra cannot be removed.");
       c.locations = c.locations.filter((l) => l.id !== locationId);
       if (c.primary === locationId) c.primary = c.locations.find((l) => l.kind === "app")!.id;
     });

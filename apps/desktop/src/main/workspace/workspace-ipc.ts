@@ -67,7 +67,7 @@ export function registerWorkspaceIpc(isTrusted: (event: IpcMainInvokeEvent) => b
     if (v.kind === "local") input = { kind: "local", path: folderChoices.resolve(v.choiceId), label: text(v.label) };
     else if (v.kind === "remote") input = { kind: "remote", host: text(v.host).trim(), user: text(v.user).trim() || null, port: v.port == null || v.port === "" ? null : Number(v.port), path: text(v.path).trim(), mountPath: mount, label: text(v.label) };
     else if (v.kind === "network") input = { kind: "network", protocol: v.protocol === "nfs" || v.protocol === "webdav" ? v.protocol : "smb", uri: text(v.uri).trim(), mountPath: mount, label: text(v.label) };
-    else if (v.kind === "cloud") throw new Error("0rqestra Cloud is not available yet.");
+    else if (v.kind === "cloud") throw new Error("Orqestra Cloud is not available yet.");
     else throw new Error("Choose a kind of location.");
     w.resolver.config(id);
     w.registry.upsert(id, input, { primary: v.primary === true });

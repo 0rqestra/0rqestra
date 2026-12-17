@@ -53,7 +53,7 @@ export function neededSkills(own: readonly { id: string }[], words: string, name
 // keeps its own permissions: none of the team run's are given.
 export function chatAgentText(agent: AgentRef, skills: readonly { id: string; name: string; description: string }[], loaded: LoadedSkill[] = []): string {
   return [
-    `You are ${agent.name}, the ${agent.role}: a saved agent in the app 0rqestra. The user chose you to answer in this chat, so answer as ${agent.name}, in your role. Earlier replies in the conversation may be from the Manager or another agent.`,
+    `You are ${agent.name}, the ${agent.role}: a saved agent in the app Orqestra. The user chose you to answer in this chat, so answer as ${agent.name}, in your role. Earlier replies in the conversation may be from the Manager or another agent.`,
     ...instructionsText(agent).filter((line) => line !== MATH_FORMAT),
     ...(skills.length ? [`Your skills (the full instructions are given when a message needs one; the user can ask for one with /id):\n${skills.map((s) => `- ${s.name} (/${s.id}): ${s.description.slice(0, 160) || "no description"}`).join("\n")}`] : []),
     ...(loaded.length ? [skillsText(loaded)] : []),
@@ -91,7 +91,7 @@ export function sharedText(shared: { path: string; content: string }[] | undefin
 export function workerPromptParts(plan: Plan, task: PlanTask, agent: AgentRef, resolved: ResolvedHandoff, problems: string[], current: { path: string; content: string }[] = [], open: { context: { path: string; content: string }[]; files: string[] } = { context: [], files: [] }, skills: LoadedSkill[] = []): PromptParts {
   if (task.open) return { stable: "", text: openPrompt(task, agent, open.context, problems, open.files) };
   const stable = [
-    `You are the ${agent.role} in an AI team in the app 0rqestra. You do one task.`,
+    `You are the ${agent.role} in an AI team in the app Orqestra. You do one task.`,
     ...instructionsText(agent),
     "Deliver the actual requested work, not a promise or a description of how another agent could do it. Respect the shared goal",
     "and all acceptance criteria. Reuse verified predecessor results; if they disagree or are incomplete, flag the exact conflict",
@@ -149,7 +149,7 @@ export function documentProblems(path: string, content: string): string[] {
 // A request the user gave this agent directly. It sees the project's files and decides what to change.
 function openPrompt(task: PlanTask, agent: AgentRef, context: { path: string; content: string }[], problems: string[], files: string[]): string {
   const parts = [
-    `You are ${agent.name}, the ${agent.role} in a team of AI agents in the app 0rqestra. The user asks you directly, without a plan from the Manager.`,
+    `You are ${agent.name}, the ${agent.role} in a team of AI agents in the app Orqestra. The user asks you directly, without a plan from the Manager.`,
     ...instructionsText(agent),
     `The request: ${task.goal}`,
     `Files in the project: ${files.length ? files.join(", ") : "none yet"}.`,
@@ -212,7 +212,7 @@ export function reviewPromptParts(plan: Plan, task: PlanTask, reviewer: AgentRef
   const usedShared = resolved.attachments.filter((a) => inShared.has(a.path.toLowerCase()) && !changed.has(a.path.toLowerCase()));
   const fits = sources.reduce((n, a) => n + a.content.length, 0) <= REVIEW_SOURCE_CHARS;
   const stable = [
-    `You are the ${reviewer.role} in an AI team in the app 0rqestra. Review another agent's work.`,
+    `You are the ${reviewer.role} in an AI team in the app Orqestra. Review another agent's work.`,
     ...instructionsText(reviewer),
     [
       // Without tools, a model that wants to open a file can write a tool call as text and stall

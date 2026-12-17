@@ -166,7 +166,7 @@ export class GeminiAdapter implements ProviderAdapter {
       value = json.status === "SUCCESS" && limits.length ? { ok: true, limits, problem: null } : { ok: false, limits: [], problem: "Antigravity CLI is not signed in with a Google account." };
     } catch {
       const why = agyError(`${run.stderr}\n${run.stdout}`).replace(/\s+/g, " ").trim();
-      value = { ok: false, limits: [], problem: run.error ? `Antigravity CLI did not answer (${run.error}).` : /api key/i.test(why) || run.code === 2 ? "Antigravity CLI runs on an API key, not a Google account. 0rqestra only uses the account sign-in." : "Not signed in. Run agy once and choose Google OAuth." };
+      value = { ok: false, limits: [], problem: run.error ? `Antigravity CLI did not answer (${run.error}).` : /api key/i.test(why) || run.code === 2 ? "Antigravity CLI runs on an API key, not a Google account. Orqestra only uses the account sign-in." : "Not signed in. Run agy once and choose Google OAuth." };
     }
     this.usage = { at: Date.now(), ...value };
     return this.usage;

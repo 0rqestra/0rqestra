@@ -42,6 +42,14 @@ describe("workspace paths", () => {
     expect(parseLocation({ ...base, kind: "network", protocol: "smb", uri: "smb://nas/team", mountPath: "/Volumes/team", platform: "darwin" })).toMatchObject({ kind: "network", mountPath: "/Volumes/team" });
     expect(parseLocation({ ...base, kind: "network", protocol: "ftp", uri: "ftp://x" })).toBeNull();
   });
+
+  it("shows the app's name as Orqestra, also for labels saved with the old spelling", () => {
+    const base = { id: "l1", addedAt: "2026-12-03T00:00:00Z" };
+    expect(parseLocation({ ...base, kind: "app" })).toMatchObject({ label: "Orqestra" });
+    expect(parseLocation({ ...base, kind: "app", label: "0rqestra" })).toMatchObject({ label: "Orqestra" });
+    expect(parseLocation({ ...base, kind: "cloud", workspaceId: "ws_1", region: "eu-north-1", label: "0rqestra Cloud" })).toMatchObject({ label: "Orqestra Cloud" });
+    expect(parseLocation({ ...base, kind: "local", path: "C:\\code\\0rqestra", platform: "win32", label: "0rqestra" })).toMatchObject({ label: "0rqestra" });
+  });
 });
 
 describe("workspace registry and resolver", () => {

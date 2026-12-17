@@ -52,9 +52,9 @@ export function setupSteps(account) {
   const planIssue = failureAdvice(account);
   const steps = [
     { id: 'account', title: info.account, text: planIssue || info.plan, done: signedIn && !planIssue, problem: Boolean(planIssue), links: planIssue ? [{ label: account.provider === 'copilot' ? 'Turn on Copilot Free' : 'See the plans', url: info.planLink }] : [{ label: 'Create an account', url: info.signUp }, ...(info.planLink !== info.signUp ? [{ label: account.provider === 'copilot' ? 'Turn on Copilot Free' : 'See the plans', url: info.planLink }] : [])] },
-    { id: 'install', title: 'Install the tool', text: installed ? 'Installed on this computer.' : '0rqestra installs it with the official installer.', done: installed },
+    { id: 'install', title: 'Install the tool', text: installed ? 'Installed on this computer.' : 'Orqestra installs it with the official installer.', done: installed },
     { id: 'signIn', title: 'Sign in', text: signedIn ? 'Signed in.' : 'A browser opens where you sign in with the account.', done: signedIn },
-    { id: 'test', title: 'Test that it answers', text: tested ? 'It answered.' : account.setup === 'failed' ? 'The last test did not work.' : '0rqestra sends a short message and waits for the answer.', done: tested },
+    { id: 'test', title: 'Test that it answers', text: tested ? 'It answered.' : account.setup === 'failed' ? 'The last test did not work.' : 'Orqestra sends a short message and waits for the answer.', done: tested },
   ];
   const current = steps.findIndex((s) => !s.done);
   return steps.map((s, i) => ({ ...s, state: s.done ? 'done' : i === current ? 'current' : 'todo' }));

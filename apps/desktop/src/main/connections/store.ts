@@ -86,7 +86,7 @@ export function migrateFile(raw: unknown): ConnectionsFile {
   const empty: ConnectionsFile = { version: FILE_VERSION, builtIns: [...PROVIDER_IDS], connections: [] };
   if (!raw || typeof raw !== "object") return empty;
   const v = raw as { version?: unknown; connections?: unknown };
-  if (typeof v.version === "number" && v.version > FILE_VERSION) throw new Error("connections.json was written by a newer version of 0rqestra.");
+  if (typeof v.version === "number" && v.version > FILE_VERSION) throw new Error("connections.json was written by a newer version of Orqestra.");
   const list = Array.isArray(v.connections) ? v.connections : [];
   const connections: StoredConnection[] = [];
   for (const c of list as Record<string, unknown>[]) {
@@ -167,7 +167,7 @@ export class ConnectionStore {
     if (key === null) {
       delete this.keys[id];
     } else {
-      if (!this.box.available()) throw new Error("This computer has no secure key storage available to 0rqestra, so the key was not saved.");
+      if (!this.box.available()) throw new Error("This computer has no secure key storage available to Orqestra, so the key was not saved.");
       this.keys[id] = this.box.encrypt(key).toString("base64");
     }
     this.saveKeys();

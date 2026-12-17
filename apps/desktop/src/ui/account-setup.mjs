@@ -97,8 +97,8 @@ export function stateLine(account) {
   const plan = PLAN[account.provider] || '';
   switch (account.setup) {
     case 'missing':
-      if (account.provider === 'gemini') return 'Antigravity CLI (agy) is not installed. 0rqestra installs it with Google\'s own installer, and then you sign in with your Google account (choose Google OAuth), for example with Google AI Pro.';
-      return `${account.name} is not installed. 0rqestra installs it with ${VENDOR[account.provider]}'s official installer, and then you sign in with your ${plan} subscription.`;
+      if (account.provider === 'gemini') return 'Antigravity CLI (agy) is not installed. Orqestra installs it with Google\'s own installer, and then you sign in with your Google account (choose Google OAuth), for example with Google AI Pro.';
+      return `${account.name} is not installed. Orqestra installs it with ${VENDOR[account.provider]}'s official installer, and then you sign in with your ${plan} subscription.`;
     case 'signed_out':
       if (account.provider === 'gemini') return `${account.name} is installed but not signed in. Sign in opens ${account.name}'s own sign-in in a window; your password and tokens stay with ${VENDOR[account.provider]}.`;
       return `${account.name} is installed but not signed in. Sign in opens ${VENDOR[account.provider]}'s sign-in page in your browser; your password and tokens stay with ${VENDOR[account.provider]}.`;
@@ -106,14 +106,14 @@ export function stateLine(account) {
       // Gemini: signed in with Google, but the CLI did not accept 0rqestra's safety settings (folder permissions).
       if (account.provider === 'gemini' && account.authMethod === 'subscription' && account.problem) return account.problem;
       return account.authMethod === 'api_key'
-        ? `${account.name} is signed in with an API key, which is billed per use. 0rqestra never uses API keys, so this tool stays off until you sign in with your ${plan} subscription.`
-        : `${account.name} is signed in through another provider, not a ${plan} subscription. 0rqestra only uses subscriptions, so this tool stays off until you sign in with one.`;
+        ? `${account.name} is signed in with an API key, which is billed per use. Orqestra never uses API keys, so this tool stays off until you sign in with your ${plan} subscription.`
+        : `${account.name} is signed in through another provider, not a ${plan} subscription. Orqestra only uses subscriptions, so this tool stays off until you sign in with one.`;
     case 'signed_in':
       return account.lastTest?.ok
         ? `Connected. Replies use your ${account.plan ? `${account.plan} ` : ''}${plan} subscription, never pay-per-use.`
         : `Signed in with your ${account.plan ? `${account.plan} ` : ''}${plan} subscription. Send a short test request to make sure it answers.`;
     case 'failed':
-      if (account.checkFailed) return account.problem || `${account.name} is installed, but 0rqestra could not read its state.`;
+      if (account.checkFailed) return account.problem || `${account.name} is installed, but Orqestra could not read its state.`;
       return account.lastTest?.message ? `The test request failed: ${account.lastTest.message}` : 'The test request failed.';
     default:
       return '';

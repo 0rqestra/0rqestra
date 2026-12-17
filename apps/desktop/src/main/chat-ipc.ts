@@ -224,7 +224,7 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
     const file = result.filePaths[0];
     if (result.canceled || !file) return null;
     const size = fs.statSync(file).size;
-    if (size > 1_000_000_000) throw new Error("The file is too large for 0rqestra (over 1 GB).");
+    if (size > 1_000_000_000) throw new Error("The file is too large for Orqestra (over 1 GB).");
     const lib = ChatLibrary.fromFile(fs.readFileSync(file), path.basename(file));
     libraries.clear();
     const token = crypto.randomUUID();

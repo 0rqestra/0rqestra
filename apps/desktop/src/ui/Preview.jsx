@@ -118,7 +118,7 @@ function AppStage({ product, kind, onStart, Icon }) {
     return <div className="app-stage"><div className="app-stage-card">
       <Icon name="info" size={22} />
       <strong>What kind of app is this?</strong>
-      <p>{product.appKindReason || '0rqestra could not tell.'} Choose its kind with “Kind” above: a website, a backend / API, a mobile app or a desktop app.</p>
+      <p>{product.appKindReason || 'Orqestra could not tell.'} Choose its kind with “Kind” above: a website, a backend / API, a mobile app or a desktop app.</p>
     </div></div>;
   }
   const isDesktop = kind === 'desktop';
@@ -270,7 +270,7 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
     {isApp && live && showLog && kind !== 'api' && <pre className="app-log app-log-running" aria-label="App log">{(product.app.status.log || []).slice(-60).join('\n') || 'No output yet.'}</pre>}
     {picked && <EditBar key={picked.path + picked.text} picked={picked} busy={busy} onCancel={() => setPicked(null)} onSend={(request) => { onEdit?.(picked, request); setPicked(null); }} />}
     <ProblemsBar problems={product.problems || []} building={product.building} onFix={onFix} onDismiss={onClearProblems} />
-    <div className="tree-footer"><span><span className="status-dot" />{product.agents.length ? `Built by ${product.agents.map(nameOf).join(', ')}` : 'Files in the project folder'}</span><span>{!isApp ? 'Runs isolated · no internet · no keys' : kind === 'desktop' ? 'Runs on this computer · with your permissions' : inContainer(kind) ? 'Locked container · no keys · your files untouched' : 'Not run by 0rqestra'}</span></div>
+    <div className="tree-footer"><span><span className="status-dot" />{product.agents.length ? `Built by ${product.agents.map(nameOf).join(', ')}` : 'Files in the project folder'}</span><span>{!isApp ? 'Runs isolated · no internet · no keys' : kind === 'desktop' ? 'Runs on this computer · with your permissions' : inContainer(kind) ? 'Locked container · no keys · your files untouched' : 'Not run by Orqestra'}</span></div>
   </section>;
 }
 

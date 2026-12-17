@@ -60,7 +60,7 @@ export function readZip(buffer: Buffer, wanted: (name: string) => boolean, maxBy
   const count = buffer.readUInt16LE(eocd + 10);
   const size = buffer.readUInt32LE(eocd + 12);
   const offset = buffer.readUInt32LE(eocd + 16);
-  if (count === 0xffff || size === 0xffffffff || offset === 0xffffffff) throw new Error("This zip file is too large for 0rqestra to open (zip64). Unpack it and choose conversations.json inside it.");
+  if (count === 0xffff || size === 0xffffffff || offset === 0xffffffff) throw new Error("This zip file is too large for Orqestra to open (zip64). Unpack it and choose conversations.json inside it.");
   const out: ZipEntry[] = [];
   let at = offset;
   let total = 0;
@@ -78,7 +78,7 @@ export function readZip(buffer: Buffer, wanted: (name: string) => boolean, maxBy
     at += 46 + nameLen + extraLen + commentLen;
     if (name.endsWith("/") || !wanted(name)) continue;
     if (flags & 1) throw new Error("The zip file is password protected.");
-    if (uncompressed > maxBytes || total + uncompressed > maxBytes) throw new Error("A chat file in the zip is too large for 0rqestra (over 500 MB).");
+    if (uncompressed > maxBytes || total + uncompressed > maxBytes) throw new Error("A chat file in the zip is too large for Orqestra (over 500 MB).");
     if (local + 30 > buffer.length || buffer.readUInt32LE(local) !== 0x04034b50) throw new Error("The zip file is damaged.");
     const start = local + 30 + buffer.readUInt16LE(local + 26) + buffer.readUInt16LE(local + 28);
     const raw = buffer.subarray(start, start + compressed);
@@ -90,7 +90,7 @@ export function readZip(buffer: Buffer, wanted: (name: string) => boolean, maxBy
       } catch {
         throw new Error("The zip file is damaged.");
       }
-    } else throw new Error("This zip file uses a compression 0rqestra cannot open. Unpack it and choose conversations.json inside it.");
+    } else throw new Error("This zip file uses a compression Orqestra cannot open. Unpack it and choose conversations.json inside it.");
     total += data.length;
     out.push({ name, data });
   }
@@ -140,10 +140,10 @@ function fromChatGPT(list: Json[]): LibraryChat[] {
 
 // The JSON text(s) of an export: one string per file (ChatGPT splits big exports into conversations-000.json, …).
 export function readExport(buffer: Buffer, fileName: string): string[] {
-  if (buffer.length > MAX_FILE_BYTES) throw new Error("The file is too large for 0rqestra (over 1 GB).");
+  if (buffer.length > MAX_FILE_BYTES) throw new Error("The file is too large for Orqestra (over 1 GB).");
   const isZip = buffer.length > 4 && buffer.readUInt32LE(0) === 0x04034b50 || /\.zip$/i.test(fileName);
   if (!isZip) {
-    if (buffer.length > MAX_JSON_BYTES) throw new Error("The file is too large for 0rqestra (over 500 MB).");
+    if (buffer.length > MAX_JSON_BYTES) throw new Error("The file is too large for Orqestra (over 500 MB).");
     return [buffer.toString("utf8")];
   }
   const entries = readZip(buffer, (name) => /(^|\/)conversations(-\d+)?\.json$/i.test(name));

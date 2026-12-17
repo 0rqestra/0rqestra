@@ -583,7 +583,7 @@ export class PresenceHub {
       connection,
       online: Object.keys(statuses).sort(),
       statuses,
-      problem: connection === "unavailable" ? (selfDenied ? "The 0rqestra server does not offer friends' status yet." : "Status unavailable: the connection to the 0rqestra server is down.") : null,
+      problem: connection === "unavailable" ? (selfDenied ? "The Orqestra server does not offer friends' status yet." : "Status unavailable: the connection to the Orqestra server is down.") : null,
     };
   }
 

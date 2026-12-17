@@ -117,7 +117,7 @@ function onStartupFailure(error: unknown): void {
     smoke.fail("startup", errorMessage(error));
     return;
   }
-  console.error("0rqestra failed to start:", error);
+  console.error("Orqestra failed to start:", error);
   app.exit(1);
 }
 
@@ -155,7 +155,7 @@ ipcMain.handle("app:get-info", (event) => {
 });
 
 if (process.platform === "win32") app.setAppUserModelId(FLAVOR.appUserModelId);
-const replyNotifications = registerNotificationIpc(isFromMainWindow, () => mainWindow);
+const replyNotifications = registerNotificationIpc(isFromMainWindow, () => mainWindow, FLAVOR.name);
 registerUpdateIpc(isFromMainWindow);
 // Add AI: API providers and the user's own LLMs, beside the subscription tools.
 const connections = createConnectionService();
@@ -257,7 +257,7 @@ function createMainWindow(): void {
 
   // No File/Edit/View menu bar on Windows and Linux. (macOS needs its system menu; see update/index.ts.)
   if (process.platform !== "darwin") Menu.setApplicationMenu(null);
-  const window = new BrowserWindow(mainWindowOptions(preloadFile, smoke !== null, iconFile));
+  const window = new BrowserWindow(mainWindowOptions(preloadFile, smoke !== null, iconFile, FLAVOR.name));
   mainWindow = window;
   watchPreviewProblems(window);
   // Ctrl + / Ctrl - / Ctrl 0 zoom the whole app (the removed menu took Chromium's own zoom keys with it).

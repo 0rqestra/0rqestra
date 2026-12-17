@@ -125,7 +125,7 @@ export class DockerSetup {
   install(): Promise<SetupView> {
     return this.once(async () => {
       const url = installerUrl(this.d.platform, this.d.arch);
-      if (!url) return this.set({ state: "failed", message: "Installing from inside 0rqestra works on Windows for now. Install Docker Desktop from Docker's page, then press Check again." });
+      if (!url) return this.set({ state: "failed", message: "Installing from inside Orqestra works on Windows for now. Install Docker Desktop from Docker's page, then press Check again." });
       const before = await this.d.check().catch(() => ({ state: "not_installed" as const, message: null }));
       if (before.state === "ready") return this.set({ state: "ready", message: null });
       if (before.state === "not_running") return this.startAndWait();
@@ -147,7 +147,7 @@ export class DockerSetup {
         if (code === null) return this.set({ state: "failed", message: "The installer did not get admin approval, so nothing was installed. Press Install Docker to try again." });
         const restart = code === 3010 || code === 1641;
         if (code !== 0 && !restart) return this.set({ state: "failed", message: `Docker's installer stopped (code ${code}). Nothing else was changed. Its window said why; press Install Docker to try again.` });
-        if (restart) return this.set({ state: "not_running", restartNeeded: true, message: "Docker Desktop is installed. Windows needs a restart to finish setting up WSL 2. Restart, then open 0rqestra and press Start Docker." });
+        if (restart) return this.set({ state: "not_running", restartNeeded: true, message: "Docker Desktop is installed. Windows needs a restart to finish setting up WSL 2. Restart, then open Orqestra and press Start Docker." });
         return this.startAndWait(true);
       } catch (error) {
         return this.set({ state: "failed", message: `Docker Desktop could not be downloaded: ${error instanceof Error ? error.message : String(error)}`, progress: null });

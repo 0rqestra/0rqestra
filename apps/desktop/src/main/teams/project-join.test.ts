@@ -153,7 +153,7 @@ describe("Accept & Join Project", () => {
     expect(fs.readdirSync(reposB)).toEqual(["kept"]);
   });
 
-  it("joins a project without a repository: no folder, no clone, works in 0rqestra", async () => {
+  it("joins a project without a repository: no folder, no clone, works in Orqestra", async () => {
     const server = new FakeSupabase();
     const reposB = path.join(tmp, `repos-${crypto.randomUUID()}`);
     const a = computer("fa", server);
@@ -161,7 +161,7 @@ describe("Accept & Join Project", () => {
     const invite = await invited(server, a, b, { name: "Report" });
     const { join, view } = await b.service.joinProject(invite.id);
     expect(join).toMatchObject({ state: "joined", localProjectId: `shared-${invite.projectId}`, workspace: { kind: "files", path: null, reused: false } });
-    expect(join.message).toMatch(/It works in 0rqestra\./);
+    expect(join.message).toMatch(/It works in Orqestra\./);
     expect(fs.existsSync(reposB)).toBe(false);
     expect(view.teams[0]!.projects[0]!.link).toMatchObject({ localProjectId: `shared-${invite.projectId}` });
   });
@@ -199,7 +199,7 @@ describe("Accept & Join Project", () => {
     expect(text(path.join(reposB, "private", "README.md"))).toBe("hello\n");
   });
 
-  it("waits for the 0rqestra sign-in and resumes after it, also after a restart", async () => {
+  it("waits for the Orqestra sign-in and resumes after it, also after a restart", async () => {
     const server = new FakeSupabase();
     const a = computer("sa", server);
     const b = computer("sb", server, { reposFolder: () => path.join(tmp, `repos-${crypto.randomUUID()}`), spawnGit: gitSpawner(() => gitEnv) });

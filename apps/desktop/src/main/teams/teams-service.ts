@@ -31,7 +31,7 @@ const LOCAL_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 // Lower case letters, digits and _, 3 to 24 characters, not starting with _ (the database checks the same).
 export const USERNAME = /^[a-z0-9][a-z0-9_]{2,23}$/;
-const SERVER_DOWN = "Can't reach the 0rqestra server. Check your internet connection and try again. Local projects keep working without it.";
+const SERVER_DOWN = "Can't reach the Orqestra server. Check your internet connection and try again. Local projects keep working without it.";
 const REFRESH_MARGIN_MS = 60_000;
 const SELECTION_TTL_MS = 30 * 60_000;
 
@@ -273,7 +273,7 @@ const MESSAGES: Record<string, string> = {
   invalid_username: "A username has 3 to 24 lower-case letters, digits or _, and does not start with _.",
   username_taken: "That username is taken. Choose another one.",
   username_required: "Choose a username first.",
-  user_not_found: "No 0rqestra account has that username. Check the spelling: it must match exactly.",
+  user_not_found: "No Orqestra account has that username. Check the spelling: it must match exactly.",
   cannot_friend_self: "That is your own username.",
   request_not_found: "That friend request is no longer there.",
   not_friends: "You can only invite people who accepted your friend request.",
@@ -365,7 +365,7 @@ interface MemberTreeRow { project_id: string; user_id: string; tree: unknown; ve
 interface MemberTreeSaveRow { outcome: string; version: number; tree: unknown; updated_at: string | null }
 interface LegacyTreeRow { project_id: string; tree: unknown; version: number; updated_at: string | null }
 const legacyOf = (rows: LegacyTreeRow[], id: string): MemberTree | null => { const r = rows.find((x) => x.project_id === id); return r ? { graph: treeGraph(r.tree), version: r.version, updatedAt: r.updated_at } : null; };
-const TREE_MISSING = "The 0rqestra server does not store each member's tree yet. The owner of the server applies its database update (supabase/migrations/20261201202041_member_trees.sql).";
+const TREE_MISSING = "The Orqestra server does not store each member's tree yet. The owner of the server applies its database update (supabase/migrations/20261201202041_member_trees.sql).";
 const TREE_MESSAGES: Record<string, string> = {
   not_project_member: "You are not a member of this shared project.",
   invalid_tree: "The tree could not be read.",
@@ -1284,7 +1284,7 @@ export class TeamsService {
     const wait = error instanceof SupabaseError ? /after (\d+) seconds?/i.exec(error.message) : null;
     if (wait) this.resendAt = this.now() + Number(wait[1]) * 1000;
     if (error instanceof SupabaseError && (error.code === "otp_disabled" || /signups not allowed/i.test(error.message))) {
-      throw new Error(`There is no 0rqestra account for ${email}. Choose Register to make one.`, { cause: error });
+      throw new Error(`There is no Orqestra account for ${email}. Choose Register to make one.`, { cause: error });
     }
     throw new Error(wait ? `You can ask for a new code in ${wait[1]} seconds.` : friendlyError(error), { cause: error });
   }
@@ -1472,9 +1472,9 @@ export class TeamsService {
           // timeout does not.
           if (sessionRefused(error)) {
             this.clearSession();
-            this.sessionEnded = "Your 0rqestra session has ended. Sign in again to use your account and Teams.";
+            this.sessionEnded = "Your Orqestra session has ended. Sign in again to use your account and Teams.";
             this.changed();
-            throw new Error("Your 0rqestra session has ended. Sign in again.", { cause: error });
+            throw new Error("Your Orqestra session has ended. Sign in again.", { cause: error });
           }
           throw error;
         })
@@ -1714,7 +1714,7 @@ export class TeamsService {
       email: row.email,
       code: row.code,
       expiresAt: row.expires_at,
-      shareText: `You are invited to the 0rqestra team "${team.name}".\nSign in to Teams in 0rqestra as ${row.email}, choose "Join a team" and enter this code:\n\n${row.code}\n\nThe code works once and expires ${expires.toUTCString()}.`,
+      shareText: `You are invited to the Orqestra team "${team.name}".\nSign in to Teams in Orqestra as ${row.email}, choose "Join a team" and enter this code:\n\n${row.code}\n\nThe code works once and expires ${expires.toUTCString()}.`,
     };
     this.createdInvites.set(invite.id, invite);
     await this.load();
@@ -2122,7 +2122,7 @@ export class TeamsService {
   }
 
   private mirror(sharedProjectId: string): RemoteMirror {
-    if (!this.deps.workspaceDir) throw new Error("This copy of 0rqestra cannot keep remote workspaces.");
+    if (!this.deps.workspaceDir) throw new Error("This copy of Orqestra cannot keep remote workspaces.");
     return new RemoteMirror(this.deps.workspaceDir(sharedProjectId), this.backend(sharedProjectId));
   }
 
@@ -2152,7 +2152,7 @@ export class TeamsService {
     try {
       await this.call((api, token) => api.rpc(token, "set_project_workspace", { p_project_id: id, p_kind: kind, p_endpoint: checked, p_quota_bytes: quota, p_retention_days: retention }));
     } catch (error) {
-      if (error instanceof SupabaseError && (error.code === "PGRST202" || error.status === 404)) throw new Error("The 0rqestra server does not have remote workspaces yet (its database update is missing).", { cause: error });
+      if (error instanceof SupabaseError && (error.code === "PGRST202" || error.status === 404)) throw new Error("The Orqestra server does not have remote workspaces yet (its database update is missing).", { cause: error });
       throw new Error(WORKSPACE_MESSAGES[error instanceof SupabaseError ? error.message : ""] ?? friendlyError(error), { cause: error });
     }
     this.tickets.delete(id);
@@ -2223,7 +2223,7 @@ export class TeamsService {
   }
 
   private engine(sharedProjectId: string): WorkspaceSync {
-    if (!this.deps.workspaceDir) throw new Error("This copy of 0rqestra cannot keep remote workspaces.");
+    if (!this.deps.workspaceDir) throw new Error("This copy of Orqestra cannot keep remote workspaces.");
     const found = this.sharedProject(sharedProjectId);
     return new WorkspaceSync({ dir: this.deps.workspaceDir(sharedProjectId), backend: this.backend(sharedProjectId), canWrite: found ? this.myRole(found) !== "viewer" && !this.liveReadOnly(sharedProjectId) : true, now: this.now });
   }
@@ -2258,7 +2258,7 @@ export class TeamsService {
     const id = this.uuid(raw, "shared project");
     const found = this.sharedProject(id);
     const ws = found?.project.workspace;
-    if (!found || !ws || ws.kind !== "managed" || ws.status !== "ready" || !this.deps.workspaceDir || !this.session) throw new Error("The live view needs the project's files in 0rqestra Cloud.");
+    if (!found || !ws || ws.kind !== "managed" || ws.status !== "ready" || !this.deps.workspaceDir || !this.session) throw new Error("The live view needs the project's files in Orqestra Cloud.");
     const me = this.session.user.id;
     const link = this.myLinks().find((l) => l.sharedProjectId === id);
     const dir = this.deps.workspaceDir(id);
@@ -2449,7 +2449,7 @@ export class TeamsService {
     const name = typeof v.name === "string" ? v.name.trim() : "";
     if (name.length < 1 || name.length > 80) throw new Error("Give the project a name of 1 to 80 characters.");
     const kind = v.kind === "remote" ? "remote" : v.kind === "managed" ? "managed" : null;
-    if (!kind) throw new Error("Choose 0rqestra Cloud or a workspace server.");
+    if (!kind) throw new Error("Choose Orqestra Cloud or a workspace server.");
     if (kind === "remote") checkEndpoint(typeof v.endpoint === "string" ? v.endpoint.trim() : "");
     let teamId: string;
     let projectId: string;
@@ -2612,9 +2612,9 @@ export class TeamsService {
       return r;
     };
     const name = r.projectName;
-    if (!this.session) return joinView(set({ state: "needs_sign_in", message: `Sign in to 0rqestra to finish joining ${name}. It continues by itself afterwards.` }));
+    if (!this.session) return joinView(set({ state: "needs_sign_in", message: `Sign in to Orqestra to finish joining ${name}. It continues by itself afterwards.` }));
     const me = this.session.user.id;
-    if (r.userId && r.userId !== me) return joinView(set({ state: "failed", retryable: false, message: `This invitation to ${name} is for another 0rqestra account. Sign in with that account to join.` }));
+    if (r.userId && r.userId !== me) return joinView(set({ state: "failed", retryable: false, message: `This invitation to ${name} is for another Orqestra account. Sign in with that account to join.` }));
     let kind: "github" | "files" | "managed" | "remote" | null = null;
     try {
       // 1. Membership: accept (accepting again returns the same project), then confirm it on the server.
@@ -2630,12 +2630,12 @@ export class TeamsService {
       if (this.loadProblem) throw new Error(this.loadProblem);
       const found = this.sharedProject(projectId);
       const role = found?.team.members.find((m) => m.isYou)?.role ?? null;
-      if (!found || !role) return joinView(set({ state: "failed", retryable: true, message: `0rqestra could not confirm your membership of ${name} yet. Press Retry in a moment; if it stays, ask the owner to invite you again.` }));
+      if (!found || !role) return joinView(set({ state: "failed", retryable: true, message: `Orqestra could not confirm your membership of ${name} yet. Press Retry in a moment; if it stays, ask the owner to invite you again.` }));
       // 2. The project's workspace configuration: a GitHub repository, or files in 0rqestra only.
       const ws = found.project.workspace ?? null;
       kind = ws ? ws.kind : found.project.repo ? "github" : "files";
       const repo = found.project.repo;
-      set({ role, step: "workspace", projectName: found.project.name, workspace: { kind, path: null, reused: false }, message: ws ? `${found.project.name} keeps its files in ${ws.kind === "managed" ? "0rqestra Cloud" : "its owner's workspace server"}.` : kind === "github" ? `${found.project.name} uses ${repo!.owner}/${repo!.name} (${found.project.branch}).` : `${found.project.name} keeps its files in 0rqestra.` });
+      set({ role, step: "workspace", projectName: found.project.name, workspace: { kind, path: null, reused: false }, message: ws ? `${found.project.name} keeps its files in ${ws.kind === "managed" ? "Orqestra Cloud" : "its owner's workspace server"}.` : kind === "github" ? `${found.project.name} uses ${repo!.owner}/${repo!.name} (${found.project.branch}).` : `${found.project.name} keeps its files in Orqestra.` });
       // 3. Connect: reuse this computer's valid copy, else clone it (never into a folder holding anything else).
       set({ step: "provision", message: kind === "github" ? `Connecting to ${repo!.owner}/${repo!.name}…` : kind === "managed" || kind === "remote" ? "Fetching the project's files…" : `Connecting ${found.project.name}…` });
       let localProjectId: string;
@@ -2661,11 +2661,11 @@ export class TeamsService {
         }
       }
       // 4. Ready: the window adds the project with this person's own Manager and agent tree, and opens it.
-      const where = kind === "github" ? (reused ? `your copy in ${folder}` : `a new copy in ${folder}`) : kind === "managed" ? "its 0rqestra Cloud workspace" : kind === "remote" ? "its owner's workspace server" : "0rqestra";
+      const where = kind === "github" ? (reused ? `your copy in ${folder}` : `a new copy in ${folder}`) : kind === "managed" ? "its Orqestra Cloud workspace" : kind === "remote" ? "its owner's workspace server" : "Orqestra";
       return joinView(set({ state: "joined", step: "open", localProjectId, workspace: { kind, path: folder, reused }, message: `You joined ${found.project.name}${role === "viewer" ? " as a viewer (read only)" : ""}. It works in ${where}.` }));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (!this.session) return joinView(set({ state: "needs_sign_in", message: `Your 0rqestra sign-in ended. Sign in again to finish joining ${name}; it continues by itself afterwards.` }));
+      if (!this.session) return joinView(set({ state: "needs_sign_in", message: `Your Orqestra sign-in ended. Sign in again to finish joining ${name}; it continues by itself afterwards.` }));
       if (kind === "github" && needsGithub(message)) return joinView(set({ state: "needs_github", message }));
       const final = message === PROJECT_INVITE_MESSAGES.invite_revoked || message === PROJECT_INVITE_MESSAGES.invite_not_found || message === WORKSPACE_MESSAGES.workspace_access_revoked;
       return joinView(set({ state: "failed", retryable: !final, message }));
@@ -2809,7 +2809,7 @@ export class TeamsService {
       let reused = true;
       if (existing && (await this.linkView(project.id, repo.key))?.state === "linked") folder = existing.path;
       if (!folder) {
-        if (!this.deps.reposFolder || !this.deps.spawnGit) throw new Error("This copy of 0rqestra cannot clone repositories. Link your checkout instead.");
+        if (!this.deps.reposFolder || !this.deps.spawnGit) throw new Error("This copy of Orqestra cannot clone repositories. Link your checkout instead.");
         const r = await prepareCheckout({
           parent: this.deps.reposFolder(),
           repo: { owner: repo.owner, name: repo.name, key: repo.key, url: repoUrl, branch: project.branch },
@@ -2922,7 +2922,7 @@ export class TeamsService {
   }
 
   private localId(raw: unknown): string {
-    if (typeof raw !== "string" || !LOCAL_ID.test(raw)) throw new Error("Choose a 0rqestra project.");
+    if (typeof raw !== "string" || !LOCAL_ID.test(raw)) throw new Error("Choose an Orqestra project.");
     return raw;
   }
 

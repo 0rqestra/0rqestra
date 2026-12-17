@@ -42,7 +42,7 @@ function RemoteForm({ busy, onAdd }) {
       <label className="workspace-check"><input type="checkbox" checked={primary} onChange={(e) => setPrimary(e.target.checked)}/> Make it the primary location</label>
       {form.address && problem && <p className="agent-muted">{problem}</p>}
       <button type="submit" className="button primary-button" disabled={busy || Boolean(problem)}>Add server folder</button>
-      <p className="agent-muted">0rqestra stores only the address and folder, never a password or key. Agents do not run on the server itself yet.</p>
+      <p className="agent-muted">Orqestra stores only the address and folder, never a password or key. Agents do not run on the server itself yet.</p>
     </form>
   );
 }
@@ -93,7 +93,7 @@ export function NetworkSetup({ projectId, Icon, notify, onClose }) {
     <div>
       <div className="dialog-heading"><span className="dialog-icon"><Icon name="folder" size={21}/></span><button className="icon-button" type="button" aria-label="Close" onClick={onClose}><Icon name="close"/></button></div>
       <h2 id="dialog-title">Network storage</h2>
-      <p className="dialog-description">Name the share and pick where it is mounted on this computer (a mapped drive or \\server\share on Windows, /Volumes/share on macOS). 0rqestra never stores a password.</p>
+      <p className="dialog-description">Name the share and pick where it is mounted on this computer (a mapped drive or \\server\share on Windows, /Volumes/share on macOS). Orqestra never stores a password.</p>
       <NetworkForm busy={busy} onAdd={add}/>
     </div>
   );
@@ -135,7 +135,7 @@ export function WorkspaceLocations({ projectId, notify }) {
       </ul>
       <details className="cap-project"><summary>Add a server folder (SSH)</summary><RemoteForm busy={busy} onAdd={(input) => run((a) => a.addLocation(projectId, input))}/></details>
       <details className="cap-project"><summary>Add a network folder</summary><NetworkForm busy={busy} onAdd={(input) => run((a) => a.addLocation(projectId, input))}/></details>
-      <p className="agent-muted">Folders on this computer and GitHub checkouts are added with Add folder above. 0rqestra Cloud comes later.</p>
+      <p className="agent-muted">Folders on this computer and GitHub checkouts are added with Add folder above. Orqestra Cloud comes later.</p>
     </div>
   );
 }
@@ -229,7 +229,7 @@ export function SharedWorkspace({ project, notify }) {
       <div className="workspace-shared">
         <p className="agent-muted">Keep this project's files on a server so everyone in it works on the same files, with or without GitHub. Members get access with their own account; you can end anyone's access.</p>
         <div className="workspace-mount">
-          {managed && <button type="button" className="button primary-button" disabled={busy} onClick={() => run(() => api.setupWorkspace({ sharedProjectId: sp.id, kind: 'managed', retentionDays: retention, localProjectId: project.id }))}>Keep files in 0rqestra Cloud</button>}
+          {managed && <button type="button" className="button primary-button" disabled={busy} onClick={() => run(() => api.setupWorkspace({ sharedProjectId: sp.id, kind: 'managed', retentionDays: retention, localProjectId: project.id }))}>Keep files in Orqestra Cloud</button>}
           {managed && <label className="workspace-check">Keep old versions <select value={retention} onChange={(e) => setRetention(Number(e.target.value))}>{RETENTION_CHOICES.map((d) => <option key={d} value={d}>{d} days</option>)}</select></label>}
           <input className="workspace-url" value={own} onChange={(e) => setOwn(e.target.value)} placeholder="https://your-workspace-server" aria-label="Your own workspace server"/>
           <button type="button" className="button" disabled={busy || !/^https:\/\//.test(own.trim())} onClick={() => run(() => api.setupWorkspace({ sharedProjectId: sp.id, kind: 'remote', endpoint: own.trim(), localProjectId: project.id }))}>Use my own server</button>
@@ -248,7 +248,7 @@ export function SharedWorkspace({ project, notify }) {
   return (
     <div className="workspace-shared">
       <p className={`workspace-direct${ws.status === 'ready' ? '' : ' is-fallback'}`}>
-        Files live in {ws.kind === 'managed' ? '0rqestra Cloud' : <span className="setup-path">{ws.endpoint}</span>} · {ws.status === 'ready' ? `up to ${mb(ws.quotaBytes)}` : ws.status === 'failed' ? `setup failed: ${ws.lastError || 'unknown reason'}` : ws.status}
+        Files live in {ws.kind === 'managed' ? 'Orqestra Cloud' : <span className="setup-path">{ws.endpoint}</span>} · {ws.status === 'ready' ? `up to ${mb(ws.quotaBytes)}` : ws.status === 'failed' ? `setup failed: ${ws.lastError || 'unknown reason'}` : ws.status}
       </p>
       {ws.usage && <p className="agent-muted">{usageLine(ws.usage)}</p>}
       {warning && <p className={`workspace-warning is-${warning.level}`} role="status">{warning.text}</p>}
