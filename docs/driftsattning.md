@@ -161,7 +161,7 @@ supabase functions deploy ai-gateway --project-ref pcvfhmoedimxzpvsybkh
 ```
 
 ```bash
-supabase functions deploy billing --project-ref pcvfhmoedimxzpvsybkh
+supabase functions deploy billing --no-verify-jwt --project-ref pcvfhmoedimxzpvsybkh
 ```
 
 `cloud-preview` driftsätts i steg 8, när förhandsvisningsdomänen finns.
