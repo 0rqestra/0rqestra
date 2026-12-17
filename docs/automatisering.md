@@ -10,6 +10,7 @@ Philips dator.
 |---|---|---|
 | Webbappen, hemsidan, admin | `web-deploy.yml` | Varje push till main testas och byggs och går sedan automatiskt till staging. Produktion körs för hand, eller vid push när `WEB_PRODUCTION_ON_PUSH=true`. Före bytet kontrolleras att den nya versionen startar och klarar acceptanskontrollerna. Om den inte gör det återställs den förra automatiskt. Rollback och status finns i samma arbetsflöde |
 | Molnworkern | `worker-deploy.yml` (ny) | Testar och bygger `worker.cjs`. Därefter driftsätts den, efter godkännande eller vid push när `WORKER_DEPLOY_ON_PUSH=true`. Kontrollsumman jämförs, versionen byts och starten kontrolleras. Om den nya versionen inte startar återställs den förra automatiskt. Rollback, status och **serverkontrollerna** (`verify`) körs också härifrån |
+| Edge Functions i Commercial | `supabase-functions.yml` (ny) | Körs för hand, en funktion i taget, och väntar på Philips godkännande. Testerna körs först. En token som ser andra projekt än Commercial stoppar jobbet. `billing` driftsätts med `--no-verify-jwt`, eftersom Stripe anropar webhooken utan inloggning |
 | Tvåanvändartestet och trafikskyddet | `e2e-commercial.yml` | Claude startar testet själv när hemligheterna finns |
 
 Nycklarna kan bara köra ett fast kommando på respektive server: `deploy`, `rollback`, `status` och, för workern, `verify`.
@@ -31,10 +32,44 @@ Skriptet gör följande:
 4. Sparar allt som hemligheter i GitHub-miljöerna `web-staging`, `web-production` och `worker-production`.
 5. Raderar de privata nycklarna från datorn.
 
+Skriptet stoppar innan någon nyckel skapas eller någon server rörs om:
+- en driftsättningsmiljö kan användas av en annan gren än main, även via en taggregel;
+- en produktionsmiljö saknar granskare;
+- en driftsättningshemlighet ligger på repo-nivå, där alla grenar kan läsa den.
+
+Det är provat med `tools/deploy/bootstrap-ci.test.mjs` (6/6). `bash tools/deploy/bootstrap-ci.sh --github` gör bara GitHub-delen.
 Inget visas på skärmen eller i chatten. En lokal Claude Code kan köra skriptet åt Philip.
 
-Gör sedan detta i GitHub: Settings → Environments → `web-production` och `worker-production` → **Required reviewers**
-(Philip, och Edwin om han vill). Därefter väntar varje driftsättning till produktion på ett klick.
+Skriptet sätter Philip som obligatorisk granskare för `web-production`, `worker-production` och `supabase-commercial`.
+Varje driftsättning till produktion väntar alltså på ett klick. Edwin kan läggas till som granskare under Settings → Environments.
+
+## Edge Functions utan en token som når Dev och Tentify
+
+Supabase har **scopade åtkomsttokens**. En sådan token kan begränsas till valda organisationer och projekt, och till
+enskilda behörigheter. Supabases dokumentation säger att de "are leaving alpha"
+([supabase/supabase#50839](https://github.com/supabase/supabase/pull/50839)). Supabase CLI 2.122.1 anger själv vilka
+behörigheter kommandona kräver (`supabase functions deploy --help`):
+- `functions deploy` kräver `edge_functions_write` och ibland `edge_functions_read`;
+- `secrets set` kräver `edge_functions_secrets_write`, och den behörigheten får **inte** ingå.
+
+**Förslag:**
+1. Philip skapar en scopad token i Supabase under Account → Access Tokens:
+   - projekt: **bara orqestra-commercial**;
+   - behörigheter: `edge_functions_read` och `edge_functions_write`, och inget annat;
+   - en utgångstid, till exempel 90 dagar.
+
+   Om sidan inte erbjuder projekt och behörigheter är tokenen inte scopad. Skapa den då inte. Säg till, så används reserven nedan.
+2. Philip sparar tokenen själv som `SUPABASE_FUNCTIONS_TOKEN` i GitHub-miljön `supabase-commercial` (Settings →
+   Environments). Miljön skapas av `bootstrap-ci.sh`. Bara main får använda den, och varje körning kräver godkännande.
+3. Arbetsflödet **kontrollerar** själv omfånget innan något driftsätts. Om tokenen kan se ett annat projekt än Commercial,
+   till exempel Dev eller Tentify, stoppar jobbet.
+
+Tokenen kan varken nå databasen eller ändra hemligheter. Databaslösenordet omfattas inte av tokens, och det finns aldrig i
+GitHub. **Reserv:** en separat Supabase-användare som bara är medlem i den organisation som innehåller Commercial.
+Det fungerar bara om Commercial ligger i en egen organisation. Annars görs driftsättningen manuellt med en lokal Claude Code.
+
+**Ordning inför demon:** `ai-gateway` är redan driftsatt i Commercial. `billing` och `cloud-preview` driftsätts **efter**
+de sex migreringarna, eftersom de använder tabellerna som migreringarna skapar.
 
 ## Det som fortfarande görs för hand, och varför
 
@@ -43,7 +78,7 @@ Gör sedan detta i GitHub: Settings → Environments → `web-production` och `w
 | Webbens första installation (`install.sh`, `domain.sh`) | Installationen frågar efter betans lösenord och den publika nyckeln, och domänen behöver origin-certifikatet. Båda görs en gång | En gång enligt [demo-installation.md](demo-installation.md), steg 2. Därefter sköter `web-deploy.yml` uppdateringarna |
 | `worker.env` och origin-certifikatet för förhandsvisningar | Innehåller workerns lösenord och förhandsvisningsnyckeln. Hemligheter skrivs bara direkt på servern | En gång, efter godkänd migrering |
 | De sex migreringarna i Commercial | Kräver Philips godkännande. Automatisering skulle kräva databaslösenordet i GitHub | Behålls manuellt (SQL-redigeraren, med förkontroll och provad återställning). Kan automatiseras senare med en miljö som kräver granskare |
-| Edge Functions (`ai-gateway`, `billing`, `cloud-preview`) | `supabase functions deploy` i Actions kräver en personlig Supabase-token. Den ger åtkomst till **alla** Philips projekt, även Dev och Tentify, och det finns ingen token som bara gäller ett projekt | **Beslut för Philip.** Antingen en Supabase-användare som bara är medlem i Commercial-organisationen, med en miljö som kräver granskare och projekt-id:t låst i arbetsflödet, eller fortsatt manuellt via en lokal Claude Code |
+| Function secrets (Stripe, förhandsvisning) | Hemligheter skrivs bara av Philip | Philip lägger in dem i Dashboard (Edge Functions → Secrets). Det är redan gjort för Stripe |
 | Cloudflare (DNS, certifikat, Access) | Ändras sällan. En API-token skulle behöva rättigheter i zonerna | Manuellt via Claude i Chrome |
 
 ## Provat och inte provat
