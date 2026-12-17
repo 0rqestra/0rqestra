@@ -45,6 +45,26 @@ Efter det kan Claude starta om testet själv. Resultatet står i en tabell läng
 **Actions → Two-user test (Orqestra Commercial)**. Loggarna sparas i 7 dagar, men inga skärmbilder eftersom repot är
 publikt.
 
+## Tredje testkontot (Friends-demon med tre personer)
+
+Testflödet på GitHub använder två konton. Demon med tre personer behöver ett tredje vanligt kundkonto, utan
+administratörsrätt och utan att vara testare för betalningar.
+
+1. **Philip skapar kontot** i Supabase Commercial: Authentication → Users → Add user → Create new user.
+   - E-post: en adress som Philip kontrollerar, till exempel `<din adress>+orqc@…` om e-posttjänsten stöder plus-adresser.
+   - Lösenord: välj ett eget och skriv det själv i formuläret. Claude i Chrome fyller inte i lösenord.
+   - Bocka i **Auto Confirm User**.
+2. **Lägg in det i GitHub** tillsammans med de två andra. Kommandot frågar dolt efter alla tre lösenorden, och
+   kontrollerar att varje konto kan logga in och inte är administratör. Det tredje sparas som `E2E_C_EMAIL` och
+   `E2E_C_PASSWORD`:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\tools\e2e\setup-e2e-dev.ps1 -Target commercial -ThirdAccount
+   ```
+
+3. Inför demon: logga in med konto C i en tredje app, till exempel webbappen eller en annan dator. Lägg till A och B
+   som vänner och gå med i A:s delade projekt.
+
 ## Bara live-testet, på din egen dator
 
 Med Node 24 och `npm ci` gjort i repot. Filerna skapas utanför repot och lösenordet skrivs dolt:

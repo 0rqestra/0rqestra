@@ -4,6 +4,15 @@ Status 17 dec 2026: **förberett, inte kört.** Molnsessionen har ingen SSH-åtk
 från sin dator. Kör dem i **Git Bash** (eller WSL) från repots rot på `main`, inte i PowerShell. PowerShell klarar inte `<`.
 Resultaten skrivs in i [driftsättningsloggen](driftsattning-logg.md).
 
+**Utan att köra kommandona för hand:** öppna en terminal i repomappen på datorn där SSH-nycklarna finns, kör `git pull`
+och starta Claude Code med `claude`. Be den sedan:
+
+> Läs docs/demo-installation.md och kör steg 1, och steg 2 och 3 så långt det går. Stanna där ett lösenord, en nyckel
+> eller ett certifikat ska in, och låt mig skriva det själv i terminalen. Visa aldrig hemligheter i chatten.
+
+Alternativet är Remote Control i Claude-appen (Settings → Claude Code → Remote Control) med repomappen. Då kör molnsessionen
+kommandona på datorn.
+
 | Server | IP | Vad |
 |---|---|---|
 | Edwins befintliga droplet | 201.79.3.175 | hemsidan `orqestra.se`, `app.`, `admin.`, `staging.` och Live-servern (orörd) |
