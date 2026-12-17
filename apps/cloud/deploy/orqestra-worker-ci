@@ -1,0 +1,39 @@
+#!/bin/bash
+# Trusted root tool for the worker's CI deploy path (docs/automatisering.md). Installed as
+# /usr/local/sbin/orqestra-worker-ci (root:root 755) by setup-ci.sh; the deploy user may run it through sudo only in
+# the forms the sudoers rule lists, and only through the SSH forced command orqestra-worker-ssh.
+#   orqestra-worker-ci deploy <version> <sha256>   worker.cjs on stdin; checked, installed, switched, restored if it fails
+#   orqestra-worker-ci rollback                    back to the release before
+#   orqestra-worker-ci status                      which release runs
+#   orqestra-worker-ci verify                      the machine checks (verify-server.sh); changes nothing
+# Testing: when it does NOT run as root, ORQ_WORKER_CI_BIN points at stand-ins for the installer and the checks.
+set -euo pipefail
+if [ "$(id -u)" = 0 ]; then
+  PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  BIN=/usr/local/sbin
+  TMP_BASE=/var/lib/orqestra-worker-ci
+else
+  BIN="${ORQ_WORKER_CI_BIN:?not root: set ORQ_WORKER_CI_BIN for a test}"
+  TMP_BASE="${ORQ_WORKER_CI_TMP:-$(mktemp -d)}"
+fi
+MAX_BYTES=$((64 * 1024 * 1024))
+
+case "${1:-}:$#" in
+  deploy:3)
+    version="$2"; sum="$3"
+    [[ "$version" =~ ^gh-[0-9]{8}-[0-9]{6}-[0-9a-f]{7,40}$ ]] || { echo "refused: bad version" >&2; exit 2; }
+    [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || { echo "refused: bad checksum" >&2; exit 2; }
+    install -d -m 700 "$TMP_BASE"
+    file="$(mktemp "$TMP_BASE/worker-XXXXXX.cjs")"
+    trap 'rm -f "$file"' EXIT
+    # At most MAX_BYTES from stdin: a larger upload is refused, never truncated into a release.
+    head -c $((MAX_BYTES + 1)) > "$file"
+    [ "$(stat -c %s "$file")" -le "$MAX_BYTES" ] || { echo "refused: upload larger than $MAX_BYTES bytes" >&2; exit 2; }
+    [ -s "$file" ] || { echo "refused: empty upload" >&2; exit 2; }
+    echo "$sum  $file" | sha256sum -c --quiet - || { echo "refused: the upload does not match its checksum" >&2; exit 1; }
+    "$BIN/orqestra-install-release" install "$file" "$sum" "$version" ;;
+  rollback:1) exec "$BIN/orqestra-install-release" rollback ;;
+  status:1) exec "$BIN/orqestra-install-release" status ;;
+  verify:1) exec "$BIN/orqestra-verify" ;;
+  *) echo "usage: orqestra-worker-ci deploy <version> <sha256> | rollback | status | verify" >&2; exit 2 ;;
+esac
