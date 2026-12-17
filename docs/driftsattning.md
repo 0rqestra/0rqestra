@@ -112,8 +112,45 @@ select public.admin_cloud_status();
 
 Claude Code kör sedan `live-api-probe.py` igen och ska få 0 saknade.
 
-**Återställning** om något går fel efter körningen: Supabase återställer från säkerhetskopian (Database → Backups), eller
-`supabase/rollback/` för kontosynken.
+**Återställning** om något går fel efter körningen. Det finns två vägar:
+
+- **A. Återställningsfilen** `supabase/deploy/rollback-commercial-six.sql` (provad lokalt med
+  `supabase/tests/local/commercial-six-rollback.local.mjs`, 12/12):
+  - Den tar bort allt som de sex lade till.
+  - Den återställer de tre funktioner som de ändrade (`gateway_account`, `gateway_reserve`, `my_ai_billing`).
+  - Den lämnar trafikskyddet och alla befintliga konton orörda.
+  - Raderna i de nya tabellerna försvinner.
+  - Den vägrar köras om ett konto har planen Max eller Business.
+  - Stäng först av de två Auth-hookarna i Dashboard (se filens början).
+  - Därefter kan de sex köras igen.
+- **B. Säkerhetskopian** (Database → Backups → Restore). Den återställer hela databasen till kopians tidpunkt, så allt
+  som hänt sedan dess försvinner också.
+
+### Godkännandepaket (före "godkänd migrering Commercial")
+
+Gör i den här ordningen. Stoppa vid första avvikelse.
+
+1. **Trafikskyddets live-test** mot Commercial ska ha gått igenom (`e2e-commercial.yml`, fasen live: fem av fem).
+   Testet kräver att Philip har kört `setup-e2e-dev.ps1 -Target commercial` en gång ([e2e-commercial.md](e2e-commercial.md)).
+2. **Färsk säkerhetskopia:** Database → Backups visar en kopia från de senaste 24 timmarna, med Restore-knappen
+   tillgänglig. Skriv ned tiden i loggen.
+3. **Förkontroll** i SQL-redigeraren. Frågan läser bara. Svaret ska vara exakt de tre raderna nedan. Det visar att Commercial har
+   samma versioner av funktionerna som återställningsfilen lägger tillbaka:
+
+   ```sql
+   select p.proname, md5(p.prosrc) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public' and p.proname in ('gateway_account', 'gateway_reserve', 'my_ai_billing') order by 1;
+   ```
+
+   | proname | md5 |
+   |---|---|
+   | `gateway_account` | `e3ba1d476e2e60883e19b5e695af61f8` |
+   | `gateway_reserve` | `e0a928786df74e89b5597325ab1d1de2` |
+   | `my_ai_billing` | `6b7d486489322f2cbb57d6115c2111f1` |
+
+   Om en rad avviker körs inget. Claude Code tar då fram en ny återställningsfil.
+4. Kör trafikskyddets md5-fråga ovan och spara svaret.
+5. Först därefter: Philip skriver "godkänd migrering Commercial", och blocken körs enligt tabellen.
 
 ## Steg 3. Edge Functions (Claude Code på Philips dator)
 
