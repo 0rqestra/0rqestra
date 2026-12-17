@@ -25,6 +25,15 @@ describe("worker settings", () => {
     expect(JSON.stringify(r)).not.toContain("short");
   });
 
+  it("keeps previews off the app's domain", () => {
+    const secret = "x".repeat(40);
+    for (const d of ["orqestra.se", "preview.orqestra.se"]) {
+      expect(readConfig({ ...BASE, ORQ_PREVIEW_DOMAIN: d, ORQ_PREVIEW_SECRET: secret })).toEqual({ problems: ["ORQ_PREVIEW_DOMAIN"] });
+    }
+    const r = readConfig({ ...BASE, ORQ_PREVIEW_DOMAIN: "orqestra-sites.se", ORQ_PREVIEW_SECRET: secret });
+    expect("config" in r && r.config.preview?.domain).toBe("orqestra-sites.se");
+  });
+
   // The worker runs on Linux: its settings take absolute Linux paths.
   it.skipIf(process.platform === "win32")("reads the GitHub App key from a file", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-main-"));

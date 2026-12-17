@@ -18,15 +18,15 @@ Med Resend skickar Supabase Auth sina brev via SMTP. Appen ändras inte, efterso
    går inte, eftersom DNS inte kan ändras där.
    - En domän kostar ofta 10–15 USD per år, så den är en ny betald resurs som kräver ditt beslut.
    - Samma domän kan sedan användas för webbplatsen.
-   - Rekommendation: skicka från en underdomän, till exempel `mail.<domän>`. Då påverkar e-posten inte resten av domänen.
+   - Rekommendation: skicka från en underdomän, till exempel `mail.orqestra.se`. Då påverkar e-posten inte resten av domänen.
 2. **Ett Resend-konto.** Gratisnivån räcker för en privat beta. **Kontrollera aktuella gränser och villkor på Resends
    prissida.** När den här planen skrevs var gränserna ungefär 3 000 brev per månad och 100 per dag.
-3. **Domänen i Resend:** Domains → Add Domain → `mail.<domän>`, region **EU (Ireland)**.
+3. **Domänen i Resend:** Domains → Add Domain → `mail.orqestra.se`, region **EU (Ireland)**.
    - Resend visar DNS-poster: en DKIM-post (`TXT`), SPF (`MX` och `TXT` på en `send`-underdomän) och rekommenderar DMARC.
    - Lägg in dem exakt som Resend visar hos domänens registrar och vänta tills Resend visar **Verified**.
 4. **En nyckel med minsta behörighet:** API Keys → Create API Key.
    - Permission: **Sending access**.
-   - Domain: bara `mail.<domän>`.
+   - Domain: bara `mail.orqestra.se`.
    - Name: `supabase-commercial-smtp`.
 
    Nyckeln visas en gång. Klistra in den direkt i Supabase enligt steg 5, inte i chatten, git eller en fil.
@@ -34,7 +34,7 @@ Med Resend skickar Supabase Auth sina brev via SMTP. Appen ändras inte, efterso
 
    | Fält | Värde |
    |---|---|
-   | Sender email | `no-reply@mail.<domän>` |
+   | Sender email | `no-reply@mail.orqestra.se` |
    | Sender name | `Orqestra` |
    | Host | `smtp.resend.com` |
    | Port | `465` |
@@ -67,7 +67,7 @@ Med Resend skickar Supabase Auth sina brev via SMTP. Appen ändras inte, efterso
 ## Prova
 
 1. Registrera ett nytt konto i webbappen med en adress som inte är din Supabase-adress, till exempel en Gmail-adress.
-2. Koden kommer inom någon minut från `no-reply@mail.<domän>`, och inte i skräpposten.
+2. Koden kommer inom någon minut från `no-reply@mail.orqestra.se`, och inte i skräpposten.
    - Kolla Resend → Emails om något går fel.
    - Kolla också Supabase → Authentication → Logs.
 3. Ange koden. Kontot loggas in, och AI & Billing visar Free-krediterna. Om adressen inte är bekräftad visar

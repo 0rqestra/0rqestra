@@ -44,6 +44,14 @@ export interface WorkerConfig {
 const ID = /^[A-Za-z0-9_.-]{1,64}$/;
 
 // The settings, or the names of the ones that are missing or wrong (never their values).
+/** The app's own domain. Previews may never be served on it or under it. */
+export const APP_DOMAIN = "orqestra.se";
+
+export function isAppDomain(domain: string): boolean {
+  const d = domain.toLowerCase().replace(/\.+$/, "");
+  return d === APP_DOMAIN || d.endsWith(`.${APP_DOMAIN}`);
+}
+
 export function readConfig(env: NodeJS.ProcessEnv): { config: WorkerConfig } | { problems: string[] } {
   const problems: string[] = [];
   const need = (name: string, test: (v: string) => boolean = (v) => v.length > 0): string => {
@@ -75,7 +83,9 @@ export function readConfig(env: NodeJS.ProcessEnv): { config: WorkerConfig } | {
 
   let preview: WorkerConfig["preview"] = null;
   if (env.ORQ_PREVIEW_DOMAIN) {
-    const domain = need("ORQ_PREVIEW_DOMAIN", (v) => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(v));
+    // Previews run model-written code: they must live on their own registrable domain, never on the app's
+    // (orqestra.se) or under it, where they could set cookies for the app.
+    const domain = need("ORQ_PREVIEW_DOMAIN", (v) => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(v) && !isAppDomain(v));
     const secret = need("ORQ_PREVIEW_SECRET", (v) => v.length >= 32);
     preview = { port: port("ORQ_PREVIEW_PORT", 8080), domain, secret };
   }

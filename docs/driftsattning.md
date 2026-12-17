@@ -3,7 +3,7 @@
 Status 14 december 2026: **planen är klar, ingenting är driftsatt.** Vad som är gjort står i [driftsattning-logg.md](driftsattning-logg.md). Philip godkände den 14 december:
 
 - en DigitalOcean-droplet Basic Regular, 2 vCPU och 4 GB, för högst 24 USD i månaden före skatt;
-- en egen förhandsvisningsdomän för högst 15 USD om året;
+- en egen förhandsvisningsdomän för högst 15 USD om året. Slutligt val 17 dec: `orqestra-sites.se`, med huvuddomänen `orqestra.se`;
 - Cloudflares gratisplan;
 - en AI-testbudget på totalt 5 USD för de sex molntesterna.
 
@@ -141,11 +141,11 @@ modell kostar under 0,01 USD och visas i AI & Billing. Gatewayens nuvarande heml
    insert into public.billing_testers (user_id) select id from auth.users where email in ('<Philips e-post>', '<Edwins e-post>');
    ```
 
-2. **E-post.** Resend kräver en egen domän för appen. Den ingår inte i godkännandet, eftersom förhandsvisningsdomänen
-   inte får vara appens domän ([molnproduktion.md](molnproduktion.md), avsnitt 5).
+2. **E-post.** Resend kräver en egen domän för appen: `mail.orqestra.se`. Förhandsvisningsdomänen `orqestra-sites.se`
+   får aldrig användas för appen eller e-posten ([molnproduktion.md](molnproduktion.md), avsnitt 5).
    - Tills vidare: Supabases inbyggda e-post. Den skickar bara till medlemmar i Supabase-organisationen. Räcker för
      Philip och Edwin om båda är medlemmar (Organization → Team). Gränsen är några brev i timmen.
-   - Resend tas i bruk enligt [epost.md](epost.md) när en appdomän är godkänd och köpt.
+   - Resend tas i bruk enligt [epost.md](epost.md) när `orqestra.se` är köpt.
 3. **Inloggningsinställningar** enligt [epost.md](epost.md), steg 7–8. Site URL är webbappens adress från steg 6.
 
 ## Steg 5. Stripe i testläge (Claude i Chrome och Philip)
@@ -172,7 +172,8 @@ Webbappen körs på den befintliga dropleten (201.79.3.175), där Live-servern r
 3. Öppna `https://web.201-79-3-175.sslip.io`. Hemsidan visas på `/`, och **Start Orqestra** öppnar appen på `/app/`.
 4. Adminpanelen körs helst lokalt hos Philip ([beta-skydd.md](beta-skydd.md)), inte på den öppna servern.
 
-En egen domän för webbappen kan läggas till senare. Den kräver ett nytt godkännande.
+Huvuddomänen är `orqestra.se` (slutligt val 17 dec, köps av Philip). När den är köpt och ligger i Cloudflare kör
+Philip `deploy/domain.sh orqestra.se` enligt [driftsattning-chrome.md](driftsattning-chrome.md), del G.
 
 ## Steg 7. Workerns droplet (Claude i Chrome och Philip)
 
@@ -200,19 +201,19 @@ En egen domän för webbappen kan läggas till senare. Den kräver ett nytt godk
 Förhandsvisningar kör kod som modellerna har skrivit. Därför ska de ligga på en egen registrerbar domän, skild från appen.
 
 1. **Cloudflare-konto**, gratisplanen. Philip loggar in eller skapar kontot.
-2. **Domänen** via Cloudflare Registrar (Domain Registration → Register Domains). Cloudflare tar samma pris vid
-   förnyelse som första året. Välj ett neutralt namn, till exempel `orqestra-preview.com` eller ett liknande som är ledigt.
-   **Stopp före köpet.** Visa:
+2. **Domänen `orqestra-sites.se`** (slutligt val 17 dec). Cloudflare Registrar säljer inte `.se`, så den köps hos en
+   registrar för `.se`, och namnservrarna pekas sedan till Cloudflare (Add a site → Free). Den används **bara** för
+   användargenererade webbplatser, aldrig för appen eller e-post. **Stopp före köpet.** Visa:
    - priset första året;
    - priset för förnyelse per år;
    - eventuell skatt;
    - totalen.
 
-   Förnyelsen måste också vara högst 15 USD per år. Annars väljs en annan toppdomän. Philip slutför köpet själv.
+   Förnyelsen måste också vara högst 15 USD per år. Annars stannar vi och Philip bestämmer. Philip slutför köpet själv.
 3. **DNS** i Cloudflare för domänen:
    - en post `A`, namn `*`, värde dropletens IP, **Proxied** (orange moln);
    - SSL/TLS → läge **Full (strict)**.
-4. **Origin-certifikat:** SSL/TLS → Origin Server → Create Certificate, för `*.<domän>` och `<domän>`, i 15 år.
+4. **Origin-certifikat:** SSL/TLS → Origin Server → Create Certificate, för `*.orqestra-sites.se` och `orqestra-sites.se`, i 15 år.
    Certifikatet och nyckeln läggs bara på servern i `/etc/orqestra/preview-origin.pem` och
    `/etc/orqestra/preview-origin.key` (root, mode 600). Visa dem inte i chatten.
 5. **Servern:** kopiera skriptet och kör det. Det installerar Caddy på 443 med origin-certifikatet, skickar vidare till
@@ -223,12 +224,15 @@ Förhandsvisningar kör kod som modellerna har skrivit. Därför ska de ligga p�
    ```
 
    ```bash
-   ssh root@<ip> 'bash /usr/local/sbin/orqestra-previews <domän>'
+   ssh root@<ip> 'bash /usr/local/sbin/orqestra-previews orqestra-sites.se'
    ```
 6. **Funktionen `cloud-preview`:**
    - En slumpad `ORQ_PREVIEW_SECRET` på minst 32 tecken (`openssl rand -base64 48`). Den genereras på servern och
      skrivs in i Supabase av Philip.
+   - `ORQ_PREVIEW_DOMAIN=orqestra-sites.se` i workerns `worker.env` (inte `preview.…`: varje förhandsvisning får en
+     värd på en nivå, `<token>.orqestra-sites.se`, som Cloudflares gratiscertifikat täcker).
    - Samma två värden (`ORQ_PREVIEW_DOMAIN` och `ORQ_PREVIEW_SECRET`) som hemligheter i Commercial.
+   - Workern, funktionen och skriptet vägrar `orqestra.se` och dess underdomäner som förhandsvisningsdomän.
    - Driftsätt funktionen:
 
      ```bash
@@ -238,12 +242,12 @@ Förhandsvisningar kör kod som modellerna har skrivit. Därför ska de ligga p�
 ## Steg 9. Workern, kontrollerna och påslag (Claude Code, Claude i Chrome för Supabase)
 
 1. **Workerns konto** i Supabase ([molnproduktion.md](molnproduktion.md), avsnitt 4):
-   - Authentication → Users → Add user → `worker-do-ams3-1@<förhandsvisningsdomänen>`, med Auto Confirm.
+   - Authentication → Users → Add user → `worker-do-ams3-1@workers.orqestra.se`, med Auto Confirm. Adressen tar aldrig emot e-post.
    - Lösenordet genereras på servern (`openssl rand -base64 33`) och skrivs in av Philip.
 2. **Registrera** i SQL-redigeraren:
 
    ```sql
-   select public.admin_cloud_worker_register('do-ams3-1', 'worker-do-ams3-1@<förhandsvisningsdomänen>', 30);
+   select public.admin_cloud_worker_register('do-ams3-1', 'worker-do-ams3-1@workers.orqestra.se', 30);
    ```
 
 3. **Hooken:** Authentication → Hooks → Customize Access Token (JWT) Claims → Postgres →

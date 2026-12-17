@@ -26,6 +26,8 @@ say() { printf '\n== %s\n' "$*"; }
 fail() { printf 'STOPPED: %s\n' "$*" >&2; exit 1; }
 
 [[ "$domain" =~ ^[a-z0-9-]+(\.[a-z0-9-]+)+$ ]] || fail "usage: domain.sh <domain> [--check]"
+# The app's domain must not be the domain for user-generated sites (previews run model-written code there).
+case "$domain" in orqestra-sites.se|*.orqestra-sites.se) fail "orqestra-sites.se is for user-generated sites only; the app uses orqestra.se";; esac
 [ "$(id -u)" = 0 ] || fail "run as root"
 
 say "Checking"

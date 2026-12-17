@@ -66,7 +66,7 @@ driftsättning av Live-servern och webbappen hade krockat. Live-servern använde
 4. I GitHub under Settings → Environments → `web-production`:
    - begränsa till branch `main`;
    - kräv en granskare (du eller Edwin);
-   - sätt variabeln `WEB_PUBLIC_URL` (`https://getorqestra.app`).
+   - sätt variabeln `WEB_PUBLIC_URL` (`https://orqestra.se`).
 5. Först när steg 4 är klart: sätt repovariabeln `WEB_PRODUCTION_ON_PUSH=true`. Då väntar varje push till main på
    godkännande innan produktionen uppdateras. Utan variabeln uppdateras produktionen bara för hand.
 
