@@ -1,0 +1,122 @@
+name: Deploy cloud worker
+
+# The cloud worker on its own machine (orqestra-worker-1, docs/automatisering.md):
+#
+#   push to main (apps/cloud)  ->  test and build worker.cjs  ->  worker machine (waits for approval)
+#
+# A push deploys only when the repository variable WORKER_DEPLOY_ON_PUSH is "true" (set together with a required
+# reviewer on the environment worker-production). Until then: Actions -> this workflow -> Run workflow.
+# - On the machine, install-release.sh checks the checksum, switches, waits for "worker <id> ready" and goes back to
+#   the previous release by itself when the new one does not start.
+# - Rollback, status and the machine checks (verify-server.sh) also run from here, with no SSH login by hand.
+# - Secrets of the environment worker-production: WORKER_DEPLOY_KEY (private half of the deploy key) and
+#   WORKER_KNOWN_HOSTS (the machine's host key line, printed by apps/cloud/deploy/setup-ci.sh). Variable
+#   WORKER_DEPLOY_HOST (default 161.35.194.152). Until the secrets exist the jobs only print a notice.
+# - The key can only run /usr/local/bin/orqestra-worker-ssh (sshd forced command): "deploy <version> <sha256>",
+#   "rollback", "status" and "verify".
+
+on:
+  push:
+    branches: [main]
+    paths: ['apps/cloud/**', 'apps/desktop/src/main/tool-engine/**', '.github/workflows/worker-deploy.yml', '.github/scripts/worker-remote.sh']
+  pull_request:
+    paths: ['apps/cloud/deploy/**', '.github/workflows/worker-deploy.yml', '.github/scripts/worker-remote.sh']
+  workflow_dispatch:
+    inputs:
+      action:
+        description: What to do
+        type: choice
+        options: [status, verify, deploy, rollback]
+        default: status
+
+permissions:
+  contents: read
+
+concurrency:
+  group: worker-deploy-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name != 'workflow_dispatch' || inputs.action == 'deploy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # The unit tests, including the CI deploy tools (deploy-ci.test.ts). Docker and gVisor run in cloud.yml.
+      - run: npx vitest run apps/cloud/src
+      - name: Build worker.cjs (what the machine gets)
+        run: |
+          set -euo pipefail
+          npm --prefix apps/cloud run build
+          set +e; node apps/cloud/dist/worker.cjs; code=$?; set -e
+          test "$code" -eq 2
+          sha256sum apps/cloud/dist/worker.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: worker
+          path: apps/cloud/dist/worker.cjs
+          retention-days: 30
+
+  deploy:
+    needs: build
+    if: >-
+      github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+      ((github.event_name == 'push' && vars.WORKER_DEPLOY_ON_PUSH == 'true') || inputs.action == 'deploy')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Waits here for a reviewer when worker-production requires one (repository settings).
+    environment: worker-production
+    concurrency:
+      group: worker-production
+      cancel-in-progress: false
+    env:
+      HAS_KEY: ${{ secrets.WORKER_DEPLOY_KEY != '' && secrets.WORKER_KNOWN_HOSTS != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: worker
+          path: ${{ runner.temp }}/worker
+      - name: Deploy key not set up yet
+        if: env.HAS_KEY != 'true'
+        run: echo "::notice::worker-production has no WORKER_DEPLOY_KEY / WORKER_KNOWN_HOSTS yet; nothing was sent."
+      - name: Deploy (checksum, switch, start check, automatic restore)
+        if: env.HAS_KEY == 'true'
+        env:
+          KEY: ${{ secrets.WORKER_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.WORKER_KNOWN_HOSTS }}
+          HOST: ${{ vars.WORKER_DEPLOY_HOST || '161.35.194.152' }}
+        run: bash .github/scripts/worker-remote.sh deploy "$RUNNER_TEMP/worker/worker.cjs"
+
+  manage:
+    if: github.event_name == 'workflow_dispatch' && inputs.action != 'deploy' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: worker-production
+    env:
+      HAS_KEY: ${{ secrets.WORKER_DEPLOY_KEY != '' && secrets.WORKER_KNOWN_HOSTS != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Deploy key not set up yet
+        if: env.HAS_KEY != 'true'
+        run: echo "::notice::worker-production has no WORKER_DEPLOY_KEY / WORKER_KNOWN_HOSTS yet."
+      - name: ${{ inputs.action }}
+        if: env.HAS_KEY == 'true'
+        env:
+          KEY: ${{ secrets.WORKER_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.WORKER_KNOWN_HOSTS }}
+          HOST: ${{ vars.WORKER_DEPLOY_HOST || '161.35.194.152' }}
+          ACTION: ${{ inputs.action }}
+        run: bash .github/scripts/worker-remote.sh "$ACTION"

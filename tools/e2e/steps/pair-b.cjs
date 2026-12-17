@@ -6,6 +6,7 @@ module.exports = async ({ win, shot, text, log, check, signal, waitFor, until })
   const me = L.state("b");
   const peer = L.state("a");
   await win.waitForTimeout(5000);
+  await L.dismissFirstRun(win);
   await waitFor("a-friend-asked", 180000);
 
   const before = me.friends.find((f) => f.username === peer.username)?.state ?? "none";

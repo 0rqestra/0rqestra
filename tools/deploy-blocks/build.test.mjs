@@ -14,7 +14,7 @@ describe("SQL blocks for the Supabase SQL editor", () => {
     });
     it(`${b.out} is for a project the migration is approved for`, () => {
       const manifest = JSON.parse(fs.readFileSync(path.resolve("supabase/migration-environments.json"), "utf8"));
-      expect(manifest.migrations[b.migration].environments).toEqual([b.project.toLowerCase()]);
+      expect(manifest.migrations[b.migration].environments).toContain(b.project.toLowerCase());
     });
   }
 });

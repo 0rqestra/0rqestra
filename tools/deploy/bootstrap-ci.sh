@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# One command, once, from Philip's computer (Git Bash or WSL), so that GitHub Actions can deploy from then on
+# (docs/automatisering.md). Run from the repository root on an up-to-date main, with gh signed in as an admin of the
+# repository and root SSH access to both machines:
+#
+#   bash tools/deploy/bootstrap-ci.sh            everything below
+#   bash tools/deploy/bootstrap-ci.sh --github   only steps 1–2 (GitHub environments and their checks)
+#
+# What it does, stopping at the first problem:
+#   1. GitHub environments web-staging, web-production, worker-production and supabase-commercial: only the branch main
+#      may use them, and all but web-staging require a reviewer (the signed-in gh user) before every run;
+#   2. checks that this is really so: exactly one branch rule, "main", no protected-branches rule, a required reviewer
+#      on both production environments, and no deploy secret at repository level (where every branch could read it).
+#      Anything else stops here, before any key exists or any machine is touched;
+#   3. makes three deploy keys (web staging, web production, worker) in a temporary folder only you can read;
+#   4. copies the reviewed deploy tools from this checkout to each machine and runs its setup-ci.sh with the public keys
+#      (restricted users, forced commands, sudoers rules; nothing else on the machines changes);
+#   5. reads each machine's host key line from the machine itself;
+#   6. stores WEB_DEPLOY_KEY / WEB_KNOWN_HOSTS and WORKER_DEPLOY_KEY / WORKER_KNOWN_HOSTS in the environments (private
+#      keys go from the file straight to gh's standard input: never on screen, on a command line or in the chat);
+#   7. deletes the private keys.
+# Running it again replaces the keys (the old ones stop working). No database, no paid resource and no Live server.
+set -euo pipefail
+REPO="${REPO:-SEASTICK/0rqestra}"
+WEB_HOST="${WEB_HOST:-201.79.3.175}"
+WORKER_HOST="${WORKER_HOST:-161.35.194.152}"
+MODE="${1:-all}"
+case "$MODE" in all|--github) ;; *) echo "usage: bootstrap-ci.sh [--github]" >&2; exit 2 ;; esac
+cd "$(git rev-parse --show-toplevel)"
+say() { printf '\n== %s\n' "$*"; }
+stop() { printf '\nSTOPPED: %s\n' "$*" >&2; exit 1; }
+ENVS=(web-staging web-production worker-production supabase-commercial)
+PRODUCTION=(web-production worker-production supabase-commercial)
+SECRETS=(WEB_DEPLOY_KEY WEB_KNOWN_HOSTS WORKER_DEPLOY_KEY WORKER_KNOWN_HOSTS SUPABASE_FUNCTIONS_TOKEN SUPABASE_ACCESS_TOKEN)
+
+say "Checks"
+command -v gh >/dev/null || stop "gh is not installed (https://cli.github.com), then run gh auth login."
+[ "$(gh api "repos/$REPO" --jq .permissions.admin 2>/dev/null)" = true ] || stop "gh is not signed in as an admin of $REPO."
+me_id="$(gh api user --jq .id)"
+[[ "$me_id" =~ ^[0-9]+$ ]] || stop "could not read your GitHub user id."
+echo "gh works"
+
+say "1. GitHub environments (only main; production requires a reviewer)"
+for env in "${ENVS[@]}"; do
+  reviewers='[]'
+  case " ${PRODUCTION[*]} " in *" $env "*) reviewers="[{\"type\":\"User\",\"id\":$me_id}]" ;; esac
+  gh api -X PUT "repos/$REPO/environments/$env" --input - --silent <<< \
+    "{\"reviewers\":$reviewers,\"prevent_self_review\":false,\"deployment_branch_policy\":{\"protected_branches\":false,\"custom_branch_policies\":true}}"
+  gh api "repos/$REPO/environments/$env/deployment-branch-policies" --jq '.branch_policies[].name' | grep -qx main ||
+    gh api -X POST "repos/$REPO/environments/$env/deployment-branch-policies" -f name=main -f type=branch --silent
+done
+
+say "2. Checking the environments"
+for env in "${ENVS[@]}"; do
+  policy="$(gh api "repos/$REPO/environments/$env" --jq '"\(.deployment_branch_policy.protected_branches) \(.deployment_branch_policy.custom_branch_policies)"')"
+  [ "$policy" = "false true" ] || stop "$env does not use a custom branch rule (got: $policy). Settings > Environments > $env > Deployment branches: Selected branches, only main."
+  rules="$(gh api "repos/$REPO/environments/$env/deployment-branch-policies" --jq '[.branch_policies[] | "\(.type // "branch"):\(.name)"] | sort | join(",")')"
+  [ "$rules" = "branch:main" ] || stop "$env may be used by more than main ($rules). Remove the other rules under Settings > Environments > $env."
+  echo "   $env: only main"
+done
+for env in "${PRODUCTION[@]}"; do
+  n="$(gh api "repos/$REPO/environments/$env" --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length')"
+  [ "${n:-0}" -ge 1 ] || stop "$env has no required reviewer. Settings > Environments > $env > Required reviewers."
+  echo "   $env: requires approval ($n reviewer(s))"
+done
+repo_secrets="$(gh api "repos/$REPO/actions/secrets" --paginate --jq '.secrets[].name')"
+for s in "${SECRETS[@]}"; do
+  ! grep -qx "$s" <<< "$repo_secrets" || stop "$s is a repository secret, readable from every branch. Delete it under Settings > Secrets and variables > Actions."
+done
+echo "   no deploy secret at repository level"
+[ "$MODE" = --github ] && { say "Done (GitHub only)"; exit 0; }
+
+say "3. SSH and the checkout"
+[ -z "$(git status --porcelain -- apps/web/deploy apps/cloud/deploy)" ] || stop "apps/web/deploy or apps/cloud/deploy has local changes: use a clean main."
+for h in "$WEB_HOST" "$WORKER_HOST"; do
+  ssh -o BatchMode=yes -o ConnectTimeout=15 "root@$h" true || stop "no root SSH access to $h with your key."
+done
+dir="$(mktemp -d)"
+chmod 700 "$dir"
+trap 'rm -rf "$dir"' EXIT
+for k in web-staging web-production worker; do
+  ssh-keygen -q -t ed25519 -N '' -C "orqestra-$k-deploy" -f "$dir/$k"
+done
+echo "SSH to both machines works; 3 temporary deploy keys made"
+
+say "4. Web machine $WEB_HOST"
+tar -czf - apps/web/deploy | ssh "root@$WEB_HOST" 'rm -rf /root/orqestra-ci-web && mkdir -p /root/orqestra-ci-web && tar -xzf - -C /root/orqestra-ci-web'
+ssh "root@$WEB_HOST" "STAGING_DEPLOY_PUBKEY='$(cat "$dir/web-staging.pub")' PRODUCTION_DEPLOY_PUBKEY='$(cat "$dir/web-production.pub")' bash /root/orqestra-ci-web/apps/web/deploy/setup-ci.sh"
+web_known="$WEB_HOST $(ssh "root@$WEB_HOST" 'cut -d" " -f1-2 /etc/ssh/ssh_host_ed25519_key.pub')"
+
+say "5. Worker machine $WORKER_HOST"
+tar -czf - apps/cloud/deploy | ssh "root@$WORKER_HOST" 'rm -rf /root/orqestra-ci && mkdir -p /root/orqestra-ci && tar -xzf - -C /root/orqestra-ci'
+ssh "root@$WORKER_HOST" "WORKER_DEPLOY_PUBKEY='$(cat "$dir/worker.pub")' bash /root/orqestra-ci/apps/cloud/deploy/setup-ci.sh"
+worker_known="$WORKER_HOST $(ssh "root@$WORKER_HOST" 'cut -d" " -f1-2 /etc/ssh/ssh_host_ed25519_key.pub')"
+
+say "6. Secrets in the environments"
+gh secret set WEB_DEPLOY_KEY --env web-staging --repo "$REPO" < "$dir/web-staging"
+gh secret set WEB_DEPLOY_KEY --env web-production --repo "$REPO" < "$dir/web-production"
+gh secret set WORKER_DEPLOY_KEY --env worker-production --repo "$REPO" < "$dir/worker"
+for env in web-staging web-production; do gh secret set WEB_KNOWN_HOSTS --env "$env" --repo "$REPO" --body "$web_known"; done
+gh secret set WORKER_KNOWN_HOSTS --env worker-production --repo "$REPO" --body "$worker_known"
+echo "stored in web-staging, web-production and worker-production"
+
+say "Done"
+echo "The private keys are deleted from this computer. From now on:"
+echo "  - the web app: Actions -> Deploy web app (staging on every push to main; production waits for your approval)"
+echo "  - the worker:  Actions -> Deploy cloud worker (deploy waits for your approval; rollback, status, verify)"

@@ -49,6 +49,7 @@ export function ProjectMenu({ project, link, Icon, onAction }) {
           <button type="button" role="menuitem" onClick={pick('canvas')}><Icon name="download" size={14}/> Add from Canvas…</button>
           <button type="button" role="menuitem" onClick={pick('memory')}><Icon name="spark" size={14}/> Memory{project.memory?.length ? ` (${project.memory.length})` : ''}</button>
           <button type="button" role="menuitem" onClick={pick('share')}><Icon name="user" size={14}/> Access…</button>
+          {link?.project?.workspace?.kind === 'managed' && <button type="button" role="menuitem" onClick={pick('live')}><Icon name="spark" size={14}/> Live view…</button>}
           <div className="project-menu-line" role="separator"/>
           <button type="button" role="menuitemcheckbox" aria-checked={project.autoStart === false} onClick={pick('confirm-plans')}><span className="menu-check" aria-hidden="true">{project.autoStart === false ? '✓' : ''}</span> Confirm plans before they start</button>
           <div className="project-menu-line" role="separator"/>

@@ -3,7 +3,7 @@
 Status 14 december 2026: **planen är klar, ingenting är driftsatt.** Vad som är gjort står i [driftsattning-logg.md](driftsattning-logg.md). Philip godkände den 14 december:
 
 - en DigitalOcean-droplet Basic Regular, 2 vCPU och 4 GB, för högst 24 USD i månaden före skatt;
-- en egen förhandsvisningsdomän för högst 15 USD om året;
+- en egen förhandsvisningsdomän för högst 15 USD om året. Slutligt val 17 dec: `orqestra-sites.se`, med huvuddomänen `orqestra.se`;
 - Cloudflares gratisplan;
 - en AI-testbudget på totalt 5 USD för de sex molntesterna.
 
@@ -73,6 +73,29 @@ migreringen och raden i historiken. Antingen går allt in eller ingenting. Ett b
 | 5 | `commercial-20261215100000_cloud_c1.sql` | Workerns roll, körningstoken, kostnadsredovisning |
 | 6 | `commercial-20261216100000_cloud_production.sql` | Workerns konto och hook, filer per körning, avstängning. **Stänger av molnet** |
 
+**Före det första blocket:** kör frågan nedan och skriv av svaret (åtta rader med namn och md5). Den visar
+trafikskyddets funktioner, som redan är körda (del 0). Efter det sjätte blocket körs samma fråga igen, och svaret ska
+vara exakt detsamma. De sex blocken är kontrollerade att inte röra skyddet
+(`supabase/tests/local/commercial-order.local.mjs`). Ett annat svar betyder stopp.
+
+```sql
+select p.proname, md5(pg_get_functiondef(p.oid)) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+where n.nspname in ('public', 'private') and p.proname in ('append_work_event', 'append_workspace_event',
+  'announce_member_tree_change', 'traffic_take', 'send_limited', 'work_event_critical', 'ms_to_next_minute', 'traffic_report')
+order by 1;
+```
+
+SHA-256 (de första 16 tecknen) för filerna på main, så att det går att se att rätt fil klistras in:
+
+| Fil | SHA-256 |
+|---|---|
+| `commercial-20261211120000_account_sync.sql` | `4ccc3e0e3c039c56` |
+| `commercial-20261212100000_billing_stripe.sql` | `e721291a468a6d76` |
+| `commercial-20261213100000_beta_guard.sql` | `634fbc6e42e2ab59` |
+| `commercial-20261214100000_cloud_runs.sql` | `3b05a8b2ee309c59` |
+| `commercial-20261215100000_cloud_c1.sql` | `335f0c87b730fb16` |
+| `commercial-20261216100000_cloud_production.sql` | `6eab3b4c5df24c85` |
+
 Efter varje block: kontrollera att det står "Success" och inget fel. Vid ett fel: stoppa, kopiera felmeddelandet (inga
 data) och kör inget mer.
 
@@ -83,13 +106,51 @@ select version, name from supabase_migrations.schema_migrations where version >=
 select public.admin_cloud_status();
 ```
 
-- Sex rader.
+- Sju rader: de sex och trafikskyddet `20261217100000`.
 - `admin_cloud_status` visar `"enabled": false`.
+- Trafikskyddets md5-värden är desamma som före det första blocket.
 
 Claude Code kör sedan `live-api-probe.py` igen och ska få 0 saknade.
 
-**Återställning** om något går fel efter körningen: Supabase återställer från säkerhetskopian (Database → Backups), eller
-`supabase/rollback/` för kontosynken.
+**Återställning** om något går fel efter körningen. Det finns två vägar:
+
+- **A. Återställningsfilen** `supabase/deploy/rollback-commercial-six.sql` (provad lokalt med
+  `supabase/tests/local/commercial-six-rollback.local.mjs`, 12/12):
+  - Den tar bort allt som de sex lade till.
+  - Den återställer de tre funktioner som de ändrade (`gateway_account`, `gateway_reserve`, `my_ai_billing`).
+  - Den lämnar trafikskyddet och alla befintliga konton orörda.
+  - Raderna i de nya tabellerna försvinner.
+  - Den vägrar köras om ett konto har planen Max eller Business.
+  - Stäng först av de två Auth-hookarna i Dashboard (se filens början).
+  - Därefter kan de sex köras igen.
+- **B. Säkerhetskopian** (Database → Backups → Restore). Den återställer hela databasen till kopians tidpunkt, så allt
+  som hänt sedan dess försvinner också.
+
+### Godkännandepaket (före "godkänd migrering Commercial")
+
+Gör i den här ordningen. Stoppa vid första avvikelse.
+
+1. **Trafikskyddets live-test** mot Commercial ska ha gått igenom (`e2e-commercial.yml`, fasen live: fem av fem).
+   Testet kräver att Philip har kört `setup-e2e-dev.ps1 -Target commercial` en gång ([e2e-commercial.md](e2e-commercial.md)).
+2. **Färsk säkerhetskopia:** Database → Backups visar en kopia från de senaste 24 timmarna, med Restore-knappen
+   tillgänglig. Skriv ned tiden i loggen.
+3. **Förkontroll** i SQL-redigeraren. Frågan läser bara. Svaret ska vara exakt de tre raderna nedan. Det visar att Commercial har
+   samma versioner av funktionerna som återställningsfilen lägger tillbaka:
+
+   ```sql
+   select p.proname, md5(p.prosrc) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public' and p.proname in ('gateway_account', 'gateway_reserve', 'my_ai_billing') order by 1;
+   ```
+
+   | proname | md5 |
+   |---|---|
+   | `gateway_account` | `e3ba1d476e2e60883e19b5e695af61f8` |
+   | `gateway_reserve` | `e0a928786df74e89b5597325ab1d1de2` |
+   | `my_ai_billing` | `6b7d486489322f2cbb57d6115c2111f1` |
+
+   Om en rad avviker körs inget. Claude Code tar då fram en ny återställningsfil.
+4. Kör trafikskyddets md5-fråga ovan och spara svaret.
+5. Först därefter: Philip skriver "godkänd migrering Commercial", och blocken körs enligt tabellen.
 
 ## Steg 3. Edge Functions (Claude Code på Philips dator)
 
@@ -100,7 +161,7 @@ supabase functions deploy ai-gateway --project-ref pcvfhmoedimxzpvsybkh
 ```
 
 ```bash
-supabase functions deploy billing --project-ref pcvfhmoedimxzpvsybkh
+supabase functions deploy billing --no-verify-jwt --project-ref pcvfhmoedimxzpvsybkh
 ```
 
 `cloud-preview` driftsätts i steg 8, när förhandsvisningsdomänen finns.
@@ -117,11 +178,11 @@ modell kostar under 0,01 USD och visas i AI & Billing. Gatewayens nuvarande heml
    insert into public.billing_testers (user_id) select id from auth.users where email in ('<Philips e-post>', '<Edwins e-post>');
    ```
 
-2. **E-post.** Resend kräver en egen domän för appen. Den ingår inte i godkännandet, eftersom förhandsvisningsdomänen
-   inte får vara appens domän ([molnproduktion.md](molnproduktion.md), avsnitt 5).
+2. **E-post.** Resend kräver en egen domän för appen: `mail.orqestra.se`. Förhandsvisningsdomänen `orqestra-sites.se`
+   får aldrig användas för appen eller e-posten ([molnproduktion.md](molnproduktion.md), avsnitt 5).
    - Tills vidare: Supabases inbyggda e-post. Den skickar bara till medlemmar i Supabase-organisationen. Räcker för
      Philip och Edwin om båda är medlemmar (Organization → Team). Gränsen är några brev i timmen.
-   - Resend tas i bruk enligt [epost.md](epost.md) när en appdomän är godkänd och köpt.
+   - Resend tas i bruk enligt [epost.md](epost.md) när `orqestra.se` är köpt.
 3. **Inloggningsinställningar** enligt [epost.md](epost.md), steg 7–8. Site URL är webbappens adress från steg 6.
 
 ## Steg 5. Stripe i testläge (Claude i Chrome och Philip)
@@ -148,7 +209,8 @@ Webbappen körs på den befintliga dropleten (201.79.3.175), där Live-servern r
 3. Öppna `https://web.201-79-3-175.sslip.io`. Hemsidan visas på `/`, och **Start Orqestra** öppnar appen på `/app/`.
 4. Adminpanelen körs helst lokalt hos Philip ([beta-skydd.md](beta-skydd.md)), inte på den öppna servern.
 
-En egen domän för webbappen kan läggas till senare. Den kräver ett nytt godkännande.
+Huvuddomänen är `orqestra.se` (slutligt val 17 dec, köps av Philip). När den är köpt och ligger i Cloudflare kör
+Philip `deploy/domain.sh orqestra.se` enligt [driftsattning-chrome.md](driftsattning-chrome.md), del G.
 
 ## Steg 7. Workerns droplet (Claude i Chrome och Philip)
 
@@ -176,19 +238,19 @@ En egen domän för webbappen kan läggas till senare. Den kräver ett nytt godk
 Förhandsvisningar kör kod som modellerna har skrivit. Därför ska de ligga på en egen registrerbar domän, skild från appen.
 
 1. **Cloudflare-konto**, gratisplanen. Philip loggar in eller skapar kontot.
-2. **Domänen** via Cloudflare Registrar (Domain Registration → Register Domains). Cloudflare tar samma pris vid
-   förnyelse som första året. Välj ett neutralt namn, till exempel `orqestra-preview.com` eller ett liknande som är ledigt.
-   **Stopp före köpet.** Visa:
+2. **Domänen `orqestra-sites.se`** (slutligt val 17 dec). Cloudflare Registrar säljer inte `.se`, så den köps hos en
+   registrar för `.se`, och namnservrarna pekas sedan till Cloudflare (Add a site → Free). Den används **bara** för
+   användargenererade webbplatser, aldrig för appen eller e-post. **Stopp före köpet.** Visa:
    - priset första året;
    - priset för förnyelse per år;
    - eventuell skatt;
    - totalen.
 
-   Förnyelsen måste också vara högst 15 USD per år. Annars väljs en annan toppdomän. Philip slutför köpet själv.
+   Förnyelsen måste också vara högst 15 USD per år. Annars stannar vi och Philip bestämmer. Philip slutför köpet själv.
 3. **DNS** i Cloudflare för domänen:
    - en post `A`, namn `*`, värde dropletens IP, **Proxied** (orange moln);
    - SSL/TLS → läge **Full (strict)**.
-4. **Origin-certifikat:** SSL/TLS → Origin Server → Create Certificate, för `*.<domän>` och `<domän>`, i 15 år.
+4. **Origin-certifikat:** SSL/TLS → Origin Server → Create Certificate, för `*.orqestra-sites.se` och `orqestra-sites.se`, i 15 år.
    Certifikatet och nyckeln läggs bara på servern i `/etc/orqestra/preview-origin.pem` och
    `/etc/orqestra/preview-origin.key` (root, mode 600). Visa dem inte i chatten.
 5. **Servern:** kopiera skriptet och kör det. Det installerar Caddy på 443 med origin-certifikatet, skickar vidare till
@@ -199,12 +261,15 @@ Förhandsvisningar kör kod som modellerna har skrivit. Därför ska de ligga p�
    ```
 
    ```bash
-   ssh root@<ip> 'bash /usr/local/sbin/orqestra-previews <domän>'
+   ssh root@<ip> 'bash /usr/local/sbin/orqestra-previews orqestra-sites.se'
    ```
 6. **Funktionen `cloud-preview`:**
    - En slumpad `ORQ_PREVIEW_SECRET` på minst 32 tecken (`openssl rand -base64 48`). Den genereras på servern och
      skrivs in i Supabase av Philip.
+   - `ORQ_PREVIEW_DOMAIN=orqestra-sites.se` i workerns `worker.env` (inte `preview.…`: varje förhandsvisning får en
+     värd på en nivå, `<token>.orqestra-sites.se`, som Cloudflares gratiscertifikat täcker).
    - Samma två värden (`ORQ_PREVIEW_DOMAIN` och `ORQ_PREVIEW_SECRET`) som hemligheter i Commercial.
+   - Workern, funktionen och skriptet vägrar `orqestra.se` och dess underdomäner som förhandsvisningsdomän.
    - Driftsätt funktionen:
 
      ```bash
@@ -214,12 +279,12 @@ Förhandsvisningar kör kod som modellerna har skrivit. Därför ska de ligga p�
 ## Steg 9. Workern, kontrollerna och påslag (Claude Code, Claude i Chrome för Supabase)
 
 1. **Workerns konto** i Supabase ([molnproduktion.md](molnproduktion.md), avsnitt 4):
-   - Authentication → Users → Add user → `worker-do-ams3-1@<förhandsvisningsdomänen>`, med Auto Confirm.
+   - Authentication → Users → Add user → `worker-do-fra1-1@workers.orqestra.se`, med Auto Confirm. Adressen tar aldrig emot e-post.
    - Lösenordet genereras på servern (`openssl rand -base64 33`) och skrivs in av Philip.
 2. **Registrera** i SQL-redigeraren:
 
    ```sql
-   select public.admin_cloud_worker_register('do-ams3-1', 'worker-do-ams3-1@<förhandsvisningsdomänen>', 30);
+   select public.admin_cloud_worker_register('do-fra1-1', 'worker-do-fra1-1@workers.orqestra.se', 30);
    ```
 
 3. **Hooken:** Authentication → Hooks → Customize Access Token (JWT) Claims → Postgres →
@@ -283,7 +348,7 @@ några fynd.
 - **Misstänkt intrång på servern:**
 
   ```sql
-  select public.admin_cloud_worker_revoke('do-ams3-1', 'Orsak');
+  select public.admin_cloud_worker_revoke('do-fra1-1', 'Orsak');
   ```
 
   Spärra sedan workerns konto (Authentication → Users → Ban), och stäng av dropleten i DigitalOcean.

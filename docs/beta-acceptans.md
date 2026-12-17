@@ -20,7 +20,7 @@ stoppar inbjudningarna tills det är rättat.
 | 0.1 | SQL-blocken för sync, billing och beta_guard är körda i Commercial | `select version from supabase_migrations.schema_migrations order by version desc limit 3` visar 20261213100000, 20261212100000 och 20261211120000 |
 | 0.2 | `billing` är driftsatt med begränsad testnyckel, retur-URL och webhook-hemlighet | `POST …/functions/v1/billing/checkout` utan inloggning ger 401, inte 503 |
 | 0.3 | Webhooken i Stripe (testläge) har de 7 händelserna | Stripe → Webhooks visar endpointen som aktiv |
-| 0.4 | Resend och SMTP enligt `docs/epost.md` | Brev skickas från `no-reply@mail.<domän>` |
+| 0.4 | Resend och SMTP enligt `docs/epost.md` | Brev skickas från `no-reply@mail.orqestra.se` |
 | 0.5 | Webbmiljön är installerad (`apps/web/deploy/install.sh`) | `https://web.201-79-3-175.sslip.io` frågar efter lösenord och visar hemsidan |
 | 0.6 | P finns i `private.admins`, och P och E finns i `billing_testers` | Adminpanelen öppnas för P, och E visas som *tester* |
 | 0.7 | Gränserna är satta | Adminpanelen visar månadstaket, Free-taket och nya Free-konton per dag |

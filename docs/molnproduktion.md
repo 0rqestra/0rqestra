@@ -166,12 +166,12 @@ plocka ut ur det nya nyckelsystemet.
 Därför loggar workern in som en vanlig Supabase-användare som är gjord bara för den:
 
 1. **Konto:** ett eget konto i Supabase Auth per worker (Authentication → Users → Add user, med "Auto Confirm"),
-   till exempel `worker-do-ams3-1@<appens domän>`, och ett slumpat lösenord på minst 24 tecken som inte används någon
+   till exempel `worker-do-fra1-1@workers.orqestra.se`, och ett slumpat lösenord på minst 24 tecken som inte används någon
    annanstans (`openssl rand -base64 33`). Lösenordet skrivs bara in i Supabase och i `worker.env` på servern.
 2. **Registrering** i SQL-redigeraren. Funktionen vägrar administratörer och konton som har krediter eller körningar:
 
    ```sql
-   select public.admin_cloud_worker_register('do-ams3-1', 'worker-do-ams3-1@<appens domän>', 30);
+   select public.admin_cloud_worker_register('do-fra1-1', 'worker-do-fra1-1@workers.orqestra.se', 30);
    ```
 
 3. **Hooken:** Authentication → Hooks → Customize Access Token (JWT) Claims → Postgres → `public.cloud_access_token_hook`.
@@ -194,7 +194,7 @@ inte startas om. Byt gärna lösenordet samtidigt: ändra det i Supabase och i `
 **Återkalla** (om maskinen kan vara komprometterad):
 
 ```sql
-select public.admin_cloud_worker_revoke('do-ams3-1', 'Möjligen komprometterad');
+select public.admin_cloud_worker_revoke('do-fra1-1', 'Möjligen komprometterad');
 ```
 
 - Registreringen återkallas och workerns sessioner raderas, så den kan inte förnya sin token.
@@ -207,19 +207,28 @@ Spärra också kontot i Supabase (Authentication → Users → Ban user) och byt
 
 ## 5. Förhandsvisningar: domän, DNS och HTTPS
 
-Varje förhandsvisning har ett eget origin, `<token>.<förhandsvisningsdomän>`. Den nås bara av körningens ägare, via en
+Varje förhandsvisning har ett eget origin, `<token>.orqestra-sites.se`. Den nås bara av körningens ägare, via en
 signerad länk som gäller i två minuter och sedan blir en cookie för just det originet.
 
 **Använd en egen registrerbar domän, inte en underdomän till appen.** Förhandsvisningar kör kod som modellerna har
 skrivit. På `x.preview.orqestra.<tld>` kan den koden sätta cookies för hela `orqestra.<tld>`, alltså för webbappen.
-Exempel: om appen ligger på `orqestra.app` ska förhandsvisningarna ligga på till exempel `orqestra-preview.app`, som
-Googles `googleusercontent.com`. En sådan domän kostar ungefär 10–15 USD per år.
+Slutligt val (17 dec): appen ligger på `orqestra.se` och förhandsvisningarna på `orqestra-sites.se`, på samma sätt som
+Googles `googleusercontent.com`. Varje förhandsvisning får `<token>.orqestra-sites.se` (wildcard `*.orqestra-sites.se`),
+så `ORQ_PREVIEW_DOMAIN=orqestra-sites.se`. Workern, funktionen `cloud-preview` och `preview-cloudflare.sh` vägrar
+`orqestra.se` och dess underdomäner, och `apps/web/deploy/domain.sh` vägrar `orqestra-sites.se` för appen.
+
+Fler skydd som behålls:
+- Cookien `orq_preview` har inget Domain-attribut och gäller bara sitt eget origin. Den är signerad med HMAC.
+- Port 443 på workern öppnas bara för Cloudflares adresser.
+- Rekommendation: anmäl `orqestra-sites.se` till Public Suffix List (privata delen). Då räknar webbläsarna varje
+  förhandsvisning som en egen webbplats, så en förhandsvisning kan inte heller sätta cookies för en annan. Det är
+  gratis men tar veckor, och skydden ovan gäller redan utan det.
 
 Två sätt att få HTTPS med wildcard. Jag rekommenderar A:
 
 - **A. Cloudflare framför (gratisplanen).**
   - Förhandsvisningsdomänen läggs hos Cloudflare, med en proxad wildcard-post `*` som pekar på dropleten.
-  - Cloudflares gratiscertifikat täcker `*.<domän>`.
+  - Cloudflares gratiscertifikat täcker `*.orqestra-sites.se`.
   - På dropleten används ett Cloudflare Origin-certifikat (wildcard, gratis, länge giltigt) i Caddy, utan någon
     DNS-token på maskinen.
   - Brandväggen öppnar 443 bara för Cloudflares adresser.
@@ -344,7 +353,7 @@ Priser är ungefärliga och måste kontrolleras. Jag har inte kunnat nå leveran
 | # | Vad | Varför | Kostnad (ungefär) | Status |
 |---|---|---|---|---|
 | 1 | **DigitalOcean-droplet** 2 vCPU/4 GB (Ubuntu 24.04), Monitoring på | Molnworkern | ca 24 USD/mån | Väntar på godkännande |
-| 2 | **Förhandsvisningsdomän**, separat från appens | Säkra förhandsvisningar | ca 10–15 USD/år | Väntar |
+| 2 | **Förhandsvisningsdomän** `orqestra-sites.se`, separat från appens | Säkra förhandsvisningar | högst 15 USD/år | Vald 17 dec, väntar på köp |
 | 3 | **Cloudflare**, gratisplan, för förhandsvisningsdomänen (alternativ A) | Wildcard-HTTPS utan DNS-token på servern | 0 | Väntar |
 | 4 | **Commercial-migreringar**: account_sync, billing, beta_guard (om de saknas), cloud_runs, cloud_c1, cloud_production | Molnet, krediter, synk | 0 | Philip kör dem |
 | 5 | **Edge Functions**: ny `ai-gateway` (före migreringarna), `cloud-preview` | `run_busy`, förhandsvisningslänkar | 0 | Philip |
@@ -352,7 +361,7 @@ Priser är ungefärliga och måste kontrolleras. Jag har inte kunnat nå leveran
 | 7 | **Workerns konto** och access token hooken (avsnitt 4). Ingen delad JWT-hemlighet behövs | Workern | 0 | Philip |
 | 8 | **AI-testbudget** för de sex scenarierna | Första riktiga körningarna | 5 USD | Väntar på godkännande |
 | 9 | **Webbhosting** för webbappen ([webbhosting.md](webbhosting.md)): Edwins droplet (0), egen droplet (ca 7 USD/mån) eller App Platform (ca 5 USD/mån) | Öppna Orqestra i webbläsaren | 0–7 USD/mån | Väntar |
-| 10 | **Appens domän** (om den inte redan finns) | Webbappen, e-post | ca 10–15 USD/år | Väntar |
+| 10 | **Appens domän** `orqestra.se` | Webbappen, e-post | ca 10–15 USD/år | Vald 17 dec, väntar på köp |
 | 11 | **Stripe** i testläge ([betalning.md](betalning.md)): nycklar från Philip, webhook | Krediter. Inga riktiga betalningar | 0 i testläge | Väntar |
 | 12 | **Resend** ([epost.md](epost.md)): konto, domänverifiering (DNS) | Inloggnings- och kontomejl | 0 i gratisnivån (cirka 3 000 brev/mån) | Väntar |
 | 13 | **Supabase Commercial**: nuvarande plan räcker för två personer. Lagring i `cloud-projects` växer med projekten | Allt | Oförändrat | – |

@@ -9,6 +9,7 @@ module.exports = async ({ win, shot, text, log, check, signal, waitFor, until })
   const peer = L.state("b");
   const name = `E2E ${L.RUN}`;
   await win.waitForTimeout(5000);
+  await L.dismissFirstRun(win);
 
   // 1. Friends. The relation comes from the account itself (seed), so a second run skips what is done.
   const before = me.friends.find((f) => f.username === peer.username)?.state ?? "none";
@@ -35,7 +36,9 @@ module.exports = async ({ win, shot, text, log, check, signal, waitFor, until })
 
   // 2. This run's shared project, with its files in the Cloud workspace.
   await win.keyboard.press("Escape").catch(() => {});
-  await win.getByRole("button", { name: "New project" }).click();
+  await L.dismissFirstRun(win);
+  // The sidebar has a "New project" button and a plus icon with the same name; both open the same dialog.
+  await win.getByRole("button", { name: "New project" }).first().click();
   await win.waitForTimeout(1200);
   await win.getByText(/^(0rqestra|Orqestra) Cloud$/).first().click();
   await win.waitForTimeout(600);

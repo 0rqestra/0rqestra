@@ -76,6 +76,8 @@ export interface PresenceDeps {
   // The project's workspace log has new entries (a "workspace_changed" broadcast: files or the team's
   // work, phase 4), or the channel was (re)joined, so entries missed meanwhile must be read: catch up.
   onWorkspace?: (projectId: string) => void;
+  // The live view's notes or mode changed (a "live_changed" broadcast); it only reads on this.
+  onLive?: (projectId: string) => void;
   // Friends' presence changed (someone came online or left, or the connection changed).
   onFriends?: (presence: FriendsPresence) => void;
   // A random id per app session; several sessions of one person each publish their own entry.
@@ -517,6 +519,7 @@ export class PresenceHub {
         if (ch.kind === "briefs" && (event === "tree_changed" || event === "member_tree_changed")) once("tree", this.deps.onTree && (() => this.deps.onTree?.(p)));
         if (ch.kind === "briefs" && event === "decision_changed") once("orchestration", this.deps.onOrchestration && (() => this.deps.onOrchestration?.(p)));
         if (ch.kind === "briefs" && event === "workspace_changed") once("workspace", this.deps.onWorkspace && (() => this.deps.onWorkspace?.(p)));
+        if (ch.kind === "briefs" && event === "live_changed") once("live", this.deps.onLive && (() => this.deps.onLive?.(p)));
         return;
       }
       case "presence_diff": {

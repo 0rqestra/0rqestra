@@ -23,6 +23,12 @@ import { sourceFiles } from "./sync";
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
 const MAX_BODY = 100_000;
 
+// The live view's own copy of a shared project's files (set from main.ts): where a partner's preview runs from.
+let livePreviewDir: (sharedProjectId: string) => Promise<string> = () => Promise.reject(new Error("The live view is not available."));
+export function setLivePreviewDir(fn: (sharedProjectId: string) => Promise<string>): void {
+  livePreviewDir = fn;
+}
+
 export function registerSandboxIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null): Sandbox {
   const base = () => app.getPath("userData");
   const send = (channel: string, message: unknown) => {
@@ -188,6 +194,35 @@ export function registerSandboxIpc(isTrusted: (event: IpcMainInvokeEvent) => boo
     return true;
   });
 
+  // The live view's "Open preview": the partner's OWN run of the app, from a read-only copy of the live files
+  // that was just brought up to date. Nothing is streamed from the builder's computer. Needs Docker, like any
+  // app here; a project with no app in it, or a computer without Docker, gets a plain message instead.
+  ipcMain.handle("live:preview-start", async (event, sharedProjectId: unknown) => {
+    guard(event);
+    const sid = String(sharedProjectId);
+    const dir = await livePreviewDir(sid);
+    const product = findProducts(dir).find((p) => p.kind === "app");
+    if (!product) return { state: "no-app", message: "There is no app to run in this project yet. Its files are in the live view." };
+    const docker = await sandbox.dockerState();
+    if (docker.state !== "ready") return { state: "docker", message: docker.message };
+    const pid = `live-${crypto.createHash("sha256").update(sid).digest("hex").slice(0, 24)}`;
+    void sandbox.start(pid, product, dir);
+    for (let i = 0; i < 180; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const st = sandbox.status(pid)[product.id];
+      if (st?.state === "running" && st.port) {
+        await shell.openExternal(`http://127.0.0.1:${st.port}/`);
+        return { state: "running", message: null };
+      }
+      if (st?.state === "failed") return { state: "failed", message: st.message ?? "The app did not start." };
+    }
+    return { state: "failed", message: "The app did not start in time." };
+  });
+  ipcMain.handle("live:preview-stop", async (event, sharedProjectId: unknown) => {
+    guard(event);
+    await sandbox.stopProject(`live-${crypto.createHash("sha256").update(String(sharedProjectId)).digest("hex").slice(0, 24)}`);
+    return true;
+  });
   // Leftovers from a crash are removed at start, and nothing keeps running after the app quits.
   void sandbox.cleanup();
   // Quitting is not held up (an update restarts the app this way): the containers are removed at once,

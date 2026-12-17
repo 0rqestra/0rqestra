@@ -10,8 +10,8 @@ personuppgifter här.
 |---|---|
 | DigitalOcean-droplet för workern, 2 vCPU, 4 GB, 80 GB | 24 USD/månad |
 | Hemsidan och webbappen på den befintliga dropleten | 0 (om Edwin godkänner och kapaciteten räcker) |
-| Förhandsvisningsdomän | 15 USD/år |
-| Hemsidans domän | cirka 10–15 USD/år, efter Philips val bland alternativ |
+| Förhandsvisningsdomän (`orqestra-sites.se`) | 15 USD/år, även vid förnyelse (se steg 8: Loopias förnyelse ligger över) |
+| Huvuddomän (`orqestra.se`) | cirka 10–15 USD/år |
 | Cloudflare, Resend | gratisplan |
 | Stripe | bara testläge |
 | Supabase | befintlig plan |
@@ -24,19 +24,30 @@ Inga köp görs av Claude. Philip klickar själv på köpknappen efter att ha se
 | Steg | Status | Datum | Anteckning |
 |---|---|---|---|
 | Förberedelser | Klart | 14–15 dec | PR 152, 153, 154 och 157 mergade. Workern loggar in med eget konto och access token hook (ES256) |
-| Avläsning av Commercial | Klart | 14 dec | Bara läsning: alla migreringar till och med 20261208220000 finns, de sex nya saknas (72 objekt) |
+| Avläsning av Commercial | Klart | 14 och 17 dec | Bara läsning. 17 dec kördes `live-api-probe.py` med den publika nyckeln. Allt till och med 20261208220000 och trafikskyddet finns, utom `shared_orchestration_resources`, som avsiktligt inte körs i Commercial. Alla 70 objekt från de sex väntande migreringarna saknas, som väntat. Läget stämmer alltså med utgångsläget för återställningsfilen |
 | Inventering i panelerna | Klart | 15 dec | Philips Claude i Chrome, bara läsning. Se avsnittet nedan |
 | 1. Säkerhetskopia | Delvis | 15 dec | Daglig fysisk backup finns, senast 15 dec 02:07 UTC. PITR är av. Ny backup tas före migreringen |
-| 2. Migreringar | Väntar | | Efter steg 1 och Philips godkännande |
-| 3. Edge Functions | Väntar | | Kräver Supabase CLI på Philips dator |
-| 4. Admin, testare, e-post | Väntar | | |
-| 5. Stripe (testläge) | Väntar | | Philip har inget Stripe-konto än |
-| 6. Webbappen på befintliga dropleten | Väntar | | Edwins godkännande och kapacitetskontroll först |
-| 7. Workerns droplet | Väntar | | Köp: Philip |
-| 8. Domäner, Cloudflare, HTTPS | Väntar | | Köp: Philip |
+| 2. Migreringar | Förberedda, väntar | 16 dec | Alla sex filer identiska med main (SHA-256, Claude i Chrome). Körs först när Philip skrivit "godkänd migrering Commercial". Kompatibla med trafikskyddet: i Commercials ordning (skyddet först, sedan de sex deploy-blocken) går alla igenom, skyddets funktioner, triggers och rättigheter är oförändrade och slutschemat är detsamma som i filnamnsordning (`supabase/tests/local/commercial-order.local.mjs`, 10/10). Alla 97 PostgreSQL-tester går igenom i den ordningen. Ingen av de sex rör skyddets funktioner |
+| Trafikskyddet (20261217100000) | Kört i Commercial | 16 dec ca 19:10 | Claude i Chrome, del 0. Backup 16 dec 02:07 UTC med Restore-knapp. Kontroll före: 20261208220000 / true / 3. Filen identisk med main (SHA-256), "Success". Kontroll efter: true / 5 / true, senaste migrering 20261217100000. Supabase föreslog RLS på `private.traffic_counts`; inte gjort, eftersom schemat `private` inte nås via API:t och filen återkallar alla rättigheter. **Inte provat:** live-testet med två testkonton. Återställning: `supabase/deploy/rollback-commercial-20261217100000_traffic_guard.sql`. Dev: inte kört |
+| 3. Edge Functions | Förberett, väntar på migreringen | 17 dec | Driftsätts via GitHub Actions (`supabase-functions.yml`, en funktion per körning, miljön `supabase-commercial` med granskare). Philip godkände 17 dec en **begränsad token: bara Commercial och Edge Functions, ingen åtkomst till Dev eller Tentify**. Före driftsättningen bevisar arbetsflödet att tokenen når Commercial (200) och **inte** Dev eller Tentify (401/403/404; 200 stoppar). Det kontrollerar också att projektlistan bara visar Commercial och att tokenens fingeravtryck är det som Philip har granskat (`SUPABASE_TOKEN_REVIEWED`). Ingen CLI behövs på Philips dator. `billing` med `--no-verify-jwt`. Inget är driftsatt än |
+| 4. Admin, testare, e-post | E-post klar, admin väntar | 17 dec | **Resend och SMTP i Supabase Commercial är klara** (Claude i Chrome), med `mail.orqestra.se`. **Det tredje testkontot är skapat** (Claude i Chrome och Philip). Kvar: ett provbrev vid registrering. Admin och testare kräver migreringen `beta_guard` |
+| 5. Stripe (testläge) | Webhook och hemligheter klara | 17 dec | Webhooken finns i testläge, och **funktionens hemligheter är inlagda** (Claude i Chrome och Philip). Kvar, i den här ordningen: migreringen `billing_stripe` och `beta_guard`, sedan driftsättningen av `billing` med `--no-verify-jwt` (rättat i steg 3), sedan ett testköp med kort 4242. Fram till dess svarar webhooken med fel, och Stripe försöker igen |
+| 6. Webbappen på befintliga dropleten | Godkänd, redo att installeras | 17 dec | **Edwin har godkänt** att webbappen, hemsidan, admin och staging körs på 201.79.3.175 (17 dec). Kapacitetskontrollen och installationen står i [demo-installation.md](demo-installation.md), steg 1–2, och Philip kör dem från sin dator. Portarna är 8810–8814, eftersom 8790 är Live-serverns kontrollport. Uppdateringar sker sedan via GitHub Actions med staging, acceptanstester och rollback ([webb-uppdateringar.md](webb-uppdateringar.md)). Nycklarna sätts efter den första installationen. Ingenting är installerat än |
+| 7. Workerns droplet | Skapad | 17 dec | `orqestra-worker-1`, 161.35.194.152, FRA1, 2 vCPU / 4 GB / 80 GB, 24 USD/mån. Inga backups. Monitoring är på. Cloud-init kommer från main. Köpt av Philip. **Kvar:** serverkontrollen (`verify-server.sh`, [demo-installation.md](demo-installation.md), steg 1). Workern installeras först efter godkänd migrering, eftersom `admin_cloud_worker_register` finns bara i de sex migreringarna. Worker-id `do-fra1-1` |
+| 8. Domäner, Cloudflare, HTTPS | Köpta, namnservrar bytta 17 dec | 17 dec | **Köpta av Philip hos Loopia:** `orqestra.se` (huvuddomän: hemsida, app, admin, staging, e-post) och `orqestra-sites.se` (bara användargenererade webbplatser, wildcard `*.orqestra-sites.se`). Pris 22,50 kr inklusive moms för första året. Förnyelse 289 kr/år per domän. **Det är över taket:** cirka 26–29 USD/år per domän, med 10–11 kr/USD, mot taket på 15 USD/år. Planen är att flytta båda till Inleed (179 kr/år) före förnyelsen. Även det är cirka 16–18 USD/år, alltså fortfarande något över taket. Philip beslutar före förnyelsen. Köpet av getorqestra.app och orqestra-preview.com hos Cloudflare avbröts innan något betalades. Båda zonerna ligger i Cloudflare Free med Full (strict), Always Use HTTPS och lägsta TLS 1.2. Inga gamla DNS-poster följde med. Namnservrar: `henry.ns.cloudflare.com` och `mona.ns.cloudflare.com`. A-posten `*.orqestra-sites.se` → 161.35.194.152 (proxied) är sparad 17 dec. **Namnservrarna är bytta** till Cloudflare (17 dec, enligt Philip). **Cloudflare och Zero Trust Access är klara** (17 dec, Claude i Chrome): DNS för `orqestra.se`, Access för `admin.` och `staging.`. Därefter skapas webbposterna för `orqestra.se` mot 201.79.3.175 (Edwin har godkänt 17 dec), origin-certifikaten, Resend och Zero Trust Access ([demo-installation.md](demo-installation.md)) |
 | 9. Workern, kontroller, påslag | Väntar | | Molnet är avstängt tills alla kontroller går igenom |
-| 10. Tester | Väntar | | |
+| 10. Tester | Pågår | 17 dec | e2e-commercial mot Commercial med två testkonton. Körning 1–2: hemligheter saknades. Körning 3: byggfel (rättat i PR 185). **Körning 4** (17 dec, main 3505fc0): byggde, båda apparna startade, båda kontona loggade in med systemets nyckelring och blev vänner. Testet stoppade sedan i sitt eget steg: sidofältet har två knappar som heter "New project", och testets väljare var tvetydig. Därför kördes varken scenario, live-testet av trafikskyddet, viloperioden eller granskningen. Felet låg i testet, inte i appen (rättat i PR 188). Körning 5 startas efter mergen. **Inte provat än:** live-testet av trafikskyddet |
 | 11. Övervakning | Väntar | | |
+
+Staging får tillfälligt använda Commercial enligt villkoren i [staging.md](staging.md) (Philip, 16 dec). På sikt får den en egen backend.
+
+**Varning, 16 dec:** förslaget `supabase/proposed/20261216090000_stop_workspace_log_loop.sql` skriver om
+`public.append_work_event` och `private.append_workspace_event`, samma funktioner som trafikskyddet. Om det körs som det
+är tas trafikskyddet bort. **Samordnat 16 dec:** det ersätts av `supabase/proposed/20261218100000_work_log_cleanup.sql`,
+som behåller skyddet ordagrant och bara lägger till den del som inte krockar (rensning efter 7 dagar av poster som får
+försvinna). Se [realtime-trafik.md](realtime-trafik.md#samordning-med-förslaget-20261216090000). Inte kört någonstans; kräver
+Philips godkännande per databas. Testet `tools/traffic-guard/guard.test.mjs` fäller CI om en fil som kan köras skulle ta
+bort skyddet, eller om det gamla förslaget flyttas till `migrations/` eller `deploy/`.
 
 ## Kostnader hittills
 
@@ -64,7 +75,7 @@ AI-testbudget använd: 0 av 5 USD.
 - Senaste 7 dagarna: CPU oftast under 1 %, minne 18–19 %, disk 2–3 %. Det finns gott om plats för webbappen och hemsidan.
 - Veckovisa backups och övervakning är på.
 
-**Domäner (Cloudflare Registrar, USD, utan moms)**
+**Domäner (Cloudflare Registrar, USD, utan moms).** Historik från 15 dec. Slutligt val 17 dec: `orqestra.se` och `orqestra-sites.se` (se steg 8).
 
 Alla `orqestra.*` och `getorqestra.com`, `orqestrahq.com` och `useorqestra.com` är upptagna. Lediga inom budget:
 

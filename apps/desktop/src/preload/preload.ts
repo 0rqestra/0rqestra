@@ -258,6 +258,26 @@ contextBridge.exposeInMainWorld("orqestra", {
     backupWorkspace: (sharedProjectId: string) => ipcRenderer.invoke("teams:workspace-backup", String(sharedProjectId)),
     restoreWorkspaceBackup: (sharedProjectId: string, backupId: string) => ipcRenderer.invoke("teams:workspace-restore-backup", String(sharedProjectId), String(backupId)),
     workLog: (sharedProjectId: string) => ipcRenderer.invoke("teams:work-log", String(sharedProjectId)),
+    // Live view of a shared project (main/live): read-only feed, notes and ideas, and the builder's controls.
+    live: {
+      view: (id: string, refresh?: boolean) => ipcRenderer.invoke("live:view", String(id), refresh !== false),
+      openFile: (id: string, rel: string) => ipcRenderer.invoke("live:open-file", String(id), String(rel)),
+      seen: (id: string, rel: string | null) => ipcRenderer.invoke("live:seen", String(id), rel === null ? null : String(rel)),
+      setMode: (id: string, mode: "off" | "watch" | "collaborate") => ipcRenderer.invoke("live:mode", String(id), mode),
+      addNote: (id: string, input: { kind: "comment" | "idea" | "edit"; path?: string | null; line?: number | null; body: string; text?: string }) =>
+        ipcRenderer.invoke("live:add-note", String(id), { kind: input?.kind, path: input?.path ?? null, line: input?.line ?? null, body: String(input?.body ?? ""), ...(typeof input?.text === "string" ? { text: input.text } : {}) }),
+      decide: (id: string, noteId: string, action: "approve" | "reject" | "lift" | "managers") => ipcRenderer.invoke("live:decide", String(id), String(noteId), action),
+      proposedEdit: (id: string, noteId: string) => ipcRenderer.invoke("live:proposed-edit", String(id), String(noteId)),
+      publishPreview: (id: string) => ipcRenderer.invoke("live:publish-preview", String(id)),
+      publish: (id: string, approved: boolean, token: string, message: string) => ipcRenderer.invoke("live:publish", String(id), approved === true, String(token), String(message)),
+      previewStart: (id: string) => ipcRenderer.invoke("live:preview-start", String(id)),
+      previewStop: (id: string) => ipcRenderer.invoke("live:preview-stop", String(id)),
+      onEvent: (handler: (e: { id: string }) => void) => {
+        const listener = (_e: unknown, payload: { id: string }) => handler(payload);
+        ipcRenderer.on("live:event", listener);
+        return () => ipcRenderer.removeListener("live:event", listener);
+      },
+    },
     setWorkspaceAccess: (sharedProjectId: string, userId: string, allowed: boolean) => ipcRenderer.invoke("teams:workspace-access", String(sharedProjectId), String(userId), allowed === true),
     revokeProjectInvite: (inviteId: string) => ipcRenderer.invoke("teams:revoke-project-invite", String(inviteId)),
     // Opening a shared project: clones (or reuses) its repository, no folder picker; and the shared tree.

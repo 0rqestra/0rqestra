@@ -3,6 +3,9 @@
 // made the preview, then signs a short grant the preview server turns into a cookie for that one origin. The signing
 // key is shared only by this function and the worker; it is never in the app, a run or git.
 
+/** The app's own domain (the worker refuses it too, apps/cloud/src/main.ts). */
+export const APP_DOMAIN = "orqestra.se";
+
 export interface PreviewConfig {
   domain: string;
   secret: string;
@@ -12,6 +15,8 @@ export function previewConfig(env: (name: string) => string | undefined): Previe
   const domain = (env("ORQ_PREVIEW_DOMAIN") ?? "").trim();
   const secret = env("ORQ_PREVIEW_SECRET") ?? "";
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain) || secret.length < 32) return null;
+  // Previews run model-written code: never on the app's domain or under it (it could set cookies for the app).
+  if (domain === APP_DOMAIN || domain.endsWith(`.${APP_DOMAIN}`)) return null;
   return { domain, secret };
 }
 

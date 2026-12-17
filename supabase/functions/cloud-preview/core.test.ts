@@ -16,6 +16,13 @@ describe("cloud preview links", () => {
     expect(previewConfig((n) => (n === "ORQ_PREVIEW_DOMAIN" ? "preview.example.com" : SECRET))).toEqual(CONFIG);
   });
 
+  it("never serves previews on the app's domain or under it", () => {
+    for (const d of ["orqestra.se", "preview.orqestra.se", "a.b.orqestra.se"]) {
+      expect(previewConfig((n) => (n === "ORQ_PREVIEW_DOMAIN" ? d : SECRET))).toBeNull();
+    }
+    expect(previewConfig((n) => (n === "ORQ_PREVIEW_DOMAIN" ? "orqestra-sites.se" : SECRET))).toEqual({ domain: "orqestra-sites.se", secret: SECRET });
+  });
+
   it("gives the owner a link to their own run's preview, and no one else", async () => {
     const row = { user_id: USER, result: { previews: [{ name: "site", token: TOKEN }] } };
     const ok = await previewLink(CONFIG, { run: RUN, token: TOKEN }, USER, row, 1_000);

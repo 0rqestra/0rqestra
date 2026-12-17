@@ -1,6 +1,6 @@
 // Supabase Edge Function: POST …/cloud-preview { run, token } with the person's sign-in → { url } that opens the
 // preview as its owner (core.ts). Not deployed until Philip says so; then, typed in a terminal (never in git):
-//   supabase secrets set ORQ_PREVIEW_DOMAIN=preview.<domain> ORQ_PREVIEW_SECRET=<the worker's ORQ_PREVIEW_SECRET>
+//   supabase secrets set ORQ_PREVIEW_DOMAIN=orqestra-sites.se ORQ_PREVIEW_SECRET=<the worker's ORQ_PREVIEW_SECRET>
 //   supabase functions deploy cloud-preview
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 import { previewConfig, previewLink } from "./core.ts";

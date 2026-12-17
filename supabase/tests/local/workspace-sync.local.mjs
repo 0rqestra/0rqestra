@@ -196,10 +196,11 @@ try {
   });
 
   await check("old entries are pruned; a client further back is told to resync, a recent one is not", async () => {
-    // Fill the log past the retention window (5000 entries) with version reports.
+    // Fill the log past the retention window (5000 entries). Directly through the log function, as one client may
+    // only write 120 work entries a minute and one version report per 15 seconds (traffic guard).
     await psql(`
-      begin; set local role authenticated; select set_config('request.jwt.claim.sub', '${USERS.a}', true);
-      select public.append_work_event('${P}', gen_random_uuid(), 'workspace.version', jsonb_build_object('version', g)) from generate_series(1, 5200) g;
+      begin; select set_config('request.jwt.claim.sub', '${USERS.a}', true);
+      select private.append_workspace_event('${P}', gen_random_uuid(), 'agent.activity', null, null, null, null, null, jsonb_build_object('action', 'task_started', 'runId', 'fill', 'title', 'x')) from generate_series(1, 5200) g;
       commit;`);
     const head = (await changes(ann, 0)).head;
     const oldest = Number(last(await psql(`select oldest from public.workspace_heads where project_id = '${P}'`)));

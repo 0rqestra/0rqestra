@@ -1,0 +1,143 @@
+# Installation för demon: körordning med de riktiga adresserna
+
+Status 17 dec 2026: **förberett, inte kört.** Molnsessionen har ingen SSH-åtkomst till servrarna, så Philip kör stegen
+från sin dator. Kör dem i **Git Bash** (eller WSL) från repots rot på `main`, inte i PowerShell. PowerShell klarar inte `<`.
+Resultaten skrivs in i [driftsättningsloggen](driftsattning-logg.md).
+
+**Utan att köra kommandona för hand:** öppna en terminal i repomappen på datorn där SSH-nycklarna finns, kör `git pull`
+och starta Claude Code med `claude`. Be den sedan:
+
+> Läs docs/demo-installation.md och kör steg 1, och steg 2 och 3 så långt det går. Stanna där ett lösenord, en nyckel
+> eller ett certifikat ska in, och låt mig skriva det själv i terminalen. Visa aldrig hemligheter i chatten.
+
+Alternativet är Remote Control i Claude-appen (Settings → Claude Code → Remote Control) med repomappen. Då kör molnsessionen
+kommandona på datorn.
+
+| Server | IP | Vad |
+|---|---|---|
+| Edwins befintliga droplet | 201.79.3.175 | hemsidan `orqestra.se`, `app.`, `admin.`, `staging.` och Live-servern (orörd) |
+| `orqestra-worker-1` (FRA1) | 161.35.194.152 | molnworkern och förhandsvisningarna på `*.orqestra-sites.se` |
+
+Inga nycklar, lösenord eller certifikat i chatten. De klistras bara in i terminalen när ett kommando ber om dem.
+
+## Vad som kräver vilket godkännande
+
+| Steg | Kan köras nu? |
+|---|---|
+| 1. Serverkontroller | Ja. Bara läsning |
+| 2. Webbappen, hemsidan, staging och admin på 201.79.3.175 | Ja. Edwin har godkänt (17 dec). Inloggningen och chatten med Orqestra AI är provade mot Commercial ([webbapp.md](webbapp.md)). Synken mellan webb och skrivbord kräver `account_sync` bland de sex migreringarna |
+| 3. Förhandsvisningarnas HTTPS på workern | Ja |
+| 4. Molnworkern | **Nej.** Workerns konto registreras med `admin_cloud_worker_register`, och den funktionen finns bara i de sex Commercial-migreringarna. Väntar på "godkänd migrering Commercial" |
+| Testprenumeration (Stripe), krediter, molnkörning | **Nej.** Också de sex migreringarna |
+
+Domänerna fungerar först när namnservrarna hos Loopia pekar på Cloudflare och båda zonerna står som Active.
+
+## 1. Serverkontroller (bara läsning)
+
+Workern. Vänta tills cloud-init är klar. Allt utom raderna om workerns egna inställningar (`worker.env`, `worker.cjs`)
+ska ge PASS, eftersom de inte finns än:
+
+```bash
+ssh root@161.35.194.152 'cloud-init status --wait; bash -s' < apps/cloud/deploy/verify-server.sh
+```
+
+Webbens droplet. Den här kontrollen ändrar ingenting. Den visar minne, disk och last, och den kontrollerar att webbens
+portar 8810–8814 är lediga och att Live-servern fortfarande lyssnar:
+
+```bash
+ssh root@201.79.3.175 'free -m; df -h /; uptime; ss -ltnp | grep -E ":(8790|8797|881[0-4])\b" || echo "inga av portarna används"'
+```
+
+Förväntat:
+- minst cirka 200 MB ledigt minne och 1 GB ledig disk;
+- 8790 och 8797 (Live) lyssnar;
+- 8810–8814 är lediga, eller används av `orqestra-web` om den redan är installerad.
+
+Rapportera utdata utan hemligheter. Kontrollerna skriver inga ut.
+
+## 2. Webbappen, hemsidan, staging och admin (201.79.3.175)
+
+Gör först följande i Cloudflare för `orqestra.se`. Claude i Chrome gör det, eftersom Edwin har godkänt:
+- poster för `@`, `www`, `app`, `admin` och `staging` mot 201.79.3.175, alla Proxied;
+- Zero Trust Access för `admin.` och `staging.`;
+- origin-certifikatet för `orqestra.se` och `*.orqestra.se`.
+
+Stegen står i [driftsattning-chrome.md](driftsattning-chrome.md), del C.
+
+1. Bygg och kopiera paketet. Det innehåller inga nycklar:
+
+   ```bash
+   bash apps/web/deploy/bundle.sh
+   ```
+
+   ```bash
+   scp orqestra-web.tar.gz root@201.79.3.175:/root/ && ssh root@201.79.3.175 'rm -rf /root/orqestra-web && mkdir /root/orqestra-web && tar -xzf /root/orqestra-web.tar.gz -C /root/orqestra-web'
+   ```
+
+2. Kontrollera och installera webbappen och staging. Första gången frågar installationen efter den publika nyckeln och
+   betans två lösenord, utan att visa dem:
+
+   ```bash
+   ssh -t root@201.79.3.175 'bash /root/orqestra-web/deploy/install.sh --check && bash /root/orqestra-web/deploy/install.sh && bash /root/orqestra-web/deploy/install.sh --staging'
+   ```
+
+3. Spara origin-certifikatet för `orqestra.se`:
+   1. Kör kommandot nedan.
+   2. Klistra in certifikatet och tryck Ctrl-D.
+   3. Klistra in nyckeln och tryck Ctrl-D.
+
+   ```bash
+   ssh -t root@201.79.3.175 'install -d -m 700 /etc/orqestra-web && umask 077 && cat > /etc/orqestra-web/origin.pem && cat > /etc/orqestra-web/origin.key && chmod 600 /etc/orqestra-web/origin.* && openssl x509 -in /etc/orqestra-web/origin.pem -noout -subject -enddate'
+   ```
+
+4. Domänen. Den här kontrollen ändrar ingenting innan installationen körs:
+
+   ```bash
+   ssh root@201.79.3.175 'bash /root/orqestra-web/deploy/domain.sh orqestra.se --check && bash /root/orqestra-web/deploy/domain.sh orqestra.se'
+   ```
+
+5. Automatiska uppdateringar. Kör `setup-ci.sh` enligt [webb-uppdateringar.md](webb-uppdateringar.md), och sätt
+   `WEB_PUBLIC_URL=https://orqestra.se` i miljön `web-production`.
+
+Sedan provar Claude i Chrome del G och del I.
+
+## 3. Förhandsvisningarnas HTTPS (161.35.194.152)
+
+Gör först följande i Cloudflare för `orqestra-sites.se`. Posten `*` → 161.35.194.152 finns redan:
+- skapa origin-certifikatet för `*.orqestra-sites.se` och `orqestra-sites.se` (15 år).
+
+Spara certifikatet på workern:
+1. Kör kommandot nedan.
+2. Klistra in certifikatet och tryck Ctrl-D.
+3. Klistra in nyckeln och tryck Ctrl-D.
+
+```bash
+ssh -t root@161.35.194.152 'install -d -m 700 /etc/orqestra && umask 077 && cat > /etc/orqestra/preview-origin.pem && cat > /etc/orqestra/preview-origin.key && chmod 600 /etc/orqestra/preview-origin.* && openssl x509 -in /etc/orqestra/preview-origin.pem -noout -subject -enddate'
+```
+
+Installera Caddy med certifikatet. Port 443 öppnas bara för Cloudflare. Skriptet vägrar `orqestra.se`:
+
+```bash
+scp apps/cloud/deploy/preview-cloudflare.sh root@161.35.194.152:/usr/local/sbin/orqestra-previews && ssh root@161.35.194.152 'bash /usr/local/sbin/orqestra-previews orqestra-sites.se'
+```
+
+Tills workern är igång svarar `https://<något>.orqestra-sites.se` med 502 från Cloudflare. Det är väntat.
+
+## 4. Efter "godkänd migrering Commercial": Stripe, workern och påslag
+
+Så mycket som möjligt går via GitHub Actions. Varje körning mot produktion väntar på Philips godkännande i Actions.
+SSH behövs bara för `bootstrap-ci.sh` (en gång) och för `worker.env` (en gång).
+
+| # | Vem | Vad |
+|---|---|---|
+| 1 | Claude i Chrome | De sex blocken i SQL-redigeraren, i ordning, och kontrollerna efteråt ([driftsattning.md](driftsattning.md), steg 2). Claude Code kör `live-api-probe.py` och ska få 3 saknade, bara `shared_orchestration_resources`, som inte körs i Commercial |
+| 2 | Philip | En scopad Supabase-token (bara Commercial, bara Edge Functions, med utgångstid) som `SUPABASE_FUNCTIONS_TOKEN` i miljön `supabase-commercial` ([automatisering.md](automatisering.md)) |
+| 3 | Actions | **Deploy Edge Functions** → `billing`. Den första körningen stoppar och skriver ut tokenens fingeravtryck. Philip sätter `SUPABASE_TOKEN_REVIEWED` och kör igen |
+| 4 | Philip eller Claude i Chrome | Testarna: Philip och Edwin i `billing_testers`, via adminpanelen (Make tester) eller SQL ([beta-skydd.md](beta-skydd.md)) |
+| 5 | Philip | Ett testköp av Pro med kortet 4242 i appen. Adminpanelen ska visa betalningen och krediterna ska komma en gång |
+| 6 | Claude i Chrome och Philip | Workerns konto `worker-do-fra1-1@workers.orqestra.se` (Auto Confirm, lösenord genererat på servern). Registrering med `admin_cloud_worker_register('do-fra1-1', …, 30)` och påslag av hooken `cloud_access_token_hook` ([driftsattning.md](driftsattning.md), steg 9). Logga sedan ut och in i appen och kontrollera att inloggningen fungerar som förut |
+| 7 | Philip (SSH, en gång) | `/etc/orqestra/worker.env` på workern enligt `worker.env.example`, med `ORQ_WORKER_ID=do-fra1-1` och `ORQ_PREVIEW_DOMAIN=orqestra-sites.se`. Mode 600, fylls i på servern och aldrig i chatten. Origin-certifikatet för förhandsvisningar och `preview-cloudflare.sh` enligt steg 3 ovan |
+| 8 | Philip | `ORQ_PREVIEW_DOMAIN` och `ORQ_PREVIEW_SECRET`, samma värde som på servern, som hemligheter för funktionerna i Commercial. Sedan **Deploy Edge Functions** → `cloud-preview` |
+| 9 | Actions | **Deploy cloud worker** → `deploy`. Sedan `verify`, som körs med `--previews` när `ORQ_PREVIEW_DOMAIN` är satt. Varje rad ska vara PASS. Ett enda FAIL betyder att molnet förblir avstängt |
+| 10 | Claude i Chrome | Påslag med låga gränser: `update private.cloud_settings set max_concurrent = 1, runs_per_day = 5; select public.admin_cloud_resume();` |
+| 11 | Claude Code | En molnkörning med testkontot, inom AI-budgeten på högst 5 USD totalt, och en förhandsvisning på `<token>.orqestra-sites.se` |

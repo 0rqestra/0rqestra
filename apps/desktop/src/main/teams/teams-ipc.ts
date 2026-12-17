@@ -30,6 +30,8 @@ import { GithubClient } from "../github/github";
 import { JoinStore } from "./project-join";
 import { BridgeLive, buildMessage, toPayload, wireId } from "./multiplayer/bridge-live";
 import { SharedOrchestration } from "./multiplayer/shared-orchestration";
+import { gitRunner as accessGitRunner } from "../access/git";
+import { LiveService } from "../live/live-service";
 
 // Electron wiring for Teams. Every request is accepted only from the app's own window. The window
 // never sends a folder path: folders are chosen in the app's folder menu (main lists them, the window sends an id), and the window
@@ -47,6 +49,8 @@ const readFile = (file: string): string | null => {
 export interface TeamsWiring {
   service: TeamsService;
   orchestration: SharedOrchestration;
+  // The live view of shared projects (main/live).
+  live: LiveService;
   // The Supabase project this app uses, or null when none is set up (or it was refused).
   backend: () => { url: string; publishableKey: string } | null;
   // Team run events from main/team, for work briefs (phase 3) and releasing reservations (phase 5).
@@ -125,6 +129,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
       onTree: (projectId) => void service.refreshTrees(projectId),
       onOrchestration: (projectId) => orchestration.invalidate(projectId),
       onWorkspace: (projectId) => service.workspaceChanged(projectId),
+      onLive: (projectId) => service.liveChanged(projectId),
       onFriends: (presence) => service.setFriendsPresence(presence),
     });
     hub.setActive(activity.isActive());
@@ -288,9 +293,20 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   });
   // Universal Workspace phase 4: the same work, durably and in order, for teammates who were offline
   // (catch-up), plus the workspace version this computer's copy reached. No AI calls (work-log.ts).
-  const workLog = new WorkLogPublisher({
+  const workLog: WorkLogPublisher = new WorkLogPublisher({
     linkFor: (localProjectId) => service.sharedLinkFor(localProjectId),
     append: (projectId, opId, kind, info) => service.appendWorkEvent(projectId, opId, kind, info),
+    file: path.join(dir(), "work-outbox.json"),
+    // Entries belong to the account (and backend) they were made under and are never sent under another one.
+    owner: (): string | null => {
+      const c = config();
+      const user: string | null = service.currentUserId();
+      return c.ok && user ? `${new URL(c.config.url).host}|${user}` : null;
+    },
+    onLost: (projectId: string, count: number): void => {
+      console.warn(`[work-log] ${count} critical entries for project ${projectId} were given up at the outbox limit`);
+      sendToWindow("teams:event", { view: service.view() });
+    },
     permanent: (error) => /not_project_member|project_read_only|bad_work_event|PGRST202/.test(`${(error as { code?: string })?.code ?? ""} ${(error as Error)?.message ?? ""}`),
   });
   // The user's own checklist change: publish each item whose version changed, so teammates re-read it.
@@ -331,6 +347,8 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     rpc: (fn, args) => service.reservationRpc(fn, args),
     linkFor: (localProjectId) => service.linkFor(localProjectId),
   });
+  // The live view (main/live): created below, after the service it reads through.
+  let liveRef: LiveService | null = null;
   const service = new TeamsService({
     localBriefs: (projectId) => publisher.forProject(projectId).map((b) => ({ runId: b.runId, title: b.title, status: b.status, outcome: b.outcome, updatedAt: b.updatedAt, sync: b.sync, error: b.error })),
     onPresenceTargets: (targets: PresenceTarget[]) => {
@@ -370,9 +388,20 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     seedFolder: (localProjectId) => seedFolder(localProjectId),
     workLogFile: path.join(dir(), "work-log.json"),
     onWorkspaceVersion: (sharedProjectId, userId, version, files) => workLog.versionReached(sharedProjectId, userId, version, files),
+    workLogLost: (): Record<string, number> => workLog.lostView(),
     emit: (view) => {
       const window = getWindow();
       if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send("teams:event", { view });
+      // The live view reads each shared project's mode now and then (a select, at most every five minutes).
+      const ids = (view as { teams?: { projects?: { id: string; workspace?: { kind?: string; status?: string } | null }[] }[] }).teams?.flatMap((t) => t.projects ?? []).filter((p) => p.workspace?.kind === "managed" && p.workspace.status === "ready").map((p) => p.id) ?? [];
+      if (ids.length) void liveRef?.attach(ids).catch(() => undefined);
+    },
+    onLiveSignal: (projectId, kind) => {
+      try {
+        liveRef?.signal(projectId, kind);
+      } catch {
+        /* a project without a live view */
+      }
     },
   });
   service.setMyStatus(friendActivity.current());
@@ -872,9 +901,58 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     void sharedTasks.releaseAll();
   });
   const taskReports = new Map<string, Promise<void>>();
+  liveRef = new LiveService({
+    context: (id) => service.liveContext(id),
+    git: accessGitRunner(path.join(app.getPath("userData"), "git-no-hooks")),
+    onMode: (id, mode) => service.setLiveMode(id, mode),
+    notify: (id) => {
+      const window = getWindow();
+      if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send("live:event", { id });
+    },
+  });
+  const liveView = liveRef;
+  ipcMain.handle("live:view", (event, id: unknown, refresh: unknown) => {
+    guard(event);
+    return liveView.view(String(id), { refresh: refresh !== false });
+  });
+  ipcMain.handle("live:open-file", (event, id: unknown, rel: unknown) => {
+    guard(event);
+    return liveView.openFile(String(id), rel);
+  });
+  ipcMain.handle("live:seen", (event, id: unknown, rel: unknown) => {
+    guard(event);
+    if (rel === null) liveView.markAllSeen(String(id));
+    else liveView.markSeen(String(id), rel);
+  });
+  ipcMain.handle("live:mode", (event, id: unknown, mode: unknown) => {
+    guard(event);
+    return liveView.setMode(String(id), mode);
+  });
+  ipcMain.handle("live:add-note", (event, id: unknown, input: unknown) => {
+    guard(event);
+    return liveView.addNote(String(id), input);
+  });
+  ipcMain.handle("live:decide", (event, id: unknown, noteId: unknown, action: unknown) => {
+    guard(event);
+    return liveView.decide(String(id), noteId, action);
+  });
+  ipcMain.handle("live:proposed-edit", (event, id: unknown, noteId: unknown) => {
+    guard(event);
+    return liveView.proposedEdit(String(id), noteId);
+  });
+  ipcMain.handle("live:publish-preview", (event, id: unknown) => {
+    guard(event);
+    return liveView.publishPreview(String(id));
+  });
+  ipcMain.handle("live:publish", (event, id: unknown, approved: unknown, token: unknown, message: unknown) => {
+    guard(event);
+    return liveView.publish(String(id), approved, token, message);
+  });
+  app.on("before-quit", () => liveView.stopAll());
   return {
     service,
     orchestration,
+    live: liveView,
     onChatEvent: (localProjectId, requestId, event) => workPublisher.onChatEvent(localProjectId, requestId, event),
     backend: () => {
       const c = config();
