@@ -62,8 +62,16 @@ describe("gateway accounting and paired comparisons", () => {
     expect(r.summary[0].tasks).toBe(0);
     expect(r.summary[0].costUsd).toBe(0.000321);
   });
+  it("stops if cache token accounting exceeds prompt tokens", async () => {
+    const r = await evaluate({ models: [model], cap: 1, call: async () => ({
+      ...reply, usage: { ...reply.usage, prompt_tokens_details: { cached_tokens: 101 } },
+    }) });
+    expect(r.stopped).toBe(true);
+    expect(r.summary[0].completed).toBe(0);
+  });
   it("does not award points for empty responses or broken delegation", () => {
     expect(score(task("simple"), {}).score).toBe(0);
     expect(score(task("website"), { tool_calls: [d("Backend", []), d("UI", ["web"])] }).score).toBe(0);
   });
 });
+

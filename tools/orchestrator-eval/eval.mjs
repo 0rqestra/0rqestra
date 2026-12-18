@@ -38,6 +38,8 @@ export const TOOLS = [
   fn("finish", "End with the result.", { status: { type: "string", enum: ["done", "blocked"] }, summary: { type: "string" } }, ["status", "summary"]),
 ];
 
+// Match the Tool Engine's normalization before measuring file-area overlap.
+const cleanArea = (raw) => raw.trim().replace(/\\/g, "/").replace(/^\.\/+/, "").replace(/^\/+|\/+$/g, "").replace(/\/\*+$/, "");
 const overlap = (a, b) => a === b || a === "" || b === "" || a.startsWith(`${b.replace(/\/$/, "")}/`) || b.startsWith(`${a.replace(/\/$/, "")}/`);
 const disjoint = (ds) => ds.every((d, i) => ds.every((e, j) => i >= j || (d.areas ?? []).every((a) => (e.areas ?? []).every((b) => !overlap(a, b)))));
 const says = (ds, re) => ds.some((d) => re.test(`${d.title} ${d.instructions}`));
@@ -65,13 +67,14 @@ export function delegatesOf(message) {
 }
 
 export function score(task, message) {
-  const ds = delegatesOf(message);
+  let ds = delegatesOf(message);
   const calls = message?.tool_calls ?? [];
   const invalid = ds.some((d) => !d || d.broken || !Array.isArray(d.areas) || !d.areas.length ||
-    d.areas.some((a) => typeof a !== "string" || !a.trim()));
+    d.areas.some((a) => typeof a !== "string" || !cleanArea(a) || cleanArea(a).split("/").includes("..")));
   if (invalid || (!calls.length && !String(message?.content ?? "").trim())) {
     return { delegates: ds.length, checks: { valid: 0 }, score: 0, tools: [] };
   }
+  ds = ds.map((d) => ({ ...d, areas: d.areas.map(cleanArea) }));
   const checks = Object.fromEntries(Object.entries(task.checks).map(([k, f]) => [k, f(ds) ? 1 : 0]));
   const values = Object.values(checks);
   return { delegates: ds.length, checks, score: values.reduce((a, b) => a + b, 0) / values.length, tools: (message?.tool_calls ?? []).map((c) => c.function?.name) };
@@ -109,7 +112,7 @@ export async function evaluate({ models, cap, call, log = () => {} }) {
         const outputTokens = r?.usage?.completion_tokens;
         const rawCached = r?.usage?.prompt_tokens_details?.cached_tokens;
         const cachedTokens = Number.isSafeInteger(rawCached) && rawCached >= 0 ? rawCached : 0;
-        if (![micros, inputTokens, outputTokens].every((v) => Number.isSafeInteger(v) && v >= 0) || spent + micros > limit) {
+        if (![micros, inputTokens, outputTokens].every((v) => Number.isSafeInteger(v) && v >= 0) || (rawCached !== undefined && (!Number.isSafeInteger(rawCached) || rawCached < 0 || rawCached > inputTokens)) || spent + micros > limit) {
           throw new Error("Missing or inconsistent settlement");
         }
         spent += micros;
@@ -199,3 +202,4 @@ async function main() {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch((e) => { console.error(e.message); process.exit(1); });
 }
+

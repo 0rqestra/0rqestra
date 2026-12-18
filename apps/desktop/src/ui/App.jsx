@@ -47,6 +47,10 @@ import {colorFor} from './ai-logos.mjs';
 import {flavorOf} from './flavor-ui.mjs';
 import {mergeStatuses} from './add-ai-ui.mjs';
 import {AccountLoading,AccountWelcome} from './AccountWelcome.jsx';
+import {adoptDraft,takeDraft} from './start-draft.mjs';
+// A first message typed on the website before signing in (start-draft.mjs): kept for this tab until the chat shows.
+const sessionStore=()=>{try{return window.sessionStorage;}catch{return null;}};
+adoptDraft(window,sessionStore());
 import {DockerWelcome} from './DockerSetup.jsx';
 import {NewProjectWizard} from './NewProject.jsx';
 import {showDockerStep} from './app-run-ui.mjs';
@@ -329,6 +333,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
     return()=>{clearTimeout(fallback);window.removeEventListener('online',online);};},[]);
   useEffect(()=>{if(teamsView?.status==='signed_in'){setGateOpen(false);setDismissedEnd(false);}},[teamsView?.status]);
   const gate=gateOpen&&teamsView?.status!=='signed_in'?'welcome':gateState({loaded:teamsLoaded,view:teamsView,choice:accountChoice,dismissedEnd,requireAccount:flavor.commercial});
+  useEffect(()=>{if(gate!=='app')return;const draft=takeDraft(sessionStore());if(draft){setInput(v=>v.trim()?v:draft);focusComposer();}},[gate]);
   function continueLocal(){try{localStorage.setItem(ACCOUNT_CHOICE_KEY,'local');}catch{/* the choice lasts this session */}setAccountChoice('local');setGateOpen(false);if(teamsView?.status==='code_sent')window.orqestra?.teams?.cancelCode().then(v=>v?.status&&setTeamsView(v)).catch(()=>{});}
   // Signing out clears the account and Teams; local projects and settings stay.
   async function signOutAccount(){try{const v=await window.orqestra.teams.signOut();setTeamsView(v);}catch{/* signed out locally anyway */}try{localStorage.removeItem(ACCOUNT_CHOICE_KEY);}catch{/* ignore */}setAccountChoice(null);
