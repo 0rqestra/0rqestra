@@ -29,11 +29,13 @@ export function repoNameProblem(name) {
 }
 
 // Step 2's cards. teams: the account status (signed_in, signed_out, unconfigured, …) or null without Teams.
-export function storageChoices({ teams = null } = {}) {
+export function storageChoices({ teams = null, web = false } = {}) {
   const account = teams === 'signed_in' ? null : teams === 'unconfigured' || teams === null ? 'This copy of 0rqestra is not connected to a 0rqestra server.' : 'Sign in to your 0rqestra account first.';
   const canSignIn = teams !== null && teams !== 'unconfigured' && teams !== 'signed_in';
   return [
-    { id: 'local', label: 'This computer', detail: 'A folder on this computer. You can pick any folder, also an existing checkout.', icon: 'folder', available: true, reason: null },
+    web
+      ? { id: 'local', label: 'This browser', detail: 'Kept in this browser only. For a folder on your computer, use the desktop app.', icon: 'folder', available: true, reason: null }
+      : { id: 'local', label: 'This computer', detail: 'A folder on this computer. You can pick any folder, also an existing checkout.', icon: 'folder', available: true, reason: null },
     { id: 'cloud', label: '0rqestra Cloud', detail: 'Stored on the 0rqestra server, so invited friends get the files automatically.', icon: 'upload', available: account === null, reason: account, signIn: canSignIn },
     { id: 'server', label: 'Your own server', detail: 'A workspace server you run (https). Invited friends get the files automatically.', icon: 'tree', available: account === null, reason: account, signIn: canSignIn },
   ];
@@ -47,8 +49,12 @@ export function githubProblem(github) {
   return null;
 }
 
+// In the web app there is no folder and no GitHub CLI: the repository step offers only what works there.
+export const WEB_REPO_NOTE = 'You can add a GitHub repository later from the desktop app: the project’s ⋯ menu → Add repository.';
+
 // Step 3's choices. checkout: the chosen folder's git state ({ git, repo }) or null.
-export function repoChoices({ github = null, storage = 'local', folder = null } = {}) {
+export function repoChoices({ github = null, storage = 'local', folder = null, web = false } = {}) {
+  if (web) return [{ id: 'none', label: 'No repository', detail: WEB_REPO_NOTE, icon: 'close', available: true, reason: null }];
   const gh = githubProblem(github);
   const hasRemote = Boolean(folder?.repo);
   const isRepo = Boolean(folder?.git);
@@ -71,14 +77,14 @@ export function stepProblem(step, s, ctx = {}) {
   if (step === 'name') return s.name.trim() ? null : 'Enter a project name.';
   if (step === 'storage') {
     if (!s.storage) return 'Choose where the files live.';
-    const c = storageChoices(ctx).find((x) => x.id === s.storage);
+    const c = storageChoices({ teams: ctx.teams, web: Boolean(ctx.web) }).find((x) => x.id === s.storage);
     if (!c?.available) return c?.reason || 'That choice is not available.';
     if (s.storage === 'server' && !HTTPS.test(s.endpoint.trim())) return 'Enter your server’s https:// address.';
     return null;
   }
   if (step === 'repo') {
     if (!s.repo) return 'Choose a repository option.';
-    const c = repoChoices({ github: ctx.github ?? null, storage: s.storage || 'local', folder: s.folder }).find((x) => x.id === s.repo);
+    const c = repoChoices({ github: ctx.github ?? null, storage: s.storage || 'local', folder: s.folder, web: Boolean(ctx.web) }).find((x) => x.id === s.repo);
     if (!c?.available) return c?.reason || 'That choice is not available.';
     if (s.repo === 'new-github') {
       if (!s.owner) return 'Choose the account or organization.';
