@@ -1,3 +1,5 @@
+// --console (no SSH) stores the private keys only through gh's standard input and prints only public keys, and
+// --known-hosts stores only a host key line for the right machine.
 // bootstrap-ci.sh stops before any key or machine is touched when a deploy environment can be used by another branch
 // than main, when a production environment has no required reviewer, or when a deploy secret sits at repository level.
 // gh and ssh are stand-ins: gh answers from a state file the way GitHub's API does, and ssh only records that it ran.
@@ -7,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import crypto from "node:crypto";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const SCRIPT = path.join(ROOT, "tools/deploy/bootstrap-ci.sh");
@@ -38,7 +41,11 @@ if (url.endsWith("/deployment-branch-policies")) {
 }
 if (env && jq.includes("protected_branches")) out(e.pb + " " + e.cbp);
 if (env && jq.includes("required_reviewers")) out(e.reviewers);
-if (a[0] === "secret") { fs.appendFileSync(process.env.STUB_LOG, "secret " + a[2] + "\\n"); process.exit(0); }
+if (a[0] === "secret") {
+  const envName = a.includes("--env") ? a[a.indexOf("--env") + 1] : "-";
+  const value = a.includes("--body") ? "body " + a[a.indexOf("--body") + 1] : (/PRIVATE KEY/.test(fs.readFileSync(0, "utf8")) ? "stdin private key" : "stdin other");
+  fs.appendFileSync(process.env.STUB_LOG, "secret " + a[2] + " " + envName + " " + value + "\\n"); process.exit(0);
+}
 process.stderr.write("stub gh: unexpected " + a.join(" ") + "\\n"); process.exit(1);
 `;
 
@@ -49,13 +56,20 @@ describe.skipIf(process.platform === "win32")("bootstrap-ci.sh guards the deploy
     fs.mkdirSync(path.join(box, "bin"));
     fs.writeFileSync(path.join(box, "bin/gh"), GH, { mode: 0o755 });
     fs.writeFileSync(path.join(box, "bin/ssh"), `#!/bin/sh\necho "ssh $*" >> "$STUB_LOG"\nexit 0\n`, { mode: 0o755 });
+    // The real git, except that main is already up to date (no network in the test).
+    const git = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+    fs.writeFileSync(path.join(box, "bin/git"), `#!/bin/sh
+[ "$1" = fetch ] && exit 0
+[ "$1 $2" = "rev-parse origin/main" ] && exec "${git}" rev-parse HEAD
+exec "${git}" "$@"
+`, { mode: 0o755 });
   });
   afterEach(() => fs.rmSync(box, { recursive: true, force: true }));
 
-  const run = (state, mode = "--github") => {
+  const run = (state, mode = "--github", extra = []) => {
     fs.writeFileSync(path.join(box, "state.json"), JSON.stringify({ envs: {}, repoSecrets: [], ...state }));
     fs.writeFileSync(path.join(box, "log"), "");
-    const r = spawnSync("bash", [SCRIPT, ...(mode ? [mode] : [])], {
+    const r = spawnSync("bash", [SCRIPT, ...(mode ? [mode] : []), ...extra], {
       cwd: ROOT, encoding: "utf8",
       env: { ...process.env, PATH: `${path.join(box, "bin")}:${process.env.PATH}`, STUB_STATE: path.join(box, "state.json"), STUB_LOG: path.join(box, "log") },
     });
@@ -104,5 +118,49 @@ describe.skipIf(process.platform === "win32")("bootstrap-ci.sh guards the deploy
     expect(r.code).toBe(1);
     expect(r.out).toContain("WORKER_DEPLOY_KEY is a repository secret");
     expect(r.log).toBe("");
+  });
+
+  const hasKeygen = spawnSync("sh", ["-c", "command -v ssh-keygen"]).status === 0;
+  it.skipIf(!hasKeygen)("--console: private keys only through gh's standard input, only public keys on screen, no SSH", () => {
+    const r = run({ envs: { "web-staging": main(), "web-production": main(), "worker-production": main(), "supabase-commercial": main() } }, "--console");
+    expect(r.code, r.out).toBe(0);
+    expect(r.log).not.toContain("ssh ");
+    expect(r.log).toContain("secret WEB_DEPLOY_KEY web-staging stdin private key");
+    expect(r.log).toContain("secret WEB_DEPLOY_KEY web-production stdin private key");
+    expect(r.log).toContain("secret WORKER_DEPLOY_KEY worker-production stdin private key");
+    expect(r.out).not.toMatch(/PRIVATE KEY|BEGIN OPENSSH/);
+    const sum = crypto.createHash("sha256").update(fs.readFileSync(path.join(ROOT, "tools/deploy/console-bootstrap.sh"))).digest("hex");
+    expect(r.out).toContain(`echo '${sum}  /root/orq-bootstrap.sh' | sha256sum -c`);
+    expect(r.out).toMatch(/orq-bootstrap\.sh [0-9a-f]{40} worker 'ssh-ed25519 \S+ orqestra-worker-deploy'$/m);
+    expect(r.out).toMatch(/orq-bootstrap\.sh [0-9a-f]{40} web 'ssh-ed25519 \S+ orqestra-web-staging-deploy' 'ssh-ed25519 \S+ orqestra-web-production-deploy'$/m);
+  });
+
+  it.skipIf(!hasKeygen)("--console web leaves the worker's key alone", () => {
+    const r = run({ envs: { "web-staging": main(), "web-production": main(), "worker-production": main(), "supabase-commercial": main() } }, "--console", ["web"]);
+    expect(r.code, r.out).toBe(0);
+    expect(r.log).toBe("secret WEB_DEPLOY_KEY web-staging stdin private key\nsecret WEB_DEPLOY_KEY web-production stdin private key\n");
+    expect(r.out).not.toMatch(/PRIVATE KEY| worker 'ssh-ed25519/);
+    expect(r.out).toMatch(/ web 'ssh-ed25519 \S+ orqestra-web-staging-deploy' 'ssh-ed25519 \S+ orqestra-web-production-deploy'$/m);
+  });
+
+  it("--console stops before any key when a deploy secret is a repository secret", () => {
+    const r = run({ repoSecrets: ["WEB_DEPLOY_KEY"] }, "--console");
+    expect(r.code).toBe(1);
+    expect(r.log).toBe("");
+  });
+
+  const hostLine = (ip) => `${ip} ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI${"x".repeat(43)}`;
+  it("--known-hosts stores the web line in both web environments", () => {
+    const r = run({}, "--known-hosts", ["web", hostLine("201.79.3.175")]);
+    expect(r.code, r.out).toBe(0);
+    expect(r.log).toBe(`secret WEB_KNOWN_HOSTS web-staging body ${hostLine("201.79.3.175")}\nsecret WEB_KNOWN_HOSTS web-production body ${hostLine("201.79.3.175")}\n`);
+  });
+
+  it("--known-hosts refuses another machine's line, a private key or a missing role", () => {
+    for (const extra of [["worker", hostLine("201.79.3.175")], ["web", "-----BEGIN OPENSSH PRIVATE KEY-----"], ["both", hostLine("201.79.3.175")]]) {
+      const r = run({}, "--known-hosts", extra);
+      expect(r.code).toBe(1);
+      expect(r.log).toBe("");
+    }
   });
 });

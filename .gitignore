@@ -6,6 +6,10 @@ Thumbs.db
 .vscode/
 .idea/
 
+# Personal agent settings (the shared ones are .claude/settings.json and AGENTS.md)
+.claude/settings.local.json
+CLAUDE.local.md
+
 # Dependencies and build output
 node_modules/
 dist/

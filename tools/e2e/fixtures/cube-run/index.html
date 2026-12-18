@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cube Run 3D</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#0b1020;color:#fff;font:14px system-ui,sans-serif}
+  canvas{display:block;width:100%;height:100%}
+  #hud{pointer-events:none;position:fixed;left:12px;bottom:12px;background:#0008;padding:8px 10px;border-radius:8px;white-space:pre}
+  #cross{pointer-events:none;position:fixed;left:50%;top:50%;width:10px;height:10px;margin:-5px 0 0 -5px;border:2px solid #fff8;border-radius:50%}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="cross"></div>
+<div id="hud">Click to play · WASD move · Space jump · Shift run · Esc releases the mouse</div>
+<script>
+// A small first-person 3D game in plain WebGL: a field of cubes, mouse look with the pointer lock,
+// WASD to walk, Space to jump and Shift to run. window.__game exposes its state for tests.
+const canvas = document.getElementById('c');
+const hud = document.getElementById('hud');
+const gl = canvas.getContext('webgl');
+const game = window.__game = { startedAt: Date.now(), frames: 0, yaw: 0, pitch: 0, x: 0, y: 1.6, z: 6, vy: 0,
+  keys: {}, locked: false, mouseMoves: 0, jumps: 0, running: false };
+
+const vs = `attribute vec3 p; attribute vec3 n; uniform mat4 m; uniform mat4 vp; varying float l;
+  void main(){ gl_Position = vp * m * vec4(p,1.0); l = 0.45 + 0.55*max(dot(normalize(mat3(m)*n), normalize(vec3(0.4,1.0,0.3))),0.0); }`;
+const fs = `precision mediump float; uniform vec3 c; varying float l; void main(){ gl_FragColor = vec4(c*l,1.0); }`;
+const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); return o; };
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(prog); gl.useProgram(prog);
+
+// A unit cube with normals.
+const faces = [[0,0,1],[0,0,-1],[1,0,0],[-1,0,0],[0,1,0],[0,-1,0]];
+const verts = [];
+for (const [nx, ny, nz] of faces) {
+  const u = ny ? [1,0,0] : [0,1,0];
+  const v = [ny*u[2]-nz*u[1], nz*u[0]-nx*u[2], nx*u[1]-ny*u[0]];
+  const corner = (a, b) => [nx*.5 + u[0]*a + v[0]*b, ny*.5 + u[1]*a + v[1]*b, nz*.5 + u[2]*a + v[2]*b, nx, ny, nz];
+  for (const [a, b] of [[-.5,-.5],[.5,-.5],[.5,.5],[-.5,-.5],[.5,.5],[-.5,.5]]) verts.push(...corner(a, b));
+}
+const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
+const ap = gl.getAttribLocation(prog, 'p'), an = gl.getAttribLocation(prog, 'n');
+gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 3, gl.FLOAT, false, 24, 0);
+gl.enableVertexAttribArray(an); gl.vertexAttribPointer(an, 3, gl.FLOAT, false, 24, 12);
+const um = gl.getUniformLocation(prog, 'm'), uvp = gl.getUniformLocation(prog, 'vp'), uc = gl.getUniformLocation(prog, 'c');
+gl.enable(gl.DEPTH_TEST);
+
+const mul = (a, b) => { const o = new Array(16).fill(0); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) o[j*4+i] += a[k*4+i] * b[j*4+k]; return o; };
+const persp = (f, asp, n, fa) => { const t = 1 / Math.tan(f / 2); return [t/asp,0,0,0, 0,t,0,0, 0,0,(fa+n)/(n-fa),-1, 0,0,2*fa*n/(n-fa),0]; };
+const model = (x, y, z, sx, sy, sz) => [sx,0,0,0, 0,sy,0,0, 0,0,sz,0, x,y,z,1];
+const view = () => {
+  const cy = Math.cos(game.yaw), sy = Math.sin(game.yaw), cp = Math.cos(game.pitch), sp = Math.sin(game.pitch);
+  const rx = [1,0,0,0, 0,cp,sp,0, 0,-sp,cp,0, 0,0,0,1];
+  const ry = [cy,0,-sy,0, 0,1,0,0, sy,0,cy,0, 0,0,0,1];
+  const tr = [1,0,0,0, 0,1,0,0, 0,0,1,0, -game.x,-game.y,-game.z,1];
+  return mul(rx, mul(ry, tr));
+};
+const cubes = [];
+for (let i = -6; i <= 6; i++) for (let j = -6; j <= 6; j++) if ((i * 7 + j * 3) % 4 === 0 && (i || j)) cubes.push([i * 3, (Math.abs(i * j) % 3) * .5 + .5, j * 3, [(i + 7) / 14, .5, (j + 7) / 14]]);
+
+// Controls.
+canvas.addEventListener('click', () => { if (!document.pointerLockElement) canvas.requestPointerLock(); });
+document.addEventListener('pointerlockchange', () => { game.locked = document.pointerLockElement === canvas; });
+document.addEventListener('mousemove', (e) => {
+  if (!game.locked) return;
+  game.mouseMoves++;
+  game.yaw += e.movementX * 0.0025;
+  game.pitch = Math.max(-1.4, Math.min(1.4, game.pitch + e.movementY * 0.0025));
+});
+document.addEventListener('keydown', (e) => {
+  game.keys[e.code] = true;
+  if (e.code === 'Space') { e.preventDefault(); if (game.y <= 1.6001) { game.vy = 5; game.jumps++; } }
+});
+document.addEventListener('keyup', (e) => { game.keys[e.code] = false; });
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  game.frames++;
+  const w = canvas.clientWidth * devicePixelRatio, h = canvas.clientHeight * devicePixelRatio;
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  game.running = Boolean(game.keys.ShiftLeft || game.keys.ShiftRight);
+  const speed = (game.running ? 9 : 4) * dt;
+  const f = (game.keys.KeyW ? 1 : 0) - (game.keys.KeyS ? 1 : 0), s = (game.keys.KeyD ? 1 : 0) - (game.keys.KeyA ? 1 : 0);
+  game.x += (Math.sin(game.yaw) * f + Math.cos(game.yaw) * s) * speed;
+  game.z += (-Math.cos(game.yaw) * f + Math.sin(game.yaw) * s) * speed;
+  game.vy -= 12 * dt; game.y = Math.max(1.6, game.y + game.vy * dt); if (game.y === 1.6) game.vy = Math.max(0, game.vy);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(.45, .65, .9, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.uniformMatrix4fv(uvp, false, mul(persp(1.1, canvas.width / Math.max(1, canvas.height), .1, 200), view()));
+  gl.uniformMatrix4fv(um, false, model(0, -.05, 0, 60, .1, 60)); gl.uniform3fv(uc, [.25, .55, .3]); gl.drawArrays(gl.TRIANGLES, 0, 36);
+  for (const [x, y, z, c] of cubes) { gl.uniformMatrix4fv(um, false, model(x, y, z, 1, y * 2, 1)); gl.uniform3fv(uc, c); gl.drawArrays(gl.TRIANGLES, 0, 36); }
+  hud.textContent = `${game.locked ? 'Mouse captured · Esc releases it' : 'Click to play'} · WASD move · Space jump · Shift run\nx ${game.x.toFixed(1)}  z ${game.z.toFixed(1)}  yaw ${game.yaw.toFixed(2)}  pitch ${game.pitch.toFixed(2)}${game.running ? '  RUN' : ''}`;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

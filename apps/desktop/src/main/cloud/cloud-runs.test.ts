@@ -40,6 +40,14 @@ describe("cloud runs in the app", () => {
     await expect(runs.start({ projectId: "p1", goal: "g", budgetMicros: 6_000_000 })).rejects.toThrow();
   });
 
+  it("says in words why the cloud refused to start, e.g. when it is switched off", async () => {
+    const refusing = (message: string): CloudBackend => ({ ...fakeBackend({}), rpc: async () => { throw new Error(message); } });
+    await expect(new CloudRuns(refusing("cloud_off")).start({ projectId: "p1", goal: "g", budgetMicros: 1 })).rejects.toThrow(/switched off right now.*cloud previews are not available/);
+    await expect(new CloudRuns(refusing("cloud_testers_only")).start({ projectId: "p1", goal: "g", budgetMicros: 1 })).rejects.toThrow(/private beta's testers/);
+    // Anything else keeps its own message.
+    await expect(new CloudRuns(refusing("Could not reach the Teams server.")).start({ projectId: "p1", goal: "g", budgetMicros: 1 })).rejects.toThrow("Could not reach the Teams server.");
+  });
+
   it("reads the run, its events, open questions and costs", async () => {
     const runs = new CloudRuns(fakeBackend({
       cloud_runs: [ROW],

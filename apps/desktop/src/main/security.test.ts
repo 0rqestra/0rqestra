@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   isDevToolsShortcut,
+  previewPermission,
   nextZoom,
   zoomShortcut,
   isSameFileUrl,
@@ -144,5 +145,28 @@ describe("zoom shortcuts", () => {
     expect(nextZoom(3, "in")).toBe(3);
     expect(nextZoom(-3, "out")).toBe(-3);
     expect(nextZoom(2, "reset")).toBe(0);
+  });
+});
+
+describe("previewPermission", () => {
+  const renderer = "file:///opt/Orqestra/resources/app/dist/renderer/index.html";
+  const isRenderer = (url: string) => url === renderer;
+  it("lets a preview page lock the pointer, and nothing else", () => {
+    expect(previewPermission("pointerLock", "orqestra-preview://p-abc/index.html?v=3", isRenderer)).toBe(true);
+    expect(previewPermission("fullscreen", "orqestra-preview://p-abc/index.html", isRenderer)).toBe(false);
+    for (const p of ["media", "geolocation", "notifications", "clipboard-read", "openExternal", "hid", "usb"]) {
+      expect(previewPermission(p, "orqestra-preview://p-abc/", isRenderer)).toBe(false);
+    }
+  });
+  it("lets only the app's own page go fullscreen", () => {
+    expect(previewPermission("fullscreen", renderer, isRenderer)).toBe(true);
+    expect(previewPermission("fullscreen", "file:///tmp/other.html", isRenderer)).toBe(false);
+    expect(previewPermission("pointerLock", renderer, isRenderer)).toBe(false);
+  });
+  it("refuses web pages, local servers and missing or broken addresses", () => {
+    for (const url of ["https://example.com/", "http://localhost:5173/", "", "not a url", undefined]) {
+      expect(previewPermission("pointerLock", url, isRenderer)).toBe(false);
+      expect(previewPermission("fullscreen", url, isRenderer)).toBe(false);
+    }
   });
 });

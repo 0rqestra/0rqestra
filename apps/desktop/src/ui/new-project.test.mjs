@@ -40,6 +40,15 @@ describe('wizard steps', () => {
     expect(storageChoices({ teams: 'signed_in' }).every((c) => c.available)).toBe(true);
   });
 
+  it('keeps the web storage choice while using the customer-facing cloud name', () => {
+    const web = storageChoices({ teams: 'signed_in', web: true });
+    const desktop = storageChoices({ teams: 'signed_in' });
+    expect(web[0].label).toBe('This browser');
+    expect(desktop[0].label).toBe('This computer');
+    expect(web[1].label).toBe('Orqestra Cloud');
+    expect(desktop[1].label).toBe('Orqestra Cloud');
+  });
+
   it('moves between cards with the arrow keys, skipping unavailable ones', () => {
     const cards = storageChoices({ teams: 'signed_out' });
     expect(moveChoice(cards, 'local', 'ArrowDown')).toBe('local');
@@ -132,3 +141,4 @@ describe('creating', () => {
     expect(runOutcome(run)).toMatch(/without: Create github.com\/a\/b, First commit and push\. Add a repository later/);
   });
 });
+

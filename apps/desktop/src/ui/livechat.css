@@ -1442,3 +1442,15 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .wizard-folder .button{flex:0 0 auto;width:auto}
 /* Web search card: what would be sent, quoted on its own line. */
 .web-search-sends{display:flex;flex-direction:column;gap:4px}.web-search-sends q{display:block;padding:6px 9px;border-radius:8px;background:var(--shell-hover);color:var(--shell-text);font-size:12.5px;overflow-wrap:anywhere;max-height:72px;overflow:auto}.web-search-sends q::before,.web-search-sends q::after{content:none}
+
+/* Fullscreen preview for games (Preview.jsx): the same panel fills the window, or the screen where the Fullscreen
+   API is allowed, so the frame (and the game in it) keeps running. Chat, sidebar and team tree are out of view. */
+.preview-panel.preview-fullscreen{position:fixed;inset:0;z-index:2147483000;width:auto;height:auto;max-width:none;margin:0;border:0;border-radius:0;background:#000}
+.preview-panel.preview-fullscreen:fullscreen{width:100vw;height:100vh}
+.preview-fullscreen>.panel-header,.preview-fullscreen>.preview-address,.preview-fullscreen>.tree-footer,.preview-fullscreen>.app-log,.preview-fullscreen>.preview-problems,.preview-fullscreen>.preview-edit{display:none}
+.preview-fullscreen>.preview-stage{flex:1;margin:0;padding:0;background:#000}
+.preview-fullscreen .preview-frame{width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;border:0!important;border-radius:0!important;box-shadow:none!important}
+.preview-game-bar{position:absolute;top:10px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:6px 8px 6px 14px;border-radius:999px;background:#000000b3;color:#fff;font-size:12px;opacity:.85;transition:opacity .4s}
+.preview-game-bar:hover{opacity:1}
+.preview-game-bar.is-locked{opacity:0;pointer-events:none}
+.preview-game-bar .preview-select{color:#fff;border-color:#ffffff40;background:transparent}

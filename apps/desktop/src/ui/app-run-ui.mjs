@@ -84,3 +84,19 @@ export function showBody(text, type) {
   }
   return text;
 }
+
+// Games in the preview. The page's own script (main/preview/picker.ts) reports Escape and the pointer lock; only
+// these two messages are read, with a plain true or false.
+export function readGameMessage(data) {
+  if (!data || typeof data !== 'object' || typeof data.locked !== 'boolean') return null;
+  if (data.type === 'orqestra-escape') return { kind: 'escape', locked: data.locked };
+  if (data.type === 'orqestra-pointer-lock') return { kind: 'lock', locked: data.locked };
+  return null;
+}
+
+// What Escape does: a captured mouse is released first (the page does that itself); with the mouse free, Escape
+// leaves fullscreen. Outside fullscreen it belongs to the page.
+export function gameEscape({ full, locked }) {
+  if (locked) return 'release';
+  return full ? 'leave' : null;
+}

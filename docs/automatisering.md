@@ -1,8 +1,13 @@
 # Driftsättning via GitHub Actions
 
-Målet är att Philip så sällan som möjligt ska behöva använda PowerShell och SSH för hand. Status 17 dec 2026: verktygen
-är klara och provade lokalt, men **inte installerade på servrarna**. Det första steget kräver en enda körning från
-Philips dator.
+Målet är att Philip så sällan som möjligt ska behöva använda PowerShell och SSH för hand. Status 18 dec 2026: engångssteget
+är gjort på båda servrarna via DigitalOceans konsol ([demo-installation.md](demo-installation.md), "Konsolvägen").
+- **Webben:** staging driftsätts automatiskt vid push till main. Den första lyckade körningen är
+  [50290483046](https://github.com/SEASTICK/0rqestra/actions/runs/50290483046). Produktion har inte driftsatts via Actions än.
+- **`billing`:** driftsatt via `supabase-functions.yml`.
+- **Workern:** har sin nyckel, men ingen driftsättning har körts. Den väntar på `worker.env`.
+
+Aktuellt läge finns i [driftsattning-logg.md](driftsattning-logg.md).
 
 ## Vad som går automatiskt efter engångssteget
 
@@ -37,7 +42,7 @@ Skriptet stoppar innan någon nyckel skapas eller någon server rörs om:
 - en produktionsmiljö saknar granskare;
 - en driftsättningshemlighet ligger på repo-nivå, där alla grenar kan läsa den.
 
-Det är provat med `tools/deploy/bootstrap-ci.test.mjs` (6/6). `bash tools/deploy/bootstrap-ci.sh --github` gör bara GitHub-delen.
+Det är provat med `tools/deploy/bootstrap-ci.test.mjs` (11/11). `bash tools/deploy/bootstrap-ci.sh --github` gör bara GitHub-delen. Utan SSH används `--console` och `--known-hosts`, se [demo-installation.md](demo-installation.md), "Konsolvägen".
 Inget visas på skärmen eller i chatten. En lokal Claude Code kan köra skriptet åt Philip.
 
 Skriptet sätter Philip som obligatorisk granskare för `web-production`, `worker-production` och `supabase-commercial`.

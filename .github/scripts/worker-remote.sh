@@ -10,7 +10,9 @@ case "$action" in deploy|rollback|status|verify) ;; *) echo "unknown action $act
 umask 077
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT
-printf '%s\n' "$KEY" > "$dir/key"
+# shellcheck source=deploy-key.sh
+. "$(dirname "$0")/deploy-key.sh"
+write_key "$dir/key"
 printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
 opts=(-i "$dir/key" -o IdentitiesOnly=yes -o UserKnownHostsFile="$dir/known_hosts" -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=20)
 if [ "$action" = deploy ]; then

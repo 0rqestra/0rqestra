@@ -130,6 +130,24 @@ function costView(raw: unknown): CloudCost | null {
   return { ai: num(c.ai_micros), cpu: num(c.cpu_micros), memory: num(c.memory_micros), storage: num(c.storage_micros), network: num(c.network_micros), total: num(c.total_micros) };
 }
 
+// What cloud_run_start refuses with (supabase/migrations, cloud_runs and cloud_production), in words a person can act on.
+// Anything else keeps the server's own message.
+export const START_REFUSALS: Record<string, string> = {
+  cloud_off: "The cloud is switched off right now, so cloud work and cloud previews are not available. Try again later, or run it on the desktop app.",
+  cloud_testers_only: "Cloud work is open only to the private beta's testers for now.",
+  cloud_busy: "You already have cloud work running. Wait until it is done, or stop it.",
+  cloud_project_busy: "This project already has cloud work running. Wait until it is done, or stop it.",
+  cloud_daily_limit: "You have reached today's limit for cloud work. Try again tomorrow.",
+  cloud_budget_over_balance: "The run's budget is more than your remaining credits.",
+  unknown_project: "This project is not in your account yet. Wait until it has synced, then try again.",
+};
+
+export function startRefusal(error: unknown): Error {
+  const raw = error instanceof Error ? error.message : String(error);
+  const known = START_REFUSALS[raw.trim()];
+  return known ? new Error(known) : error instanceof Error ? error : new Error(raw);
+}
+
 export class CloudRuns {
   constructor(private readonly backend: CloudBackend) {}
 
@@ -142,7 +160,12 @@ export class CloudRuns {
     if (!Number.isInteger(budget) || budget < 1 || budget > 5_000_000) throw new Error("The run's budget must be between $0.000001 and $5.");
     const preapproved = Array.isArray(input.preapproved) ? input.preapproved.filter((k): k is string => typeof k === "string" && PREAPPROVED.includes(k)) : [];
     const repo = typeof input.repoUrl === "string" && /^https:\/\/github\.com\/[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(input.repoUrl) ? input.repoUrl : null;
-    const id = await this.backend.rpc("cloud_run_start", { p_project: input.projectId, p_goal: goal, p_budget_micros: budget, p_preapproved: preapproved, p_repo: repo, p_limits: {} });
+    let id: unknown;
+    try {
+      id = await this.backend.rpc("cloud_run_start", { p_project: input.projectId, p_goal: goal, p_budget_micros: budget, p_preapproved: preapproved, p_repo: repo, p_limits: {} });
+    } catch (error) {
+      throw startRefusal(error);
+    }
     return cloudRunId(id);
   }
 

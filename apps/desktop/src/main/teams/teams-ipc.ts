@@ -422,9 +422,9 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     guard(event);
     return service.register(email, username, password, confirm);
   });
-  ipcMain.handle("teams:sign-in", (event, email: unknown, password: unknown) => {
+  ipcMain.handle("teams:sign-in", (event, email: unknown, password: unknown, options: unknown) => {
     guard(event);
-    return service.signInWithPassword(email, password);
+    return service.signInWithPassword(email, password, { keep: (options as { keep?: unknown } | null)?.keep !== false });
   });
   ipcMain.handle("teams:reset-password", (event, email: unknown) => {
     guard(event);
