@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { WorkAreas } from "./areas";
-import { score, TASKS } from "../../../../../tools/orchestrator-eval/eval.mjs";
+import { evaluate, score, TASKS } from "../../../../../tools/orchestrator-eval/eval.mjs";
 
 const task = (id) => TASKS.find((t) => t.id === id);
 const plan = (...areas) => ({
@@ -24,4 +24,22 @@ describe("evaluator and runtime agree on overlapping areas", () => {
     expect(score(task("website"), plan("/", "server")).score).toBe(0);
     expect(score(task("replan"), plan("./web/pages")).checks.keepsDone).toBe(0);
   });
+});
+
+// The evaluator shares the gateway contract used by the desktop tool engine. A computed charge
+// alone is not a settlement receipt: verify that it cannot produce a completed comparison.
+it("stops a model comparison on a gateway reply without a settlement balance", async () => {
+  let calls = 0;
+  const result = await evaluate({
+    models: [{ id: "fake", input: 1, output: 2 }],
+    cap: 1,
+    call: async () => {
+      calls += 1;
+      return { usage: { prompt_tokens: 100, completion_tokens: 20 }, orqestra: { charged_micros: 321 },
+        choices: [{ message: { content: "Plan" } }] };
+    },
+  });
+  expect(calls).toBe(1);
+  expect(result.stopped).toBe(true);
+  expect(result.summary[0].completed).toBe(0);
 });

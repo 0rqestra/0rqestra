@@ -26,7 +26,7 @@ describe("lead model evaluation (planning step only)", () => {
     await expect(evaluate({ models: [], cap: MAX_CAP + 1, call: async () => ({}) })).rejects.toThrow(/at most/);
     const models = CANDIDATES.map((id) => ({ id, input: 8, output: 40 }));
     let calls = 0;
-    const r = await evaluate({ models, cap: 0.5, call: async () => { calls += 1; return { orqestra: { charged_micros: 56000 }, usage: { prompt_tokens: 2000, completion_tokens: 1000 }, choices: [{ message: { tool_calls: [] } }] }; } });
+    const r = await evaluate({ models, cap: 0.5, call: async () => { calls += 1; return { orqestra: { charged_micros: 56000, balance_micros: 1000000 }, usage: { prompt_tokens: 2000, completion_tokens: 1000 }, choices: [{ message: { tool_calls: [] } }] }; } });
     expect(r.spentUsd).toBeLessThanOrEqual(0.5);
     expect(r.rows.filter((x) => x.skipped === "cap").length).toBeGreaterThan(0);
     expect(calls).toBe(r.rows.filter((x) => !x.skipped).length);
@@ -36,7 +36,7 @@ describe("lead model evaluation (planning step only)", () => {
 
 describe("gateway accounting and paired comparisons", () => {
   const model = { id: "fake", input: 1, output: 2 };
-  const reply = { usage: { prompt_tokens: 100, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 40 } }, orqestra: { charged_micros: 321 },
+  const reply = { usage: { prompt_tokens: 100, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 40 } }, orqestra: { charged_micros: 321, balance_micros: 1000000 },
     choices: [{ message: { content: "Plan" } }] };
   it("uses a single server cap and settled micros for all models", async () => {
     const ids = new Set();
@@ -56,7 +56,7 @@ describe("gateway accounting and paired comparisons", () => {
   it("stops on an ambiguous charge, excluding unmatched tasks from comparisons", async () => {
     let calls = 0;
     const r = await evaluate({ models: [model, { ...model, id: "other" }], cap: 1,
-      call: async () => ++calls === 1 ? reply : { ...reply, orqestra: {} } });
+      call: async () => ++calls === 1 ? reply : { ...reply, orqestra: { charged_micros: 321 } } });
     expect(calls).toBe(2);
     expect(r.stopped).toBe(true);
     expect(r.summary[0].tasks).toBe(0);

@@ -108,11 +108,14 @@ export async function evaluate({ models, cap, call, log = () => {} }) {
         const r = await call(model.id, { model: model.id, messages, tools: TOOLS, max_tokens: MAX_OUTPUT, stream: false,
           metadata: { run_id: runId, run_budget_micros: limit, task: task.id } });
         const micros = r?.orqestra?.charged_micros;
+        // Gateway may return the calculated charge even after its settlement RPC fails.
+        // balance_micros is supplied only by the successful settlement response.
+        const balance = r?.orqestra?.balance_micros;
         const inputTokens = r?.usage?.prompt_tokens;
         const outputTokens = r?.usage?.completion_tokens;
         const rawCached = r?.usage?.prompt_tokens_details?.cached_tokens;
         const cachedTokens = Number.isSafeInteger(rawCached) && rawCached >= 0 ? rawCached : 0;
-        if (![micros, inputTokens, outputTokens].every((v) => Number.isSafeInteger(v) && v >= 0) || (rawCached !== undefined && (!Number.isSafeInteger(rawCached) || rawCached < 0 || rawCached > inputTokens)) || spent + micros > limit) {
+        if (![micros, balance, inputTokens, outputTokens].every((v) => Number.isSafeInteger(v) && v >= 0) || (rawCached !== undefined && (!Number.isSafeInteger(rawCached) || rawCached < 0 || rawCached > inputTokens)) || spent + micros > limit) {
           throw new Error("Missing or inconsistent settlement");
         }
         spent += micros;
@@ -166,7 +169,7 @@ async function main() {
   let models, call;
   if (process.argv.includes("--fake")) {
     models = wanted.map((id) => ({ id, input: 5, output: 25 }));
-    call = async () => ({ orqestra: { charged_micros: 15000 }, usage: { prompt_tokens: 1500, completion_tokens: 300 }, choices: [{ message: { content: "", tool_calls: [] } }] });
+    call = async () => ({ orqestra: { charged_micros: 15000, balance_micros: 1000000 }, usage: { prompt_tokens: 1500, completion_tokens: 300 }, choices: [{ message: { content: "", tool_calls: [] } }] });
   } else {
     const email = process.env.ORQESTRA_EVAL_EMAIL;
     if (!email) throw new Error("Set ORQESTRA_EVAL_EMAIL to the account that pays (its Orqestra AI credits are used).");
