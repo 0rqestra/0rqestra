@@ -192,6 +192,30 @@ export function UsernameForm({ api, view, onView, onSignOut }) {
 }
 
 // The full-window first-launch screen.
+// "Continue with Google": shown only where the server says it is set up (view.signInWith). The window goes to Google
+// and comes back to the app, which finishes the sign-in (main/teams/oauth.ts).
+function GoogleButton({ api }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const go = async () => {
+    setPending(true);
+    setError('');
+    try {
+      const { url } = await api.oauthStart('google');
+      window.location.assign(url);
+    } catch (e) {
+      setError(cleanError(e) || 'Sign-in with Google is not available.');
+      setPending(false);
+    }
+  };
+  return (
+    <div className="account-oauth">
+      <button className="button account-google" type="button" disabled={pending} onClick={go}>{pending ? 'Opening Google…' : 'Continue with Google'}</button>
+      {error && <p className="account-error" role="alert">{error}</p>}
+    </div>
+  );
+}
+
 export function AccountWelcome({ api, view, onView, onContinueLocal, onDismissEnded, onSignOut }) {
   if (view?.status === 'signed_in' && view.needsPassword) {
     return (
@@ -225,6 +249,7 @@ function WelcomeCard({ api, view, onView, onContinueLocal, onDismissEnded }) {
         <div className="account-brand"><img src="logo.png" alt="" width="56" height="56"/><span>Orqestra</span></div>
         {view?.sessionEnded && <p className="account-notice" role="status">{view.sessionEnded}</p>}
         {view?.serverProblem && <p className="account-error" role="alert">{view.serverProblem}</p>}
+        {view?.oauthProblem && <p className="account-error" role="alert">{view.oauthProblem}</p>}
         {!showForms ? (
           <>
             <h1>One conversation. A whole team.</h1>
@@ -233,6 +258,7 @@ function WelcomeCard({ api, view, onView, onContinueLocal, onDismissEnded }) {
               <button className="button primary-button" type="button" onClick={() => setStep('register')}>Create account</button>
               <button className="button" type="button" onClick={() => setStep('sign_in')}>Sign in</button>
             </div>
+            {view?.signInWith?.includes('google') && <GoogleButton api={api}/>}
           </>
         ) : (
           <AccountForms api={api} view={view} onView={onView} initialStep={step === 'register' ? 'register' : 'sign_in'} onBack={view?.status === 'code_sent' ? null : () => setStep('welcome')}/>

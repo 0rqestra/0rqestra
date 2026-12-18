@@ -14,6 +14,8 @@ export interface WebConfig {
   supabaseUrl: string;
   publishableKey: string;
   version?: string;
+  // Sign-in with Google is set up for this site (server.mjs, ORQESTRA_GOOGLE_SIGN_IN=1).
+  googleSignIn?: boolean;
 }
 
 export const config: WebConfig | null = (() => {

@@ -1,3 +1,4 @@
+import { authorizeUrl, challengeOf, isOAuthProvider, newVerifier, OAUTH_TTL_MS, type OAuthProvider, type OAuthReturn, type OAuthWiring } from "./oauth";
 import { publicMemberTree } from "./multiplayer/public-member-tree";
 import crypto from "node:crypto";
 import type { BackupInfo, HistoryEntry } from "../workspace/workspace-sync";
@@ -171,6 +172,9 @@ export interface TeamsView {
   rememberSession: boolean;
   // Signed in with a password reset code: the account chooses its new password before going on.
   needsPassword: boolean;
+  // Other accounts the person may sign in with (["google"] when set up), and why the last such sign-in did not finish.
+  signInWith: OAuthProvider[];
+  oauthProblem: string | null;
   teams: TeamView[];
   // Set when the last load failed (for example offline); the previous teams are kept.
   loadProblem: string | null;
@@ -395,6 +399,8 @@ function sameFolder(a: string, b: string, caseInsensitive: boolean): boolean {
 
 export interface TeamsDeps {
   config: () => ConfigResult;
+  // Sign-in with Google (oauth.ts), where it is set up; absent: only email and password.
+  oauth?: OAuthWiring;
   fetch: FetchLike;
   sessions: SessionStore;
   links: LinkStore;
@@ -452,6 +458,7 @@ export class TeamsService {
   // computer was kept, so it stays kept.
   private keepSignedIn = true;
   private needsPassword = false;
+  private oauthProblem: string | null = null;
   private username: string | null = null;
   private profileLoaded = false;
   private friends: FriendView[] = [];
@@ -548,6 +555,8 @@ export class TeamsService {
       sessionEnded: this.session ? null : this.sessionEnded,
       rememberSession: this.deps.sessions.canPersist(),
       needsPassword: status === "signed_in" && this.needsPassword,
+      signInWith: config && this.deps.oauth ? [...this.deps.oauth.providers] : [],
+      oauthProblem: status === "signed_in" ? null : this.oauthProblem,
       teams: status === "signed_in" ? this.teams : [],
       loadProblem: status === "signed_in" ? this.loadProblem : null,
       presence: status === "signed_in" ? this.presence : {},
@@ -1144,6 +1153,43 @@ export class TeamsService {
     // "Confirm email" off on the server: the account is signed in at once (kept, as before).
     if (session) return this.signedIn(session, username, true);
     return this.codeSent(email, "register", username);
+  }
+
+  // Sign-in with Google, step 1: where to send the window. The verifier stays in this window (oauth.ts).
+  async startOAuth(provider: unknown): Promise<{ url: string }> {
+    const oauth = this.deps.oauth;
+    const c = this.deps.config();
+    if (!oauth || !c.ok || !isOAuthProvider(provider) || !oauth.providers.includes(provider)) throw new Error("Sign-in with Google is not available here. Sign in with your email instead.");
+    const verifier = newVerifier();
+    oauth.store.save({ verifier, at: this.now() });
+    this.oauthProblem = null;
+    return { url: authorizeUrl(c.config.url, provider, oauth.redirectTo(), await challengeOf(verifier)) };
+  }
+
+  // Step 2, when the window comes back: the code is exchanged only with the verifier this window kept, within
+  // OAUTH_TTL_MS. Google confirmed the address itself, so no email code follows (unlike a password). A new account
+  // then chooses its username, as after registering.
+  async finishOAuth(back: OAuthReturn): Promise<TeamsView> {
+    const pending = this.deps.oauth?.store.take() ?? null;
+    if ("error" in back) {
+      this.oauthProblem = /denied|cancel/i.test(back.error) ? "Sign-in with Google was cancelled. Nothing changed." : "Google sign-in did not finish. Try again, or sign in with your email.";
+      return this.changed();
+    }
+    if (!pending || this.now() - pending.at > OAUTH_TTL_MS || pending.at > this.now() + 60_000) {
+      this.oauthProblem = "That Google sign-in was not started in this window, or it took too long. Try again.";
+      return this.changed();
+    }
+    let session: AuthSession;
+    try {
+      session = await this.api().exchangeCode(back.code, pending.verifier);
+      this.serverProblem = null;
+    } catch (error) {
+      this.noteNetwork(error);
+      this.oauthProblem = "Google sign-in did not finish. Try again, or sign in with your email.";
+      return this.changed();
+    }
+    this.oauthProblem = null;
+    return this.signedIn(session, null, true);
   }
 
   // Signs in with email and password, then asks for an email code as well. The password's own
