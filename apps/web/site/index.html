@@ -9,38 +9,39 @@
 <link rel="stylesheet" href="site.css">
 <script src="/app/config.js"></script>
 <script type="module" src="pricing.mjs"></script>
+<script type="module" src="start.mjs"></script>
 </head>
 <body>
 <header class="top">
   <a class="brand" href="/"><img src="logo.png" alt="" width="28" height="28"><span>Orqestra</span></a>
-  <nav>
+  <nav aria-label="Main">
     <a href="#how">How it works</a>
-    <a href="#features">Features</a>
     <a href="#pricing">Pricing</a>
-    <a class="btn btn-small" href="/app/">Open Orqestra</a>
+    <a href="#desktop">Download</a>
+    <a class="btn btn-small btn-ghost" href="/app/">Sign in</a>
+    <a class="btn btn-small" href="/app/">Create account</a>
   </nav>
 </header>
 
 <main>
-  <section class="hero">
+  <section class="hero start">
     <p class="eyebrow"><span class="dot"></span> Private beta</p>
-    <h1>A team of AI models<br>that works as one.</h1>
-    <p class="lead">Orqestra plans your work, hands each part to the model best suited for it, checks the result before it reaches you, and shows exactly what it cost.</p>
-    <div class="cta">
-      <a class="btn" href="/app/">Start Orqestra</a>
-      <a class="btn btn-ghost" href="#desktop">Get the desktop app</a>
-    </div>
-    <p class="note">Runs in your browser. Your projects and chats follow your account to the desktop app.</p>
-
-    <div class="stage" aria-hidden="true">
-      <div class="node lead-node"><img src="logo.png" alt="" width="22" height="22"> Lead</div>
-      <svg class="wires" viewBox="0 0 600 90" preserveAspectRatio="none"><path d="M300 0 C300 45 100 45 100 90"/><path d="M300 0 L300 90"/><path d="M300 0 C300 45 500 45 500 90"/></svg>
-      <div class="row">
-        <div class="node"><span class="pulse"></span> Research</div>
-        <div class="node"><span class="pulse"></span> Build</div>
-        <div class="node"><span class="pulse"></span> Review</div>
+    <h1>What should your team build?</h1>
+    <p class="lead">One conversation. Orqestra plans the work, gives each part to the AI model best suited for it and checks the result.</p>
+    <form class="composer" data-start action="/app/" method="get">
+      <label class="sr-only" for="start-message">Your message</label>
+      <textarea id="start-message" rows="3" maxlength="8000" placeholder="Describe what you want, for example a website for your padel club" autocomplete="off" autofocus></textarea>
+      <div class="composer-footer">
+        <span class="hint" id="start-hint">Enter to continue, Shift+Enter for a new line</span>
+        <button class="send-button" type="submit" aria-label="Continue in Orqestra" aria-describedby="start-hint start-note"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>
+    </form>
+    <div class="examples" role="group" aria-label="Examples">
+      <button type="button" data-example>Build a website for my padel club</button>
+      <button type="button" data-example>Plan a launch for my app</button>
+      <button type="button" data-example>Explain this contract in plain words</button>
     </div>
+    <p class="note" id="start-note">Next you sign in or create an account. Your message waits in the message box, and nothing is sent until you press Send.</p>
   </section>
 
   <section id="how" class="section">
