@@ -5,9 +5,11 @@
 #
 #   bash tools/deploy/bootstrap-ci.sh            everything below
 #   bash tools/deploy/bootstrap-ci.sh --github   only steps 1–2 (GitHub environments and their checks)
-#   bash tools/deploy/bootstrap-ci.sh --console  no SSH: steps 1–2, the three keys made here with their private halves
-#                                                stored as in step 6 and deleted, then the console-bootstrap.sh commands
-#                                                for DigitalOcean's console, with only the PUBLIC keys
+#   bash tools/deploy/bootstrap-ci.sh --console [web|worker]
+#                                                no SSH: steps 1–2, the keys (both machines, or only the one named) made
+#                                                here with their private halves stored as in step 6 and deleted, then
+#                                                the console-bootstrap.sh commands for DigitalOcean's console, with only
+#                                                the PUBLIC keys
 #   bash tools/deploy/bootstrap-ci.sh --known-hosts web|worker '<host key line>'
 #                                                stores the line console-bootstrap.sh printed (no other step runs)
 #
@@ -91,6 +93,9 @@ echo "   no deploy secret at repository level"
 [ "$MODE" = --github ] && { say "Done (GitHub only)"; exit 0; }
 
 if [ "$MODE" = --console ]; then
+  only="${2:-all}"
+  case "$only" in all) roles=(web-staging web-production worker) ;; web) roles=(web-staging web-production) ;; worker) roles=(worker) ;;
+    *) stop "usage: bootstrap-ci.sh --console [web|worker]" ;; esac
   say "3. Deploy keys for the console route (private halves go straight to gh, never on screen)"
   command -v ssh-keygen >/dev/null || stop "ssh-keygen is missing (it comes with Git Bash)."
   commit="$(git rev-parse HEAD)"
@@ -99,22 +104,21 @@ if [ "$MODE" = --console ]; then
   dir="$(mktemp -d)"
   chmod 700 "$dir"
   trap 'for f in "$dir"/*; do [ -f "$f" ] && { shred -u "$f" 2>/dev/null || rm -f "$f"; }; done; rm -rf "$dir"' EXIT
-  for k in web-staging web-production worker; do
+  for k in "${roles[@]}"; do
     ssh-keygen -q -t ed25519 -N '' -C "orqestra-$k-deploy" -f "$dir/$k" < /dev/null
+    if [ "$k" = worker ]; then gh secret set WORKER_DEPLOY_KEY --env worker-production --repo "$REPO" < "$dir/$k"
+    else gh secret set WEB_DEPLOY_KEY --env "$k" --repo "$REPO" < "$dir/$k"; fi
+    shred -u "$dir/$k" 2>/dev/null || rm -f "$dir/$k"
+    echo "   $k: private key stored in its environment and deleted from this computer"
   done
-  gh secret set WEB_DEPLOY_KEY --env web-staging --repo "$REPO" < "$dir/web-staging"
-  gh secret set WEB_DEPLOY_KEY --env web-production --repo "$REPO" < "$dir/web-production"
-  gh secret set WORKER_DEPLOY_KEY --env worker-production --repo "$REPO" < "$dir/worker"
-  for k in web-staging web-production worker; do shred -u "$dir/$k" 2>/dev/null || rm -f "$dir/$k"; done
-  echo "the private keys are stored in web-staging, web-production and worker-production and deleted from this computer"
   sum="$( (sha256sum tools/deploy/console-bootstrap.sh 2>/dev/null || shasum -a 256 tools/deploy/console-bootstrap.sh) | cut -d' ' -f1)"
   url="https://raw.githubusercontent.com/$REPO/$commit/tools/deploy/console-bootstrap.sh"
-  say "4. In DigitalOcean's console on the worker ($WORKER_HOST), as root (only public keys below)"
-  echo "curl -fsSLo /root/orq-bootstrap.sh $url && echo '$sum  /root/orq-bootstrap.sh' | sha256sum -c && bash /root/orq-bootstrap.sh $commit worker '$(cat "$dir/worker.pub")'"
-  say "5. In DigitalOcean's console on the web machine ($WEB_HOST), as root"
-  echo "curl -fsSLo /root/orq-bootstrap.sh $url && echo '$sum  /root/orq-bootstrap.sh' | sha256sum -c && bash /root/orq-bootstrap.sh $commit web '$(cat "$dir/web-staging.pub")' '$(cat "$dir/web-production.pub")'"
+  [ "$only" = web ] || { say "In DigitalOcean's console on the worker ($WORKER_HOST), as root (only public keys below)"
+  echo "curl -fsSLo /root/orq-bootstrap.sh $url && echo '$sum  /root/orq-bootstrap.sh' | sha256sum -c && bash /root/orq-bootstrap.sh $commit worker '$(cat "$dir/worker.pub")'"; }
+  [ "$only" = worker ] || { say "In DigitalOcean's console on the web machine ($WEB_HOST), as root (only public keys below)"
+  echo "curl -fsSLo /root/orq-bootstrap.sh $url && echo '$sum  /root/orq-bootstrap.sh' | sha256sum -c && bash /root/orq-bootstrap.sh $commit web '$(cat "$dir/web-staging.pub")' '$(cat "$dir/web-production.pub")'"; }
   say "Then"
-  echo "Each machine prints its host key line and a bootstrap-ci.sh --known-hosts command: run that here."
+  echo "The console prints the machine's host key line and a bootstrap-ci.sh --known-hosts command: run that here."
   echo "Until both are run, deploys stop at the missing host line and send nothing."
   exit 0
 fi
