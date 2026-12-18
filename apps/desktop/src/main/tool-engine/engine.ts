@@ -7,7 +7,7 @@ import { WorkspaceGuard } from "./guard";
 import { commandsAllowed, type Sandbox, type SandboxPolicy } from "./isolation";
 import { denyAll, runCommand, sandboxedRunner, type Approver, type CommandRunner, type Permissions } from "./permissions";
 import { chooseModel, type Need, type OfferedModel, type Reasoning } from "./router";
-import { assessTask, IntelligentRouter, type RoutingTask } from "../intelligent-routing";
+import { assessTask, IntelligentRouter, productBuild, type RoutingTask } from "../intelligent-routing";
 import { webContext, type WebSearch } from "../web-research";
 import { upstreamFamily } from "../quality-policy";
 import { isUpstreamFailure } from "../providers/types";
@@ -96,6 +96,8 @@ const AGENT_TURNS = 80;
 // How many times an agent waits for the other agents of its run when Orqestra AI calls the run busy (about two minutes).
 const RUN_BUSY_WAITS = 10;
 const MAX_TOKENS = 8000;
+// Agents for a product build, the lead and one reviewer included: up to four parts at the same time.
+export const BUILD_AGENTS = 6;
 // Tools that change nothing: no need to write the journal before they run.
 const READ_ONLY_TOOLS = new Set(["list_files", "read_file", "search_files", "github", "browse", "wait_for_agents", "finish"]);
 
@@ -270,7 +272,12 @@ export class ToolEngine {
     const assessed = assessTask(leadTask);
     // As many agents as the task is big: a small change is the lead's own (with room for a reviewer); ordinary work up
     // to three workers and a reviewer; large work up to the run's limit.
-    this.agentCap = Math.min(this.budget.limits.maxAgents, assessed.score <= 0 ? 2 : assessed.score <= 2 ? (this.o.qualityFirst ? 3 : 5) : this.budget.limits.maxAgents);
+    // A product build (a website, an app) has independent parts by nature (backend, design, frontend, pages, docs,
+    // tests): room for BUILD_AGENTS, so its parts can run side by side instead of one worker at a time. The run's money,
+    // turn, token and time limits are unchanged and still hold every agent together.
+    const build = productBuild((this.o.currentRequest ?? this.o.goal).toLowerCase()).build;
+    const sized = assessed.score <= 0 ? 2 : assessed.score <= 2 ? (this.o.qualityFirst ? 3 : 5) : this.budget.limits.maxAgents;
+    this.agentCap = Math.min(this.budget.limits.maxAgents, build && assessed.score > 0 ? Math.max(sized, BUILD_AGENTS) : sized);
     const chosenLead = this.o.leadModel ? this.o.models.find((m) => m.id === this.o.leadModel && m.abilities.tools) : undefined;
     // A lead the person chose keeps their model; the router picks only how much it reasons.
     const lead = chooseModel(chosenLead ? [chosenLead] : this.o.models, assessed.need, { router: this.router, task: leadTask, budgetMicros: this.o.limits?.maxMicros ?? null, qualityFirst: Boolean(this.o.qualityFirst) })
