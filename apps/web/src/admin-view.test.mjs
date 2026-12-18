@@ -1,6 +1,6 @@
 // The admin panel's numbers (apps/web/admin/admin-view.mjs) from an admin_overview answer.
 import { describe, expect, it } from "vitest";
-import { alerts, dailyRows, errorText, kpis, planRows, userRow } from "../admin/admin-view.mjs";
+import { alerts, dailyRows, errorText, kpis, planRows, secondFactor, userRow } from "../admin/admin-view.mjs";
 
 const overview = {
   days: 30,
@@ -47,5 +47,15 @@ describe("admin panel view", () => {
   it("says plainly when the account is not an admin", () => {
     expect(errorText("not_admin")).toBe("This account is not an Orqestra admin.");
     expect(errorText("invalid_credentials")).toBe("Wrong e-mail or password.");
+    expect(errorText("admin_needs_second_factor")).toMatch(/authenticator app/);
+    expect(errorText("mfa_verification_failed")).toMatch(/Wrong code/);
+  });
+
+  it("asks for the authenticator code when a factor is verified, and to add one otherwise", () => {
+    expect(secondFactor({ factors: [{ id: "f1", factor_type: "totp", status: "verified" }] })).toEqual({ step: "verify", factorId: "f1" });
+    expect(secondFactor({ factors: [{ id: "f2", factor_type: "totp", status: "unverified" }] })).toEqual({ step: "enroll" });
+    expect(secondFactor({ factors: [{ id: "p", factor_type: "phone", status: "verified" }] })).toEqual({ step: "enroll" });
+    expect(secondFactor({})).toEqual({ step: "enroll" });
+    expect(secondFactor(null)).toEqual({ step: "enroll" });
   });
 });

@@ -2,7 +2,10 @@
 
 // Only the parts of Supabase the app uses: sign-in, the database API, Edge Functions and file storage.
 // Everything else (for example /auth/v1/admin, /pg, /graphql) is refused before it leaves this server.
-const ALLOWED = [/^\/auth\/v1\/(token|signup|otp|verify|recover|user|logout|resend|settings|health)(\/|$|\?)/, /^\/rest\/v1\//, /^\/functions\/v1\/[a-z0-9-]+(\/|$|\?)/, /^\/storage\/v1\/object\//];
+// Multi-factor sign-in (the admin panel's second factor): enroll a TOTP factor, then a challenge and its code. Removing
+// a factor is left to Supabase's Dashboard.
+const FACTORS = /^\/auth\/v1\/factors(\/[0-9a-f-]{36}\/(challenge|verify))?(\?|$)/;
+const ALLOWED = [/^\/auth\/v1\/(token|signup|otp|verify|recover|user|logout|resend|settings|health)(\/|$|\?)/, FACTORS, /^\/rest\/v1\//, /^\/functions\/v1\/[a-z0-9-]+(\/|$|\?)/, /^\/storage\/v1\/object\//];
 
 export function allowedPath(path) {
   if (typeof path !== "string" || !path.startsWith("/") || path.includes("..") || path.includes("\\") || /%2e|%2f|%5c/i.test(path)) return false;
@@ -11,7 +14,8 @@ export function allowedPath(path) {
 
 // Sign-in, sign-up and e-mail requests per client address. Behind one server, Supabase sees every visitor as one
 // address, so its own limits would let one visitor use them up for all; this limit is per visitor.
-export const SENSITIVE = /^\/auth\/v1\/(token|signup|otp|verify|recover|resend)(\/|$|\?)/;
+// A second-factor code (factors) can be guessed like a password, so it counts towards the same limit.
+export const SENSITIVE = /^\/auth\/v1\/(token|signup|otp|verify|recover|resend|factors)(\/|$|\?)/;
 
 // Whether a request creates an account: a sign-up with a password, or a code sent with create_user.
 export function createsAccount(path, body) {

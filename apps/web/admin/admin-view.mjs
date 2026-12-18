@@ -78,9 +78,20 @@ export function userRow(u) {
   };
 }
 
-// The admin functions answer not_admin to everyone else.
+// The second factor after the password: a verified authenticator app (TOTP) is asked for its code; without one, the
+// admin first adds one. A factor that was started but never verified is left alone: Supabase replaces it.
+export function secondFactor(user) {
+  const totp = (user?.factors ?? []).filter((f) => f?.factor_type === 'totp' && typeof f.id === 'string');
+  const verified = totp.find((f) => f.status === 'verified');
+  return verified ? { step: 'verify', factorId: verified.id } : { step: 'enroll' };
+}
+
+// The admin functions answer not_admin to everyone else, and admin_needs_second_factor to an admin signed in with a
+// password only (20261218120000_admin_aal2.sql).
 export function errorText(message) {
+  if (/admin_needs_second_factor/.test(message ?? '')) return 'Sign in again with the code from your authenticator app.';
   if (/not_admin/.test(message ?? '')) return 'This account is not an Orqestra admin.';
+  if (/mfa_verification_failed|invalid_code|Invalid TOTP/i.test(message ?? '')) return 'Wrong code. Try the newest code in your authenticator app.';
   if (/invalid_credentials|Invalid login/i.test(message ?? '')) return 'Wrong e-mail or password.';
   return message || 'Something went wrong.';
 }

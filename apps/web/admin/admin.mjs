@@ -1,8 +1,10 @@
 /* global document, window, Node */
-// The admin panel's page: sign-in (kept in this tab's memory only, never stored), the overview and the people. All
-// numbers come from the admin_* database functions, which refuse anyone who is not in private.admins. Refunds, prices
-// and products are changed in Stripe's Dashboard, not here.
-import { HOLD_TEXT, alerts, dailyRows, errorText, kpis, planRows, userRow } from './admin-view.mjs';
+// The admin panel's page: sign-in with a password and then an authenticator app (kept in this tab's memory only, never
+// stored), the overview and the people. All numbers come from the admin_* database functions, which refuse anyone who
+// is not in private.admins and, from 20261218120000_admin_aal2.sql, an admin whose session has no second factor (AAL2).
+// The database decides; this page only leads the admin through the steps. Refunds, prices and products are changed in
+// Stripe's Dashboard, not here.
+import { HOLD_TEXT, alerts, dailyRows, errorText, kpis, planRows, secondFactor, userRow } from './admin-view.mjs';
 
 const config = window.__ORQESTRA_WEB__ ?? {};
 // Tells the web server to leave this page's session out of the app's HttpOnly cookie (another account may be signed in
@@ -20,10 +22,16 @@ function el(tag, attrs = {}, children = []) {
   return node;
 }
 
-async function auth(path, body) {
-  const res = await fetch(`/supabase/auth/v1/${path}`, { method: 'POST', headers: { apikey: config.publishableKey, 'content-type': 'application/json', ...MEMORY }, body: JSON.stringify(body) });
+async function authCall(path, body, access, method = 'POST') {
+  const headers = { apikey: config.publishableKey, 'content-type': 'application/json', ...MEMORY, ...(access ? { authorization: `Bearer ${access}` } : {}) };
+  const res = await fetch(`/supabase/auth/v1/${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error_code || data.msg || data.error_description || `Sign-in failed (${res.status}).`);
+  return data;
+}
+
+async function auth(path, body, access) {
+  const data = await authCall(path, body, access);
   return { access: data.access_token, refresh: data.refresh_token, expires: Date.now() + (data.expires_in ?? 3600) * 1000, email: data.user?.email ?? '' };
 }
 
@@ -56,15 +64,52 @@ function signInView(message) {
     onsubmit: async (event) => {
       event.preventDefault();
       try {
-        session = await auth('token?grant_type=password', { email: email.value.trim(), password: password.value });
+        const first = await auth('token?grant_type=password', { email: email.value.trim(), password: password.value });
         password.value = '';
-        await overview(30);
+        await factorStep(first);
       } catch (error) {
         show(signInView(error));
       }
     },
   }, [el('h1', {}, 'Orqestra admin'), email, password, el('button', { type: 'submit' }, 'Sign in'), message ? problem(message) : null]);
   return form;
+}
+
+// Step two: the code from an authenticator app. An admin without one adds it here first (scan the QR code or type the
+// key). The session from the password alone is never used for the admin functions.
+async function factorStep(first) {
+  const user = await authCall('user', null, first.access, 'GET');
+  const next = secondFactor(user);
+  let factorId = next.factorId;
+  let setup = null;
+  if (next.step === 'enroll') {
+    const enrolled = await authCall('factors', { factor_type: 'totp', friendly_name: `Orqestra admin ${new Date().toISOString().slice(0, 10)}` }, first.access);
+    factorId = enrolled.id;
+    setup = el('div', { class: 'enroll' }, [
+      el('p', {}, 'Add Orqestra to your authenticator app (for example 1Password, Google Authenticator or Authy): scan the code, or type the key.'),
+      enrolled.totp?.qr_code ? el('img', { src: enrolled.totp.qr_code, alt: 'QR code for your authenticator app', width: 180, height: 180 }) : null,
+      el('code', { class: 'secret' }, enrolled.totp?.secret ?? ''),
+    ]);
+  }
+  const code = el('input', { type: 'text', name: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', pattern: '[0-9]{6}', maxlength: 6, required: true, placeholder: '6-digit code' });
+  const form = el('form', {
+    class: 'signin',
+    onsubmit: async (event) => {
+      event.preventDefault();
+      try {
+        const challenge = await authCall(`factors/${factorId}/challenge`, {}, first.access);
+        session = { ...(await auth(`factors/${factorId}/verify`, { challenge_id: challenge.id, code: code.value.trim() }, first.access)), email: first.email };
+        await overview(30);
+      } catch (error) {
+        code.value = '';
+        form.querySelector('.error')?.remove();
+        form.append(problem(error));
+      }
+    },
+  }, [el('h1', {}, 'Orqestra admin'), el('p', { class: 'muted' }, first.email), setup, code, el('button', { type: 'submit' }, 'Verify'),
+    el('button', { type: 'button', class: 'link', onclick: () => show(signInView()) }, 'Cancel')]);
+  show(form);
+  code.focus();
 }
 
 function nav(active) {
@@ -92,7 +137,7 @@ async function overview(days) {
   try {
     o = await rpc('admin_overview', { p_days: days });
   } catch (error) {
-    if (/not_admin|JWT|token/i.test(error.message)) session = null;
+    if (/not_admin|admin_needs_second_factor|JWT|token/i.test(error.message)) session = null;
     show(session ? nav('overview') : signInView(error), session ? problem(error) : '');
     return;
   }
