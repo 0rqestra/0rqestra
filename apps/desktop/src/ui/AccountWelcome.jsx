@@ -116,12 +116,13 @@ export function AccountForms({ api, view, onView, initialStep = 'sign_in', onBac
     );
   }
   return (
-    <form className="account-form" onSubmit={(e) => { e.preventDefault(); run(() => api.signIn(email, password)); }}>
+    <form className="account-form" onSubmit={(e) => { e.preventDefault(); run(() => api.signIn(email, password, { keep: view.rememberSession !== false && keep })); }}>
       <h2>Sign in to Orqestra</h2>
-      <p className="account-lead">Enter your email and password; then we email you a one-time code.</p>
+      <p className="account-lead">Enter your email and password.</p>
       <label className="account-field">Email<input autoFocus type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" maxLength={254} required/></label>
       <label className="account-field">Password<input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} maxLength={200} required/></label>
       <button className="account-link" type="button" onClick={() => go('forgot')}>Forgot password?</button>
+      {view.rememberSession !== false && <label className="account-check"><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)}/>Keep me logged in</label>}
       {error && <p className="account-error" role="alert">{error}</p>}
       <div className="account-actions">
         <button className="button primary-button" type="submit" disabled={pending || !email.trim() || !password}>Sign in</button>
