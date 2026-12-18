@@ -6,6 +6,7 @@
 //
 //   ORQESTRA_EVAL_EMAIL=<email> node tools/orchestrator-eval/eval.mjs [--cap 2] [--models a,b,c] [--out file.json]
 //   node tools/orchestrator-eval/eval.mjs --fake      the same run against a scripted fake (no network, no cost)
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
@@ -65,45 +66,76 @@ export function delegatesOf(message) {
 
 export function score(task, message) {
   const ds = delegatesOf(message);
+  const calls = message?.tool_calls ?? [];
+  const invalid = ds.some((d) => !d || d.broken || !Array.isArray(d.areas) || !d.areas.length ||
+    d.areas.some((a) => typeof a !== "string" || !a.trim()));
+  if (invalid || (!calls.length && !String(message?.content ?? "").trim())) {
+    return { delegates: ds.length, checks: { valid: 0 }, score: 0, tools: [] };
+  }
   const checks = Object.fromEntries(Object.entries(task.checks).map(([k, f]) => [k, f(ds) ? 1 : 0]));
   const values = Object.values(checks);
   return { delegates: ds.length, checks, score: values.reduce((a, b) => a + b, 0) / values.length, tools: (message?.tool_calls ?? []).map((c) => c.function?.name) };
 }
 
-// The most a request may cost, from the model's listed prices (USD per million tokens, markup included).
-export function worstCase(model, inputChars) {
-  return ((Math.ceil(inputChars / 3) * model.input) + (MAX_OUTPUT * model.output)) / 1e6;
+// Local preflight for text-only tasks. The gateway enforces the shared run cap at reservation
+// time, including open holds, cache pricing and markup. Its settlement is the source of truth.
+export function worstCase(model, inputBytes) {
+  if (![model.input, model.output].every((v) => Number.isFinite(v) && v > 0)) throw new Error("Missing model prices.");
+  return Math.ceil((inputBytes + 1100) * model.input * 1.25 + MAX_OUTPUT * model.output + 2) / 1e6;
 }
 
 export async function evaluate({ models, cap, call, log = () => {} }) {
-  if (!(cap > 0 && cap <= MAX_CAP)) throw new Error(`The cap must be above 0 and at most ${MAX_CAP} USD.`);
+  if (!Number.isFinite(cap) || cap < 0.000001 || cap > MAX_CAP) throw new Error(`The cap must be positive and at most ${MAX_CAP} USD.`);
+  const limit = Math.floor(cap * 1e6);
+  const runId = randomUUID();
   let spent = 0;
+  let stopped = false;
   const rows = [];
   for (const task of TASKS) {
     for (const model of models) {
       const messages = [{ role: "system", content: SYSTEM }, { role: "user", content: task.text }];
-      const worst = worstCase(model, JSON.stringify({ messages, tools: TOOLS }).length);
-      if (spent + worst > cap) { rows.push({ task: task.id, model: model.id, skipped: "cap" }); log(`skip ${task.id} ${model.id}: the cap`); continue; }
+      const worst = Math.round(1e6 * worstCase(model, Buffer.byteLength(JSON.stringify({ messages, tools: TOOLS }))));
+      const row = { task: task.id, model: model.id };
+      if (stopped || spent + worst > limit) {
+        rows.push({ ...row, skipped: stopped ? "unverified settlement" : "cap" });
+        continue;
+      }
       const started = Date.now();
       try {
-        const r = await call(model.id, { model: model.id, messages, tools: TOOLS, max_tokens: MAX_OUTPUT, stream: false });
-        const usage = r.usage ?? {};
-        const cost = (((usage.prompt_tokens ?? 0) * model.input) + ((usage.completion_tokens ?? 0) * model.output)) / 1e6;
-        spent += usage.prompt_tokens === undefined ? worst : cost;
-        const message = r.choices?.[0]?.message ?? {};
-        rows.push({ task: task.id, model: model.id, ms: Date.now() - started, inputTokens: usage.prompt_tokens ?? null, outputTokens: usage.completion_tokens ?? null, costUsd: Number(cost.toFixed(5)), ...score(task, message), plan: delegatesOf(message).map((d) => ({ title: d.title, role: d.role, areas: d.areas, need: d.need })), text: String(message.content ?? "").slice(0, 600) });
-        log(`${task.id} ${model.id}: ${rows.at(-1).score.toFixed(2)}`);
-      } catch (e) {
-        spent += worst;
-        rows.push({ task: task.id, model: model.id, error: String(e?.message ?? e).slice(0, 300) });
+        const r = await call(model.id, { model: model.id, messages, tools: TOOLS, max_tokens: MAX_OUTPUT, stream: false,
+          metadata: { run_id: runId, run_budget_micros: limit, task: task.id } });
+        const micros = r?.orqestra?.charged_micros;
+        const inputTokens = r?.usage?.prompt_tokens;
+        const outputTokens = r?.usage?.completion_tokens;
+        if (![micros, inputTokens, outputTokens].every((v) => Number.isSafeInteger(v) && v >= 0) || spent + micros > limit) {
+          throw new Error("Missing or inconsistent settlement");
+        }
+        spent += micros;
+        Object.assign(row, { ms: Date.now() - started, inputTokens, outputTokens, costUsd: micros / 1e6, estimated: r.orqestra.estimated === true });
+        const message = r.choices?.[0]?.message;
+        const plan = delegatesOf(message).filter(Boolean).map((d) => ({ title: d.title, role: d.role, areas: d.areas, need: d.need }));
+        rows.push({ ...row, ...score(task, message), plan, text: String(message?.content ?? "").slice(0, 600) });
+      } catch {
+        // Never echo a remote error or assume a timed-out request was free.
+        rows.push({ ...row, error: "Stopped. Verify the gateway charge before retrying." });
+        stopped = true;
       }
     }
   }
+  const common = TASKS.filter((t) => models.every((m) => rows.some((r) => r.task === t.id && r.model === m.id && r.score !== undefined)));
   const summary = models.map((m) => {
-    const mine = rows.filter((r) => r.model === m.id && r.score !== undefined);
-    return { model: m.id, tasks: mine.length, meanScore: mine.length ? Number((mine.reduce((a, r) => a + r.score, 0) / mine.length).toFixed(3)) : null, costUsd: Number(mine.reduce((a, r) => a + r.costUsd, 0).toFixed(4)), meanMs: mine.length ? Math.round(mine.reduce((a, r) => a + r.ms, 0) / mine.length) : null };
+    const mine = rows.filter((r) => r.model === m.id);
+    const paired = mine.filter((r) => common.some((t) => t.id === r.task));
+    const sum = (key) => paired.reduce((a, r) => a + r[key], 0);
+    return { model: m.id, tasks: paired.length, completed: mine.filter((r) => r.score !== undefined).length,
+      meanScore: paired.length ? Number((sum("score") / paired.length).toFixed(3)) : null,
+      meanMs: paired.length ? Math.round(sum("ms") / paired.length) : null,
+      inputTokens: sum("inputTokens"), outputTokens: sum("outputTokens"),
+      pairedCostUsd: Number(sum("costUsd").toFixed(6)),
+      costUsd: Number(mine.reduce((a, r) => a + (r.costUsd ?? 0), 0).toFixed(6)) };
   });
-  return { spentUsd: Number(spent.toFixed(4)), cap, summary, rows };
+  log(`Compared on ${common.length} shared tasks.`);
+  return { runId, stopped, spentUsd: spent / 1e6, cap, summary, rows };
 }
 
 function argOf(name, fallback) {
@@ -128,7 +160,7 @@ async function main() {
   let models, call;
   if (process.argv.includes("--fake")) {
     models = wanted.map((id) => ({ id, input: 5, output: 25 }));
-    call = async () => ({ usage: { prompt_tokens: 1500, completion_tokens: 300 }, choices: [{ message: { content: "", tool_calls: [] } }] });
+    call = async () => ({ orqestra: { charged_micros: 15000 }, usage: { prompt_tokens: 1500, completion_tokens: 300 }, choices: [{ message: { content: "", tool_calls: [] } }] });
   } else {
     const email = process.env.ORQESTRA_EVAL_EMAIL;
     if (!email) throw new Error("Set ORQESTRA_EVAL_EMAIL to the account that pays (its Orqestra AI credits are used).");
@@ -154,9 +186,10 @@ async function main() {
     };
   }
   const result = await evaluate({ models, cap, call, log: (s) => console.log(s) });
-  fs.writeFileSync(out, `${JSON.stringify({ at: new Date().toISOString(), models, ...result }, null, 2)}\n`);
+  fs.writeFileSync(out, `${JSON.stringify({ simulated: process.argv.includes("--fake"), at: new Date().toISOString(), models, ...result }, null, 2)}\n`);
   console.table(result.summary);
-  console.log(`Spent about ${result.spentUsd} USD of ${cap}. The whole result is in ${out}.`);
+  if (result.stopped) throw new Error("Evaluation stopped. Reconcile charges before retrying.");
+  console.log(`Recorded (USD, simulated with --fake): ${result.spentUsd} USD of ${cap}. The whole result is in ${out}.`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

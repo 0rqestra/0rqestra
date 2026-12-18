@@ -26,10 +26,41 @@ describe("lead model evaluation (planning step only)", () => {
     await expect(evaluate({ models: [], cap: MAX_CAP + 1, call: async () => ({}) })).rejects.toThrow(/at most/);
     const models = CANDIDATES.map((id) => ({ id, input: 8, output: 40 }));
     let calls = 0;
-    const r = await evaluate({ models, cap: 0.5, call: async () => { calls += 1; return { usage: { prompt_tokens: 2000, completion_tokens: 1000 }, choices: [{ message: { tool_calls: [] } }] }; } });
+    const r = await evaluate({ models, cap: 0.5, call: async () => { calls += 1; return { orqestra: { charged_micros: 56000 }, usage: { prompt_tokens: 2000, completion_tokens: 1000 }, choices: [{ message: { tool_calls: [] } }] }; } });
     expect(r.spentUsd).toBeLessThanOrEqual(0.5);
     expect(r.rows.filter((x) => x.skipped === "cap").length).toBeGreaterThan(0);
     expect(calls).toBe(r.rows.filter((x) => !x.skipped).length);
-    expect(worstCase({ input: 8, output: 40 }, 3000)).toBeCloseTo((1000 * 8 + 4000 * 40) / 1e6);
+    expect(worstCase({ input: 8, output: 40 }, 3000)).toBeGreaterThan(0.18);
+  });
+});
+
+describe("gateway accounting and paired comparisons", () => {
+  const model = { id: "fake", input: 1, output: 2 };
+  const reply = { usage: { prompt_tokens: 100, completion_tokens: 20 }, orqestra: { charged_micros: 321 },
+    choices: [{ message: { content: "Plan" } }] };
+  it("uses a single server cap and settled micros for all models", async () => {
+    const ids = new Set();
+    const r = await evaluate({ models: [model, { ...model, id: "other" }], cap: 1, call: async (_, body) => {
+      ids.add(body.metadata.run_id);
+      expect(body.metadata.run_budget_micros).toBe(1000000);
+      return reply;
+    } });
+    expect(ids.size).toBe(1);
+    expect(r.spentUsd).toBe(12 * 321 / 1e6);
+    expect(r.summary[0].inputTokens).toBe(600);
+    expect(r.summary[0].outputTokens).toBe(120);
+  });
+  it("stops on an ambiguous charge, excluding unmatched tasks from comparisons", async () => {
+    let calls = 0;
+    const r = await evaluate({ models: [model, { ...model, id: "other" }], cap: 1,
+      call: async () => ++calls === 1 ? reply : { ...reply, orqestra: {} } });
+    expect(calls).toBe(2);
+    expect(r.stopped).toBe(true);
+    expect(r.summary[0].tasks).toBe(0);
+    expect(r.summary[0].costUsd).toBe(0.000321);
+  });
+  it("does not award points for empty responses or broken delegation", () => {
+    expect(score(task("simple"), {}).score).toBe(0);
+    expect(score(task("website"), { tool_calls: [d("Backend", []), d("UI", ["web"])] }).score).toBe(0);
   });
 });
