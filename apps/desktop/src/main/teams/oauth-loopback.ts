@@ -35,13 +35,13 @@ export async function openLoopback(opts: { ports?: readonly number[]; host?: str
   let port = 0;
   const server = http.createServer((req, res) => {
     res.setHeader("connection", "close");
-    const url = new URL(req.url ?? "/", `http://${host}:${port}`);
+    const target = req.url ?? "/";
     // Only this exact address answers, and only once (a page from another site cannot use this server).
-    if (done || req.method !== "GET" || url.pathname !== CALLBACK_PATH || req.headers.host !== `${host}:${port}`) {
+    if (done || req.method !== "GET" || (target !== CALLBACK_PATH && !target.startsWith(`${CALLBACK_PATH}?`)) || req.headers.host !== `${host}:${port}`) {
       res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("Not found");
       return;
     }
-    const back = oauthReturn(url.toString());
+    const back = oauthReturn(`http://${host}:${port}${target}`);
     if (!back) {
       res.writeHead(400, { "content-type": "text/plain; charset=utf-8" }).end("Nothing to sign in with.");
       return;
@@ -68,3 +68,4 @@ export async function openLoopback(opts: { ports?: readonly number[]; host?: str
   timer.unref?.();
   return { redirectTo: `http://${host}:${port}${CALLBACK_PATH}`, result, close: () => finish({ error: "cancelled" }) };
 }
+

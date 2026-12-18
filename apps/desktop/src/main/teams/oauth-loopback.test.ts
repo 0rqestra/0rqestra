@@ -15,10 +15,10 @@ const open: Loopback[] = [];
 afterEach(() => { for (const l of open.splice(0)) l.close(); });
 const base = 40000 + Math.floor(Math.random() * 20000);
 
-function get(url: string, host?: string): Promise<{ status: number; body: string; headers: http.IncomingHttpHeaders }> {
+function get(url: string, host?: string, target?: string): Promise<{ status: number; body: string; headers: http.IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
     const u = new URL(url);
-    const req = http.request({ host: u.hostname, port: u.port, path: u.pathname + u.search, method: "GET", headers: host ? { host } : {} }, (res) => {
+    const req = http.request({ host: u.hostname, port: u.port, path: target ?? (u.pathname + u.search), method: "GET", headers: host ? { host } : {} }, (res) => {
       let body = "";
       res.on("data", (d) => (body += d));
       res.on("end", () => resolve({ status: res.statusCode ?? 0, body, headers: res.headers }));
@@ -35,6 +35,11 @@ describe("desktop Google sign-in: the loopback answer", () => {
     expect(lb.redirectTo).toBe(`http://127.0.0.1:${base}${CALLBACK_PATH}`);
     expect((await get(`http://127.0.0.1:${base}/other?code=abcdefgh12`)).status).toBe(404);
     expect((await get(`${lb.redirectTo}?code=abcdefgh12`, `evil.example:${base}`)).status).toBe(404);
+    // A malformed absolute target must not throw from the HTTP request handler, and
+    // normalized or absolute aliases must not consume the one-time callback.
+    expect((await get(lb.redirectTo, undefined, "http://[")).status).toBe(404);
+    expect((await get(lb.redirectTo, undefined, "/other/../auth/callback?code=abcdefgh12")).status).toBe(404);
+    expect((await get(lb.redirectTo, undefined, lb.redirectTo + "?code=abcdefgh12")).status).toBe(404);
     const page = await get(`${lb.redirectTo}?code=abcdefgh12345`);
     expect(page.status).toBe(200);
     expect(page.body).toMatch(/go back to Orqestra/);
@@ -96,3 +101,4 @@ describe("desktop Google sign-in: from the browser to signed in", () => {
     }
   });
 });
+
