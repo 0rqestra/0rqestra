@@ -4,7 +4,7 @@
 # and server.mjs only forwards the paths the app uses, with a limit per visitor on sign-in requests.
 web.201-79-3-175.sslip.io {
 	@site not path /supabase/*
-	basic_auth @site {
+	basicauth @site {
 		philip REPLACE_WITH_HASH_FROM_CADDY_HASH_PASSWORD
 		edwin REPLACE_WITH_HASH_FROM_CADDY_HASH_PASSWORD
 	}

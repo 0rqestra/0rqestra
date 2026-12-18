@@ -23,6 +23,9 @@ cert=/etc/orqestra-web/origin.pem
 key=/etc/orqestra-web/origin.key
 old=/etc/caddy/orqestra-web.caddy
 say() { printf '\n== %s\n' "$*"; }
+# caddy validate with the environment the caddy service gets (Live's Caddyfile uses {$LIVE_HOST} from
+# /etc/default/caddy); without it the check fails although the running service is fine.
+caddy_validate() { (set -a; [ ! -f /etc/default/caddy ] || . /etc/default/caddy; set +a; caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null); }
 fail() { printf 'STOPPED: %s\n' "$*" >&2; exit 1; }
 
 [[ "$domain" =~ ^[a-z0-9-]+(\.[a-z0-9-]+)+$ ]] || fail "usage: domain.sh <domain> [--check]"
@@ -38,7 +41,7 @@ grep -q "BEGIN CERTIFICATE" "$cert" || fail "$cert is not a certificate"
 grep -q "PRIVATE KEY" "$key" || fail "$key is not a private key"
 [ -d /opt/orqestra-web ] || fail "install the web app first: bash deploy/install.sh"
 [ -f "$old" ] || fail "$old is missing: the private beta's passwords come from there (install.sh writes it)"
-hashes=$(awk '/basic_auth/ {on=1; next} on && /}/ {exit} on && NF == 2 && $2 ~ /^\$2/ {print "\t\t" $1 " " $2}' "$old")
+hashes=$(awk '/basic_?auth/ {on=1; next} on && /}/ {exit} on && NF == 2 && $2 ~ /^\$2/ {print "\t\t" $1 " " $2}' "$old")
 [ -n "$hashes" ] || fail "no password hashes found in $old"
 ranges=$(curl -fsS --max-time 20 https://www.cloudflare.com/ips-v4)
 ranges6=$(curl -fsS --max-time 20 https://www.cloudflare.com/ips-v6 || true)
@@ -74,7 +77,7 @@ cat > "$tmp" <<CADDY
 	}
 }
 (orq_passwords) {
-	basic_auth @guarded {
+	basicauth @guarded {
 $hashes
 	}
 }
@@ -136,7 +139,7 @@ fi
 install -m 644 "$tmp" "$caddyfile"
 rm -f "$tmp"
 grep -q 'orqestra-domain.caddy' /etc/caddy/Caddyfile || echo "import $caddyfile" >> /etc/caddy/Caddyfile
-caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null || fail "caddy validate failed; nothing reloaded (remove $caddyfile to go back)"
+caddy_validate || fail "caddy validate failed; nothing reloaded (remove $caddyfile to go back)"
 
 say "Admin panel and staging"
 cp "$here/deploy/orqestra-web-admin.service" /etc/systemd/system/orqestra-web-admin.service
