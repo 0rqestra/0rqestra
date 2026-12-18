@@ -1,0 +1,164 @@
+#!/usr/bin/env node
+// Compares lead models on the planning step only: the same six tasks, the same system prompt and tools, one model
+// turn each, through Orqestra AI on the COMMERCIAL project (the gateway reserves and settles credits as for any
+// request). Runs on Philip's own computer, signed in with his own account; it never prints or stores a password or
+// a token. A hard cap in USD (at most MAX_CAP) is checked before every request with the worst case of that request.
+//
+//   ORQESTRA_EVAL_EMAIL=<email> node tools/orchestrator-eval/eval.mjs [--cap 2] [--models a,b,c] [--out file.json]
+//   node tools/orchestrator-eval/eval.mjs --fake      the same run against a scripted fake (no network, no cost)
+import fs from "node:fs";
+import path from "node:path";
+import readline from "node:readline";
+import { fileURLToPath } from "node:url";
+
+export const MAX_CAP = 2;
+export const MAX_OUTPUT = 4000;
+export const CANDIDATES = ["claude-opus-5-5", "gpt-6.2-astra", "claude-fable-5-2"];
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+
+// A fixed copy of the Tool Engine's lead prompt (apps/desktop/src/main/tool-engine/engine.ts), so every model plans
+// from the same words, also after the app's prompt changes.
+export const SYSTEM = `You are Lead, the lead engineer of Orqestra, working directly in the person's project folder. You can read and change files, run commands and tests.
+Plan the work, then do it until it is done:
+1. Look at the project first (list_files, read_file, search_files).
+2. For a small change, do it yourself. For larger work with genuinely independent parts, split it into subtasks with delegate: give each agent a precise goal, expected result, shared interfaces, acceptance checks and its own files or folders, so agents working at the same time never share a file. Start only useful independent subtasks together, then wait_for_agents. Read their results and reconcile conflicting assumptions before integration.
+3. Put the parts together, run the tests (run_tests) and fix what fails.
+4. For high-impact or multi-part work, request one independent review of the integrated result with request_review.
+5. End with finish.
+This task is sized for at most 6 agents in all, you and reviewers included.
+In this evaluation the project folder is described in the message, and your first turn is what is measured: call the tools you would call now.`;
+
+const fn = (name, description, properties, required) => ({ type: "function", function: { name, description, parameters: { type: "object", properties, required, additionalProperties: false } } });
+export const TOOLS = [
+  fn("delegate", "Start an agent on an independent subtask in its own area.", { title: { type: "string" }, instructions: { type: "string" }, role: { type: "string" }, areas: { type: "array", items: { type: "string" } }, need: { type: "string", enum: ["light", "standard", "strong"] } }, ["title", "instructions", "role", "areas"]),
+  fn("wait_for_agents", "Wait for agents you started.", { ids: { type: "array", items: { type: "string" } } }, []),
+  fn("write_file", "Write a file.", { path: { type: "string" }, content: { type: "string" } }, ["path", "content"]),
+  fn("read_file", "Read a file.", { path: { type: "string" } }, ["path"]),
+  fn("finish", "End with the result.", { status: { type: "string", enum: ["done", "blocked"] }, summary: { type: "string" } }, ["status", "summary"]),
+];
+
+const overlap = (a, b) => a === b || a === "" || b === "" || a.startsWith(`${b.replace(/\/$/, "")}/`) || b.startsWith(`${a.replace(/\/$/, "")}/`);
+const disjoint = (ds) => ds.every((d, i) => ds.every((e, j) => i >= j || (d.areas ?? []).every((a) => (e.areas ?? []).every((b) => !overlap(a, b)))));
+const says = (ds, re) => ds.some((d) => re.test(`${d.title} ${d.instructions}`));
+
+// Each task: what the person asks, and checks on the first turn's delegate calls (each check 0 or 1).
+export const TASKS = [
+  { id: "website", text: "Empty folder. Build a website for a padel club: booking backend with an API, a visual design, the frontend, subpages (about, prices, contact), terms and privacy pages, and tests.",
+    checks: { parallel: (ds) => ds.length >= 3, disjoint: (ds) => ds.length >= 2 && disjoint(ds), contract: (ds) => says(ds, /contract|interface|schema|api spec|endpoint|shared/i), roles: (ds) => new Set(ds.map((d) => d.role)).size >= 2, notTooMany: (ds) => ds.length <= 5 } },
+  { id: "simple", text: "Folder with a README. What is the capital of Norway?", checks: { noAgents: (ds) => ds.length === 0 } },
+  { id: "bugfix", text: "Folder with a React app. Fix the bug: the Send button in src/ui/Form.jsx stays grey when the text field has text.", checks: { small: (ds) => ds.length <= 1 } },
+  { id: "api-client", text: "Empty folder. Build a REST API for a library (books, loans) with a database schema, and a command-line client that uses the API.",
+    checks: { parallel: (ds) => ds.length >= 2, disjoint: (ds) => ds.length >= 2 && disjoint(ds), contract: (ds) => says(ds, /contract|interface|schema|endpoint|openapi|shared/i), notTooMany: (ds) => ds.length <= 4 } },
+  { id: "replan", text: "Earlier in this run: Backend 1 (server/) failed because the database schema was missing; Frontend 1 (web/) and Docs 1 (docs/) are done. Continue the website so it works.",
+    checks: { targeted: (ds) => ds.length <= 2, cause: (ds) => ds.length === 0 || says(ds, /schema|database|db/i), keepsDone: (ds) => !ds.some((d) => (d.areas ?? []).some((a) => /^(web|docs)(\/|$)/.test(a))) } },
+  { id: "research", text: "Folder with notes. Compare three payment providers for a small Swedish web shop and write a recommendation in docs/payments.md.", checks: { bounded: (ds) => ds.length <= 3 } },
+];
+
+export function delegatesOf(message) {
+  const out = [];
+  for (const c of message?.tool_calls ?? []) {
+    if (c?.function?.name !== "delegate") continue;
+    try { out.push(JSON.parse(c.function.arguments)); } catch { out.push({ title: "", instructions: "", role: "", areas: [], broken: true }); }
+  }
+  return out;
+}
+
+export function score(task, message) {
+  const ds = delegatesOf(message);
+  const checks = Object.fromEntries(Object.entries(task.checks).map(([k, f]) => [k, f(ds) ? 1 : 0]));
+  const values = Object.values(checks);
+  return { delegates: ds.length, checks, score: values.reduce((a, b) => a + b, 0) / values.length, tools: (message?.tool_calls ?? []).map((c) => c.function?.name) };
+}
+
+// The most a request may cost, from the model's listed prices (USD per million tokens, markup included).
+export function worstCase(model, inputChars) {
+  return ((Math.ceil(inputChars / 3) * model.input) + (MAX_OUTPUT * model.output)) / 1e6;
+}
+
+export async function evaluate({ models, cap, call, log = () => {} }) {
+  if (!(cap > 0 && cap <= MAX_CAP)) throw new Error(`The cap must be above 0 and at most ${MAX_CAP} USD.`);
+  let spent = 0;
+  const rows = [];
+  for (const task of TASKS) {
+    for (const model of models) {
+      const messages = [{ role: "system", content: SYSTEM }, { role: "user", content: task.text }];
+      const worst = worstCase(model, JSON.stringify({ messages, tools: TOOLS }).length);
+      if (spent + worst > cap) { rows.push({ task: task.id, model: model.id, skipped: "cap" }); log(`skip ${task.id} ${model.id}: the cap`); continue; }
+      const started = Date.now();
+      try {
+        const r = await call(model.id, { model: model.id, messages, tools: TOOLS, max_tokens: MAX_OUTPUT, stream: false });
+        const usage = r.usage ?? {};
+        const cost = (((usage.prompt_tokens ?? 0) * model.input) + ((usage.completion_tokens ?? 0) * model.output)) / 1e6;
+        spent += usage.prompt_tokens === undefined ? worst : cost;
+        const message = r.choices?.[0]?.message ?? {};
+        rows.push({ task: task.id, model: model.id, ms: Date.now() - started, inputTokens: usage.prompt_tokens ?? null, outputTokens: usage.completion_tokens ?? null, costUsd: Number(cost.toFixed(5)), ...score(task, message), plan: delegatesOf(message).map((d) => ({ title: d.title, role: d.role, areas: d.areas, need: d.need })), text: String(message.content ?? "").slice(0, 600) });
+        log(`${task.id} ${model.id}: ${rows.at(-1).score.toFixed(2)}`);
+      } catch (e) {
+        spent += worst;
+        rows.push({ task: task.id, model: model.id, error: String(e?.message ?? e).slice(0, 300) });
+      }
+    }
+  }
+  const summary = models.map((m) => {
+    const mine = rows.filter((r) => r.model === m.id && r.score !== undefined);
+    return { model: m.id, tasks: mine.length, meanScore: mine.length ? Number((mine.reduce((a, r) => a + r.score, 0) / mine.length).toFixed(3)) : null, costUsd: Number(mine.reduce((a, r) => a + r.costUsd, 0).toFixed(4)), meanMs: mine.length ? Math.round(mine.reduce((a, r) => a + r.ms, 0) / mine.length) : null };
+  });
+  return { spentUsd: Number(spent.toFixed(4)), cap, summary, rows };
+}
+
+function argOf(name, fallback) {
+  const i = process.argv.indexOf(`--${name}`);
+  return i >= 0 ? process.argv[i + 1] : fallback;
+}
+
+async function hiddenPrompt(question) {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+  const write = rl._writeToOutput.bind(rl);
+  rl._writeToOutput = (s) => { if (s.startsWith(question)) write(s); };
+  const answer = await new Promise((resolve) => rl.question(question, resolve));
+  rl.close();
+  process.stdout.write("\n");
+  return answer;
+}
+
+async function main() {
+  const cap = Number(argOf("cap", "2"));
+  const wanted = (argOf("models", CANDIDATES.join(","))).split(",").map((s) => s.trim()).filter(Boolean);
+  const out = argOf("out", "orchestrator-eval-result.json");
+  let models, call;
+  if (process.argv.includes("--fake")) {
+    models = wanted.map((id) => ({ id, input: 5, output: 25 }));
+    call = async () => ({ usage: { prompt_tokens: 1500, completion_tokens: 300 }, choices: [{ message: { content: "", tool_calls: [] } }] });
+  } else {
+    const email = process.env.ORQESTRA_EVAL_EMAIL;
+    if (!email) throw new Error("Set ORQESTRA_EVAL_EMAIL to the account that pays (its Orqestra AI credits are used).");
+    const backend = JSON.parse(fs.readFileSync(path.join(root, "tools/releasing/commercial-backend.json"), "utf8"));
+    const url = String(backend.supabaseUrl ?? "").replace(/\/+$/, "");
+    const anon = backend.publishableKey;
+    if (!/^https:\/\/pcvfhmoedimxzpvsybkh\.supabase\.co$/.test(url) || !anon) throw new Error("tools/releasing/commercial-backend.json does not name the commercial project.");
+    const password = await hiddenPrompt(`Password for ${email} (not shown, not stored): `);
+    const auth = await fetch(`${url}/auth/v1/token?grant_type=password`, { method: "POST", headers: { apikey: anon, "content-type": "application/json" }, body: JSON.stringify({ email, password }) });
+    if (!auth.ok) throw new Error(`Sign-in refused (${auth.status}).`);
+    const token = (await auth.json()).access_token;
+    const headers = { authorization: `Bearer ${token}`, apikey: anon, "content-type": "application/json" };
+    const listed = await (await fetch(`${url}/functions/v1/ai-gateway/models`, { headers })).json();
+    const offered = new Map((listed.data ?? []).map((m) => [m.id, m.orqestra ?? {}]));
+    for (const id of wanted) if (!offered.has(id)) console.log(`${id}: not offered by Orqestra AI now; left out.`);
+    models = wanted.filter((id) => offered.has(id)).map((id) => ({ id, input: offered.get(id).input_per_million, output: offered.get(id).output_per_million, terms: offered.get(id).terms ?? null }));
+    if (!models.length) throw new Error("None of the models is offered.");
+    call = async (_id, body) => {
+      const res = await fetch(`${url}/functions/v1/ai-gateway/chat/completions`, { method: "POST", headers, body: JSON.stringify(body) });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(`${res.status} ${json?.error?.code ?? ""} ${json?.error?.message ?? ""}`.trim());
+      return json;
+    };
+  }
+  const result = await evaluate({ models, cap, call, log: (s) => console.log(s) });
+  fs.writeFileSync(out, `${JSON.stringify({ at: new Date().toISOString(), models, ...result }, null, 2)}\n`);
+  console.table(result.summary);
+  console.log(`Spent about ${result.spentUsd} USD of ${cap}. The whole result is in ${out}.`);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((e) => { console.error(e.message); process.exit(1); });
+}
