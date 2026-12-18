@@ -154,7 +154,7 @@ Kommandot nedan stoppar webbens tjänster och lägger tillbaka Caddys huvudfil. 
 omladdningen:
 
 ```bash
-systemctl disable --now orqestra-web orqestra-web-staging orqestra-web-admin 2>/dev/null; cp -a /root/Caddyfile.fore-webb /etc/caddy/Caddyfile && caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null && systemctl reload caddy; live
+systemctl disable --now orqestra-web orqestra-web-staging orqestra-web-admin 2>/dev/null; cp -a /root/Caddyfile.fore-webb /etc/caddy/Caddyfile && (set -a; . /etc/default/caddy; set +a; caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null) && systemctl reload caddy; live
 ```
 
 Det som installationen lägger till (`/opt/orqestra-web*`, `/etc/orqestra-web/`, `/etc/caddy/orqestra-*.caddy` och

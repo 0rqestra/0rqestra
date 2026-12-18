@@ -29,6 +29,9 @@ if [ "${1:-}" = "--staging" ]; then
   port=8812
 fi
 say() { printf '\n== %s\n' "$*"; }
+# caddy validate with the environment the caddy service gets (Live's Caddyfile uses {$LIVE_HOST} from
+# /etc/default/caddy); without it the check fails although the running service is fine.
+caddy_validate() { (set -a; [ ! -f /etc/default/caddy ] || . /etc/default/caddy; set +a; caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null); }
 fail() { printf 'STOPPED: %s\n' "$*" >&2; exit 1; }
 
 check() {
@@ -123,14 +126,14 @@ elif [ ! -f "$caddyfile" ]; then
 "
   done
   sed -e "s/^web\.201-79-3-175\.sslip\.io {/$host {/" -e '/REPLACE_WITH_HASH/d' "$here/deploy/orqestra-web.caddy" \
-    | awk -v h="$hashes" '{print} /basic_auth @site \{/ {printf "%s", h}' > "$caddyfile"
+    | awk -v h="$hashes" '{print} /basicauth @site \{/ {printf "%s", h}' > "$caddyfile"
   grep -q 'orqestra-web.caddy' /etc/caddy/Caddyfile || echo 'import /etc/caddy/orqestra-web.caddy' >> /etc/caddy/Caddyfile
   echo "written"
 else
   echo "kept as it is"
 fi
 if [ "$staging" = no ]; then
-  caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null || fail "caddy validate failed; nothing reloaded"
+  caddy_validate || fail "caddy validate failed; nothing reloaded"
   systemctl reload caddy
 fi
 
