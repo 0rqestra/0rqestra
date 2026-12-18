@@ -105,6 +105,63 @@ Gör först följande i Cloudflare för `orqestra.se`. Claude i Chrome gör det,
 
 Stegen står i [driftsattning-chrome.md](driftsattning-chrome.md), del C.
 
+### Via DigitalOceans konsol (18 dec, utan SSH)
+
+Paketet finns redan i `/root/orqestra-web`. Det byggdes från f99dfff av `console-bootstrap.sh`, och `apps/web` är
+oförändrad sedan dess. Kör stegen som root i konsolen på 201.79.3.175, i den här ordningen. **Philip skriver själv** in
+allt som är hemligt (lösenorden och origin-nyckeln). Ingenting av det syns på skärmen. Varje steg ändrar bara det som
+står och startar inte om Live, servern eller operativsystemet.
+
+Live-kontrollen används före och efter varje steg som laddar om Caddy, eftersom Live delar Caddy med webben:
+
+```bash
+live() { curl -fsS http://127.0.0.1:8787/healthz >/dev/null && curl -fsS http://127.0.0.1:8789/healthz >/dev/null && curl -fsS https://commercial.201-79-3-175.sslip.io/healthz >/dev/null && echo "Live: ok" || echo "Live: FEL"; }
+```
+
+1. **Kontroll och säkerhetskopia.** Bara läsning, plus en kopia av Caddys huvudfil:
+
+   ```bash
+   live; bash /root/orqestra-web/deploy/install.sh --check && cp -a /etc/caddy/Caddyfile /root/Caddyfile.fore-webb
+   ```
+
+2. **Webbappen och staging.** Installationen frågar efter Commercials publika nyckel (`sb_publishable_…`) och
+   lösenorden för `philip` och `edwin`, minst 12 tecken vardera. Inget av det visas. Caddy valideras före omladdningen:
+
+   ```bash
+   bash /root/orqestra-web/deploy/install.sh && bash /root/orqestra-web/deploy/install.sh --staging; live
+   ```
+
+3. **Origin-certifikatet** för `orqestra.se` och `*.orqestra.se`, från Cloudflare. Klistra in certifikatet och tryck
+   Ctrl-D, klistra sedan in nyckeln och tryck Ctrl-D. Inmatningen syns inte. Sist kontrolleras att nyckeln hör till
+   certifikatet:
+
+   ```bash
+   install -d -m 700 /etc/orqestra-web && (umask 077; stty -echo; cat > /etc/orqestra-web/origin.pem; cat > /etc/orqestra-web/origin.key; stty echo) && chmod 600 /etc/orqestra-web/origin.* && openssl x509 -in /etc/orqestra-web/origin.pem -noout -subject -enddate && [ "$(openssl x509 -in /etc/orqestra-web/origin.pem -pubkey -noout | sha256sum)" = "$(openssl pkey -in /etc/orqestra-web/origin.key -pubout | sha256sum)" ] && echo "nyckeln hör till certifikatet"
+   ```
+
+4. **Domänen.** Kontrollen först, sedan installationen och Live-kontrollen:
+
+   ```bash
+   bash /root/orqestra-web/deploy/domain.sh orqestra.se --check && bash /root/orqestra-web/deploy/domain.sh orqestra.se; live
+   ```
+
+5. **Utifrån** (Chrome, del G). `https://orqestra.se` visar hemsidan och `https://app.orqestra.se` frågar efter
+   lösenordet. `admin.` och `staging.` går till Cloudflare Access. Därefter sätts variabeln
+   `WEB_PUBLIC_URL=https://orqestra.se` i miljön `web-production`.
+
+**Ångra.** Den första installationen har ingen tidigare version, så `install.sh --rollback` fungerar inte där.
+Kommandot nedan stoppar webbens tjänster och lägger tillbaka Caddys huvudfil. Live påverkas bara av den mjuka
+omladdningen:
+
+```bash
+systemctl disable --now orqestra-web orqestra-web-staging orqestra-web-admin 2>/dev/null; cp -a /root/Caddyfile.fore-webb /etc/caddy/Caddyfile && caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null && systemctl reload caddy; live
+```
+
+Det som installationen lägger till (`/opt/orqestra-web*`, `/etc/orqestra-web/`, `/etc/caddy/orqestra-*.caddy` och
+`/etc/caddy/orqestra-web/`) används inte efter ångringen och kan ligga kvar.
+
+### Via SSH från en dator
+
 1. Bygg och kopiera paketet. Det innehåller inga nycklar:
 
    ```bash
