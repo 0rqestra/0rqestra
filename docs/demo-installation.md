@@ -38,25 +38,34 @@ Om ingen dator har fungerande SSH (Philip 18 dec: nyckeln accepteras, men lösen
 GitHub Actions och förberedelsen av den första webbinstallationen i DigitalOceans webbkonsol. Öppna den via Droplet →
 Access → Launch Droplet Console. Befintliga SSH-nycklar och användare lämnas orörda.
 
-Skriptet är [`tools/deploy/console-bootstrap.sh`](../tools/deploy/console-bootstrap.sh). Det hämtas för en granskad
-commit på main och kontrolleras med SHA-256. Claude Code skriver det exakta kommandot, med commit och kontrollsumma, i
-arbetskön (#201):
+Ingen privat nyckel skapas, visas eller sparas på servern, och ingen agent ser den. Det sker i tre steg:
 
-```bash
-curl -fsSLo /root/orq-bootstrap.sh https://raw.githubusercontent.com/SEASTICK/0rqestra/<commit>/tools/deploy/console-bootstrap.sh
-echo '<sha256>  /root/orq-bootstrap.sh' | sha256sum -c && bash /root/orq-bootstrap.sh <commit> worker   # eller web
-```
+1. **Philip, på sin egen dator** (Git Bash, i repot på en uppdaterad main, med `gh` inloggad som admin):
 
-Vad det gör:
-- vägrar köra om maskinens publika IP inte är den väntade;
-- kör de skrivskyddade serverkontrollerna och frågar sedan innan något ändras;
-- skapar driftsättningsnyckeln i minnet på servern och kör `setup-ci.sh` med den publika delen;
-- visar varje privat nyckel och värdnyckelrad **en gång**, med namnet på GitHub-miljön och hemligheten den ska in i.
-  Chrome eller Philip sparar den där och trycker Enter, och skärmen töms. Nycklarna raderas sedan och hamnar aldrig i
-  en fil, en logg eller chatten;
-- för `web`, efter ett ja: bygger webbpaketet från samma commit i en tillfällig Node 24-container och packar upp det i
-  `/root/orqestra-web`. Därefter körs `install.sh` (som frågar efter den publika nyckeln och beta-lösenorden, som Philip
-  skriver in själv), origin-certifikatet och `domain.sh` i samma konsol, enligt avsnitt 2.
+   ```bash
+   bash tools/deploy/bootstrap-ci.sh --console
+   ```
+
+   Skriptet kontrollerar GitHub-miljöerna: bara main, granskare på production och ingen driftsättningshemlighet på
+   repo-nivå. Sedan skapar det de tre nycklarna lokalt. Varje privat nyckel går direkt från filen till `gh secret set`
+   via standard input, aldrig till skärmen, och raderas därefter. Till sist skriver skriptet ut de två kommandona för
+   konsolen, med commit, kontrollsumma och **bara de publika nycklarna**.
+2. **I DigitalOceans konsol** på varje server, som root: klistra in respektive kommando. Skriptet är
+   [`tools/deploy/console-bootstrap.sh`](../tools/deploy/console-bootstrap.sh). Det
+   - vägrar köra om maskinens publika IP inte är den väntade, eller om en nyckel inte är rätt publik nyckel. Kommentaren
+     måste stämma, så att staging och production inte kan förväxlas, och en privat nyckel vägras;
+   - kör de skrivskyddade serverkontrollerna. På workern stoppar varje FAIL. Före den första driftsättningen ger
+     `worker.env` och `worker.cjs` bara NOTE;
+   - frågar innan något ändras och kör sedan `setup-ci.sh` med de publika nycklarna;
+   - skriver ut maskinens värdnyckelrad, som är publik, och kommandot som sparar den;
+   - för `web`, efter ett ja: bygger webbpaketet från samma commit i en tillfällig Node 24-container och packar upp det i
+     `/root/orqestra-web`. Därefter körs `install.sh` (som frågar efter den publika nyckeln och beta-lösenorden, som
+     Philip skriver in själv), origin-certifikatet och `domain.sh` i samma konsol, enligt avsnitt 2.
+3. **Philip, på sin dator igen:** kör det utskrivna `bash tools/deploy/bootstrap-ci.sh --known-hosts web|worker '<rad>'`.
+   Det kontrollerar att raden hör till rätt IP och sparar den i rätt miljöer.
+
+Tills båda hemligheterna finns i en miljö skickar driftsättningen ingenting. Körs `--console` igen byts nycklarna, och
+då körs konsolkommandona igen.
 
 GitHub-miljöerna måste finnas först, med bara main och granskare på production ([automatisering.md](automatisering.md)).
 
@@ -73,12 +82,13 @@ Webbens droplet. Den här kontrollen ändrar ingenting. Den visar minne, disk oc
 portar 8810–8814 är lediga och att Live-servern fortfarande lyssnar:
 
 ```bash
-ssh root@201.79.3.175 'free -m; df -h /; uptime; ss -ltnp | grep -E ":(8790|8797|881[0-4])\b" || echo "inga av portarna används"'
+ssh root@201.79.3.175 'free -m; df -h /; uptime; ss -ltnp | grep -E ":(878[7-9]|8790|8797|881[0-4])\b" || echo "inga av portarna används"'
 ```
 
 Förväntat:
 - minst cirka 200 MB ledigt minne och 1 GB ledig disk;
-- 8790 och 8797 (Live) lyssnar;
+- 8787 (Live Dev) och 8789 (Live Commercial) lyssnar. 8788, 8790 (starttestet vid en Live-driftsättning) och 8797
+  (Live-testinstansen) används bara tillfälligt och är normalt lediga ([apps/live-server/deploy/README.md](../apps/live-server/deploy/README.md));
 - 8810–8814 är lediga, eller används av `orqestra-web` om den redan är installerad.
 
 Rapportera utdata utan hemligheter. Kontrollerna skriver inga ut.

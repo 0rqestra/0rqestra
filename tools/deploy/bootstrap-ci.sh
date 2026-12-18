@@ -5,6 +5,11 @@
 #
 #   bash tools/deploy/bootstrap-ci.sh            everything below
 #   bash tools/deploy/bootstrap-ci.sh --github   only steps 1–2 (GitHub environments and their checks)
+#   bash tools/deploy/bootstrap-ci.sh --console  no SSH: steps 1–2, the three keys made here with their private halves
+#                                                stored as in step 6 and deleted, then the console-bootstrap.sh commands
+#                                                for DigitalOcean's console, with only the PUBLIC keys
+#   bash tools/deploy/bootstrap-ci.sh --known-hosts web|worker '<host key line>'
+#                                                stores the line console-bootstrap.sh printed (no other step runs)
 #
 # What it does, stopping at the first problem:
 #   1. GitHub environments web-staging, web-production, worker-production and supabase-commercial: only the branch main
@@ -25,10 +30,25 @@ REPO="${REPO:-SEASTICK/0rqestra}"
 WEB_HOST="${WEB_HOST:-201.79.3.175}"
 WORKER_HOST="${WORKER_HOST:-161.35.194.152}"
 MODE="${1:-all}"
-case "$MODE" in all|--github) ;; *) echo "usage: bootstrap-ci.sh [--github]" >&2; exit 2 ;; esac
+case "$MODE" in all|--github|--console|--known-hosts) ;; *) echo "usage: bootstrap-ci.sh [--github | --console | --known-hosts web|worker '<line>']" >&2; exit 2 ;; esac
 cd "$(git rev-parse --show-toplevel)"
 say() { printf '\n== %s\n' "$*"; }
 stop() { printf '\nSTOPPED: %s\n' "$*" >&2; exit 1; }
+
+if [ "$MODE" = --known-hosts ]; then
+  role="${2:-}" line="${3:-}"
+  case "$role" in web) host="$WEB_HOST" ;; worker) host="$WORKER_HOST" ;; *) stop "usage: bootstrap-ci.sh --known-hosts web|worker '<host key line>'" ;; esac
+  [[ "$line" =~ ^${host//./\\.}\ ssh-ed25519\ AAAAC3NzaC1lZDI1NTE5[A-Za-z0-9+/]{43,}={0,2}$ ]] ||
+    stop "that is not $role's host key line (expected '$host ssh-ed25519 AAAA...', as console-bootstrap.sh printed it)."
+  command -v gh >/dev/null || stop "gh is not installed (https://cli.github.com), then run gh auth login."
+  if [ "$role" = web ]; then
+    for env in web-staging web-production; do gh secret set WEB_KNOWN_HOSTS --env "$env" --repo "$REPO" --body "$line"; done
+  else
+    gh secret set WORKER_KNOWN_HOSTS --env worker-production --repo "$REPO" --body "$line"
+  fi
+  say "Done: the $role host key line is stored"
+  exit 0
+fi
 ENVS=(web-staging web-production worker-production supabase-commercial)
 PRODUCTION=(web-production worker-production supabase-commercial)
 SECRETS=(WEB_DEPLOY_KEY WEB_KNOWN_HOSTS WORKER_DEPLOY_KEY WORKER_KNOWN_HOSTS SUPABASE_FUNCTIONS_TOKEN SUPABASE_ACCESS_TOKEN)
@@ -69,6 +89,35 @@ for s in "${SECRETS[@]}"; do
 done
 echo "   no deploy secret at repository level"
 [ "$MODE" = --github ] && { say "Done (GitHub only)"; exit 0; }
+
+if [ "$MODE" = --console ]; then
+  say "3. Deploy keys for the console route (private halves go straight to gh, never on screen)"
+  command -v ssh-keygen >/dev/null || stop "ssh-keygen is missing (it comes with Git Bash)."
+  commit="$(git rev-parse HEAD)"
+  git fetch -q origin main && [ "$commit" = "$(git rev-parse origin/main)" ] || stop "use an up-to-date main (git switch main && git pull), so the console downloads the same reviewed commit."
+  [ -f tools/deploy/console-bootstrap.sh ] || stop "this main has no tools/deploy/console-bootstrap.sh."
+  dir="$(mktemp -d)"
+  chmod 700 "$dir"
+  trap 'for f in "$dir"/*; do [ -f "$f" ] && { shred -u "$f" 2>/dev/null || rm -f "$f"; }; done; rm -rf "$dir"' EXIT
+  for k in web-staging web-production worker; do
+    ssh-keygen -q -t ed25519 -N '' -C "orqestra-$k-deploy" -f "$dir/$k" < /dev/null
+  done
+  gh secret set WEB_DEPLOY_KEY --env web-staging --repo "$REPO" < "$dir/web-staging"
+  gh secret set WEB_DEPLOY_KEY --env web-production --repo "$REPO" < "$dir/web-production"
+  gh secret set WORKER_DEPLOY_KEY --env worker-production --repo "$REPO" < "$dir/worker"
+  for k in web-staging web-production worker; do shred -u "$dir/$k" 2>/dev/null || rm -f "$dir/$k"; done
+  echo "the private keys are stored in web-staging, web-production and worker-production and deleted from this computer"
+  sum="$( (sha256sum tools/deploy/console-bootstrap.sh 2>/dev/null || shasum -a 256 tools/deploy/console-bootstrap.sh) | cut -d' ' -f1)"
+  url="https://raw.githubusercontent.com/$REPO/$commit/tools/deploy/console-bootstrap.sh"
+  say "4. In DigitalOcean's console on the worker ($WORKER_HOST), as root (only public keys below)"
+  echo "curl -fsSLo /root/orq-bootstrap.sh $url && echo '$sum  /root/orq-bootstrap.sh' | sha256sum -c && bash /root/orq-bootstrap.sh $commit worker '$(cat "$dir/worker.pub")'"
+  say "5. In DigitalOcean's console on the web machine ($WEB_HOST), as root"
+  echo "curl -fsSLo /root/orq-bootstrap.sh $url && echo '$sum  /root/orq-bootstrap.sh' | sha256sum -c && bash /root/orq-bootstrap.sh $commit web '$(cat "$dir/web-staging.pub")' '$(cat "$dir/web-production.pub")'"
+  say "Then"
+  echo "Each machine prints its host key line and a bootstrap-ci.sh --known-hosts command: run that here."
+  echo "Until both are run, deploys stop at the missing host line and send nothing."
+  exit 0
+fi
 
 say "3. SSH and the checkout"
 [ -z "$(git status --porcelain -- apps/web/deploy apps/cloud/deploy)" ] || stop "apps/web/deploy or apps/cloud/deploy has local changes: use a clean main."
