@@ -28,7 +28,7 @@ const library = parsePlan({ goal: "Library", tasks: [
 
 describe("solo or team, from the plan's shape", () => {
   it("chooses one builder for a small, connected job", () => {
-    expect(jobShape(padel)).toEqual({ tasks: 6, parts: 1, crossDependencies: 2, files: 10 });
+    expect(jobShape(padel)).toEqual({ tasks: 6, parts: 1, width: 1, crossDependencies: 2, files: 10 });
     expect(chooseMode(padel)).toMatchObject({ mode: "solo", why: "Small, connected job: one builder.", source: "auto" });
   });
 
@@ -42,6 +42,20 @@ describe("solo or team, from the plan's shape", () => {
   it("chooses a team for three or more largely independent parts, leaving docs and config out of the count", () => {
     expect(jobShape(library)).toMatchObject({ parts: 4, crossDependencies: 0 });
     expect(chooseMode(library)).toMatchObject({ mode: "team", why: "4 largely independent parts: a team, side by side.", source: "auto" });
+  });
+
+  it("chooses a team when a shared groundwork task joins features that are then built side by side", () => {
+    // Shared types first, then four features that each depend only on them: one part, but four at the same time.
+    const hub = parsePlan({ goal: "Library", tasks: [
+      t("setup", ["package.json"]), t("types", ["src/shared/types.ts"]), t("api", ["src/api/server.ts"], ["types"]), t("admin", ["admin/admin.ts"], ["types"]),
+      t("job", ["src/job/reminders.ts"], ["types"]), t("cli", ["src/cli/import.ts"], ["types"]), t("tests", ["test/all.test.ts"], ["api", "admin", "job", "cli"], "Tester"),
+    ] }, roles);
+    expect(jobShape(hub)).toMatchObject({ parts: 1, width: 4 });
+    expect(chooseMode(hub)).toMatchObject({ mode: "team", why: "4 parts can be built at the same time after the shared groundwork: a team, side by side.", source: "auto" });
+    // Two features after the groundwork stay with one builder.
+    const small = parsePlan({ goal: "g", tasks: [t("types", ["src/types.ts"]), t("a", ["src/a.ts"], ["types"]), t("b", ["src/b.ts"], ["types"])] }, roles);
+    expect(jobShape(small)).toMatchObject({ parts: 1, width: 2 });
+    expect(chooseMode(small).mode).toBe("solo");
   });
 
   it("follows the person's choice for the run", () => {

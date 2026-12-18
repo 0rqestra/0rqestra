@@ -1146,10 +1146,10 @@ export class TeamsService {
     return this.codeSent(email, "register", username);
   }
 
-  // Signs in with email and password, then asks for an email code as well. The password's own
-  // session is ended on the server right away; the account is signed in when the code is entered.
-  // Supabase cannot require an email code after a password itself, so this second step is the app's.
-  async signInWithPassword(rawEmail: unknown, password: unknown): Promise<TeamsView> {
+  // Signs in with email and password. No email code follows (Philip, 18 December 2026): Supabase gives a valid session
+  // for the password itself, so a code after it was a step in the app only, not a check on the server
+  // (docs/auth-sakerhet.md). An address that was never confirmed still gets its confirmation code.
+  async signInWithPassword(rawEmail: unknown, password: unknown, options: { keep?: boolean } = {}): Promise<TeamsView> {
     const email = this.cleanEmail(rawEmail);
     if (typeof password !== "string" || !password) throw new Error("Enter your password.");
     this.checkCooldown(email);
@@ -1170,17 +1170,7 @@ export class TeamsService {
       }
       throw new Error(friendlyError(error), { cause: error });
     }
-    try {
-      await this.api().signOut(checked.accessToken);
-    } catch {
-      /* the code step decides; this session expires on its own */
-    }
-    try {
-      await this.api().sendCode(email, { createUser: false });
-    } catch (error) {
-      this.emailFailed(error, email);
-    }
-    return this.codeSent(email, "sign_in", null);
+    return this.signedIn(checked, null, options.keep !== false);
   }
 
   // "Forgot password?" (and accounts made before passwords): emails a code; after it, the account
