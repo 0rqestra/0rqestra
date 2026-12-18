@@ -211,6 +211,21 @@ describe("webhook", () => {
     s.event("evt_6", "customer.subscription.updated", { id: "sub_1" });
     await handleEvent(stripe, db, "evt_6");
     expect(db.subs.at(-1)!.sub.cancel_at_period_end).toBe(true);
+    // Newer API versions: the portal sets cancel_at (the period's end) and leaves cancel_at_period_end false.
+    s.objects.set("sub_1", subscription({ cancel_at_period_end: false, cancel_at: 2000 }));
+    s.event("evt_6b", "customer.subscription.updated", { id: "sub_1" });
+    await handleEvent(stripe, db, "evt_6b");
+    expect(db.subs.at(-1)!.sub.cancel_at_period_end).toBe(true);
+    // Cancellation withdrawn ("Renew" in the portal): cancel_at back to null.
+    s.objects.set("sub_1", subscription({ cancel_at: null }));
+    s.event("evt_6c", "customer.subscription.updated", { id: "sub_1" });
+    await handleEvent(stripe, db, "evt_6c");
+    expect(db.subs.at(-1)!.sub.cancel_at_period_end).toBe(false);
+    // A cancel_at in a later period renews once first.
+    s.objects.set("sub_1", subscription({ cancel_at: 5000 }));
+    s.event("evt_6d", "customer.subscription.updated", { id: "sub_1" });
+    await handleEvent(stripe, db, "evt_6d");
+    expect(db.subs.at(-1)!.sub.cancel_at_period_end).toBe(false);
     s.objects.set("sub_1", subscription({ status: "canceled" }));
     s.event("evt_7", "customer.subscription.deleted", { id: "sub_1" });
     expect(await handleEvent(stripe, db, "evt_7")).toBe("subscription canceled pro");

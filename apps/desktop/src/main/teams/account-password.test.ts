@@ -102,14 +102,12 @@ describe("keep me logged in", () => {
     const a = computer(server, () => now);
     await registered(a);
     await a.service.signOut();
-    // Password, then the email code.
+    // The password signs in by itself: no email code follows (docs/auth-sakerhet.md).
     await expect(a.service.signInWithPassword("bo@example.test", "wrong-password")).rejects.toThrow(/Wrong email or password/);
-    const code = await a.service.signInWithPassword("bo@example.test", PASSWORD);
-    expect(code).toMatchObject({ status: "code_sent", pendingMode: "sign_in", userId: null });
-    expect(server.otpRequests.at(-1)).toEqual({ email: "bo@example.test", createUser: false });
-    // The password's own session is ended at once; only the code's session signs in.
-    expect(server.loggedOut).toHaveLength(2);
-    expect((await a.service.verifyCode("123456", { keep: true })).status).toBe("signed_in");
+    const otps = server.otpRequests.length;
+    const signedIn = await a.service.signInWithPassword("bo@example.test", PASSWORD, { keep: true });
+    expect(signedIn).toMatchObject({ status: "signed_in", email: "bo@example.test", pendingEmail: null });
+    expect(server.otpRequests).toHaveLength(otps);
     expect(a.saved()).toBe(true);
 
     const before = signInRequests(server).length;
@@ -129,8 +127,7 @@ describe("keep me logged in", () => {
     await registered(a, true);
     expect(a.saved()).toBe(true);
     await a.service.signOut();
-    await a.service.signInWithPassword("bo@example.test", PASSWORD);
-    const v = await a.service.verifyCode("123456", { keep: false });
+    const v = await a.service.signInWithPassword("bo@example.test", PASSWORD, { keep: false });
     expect(v.status).toBe("signed_in");
     expect(a.saved()).toBe(false);
     // Still signed in while the app runs, also after the access token is refreshed.
@@ -205,8 +202,7 @@ describe("accounts made with codes only, and forgotten passwords", () => {
     await expect(a.service.setPassword("short", "short")).rejects.toThrow(/at least 8/);
     expect((await a.service.setPassword(PASSWORD, PASSWORD)).needsPassword).toBe(false);
     await a.service.signOut();
-    await a.service.signInWithPassword("old@example.test", PASSWORD);
-    expect((await a.service.verifyCode("123456")).status).toBe("signed_in");
+    expect((await a.service.signInWithPassword("old@example.test", PASSWORD)).status).toBe("signed_in");
   });
 
   it("sends the confirmation code again when an unconfirmed account signs in", async () => {
