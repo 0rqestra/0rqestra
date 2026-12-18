@@ -18,6 +18,9 @@ const site = path.join(here, "site");
 // The admin panel (apps/web/admin), only where it is switched on: Philip's own computer, or the private test.
 const admin = path.join(here, "admin");
 const adminOn = process.env.ORQESTRA_WEB_ADMIN === "1";
+// "Continue with Google" on the account screen. Off by default: turn it on only once Google is set up in the
+// Supabase project (provider, client and redirect allowlist; docs/google-inloggning.md).
+const googleSignIn = process.env.ORQESTRA_GOOGLE_SIGN_IN === "1";
 const port = Number(process.env.PORT || 8787);
 const supabaseUrl = (process.env.ORQESTRA_SUPABASE_URL || "").replace(/\/+$/, "");
 const publishableKey = process.env.ORQESTRA_SUPABASE_PUBLISHABLE_KEY || "";
@@ -157,7 +160,7 @@ function serveFile(req, res) {
   const pathname = inApp ? url.pathname.slice("/app".length) : inAdmin ? url.pathname.slice("/admin".length) : url.pathname;
   if (inApp && pathname === "/config.js") {
     res.writeHead(200, { ...security, "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
-    res.end(`window.__ORQESTRA_WEB__=${JSON.stringify({ supabaseUrl, publishableKey, version })};`);
+    res.end(`window.__ORQESTRA_WEB__=${JSON.stringify({ supabaseUrl, publishableKey, version, ...(googleSignIn ? { googleSignIn: true } : {}) })};`);
     return;
   }
   let rel;

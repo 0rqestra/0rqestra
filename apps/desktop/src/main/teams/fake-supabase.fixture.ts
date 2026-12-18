@@ -155,6 +155,14 @@ export class FakeSupabase {
       this.confirmed.add(email);
       return reply(200, this.issue(this.users.get(email)!, email));
     }
+    // Sign-in with Google (PKCE): a code from googleCode, exchanged only with the verifier of its challenge.
+    if (u.pathname === "/auth/v1/token" && u.searchParams.get("grant_type") === "pkce") {
+      const pending = this.oauthCodes.get(String(body.auth_code));
+      const challenge = crypto.createHash("sha256").update(String(body.code_verifier ?? "")).digest("base64url");
+      if (!pending || pending.challenge !== challenge) return reply(400, { code: 400, error_code: "bad_code_verifier", msg: "code challenge does not match previously saved code verifier" });
+      this.oauthCodes.delete(String(body.auth_code));
+      return reply(200, this.issue(this.users.get(pending.email)!, pending.email));
+    }
     if (u.pathname === "/auth/v1/token" && u.searchParams.get("grant_type") === "password") {
       const email = String(body.email);
       if (!this.users.has(email) || this.passwords.get(email) !== body.password) return reply(400, { code: 400, error_code: "invalid_credentials", msg: "Invalid login credentials" });
@@ -888,6 +896,17 @@ export class FakeSupabase {
     }
     return reply(404, { message: `No route ${init.method} ${u.pathname}` });
   };
+
+  // What Google sends back to the app after the person chose an account: a one-time code bound to the challenge. An
+  // existing account with the same confirmed address is the same user (Supabase links a verified Google address).
+  readonly oauthCodes = new Map<string, { email: string; challenge: string }>();
+  googleCode(email: string, challenge: string): string {
+    if (!this.users.has(email)) this.users.set(email, crypto.randomUUID());
+    this.confirmed.add(email);
+    const code = crypto.randomUUID();
+    this.oauthCodes.set(code, { email, challenge });
+    return code;
+  }
 
   private issue(userId: string, email: string) {
     const access = crypto.randomUUID();

@@ -31,6 +31,7 @@ import { registerFolderIpc } from "../../desktop/src/main/folders/folders-ipc";
 import { accessService } from "../../desktop/src/main/access/registry";
 import { readFlavor } from "../../desktop/src/main/flavor";
 import { customerAdapters } from "../../desktop/src/main/providers/customer";
+import { appRedirect, oauthReturn, withoutOAuth, type OAuthWiring, type PendingOAuth } from "../../desktop/src/main/teams/oauth";
 import fs from "node:fs";
 
 const ensureDir = (dir: string): string => {
@@ -71,7 +72,20 @@ chatService.webSearch = (query, context, opts) => orqestraAI.webSearch(query, co
 registerConnectionsIpc(fromPage, connections, () => chatService.invalidate());
 registerAccountsIpc(fromPage, getWindow, providerAdapters, () => chatService.invalidate());
 // The refresh token stays in the server's HttpOnly cookie (apps/web/src/server/session-cookie.mjs), not in the page.
-const teams = registerTeamsIpc(fromPage, getWindow, { refuseHosts: DEV_BACKEND_HOSTS, flavor: "commercial", tokensOnServer: true });
+// The page itself (this code runs in the browser; tsconfig.main.json has no DOM types).
+interface PageLike { location: { href: string; origin: string }; history: { state: unknown; replaceState(s: unknown, t: string, u: string): void }; sessionStorage: { getItem(k: string): string | null; setItem(k: string, v: string): void; removeItem(k: string): void }; __ORQESTRA_WEB__?: { googleSignIn?: boolean } }
+const page = globalThis as unknown as PageLike;
+const webConfig = page.__ORQESTRA_WEB__;
+const teams = registerTeamsIpc(fromPage, getWindow, { refuseHosts: DEV_BACKEND_HOSTS, flavor: "commercial", tokensOnServer: true, ...(webConfig?.googleSignIn ? { oauth: googleOAuth() } : {}) });
+// Back from Google: the code leaves the address first (a reload or a shared link must not carry it), then it is
+// exchanged with the verifier this tab kept.
+if (webConfig?.googleSignIn) {
+  const back = oauthReturn(page.location.href);
+  if (back) {
+    page.history.replaceState(page.history.state, "", withoutOAuth(page.location.href));
+    void teams.service.finishOAuth(back).catch(() => {});
+  }
+}
 teamsWiring = teams;
 // Account sync: the same projects and chats on every device of the account (main/sync).
 registerSyncIpc(fromPage, getWindow, { rpc: (fn, args) => teams.service.syncRpc(fn, args), signedInUser: () => teams.service.currentUserId() });
@@ -128,3 +142,23 @@ ipcMain.handle("update:subscribe", () => ({ state: "idle", web: true }));
 ipcMain.handle("update:check", () => ({ state: "idle", web: true }));
 ipcMain.handle("update:set-automatic", () => true);
 ipcMain.handle("update:respond", () => true);
+
+// Sign-in with Google in the browser: the verifier waits in this tab's sessionStorage while the person is at Google.
+function googleOAuth(): OAuthWiring {
+  const KEY = "orqestra.oauth";
+  return {
+    providers: ["google"],
+    redirectTo: () => appRedirect(page.location.origin),
+    store: {
+      save: (p: PendingOAuth) => { try { page.sessionStorage.setItem(KEY, JSON.stringify(p)); } catch { /* the sign-in then asks to try again */ } },
+      take: () => {
+        try {
+          const raw = page.sessionStorage.getItem(KEY);
+          page.sessionStorage.removeItem(KEY);
+          const v = raw ? (JSON.parse(raw) as Partial<PendingOAuth>) : null;
+          return v && typeof v.verifier === "string" && typeof v.at === "number" ? { verifier: v.verifier, at: v.at } : null;
+        } catch { return null; }
+      },
+    },
+  };
+}

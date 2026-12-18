@@ -1,3 +1,4 @@
+import type { OAuthWiring } from "./oauth";
 import { logTrafficEvery } from "./traffic-guard";
 import { folderChoices } from "../folders/folders-ipc";
 import crypto from "node:crypto";
@@ -81,7 +82,7 @@ export function setCheckoutGrant(fn: (localProjectId: string, folder: string) =>
 }
 
 // refuseHosts: Supabase projects this app must never use (the customer app refuses Orqestra Dev's).
-export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, opts: { refuseHosts?: readonly string[]; flavor?: "dev" | "commercial"; tokensOnServer?: boolean } = {}): TeamsWiring {
+export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, opts: { refuseHosts?: readonly string[]; flavor?: "dev" | "commercial"; tokensOnServer?: boolean; oauth?: OAuthWiring } = {}): TeamsWiring {
   const dir = () => path.join(app.getPath("userData"), "teams");
   const config = () =>
     loadTeamsConfig({
@@ -350,6 +351,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   // The live view (main/live): created below, after the service it reads through.
   let liveRef: LiveService | null = null;
   const service = new TeamsService({
+    ...(opts.oauth ? { oauth: opts.oauth } : {}),
     localBriefs: (projectId) => publisher.forProject(projectId).map((b) => ({ runId: b.runId, title: b.title, status: b.status, outcome: b.outcome, updatedAt: b.updatedAt, sync: b.sync, error: b.error })),
     onPresenceTargets: (targets: PresenceTarget[]) => {
       live?.setProjects(targets.map((t) => t.projectId));
@@ -425,6 +427,11 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   ipcMain.handle("teams:sign-in", (event, email: unknown, password: unknown, options: unknown) => {
     guard(event);
     return service.signInWithPassword(email, password, { keep: (options as { keep?: unknown } | null)?.keep !== false });
+  });
+  // Sign-in with Google (web app only for now): where to send the window; it comes back to the app (finishOAuth).
+  ipcMain.handle("teams:oauth-start", (event, provider: unknown) => {
+    guard(event);
+    return service.startOAuth(provider);
   });
   ipcMain.handle("teams:reset-password", (event, email: unknown) => {
     guard(event);

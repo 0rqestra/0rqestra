@@ -148,6 +148,11 @@ export class SupabaseApi {
     await this.request("PUT", "/auth/v1/user", { token, body: { password } });
   }
 
+  // Sign-in with Google (oauth.ts): the code from the address and the verifier this window kept (PKCE).
+  async exchangeCode(code: string, verifier: string): Promise<AuthSession> {
+    return sessionFrom(await this.request("POST", "/auth/v1/token?grant_type=pkce", { body: { auth_code: code, code_verifier: verifier } }), this.now());
+  }
+
   async refresh(refreshToken: string): Promise<AuthSession> {
     return sessionFrom(await this.request("POST", "/auth/v1/token?grant_type=refresh_token", { body: { refresh_token: refreshToken } }), this.now());
   }
