@@ -6,7 +6,7 @@ Requires=docker.service orqestra-net.service
 
 [Service]
 # Root: the run firewall (iptables) and a disk of its own per run (loop mounts) need it, and so does Docker.
-ExecStart=/usr/local/bin/node /opt/orqestra-worker/worker.cjs
+ExecStart=/usr/local/bin/node /opt/orqestra-worker/current/worker.cjs
 EnvironmentFile=/etc/orqestra/worker.env
 Restart=on-failure
 RestartSec=10

@@ -5,7 +5,7 @@ import type { Plan, PlanTask } from "./plan";
 
 export type TeamMode = "solo" | "team";
 export type ModeChoice = "auto" | TeamMode;
-export interface JobShape { tasks: number; parts: number; crossDependencies: number; files: number }
+export interface JobShape { tasks: number; parts: number; width: number; crossDependencies: number; files: number }
 export interface ModeDecision { mode: TeamMode; why: string; source: "auto" | "you"; shape: JobShape }
 
 // A job needs this many largely independent parts before working side by side pays for its coordination (planning the
@@ -26,6 +26,9 @@ export function isModeChoice(value: unknown): value is ModeChoice {
 
 // Parts: groups of tasks that depend on each other (directly or through others), leaving out the glue tasks and the
 // tasks that only write tests.
+// Width: the most of those tasks that can be built at the same time (tasks at the same step of the dependency order).
+// A shared groundwork task (a contract, shared types, a scaffold) that every feature depends on joins them into one
+// part, but after it the features are still built side by side: the width counts them.
 // Cross-dependencies: dependencies between two non-glue tasks.
 export function jobShape(plan: Plan): JobShape {
   const work = plan.tasks.filter((t) => !isGlue(t) && !isTestOnly(t));
@@ -39,8 +42,24 @@ export function jobShape(plan: Plan): JobShape {
     parent.set(find(t.id), find(d));
   }
   const parts = new Set(work.map((t) => find(t.id))).size;
+  // The step of each task: one after the latest step it depends on (dependencies outside the work count as done).
+  const byId = new Map(work.map((t) => [t.id, t]));
+  const step = new Map<string, number>();
+  const stepOf = (id: string, seen: Set<string>): number => {
+    const known = step.get(id);
+    if (known !== undefined) return known;
+    if (seen.has(id)) return 0; // a circle: parsePlan refuses those
+    seen.add(id);
+    const deps = byId.get(id)!.dependsOn.filter((d) => ids.has(d));
+    const value = deps.length ? Math.max(...deps.map((d) => stepOf(d, seen))) + 1 : 0;
+    step.set(id, value);
+    return value;
+  };
+  const perStep = new Map<number, number>();
+  for (const t of work) { const n = stepOf(t.id, new Set()); perStep.set(n, (perStep.get(n) ?? 0) + 1); }
+  const width = Math.max(0, ...perStep.values());
   const files = new Set(plan.tasks.flatMap((t) => t.deliverables.map((d) => d.toLowerCase()))).size;
-  return { tasks: plan.tasks.length, parts, crossDependencies, files };
+  return { tasks: plan.tasks.length, parts, width, crossDependencies, files };
 }
 
 export function chooseMode(plan: Plan, choice: ModeChoice = "auto"): ModeDecision {
@@ -49,6 +68,9 @@ export function chooseMode(plan: Plan, choice: ModeChoice = "auto"): ModeDecisio
   if (choice === "team") return { mode: "team", why: "You chose a team for this run.", source: "you", shape };
   if (shape.parts >= TEAM_MIN_PARTS) {
     return { mode: "team", why: `${shape.parts} largely independent parts: a team, side by side.`, source: "auto", shape };
+  }
+  if (shape.width >= TEAM_MIN_PARTS) {
+    return { mode: "team", why: `${shape.width} parts can be built at the same time after the shared groundwork: a team, side by side.`, source: "auto", shape };
   }
   return { mode: "solo", why: shape.parts <= 1 && shape.tasks > 1 ? "Small, connected job: one builder." : `Small job (${shape.parts} part${shape.parts === 1 ? "" : "s"}): one builder.`, source: "auto", shape };
 }
