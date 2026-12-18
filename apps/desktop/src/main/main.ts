@@ -14,6 +14,7 @@ import { createConnectionService, registerConnectionsIpc } from "./connections/c
 import { registerAccountsIpc } from "./accounts/accounts-ipc";
 import { registerSyncIpc } from "./sync/sync-ipc";
 import { registerCloudIpc } from "./cloud/cloud-ipc";
+import { openLoopback } from "./teams/oauth-loopback";
 import { registerTeamsIpc, setCheckoutGrant, setProjectFolders, setSeedFolder, type TeamsWiring } from "./teams/teams-ipc";
 import { OrqestraAI, withOrqestraAI } from "./orqestra-ai/orqestra-ai";
 import { registerOrqestraAIIpc } from "./orqestra-ai/orqestra-ai-ipc";
@@ -178,7 +179,13 @@ const chatService = registerChatIpc(isFromMainWindow, () => mainWindow, provider
 if (orqestraAI) chatService.webSearch = (query, context, opts) => orqestraAI.webSearch(query, context, opts);
 registerConnectionsIpc(isFromMainWindow, connections, () => chatService.invalidate());
 registerAccountsIpc(isFromMainWindow, () => mainWindow, providerAdapters, () => chatService.invalidate());
-const teams = registerTeamsIpc(isFromMainWindow, () => mainWindow, { refuseHosts: FLAVOR.flavor === "commercial" ? DEV_BACKEND_HOSTS : [], flavor: FLAVOR.flavor === "commercial" ? "commercial" : "dev" });
+// Sign-in with Google (oauth-loopback.ts): off until Google and Supabase are set up for it (docs/google-inloggning.md).
+const googleSignIn = process.env.ORQESTRA_GOOGLE_SIGN_IN === "1";
+const teams = registerTeamsIpc(isFromMainWindow, () => mainWindow, {
+  refuseHosts: FLAVOR.flavor === "commercial" ? DEV_BACKEND_HOSTS : [],
+  flavor: FLAVOR.flavor === "commercial" ? "commercial" : "dev",
+  ...(googleSignIn ? { oauthLoopback: { providers: ["google"], open: () => openLoopback(), browse: async (url: string) => { if (!/^https:\/\//.test(url)) throw new Error("Sign-in with Google needs https."); await shell.openExternal(url); } } } : {}),
+});
 teamsWiring = teams;
 // Account sync: the same projects and chats on every device of the account (main/sync). Customer app only: the
 // tables exist in Commercial, not in Dev, so in Dev no account is ever synced.

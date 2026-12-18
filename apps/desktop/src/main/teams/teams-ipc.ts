@@ -1,4 +1,4 @@
-import type { OAuthWiring } from "./oauth";
+import type { OAuthProvider, OAuthReturn, OAuthWiring, PendingOAuth } from "./oauth";
 import { logTrafficEvery } from "./traffic-guard";
 import { folderChoices } from "../folders/folders-ipc";
 import crypto from "node:crypto";
@@ -81,8 +81,26 @@ export function setCheckoutGrant(fn: (localProjectId: string, folder: string) =>
   grantCheckout = fn;
 }
 
+export interface OAuthLoopbackWiring {
+  providers: OAuthProvider[];
+  open: () => Promise<{ redirectTo: string; result: Promise<OAuthReturn>; close(): void }>;
+  // Opens the sign-in page in the person's own browser (shell.openExternal).
+  browse: (url: string) => Promise<void>;
+}
+
 // refuseHosts: Supabase projects this app must never use (the customer app refuses Orqestra Dev's).
-export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, opts: { refuseHosts?: readonly string[]; flavor?: "dev" | "commercial"; tokensOnServer?: boolean; oauth?: OAuthWiring } = {}): TeamsWiring {
+export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, opts: { refuseHosts?: readonly string[]; flavor?: "dev" | "commercial"; tokensOnServer?: boolean; oauth?: OAuthWiring; oauthLoopback?: OAuthLoopbackWiring } = {}): TeamsWiring {
+  // The desktop app's Google sign-in: the system browser, and the answer on a loopback address (oauth-loopback.ts).
+  // The verifier stays in this process; each sign-in gets its own one-time server.
+  let loopbackRedirect = "";
+  let loopbackPending: PendingOAuth | null = null;
+  let loopbackOpen: { close(): void } | null = null;
+  const loopbackOAuth: OAuthWiring | null = opts.oauthLoopback ? {
+    providers: opts.oauthLoopback.providers,
+    redirectTo: () => loopbackRedirect,
+    store: { save: (p) => { loopbackPending = p; }, take: () => { const p = loopbackPending; loopbackPending = null; return p; } },
+  } : null;
+  const oauthWiring = opts.oauth ?? loopbackOAuth;
   const dir = () => path.join(app.getPath("userData"), "teams");
   const config = () =>
     loadTeamsConfig({
@@ -351,7 +369,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   // The live view (main/live): created below, after the service it reads through.
   let liveRef: LiveService | null = null;
   const service = new TeamsService({
-    ...(opts.oauth ? { oauth: opts.oauth } : {}),
+    ...(oauthWiring ? { oauth: oauthWiring } : {}),
     localBriefs: (projectId) => publisher.forProject(projectId).map((b) => ({ runId: b.runId, title: b.title, status: b.status, outcome: b.outcome, updatedAt: b.updatedAt, sync: b.sync, error: b.error })),
     onPresenceTargets: (targets: PresenceTarget[]) => {
       live?.setProjects(targets.map((t) => t.projectId));
@@ -428,10 +446,26 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     guard(event);
     return service.signInWithPassword(email, password);
   });
-  // Sign-in with Google (web app only for now): where to send the window; it comes back to the app (finishOAuth).
-  ipcMain.handle("teams:oauth-start", (event, provider: unknown) => {
+  // Sign-in with Google. The web app gets where to send the window; it comes back to the app (finishOAuth). The desktop
+  // app opens the system browser and waits here for the answer on the loopback address, then returns the new view.
+  ipcMain.handle("teams:oauth-start", async (event, provider: unknown) => {
     guard(event);
-    return service.startOAuth(provider);
+    const lb = opts.oauthLoopback;
+    if (!lb) return service.startOAuth(provider);
+    loopbackOpen?.close();
+    const server = await lb.open();
+    loopbackOpen = server;
+    loopbackRedirect = server.redirectTo;
+    try {
+      const { url } = await service.startOAuth(provider);
+      await lb.browse(url);
+      const back = await server.result;
+      if (loopbackOpen !== server) return { view: service.view() }; // a newer sign-in took over
+      return { view: await service.finishOAuth(back) };
+    } finally {
+      server.close();
+      if (loopbackOpen === server) loopbackOpen = null;
+    }
   });
   ipcMain.handle("teams:reset-password", (event, email: unknown) => {
     guard(event);
