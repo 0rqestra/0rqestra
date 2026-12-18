@@ -98,6 +98,7 @@ export function AccountForms({ api, view, onView, initialStep = 'sign_in', onBac
           <button className="button" type="button" onClick={() => go('sign_in')}>I already have an account</button>
           {onBack && <button className="button" type="button" onClick={onBack}>Back</button>}
         </div>
+        {view?.signInWith?.includes('google') && <GoogleButton api={api} onView={onView}/>}
       </form>
     );
   }
@@ -129,6 +130,7 @@ export function AccountForms({ api, view, onView, initialStep = 'sign_in', onBac
         <button className="button" type="button" onClick={() => go('register')}>Register</button>
         {onBack && <button className="button" type="button" onClick={onBack}>Back</button>}
       </div>
+      {view?.signInWith?.includes('google') && <GoogleButton api={api} onView={onView}/>}
     </form>
   );
 }
@@ -198,6 +200,7 @@ export function UsernameForm({ api, view, onView, onSignOut }) {
 function GoogleButton({ api, onView }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const isWeb = typeof window !== 'undefined' && Boolean(window.__ORQESTRA_WEB__);
   const go = async () => {
     setPending(true);
     setError('');
@@ -214,7 +217,8 @@ function GoogleButton({ api, onView }) {
   };
   return (
     <div className="account-oauth">
-      <button className="button account-google" type="button" disabled={pending} onClick={go}>{pending ? (typeof window !== 'undefined' && window.__ORQESTRA_WEB__ ? 'Opening Google…' : 'Finish signing in in your browser…') : 'Continue with Google'}</button>
+      <button className="button account-google" type="button" disabled={pending} onClick={go}>{pending ? (isWeb ? 'Opening Google…' : 'Finish signing in in your browser…') : 'Continue with Google'}</button>
+      {pending && !isWeb && typeof api?.oauthCancel === 'function' && <button className="button" type="button" onClick={() => { api.oauthCancel().catch(() => {}); }}>Cancel</button>}
       {error && <p className="account-error" role="alert">{error}</p>}
     </div>
   );

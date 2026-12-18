@@ -1,9 +1,8 @@
 # Continue with Google: så slås det på
 
 **Status 18 december 2026:**
-- Koden finns för webben, bakom flaggan `ORQESTRA_GOOGLE_SIGN_IN=1` som är **av** som standard.
+- Koden finns för både webben och skrivbordsappen, bakom flaggan `ORQESTRA_GOOGLE_SIGN_IN=1` som är **av** som standard.
 - Inget är inställt i Google eller Supabase, och ingen OAuth är aktiverad.
-- Skrivbordsappen visar inte knappen än.
 
 ## Hur det fungerar (beslut i koden)
 1. Knappen syns bara när webbservern har flaggan på.
@@ -12,7 +11,7 @@
    - En kod från en länk eller en annan flik loggar inte in någon.
    - Avbrott visar "Sign-in with Google was cancelled. Nothing changed."
 4. Sessionen hanteras som vid vanlig inloggning: refresh-token i HttpOnly-cookien (webbservern) och samma konto på webb och desktop. Ett nytt konto väljer användarnamn.
-5. **Ingen e-postkod efter Google.** Google har redan bekräftat adressen. E-post med lösenord har kvar sin kod, och e-post och återställning finns kvar som reserv.
+5. **Ingen e-postkod efter Google.** Google har redan bekräftat adressen. Lösenordsinloggning på bekräftad adress sker också direkt utan extra e-postkod (PR #224), medan registrering och återställning med e-post behåller sin kod som reserv.
 
 ## Befintliga konton
 - Supabase kopplar en Google-identitet till en befintlig användare med samma **bekräftade** e-postadress. Då blir det samma konto, med samma projekt, krediter och plan. Det är provat mot vår Supabase-attrapp i `oauth.test.ts`, inte mot riktiga Supabase.

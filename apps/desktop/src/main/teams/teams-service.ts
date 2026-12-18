@@ -1167,7 +1167,7 @@ export class TeamsService {
   }
 
   // Step 2, when the window comes back: the code is exchanged only with the verifier this window kept, within
-  // OAUTH_TTL_MS. Google confirmed the address itself, so no email code follows (unlike a password). A new account
+  // OAUTH_TTL_MS. Google confirmed the address itself, so no email code follows. A new account
   // then chooses its username, as after registering.
   async finishOAuth(back: OAuthReturn): Promise<TeamsView> {
     const pending = this.deps.oauth?.store.take() ?? null;

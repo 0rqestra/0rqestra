@@ -192,6 +192,7 @@ contextBridge.exposeInMainWorld("orqestra", {
       ipcRenderer.invoke("teams:register", String(email), String(username ?? "").slice(0, 100), String(password ?? "").slice(0, 200), String(confirm ?? "").slice(0, 200)),
     signIn: (email: string, password: string, options?: { keep?: boolean }) => ipcRenderer.invoke("teams:sign-in", String(email), String(password ?? "").slice(0, 200), { keep: options?.keep !== false }),
     oauthStart: (provider: string) => ipcRenderer.invoke("teams:oauth-start", String(provider)),
+    oauthCancel: () => ipcRenderer.invoke("teams:oauth-cancel"),
     resetPassword: (email: string) => ipcRenderer.invoke("teams:reset-password", String(email)),
     setPassword: (password: string, confirm: string) => ipcRenderer.invoke("teams:set-password", String(password ?? "").slice(0, 200), String(confirm ?? "").slice(0, 200)),
     resendCode: () => ipcRenderer.invoke("teams:resend-code"),

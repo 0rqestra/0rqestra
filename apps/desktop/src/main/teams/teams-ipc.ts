@@ -467,6 +467,11 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
       if (loopbackOpen === server) loopbackOpen = null;
     }
   });
+  ipcMain.handle("teams:oauth-cancel", (event) => {
+    guard(event);
+    loopbackOpen?.close();
+    return true;
+  });
   ipcMain.handle("teams:reset-password", (event, email: unknown) => {
     guard(event);
     return service.requestPasswordReset(email);
