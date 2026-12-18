@@ -47,8 +47,12 @@ export function githubProblem(github) {
   return null;
 }
 
+// In the web app there is no folder and no GitHub CLI: the repository step offers only what works there.
+export const WEB_REPO_NOTE = 'You can add a GitHub repository later from the desktop app: the project’s ⋯ menu → Add repository.';
+
 // Step 3's choices. checkout: the chosen folder's git state ({ git, repo }) or null.
-export function repoChoices({ github = null, storage = 'local', folder = null } = {}) {
+export function repoChoices({ github = null, storage = 'local', folder = null, web = false } = {}) {
+  if (web) return [{ id: 'none', label: 'No repository', detail: WEB_REPO_NOTE, icon: 'close', available: true, reason: null }];
   const gh = githubProblem(github);
   const hasRemote = Boolean(folder?.repo);
   const isRepo = Boolean(folder?.git);
@@ -78,7 +82,7 @@ export function stepProblem(step, s, ctx = {}) {
   }
   if (step === 'repo') {
     if (!s.repo) return 'Choose a repository option.';
-    const c = repoChoices({ github: ctx.github ?? null, storage: s.storage || 'local', folder: s.folder }).find((x) => x.id === s.repo);
+    const c = repoChoices({ github: ctx.github ?? null, storage: s.storage || 'local', folder: s.folder, web: Boolean(ctx.web) }).find((x) => x.id === s.repo);
     if (!c?.available) return c?.reason || 'That choice is not available.';
     if (s.repo === 'new-github') {
       if (!s.owner) return 'Choose the account or organization.';
