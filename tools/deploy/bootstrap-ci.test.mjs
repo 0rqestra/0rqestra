@@ -135,6 +135,14 @@ exec "${git}" "$@"
     expect(r.out).toMatch(/orq-bootstrap\.sh [0-9a-f]{40} web 'ssh-ed25519 \S+ orqestra-web-staging-deploy' 'ssh-ed25519 \S+ orqestra-web-production-deploy'$/m);
   });
 
+  it.skipIf(!hasKeygen)("--console web leaves the worker's key alone", () => {
+    const r = run({ envs: { "web-staging": main(), "web-production": main(), "worker-production": main(), "supabase-commercial": main() } }, "--console", ["web"]);
+    expect(r.code, r.out).toBe(0);
+    expect(r.log).toBe("secret WEB_DEPLOY_KEY web-staging stdin private key\nsecret WEB_DEPLOY_KEY web-production stdin private key\n");
+    expect(r.out).not.toMatch(/PRIVATE KEY| worker 'ssh-ed25519/);
+    expect(r.out).toMatch(/ web 'ssh-ed25519 \S+ orqestra-web-staging-deploy' 'ssh-ed25519 \S+ orqestra-web-production-deploy'$/m);
+  });
+
   it("--console stops before any key when a deploy secret is a repository secret", () => {
     const r = run({ repoSecrets: ["WEB_DEPLOY_KEY"] }, "--console");
     expect(r.code).toBe(1);

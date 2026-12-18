@@ -43,8 +43,11 @@ Ingen privat nyckel skapas, visas eller sparas på servern, och ingen agent ser 
 1. **Philip, på sin egen dator** (Git Bash, i repot på en uppdaterad main, med `gh` inloggad som admin):
 
    ```bash
-   bash tools/deploy/bootstrap-ci.sh --console
+   bash tools/deploy/bootstrap-ci.sh --console web   # bara webben; utan argument båda, med worker bara workern
    ```
+
+   Workern är redan klar sedan 18 dec. Den gjordes med den första versionen av konsolskriptet, och Philip sparade
+   nyckeln själv. `--console web` rör inte workerns nyckel.
 
    Skriptet kontrollerar GitHub-miljöerna: bara main, granskare på production och ingen driftsättningshemlighet på
    repo-nivå. Sedan skapar det de tre nycklarna lokalt. Varje privat nyckel går direkt från filen till `gh secret set`
