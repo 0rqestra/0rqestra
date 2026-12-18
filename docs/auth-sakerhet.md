@@ -11,7 +11,7 @@ den publika nyckeln måste vara skyddat där.
 | # | Fynd | Risk | Status |
 |---|---|---|---|
 | 1 | Alla `admin_*`-funktioner (översikt, personer, testare, gratiskrediter, molnkostnader, workerregister, nödstopp) kontrollerade bara att `auth.uid()` finns i `private.admins`. En token från enbart lösenord räckte. Cloudflare Access skyddar adminpanelens sida, inte API:t. | Hög | Åtgärdad i kod, migreringen väntar på Philip |
-| 2 | Kontrollkoden via e-post efter lösenord i appen är bara ett steg i klienten: Supabase har redan gett en giltig session innan koden skickas. Den hindrar inte den som anropar API:t direkt. | Medel (för vanliga användare) | Beslut behövs, se nedan |
+| 2 | Kontrollkoden via e-post efter lösenord i appen var bara ett steg i klienten: Supabase hade redan gett en giltig session innan koden skickades. Den hindrade inte den som anropade API:t direkt. | Medel (för vanliga användare) | Beslutat av Philip 18 dec och genomfört i PR #224 (koden efter lösenord borttagen) |
 | 3 | Vanliga användares data skyddas av RLS och `auth.uid()` i varje tabell och funktion. | – | Oförändrat, ingen brist hittad i denna genomgång |
 
 ## Beslut i koden (denna PR)
@@ -43,8 +43,8 @@ app tar Philip bort faktorn i Supabase (Authentication → Users), och administr
 Mål enligt Philip: Google-inloggning utan extra e-postkod, och så lite friktion som möjligt.
 
 - **Google (PR #219):** en session på nivå AAL1 direkt, ingen e-postkod. Förslag: så.
-- **E-post och lösenord:** koden efter lösenordet skyddar inte API:t (fynd 2). Tre vägar:
-  1. *Ta bort koden* och lita på lösenord, Supabase gränser och vår gräns per besökare. Minst friktion. **Förslag.**
+- **E-post och lösenord (beslutat av Philip 18 dec, PR #224):** den extra koden efter lösenord är borttagen för vanliga användare (registreringskod och återställningskod finns kvar). Alternativen som vägdes:
+  1. *Ta bort koden* och lita på lösenord, Supabase gränser och vår gräns per besökare. Minst friktion. **Beslutat (PR #224).**
   2. Behåll koden som ett steg i gränssnittet. Det ger en känsla av säkerhet men ingen verklig spärr.
   3. Gör koden verklig: kräv att tokenens `amr` innehåller `otp` (eller Google) i databasen. Det kräver ändringar i
      varje RLS-regel eller en access-token-hook och mer provning. Inte förslaget för betan.
