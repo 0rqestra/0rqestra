@@ -1,5 +1,5 @@
 // The desktop app's Google sign-in answer: a one-time loopback server (oauth-loopback.ts). Real sockets on 127.0.0.1,
-// on ports of the test's own choosing; no browser and no Google.
+// on OS-assigned ports; no browser and no Google.
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -13,7 +13,6 @@ import { TeamsService } from "./teams-service";
 
 const open: Loopback[] = [];
 afterEach(() => { for (const l of open.splice(0)) l.close(); });
-const base = 40000 + Math.floor(Math.random() * 20000);
 
 function get(url: string, host?: string, target?: string): Promise<{ status: number; body: string; headers: http.IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
@@ -30,8 +29,10 @@ function get(url: string, host?: string, target?: string): Promise<{ status: num
 
 describe("desktop Google sign-in: the loopback answer", () => {
   it("takes the code once, on the exact callback address, and then stops listening", async () => {
-    const lb = await openLoopback({ ports: [base] });
+    const lb = await openLoopback({ ports: [0] });
     open.push(lb);
+    const base = Number(new URL(lb.redirectTo).port);
+    expect(base).toBeGreaterThan(0);
     expect(lb.redirectTo).toBe(`http://127.0.0.1:${base}${CALLBACK_PATH}`);
     expect((await get(`http://127.0.0.1:${base}/other?code=abcdefgh12`)).status).toBe(404);
     expect((await get(`${lb.redirectTo}?code=abcdefgh12`, `evil.example:${base}`)).status).toBe(404);
@@ -49,20 +50,21 @@ describe("desktop Google sign-in: the loopback answer", () => {
   });
 
   it("passes on a cancelled sign-in, and tries the next port when one is busy", async () => {
-    const first = await openLoopback({ ports: [base + 1] });
+    const first = await openLoopback({ ports: [0] });
     open.push(first);
-    const second = await openLoopback({ ports: [base + 1, base + 2] });
+    const busy = Number(new URL(first.redirectTo).port);
+    const second = await openLoopback({ ports: [busy, 0] });
     open.push(second);
-    expect(second.redirectTo).toContain(`:${base + 2}/`);
+    expect(second.redirectTo).not.toBe(first.redirectTo);
     await get(`${second.redirectTo}?error=access_denied&error_description=The+user+denied`);
     expect(await second.result).toEqual({ error: "The user denied" });
-    await expect(openLoopback({ ports: [base + 1] })).rejects.toThrow(/ports it uses on this computer are busy/);
+    await expect(openLoopback({ ports: [busy] })).rejects.toThrow(/ports it uses on this computer are busy/);
   });
 
   it("gives up after its time and when closed", async () => {
-    const slow = await openLoopback({ ports: [base + 3], timeoutMs: 30 });
+    const slow = await openLoopback({ ports: [0], timeoutMs: 30 });
     expect(await slow.result).toEqual({ error: "timeout" });
-    const closed = await openLoopback({ ports: [base + 4] });
+    const closed = await openLoopback({ ports: [0] });
     closed.close();
     expect(await closed.result).toEqual({ error: "cancelled" });
   });
@@ -82,7 +84,7 @@ describe("desktop Google sign-in: from the browser to signed in", () => {
     });
     try {
       // A code made for another challenge (another sign-in) is refused.
-      let lb = await openLoopback({ ports: [base + 5] });
+      let lb = await openLoopback({ ports: [0] });
       open.push(lb);
       redirect = lb.redirectTo;
       let url = new URL((await service.startOAuth("google")).url);
@@ -90,7 +92,7 @@ describe("desktop Google sign-in: from the browser to signed in", () => {
       await get(`${lb.redirectTo}?code=${server.googleCode("eve@example.test", "another-challenge")}`);
       expect((await service.finishOAuth(await lb.result)).status).toBe("signed_out");
       // The browser comes back with this sign-in's own code.
-      lb = await openLoopback({ ports: [base + 6] });
+      lb = await openLoopback({ ports: [0] });
       open.push(lb);
       redirect = lb.redirectTo;
       url = new URL((await service.startOAuth("google")).url);
