@@ -34,11 +34,19 @@ describe.skipIf(process.platform === "win32" || !hasKeygen)("deploy-key.sh", () 
     ["with Windows line ends", () => lines().join("\r\n") + "\r\n"],
     ["with indented lines and blank lines", () => lines().map((l) => `   ${l}  `).join("\n\n")],
     ["with its lines joined by spaces", () => lines().join(" ")],
+    ["without its BEGIN and END lines (only the body copied)", () => lines().slice(1, -1).join("\n")],
+    ["without BEGIN and END, with Windows line ends", () => lines().slice(1, -1).join("\r\n")],
   ])("works %s, and names the key by its public fingerprint", (_, value) => {
     const r = write(value());
     expect(r.status, r.stdout + r.stderr).toBe(0);
     expect(r.stdout).toMatch(/^deploy key: 256 SHA256:\S+ orqestra-web-staging-deploy \(ED25519\)$/m);
     expect(fs.readFileSync(r.file, "utf8")).toBe(`${key}\n`);
+  });
+
+  it("does not frame something that is not an OpenSSH key body", () => {
+    const r = write("c29tZXRoaW5nIGVsc2U=\nAAAA");
+    expect(r.status).not.toBe(0);
+    expect(r.stdout).toMatch(/BEGIN line: no, END line: no/);
   });
 
   it("stops on a broken key and describes it without any of its content", () => {
