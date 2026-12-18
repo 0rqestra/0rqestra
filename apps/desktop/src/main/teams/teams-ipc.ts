@@ -424,9 +424,9 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     guard(event);
     return service.register(email, username, password, confirm);
   });
-  ipcMain.handle("teams:sign-in", (event, email: unknown, password: unknown) => {
+  ipcMain.handle("teams:sign-in", (event, email: unknown, password: unknown, options: unknown) => {
     guard(event);
-    return service.signInWithPassword(email, password);
+    return service.signInWithPassword(email, password, { keep: (options as { keep?: unknown } | null)?.keep !== false });
   });
   // Sign-in with Google (web app only for now): where to send the window; it comes back to the app (finishOAuth).
   ipcMain.handle("teams:oauth-start", (event, provider: unknown) => {

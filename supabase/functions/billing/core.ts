@@ -258,9 +258,13 @@ async function readSubscription(stripe: Stripe, db: BillingDb, plans: Plan[], id
   const start = num(item.current_period_start) ?? num(s.current_period_start);
   const end = num(item.current_period_end) ?? num(s.current_period_end);
   if (start === null || end === null) throw new BillingError(422, "bad_subscription", "The subscription has no period.");
+  // A cancellation that is scheduled: cancel_at_period_end (older API versions), or cancel_at at the end of this period
+  // (what the customer portal sets in newer ones). A cancel_at in a later period still renews once, so it is not one.
+  const cancelAt = num(s.cancel_at);
+  const cancelling = s.cancel_at_period_end === true || (cancelAt !== null && cancelAt <= end + 60);
   return {
     user,
-    sub: { id: str(s.id) ?? id, customer, plan: mapped.plan, interval: mapped.interval, status: str(s.status) ?? "incomplete", period_start: start, period_end: end, cancel_at_period_end: s.cancel_at_period_end === true },
+    sub: { id: str(s.id) ?? id, customer, plan: mapped.plan, interval: mapped.interval, status: str(s.status) ?? "incomplete", period_start: start, period_end: end, cancel_at_period_end: cancelling },
   };
 }
 
