@@ -116,7 +116,7 @@ elif [ ! -f "$caddyfile" ]; then
   for name in philip edwin; do
     read -rsp "Password for $name: " pw; echo
     [ "${#pw}" -ge 12 ] || fail "use at least 12 characters"
-    hash=$(printf '%s' "$pw" | caddy hash-password 2>/dev/null | tail -n1)
+    hash=$(printf '%s\n' "$pw" | caddy hash-password 2>/dev/null | tail -n1)
     unset pw
     case "$hash" in '$2'*) ;; *) fail "caddy hash-password did not give a hash; run it by hand (docs/webbhosting.md)" ;; esac
     hashes="$hashes		$name $hash
