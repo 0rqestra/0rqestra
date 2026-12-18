@@ -220,8 +220,9 @@ const NOT_SECURITY = /(?<![a-zåäö])(?:säkerhets(?:faktor|marginal|klass|koef
 function taskTypeOf(text: string): RoutingTaskType {
   if (word(text.replace(NOT_SECURITY, " "), "security|privacy|authentication|authorization|encryption|compliance|säkerhet[a-zåäö]*|integritet[a-zåäö]*|autentisering[a-zåäö]*|kryptering[a-zåäö]*|behörighet[a-zåäö]*")) return "security";
   if (word(text, "database|sql|migration|schema|data|databas[a-zåäö]*|migrering[a-zåäö]*")) return "data";
-  if (word(text, "test|tests|pytest|vitest|jest|verify|verification|testa|tester|testerna|testet|verifiera")) return "test";
+  // A product build that also asks for tests ("bygg en webbplats … och tester") is a build: the tests are one of its parts.
   if (productBuild(text).build) return "code";
+  if (word(text, "test|tests|pytest|vitest|jest|verify|verification|testa|tester|testerna|testet|verifiera")) return "test";
   if (word(text, "design|layout|color|colour|button|spacing|css|style|designa|färg|knapp|layout|mellanrum") && !word(text, "bug|bugg|debug|error|exception|typeerror|api|function|funktion|typescript|javascript|python|compile|refactor|programmera|kod")) return "design";
   if (word(text, "build|develop|create|implement|utveckla|bygg|skapa") && word(text, "app|application|website|webapp|mobilapp")) return "code";
   if (word(text, "code|coding|bug|bugg[a-z]*|debug|stacktrace|typeerror|exception|error|function|script|api|compile|refactor|typescript|javascript|python|rust|kod|programmera|funktion|implement|```")) return "code";
