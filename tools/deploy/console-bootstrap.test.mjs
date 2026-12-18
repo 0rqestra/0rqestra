@@ -49,6 +49,7 @@ const run = (role, { ip, input = "y\n\n\n\n\n\n" } = {}) => {
 };
 
 beforeEach(() => {
+  if (process.platform !== "linux") return;
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "console-bootstrap-"));
   bin = path.join(dir, "bin");
   fs.mkdirSync(bin);
@@ -64,9 +65,10 @@ echo "unexpected curl $*" >&2; exit 22
   fs.writeFileSync(path.join(dir, "host.pub"), "ssh-ed25519 AAAAC3NzaHOSTKEY root@worker\n");
   makeRepo(fs.readFileSync(SCRIPT, "utf8"));
 });
-afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+afterEach(() => { if (dir) fs.rmSync(dir, { recursive: true, force: true }); });
 
-describe("console-bootstrap.sh", () => {
+// The script runs on the Linux droplets only; the stand-ins and /dev/shm are Linux too.
+describe.skipIf(process.platform !== "linux")("console-bootstrap.sh", () => {
   it("refuses a bad commit or role", () => {
     for (const args of [["main", "worker"], [COMMIT, "both"], [COMMIT]]) {
       const r = spawnSync("bash", [SCRIPT, ...args], { encoding: "utf8" });
