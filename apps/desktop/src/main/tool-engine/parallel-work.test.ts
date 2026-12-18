@@ -32,16 +32,16 @@ const PARTS = [
   { title: "Frontend", role: "Builder", areas: ["web"] },
   { title: "Pages", role: "Builder", areas: ["pages"] },
   { title: "Terms and docs", role: "Writer", areas: ["docs"] },
-];
+] as const;
 const STEP_MS = 40;
 
 // A fake AI where every model turn takes STEP_MS; it records when each turn ran, per agent.
 type Interval = { agent: string; model: string; start: number; end: number };
 function website(intervals: Interval[], replies: string[]): ModelClient {
+  const planned = [PARTS[0], { title: "Duplicate", role: "Builder", areas: ["server/api"] as const }, ...PARTS.slice(1)];
   const lead = [
     // The second request conflicts with Backend. Its rejection must leave room for the other parts.
-    () => turn([PARTS[0], { title: "Duplicate", role: "Builder", areas: ["server/api"] }, ...PARTS.slice(1)]
-      .map((p) => call("delegate", { ...p, instructions: `Build ${p.title}.`, need: "standard" }))),
+    () => turn(planned.map((p) => call("delegate", { title: p.title, role: p.role, areas: [...p.areas], instructions: `Build ${p.title}.`, need: "standard" }))),
     () => turn([call("wait_for_agents", {})]),
     () => turn([call("finish", { status: "done", summary: "Website done." })]),
   ];
@@ -54,8 +54,9 @@ function website(intervals: Interval[], replies: string[]): ModelClient {
       const start = performance.now();
       await new Promise((d) => setTimeout(d, STEP_MS));
       intervals.push({ agent, model: r.model, start, end: performance.now() });
-      if (agent === "Lead" && at === 1) {
-        for (const m of r.messages) if (m.role === "tool") replies.push(m.content);
+      for (let i = r.messages.length - 1; i >= 0 && r.messages[i]?.role === "tool"; i--) {
+        const m = r.messages[i];
+        if (m?.role === "tool") replies.push(m.content);
       }
       if (r.system.includes("lead engineer")) return (lead[at++] ?? (() => turn([call("finish", { status: "done", summary: "done" })])))();
       const step = workerSteps.get(agent) ?? 0;
@@ -63,7 +64,10 @@ function website(intervals: Interval[], replies: string[]): ModelClient {
       // More than one worker is a Builder. Use the actual assignment, not the first matching role.
       const part = PARTS.find((p) => r.messages.some((m) => m.role === "user" && typeof m.content === "string" && m.content.includes(`Build ${p.title}.`)));
       if (!part) throw new Error(`Missing assignment for ${agent}`);
-      if (step === 0) return turn([call("write_file", { path: `${part.areas[0]}/output.txt`, content: part.title })]);
+      if (step === 0) {
+        const own = call("write_file", { path: `${part.areas[0]}/output.txt`, content: part.title });
+        return turn(part.title === "Backend" ? [call("write_file", { path: "styles/intrude.txt", content: "no" }), own] : [own]);
+      }
       return turn([call("finish", { status: "done", summary: `${agent} done` })]);
     },
   };
@@ -87,8 +91,10 @@ async function measure(qualityFirst: boolean) {
   for (const p of PARTS.slice(0, workers.size)) {
     expect(fs.readFileSync(path.join(dir, p.areas[0], "output.txt"), "utf8")).toBe(p.title);
   }
+  expect(fs.existsSync(path.join(dir, "styles", "intrude.txt"))).toBe(false);
   expect(work.some((a) => work.some((b) => a.model !== b.model && a.start < b.end && b.start < a.end))).toBe(true);
   expect(replies.filter((c) => c.includes("overlaps the area"))).toHaveLength(1);
+  expect(replies.filter((c) => c.includes("is outside your area"))).toHaveLength(1);
   return { status: r.status, wallMs: Math.round(performance.now() - t0), calls: intervals.length, workers: workers.size, models: new Set(work.map((i) => i.model)).size, peak: peak(work), refused: replies.filter((c) => /No more agents/.test(c)).length };
 }
 
