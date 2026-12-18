@@ -239,3 +239,44 @@ SSH behövs bara för `bootstrap-ci.sh` (en gång) och för `worker.env` (en gå
 | 9 | Actions | **Deploy cloud worker** → `deploy`. Sedan `verify`, som körs med `--previews` när `ORQ_PREVIEW_DOMAIN` är satt. Varje rad ska vara PASS. Ett enda FAIL betyder att molnet förblir avstängt |
 | 10 | Claude i Chrome | Påslag med låga gränser: `update private.cloud_settings set max_concurrent = 1, runs_per_day = 5; select public.admin_cloud_resume();` |
 | 11 | Claude Code | En molnkörning med testkontot, inom AI-budgeten på högst 5 USD totalt, och en förhandsvisning på `<token>.orqestra-sites.se` |
+
+### Steg 6–8 via DigitalOceans konsol (utan SSH)
+
+Ingen agent ser något av det här. Philip gör de hemliga delarna själv, och Chrome tittar inte på skärmen under tiden.
+
+1. **Två slumpvärden på Philips dator**, till exempel i Git Bash. Skriv aldrig in dem i chatten eller i GitHub:
+
+   ```bash
+   openssl rand -base64 33   # workerns lösenord, 44 tecken
+   ```
+
+   ```bash
+   openssl rand -base64 48   # ORQ_PREVIEW_SECRET, 64 tecken
+   ```
+
+2. **Philip i Supabase Commercial:**
+   - Authentication → Users → Add user: `worker-do-fra1-1@workers.orqestra.se`, med lösenordet från steg 1 och Auto Confirm.
+   - Edge Functions → Secrets: `ORQ_PREVIEW_DOMAIN=orqestra-sites.se` och `ORQ_PREVIEW_SECRET` med värdet från steg 1.
+
+   Registreringen (`admin_cloud_worker_register`) och hooken (steg 6 i tabellen) innehåller inga hemligheter och kan göras av Chrome.
+3. **Philip i konsolen på workern** (161.35.194.152), som root. Inget som skrivs in syns, värdena kontrolleras och
+   filen får mode 600. En fil som redan finns skrivs inte över:
+
+   ```bash
+   f=/etc/orqestra/worker.env; install -d -m 700 /etc/orqestra; if [ -e "$f" ]; then echo "STOPP: $f finns redan"; else read -rsp "Commercials publika nyckel (sb_publishable_...): " pk; echo; read -rsp "Workerns lösenord: " pw; echo; read -rsp "ORQ_PREVIEW_SECRET: " ps; echo; if [[ "$pk" =~ ^sb_publishable_[A-Za-z0-9_-]+$ && "$pw" =~ ^[A-Za-z0-9+/=]{24,}$ && "$ps" =~ ^[A-Za-z0-9+/=]{32,}$ ]]; then (umask 077; printf '%s\n' ORQ_WORKER_ID=do-fra1-1 ORQ_SUPABASE_URL=https://pcvfhmoedimxzpvsybkh.supabase.co "ORQ_SUPABASE_PUBLISHABLE_KEY=$pk" ORQ_WORKER_EMAIL=worker-do-fra1-1@workers.orqestra.se "ORQ_WORKER_PASSWORD=$pw" ORQ_WORK_ROOT=/var/lib/orqestra/runs ORQ_RUNTIME=runsc ORQ_ISOLATION=on ORQ_LISTEN_HOST=0.0.0.0 ORQ_EGRESS_PORT=3128 ORQ_MIRROR_PORT=3129 ORQ_PREVIEW_DOMAIN=orqestra-sites.se "ORQ_PREVIEW_SECRET=$ps" ORQ_PREVIEW_PORT=8080 > "$f"); chmod 600 "$f"; echo "skriven: $f"; else echo "STOPP: ett värde har fel format; ingenting skrevs"; fi; unset pk pw ps; fi
+   ```
+
+4. **Kontrollen**, som bara läser. Den hämtas för den granskade commiten på main (`<commit>`, 40 tecken):
+
+   ```bash
+   d=$(mktemp -d) && curl -fsSL https://codeload.github.com/SEASTICK/0rqestra/tar.gz/<commit> | tar -xz -C "$d" --strip-components=1 && bash "$d/apps/cloud/deploy/verify-server.sh"; rm -rf "$d"
+   ```
+
+   Raderna för `worker.env` ska vara PASS. Inloggningskontrollen körs först när workern är driftsatt (steg 9).
+
+Origin-certifikatet för förhandsvisningar (avsnitt 3) klistras in på samma sätt som för webben. Inmatningen döljs och
+det kontrolleras att nyckeln hör till certifikatet:
+
+```bash
+install -d -m 700 /etc/orqestra && (umask 077; stty -echo; cat > /etc/orqestra/preview-origin.pem; cat > /etc/orqestra/preview-origin.key; stty echo) && chmod 600 /etc/orqestra/preview-origin.* && openssl x509 -in /etc/orqestra/preview-origin.pem -noout -subject -enddate && [ "$(openssl x509 -in /etc/orqestra/preview-origin.pem -pubkey -noout | sha256sum)" = "$(openssl pkey -in /etc/orqestra/preview-origin.key -pubout | sha256sum)" ] && echo "nyckeln hör till certifikatet"
+```
