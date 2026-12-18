@@ -200,10 +200,12 @@ export function UsernameForm({ api, view, onView, onSignOut }) {
 function GoogleButton({ api, onView }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const isWeb = typeof window !== 'undefined' && Boolean(window.__ORQESTRA_WEB__);
   const go = async () => {
     setPending(true);
     setError('');
     try {
+      // The web app goes to Google in this tab; the desktop app opens the browser and gets the result back here.
       const r = await api.oauthStart('google');
       if (r?.url) { window.location.assign(r.url); return; }
       if (r?.view) onView?.(r.view);
@@ -215,7 +217,8 @@ function GoogleButton({ api, onView }) {
   };
   return (
     <div className="account-oauth">
-      <button className="button account-google" type="button" disabled={pending} onClick={go}>{pending ? 'Opening Google…' : 'Continue with Google'}</button>
+      <button className="button account-google" type="button" disabled={pending} onClick={go}>{pending ? (isWeb ? 'Opening Google…' : 'Finish signing in in your browser…') : 'Continue with Google'}</button>
+      {pending && !isWeb && typeof api?.oauthCancel === 'function' && <button className="button" type="button" onClick={() => { api.oauthCancel().catch(() => {}); }}>Cancel</button>}
       {error && <p className="account-error" role="alert">{error}</p>}
     </div>
   );
