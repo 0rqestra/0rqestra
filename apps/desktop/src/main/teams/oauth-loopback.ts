@@ -60,7 +60,15 @@ export async function openLoopback(opts: { ports?: readonly number[]; host?: str
     settle(r);
   };
   for (const p of opts.ports ?? LOOPBACK_PORTS) {
-    if (await listen(server, host, p)) { port = p; break; }
+    if (!(await listen(server, host, p))) continue;
+    // Tests request port 0 so the OS reserves a free port atomically. Production uses the fixed allowlist.
+    const bound = server.address();
+    if (!bound || typeof bound === "string") {
+      server.close();
+      throw new Error("Missing TCP address for sign-in.");
+    }
+    port = bound.port;
+    break;
   }
   if (!port) throw new Error("Sign-in with Google could not start: the ports it uses on this computer are busy. Close other sign-ins and try again.");
   // Declared after the server listens; finish() can only run once a request or close() has come, which is later.
