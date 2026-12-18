@@ -111,7 +111,7 @@ export function NewProjectWizard({ mode = 'new', project = null, web = false, te
   };
 
   const shownRepos = useMemo(() => filterRepos(repos, query), [repos, query]);
-  const storage = storageChoices({ teams: teamsStatus });
+  const storage = storageChoices({ teams: teamsStatus, web });
   const repoCards = repoChoices({ github: gh.status, storage: s.storage || 'local', folder: s.folder, web });
   const ghFixButton = (c) => !c.available && c.fix ? <div className="wizard-fix"><button type="button" className="button" disabled={gh.waiting === c.fix} onClick={() => gh.fix(c.fix)}>{gh.waiting === c.fix ? (c.fix === 'install' ? 'Waiting for the install…' : 'Waiting for the sign-in…') : c.fix === 'install' ? 'Install GitHub CLI' : 'Sign in to GitHub'}</button><button type="button" className="provider-text-link" onClick={gh.load}>Check again</button></div> : null;
 
@@ -146,7 +146,7 @@ export function NewProjectWizard({ mode = 'new', project = null, web = false, te
 
     {step.id === 'storage' && <div className="form-fields">
       <Cards label="Where the project's files live" choices={storage} value={s.storage} onChange={(v) => set({ storage: v, ...(v !== 'local' ? { folder: null } : {}) })} Icon={Icon} renderExtra={(c) => (!c.available && c.signIn ? <div className="wizard-fix"><button type="button" className="button" onClick={onSignIn}>Sign in</button></div> : null)}/>
-      {s.storage === 'local' && <div className="wizard-folder">
+      {s.storage === 'local' && !web && <div className="wizard-folder">
         <span><small>Files go in</small><code title={s.folder?.path || defaultPath || ''}>{s.folder?.path || defaultPath || '0rqestra’s projects folder'}</code>{s.folder?.git && <em>git checkout{s.folder.repo ? ` of ${s.folder.repo}` : ''}</em>}</span>
         <FolderMenu className="button" menuLabel="Choose the project's folder" onPick={(choice) => set({ folder: choice, ...(s.repo === 'new-github' && choice.repo ? { repo: null } : {}), existing: null })}>Change folder…</FolderMenu>
         {s.folder && <button type="button" className="provider-text-link" onClick={() => set({ folder: null, existing: null })}>Use the default</button>}

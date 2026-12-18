@@ -2,7 +2,7 @@
 // Checklist and Live on the account's other devices (teams-ui.mjs sharedIdsToRecord, sharedProjectsToConnect).
 import { describe, expect, it } from 'vitest';
 import { linkedTeamProject, sharedIdsToRecord, sharedProjectsToConnect } from './teams-ui.mjs';
-import { WEB_REPO_NOTE, repoChoices, stepProblem, NEW_STATE } from './new-project.mjs';
+import { WEB_REPO_NOTE, repoChoices, stepProblem, storageChoices, NEW_STATE } from './new-project.mjs';
 
 const SP = '10000000-0000-4000-8000-000000000001';
 const SP_REPO = '10000000-0000-4000-8000-000000000002';
@@ -51,5 +51,11 @@ describe('new project in the web app', () => {
     expect(stepProblem('repo', { ...NEW_STATE, storage: 'cloud', repo: 'none' }, { web: true })).toBeNull();
     expect(stepProblem('repo', { ...NEW_STATE, storage: 'cloud', repo: 'local-git' }, { web: true })).toBe('That choice is not available.');
     expect(repoChoices({ github: { installed: true, signedIn: true } }).map((c) => c.id)).toEqual(['new-github', 'existing', 'local-git', 'none']);
+  });
+
+  it('calls local storage what it is in a browser', () => {
+    expect(storageChoices({ teams: 'signed_in', web: true })[0]).toMatchObject({ id: 'local', label: 'This browser' });
+    expect(storageChoices({ teams: 'signed_in' })[0]).toMatchObject({ id: 'local', label: 'This computer' });
+    expect(stepProblem('storage', { ...NEW_STATE, storage: 'cloud' }, { teams: 'signed_in', web: true })).toBeNull();
   });
 });

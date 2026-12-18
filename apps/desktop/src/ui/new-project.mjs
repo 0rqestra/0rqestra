@@ -29,11 +29,13 @@ export function repoNameProblem(name) {
 }
 
 // Step 2's cards. teams: the account status (signed_in, signed_out, unconfigured, …) or null without Teams.
-export function storageChoices({ teams = null } = {}) {
+export function storageChoices({ teams = null, web = false } = {}) {
   const account = teams === 'signed_in' ? null : teams === 'unconfigured' || teams === null ? 'This copy of 0rqestra is not connected to a 0rqestra server.' : 'Sign in to your 0rqestra account first.';
   const canSignIn = teams !== null && teams !== 'unconfigured' && teams !== 'signed_in';
   return [
-    { id: 'local', label: 'This computer', detail: 'A folder on this computer. You can pick any folder, also an existing checkout.', icon: 'folder', available: true, reason: null },
+    web
+      ? { id: 'local', label: 'This browser', detail: 'Kept in this browser only. For a folder on your computer, use the desktop app.', icon: 'folder', available: true, reason: null }
+      : { id: 'local', label: 'This computer', detail: 'A folder on this computer. You can pick any folder, also an existing checkout.', icon: 'folder', available: true, reason: null },
     { id: 'cloud', label: '0rqestra Cloud', detail: 'Stored on the 0rqestra server, so invited friends get the files automatically.', icon: 'upload', available: account === null, reason: account, signIn: canSignIn },
     { id: 'server', label: 'Your own server', detail: 'A workspace server you run (https). Invited friends get the files automatically.', icon: 'tree', available: account === null, reason: account, signIn: canSignIn },
   ];
@@ -75,7 +77,7 @@ export function stepProblem(step, s, ctx = {}) {
   if (step === 'name') return s.name.trim() ? null : 'Enter a project name.';
   if (step === 'storage') {
     if (!s.storage) return 'Choose where the files live.';
-    const c = storageChoices(ctx).find((x) => x.id === s.storage);
+    const c = storageChoices({ teams: ctx.teams, web: Boolean(ctx.web) }).find((x) => x.id === s.storage);
     if (!c?.available) return c?.reason || 'That choice is not available.';
     if (s.storage === 'server' && !HTTPS.test(s.endpoint.trim())) return 'Enter your server’s https:// address.';
     return null;
