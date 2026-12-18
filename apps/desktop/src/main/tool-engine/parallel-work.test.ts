@@ -15,10 +15,11 @@ beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-par-")); });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 const ABLE = { tools: true, vision: true, pdf: true, reasoning: true };
+// Synthetic equal prices let the router spread work across comparable models without raising the cost.
 const MODELS: OfferedModel[] = [
-  { id: "claude-opus-x", abilities: ABLE, outputPrice: 75 },
-  { id: "gpt-x", abilities: { ...ABLE, reasoning: false }, outputPrice: 10 },
-  { id: "claude-haiku-x", abilities: ABLE, outputPrice: 4 },
+  { id: "claude-opus-5-5", abilities: ABLE, inputPrice: 3, outputPrice: 15 },
+  { id: "gpt-6.2-astra", abilities: ABLE, inputPrice: 3, outputPrice: 15 },
+  { id: "gemini-3.1-pro-preview", abilities: ABLE, inputPrice: 3, outputPrice: 15 },
 ];
 let n = 0;
 const call = (name: string, args: Record<string, unknown>): ToolCall => ({ id: `c${++n}`, name, arguments: JSON.stringify(args) });
@@ -35,9 +36,12 @@ const PARTS = [
 const STEP_MS = 40;
 
 // A fake AI where every model turn takes STEP_MS; it records when each turn ran, per agent.
-function website(intervals: { agent: string; start: number; end: number }[], replies: string[]): ModelClient {
+type Interval = { agent: string; model: string; start: number; end: number };
+function website(intervals: Interval[], replies: string[]): ModelClient {
   const lead = [
-    () => turn(PARTS.map((p) => call("delegate", { ...p, instructions: `Build ${p.title}.`, need: "standard" }))),
+    // The second request conflicts with Backend. Its rejection must leave room for the other parts.
+    () => turn([PARTS[0], { title: "Duplicate", role: "Builder", areas: ["server/api"] }, ...PARTS.slice(1)]
+      .map((p) => call("delegate", { ...p, instructions: `Build ${p.title}.`, need: "standard" }))),
     () => turn([call("wait_for_agents", {})]),
     () => turn([call("finish", { status: "done", summary: "Website done." })]),
   ];
@@ -49,13 +53,17 @@ function website(intervals: { agent: string; start: number; end: number }[], rep
       const agent = r.metadata.agent ?? "?";
       const start = performance.now();
       await new Promise((d) => setTimeout(d, STEP_MS));
-      intervals.push({ agent, start, end: performance.now() });
-      const lastTool = [...r.messages].reverse().find((m) => m.role === "tool") as { content: string } | undefined;
-      if (lastTool && agent === "Lead") replies.push(lastTool.content);
+      intervals.push({ agent, model: r.model, start, end: performance.now() });
+      if (agent === "Lead" && at === 1) {
+        for (const m of r.messages) if (m.role === "tool") replies.push(m.content);
+      }
       if (r.system.includes("lead engineer")) return (lead[at++] ?? (() => turn([call("finish", { status: "done", summary: "done" })])))();
       const step = workerSteps.get(agent) ?? 0;
       workerSteps.set(agent, step + 1);
-      if (step === 0) return turn([call("write_file", { path: `${PARTS.find((p) => agent.startsWith(p.role))?.areas[0] ?? "x"}/${agent.replace(/\W/g, "")}.txt`, content: "ok" })]);
+      // More than one worker is a Builder. Use the actual assignment, not the first matching role.
+      const part = PARTS.find((p) => r.messages.some((m) => m.role === "user" && typeof m.content === "string" && m.content.includes(`Build ${p.title}.`)));
+      if (!part) throw new Error(`Missing assignment for ${agent}`);
+      if (step === 0) return turn([call("write_file", { path: `${part.areas[0]}/output.txt`, content: part.title })]);
       return turn([call("finish", { status: "done", summary: `${agent} done` })]);
     },
   };
@@ -69,12 +77,19 @@ function peak(intervals: { start: number; end: number }[]): number {
 }
 
 async function measure(qualityFirst: boolean) {
-  const intervals: { agent: string; start: number; end: number }[] = [];
+  const intervals: Interval[] = [];
   const replies: string[] = [];
   const t0 = performance.now();
   const r = await new ToolEngine({ folder: dir, goal: WEBSITE, ...(qualityFirst ? { currentRequest: WEBSITE, qualityFirst: true } : {}), client: website(intervals, replies), models: MODELS, commands: false, browse: false, approve: async () => true }).run();
-  const workers = new Set(intervals.filter((i) => i.agent !== "Lead").map((i) => i.agent));
-  return { status: r.status, wallMs: Math.round(performance.now() - t0), calls: intervals.length, workers: workers.size, peak: peak(intervals), refused: replies.filter((c) => /No more agents/.test(c)).length };
+  // Exclude the lead. Its own wait call does not count as a concurrent specialist.
+  const work = intervals.filter((i) => i.agent !== "Lead");
+  const workers = new Set(work.map((i) => i.agent));
+  for (const p of PARTS.slice(0, workers.size)) {
+    expect(fs.readFileSync(path.join(dir, p.areas[0], "output.txt"), "utf8")).toBe(p.title);
+  }
+  expect(work.some((a) => work.some((b) => a.model !== b.model && a.start < b.end && b.start < a.end))).toBe(true);
+  expect(replies.filter((c) => c.includes("overlaps the area"))).toHaveLength(1);
+  return { status: r.status, wallMs: Math.round(performance.now() - t0), calls: intervals.length, workers: workers.size, models: new Set(work.map((i) => i.model)).size, peak: peak(work), refused: replies.filter((c) => /No more agents/.test(c)).length };
 }
 
 describe("parallel work on a website job", () => {
@@ -84,17 +99,18 @@ describe("parallel work on a website job", () => {
     expect(a.need).toBe("strong");
   });
 
-  it("runs at least three parts at the same time with Orqestra AI (quality first) and with an own connection", async () => {
-    for (const qualityFirst of [true, false]) {
+  for (const qualityFirst of [true, false]) {
+    it(`writes independent files concurrently and rejects overlapping areas (${qualityFirst ? "quality first" : "own connection"})`, async () => {
       const m = await measure(qualityFirst);
       console.log("PARALLEL", qualityFirst ? "quality-first" : "own", JSON.stringify(m));
       expect(m.status).toBe("done");
       expect(m.workers).toBeGreaterThanOrEqual(3);
+      expect(m.models).toBeGreaterThanOrEqual(2);
       expect(m.peak).toBeGreaterThanOrEqual(3);
       // The run's own limit of agents at the same time (maxParallel 4) still holds.
       expect(m.peak).toBeLessThanOrEqual(4);
-    }
-  });
+    });
+  }
 
   it("answers a simple question with one model and no other agents", async () => {
     const intervals: { agent: string; start: number; end: number }[] = [];
