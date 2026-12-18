@@ -32,6 +32,34 @@ Inga nycklar, lösenord eller certifikat i chatten. De klistras bara in i termin
 
 Domänerna fungerar först när namnservrarna hos Loopia pekar på Cloudflare och båda zonerna står som Active.
 
+## Konsolvägen (utan SSH från en dator)
+
+Om ingen dator har fungerande SSH (Philip 18 dec: nyckeln accepteras, men lösenfrasen är glömd) görs steg 1, nycklarna för
+GitHub Actions och förberedelsen av den första webbinstallationen i DigitalOceans webbkonsol. Öppna den via Droplet →
+Access → Launch Droplet Console. Befintliga SSH-nycklar och användare lämnas orörda.
+
+Skriptet är [`tools/deploy/console-bootstrap.sh`](../tools/deploy/console-bootstrap.sh). Det hämtas för en granskad
+commit på main och kontrolleras med SHA-256. Claude Code skriver det exakta kommandot, med commit och kontrollsumma, i
+arbetskön (#201):
+
+```bash
+curl -fsSLo /root/orq-bootstrap.sh https://raw.githubusercontent.com/SEASTICK/0rqestra/<commit>/tools/deploy/console-bootstrap.sh
+echo '<sha256>  /root/orq-bootstrap.sh' | sha256sum -c && bash /root/orq-bootstrap.sh <commit> worker   # eller web
+```
+
+Vad det gör:
+- vägrar köra om maskinens publika IP inte är den väntade;
+- kör de skrivskyddade serverkontrollerna och frågar sedan innan något ändras;
+- skapar driftsättningsnyckeln i minnet på servern och kör `setup-ci.sh` med den publika delen;
+- visar varje privat nyckel och värdnyckelrad **en gång**, med namnet på GitHub-miljön och hemligheten den ska in i.
+  Chrome eller Philip sparar den där och trycker Enter, och skärmen töms. Nycklarna raderas sedan och hamnar aldrig i
+  en fil, en logg eller chatten;
+- för `web`, efter ett ja: bygger webbpaketet från samma commit i en tillfällig Node 24-container och packar upp det i
+  `/root/orqestra-web`. Därefter körs `install.sh` (som frågar efter den publika nyckeln och beta-lösenorden, som Philip
+  skriver in själv), origin-certifikatet och `domain.sh` i samma konsol, enligt avsnitt 2.
+
+GitHub-miljöerna måste finnas först, med bara main och granskare på production ([automatisering.md](automatisering.md)).
+
 ## 1. Serverkontroller (bara läsning)
 
 Workern. Vänta tills cloud-init är klar. Allt utom raderna om workerns egna inställningar (`worker.env`, `worker.cjs`)
