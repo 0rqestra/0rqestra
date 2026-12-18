@@ -107,11 +107,13 @@ export async function evaluate({ models, cap, call, log = () => {} }) {
         const micros = r?.orqestra?.charged_micros;
         const inputTokens = r?.usage?.prompt_tokens;
         const outputTokens = r?.usage?.completion_tokens;
+        const rawCached = r?.usage?.prompt_tokens_details?.cached_tokens;
+        const cachedTokens = Number.isSafeInteger(rawCached) && rawCached >= 0 ? rawCached : 0;
         if (![micros, inputTokens, outputTokens].every((v) => Number.isSafeInteger(v) && v >= 0) || spent + micros > limit) {
           throw new Error("Missing or inconsistent settlement");
         }
         spent += micros;
-        Object.assign(row, { ms: Date.now() - started, inputTokens, outputTokens, costUsd: micros / 1e6, estimated: r.orqestra.estimated === true });
+        Object.assign(row, { ms: Date.now() - started, inputTokens, cachedTokens, outputTokens, totalTokens: inputTokens + outputTokens, costUsd: micros / 1e6, estimated: r.orqestra.estimated === true });
         const message = r.choices?.[0]?.message;
         const plan = delegatesOf(message).filter(Boolean).map((d) => ({ title: d.title, role: d.role, areas: d.areas, need: d.need }));
         rows.push({ ...row, ...score(task, message), plan, text: String(message?.content ?? "").slice(0, 600) });
@@ -130,7 +132,8 @@ export async function evaluate({ models, cap, call, log = () => {} }) {
     return { model: m.id, tasks: paired.length, completed: mine.filter((r) => r.score !== undefined).length,
       meanScore: paired.length ? Number((sum("score") / paired.length).toFixed(3)) : null,
       meanMs: paired.length ? Math.round(sum("ms") / paired.length) : null,
-      inputTokens: sum("inputTokens"), outputTokens: sum("outputTokens"),
+      totalMs: sum("ms"),
+      inputTokens: sum("inputTokens"), cachedTokens: sum("cachedTokens"), outputTokens: sum("outputTokens"), totalTokens: sum("totalTokens"),
       pairedCostUsd: Number(sum("costUsd").toFixed(6)),
       costUsd: Number(mine.reduce((a, r) => a + (r.costUsd ?? 0), 0).toFixed(6)) };
   });
@@ -185,11 +188,12 @@ async function main() {
       return json;
     };
   }
+  const simulated = process.argv.includes("--fake");
   const result = await evaluate({ models, cap, call, log: (s) => console.log(s) });
-  fs.writeFileSync(out, `${JSON.stringify({ simulated: process.argv.includes("--fake"), at: new Date().toISOString(), models, ...result }, null, 2)}\n`);
+  fs.writeFileSync(out, `${JSON.stringify({ simulated, at: new Date().toISOString(), models, ...result }, null, 2)}\n`);
   console.table(result.summary);
   if (result.stopped) throw new Error("Evaluation stopped. Reconcile charges before retrying.");
-  console.log(`Recorded (USD, simulated with --fake): ${result.spentUsd} USD of ${cap}. The whole result is in ${out}.`);
+  console.log(`${simulated ? "Simulated (--fake, 0 USD billed)" : "Settled in Orqestra AI"}: ${result.spentUsd} USD of ${cap} USD cap. The whole result is in ${out}.`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

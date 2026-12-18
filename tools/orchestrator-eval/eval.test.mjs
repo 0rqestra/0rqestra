@@ -36,7 +36,7 @@ describe("lead model evaluation (planning step only)", () => {
 
 describe("gateway accounting and paired comparisons", () => {
   const model = { id: "fake", input: 1, output: 2 };
-  const reply = { usage: { prompt_tokens: 100, completion_tokens: 20 }, orqestra: { charged_micros: 321 },
+  const reply = { usage: { prompt_tokens: 100, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 40 } }, orqestra: { charged_micros: 321 },
     choices: [{ message: { content: "Plan" } }] };
   it("uses a single server cap and settled micros for all models", async () => {
     const ids = new Set();
@@ -48,7 +48,10 @@ describe("gateway accounting and paired comparisons", () => {
     expect(ids.size).toBe(1);
     expect(r.spentUsd).toBe(12 * 321 / 1e6);
     expect(r.summary[0].inputTokens).toBe(600);
+    expect(r.summary[0].cachedTokens).toBe(240);
     expect(r.summary[0].outputTokens).toBe(120);
+    expect(r.summary[0].totalTokens).toBe(720);
+    expect(r.summary[0].totalMs).toBeGreaterThanOrEqual(0);
   });
   it("stops on an ambiguous charge, excluding unmatched tasks from comparisons", async () => {
     let calls = 0;
