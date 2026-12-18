@@ -37,7 +37,7 @@ Skriptet stoppar innan någon nyckel skapas eller någon server rörs om:
 - en produktionsmiljö saknar granskare;
 - en driftsättningshemlighet ligger på repo-nivå, där alla grenar kan läsa den.
 
-Det är provat med `tools/deploy/bootstrap-ci.test.mjs` (6/6). `bash tools/deploy/bootstrap-ci.sh --github` gör bara GitHub-delen.
+Det är provat med `tools/deploy/bootstrap-ci.test.mjs` (10/10). `bash tools/deploy/bootstrap-ci.sh --github` gör bara GitHub-delen. Utan SSH används `--console` och `--known-hosts`, se [demo-installation.md](demo-installation.md), "Konsolvägen".
 Inget visas på skärmen eller i chatten. En lokal Claude Code kan köra skriptet åt Philip.
 
 Skriptet sätter Philip som obligatorisk granskare för `web-production`, `worker-production` och `supabase-commercial`.
