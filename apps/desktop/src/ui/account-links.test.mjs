@@ -1,7 +1,7 @@
 // A project made in one place (the web app, or another computer) and synced through the account keeps its Group chat,
 // Checklist and Live on the account's other devices (teams-ui.mjs sharedIdsToRecord, sharedProjectsToConnect).
 import { describe, expect, it } from 'vitest';
-import { linkedTeamProject, sharedIdsToRecord, sharedProjectsToConnect } from './teams-ui.mjs';
+import { disconnectKey, linkedTeamProject, sharedIdsToRecord, sharedProjectsToConnect } from './teams-ui.mjs';
 import { WEB_REPO_NOTE, repoChoices, stepProblem, storageChoices, NEW_STATE } from './new-project.mjs';
 
 const SP = '10000000-0000-4000-8000-000000000001';
@@ -31,6 +31,15 @@ describe('links travel with the account', () => {
     expect(sharedProjectsToConnect(synced, desktop)).toEqual([{ localProjectId: 'web-1', sharedProjectId: SP }]);
     // Once linked (Group chat, Checklist and Live show), nothing more is asked.
     expect(sharedProjectsToConnect(synced, view({ [SP]: linked('web-1') }))).toEqual([]);
+  });
+
+  it('keeps a deliberate disconnect local to the device and account after reload', () => {
+    const projects = [{ id: 'a', sharedProjectId: SP }];
+    const keys = new Map([[disconnectKey('u1', SP), '1']]);
+    const device = { getItem: (key) => keys.get(key) };
+    expect(sharedProjectsToConnect(projects, view(), device)).toEqual([]);
+    expect(sharedProjectsToConnect(projects, { ...view(), userId: 'u2' }, device).length).toBe(1);
+    expect(sharedProjectsToConnect(projects, view(), { getItem: () => null }).length).toBe(1);
   });
 
   it('leaves a project with a repository to the person (its checkout), and links each shared project once', () => {

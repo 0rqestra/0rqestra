@@ -64,7 +64,7 @@ import {NetworkSetup} from './Workspace.jsx';
 import {LiveDialog} from './LiveView.jsx';
 
 import {CanvasImport} from './CanvasImport.jsx';
-import {errorText,displayName,linkedTeamProject,sharedIdsToRecord,sharedProjectsToConnect,sharedProjectsOf,memberStatus,memberLabel,waitingCount,unreadCount,NODE_H,SORT_REQUEST,checklistProgress,planPrompt,friendsTabCounts} from './teams-ui.mjs';
+import {errorText,displayName,linkedTeamProject,disconnectKey,sharedIdsToRecord,sharedProjectsToConnect,sharedProjectsOf,memberStatus,memberLabel,waitingCount,unreadCount,NODE_H,SORT_REQUEST,checklistProgress,planPrompt,friendsTabCounts} from './teams-ui.mjs';
 import {FriendsPage} from './FriendsPage.jsx';
 import {applyTree,mergeTrees,sharedTree,treeKey} from './shared-tree.mjs';
 import {SearchDialog} from './SearchDialog.jsx';
@@ -298,7 +298,22 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   // Links are kept per device, projects travel with the account: a project linked here names its shared project, and
   // on the account's other devices a project without a repository is linked from that by itself (teams-ui.mjs).
   const connectTried=useRef(new Set());
-  useEffect(()=>{const add=new Map(sharedIdsToRecord(projects,teamsView).map(a=>[a.localProjectId,a.sharedProjectId]));if(add.size)setProjects(ps=>ps.map(p=>add.has(p.id)&&!p.sharedProjectId?{...p,sharedProjectId:add.get(p.id)}:p));const api=window.orqestra?.teams;if(typeof api?.linkWithoutCheckout!=='function')return;for(const c of sharedProjectsToConnect(projects,teamsView)){const key=`${c.sharedProjectId}:${c.localProjectId}`;if(connectTried.current.has(key))continue;connectTried.current.add(key);api.linkWithoutCheckout(c.sharedProjectId,c.localProjectId).then(v=>{if(v?.status)setTeamsView(v);}).catch(()=>{/* the project's notice still offers Connect */});}},[projects,teamsView]);
+  useEffect(()=>{
+    if(!syncUserId||saveBlocked)return;
+    const add=new Map(sharedIdsToRecord(projects,teamsView).map(a=>[a.localProjectId,a.sharedProjectId]));
+    if(add.size)setProjects(ps=>ps.map(p=>add.has(p.id)&&!p.sharedProjectId?{...p,sharedProjectId:add.get(p.id)}:p));
+    const api=window.orqestra?.teams;
+    if(typeof api?.linkWithoutCheckout!=='function')return;
+    let pending;
+    try{pending=sharedProjectsToConnect(projects,teamsView,localStorage);}catch{return;} // Keep Connect manual if storage is blocked.
+    for(const c of pending){
+      const key=JSON.stringify([syncUserId,c.sharedProjectId,c.localProjectId]);
+      if(connectTried.current.has(key))continue;
+      connectTried.current.add(key);
+      // The service publishes the new view through teams.subscribe. A late reply must not replace another account's view.
+      api.linkWithoutCheckout(c.sharedProjectId,c.localProjectId).catch(()=>{/* Connect remains available */});
+    }
+  },[projects,teamsView,syncUserId]);
   const linkedTeamBase=linkedTeamProject(teamsView,project.id);const linkedTeam=linkedTeamBase?{...linkedTeamBase,saved:project.teamPos||{}}:null;
   // The 0rqestra account (the same account Teams uses). Until the saved session has been read the
   // window shows a short loading state, so a returning user never sees the welcome screen flash.
@@ -636,15 +651,22 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   async function removeProject(p){
     const teams=window.orqestra?.teams;const link=teamLinkFor(teamsView,p.id);
     await window.orqestra?.team?.appStopProject?.(p.id).catch(()=>{});
-    if(link&&teams)setTeamsView(await teams.unlink(link.project.id));
+    if(link&&teams){rememberDisconnect(link);setTeamsView(await teams.unlink(link.project.id));}
     await window.orqestra?.access?.forgetProject?.(p.id).catch(()=>{});
     setAgentLibrary(lib=>retireAgents(lib,p));
     const next=withoutProject(projects,p.id,activeId,GENERAL_ID);
     setProjects(next.projects);if(next.activeId!==activeId)switchProject(next.activeId);
     setDialog(null);setToast(`“${p.name}” was removed from 0rqestra. Its folder and Git changes are still on this computer.`);
   }
+  function rememberDisconnect(link){
+    const sharedId=link.project.id;
+    connectTried.current.add(JSON.stringify([syncUserId,sharedId,link.project.link.localProjectId]));
+    try{localStorage.setItem(disconnectKey(syncUserId,sharedId),'1');}
+    catch{throw new Error('Allow local storage to remember this disconnection on this device.');}
+  }
   async function unlinkProject(p){
     const link=teamLinkFor(teamsView,p.id);if(!link)return setDialog(null);
+    rememberDisconnect(link);
     setTeamsView(await window.orqestra.teams.unlink(link.project.id));
     setDialog(null);setToast(`Your checkout is unlinked. ${link.project.name} is still shared with ${link.team.name}.`);
   }

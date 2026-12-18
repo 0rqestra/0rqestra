@@ -75,10 +75,15 @@ export function sharedIdsToRecord(projects, view) {
   return out;
 }
 
+// Disconnect is device-local. Remember the choice before unlink publishes a new team view.
+export function disconnectKey(userId, sharedId) {
+  return 'orqestra.disconnected.' + JSON.stringify([userId, sharedId]);
+}
+
 // Projects from another device that name a shared project without a link on this one. A project without a
 // repository needs no folder, so it is linked by itself; one with a repository keeps the "Connect" notice, because
 // the person chooses its checkout. Each shared project is offered once, for the first local project naming it.
-export function sharedProjectsToConnect(projects, view) {
+export function sharedProjectsToConnect(projects, view, storage) {
   if (!view || view.status !== 'signed_in') return [];
   const byId = new Map();
   for (const team of view.teams || []) for (const sp of team.projects || []) byId.set(sp.id, sp);
@@ -88,6 +93,7 @@ export function sharedProjectsToConnect(projects, view) {
   for (const p of projects || []) {
     const sp = p?.sharedProjectId ? byId.get(p.sharedProjectId) : null;
     if (!sp || sp.link || sp.repo || seen.has(sp.id) || linkedLocal.has(p.id)) continue;
+    if (storage && storage.getItem(disconnectKey(view.userId, sp.id))) continue;
     seen.add(sp.id);
     out.push({ localProjectId: p.id, sharedProjectId: sp.id });
   }
