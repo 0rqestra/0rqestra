@@ -282,6 +282,12 @@
         "dev",
         "commercial"
       ]
+    },
+    "20261218120000_admin_aal2.sql": {
+      "environments": [
+        "commercial"
+      ],
+      "reason": "Admins need a second factor (AAL2) for every admin function; builds on the commercial-only beta_guard admin panel (docs/auth-sakerhet.md). Not applied until Philip approves."
     }
   }
 }

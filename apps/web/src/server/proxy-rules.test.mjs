@@ -16,6 +16,13 @@ describe('web server forwarding rules', () => {
     expect(limit.allow('a')).toBe(true);
     expect(SENSITIVE.test('/auth/v1/signup')).toBe(true);
     expect(SENSITIVE.test('/auth/v1/user')).toBe(false);
+    expect(SENSITIVE.test('/auth/v1/factors/0b6f6c1e-3a1c-4d7e-9f00-8a2b3c4d5e6f/verify')).toBe(true);
+  });
+
+  it('lets through enrolling a second factor and its challenge and code, nothing else under factors', () => {
+    const id = '0b6f6c1e-3a1c-4d7e-9f00-8a2b3c4d5e6f';
+    for (const ok of ['/auth/v1/factors', `/auth/v1/factors/${id}/challenge`, `/auth/v1/factors/${id}/verify`]) expect(allowedPath(ok), ok).toBe(true);
+    for (const bad of [`/auth/v1/factors/${id}`, '/auth/v1/factors/x/verify', `/auth/v1/factors/${id}/verify/x`, '/auth/v1/factorsx']) expect(allowedPath(bad), bad).toBe(false);
   });
 
   it('trusts a forwarded address only behind its own proxy', () => {

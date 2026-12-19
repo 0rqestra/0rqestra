@@ -45,3 +45,7 @@ tr.link:hover td{background:var(--card)}
 .signin button{background:var(--text);color:var(--bg);border-color:var(--text);padding:9px}
 .error{color:var(--bad)}
 @media (max-width:760px){table{display:block;overflow-x:auto}}
+.enroll{display:grid;gap:10px;justify-items:start}
+.enroll img{background:#fff;border-radius:8px;padding:8px}
+.secret{font-size:13px;word-break:break-all;user-select:all}
+button.link{border:0;background:none;color:var(--muted);padding:4px 0}

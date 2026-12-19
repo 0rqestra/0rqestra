@@ -5,7 +5,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { PLACEHOLDER, readCookie, refreshBody, withdrawRefresh } from "./session-cookie.mjs";
+import { PLACEHOLDER, issuesSession, readCookie, refreshBody, withdrawRefresh } from "./session-cookie.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -25,6 +25,12 @@ describe("session cookie rules", () => {
     const real = Buffer.from(JSON.stringify({ refresh_token: "old-real-token" }));
     expect(refreshBody(real, "orq_rt=r9")).toBe(real);
     expect(readCookie("x=1;orq_rt=a%2Bb")).toBe("a+b");
+  });
+
+  it("treats a verified second factor as a new session, like a sign-in", () => {
+    expect(issuesSession("/auth/v1/factors/0b6f6c1e-3a1c-4d7e-9f00-8a2b3c4d5e6f/verify")).toBe(true);
+    expect(issuesSession("/auth/v1/factors/0b6f6c1e-3a1c-4d7e-9f00-8a2b3c4d5e6f/challenge")).toBe(false);
+    expect(issuesSession("/auth/v1/factors")).toBe(false);
   });
 });
 

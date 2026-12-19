@@ -2,7 +2,8 @@
 // HttpOnly cookie that scripts on the page cannot read. The page only ever sees the short-lived access token (an hour),
 // and "httponly" where the refresh token would be. This server swaps the two on the way to and from Supabase Auth.
 //
-//   - A sign-in, a code or a refresh (POST /auth/v1/token, /auth/v1/verify, /auth/v1/signup) that returns a session:
+//   - A sign-in, a code or a refresh (POST /auth/v1/token, /auth/v1/verify, /auth/v1/signup, a second factor's
+//     /auth/v1/factors/<id>/verify) that returns a session:
 //     its refresh_token goes into the cookie, and the page gets "httponly" in its place.
 //   - A refresh from the page with refresh_token "httponly": the cookie's token is sent to Supabase instead. Without a
 //     cookie the answer is Supabase's own "refresh_token_not_found", so the app asks the person to sign in again.
@@ -18,7 +19,7 @@ const PATH = "/supabase/auth/v1/";
 // As long as Supabase keeps a session; the cookie goes with it at sign-out or when Supabase refuses the token.
 const MAX_AGE = 60 * 60 * 24 * 30;
 
-const ISSUING = /^\/auth\/v1\/(token|verify|signup)(\?|$)/;
+const ISSUING = /^\/auth\/v1\/(token|verify|signup|factors\/[0-9a-f-]{36}\/verify)(\?|$)/;
 const REFRESH = /^\/auth\/v1\/token\?(.*&)?grant_type=refresh_token(&|$)/;
 const LOGOUT = /^\/auth\/v1\/logout(\?|$)/;
 
