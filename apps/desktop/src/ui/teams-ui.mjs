@@ -556,6 +556,28 @@ export function shareOptions(view, localProjectId) {
   return { linked, pending, friends, teams };
 }
 
+// The invite-link part of "Add a teammate" for one project: who may make a link, why not, and the links that still work.
+// Nobody but the owner makes one, and not for a project that shares its team with others (a link would open them too).
+export function linkOptions(view, localProjectId) {
+  if (view?.status !== 'signed_in') return null;
+  let linked = null;
+  for (const team of view.teams || []) for (const project of team.projects || []) if (project.link?.localProjectId === localProjectId) linked = { team, project };
+  const reason = !linked ? null
+    : !linked.team.isOwner ? `Only the owner of ${linked.team.name} can make an invite link.`
+    : linked.team.projects.length > 1 ? `${linked.team.name} has other projects too, so a link would open them. Share this project with a team of its own instead.`
+    : null;
+  const active = linked && !reason ? (linked.team.invites || []).filter((i) => i.kind === 'link' && i.projectId === linked.project.id && i.state === 'pending') : [];
+  return { canMake: !reason, reason, active };
+}
+
+export const LINK_USES = [1, 2, 3, 5, 10];
+
+// "2 of 5 used, until Mon 22 Dec 12:00", for the list of links that still work.
+export function inviteLinkLine(invite, locale = 'en-GB') {
+  const until = new Date(invite.expiresAt).toLocaleString(locale, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return `${invite.uses} of ${invite.maxUses} used, until ${until}`;
+}
+
 // ---- Friends list: search, Online filter, pins, unread, notes ----------------------------------
 
 // Friends matching the search (username or display name), optionally only those with a live session,

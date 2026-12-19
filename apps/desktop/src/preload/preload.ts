@@ -212,6 +212,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     },
     createTeam: (name: string) => ipcRenderer.invoke("teams:create-team", String(name)),
     createInvite: (teamId: string, email: string) => ipcRenderer.invoke("teams:create-invite", String(teamId), String(email)),
+    createInviteLink: (options: { localProjectId: string; name?: string; maxUses?: number }) => ipcRenderer.invoke("teams:create-invite-link", options),
     copyInvite: (inviteId: string) => ipcRenderer.invoke("teams:copy-invite", String(inviteId)),
     revokeInvite: (inviteId: string) => ipcRenderer.invoke("teams:revoke-invite", String(inviteId)),
     acceptInvite: (code: string) => ipcRenderer.invoke("teams:accept-invite", String(code)),

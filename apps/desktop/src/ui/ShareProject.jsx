@@ -4,7 +4,7 @@ import { askConfirm } from './Confirm.jsx';
 // folder and Git branch stay on their own computer.
 import React, { useEffect, useState } from 'react';
 import { Pic } from './Avatars.jsx';
-import { displayName, errorText, friendLabel, friendStatus, initialsOf, repoName, shareOptions } from './teams-ui.mjs';
+import { LINK_USES, displayName, errorText, friendLabel, friendStatus, initialsOf, inviteLinkLine, linkOptions, repoName, shareOptions } from './teams-ui.mjs';
 
 const ROLE_LABEL = { owner: 'Owner', member: 'Editor', viewer: 'Viewer' };
 
@@ -56,6 +56,16 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose, onF
     setFriendId('');
     setMessage({ tone: 'ok', text: `Invitation sent to ${friendLabel(friend).name}. It shows as Pending until they accept.` });
   });
+  // An invite link: for someone who has no account yet, or is not a friend yet. Shares the project first if it is not shared.
+  const links = linkOptions(view, project.id);
+  const [uses, setUses] = useState(1);
+  const makeLink = () => run(async () => {
+    const r = await api.createInviteLink({ localProjectId: project.id, name: name.trim() || project.name, maxUses: uses });
+    onView(r.view);
+    await api.copyInvite(r.invite.id);
+    setMessage({ tone: 'ok', text: `${r.invite.link ? 'Invite link' : 'Invite code'} copied. It works for ${uses === 1 ? 'one person' : `${uses} people`} for 72 hours.${r.invite.link ? '' : ' Send them the code: they choose “Join with an invite code”.'}` });
+  });
+  const withdraw = (id) => run(async () => { onView(await api.revokeInvite(id)); setMessage({ tone: 'ok', text: 'That link no longer works.' }); });
   // Owner only: Editor or Viewer, hand over ownership, or take access away.
   const changeRole = (m, role) => run(async () => {
     const who = displayName(m.name);
@@ -125,6 +135,17 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose, onF
         </div>
       </section>
     )}
+    {links && api.createInviteLink && <section className="share-link" aria-label="Invite with a link">
+      <h3 className="share-invite-heading">Invite with a link</h3>
+      {links.reason ? <p className="fr-muted">{links.reason}</p> : <>
+        <p className="fr-muted">For someone who has no account yet. They open the link, create an account or sign in, and join. They see only this project’s group chat, checklist and shared files.</p>
+        <div className="share-actions">
+          <label className="fr-field">Works for<select value={uses} disabled={pending} onChange={(e) => setUses(Number(e.target.value))}>{LINK_USES.map((n) => <option key={n} value={n}>{n === 1 ? 'one person' : `${n} people`}</option>)}</select></label>
+          <button type="button" className="fr-primary" disabled={pending} onClick={makeLink}>Copy invite link</button>
+        </div>
+        {links.active.length > 0 && <ul className="share-people" aria-label="Links that still work">{links.active.map((i) => <li key={i.id}><span className="share-name">Invite link</span><small>{inviteLinkLine(i)}</small><button type="button" className="fr-secondary" disabled={pending} onClick={() => withdraw(i.id)}>Withdraw</button></li>)}</ul>}
+      </>}
+    </section>}
     {message && <p className={`fr-message fr-message-${message.tone}`} role={message.tone === 'error' ? 'alert' : 'status'}>{message.text}</p>}
   </div>;
 }

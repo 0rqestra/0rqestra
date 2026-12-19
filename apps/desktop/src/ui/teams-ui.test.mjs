@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ago, briefsNotice, workLogLostNotice, unsyncedBriefs, bridgeLayout, bridgeSummary, displayName, errorText, inviteLine, linkedTeamProject, memberStatus, linkLine, localName, projectChoices, repoName, selectionMatches, signInTitle, friendGroups, incomingTeamInvites, invitableFriends, outgoingTeamInvites, waitingCount, friendLabel, candidateState, sendOutcomeText, togetherChoices, projectInvitesWith, incomingProjectInvites, projectsTogether, togetherStatus, bridgeBackend, checklistProgress, checklistItems, checklistRunState, planPrompt, claimText, initialsOf, friendsTabCounts, friendsLayout, friendStatus, shareOptions, visibleFriends, togglePin, lastActiveText, unreadItems, notesWith, unreadNotesFrom } from './teams-ui.mjs';
+import { inviteLinkLine, linkOptions, LINK_USES, ago, briefsNotice, workLogLostNotice, unsyncedBriefs, bridgeLayout, bridgeSummary, displayName, errorText, inviteLine, linkedTeamProject, memberStatus, linkLine, localName, projectChoices, repoName, selectionMatches, signInTitle, friendGroups, incomingTeamInvites, invitableFriends, outgoingTeamInvites, waitingCount, friendLabel, candidateState, sendOutcomeText, togetherChoices, projectInvitesWith, incomingProjectInvites, projectsTogether, togetherStatus, bridgeBackend, checklistProgress, checklistItems, checklistRunState, planPrompt, claimText, initialsOf, friendsTabCounts, friendsLayout, friendStatus, shareOptions, visibleFriends, togglePin, lastActiveText, unreadItems, notesWith, unreadNotesFrom } from './teams-ui.mjs';
 
 describe('Teams page text', () => {
   it('says whether this computer has a linked checkout', () => {
@@ -470,5 +470,33 @@ describe('workLogLostNotice', () => {
     expect(workLogLostNotice({ workLogLost: { p: 0 } }, 'p')).toBeNull();
     expect(workLogLostNotice({ workLogLost: { p: 1 } }, 'p')).toMatch(/^1 update .* was not shared/);
     expect(workLogLostNotice({ workLogLost: { p: 5 } }, 'p')).toMatch(/^5 updates .* were not shared/);
+  });
+});
+
+describe('invite links in Add a teammate', () => {
+  const team = (over = {}) => ({ id: 't1', name: 'Padel', isOwner: true, projects: [{ id: 'p1', link: { localProjectId: 'local-1' } }], invites: [], ...over });
+  const view = (t) => ({ status: 'signed_in', teams: [t] });
+
+  it('lets the owner make a link, also for a project that is not shared yet', () => {
+    expect(linkOptions(view(team()), 'local-1')).toEqual({ canMake: true, reason: null, active: [] });
+    expect(linkOptions({ status: 'signed_in', teams: [] }, 'local-1')).toEqual({ canMake: true, reason: null, active: [] });
+    expect(linkOptions({ status: 'signed_out' }, 'local-1')).toBeNull();
+  });
+
+  it('explains why not: not the owner, or a team with other projects', () => {
+    expect(linkOptions(view(team({ isOwner: false })), 'local-1').reason).toMatch(/Only the owner of Padel/);
+    expect(linkOptions(view(team({ projects: [{ id: 'p1', link: { localProjectId: 'local-1' } }, { id: 'p2' }] })), 'local-1').reason).toMatch(/other projects too/);
+  });
+
+  it('lists only the links that still work for this project', () => {
+    const invites = [
+      { id: 'a', kind: 'link', projectId: 'p1', state: 'pending', uses: 1, maxUses: 3, expiresAt: '2026-12-22T12:00:00Z' },
+      { id: 'b', kind: 'link', projectId: 'p1', state: 'revoked', uses: 0, maxUses: 1, expiresAt: '2026-12-22T12:00:00Z' },
+      { id: 'c', kind: 'email', projectId: null, state: 'pending', uses: 0, maxUses: 1, expiresAt: '2026-12-22T12:00:00Z' },
+      { id: 'd', kind: 'link', projectId: 'other', state: 'pending', uses: 0, maxUses: 1, expiresAt: '2026-12-22T12:00:00Z' },
+    ];
+    expect(linkOptions(view(team({ invites })), 'local-1').active.map((i) => i.id)).toEqual(['a']);
+    expect(inviteLinkLine(invites[0], 'en-GB')).toMatch(/^1 of 3 used, until /);
+    expect(LINK_USES).toEqual([1, 2, 3, 5, 10]);
   });
 });
