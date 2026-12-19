@@ -126,4 +126,24 @@ describe("parallel work on a website job", () => {
     expect(new Set(intervals.map((i) => i.agent))).toEqual(new Set(["Lead"]));
     expect(r.summary).not.toMatch(/at most \d+ agents/);
   });
+  for (const plainText of [false, true]) {
+    it(`requires collecting a blocked worker before reporting success (${plainText ? "text" : "finish"})`, async () => {
+      let leadTurns = 0;
+      const client: ModelClient = { name: "fake", async turn(r) {
+        if (r.metadata.agent !== "Lead") return turn([call("finish", { status: "blocked", summary: "Backend blocked." })]);
+        leadTurns++;
+        if (leadTurns === 1) return turn([call("delegate", { title: "Backend", role: "Builder", areas: ["server"], instructions: "Build backend.", need: "standard" })]);
+        if (leadTurns === 2) return plainText ? { ...turn([]), text: "Website done." } : turn([call("finish", { status: "done", summary: "Website done." })]);
+        if (leadTurns === 3) return turn([call("wait_for_agents", {})]);
+        const sawFailure = r.messages.some(m => m.role === "tool" && m.content.includes("Backend blocked."));
+        expect(sawFailure).toBe(true);
+        return turn([call("finish", { status: "blocked", summary: "Backend still blocked." })]);
+      } };
+      const r = await new ToolEngine({ folder: dir, goal: WEBSITE, currentRequest: WEBSITE, qualityFirst: true, client, models: MODELS, commands: false, browse: false, approve: async () => true }).run();
+      expect(r.status).toBe("blocked");
+      expect(r.summary).toBe("Backend still blocked.");
+      expect(leadTurns).toBe(4);
+    });
+  }
+
 });
