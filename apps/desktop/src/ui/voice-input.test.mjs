@@ -127,6 +127,7 @@ describe('transcribing', () => {
   });
 
   it('refuses recordings that are too short, empty or too large before sending them', async () => {
+    expect(MAX_AUDIO_BYTES).toBe(4 * 1024 * 1024);
     const transcribe = vi.fn();
     await expect(transcribeRecording(transcribe, recording('a', 100))).rejects.toMatchObject({ code: 'short' });
     await expect(transcribeRecording(transcribe, recording(''))).rejects.toMatchObject({ code: 'empty' });
