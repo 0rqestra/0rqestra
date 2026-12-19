@@ -425,11 +425,11 @@ describe("Teams, phase 5", () => {
   });
 });
 
-describe("0rqestra account", () => {
+describe("Orqestra account", () => {
   it("creates an account with a unique username, and signing in never creates one", async () => {
     const server = new FakeSupabase();
     const a = computer("acct", server);
-    await expect(a.service.sendCode("new@example.test")).rejects.toThrow(/There is no 0rqestra account for new@example.test. Choose Register/);
+    await expect(a.service.sendCode("new@example.test")).rejects.toThrow(/There is no Orqestra account for new@example.test. Choose Register/);
     expect(server.users.has("new@example.test")).toBe(false);
     expect(a.service.view()).toMatchObject({ status: "signed_out" });
     await expect(a.service.sendCode("new@example.test", { mode: "register", username: "  " })).rejects.toThrow(/3 to 24/);
@@ -540,7 +540,7 @@ describe("usernames, friends and team invitations", () => {
     await signIn(b.service, "bob@example.test");
     await signIn(c.service, "cat@example.test");
 
-    await expect(a.service.sendFriendRequest("nobody_x")).rejects.toThrow(/No 0rqestra account has that username/);
+    await expect(a.service.sendFriendRequest("nobody_x")).rejects.toThrow(/No Orqestra account has that username/);
     await expect(a.service.sendFriendRequest("ann_user")).rejects.toThrow(/your own username/);
     await expect(a.service.sendFriendRequest("b")).rejects.toThrow(/exact username/);
     const r = await a.service.sendFriendRequest("@BOB_user");
@@ -605,7 +605,7 @@ describe("usernames, friends and team invitations", () => {
     server.meta.set("bob@example.test", "Bob Builder");
 
     // Lookup: exact username, any case, display name and username only.
-    await expect(a.service.findFriend("nobody_x")).rejects.toThrow(/No 0rqestra account has that username/);
+    await expect(a.service.findFriend("nobody_x")).rejects.toThrow(/No Orqestra account has that username/);
     await expect(a.service.findFriend("ann_user")).rejects.toThrow(/your own username/);
     const found = await a.service.findFriend("@BOB_USER");
     expect(found).toMatchObject({ username: "bob_user", displayName: "Bob Builder", relation: "none", requestId: null });
@@ -1105,7 +1105,7 @@ describe("usernames, friends and team invitations", () => {
     const a = computer("down", server);
     server.offline = true;
     let v = await a.service.refresh();
-    expect(v).toMatchObject({ status: "signed_out", serverProblem: expect.stringMatching(/Can't reach the 0rqestra server/) });
+    expect(v).toMatchObject({ status: "signed_out", serverProblem: expect.stringMatching(/Can't reach the Orqestra server/) });
     await expect(a.service.sendCode("x@example.test", { mode: "register", username: "x_user" })).rejects.toThrow(/Could not reach/);
     server.offline = false;
     v = await a.service.refresh();

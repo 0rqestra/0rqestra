@@ -423,7 +423,7 @@ export class TeamService {
       let problem: string;
       try {
         const adapter = isConnectionId(tool) ? this.adapters.connections?.adapter(tool) : this.adapters[tool];
-        if (!adapter) throw new Error(isConnectionId(tool) ? "This AI connection was removed. Choose another under the agent's settings." : "This tool is not available in this version of 0rqestra.");
+        if (!adapter) throw new Error(isConnectionId(tool) ? "This AI connection was removed. Choose another under the agent's settings." : "This tool is not available in this version of Orqestra.");
         const status = await adapter.status();
         ready = status.installed && status.signedIn && status.subscription;
         problem = status.problem ?? (status.installed ? (status.signedIn ? "Not signed in with a subscription." : "Not signed in.") : "Not installed.");

@@ -157,7 +157,7 @@ describe("a saved agent in the chat", () => {
     expect(asked.request.team).toBeUndefined();
     const prompt = buildPrompt(asked.request.history, asked.request.text, asked.request.team, null, "auto", [], undefined, false, asked.request);
     expect(prompt.startsWith("You are Font End Builder")).toBe(true);
-    expect(prompt).not.toContain("You are the Manager in 0rqestra");
+    expect(prompt).not.toContain("You are the Manager in Orqestra");
   });
 
   it("loads a skill's full text when the message needs it, and keeps the earlier messages after a switch", async () => {

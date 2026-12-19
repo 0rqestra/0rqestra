@@ -91,7 +91,7 @@ export function detectKind({ packageJson, files, read }: KindInput): KindGuess {
     if (/^\s*EXPOSE\s+\d+/im.test(text)) return { kind: "api", reason: "A Dockerfile that opens a port: treated as a server." };
   }
   if (Object.keys(scripts).some((k) => k === "dev" || k === "start")) return { kind: "api", reason: "It has a start script but no pages: treated as a server." };
-  return { kind: "unknown", reason: "0rqestra could not tell what kind of app this is. Choose it below." };
+  return { kind: "unknown", reason: "Orqestra could not tell what kind of app this is. Choose it below." };
 }
 
 // The script the container runs for each kind: a web-capable mobile project prefers its "web" script.

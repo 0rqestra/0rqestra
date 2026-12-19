@@ -59,7 +59,7 @@ class RpcProcess {
     } else if (id !== undefined && typeof message.method === "string") {
       // A request from the server. Only approvals are expected, and nothing is ever granted.
       if (APPROVALS.includes(message.method)) this.send({ id, result: { decision: "decline" } });
-      else this.send({ id, error: { code: -32601, message: `0rqestra does not handle ${message.method}` } });
+      else this.send({ id, error: { code: -32601, message: `Orqestra does not handle ${message.method}` } });
     } else if (typeof message.method === "string") {
       this.onNotification(message.method, (message.params as Json) ?? {});
     }
@@ -87,7 +87,7 @@ class RpcProcess {
   }
 
   async initialize(): Promise<void> {
-    await this.request("initialize", { clientInfo: { name: "orqestra", title: "0rqestra", version: "0.1" } });
+    await this.request("initialize", { clientInfo: { name: "orqestra", title: "Orqestra", version: "0.1" } });
     this.send({ method: "initialized", params: {} });
   }
 
@@ -229,7 +229,7 @@ export class CodexAdapter implements ProviderAdapter {
         problem: type === null
           ? "Not signed in."
           : type !== "chatgpt"
-            ? "Codex is signed in with an API key, not a ChatGPT plan. 0rqestra only uses subscriptions."
+            ? "Codex is signed in with an API key, not a ChatGPT plan. Orqestra only uses subscriptions."
             : null,
       };
     } catch (error) {

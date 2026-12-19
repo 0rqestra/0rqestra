@@ -147,7 +147,7 @@ export async function prepareCheckout(input: {
   try {
     fs.mkdirSync(parent, { recursive: true });
   } catch (error) {
-    return { ok: false, problem: `0rqestra could not make the folder for repositories (${parent}): ${(error as Error).message}` };
+    return { ok: false, problem: `Orqestra could not make the folder for repositories (${parent}): ${(error as Error).message}` };
   }
   let target: string | null = null;
   const skip = new Set((input.skip ?? []).map((p) => path.resolve(p).toLowerCase()));
@@ -224,7 +224,7 @@ export async function updateFromOrigin(git: GitSpawner, folder: string, branch: 
     if (/couldn't find remote ref/i.test(fetch.out)) return result("up_to_date", `GitHub has no ${branch} branch yet. The first push creates it.`);
     return result("failed", gitProblem(fetch.out, repo, fetch.missingGit).replace(/clone/g, "update").replace("Press Retry to try again.", "Try again later."));
   }
-  if (current !== branch) return result("other_branch", `You are on ${current || "a detached HEAD"}, not ${branch}, so 0rqestra did not update it. Switch to ${branch} to work with the others.`);
+  if (current !== branch) return result("other_branch", `You are on ${current || "a detached HEAD"}, not ${branch}, so Orqestra did not update it. Switch to ${branch} to work with the others.`);
   const counts = await git(folder, ["rev-list", "--left-right", "--count", `HEAD...origin/${branch}`]);
   const [ahead, behind] = counts.code === 0 ? counts.out.trim().split(/\s+/).map(Number) as [number, number] : [0, 0];
   if (!behind) return ahead ? result("ahead", `Up to date with origin/${branch}. You have ${ahead} commit${ahead === 1 ? "" : "s"} to push.`, { ahead }) : result("up_to_date", `Up to date with origin/${branch}.`);

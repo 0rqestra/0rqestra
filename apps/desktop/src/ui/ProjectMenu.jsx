@@ -55,7 +55,7 @@ export function ProjectMenu({ project, link, Icon, onAction }) {
           <div className="project-menu-line" role="separator"/>
           {link && <button type="button" role="menuitem" onClick={pick('unlink')}>Disconnect from the shared project</button>}
           {link?.team.isOwner && <button type="button" role="menuitem" className="danger-button" onClick={pick('remove-team')}>Stop sharing…</button>}
-          <button type="button" role="menuitem" className="danger-button" onClick={pick('remove')}>Remove from 0rqestra…</button>
+          <button type="button" role="menuitem" className="danger-button" onClick={pick('remove')}>Remove from Orqestra…</button>
         </div>
       )}
     </div>
@@ -64,10 +64,10 @@ export function ProjectMenu({ project, link, Icon, onAction }) {
 
 const TEXT = {
   remove: {
-    title: (p) => `Remove “${p.name}” from 0rqestra?`,
+    title: (p) => `Remove “${p.name}” from Orqestra?`,
     gone: ['The project in the sidebar, with its conversations and team tree', 'Its link to a checkout on this computer, and its computer access'],
     kept: ['The project folder and every file in it', 'The Git working tree, including changes not yet committed', 'The GitHub repository', 'Your agents and their skills: you can add them to another project'],
-    button: 'Remove from 0rqestra',
+    button: 'Remove from Orqestra',
   },
   unlink: {
     title: (p) => `Disconnect “${p.name}” on this computer?`,

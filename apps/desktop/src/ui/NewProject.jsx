@@ -147,7 +147,7 @@ export function NewProjectWizard({ mode = 'new', project = null, web = false, te
     {step.id === 'storage' && <div className="form-fields">
       <Cards label="Where the project's files live" choices={storage} value={s.storage} onChange={(v) => set({ storage: v, ...(v !== 'local' ? { folder: null } : {}) })} Icon={Icon} renderExtra={(c) => (!c.available && c.signIn ? <div className="wizard-fix"><button type="button" className="button" onClick={onSignIn}>Sign in</button></div> : null)}/>
       {s.storage === 'local' && !web && <div className="wizard-folder">
-        <span><small>Files go in</small><code title={s.folder?.path || defaultPath || ''}>{s.folder?.path || defaultPath || '0rqestra’s projects folder'}</code>{s.folder?.git && <em>git checkout{s.folder.repo ? ` of ${s.folder.repo}` : ''}</em>}</span>
+        <span><small>Files go in</small><code title={s.folder?.path || defaultPath || ''}>{s.folder?.path || defaultPath || 'Orqestra’s projects folder'}</code>{s.folder?.git && <em>git checkout{s.folder.repo ? ` of ${s.folder.repo}` : ''}</em>}</span>
         <FolderMenu className="button" menuLabel="Choose the project's folder" onPick={(choice) => set({ folder: choice, ...(s.repo === 'new-github' && choice.repo ? { repo: null } : {}), existing: null })}>Change folder…</FolderMenu>
         {s.folder && <button type="button" className="provider-text-link" onClick={() => set({ folder: null, existing: null })}>Use the default</button>}
       </div>}
@@ -179,7 +179,7 @@ export function NewProjectWizard({ mode = 'new', project = null, web = false, te
     </div>}
 
     {step.id === 'team' && <div className="form-fields">
-      <label className="folder-option"><input type="checkbox" checked={s.invite} disabled={teamsStatus !== 'signed_in'} onChange={(e) => set({ invite: e.target.checked })}/><span><strong>Invite friends</strong><small>{teamsStatus === 'signed_in' ? 'The invite dialog opens when the project is ready: choose friends and what they may do.' : 'Sign in to your 0rqestra account to invite friends. You can invite them later from the project’s ⋯ → Access.'}</small></span></label>
+      <label className="folder-option"><input type="checkbox" checked={s.invite} disabled={teamsStatus !== 'signed_in'} onChange={(e) => set({ invite: e.target.checked })}/><span><strong>Invite friends</strong><small>{teamsStatus === 'signed_in' ? 'The invite dialog opens when the project is ready: choose friends and what they may do.' : 'Sign in to your Orqestra account to invite friends. You can invite them later from the project’s ⋯ → Access.'}</small></span></label>
       <div className="wizard-visibility" role="radiogroup" aria-label="Starting team">
         <label className={`folder-option ${s.team === 'none' ? 'is-on' : ''}`}><input type="radio" name="team" checked={s.team === 'none'} onChange={() => set({ team: 'none' })}/><span><strong>Just the Manager</strong><small>Chat with the Manager; add a team any time.</small></span></label>
         <label className={`folder-option ${s.team === 'starter' ? 'is-on' : ''} ${teamReady ? '' : 'is-off'}`}><input type="radio" name="team" disabled={!teamReady} checked={s.team === 'starter'} onChange={() => set({ team: 'starter' })}/><span><strong>A starting team</strong><small>{teamReady ? 'A Planner, two Builders and a Reviewer on your connected AIs.' : 'Connect Claude Code, Codex, Gemini, Copilot or Kimi first, in AI accounts.'}</small></span></label>

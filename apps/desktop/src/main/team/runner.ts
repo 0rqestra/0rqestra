@@ -1059,7 +1059,7 @@ The user answered: ${q.answer}`);
 
   private billing(tool: ToolId) {
     if (!isConnectionId(tool)) return "Included subscription";
-    if (tool === "conn_orqestraai") return "0rqestra AI";
+    if (tool === "conn_orqestraai") return "Orqestra AI";
     return this.o.adapters.connections?.billing?.(tool) === "local" ? "Local" : "Metered API";
   }
 

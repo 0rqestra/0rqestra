@@ -24,7 +24,7 @@ export function AgentRunsOn({ run, onChange, tools, canAuto = false, problem = n
         }}>
           <option value="none">No tool yet (cannot work)</option>
           {unavailable && <option value={run.provider}>{savedName || 'Saved AI'} · needs reconfiguring</option>}
-          {canAuto && tools.length > 0 && <option value="auto">Auto (0rqestra picks the tool and level)</option>}
+          {canAuto && tools.length > 0 && <option value="auto">Auto (Orqestra picks the tool and level)</option>}
           {tools.map((t) => <option key={t.provider} disabled={Boolean(t.exhausted || t.meteredDisabled)} value={t.provider}>{t.name} · {routeLabel(t)}</option>)}
         </select>
         {problem && <small className="tone-warn" role="status">{problem}</small>}

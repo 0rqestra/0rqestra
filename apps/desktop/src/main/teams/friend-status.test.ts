@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { aggregate, autoState, AWAY_AFTER_MS, FriendActivity, IDLE_AFTER_MS, type MyStatus } from "./friend-status";
 
 describe("my status for friends", () => {
-  it("is Online, then Idle after 5 minutes and Away after 15 without activity in 0rqestra", () => {
+  it("is Online, then Idle after 5 minutes and Away after 15 without activity in Orqestra", () => {
     expect(autoState(0)).toBe("online");
     expect(autoState(IDLE_AFTER_MS - 1)).toBe("online");
     expect(autoState(IDLE_AFTER_MS)).toBe("idle");

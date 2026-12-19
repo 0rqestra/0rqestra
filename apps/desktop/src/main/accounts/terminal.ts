@@ -49,7 +49,7 @@ export function terminalScript(request: TerminalRequest): string {
     request.command,
     ...(request.doneFile ? [`if ($? -and ($LASTEXITCODE -eq $null -or $LASTEXITCODE -eq 0)) { Set-Content -LiteralPath ${psQuote(request.doneFile)} -Value 'signed-in' }`] : []),
     "Write-Host ''",
-    "Write-Host 'Finished. You can close this window. 0rqestra notices the change by itself.' -ForegroundColor Green",
+    "Write-Host 'Finished. You can close this window. Orqestra notices the change by itself.' -ForegroundColor Green",
   ].join("\n");
 }
 
@@ -68,7 +68,7 @@ export function shellTerminalScript(request: TerminalRequest): string {
     request.command,
     ...(request.doneFile ? [`if [ $? -eq 0 ]; then printf 'signed-in' > ${shQuote(request.doneFile)}; fi`] : []),
     "echo",
-    "echo 'Finished. You can close this window. 0rqestra notices the change by itself.'",
+    "echo 'Finished. You can close this window. Orqestra notices the change by itself.'",
   ].join("\n");
 }
 
@@ -84,7 +84,7 @@ export function startInstallerProcess(command: string, env: NodeJS.ProcessEnv, p
 export function windowsTerminalArgs(request: TerminalRequest, env: NodeJS.ProcessEnv = process.env): string[] {
   const ps = windowsPowerShell(env);
   // With /s, cmd.exe removes the outer quotes and runs the rest as it is.
-  return ["/d", "/s", "/c", `"start "0rqestra" "${ps}" -NoLogo -NoProfile -NoExit -ExecutionPolicy Bypass -EncodedCommand ${encodePowerShell(terminalScript(request))}"`];
+  return ["/d", "/s", "/c", `"start "Orqestra" "${ps}" -NoLogo -NoProfile -NoExit -ExecutionPolicy Bypass -EncodedCommand ${encodePowerShell(terminalScript(request))}"`];
 }
 
 export function openTerminalWindow(request: TerminalRequest, env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform, tmpDir = os.tmpdir()): boolean {

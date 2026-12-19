@@ -15,12 +15,12 @@ export const SECURE_WEB_PREFERENCES = {
 
 export const SMOKE_RENDERER_FLAG = "--orqestra-smoke";
 
-export function mainWindowOptions(preloadPath: string, smokeMode = false, iconPath?: string): BrowserWindowConstructorOptions {
+export function mainWindowOptions(preloadPath: string, smokeMode = false, iconPath?: string, title = "Orqestra"): BrowserWindowConstructorOptions {
   return {
     width: 1280,
     height: 800,
     show: false,
-    title: "0rqestra",
+    title,
     ...(iconPath ? { icon: iconPath } : {}),
     webPreferences: {
       ...SECURE_WEB_PREFERENCES,

@@ -99,7 +99,7 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
         </button>
         {unavailable.map(t => <button key={t.provider} disabled type="button" role="menuitem"><span className="picker-text"><strong>{t.name}</strong><small>{routeLabel(t)}</small></span></button>)}
         {agents.auto.length > 0 && <>
-          <div className="picker-heading" role="presentation">Agents <small>0rqestra picks the AI</small></div>
+          <div className="picker-heading" role="presentation">Agents <small>Orqestra picks the AI</small></div>
           {agents.auto.map((row) => <AgentRow key={row.key} row={row} />)}
         </>}
         <div className="picker-line" />

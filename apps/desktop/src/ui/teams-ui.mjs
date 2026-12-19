@@ -438,10 +438,10 @@ export function togetherStatus(view, project, userId) {
 export function bridgeBackend(server) {
   try {
     const host = new URL(String(server || '')).host;
-    if (!host) return 'No 0rqestra server configured';
+    if (!host) return 'No Orqestra server configured';
     return /\.supabase\.(co|in)$/.test(host) ? `Supabase (${host.split('.')[0]})` : host;
   } catch {
-    return 'No 0rqestra server configured';
+    return 'No Orqestra server configured';
   }
 }
 

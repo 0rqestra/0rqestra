@@ -169,7 +169,7 @@ export function workStep(name: unknown, input: Record<string, unknown> | undefin
 export function workPrompt(history: ChatTurn[], text: string, memory: string[], commands = false, canPush = true, browser = false): string {
   const earlier = history.slice(-12).map((t) => `${t.role === "user" ? "User" : "You"}: ${t.text.slice(0, 2000)}`).join("\n\n");
   return [
-    "You work directly in the user's project folder (your working directory), like a developer in their checkout. The user asks in the app 0rqestra.",
+    "You work directly in the user's project folder (your working directory), like a developer in their checkout. The user asks in the app Orqestra.",
     "Do what they ask: read the code you need, then make the changes with your edit tools. Keep changes focused and in the project's own style.",
     commands
       ? "You may run commands in this folder like a developer: read the project's own scripts and instructions (README, CLAUDE.md, AGENTS.md), run its tests, type checks and builds, and fix what fails. When the change is done and the checks pass, commit it with a clear message in the project's language. Never push, open pull requests or create repositories: you have no GitHub sign-in here, and Orqestra publishes the work through its own GitHub step. You may read the GitHub checks with `gh run list` / `gh pr checks` if gh is installed. Never publish a release (the user clicks Publish release), install anything globally, delete things outside this folder, or rewrite git history. Do not search the web."
@@ -308,7 +308,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
         : !auth.loggedIn
           ? "Not signed in."
           : !subscription
-            ? "Claude Code is signed in with an API key or another provider, not a Claude subscription. 0rqestra only uses subscriptions."
+            ? "Claude Code is signed in with an API key or another provider, not a Claude subscription. Orqestra only uses subscriptions."
             : null,
     };
   }

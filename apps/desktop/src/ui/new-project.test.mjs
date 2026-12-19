@@ -34,10 +34,19 @@ describe('wizard steps', () => {
   it('shows unavailable storage with its reason and a way to sign in', () => {
     const out = storageChoices({ teams: 'signed_out' });
     expect(out.map((c) => [c.id, c.available])).toEqual([['local', true], ['cloud', false], ['server', false]]);
-    expect(out[1]).toMatchObject({ reason: 'Sign in to your 0rqestra account first.', signIn: true });
+    expect(out[1]).toMatchObject({ reason: 'Sign in to your Orqestra account first.', signIn: true });
     expect(storageChoices({ teams: null })[1]).toMatchObject({ available: false, reason: expect.stringMatching(/not connected/), signIn: false });
     expect(stepProblem('storage', { ...NEW_STATE, storage: 'cloud' }, { teams: 'signed_out' })).toMatch(/Sign in/);
     expect(storageChoices({ teams: 'signed_in' }).every((c) => c.available)).toBe(true);
+  });
+
+  it('keeps the web storage choice while using the customer-facing cloud name', () => {
+    const web = storageChoices({ teams: 'signed_in', web: true });
+    const desktop = storageChoices({ teams: 'signed_in' });
+    expect(web[0].label).toBe('This browser');
+    expect(desktop[0].label).toBe('This computer');
+    expect(web[1].label).toBe('Orqestra Cloud');
+    expect(desktop[1].label).toBe('Orqestra Cloud');
   });
 
   it('moves between cards with the arrow keys, skipping unavailable ones', () => {
@@ -132,3 +141,4 @@ describe('creating', () => {
     expect(runOutcome(run)).toMatch(/without: Create github.com\/a\/b, First commit and push\. Add a repository later/);
   });
 });
+

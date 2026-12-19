@@ -117,7 +117,7 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose, onF
           <p className="fr-muted">{friendLabel(friend).name} sees only this project: its group chat, checklist and what each of you works on. {repoReady ? `It also shares github.com/${repoName(selection.repo)}, the repository in this project’s folder.` : 'No GitHub repository is needed; files stay on each computer.'}</p>
           <label className="fr-field">Shared project name<input value={name} onChange={(e) => setName(e.target.value)} maxLength={80}/></label>
         </div>}
-        {friend && <p className="share-summary">Invite <strong>{friendLabel(friend).name}</strong> to <strong>{linked ? linked.project.name : (name.trim() || project.name)}</strong>{(linked ? linked.project.repo : repoReady ? selection.repo : null) ? ` · github.com/${repoName(linked ? linked.project.repo : selection.repo)}` : ''}. They can accept the next time they open 0rqestra; they do not need to be online now.</p>}
+        {friend && <p className="share-summary">Invite <strong>{friendLabel(friend).name}</strong> to <strong>{linked ? linked.project.name : (name.trim() || project.name)}</strong>{(linked ? linked.project.repo : repoReady ? selection.repo : null) ? ` · github.com/${repoName(linked ? linked.project.repo : selection.repo)}` : ''}. They can accept the next time they open Orqestra; they do not need to be online now.</p>}
         
         <div className="share-actions">
           <button type="button" className="fr-primary" disabled={pending || !friend || Boolean(friend.reason)} onClick={sendInvite}>Send invitation</button>

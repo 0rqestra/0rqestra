@@ -30,13 +30,13 @@ export function repoNameProblem(name) {
 
 // Step 2's cards. teams: the account status (signed_in, signed_out, unconfigured, …) or null without Teams.
 export function storageChoices({ teams = null, web = false } = {}) {
-  const account = teams === 'signed_in' ? null : teams === 'unconfigured' || teams === null ? 'This copy of 0rqestra is not connected to a 0rqestra server.' : 'Sign in to your 0rqestra account first.';
+  const account = teams === 'signed_in' ? null : teams === 'unconfigured' || teams === null ? 'This copy of Orqestra is not connected to an Orqestra server.' : 'Sign in to your Orqestra account first.';
   const canSignIn = teams !== null && teams !== 'unconfigured' && teams !== 'signed_in';
   return [
     web
       ? { id: 'local', label: 'This browser', detail: 'Kept in this browser only. For a folder on your computer, use the desktop app.', icon: 'folder', available: true, reason: null }
       : { id: 'local', label: 'This computer', detail: 'A folder on this computer. You can pick any folder, also an existing checkout.', icon: 'folder', available: true, reason: null },
-    { id: 'cloud', label: '0rqestra Cloud', detail: 'Stored on the 0rqestra server, so invited friends get the files automatically.', icon: 'upload', available: account === null, reason: account, signIn: canSignIn },
+    { id: 'cloud', label: 'Orqestra Cloud', detail: 'Stored on the Orqestra server, so invited friends get the files automatically.', icon: 'upload', available: account === null, reason: account, signIn: canSignIn },
     { id: 'server', label: 'Your own server', detail: 'A workspace server you run (https). Invited friends get the files automatically.', icon: 'tree', available: account === null, reason: account, signIn: canSignIn },
   ];
 }
@@ -105,14 +105,14 @@ export function canGoNext(steps, index, s, ctx) {
   return Boolean(step) && step.id !== 'create' && !stepProblem(step.id, s, ctx);
 }
 
-const STORAGE_TEXT = { local: 'This computer', cloud: '0rqestra Cloud', server: 'Your own server' };
+const STORAGE_TEXT = { local: 'This computer', cloud: 'Orqestra Cloud', server: 'Your own server' };
 
 // The summary before Create: exactly what will be made, with every outward-facing step spelled out.
 export function summary(s, ctx = {}) {
   const rows = [];
   if (!ctx.repoOnly) {
     rows.push(['Name', s.description.trim() ? `${s.name.trim()} — ${s.description.trim()}` : s.name.trim()]);
-    rows.push(['Files', s.storage === 'local' ? `This computer: ${s.folder?.path || ctx.defaultPath || '0rqestra’s projects folder'}` : s.storage === 'server' ? `Your own server: ${s.endpoint.trim()}` : STORAGE_TEXT[s.storage] || '—']);
+    rows.push(['Files', s.storage === 'local' ? `This computer: ${s.folder?.path || ctx.defaultPath || 'Orqestra’s projects folder'}` : s.storage === 'server' ? `Your own server: ${s.endpoint.trim()}` : STORAGE_TEXT[s.storage] || '—']);
   }
   if (s.repo === 'new-github') rows.push(['Repository', `Create ${s.visibility === 'public' ? 'PUBLIC' : 'PRIVATE'} repository github.com/${s.owner}/${s.repoName}, connect it as the remote, commit what is in the folder and push it.`]);
   else if (s.repo === 'existing') rows.push(['Repository', s.existing?.kind === 'remote' ? `Use the folder’s existing remote (${s.existing.fullName}).` : `Clone ${s.existing?.fullName} to this computer.`]);
@@ -130,7 +130,7 @@ export function createPlan(s, ctx = {}) {
   const steps = [];
   if (!ctx.repoOnly) {
     if (s.storage === 'local' && !(s.repo === 'existing' && s.existing?.kind === 'clone')) steps.push({ id: 'folder', label: s.folder ? 'Use the folder' : 'Create folder' });
-    if (s.storage === 'cloud' || s.storage === 'server') steps.push({ id: 'storage', label: s.storage === 'cloud' ? 'Set up storage in 0rqestra Cloud' : 'Set up storage on your server' });
+    if (s.storage === 'cloud' || s.storage === 'server') steps.push({ id: 'storage', label: s.storage === 'cloud' ? 'Set up storage in Orqestra Cloud' : 'Set up storage on your server' });
   }
   if (s.repo === 'new-github') { steps.push({ id: 'repo', label: `Create github.com/${s.owner}/${s.repoName}` }); steps.push({ id: 'push', label: 'First commit and push' }); }
   else if (s.repo === 'existing') steps.push({ id: 'repo', label: s.existing?.kind === 'remote' ? 'Use the existing remote' : `Clone ${s.existing?.fullName}` });

@@ -57,7 +57,7 @@ export interface CatalogVendor {
 const TEXT_ROLES: ConnectionRole[] = ["chat", "planning", "research", "files", "commands"];
 const RESEARCH_ROLES: ConnectionRole[] = ["chat", "research"];
 
-const NOT_INTEGRATED = "Not yet integrated: 0rqestra has not checked that this CLI can run one text-only request with all of its own tools off, which is how agents are started. Use the API option for now.";
+const NOT_INTEGRATED = "Not yet integrated: Orqestra has not checked that this CLI can run one text-only request with all of its own tools off, which is how agents are started. Use the API option for now.";
 
 export const CATALOG: CatalogVendor[] = [
   {
@@ -125,7 +125,7 @@ export const CATALOG: CatalogVendor[] = [
   {
     id: "perplexity", name: "Perplexity", product: "Sonar",
     methods: [
-      { id: "perplexity-api", kind: "api", label: "Perplexity API key (research)", supported: true, wire: "responses", baseUrl: "https://api.perplexity.ai/v1", keyRequired: true, modelHint: "sonar", models: ["sonar", "sonar-pro"], note: "Web-grounded answers for research. Sonar chat completions retired on 2026-09-27, so 0rqestra uses Perplexity's Agent API (Responses format).", billing: "api", roles: RESEARCH_ROLES, windows: "expected", mac: "expected", docs: "https://docs.perplexity.ai/docs/agent-api/migrate-from-sonar" },
+      { id: "perplexity-api", kind: "api", label: "Perplexity API key (research)", supported: true, wire: "responses", baseUrl: "https://api.perplexity.ai/v1", keyRequired: true, modelHint: "sonar", models: ["sonar", "sonar-pro"], note: "Web-grounded answers for research. Sonar chat completions retired on 2026-09-27, so Orqestra uses Perplexity's Agent API (Responses format).", billing: "api", roles: RESEARCH_ROLES, windows: "expected", mac: "expected", docs: "https://docs.perplexity.ai/docs/agent-api/migrate-from-sonar" },
     ],
   },
   {

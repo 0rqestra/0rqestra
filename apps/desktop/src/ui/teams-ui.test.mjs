@@ -229,7 +229,7 @@ describe('bridge backend', () => {
   it('names Supabase by project ref and never shows more than the host', () => {
     expect(bridgeBackend('https://abcd.supabase.co')).toBe('Supabase (abcd)');
     expect(bridgeBackend('http://localhost:54321')).toBe('localhost:54321');
-    expect(bridgeBackend(null)).toBe('No 0rqestra server configured');
+    expect(bridgeBackend(null)).toBe('No Orqestra server configured');
   });
 });
 

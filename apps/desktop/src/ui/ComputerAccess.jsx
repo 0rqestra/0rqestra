@@ -73,7 +73,7 @@ function CommandForm({ view, busy, onAdd }) {
 // then push the branch. Only these buttons do it; agents never commit or push.
 function GitBox({ api, projectId, folderId, files, suggestion, notify, onView }) {
   const [git, setGit] = useState(null);
-  const [message, setMessage] = useState(suggestion || 'Changes from the 0rqestra team');
+  const [message, setMessage] = useState(suggestion || 'Changes from the Orqestra team');
   const [done, setDone] = useState(null);
   const [pushed, setPushed] = useState(null);
   const [busy, setBusy] = useState(false);

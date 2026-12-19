@@ -18,7 +18,7 @@ describe('first launch and staying signed in', () => {
     expect(gateState({ loaded: true, view: { status: 'signed_in', email: 'a@x.se' }, choice: null, requireAccount: true })).toBe('app');
   });
   it('asks to sign in again when the session ended, unless the user declines', () => {
-    const ended = { status: 'signed_out', sessionEnded: 'Your 0rqestra session has ended.' };
+    const ended = { status: 'signed_out', sessionEnded: 'Your Orqestra session has ended.' };
     expect(gateState({ loaded: true, view: ended, choice: 'local' })).toBe('welcome');
     expect(gateState({ loaded: true, view: ended, choice: 'local', dismissedEnd: true })).toBe('app');
   });

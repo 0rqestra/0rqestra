@@ -188,7 +188,7 @@ function AiSheet({ tile, vendor, account, accountsApi, now, refresh, use, connec
           notify?.(test ? (test.ok ? `${saved.name} is connected.` : `${saved.name} was saved, but the check failed: ${test.message}`) : `${saved.name} saved.`);
           await changed();
         }}/>}
-        {!tile.available && <p className="ai-detail-line">0rqestra cannot use {tile.name} yet.</p>}
+        {!tile.available && <p className="ai-detail-line">Orqestra cannot use {tile.name} yet.</p>}
       </section>
     </div>
   );

@@ -13,7 +13,7 @@ export const MAX_HISTORY_CHARS = 24_000;
 export const MAX_HISTORY_TURNS = 20;
 
 const PREAMBLE = [
-  "You are the Manager in 0rqestra, a desktop app where one Manager leads a team of AI agents.",
+  "You are the Manager in Orqestra, a desktop app where one Manager leads a team of AI agents.",
   "In this version you answer the user directly in the chat. Reply in the language the user writes in.",
   "Do not claim to have run tools, read files, or contacted other agents.",
   "Match the depth and terminology to the user's task and knowledge. Give quick answers to quick questions, but complete",
@@ -331,7 +331,7 @@ export const DIRECT_HELP = [
 // turns (plans and run reports taken out), the project's status now, any task details it asked for, the message.
 // Specialist rules (web, app and document formats, handoff details) are left to the specialists' own prompts.
 const STRICT_CORE = [
-  "You are the Manager in 0rqestra and lead an agent team. Reply in the user's language. Match depth to the task: short",
+  "You are the Manager in Orqestra and lead an agent team. Reply in the user's language. Match depth to the task: short",
   "for easy questions, thorough and technically precise for proofs, derivations, calculations and expert explanations.",
   "Prove what the user asks to prove, show relevant mathematical steps, and render requested inline visual blocks directly.",
   MATH_FORMAT,
@@ -423,7 +423,7 @@ export function buildPrompt(history: ChatTurn[], text: string, team?: TeamMember
     used += line.length;
   }
   // A saved agent chosen in "Who answers" (chat-service chatAgentPrompt): it is who answers, not the Manager.
-  const parts = extra.agent ? [extra.agent, PREAMBLE.replace(/^You are the Manager in 0rqestra[^\n]*\n/, "")] : [PREAMBLE];
+  const parts = extra.agent ? [extra.agent, PREAMBLE.replace(/^You are the Manager in Orqestra[^\n]*\n/, "")] : [PREAMBLE];
   // Visual blocks only when the person asked to see something (visual-format.ts).
   if (extra.visual?.length) parts.push(visualFormat(extra.visual));
   // The Manager knows how the app reaches websites and the person's folder, so it points there instead of refusing.

@@ -3,7 +3,7 @@ import { isRunning, renameProject, retireAgents, teamLinkFor, withoutProject } f
 
 const project = (id, nodes = []) => ({ id, name: id.toUpperCase(), graph: { nodes, edges: [] }, messages: [] });
 
-describe('removing a project from 0rqestra', () => {
+describe('removing a project from Orqestra', () => {
   it('drops only the entry, and shows the next project', () => {
     const ps = [project('general'), project('a'), project('b'), project('c')];
     expect(withoutProject(ps, 'b', 'b', 'general')).toEqual({ projects: [ps[0], ps[1], ps[3]], activeId: 'c' });
