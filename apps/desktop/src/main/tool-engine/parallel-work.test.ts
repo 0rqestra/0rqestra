@@ -146,4 +146,45 @@ describe("parallel work on a website job", () => {
     });
   }
 
+  for (const plainText of [false, true]) {
+    it(`bounds repeated uncollected completion attempts (${plainText ? "text" : "finish"})`, async () => {
+      let leadTurns = 0;
+      const client: ModelClient = { name: "fake", async turn(r) {
+        if (r.metadata.agent !== "Lead") return turn([call("finish", { status: "blocked", summary: "Backend blocked." })]);
+        if (++leadTurns === 1) return turn([call("delegate", { title: "Backend", role: "Builder", areas: ["server"], instructions: "Build backend.", need: "standard" })]);
+        return plainText ? { ...turn([]), text: "Website done." } : turn([call("finish", { status: "done", summary: "Website done." })]);
+      } };
+      const r = await new ToolEngine({ folder: dir, goal: WEBSITE, client, models: MODELS, commands: false, browse: false }).run();
+      expect(r.status).toBe("blocked");
+      expect(r.summary).toContain("Subtask results were not collected");
+      expect(leadTurns).toBe(5);
+    });
+  }
+
+  it("keeps cancellation effective after an uncollected finish", async () => {
+    let leadTurns = 0;
+    const client: ModelClient = { name: "fake", async turn(r) {
+      if (r.metadata.agent !== "Lead") return turn([call("finish", { status: "done", summary: "Backend ready." })]);
+      leadTurns++;
+      if (leadTurns === 1) return turn([call("delegate", { title: "Backend", role: "Builder", areas: ["server"], instructions: "Build backend.", need: "standard" })]);
+      engine.stop();
+      return turn([call("finish", { status: "done", summary: "Website done." })]);
+    } };
+    const engine = new ToolEngine({ folder: dir, goal: WEBSITE, client, models: MODELS, commands: false, browse: false });
+    expect((await engine.run()).status).toBe("stopped");
+    expect(leadTurns).toBe(2);
+  });
+
+  it("keeps the run turn limit effective after an uncollected finish", async () => {
+    let leadTurns = 0;
+    const client: ModelClient = { name: "fake", async turn(r) {
+      if (r.metadata.agent !== "Lead") return turn([call("finish", { status: "done", summary: "Backend ready." })]);
+      if (++leadTurns === 1) return turn([call("delegate", { title: "Backend", role: "Builder", areas: ["server"], instructions: "Build backend.", need: "standard" })]);
+      return turn([call("finish", { status: "done", summary: "Website done." })]);
+    } };
+    const r = await new ToolEngine({ folder: dir, goal: WEBSITE, client, models: MODELS, commands: false, browse: false, limits: { maxTurns: 3 } }).run();
+    expect(r.status).toBe("limit");
+    expect(leadTurns).toBe(2);
+  });
+
 });

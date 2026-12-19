@@ -707,6 +707,7 @@ export class ToolEngine {
         }
         if (call.name === "finish" && agent.children.size && finishStatus(call.arguments) !== "blocked") {
           messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: "Not finished: collect the remaining subtask results with wait_for_agents, integrate the work and handle outstanding failures, or finish with status blocked." });
+          if (nudges++ >= 3) finished = { status: "blocked", summary: "Subtask results were not collected; the integrated work is not verified." };
           continue;
         }
         // A reviewer may finish on failing tests: that is its verdict.
