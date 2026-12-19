@@ -42,6 +42,82 @@ export function retryPlan(message, attempt = 0, rand = Math.random) {
   return { retryInMs: (seconds * 2 ** attempt + 1) * 1000 + Math.floor(rand() * 10_000), text };
 }
 
+// Coordinates automatic retries for an account form so editing any field, pressing Cancel, changing step or
+// submitting manually clears any waiting retry timer and blocks stale closures from retrying old field values.
+export function createAutoRetry({
+  now = () => Date.now(),
+  rand = Math.random,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+  onRetry = () => {},
+  onPending = () => {},
+} = {}) {
+  let token = 0;
+  let active = 0;
+  let timer = null;
+  let current = null;
+
+  const set = (next, silent = false) => {
+    current = next;
+    if (!silent) onRetry(next);
+  };
+
+  const stopTimer = () => {
+    if (timer !== null) {
+      clearTimer(timer);
+      timer = null;
+    }
+  };
+
+  const cancel = ({ silent = false } = {}) => {
+    token += 1;
+    stopTimer();
+    if (current !== null) set(null, silent);
+  };
+
+  const execute = async (fn, hooks, attempt, runToken) => {
+    stopTimer();
+    if (current !== null) set(null);
+    active += 1;
+    onPending(true);
+    hooks?.onStart?.();
+    try {
+      const value = await fn();
+      await hooks?.onSuccess?.(value);
+      return value;
+    } catch (e) {
+      if (runToken !== token) return undefined;
+      const message = cleanError(e);
+      const plan = retryPlan(message, attempt, rand);
+      if (plan?.retryInMs) {
+        const at = now() + plan.retryInMs;
+        const nextAttempt = attempt + 1;
+        set({ at, attempt: nextAttempt, text: plan.text });
+        timer = setTimer(() => {
+          timer = null;
+          if (runToken !== token) return;
+          void execute(fn, hooks, nextAttempt, runToken);
+        }, Math.max(0, at - now()));
+      } else {
+        hooks?.onFailure?.(message, plan);
+      }
+      return undefined;
+    } finally {
+      active -= 1;
+      onPending(active > 0);
+    }
+  };
+
+  return {
+    submit(fn, hooks) {
+      stopTimer();
+      return execute(fn, hooks, 0, ++token);
+    },
+    cancel,
+    state: () => current,
+  };
+}
+
 export function accountLabel(view) {
   if (!view || view.status !== 'signed_in') return null;
   const name = view.username ? `@${view.username}` : view.displayName || String(view.email || '').split('@')[0] || 'Your account';
