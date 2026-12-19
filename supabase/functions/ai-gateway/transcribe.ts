@@ -9,7 +9,7 @@
 //
 // Off until the operator sets GATEWAY_TRANSCRIBE_ENABLED=true (and OPENAI_API_KEY). GATEWAY_TRANSCRIBE_MODEL picks
 // the model (default gpt-4o-mini-transcribe); only models with prices below can be used.
-import { chargeFor, type Deps, type Reply, type Usage } from "./core.ts";
+import { chargeFor, type Deps, type Outcome, type Reply, type SettleInfo, type Usage } from "./core.ts";
 
 // USD per million tokens, as OpenAI lists them. Audio input is about 1,000 tokens a minute, so gpt-4o-mini-transcribe
 // costs about USD 0.003 a minute.
@@ -24,7 +24,11 @@ export const MAX_AUDIO_SECONDS = 150;
 // Bounds for the hold: audio tokens for the longest recording, with room to spare, and the words spoken in it.
 const AUDIO_TOKENS_PER_SECOND = 25;
 const MAX_OUTPUT_TOKENS = 3000;
+const MODEL_MAX_OUTPUT_TOKENS = 16_384;
 const TEXT_TOKENS_BOUND = 200;
+// Opus speech goes down to 6 kbit/s (750 B/s, RFC 6716): a provable upper bound on seconds for compressed containers
+// whose header duration may be missing or inaccurate.
+export const MIN_COMPRESSED_BYTES_PER_SECOND = 750;
 
 export interface TranscribeConfig { model: string; prices: TranscribePrices }
 
@@ -51,6 +55,7 @@ function decode(b64: string): Uint8Array<ArrayBuffer> | null {
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(b64) || b64.length * 0.75 > MAX_AUDIO_BYTES + 3) return null;
   try {
     const bin = atob(b64);
+    if (bin.length > MAX_AUDIO_BYTES) return null;
     const out = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
     return out;
@@ -59,7 +64,53 @@ function decode(b64: string): Uint8Array<ArrayBuffer> | null {
   }
 }
 
-export interface TranscribeRequest { audio: Uint8Array<ArrayBuffer>; mimeType: string; ext: string; language: string | null; project: string | null }
+// Uncompressed RIFF/WAVE (PCM 1 or IEEE float 3): verifies fmt and data chunks and returns exact seconds from data/byteRate.
+export function wavDurationSeconds(b: Uint8Array): number | null {
+  if (b.length < 44 || ascii(b, 0, 4) !== "RIFF" || ascii(b, 8, 12) !== "WAVE") return null;
+  const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let offset = 12;
+  let byteRate = 0;
+  let blockAlign = 0;
+  let dataBytes: number | null = null;
+  while (offset + 8 <= b.length) {
+    const id = ascii(b, offset, offset + 4);
+    const size = view.getUint32(offset + 4, true);
+    const payload = offset + 8;
+    const end = payload + size;
+    if (end > b.length) return null;
+    if (id === "fmt ") {
+      if (byteRate !== 0 || size < 16) return null;
+      const format = view.getUint16(payload, true);
+      const channels = view.getUint16(payload + 2, true);
+      const sampleRate = view.getUint32(payload + 4, true);
+      const declaredByteRate = view.getUint32(payload + 8, true);
+      const declaredAlign = view.getUint16(payload + 12, true);
+      const bits = view.getUint16(payload + 14, true);
+      const validBits = format === 1 ? (bits === 8 || bits === 16 || bits === 24 || bits === 32) : format === 3 ? (bits === 32 || bits === 64) : false;
+      if (!validBits || channels < 1 || channels > 8 || sampleRate < 1 || sampleRate > 384_000) return null;
+      const align = channels * (bits / 8);
+      const rate = sampleRate * align;
+      if (declaredAlign !== align || declaredByteRate !== rate || rate <= 0) return null;
+      blockAlign = align;
+      byteRate = rate;
+    } else if (id === "data") {
+      if (byteRate === 0 || dataBytes !== null || size < blockAlign || size % blockAlign !== 0) return null;
+      dataBytes = size;
+    }
+    offset = end + (size & 1);
+  }
+  if (byteRate === 0 || dataBytes === null) return null;
+  return dataBytes / byteRate;
+}
+
+export interface TranscribeRequest {
+  audio: Uint8Array<ArrayBuffer>;
+  mimeType: string;
+  ext: string;
+  language: string | null;
+  project: string | null;
+  durationSeconds: number | null;
+}
 
 export function parseTranscribe(body: unknown): TranscribeRequest | { error: string } {
   const b = (body ?? {}) as Record<string, unknown>;
@@ -69,9 +120,15 @@ export function parseTranscribe(body: unknown): TranscribeRequest | { error: str
   const audio = typeof b.audio === "string" ? decode(b.audio) : null;
   if (!audio || audio.length < 16) return { error: `Send the recording as base64, at most ${MAX_AUDIO_BYTES / 1024 / 1024} MB.` };
   if (!format.magic(audio)) return { error: "The recording is not the audio format it says it is." };
+  let durationSeconds: number | null = null;
+  if (mimeType === "audio/wav") {
+    durationSeconds = wavDurationSeconds(audio);
+    if (durationSeconds === null) return { error: "The recording is not a valid uncompressed WAV file." };
+    if (durationSeconds > MAX_AUDIO_SECONDS) return { error: `The recording is longer than ${MAX_AUDIO_SECONDS} seconds.` };
+  }
   const language = typeof b.language === "string" && LANGUAGE.test(b.language) ? b.language : null;
   const project = typeof b.project_id === "string" && PROJECT.test(b.project_id) ? b.project_id : null;
-  return { audio, mimeType, ext: format.ext, language, project };
+  return { audio, mimeType, ext: format.ext, language, project, durationSeconds };
 }
 
 // Micros (millionths of a USD) for OpenAI's token counts.
@@ -79,8 +136,12 @@ export function transcribeMicros(prices: TranscribePrices, usage: { audio: numbe
   return Math.ceil(usage.audio * prices.audio + usage.text * prices.text + usage.output * prices.output);
 }
 
-export function holdMicros(prices: TranscribePrices): number {
-  return transcribeMicros(prices, { audio: MAX_AUDIO_SECONDS * AUDIO_TOKENS_PER_SECOND, text: TEXT_TOKENS_BOUND, output: MAX_OUTPUT_TOKENS });
+export function holdMicros(prices: TranscribePrices, req?: { byteLength: number; durationSeconds: number | null }): number {
+  const seconds = req && req.durationSeconds === null
+    ? Math.max(MAX_AUDIO_SECONDS, Math.ceil(req.byteLength / MIN_COMPRESSED_BYTES_PER_SECOND))
+    : MAX_AUDIO_SECONDS;
+  const output = Math.min(MODEL_MAX_OUTPUT_TOKENS, Math.ceil((seconds / MAX_AUDIO_SECONDS) * MAX_OUTPUT_TOKENS));
+  return transcribeMicros(prices, { audio: seconds * AUDIO_TOKENS_PER_SECOND, text: TEXT_TOKENS_BOUND, output });
 }
 
 // OpenAI's usage for token-billed models: { type: "tokens", input_tokens, output_tokens, input_token_details: { audio_tokens, text_tokens } }.
@@ -103,14 +164,34 @@ export async function handleTranscribe(user: string, body: unknown, deps: Omit<D
   if (!config.enabled || !transcribe) return err(503, "transcribe_not_enabled", "Voice input is not switched on in Orqestra AI yet.");
   const req = parseTranscribe(body);
   if ("error" in req) return err(400, "invalid_request", req.error);
+  if (deps.signal?.aborted) return err(502, "transcribe_failed", "The request was cancelled before it was sent. Nothing was charged.");
   const run = deps.run ?? null;
   const project = run ? run.projectId : req.project;
-  const most = holdMicros(transcribe.prices);
-  const hold = await db.reserve(user, "openai", transcribe.model, project, chargeFor(config, most), most, null, null, run ? { id: run.id, capMicros: run.capMicros } : null);
+  const mostCost = holdMicros(transcribe.prices, { byteLength: req.audio.byteLength, durationSeconds: req.durationSeconds });
+  const most = chargeFor(config, mostCost);
+  const hold = await db.reserve(user, "openai", transcribe.model, project, most, mostCost, null, null, run ? { id: run.id, capMicros: run.capMicros } : null);
   if (!hold.ok || !hold.hold_id) return err(402, hold.reason ?? "no_credits", "Not enough Orqestra AI left to turn speech into text.");
+  const holdId = hold.hold_id;
   const none: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-  const settle = (outcome: "ok" | "failed" | "unknown", usage: Usage, cost: number, status: number | null) =>
-    db.settle(hold.hold_id!, outcome, usage, cost, outcome === "ok" ? Math.min(chargeFor(config, most), chargeFor(config, cost)) : 0, { estimated: false, status }).catch(() => null);
+  const settle = async (outcome: Outcome, usage: Usage, cost: number, info: SettleInfo = { estimated: false, status: null }): Promise<{ balance_micros?: number } | null> => {
+    const charged = outcome === "ok" || outcome === "cancelled" ? Math.min(most, chargeFor(config, cost)) : 0;
+    for (let i = 0; i < 3; i++) {
+      try {
+        return await db.settle(holdId, outcome, usage, cost, charged, info);
+      } catch {
+        await (deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(200 * 4 ** i);
+      }
+    }
+    return null;
+  };
+
+  const abort = new AbortController();
+  if (deps.signal?.aborted) abort.abort();
+  else deps.signal?.addEventListener("abort", () => abort.abort(), { once: true });
+  if (abort.signal.aborted) {
+    await settle("cancelled", none, 0);
+    return err(502, "transcribe_failed", "The request was cancelled before it was sent. Nothing was charged.");
+  }
 
   const form = new FormData();
   form.append("file", new Blob([req.audio], { type: req.mimeType }), `voice.${req.ext}`);
@@ -123,24 +204,29 @@ export async function handleTranscribe(user: string, body: unknown, deps: Omit<D
       method: "POST",
       headers: { authorization: `Bearer ${config.keys.openai}` },
       body: form,
-      ...(deps.signal ? { signal: deps.signal } : {}),
+      signal: abort.signal,
     });
   } catch {
-    await settle("unknown", none, most, null);
+    await settle("unknown", none, mostCost);
     return err(502, "transcribe_failed", "The speech service could not be reached.");
   }
   if (!res.ok) {
-    await settle(res.status < 500 ? "failed" : "unknown", none, res.status < 500 ? 0 : most, res.status);
+    await settle(res.status < 500 ? "failed" : "unknown", none, res.status < 500 ? 0 : mostCost, { estimated: false, status: res.status });
     return err(502, "transcribe_failed", `The speech service failed (status ${res.status}).`);
   }
   let json: Record<string, unknown>;
-  try { json = (await res.json()) as Record<string, unknown>; } catch { await settle("unknown", none, most, res.status); return err(502, "transcribe_failed", "The speech service's answer could not be read."); }
+  try {
+    json = (await res.json()) as Record<string, unknown>;
+  } catch {
+    await settle("unknown", none, mostCost, { estimated: false, status: res.status });
+    return err(502, "transcribe_failed", "The speech service's answer could not be read.");
+  }
   const text = typeof json.text === "string" ? json.text.trim().slice(0, 20_000) : "";
   const usage = usageOf(json);
-  // Without token counts the hold is what it may have cost.
-  const cost = usage ? transcribeMicros(transcribe.prices, usage) : most;
-  const settled = await settle("ok", usage ? { input: usage.audio + usage.text, output: usage.output, cacheRead: 0, cacheWrite: 0 } : none, cost, res.status);
-  const charged = Math.min(chargeFor(config, most), chargeFor(config, cost));
-  const balance = settled && typeof (settled as { balance_micros?: number }).balance_micros === "number" ? { balance_micros: (settled as { balance_micros: number }).balance_micros } : {};
+  // Without token counts the hold is what it may have cost, marked estimated for follow-up.
+  const cost = usage ? transcribeMicros(transcribe.prices, usage) : mostCost;
+  const settled = await settle("ok", usage ? { input: usage.audio + usage.text, output: usage.output, cacheRead: 0, cacheWrite: 0 } : none, cost, { estimated: usage === null, status: res.status });
+  const charged = Math.min(most, chargeFor(config, cost));
+  const balance = settled && typeof settled.balance_micros === "number" ? { balance_micros: settled.balance_micros } : {};
   return { status: 200, body: { text, model: transcribe.model, charged_micros: charged, ...balance } };
 }
