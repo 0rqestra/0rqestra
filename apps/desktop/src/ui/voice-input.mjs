@@ -6,8 +6,8 @@
 
 export const MAX_RECORDING_MS = 2 * 60 * 1000;
 export const MIN_RECORDING_MS = 400;
-// Two minutes of Opus is about 1 MB; anything near this is not speech from this recorder.
-export const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
+// Two minutes of Opus is about 1 MB; 4 MB matches the speech-to-text gateway and IPC limit.
+export const MAX_AUDIO_BYTES = 4 * 1024 * 1024;
 export const TRANSCRIBE_TIMEOUT_MS = 60 * 1000;
 // Holding the button at least this long records only while it is held (push to talk); a shorter press toggles.
 export const HOLD_MS = 450;
