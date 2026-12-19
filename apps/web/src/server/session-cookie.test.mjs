@@ -100,6 +100,18 @@ const call = (p, { body, cookie, headers = {} } = {}) =>
   });
 
 describe("server.mjs keeps the refresh token in an HttpOnly cookie", () => {
+  it("serves the public start alias and assets with unchanged COOP and no cookies", async () => {
+    for (const p of ["/start/", "/start/config.js", "/start/start.mjs", "/start/site.css"]) {
+      const r = await fetch(`http://127.0.0.1:${webPort}${p}`);
+      expect(r.status).toBe(200);
+      expect(r.headers.get("cross-origin-opener-policy")).toBe("same-origin");
+      expect(r.headers.get("set-cookie")).toBeNull();
+      if (p === "/start/") expect(await r.text()).toContain("data-start");
+    }
+    expect(seen).toHaveLength(0);
+    const redirect = await fetch(`http://127.0.0.1:${webPort}/start`, { redirect: "manual" });
+    expect(redirect.headers.get("location")).toBe("/start/");
+  });
   it("signs in: the page gets the placeholder, the cookie gets the token", async () => {
     const res = await call("/auth/v1/token?grant_type=password", { body: { email: "ann@example.test", password: "x" } });
     expect(res.status).toBe(200);
