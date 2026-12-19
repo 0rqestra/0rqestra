@@ -51,6 +51,17 @@ await psql(`update public.team_invitations set revoked_at = now()`);
 for (let i = 0; i < 20; i += 1) await link(OWNER, SOLO);
 check("the 21st active link of a team is refused", refused(await link(OWNER, SOLO), "too_many_links"));
 await psql(`delete from public.team_invitations`);
+for (let i = 0; i < 19; i += 1) await link(OWNER, SOLO);
+const pending20 = call(OWNER, `select code from public.create_invite_link('${SOLO}', 72, 1); select pg_sleep(0.5)`);
+for (let tries = 0; tries < 40; tries += 1) {
+  const sleeping = await psql(`select count(*) from pg_stat_activity where datname = 'orq_invite_links' and wait_event = 'PgSleep'`);
+  if (Number(sleeping) >= 1) break;
+  await new Promise((r) => setTimeout(r, 20));
+}
+const [capA, capB] = await Promise.all([pending20, link(OWNER, SOLO)]);
+const activeAfterRace = Number(await psql(`select count(*) from public.team_invitations where team_id = '${TEAM2}' and project_id is not null and revoked_at is null and redeemed_at is null and expires_at > now()`));
+check("two overlapping link creations from 19 active links keep the 20-link cap (1 ok, 1 too_many_links)", [capA, capB].filter((r) => r.ok).length === 1 && [capA, capB].filter((r) => refused(r, "too_many_links")).length === 1 && activeAfterRace === 20, JSON.stringify({ capA, capB, activeAfterRace }));
+await psql(`delete from public.team_invitations`);
 
 // --- reading ---
 const l2 = await link(OWNER, SOLO, 72, 1);

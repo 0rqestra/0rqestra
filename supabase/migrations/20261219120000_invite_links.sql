@@ -44,6 +44,12 @@ begin
   if v_team is null or not private.is_team_owner(v_team) then
     raise exception 'project_not_found' using errcode = 'P0002';
   end if;
+  -- Serialize link creation per team so concurrent calls cannot pass the 20-link cap, and re-check the project's
+  -- team binding, ownership and solo-project rule under the team row lock.
+  perform 1 from public.teams t where t.id = v_team for update;
+  if not found or not exists (select 1 from public.shared_projects p where p.id = p_project_id and p.team_id = v_team) or not private.is_team_owner(v_team) then
+    raise exception 'project_not_found' using errcode = 'P0002';
+  end if;
   if not private.project_alone_in_team(p_project_id) then
     raise exception 'project_team_has_other_projects' using errcode = '42501';
   end if;
