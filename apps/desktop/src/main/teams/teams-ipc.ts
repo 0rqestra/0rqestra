@@ -401,7 +401,8 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     joins: new JoinStore(path.join(dir(), "joins.json")),
     git: gitRunner(() => toolEnvironment.env()),
     caseInsensitivePaths: process.platform === "win32" || process.platform === "darwin",
-    inviteBase: () => inviteLinkBase(process.env.ORQESTRA_WEB_URL),
+    // The web app runs this code inside the page, so its own address is the one the link should point to.
+    inviteBase: () => inviteLinkBase(process.env.ORQESTRA_WEB_URL) ?? inviteLinkBase((globalThis as { location?: { origin?: string } }).location?.origin),
     reposFolder: () => reposFolder(app.getPath("userData")),
     spawnGit: gitSpawner(() => toolEnvironment.env(), process.env.ORQESTRA_GIT_URL_BASE || null),
     grantCheckout: (localProjectId, folder) => grantCheckout(localProjectId, folder),
