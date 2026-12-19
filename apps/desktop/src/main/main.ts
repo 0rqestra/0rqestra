@@ -6,6 +6,7 @@ import { isDevToolsShortcut, isSameFileUrl, isTrustedSender, mainWindowOptions, 
 import { runSmoke } from "./smoke";
 import { registerNotificationIpc } from "./notifications-ipc";
 import { registerMicrophoneIpc } from "./speech/microphone";
+import { registerSpeechIpc } from "./speech/speech-ipc";
 import { registerUpdateIpc, startUpdater } from "./update";
 import { setWorkFolder, createAdapters, registerChatIpc } from "./chat-ipc";
 import { registerTeamIpc } from "./team/team-ipc";
@@ -200,6 +201,7 @@ registerCloudIpc(isFromMainWindow, {
   preview: (run, token) => teams.service.cloudPreview(run, token),
   userId: () => (FLAVOR.flavor === "commercial" ? teams.service.currentUserId() : null),
 }, { web: false });
+registerSpeechIpc(isFromMainWindow, orqestraAI);
 registerOrqestraAIIpc(isFromMainWindow, orqestraAI, () => chatService.invalidate(), (url) => shell.openExternal(url));
 
 // The Tool Engine's questions (install packages, push, read a page on another site, delete a file): one at a time, in
