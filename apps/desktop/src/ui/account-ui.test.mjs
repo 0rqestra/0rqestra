@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { USERNAME_RULE, accountLabel, cleanError, cleanUsername, gateState, passwordErrors, registerErrors, secondsLeft } from './account-ui.mjs';
+import { MAX_AUTO_RETRIES, USERNAME_RULE, accountLabel, cleanError, cleanUsername, gateState, passwordErrors, registerErrors, retryPlan, secondsLeft } from './account-ui.mjs';
 
 describe('first launch and staying signed in', () => {
   const signedIn = { status: 'signed_in', email: 'ann@x.se', displayName: 'Ann' };
@@ -62,5 +62,23 @@ describe('passwords on the account screens', () => {
   it('asks for a new password after a reset code, before the app opens', () => {
     expect(gateState({ loaded: true, view: { status: 'signed_in', needsPassword: true }, choice: null })).toBe('password');
     expect(gateState({ loaded: true, view: { status: 'signed_in', needsPassword: true }, choice: 'local' })).toBe('password');
+  });
+});
+
+describe('retry after a busy server', () => {
+  const busy = 'Many people are signing up right now, so email is slow. We will retry in 30 seconds.';
+  it('counts down, waits longer each time, and spreads people out with jitter', () => {
+    expect(retryPlan(busy, 0, () => 0)).toEqual({ retryInMs: 31_000, text: 'Many people are signing up right now, so email is slow.' });
+    expect(retryPlan(busy, 1, () => 0).retryInMs).toBe(61_000);
+    expect(retryPlan(busy, 0, () => 0.99).retryInMs).toBeGreaterThan(36_000);
+  });
+  it('gives up after the last try and keeps the words plain', () => {
+    const plan = retryPlan(busy, MAX_AUTO_RETRIES);
+    expect(plan.giveUp).toBe(true);
+    expect(plan.text).toMatch(/still busy.*press the button again/);
+  });
+  it('never retries by itself for other errors (a wrong code, a wrong password)', () => {
+    expect(retryPlan('That code is wrong or has expired.')).toBeNull();
+    expect(retryPlan('You can ask for a new code in 42 seconds.')).toBeNull();
   });
 });

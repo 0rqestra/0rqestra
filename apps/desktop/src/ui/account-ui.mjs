@@ -24,6 +24,24 @@ export function secondsLeft(resendAt, now = Date.now()) {
   return resendAt && resendAt > now ? Math.ceil((resendAt - now) / 1000) : 0;
 }
 
+// A request refused for volume says "… We will retry in N seconds." (busyNotice in main/teams/teams-service.ts);
+// nothing was sent, so the form may retry it by itself.
+export const MAX_AUTO_RETRIES = 3;
+export const GIVE_UP = 'The service is still busy. Your details are kept: wait a few minutes, then press the button again.';
+const RETRY_SENTENCE = /\s*We will retry in (\d{1,4}) seconds?\.\s*$/;
+
+// What the form does with an error message. `attempt` is how many automatic retries have been made.
+// Returns { retryInMs, text } to count down and retry, { giveUp, text } after the last try, or null for any other error.
+// The wait grows with each try and has up to 10 s of jitter, so a class that was refused together does not come back together.
+export function retryPlan(message, attempt = 0, rand = Math.random) {
+  const m = RETRY_SENTENCE.exec(String(message ?? ''));
+  if (!m) return null;
+  const text = String(message).replace(RETRY_SENTENCE, '');
+  if (attempt >= MAX_AUTO_RETRIES) return { giveUp: true, text: `${text} ${GIVE_UP}` };
+  const seconds = Number(m[1]);
+  return { retryInMs: (seconds * 2 ** attempt + 1) * 1000 + Math.floor(rand() * 10_000), text };
+}
+
 export function accountLabel(view) {
   if (!view || view.status !== 'signed_in') return null;
   const name = view.username ? `@${view.username}` : view.displayName || String(view.email || '').split('@')[0] || 'Your account';
