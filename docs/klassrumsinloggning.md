@@ -70,7 +70,7 @@ Körning av commit `d4f50f4` (virtuell tid, ungefär en sekund):
 | Webbservern höjd (300/min, 100 konton/timme) och 100 brev/timme | 30 av 30 | Inga försök om. |
 
 Testerna är `tools/classroom-sim/classroom-sim.test.mjs` och `apps/desktop/src/main/teams/account-busy.test.ts`; de körs av `npm test`.
-**Ingen CI-körning att länka ännu:** grenen är inte pushad när detta skrivs. `npm run check` på Node 24 gav grönt för lint och typkontroll
+**Ingen CI-körning att länka ännu:** grenen pushades efter provet och ingen pull request är öppnad, så CI har inte körts på den. `npm run check` på Node 24 gav grönt för lint och typkontroll
 och för alla tester utom ett, `access/access.test.ts › stops a running check when access is revoked` (tidsgräns). Det testet
 misslyckas likadant på `main` utan mina ändringar i denna sandlåda, så det beror inte på detta arbete, men det är inte undersökt.
 
