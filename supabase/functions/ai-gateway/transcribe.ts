@@ -22,13 +22,12 @@ export const TRANSCRIBE_PRICES: Readonly<Record<string, TranscribePrices>> = {
 export const MAX_AUDIO_BYTES = 4 * 1024 * 1024;
 export const MAX_AUDIO_SECONDS = 150;
 // Bounds for the hold: audio tokens for the longest recording, with room to spare, and the words spoken in it.
-const AUDIO_TOKENS_PER_SECOND = 25;
-const MAX_OUTPUT_TOKENS = 3000;
-const MODEL_MAX_OUTPUT_TOKENS = 16_384;
-const TEXT_TOKENS_BOUND = 200;
-// Opus speech goes down to 6 kbit/s (750 B/s, RFC 6716): a provable upper bound on seconds for compressed containers
-// whose header duration may be missing or inaccurate.
-export const MIN_COMPRESSED_BYTES_PER_SECOND = 750;
+// Reserve the whole documented context at the higher input price, plus the whole output allowance, rather than
+// estimating tokens from speech speed. Both allowlisted models have these limits (checked 19 December 2026):
+// https://developers.openai.com/api/docs/models/gpt-4o-mini-transcribe
+// https://developers.openai.com/api/docs/models/gpt-4o-transcribe
+const MODEL_CONTEXT_TOKENS = 16_000;
+const MODEL_MAX_OUTPUT_TOKENS = 2000;
 
 export interface TranscribeConfig { model: string; prices: TranscribePrices }
 
@@ -68,6 +67,7 @@ function decode(b64: string): Uint8Array<ArrayBuffer> | null {
 export function wavDurationSeconds(b: Uint8Array): number | null {
   if (b.length < 44 || ascii(b, 0, 4) !== "RIFF" || ascii(b, 8, 12) !== "WAVE") return null;
   const view = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (view.getUint32(4, true) !== b.length - 8) return null;
   let offset = 12;
   let byteRate = 0;
   let blockAlign = 0;
@@ -79,7 +79,7 @@ export function wavDurationSeconds(b: Uint8Array): number | null {
     const end = payload + size;
     if (end > b.length) return null;
     if (id === "fmt ") {
-      if (byteRate !== 0 || size < 16) return null;
+      if (byteRate !== 0 || size !== 16) return null;
       const format = view.getUint16(payload, true);
       const channels = view.getUint16(payload + 2, true);
       const sampleRate = view.getUint32(payload + 4, true);
@@ -87,7 +87,7 @@ export function wavDurationSeconds(b: Uint8Array): number | null {
       const declaredAlign = view.getUint16(payload + 12, true);
       const bits = view.getUint16(payload + 14, true);
       const validBits = format === 1 ? (bits === 8 || bits === 16 || bits === 24 || bits === 32) : format === 3 ? (bits === 32 || bits === 64) : false;
-      if (!validBits || channels < 1 || channels > 8 || sampleRate < 1 || sampleRate > 384_000) return null;
+      if (!validBits || channels < 1 || channels > 2 || sampleRate < 8000 || sampleRate > 48_000) return null;
       const align = channels * (bits / 8);
       const rate = sampleRate * align;
       if (declaredAlign !== align || declaredByteRate !== rate || rate <= 0) return null;
@@ -96,10 +96,10 @@ export function wavDurationSeconds(b: Uint8Array): number | null {
     } else if (id === "data") {
       if (byteRate === 0 || dataBytes !== null || size < blockAlign || size % blockAlign !== 0) return null;
       dataBytes = size;
-    }
+    } else return null; // No alternate wave lists, playlists, metadata or hidden audio chunks.
     offset = end + (size & 1);
   }
-  if (byteRate === 0 || dataBytes === null) return null;
+  if (offset !== b.length || byteRate === 0 || dataBytes === null) return null;
   return dataBytes / byteRate;
 }
 
@@ -109,7 +109,7 @@ export interface TranscribeRequest {
   ext: string;
   language: string | null;
   project: string | null;
-  durationSeconds: number | null;
+  durationSeconds: number;
 }
 
 export function parseTranscribe(body: unknown): TranscribeRequest | { error: string } {
@@ -120,12 +120,12 @@ export function parseTranscribe(body: unknown): TranscribeRequest | { error: str
   const audio = typeof b.audio === "string" ? decode(b.audio) : null;
   if (!audio || audio.length < 16) return { error: `Send the recording as base64, at most ${MAX_AUDIO_BYTES / 1024 / 1024} MB.` };
   if (!format.magic(audio)) return { error: "The recording is not the audio format it says it is." };
-  let durationSeconds: number | null = null;
-  if (mimeType === "audio/wav") {
-    durationSeconds = wavDurationSeconds(audio);
-    if (durationSeconds === null) return { error: "The recording is not a valid uncompressed WAV file." };
-    if (durationSeconds > MAX_AUDIO_SECONDS) return { error: `The recording is longer than ${MAX_AUDIO_SECONDS} seconds.` };
-  }
+  // Container magic and byte size do not bound compressed duration. Until a trusted decoder verifies it, reject
+  // every compressed format before reserving credits or sending audio. Browser dictation stays disabled.
+  if (mimeType !== "audio/wav") return { error: "This recording format is not supported yet. Use an uncompressed WAV recording." };
+  const durationSeconds = wavDurationSeconds(audio);
+  if (durationSeconds === null) return { error: "The recording is not a supported uncompressed WAV file." };
+  if (durationSeconds > MAX_AUDIO_SECONDS) return { error: `The recording is longer than ${MAX_AUDIO_SECONDS} seconds.` };
   const language = typeof b.language === "string" && LANGUAGE.test(b.language) ? b.language : null;
   const project = typeof b.project_id === "string" && PROJECT.test(b.project_id) ? b.project_id : null;
   return { audio, mimeType, ext: format.ext, language, project, durationSeconds };
@@ -136,12 +136,8 @@ export function transcribeMicros(prices: TranscribePrices, usage: { audio: numbe
   return Math.ceil(usage.audio * prices.audio + usage.text * prices.text + usage.output * prices.output);
 }
 
-export function holdMicros(prices: TranscribePrices, req?: { byteLength: number; durationSeconds: number | null }): number {
-  const seconds = req && req.durationSeconds === null
-    ? Math.max(MAX_AUDIO_SECONDS, Math.ceil(req.byteLength / MIN_COMPRESSED_BYTES_PER_SECOND))
-    : MAX_AUDIO_SECONDS;
-  const output = Math.min(MODEL_MAX_OUTPUT_TOKENS, Math.ceil((seconds / MAX_AUDIO_SECONDS) * MAX_OUTPUT_TOKENS));
-  return transcribeMicros(prices, { audio: seconds * AUDIO_TOKENS_PER_SECOND, text: TEXT_TOKENS_BOUND, output });
+export function holdMicros(prices: TranscribePrices): number {
+  return Math.ceil(MODEL_CONTEXT_TOKENS * Math.max(prices.audio, prices.text) + MODEL_MAX_OUTPUT_TOKENS * prices.output);
 }
 
 // OpenAI's usage for token-billed models: { type: "tokens", input_tokens, output_tokens, input_token_details: { audio_tokens, text_tokens } }.
@@ -167,7 +163,7 @@ export async function handleTranscribe(user: string, body: unknown, deps: Omit<D
   if (deps.signal?.aborted) return err(502, "transcribe_failed", "The request was cancelled before it was sent. Nothing was charged.");
   const run = deps.run ?? null;
   const project = run ? run.projectId : req.project;
-  const mostCost = holdMicros(transcribe.prices, { byteLength: req.audio.byteLength, durationSeconds: req.durationSeconds });
+  const mostCost = holdMicros(transcribe.prices);
   const most = chargeFor(config, mostCost);
   const hold = await db.reserve(user, "openai", transcribe.model, project, most, mostCost, null, null, run ? { id: run.id, capMicros: run.capMicros } : null);
   if (!hold.ok || !hold.hold_id) return err(402, hold.reason ?? "no_credits", "Not enough Orqestra AI left to turn speech into text.");

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { configFrom, type Database, type SettleInfo } from "./core.ts";
-import { handleTranscribe, holdMicros, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS, MIN_COMPRESSED_BYTES_PER_SECOND, parseTranscribe, TRANSCRIBE_PRICES, transcribeConfig, transcribeMicros, usageOf, wavDurationSeconds, type TranscribeFetch } from "./transcribe.ts";
+import { handleTranscribe, holdMicros, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS, parseTranscribe, TRANSCRIBE_PRICES, transcribeConfig, transcribeMicros, usageOf, wavDurationSeconds, type TranscribeFetch } from "./transcribe.ts";
 
 // No real requests and no real keys: a fake OpenAI answer and a fake database.
 const ENV: Record<string, string> = { GATEWAY_ENABLED: "true", OPENAI_API_KEY: "test-o", GATEWAY_TRANSCRIBE_ENABLED: "true" };
@@ -38,6 +38,7 @@ function makePcmWav(seconds: number, sampleRate = 8000, channels = 1, bitsPerSam
   view.setUint32(40, dataBytes, true);
   return out;
 }
+const WAV = makePcmWav(1);
 const ANSWER = { text: "  Fix the login bug on the settings page. ", usage: { type: "tokens", input_tokens: 160, output_tokens: 12, input_token_details: { audio_tokens: 150, text_tokens: 10 } } };
 
 function fakes(answer: unknown = ANSWER, status = 200, opts: { refuse?: string; throws?: boolean; settleFailures?: number } = {}) {
@@ -79,13 +80,13 @@ describe("voice input transcription", () => {
 
   it("sends the audio to OpenAI, holds before, charges the real tokens after and returns the text", async () => {
     const f = fakes();
-    const reply = await handleTranscribe("u1", { audio: b64(WEBM), mime_type: "audio/webm;codecs=opus", language: "sv", project_id: "p1" }, { config, db: f.db, fetch: f.fetch, transcribe: on });
+    const reply = await handleTranscribe("u1", { audio: b64(WAV), mime_type: "audio/wav", language: "sv", project_id: "p1" }, { config, db: f.db, fetch: f.fetch, transcribe: on });
     expect(reply).toMatchObject({ status: 200, body: { text: "Fix the login bug on the settings page.", model: "gpt-4o-mini-transcribe", balance_micros: 5 } });
     expect(f.sent[0]!.url).toBe("https://api.openai.com/v1/audio/transcriptions");
     expect(f.sent[0]!.auth).toBe("Bearer test-o");
     const file = f.sent[0]!.form.get("file") as File;
-    expect(file.name).toBe("voice.webm");
-    expect(new Uint8Array(await file.arrayBuffer())).toEqual(WEBM);
+    expect(file.name).toBe("voice.wav");
+    expect(new Uint8Array(await file.arrayBuffer())).toEqual(WAV);
     expect(f.sent[0]!.form.get("model")).toBe("gpt-4o-mini-transcribe");
     expect(f.sent[0]!.form.get("language")).toBe("sv");
     expect(f.reserved[0]).toMatchObject({ provider: "openai", model: "gpt-4o-mini-transcribe", project: "p1", micros: holdMicros(on!.prices) });
@@ -98,22 +99,24 @@ describe("voice input transcription", () => {
     const prices = TRANSCRIBE_PRICES["gpt-4o-mini-transcribe"]!;
     expect(transcribeMicros(prices, { audio: 1000, text: 0, output: 0 })).toBe(3000);
     expect(holdMicros(prices)).toBeGreaterThan(transcribeMicros(prices, { audio: 2500, text: 50, output: 600 }));
-    // Compressed containers without verified PCM byte rate scale the hold with byte length so low-bitrate files stay covered.
-    const bigCompressed = holdMicros(prices, { byteLength: MAX_AUDIO_BYTES, durationSeconds: null });
-    const maxCompressedSeconds = Math.ceil(MAX_AUDIO_BYTES / MIN_COMPRESSED_BYTES_PER_SECOND);
-    expect(bigCompressed).toBeGreaterThanOrEqual(transcribeMicros(prices, { audio: maxCompressedSeconds * 25, text: 200, output: 16_384 }));
+    // Cover the complete documented input/output limits, for either input-token split and either allowlisted model.
+    for (const p of Object.values(TRANSCRIBE_PRICES)) {
+      for (const audio of [0, 8000, 16_000]) {
+        expect(holdMicros(p)).toBeGreaterThanOrEqual(transcribeMicros(p, { audio, text: 16_000 - audio, output: 2000 }));
+      }
+    }
   });
 
   it("a cloud run's transcription counts against that run and its project", async () => {
     const f = fakes();
     const run = { id: "11111111-2222-4333-8444-555555555555", capMicros: 200_000, projectId: "cloudproj" };
-    await handleTranscribe("u1", { audio: b64(WEBM), mime_type: "audio/webm", project_id: "other" }, { config, db: f.db, fetch: f.fetch, transcribe: on, run });
+    await handleTranscribe("u1", { audio: b64(WAV), mime_type: "audio/wav", project_id: "other" }, { config, db: f.db, fetch: f.fetch, transcribe: on, run });
     expect(f.reserved[0]).toMatchObject({ project: "cloudproj", run: { id: run.id, capMicros: 200_000 } });
   });
 
   it("refuses when off, and anything that is not audio, before holding or sending", async () => {
     const f = fakes();
-    expect((await handleTranscribe("u1", { audio: b64(WEBM), mime_type: "audio/webm" }, { config, db: f.db, fetch: f.fetch, transcribe: null })).status).toBe(503);
+    expect((await handleTranscribe("u1", { audio: b64(WAV), mime_type: "audio/wav" }, { config, db: f.db, fetch: f.fetch, transcribe: null })).status).toBe(503);
     for (const body of [
       {},
       { audio: b64(WEBM), mime_type: "video/webm" },
@@ -128,13 +131,13 @@ describe("voice input transcription", () => {
   });
 
   it("enforces the exact decoded 4 MB limit, rejecting MAX_AUDIO_BYTES + 1", () => {
-    const exact = new Uint8Array(MAX_AUDIO_BYTES);
-    exact.set([0x1a, 0x45, 0xdf, 0xa3], 0);
-    expect("error" in parseTranscribe({ audio: b64(exact), mime_type: "audio/webm" })).toBe(false);
+    const exact = makePcmWav((MAX_AUDIO_BYTES - 44) / 48_000, 48_000);
+    expect(exact.length).toBe(MAX_AUDIO_BYTES);
+    expect("error" in parseTranscribe({ audio: b64(exact), mime_type: "audio/wav" })).toBe(false);
 
     const oneOver = new Uint8Array(MAX_AUDIO_BYTES + 1);
     oneOver.set([0x1a, 0x45, 0xdf, 0xa3], 0);
-    expect(parseTranscribe({ audio: b64(oneOver), mime_type: "audio/webm" })).toHaveProperty("error");
+    expect(parseTranscribe({ audio: b64(oneOver), mime_type: "audio/wav" })).toHaveProperty("error");
   });
 
   it("verifies WAV PCM headers and rejects a 160 s WAV before holding or calling OpenAI", async () => {
@@ -158,44 +161,62 @@ describe("voice input transcription", () => {
     expect(parseTranscribe({ audio: b64(new Uint8Array([0x52, 0x49, 0x46, 0x46, ...new Array(4).fill(0), 0x57, 0x41, 0x56, 0x45, ...new Array(40).fill(0)])), mime_type: "audio/wav" })).toHaveProperty("error");
   });
 
-  it("knows each audio format by its first bytes", () => {
-    const ok = (mime: string, bytes: Uint8Array) => !("error" in parseTranscribe({ audio: b64(bytes), mime_type: mime }));
-    expect(ok("audio/ogg", new Uint8Array([0x4f, 0x67, 0x67, 0x53, ...new Array(20).fill(0)]))).toBe(true);
-    expect(ok("audio/mp4", new Uint8Array([0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70, ...new Array(20).fill(0)]))).toBe(true);
-    expect(ok("audio/wav", makePcmWav(0.01, 8000, 1, 8))).toBe(true);
-    expect(ok("audio/mpeg", new Uint8Array([0x49, 0x44, 0x33, ...new Array(20).fill(0)]))).toBe(true);
-    expect(ok("audio/mpeg", new Uint8Array(24))).toBe(false);
+  for (const [mime, bytes] of [
+    ["audio/webm;codecs=opus", WEBM],
+    ["audio/ogg", new Uint8Array([0x4f, 0x67, 0x67, 0x53, ...new Array(20).fill(0)])],
+    ["audio/mp4", new Uint8Array([0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70, ...new Array(20).fill(0)])],
+    ["audio/mpeg", new Uint8Array([0x49, 0x44, 0x33, ...new Array(20).fill(0)])],
+  ] as const) {
+    it(`rejects ${mime} with unverifiable duration before reserving or sending`, async () => {
+      const f = fakes();
+      const r = await handleTranscribe("u1", { audio: b64(bytes), mime_type: mime }, { config, db: f.db, fetch: f.fetch, transcribe: on });
+      expect(r.status).toBe(400);
+      expect(f.reserved).toHaveLength(0);
+      expect(f.sent).toHaveLength(0);
+    });
+  }
+
+  it("rejects WAV with hidden chunks, contradictory RIFF size or trailing data", () => {
+    const wrongSize = WAV.slice();
+    new DataView(wrongSize.buffer).setUint32(4, 36, true);
+    const trailing = new Uint8Array(WAV.length + 2);
+    trailing.set(WAV);
+    const hidden = new Uint8Array(WAV.length + 8);
+    hidden.set(WAV);
+    new DataView(hidden.buffer).setUint32(4, hidden.length - 8, true);
+    hidden.set(new TextEncoder().encode("LIST"), WAV.length);
+    for (const audio of [wrongSize, trailing, hidden]) expect(wavDurationSeconds(audio)).toBeNull();
   });
 
   it("charges nothing when there are no credits or OpenAI refuses, and marks missing usage as estimated", async () => {
     const broke = fakes(ANSWER, 200, { refuse: "no_credits" });
-    expect((await handleTranscribe("u1", { audio: b64(WEBM), mime_type: "audio/webm" }, { config, db: broke.db, fetch: broke.fetch, transcribe: on })).status).toBe(402);
+    expect((await handleTranscribe("u1", { audio: b64(WAV), mime_type: "audio/wav" }, { config, db: broke.db, fetch: broke.fetch, transcribe: on })).status).toBe(402);
     expect(broke.sent).toHaveLength(0);
 
     const refused = fakes({ error: { message: "bad audio" } }, 400);
-    expect((await handleTranscribe("u1", { audio: b64(WEBM), mime_type: "audio/webm" }, { config, db: refused.db, fetch: refused.fetch, transcribe: on })).status).toBe(502);
+    expect((await handleTranscribe("u1", { audio: b64(WAV), mime_type: "audio/wav" }, { config, db: refused.db, fetch: refused.fetch, transcribe: on })).status).toBe(502);
     expect(refused.settled[0]).toMatchObject({ outcome: "failed", charged: 0, info: { estimated: false, status: 400 } });
 
     const down = fakes(ANSWER, 200, { throws: true });
-    expect((await handleTranscribe("u1", { audio: b64(WEBM), mime_type: "audio/webm" }, { config, db: down.db, fetch: down.fetch, transcribe: on })).status).toBe(502);
+    expect((await handleTranscribe("u1", { audio: b64(WAV), mime_type: "audio/wav" }, { config, db: down.db, fetch: down.fetch, transcribe: on })).status).toBe(502);
     expect(down.settled[0]).toMatchObject({ outcome: "unknown", charged: 0 });
 
     const noUsage = fakes({ text: "hej" });
-    const reply = await handleTranscribe("u1", { audio: b64(WEBM), mime_type: "audio/webm" }, { config, db: noUsage.db, fetch: noUsage.fetch, transcribe: on });
+    const reply = await handleTranscribe("u1", { audio: b64(WAV), mime_type: "audio/wav" }, { config, db: noUsage.db, fetch: noUsage.fetch, transcribe: on });
     expect(reply.status).toBe(200);
     expect(noUsage.settled[0]).toMatchObject({ outcome: "ok", cost: holdMicros(on!.prices), info: { estimated: true, status: 200 } });
   });
 
   it("retries db.settle up to three times on the same hold", async () => {
     const transient = fakes(ANSWER, 200, { settleFailures: 2 });
-    const okReply = await handleTranscribe("u1", { audio: b64(WEBM), mime_type: "audio/webm" }, { config, db: transient.db, fetch: transient.fetch, transcribe: on, sleep: noSleep });
+    const okReply = await handleTranscribe("u1", { audio: b64(WAV), mime_type: "audio/wav" }, { config, db: transient.db, fetch: transient.fetch, transcribe: on, sleep: noSleep });
     expect(okReply.status).toBe(200);
     expect(transient.settleAttempts()).toBe(3);
     expect(transient.settled).toHaveLength(1);
     expect(transient.settled[0]!.hold).toBe("h1");
 
     const permanent = fakes(ANSWER, 200, { settleFailures: 99 });
-    const lostReply = await handleTranscribe("u1", { audio: b64(WEBM), mime_type: "audio/webm" }, { config, db: permanent.db, fetch: permanent.fetch, transcribe: on, sleep: noSleep });
+    const lostReply = await handleTranscribe("u1", { audio: b64(WAV), mime_type: "audio/wav" }, { config, db: permanent.db, fetch: permanent.fetch, transcribe: on, sleep: noSleep });
     expect(lostReply.status).toBe(200);
     expect(permanent.settleAttempts()).toBe(3);
     expect(permanent.settled).toHaveLength(0);
@@ -206,7 +227,7 @@ describe("voice input transcription", () => {
     const preAborted = new AbortController();
     preAborted.abort();
     const before = fakes();
-    const r1 = await handleTranscribe("u1", { audio: b64(WEBM), mime_type: "audio/webm" }, { config, db: before.db, fetch: before.fetch, transcribe: on, signal: preAborted.signal, sleep: noSleep });
+    const r1 = await handleTranscribe("u1", { audio: b64(WAV), mime_type: "audio/wav" }, { config, db: before.db, fetch: before.fetch, transcribe: on, signal: preAborted.signal, sleep: noSleep });
     expect(r1.status).toBe(502);
     expect(before.reserved).toHaveLength(0);
     expect(before.sent).toHaveLength(0);
@@ -219,7 +240,7 @@ describe("voice input transcription", () => {
       duringReserve.abort();
       return hold;
     };
-    const r2 = await handleTranscribe("u1", { audio: b64(WEBM), mime_type: "audio/webm" }, { config, db: mid.db, fetch: mid.fetch, transcribe: on, signal: duringReserve.signal, sleep: noSleep });
+    const r2 = await handleTranscribe("u1", { audio: b64(WAV), mime_type: "audio/wav" }, { config, db: mid.db, fetch: mid.fetch, transcribe: on, signal: duringReserve.signal, sleep: noSleep });
     expect(r2.status).toBe(502);
     expect(mid.sent).toHaveLength(0);
     expect(mid.reserved).toHaveLength(1);
