@@ -444,6 +444,21 @@ describe("areas in the view", () => {
     expect(shown.areaDots?.areas[0]).toMatchObject({ key: "auth", working: [{ userId: "philip", name: "philip", titles: ["Rework sign-in"] }] });
   });
 
+  it("saves an approved proposal for the owner, cleans what is sent, and refuses bad input", async () => {
+    const server = new FakeSupabase();
+    const a = computer("areasave", server);
+    await signIn(a.service, "a@example.test");
+    const teamId = (await a.service.createTeam("T")).teams[0]!.id;
+    const pick = await a.service.inspectFolder(checkout(`ps-${crypto.randomUUID().slice(0, 6)}`, { origin: `https://github.com/seastick/ps-${crypto.randomUUID().slice(0, 6)}.git` }));
+    const project = (await a.service.registerProject({ teamId, selectionId: pick.id, localProjectId: "la", name: "P" })).teams[0]!.projects[0]!;
+    const view = await a.service.saveAreas(project.id, [{ key: "map", name: "Map", purpose: "See C:\\Users\\me\\x", folders: ["world/maps/"], position: 0 }, { key: "engine", name: "Engine", folders: [], position: 1 }]);
+    expect(view.teams[0]!.projects[0]!.areas?.map((x) => x.key)).toEqual(["map", "engine"]);
+    expect(String(server.areas.find((x) => x.key === "map")!.purpose)).toBe("See [local path]");
+    await expect(a.service.saveAreas(project.id, [{ key: "Bad Key", name: "x" }])).rejects.toThrow(/lower-case letters/);
+    await expect(a.service.saveAreas(project.id, [])).rejects.toThrow(/no areas to save/);
+    await expect(a.service.saveAreas("not-a-uuid", [{ key: "x", name: "x" }])).rejects.toThrow();
+  });
+
   it("focus adds the area's brief to the Manager's note on this computer only, and clearing it takes it away", async () => {
     const server = new FakeSupabase();
     const a = computer("areafocus", server);

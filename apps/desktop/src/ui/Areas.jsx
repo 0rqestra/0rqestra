@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { STATUS_LABELS, areaRows, canEditNotes, draftOf, notesPatch } from './areas-ui.mjs';
+import { SOURCE_TEXT, STATUS_LABELS, approvable, areaRows, canEditNotes, canSplit, draftOf, notesPatch, removeArea, renameArea } from './areas-ui.mjs';
 
 // One mark: a shape and words, with the details on hover and for assistive technology.
 function Marks({ marks }) {
@@ -50,12 +50,58 @@ function Editor({ record, project, onView, notify }) {
   );
 }
 
+// The owner's suggestion flow: rules over the folders first, the Manager's model only when asked or when the folders show no
+// split. Nothing is saved until the owner approves; the goal sentence stays on this computer.
+function Suggest({ project, manager, onView, notify, onClose }) {
+  const [goal, setGoal] = useState('');
+  const [result, setResult] = useState(null);
+  const [areas, setAreas] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const run = async (better) => {
+    setBusy(true);
+    try {
+      const r = await window.orqestra.teams.areaPropose(project.link.localProjectId, goal, better, manager?.provider && manager.provider !== 'none' ? manager.provider : null, manager?.model || null);
+      setResult(r);
+      setAreas(r.areas);
+    } catch (error) {
+      notify?.(String(error?.message || error).replace(/^Error invoking remote method '[^']*': (Error: )?/, ''));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const approve = async () => {
+    setBusy(true);
+    try {
+      const v = await window.orqestra.teams.areaApprove(project.id, areas);
+      if (v) onView?.(v);
+      notify?.('Areas saved. Everyone in the project can see them.');
+      onClose();
+    } catch (error) {
+      notify?.(String(error?.message || error).replace(/^Error invoking remote method '[^']*': (Error: )?/, ''));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="area-editor" role="group" aria-label="Suggest areas">
+      <label>One sentence about the goal of this project<input type="text" maxLength={300} value={goal} placeholder="For example: a short documentary about local bakeries" onChange={(e) => setGoal(e.target.value)}/></label>
+      <div className="area-actions"><button className="secondary-button" disabled={busy} onClick={() => run(false)}>{result ? 'Suggest again' : 'Suggest areas'}</button>{result && <button className="secondary-button" disabled={busy || !goal.trim()} title={goal.trim() ? '' : 'Write the goal first'} onClick={() => run(true)}>Suggest better</button>}<button className="secondary-button" onClick={onClose}>Cancel</button></div>
+      {result?.message && <p className="team-muted" role="status">{result.message}</p>}
+      {result && SOURCE_TEXT[result.source] && <p className="team-muted">{SOURCE_TEXT[result.source]} Nothing is shared until you approve.</p>}
+      {areas.length > 0 && <ul className="area-decisions">{areas.map((a) => <li key={a.key}><input type="text" maxLength={60} aria-label={`Name of the area for ${a.folders?.join(', ') || 'no folders yet'}`} value={a.name} onChange={(e) => setAreas((list) => renameArea(list, a.key, e.target.value))}/> <small>{a.folders?.length ? a.folders.join(', ') : 'no folders yet'}</small> <button className="icon-button" aria-label={`Remove ${a.name}`} onClick={() => setAreas((list) => removeArea(list, a.key))}>×</button></li>)}</ul>}
+      {areas.length > 0 && <button className="secondary-button" disabled={busy || !approvable(areas)} onClick={approve}>Approve and save</button>}
+    </div>
+  );
+}
+
 // The Areas list in the Team Bridge. Dots are derived from runs, claims and reservations that already exist; they are a soft
 // signal and never block anything. "Focus here" only changes what this computer's Manager is told.
-export function AreasSection({ team, project, focus, onView, notify }) {
+export function AreasSection({ team, project, focus, manager, onView, notify }) {
   const { rows, whole, other } = areaRows(project);
   const [open, setOpen] = useState(null);
-  if (!rows.length) return null;
+  const [suggesting, setSuggesting] = useState(false);
+  const split = canSplit(team, project) && Boolean(project.link?.localProjectId);
+  if (!rows.length && !split) return null;
   const editable = canEditNotes(team);
   const local = project.link?.localProjectId;
   const setFocus = async (key) => {
@@ -69,6 +115,9 @@ export function AreasSection({ team, project, focus, onView, notify }) {
   return (
     <section aria-label="Areas">
       <h3>Areas</h3>
+      {split && !suggesting && <button className="secondary-button" onClick={() => setSuggesting(true)}>{rows.length ? 'Suggest a new split' : 'Suggest areas'}</button>}
+      {suggesting && <Suggest project={project} manager={manager} onView={onView} notify={notify} onClose={() => setSuggesting(false)}/>}
+      {!rows.length && !suggesting && <p className="team-muted">Areas split a project into parts, so teammates can see what is free. They are optional.</p>}
       <ul className="areas-list">
         {rows.map(({ record, marks }) => (
           <li key={record.key} className="area-row">

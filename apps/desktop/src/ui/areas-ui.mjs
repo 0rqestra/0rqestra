@@ -51,3 +51,18 @@ export function notesPatch(record, draft) {
 }
 
 export const draftOf = (record) => ({ status: record.status, needsHelp: record.needsHelp, reason: record.needsHelpReason, handoff: record.handoffText, interfaceText: record.interfaceText });
+
+// Who may change how the project is split: the owner and workspace admins (the database checks it again).
+export const canSplit = (team, project) => Boolean(team?.isOwner || project?.canConfigureWorkspace);
+
+export const SOURCE_TEXT = {
+  rules: 'Suggested from your folders.',
+  model: 'Suggested by your Manager from the goal.',
+  cache: 'Your Manager\'s earlier suggestion for this goal.',
+  none: '',
+};
+
+// The owner edits a suggestion before approving it: rename, remove. Keys stay as they are.
+export const renameArea = (areas, key, name) => areas.map((a) => (a.key === key ? { ...a, name: String(name).slice(0, 60) } : a));
+export const removeArea = (areas, key) => areas.filter((a) => a.key !== key).map((a, position) => ({ ...a, position }));
+export const approvable = (areas) => areas.length > 0 && areas.every((a) => a.name.trim());
