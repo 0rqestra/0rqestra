@@ -1,6 +1,6 @@
 # Områden (Areas): designdokument
 
-Status: **förslag, inget är byggt.** Skrivet 2026-12-20 på uppdrag av Edwin. Inget är provkört: det här är en design,
+Status: **förslag, inget är byggt.** Version 2 (2026-12-20): svar på de tio öppna frågorna är inlagda i avsnitt 13 och följda genom texten; fråga 3 och 9 väntar på Edwins bekräftelse. Skrivet 2026-12-20 på uppdrag av Edwin. Inget är provkört: det här är en design,
 och inget i den har körts, migrerats eller mätt. Ingen kod är ändrad och ingen Supabase-databas är rörd.
 Dokumentet är på svenska som de nyare dokumenten i `docs/`; Edwin eller Philip kan säga att det ska vara på engelska.
 
@@ -113,7 +113,7 @@ huvudkommentaren: "work areas overlap when a label is the same"). En överlapp g
 
 **Viktigt för Edwins beslut "pricken är mjuk":** reservationen är redan en *hård* spärr på filnivå: en uppgift vars
 filer en kollega har reserverat väntar och startar av sig själv (`task-registry.ts:7-11`, 193-195). Områden lägger inte till något lås och
-tar inte bort något. Men det betyder att "personen kan fortsätta" gäller områdesvarningen, inte en reservation på samma filer. Se fråga 1.
+tar inte bort något. Men det betyder att "personen kan fortsätta" gäller områdesvarningen, inte en reservation på samma filer. **[Beslut, fråga 1]** "Fortsätt" gäller bara områdesvarningen; filreservationer förblir hårda som i dag.
 
 ### 4.3 Så förhåller sig namngivna områden till etiketterna: **sitta bredvid och utöka** [Förslag]
 
@@ -137,26 +137,25 @@ Ett område har (i vanliga ord, inte som migration):
 - **Status**: till exempel planerat, pågår, stabilt, pausat. Egen fritext vore ett läckage; fasta värden.
 - **Behöver hjälp**: en flagga och en rad om varför (högst 160 tecken).
 - **Överlämningsnotering**: en text (högst cirka 1 000 tecken), vem som skrev den och när. Skrivs när någon lämnar området.
-- **Viktiga beslut**: se 5.5.
+- **Viktiga beslut**: en enkel lista i området (högst 10 poster, var och en högst 300 tecken, med vem som skrev och när), se 5.5.
 - **Logg över klara uppgifter**: bara titlar, se 5.5.
 - **Gränssnitt** (valfritt): vad området erbjuder andra, se 5.6.
 - **Kontroll** (valfritt): se 5.7.
 
-Områden är **valfria och per projekt**. Utan områden fungerar allt som i dag. Ett solo-projekt (ej länkat till ett delat projekt) har inga:
+Områden är **valfria och per projekt**. Utan områden fungerar allt som i dag. Ett solo-projekt (ej länkat till ett delat projekt) får inga områden och inga prickar i version 1 [Beslut, fråga 9, väntar på Edwin; "Focus" för solo kan övervägas i version 2 för att spara tokens]:
 `linkFor` ger då `null` och allt samordnande hoppas över (`task-registry.ts:174-175`).
 
 ### 5.2 Hur Managern föreslår områden [Förslag]
 
-1. När ett delat projekt startas (eller när ägaren väljer "Föreslå områden") läser Managern **lokalt**: projektbeskrivningen som ägaren
-   skrev, och *namnen* på mappar och filer i arbetsmappen. Inget av det lämnar datorn.
+1. När ett delat projekt startas (eller när ägaren väljer "Föreslå områden") läser Managern **lokalt** [Beslut, fråga 2]: projektets namn, **en mening om målet** som ägaren skriver när projektet skapas, och mapp- och filstrukturen. Är målet tomt ber appen om en mening. Det ersätter "projektbeskrivningen" som jag inte hittade i koden. Allt detta läses på datorn och lämnar den inte.
 2. Managern föreslår 3 till 8 områden: namn, ett syfte, mappar. Förslaget visas för **ägaren**, som godkänner, byter namn, tar bort eller lägger till.
 3. **Först efter godkännandet** skickas områdena (namn, syfte, mappar) till Supabase. Ett avvisat eller ej godkänt förslag har aldrig lämnat datorn.
 4. Medlemmar kan senare föreslå en ändring, men bara ägaren (och workspace-admins, samma rätt som i `private.can_configure_workspace`, se
    `docs/architecture.md` fas 6) ändrar indelningen.
 
 **Projekt utan igenkännbar struktur** (en enda mapp med blandade filer, eller ett projekt utan beskrivning):
-- Finns en beskrivning: Managern föreslår områden *från beskrivningen* med tomma mappar. Då bär områdena en etikett (`area:<nyckel>`) men ingen mapp.
-- Finns varken struktur eller beskrivning: Managern föreslår inget och frågar ägaren i stället. Standardsvaret är **inga områden**, inte ett påhittat.
+- Finns en mening om målet: Managern föreslår områden *från målet* med tomma mappar. Då bär områdena en etikett (`area:<nyckel>`) men ingen mapp.
+- Finns varken struktur eller mål: appen ber om en mening om målet (se ovan); svarar ägaren inte föreslår Managern inget. Standardsvaret är **inga områden**, inte ett påhittat.
 - Ett område "Hela projektet" skapas aldrig. "Hela projektet" är det som händer när en körning rör flera områden.
 
 **Projekt utan mappar ännu** (ett nytt tomt projekt, en bok som inte börjat, forskning före första filen):
@@ -171,7 +170,7 @@ först efter ett klick. Det håller reglerna om att agenter inte rör något uta
 
 - **Mappar och enskilda filer räcker i första versionen.** `normalizeRepoPath` godkänner bara tecknen `A-Za-z0-9_.-` och `/` (`reservations.ts:76`), och
   `pathsOverlap` jämför prefix (`:94`). Alltså finns **inga filmönster (`*.md`) i dag**; att lägga till dem betyder en ny jämförelsefunktion både i
-  klienten och i databasen (`private.paths_overlap`). Jag föreslår att mönster **skjuts upp** och är fråga 5. Mapp- och filkoppling täcker de flesta projekt
+  klienten och i databasen (`private.paths_overlap`). **[Beslut, fråga 5]** Version 1 har inga jokertecken, bara mappar och enskilda filer. Mapp- och filkoppling täcker de flesta projekt
   (kapitelmappar, `assets/`, `levels/`).
 - **En fil i två områden** (en mapp ligger i en annans): tillåtet. Filen räknas till *båda*; arbete som rör den tänder pricken i båda. Det är en mjuk signal, så det skadar inte.
   För visning ("vilket område tillhör filen?") gäller det mest specifika, det vill säga längsta matchande sökväg.
@@ -189,7 +188,7 @@ Pricken beräknas av klienten, från data som redan hämtas, och kräver **inget
 | Registret, status `active` (och `planned` för en svagare markering) | `RegistryView`, `teams-service.ts:102` | Områden via sökvägar eller via `area:`-etikett |
 
 - **Grön** = minst en aktiv körning av någon rör området. Hovring visar namn, uppgiftstitel ("Direct request" när uppgiften skrevs direkt, så att inget av chatten visas, `task-registry.ts:99`) och sedan när.
-- **Planerad** (valfri, svagare markering, fråga 6): någon har en plan som rör området men har inte startat.
+- **Planerad** [Beslut, fråga 6]: en ihålig prick, med hovringen "Sara planned this", när någon har en plan som rör området men inte har startat. Den härleds ur registrets status `planned`, så den kostar inga nya meddelanden.
 - **Hela projektet-arbete** tänder varje område som körningens filer rör. Det kommer av sig självt, utan särfall.
 - **Livslängd:** pricken följer leasen. Efter en krasch försvinner den inom ungefär två minuter (lease 120 s, `reservations.ts:293`). Klienten ska filtrera på serverns tid (`serverNow`), inte datorns.
 - **Tillgänglighet:** pricken ska alltid ha text eller form utöver färg, som `ManagerLabel` redan gör (`TeamBridge.jsx:61` plus text bredvid). "Behöver hjälp" får egen form, inte en annan färg.
@@ -205,9 +204,7 @@ Pricken beräknas av klienten, från data som redan hämtas, och kräver **inget
 - **Klara uppgifter** behöver *ingen ny lagring*: `shared_tasks` har redan `title` (högst 160), `paths`, `status = done` och `finished_at`, och titeln är redan
   samordningsdata. Områdets logg är ett urval ur den tabellen via sökväg eller etikett. **[Antagande]** att klara uppgifter sparas tillräckligt länge för att loggen ska vara användbar; jag har inte
   läst hur länge `shared_tasks` behåller `done`-rader. Om de rensas tidigt behövs en liten kopia av titeln per område.
-- **Viktiga beslut:** det finns redan `shared_decisions` (`20261205120000_multiplayer_coordination.sql:262-`): nyckel, version, ämne (≤200), svar (≤600),
-  `approved_by`, status `active`/`superseded`/`revoked`. Jag föreslår att **återanvända den** med en ny valfri kolumn `area_key`. Då får områden
-  versionshantering och återkallande gratis. Alternativet är en kort lista i själva området; enklare, men utan historik.
+- **Viktiga beslut** [Beslut, fråga 4]: en enkel lista inne i området, utan ny migration utöver katalogen. Det finns redan `shared_decisions` (`20261205120000_multiplayer_coordination.sql:262-`) med version och återkallande; en `area_key` där kan komma senare. Mitt ursprungliga förslag, att återanvända den nu och få versionshantering och återkallande, skjuts alltså upp. Listan i området är enklare men saknar historik.
 - **Överlämningsnotering och "behöver hjälp"** är fält på området (5.1). En människa skriver dem. Appen *föreslår* när en notering behövs
   (när du avslutar ett fokus, eller en medlem lämnar teamet), men kan inte tvinga fram den. Managern får bara skriva ett **utkast ur strukturerad data** (områdets
   klara uppgiftstitlar, status, öppna uppgifter), aldrig ur chatt eller agenters svar, och personen redigerar och skickar.
@@ -224,7 +221,7 @@ Den är informativ och kan avfärdas. Ingenting körs automatiskt, och inget blo
 Ett område kan ha en **kontroll**: något som bygger, testar eller validerar det (ett byggkommando, en stavningskontroll, ett skript som validerar tabeller).
 Projekt utan sådan fungerar som vanligt, och appen antar aldrig någon. Kontrollen är **per projekt**, och hör inte hemma i listan över obligatoriska fält.
 
-**Risk som kräver beslut (fråga 7):** ett kommando som sparats i Supabase och sedan körs på en annan persons dator är en väg för att köra någon annans text.
+**[Beslut, fråga 7]** Kommandot lagras aldrig i Supabase. Skälet: ett kommando som sparats i Supabase och sedan körs på en annan persons dator är en väg för att köra någon annans text.
 Därför föreslår jag att kommandot **aldrig lagras i Supabase**. Det sparas lokalt per person och projekt (precis som `github-autonomy.json` sparas lokalt per projekt), och
 Supabase bär högst en *etikett* ("Bygg", "Validera") som visar att området har en kontroll. Den som vill köra den ställer in sitt eget kommando.
 Agenter kör inget av detta på egen hand; reglerna i `agent-guard.ts` gäller som de är.
@@ -255,7 +252,7 @@ A räcker inte för det Edwin beskrivit; C bryter mot att pricken är mjuk.
 | Svaghet | Blir ett lås i praktiken | Syns inte före första körningen; fungerar bara via 0rqestra | Syns även utan arbete: missvisande |
 
 **Rekommendation: 2,** i enlighet med förslaget. Den svaga punkten är hur den fungerar *före* en körning. Det lindras med etiketten `area:` och "planerad"-markeringen
-(fråga 6), inte med en ny claim. Presence (alternativ 3) skulle också öka antalet meddelanden per fokusbyte och är den dyraste vägen.
+[Beslut, fråga 6], inte med en ny claim. Presence (alternativ 3) skulle också öka antalet meddelanden per fokusbyte och är den dyraste vägen.
 
 ### 6.3 Hur Managern föreslår områden
 
@@ -278,7 +275,7 @@ Behörighet: ägare och workspace-admins skapar, byter namn och tar bort. Redakt
 **Fyra gränser mot missbruk och läckage:** fast storlek per fält, högst ett visst antal områden per projekt (förslag: 30), högst ett visst antal skrivningar per person och minut
 (förslag: 30, som `add_live_note` i live-vyn), och sökvägar normaliseras med samma regler som i dag.
 
-**Återanvänt, inte ny lagring:** klara uppgifter (`shared_tasks`), beslut (`shared_decisions`, med `area_key`), närvaro (`presence.ts`), registret.
+**Återanvänt, inte ny lagring:** klara uppgifter (`shared_tasks`), beslut (en lista i området; `shared_decisions` kan följa senare), närvaro (`presence.ts`), registret.
 
 **Lokalt (aldrig i Supabase):** mitt fokus; kommandot till en kontroll; utkast till föreslagna områden före godkännande.
 
@@ -355,7 +352,7 @@ Ett möjligt val av kontroll vore en stavningskontroll, men den ställs in av de
 ### Exempel 4: Ett forskningsprojekt som ännu saknar mappar
 Projektets beskrivning säger "litteraturstudie om X, enkät, analys, rapport". Mappar finns inte. Managern föreslår **Litteratur**, **Enkät**, **Analys**, **Rapport** utan mappar;
 ägaren godkänner. Områdena bär bara etikett. När analysen först skriver `analysis/regression.md` föreslår appen att lägga `analysis/` till Analys. Fram till dess tänds pricken bara
-av `area:analys`-etiketten som Managern sätter på uppgifterna: den svagare vägen, och därför markerad "planerad" i stället för grön om ingen fil är reserverad (fråga 6).
+av `area:analys`-etiketten som Managern sätter på uppgifterna: den svagare vägen, och därför markerad med den ihåliga "planerad"-pricken i stället för grön om ingen fil är reserverad.
 
 ## 11. Cloud och bara GitHub
 
@@ -371,7 +368,7 @@ av `area:analys`-etiketten som Managern sätter på uppgifterna: den svagare vä
 ## 12. Det som är kvar åt byggaren
 
 Föreslagen uppdelning i PR:er på cirka 400 rader var:
-1. **Databasförslag** (Philip granskar och kör): katalogen, funktionerna, signalen och taket; `area_key` på `shared_decisions` om fråga 4 blir ja. Deklaration i `migration-environments.json`. Inte körd av mig. Ska läggas i `supabase/proposed/` tills Philip sagt ja, som live-vyns SQL.
+1. **Databasförslag** (Philip granskar och kör): katalogen, funktionerna, signalen och taket; Deklaration i `migration-environments.json`. Inte körd av mig. Ska läggas i `supabase/proposed/` tills Philip sagt ja, som live-vyns SQL.
 2. **Klientens tjänst** (läsa, parsa, `areas_changed`-avläsning vid anslutning), med test mot `fake-supabase.fixture.ts`.
 3. **Härledningen och pricken** (ren funktion, lätt att testa): från registret, claims och reservationer till en lista med områden och namn. Med test för fil i två områden, otilldelade filer, utgången lease och `serverNow`.
 4. **Gränssnittet:** pricken, hovringen, listan (förslag på plats, avsnitt 5.4 och nedan), "behöver hjälp" med form, tillgänglighet.
@@ -393,22 +390,28 @@ Föreslagen uppdelning i PR:er på cirka 400 rader var:
 - att områden fungerar för projekt utan repo (avsnitt 11);
 - att gamla appar tål den nya signalen. Koden ignorerar okända händelser (`presence.ts:507-524`, `default: return`), men jag har inte kört det.
 
-**Inte med här:** filmönster (`*.md`), hård begränsning av skrivningar till ett område, och områden för solo-projekt.
+**Inte med här:** filmönster (`*.md`), hård begränsning av skrivningar till ett område, områden för solo-projekt (väntar på Edwin) och `area_key` på `shared_decisions`.
 
-## 13. Öppna frågor till Edwin
+## 13. Frågor och svar
 
-1. **Mjuk eller hård?** Reservationer är redan hårda på filnivå: en uppgift vars filer en kollega har reserverat väntar. "Personen kan fortsätta" ska alltså gälla områdesvarningen, men inte en reservation på exakt samma filer, om vi inte ändrar det. Är det rätt?
-2. **Vad är "projektbeskrivningen"?** Jag hittade ingen sådan i koden. "Brief" betyder i koden arbetsbriefs (`briefs.ts`), och `product-brief.md` handlar om 0rqestra självt. Ska Managern utgå från ägarens första begäran, en beskrivning man skriver när projektet startar, eller något annat?
-3. **Vem ändrar indelningen?** Ägare och workspace-admins (mitt förslag), eller alla redaktörer?
-4. **Beslut:** återanvända `shared_decisions` med `area_key` (mitt förslag; ändrar en befintlig tabell), eller en enkel lista i området?
-5. **Filmönster** (till exempel `*.md`): senare, eller redan i första versionen? De kräver en ny jämförelse både i klienten och i databasen.
-6. **Planerad-markering:** ska en plan som inte startat visa en svagare markering, eller ska pricken bara vara grön när något *pågår*? (Gäller särskilt projekt utan mappar.)
-7. **Kontroll:** godkänner du att kommandot aldrig lagras i Supabase, utan bara en etikett, och att varje person ställer in sitt eget lokalt?
-8. **Namn:** "Areas" eller "Områden" i gränssnittet (texten är engelsk)? "Area" krockar något med dagens "work areas", som är interna etiketter. "Focus" för att rikta agenter mot ett område?
-9. **Projekttyper:** gäller områden även solo-projekt (ingen delad länk)? Mitt förslag är nej.
-10. **Överlämning:** ska en medlem som lämnar teamet utan att ha skrivit en notering ge en markering på områdena hen hade, eller bara en tyst rad?
+Svaren kommer från den som beställde dokumentet (version 2, 2026-12-20). Edwin ska bekräfta dem; fråga 3 och 9 var uttryckligen "din bedömning" och står som förslag.
 
----
+| # | Fråga | Svar | Status |
+|---|---|---|---|
+| 1 | Mjuk eller hård? | "Fortsätt" gäller bara områdesvarningen. Filreservationer förblir hårda som i dag. Att mjuka upp dem skulle försvaga befintligt skydd. | [Beslut] |
+| 2 | Underlag för Managerns förslag | Projektnamn, en mening om målet som ägaren skriver vid skapandet, och mappstrukturen. Tomt mål: be om en mening. | [Beslut] |
+| 3 | Vem ändrar indelningen? | Ägare och workspace-admins ändrar indelningen. Alla redaktörer redigerar områdets anteckningar, överlämning och "behöver hjälp". | [Förslag, väntar på Edwin] |
+| 4 | Beslut | En enkel lista i området nu. `area_key` på `shared_decisions` senare. | [Beslut] |
+| 5 | Filmönster | Inga jokertecken i version 1, bara mappar. | [Beslut] |
+| 6 | Planerad-markering | Ja: en svagare, ihålig prick ("Sara planned this") för planer som inte startat. | [Beslut] |
+| 7 | Kontroll | Kommandot lagras aldrig i Supabase. Bara en etikett som "tests" delas; kommandot stannar på varje dator. Säkerhetspunkt, hålls fast. | [Beslut] |
+| 8 | Namn | Gränssnittet: "Areas" och "Focus here". Internt kallas de gamla härledda etiketterna "path groups", eller så behålls "work areas" men utan att synas i gränssnittstext. | [Beslut]; valet mellan de två interna namnen är kvar åt byggaren |
+| 9 | Solo-projekt | Inga prickar i version 1. "Focus" för solo kan övervägas i version 2 eftersom det sparar tokens. | [Förslag, väntar på Edwin] |
+| 10 | Medlem som lämnar utan överlämning | Områden utan ägare och utan överlämning markeras med bärnstensfärg ("no owner, hand-off missing"). | [Beslut] |
 
-*Inget i det här dokumentet är provkört. Det som kallas läst är läst i koden på `main` (`8cfedca`) den 2026-12-20; inga tester eller kontroller (`npm run check`) har körts, eftersom
-bara ett dokument har lagts till.*
+**Följder av svaren som byggaren ska känna till**
+- *Fråga 10:* markeringen ska härledas ur data som redan finns, men jag har inte kontrollerat vilken. Det närmaste jag sett är att klara uppgifter bär hållarens namn (`shared_tasks.claimed_by_name`, och `claimed_by` sätts till `null` om kontot raderas, migrationen `20261204090000`) och att teamets medlemmar finns i Teams-tabellerna. Ett förslag: området saknar ägare när alla som arbetat där (enligt loggen) har lämnat teamet, och överlämningsnoteringen är äldre än deras sista uppgift eller saknas. **[Antagande]** att "lämnat teamet" går att avläsa på det sättet; byggaren ska kontrollera. Markeringen ska ha text och form, inte bara bärnstensfärg (se 5.4).
+- *Fråga 8:* en bokstavlig sträng i koden som "work areas" syns i dag bara i varningstexter (`task-registry.ts:148`, "the work area …"). Den texten bör få samma namn som resten av gränssnittet, så att användaren inte ser två olika "områden".
+- *Fråga 3:* i 5.2 och avsnitt 7 gäller behörigheten som i svaret: ägare och workspace-admins skapar och byter namn, alla redaktörer skriver anteckning, överlämning, "behöver hjälp", status och gränssnitt.
+
+**Kvar åt Edwin:** bekräfta svaren, särskilt 3 och 9. Inga nya frågor har tillkommit utöver kontrollerna i avsnitt 12.
