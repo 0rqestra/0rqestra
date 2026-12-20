@@ -145,7 +145,7 @@ const whose = (o: OverlapWarning["other"]) => (o.yours ? "your own" : `${o.name}
 
 // One readable line per overlap, for the card and for a replan request to the Manager.
 export function warningText(w: OverlapWarning): string {
-  const what = w.kind === "file" ? `the file${w.overlaps.length === 1 ? "" : "s"} ${uniq(w.overlaps.map((o) => o.theirs)).join(", ")}` : `the work area ${uniq(w.overlaps.map((o) => o.theirs.replace(/^(folder|product):/, ""))).join(", ")}`;
+  const what = w.kind === "file" ? `the file${w.overlaps.length === 1 ? "" : "s"} ${uniq(w.overlaps.map((o) => o.theirs)).join(", ")}` : `the area ${uniq(w.overlaps.map((o) => o.theirs.replace(/^(folder|product|area):/, ""))).join(", ")}`;
   return `“${w.taskTitle}” shares ${what} with ${whose(w.other)} ${STATUS_WORD[w.other.status] ?? w.other.status} task “${w.other.title || "a task"}”.`;
 }
 

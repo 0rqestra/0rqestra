@@ -33,6 +33,10 @@ import { BridgeLive, buildMessage, toPayload, wireId } from "./multiplayer/bridg
 import { SharedOrchestration } from "./multiplayer/shared-orchestration";
 import { gitRunner as accessGitRunner } from "../access/git";
 import { LiveService } from "../live/live-service";
+import { AppliedState } from "../share/apply-incoming";
+import { ApplyService } from "../share/apply-service";
+import { ShareService } from "../share/share-service";
+import { AreaProposer, FileProposalCache, topFolders, type Ask } from "./area-proposal";
 
 // Electron wiring for Teams. Every request is accepted only from the app's own window. The window
 // never sends a folder path: folders are chosen in the app's folder menu (main lists them, the window sends an id), and the window
@@ -89,7 +93,7 @@ export interface OAuthLoopbackWiring {
 }
 
 // refuseHosts: Supabase projects this app must never use (the customer app refuses Orqestra Dev's).
-export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, opts: { refuseHosts?: readonly string[]; flavor?: "dev" | "commercial"; tokensOnServer?: boolean; oauth?: OAuthWiring; oauthLoopback?: OAuthLoopbackWiring } = {}): TeamsWiring {
+export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, opts: { askModel?: Ask; refuseHosts?: readonly string[]; flavor?: "dev" | "commercial"; tokensOnServer?: boolean; oauth?: OAuthWiring; oauthLoopback?: OAuthLoopbackWiring } = {}): TeamsWiring {
   // The desktop app's Google sign-in: the system browser, and the answer on a loopback address (oauth-loopback.ts).
   // The verifier stays in this process; each sign-in gets its own one-time server.
   let loopbackRedirect = "";
@@ -670,6 +674,58 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   ipcMain.handle("teams:create-workspace-project", (event, input: unknown) => {
     guard(event);
     return service.createWorkspaceProject(input);
+  });
+  // Areas: notes and focus. The structure (create, rename, remove) is saved when the owner approves a proposal.
+  ipcMain.handle("teams:area-notes", (event, sharedProjectId: unknown, key: unknown, version: unknown, patch: unknown) => {
+    guard(event);
+    return service.updateAreaNotes(sharedProjectId, key, version, patch);
+  });
+  // Areas: suggest a split (rules first, the Manager's model only when they find no clear structure or on "Suggest better"),
+  // and save what the owner approves. Nothing is sent to the database before the approval.
+  const proposer = new AreaProposer({
+    counts: (local) => {
+      const link = service.linkFor(local);
+      return link?.path ? topFolders(link.path) : {};
+    },
+    name: (local) => service.view().teams.flatMap((t) => t.projects).find((p) => p.link?.localProjectId === local)?.name ?? "this project",
+    cache: new FileProposalCache(path.join(dir(), "area-proposals.json")),
+    ...(opts.askModel ? { ask: opts.askModel } : {}),
+  });
+  ipcMain.handle("teams:area-propose", (event, local: unknown, goal: unknown, better: unknown, provider: unknown, model: unknown) => {
+    guard(event);
+    if (typeof local !== "string" || !service.linkFor(local)) throw new Error("This project is not shared with a team.");
+    return proposer.propose({ projectId: local, goal: typeof goal === "string" ? goal : "", better: better === true, provider: typeof provider === "string" ? (provider as never) : null, model: typeof model === "string" ? model : null });
+  });
+  ipcMain.handle("teams:area-approve", (event, sharedProjectId: unknown, areas: unknown) => {
+    guard(event);
+    return service.saveAreas(sharedProjectId, areas);
+  });
+  // Share: "plan" lists what would be shared and copies nothing; "send" shares exactly that plan. A person presses both, never an agent.
+  const shares = new ShareService();
+  ipcMain.handle("teams:share-plan", (event, sharedProjectId: unknown, areaKey: unknown) => {
+    guard(event);
+    const { transport, paths } = service.shareTransportFor(sharedProjectId, areaKey);
+    return shares.prepare(transport, paths, { areaKey: String(areaKey), announce: (a) => service.announceShare(sharedProjectId, a) });
+  });
+  // Bring into my folder: the shared apply step. "preview" writes nothing; "run" applies only what the person chose, after the click.
+  const applies = new ApplyService();
+  ipcMain.handle("teams:apply-preview", async (event, sharedProjectId: unknown, areaKey: unknown) => {
+    guard(event);
+    const { transport, paths, workDir, dir } = service.shareTransportFor(sharedProjectId, areaKey);
+    if (!workDir) throw new Error("This project has no folder on this computer to bring files into.");
+    return applies.prepare({ folder: workDir, set: await transport.incoming({ paths }), applied: new AppliedState(path.join(dir, "share", "applied.json")), backupDir: path.join(dir, "share", "backup") });
+  });
+  ipcMain.handle("teams:apply-run", (event, previewId: unknown, choices: unknown) => {
+    guard(event);
+    return applies.apply(previewId, choices);
+  });
+  ipcMain.handle("teams:share-send", (event, planId: unknown, note: unknown) => {
+    guard(event);
+    return shares.send(planId, note);
+  });
+  ipcMain.handle("teams:area-focus", (event, localProjectId: unknown, key: unknown) => {
+    guard(event);
+    return service.setAreaFocus(localProjectId, key);
   });
   ipcMain.handle("teams:workspace-admin", (event, sharedProjectId: unknown, userId: unknown, allowed: unknown) => {
     guard(event);

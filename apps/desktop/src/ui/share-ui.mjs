@@ -1,0 +1,80 @@
+// Text and structure for Share (ShareArea.jsx and the "what changed" list): plain functions, tested without a window. Share is a button a person presses; it
+// shows what would be shared first and sends only that plan. Nothing here is a lock: it never stops anyone from working, it only says what happens.
+
+export const LIMITS_TEXT = 'Up to 50 files and 100 MB per Share. A file over 25 MB is never shared.';
+export const NOTE_MAX = 200;
+// The same words as the main process (main/live/live-filter.ts WITHHELD_TEXT); a test keeps the two in step.
+export const WITHHELD_WORDS = {
+  secret: 'A key or credential file.', dependency: 'Installed dependencies.', cache: "A tool's cache.", app: 'A version-control or app folder.', junk: 'A temporary file.',
+  private: 'Notes or app folders are not shared in the live view.', output: 'Build output or logs.', 'looks-secret': 'The name looks like a secret.', 'has-key': 'Held back: it looks like it contains a key.',
+};
+
+// A path as people read it: forward slashes, whatever system it came from.
+export const shown = (p) => String(p ?? '').replace(/\\/g, '/');
+const mb = (n) => `${(n / 1024 / 1024).toFixed(n >= 10 * 1024 * 1024 ? 0 : 1)} MB`;
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+// Why the Share button is off, in one line, or null when it can be used. running: a Share is already on its way.
+export function disabledReason({ project, team, record, running }) {
+  if (!project?.workspace || project.workspace.kind !== 'managed' || project.workspace.status !== 'ready') return "Share needs the project's files in Orqestra Cloud.";
+  if (!project.link?.localProjectId) return 'This project has no folder on this computer to share from.';
+  if (!team?.members?.find((m) => m.isYou && m.role !== 'viewer')) return 'You can view this project but not share changes.';
+  if (!record?.folders?.length) return 'This area has no folders yet, so there is nothing to share.';
+  if (running) return 'A Share is already running.';
+  return null;
+}
+
+// What the person sees before anything is sent: counts, the files, what is held back and why.
+export function planSummary(plan) {
+  const send = plan.toSend || [];
+  const lines = [];
+  if (send.length) lines.push(`${count(send.length, 'file', 'files')} to share (${mb(plan.bytes || 0)}).`);
+  if (plan.toRemove?.length) lines.push(`${count(plan.toRemove.length, 'file', 'files')} you removed will be removed from the live copy.`);
+  if (!send.length && !plan.toRemove?.length) lines.push('Nothing to share: the live copy already has everything in this area.');
+  return {
+    lines,
+    files: send.map((f) => shown(f.path)),
+    held: (plan.withheld || []).map((w) => ({ path: shown(w.path), why: WITHHELD_WORDS[w.why] || 'Held back.' })),
+    tooLarge: (plan.tooLarge || []).map((f) => ({ path: shown(f.path), why: `${mb(f.size)}: files over 25 MB are never shared.` })),
+    clashes: (plan.clashes || []).map(shown),
+    blocked: plan.blocked || null,
+  };
+}
+
+// The Share button inside the plan: off when the plan is refused, empty, still busy, or the note is too long.
+export function sendState({ plan, note, busy }) {
+  const n = (plan?.toSend?.length || 0);
+  const nothing = !n && !plan?.toRemove?.length;
+  const rest = (plan?.withheld?.length || 0) + (plan?.tooLarge?.length || 0) + (plan?.clashes?.length || 0) > 0;
+  const label = n ? `${rest ? 'Share the rest: ' : 'Share '}${count(n, 'file', 'files')}` : 'Share the removals';
+  return { disabled: busy || !plan || nothing || Boolean(plan.blocked) || String(note || '').length > NOTE_MAX, label };
+}
+
+// What happened, after the click. The files being shared is never undone by a problem with the announcement.
+export function outcomeLines(o) {
+  const out = [];
+  if (o.failed?.kind === 'blocked') return [o.failed.message];
+  if (o.sent.length) out.push(`Shared ${count(o.sent.length, 'file', 'files')}.`);
+  if (o.removed.length) out.push(`Removed ${count(o.removed.length, 'file', 'files')} from the live copy.`);
+  if (o.failed?.kind === 'offline') out.push(o.failed.message);
+  else if (o.failed) out.push(o.failed.message);
+  else if (o.pending) out.push('Some files are not confirmed as uploaded yet. They upload by themselves.');
+  if (o.clashes.length) out.push(`${count(o.clashes.length, 'file', 'files')} changed by someone else in the live copy were left as they are: ${o.clashes.map(shown).join(', ')}.`);
+  if (o.announced === false) out.push(o.announceProblem || 'Shared, but the announcement is unavailable.');
+  if (!out.length) out.push('Nothing was shared.');
+  return out;
+}
+
+// One line of the "what changed" list: who, when, which area, the note, and the files as written (spaces and other letters included).
+export function entryLine(entry, areaName, when = (at) => new Date(at).toLocaleString()) {
+  const names = entry.files.map(shown);
+  const parts = [];
+  if (names.length) parts.push(count(names.length, 'file', 'files'));
+  if (entry.removed) parts.push(`${entry.removed} removed`);
+  if (entry.unnamed) parts.push(`${entry.unnamed} more not named`);
+  if (entry.held) parts.push(`${entry.held} held back`);
+  return { who: entry.name, area: areaName || entry.areaKey, when: entry.at ? when(entry.at) : '', note: entry.note, files: names, counts: parts.join(', '), headline: `${entry.name} shared ${areaName || entry.areaKey}` };
+}
+
+// The newest first. The list the main process sends is already newest first; this keeps it so whatever order it arrives in.
+export const newestShares = (shares, limit = 10) => [...(shares || [])].sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, limit);

@@ -19,7 +19,13 @@ import { liveWithheld, type LiveWithheld } from "./live-filter";
 const sha = (b: Buffer) => crypto.createHash("sha256").update(b).digest("hex");
 const MAX_FILE = 25 * 1024 * 1024;
 
-export interface BridgeReport { copied: string[]; removed: string[]; clashes: string[]; withheld: { path: string; why: LiveWithheld }[]; unchanged: number }
+// tooLarge: files over MAX_FILE, which are never copied (before Share they were skipped without a word).
+export interface BridgeReport { copied: string[]; removed: string[]; clashes: string[]; withheld: { path: string; why: LiveWithheld }[]; unchanged: number; tooLarge?: { path: string; size: number }[] }
+
+// Share (docs/superpowers/specs/2026-12-20-share-cloud-design.md): one pass for part of the folder, or a dry run.
+// include: only these paths are looked at (a path outside it is neither copied nor removed nor reported).
+// dry: nothing is written or removed; the report says what a real pass would do.
+export interface CopyOptions { include?: (rel: string) => boolean; dry?: boolean }
 
 export class LiveOutbox {
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -48,14 +54,19 @@ export class LiveOutbox {
   }
 
   // One pass over the working folder. Safe to run any time; idempotent.
-  copyOnce(): BridgeReport {
+  copyOnce(opts: CopyOptions = {}): BridgeReport {
+    const { include, dry = false } = opts;
     const report: BridgeReport = { copied: [], removed: [], clashes: [], withheld: [], unchanged: 0 };
     const copied = this.load();
     const present = new Set<string>();
     const scan = scanWorkspace(this.o.workDir);
-    for (const s of scan.skipped) if (s.reason === "secret") report.withheld.push({ path: s.rel, why: "secret" });
+    for (const s of scan.skipped) if (s.reason === "secret" && (!include || include(s.rel))) report.withheld.push({ path: s.rel, why: "secret" });
     for (const f of scan.files) {
-      if (f.size > MAX_FILE) continue;
+      if (include && !include(f.rel)) continue;
+      if (f.size > MAX_FILE) {
+        (report.tooLarge ??= []).push({ path: f.rel, size: f.size });
+        continue;
+      }
       let data: Buffer;
       try {
         data = fs.readFileSync(path.join(this.o.workDir, ...f.rel.split("/")));
@@ -88,20 +99,22 @@ export class LiveOutbox {
         report.clashes.push(f.rel);
         continue;
       }
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      const tmp = `${target}.${crypto.randomBytes(4).toString("hex")}.orqestra-tmp`;
-      fs.writeFileSync(tmp, data);
-      fs.renameSync(tmp, target);
+      if (!dry) {
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        const tmp = `${target}.${crypto.randomBytes(4).toString("hex")}.orqestra-tmp`;
+        fs.writeFileSync(tmp, data);
+        fs.renameSync(tmp, target);
+      }
       copied[f.rel] = mine;
       report.copied.push(f.rel);
     }
     for (const rel of Object.keys(copied)) {
-      if (present.has(rel)) continue;
+      if (present.has(rel) || (include && !include(rel))) continue;
       const target = path.join(this.o.mirrorFiles, ...rel.split("/"));
       try {
         // Only what this bridge wrote and nobody changed since.
         if (sha(fs.readFileSync(target)) === copied[rel]) {
-          fs.rmSync(target, { force: true });
+          if (!dry) fs.rmSync(target, { force: true });
           report.removed.push(rel);
         }
       } catch {
@@ -109,6 +122,7 @@ export class LiveOutbox {
       }
       delete copied[rel];
     }
+    if (dry) return report;
     this.save(copied);
     this.last = report;
     this.o.onReport?.(report);
