@@ -64,6 +64,16 @@ export class AppliedState {
   }
 }
 
+// The person's own project folder, as the system resolves it (a folder reached through a link such as /var on macOS, or a Windows short name like RUNNER~1, is the same
+// folder). The write checks below then judge every file against that real folder; a link inside the project, or a file that is a link, is still refused.
+const realFolder = (folder: string): string => {
+  try {
+    return fs.realpathSync.native(folder);
+  } catch {
+    return folder;
+  }
+};
+
 const readLocal = (folder: string, rel: string): Buffer | null | "link" => {
   const full = path.join(folder, ...rel.split("/"));
   try {
@@ -75,7 +85,8 @@ const readLocal = (folder: string, rel: string): Buffer | null | "link" => {
   }
 };
 
-export async function previewIncoming(folder: string, set: IncomingSet, applied: AppliedState): Promise<PreviewFile[]> {
+export async function previewIncoming(rawFolder: string, set: IncomingSet, applied: AppliedState): Promise<PreviewFile[]> {
+  const folder = realFolder(rawFolder);
   const out: PreviewFile[] = [];
   for (const f of set.files.slice(0, MAX_FILES)) {
     const rel = syncablePath(String(f.path).replace(/\\/g, "/"));
@@ -113,7 +124,8 @@ function copyName(folder: string, rel: string): string {
 
 // choices: the files the person chose and what to do with each. A file that is not named is not touched. "theirs" on a file that is new or only old here
 // is the plain Apply; on a conflict it is Use theirs. Everything is checked again right before writing.
-export async function applyIncoming(o: { folder: string; set: IncomingSet; preview: PreviewFile[]; choices: Record<string, Choice>; applied: AppliedState; backupDir: string; now?: () => number }): Promise<ApplyResult> {
+export async function applyIncoming(o0: { folder: string; set: IncomingSet; preview: PreviewFile[]; choices: Record<string, Choice>; applied: AppliedState; backupDir: string; now?: () => number }): Promise<ApplyResult> {
+  const o = { ...o0, folder: realFolder(o0.folder) };
   const result: ApplyResult = { applied: [], keptMine: [], keptBoth: [], stale: [], refused: [], backup: null };
   const written: Record<string, string> = {};
   const byPath = new Map(o.set.files.map((f) => [syncablePath(String(f.path).replace(/\\/g, "/")) ?? "", f]));

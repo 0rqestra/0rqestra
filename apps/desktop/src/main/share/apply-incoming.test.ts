@@ -88,6 +88,21 @@ describe("applying: only what was chosen, and never over a local change by accid
     expect(read(s.folder, "a/doc.txt")).toBe("typed meanwhile");
   });
 
+  it.skipIf(process.platform === "win32")("works when the project folder is reached through a link (like /var on macOS), and still refuses a link inside the project", async () => {
+    const real = tmp(); const outside = tmp();
+    const viaLink = path.join(tmp(), "project");
+    fs.symlinkSync(real, viaLink, "dir");
+    const area = tmp();
+    const applied = new AppliedState(path.join(area, "applied.json"));
+    fs.symlinkSync(outside, path.join(real, "out"), "dir");
+    const set = incoming({ "a/x.txt": "x", "out/y.txt": "y" });
+    const preview = await previewIncoming(viaLink, set, applied);
+    const r = await applyIncoming({ folder: viaLink, set, preview, choices: { "a/x.txt": "theirs", "out/y.txt": "theirs" }, applied, backupDir: path.join(area, "b") });
+    expect(r.applied).toEqual(["a/x.txt"]);
+    expect(r.refused.map((f) => f.path)).toEqual(["out/y.txt"]);
+    expect(has(outside, "y.txt")).toBe(false);
+  });
+
   it("keeps binary files byte for byte", async () => {
     const s = setup();
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 255, 1, 2, 0, 128]);
