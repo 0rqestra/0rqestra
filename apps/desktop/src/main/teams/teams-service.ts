@@ -2,6 +2,7 @@ import { authorizeUrl, challengeOf, isOAuthProvider, newVerifier, OAUTH_TTL_MS, 
 import { publicMemberTree } from "./multiplayer/public-member-tree";
 import crypto from "node:crypto";
 import type { BackupInfo, HistoryEntry } from "../workspace/workspace-sync";
+import { areaBriefText, areaErrorText, AreasClient, type AreaInput, deriveDots, parseArea, type AreaDots, type AreaRecord, type NotesPatch } from "./areas";
 import { parseView as parseSharedTaskView, sharedTasksText, type SharedTaskView } from "./shared-tasks";
 import fs from "node:fs";
 import path from "node:path";
@@ -111,6 +112,8 @@ export interface WorkspaceUsageView {
 }
 export interface ProjectWorkspaceView { kind: "managed" | "remote"; endpoint: string | null; quotaBytes: number; retentionDays: number; status: "provisioning" | "ready" | "failed" | "disabled"; lastError: string | null; revoked: string[]; usage: WorkspaceUsageView | null }
 export interface SharedProjectView { id: string; name: string; repo: { owner: string; name: string; key: string } | null; branch: string; repoUrl: string | null; createdBy: string | null; link: LinkView | null; briefs: BriefView[]; reservations: ReservationView[]; registry?: RegistryView[]; workspace?: ProjectWorkspaceView | null; sharedTasks?: SharedTaskView | null;
+  // Areas: the named parts of the project, and the dots derived from runs, claims and reservations (areas.ts).
+  areas?: AreaRecord[]; areaDots?: AreaDots;
   // Phase 6: editors the owner authorized to configure the workspace, and whether you may configure it.
   workspaceAdmins?: string[]; canConfigureWorkspace?: boolean }
 // One message in a shared project's team chat. "summary": a Manager summary a member chose to share.
@@ -142,6 +145,8 @@ export interface CheckoutStateView {
 export interface TeamView { id: string; name: string; isOwner: boolean; members: MemberView[]; invites: InviteView[]; projects: SharedProjectView[] }
 
 export interface TeamsView {
+  // Areas: the area each local project's agents are focused on, on this computer only (lost when the app closes).
+  areaFocus?: Record<string, string>;
   status: TeamsStatus;
   userId: string | null;
   configProblem: string | null;
@@ -479,6 +484,7 @@ export class TeamsService {
   private restored = false;
   private presence: PresenceSnapshot = {};
   private briefsAt: Record<string, number> = {};
+  private readonly focus = new Map<string, string>();
   private chat: Record<string, TeamChatView> = {};
   private checklist: Record<string, ChecklistView> = {};
   private trees: Record<string, TreeView> = {};
@@ -557,9 +563,10 @@ export class TeamsService {
       needsPassword: status === "signed_in" && this.needsPassword,
       signInWith: config && this.deps.oauth ? [...this.deps.oauth.providers] : [],
       oauthProblem: status === "signed_in" ? null : this.oauthProblem,
-      teams: status === "signed_in" ? this.teams : [],
+      teams: status === "signed_in" ? this.teams.map((t) => ({ ...t, projects: t.projects.map((p) => (p.areas?.length ? { ...p, areaDots: deriveDots({ areas: p.areas, registry: p.registry ?? [], reservations: p.reservations, shared: p.sharedTasks ?? null, members: t.members, me: this.session?.user.id ?? "", nowMs: this.now() }) } : p)) })) : [],
       loadProblem: status === "signed_in" ? this.loadProblem : null,
       presence: status === "signed_in" ? this.presence : {},
+      areaFocus: Object.fromEntries(this.focus),
       friendsPresence: status === "signed_in" ? this.friendsPresence : { connection: "off", online: [], statuses: {}, problem: null },
       myStatus: this.myStatus,
       briefsAt: status === "signed_in" ? this.briefsAt : {},
@@ -644,6 +651,22 @@ export class TeamsService {
     }
   }
 
+  // Areas: the catalogue of named areas. A server without the Areas migration: none (no dots, nothing else changes).
+  private async fetchAreas(projectIds: string[]): Promise<Map<string, AreaRecord[]>> {
+    const out = new Map<string, AreaRecord[]>();
+    if (!projectIds.length) return out;
+    try {
+      const rows = await this.call((api, token) => api.select<Record<string, unknown>>(token, "project_areas", `select=*&project_id=in.(${projectIds.join(",")})&order=position.asc,name.asc&limit=300`));
+      for (const r of rows) {
+        const a = parseArea(r);
+        if (a) out.set(String(r.project_id), [...(out.get(String(r.project_id)) ?? []), a]);
+      }
+    } catch {
+      /* not available: no areas shown */
+    }
+    return out;
+  }
+
   // Universal Workspace phase 5: each project's shared tasks (who holds what, what blocks it) and the files
   // reserved right now. A server without the phase 5 migration: none (the bridge and the Manager see no list).
   private async fetchSharedTasks(projectIds: string[]): Promise<Map<string, SharedTaskView>> {
@@ -709,9 +732,10 @@ export class TeamsService {
       const held = await this.fetchReservations(ids);
       const registry = await this.fetchRegistry(ids);
       const shared = await this.fetchSharedTasks(ids);
+      const areas = await this.fetchAreas(ids);
       this.teams = this.teams.map((t) => ({
         ...t,
-        projects: t.projects.map((p) => (ids.includes(p.id) ? { ...p, briefs: rows.filter((b) => b.project_id === p.id).map(briefView), reservations: held.filter((r) => r.project_id === p.id).map(reservationView), registry: registry.filter((r) => r.project_id === p.id).map(registryView), sharedTasks: shared.get(p.id) ?? null } : p)),
+        projects: t.projects.map((p) => (ids.includes(p.id) ? { ...p, briefs: rows.filter((b) => b.project_id === p.id).map(briefView), reservations: held.filter((r) => r.project_id === p.id).map(reservationView), registry: registry.filter((r) => r.project_id === p.id).map(registryView), sharedTasks: shared.get(p.id) ?? null, areas: areas.get(p.id) ?? [] } : p)),
       }));
     } catch {
       /* keep what is shown; briefsAt tells how old it is */
@@ -960,7 +984,49 @@ export class TeamsService {
     });
     // Phase 5: the shared tasks a plan may take or wait for, and the files reserved right now.
     const tasks = project.sharedTasks ? sharedTasksText(project.sharedTasks) : null;
-    return [note, tasks].filter(Boolean).join("\n\n") || null;
+    const focused = project.areas?.find((a) => a.key === this.focus.get(localProjectId));
+    return [note, tasks, focused ? areaBriefText(focused) : null].filter(Boolean).join("\n\n") || null;
+  }
+
+  // Areas: focus this computer's agents on one area (null clears it). Only the Manager's note changes: the area's folders and a
+  // short brief. Nothing is sent anywhere and nothing is blocked.
+  setAreaFocus(rawLocalProject: unknown, rawKey: unknown): TeamsView {
+    const local = typeof rawLocalProject === "string" ? rawLocalProject.slice(0, 200) : "";
+    if (!local) throw new Error("Unknown project.");
+    if (typeof rawKey === "string" && rawKey) this.focus.set(local, rawKey.slice(0, 40));
+    else this.focus.delete(local);
+    return this.changed();
+  }
+
+  // Areas: a note, hand-off, status or "needs help" change by an editor. "stale": someone changed the area first.
+  async updateAreaNotes(rawProject: unknown, rawKey: unknown, rawVersion: unknown, rawPatch: unknown): Promise<{ status: "updated" | "stale" | "not_found"; view: TeamsView }> {
+    const id = this.uuid(rawProject, "shared project");
+    if (typeof rawKey !== "string" || typeof rawVersion !== "number") throw new Error("Unknown area.");
+    let status: "updated" | "stale" | "not_found";
+    try {
+      status = (await new AreasClient((fn, args) => this.call((api, token) => api.rpc(token, fn, args))).notes(id, { key: rawKey, version: rawVersion }, (rawPatch ?? {}) as NotesPatch)).status;
+    } catch (error) {
+      throw new Error(areaErrorText(error), { cause: error });
+    }
+    await this.refreshBriefs(id);
+    return { status, view: this.view() };
+  }
+
+  // Areas: the owner approves a proposal and the areas are saved, all or none (the database checks the right again).
+  async saveAreas(rawProject: unknown, rawAreas: unknown): Promise<TeamsView> {
+    const id = this.uuid(rawProject, "shared project");
+    const found = this.sharedProject(id);
+    if (!found) throw new Error("Unknown shared project.");
+    if (!found.team.isOwner && !found.project.canConfigureWorkspace) throw new Error(areaErrorText(new Error("not_area_admin")));
+    if (!Array.isArray(rawAreas) || !rawAreas.length) throw new Error("There are no areas to save.");
+    const areas = rawAreas.slice(0, 30).map((a: Record<string, unknown>): AreaInput => ({ key: String(a.key ?? ""), name: String(a.name ?? ""), purpose: String(a.purpose ?? ""), folders: Array.isArray(a.folders) ? a.folders.map(String) : [], position: Number(a.position ?? 0) || 0 }));
+    try {
+      await new AreasClient((fn, args) => this.call((api, token) => api.rpc(token, fn, args))).save(id, areas);
+    } catch (error) {
+      throw new Error(areaErrorText(error), { cause: error });
+    }
+    await this.refreshBriefs(id);
+    return this.view();
   }
 
   currentUserId(): string | null {
@@ -1643,6 +1709,7 @@ export class TeamsService {
       const registry = await this.fetchRegistry(projectIds);
       const workspaces = await this.fetchWorkspaces(projectIds);
       const sharedTasks = await this.fetchSharedTasks(projectIds);
+      const areas = await this.fetchAreas(projectIds);
       const admins = await this.fetchWorkspaceAdmins(projectIds);
       const now = this.now();
       await this.loadSocial();
@@ -1663,6 +1730,7 @@ export class TeamsService {
               registry: registry.filter((r) => r.project_id === p.id).map(registryView),
               workspace: workspaces.get(p.id) ?? null,
               sharedTasks: sharedTasks.get(p.id) ?? null,
+              areas: areas.get(p.id) ?? [],
               workspaceAdmins: admins.get(p.id) ?? [],
               canConfigureWorkspace: t.owner_id === me || ((admins.get(p.id) ?? []).includes(me) && t.team_members.some((m) => m.user_id === me && m.role === "member") && !(workspaces.get(p.id)?.revoked ?? []).includes(me)),
             })),

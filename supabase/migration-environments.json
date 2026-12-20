@@ -294,6 +294,12 @@
         "dev",
         "commercial"
       ]
+    },
+    "20261221090000_project_areas.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
     }
   }
 }
