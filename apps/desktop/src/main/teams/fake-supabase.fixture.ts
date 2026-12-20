@@ -29,6 +29,7 @@ export class FakeSupabase {
   reads = new Map<string, number>();
   areas: Record<string, unknown>[] = [];
   shares: Record<string, unknown>[] = [];
+  sharedTaskViews = new Map<string, unknown>();
   registry: { id: string; project_id: string; run_id: string; task_id: string; owner_id: string; owner_name: string | null; title: string; status: string; paths: string[]; areas: string[]; updated_at: string; expires_at: string }[] = [];
   reservations: { id: string; project_id: string; run_id: string; reserved_by: string; reserved_by_name: string; summary: string; branch: string | null; paths: string[]; expires_at: string }[] = [];
   now = Date.now();
@@ -290,6 +291,8 @@ export class FakeSupabase {
     }
     // Share: the list of Shares (members read) and the announcement (an editor records one; the real function checks much more).
     if (init.method === "GET" && u.pathname === "/rest/v1/area_shares") return reply(200, this.shares.filter((s) => this.projects.some((p) => p.id === s.project_id && isMember(p.team_id))));
+    // A test sets what a project's shared task list shows (the rows as the database returns them).
+    if (u.pathname === "/rest/v1/rpc/shared_task_view" && this.sharedTaskViews.has(String(body.p_project_id))) return reply(200, this.sharedTaskViews.get(String(body.p_project_id)));
     if (u.pathname === "/rest/v1/rpc/record_area_share") {
       const pr = this.projects.find((x) => x.id === body.p_project_id);
       if (!pr || !isMember(pr.team_id)) return pgError(403, "42501", "not_project_member");

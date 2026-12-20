@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import type { BackupInfo, HistoryEntry } from "../workspace/workspace-sync";
 import { CloudTransport } from "../share/cloud-transport";
 import { parseShare, type ShareEntry } from "../share/share-entries";
+import { emptyGate, shareGate, type ShareGate } from "../share/share-gate";
 import type { Announcement } from "../share/share-service";
 import { areaBriefText, areaErrorText, AreasClient, type AreaInput, deriveDots, parseArea, type AreaDots, type AreaRecord, type NotesPatch } from "./areas";
 import { parseView as parseSharedTaskView, sharedTasksText, type SharedTaskView } from "./shared-tasks";
@@ -2378,6 +2379,20 @@ export class TeamsService {
       p_ref: a.ref ?? null, p_commit: a.commit ?? null, p_verified: a.verified, p_task_keys: a.taskKeys,
     }));
     await this.refreshBriefs(id);
+  }
+
+  // Share: my tasks in this area that are not verified yet, from the team's shared task list (read only; nothing is blocked). A run that started
+  // without coordination is not in that list and does not show.
+  shareGateFor(rawProject: unknown, rawKey: unknown): ShareGate {
+    const found = this.sharedProject(this.uuid(rawProject, "shared project"));
+    const area = found?.project.areas?.find((a) => a.key === rawKey);
+    return found && area ? shareGate(area, found.project.sharedTasks?.tasks) : emptyGate;
+  }
+
+  // The announcement of a Share, with what the shared task list says at the moment of sending: the keys of my tasks in the area and whether all of them are verified.
+  async announceShareChecked(rawProject: unknown, a: Announcement): Promise<void> {
+    const g = this.shareGateFor(rawProject, a.areaKey);
+    await this.announceShare(rawProject, { ...a, verified: g.verified, taskKeys: g.keys });
   }
 
   // Share (Cloud): the transport for one area, with what this computer knows: who may share, where the files are, how much room is left.

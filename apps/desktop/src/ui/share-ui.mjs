@@ -41,12 +41,28 @@ export function planSummary(plan) {
   };
 }
 
+// Before a Share: my tasks in this area that are not verified yet. Only a warning; the person can always share anyway. The words follow what the run
+// does: a task is done when a reviewer approved it, or it needed no review and the app's delivery check passed.
+export const VERIFIED_HELP = "A task counts as verified when a reviewer approved its work, or when it needed no review and the app's delivery check passed. This is a warning only: you can always share anyway.";
+const GATE_STATE = { working: 'still working', failed: 'failed', blocked: 'blocked', not_checked: 'not checked yet' };
+export function gateSummary(gate) {
+  const list = gate?.unverified || [];
+  if (!list.length) return null;
+  return {
+    line: list.length === 1 ? '1 task in this area is not verified.' : `${list.length} tasks in this area are not verified.`,
+    items: list.slice(0, 5).map((t) => `${t.title || t.key} (${GATE_STATE[t.state] || GATE_STATE.not_checked})`),
+    more: Math.max(0, list.length - 5),
+    help: VERIFIED_HELP,
+  };
+}
+
 // The Share button inside the plan: off when the plan is refused, empty, still busy, or the note is too long.
-export function sendState({ plan, note, busy }) {
+export function sendState({ plan, note, busy, gate }) {
   const n = (plan?.toSend?.length || 0);
   const nothing = !n && !plan?.toRemove?.length;
   const rest = (plan?.withheld?.length || 0) + (plan?.tooLarge?.length || 0) + (plan?.clashes?.length || 0) > 0;
-  const label = n ? `${rest ? 'Share the rest: ' : 'Share '}${count(n, 'file', 'files')}` : 'Share the removals';
+  const unverified = (gate?.unverified?.length || 0) > 0;
+  const label = n ? `${unverified ? 'Share anyway: ' : rest ? 'Share the rest: ' : 'Share '}${count(n, 'file', 'files')}` : 'Share the removals';
   return { disabled: busy || !plan || nothing || Boolean(plan.blocked) || String(note || '').length > NOTE_MAX, label };
 }
 
