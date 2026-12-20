@@ -2374,7 +2374,7 @@ export class TeamsService {
   async announceShare(rawProject: unknown, a: Announcement): Promise<void> {
     const id = this.uuid(rawProject, "shared project");
     await this.call((api, token) => api.rpc(token, "record_area_share", {
-      p_project_id: id, p_area_key: a.areaKey, p_note: a.note, p_files: a.files, p_removed: a.removed, p_held: a.held, p_transport: a.transport,
+      p_project_id: id, p_area_key: a.areaKey, p_note: a.note, p_files: a.files, p_removed: a.removed, p_held: a.held, p_unnamed: a.unnamed, p_transport: a.transport,
       p_ref: a.ref ?? null, p_commit: a.commit ?? null, p_verified: a.verified, p_task_keys: a.taskKeys,
     }));
     await this.refreshBriefs(id);

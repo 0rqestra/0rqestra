@@ -72,6 +72,8 @@ try {
     await refuses(() => share(editor, { p_task_keys: ["a", "b", "c", "d", "e", "f"] }), "invalid_task_keys");
     await refuses(() => share(editor, { p_task_keys: ["bad key!"] }), "invalid_task_keys");
     await refuses(() => share(editor, { p_removed: 2000 }), "invalid_share");
+    await refuses(() => share(editor, { p_unnamed: 2000 }), "invalid_share");
+    assert((await share(editor, { p_files: [], p_unnamed: 3 })).status === "ok", "unnamed files only");
     await refuses(() => share(editor, { p_ref: "0rqestra/share/x" }), "invalid_transport");
     await refuses(() => share(editor, { p_transport: "github" }), "invalid_transport");
     await refuses(() => share(editor, { p_transport: "github", p_ref: "a/../b", p_commit: "abcdef1" }), "invalid_transport");
@@ -81,6 +83,16 @@ try {
     await refuses(() => share(editor, { p_note: "see C:\\Users\\me\\x" }), "local_path_in_text");
     await refuses(() => share(editor, { p_note: "key sk-ant-abc" }), "secret_in_text");
     assert((await share(editor, { p_note: "" })).status === "ok", "a Share without a note is allowed");
+  });
+
+  await check("a file name is at most 300 characters (the function and the table both hold the line); 300 is allowed", async () => {
+    const long = (n) => `${"a".repeat(Math.floor((n - 1) / 2))}/${"b".repeat(n - 1 - Math.floor((n - 1) / 2))}`;
+    assert(long(300).length === 300 && long(301).length === 301, "test helper");
+    assert((await share(editor, { p_files: [long(300)] })).status === "ok", "300 refused");
+    await refuses(() => share(editor, { p_files: [long(301)] }), "invalid_files");
+    await refuses(() => psql(`insert into public.area_shares (project_id, area_key, files) values ('${P}', 'characters', array['${long(301)}'])`), "violates check constraint");
+    const row = Number(await psql(`select max(pg_column_size(files)) from public.area_shares where project_id = '${P}'`));
+    assert(row < 16 * 1024, `a row's file list is ${row} bytes`);
   });
 
   await check("a GitHub Share carries the ref and the commit to fetch", async () => {

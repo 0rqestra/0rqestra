@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { LiveOutbox } from "../live/live-outbox";
 import { CloudTransport, type CloudShareDeps, type UploadResult } from "./cloud-transport";
 import { ShareService, type Announce, type Announcement } from "./share-service";
-import { SHARE_LIMITS } from "./transport";
+import { SHARE_LIMITS, type ShareTransport } from "./transport";
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
@@ -197,8 +197,23 @@ describe("the announcement", () => {
     put(s.work, "a/hat.png"); put(s.work, "a/.env", "TOKEN=abc123456789");
     const out = await send("  added hat,\n needs the sprite sheet  ");
     expect(out).toMatchObject({ sent: ["a/hat.png"], announced: true });
-    expect(told).toEqual([{ areaKey: "characters", note: "added hat, needs the sprite sheet", files: ["a/hat.png"], removed: 0, held: 1, transport: "cloud", verified: false, taskKeys: [] }]);
+    expect(told).toEqual([{ areaKey: "characters", note: "added hat, needs the sprite sheet", files: ["a/hat.png"], removed: 0, held: 1, unnamed: 0, transport: "cloud", verified: false, taskKeys: [] }]);
     expect(JSON.stringify(told)).not.toMatch(/\.env|TOKEN/);
+  });
+
+  it("names only relative repository paths: an absolute, local, too long or unusual path is counted as unnamed, never listed", async () => {
+    const long = `${"a".repeat(150)}/${"b".repeat(150)}.txt`;
+    const sent = ["ok/hat.png", "C:\\Users\\me\\x.png", "/home/me/y.png", "..\\z.png", "~/q.png", "Sprite Sheet.png", long];
+    const fake: ShareTransport = { kind: "cloud", receives: "auto", available: () => ({ ok: true }), plan: () => ({ paths: ["ok/"], toSend: [], toRemove: [], unchanged: 0, withheld: [], tooLarge: [], clashes: [], bytes: 0, blocked: null }),
+      send: async () => ({ sent, removed: [], unchanged: 0, withheld: [], tooLarge: [], clashes: [], pending: false }) };
+    const told: Announcement[] = [];
+    const svc = new ShareService();
+    const out = await svc.send(svc.prepare(fake, ["ok/"], { areaKey: "characters", announce: async (a) => { told.push(a); } }).id, "");
+    expect(out.announced).toBe(true);
+    expect(told[0]!.files).toEqual(["ok/hat.png"]);
+    expect(told[0]!.unnamed).toBe(6);
+    expect(told[0]!.files.every((f) => f.length <= SHARE_LIMITS.maxPath && !/^([A-Za-z]:|\/|~|\.\.)|\\/.test(f))).toBe(true);
+    expect(JSON.stringify(told)).not.toMatch(/Users|home|\.\./);
   });
 
   it("allows a Share without a note, and tells nobody when nothing arrived or the upload failed", async () => {

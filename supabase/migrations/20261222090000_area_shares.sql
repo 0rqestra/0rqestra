@@ -11,6 +11,13 @@
 --   is found at the next read (this is stated in the design, not hidden).
 -- Depends on 20261221090000_project_areas.sql. Not on the live view.
 
+-- The longest string in a list (0 for an empty list), so a check can cap the length of each file path.
+create function private.max_len(p text[]) returns integer
+language sql immutable set search_path = '' as $$
+  select coalesce(max(char_length(x)), 0) from unnest(p) as x;
+$$;
+revoke all on function private.max_len(text[]) from public, anon, authenticated;
+
 create table public.area_shares (
   id uuid primary key default gen_random_uuid(),
   project_id uuid not null references public.shared_projects (id) on delete cascade,
@@ -18,9 +25,12 @@ create table public.area_shares (
   user_id uuid references auth.users (id) on delete set null,
   user_name text not null default '' check (char_length(user_name) <= 80),
   note text not null default '' check (char_length(note) <= 200),
-  files text[] not null default '{}' check (cardinality(files) <= 50),
+  -- At most 50 names, each at most 300 characters (the same limit as private.is_repo_path), so one long path cannot make a row large: 15 KB at the most.
+  files text[] not null default '{}' check (cardinality(files) <= 50 and private.max_len(files) <= 300),
   removed_count integer not null default 0 check (removed_count between 0 and 1000),
   held_count integer not null default 0 check (held_count between 0 and 1000),
+  -- Files that arrived but are not named above: a path over 300 characters or with characters a repository path does not allow (a space, for example).
+  unnamed_count integer not null default 0 check (unnamed_count between 0 and 1000),
   transport text not null default 'cloud' check (transport in ('cloud', 'github')),
   ref text check (ref is null or char_length(ref) <= 160),
   commit text check (commit is null or commit ~ '^[0-9a-f]{7,64}$'),
@@ -63,7 +73,7 @@ create trigger area_shares_announce after insert on public.area_shares
   for each row execute function private.announce_area_share();
 
 create function public.record_area_share(
-  p_project_id uuid, p_area_key text, p_note text, p_files text[], p_removed integer default 0, p_held integer default 0,
+  p_project_id uuid, p_area_key text, p_note text, p_files text[], p_removed integer default 0, p_held integer default 0, p_unnamed integer default 0,
   p_transport text default 'cloud', p_ref text default null, p_commit text default null, p_verified boolean default false, p_task_keys text[] default '{}')
 returns jsonb
 language plpgsql security definer set search_path = '' as $$
@@ -77,19 +87,19 @@ begin
   if not exists (select 1 from public.project_areas a where a.project_id = p_project_id and a.key = p_area_key) then raise exception 'unknown_area' using errcode = '22023'; end if;
   perform private.area_write_ok(p_project_id, v_uid);
   if cardinality(v_files) > 50 or exists (select 1 from unnest(v_files) f where not private.is_repo_path(f)) then raise exception 'invalid_files' using errcode = '22023'; end if;
-  if coalesce(p_removed, 0) not between 0 and 1000 or coalesce(p_held, 0) not between 0 and 1000 or cardinality(v_files) + coalesce(p_removed, 0) = 0 then raise exception 'invalid_share' using errcode = '22023'; end if;
+  if coalesce(p_removed, 0) not between 0 and 1000 or coalesce(p_held, 0) not between 0 and 1000 or coalesce(p_unnamed, 0) not between 0 and 1000 or cardinality(v_files) + coalesce(p_unnamed, 0) + coalesce(p_removed, 0) = 0 then raise exception 'invalid_share' using errcode = '22023'; end if;
   if cardinality(v_keys) > 5 or exists (select 1 from unnest(v_keys) k where not private.is_task_key(k)) then raise exception 'invalid_task_keys' using errcode = '22023'; end if;
   if p_transport not in ('cloud', 'github') or (p_transport = 'cloud' and (p_ref is not null or p_commit is not null))
      or (p_transport = 'github' and (p_ref is null or p_ref !~ '^[A-Za-z0-9][A-Za-z0-9/_.-]{0,159}$' or p_ref like '%..%' or p_commit is null or p_commit !~ '^[0-9a-f]{7,64}$')) then
     raise exception 'invalid_transport' using errcode = '22023';
   end if;
-  insert into public.area_shares (project_id, area_key, user_id, user_name, note, files, removed_count, held_count, transport, ref, commit, verified, task_keys)
+  insert into public.area_shares (project_id, area_key, user_id, user_name, note, files, removed_count, held_count, unnamed_count, transport, ref, commit, verified, task_keys)
     values (p_project_id, p_area_key, v_uid, left(coalesce(private.username_of(v_uid), 'teammate'), 80), private.area_text(p_note, 200), v_files,
-            coalesce(p_removed, 0), coalesce(p_held, 0), p_transport, p_ref, p_commit, coalesce(p_verified, false), v_keys)
+            coalesce(p_removed, 0), coalesce(p_held, 0), coalesce(p_unnamed, 0), p_transport, p_ref, p_commit, coalesce(p_verified, false), v_keys)
     returning id, created_at into v_id, v_at;
   delete from public.area_shares where id in (select id from public.area_shares where project_id = p_project_id order by created_at desc, id offset 50 limit 50);
   return jsonb_build_object('status', 'ok', 'id', v_id, 'at', v_at);
 end;
 $$;
-revoke all on function public.record_area_share(uuid, text, text, text[], integer, integer, text, text, text, boolean, text[]) from public, anon;
-grant execute on function public.record_area_share(uuid, text, text, text[], integer, integer, text, text, text, boolean, text[]) to authenticated;
+revoke all on function public.record_area_share(uuid, text, text, text[], integer, integer, integer, text, text, text, boolean, text[]) from public, anon;
+grant execute on function public.record_area_share(uuid, text, text, text[], integer, integer, integer, text, text, text, boolean, text[]) to authenticated;

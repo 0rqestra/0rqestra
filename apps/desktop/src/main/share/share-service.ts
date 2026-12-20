@@ -5,7 +5,8 @@
 
 import crypto from "node:crypto";
 import { areaText } from "../teams/areas";
-import type { ShareOutcome, SharePlan, ShareTransport } from "./transport";
+import { normalizeRepoPath } from "../teams/reservations";
+import { SHARE_LIMITS, type ShareOutcome, type SharePlan, type ShareTransport } from "./transport";
 
 const KEEP = 20;
 const EXPIRES_MS = 10 * 60_000;
@@ -16,6 +17,8 @@ export interface Announcement {
   files: string[];
   removed: number;
   held: number;
+  // Files that arrived but are not named in the list: a path longer than 300 characters or with characters a repository path does not allow (a space, for example).
+  unnamed: number;
   transport: ShareTransport["kind"];
   ref?: string;
   commit?: string;
@@ -51,9 +54,11 @@ export class ShareService {
     this.plans.delete(id as string);
     const outcome = await entry.transport.send(entry.plan);
     if (outcome.failed || (!outcome.sent.length && !outcome.removed.length)) return outcome;
+    // Only relative repository paths are ever named: a path that is absolute, local, too long or not a plain repository path is left out of the list and counted as "unnamed".
+    const named = outcome.sent.filter((p) => p.length <= SHARE_LIMITS.maxPath && normalizeRepoPath(p) === p).slice(0, SHARE_LIMITS.maxFiles);
     try {
       await entry.announce({
-        areaKey: entry.areaKey, note, files: outcome.sent.slice(0, 50), removed: outcome.removed.length, held: outcome.withheld.length + outcome.tooLarge.length,
+        areaKey: entry.areaKey, note, files: named, removed: outcome.removed.length, held: outcome.withheld.length + outcome.tooLarge.length, unnamed: outcome.sent.length - named.length,
         transport: entry.transport.kind, ...(outcome.ref ? { ref: outcome.ref } : {}), ...(outcome.commit ? { commit: outcome.commit } : {}), verified: false, taskKeys: [],
       });
       return { ...outcome, announced: true };

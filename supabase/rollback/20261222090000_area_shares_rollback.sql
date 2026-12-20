@@ -2,8 +2,9 @@
 -- table; export it first if anyone needs it. Files, areas, tasks and reservations are not touched. Run it by hand, only in a project the migration was applied to,
 -- with Philip's approval. It can be run twice, and the migration can be applied again afterwards.
 
-drop function if exists public.record_area_share(uuid, text, text, text[], integer, integer, text, text, text, boolean, text[]);
+drop function if exists public.record_area_share(uuid, text, text, text[], integer, integer, integer, text, text, text, boolean, text[]);
 drop table if exists public.area_shares;
+drop function if exists private.max_len(text[]);
 drop function if exists private.announce_area_share();
 drop table if exists private.area_share_signal_state;
 do $$ begin

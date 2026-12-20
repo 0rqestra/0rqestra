@@ -295,7 +295,7 @@ export class FakeSupabase {
       if (!pr || !isMember(pr.team_id)) return pgError(403, "42501", "not_project_member");
       if (!this.areas.some((a) => a.project_id === pr.id && a.key === body.p_area_key)) return pgError(400, "22023", "unknown_area");
       const id = crypto.randomUUID();
-      this.shares.unshift({ id, project_id: pr.id, area_key: body.p_area_key, user_id: me, user_name: "a_user", note: body.p_note, files: body.p_files, removed_count: body.p_removed, held_count: body.p_held, transport: body.p_transport, ref: body.p_ref, commit: body.p_commit, verified: body.p_verified, task_keys: body.p_task_keys, created_at: new Date(this.now).toISOString() });
+      this.shares.unshift({ id, project_id: pr.id, area_key: body.p_area_key, user_id: me, user_name: "a_user", note: body.p_note, files: body.p_files, removed_count: body.p_removed, held_count: body.p_held, unnamed_count: body.p_unnamed, transport: body.p_transport, ref: body.p_ref, commit: body.p_commit, verified: body.p_verified, task_keys: body.p_task_keys, created_at: new Date(this.now).toISOString() });
       return reply(200, { status: "ok", id });
     }
     // Areas: the owner or a workspace admin saves a batch (the real function is all or none and checks more).
