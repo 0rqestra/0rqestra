@@ -468,10 +468,10 @@ describe("areas in the view", () => {
     const project = (await a.service.registerProject({ teamId, selectionId: pick.id, localProjectId: "la", name: "P" })).teams[0]!.projects[0]!;
     expect(project.shares ?? []).toEqual([]);
     server.areas.push({ project_id: project.id, key: "characters", name: "Characters", folders: ["characters/"], version: 1 });
-    await a.service.announceShare(project.id, { areaKey: "characters", note: "added hat", files: ["characters/hero.png"], removed: 0, held: 1, transport: "cloud", verified: false, taskKeys: [] });
+    await a.service.announceShare(project.id, { areaKey: "characters", note: "added hat", files: ["characters/hero.png"], removed: 0, held: 1, unnamed: 0, transport: "cloud", verified: false, taskKeys: [] });
     const shown = a.service.view().teams[0]!.projects[0]!;
     expect(shown.shares).toMatchObject([{ areaKey: "characters", note: "added hat", files: ["characters/hero.png"], removed: 0, held: 1, transport: "cloud", verified: false, taskKeys: [] }]);
-    await expect(a.service.announceShare(project.id, { areaKey: "nope", note: "", files: ["x.txt"], removed: 0, held: 0, transport: "cloud", verified: false, taskKeys: [] })).rejects.toThrow();
+    await expect(a.service.announceShare(project.id, { areaKey: "nope", note: "", files: ["x.txt"], removed: 0, held: 0, unnamed: 0, transport: "cloud", verified: false, taskKeys: [] })).rejects.toThrow();
   });
 
   it("focus adds the area's brief to the Manager's note on this computer only, and clearing it takes it away", async () => {
