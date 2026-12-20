@@ -33,6 +33,7 @@ import { BridgeLive, buildMessage, toPayload, wireId } from "./multiplayer/bridg
 import { SharedOrchestration } from "./multiplayer/shared-orchestration";
 import { gitRunner as accessGitRunner } from "../access/git";
 import { LiveService } from "../live/live-service";
+import { ShareService } from "../share/share-service";
 import { AreaProposer, FileProposalCache, topFolders, type Ask } from "./area-proposal";
 
 // Electron wiring for Teams. Every request is accepted only from the app's own window. The window
@@ -696,6 +697,17 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   ipcMain.handle("teams:area-approve", (event, sharedProjectId: unknown, areas: unknown) => {
     guard(event);
     return service.saveAreas(sharedProjectId, areas);
+  });
+  // Share: "plan" lists what would be shared and copies nothing; "send" shares exactly that plan. A person presses both, never an agent.
+  const shares = new ShareService();
+  ipcMain.handle("teams:share-plan", (event, sharedProjectId: unknown, areaKey: unknown) => {
+    guard(event);
+    const { transport, paths } = service.shareTransportFor(sharedProjectId, areaKey);
+    return shares.prepare(transport, paths);
+  });
+  ipcMain.handle("teams:share-send", (event, planId: unknown) => {
+    guard(event);
+    return shares.send(planId);
   });
   ipcMain.handle("teams:area-focus", (event, localProjectId: unknown, key: unknown) => {
     guard(event);
