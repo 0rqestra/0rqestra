@@ -314,6 +314,29 @@ describe("brief changes over the private briefs channel", () => {
   });
 });
 
+describe("area changes over the briefs channel", () => {
+  it("asks for a re-read when areas change, once per burst, and sends nothing itself", async () => {
+    const changed: string[] = [];
+    const h = harness();
+    (h.hub as unknown as { deps: { onBriefs: (p: string) => void } }).deps.onBriefs = (p) => changed.push(p);
+    h.hub.setTargets([{ projectId: P, selfId: ME, memberIds: [ME] }]);
+    const s = h.sockets[0]!;
+    s.onopen?.();
+    await h.flush();
+    const join = s.joins().find((j) => j.topic === `realtime:teams:${P}:briefs`)!;
+    s.acceptJoins();
+    const joined = changed.length;
+    const signal = () => s.serverSends({ topic: join.topic, event: "broadcast", payload: { type: "broadcast", event: "areas_changed", payload: { version: 3 } }, ref: null });
+    signal();
+    signal();
+    signal();
+    expect(changed.length).toBe(joined + 1);
+    h.advance(1_100);
+    expect(changed.length).toBe(joined + 2);
+    expect(s.sent.filter((m) => m.topic === join.topic && m.event !== "phx_join")).toEqual([]);
+  });
+});
+
 describe("team membership changes", () => {
   it("asks to read the team again when someone joins or leaves", async () => {
     const changed: string[] = [];

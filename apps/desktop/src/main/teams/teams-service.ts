@@ -2,6 +2,7 @@ import { authorizeUrl, challengeOf, isOAuthProvider, newVerifier, OAUTH_TTL_MS, 
 import { publicMemberTree } from "./multiplayer/public-member-tree";
 import crypto from "node:crypto";
 import type { BackupInfo, HistoryEntry } from "../workspace/workspace-sync";
+import { deriveDots, parseArea, type AreaDots, type AreaRecord } from "./areas";
 import { parseView as parseSharedTaskView, sharedTasksText, type SharedTaskView } from "./shared-tasks";
 import fs from "node:fs";
 import path from "node:path";
@@ -111,6 +112,8 @@ export interface WorkspaceUsageView {
 }
 export interface ProjectWorkspaceView { kind: "managed" | "remote"; endpoint: string | null; quotaBytes: number; retentionDays: number; status: "provisioning" | "ready" | "failed" | "disabled"; lastError: string | null; revoked: string[]; usage: WorkspaceUsageView | null }
 export interface SharedProjectView { id: string; name: string; repo: { owner: string; name: string; key: string } | null; branch: string; repoUrl: string | null; createdBy: string | null; link: LinkView | null; briefs: BriefView[]; reservations: ReservationView[]; registry?: RegistryView[]; workspace?: ProjectWorkspaceView | null; sharedTasks?: SharedTaskView | null;
+  // Areas: the named parts of the project, and the dots derived from runs, claims and reservations (areas.ts).
+  areas?: AreaRecord[]; areaDots?: AreaDots;
   // Phase 6: editors the owner authorized to configure the workspace, and whether you may configure it.
   workspaceAdmins?: string[]; canConfigureWorkspace?: boolean }
 // One message in a shared project's team chat. "summary": a Manager summary a member chose to share.
@@ -557,7 +560,7 @@ export class TeamsService {
       needsPassword: status === "signed_in" && this.needsPassword,
       signInWith: config && this.deps.oauth ? [...this.deps.oauth.providers] : [],
       oauthProblem: status === "signed_in" ? null : this.oauthProblem,
-      teams: status === "signed_in" ? this.teams : [],
+      teams: status === "signed_in" ? this.teams.map((t) => ({ ...t, projects: t.projects.map((p) => (p.areas?.length ? { ...p, areaDots: deriveDots({ areas: p.areas, registry: p.registry ?? [], reservations: p.reservations, shared: p.sharedTasks ?? null, members: t.members, me: this.session?.user.id ?? "", nowMs: this.now() }) } : p)) })) : [],
       loadProblem: status === "signed_in" ? this.loadProblem : null,
       presence: status === "signed_in" ? this.presence : {},
       friendsPresence: status === "signed_in" ? this.friendsPresence : { connection: "off", online: [], statuses: {}, problem: null },
@@ -644,6 +647,22 @@ export class TeamsService {
     }
   }
 
+  // Areas: the catalogue of named areas. A server without the Areas migration: none (no dots, nothing else changes).
+  private async fetchAreas(projectIds: string[]): Promise<Map<string, AreaRecord[]>> {
+    const out = new Map<string, AreaRecord[]>();
+    if (!projectIds.length) return out;
+    try {
+      const rows = await this.call((api, token) => api.select<Record<string, unknown>>(token, "project_areas", `select=*&project_id=in.(${projectIds.join(",")})&order=position.asc,name.asc&limit=300`));
+      for (const r of rows) {
+        const a = parseArea(r);
+        if (a) out.set(String(r.project_id), [...(out.get(String(r.project_id)) ?? []), a]);
+      }
+    } catch {
+      /* not available: no areas shown */
+    }
+    return out;
+  }
+
   // Universal Workspace phase 5: each project's shared tasks (who holds what, what blocks it) and the files
   // reserved right now. A server without the phase 5 migration: none (the bridge and the Manager see no list).
   private async fetchSharedTasks(projectIds: string[]): Promise<Map<string, SharedTaskView>> {
@@ -709,9 +728,10 @@ export class TeamsService {
       const held = await this.fetchReservations(ids);
       const registry = await this.fetchRegistry(ids);
       const shared = await this.fetchSharedTasks(ids);
+      const areas = await this.fetchAreas(ids);
       this.teams = this.teams.map((t) => ({
         ...t,
-        projects: t.projects.map((p) => (ids.includes(p.id) ? { ...p, briefs: rows.filter((b) => b.project_id === p.id).map(briefView), reservations: held.filter((r) => r.project_id === p.id).map(reservationView), registry: registry.filter((r) => r.project_id === p.id).map(registryView), sharedTasks: shared.get(p.id) ?? null } : p)),
+        projects: t.projects.map((p) => (ids.includes(p.id) ? { ...p, briefs: rows.filter((b) => b.project_id === p.id).map(briefView), reservations: held.filter((r) => r.project_id === p.id).map(reservationView), registry: registry.filter((r) => r.project_id === p.id).map(registryView), sharedTasks: shared.get(p.id) ?? null, areas: areas.get(p.id) ?? [] } : p)),
       }));
     } catch {
       /* keep what is shown; briefsAt tells how old it is */
@@ -1643,6 +1663,7 @@ export class TeamsService {
       const registry = await this.fetchRegistry(projectIds);
       const workspaces = await this.fetchWorkspaces(projectIds);
       const sharedTasks = await this.fetchSharedTasks(projectIds);
+      const areas = await this.fetchAreas(projectIds);
       const admins = await this.fetchWorkspaceAdmins(projectIds);
       const now = this.now();
       await this.loadSocial();
@@ -1663,6 +1684,7 @@ export class TeamsService {
               registry: registry.filter((r) => r.project_id === p.id).map(registryView),
               workspace: workspaces.get(p.id) ?? null,
               sharedTasks: sharedTasks.get(p.id) ?? null,
+              areas: areas.get(p.id) ?? [],
               workspaceAdmins: admins.get(p.id) ?? [],
               canConfigureWorkspace: t.owner_id === me || ((admins.get(p.id) ?? []).includes(me) && t.team_members.some((m) => m.user_id === me && m.role === "member") && !(workspaces.get(p.id)?.revoked ?? []).includes(me)),
             })),
