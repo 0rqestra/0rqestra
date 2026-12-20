@@ -1,8 +1,8 @@
 # Share per område för Cloud-projekt: designdokument
 
-Status: **förslag, väntar på Edwins "godkänt".** Ingen kod är skriven. Bygget får inte börja förrän (1) Edwin skrivit "godkänt" och
+Status: **version 2, Edwins svar inlagda (avsnitt 11); väntar på att Edwin läser och skriver "godkänt" själv. Inte godkänt.** Ingen Share-kod är skriven. Bygget får inte börja förrän (1) Edwin skrivit "godkänt" och
 (2) PR [#245](https://github.com/SEASTICK/0rqestra/pull/245) till [#248](https://github.com/SEASTICK/0rqestra/pull/248) (Områden) är
-mergade i ordning; i dag är alla fyra öppna. Skrivet 2026-12-20 på branchen `claude/share-design` (bas `claude/areas-propose`).
+mergade i ordning; i dag är alla fyra öppna. Live-vyns migration (flyttad av Edwins uppdrag) ligger i PR [#249](https://github.com/SEASTICK/0rqestra/pull/249) och ska också mergas före Share-migrationen. Skrivet 2026-12-20 på branchen `claude/share-design` (bas `claude/areas-propose`).
 Inget är provkört: designen bygger på läst kod, och inget har körts, migrerats eller mätts. Inget i Supabase är rört eller läst.
 
 Etiketter som i områdesdokumentet: **[Beslut]** Edwin har sagt det, **[Förslag]** mitt förslag, **[Läst]** läst i kod (fil angiven),
@@ -45,6 +45,7 @@ Edwin säger att live-vyn finns i Dev som migration `20261218143256`. Jag har in
 - **[Läst]** Filen använder inte kolumnerna från `…090000` (`file_signal_at`, `work_signal_at`); den använder bara `live_mode` och `live_signal_at` på `shared_projects` och tabellen `live_notes`. Den beror på hjälpfunktioner som finns i äldre migrationer (`private.is_project_member` m.fl.; jag har listat namnen, inte kontrollerat varje definition).
 - **[Antagande]** Att Dev-migrationen är exakt den här filen. Philip kan jämföra läsande, som `live-view-rollout.md` gör: `md5(pg_get_functiondef(...))` för `add_live_note`, `decide_live_note`, `set_live_mode` och en kontroll att `live_notes`, `live_mode` och `live_signal_at` finns. Jag kör inget av det.
 - **[Antagande]** Att live-vyn inte är körd i Commercial. Rollout-dokumentet planerade Dev först; jag vet inte status.
+- **[Beslut] Flytt:** Edwin har bett att live-vyns migration flyttas in i `supabase/migrations/` först. Det är gjort i PR #249 som `20261218143256_live_view.sql` (Dev-versionsnumret enligt Edwin; `20261216100000` är upptaget av `cloud_production`), deklarerad för `dev` och `commercial`, inte körd i Commercial. Philip får veta det i PR:en. Inget är körd mot Supabase.
 - **Följd för Share:** Share behöver **inte** live-vyns tabeller. Den lägger en egen liten tabell och funktion (avsnitt 5), så den fungerar även om live-vyn aldrig körs i en miljö. Den delar däremot bron och spegeln.
 
 ## 3. Gränser för filer och lagring (kontrollerat i koden)
@@ -59,7 +60,7 @@ Edwin säger att live-vyn finns i Dev som migration `20261218143256`. Jag har in
 | Alla projekt tillsammans | 20 GiB som standard (`total_bytes`) | rad 14, 29 | Vägras. |
 | Gamla versioner | sparas `retention_days` (30), räknas i kvoten | rad 14-16 | Kan fylla kvoten. |
 
-**[Förslag] Tak för en Share** (egna, för att inte fylla Realtime eller kvoten): högst **50 filer** och högst **100 MiB** per Share. Skälet är att varje uppladdad fil i dag ger en `workspace_changed` (se avsnitt 7). Större arbete delas i flera Share, eller får vänta på en senare uppgift. **Jag lovar inget stöd för stora filer**: tillgångar över 25 MiB delas inte, och det sägs tydligt (avsnitt 6).
+**[Förslag] Tak för en Share** (egna, för att inte fylla Realtime eller kvoten): högst **50 filer** och högst **100 MiB** per Share. Skälet är att varje uppladdad fil i dag ger en `workspace_changed` (se avsnitt 7). Större arbete delas i flera Share, eller får vänta på en senare uppgift. **[Beslut] Filer över 25 MiB delas aldrig.** Det sägs tydligt i förkontrollen (avsnitt 6), och Share lovar inget stöd för stora filer. Det är ett **eget känt problem: stora tillgångar** (texturer, ljud, modeller och liknande). De måste i dag delas på annat sätt (till exempel GitHub, eller en delad mapp utanför Orqestra), och en riktig lösning (delade stora filer eller delad uppladdning) är en egen framtida uppgift som ingen här har lovat. Se avsnitt 10.
 
 ## 4. Tre sätt att bygga det
 
@@ -144,11 +145,23 @@ Enhet som i live-dokumentet: `1 + N` meddelanden per signal (3 för två persone
 
 Tre PR:er om cirka 400 rader var, en i taget: (a) bron och Share-åtgärden med tester (avgränsning, förkontroll, filter, ingen tyst överhoppning), (b) annonseringen, "what changed"-posten och databasdelen (för Philip), (c) gränssnittet: knappen med meny, notering, avstängt läge, och vad kollegan ser.
 
-## 11. Öppna frågor till Edwin
+**Tydligt namngiven nästa uppgift, direkt efter (d): "Bring into my folder".** [Beslut, fråga 1 (b)] Den behövs för att hatten ska synas när kollegan kör appen från sin *egen* mapp, eftersom delade filer annars bara hamnar i kollegans live-kopia. Den är **inte** med i Share-PR:erna ovan, men ska planeras som nästa steg och inte glömmas. Krav från Edwin: den **visar skillnaden** mellan live-kopian och kollegans mapp, **kräver ett klick**, och **skriver aldrig över lokala ändringar**. Förslag på hur (att granska då): jämför per fil med hashen; en fil kollegan inte ändrat sedan sist tas in efter klick; en fil kollegan ändrat lokalt visas som en konflikt med båda versionerna och tas aldrig in tyst; tillämpningen går genom samma granska-och-tillämpa-väg som agenternas ändringar (`access-service.ts`). Ingen modell, ingen git. Eget designdokument och egna PR:er.
 
-1. **Var testar kollegan?** Filerna hamnar i kollegans *spegel*, och förhandsvisningen läser en egen skrivskyddad kopia. Eftersom varken bron eller motorn skriver i kollegans arbetsmapp (en bärande regel i live-dokumentet) når hatten inte kollegans egen testkörning. Vill du (a) att kollegan testar från live-kopian (finns), (b) en knapp "Bring into my folder" som visar skillnaden och kräver ett klick (ny, med granska-och-tillämpa som agenternas ändringar), eller (c) något annat? Jag rekommenderar (a) nu och (b) som uppföljning.
-2. **Live-läget.** Share fungerar för alla redaktörer bara när live-läget är `off`. Är live-läget på kan bara byggaren skicka upp. Är det rätt, eller ska live-läget ändras så att Share ersätter det?
-3. **Taken:** 50 filer och 100 MiB per Share, och att filer över 25 MiB aldrig delas: ok? (Siffrorna 50 och 100 är mina.)
-4. **Noteringen:** högst 200 tecken, alltid synlig för hela projektet. Ok? Och ska en Share *utan* notering vara tillåten (mitt förslag: ja)?
-5. **Migrationsläget.** Dev har live-vyns migration som repot saknar. Ska den flyttas in i `supabase/migrations/` (rollout-steg 6) innan Share-migrationen läggs, så att ordningen blir tydlig? Share beror inte på den, men databasen och repot går isär.
-6. **Vem får dela ett område?** Alla redaktörer, eller bara den som arbetat där (enligt pricken)? Mitt förslag: alla redaktörer, eftersom pricken bara är en mjuk signal.
+## 10b. Känt problem: stora tillgångar
+
+Filer över **25 MiB** (gränsen i bron, synkmotorn, databasen och lagringen) delas aldrig av Share, och det kommer inte att ändras av den här uppgiften. Det träffar främst texturer, ljud, video, 3D-modeller och stora dokument. Beteende: förkontrollen listar filen med storlek och gräns och delar den inte; "Share the rest" delar övriga. Bron får inte längre hoppa över den tyst. Vem som äger lösningen är öppet; den ska vara ett eget förslag, inte en tyst utökning av gränsen.
+
+## 11. Frågor och svar
+
+Svaren är Edwins (2026-12-20). Han skriver "godkänt" själv när han läst dokumentet.
+
+| # | Fråga | Svar | Status |
+|---|---|---|---|
+| 1 | Var testar kollegan? | (a) kollegan testar från live-kopian nu. (b) **"Bring into my folder"** kommer som en tydligt namngiven nästa uppgift direkt efter (avsnitt 10): visar skillnaden, kräver ett klick, skriver aldrig över lokala ändringar. | [Beslut] |
+| 2 | Live-läget | Share för alla redaktörer gäller när live-läget är `off`. Är live-läget på är bara byggaren uppladdare; övriga ser Share avstängd med en rad om varför. | [Beslut] |
+| 3 | Taken | 50 filer och 100 MiB per Share. Filer över 25 MiB delas aldrig; det sägs tydligt och läggs som ett eget känt problem för stora tillgångar (avsnitt 3 och 10b). | [Beslut] |
+| 4 | Noteringen | Högst 200 tecken, synlig för hela projektet. Share utan notering är tillåtet. | [Beslut] |
+| 5 | Migrationsläget | live_view flyttas in i `supabase/migrations/` först, och Philip får veta. Gjort i PR #249. | [Beslut]; flytten är gjord, **ingenting körd mot Supabase** |
+| 6 | Vem får dela ett område? | Alla redaktörer. | [Beslut] |
+
+**Kvar före bygget:** Edwins eget "godkänt", att PR #245 till #248 och #249 är mergade i ordning, och att Philip godkänner Share-migrationen när den skrivits. Inga nya öppna frågor har tillkommit; byggaren ska mäta signalerna för en Share på 50 filer (avsnitt 7).
