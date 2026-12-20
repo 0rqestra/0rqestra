@@ -1,7 +1,6 @@
 # Share per område för Cloud-projekt: designdokument
 
 Status: **godkänt av Edwin (2026-12-20), tillsammans med GitHub-dokumentet `2026-12-20-share-github-design.md`.** Version 2 med Edwins svar (avsnitt 11).
-**Ändringar som hör till godkännandet:** de tre ändringarna i avsnitt 2 i GitHub-dokumentet gäller *här* och är inte infogade i texten nedan: (1) gränssnittet i avsnitt 6 får `receives`, `incoming(share)` och `failed?`, `ref?`, `commit?` i `ShareOutcome`; (2) `area_shares` i avsnitt 5 får valfria `transport`, `ref` och `commit`; (3) "Bring into my folder" i avsnitt 10 blir det delade applicera-steget. Läs avsnitt 6, 5 och 10 med dessa ändringar. Byggordningen står i `2026-12-20-share-build-order.md`.
 Ingen Share-kod är skriven. Bygget får inte börja förrän (1) Edwin sagt till, (2) PR [#245](https://github.com/SEASTICK/0rqestra/pull/245) till [#248](https://github.com/SEASTICK/0rqestra/pull/248) (Områden) är
 mergade i ordning; i dag är alla fyra öppna. Live-vyns migration (flyttad av Edwins uppdrag) ligger i PR [#249](https://github.com/SEASTICK/0rqestra/pull/249) och ska också mergas före Share-migrationen. Skrivet 2026-12-20 på branchen `claude/share-design` (bas `claude/areas-propose`).
 Inget är provkört: designen bygger på läst kod, och inget har körts, migrerats eller mätts. Inget i Supabase är rört eller läst.
@@ -79,9 +78,9 @@ Edwin säger att live-vyn finns i Dev som migration `20261218143256`. Jag har in
 
 ## 5. Datamodell i vanliga ord
 
-**Ny tabell `area_shares`** (en rad per Share): projekt, områdets nyckel, vem (id och namn), tid, **noteringen** (högst 200 tecken), de **filnamnen** som delades (högst 50, repo-relativa sökvägar), antalet **borttagna** och antalet **hållna** (bara ett tal, inga namn eller skäl till kollegorna). Inget innehåll. Medlemmar läser; ingen skriver direkt. Behållning: de 50 senaste per projekt (städas i samma anrop, som `add_live_note`).
+**Ny tabell `area_shares`** (en rad per Share): projekt, områdets nyckel, vem (id och namn), tid, **noteringen** (högst 200 tecken), de **filnamnen** som delades (högst 50, repo-relativa sökvägar), antalet **borttagna** och antalet **hållna**, samt tre valfria fält för transporten: `transport` (`cloud` eller `github`), `ref` (vilken gren eller ref kollegan ska hämta) och `commit` (vilken commit). För Cloud är `ref` och `commit` tomma; de finns för att GitHub-transporten ska kunna använda samma tabell (se `2026-12-20-share-github-design.md`) (bara ett tal, inga namn eller skäl till kollegorna). Inget innehåll. Medlemmar läser; ingen skriver direkt. Behållning: de 50 senaste per projekt (städas i samma anrop, som `add_live_note`).
 
-**Ny funktion `record_area_share`**: redaktörer (inte läsroll); området måste finnas; högst 30 anrop per person och minut; noteringen och sökvägarna kontrolleras igen (längd, inga lokala sökvägar, inget nyckelmönster, giltiga repo-sökvägar), som i områdesmigrationen.
+**Ny funktion `record_area_share`** (tar även `transport`, `ref` och `commit`): redaktörer (inte läsroll); området måste finnas; högst 30 anrop per person och minut; noteringen och sökvägarna kontrolleras igen (längd, inga lokala sökvägar, inget nyckelmönster, giltiga repo-sökvägar), som i områdesmigrationen.
 
 **Ny signal `area_shared`** på det befintliga briefs-ämnet, med bara ett versionsnummer. **[Beslut]** högst 1 per 5 s och projekt för nya signaltyper, med samma mönster som `live_signal_at`: ett litet tillståndsbord per projekt. En Share inom fönstret annonseras inte av signalen utan hittas vid nästa avläsning (lokalt direkt hos den som delar, hos övriga inom högst en halv minut); det är en känd svaghet, inte dold.
 
@@ -94,11 +93,15 @@ Knappen pratar bara med ett litet gränssnitt, så att en GitHub-transport (sena
 ```
 ShareTransport
   kind: "cloud" | "github"
+  receives: "auto" | "manual"     // Cloud: filerna kommer av sig själva. GitHub: först när någon trycker Share. Styr texten "arrives when shared".
   available(project): { ok: true } | { ok: false, reason: string }   // en rad text, visas vid avstängd knapp
   plan(paths, area): SharePlan     // vad som skulle delas, utan att skicka något
   send(plan): Promise<ShareOutcome>
-ShareOutcome = { sent[], removed[], unchanged, withheld[{path, why}], tooLarge[{path, size}], clashes[], pending }
+  incoming(share): Promise<IncomingSet>   // mottagarsidan: vilka filer en delning innehåller, till det delade applicera-steget (avsnitt 10)
+ShareOutcome = { sent[], removed[], unchanged, withheld[{path, why}], tooLarge[{path, size}], clashes[], pending,
+                 failed?: { kind: "rejected" | "auth" | "offline" | "no_repo" | "blocked", message }, ref?, commit? }
 ```
+`clashes` och `pending` är Cloud-ord (en fil någon annan ändrat i spegeln; en uppladdning som väntar). En transport utan uppladdningskö, som GitHub, lämnar dem tomma och använder `failed`, `ref` och `commit`.
 `CloudTransport` använder `LiveOutbox` (avgränsad `copyOnce`) och synkmotorn. Den känner till Cloud; knappen och beskedet gör det inte.
 
 **Stegen:**
@@ -146,7 +149,7 @@ Enhet som i live-dokumentet: `1 + N` meddelanden per signal (3 för två persone
 
 Tre PR:er om cirka 400 rader var, en i taget: (a) bron och Share-åtgärden med tester (avgränsning, förkontroll, filter, ingen tyst överhoppning), (b) annonseringen, "what changed"-posten och databasdelen (för Philip), (c) gränssnittet: knappen med meny, notering, avstängt läge, och vad kollegan ser.
 
-**Tydligt namngiven nästa uppgift, direkt efter (d): "Bring into my folder".** [Beslut, fråga 1 (b)] Den behövs för att hatten ska synas när kollegan kör appen från sin *egen* mapp, eftersom delade filer annars bara hamnar i kollegans live-kopia. Den är **inte** med i Share-PR:erna ovan, men ska planeras som nästa steg och inte glömmas. Krav från Edwin: den **visar skillnaden** mellan live-kopian och kollegans mapp, **kräver ett klick**, och **skriver aldrig över lokala ändringar**. Förslag på hur (att granska då): jämför per fil med hashen; en fil kollegan inte ändrat sedan sist tas in efter klick; en fil kollegan ändrat lokalt visas som en konflikt med båda versionerna och tas aldrig in tyst; tillämpningen går genom samma granska-och-tillämpa-väg som agenternas ändringar (`access-service.ts`). Ingen modell, ingen git. Eget designdokument och egna PR:er.
+**"Bring into my folder" är det delade applicera-steget (`applyIncoming`), och det byggs före Cloud-varianten.** [Beslut, fråga 1 (b); ordningen avgjord av Edwin] Det behövs för att hatten ska synas när kollegan kör appen från sin *egen* mapp, eftersom delade filer annars bara hamnar i kollegans live-kopia. Ett enda steg används av både Cloud och GitHub-transporten (`2026-12-20-share-github-design.md`, avsnitt 4): källan är live-kopian (Cloud) eller delningsgrenen (GitHub) via `incoming(share)`; det **visar skillnaden**, **kräver ett klick** och **skriver aldrig över lokala ändringar** (Keep mine som standard, Use theirs och Keep both). Ingen modell, ingen git. Det är inte med i Share-PR:erna S1 till S3; byggordningen står i `2026-12-20-share-build-order.md`.
 
 ## 10b. Känt problem: stora tillgångar
 
