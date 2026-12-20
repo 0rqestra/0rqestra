@@ -229,18 +229,27 @@ describe("agents on this computer", () => {
     const script = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 20000)`;
     store.addCommand("p1", { label: "Tree", command: `${node} -e ${JSON.stringify(script)}; true`, folderId: folder.id, cwd: "" });
     const id = store.project("p1").commands[0]!.id;
-    const pending = service.check("p1", "tester", "Tess", id);
-    setTimeout(() => store.revokeAgents("p1"), 1000);
-    const r = await pending;
-    expect(r).toMatchObject({ ok: false, message: expect.stringContaining("revoked") });
-    const pid = Number(fs.readFileSync(pidFile, "utf8"));
-    fs.rmSync(pidFile, { force: true });
-    let alive = true;
-    for (let i = 0; i < 20 && alive; i++) {
-      try { process.kill(pid, 0); await new Promise((resolve) => setTimeout(resolve, 100)); } catch { alive = false; }
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const readPid = () => { try { const n = Number(fs.readFileSync(pidFile, "utf8")); return Number.isInteger(n) && n > 0 ? n : 0; } catch { return 0; } };
+    let pid = 0;
+    try {
+      const pending = service.check("p1", "tester", "Tess", id);
+      // Revoke only once the check's own process is running, however slow this computer is to start it.
+      for (let i = 0; i < 50 && !pid; i++) { pid = readPid(); if (!pid) await sleep(100); }
+      expect(pid).toBeGreaterThan(0);
+      store.revokeAgents("p1");
+      // A check that is not really stopped would only answer when its process ends 20 s later; give up sooner so the cleanup below always runs.
+      const r = await Promise.race([pending, sleep(8000).then(() => "the check was not stopped")]);
+      expect(r).toMatchObject({ ok: false, message: expect.stringContaining("revoked") });
+      for (let i = 0; i < 20 && alive(pid); i++) await sleep(100);
+      expect(alive(pid)).toBe(false);
+    } finally {
+      // Whatever happened, leave no process and no file behind.
+      store.revokeAgents("p1");
+      if (pid && alive(pid)) process.kill(pid, "SIGKILL");
+      fs.rmSync(pidFile, { force: true });
     }
-    if (alive) process.kill(pid, "SIGKILL");
-    expect(alive).toBe(false);
   }, 15_000);
 });
 

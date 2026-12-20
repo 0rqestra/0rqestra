@@ -19,7 +19,7 @@ Node 24 (`.nvmrc`, `engines`). Another major version is not supported: switch wi
 | `npm run smoke` | Builds the desktop app and starts it once in smoke mode |
 | `npm run build:web -w @0rqestra/web` | Builds the web version |
 
-**Session shells run as root with Node 22.** Three tests in `apps/web/src/deploy-tools.test.mjs` start a server as user `nobody`, which cannot run a node kept under `/root` (what `npx -p node@24` gives). Copy Node 24 somewhere everyone can read, then run the suite:
+**Session shells run as root.** `deploy-tools.test.mjs` runs a server as `nobody`, which cannot execute a node under `/root` (where `npx -p node@24` puts it). Put Node 24 where everyone can read it:
 
 ```bash
 mkdir -p /opt/node24/bin && cp -L "$(npx -y -p node@24 which node)" /opt/node24/bin/node && chmod -R a+rX /opt/node24
