@@ -35,6 +35,7 @@ import { gitRunner as accessGitRunner } from "../access/git";
 import { LiveService } from "../live/live-service";
 import { AppliedState } from "../share/apply-incoming";
 import { ApplyService } from "../share/apply-service";
+import { IncomingPauseStore } from "../share/incoming-pause";
 import { ShareService } from "../share/share-service";
 import { AreaProposer, FileProposalCache, topFolders, type Ask } from "./area-proposal";
 
@@ -372,7 +373,11 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   });
   // The live view (main/live): created below, after the service it reads through.
   let liveRef: LiveService | null = null;
+  const incomingPause = new IncomingPauseStore(path.join(app.getPath("userData"), "incoming-pause.json"));
   const service = new TeamsService({
+    incomingPause,
+    // Ending a pause reads the live copy once, so what changed meanwhile shows.
+    onIncomingPause: (id, paused) => { if (!paused) void liveRef?.catchUp(id).catch(() => undefined); },
     ...(oauthWiring ? { oauth: oauthWiring } : {}),
     localBriefs: (projectId) => publisher.forProject(projectId).map((b) => ({ runId: b.runId, title: b.title, status: b.status, outcome: b.outcome, updatedAt: b.updatedAt, sync: b.sync, error: b.error })),
     onPresenceTargets: (targets: PresenceTarget[]) => {
@@ -723,6 +728,10 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     guard(event);
     return shares.send(planId, note);
   });
+  ipcMain.handle("teams:incoming-pause", (event, sharedProjectId: unknown, paused: unknown) => {
+    guard(event);
+    return service.setIncomingPaused(sharedProjectId, paused);
+  });
   ipcMain.handle("teams:area-focus", (event, localProjectId: unknown, key: unknown) => {
     guard(event);
     return service.setAreaFocus(localProjectId, key);
@@ -1005,6 +1014,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   const taskReports = new Map<string, Promise<void>>();
   liveRef = new LiveService({
     context: (id) => service.liveContext(id),
+    paused: (id) => service.isIncomingPaused(id),
     git: accessGitRunner(path.join(app.getPath("userData"), "git-no-hooks")),
     onMode: (id, mode) => service.setLiveMode(id, mode),
     notify: (id) => {

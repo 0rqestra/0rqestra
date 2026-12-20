@@ -46,6 +46,8 @@ export interface LiveServiceDeps {
   onMode?: (sharedProjectId: string, mode: LiveMode, isBuilder: boolean) => void;
   // The view changed: the window should read it again.
   notify?: (sharedProjectId: string) => void;
+  // "Pause incoming" is on for this project on this computer: the change feed is not read, so the live copy stays as it is.
+  paused?: (sharedProjectId: string) => boolean;
   now?: () => number;
   signalDebounceMs?: number;
   modeEveryMs?: number;
@@ -172,7 +174,7 @@ export class LiveService {
     this.stats.refreshes++;
     await this.readMode(r, force);
     if (r.mode === "off") return;
-    await r.feed.refresh();
+    if (!this.deps.paused?.(r.ctx.sharedProjectId)) await r.feed.refresh();
     r.noteList = await r.notes.list();
     // The queue: only the builder, only in Collaborate, at most every MIN_EVAL_MS, and only for ideas that wait.
     if (r.ctx.isBuilder && r.mode === "collaborate" && this.now() - r.lastEvalAt >= MIN_EVAL_MS && r.noteList.some((n) => n.kind !== "comment" && (n.status === "waiting" || n.status === "blocked"))) {
@@ -196,10 +198,16 @@ export class LiveService {
       r.timer = null;
       const notes = r.wantNotes;
       r.wantNotes = false;
-      const work = notes ? this.refreshAll(r, true) : r.mode === "off" ? Promise.resolve() : (this.stats.refreshes++, r.feed.refresh());
+      const work = notes ? this.refreshAll(r, true) : r.mode === "off" || this.deps.paused?.(id) ? Promise.resolve() : (this.stats.refreshes++, r.feed.refresh());
       void work.then(() => this.deps.notify?.(id)).catch(() => undefined);
     }, this.deps.signalDebounceMs ?? 1000);
     (r.timer as NodeJS.Timeout).unref?.();
+  }
+
+  // The end of a pause: read what changed meanwhile, once, and tell the window.
+  async catchUp(id: string): Promise<void> {
+    await this.refreshAll(this.runtime(id), true);
+    this.deps.notify?.(id);
   }
 
   async view(id: string, o: { refresh?: boolean } = {}): Promise<LiveView> {

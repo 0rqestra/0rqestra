@@ -177,7 +177,7 @@ export interface Computer {
 
 export const tmpRoot = (): string => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "orq-live-")));
 
-export function computer(root: string, server: SimServer, name: string, o: { builder: boolean; git?: GitRunner; modeEveryMs?: number; builderName?: string }): Computer {
+export function computer(root: string, server: SimServer, name: string, o: { builder: boolean; paused?: (id: string) => boolean; git?: GitRunner; modeEveryMs?: number; builderName?: string }): Computer {
   const dir = path.join(root, `${name}-data`);
   const workDir = o.builder ? path.join(root, `${name}-work`) : null;
   if (workDir) fs.mkdirSync(workDir, { recursive: true });
@@ -189,7 +189,7 @@ export function computer(root: string, server: SimServer, name: string, o: { bui
     sharedProjectId: "p", userId: name, userName: name, builderName: o.builderName ?? "a", isBuilder: o.builder, backend, calls: server.calls(name), dir, mirrorFiles, workDir,
     nameOf: (u) => u, workLines: () => [],
   };
-  const service = new LiveService({ context: () => ctx, git: o.git ?? (async () => ({ code: 1, out: "no git" })), now: server.clock.now, signalDebounceMs: 0, modeEveryMs: o.modeEveryMs ?? 0, bridgeDebounceMs: 3600_000 });
+  const service = new LiveService({ ...(o.paused ? { paused: o.paused } : {}), context: () => ctx, git: o.git ?? (async () => ({ code: 1, out: "no git" })), now: server.clock.now, signalDebounceMs: 0, modeEveryMs: o.modeEveryMs ?? 0, bridgeDebounceMs: 3600_000 });
   server.listeners.push((event, from) => { void from;
     service.signal("p", event === "workspace_changed" ? "files" : "live"); });
   return {
