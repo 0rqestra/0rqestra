@@ -1,7 +1,7 @@
 -- 0rqestra Share, S2 (docs/superpowers/specs/2026-12-20-share-cloud-design.md, section 5): the announcement of a Share, and the "what changed" list.
 --
 -- * area_shares: one row per Share: project, area key, who, the optional note (at most 200 characters), the names of the files that arrived (at most 50,
---   repository-relative), how many were removed or held back (numbers only: no names or reasons for teammates), and how the files travel:
+--   relative project paths, spaces allowed), how many were removed or held back (numbers only: no names or reasons for teammates), and how the files travel:
 --   transport 'cloud' (nothing to fetch) or 'github' (a ref and a commit to fetch). Also whether the shared work was verified and at most 5 shared task keys
 --   (Edwin, 2026-12-20: the safety nets use them later). No file contents, no prompts, no local paths. Members read; nobody writes directly. The 50 newest per
 --   project are kept.
@@ -11,12 +11,14 @@
 --   is found at the next read (this is stated in the design, not hidden).
 -- Depends on 20261221090000_project_areas.sql. Not on the live view.
 
--- The longest string in a list (0 for an empty list), so a check can cap the length of each file path.
-create function private.max_len(p text[]) returns integer
+-- Every name in a list is a relative project path that the sync engine would accept (private.is_syncable_path: spaces and non-English letters are fine; no "..", no
+-- absolute path, no backslash or colon, nothing under .git or similar, no keys or .env files), is at most 300 characters, and does not start with "~". The same
+-- rule the app uses for what it names. Not private.is_repo_path: that one is shared with reservations and areas and does not allow a space.
+create function private.share_paths_ok(p text[]) returns boolean
 language sql immutable set search_path = '' as $$
-  select coalesce(max(char_length(x)), 0) from unnest(p) as x;
+  select coalesce(bool_and(char_length(x) <= 300 and x !~ '^~' and private.is_syncable_path(x)), true) from unnest(p) as x;
 $$;
-revoke all on function private.max_len(text[]) from public, anon, authenticated;
+revoke all on function private.share_paths_ok(text[]) from public, anon, authenticated;
 
 create table public.area_shares (
   id uuid primary key default gen_random_uuid(),
@@ -25,11 +27,11 @@ create table public.area_shares (
   user_id uuid references auth.users (id) on delete set null,
   user_name text not null default '' check (char_length(user_name) <= 80),
   note text not null default '' check (char_length(note) <= 200),
-  -- At most 50 names, each at most 300 characters (the same limit as private.is_repo_path), so one long path cannot make a row large: 15 KB at the most.
-  files text[] not null default '{}' check (cardinality(files) <= 50 and private.max_len(files) <= 300),
+  -- At most 50 names, each a relative project path of at most 300 characters (private.share_paths_ok), so one long path cannot make a row large: 15 KB at the most.
+  files text[] not null default '{}' check (cardinality(files) <= 50 and private.share_paths_ok(files)),
   removed_count integer not null default 0 check (removed_count between 0 and 1000),
   held_count integer not null default 0 check (held_count between 0 and 1000),
-  -- Files that arrived but are not named above: a path over 300 characters or with characters a repository path does not allow (a space, for example).
+  -- Files that arrived but are not named above: a path over 300 characters or one that is not a plain relative project path.
   unnamed_count integer not null default 0 check (unnamed_count between 0 and 1000),
   transport text not null default 'cloud' check (transport in ('cloud', 'github')),
   ref text check (ref is null or char_length(ref) <= 160),
@@ -86,7 +88,7 @@ declare
 begin
   if not exists (select 1 from public.project_areas a where a.project_id = p_project_id and a.key = p_area_key) then raise exception 'unknown_area' using errcode = '22023'; end if;
   perform private.area_write_ok(p_project_id, v_uid);
-  if cardinality(v_files) > 50 or exists (select 1 from unnest(v_files) f where not private.is_repo_path(f)) then raise exception 'invalid_files' using errcode = '22023'; end if;
+  if cardinality(v_files) > 50 or not private.share_paths_ok(v_files) then raise exception 'invalid_files' using errcode = '22023'; end if;
   if coalesce(p_removed, 0) not between 0 and 1000 or coalesce(p_held, 0) not between 0 and 1000 or coalesce(p_unnamed, 0) not between 0 and 1000 or cardinality(v_files) + coalesce(p_unnamed, 0) + coalesce(p_removed, 0) = 0 then raise exception 'invalid_share' using errcode = '22023'; end if;
   if cardinality(v_keys) > 5 or exists (select 1 from unnest(v_keys) k where not private.is_task_key(k)) then raise exception 'invalid_task_keys' using errcode = '22023'; end if;
   if p_transport not in ('cloud', 'github') or (p_transport = 'cloud' and (p_ref is not null or p_commit is not null))

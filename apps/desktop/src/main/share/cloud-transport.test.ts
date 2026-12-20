@@ -201,16 +201,16 @@ describe("the announcement", () => {
     expect(JSON.stringify(told)).not.toMatch(/\.env|TOKEN/);
   });
 
-  it("names only relative repository paths: an absolute, local, too long or unusual path is counted as unnamed, never listed", async () => {
+  it("names only relative project paths (spaces are fine): an absolute, local, too long or unsafe path is counted as unnamed, never listed", async () => {
     const long = `${"a".repeat(150)}/${"b".repeat(150)}.txt`;
-    const sent = ["ok/hat.png", "C:\\Users\\me\\x.png", "/home/me/y.png", "..\\z.png", "~/q.png", "Sprite Sheet.png", long];
+    const sent = ["ok/hat.png", "C:\\Users\\me\\x.png", "/home/me/y.png", "..\\z.png", "~/q.png", "Sprite Sheet.png", "Chapter 1/Intro (draft).docx", "a:b.png", long];
     const fake: ShareTransport = { kind: "cloud", receives: "auto", available: () => ({ ok: true }), plan: () => ({ paths: ["ok/"], toSend: [], toRemove: [], unchanged: 0, withheld: [], tooLarge: [], clashes: [], bytes: 0, blocked: null }),
       send: async () => ({ sent, removed: [], unchanged: 0, withheld: [], tooLarge: [], clashes: [], pending: false }) };
     const told: Announcement[] = [];
     const svc = new ShareService();
     const out = await svc.send(svc.prepare(fake, ["ok/"], { areaKey: "characters", announce: async (a) => { told.push(a); } }).id, "");
     expect(out.announced).toBe(true);
-    expect(told[0]!.files).toEqual(["ok/hat.png"]);
+    expect(told[0]!.files).toEqual(["ok/hat.png", "Sprite Sheet.png", "Chapter 1/Intro (draft).docx"]);
     expect(told[0]!.unnamed).toBe(6);
     expect(told[0]!.files.every((f) => f.length <= SHARE_LIMITS.maxPath && !/^([A-Za-z]:|\/|~|\.\.)|\\/.test(f))).toBe(true);
     expect(JSON.stringify(told)).not.toMatch(/Users|home|\.\./);

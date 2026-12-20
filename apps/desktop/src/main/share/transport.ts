@@ -5,7 +5,7 @@
 
 import type { LiveWithheld } from "../live/live-filter";
 
-// maxPath: the longest file path an announcement names (the same 300 as repository paths everywhere: reservations.ts, private.is_repo_path), so one long path cannot make an entry large. A file whose path is longer, or has characters a repository path does not allow (a space, for example), is still shared; the announcement only counts it.
+// maxPath: the longest file path an announcement names (the same 300 as repository paths everywhere: reservations.ts, private.is_repo_path), so one long path cannot make an entry large. A file whose path is longer, or is not a plain relative project path, is still shared; the announcement only counts it.
 export const SHARE_LIMITS = { maxFiles: 50, maxBytes: 100 * 1024 * 1024, maxFile: 25 * 1024 * 1024, maxPath: 300 } as const;
 
 export interface SharePlan {

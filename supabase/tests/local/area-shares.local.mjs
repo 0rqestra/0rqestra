@@ -68,7 +68,7 @@ try {
   await check("a Share needs a file or a removal, and everything is checked: files, counts, task keys, transport, note", async () => {
     await refuses(() => share(editor, { p_files: [] }), "invalid_share");
     assert((await share(editor, { p_files: [], p_removed: 2 })).status === "ok", "removal only");
-    for (const files of [["../x"], ["C:\\x"], ["/abs"], ["a b"], Array.from({ length: 51 }, (_, i) => `f${i}.txt`)]) await refuses(() => share(editor, { p_files: files }), "invalid_files");
+    for (const files of [["../x"], ["C:\\x"], ["/abs"], ["~/q.png"], ["a\\b.png"], ["a:b.png"], ["characters/.env"], ["a//b.png"], Array.from({ length: 51 }, (_, i) => `f${i}.txt`)]) await refuses(() => share(editor, { p_files: files }), "invalid_files");
     await refuses(() => share(editor, { p_task_keys: ["a", "b", "c", "d", "e", "f"] }), "invalid_task_keys");
     await refuses(() => share(editor, { p_task_keys: ["bad key!"] }), "invalid_task_keys");
     await refuses(() => share(editor, { p_removed: 2000 }), "invalid_share");
@@ -83,6 +83,14 @@ try {
     await refuses(() => share(editor, { p_note: "see C:\\Users\\me\\x" }), "local_path_in_text");
     await refuses(() => share(editor, { p_note: "key sk-ant-abc" }), "secret_in_text");
     assert((await share(editor, { p_note: "" })).status === "ok", "a Share without a note is allowed");
+  });
+
+  await check("file names with spaces and other letters are fine; they are stored and shown as written", async () => {
+    const names = ["Sprite Sheet.png", "Chapter 1/Intro (draft).docx", "åäö/hatt & kappa.png"];
+    const r = await share(editor, { p_files: names });
+    const row = JSON.parse(await psql(`select to_jsonb(s) from public.area_shares s where id = '${r.id}'`));
+    assert(JSON.stringify(row.files) === JSON.stringify(names), JSON.stringify(row.files));
+    await refuses(() => psql(`insert into public.area_shares (project_id, area_key, files) values ('${P}', 'characters', array['../x'])`), "violates check constraint");
   });
 
   await check("a file name is at most 300 characters (the function and the table both hold the line); 300 is allowed", async () => {
