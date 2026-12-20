@@ -1,6 +1,6 @@
 # Share: byggordning
 
-Status: **förslag till ordning, bygget har inte startat.** Det startar först när Edwin säger att PR [#245](https://github.com/SEASTICK/0rqestra/pull/245) till [#249](https://github.com/SEASTICK/0rqestra/pull/249) är mergade och Philip godkänt migrationerna. Underlag: `2026-12-20-share-cloud-design.md` och `2026-12-20-share-github-design.md` (båda godkända 2026-12-20). Inget är körd mot Supabase. En PR i taget, ungefär 400 rader var, och stopp efter varje för granskning.
+Status (2026-12-20): **PR #245 till #249 och S1 ([#250](https://github.com/SEASTICK/0rqestra/pull/250), `main` på `376a85c`) är mergade; S2 är nästa.** S3, G1 och G3 startar först när Edwin skrivit att Philip kört de migrationer de kräver (M-areas, M-share). M-share skrivs i S2 men appliceras aldrig av mig. Underlag: `2026-12-20-share-cloud-design.md` och `2026-12-20-share-github-design.md` (båda godkända 2026-12-20). Inget är körd mot Supabase. En PR i taget, ungefär 400 rader var, och stopp efter varje för granskning.
 
 ## Migrationerna
 
