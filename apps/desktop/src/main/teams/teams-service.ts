@@ -2,6 +2,7 @@ import { authorizeUrl, challengeOf, isOAuthProvider, newVerifier, OAUTH_TTL_MS, 
 import { publicMemberTree } from "./multiplayer/public-member-tree";
 import crypto from "node:crypto";
 import type { BackupInfo, HistoryEntry } from "../workspace/workspace-sync";
+import { CloudTransport } from "../share/cloud-transport";
 import { areaBriefText, areaErrorText, AreasClient, type AreaInput, deriveDots, parseArea, type AreaDots, type AreaRecord, type NotesPatch } from "./areas";
 import { parseView as parseSharedTaskView, sharedTasksText, type SharedTaskView } from "./shared-tasks";
 import fs from "node:fs";
@@ -2343,6 +2344,34 @@ export class TeamsService {
     if (!mode || mode === "off") return false;
     const found = this.sharedProject(sharedProjectId);
     return !found || !(found.team.isOwner || found.project.canConfigureWorkspace);
+  }
+
+  // Share (Cloud): the transport for one area, with what this computer knows: who may share, where the files are, how much room is left.
+  // It reads only; nothing is copied until the person presses Share and the plan is sent.
+  shareTransportFor(rawProject: unknown, rawKey: unknown): { transport: CloudTransport; paths: string[]; project: string } {
+    const id = this.uuid(rawProject, "shared project");
+    const found = this.sharedProject(id);
+    if (!found || !this.session) throw new Error("Unknown shared project.");
+    const area = found.project.areas?.find((a) => a.key === rawKey);
+    if (!area) throw new Error("Unknown area.");
+    const ws = found.project.workspace;
+    const mine = found.team.members.find((m) => m.isYou);
+    const unavailable = !ws || ws.kind !== "managed" || ws.status !== "ready" || !this.deps.workspaceDir ? "Share needs the project's files in Orqestra Cloud."
+      : mine?.role === "viewer" ? "You can view this project but not share changes."
+      : (this.liveModes.get(id) ?? "off") !== "off" ? "The live view is on, so the builder's changes are already shared."
+      : null;
+    const dir = this.deps.workspaceDir ? this.deps.workspaceDir(id) : "";
+    const link = this.myLinks().find((l) => l.sharedProjectId === id);
+    const seed = link ? this.deps.seedFolder?.(link.localProjectId) ?? null : null;
+    const transport = new CloudTransport({
+      workDir: seed && !this.isMirror(seed) ? seed : null, mirrorFiles: path.join(dir, "files"), stateFile: path.join(dir, "share", "outbox.json"), unavailable,
+      freeBytes: ws?.usage ? Math.max(0, ws.usage.quotaBytes - ws.usage.usedBytes) : null,
+      upload: async () => {
+        const { report } = await this.pushWorkspace(id);
+        return { uploaded: report.uploaded, conflicts: report.conflicts, full: report.full ?? null };
+      },
+    });
+    return { transport, paths: area.folders, project: id };
   }
 
   // The live view learned a project's mode: partners' copies become read-only (or writable again).

@@ -255,6 +255,8 @@ contextBridge.exposeInMainWorld("orqestra", {
     areaNotes: (sharedProjectId: string, key: string, version: number, patch: Record<string, unknown>) => ipcRenderer.invoke("teams:area-notes", String(sharedProjectId), String(key), Number(version), patch ?? {}),
     areaPropose: (localProjectId: string, goal: string, better: boolean, provider: string | null, model: string | null) => ipcRenderer.invoke("teams:area-propose", String(localProjectId), String(goal ?? ""), better === true, provider ? String(provider) : null, model ? String(model) : null),
     areaApprove: (sharedProjectId: string, areas: unknown[]) => ipcRenderer.invoke("teams:area-approve", String(sharedProjectId), Array.isArray(areas) ? areas : []),
+    sharePlan: (sharedProjectId: string, areaKey: string) => ipcRenderer.invoke("teams:share-plan", String(sharedProjectId), String(areaKey)),
+    shareSend: (planId: string) => ipcRenderer.invoke("teams:share-send", String(planId)),
     areaFocus: (localProjectId: string, key: string | null) => ipcRenderer.invoke("teams:area-focus", String(localProjectId), key ? String(key) : null),
     setWorkspaceAdmin: (sharedProjectId: string, userId: string, allowed: boolean) => ipcRenderer.invoke("teams:workspace-admin", String(sharedProjectId), String(userId), allowed === true),
     workspaceHistory: (sharedProjectId: string, rel?: string) => ipcRenderer.invoke("teams:workspace-history", String(sharedProjectId), typeof rel === "string" ? rel : null),
