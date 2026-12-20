@@ -1,7 +1,7 @@
 # Share per område utan Cloud (GitHub-transport): designdokument
 
-Status: **förslag, väntar på Edwins "godkänt".** Ingen kod, inget körts, inget i Supabase är rört. Hänger på Share-för-Cloud
-(`2026-12-20-share-cloud-design.md`, inte godkänt) och Områden (PR #245–#248, inte mergade). **[Beslut]** Edwin, **[Förslag]** mitt,
+Status: **godkänt av Edwin (2026-12-20), tillsammans med Share-för-Cloud-dokumentet.** Ingen kod, inget körts, inget i Supabase är rört. Hänger på Share-för-Cloud
+(`2026-12-20-share-cloud-design.md`, godkänt; de tre ändringarna i avsnitt 2 här gäller även det) och Områden (PR #245–#248, inte mergade). Byggordningen står i `2026-12-20-share-build-order.md`; bygget startar först när Edwin säger till. **[Beslut]** Edwin, **[Förslag]** mitt,
 **[Läst]** läst i kod, **[Antagande]** inte kontrollerat (inget nät, inget körts).
 
 **[Beslut]** Knappen, beskedet och prickan är som i Cloud; bara filtransporten byter. Koordinationen går via Supabase. Share pushar områdets filer till en
@@ -55,7 +55,9 @@ Cloud-gränssnittet (`kind`, `available`, `plan`, `send`, `ShareOutcome`) passar
 Supabase: samma `area_shares` plus `transport`, `ref`, `commit` (metadata; inga filer, innehåll eller lokala sökvägar). Lokalt: `share-applied.json` och delningsgrenens senaste commit. **GitHubs egna gränser [Antagande, från minnet]:** över 50 MB varning och 100 MB blockerar pushen. Stora binärer stannar i historiken, så jag föreslår varning över 5 MB per fil (fråga 4).
 **Test** (lokalt bart repo som origin, som `shared-checkout.test.ts`; ingen modell, ingen riktig GitHub): en hemlig fil i området hamnar **aldrig** på grenen; bara områdets ändrade filer; `main`/aktuell gren rörs inte och inget `--force`; avvisad push ändrar inget; hämtningen rör inte arbetsmappen; lokala ändringar ger konflikt; borttagen gren, ingen inloggning och offline ger tydliga fel. Manuellt med två personer: `docs/e2e-two-user-plan.md`.
 
-## 7. Öppna frågor till Edwin
+## 7. Frågor till Edwin
+
+*Edwin godkände dokumentet utan att svara på varje fråga. **Fråga 1 är därmed avgjord** (ändringarna gäller, och Cloud-dokumentet pekar hit). **Fråga 2 till 5 gäller som mitt förslag tills Edwin säger annat:** grennamnet med `<delare>`, nivå 0 stänger Share, varning över 5 MB per fil, och det delade applicera-steget byggs före Cloud-"Bring into my folder".*
 
 1. Gör du de tre ändringarna i avsnitt 2 i Cloud-dokumentet (eller säger till att jag gör dem) före godkännande?
 2. Grennamn: `0rqestra/share/<område>/<delare>` (mitt förslag) eller bara `…/<område>`?
