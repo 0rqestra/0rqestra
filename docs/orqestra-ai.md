@@ -307,3 +307,18 @@ Apply the commercial-only Kimi accounting migration in order with the other prov
 ## Cohere Command A+ (isolated trial)
 
 `command-a-plus-05-2026` uses the native V2 chat stream. Only the server-side trial flag and dedicated auth test UUID allowlist can enable it. It is not a production or shared-project model. See docs/deploy-commercial-providers.md for the isolated evaluation procedure. Text only; thinking is disabled, output capped at 2048 tokens, and usage comes from message-end. Verify using synthetic prompts and the free trial key. No additional payments or automatic upgrades. Do not enable for customers. Cohere's public documentation describes trial/evaluation use and production through Model Vault: https://docs.cohere.com/docs/command-a-plus.
+
+## Voice input: speech to text (December 2026)
+
+Status: **incomplete, not switched on.** Browser dictation uses compressed formats which are currently rejected. Keep it off until their duration/cost can be verified, end-to-end testing passes and Philip approves activation and cost.
+
+`POST …/ai-gateway/audio/transcriptions` (`supabase/functions/ai-gateway/transcribe.ts`) accepts `{ audio: <base64>, mime_type, language?, project_id? }`. Only a canonical uncompressed PCM/IEEE-float WAV (one fmt/data pair, 1–2 channels, 8–48 kHz, at most 150 seconds and 4 MB) passes server validation. WebM, Ogg, MP4 and MP3 are rejected before reservation or provider calls: a 750 B/s assumption from Opus does not prove a duration bound for those containers. No new decoder or alternative upload path is enabled.
+
+- **Cost:** the reservation covers the entire documented 16,000-token context at the higher input price plus 2,000 output tokens: USD 0.058 for mini or USD 0.116 for the larger model, before `GATEWAY_MARKUP`. These are holds, not measured transcription costs. Limits and prices were checked on 19 December 2026 in the [mini model documentation](https://developers.openai.com/api/docs/models/gpt-4o-mini-transcribe) and [larger model documentation](https://developers.openai.com/api/docs/models/gpt-4o-transcribe). The bound depends on the provider honoring those limits; local fake tests verify our reservation arithmetic, not provider behavior. The person pays the reported actual cost times the markup, at most the hold. Missing usage is estimated and settlement retries up to three times. Both model pages now mark these models deprecated; review support before any activation.
+- **Nothing is stored:** the audio is held in memory for one request and is not logged. OpenAI's API data handling applies to what it receives.
+- **Activation remains blocked.** After format validation and real client acceptance have been completed, deployment and activation still require Philip's separate approval (terminal only, never put keys in git or chat):
+  1. `supabase functions deploy ai-gateway`
+  2. `supabase secrets set GATEWAY_TRANSCRIBE_ENABLED=true`
+
+  Optional: `GATEWAY_TRANSCRIBE_MODEL=gpt-4o-transcribe` (twice the price). No migration is needed: the provider is `openai`.
+- `GET …/models` answers `orqestra.transcription: true` when it is on. The app shows the microphone button only then.
