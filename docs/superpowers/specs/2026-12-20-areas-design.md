@@ -1,7 +1,7 @@
 # Områden (Areas): designdokument
 
-Status: **förslag, inget är byggt.** Version 3 (2026-12-20): Edwins svar på alla frågor är inlagda i avsnitt 13 och följda genom texten (regler först i 5.2 och 6.3, områdesbrief i 5.4). **Inte godkänt:** Edwin läser dokumentet och markerar det själv. Inget byggs före det. Skrivet 2026-12-20 på uppdrag av Edwin. Inget är provkört: det här är en design,
-och inget i den har körts, migrerats eller mätt. Ingen kod är ändrad och ingen Supabase-databas är rörd.
+Status: **godkänt av Edwin (2026-12-20).** Version 3 med Edwins svar inlagda (avsnitt 13). Bygget sker i fyra PR:er, en i taget: databas, klienttjänst, gränssnitt, förslag. Siffrorna 1 200 tecken (5.4) och "2 till 12 toppmappar" (5.2) är byggarens förslag som Edwin har godkänt tillsammans med dokumentet. Skrivet 2026-12-20 på uppdrag av Edwin. Inget är provkört i designen som sådan;
+bygget redovisar i varje PR vad som körts.
 Dokumentet är på svenska som de nyare dokumenten i `docs/`; Edwin eller Philip kan säga att det ska vara på engelska.
 
 ## Hur man läser det här dokumentet
