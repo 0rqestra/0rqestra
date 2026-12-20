@@ -6,7 +6,7 @@ Status (2026-12-20): **PR #245 till #249 och S1 ([#250](https://github.com/SEAST
 
 | Kort namn | Fil | Från | Kommentar |
 |---|---|---|---|
-| **M-areas** | `20261221090000_project_areas.sql` | PR #245 | Tabellen `project_areas`. Philip godkänner och kör. |
+| **M-areas** | `20261220180824_project_areas.sql` (var `20261221090000` i repot före omdöpningen i Dev-versionens namn) | PR #245 | Tabellen `project_areas`. Philip godkänner och kör. |
 | **M-live** | `20261218143256_live_view.sql` | PR #249 | Flytten av live-vyns migration. Dev har den enligt Edwin (versionsnumret är inte kontrollerat); Commercial har den inte så vitt jag vet. Philip kontrollerar och bestämmer. Share kräver den inte, men live-läget (`live_mode`) som Share respekterar finns bara med den. |
 | **M-share** | ny, skrivs i PR S2 | S2 | `area_shares`, `record_area_share`, signalen `area_shared`, och **från början** de valfria kolumnerna `transport`, `ref`, `commit` som GitHub-dokumentet kräver, så att det bara blir en migration. Bygger på **M-areas** (området måste finnas). Deklareras i `migration-environments.json`, med återställning och SQL-test. Philip godkänner; jag kör den aldrig. **Ändring 2026-12-20 (Edwin, skyddsnätsdokumentet fråga 4):** tabellen får också `verified` (om delningen var verifierad) och `task_keys` (högst 5 uppgiftsnycklar), alltså två kolumner till i samma migration, så att ingen andra migration behövs. |
 
