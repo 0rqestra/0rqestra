@@ -33,6 +33,8 @@ import { BridgeLive, buildMessage, toPayload, wireId } from "./multiplayer/bridg
 import { SharedOrchestration } from "./multiplayer/shared-orchestration";
 import { gitRunner as accessGitRunner } from "../access/git";
 import { LiveService } from "../live/live-service";
+import { AppliedState } from "../share/apply-incoming";
+import { ApplyService } from "../share/apply-service";
 import { ShareService } from "../share/share-service";
 import { AreaProposer, FileProposalCache, topFolders, type Ask } from "./area-proposal";
 
@@ -704,6 +706,18 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     guard(event);
     const { transport, paths } = service.shareTransportFor(sharedProjectId, areaKey);
     return shares.prepare(transport, paths, { areaKey: String(areaKey), announce: (a) => service.announceShare(sharedProjectId, a) });
+  });
+  // Bring into my folder: the shared apply step. "preview" writes nothing; "run" applies only what the person chose, after the click.
+  const applies = new ApplyService();
+  ipcMain.handle("teams:apply-preview", async (event, sharedProjectId: unknown, areaKey: unknown) => {
+    guard(event);
+    const { transport, paths, workDir, dir } = service.shareTransportFor(sharedProjectId, areaKey);
+    if (!workDir) throw new Error("This project has no folder on this computer to bring files into.");
+    return applies.prepare({ folder: workDir, set: await transport.incoming({ paths }), applied: new AppliedState(path.join(dir, "share", "applied.json")), backupDir: path.join(dir, "share", "backup") });
+  });
+  ipcMain.handle("teams:apply-run", (event, previewId: unknown, choices: unknown) => {
+    guard(event);
+    return applies.apply(previewId, choices);
   });
   ipcMain.handle("teams:share-send", (event, planId: unknown, note: unknown) => {
     guard(event);

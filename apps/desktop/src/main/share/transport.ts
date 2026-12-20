@@ -57,5 +57,6 @@ export interface ShareTransport {
   available(): { ok: true } | { ok: false; reason: string };
   plan(paths: string[]): SharePlan;
   send(plan: SharePlan): Promise<ShareOutcome>;
-  incoming?(share: { ref?: string; commit?: string }): Promise<IncomingSet>;
+  // The files a person can bring into their own folder: Cloud reads the live copy for the area's paths; GitHub fetches the share's ref.
+  incoming?(share: { paths?: string[]; ref?: string; commit?: string }): Promise<IncomingSet>;
 }
