@@ -101,7 +101,7 @@ function isLink(p: string): boolean {
 
 // Writes a file checked with resolveForWrite: folders are made one at a time and each is checked
 // again (a link swapped in between is caught), then a temporary file is renamed into place.
-export function writeInside(granted: string, ref: string, content: string): void {
+export function writeInside(granted: string, ref: string, content: string | Buffer): void {
   const full = resolveForWrite(granted, ref);
   const root = liveRoot(granted);
   const dirs: string[] = [];
@@ -115,7 +115,7 @@ export function writeInside(granted: string, ref: string, content: string): void
   const temp = path.join(realDir, `.${path.basename(full)}.orqestra-tmp`);
   fs.rmSync(temp, { force: true });
   // "wx" never follows a link planted at the temporary name: it fails if anything is there.
-  fs.writeFileSync(temp, content, { encoding: "utf8", flag: "wx" });
+  fs.writeFileSync(temp, content, typeof content === "string" ? { encoding: "utf8", flag: "wx" } : { flag: "wx" });
   try {
     resolveForWrite(granted, ref);
     fs.renameSync(temp, path.join(realDir, path.basename(full)));
