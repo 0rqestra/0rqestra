@@ -90,7 +90,7 @@ describe("checking a plan before it is assigned", () => {
     const r = (await check(c)) as Extract<PlanCheck, { kind: "warn" }>;
     expect(r.kind).toBe("warn");
     expect(r.advice).toEqual(["review", "replan"]);
-    expect(r.message).toContain("“Login form” shares the work area src/auth with seastick's planned task “Auth tests”.");
+    expect(r.message).toContain("“Login form” shares the area src/auth with seastick's planned task “Auth tests”.");
     expect(r.message).toContain("“Docs” shares the file README.md with your own working task “Old plan”.");
   });
 

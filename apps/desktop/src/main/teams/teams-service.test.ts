@@ -443,6 +443,24 @@ describe("areas in the view", () => {
     expect(shown.areas?.map((x) => x.key)).toEqual(["auth"]);
     expect(shown.areaDots?.areas[0]).toMatchObject({ key: "auth", working: [{ userId: "philip", name: "philip", titles: ["Rework sign-in"] }] });
   });
+
+  it("focus adds the area's brief to the Manager's note on this computer only, and clearing it takes it away", async () => {
+    const server = new FakeSupabase();
+    const a = computer("areafocus", server);
+    await signIn(a.service, "a@example.test");
+    const teamId = (await a.service.createTeam("T")).teams[0]!.id;
+    const pick = await a.service.inspectFolder(checkout(`pf-${crypto.randomUUID().slice(0, 6)}`, { origin: `https://github.com/seastick/pf-${crypto.randomUUID().slice(0, 6)}.git` }));
+    const project = (await a.service.registerProject({ teamId, selectionId: pick.id, localProjectId: "la", name: "P" })).teams[0]!.projects[0]!;
+    server.areas.push({ project_id: project.id, key: "auth", name: "Sign-in", purpose: "Login and sessions", folders: ["src/auth/"], version: 1 });
+    await a.service.refreshBriefs(project.id);
+    expect(a.service.teamNow("la") ?? "").not.toContain("Focus:");
+    expect(a.service.setAreaFocus("la", "auth").areaFocus).toEqual({ la: "auth" });
+    expect(a.service.teamNow("la")).toContain('Focus: the area "Sign-in"');
+    expect(a.service.teamNow("la")).toContain("Folders: src/auth/");
+    expect(a.service.setAreaFocus("la", null).areaFocus).toEqual({});
+    expect(a.service.teamNow("la") ?? "").not.toContain("Focus:");
+    expect(() => a.service.setAreaFocus("", "auth")).toThrow(/Unknown project/);
+  });
 });
 
 describe("Orqestra account", () => {

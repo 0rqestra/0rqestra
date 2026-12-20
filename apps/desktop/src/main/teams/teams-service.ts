@@ -2,7 +2,7 @@ import { authorizeUrl, challengeOf, isOAuthProvider, newVerifier, OAUTH_TTL_MS, 
 import { publicMemberTree } from "./multiplayer/public-member-tree";
 import crypto from "node:crypto";
 import type { BackupInfo, HistoryEntry } from "../workspace/workspace-sync";
-import { deriveDots, parseArea, type AreaDots, type AreaRecord } from "./areas";
+import { areaBriefText, areaErrorText, AreasClient, deriveDots, parseArea, type AreaDots, type AreaRecord, type NotesPatch } from "./areas";
 import { parseView as parseSharedTaskView, sharedTasksText, type SharedTaskView } from "./shared-tasks";
 import fs from "node:fs";
 import path from "node:path";
@@ -145,6 +145,8 @@ export interface CheckoutStateView {
 export interface TeamView { id: string; name: string; isOwner: boolean; members: MemberView[]; invites: InviteView[]; projects: SharedProjectView[] }
 
 export interface TeamsView {
+  // Areas: the area each local project's agents are focused on, on this computer only (lost when the app closes).
+  areaFocus?: Record<string, string>;
   status: TeamsStatus;
   userId: string | null;
   configProblem: string | null;
@@ -482,6 +484,7 @@ export class TeamsService {
   private restored = false;
   private presence: PresenceSnapshot = {};
   private briefsAt: Record<string, number> = {};
+  private readonly focus = new Map<string, string>();
   private chat: Record<string, TeamChatView> = {};
   private checklist: Record<string, ChecklistView> = {};
   private trees: Record<string, TreeView> = {};
@@ -563,6 +566,7 @@ export class TeamsService {
       teams: status === "signed_in" ? this.teams.map((t) => ({ ...t, projects: t.projects.map((p) => (p.areas?.length ? { ...p, areaDots: deriveDots({ areas: p.areas, registry: p.registry ?? [], reservations: p.reservations, shared: p.sharedTasks ?? null, members: t.members, me: this.session?.user.id ?? "", nowMs: this.now() }) } : p)) })) : [],
       loadProblem: status === "signed_in" ? this.loadProblem : null,
       presence: status === "signed_in" ? this.presence : {},
+      areaFocus: Object.fromEntries(this.focus),
       friendsPresence: status === "signed_in" ? this.friendsPresence : { connection: "off", online: [], statuses: {}, problem: null },
       myStatus: this.myStatus,
       briefsAt: status === "signed_in" ? this.briefsAt : {},
@@ -980,7 +984,32 @@ export class TeamsService {
     });
     // Phase 5: the shared tasks a plan may take or wait for, and the files reserved right now.
     const tasks = project.sharedTasks ? sharedTasksText(project.sharedTasks) : null;
-    return [note, tasks].filter(Boolean).join("\n\n") || null;
+    const focused = project.areas?.find((a) => a.key === this.focus.get(localProjectId));
+    return [note, tasks, focused ? areaBriefText(focused) : null].filter(Boolean).join("\n\n") || null;
+  }
+
+  // Areas: focus this computer's agents on one area (null clears it). Only the Manager's note changes: the area's folders and a
+  // short brief. Nothing is sent anywhere and nothing is blocked.
+  setAreaFocus(rawLocalProject: unknown, rawKey: unknown): TeamsView {
+    const local = typeof rawLocalProject === "string" ? rawLocalProject.slice(0, 200) : "";
+    if (!local) throw new Error("Unknown project.");
+    if (typeof rawKey === "string" && rawKey) this.focus.set(local, rawKey.slice(0, 40));
+    else this.focus.delete(local);
+    return this.changed();
+  }
+
+  // Areas: a note, hand-off, status or "needs help" change by an editor. "stale": someone changed the area first.
+  async updateAreaNotes(rawProject: unknown, rawKey: unknown, rawVersion: unknown, rawPatch: unknown): Promise<{ status: "updated" | "stale" | "not_found"; view: TeamsView }> {
+    const id = this.uuid(rawProject, "shared project");
+    if (typeof rawKey !== "string" || typeof rawVersion !== "number") throw new Error("Unknown area.");
+    let status: "updated" | "stale" | "not_found";
+    try {
+      status = (await new AreasClient((fn, args) => this.call((api, token) => api.rpc(token, fn, args))).notes(id, { key: rawKey, version: rawVersion }, (rawPatch ?? {}) as NotesPatch)).status;
+    } catch (error) {
+      throw new Error(areaErrorText(error), { cause: error });
+    }
+    await this.refreshBriefs(id);
+    return { status, view: this.view() };
   }
 
   currentUserId(): string | null {

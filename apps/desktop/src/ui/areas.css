@@ -1,0 +1,18 @@
+/* Areas list in the Team Bridge. Every mark has a shape and words, never only a colour. */
+.areas-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.area-row{border:1px solid var(--line,rgba(127,127,127,.3));border-radius:8px;padding:8px 10px}
+.area-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.area-name{font-weight:600}
+.area-purpose,.area-status{opacity:.75;font-size:.9em}
+.area-marks{display:flex;gap:10px;flex-wrap:wrap;margin-top:4px;font-size:.9em}
+.area-mark{display:inline-flex;align-items:center;gap:6px}
+.area-mark i{display:inline-block;width:10px;height:10px;flex:none}
+.area-mark.is-working i{border-radius:50%;background:light-dark(#2f9a55,#5fcf8a)}
+.area-mark.is-planned i{border-radius:50%;border:2px solid light-dark(#2f9a55,#5fcf8a);box-sizing:border-box}
+.area-mark.is-free i{border-radius:50%;border:1px dashed currentColor;box-sizing:border-box;opacity:.6}
+.area-mark.is-help i{background:light-dark(#c25b4a,#e48b7c);transform:rotate(45deg)}
+.area-mark.is-ownerless i{background:light-dark(#d29a2a,#e6b955);clip-path:polygon(50% 0,100% 100%,0 100%)}
+.area-actions{margin-left:auto;display:flex;gap:6px}
+.area-editor{display:grid;gap:6px;margin-top:8px}
+.area-editor textarea,.area-editor input[type=text]{width:100%;box-sizing:border-box}
+.area-decisions{list-style:none;margin:0;padding:0;display:grid;gap:4px}

@@ -671,6 +671,15 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     guard(event);
     return service.createWorkspaceProject(input);
   });
+  // Areas: notes and focus. The structure (create, rename, remove) is saved when the owner approves a proposal.
+  ipcMain.handle("teams:area-notes", (event, sharedProjectId: unknown, key: unknown, version: unknown, patch: unknown) => {
+    guard(event);
+    return service.updateAreaNotes(sharedProjectId, key, version, patch);
+  });
+  ipcMain.handle("teams:area-focus", (event, localProjectId: unknown, key: unknown) => {
+    guard(event);
+    return service.setAreaFocus(localProjectId, key);
+  });
   ipcMain.handle("teams:workspace-admin", (event, sharedProjectId: unknown, userId: unknown, allowed: unknown) => {
     guard(event);
     return service.setWorkspaceAdmin(sharedProjectId, userId, allowed);

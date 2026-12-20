@@ -1,0 +1,94 @@
+import React, { useState } from 'react';
+import { STATUS_LABELS, areaRows, canEditNotes, draftOf, notesPatch } from './areas-ui.mjs';
+
+// One mark: a shape and words, with the details on hover and for assistive technology.
+function Marks({ marks }) {
+  return (
+    <div className="area-marks">
+      {marks.map((m) => <span key={m.kind} className={`area-mark is-${m.kind}`} title={m.title} tabIndex={0}><i aria-hidden="true"/><span>{m.text}</span></span>)}
+    </div>
+  );
+}
+
+// Notes an editor keeps for the whole team: status, "needs help", the hand-off and the interface the area offers.
+// Everything here is visible to everyone in the project, so it says so.
+function Editor({ record, project, onView, notify }) {
+  const [draft, setDraft] = useState(() => draftOf(record));
+  const [decision, setDecision] = useState('');
+  const [busy, setBusy] = useState(false);
+  const send = async (patch) => {
+    if (!patch) return;
+    setBusy(true);
+    try {
+      const r = await window.orqestra.teams.areaNotes(project.id, record.key, record.version, patch);
+      if (r?.view) onView?.(r.view);
+      if (r?.status === 'stale') notify?.('Someone changed this area first. Your change was not saved; the latest version is shown.');
+      else if (r?.status === 'not_found') notify?.('This area no longer exists.');
+      else setDecision('');
+    } catch (error) {
+      notify?.(String(error?.message || error).replace(/^Error invoking remote method '[^']*': (Error: )?/, ''));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const set = (patch) => setDraft((d) => ({ ...d, ...patch }));
+  return (
+    <div className="area-editor">
+      <p className="team-muted">Everyone in this project can read these notes. Do not write passwords, keys or private details.</p>
+      <label>Status <select value={draft.status} onChange={(e) => set({ status: e.target.value })}>{Object.entries(STATUS_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+      <label><input type="checkbox" checked={draft.needsHelp} onChange={(e) => set({ needsHelp: e.target.checked })}/> Needs help</label>
+      {draft.needsHelp && <input type="text" maxLength={160} aria-label="What help is needed" placeholder="What help is needed?" value={draft.reason} onChange={(e) => set({ reason: e.target.value })}/>}
+      <label>Hand-off note{record.handoffByName ? ` (last by ${record.handoffByName})` : ''}<textarea rows={3} maxLength={1000} placeholder="Where things stand, so the next person can pick up." value={draft.handoff} onChange={(e) => set({ handoff: e.target.value })}/></label>
+      <label>What this area offers others<textarea rows={2} maxLength={600} placeholder="Optional. Teams that depend on this area are told when it changes." value={draft.interfaceText} onChange={(e) => set({ interfaceText: e.target.value })}/></label>
+      <button className="secondary-button" disabled={busy || !notesPatch(record, draft)} onClick={() => send(notesPatch(record, draft))}>Save notes</button>
+      <strong>Key decisions</strong>
+      <ul className="area-decisions">
+        {record.decisions.map((d) => <li key={d.id}>{d.text} <small>{d.by}</small> <button className="icon-button" aria-label={`Remove decision: ${d.text}`} disabled={busy} onClick={() => send({ removeDecision: d.id })}>×</button></li>)}
+      </ul>
+      <div className="area-actions"><input type="text" maxLength={300} aria-label="New decision" placeholder="Add a decision" value={decision} onChange={(e) => setDecision(e.target.value)}/><button className="secondary-button" disabled={busy || !decision.trim()} onClick={() => send({ addDecision: decision })}>Add</button></div>
+    </div>
+  );
+}
+
+// The Areas list in the Team Bridge. Dots are derived from runs, claims and reservations that already exist; they are a soft
+// signal and never block anything. "Focus here" only changes what this computer's Manager is told.
+export function AreasSection({ team, project, focus, onView, notify }) {
+  const { rows, whole, other } = areaRows(project);
+  const [open, setOpen] = useState(null);
+  if (!rows.length) return null;
+  const editable = canEditNotes(team);
+  const local = project.link?.localProjectId;
+  const setFocus = async (key) => {
+    try {
+      const v = await window.orqestra.teams.areaFocus(local, key);
+      if (v) onView?.(v);
+    } catch (error) {
+      notify?.(String(error?.message || error));
+    }
+  };
+  return (
+    <section aria-label="Areas">
+      <h3>Areas</h3>
+      <ul className="areas-list">
+        {rows.map(({ record, marks }) => (
+          <li key={record.key} className="area-row">
+            <div className="area-head">
+              <span className="area-name">{record.name}</span>
+              <span className="area-status">{STATUS_LABELS[record.status]}</span>
+              <div className="area-actions">
+                {local && <button className="secondary-button" aria-pressed={focus === record.key} onClick={() => setFocus(focus === record.key ? null : record.key)}>{focus === record.key ? 'Focused here' : 'Focus here'}</button>}
+                {editable && <button className="secondary-button" aria-expanded={open === record.key} onClick={() => setOpen(open === record.key ? null : record.key)}>Notes</button>}
+              </div>
+            </div>
+            {record.purpose && <div className="area-purpose">{record.purpose}</div>}
+            <Marks marks={marks}/>
+            {record.handoffText && open !== record.key && <div className="area-purpose">Hand-off: {record.handoffText}</div>}
+            {open === record.key && <Editor key={record.version} record={record} project={project} onView={onView} notify={notify}/>}
+          </li>
+        ))}
+        {whole && <li className="area-row"><span className="area-name">Whole project</span><Marks marks={whole.marks}/></li>}
+        {other && <li className="area-row"><span className="area-name">Other files</span><Marks marks={other.marks}/></li>}
+      </ul>
+    </section>
+  );
+}
