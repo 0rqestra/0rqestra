@@ -1,7 +1,8 @@
 # Share per område för Cloud-projekt: designdokument
 
-Status: **version 2, Edwins svar inlagda (avsnitt 11); väntar på att Edwin läser och skriver "godkänt" själv. Inte godkänt.** Ingen Share-kod är skriven. Bygget får inte börja förrän (1) Edwin skrivit "godkänt" och
-(2) PR [#245](https://github.com/SEASTICK/0rqestra/pull/245) till [#248](https://github.com/SEASTICK/0rqestra/pull/248) (Områden) är
+Status: **godkänt av Edwin (2026-12-20), tillsammans med GitHub-dokumentet `2026-12-20-share-github-design.md`.** Version 2 med Edwins svar (avsnitt 11).
+**Ändringar som hör till godkännandet:** de tre ändringarna i avsnitt 2 i GitHub-dokumentet gäller *här* och är inte infogade i texten nedan: (1) gränssnittet i avsnitt 6 får `receives`, `incoming(share)` och `failed?`, `ref?`, `commit?` i `ShareOutcome`; (2) `area_shares` i avsnitt 5 får valfria `transport`, `ref` och `commit`; (3) "Bring into my folder" i avsnitt 10 blir det delade applicera-steget. Läs avsnitt 6, 5 och 10 med dessa ändringar. Byggordningen står i `2026-12-20-share-build-order.md`.
+Ingen Share-kod är skriven. Bygget får inte börja förrän (1) Edwin sagt till, (2) PR [#245](https://github.com/SEASTICK/0rqestra/pull/245) till [#248](https://github.com/SEASTICK/0rqestra/pull/248) (Områden) är
 mergade i ordning; i dag är alla fyra öppna. Live-vyns migration (flyttad av Edwins uppdrag) ligger i PR [#249](https://github.com/SEASTICK/0rqestra/pull/249) och ska också mergas före Share-migrationen. Skrivet 2026-12-20 på branchen `claude/share-design` (bas `claude/areas-propose`).
 Inget är provkört: designen bygger på läst kod, och inget har körts, migrerats eller mätts. Inget i Supabase är rört eller läst.
 
