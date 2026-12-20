@@ -1,6 +1,6 @@
 # Share: skyddsnät för den som testar (designdokument)
 
-Status: **förslag, inte godkänt.** Ingen kod, ingen migration, inget körts eller lästs i Supabase. Bygget väntar tills Share (S1–S3, A1, G1–G3) är byggt och mergat. Skrivet 2026-12-20 på `claude/share-safety-design` (bas `main`).
+Status: **Edwin har godkänt standardsvaren på de sju frågorna (avsnitt 8, markerade [Beslut]).** Själva dokumentet är inte markerat godkänt; det gör Edwin. Ingen kod, ingen migration, inget körts eller lästs i Supabase. Bygget väntar tills Share (S1–S3, A1, G1–G3) är byggt och mergat. Skrivet 2026-12-20 på `claude/share-safety-design` (bas `main`).
 Etiketter som i Areas- och Share-dokumenten: **[Beslut]** Edwin har sagt det, **[Förslag]** mitt, **[Läst]** läst i kod eller dokument (fil angiven, inte körd), **[Antagande]** ej kontrollerat.
 Underlag: `2026-12-20-areas-design.md`, `…-share-cloud-design.md`, `…-share-github-design.md`, `…-share-build-order.md` (alla fyra ligger bara på grenarna `claude/areas-design` och `claude/share-github-design`, inte på `main`).
 
@@ -76,12 +76,18 @@ Inga modellanrop i något förslag. Den enda påverkan på token är **text i Ma
 
 Hur live-kopian fryses vid paus (fastlåst läsning, eller att synkmotorns hämtning stoppas, vilket är mer invasivt); uppgift→område-kopplingen; den slutliga listan inbyggda regler (stängd lista, inga jokertecken i sökvägar, som Areas Q5); engelska gränssnittstexter; tester med `packages/provider-fake` (inget i koden anropar `git`, `gh` eller en modell); mät signalerna; PR-uppdelningen ovan, en i taget.
 
-## 8. Frågor till Edwin
+## 8. Frågor och svar
 
-1. **Automatik (förslag 2):** spärr med varning och "Share anyway" (mitt förslag), eller en valfri inställning där appen delar själv när allt är verifierat? Det senare ändrar "Share är en knapp".
-2. **Vad pausen stoppar:** bara live-kopian och A1-meddelanden (mitt förslag), eller också den delade arbetsmappens automatiska synk (`architecture.md:582`)? Vilket flöde testar kollegorna från?
-3. **Kontrollens slag:** inbyggda regler + `typecheck`/`test` först; fri kommandorad (skriven av personen, bara i sandlåda) senare?
-4. **M-share:** lägga till `verified` och högst 5 uppgiftsnycklar i `area_shares` nu, innan S2 skrivs?
-5. **"Tell the sharer"** med en signal i första versionen, eller senare?
-6. **Ska andra se att jag pausat?** Mitt förslag: nej.
-7. **Släppa 5 och skjuta upp 6** som egna förslag?
+Svaren är Edwins (2026-12-20): han godkände mina standardsvar.
+
+| # | Fråga | Svar | Status |
+|---|---|---|---|
+| 1 | Automatik (förslag 2) | Spärr med varning och "Share anyway". Ingen automatisk delning; Share förblir en knapp. | [Beslut] |
+| 2 | Vad pausen stoppar | Live-kopian och A1-meddelanden. Den delade arbetsmappens synk rörs inte. | [Beslut] |
+| 3 | Kontrollens slag | Inbyggda regler och `typecheck`/`test` först; fri kommandorad senare. | [Beslut] |
+| 4 | M-share | `verified` och högst 5 uppgiftsnycklar läggs i `area_shares` redan i S2. | [Beslut] |
+| 5 | "Tell the sharer" | Senare, inte i första versionen. | [Beslut] |
+| 6 | Andra ser att jag pausat | Nej. | [Beslut] |
+| 7 | Förslag 5 och 6 | 5 släpps (finns i Areas §5.6), 6 skjuts upp. | [Beslut] |
+
+**Följd för bygget:** punkt 4 ändrar S2 i `…-share-build-order.md` (M-share får två kolumner till); det ska föras in där innan S2 skrivs. Inga nya öppna frågor.
