@@ -9,7 +9,7 @@
 --   key-like text, valid repository paths). 30 writes per person and minute, shared with the area functions (private.area_write_ok).
 -- * Every Share is announced as "area_shared" on the project's briefs topic with only the row's id, at most once per 5 s per project. A Share inside that window
 --   is found at the next read (this is stated in the design, not hidden).
--- Depends on 20261221090000_project_areas.sql. Not on the live view.
+-- Depends on 20261220180824_project_areas.sql. Not on the live view.
 
 -- Every name in a list is a relative project path that the sync engine would accept (private.is_syncable_path: spaces and non-English letters are fine; no "..", no
 -- absolute path, no backslash or colon, nothing under .git or similar, no keys or .env files), is at most 300 characters, and does not start with "~". The same
