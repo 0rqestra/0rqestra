@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { HOLD_MS, MAX_AUDIO_BYTES, createRecorder, formatElapsed, insertAtCursor, levelOf, micError, pickMimeType, releaseStops, transcribeRecording, transcriberFrom } from './voice-input.mjs';
+import { HOLD_MS, MAX_AUDIO_BYTES, MAX_WAV_SAMPLES, WAV_SAMPLE_RATE, audioBufferToWav, createRecorder, decodeBlobToWav, encodeWavPcm16, formatElapsed, insertAtCursor, levelOf, micError, pickMimeType, releaseStops, resampleMono16k, transcribeRecording, transcriberFrom } from './voice-input.mjs';
 
 // A fake microphone: no real audio device is ever opened in these tests.
 function fakeMic({ fail = null } = {}) {
@@ -138,6 +138,74 @@ describe('transcribing', () => {
 
   it('says no speech was heard when the text is empty', async () => {
     await expect(transcribeRecording(async () => ({ text: '   ' }), recording())).rejects.toMatchObject({ code: 'empty', retry: false });
+  });
+
+  it('produces canonical 16 kHz mono 16-bit PCM WAV under 4 MB for up to two minutes', async () => {
+    // 2 minutes at 16 kHz mono 16-bit PCM = 3,840,044 bytes (< 4 MB), exact RIFF/WAVE fmt+data layout.
+    const twoMin = encodeWavPcm16(new Int16Array(MAX_WAV_SAMPLES + 5000), WAV_SAMPLE_RATE);
+    expect(twoMin.byteLength).toBe(44 + MAX_WAV_SAMPLES * 2);
+    expect(twoMin.byteLength).toBeLessThan(MAX_AUDIO_BYTES);
+    const view = new DataView(twoMin.buffer, twoMin.byteOffset, twoMin.byteLength);
+    expect(String.fromCharCode(...twoMin.subarray(0, 4))).toBe('RIFF');
+    expect(view.getUint32(4, true)).toBe(twoMin.byteLength - 8);
+    expect(String.fromCharCode(...twoMin.subarray(8, 16))).toBe('WAVEfmt ');
+    expect(view.getUint32(16, true)).toBe(16);
+    expect(view.getUint16(20, true)).toBe(1);
+    expect(view.getUint16(22, true)).toBe(1);
+    expect(view.getUint32(24, true)).toBe(16_000);
+    expect(view.getUint32(28, true)).toBe(32_000);
+    expect(view.getUint16(32, true)).toBe(2);
+    expect(view.getUint16(34, true)).toBe(16);
+    expect(String.fromCharCode(...twoMin.subarray(36, 40))).toBe('data');
+    expect(view.getUint32(40, true)).toBe(MAX_WAV_SAMPLES * 2);
+
+    // Stereo 48 kHz AudioBuffer downmixes and resamples to 16 kHz mono WAV via decodeBlobToWav, cached across retries.
+    let decodes = 0;
+    class DecodeAudioCtx {
+      async decodeAudioData() {
+        decodes += 1;
+        const left = new Float32Array(48_000).fill(0.5);
+        const right = new Float32Array(48_000).fill(-0.5);
+        return { sampleRate: 48_000, numberOfChannels: 2, getChannelData: (c) => (c === 0 ? left : right) };
+      }
+      close() { return Promise.resolve(); }
+    }
+    const rec = recording('webm-bytes', 1000);
+    const sent = [];
+    let failOnce = true;
+    const decodeAudio = (blob) => decodeBlobToWav(blob, DecodeAudioCtx);
+    await expect(transcribeRecording(async (req) => { sent.push(req); if (failOnce) { failOnce = false; throw new Error('offline'); } return 'ok'; }, rec, { decodeAudio })).rejects.toMatchObject({ code: 'transcribe', retry: true });
+    expect(await transcribeRecording(async (req) => { sent.push(req); return 'ok'; }, rec, { decodeAudio })).toBe('ok');
+    expect(decodes).toBe(1);
+    expect(sent[0].mimeType).toBe('audio/wav');
+    expect(sent[0].audio.byteLength).toBe(44 + 16_000 * 2);
+    expect(resampleMono16k([new Float32Array(8000).fill(0.25)], 8000)).toHaveLength(16_000);
+    expect(audioBufferToWav({ sampleRate: 48_000, numberOfChannels: 0, getChannelData: () => new Float32Array(0) })).toHaveLength(0);
+  });
+
+  it('captures canonical audio/wav directly when AudioContext provides a script processor', async () => {
+    const mic = fakeMic();
+    let handler = null;
+    class LivePcmAudioContext extends mic.FakeAudioContext {
+      constructor() { super(); this.sampleRate = 48_000; this.destination = {}; }
+      createGain() { return { gain: { value: 1 }, connect() {}, disconnect() {} }; }
+      createScriptProcessor() {
+        return {
+          set onaudioprocess(fn) { handler = fn; },
+          get onaudioprocess() { return handler; },
+          connect() {},
+          disconnect() {},
+        };
+      }
+    }
+    let t = 1000;
+    const rec = createRecorder({ mediaDevices: mic.mediaDevices, MediaRecorderImpl: mic.FakeRecorder, AudioContextImpl: LivePcmAudioContext, now: () => t });
+    await rec.start();
+    handler({ inputBuffer: { getChannelData: () => new Float32Array(4800).fill(0.4) } });
+    t = 2200;
+    const out = await rec.stop();
+    expect(out.mimeType).toBe('audio/wav');
+    expect(out.blob.size).toBe(44 + 1600 * 2);
   });
 });
 

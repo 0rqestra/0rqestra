@@ -3,7 +3,7 @@
 // a button to cancel (Esc also cancels). The text then goes into the message box at the cursor, to be edited
 // before sending. Hidden while the app offers no transcriber (voice-input.mjs).
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { MAX_RECORDING_MS, createRecorder, formatElapsed, releaseStops, speechReady, systemAccessError, transcribeRecording, transcriberFrom } from './voice-input.mjs';
+import { MAX_RECORDING_MS, createRecorder, decodeBlobToWav, formatElapsed, releaseStops, speechReady, systemAccessError, transcribeRecording, transcriberFrom } from './voice-input.mjs';
 import { isDictateShortcut, shortcutLabel } from './shortcuts.mjs';
 
 const BARS = 12;
@@ -24,7 +24,7 @@ export function VoiceInput(props) {
     check();
     window.addEventListener('focus', check);
     return () => { live = false; window.removeEventListener('focus', check); };
-  }, [api, transcribe]);
+  }, [api, transcribe, props.watch]);
   return transcribe && ready ? <VoiceRecorder {...props} transcribe={transcribe}/> : null;
 }
 
@@ -46,8 +46,9 @@ function VoiceRecorder({ transcribe, onText, disabled }) {
   const send = useCallback(async (recording) => {
     const mine = ++attempt.current;
     setPhase('transcribing');
+    const AudioCtx = typeof window === 'undefined' ? null : (window.AudioContext || window.webkitAudioContext);
     try {
-      const text = await transcribeRecording(transcribe, recording);
+      const text = await transcribeRecording(transcribe, recording, { decodeAudio: AudioCtx ? (blob) => decodeBlobToWav(blob, AudioCtx) : null });
       if (mine !== attempt.current) return;
       lastRecording.current = null;
       setPhase('idle');
@@ -68,7 +69,7 @@ function VoiceRecorder({ transcribe, onText, disabled }) {
     const rec = createRecorder({
       mediaDevices: navigator.mediaDevices,
       MediaRecorderImpl: window.MediaRecorder,
-      AudioContextImpl: window.AudioContext,
+      AudioContextImpl: window.AudioContext || window.webkitAudioContext,
       checkAccess: () => systemAccessError(window.orqestra, navigator.platform || navigator.userAgent),
     });
     try {
@@ -131,6 +132,7 @@ function VoiceRecorder({ transcribe, onText, disabled }) {
         else if (phaseRef.current === 'recording') void stop();
       } else if (e.key === 'Escape' && ['starting', 'recording', 'transcribing'].includes(phaseRef.current)) {
         e.preventDefault();
+        e.stopPropagation();
         cancel();
       }
     };
