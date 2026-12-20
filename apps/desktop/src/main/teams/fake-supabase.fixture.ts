@@ -27,6 +27,7 @@ export class FakeSupabase {
   projects: { id: string; team_id: string; name: string; repo_owner: string | null; repo_name: string | null; repo_key: string | null }[] = [];
   briefs: { id: string; project_id: string; run_id: string; title: string; status: string; author_id: string; author_name: string; branch: string | null; paths: string[]; updated_at: string; seq: number; outcome: string | null; finished_at: string | null }[] = [];
   reads = new Map<string, number>();
+  areas: Record<string, unknown>[] = [];
   registry: { id: string; project_id: string; run_id: string; task_id: string; owner_id: string; owner_name: string | null; title: string; status: string; paths: string[]; areas: string[]; updated_at: string; expires_at: string }[] = [];
   reservations: { id: string; project_id: string; run_id: string; reserved_by: string; reserved_by_name: string; summary: string; branch: string | null; paths: string[]; expires_at: string }[] = [];
   now = Date.now();
@@ -556,6 +557,10 @@ export class FakeSupabase {
         if (b) this.reads.set(`${me}:${b.id}`, Math.max(this.reads.get(`${me}:${b.id}`) ?? 0, Math.min(i.seq, b.seq)));
       }
       return reply(200, 1);
+    }
+    // Areas: the catalogue of named areas (members read).
+    if (init.method === "GET" && u.pathname === "/rest/v1/project_areas") {
+      return reply(200, this.areas.filter((a) => this.projects.some((p) => p.id === a.project_id && isMember(p.team_id))));
     }
     // Live Sync phase 3: the shared task register (members read; open entries only).
     if (init.method === "GET" && u.pathname === "/rest/v1/task_registry") {

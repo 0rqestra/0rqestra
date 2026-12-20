@@ -425,6 +425,26 @@ describe("Teams, phase 5", () => {
   });
 });
 
+describe("areas in the view", () => {
+  it("reads a project's areas and derives dots from its reservations; a server without areas shows none", async () => {
+    const server = new FakeSupabase();
+    const a = computer("areas", server);
+    await signIn(a.service, "a@example.test");
+    const teamId = (await a.service.createTeam("T")).teams[0]!.id;
+    const pick = await a.service.inspectFolder(checkout(`pa-${crypto.randomUUID().slice(0, 6)}`, { origin: `https://github.com/seastick/pa-${crypto.randomUUID().slice(0, 6)}.git` }));
+    const project = (await a.service.registerProject({ teamId, selectionId: pick.id, localProjectId: "la", name: "P" })).teams[0]!.projects[0]!;
+    expect(project.areas ?? []).toEqual([]);
+    expect(project.areaDots).toBeUndefined();
+    server.areas.push({ project_id: project.id, key: "auth", name: "Sign-in", folders: ["src/auth/"], position: 1, version: 1 });
+    server.areas.push({ project_id: crypto.randomUUID(), key: "elsewhere", name: "Elsewhere", folders: ["x/"], version: 1 });
+    server.reservations.push({ id: "r1", project_id: project.id, run_id: "plan-1", reserved_by: "philip", reserved_by_name: "philip", summary: "Rework sign-in", branch: null, paths: ["src/auth/login.ts"], expires_at: new Date(server.now + 120_000).toISOString() });
+    await a.service.refreshBriefs(project.id);
+    const shown = a.service.view().teams[0]!.projects[0]!;
+    expect(shown.areas?.map((x) => x.key)).toEqual(["auth"]);
+    expect(shown.areaDots?.areas[0]).toMatchObject({ key: "auth", working: [{ userId: "philip", name: "philip", titles: ["Rework sign-in"] }] });
+  });
+});
+
 describe("Orqestra account", () => {
   it("creates an account with a unique username, and signing in never creates one", async () => {
     const server = new FakeSupabase();
