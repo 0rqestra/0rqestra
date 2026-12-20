@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { ApplyIncoming } from './ApplyIncoming.jsx';
+import { canBringIn } from './apply-ui.mjs';
 import { SOURCE_TEXT, STATUS_LABELS, approvable, areaRows, canEditNotes, canSplit, draftOf, notesPatch, removeArea, renameArea } from './areas-ui.mjs';
 
 // One mark: a shape and words, with the details on hover and for assistive technology.
@@ -100,6 +102,7 @@ export function AreasSection({ team, project, focus, manager, onView, notify }) 
   const { rows, whole, other } = areaRows(project);
   const [open, setOpen] = useState(null);
   const [suggesting, setSuggesting] = useState(false);
+  const [bringing, setBringing] = useState(null);
   const split = canSplit(team, project) && Boolean(project.link?.localProjectId);
   if (!rows.length && !split) return null;
   const editable = canEditNotes(team);
@@ -118,6 +121,7 @@ export function AreasSection({ team, project, focus, manager, onView, notify }) 
       {split && !suggesting && <button className="secondary-button" onClick={() => setSuggesting(true)}>{rows.length ? 'Suggest a new split' : 'Suggest areas'}</button>}
       {suggesting && <Suggest project={project} manager={manager} onView={onView} notify={notify} onClose={() => setSuggesting(false)}/>}
       {!rows.length && !suggesting && <p className="team-muted">Areas split a project into parts, so teammates can see what is free. They are optional.</p>}
+      {bringing && <ApplyIncoming project={project} area={bringing} notify={notify} onClose={() => setBringing(null)}/>}
       <ul className="areas-list">
         {rows.map(({ record, marks }) => (
           <li key={record.key} className="area-row">
@@ -126,6 +130,7 @@ export function AreasSection({ team, project, focus, manager, onView, notify }) 
               <span className="area-status">{STATUS_LABELS[record.status]}</span>
               <div className="area-actions">
                 {local && <button className="secondary-button" aria-pressed={focus === record.key} onClick={() => setFocus(focus === record.key ? null : record.key)}>{focus === record.key ? 'Focused here' : 'Focus here'}</button>}
+                {canBringIn(project, record) && <button className="secondary-button" onClick={() => setBringing(record)}>Bring into my folder</button>}
                 {editable && <button className="secondary-button" aria-expanded={open === record.key} onClick={() => setOpen(open === record.key ? null : record.key)}>Notes</button>}
               </div>
             </div>
