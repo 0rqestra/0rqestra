@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildInviteLink, inviteLinkBase, parseInviteLink } from "./invite-link";
+import { buildInviteLink, inviteLinkBase, parseInviteLink, writeInviteToClipboard } from "./invite-link";
 
 describe("invite links", () => {
   it("keeps the code after # so it never reaches a server log", () => {
@@ -24,5 +24,33 @@ describe("invite links", () => {
     expect(parseInviteLink("https://web.example.org/app/")).toBeNull();
     expect(parseInviteLink("hello")).toBeNull();
     expect(parseInviteLink(undefined)).toBeNull();
+  });
+
+  it("reports true only when the browser or OS clipboard actually accepted the text", async () => {
+    const written: string[] = [];
+    expect(await writeInviteToClipboard("invite-text", {
+      webOrigin: "https://web.example.org",
+      browserWriteText: async (v) => { written.push(`web:${v}`); },
+      osWriteText: (v) => { written.push(`os:${v}`); },
+    })).toBe(true);
+    expect(written).toEqual(["web:invite-text"]);
+
+    expect(await writeInviteToClipboard("invite-text", {
+      webOrigin: "https://web.example.org",
+      browserWriteText: async () => { throw new Error("NotAllowedError"); },
+      osWriteText: (v) => { written.push(`os:${v}`); },
+    })).toBe(false);
+
+    expect(await writeInviteToClipboard("invite-text", {
+      webOrigin: "https://web.example.org",
+      browserWriteText: null,
+      osWriteText: (v) => { written.push(`os:${v}`); },
+    })).toBe(false);
+
+    expect(await writeInviteToClipboard("desktop-text", {
+      webOrigin: null,
+      osWriteText: (v) => { written.push(`os:${v}`); },
+    })).toBe(true);
+    expect(written).toEqual(["web:invite-text", "os:desktop-text"]);
   });
 });

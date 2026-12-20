@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { inviteLinkLine, linkOptions, LINK_USES, ago, briefsNotice, workLogLostNotice, unsyncedBriefs, bridgeLayout, bridgeSummary, displayName, errorText, inviteLine, linkedTeamProject, memberStatus, linkLine, localName, projectChoices, repoName, selectionMatches, signInTitle, friendGroups, incomingTeamInvites, invitableFriends, outgoingTeamInvites, waitingCount, friendLabel, candidateState, sendOutcomeText, togetherChoices, projectInvitesWith, incomingProjectInvites, projectsTogether, togetherStatus, bridgeBackend, checklistProgress, checklistItems, checklistRunState, planPrompt, claimText, initialsOf, friendsTabCounts, friendsLayout, friendStatus, shareOptions, visibleFriends, togglePin, lastActiveText, unreadItems, notesWith, unreadNotesFrom } from './teams-ui.mjs';
+import { copyInviteNow, inviteCopyStatus, inviteCopyTarget, inviteLinkLine, linkOptions, LINK_USES, ago, briefsNotice, workLogLostNotice, unsyncedBriefs, bridgeLayout, bridgeSummary, displayName, errorText, inviteLine, linkedTeamProject, memberStatus, linkLine, localName, projectChoices, repoName, selectionMatches, signInTitle, friendGroups, incomingTeamInvites, invitableFriends, outgoingTeamInvites, waitingCount, friendLabel, candidateState, sendOutcomeText, togetherChoices, projectInvitesWith, incomingProjectInvites, projectsTogether, togetherStatus, bridgeBackend, checklistProgress, checklistItems, checklistRunState, planPrompt, claimText, initialsOf, friendsTabCounts, friendsLayout, friendStatus, shareOptions, visibleFriends, togglePin, lastActiveText, unreadItems, notesWith, unreadNotesFrom } from './teams-ui.mjs';
 
 describe('Teams page text', () => {
   it('says whether this computer has a linked checkout', () => {
@@ -498,5 +498,36 @@ describe('invite links in Add a teammate', () => {
     expect(linkOptions(view(team({ invites })), 'local-1').active.map((i) => i.id)).toEqual(['a']);
     expect(inviteLinkLine(invites[0], 'en-GB')).toMatch(/^1 of 3 used, until /);
     expect(LINK_USES).toEqual([1, 2, 3, 5, 10]);
+  });
+
+  it('shows the created link or code and confirms copying only when clipboard access succeeded', async () => {
+    const linkInvite = { id: 'inv-1', link: 'https://web.example.org/app/#join=SYNTHETIC', code: null, maxUses: 3 };
+    const codeInvite = { id: 'inv-2', link: null, code: 'ABCDEF-123456-ABCDEF-123456', maxUses: 1 };
+    expect(inviteCopyTarget(linkInvite)).toEqual({ id: 'inv-1', kind: 'link', label: 'Invite link', value: linkInvite.link, maxUses: 3 });
+    expect(inviteCopyTarget(codeInvite)).toEqual({ id: 'inv-2', kind: 'code', label: 'Invite code', value: codeInvite.code, maxUses: 1 });
+    expect(inviteCopyTarget(null)).toBeNull();
+
+    const calls = [];
+    expect(await copyInviteNow({ copyInvite: async (id) => { calls.push(id); return false; } }, 'inv-1')).toBe(false);
+    expect(await copyInviteNow({ copyInvite: async (id) => { calls.push(id); throw new Error('NotAllowedError'); } }, 'inv-1')).toBe(false);
+    expect(await copyInviteNow({ copyInvite: async (id) => { calls.push(id); return true; } }, 'inv-1')).toBe(true);
+    expect(calls).toEqual(['inv-1', 'inv-1', 'inv-1']);
+
+    const deniedOnCreate = inviteCopyStatus(linkInvite, false);
+    expect(deniedOnCreate.tone).toBe('info');
+    expect(deniedOnCreate.text).not.toMatch(/copied/i);
+    expect(deniedOnCreate.text).not.toContain('SYNTHETIC');
+    expect(deniedOnCreate.text).toMatch(/automatic copy was blocked.*3 people/);
+
+    const deniedOnRetry = inviteCopyStatus(linkInvite, false, { retry: true });
+    expect(deniedOnRetry.tone).toBe('error');
+    expect(deniedOnRetry.text).not.toMatch(/copied/i);
+    expect(deniedOnRetry.text).not.toContain('SYNTHETIC');
+
+    const okLink = inviteCopyStatus(linkInvite, true, { retry: true });
+    expect(okLink).toEqual({ tone: 'ok', text: 'Invite link copied. It works for 3 people for 72 hours.' });
+
+    const okCode = inviteCopyStatus(codeInvite, true);
+    expect(okCode).toEqual({ tone: 'ok', text: 'Invite code copied. It works for one person for 72 hours. Send them the code: they choose “Join with an invite link” and enter it.' });
   });
 });

@@ -1826,7 +1826,7 @@ export class TeamsService {
     const link = buildInviteLink(this.deps.inviteBase?.() ?? null, row.code);
     const invite: CreatedInvite = {
       id: row.invitation_id, teamId: this.teams.find((t) => t.projects.some((p) => p.id === projectId))?.id ?? "", teamName, email: "", code: row.code, expiresAt: row.expires_at, link, maxUses: row.max_uses,
-      shareText: `${link ? `Join my project on Orqestra: ${link}\n\nOpen it in a browser, create an account or sign in, and you are in.` : `Join my project on Orqestra with this invite code: ${row.code}\n\nIn Orqestra choose "Join with an invite code" and enter it.`}\nIt works for ${row.max_uses === 1 ? "one person" : `${row.max_uses} people`} until ${new Date(row.expires_at).toUTCString()}.`,
+      shareText: `${link ? `Join my project on Orqestra: ${link}\n\nOpen it in a browser, create an account or sign in, and you are in.` : `Join my project on Orqestra with this invite code: ${row.code}\n\nIn Orqestra choose "Join with an invite link" and enter it.`}\nIt works for ${row.max_uses === 1 ? "one person" : `${row.max_uses} people`} until ${new Date(row.expires_at).toUTCString()}.`,
     };
     this.createdInvites.set(invite.id, invite);
     await this.load();

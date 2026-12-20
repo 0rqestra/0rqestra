@@ -26,3 +26,30 @@ export function parseInviteLink(raw: unknown): string | null {
   const found = CODE.exec(hash ? decodeURIComponent(hash) : text);
   return found ? found[0].toUpperCase() : null;
 }
+
+// Copies invite text cleanly in both the desktop main process (OS clipboard) and the browser (async Clipboard API,
+// which rejects when clipboard permission or user activation is missing). Never logs the text or code.
+export async function writeInviteToClipboard(
+  text: string,
+  deps: {
+    webOrigin?: string | null;
+    browserWriteText?: ((value: string) => Promise<void>) | null;
+    osWriteText: (value: string) => void;
+  },
+): Promise<boolean> {
+  if (deps.webOrigin) {
+    if (typeof deps.browserWriteText !== "function") return false;
+    try {
+      await deps.browserWriteText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  try {
+    deps.osWriteText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}

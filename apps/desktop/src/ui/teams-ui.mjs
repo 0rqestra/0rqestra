@@ -578,6 +578,41 @@ export function inviteLinkLine(invite, locale = 'en-GB') {
   return `${invite.uses} of ${invite.maxUses} used, until ${until}`;
 }
 
+// The link or fallback 24-character code shown in a read-only field so the owner can always copy it by hand or retry Copy.
+export function inviteCopyTarget(invite) {
+  if (!invite || typeof invite !== 'object') return null;
+  const maxUses = Number.isInteger(invite.maxUses) && invite.maxUses > 0 ? invite.maxUses : 1;
+  if (typeof invite.link === 'string' && invite.link) return { id: invite.id, kind: 'link', label: 'Invite link', value: invite.link, maxUses };
+  if (typeof invite.code === 'string' && invite.code) return { id: invite.id, kind: 'code', label: 'Invite code', value: invite.code, maxUses };
+  return null;
+}
+
+// Attempts to copy an existing invite without creating a new one; returns true only when clipboard write was confirmed.
+export async function copyInviteNow(api, inviteId) {
+  if (!api?.copyInvite || typeof inviteId !== 'string' || !inviteId) return false;
+  try {
+    return (await api.copyInvite(inviteId)) === true;
+  } catch {
+    return false;
+  }
+}
+
+// Status banner for invite link/code creation and retry copy: never claims "copied" unless clipboard write succeeded,
+// and never includes the secret link or code in status or error messages.
+export function inviteCopyStatus(invite, copied, { retry = false } = {}) {
+  const target = inviteCopyTarget(invite);
+  const noun = target?.kind === 'code' ? 'Invite code' : 'Invite link';
+  const people = (target?.maxUses || 1) === 1 ? 'one person' : `${target.maxUses} people`;
+  const hint = target?.kind === 'code' ? ' Send them the code: they choose “Join with an invite link” and enter it.' : '';
+  if (copied) {
+    return { tone: 'ok', text: `${noun} copied. It works for ${people} for 72 hours.${hint}` };
+  }
+  if (retry) {
+    return { tone: 'error', text: `Clipboard access was blocked. Select and copy the ${noun.toLowerCase()} from the field above.${hint}` };
+  }
+  return { tone: 'info', text: `${noun} ready — automatic copy was blocked. Press Copy or copy it from the field above. It works for ${people} for 72 hours.${hint}` };
+}
+
 // ---- Friends list: search, Online filter, pins, unread, notes ----------------------------------
 
 // Friends matching the search (username or display name), optionally only those with a live session,

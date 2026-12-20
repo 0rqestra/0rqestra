@@ -4,7 +4,7 @@ import { askConfirm } from './Confirm.jsx';
 // folder and Git branch stay on their own computer.
 import React, { useEffect, useState } from 'react';
 import { Pic } from './Avatars.jsx';
-import { LINK_USES, displayName, errorText, friendLabel, friendStatus, initialsOf, inviteLinkLine, linkOptions, repoName, shareOptions } from './teams-ui.mjs';
+import { LINK_USES, copyInviteNow, displayName, errorText, friendLabel, friendStatus, initialsOf, inviteCopyStatus, inviteCopyTarget, inviteLinkLine, linkOptions, repoName, shareOptions } from './teams-ui.mjs';
 
 const ROLE_LABEL = { owner: 'Owner', member: 'Editor', viewer: 'Viewer' };
 
@@ -22,6 +22,8 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose, onF
   const [name, setName] = useState(project.name);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState(null);
+  const [created, setCreated] = useState(null);
+  useEffect(() => { setCreated(null); }, [project.id]);
   // The project's own git folder gives the repository, so no folder has to be chosen.
   useEffect(() => {
     if (options?.linked || !api?.projectCheckout) return;
@@ -59,13 +61,26 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose, onF
   // An invite link: for someone who has no account yet, or is not a friend yet. Shares the project first if it is not shared.
   const links = linkOptions(view, project.id);
   const [uses, setUses] = useState(1);
+  const createdState = created && linked?.team?.invites?.find((i) => i.id === created.id)?.state;
+  const activeCreated = created && (!createdState || createdState === 'pending') ? created : null;
+  const copyTarget = inviteCopyTarget(activeCreated);
   const makeLink = () => run(async () => {
     const r = await api.createInviteLink({ localProjectId: project.id, name: name.trim() || project.name, maxUses: uses });
     onView(r.view);
-    await api.copyInvite(r.invite.id);
-    setMessage({ tone: 'ok', text: `${r.invite.link ? 'Invite link' : 'Invite code'} copied. It works for ${uses === 1 ? 'one person' : `${uses} people`} for 72 hours.${r.invite.link ? '' : ' Send them the code: they choose “Join with an invite code”.'}` });
+    setCreated(r.invite);
+    const copied = await copyInviteNow(api, r.invite.id);
+    setMessage(inviteCopyStatus(r.invite, copied));
   });
-  const withdraw = (id) => run(async () => { onView(await api.revokeInvite(id)); setMessage({ tone: 'ok', text: 'That link no longer works.' }); });
+  const retryCopy = () => run(async () => {
+    if (!activeCreated) return;
+    const copied = await copyInviteNow(api, activeCreated.id);
+    setMessage(inviteCopyStatus(activeCreated, copied, { retry: true }));
+  });
+  const withdraw = (id) => run(async () => {
+    onView(await api.revokeInvite(id));
+    setCreated((cur) => (cur?.id === id ? null : cur));
+    setMessage({ tone: 'ok', text: 'That link no longer works.' });
+  });
   // Owner only: Editor or Viewer, hand over ownership, or take access away.
   const changeRole = (m, role) => run(async () => {
     const who = displayName(m.name);
@@ -143,6 +158,10 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose, onF
           <label className="fr-field">Works for<select value={uses} disabled={pending} onChange={(e) => setUses(Number(e.target.value))}>{LINK_USES.map((n) => <option key={n} value={n}>{n === 1 ? 'one person' : `${n} people`}</option>)}</select></label>
           <button type="button" className="fr-primary" disabled={pending} onClick={makeLink}>Copy invite link</button>
         </div>
+        {copyTarget && <div className="fr-add-form" aria-label="Created invite">
+          <label className="fr-field">{copyTarget.label}<input readOnly aria-label={copyTarget.label} value={copyTarget.value} onFocus={(e) => e.currentTarget.select()}/></label>
+          <button type="button" className="fr-secondary" disabled={pending} onClick={retryCopy}>Copy</button>
+        </div>}
         {links.active.length > 0 && <ul className="share-people" aria-label="Links that still work">{links.active.map((i) => <li key={i.id}><span className="share-name">Invite link</span><small>{inviteLinkLine(i)}</small><button type="button" className="fr-secondary" disabled={pending} onClick={() => withdraw(i.id)}>Withdraw</button></li>)}</ul>}
       </>}
     </section>}
