@@ -20,7 +20,7 @@ function setup(extra: Partial<CloudShareDeps> = {}) {
   const uploads: UploadResult[] = [];
   const deps: CloudShareDeps = {
     workDir: work, mirrorFiles: mirror, stateFile: state, unavailable: null, freeBytes: null,
-    upload: async () => { const r: UploadResult = { uploaded: fs.readdirSync(mirror, { recursive: true }).map(String).filter((f) => fs.statSync(path.join(mirror, f)).isFile()), conflicts: [], full: null }; uploads.push(r); return r; },
+    upload: async () => { const r: UploadResult = { uploaded: fs.readdirSync(mirror, { recursive: true }).map((f) => String(f).replace(/\\/g, "/")).filter((f) => fs.statSync(path.join(mirror, f)).isFile()), conflicts: [], full: null }; uploads.push(r); return r; },
     ...extra,
   };
   return { work, mirror, state, uploads, t: new CloudTransport(deps), deps };
@@ -141,6 +141,19 @@ describe("Share through the Cloud transport", () => {
     expect(o2.sent).toEqual(["a/1.txt"]);
     expect(o2.pending).toBe(true);
     expect(o2.clashes).toContain("a/2.txt");
+  });
+
+  it("reads Windows-style paths as the same files: a folder with backslashes, and an engine report with backslashes", async () => {
+    // The engine reports forward slashes; this fake reports what a Windows directory listing looks like, so the check does not depend on the system running it.
+    const s = setup({ upload: async () => ({ uploaded: ["characters\\hero.txt", "characters\\sprites\\a.png"], conflicts: [{ path: "characters\\clash.txt", reason: "both changed" }], full: null }) });
+    put(s.work, "characters/hero.txt"); put(s.work, "characters/sprites/a.png"); put(s.work, "map/level1.txt");
+    const plan = s.t.plan(["characters\\"]);
+    expect(plan.paths).toEqual(["characters/"]);
+    expect(plan.toSend.map((f) => f.path).sort()).toEqual(["characters/hero.txt", "characters/sprites/a.png"]);
+    const out = await s.t.send(plan);
+    expect(out.sent.sort()).toEqual(["characters/hero.txt", "characters/sprites/a.png"]);
+    expect(out.pending).toBe(false);
+    expect(out.clashes).toEqual(["characters/clash.txt"]);
   });
 
   it("is unavailable, with one line of why, when Cloud is not ready, the person only views, or the project has no folder here", () => {

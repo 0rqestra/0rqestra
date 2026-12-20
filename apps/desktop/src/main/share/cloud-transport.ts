@@ -23,6 +23,9 @@ export interface CloudShareDeps {
   upload: () => Promise<UploadResult>;
 }
 
+// Paths are repository paths with forward slashes everywhere in Share. A path that comes back with Windows separators (an engine report, a folder typed by hand)
+// is read as the same path, so it matches the same file on every system.
+const posix = (p: string) => p.replace(/\\/g, "/");
 const inside = (paths: string[]) => (rel: string) => paths.some((p) => pathsOverlap(rel, p));
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(n >= 10 * 1024 * 1024 ? 0 : 1)} MB`;
 
@@ -42,7 +45,8 @@ export class CloudTransport implements ShareTransport {
     return new LiveOutbox({ workDir: this.d.workDir!, mirrorFiles: this.d.mirrorFiles, stateFile: this.d.stateFile });
   }
 
-  plan(paths: string[]): SharePlan {
+  plan(rawPaths: string[]): SharePlan {
+    const paths = rawPaths.map(posix);
     const a = this.available();
     if (!a.ok) throw new Error(a.reason);
     if (!paths.length) throw new Error("This area has no folders yet, so there is nothing to share.");
@@ -69,8 +73,9 @@ export class CloudTransport implements ShareTransport {
     if (!r.copied.length && !r.removed.length) return { ...base, sent: [], clashes: r.clashes, pending: false };
     try {
       const u = await this.d.upload();
-      const sent = r.copied.filter((p) => u.uploaded.includes(p));
-      const clashes = [...new Set([...r.clashes, ...u.conflicts.map((c) => c.path)])];
+      const uploaded = new Set(u.uploaded.map(posix));
+      const sent = r.copied.filter((p) => uploaded.has(p));
+      const clashes = [...new Set([...r.clashes, ...u.conflicts.map((c) => posix(c.path))])];
       const pending = sent.length < r.copied.length;
       return { ...base, sent, clashes, pending, ...(u.full ? { failed: { kind: "blocked" as const, message: u.full } } : {}) };
     } catch (error) {
