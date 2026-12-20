@@ -140,13 +140,13 @@ try {
 
   await check("rollback twice removes everything; applying again restores the same schema", async () => {
     const before = await fingerprint();
-    const rollback = fs.readFileSync(path.join(root, "supabase/rollback/20261222090000_area_shares_rollback.sql"), "utf8");
+    const rollback = fs.readFileSync(path.join(root, "supabase/rollback/20261220180921_area_shares_rollback.sql"), "utf8");
     await psql(rollback);
     await psql(rollback);
     const left = await psql(`select to_regclass('public.area_shares'), to_regclass('private.area_share_signal_state'), (select count(*) from pg_proc where proname in ('record_area_share', 'announce_area_share'))`);
     assert(left === "||0", `left behind: ${left}`);
     assert((await psql(`select count(*) from public.project_areas`)) === "1", "areas damaged by the rollback");
-    await psql(fs.readFileSync(path.join(root, "supabase/migrations/20261222090000_area_shares.sql"), "utf8"));
+    await psql(fs.readFileSync(path.join(root, "supabase/migrations/20261220180921_area_shares.sql"), "utf8"));
     assert((await fingerprint()) === before, "schema differs after rollback and re-apply");
   });
 } finally {

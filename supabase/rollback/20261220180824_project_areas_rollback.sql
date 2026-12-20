@@ -1,4 +1,4 @@
--- Rollback of 20261221090000_project_areas.sql: removes everything Areas added. Every area, hand-off note, decision and
+-- Rollback of 20261220180824_project_areas.sql: removes everything Areas added. Every area, hand-off note, decision and
 -- interface note is deleted with the table; export them first if anyone wrote any. Files, tasks, reservations and the
 -- register are not touched. Run it by hand, only in a project the migration was applied to, with Philip's approval.
 -- It can be run twice, and the migration can be applied again afterwards.
@@ -14,6 +14,6 @@ drop table if exists private.area_write_counts;
 drop function if exists private.area_text(text, integer, boolean);
 do $$ begin
   if to_regclass('supabase_migrations.schema_migrations') is not null then
-    execute $q$delete from supabase_migrations.schema_migrations where version = '20261221090000'$q$;
+    execute $q$delete from supabase_migrations.schema_migrations where version = '20261220180824'$q$;
   end if;
 end $$;
