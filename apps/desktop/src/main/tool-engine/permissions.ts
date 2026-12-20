@@ -98,12 +98,15 @@ export type CommandRunner = (command: string, opts: { cwd: string; timeoutMs: nu
 // (`args`, no shell) for git and gh. The output is kept to its last OUTPUT_LIMIT characters.
 // Agents' commands never carry the person's GitHub sign-in (github/agent-guard.ts). The one exception is gh with
 // fixed read-only arguments (tools.ts: view a pull request, its checks, an issue).
-export const runCommand: CommandRunner = (command, opts) => collect(
-  opts.args
-    ? spawn(command, opts.args, { cwd: opts.cwd, env: command === "gh" ? commandEnv() : withoutGithubSignIn(commandEnv()), shell: false, windowsHide: true })
-    : spawn(command, { cwd: opts.cwd, env: withoutGithubSignIn(commandEnv()), shell: true, windowsHide: true }),
-  opts,
-);
+export const runCommand: CommandRunner = (command, opts) => {
+  if (opts.args) {
+    return collect(spawn(command, opts.args, { cwd: opts.cwd, env: command === "gh" ? commandEnv() : withoutGithubSignIn(commandEnv()), shell: false, windowsHide: true }), opts);
+  }
+  // On Linux and macOS the shell runs in its own process group, so stopping it also stops what it started (some shells
+  // fork instead of replacing themselves, and the command then keeps the output open). Windows uses taskkill /T.
+  const own = process.platform !== "win32";
+  return collect(spawn(command, { cwd: opts.cwd, env: withoutGithubSignIn(commandEnv()), shell: true, windowsHide: true, detached: own }), opts, own);
+};
 
 // One argument for /bin/sh, quoted so the shell reads it as it is.
 export const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -158,7 +161,8 @@ export function sandboxedRunner(sandbox: Sandbox): CommandRunner {
   };
 }
 
-function collect(child: ChildProcess, opts: { timeoutMs: number; signal: AbortSignal }): Promise<CommandResult> {
+// ownGroup: the child leads its own process group (spawned with detached), so the whole group is stopped.
+function collect(child: ChildProcess, opts: { timeoutMs: number; signal: AbortSignal }, ownGroup = false): Promise<CommandResult> {
   return new Promise((resolve) => {
   const started = Date.now();
   let out = "";
@@ -174,7 +178,9 @@ function collect(child: ChildProcess, opts: { timeoutMs: number; signal: AbortSi
     if (ended) return;
     ended = why;
     if (process.platform === "win32" && child.pid) spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
-    else child.kill("SIGKILL");
+    else {
+      try { if (ownGroup && child.pid) process.kill(-child.pid, "SIGKILL"); else child.kill("SIGKILL"); } catch { child.kill("SIGKILL"); }
+    }
   };
   const timer = setTimeout(() => kill(`Stopped after ${Math.round(opts.timeoutMs / 1000)} seconds.`), opts.timeoutMs);
   const onAbort = () => kill("Stopped: the run was stopped.");
