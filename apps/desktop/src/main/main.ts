@@ -58,6 +58,7 @@ import { registerAccessIpc } from "./access/access-ipc";
 import { registerFolderIpc } from "./folders/folders-ipc";
 import { accessService } from "./access/registry";
 import { readFlavor } from "./flavor";
+import { applyAppName } from "./app-name";
 import { customerAdapters } from "./providers/customer";
 import { adapterOf, isConnectionId, isToolId } from "./providers/types";
 import { askOnce } from "./teams/area-proposal";
@@ -142,6 +143,8 @@ app.on("web-contents-created", (_event, contents) => {
 
 // Orqestra Dev or the customer app Orqestra (flavor.ts).
 const FLAVOR = readFlavor(app.getAppPath());
+// Its name in the macOS menu and dialogs, with the data folders kept where they always were (app-name.ts).
+applyAppName(app, FLAVOR.name);
 // Agents' commands (the Tool Engine) run in a sandbox; the customer app runs none without one (tool-engine/isolation.ts).
 setCommandSandbox({ policy: FLAVOR.flavor === "commercial" ? "required" : "preferred", docker: () => findDocker() });
 
