@@ -24,6 +24,19 @@ export function joinFromAddress(href) {
   return /^#join=/.test(hash) ? parseJoin(hash) : null;
 }
 
+// First load and same-document navigation use the same path. undefined: unrelated hash; null: invalid invite.
+// Remove even a malformed invite fragment before persisting anything. Never redeem it here.
+export function takeJoinFromAddress(win, storage, now = Date.now()) {
+  try {
+    const url = new URL(win.location.href);
+    if (!url.hash.startsWith('#join=')) return undefined;
+    const code = joinFromAddress(url.href);
+    win.history.replaceState(win.history.state, '', url.pathname + url.search);
+    if (code) rememberJoin(storage, code, now); else forgetJoin(storage);
+    return code;
+  } catch { return undefined; }
+}
+
 export function rememberJoin(storage, code, now = Date.now()) {
   try { storage.setItem(PENDING_KEY, JSON.stringify({ code, at: now })); } catch { /* kept for this page only */ }
 }
@@ -52,7 +65,29 @@ export function joinError(message) {
 
 // The shared project that appeared in the account's teams after joining (null: none new).
 export function newSharedProject(before, after) {
+  if (after?.joinedProjectId) return (after.teams || []).flatMap(t => t.projects || []).find(p => p.id === after.joinedProjectId) || null;
   const known = new Set((before?.teams || []).flatMap((t) => (t.projects || []).map((p) => p.id)));
   for (const team of after?.teams || []) for (const p of team.projects || []) if (!known.has(p.id)) return { id: p.id, name: p.name };
   return null;
+}
+
+// Membership is already granted. Attach immediately, without checkout or waiting for account sync.
+export async function connectJoinedProject(view, { projects, web, link, adopt, open, current }) {
+  const project = (view?.teams || []).flatMap(t => t.projects || []).find(p => p.id === view.joinedProjectId);
+  if (!project || !current()) return;
+  const locals = projects();
+  const existing = locals.find(p => p.sharedProjectId === project.id) || locals.find(p => p.id === project.link?.localProjectId);
+  let localId = existing?.id || 'shared-' + project.id;
+  let linked = view;
+  if (!project.repo || web) linked = await link(project.id, localId);
+  if (!current()) return;
+  // Account sync may finish while the direct link is being saved. Reuse its project too.
+  const synced = projects().find(p => p.sharedProjectId === project.id);
+  if (synced && synced.id !== localId) {
+    localId = synced.id;
+    if (!project.repo || web) linked = await link(project.id, localId);
+  }
+  if (!current()) return;
+  adopt(linked || view, project.id, project.name, localId);
+  open(localId, project.name, linked || view);
 }

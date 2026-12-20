@@ -1,10 +1,79 @@
 import { describe, expect, it } from 'vitest';
-import { INVITED_TEXT, LINK_BROKEN, PENDING_KEY, PENDING_MS, forgetJoin, joinError, joinFromAddress, newSharedProject, parseJoin, pendingJoin, rememberJoin } from './join-link.mjs';
+import { INVITED_TEXT, LINK_BROKEN, PENDING_KEY, PENDING_MS, connectJoinedProject, forgetJoin, joinError, joinFromAddress, newSharedProject, parseJoin, pendingJoin, rememberJoin, takeJoinFromAddress } from './join-link.mjs';
 
 const CODE = '1A2B3C-4D5E6F-7A8B9C-0D1E2F';
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k), has: (k) => m.has(k) }; };
 
 describe('arriving from an invite link', () => {
+  it('connects only the accepted target, reuses an existing local project and supports web repository projects', async () => {
+    const calls = [];
+    const target = { id: 'target', name: 'Target', repo: { key: 'repo' } };
+    const view = { joinedProjectId: 'target', teams: [{ projects: [{ id: 'decoy' }, target] }] };
+    await connectJoinedProject(view, { projects: () => [{ id: 'already-synced', sharedProjectId: 'target' }], web: true,
+      link: async (...args) => { calls.push(['link', ...args]); return view; }, adopt: (...a) => calls.push(['adopt', ...a]),
+      open: (...a) => calls.push(['open', ...a]), current: () => true });
+    expect(calls[0]).toEqual(['link', 'target', 'already-synced']);
+    expect(calls[1].slice(0, 5)).toEqual(['adopt', view, 'target', 'Target', 'already-synced']);
+    expect(calls[2][1]).toBe('already-synced');
+  });
+
+  it('reuses delayed account sync and never opens an old confirmation after another invite arrives', async () => {
+    const view = { joinedProjectId: 'target', teams: [{ projects: [{ id: 'target', name: 'Target' }] }] };
+    let locals = [], current = true;
+    const links = [], opens = [];
+    await connectJoinedProject(view, { projects: () => locals, web: false,
+      link: async (sp, lid) => { links.push(lid); locals = [{ id: 'late-sync', sharedProjectId: sp }]; return view; },
+      adopt: () => {}, open: lid => opens.push(lid), current: () => current });
+    expect(links).toEqual(['shared-target', 'late-sync']);
+    expect(opens).toEqual(['late-sync']);
+    await connectJoinedProject(view, { projects: () => [], web: true,
+      link: async () => { current = false; return view; }, adopt: () => { throw new Error('stale adopt'); },
+      open: () => { throw new Error('stale open'); }, current: () => current });
+    expect(opens).toEqual(['late-sync']);
+  });
+
+  it('never guesses the target from an unrelated sync and never checks out a desktop repository', async () => {
+    const calls = [];
+    const opts = { projects: () => [], web: false, link: async () => { throw new Error('unexpected link'); },
+      adopt: (...a) => calls.push(a), open: () => {}, current: () => true };
+    await connectJoinedProject({ teams: [{ projects: [{ id: 'decoy' }] }] }, opts);
+    expect(calls).toEqual([]);
+    await connectJoinedProject({ joinedProjectId: 'target', teams: [{ projects: [{ id: 'target', repo: {} }] }] }, opts);
+    expect(calls[0][1]).toBe('target');
+  });
+  it('consumes first-load and same-document invite fragments without changing query or history state', () => {
+    const storage = memory();
+    let url = new URL(`https://web.example.org/app/?view=chat#join=${CODE}`);
+    const state = { keep: 'history state' };
+    const win = { get location() { return url; }, history: { state, replaceState: (s, title, next) => { expect(s).toBe(state); url = new URL(next, url); } } };
+    expect(takeJoinFromAddress(win, storage, 1000)).toBe(CODE);
+    expect(url.href).toBe('https://web.example.org/app/?view=chat');
+    expect(pendingJoin(storage, 1001)).toBe(CODE);
+    const second = 'AAAAAA-BBBBBB-CCCCCC-DDDDDD';
+    url.hash = `join=${second}`;
+    expect(takeJoinFromAddress(win, storage, 2000)).toBe(second);
+    expect(url.hash).toBe('');
+    expect(pendingJoin(storage, 2001)).toBe(second);
+  });
+
+  it('clears malformed invite fragments and stale pending codes but leaves unrelated fragments alone', () => {
+    const storage = memory();
+    rememberJoin(storage, CODE, 1000);
+    const changed = [];
+    const win = { location: new URL('https://web.example.org/app/#join=%E0%A4%A'), history: { state: null, replaceState: (...a) => changed.push(a) } };
+    expect(takeJoinFromAddress(win, storage, 1001)).toBeNull();
+    expect(changed).toHaveLength(1);
+    expect(pendingJoin(storage, 1001)).toBeNull();
+    win.location.hash = 'preferences';
+    expect(takeJoinFromAddress(win, storage, 1002)).toBeUndefined();
+    expect(changed).toHaveLength(1);
+  });
+
+  it('still returns the current invite for explicit confirmation when session storage is unavailable', () => {
+    const win = { location: new URL(`https://web.example.org/app/#join=${CODE}`), history: { state: null, replaceState() {} } };
+    expect(takeJoinFromAddress(win, null, 1000)).toBe(CODE);
+  });
+
   it('reads the code only from the part after #', () => {
     expect(joinFromAddress(`https://web.example.org/app/#join=${CODE}`)).toBe(CODE);
     expect(joinFromAddress(`https://web.example.org/app/#join=${CODE.toLowerCase()}`)).toBe(CODE);

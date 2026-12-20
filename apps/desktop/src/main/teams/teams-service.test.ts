@@ -80,6 +80,19 @@ describe("Teams, phase 1", () => {
     server = new FakeSupabase();
   });
 
+  it("returns only the redeemed team's exact single-project target without persisting it in sync", async () => {
+    const owner = computer("target-owner", server), guest = computer("target-guest", server);
+    await signIn(owner.service, "target-owner@example.test");
+    await signIn(guest.service, "target-guest@example.test");
+    const team = (await owner.service.createTeam("Target")).teams[0]!;
+    const projectId = crypto.randomUUID();
+    server.projects.push({ id: projectId, team_id: team.id, name: "Target", repo_owner: null, repo_name: null, repo_key: null });
+    const { invite } = await owner.service.createInvite(team.id, "target-guest@example.test");
+    const accepted = await guest.service.acceptInvite(invite.code);
+    expect(accepted.joinedProjectId).toBe(projectId);
+    expect(guest.service.view().joinedProjectId).toBeUndefined();
+  });
+
   it("shows a setup state when Supabase is not configured", () => {
     const service = new TeamsService({
       config: () => ({ ok: false, problem: null }),
@@ -150,6 +163,8 @@ describe("Teams, phase 1", () => {
     // B accepts and links the HTTPS clone; a different repository is rejected.
     await signIn(b.service, "b@example.test");
     view = await b.service.acceptInvite(invite.code.toLowerCase());
+    expect(view.joinedProjectId).toBe(project.id);
+    expect(b.service.view().joinedProjectId).toBeUndefined(); // Not reused by an unrelated sync.
     expect(view.teams[0]).toMatchObject({ name: "Orq team", isOwner: false, invites: [] });
     expect(view.teams[0]!.members.map((m) => m.name)).toEqual(["a_user", "b_user"]);
     // Teammates' email addresses are not in the view.

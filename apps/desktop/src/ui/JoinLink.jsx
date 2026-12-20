@@ -29,7 +29,7 @@ export function JoinConfirmDialog({ onJoin, onCancel }) {
   );
 }
 
-// "Join with a link": for someone who got a link and is in the desktop app, where a link does not open the app. They paste it.
+// "Join with a link or code": for someone who got a link and is in the desktop app, where a link does not open the app. They paste it.
 export function JoinWithLinkDialog({ onJoin, onClose }) {
   const [text, setText] = useState('');
   const [error, setError] = useState('');
@@ -45,9 +45,9 @@ export function JoinWithLinkDialog({ onJoin, onClose }) {
   return (
     <form onSubmit={submit}>
       <div className="dialog-heading"><button className="icon-button" type="button" aria-label="Close" onClick={onClose}>×</button></div>
-      <h2 id="dialog-title">Join with a link</h2>
-      <p className="dialog-description">Paste the invite link you were sent. You join the project it is for.</p>
-      <div className="form-fields"><label>Invite link<input autoFocus value={text} onChange={(e) => { setText(e.target.value); setError(''); }} placeholder="https://…/app/#join=…" autoComplete="off" spellCheck={false} maxLength={500}/></label></div>
+      <h2 id="dialog-title">Join with a link or code</h2>
+      <p className="dialog-description">Paste the invite link or code you were sent. You join the project it is for.</p>
+      <div className="form-fields"><label>Invite link or code<input autoFocus value={text} onChange={(e) => { setText(e.target.value); setError(''); }} placeholder="https://…/app/#join=…" autoComplete="off" spellCheck={false} maxLength={500}/></label></div>
       {error && <p className="agent-muted wizard-problem" role="alert">{error}</p>}
       <div className="dialog-footer">
         <button className="button" type="button" onClick={onClose}>Cancel</button>

@@ -142,6 +142,8 @@ export interface CheckoutStateView {
 export interface TeamView { id: string; name: string; isOwner: boolean; members: MemberView[]; invites: InviteView[]; projects: SharedProjectView[] }
 
 export interface TeamsView {
+  // Only the acceptInvite response carries this target, never a later sync event.
+  joinedProjectId?: string;
   status: TeamsStatus;
   userId: string | null;
   configProblem: string | null;
@@ -1780,13 +1782,17 @@ export class TeamsService {
     const code = typeof raw === "string" ? raw.trim() : "";
     const hex = code.replace(/[^0-9A-Fa-f]/g, "");
     if (hex.length !== 24 || code.length > 60) throw new Error("An invite code has 24 letters and digits, like 1A2B3C-4D5E6F-7A8B9C-0D1E2F.");
+    let teamId: string;
     try {
-      await this.call((api, token) => api.rpc<string>(token, "redeem_invitation", { p_code: code }));
+      teamId = await this.call((api, token) => api.rpc<string>(token, "redeem_invitation", { p_code: code }));
     } catch (error) {
       throw new Error(friendlyError(error), { cause: error });
     }
     await this.load();
-    return this.changed();
+    const view = this.changed();
+    const projects = view.teams.find((team) => team.id === teamId)?.projects;
+    // Link invitations are restricted to single-project teams. Do not guess from sync differences.
+    return projects?.length === 1 ? { ...view, joinedProjectId: projects[0]!.id } : view;
   }
 
   // ---- Username and friends ------------------------------------------------------------------
