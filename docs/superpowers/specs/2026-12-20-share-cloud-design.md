@@ -1,8 +1,7 @@
 # Share per område för Cloud-projekt: designdokument
 
 Status: **godkänt av Edwin (2026-12-20), tillsammans med GitHub-dokumentet `2026-12-20-share-github-design.md`.** Version 2 med Edwins svar (avsnitt 11).
-Ingen Share-kod är skriven. Bygget får inte börja förrän (1) Edwin sagt till, (2) PR [#245](https://github.com/SEASTICK/0rqestra/pull/245) till [#248](https://github.com/SEASTICK/0rqestra/pull/248) (Områden) är
-mergade i ordning; i dag är alla fyra öppna. Live-vyns migration (flyttad av Edwins uppdrag) ligger i PR [#249](https://github.com/SEASTICK/0rqestra/pull/249) och ska också mergas före Share-migrationen. Skrivet 2026-12-20 på branchen `claude/share-design` (bas `claude/areas-propose`).
+PR [#245](https://github.com/SEASTICK/0rqestra/pull/245) till [#249](https://github.com/SEASTICK/0rqestra/pull/249) och S1 ([#250](https://github.com/SEASTICK/0rqestra/pull/250), `main` på `376a85c`) är mergade. Bygget följer `2026-12-20-share-build-order.md`: S2 är nästa, och S3, G1 och G3 väntar tills Edwin skrivit att Philip kört migrationerna de kräver. Skrivet 2026-12-20 på branchen `claude/share-design` (bas `claude/areas-propose`).
 Inget är provkört: designen bygger på läst kod, och inget har körts, migrerats eller mätts. Inget i Supabase är rört eller läst.
 
 Etiketter som i områdesdokumentet: **[Beslut]** Edwin har sagt det, **[Förslag]** mitt förslag, **[Läst]** läst i kod (fil angiven),
