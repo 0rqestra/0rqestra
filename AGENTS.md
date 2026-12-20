@@ -19,6 +19,13 @@ Node 24 (`.nvmrc`, `engines`). Another major version is not supported: switch wi
 | `npm run smoke` | Builds the desktop app and starts it once in smoke mode |
 | `npm run build:web -w @0rqestra/web` | Builds the web version |
 
+**Session shells run as root.** `deploy-tools.test.mjs` runs a server as `nobody`, which cannot execute a node under `/root` (where `npx -p node@24` puts it). Put Node 24 where everyone can read it:
+
+```bash
+mkdir -p /opt/node24/bin && cp -L "$(npx -y -p node@24 which node)" /opt/node24/bin/node && chmod -R a+rX /opt/node24
+PATH=/opt/node24/bin:$PATH npm run check
+```
+
 CI (`.github/workflows/ci.yml`) also runs `smoke`, `build:web` and `smoke:failures` on Windows and macOS.
 Those four jobs are required for a merge to `main`.
 

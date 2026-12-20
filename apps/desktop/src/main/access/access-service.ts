@@ -426,14 +426,18 @@ export class AccessService {
     const result = box.sandbox ? await this.checkInSandbox(box.sandbox, projectId, agentKey, commandId, folder.id, command.command, cwd) : await new Promise<{ code: number | null; out: string; ended: string | null }>((resolve) => {
       let out = "";
       let ended: string | null = null;
-      const child = spawn(command.command, { cwd, env, shell: true, windowsHide: true });
+      // On Linux and macOS the check runs in its own process group, so stopping it also stops what the shell started (some shells fork instead of replacing themselves).
+      const own = process.platform !== "win32";
+      const child = spawn(command.command, { cwd, env, shell: true, windowsHide: true, detached: own });
       const add = (b: Buffer) => { if (out.length < OUTPUT_CHARS * 2) out += b.toString("utf8"); };
       child.stdout?.on("data", add);
       child.stderr?.on("data", add);
       const kill = (why: string) => {
         ended = why;
         if (process.platform === "win32" && child.pid) spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
-        else child.kill("SIGKILL");
+        else {
+          try { if (own && child.pid) process.kill(-child.pid, "SIGKILL"); else child.kill("SIGKILL"); } catch { child.kill("SIGKILL"); }
+        }
       };
       const timer = setTimeout(() => kill(`Stopped after ${CHECK_TIMEOUT_MS / 60_000} minutes.`), CHECK_TIMEOUT_MS);
       // Revoking access, or removing the check, stops it.
