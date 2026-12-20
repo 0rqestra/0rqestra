@@ -28,6 +28,7 @@ export class FakeSupabase {
   briefs: { id: string; project_id: string; run_id: string; title: string; status: string; author_id: string; author_name: string; branch: string | null; paths: string[]; updated_at: string; seq: number; outcome: string | null; finished_at: string | null }[] = [];
   reads = new Map<string, number>();
   areas: Record<string, unknown>[] = [];
+  shares: Record<string, unknown>[] = [];
   registry: { id: string; project_id: string; run_id: string; task_id: string; owner_id: string; owner_name: string | null; title: string; status: string; paths: string[]; areas: string[]; updated_at: string; expires_at: string }[] = [];
   reservations: { id: string; project_id: string; run_id: string; reserved_by: string; reserved_by_name: string; summary: string; branch: string | null; paths: string[]; expires_at: string }[] = [];
   now = Date.now();
@@ -286,6 +287,16 @@ export class FakeSupabase {
     if (init.method === "GET" && u.pathname === "/rest/v1/project_trees") {
       const ids = (/^in\.\((.*)\)$/.exec(u.searchParams.get("project_id") ?? "")?.[1] ?? "").split(",");
       return reply(200, [...this.trees].filter(([id]) => ids.includes(id) && this.projects.some((p) => p.id === id && isMember(p.team_id))).map(([project_id, t]) => ({ project_id, ...t })));
+    }
+    // Share: the list of Shares (members read) and the announcement (an editor records one; the real function checks much more).
+    if (init.method === "GET" && u.pathname === "/rest/v1/area_shares") return reply(200, this.shares.filter((s) => this.projects.some((p) => p.id === s.project_id && isMember(p.team_id))));
+    if (u.pathname === "/rest/v1/rpc/record_area_share") {
+      const pr = this.projects.find((x) => x.id === body.p_project_id);
+      if (!pr || !isMember(pr.team_id)) return pgError(403, "42501", "not_project_member");
+      if (!this.areas.some((a) => a.project_id === pr.id && a.key === body.p_area_key)) return pgError(400, "22023", "unknown_area");
+      const id = crypto.randomUUID();
+      this.shares.unshift({ id, project_id: pr.id, area_key: body.p_area_key, user_id: me, user_name: "a_user", note: body.p_note, files: body.p_files, removed_count: body.p_removed, held_count: body.p_held, unnamed_count: body.p_unnamed, transport: body.p_transport, ref: body.p_ref, commit: body.p_commit, verified: body.p_verified, task_keys: body.p_task_keys, created_at: new Date(this.now).toISOString() });
+      return reply(200, { status: "ok", id });
     }
     // Areas: the owner or a workspace admin saves a batch (the real function is all or none and checks more).
     if (u.pathname === "/rest/v1/rpc/upsert_project_areas") {

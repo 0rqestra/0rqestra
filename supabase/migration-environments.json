@@ -300,6 +300,12 @@
         "dev",
         "commercial"
       ]
+    },
+    "20261222090000_area_shares.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
     }
   }
 }

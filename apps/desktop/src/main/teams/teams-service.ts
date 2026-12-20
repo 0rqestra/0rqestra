@@ -3,6 +3,8 @@ import { publicMemberTree } from "./multiplayer/public-member-tree";
 import crypto from "node:crypto";
 import type { BackupInfo, HistoryEntry } from "../workspace/workspace-sync";
 import { CloudTransport } from "../share/cloud-transport";
+import { parseShare, type ShareEntry } from "../share/share-entries";
+import type { Announcement } from "../share/share-service";
 import { areaBriefText, areaErrorText, AreasClient, type AreaInput, deriveDots, parseArea, type AreaDots, type AreaRecord, type NotesPatch } from "./areas";
 import { parseView as parseSharedTaskView, sharedTasksText, type SharedTaskView } from "./shared-tasks";
 import fs from "node:fs";
@@ -115,6 +117,8 @@ export interface ProjectWorkspaceView { kind: "managed" | "remote"; endpoint: st
 export interface SharedProjectView { id: string; name: string; repo: { owner: string; name: string; key: string } | null; branch: string; repoUrl: string | null; createdBy: string | null; link: LinkView | null; briefs: BriefView[]; reservations: ReservationView[]; registry?: RegistryView[]; workspace?: ProjectWorkspaceView | null; sharedTasks?: SharedTaskView | null;
   // Areas: the named parts of the project, and the dots derived from runs, claims and reservations (areas.ts).
   areas?: AreaRecord[]; areaDots?: AreaDots;
+  // Share: the "what changed" list (the 50 newest Shares, newest first), read like the areas.
+  shares?: ShareEntry[];
   // Phase 6: editors the owner authorized to configure the workspace, and whether you may configure it.
   workspaceAdmins?: string[]; canConfigureWorkspace?: boolean }
 // One message in a shared project's team chat. "summary": a Manager summary a member chose to share.
@@ -668,6 +672,23 @@ export class TeamsService {
     return out;
   }
 
+  // Share: the list of Shares. A server without the Share migration: none (nothing else changes).
+  private async fetchShares(projectIds: string[]): Promise<Map<string, ShareEntry[]>> {
+    const out = new Map<string, ShareEntry[]>();
+    if (!projectIds.length) return out;
+    try {
+      const rows = await this.call((api, token) => api.select<Record<string, unknown>>(token, "area_shares", `select=*&project_id=in.(${projectIds.join(",")})&order=created_at.desc&limit=${Math.min(500, projectIds.length * 50)}`));
+      for (const r of rows) {
+        const s = parseShare(r);
+        const id = String(r.project_id);
+        if (s && (out.get(id)?.length ?? 0) < 50) out.set(id, [...(out.get(id) ?? []), s]);
+      }
+    } catch {
+      /* not available: no list shown */
+    }
+    return out;
+  }
+
   // Universal Workspace phase 5: each project's shared tasks (who holds what, what blocks it) and the files
   // reserved right now. A server without the phase 5 migration: none (the bridge and the Manager see no list).
   private async fetchSharedTasks(projectIds: string[]): Promise<Map<string, SharedTaskView>> {
@@ -734,9 +755,10 @@ export class TeamsService {
       const registry = await this.fetchRegistry(ids);
       const shared = await this.fetchSharedTasks(ids);
       const areas = await this.fetchAreas(ids);
+      const shares = await this.fetchShares(ids);
       this.teams = this.teams.map((t) => ({
         ...t,
-        projects: t.projects.map((p) => (ids.includes(p.id) ? { ...p, briefs: rows.filter((b) => b.project_id === p.id).map(briefView), reservations: held.filter((r) => r.project_id === p.id).map(reservationView), registry: registry.filter((r) => r.project_id === p.id).map(registryView), sharedTasks: shared.get(p.id) ?? null, areas: areas.get(p.id) ?? [] } : p)),
+        projects: t.projects.map((p) => (ids.includes(p.id) ? { ...p, briefs: rows.filter((b) => b.project_id === p.id).map(briefView), reservations: held.filter((r) => r.project_id === p.id).map(reservationView), registry: registry.filter((r) => r.project_id === p.id).map(registryView), sharedTasks: shared.get(p.id) ?? null, areas: areas.get(p.id) ?? [], shares: shares.get(p.id) ?? [] } : p)),
       }));
     } catch {
       /* keep what is shown; briefsAt tells how old it is */
@@ -1711,6 +1733,7 @@ export class TeamsService {
       const workspaces = await this.fetchWorkspaces(projectIds);
       const sharedTasks = await this.fetchSharedTasks(projectIds);
       const areas = await this.fetchAreas(projectIds);
+      const shares = await this.fetchShares(projectIds);
       const admins = await this.fetchWorkspaceAdmins(projectIds);
       const now = this.now();
       await this.loadSocial();
@@ -1732,6 +1755,7 @@ export class TeamsService {
               workspace: workspaces.get(p.id) ?? null,
               sharedTasks: sharedTasks.get(p.id) ?? null,
               areas: areas.get(p.id) ?? [],
+              shares: shares.get(p.id) ?? [],
               workspaceAdmins: admins.get(p.id) ?? [],
               canConfigureWorkspace: t.owner_id === me || ((admins.get(p.id) ?? []).includes(me) && t.team_members.some((m) => m.user_id === me && m.role === "member") && !(workspaces.get(p.id)?.revoked ?? []).includes(me)),
             })),
@@ -2344,6 +2368,16 @@ export class TeamsService {
     if (!mode || mode === "off") return false;
     const found = this.sharedProject(sharedProjectId);
     return !found || !(found.team.isOwner || found.project.canConfigureWorkspace);
+  }
+
+  // Share: tells the team what arrived (the announcement). Only for files the transport has confirmed; the database checks it all again.
+  async announceShare(rawProject: unknown, a: Announcement): Promise<void> {
+    const id = this.uuid(rawProject, "shared project");
+    await this.call((api, token) => api.rpc(token, "record_area_share", {
+      p_project_id: id, p_area_key: a.areaKey, p_note: a.note, p_files: a.files, p_removed: a.removed, p_held: a.held, p_unnamed: a.unnamed, p_transport: a.transport,
+      p_ref: a.ref ?? null, p_commit: a.commit ?? null, p_verified: a.verified, p_task_keys: a.taskKeys,
+    }));
+    await this.refreshBriefs(id);
   }
 
   // Share (Cloud): the transport for one area, with what this computer knows: who may share, where the files are, how much room is left.

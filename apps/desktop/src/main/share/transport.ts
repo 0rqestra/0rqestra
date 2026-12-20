@@ -5,7 +5,8 @@
 
 import type { LiveWithheld } from "../live/live-filter";
 
-export const SHARE_LIMITS = { maxFiles: 50, maxBytes: 100 * 1024 * 1024, maxFile: 25 * 1024 * 1024 } as const;
+// maxPath: the longest file path an announcement names (the same 300 as repository paths everywhere: reservations.ts, private.is_repo_path), so one long path cannot make an entry large. A file whose path is longer, or has characters a repository path does not allow (a space, for example), is still shared; the announcement only counts it.
+export const SHARE_LIMITS = { maxFiles: 50, maxBytes: 100 * 1024 * 1024, maxFile: 25 * 1024 * 1024, maxPath: 300 } as const;
 
 export interface SharePlan {
   // The area's folders this plan looked at.
@@ -38,6 +39,9 @@ export interface ShareOutcome {
   // Used by transports that publish somewhere a teammate fetches from.
   ref?: string;
   commit?: string;
+  // The announcement to the team (area_shares): true when it was recorded; otherwise why not (the files were shared all the same).
+  announced?: boolean;
+  announceProblem?: string;
 }
 
 // What a share contains, for the shared apply step ("Bring into my folder"): built later; only the shape is fixed here.

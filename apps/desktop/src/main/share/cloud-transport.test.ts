@@ -4,8 +4,8 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LiveOutbox } from "../live/live-outbox";
 import { CloudTransport, type CloudShareDeps, type UploadResult } from "./cloud-transport";
-import { ShareService } from "./share-service";
-import { SHARE_LIMITS } from "./transport";
+import { ShareService, type Announce, type Announcement } from "./share-service";
+import { SHARE_LIMITS, type ShareTransport } from "./transport";
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
@@ -171,22 +171,87 @@ describe("the Share action", () => {
     const svc = new ShareService(() => now);
     const s = setup();
     put(s.work, "a/x.txt");
-    const { id, plan, receives } = svc.prepare(s.t, ["a/"]);
+    const { id, plan, receives } = svc.prepare(s.t, ["a/"], { areaKey: "characters", announce: async () => undefined });
     expect(receives).toBe("auto");
     expect(plan.toSend).toHaveLength(1);
     await expect(svc.send("made-up")).rejects.toThrow(/again/);
     expect((await svc.send(id)).sent).toEqual(["a/x.txt"]);
     await expect(svc.send(id)).rejects.toThrow(/again/);
-    const second = svc.prepare(s.t, ["a/"]);
+    const second = svc.prepare(s.t, ["a/"], { areaKey: "characters", announce: async () => undefined });
     now += 11 * 60_000;
     await expect(svc.send(second.id)).rejects.toThrow(/again/);
+  });
+});
+
+describe("the announcement", () => {
+  const announcing = (extra: Partial<CloudShareDeps> = {}) => {
+    const s = setup(extra);
+    const told: Announcement[] = [];
+    const svc = new ShareService();
+    const send = async (note: unknown, announce: Announce = async (a) => { told.push(a); }) => svc.send(svc.prepare(s.t, ["a/"], { areaKey: "characters", announce }).id, note);
+    return { s, told, send };
+  };
+
+  it("tells the team after the files are confirmed: area, cleaned note, only the files that arrived, counts, and nothing else", async () => {
+    const { s, told, send } = announcing();
+    put(s.work, "a/hat.png"); put(s.work, "a/.env", "TOKEN=abc123456789");
+    const out = await send("  added hat,\n needs the sprite sheet  ");
+    expect(out).toMatchObject({ sent: ["a/hat.png"], announced: true });
+    expect(told).toEqual([{ areaKey: "characters", note: "added hat, needs the sprite sheet", files: ["a/hat.png"], removed: 0, held: 1, unnamed: 0, transport: "cloud", verified: false, taskKeys: [] }]);
+    expect(JSON.stringify(told)).not.toMatch(/\.env|TOKEN/);
+  });
+
+  it("names only relative repository paths: an absolute, local, too long or unusual path is counted as unnamed, never listed", async () => {
+    const long = `${"a".repeat(150)}/${"b".repeat(150)}.txt`;
+    const sent = ["ok/hat.png", "C:\\Users\\me\\x.png", "/home/me/y.png", "..\\z.png", "~/q.png", "Sprite Sheet.png", long];
+    const fake: ShareTransport = { kind: "cloud", receives: "auto", available: () => ({ ok: true }), plan: () => ({ paths: ["ok/"], toSend: [], toRemove: [], unchanged: 0, withheld: [], tooLarge: [], clashes: [], bytes: 0, blocked: null }),
+      send: async () => ({ sent, removed: [], unchanged: 0, withheld: [], tooLarge: [], clashes: [], pending: false }) };
+    const told: Announcement[] = [];
+    const svc = new ShareService();
+    const out = await svc.send(svc.prepare(fake, ["ok/"], { areaKey: "characters", announce: async (a) => { told.push(a); } }).id, "");
+    expect(out.announced).toBe(true);
+    expect(told[0]!.files).toEqual(["ok/hat.png"]);
+    expect(told[0]!.unnamed).toBe(6);
+    expect(told[0]!.files.every((f) => f.length <= SHARE_LIMITS.maxPath && !/^([A-Za-z]:|\/|~|\.\.)|\\/.test(f))).toBe(true);
+    expect(JSON.stringify(told)).not.toMatch(/Users|home|\.\./);
+  });
+
+  it("allows a Share without a note, and tells nobody when nothing arrived or the upload failed", async () => {
+    const quiet = announcing();
+    put(quiet.s.work, "a/x.txt");
+    expect((await quiet.send(undefined)).announced).toBe(true);
+    expect((await quiet.send("")).announced).toBeUndefined();
+    expect(quiet.told).toHaveLength(1);
+    const offline = announcing({ upload: async () => { throw new Error("down"); } });
+    put(offline.s.work, "a/y.txt");
+    expect((await offline.send("hello")).failed?.kind).toBe("offline");
+    expect(offline.told).toEqual([]);
+  });
+
+  it("stops a note that looks like a key or is too long before anything is copied", async () => {
+    const { s, told, send } = announcing();
+    put(s.work, "a/x.txt");
+    await expect(send("my key sk-ant-abcdefghijk")).rejects.toThrow(/key or password/);
+    await expect(send("x".repeat(201))).rejects.toThrow(/too long/);
+    expect(fs.readdirSync(s.mirror)).toEqual([]);
+    expect(told).toEqual([]);
+  });
+
+  it("keeps the share and says so when the announcement fails, with a clear line when the database does not have it yet", async () => {
+    const { s, send } = announcing();
+    put(s.work, "a/x.txt");
+    const out = await send("note", async () => { throw new Error("Could not find the function public.record_area_share"); });
+    expect(out).toMatchObject({ sent: ["a/x.txt"], announced: false });
+    expect(out.announceProblem).toMatch(/Shared, but the announcement is unavailable/);
+    put(s.work, "a/z.txt");
+    expect((await send("note", async () => { throw new Error("network"); })).announceProblem).toMatch(/could not be told/);
   });
 });
 
 describe("what Share never does", () => {
   it("has no git, no command, no model and no agent path in its code", () => {
     const here = __dirname;
-    for (const f of ["transport.ts", "cloud-transport.ts", "share-service.ts"]) {
+    for (const f of ["transport.ts", "cloud-transport.ts", "share-service.ts", "share-entries.ts"]) {
       const code = fs.readFileSync(path.join(here, f), "utf8").split("\n").filter((l) => /^\s*import /.test(l)).join("\n");
       expect(code, f).not.toMatch(/child_process|\/github\/|access\/git|providers\/|\/team\/|tool-engine|agent/);
     }
