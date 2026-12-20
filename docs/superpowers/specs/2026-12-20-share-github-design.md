@@ -57,7 +57,7 @@ Supabase: samma `area_shares` plus `transport`, `ref`, `commit` (metadata; inga 
 
 ## 7. Frågor till Edwin
 
-*Edwin godkände dokumentet utan att svara på varje fråga. **Fråga 1 är därmed avgjord** (ändringarna gäller, och Cloud-dokumentet pekar hit). **Fråga 2 till 5 gäller som mitt förslag tills Edwin säger annat:** grennamnet med `<delare>`, nivå 0 stänger Share, varning över 5 MB per fil, och det delade applicera-steget byggs före Cloud-"Bring into my folder".*
+*Edwins svar (2026-12-20): **1** de tre ändringarna är nu infogade i Cloud-dokumentet. **2 [Beslut]** grennamnet är `0rqestra/share/<område>/<delare>`. **3 [Beslut]** "GitHub av" (nivå 0) stänger GitHub-Share, och Share kräver inte nivå 1 eller 2. **4 [Beslut]** varning över 5 MB per fil, med texten att filen stannar i repots historik. **5 [Beslut]** det delade applicera-steget byggs före Cloud-"Bring into my folder".*
 
 1. Gör du de tre ändringarna i avsnitt 2 i Cloud-dokumentet (eller säger till att jag gör dem) före godkännande?
 2. Grennamn: `0rqestra/share/<område>/<delare>` (mitt förslag) eller bara `…/<område>`?
