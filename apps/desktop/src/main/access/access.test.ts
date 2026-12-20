@@ -220,6 +220,28 @@ describe("agents on this computer", () => {
     expect(r).toMatchObject({ ok: false, message: expect.stringContaining("revoked") });
     expect(Date.now() - started).toBeLessThan(10_000);
   }, 15_000);
+
+  // A shell that runs two commands forks, so killing only the shell would leave the check itself running. POSIX only: Windows ends the tree with taskkill.
+  it.skipIf(process.platform === "win32")("ends the whole process tree of a check when access is revoked, not only its shell", async () => {
+    const { store, service, folder } = setup();
+    const pidFile = path.join(os.tmpdir(), `orqestra-check-pid-${process.pid}-${Date.now()}`);
+    const node = JSON.stringify(process.execPath);
+    const script = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 20000)`;
+    store.addCommand("p1", { label: "Tree", command: `${node} -e ${JSON.stringify(script)}; true`, folderId: folder.id, cwd: "" });
+    const id = store.project("p1").commands[0]!.id;
+    const pending = service.check("p1", "tester", "Tess", id);
+    setTimeout(() => store.revokeAgents("p1"), 1000);
+    const r = await pending;
+    expect(r).toMatchObject({ ok: false, message: expect.stringContaining("revoked") });
+    const pid = Number(fs.readFileSync(pidFile, "utf8"));
+    fs.rmSync(pidFile, { force: true });
+    let alive = true;
+    for (let i = 0; i < 20 && alive; i++) {
+      try { process.kill(pid, 0); await new Promise((resolve) => setTimeout(resolve, 100)); } catch { alive = false; }
+    }
+    if (alive) process.kill(pid, "SIGKILL");
+    expect(alive).toBe(false);
+  }, 15_000);
 });
 
 class Scripted implements ProviderAdapter {
