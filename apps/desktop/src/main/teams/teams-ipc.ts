@@ -33,6 +33,7 @@ import { BridgeLive, buildMessage, toPayload, wireId } from "./multiplayer/bridg
 import { SharedOrchestration } from "./multiplayer/shared-orchestration";
 import { gitRunner as accessGitRunner } from "../access/git";
 import { LiveService } from "../live/live-service";
+import { AreaProposer, FileProposalCache, topFolders, type Ask } from "./area-proposal";
 
 // Electron wiring for Teams. Every request is accepted only from the app's own window. The window
 // never sends a folder path: folders are chosen in the app's folder menu (main lists them, the window sends an id), and the window
@@ -89,7 +90,7 @@ export interface OAuthLoopbackWiring {
 }
 
 // refuseHosts: Supabase projects this app must never use (the customer app refuses Orqestra Dev's).
-export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, opts: { refuseHosts?: readonly string[]; flavor?: "dev" | "commercial"; tokensOnServer?: boolean; oauth?: OAuthWiring; oauthLoopback?: OAuthLoopbackWiring } = {}): TeamsWiring {
+export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, opts: { askModel?: Ask; refuseHosts?: readonly string[]; flavor?: "dev" | "commercial"; tokensOnServer?: boolean; oauth?: OAuthWiring; oauthLoopback?: OAuthLoopbackWiring } = {}): TeamsWiring {
   // The desktop app's Google sign-in: the system browser, and the answer on a loopback address (oauth-loopback.ts).
   // The verifier stays in this process; each sign-in gets its own one-time server.
   let loopbackRedirect = "";
@@ -675,6 +676,26 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   ipcMain.handle("teams:area-notes", (event, sharedProjectId: unknown, key: unknown, version: unknown, patch: unknown) => {
     guard(event);
     return service.updateAreaNotes(sharedProjectId, key, version, patch);
+  });
+  // Areas: suggest a split (rules first, the Manager's model only when they find no clear structure or on "Suggest better"),
+  // and save what the owner approves. Nothing is sent to the database before the approval.
+  const proposer = new AreaProposer({
+    counts: (local) => {
+      const link = service.linkFor(local);
+      return link?.path ? topFolders(link.path) : {};
+    },
+    name: (local) => service.view().teams.flatMap((t) => t.projects).find((p) => p.link?.localProjectId === local)?.name ?? "this project",
+    cache: new FileProposalCache(path.join(dir(), "area-proposals.json")),
+    ...(opts.askModel ? { ask: opts.askModel } : {}),
+  });
+  ipcMain.handle("teams:area-propose", (event, local: unknown, goal: unknown, better: unknown, provider: unknown, model: unknown) => {
+    guard(event);
+    if (typeof local !== "string" || !service.linkFor(local)) throw new Error("This project is not shared with a team.");
+    return proposer.propose({ projectId: local, goal: typeof goal === "string" ? goal : "", better: better === true, provider: typeof provider === "string" ? (provider as never) : null, model: typeof model === "string" ? model : null });
+  });
+  ipcMain.handle("teams:area-approve", (event, sharedProjectId: unknown, areas: unknown) => {
+    guard(event);
+    return service.saveAreas(sharedProjectId, areas);
   });
   ipcMain.handle("teams:area-focus", (event, localProjectId: unknown, key: unknown) => {
     guard(event);

@@ -2,7 +2,7 @@ import { authorizeUrl, challengeOf, isOAuthProvider, newVerifier, OAUTH_TTL_MS, 
 import { publicMemberTree } from "./multiplayer/public-member-tree";
 import crypto from "node:crypto";
 import type { BackupInfo, HistoryEntry } from "../workspace/workspace-sync";
-import { areaBriefText, areaErrorText, AreasClient, deriveDots, parseArea, type AreaDots, type AreaRecord, type NotesPatch } from "./areas";
+import { areaBriefText, areaErrorText, AreasClient, type AreaInput, deriveDots, parseArea, type AreaDots, type AreaRecord, type NotesPatch } from "./areas";
 import { parseView as parseSharedTaskView, sharedTasksText, type SharedTaskView } from "./shared-tasks";
 import fs from "node:fs";
 import path from "node:path";
@@ -1010,6 +1010,23 @@ export class TeamsService {
     }
     await this.refreshBriefs(id);
     return { status, view: this.view() };
+  }
+
+  // Areas: the owner approves a proposal and the areas are saved, all or none (the database checks the right again).
+  async saveAreas(rawProject: unknown, rawAreas: unknown): Promise<TeamsView> {
+    const id = this.uuid(rawProject, "shared project");
+    const found = this.sharedProject(id);
+    if (!found) throw new Error("Unknown shared project.");
+    if (!found.team.isOwner && !found.project.canConfigureWorkspace) throw new Error(areaErrorText(new Error("not_area_admin")));
+    if (!Array.isArray(rawAreas) || !rawAreas.length) throw new Error("There are no areas to save.");
+    const areas = rawAreas.slice(0, 30).map((a: Record<string, unknown>): AreaInput => ({ key: String(a.key ?? ""), name: String(a.name ?? ""), purpose: String(a.purpose ?? ""), folders: Array.isArray(a.folders) ? a.folders.map(String) : [], position: Number(a.position ?? 0) || 0 }));
+    try {
+      await new AreasClient((fn, args) => this.call((api, token) => api.rpc(token, fn, args))).save(id, areas);
+    } catch (error) {
+      throw new Error(areaErrorText(error), { cause: error });
+    }
+    await this.refreshBriefs(id);
+    return this.view();
   }
 
   currentUserId(): string | null {

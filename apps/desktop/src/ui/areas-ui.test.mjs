@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { areaRows, canEditNotes, draftOf, marksFor, notesPatch } from './areas-ui.mjs';
+import { SOURCE_TEXT, approvable, areaRows, canEditNotes, canSplit, draftOf, marksFor, notesPatch, removeArea, renameArea } from './areas-ui.mjs';
 
 const sara = { userId: 'u1', name: 'Sara', you: false, titles: ['Draw tiles'], since: null };
 const me = { userId: 'me', name: 'Eva', you: true, titles: [], since: null };
@@ -47,5 +47,23 @@ describe('the list', () => {
   it('builds a patch from what changed only', () => {
     expect(notesPatch(record, draftOf(record))).toBeNull();
     expect(notesPatch(record, { ...draftOf(record), status: 'paused', needsHelp: true, reason: 'Stuck', handoff: 'New note' })).toEqual({ status: 'paused', needsHelp: true, needsHelpReason: 'Stuck', handoffText: 'New note' });
+  });
+});
+
+describe('the suggestion the owner edits', () => {
+  const list = [{ key: 'map', name: 'Map', position: 0 }, { key: 'engine', name: 'Engine', position: 1 }, { key: 'art', name: 'Art', position: 2 }];
+  it('renames without changing the key, removes and renumbers, and needs a name for every area', () => {
+    expect(renameArea(list, 'map', 'World map').map((a) => [a.key, a.name])[0]).toEqual(['map', 'World map']);
+    expect(removeArea(list, 'engine').map((a) => [a.key, a.position])).toEqual([['map', 0], ['art', 1]]);
+    expect(approvable(list)).toBe(true);
+    expect(approvable([])).toBe(false);
+    expect(approvable(renameArea(list, 'map', '  '))).toBe(false);
+  });
+  it('lets the owner and workspace admins change the split, nobody else, and says where a suggestion came from', () => {
+    expect(canSplit({ isOwner: true }, {})).toBe(true);
+    expect(canSplit({ isOwner: false }, { canConfigureWorkspace: true })).toBe(true);
+    expect(canSplit({ isOwner: false }, { canConfigureWorkspace: false })).toBe(false);
+    expect(SOURCE_TEXT.rules).toMatch(/folders/);
+    expect(SOURCE_TEXT.model).toMatch(/Manager/);
   });
 });

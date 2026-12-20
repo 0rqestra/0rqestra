@@ -225,7 +225,7 @@ function TeamChat({ chat, view, onSend, onSort }) {
   </div>;
 }
 
-export function BridgePanel({ linked, view, onClose, Icon, onSend, onSort, onView, notify }) {
+export function BridgePanel({ linked, view, onClose, Icon, onSend, onSort, onView, notify, manager }) {
   const { team, project } = linked;
   const presence = view.presence?.[project.id];
   const rows = memberRows(view, team, project);
@@ -239,7 +239,7 @@ export function BridgePanel({ linked, view, onClose, Icon, onSend, onSort, onVie
             {rows.map((r) => <li key={r.userId}><span className={`status-dot team-dot-${r.status}`} aria-hidden="true"/><span>@{r.name}{r.you ? ' (you)' : ''}</span><small>{r.statusText}</small></li>)}
           </ul>
         </section>
-        <AreasSection team={team} project={project} focus={view.areaFocus?.[project.link?.localProjectId]} onView={onView} notify={notify}/>
+        <AreasSection team={team} project={project} focus={view.areaFocus?.[project.link?.localProjectId]} manager={manager} onView={onView} notify={notify}/>
         {onSend && <section aria-label="Team chat">
           <TeamChat chat={view.chat?.[project.id]} view={view} onSend={onSend} onSort={onSort}/>
         </section>}
