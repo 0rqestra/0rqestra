@@ -2,9 +2,11 @@
 // "Electron" and Electron's icon. This gives that dev copy the app's name (Orqestra Dev, or the flavor's name)
 // and icon before it starts. An installed app already has both from electron-builder; this is for source runs.
 //
-// It edits node_modules/electron/dist/Electron.app/Contents (Info.plist and the .icns), then re-signs the
-// bundle ad hoc: macOS refuses to start an edited bundle with a broken signature. Reinstalling electron
-// (npm ci) undoes it. Nothing happens on other systems, or when the bundle is already right.
+// It edits node_modules/electron/dist/Electron.app/Contents (Info.plist and the .icns) and nothing else.
+// Do not re-sign the bundle: Electron's download carries a linker signature that covers only the executable,
+// so the edits leave it valid, and a new signature would make macOS ask for Keychain access before the app can
+// read its safeStorage key (saved API keys), stalling startup until someone answers. Reinstalling electron
+// (npm ci) undoes the edits. Nothing happens on other systems, or when the bundle is already right.
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -80,7 +82,6 @@ function main() {
   }
   fs.writeFileSync(marker, iconStamp);
 
-  execFileSync("/usr/bin/codesign", ["--force", "--sign", "-", bundle], { stdio: "ignore" });
   // Let the Dock and Finder see the new name and icon instead of a cached copy.
   const now = new Date();
   fs.utimesSync(bundle, now, now);

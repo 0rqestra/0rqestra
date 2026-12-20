@@ -58,7 +58,7 @@ import { registerAccessIpc } from "./access/access-ipc";
 import { registerFolderIpc } from "./folders/folders-ipc";
 import { accessService } from "./access/registry";
 import { readFlavor } from "./flavor";
-import { applyAppName } from "./app-name";
+import { macAppMenuTemplate } from "./app-menu";
 import { customerAdapters } from "./providers/customer";
 import { adapterOf, isConnectionId, isToolId } from "./providers/types";
 import { askOnce } from "./teams/area-proposal";
@@ -143,8 +143,6 @@ app.on("web-contents-created", (_event, contents) => {
 
 // Orqestra Dev or the customer app Orqestra (flavor.ts).
 const FLAVOR = readFlavor(app.getAppPath());
-// Its name in the macOS menu and dialogs, with the data folders kept where they always were (app-name.ts).
-applyAppName(app, FLAVOR.name);
 // Agents' commands (the Tool Engine) run in a sandbox; the customer app runs none without one (tool-engine/isolation.ts).
 setCommandSandbox({ policy: FLAVOR.flavor === "commercial" ? "required" : "preferred", docker: () => findDocker() });
 
@@ -280,6 +278,12 @@ function createMainWindow(): void {
 
   // No File/Edit/View menu bar on Windows and Linux. (macOS needs its system menu; see update/index.ts.)
   if (process.platform !== "darwin") Menu.setApplicationMenu(null);
+  // macOS: the app menu and About window carry the flavor's name, not "Electron" (app-menu.ts). An installed app
+  // replaces this menu with the same one plus "Check for Updates…" (update/index.ts).
+  else {
+    app.setAboutPanelOptions({ applicationName: FLAVOR.name, applicationVersion: app.getVersion() });
+    Menu.setApplicationMenu(Menu.buildFromTemplate(macAppMenuTemplate(FLAVOR.name)));
+  }
   const window = new BrowserWindow(mainWindowOptions(preloadFile, smoke !== null, iconFile, FLAVOR.name));
   mainWindow = window;
   watchPreviewProblems(window);
@@ -314,7 +318,7 @@ function createMainWindow(): void {
   });
   window.once("ready-to-show", () => window.show());
   window.loadFile(rendererFile).catch(onStartupFailure);
-  startUpdater(() => mainWindow);
+  startUpdater(() => mainWindow, FLAVOR.name);
 }
 
 app
