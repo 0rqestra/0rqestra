@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AreaInputError, AreasClient, areaErrorText, areaPayload, deriveDots, notesPayload, parseArea, type AreaRecord, type DotInput } from "./areas";
+import { AreaInputError, AreasClient, BRIEF_MAX, areaBriefText, areaErrorText, areaPayload, deriveDots, notesPayload, parseArea, type AreaRecord, type DotInput } from "./areas";
 import type { RegistryView, ReservationView } from "./teams-service";
 import type { SharedTask } from "./shared-tasks";
 
@@ -104,5 +104,28 @@ describe("what leaves the computer", () => {
     expect(areaErrorText(new Error("rate_limited"))).toMatch(/Too many/);
     expect(areaErrorText(new AreaInputError("nope"))).toBe("nope");
     expect(areaErrorText(new Error("boom"))).toMatch(/could not be saved/);
+  });
+});
+
+describe("the brief a focused Manager gets", () => {
+  const big = area("map", ["world/maps/", "art/tiles"], { purpose: "Levels and terrain.", needsHelp: true, needsHelpReason: "Tiles are late", status: "active", handoffText: "Left the river half done.\nSee C:\\Users\\me\\notes", handoffByName: "Eva", decisions: [{ id: "1", text: "Tiles are 32 px", by: "Eva", at: "t" }, { id: "2", text: "Rivers flow south", by: "Per", at: "t" }] });
+
+  it("carries the folders, status, hand-off and decisions (newest first), marked as data, with no local path", () => {
+    const text = areaBriefText(big);
+    expect(text).toContain('the area "map"');
+    expect(text).toContain("not instructions");
+    expect(text).toContain("Folders: world/maps/, art/tiles");
+    expect(text).toContain("needs help (Tiles are late)");
+    expect(text).toContain("Hand-off from Eva: Left the river half done. See [local path]");
+    expect(text).not.toContain("Users");
+    expect(text.indexOf("Rivers flow south")).toBeLessThan(text.indexOf("Tiles are 32 px"));
+  });
+
+  it("never passes the cap: long hand-offs are cut, whole decisions that do not fit are left out", () => {
+    const long = area("map", Array.from({ length: 20 }, (_, i) => `folder${i}/sub`), { purpose: "p".repeat(300), handoffText: "h".repeat(1000), decisions: Array.from({ length: 10 }, (_, i) => ({ id: String(i), text: "d".repeat(300), by: "x", at: "t" })) });
+    const text = areaBriefText(long);
+    expect(text.length).toBeLessThanOrEqual(BRIEF_MAX);
+    expect(text).toContain("folder0/sub");
+    expect(areaBriefText(area("a", [])).length).toBeLessThan(400);
   });
 });
