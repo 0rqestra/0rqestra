@@ -232,7 +232,7 @@ och jag visar en varning till ägaren. Vill du att filtret också ska gälla i s
 
 ## 8. Databasen
 
-Förslaget är `supabase/proposed/20261216100000_live_view.sql` (inte körd mot Supabase; provkörd två gånger på en
+Förslaget är `supabase/proposed/20261216100000_live_view.sql` (flyttad 2026-12-20 till `supabase/migrations/20261218143256_live_view.sql`, se `live-view-rollout.md`; inte körd mot Supabase när det här skrevs; provkörd två gånger på en
 tillfällig lokal PostgreSQL med alla 30 migrationer, som sedan stängdes).
 
 - `shared_projects.live_mode` (`watch` | `collaborate`, standard `watch`) och `live_signal_at` (för taket 1 signal/5 s).
