@@ -1,4 +1,5 @@
 import { ProjectDecisions } from "./team/communication";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, type IpcMainEvent, type WebContents, type IpcMainInvokeEvent } from "electron";
@@ -60,6 +61,8 @@ import { registerFolderIpc } from "./folders/folders-ipc";
 import { accessService } from "./access/registry";
 import { readFlavor } from "./flavor";
 import { customerAdapters } from "./providers/customer";
+import { adapterOf, isConnectionId, isToolId } from "./providers/types";
+import { askOnce } from "./teams/area-proposal";
 import { handlePreviewScheme, isPreviewUrl, registerPreviewScheme, watchPreviewProblems } from "./preview/preview-protocol";
 import {
   createSmokeOutcome,
@@ -185,6 +188,12 @@ registerAccountsIpc(isFromMainWindow, () => mainWindow, providerAdapters, () => 
 // Sign-in with Google (oauth-loopback.ts): off until Google and Supabase are set up for it (docs/google-inloggning.md).
 const googleSignIn = process.env.ORQESTRA_GOOGLE_SIGN_IN === "1";
 const teams = registerTeamsIpc(isFromMainWindow, () => mainWindow, {
+  // Areas: one model call without a conversation, for "Suggest better". Only the user's own tools; never a metered API.
+  askModel: (provider, model, text) => {
+    if (!isToolId(provider)) throw new Error("Unknown AI.");
+    if (isConnectionId(provider) && providerAdapters.connections?.billing?.(provider) === "api") throw new Error("Suggestions do not use a metered API.");
+    return askOnce(adapterOf(providerAdapters, provider), { provider, model, text, cwd: os.tmpdir() });
+  },
   refuseHosts: FLAVOR.flavor === "commercial" ? DEV_BACKEND_HOSTS : [],
   flavor: FLAVOR.flavor === "commercial" ? "commercial" : "dev",
   ...(googleSignIn ? { oauthLoopback: { providers: ["google"], open: () => openLoopback(), browse: async (url: string) => { if (!/^https:\/\//.test(url)) throw new Error("Sign-in with Google needs https."); await shell.openExternal(url); } } } : {}),

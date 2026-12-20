@@ -1,5 +1,12 @@
 # Live-vyn och slingfixen: testmiljö, återställning och körordning
 
+> **Flyttad 2026-12-20 (Edwin, för Philip).** Live-vyns migration ligger nu i `supabase/migrations/20261218143256_live_view.sql`
+> (var `supabase/proposed/20261216100000_live_view.sql`, innehållet oförändrat) och dess återställning i
+> `supabase/rollback/20261218143256_live_view_rollback.sql`. Skälet: Edwin säger att Dev har den som migration `20261218143256`, och
+> `20261216100000` var redan upptaget av `cloud_production`. Versionsnumret är Edwins uppgift, **inte kontrollerat mot Dev av mig**.
+> Den är deklarerad för `dev` och `commercial` men **inte körd i Commercial** (så vitt jag vet; Philip bestämmer). Stegen och
+> sökvägarna i det här dokumentet är från före flytten: läs `supabase/proposed/20261216100000_live_view.sql` som den nya sökvägen.
+
 > **Samordning med trafikskyddet (Claude Code, 17 dec).** Trafikskyddet `20261217100000_traffic_guard.sql` är kört i
 > orqestra-commercial sedan 16 dec. Steg 2 nedan (090000 i orqestra-commercial) ska **inte** köras: filen skriver om
 > samma funktioner och skulle ta bort skyddet. md5-kontrollen i steg 2 stoppar det också, eftersom Commercials
