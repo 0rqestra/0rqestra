@@ -23,3 +23,7 @@
 .apply-choices{border:0;margin:6px 0 0;padding:0;display:grid;gap:4px}
 .apply-diff{margin:6px 0 0;padding:8px;overflow:auto;max-height:260px;font-size:.85em;background:rgba(127,127,127,.12);border-radius:6px}
 .apply-diff .line-add{color:light-dark(#1d6b3d,#7fdc9f)}.apply-diff .line-del{color:light-dark(#a33a2a,#f0968a)}.apply-diff .line-gap{opacity:.6}
+.share-menu{position:relative;display:inline-block}
+.share-items{position:absolute;z-index:5;top:100%;left:0;display:grid;gap:4px;padding:6px;background:var(--pt-card,Canvas);border:1px solid rgba(127,127,127,.4);border-radius:8px;min-width:200px}
+.share-files,.share-held ul{margin:0;padding-left:18px;max-height:180px;overflow:auto}
+.share-feed{list-style:none;margin:0;padding:0;display:grid;gap:6px}

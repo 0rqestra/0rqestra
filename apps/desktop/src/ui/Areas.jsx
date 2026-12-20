@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { ApplyIncoming } from './ApplyIncoming.jsx';
 import { canBringIn } from './apply-ui.mjs';
+import { ShareButton, ShareDialog } from './ShareArea.jsx';
+import { disabledReason, entryLine, newestShares } from './share-ui.mjs';
 import { SOURCE_TEXT, STATUS_LABELS, approvable, areaRows, canEditNotes, canSplit, draftOf, notesPatch, removeArea, renameArea } from './areas-ui.mjs';
 
 // One mark: a shape and words, with the details on hover and for assistive technology.
@@ -96,6 +98,32 @@ function Suggest({ project, manager, onView, notify, onClose }) {
   );
 }
 
+// "What changed": the newest Shares in the project, as teammates and you made them. It updates by itself when a Share is announced.
+function ShareFeed({ project, rows, onBring }) {
+  const list = newestShares(project.shares);
+  if (!list.length) return null;
+  return (
+    <section aria-label="What changed">
+      <h4>What changed</h4>
+      <ul className="share-feed" aria-live="polite">
+        {list.map((s) => {
+          const record = rows.find((r) => r.record.key === s.areaKey)?.record;
+          const e = entryLine(s, record?.name);
+          return (
+            <li key={s.id} className="area-row">
+              <strong>{e.headline}</strong> <small>{e.when}</small>
+              {e.note && <div>“{e.note}”</div>}
+              {e.counts && <div className="area-purpose">{e.counts}</div>}
+              {e.files.length > 0 && <div className="area-purpose">{e.files.slice(0, 8).join(', ')}{e.files.length > 8 ? ` and ${e.files.length - 8} more` : ''}</div>}
+              {record && s.transport === 'cloud' && canBringIn(project, record) && <button className="secondary-button" onClick={() => onBring(record)}>Bring into my folder</button>}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 // The Areas list in the Team Bridge. Dots are derived from runs, claims and reservations that already exist; they are a soft
 // signal and never block anything. "Focus here" only changes what this computer's Manager is told.
 export function AreasSection({ team, project, focus, manager, onView, notify }) {
@@ -103,6 +131,8 @@ export function AreasSection({ team, project, focus, manager, onView, notify }) 
   const [open, setOpen] = useState(null);
   const [suggesting, setSuggesting] = useState(false);
   const [bringing, setBringing] = useState(null);
+  const [sharing, setSharing] = useState(null);
+  const [running, setRunning] = useState(false);
   const split = canSplit(team, project) && Boolean(project.link?.localProjectId);
   if (!rows.length && !split) return null;
   const editable = canEditNotes(team);
@@ -121,6 +151,7 @@ export function AreasSection({ team, project, focus, manager, onView, notify }) 
       {split && !suggesting && <button className="secondary-button" onClick={() => setSuggesting(true)}>{rows.length ? 'Suggest a new split' : 'Suggest areas'}</button>}
       {suggesting && <Suggest project={project} manager={manager} onView={onView} notify={notify} onClose={() => setSuggesting(false)}/>}
       {!rows.length && !suggesting && <p className="team-muted">Areas split a project into parts, so teammates can see what is free. They are optional.</p>}
+      {sharing && <ShareDialog project={project} area={sharing.area} withNote={sharing.withNote} notify={notify} onRunning={setRunning} onClose={() => setSharing(null)}/>}
       {bringing && <ApplyIncoming project={project} area={bringing} notify={notify} onClose={() => setBringing(null)}/>}
       <ul className="areas-list">
         {rows.map(({ record, marks }) => (
@@ -130,6 +161,7 @@ export function AreasSection({ team, project, focus, manager, onView, notify }) 
               <span className="area-status">{STATUS_LABELS[record.status]}</span>
               <div className="area-actions">
                 {local && <button className="secondary-button" aria-pressed={focus === record.key} onClick={() => setFocus(focus === record.key ? null : record.key)}>{focus === record.key ? 'Focused here' : 'Focus here'}</button>}
+                <ShareButton area={record} reason={disabledReason({ project, team, record, running })} onChoose={(withNote) => setSharing({ area: record, withNote })}/>
                 {canBringIn(project, record) && <button className="secondary-button" onClick={() => setBringing(record)}>Bring into my folder</button>}
                 {editable && <button className="secondary-button" aria-expanded={open === record.key} onClick={() => setOpen(open === record.key ? null : record.key)}>Notes</button>}
               </div>
@@ -143,6 +175,7 @@ export function AreasSection({ team, project, focus, manager, onView, notify }) 
         {whole && <li className="area-row"><span className="area-name">Whole project</span><Marks marks={whole.marks}/></li>}
         {other && <li className="area-row"><span className="area-name">Other files</span><Marks marks={other.marks}/></li>}
       </ul>
+      <ShareFeed project={project} rows={rows} onBring={setBringing}/>
     </section>
   );
 }
