@@ -12,3 +12,8 @@ export function placeMenu(button, menu, view) {
   const top = up ? Math.max(m, button.top - 4 - height) : Math.min(button.bottom + 4, view.height - m - height);
   return { left: Math.round(left), top: Math.round(top), width: Math.round(width), maxHeight: Math.round(maxHeight) };
 }
+
+// Local folder, computer access, GitHub checkout and direct Canvas download run in the installed desktop app.
+export function showLocalProjectActions(web = false) {
+  return !web;
+}

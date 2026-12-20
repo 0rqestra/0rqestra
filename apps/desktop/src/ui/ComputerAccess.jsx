@@ -320,11 +320,6 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack, backLab
       {!view ? <p className="agent-muted">Loading…</p> : <>
         <section className="access-section">
           <h3>Workspace</h3>
-        {runsOn && onRunsOn && <div className="backup-mode" role="radiogroup" aria-label="Where the team works">
-          <label title={localAvailable ? 'On this computer, in its sandbox' : 'Local work needs the desktop app'}><input type="radio" name="runs-on" checked={runsOn === 'local'} disabled={!localAvailable} onChange={() => onRunsOn('local')}/> Local</label>
-          <label title="In an isolated cloud container; keeps going when you close the app"><input type="radio" name="runs-on" checked={runsOn === 'cloud'} onChange={() => onRunsOn('cloud')}/> Cloud</label>
-        </div>}
-        {runsOn === 'cloud' && <p className="agent-muted">The team works in an isolated cloud container. You can close the app and follow the work from any device.</p>}
           <SharedWorkspace project={project} notify={notify}/>
           <WorkspaceLocations projectId={project.id} notify={notify}/>
         </section>
@@ -437,12 +432,22 @@ export function ProjectEnvironment({ project, Icon, onOpen, onShare, onClose, on
       {onShare&&<button type="button" className="environment-access-entry" onClick={onShare}><Icon name="user" size={18}/><span><strong>Access</strong><small>Invite friends and manage permissions</small></span><Icon name="chevron" size={14}/></button>}
       <section className="access-section">
         <h3>Workspace</h3>
-        {!view ? <p className="agent-muted">Loading…</p> : folders.length ? <ul className="cap-list">{folders.map(f=><li key={f.id}><span><strong title={f.path}>{lastPart(f.path)}</strong><small>{f.path}</small></span><small>{f.write?'Changes allowed':'Read only'}</small></li>)}</ul> : <p className="agent-muted">Using this project's own folder.</p>}
+        {runsOn && onRunsOn && <div className="backup-mode" role="radiogroup" aria-label="Where the team works">
+          <label title={localAvailable ? 'On this computer, in its sandbox' : 'Local work needs the desktop app'}><input type="radio" name="runs-on" checked={runsOn === 'local'} disabled={!localAvailable} onChange={() => onRunsOn('local')}/> Local</label>
+          <label title="In an isolated cloud container; keeps going when you close the app"><input type="radio" name="runs-on" checked={runsOn === 'cloud'} onChange={() => onRunsOn('cloud')}/> Cloud</label>
+        </div>}
+        {runsOn === 'cloud' && <p className="agent-muted">The team works in an isolated cloud container. You can close the app and follow the work from any device.</p>}
+        {localAvailable ? (!view ? <p className="agent-muted">Loading…</p> : folders.length ? <ul className="cap-list">{folders.map(f=><li key={f.id}><span><strong title={f.path}>{lastPart(f.path)}</strong><small>{f.path}</small></span><small>{f.write?'Changes allowed':'Read only'}</small></li>)}</ul> : <p className="agent-muted">Using this project's own folder.</p>) : (!runsOn && <p className="agent-muted">Local folders and GitHub checkouts are available in the desktop app.</p>)}
         <div className="setup-actions">
-          <FolderMenu className="button" disabled={busy} menuLabel="Add a repository or folder" onPick={(choice) => run((a) => a.addFolder(project.id, choice.id))}><Icon name="plus" size={14}/> Add repository…</FolderMenu>
-          <button type="button" className="button" onClick={onOpen}>Computer access</button>{onGithub&&<button type="button" className="button" onClick={onGithub}>Connect GitHub</button>}{onNetwork&&<button type="button" className="button" onClick={onNetwork}>Network storage</button>}{onExport&&<button type="button" className="button" onClick={onExport}>Export chat</button>}
+          {localAvailable && <>
+            <FolderMenu className="button" disabled={busy} menuLabel="Add a repository or folder" onPick={(choice) => run((a) => a.addFolder(project.id, choice.id))}><Icon name="plus" size={14}/> Add repository…</FolderMenu>
+            {onOpen && <button type="button" className="button" onClick={onOpen}>Computer access</button>}
+            {onGithub && <button type="button" className="button" onClick={onGithub}>Connect GitHub</button>}
+            {onNetwork && <button type="button" className="button" onClick={onNetwork}>Network storage</button>}
+          </>}
+          {onExport && <button type="button" className="button" onClick={onExport}>Export chat</button>}
         </div>
-        <p className="agent-muted">{folders.length?level+'. ':''}Direct work, commands and Chrome access are requested for individual messages rather than enabled for the whole project.</p>
+        {localAvailable && <p className="agent-muted">{folders.length?level+'. ':''}Direct work, commands and Chrome access are requested for individual messages rather than enabled for the whole project.</p>}
       </section>
       {folders.length > 0 && <section className="access-section"><h3>Repository</h3><div className="setup-actions">
         {api.updateProject && <button type="button" className="button" disabled={updating} onClick={update}><Icon name="refresh" size={14}/> {updating ? 'Updating…' : 'Update'}</button>}

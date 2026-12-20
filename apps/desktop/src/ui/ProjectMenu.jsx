@@ -1,11 +1,11 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { placeMenu } from './menu-placement.mjs';
+import { placeMenu, showLocalProjectActions } from './menu-placement.mjs';
 
 // The ⋯ menu on a project in the sidebar: rename, open its folder, computer access, and removing it
 // from 0rqestra. Each removal is explained in a dialog first (ProjectActionDialog), because the words
 // "remove" and "unlink" alone do not say what stays.
 
-export function ProjectMenu({ project, link, Icon, onAction }) {
+export function ProjectMenu({ project, link, Icon, onAction, web = false }) {
   const [open, setOpen] = useState(false);
   const [place, setPlace] = useState(null);
   const ref = useRef(null);
@@ -43,10 +43,12 @@ export function ProjectMenu({ project, link, Icon, onAction }) {
         <div ref={list} className="profile-menu project-menu-list project-menu-fixed" role="menu" aria-label={`${project.name} menu`} style={place ? { position: 'fixed', left: place.left, top: place.top, width: place.width, maxHeight: place.maxHeight, right: 'auto', bottom: 'auto' } : { position: 'fixed', visibility: 'hidden', left: 0, top: 0, width: 248 }}>
           <button type="button" role="menuitem" onClick={pick('pin')}><Icon name="pin" size={14}/> {project.pinned ? 'Unpin' : 'Pin'}</button>
           <button type="button" role="menuitem" onClick={pick('rename')}><Icon name="settings" size={14}/> Rename</button>
+          {showLocalProjectActions(web) && <>
           <button type="button" role="menuitem" onClick={pick('open')}><Icon name="folder" size={14}/> Open folder</button>
           <button type="button" role="menuitem" onClick={pick('access')}><Icon name="link" size={14}/> Computer access</button>
           <button type="button" role="menuitem" onClick={pick('add-repo')}><Icon name="code" size={14}/> Connect GitHub…</button>
           <button type="button" role="menuitem" onClick={pick('canvas')}><Icon name="download" size={14}/> Add from Canvas…</button>
+          </>}
           <button type="button" role="menuitem" onClick={pick('memory')}><Icon name="spark" size={14}/> Memory{project.memory?.length ? ` (${project.memory.length})` : ''}</button>
           <button type="button" role="menuitem" onClick={pick('share')}><Icon name="user" size={14}/> Add a teammate…</button>
           {link?.project?.workspace?.kind === 'managed' && <button type="button" role="menuitem" onClick={pick('live')}><Icon name="spark" size={14}/> Live view…</button>}
