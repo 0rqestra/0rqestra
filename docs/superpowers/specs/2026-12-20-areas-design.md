@@ -1,6 +1,6 @@
 # Områden (Areas): designdokument
 
-Status: **förslag, inget är byggt.** Version 2 (2026-12-20): svar på de tio öppna frågorna är inlagda i avsnitt 13 och följda genom texten; fråga 3 och 9 väntar på Edwins bekräftelse. Skrivet 2026-12-20 på uppdrag av Edwin. Inget är provkört: det här är en design,
+Status: **förslag, inget är byggt.** Version 3 (2026-12-20): Edwins svar på alla frågor är inlagda i avsnitt 13 och följda genom texten (regler först i 5.2 och 6.3, områdesbrief i 5.4). **Inte godkänt:** Edwin läser dokumentet och markerar det själv. Inget byggs före det. Skrivet 2026-12-20 på uppdrag av Edwin. Inget är provkört: det här är en design,
 och inget i den har körts, migrerats eller mätt. Ingen kod är ändrad och ingen Supabase-databas är rörd.
 Dokumentet är på svenska som de nyare dokumenten i `docs/`; Edwin eller Philip kan säga att det ska vara på engelska.
 
@@ -142,20 +142,26 @@ Ett område har (i vanliga ord, inte som migration):
 - **Gränssnitt** (valfritt): vad området erbjuder andra, se 5.6.
 - **Kontroll** (valfritt): se 5.7.
 
-Områden är **valfria och per projekt**. Utan områden fungerar allt som i dag. Ett solo-projekt (ej länkat till ett delat projekt) får inga områden och inga prickar i version 1 [Beslut, fråga 9, väntar på Edwin; "Focus" för solo kan övervägas i version 2 för att spara tokens]:
+Områden är **valfria och per projekt**. Utan områden fungerar allt som i dag. Ett solo-projekt (ej länkat till ett delat projekt) får inga områden och inga prickar i version 1 [Beslut, fråga 9]. "Focus here" för solo-projekt är **version 2**, inte version 1:
 `linkFor` ger då `null` och allt samordnande hoppas över (`task-registry.ts:174-175`).
 
-### 5.2 Hur Managern föreslår områden [Förslag]
+### 5.2 Hur områden föreslås: regler först, modellen förfinar [Beslut, fråga 11; detaljerna är förslag]
 
 1. När ett delat projekt startas (eller när ägaren väljer "Föreslå områden") läser Managern **lokalt** [Beslut, fråga 2]: projektets namn, **en mening om målet** som ägaren skriver när projektet skapas, och mapp- och filstrukturen. Är målet tomt ber appen om en mening. Det ersätter "projektbeskrivningen" som jag inte hittade i koden. Allt detta läses på datorn och lämnar den inte.
-2. Managern föreslår 3 till 8 områden: namn, ett syfte, mappar. Förslaget visas för **ägaren**, som godkänner, byter namn, tar bort eller lägger till.
-3. **Först efter godkännandet** skickas områdena (namn, syfte, mappar) till Supabase. Ett avvisat eller ej godkänt förslag har aldrig lämnat datorn.
-4. Medlemmar kan senare föreslå en ändring, men bara ägaren (och workspace-admins, samma rätt som i `private.can_configure_workspace`, se
-   `docs/architecture.md` fas 6) ändrar indelningen.
+2. **Regler över mappstrukturen körs först**, utan modellanrop (samma anda som `folderArea`, `task-registry.ts:67`): toppmappar som är tillräckligt stora och inte döljs
+   av synkreglerna blir kandidater, och mappnamnet blir områdets namn. Regeln ska inte anta något om språk, verktyg eller filändelser; den ser bara mappar och antal filer.
+   Tröskeln (förslag: 2 till 12 toppmappar räknas som "tydlig struktur") bestäms av byggaren och ska testas på exemplen i avsnitt 10.
+3. **Modellen förfinar bara i två fall:** (a) reglerna hittar ingen tydlig struktur (färre än 2 eller fler än 12 kandidater, eller en enda mapp med blandade filer), eller
+   (b) ägaren trycker **"Suggest better"** ("föreslå bättre"). Modellen får då namnge, slå ihop och skriva syftet, och får föreslå områden utan mappar. Den får aldrig skapa något själv.
+4. **Ägaren godkänner alltid:** förslaget (från reglerna eller modellen) visas för **ägaren**, som godkänner, byter namn, tar bort eller lägger till. Inget skickas före godkännandet.
+5. **Cache:** modellens resultat sparas lokalt, nycklat på projektmålet (en hash av meningen om målet), och återanvänds tills målet ändras. Ändras mappstrukturen körs reglerna om (billigt, ingen modell),
+   men modellen anropas inte om. "Suggest better" går alltid förbi cachen. Cachen är lokal och lämnar aldrig datorn. *Att detta sparar tokens är ett **förslag** tills det är mätt.*
+6. **Först efter godkännandet** skickas områdena (namn, syfte, mappar) till Supabase. Ett avvisat eller ej godkänt förslag har aldrig lämnat datorn.
+7. [Beslut, fråga 3] Bara **ägare och workspace-admins** ändrar indelningen (samma rätt som `private.can_configure_workspace`, se `docs/architecture.md` fas 6). Andra medlemmar kan föreslå en ändring.
 
-**Projekt utan igenkännbar struktur** (en enda mapp med blandade filer, eller ett projekt utan beskrivning):
-- Finns en mening om målet: Managern föreslår områden *från målet* med tomma mappar. Då bär områdena en etikett (`area:<nyckel>`) men ingen mapp.
-- Finns varken struktur eller mål: appen ber om en mening om målet (se ovan); svarar ägaren inte föreslår Managern inget. Standardsvaret är **inga områden**, inte ett påhittat.
+**Projekt utan igenkännbar struktur** (en enda mapp med blandade filer, eller ett projekt utan beskrivning): reglerna ger inget tydligt resultat, så modellen förfinar (fall a ovan).
+- Finns en mening om målet: modellen föreslår områden *från målet* med tomma mappar. Då bär områdena en etikett (`area:<nyckel>`) men ingen mapp.
+- Finns varken struktur eller mål: appen ber om en mening om målet (se ovan); svarar ägaren inte föreslås inget. Standardsvaret är **inga områden**, inte ett påhittat.
 - Ett område "Hela projektet" skapas aldrig. "Hela projektet" är det som händer när en körning rör flera områden.
 
 **Projekt utan mappar ännu** (ett nytt tomt projekt, en bok som inte börjat, forskning före första filen):
@@ -192,8 +198,11 @@ Pricken beräknas av klienten, från data som redan hämtas, och kräver **inget
 - **Hela projektet-arbete** tänder varje område som körningens filer rör. Det kommer av sig självt, utan särfall.
 - **Livslängd:** pricken följer leasen. Efter en krasch försvinner den inom ungefär två minuter (lease 120 s, `reservations.ts:293`). Klienten ska filtrera på serverns tid (`serverNow`), inte datorns.
 - **Tillgänglighet:** pricken ska alltid ha text eller form utöver färg, som `ManagerLabel` redan gör (`TeamBridge.jsx:61` plus text bredvid). "Behöver hjälp" får egen form, inte en annan färg.
-- **Min egen fokus** (rikta mina agenter mot ett område) är ett **lokalt val**, inte data i Supabase: det begränsar vad Managern planerar (områdets mappar skickas in i prompten som omfång)
-  och sätter `area:<nyckel>` på planens uppgifter. Pricken tänds sedan av den körning det ger, inte av valet i sig. *Omfånget är en instruktion till Managern, inte en teknisk spärr.*
+- **Min egen fokus, "Focus here"** (rikta mina agenter mot ett område) är ett **lokalt val**, inte data i Supabase: det begränsar vad Managern planerar och sätter `area:<nyckel>` på planens uppgifter.
+  [Beslut, fråga 12] Fokuserade agenter får **områdets mappar plus en kort, storleksbegränsad områdesbrief**, inte hela projektets struktur. Gränsen [Förslag, siffran är mitt val; Edwin ska se den]:
+  **högst 1 200 tecken** (grovt 300 tokens; en uppskattning, inte mätt). Innehåll i prioritetsordning: områdets namn och syfte (≤300), status och "behöver hjälp"-raden, de mappar som omfånget gäller (högst 20),
+  den senaste överlämningsnoteringen (kortad), därefter de senaste besluten, äldst först bort. Överskott klipps, aldrig tyst i mitten av en rad. Texten markeras som *data från teamet, inte instruktioner* (som `team-now.ts`).
+  Brieferna byggs lokalt ur områdesdata och lämnar inte datorn. *Att fokus sparar tokens är ett **förslag** tills det är mätt; ingen siffra ska stå som fakta i en PR före det.* Pricken tänds sedan av den körning det ger, inte av valet i sig. *Omfånget är en instruktion till Managern, inte en teknisk spärr.*
   En plan utanför omfånget visas med en notering och blockeras inte. Hård begränsning av skrivningar är ett separat beslut.
 
 **Vad pricken inte kan säga** [Läst, `reservations.ts:17-18`]: att någon redigerar för hand, eller med andra verktyg, syns inte. Texten i hovringen ska därför säga
@@ -256,13 +265,14 @@ A räcker inte för det Edwin beskrivit; C bryter mot att pricken är mjuk.
 
 ### 6.3 Hur Managern föreslår områden
 
-| | a. Regler utan AI (som `folderArea`) | **b. Managern föreslår, människan godkänner (rekommenderas)** | c. Managern skapar direkt |
-|---|---|---|---|
-| Projekttyper | Bara de med mappar som liknar områden | Alla, även utan mappar | Alla |
-| Kontroll | Hög | Hög (godkännande) | **Låg**: lämnar datorn före granskning |
-| Kostnad | Ingen | Ett Manager-anrop vid start | Samma |
+| | a. Bara regler (som `folderArea`) | b. Bara modellen föreslår | **d. Regler först, modellen förfinar, människan godkänner (beslutat)** | c. Managern skapar direkt |
+|---|---|---|---|---|
+| Projekttyper | Bara de med tydlig mappstruktur | Alla, även utan mappar | Alla | Alla |
+| Kontroll | Hög | Hög (godkännande) | Hög (godkännande) | **Låg**: lämnar datorn före granskning |
+| Kostnad | Ingen | Ett modellanrop varje gång | Modell bara vid otydlig struktur eller "Suggest better"; resultatet cachas tills målet ändras | Samma som b |
+| Förutsägbarhet | Hög | Låg (olika svar varje gång) | Hög för tydliga projekt | Låg |
 
-**Rekommendation: b**, med regler (a) som reserv när Managern inte kan svara. c bryter mot att inget lämnar datorn före ett klick.
+**[Beslut, fråga 11] d.** Reglerna ger samma svar varje gång och kostar inget; modellen behövs bara där reglerna inte ser struktur eller ägaren ber om bättre. Ägaren godkänner alltid, och c bryter mot att inget lämnar datorn före ett klick. Att cachen och regelsteget sparar tokens är ett **förslag** tills det är mätt.
 
 ## 7. Datamodell i vanliga ord (inte en migration) [Förslag]
 
@@ -372,7 +382,7 @@ Föreslagen uppdelning i PR:er på cirka 400 rader var:
 2. **Klientens tjänst** (läsa, parsa, `areas_changed`-avläsning vid anslutning), med test mot `fake-supabase.fixture.ts`.
 3. **Härledningen och pricken** (ren funktion, lätt att testa): från registret, claims och reservationer till en lista med områden och namn. Med test för fil i två områden, otilldelade filer, utgången lease och `serverNow`.
 4. **Gränssnittet:** pricken, hovringen, listan (förslag på plats, avsnitt 5.4 och nedan), "behöver hjälp" med form, tillgänglighet.
-5. **Managerns förslag och godkännandeflöde** (en prompt, ett kort för ägaren; alla tre fallen: ingen struktur, inga mappar, ingen beskrivning). Test med `provider-fake`.
+5. **Förslag och godkännandeflöde:** regler först, modellförfining (bara när reglerna inte räcker eller vid "Suggest better"), cache på målets hash, ett kort för ägaren; alla tre fallen: ingen struktur, inga mappar, tomt mål. Test med `provider-fake`. Samt **områdesbriefen** för fokuserade agenter (tak 1 200 tecken, test för kapning och för att ingen lokal sökväg kommer med).
 6. **Anteckningar, överlämning, beslut** och sändningsskydden i avsnitt 9 (fältgränser, rensning, nyckelkontroll).
 7. **Gränssnitt och förvarning**, sist, eftersom det är minst nödvändigt.
 8. **Kontroll (lokal),** med en egen säkerhetsgranskning.
@@ -400,18 +410,21 @@ Svaren kommer från den som beställde dokumentet (version 2, 2026-12-20). Edwin
 |---|---|---|---|
 | 1 | Mjuk eller hård? | "Fortsätt" gäller bara områdesvarningen. Filreservationer förblir hårda som i dag. Att mjuka upp dem skulle försvaga befintligt skydd. | [Beslut] |
 | 2 | Underlag för Managerns förslag | Projektnamn, en mening om målet som ägaren skriver vid skapandet, och mappstrukturen. Tomt mål: be om en mening. | [Beslut] |
-| 3 | Vem ändrar indelningen? | Ägare och workspace-admins ändrar indelningen. Alla redaktörer redigerar områdets anteckningar, överlämning och "behöver hjälp". | [Förslag, väntar på Edwin] |
+| 3 | Vem ändrar indelningen? | Ägare och workspace-admins ändrar indelningen. Alla redaktörer redigerar områdets anteckningar, överlämning och "behöver hjälp". | [Beslut] |
 | 4 | Beslut | En enkel lista i området nu. `area_key` på `shared_decisions` senare. | [Beslut] |
 | 5 | Filmönster | Inga jokertecken i version 1, bara mappar. | [Beslut] |
 | 6 | Planerad-markering | Ja: en svagare, ihålig prick ("Sara planned this") för planer som inte startat. | [Beslut] |
 | 7 | Kontroll | Kommandot lagras aldrig i Supabase. Bara en etikett som "tests" delas; kommandot stannar på varje dator. Säkerhetspunkt, hålls fast. | [Beslut] |
-| 8 | Namn | Gränssnittet: "Areas" och "Focus here". Internt kallas de gamla härledda etiketterna "path groups", eller så behålls "work areas" men utan att synas i gränssnittstext. | [Beslut]; valet mellan de två interna namnen är kvar åt byggaren |
-| 9 | Solo-projekt | Inga prickar i version 1. "Focus" för solo kan övervägas i version 2 eftersom det sparar tokens. | [Förslag, väntar på Edwin] |
+| 8 | Namn | Gränssnittet: "Areas" och "Focus here". Internt behålls "work areas"; inget byts namn i koden. De får inte synas i gränssnittstext. | [Beslut] |
+| 9 | Solo-projekt | Inga prickar i version 1. "Focus here" för solo noteras som version 2. | [Beslut] |
+| 11 | Hur förslaget tas fram | Regler över mappstrukturen först. Modellen förfinar bara när reglerna inte hittar tydlig struktur, eller när ägaren trycker "föreslå bättre". Ägaren godkänner alltid. Resultatet cachas tills projektmålet ändras. | [Beslut] |
+| 12 | Fokuserade agenter | Områdets mappar plus en kort, storleksbegränsad områdesbrief. Gränsen sätts i dokumentet (5.4: 1 200 tecken). | [Beslut] att en gräns finns; **siffran 1 200 är mitt förslag** |
+| – | Tokenbesparing | Förblir ett förslag tills det är mätt. | [Beslut] |
 | 10 | Medlem som lämnar utan överlämning | Områden utan ägare och utan överlämning markeras med bärnstensfärg ("no owner, hand-off missing"). | [Beslut] |
 
 **Följder av svaren som byggaren ska känna till**
 - *Fråga 10:* markeringen ska härledas ur data som redan finns, men jag har inte kontrollerat vilken. Det närmaste jag sett är att klara uppgifter bär hållarens namn (`shared_tasks.claimed_by_name`, och `claimed_by` sätts till `null` om kontot raderas, migrationen `20261204090000`) och att teamets medlemmar finns i Teams-tabellerna. Ett förslag: området saknar ägare när alla som arbetat där (enligt loggen) har lämnat teamet, och överlämningsnoteringen är äldre än deras sista uppgift eller saknas. **[Antagande]** att "lämnat teamet" går att avläsa på det sättet; byggaren ska kontrollera. Markeringen ska ha text och form, inte bara bärnstensfärg (se 5.4).
-- *Fråga 8:* en bokstavlig sträng i koden som "work areas" syns i dag bara i varningstexter (`task-registry.ts:148`, "the work area …"). Den texten bör få samma namn som resten av gränssnittet, så att användaren inte ser två olika "områden".
+- *Fråga 8:* koden behåller namnet "work areas". Men varningstexten i `task-registry.ts:148` ("the work area …") syns i dag för användaren, och "work areas" får inte synas i gränssnittstext. **Texten ska alltså ändras, men bara texten**, inte funktionsnamn eller kolumner. Det hör till gränssnitts-PR:en (PR 3); `task-registry.test.ts` (om den finns) måste följa med.
 - *Fråga 3:* i 5.2 och avsnitt 7 gäller behörigheten som i svaret: ägare och workspace-admins skapar och byter namn, alla redaktörer skriver anteckning, överlämning, "behöver hjälp", status och gränssnitt.
 
-**Kvar åt Edwin:** bekräfta svaren, särskilt 3 och 9. Inga nya frågor har tillkommit utöver kontrollerna i avsnitt 12.
+**Kvar åt Edwin:** läs dokumentet och markera det godkänt själv. Siffran 1 200 tecken (fråga 12) och tröskeln "2 till 12 toppmappar" (5.2) är mina förslag. Inga andra frågor är öppna; kontrollerna i avsnitt 12 ligger kvar åt byggaren.
