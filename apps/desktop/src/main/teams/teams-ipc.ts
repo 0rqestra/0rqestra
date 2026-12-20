@@ -703,11 +703,11 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   ipcMain.handle("teams:share-plan", (event, sharedProjectId: unknown, areaKey: unknown) => {
     guard(event);
     const { transport, paths } = service.shareTransportFor(sharedProjectId, areaKey);
-    return shares.prepare(transport, paths);
+    return shares.prepare(transport, paths, { areaKey: String(areaKey), announce: (a) => service.announceShare(sharedProjectId, a) });
   });
-  ipcMain.handle("teams:share-send", (event, planId: unknown) => {
+  ipcMain.handle("teams:share-send", (event, planId: unknown, note: unknown) => {
     guard(event);
-    return shares.send(planId);
+    return shares.send(planId, note);
   });
   ipcMain.handle("teams:area-focus", (event, localProjectId: unknown, key: unknown) => {
     guard(event);

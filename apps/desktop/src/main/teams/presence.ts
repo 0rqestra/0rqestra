@@ -511,7 +511,7 @@ export class PresenceHub {
         traffic.note(`rt:${event}`);
         const p = ch.projectId;
         const once = (handler: string, fn: (() => void) | undefined) => { if (fn) this.coalesce.run(`${event}|${handler}|${p}`, fn); };
-        if (ch.kind === "briefs" && (event === "brief_changed" || event === "reservation_changed" || event === "registry_changed" || event === "tasks_changed" || event === "areas_changed")) once("briefs", this.deps.onBriefs && (() => this.deps.onBriefs?.(p)));
+        if (ch.kind === "briefs" && (event === "brief_changed" || event === "reservation_changed" || event === "registry_changed" || event === "tasks_changed" || event === "areas_changed" || event === "area_shared")) once("briefs", this.deps.onBriefs && (() => this.deps.onBriefs?.(p)));
         if (ch.kind === "briefs" && event === "team_changed") once("team", this.deps.onTeamChanged && (() => this.deps.onTeamChanged?.(p)));
         if (ch.kind === "inbox" && event === "friends_changed") once("friends", this.deps.onFriendsChanged && (() => this.deps.onFriendsChanged?.()));
         if (ch.kind === "briefs" && event === "message_added") once("chat", this.deps.onChat && (() => this.deps.onChat?.(p)));

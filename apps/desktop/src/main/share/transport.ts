@@ -38,6 +38,9 @@ export interface ShareOutcome {
   // Used by transports that publish somewhere a teammate fetches from.
   ref?: string;
   commit?: string;
+  // The announcement to the team (area_shares): true when it was recorded; otherwise why not (the files were shared all the same).
+  announced?: boolean;
+  announceProblem?: string;
 }
 
 // What a share contains, for the shared apply step ("Bring into my folder"): built later; only the shape is fixed here.
