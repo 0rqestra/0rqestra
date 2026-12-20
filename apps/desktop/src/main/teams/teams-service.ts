@@ -2382,7 +2382,7 @@ export class TeamsService {
 
   // Share (Cloud): the transport for one area, with what this computer knows: who may share, where the files are, how much room is left.
   // It reads only; nothing is copied until the person presses Share and the plan is sent.
-  shareTransportFor(rawProject: unknown, rawKey: unknown): { transport: CloudTransport; paths: string[]; project: string } {
+  shareTransportFor(rawProject: unknown, rawKey: unknown): { transport: CloudTransport; paths: string[]; project: string; workDir: string | null; dir: string } {
     const id = this.uuid(rawProject, "shared project");
     const found = this.sharedProject(id);
     if (!found || !this.session) throw new Error("Unknown shared project.");
@@ -2397,15 +2397,16 @@ export class TeamsService {
     const dir = this.deps.workspaceDir ? this.deps.workspaceDir(id) : "";
     const link = this.myLinks().find((l) => l.sharedProjectId === id);
     const seed = link ? this.deps.seedFolder?.(link.localProjectId) ?? null : null;
+    const workDir = seed && !this.isMirror(seed) ? seed : null;
     const transport = new CloudTransport({
-      workDir: seed && !this.isMirror(seed) ? seed : null, mirrorFiles: path.join(dir, "files"), stateFile: path.join(dir, "share", "outbox.json"), unavailable,
+      workDir, receiveBlocked: !ws || ws.kind !== "managed" || ws.status !== "ready" || !this.deps.workspaceDir ? "Bringing files into your folder needs the project's files in Orqestra Cloud." : null, mirrorFiles: path.join(dir, "files"), stateFile: path.join(dir, "share", "outbox.json"), unavailable,
       freeBytes: ws?.usage ? Math.max(0, ws.usage.quotaBytes - ws.usage.usedBytes) : null,
       upload: async () => {
         const { report } = await this.pushWorkspace(id);
         return { uploaded: report.uploaded, conflicts: report.conflicts, full: report.full ?? null };
       },
     });
-    return { transport, paths: area.folders, project: id };
+    return { transport, paths: area.folders, project: id, workDir, dir };
   }
 
   // The live view learned a project's mode: partners' copies become read-only (or writable again).

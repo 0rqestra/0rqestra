@@ -5,8 +5,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { LiveOutbox } from "../live/live-outbox";
+import { scanWorkspace } from "../workspace/sync-policy";
 import { pathsOverlap } from "../teams/reservations";
-import { SHARE_LIMITS, type ShareOutcome, type SharePlan, type ShareTransport } from "./transport";
+import { SHARE_LIMITS, type IncomingSet, type ShareOutcome, type SharePlan, type ShareTransport } from "./transport";
 
 export interface UploadResult { uploaded: string[]; conflicts: { path: string; reason: string }[]; full: string | null }
 
@@ -17,6 +18,8 @@ export interface CloudShareDeps {
   stateFile: string;
   // null: the person may share; otherwise one line of why not (viewer, live view on, Cloud not ready).
   unavailable: string | null;
+  // null: files can be brought in from the live copy; otherwise one line of why not (Cloud not ready).
+  receiveBlocked?: string | null;
   // Room left in the project's storage in bytes, or null when unknown.
   freeBytes: number | null;
   // One sync cycle (the same "Sync now" as in the workspace panel).
@@ -43,6 +46,15 @@ export class CloudTransport implements ShareTransport {
 
   private outbox(): LiveOutbox {
     return new LiveOutbox({ workDir: this.d.workDir!, mirrorFiles: this.d.mirrorFiles, stateFile: this.d.stateFile });
+  }
+
+  // The live copy's files for the area, for the shared apply step. Nothing is read from the person's own folder here; the apply step compares.
+  async incoming(share: { paths?: string[] }): Promise<IncomingSet> {
+    if (this.d.receiveBlocked) throw new Error(this.d.receiveBlocked);
+    if (!this.d.workDir) throw new Error("This project has no folder on this computer to bring files into.");
+    const inArea = inside((share.paths ?? []).map(posix));
+    const files = scanWorkspace(this.d.mirrorFiles).files.filter((f) => inArea(f.rel));
+    return { source: "live-copy", files: files.map((f) => ({ path: f.rel, base: null, theirs: () => fs.promises.readFile(path.join(this.d.mirrorFiles, ...f.rel.split("/"))) })) };
   }
 
   plan(rawPaths: string[]): SharePlan {
