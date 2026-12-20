@@ -430,10 +430,27 @@ describe("voice input through Orqestra AI", () => {
     const f = make({ "/models": models(true), "/audio/transcriptions": () => ({ text: JSON.stringify({ text: "Fix the login bug", charged_micros: 600 }) }) });
     await f.ai.refresh(true);
     const audio = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0, 255]);
-    expect(await f.ai.transcribe(audio, "audio/webm;codecs=opus", { language: "sv" })).toEqual({ text: "Fix the login bug" });
+    const requestId = "11111111-2222-4333-8444-555555555555";
+    expect(await f.ai.transcribe(audio, "audio/webm;codecs=opus", { language: "sv", requestId })).toEqual({ text: "Fix the login bug" });
     const sent = f.sent.find((s) => s.url === `${GATEWAY}/audio/transcriptions`)!;
     expect(sent.headers.authorization).toBe("Bearer tok");
-    expect(sent.body).toEqual({ audio: Buffer.from(audio).toString("base64"), mime_type: "audio/webm;codecs=opus", language: "sv" });
+    expect(sent.body).toEqual({ audio: Buffer.from(audio).toString("base64"), mime_type: "audio/webm;codecs=opus", language: "sv", request_id: requestId });
+  });
+
+  it("does not send an already cancelled recording", async () => {
+    const f = make({ "/models": models(true) });
+    await f.ai.refresh(true);
+    const abort = new AbortController(); abort.abort();
+    expect(await f.ai.transcribe(new Uint8Array([1]), "audio/wav", { signal: abort.signal })).toMatchObject({ code: "transcribe_cancelled" });
+    expect(f.sent.filter(s => s.url.endsWith("/audio/transcriptions"))).toHaveLength(0);
+  });
+
+  it("also cancels when sign-in lookup finishes after cancellation", async () => {
+    const gw = fakeGateway({ "/models": models(true) }), abort = new AbortController(); let cancel = false;
+    const ai = new OrqestraAI({ backend: () => BACKEND, token: async () => { if (cancel) abort.abort(); return "tok"; }, fetch: gw.fetch });
+    await ai.refresh(true); cancel = true;
+    expect(await ai.transcribe(new Uint8Array([1]), "audio/wav", { signal: abort.signal })).toMatchObject({ code: "transcribe_cancelled" });
+    expect(gw.sent.filter(s => s.url.endsWith("/audio/transcriptions"))).toHaveLength(0);
   });
 
   it("passes on the gateway's refusal, and says so when it cannot be reached", async () => {
