@@ -11,9 +11,10 @@ describe("the what-changed list", () => {
     expect(parseShare(row({ user_name: "" }))!.name).toBe("A teammate");
   });
 
-  it("shows only relative repository paths, so a row with an absolute or local path never shows it", () => {
+  it("shows only relative project paths (spaces are fine), so a row with an absolute or local path never shows it", () => {
     const hostile = ["ok/hat.png", "C:\\Users\\me\\x.png", "/home/me/y.png", "../z.png", "~/q.png", "a".repeat(301)];
     expect(parseShare(row({ files: hostile }))!.files).toEqual(["ok/hat.png"]);
+    expect(parseShare(row({ files: ["Sprite Sheet.png", "Chapter 1/Intro (draft).docx", "åäö/hatt.png", "a:b.png", "a\\b.png"] }))!.files).toEqual(["Sprite Sheet.png", "Chapter 1/Intro (draft).docx", "åäö/hatt.png"]);
   });
 
   it("lists the newest first, for one area or all", () => {
