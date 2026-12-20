@@ -1,5 +1,5 @@
 -- Rollback of supabase/proposed/20261216090000_stop_workspace_log_loop.sql. NOT a migration: run by hand, only if
--- that migration was applied and must be undone. Run supabase/rollback/20261216100000_live_view_rollback.sql FIRST if
+-- that migration was applied and must be undone. Run supabase/rollback/20261218143256_live_view_rollback.sql FIRST if
 -- the live view migration was applied too (it does not depend on this file, but this one is the earlier layer).
 --
 -- The two functions below are exactly the ones that were live before the migration, read from the project 0rqestra

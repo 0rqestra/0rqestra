@@ -1,4 +1,5 @@
--- Rollback of supabase/proposed/20261216100000_live_view.sql. NOT a migration: run by hand, only if that migration was
+-- Rollback of supabase/migrations/20261218143256_live_view.sql (the file was supabase/proposed/20261216100000_live_view.sql until
+-- 2026-12-20). NOT a migration: run by hand, only if that migration was
 -- applied and must be undone. It removes everything the migration added and nothing else: the live view stops working
 -- (apps show "the live view's database update is missing"), files, sync, tasks and reservations are untouched.
 --

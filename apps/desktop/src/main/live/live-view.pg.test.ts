@@ -3,7 +3,6 @@
 //   $env:PG_BIN="C:\Program Files\PostgreSQL\18\bin"; $env:PG_PORT="55433"; npx vitest run apps/desktop/src/main/live/live-view.pg.test.ts
 // Without PG_BIN (CI) it is skipped.
 
-import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -27,7 +26,7 @@ describe.skipIf(!enabled)("live view: the database rules (real PostgreSQL)", () 
   beforeAll(async () => {
     h = (await import(pathToFileURL(path.resolve(__dirname, "../../../../../supabase/tests/local/pg-harness.mjs")).href)) as Harness;
     db = await h.createDatabase("orqestra_live_view_test");
-    await db.psql(fs.readFileSync(path.resolve(__dirname, "../../../../../supabase/proposed/20261216100000_live_view.sql"), "utf8"));
+    // The live view migration is in supabase/migrations/ and createDatabase has applied it.
     P = h.PROJECTS.p1;
     // The workspace admin table is read by the builder check; the editor b is NOT an admin here.
   }, 180_000);
