@@ -440,6 +440,74 @@ describe("Teams, phase 5", () => {
   });
 });
 
+describe("areas in the view", () => {
+  it("reads a project's areas and derives dots from its reservations; a server without areas shows none", async () => {
+    const server = new FakeSupabase();
+    const a = computer("areas", server);
+    await signIn(a.service, "a@example.test");
+    const teamId = (await a.service.createTeam("T")).teams[0]!.id;
+    const pick = await a.service.inspectFolder(checkout(`pa-${crypto.randomUUID().slice(0, 6)}`, { origin: `https://github.com/seastick/pa-${crypto.randomUUID().slice(0, 6)}.git` }));
+    const project = (await a.service.registerProject({ teamId, selectionId: pick.id, localProjectId: "la", name: "P" })).teams[0]!.projects[0]!;
+    expect(project.areas ?? []).toEqual([]);
+    expect(project.areaDots).toBeUndefined();
+    server.areas.push({ project_id: project.id, key: "auth", name: "Sign-in", folders: ["src/auth/"], position: 1, version: 1 });
+    server.areas.push({ project_id: crypto.randomUUID(), key: "elsewhere", name: "Elsewhere", folders: ["x/"], version: 1 });
+    server.reservations.push({ id: "r1", project_id: project.id, run_id: "plan-1", reserved_by: "philip", reserved_by_name: "philip", summary: "Rework sign-in", branch: null, paths: ["src/auth/login.ts"], expires_at: new Date(server.now + 120_000).toISOString() });
+    await a.service.refreshBriefs(project.id);
+    const shown = a.service.view().teams[0]!.projects[0]!;
+    expect(shown.areas?.map((x) => x.key)).toEqual(["auth"]);
+    expect(shown.areaDots?.areas[0]).toMatchObject({ key: "auth", working: [{ userId: "philip", name: "philip", titles: ["Rework sign-in"] }] });
+  });
+
+  it("saves an approved proposal for the owner, cleans what is sent, and refuses bad input", async () => {
+    const server = new FakeSupabase();
+    const a = computer("areasave", server);
+    await signIn(a.service, "a@example.test");
+    const teamId = (await a.service.createTeam("T")).teams[0]!.id;
+    const pick = await a.service.inspectFolder(checkout(`ps-${crypto.randomUUID().slice(0, 6)}`, { origin: `https://github.com/seastick/ps-${crypto.randomUUID().slice(0, 6)}.git` }));
+    const project = (await a.service.registerProject({ teamId, selectionId: pick.id, localProjectId: "la", name: "P" })).teams[0]!.projects[0]!;
+    const view = await a.service.saveAreas(project.id, [{ key: "map", name: "Map", purpose: "See C:\\Users\\me\\x", folders: ["world/maps/"], position: 0 }, { key: "engine", name: "Engine", folders: [], position: 1 }]);
+    expect(view.teams[0]!.projects[0]!.areas?.map((x) => x.key)).toEqual(["map", "engine"]);
+    expect(String(server.areas.find((x) => x.key === "map")!.purpose)).toBe("See [local path]");
+    await expect(a.service.saveAreas(project.id, [{ key: "Bad Key", name: "x" }])).rejects.toThrow(/lower-case letters/);
+    await expect(a.service.saveAreas(project.id, [])).rejects.toThrow(/no areas to save/);
+    await expect(a.service.saveAreas("not-a-uuid", [{ key: "x", name: "x" }])).rejects.toThrow();
+  });
+
+  it("lists the Shares of a project and records an announcement, newest first, and a server without Shares shows none", async () => {
+    const server = new FakeSupabase();
+    const a = computer("sharelist", server);
+    await signIn(a.service, "a@example.test");
+    const teamId = (await a.service.createTeam("T")).teams[0]!.id;
+    const pick = await a.service.inspectFolder(checkout(`pl-${crypto.randomUUID().slice(0, 6)}`, { origin: `https://github.com/seastick/pl-${crypto.randomUUID().slice(0, 6)}.git` }));
+    const project = (await a.service.registerProject({ teamId, selectionId: pick.id, localProjectId: "la", name: "P" })).teams[0]!.projects[0]!;
+    expect(project.shares ?? []).toEqual([]);
+    server.areas.push({ project_id: project.id, key: "characters", name: "Characters", folders: ["characters/"], version: 1 });
+    await a.service.announceShare(project.id, { areaKey: "characters", note: "added hat", files: ["characters/hero.png"], removed: 0, held: 1, unnamed: 0, transport: "cloud", verified: false, taskKeys: [] });
+    const shown = a.service.view().teams[0]!.projects[0]!;
+    expect(shown.shares).toMatchObject([{ areaKey: "characters", note: "added hat", files: ["characters/hero.png"], removed: 0, held: 1, transport: "cloud", verified: false, taskKeys: [] }]);
+    await expect(a.service.announceShare(project.id, { areaKey: "nope", note: "", files: ["x.txt"], removed: 0, held: 0, unnamed: 0, transport: "cloud", verified: false, taskKeys: [] })).rejects.toThrow();
+  });
+
+  it("focus adds the area's brief to the Manager's note on this computer only, and clearing it takes it away", async () => {
+    const server = new FakeSupabase();
+    const a = computer("areafocus", server);
+    await signIn(a.service, "a@example.test");
+    const teamId = (await a.service.createTeam("T")).teams[0]!.id;
+    const pick = await a.service.inspectFolder(checkout(`pf-${crypto.randomUUID().slice(0, 6)}`, { origin: `https://github.com/seastick/pf-${crypto.randomUUID().slice(0, 6)}.git` }));
+    const project = (await a.service.registerProject({ teamId, selectionId: pick.id, localProjectId: "la", name: "P" })).teams[0]!.projects[0]!;
+    server.areas.push({ project_id: project.id, key: "auth", name: "Sign-in", purpose: "Login and sessions", folders: ["src/auth/"], version: 1 });
+    await a.service.refreshBriefs(project.id);
+    expect(a.service.teamNow("la") ?? "").not.toContain("Focus:");
+    expect(a.service.setAreaFocus("la", "auth").areaFocus).toEqual({ la: "auth" });
+    expect(a.service.teamNow("la")).toContain('Focus: the area "Sign-in"');
+    expect(a.service.teamNow("la")).toContain("Folders: src/auth/");
+    expect(a.service.setAreaFocus("la", null).areaFocus).toEqual({});
+    expect(a.service.teamNow("la") ?? "").not.toContain("Focus:");
+    expect(() => a.service.setAreaFocus("", "auth")).toThrow(/Unknown project/);
+  });
+});
+
 describe("Orqestra account", () => {
   it("creates an account with a unique username, and signing in never creates one", async () => {
     const server = new FakeSupabase();

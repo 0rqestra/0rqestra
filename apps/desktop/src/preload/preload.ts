@@ -10,6 +10,14 @@ contextBridge.exposeInMainWorld("orqestra", {
     settings: () => ipcRenderer.invoke("notifications:settings"),
     save: (replies: boolean) => ipcRenderer.invoke("notifications:save", replies),
   },
+  // Voice input (main/speech/): whether the system lets the app use the microphone, whether speech can be turned
+  // into text (Orqestra AI), and doing it.
+  speech: {
+    microphoneAccess: () => ipcRenderer.invoke("speech:microphone-access"),
+    status: () => ipcRenderer.invoke("speech:status"),
+    transcribe: (request: { audio: Uint8Array; mimeType: string; language?: string }) =>
+      ipcRenderer.invoke("speech:transcribe", { audio: request?.audio, mimeType: String(request?.mimeType ?? ""), ...(typeof request?.language === "string" ? { language: request.language } : {}) }),
+  },
   // Account sync (main/sync/sync-ipc.ts): the window reports its projects for the account its storage belongs to,
   // and receives what other devices of that account changed.
   sync: {
@@ -252,6 +260,14 @@ contextBridge.exposeInMainWorld("orqestra", {
     syncWorkspace: (sharedProjectId: string) => ipcRenderer.invoke("teams:workspace-sync", String(sharedProjectId)),
     resolveWorkspaceConflict: (sharedProjectId: string, conflictId: string, choice: "mine" | "theirs" | "both") => ipcRenderer.invoke("teams:workspace-resolve", String(sharedProjectId), String(conflictId), choice === "theirs" || choice === "both" ? choice : "mine"),
     createWorkspaceProject: (input: { localProjectId: string; name: string; kind: "managed" | "remote"; endpoint?: string }) => ipcRenderer.invoke("teams:create-workspace-project", { localProjectId: String(input?.localProjectId ?? ""), name: String(input?.name ?? ""), kind: input?.kind === "remote" ? "remote" : "managed", endpoint: typeof input?.endpoint === "string" ? input.endpoint : undefined }),
+    areaNotes: (sharedProjectId: string, key: string, version: number, patch: Record<string, unknown>) => ipcRenderer.invoke("teams:area-notes", String(sharedProjectId), String(key), Number(version), patch ?? {}),
+    areaPropose: (localProjectId: string, goal: string, better: boolean, provider: string | null, model: string | null) => ipcRenderer.invoke("teams:area-propose", String(localProjectId), String(goal ?? ""), better === true, provider ? String(provider) : null, model ? String(model) : null),
+    areaApprove: (sharedProjectId: string, areas: unknown[]) => ipcRenderer.invoke("teams:area-approve", String(sharedProjectId), Array.isArray(areas) ? areas : []),
+    applyPreview: (sharedProjectId: string, areaKey: string) => ipcRenderer.invoke("teams:apply-preview", String(sharedProjectId), String(areaKey)),
+    applyRun: (previewId: string, choices: Record<string, string>) => ipcRenderer.invoke("teams:apply-run", String(previewId), choices ?? {}),
+    sharePlan: (sharedProjectId: string, areaKey: string) => ipcRenderer.invoke("teams:share-plan", String(sharedProjectId), String(areaKey)),
+    shareSend: (planId: string, note?: string) => ipcRenderer.invoke("teams:share-send", String(planId), String(note ?? "")),
+    areaFocus: (localProjectId: string, key: string | null) => ipcRenderer.invoke("teams:area-focus", String(localProjectId), key ? String(key) : null),
     setWorkspaceAdmin: (sharedProjectId: string, userId: string, allowed: boolean) => ipcRenderer.invoke("teams:workspace-admin", String(sharedProjectId), String(userId), allowed === true),
     workspaceHistory: (sharedProjectId: string, rel?: string) => ipcRenderer.invoke("teams:workspace-history", String(sharedProjectId), typeof rel === "string" ? rel : null),
     restoreWorkspaceFile: (sharedProjectId: string, rel: string, version: string | null) => ipcRenderer.invoke("teams:workspace-restore-file", String(sharedProjectId), String(rel), typeof version === "string" ? version : null),
