@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LIMITS_TEXT, NOTE_MAX, outcomeLines, planSummary, sendState } from './share-ui.mjs';
+import { LIMITS_TEXT, NOTE_MAX, gateSummary, outcomeLines, planSummary, sendState } from './share-ui.mjs';
 
 const clean = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']*': (Error: )?/, '');
 
@@ -21,7 +21,8 @@ export function ShareDialog({ project, area, withNote, onClose, onRunning, notif
   useEffect(() => { box.current?.focus(); }, [prepared, outcome]);
   const plan = prepared?.plan;
   const sum = plan ? planSummary(plan) : null;
-  const state = sendState({ plan, note, busy });
+  const gate = gateSummary(prepared?.gate);
+  const state = sendState({ plan, note, busy, gate: prepared?.gate });
   const send = async () => {
     setBusy(true);
     onRunning?.(true);
@@ -49,6 +50,13 @@ export function ShareDialog({ project, area, withNote, onClose, onRunning, notif
             {busy && !plan && <p role="status">Looking at what changed…</p>}
             {sum && sum.lines.map((l) => <p key={l} role="status">{l}</p>)}
             {sum?.blocked && <p role="alert">{sum.blocked}</p>}
+            {gate && (
+              <div className="share-held" aria-label="Not verified">
+                <strong role="status">{gate.line}</strong>
+                <ul>{gate.items.map((i) => <li key={i}>{i}</li>)}{gate.more > 0 && <li>and {gate.more} more</li>}</ul>
+                <small>{gate.help}</small>
+              </div>
+            )}
             {sum?.files.length > 0 && <ul className="share-files" aria-label="Files to share">{sum.files.slice(0, 50).map((f) => <li key={f}>{f}</li>)}</ul>}
             {sum && (sum.held.length > 0 || sum.tooLarge.length > 0 || sum.clashes.length > 0) && (
               <div className="share-held" aria-label="Not shared">
