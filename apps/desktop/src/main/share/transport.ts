@@ -50,6 +50,8 @@ export interface ShareOutcome {
 export interface IncomingSet {
   source: "live-copy" | "share-branch" | "agent-run";
   files: { path: string; theirs: () => Promise<Buffer>; base: string | null }[];
+  // Files the source had but did not list (a cap on how many are listed at once): the apply step says so instead of dropping them silently.
+  omitted?: number;
 }
 
 export interface ShareTransport {

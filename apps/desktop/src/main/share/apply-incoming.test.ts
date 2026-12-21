@@ -175,3 +175,18 @@ describe("the apply service and the live copy as a source", () => {
     }
   });
 });
+
+describe("what a source cannot or will not list", () => {
+  it("shows a file the source refused to read as too large, and counts files it left out or this step cannot list", async () => {
+    const s = setup();
+    const huge = { path: "a/huge.bin", base: null, theirs: async () => { throw Object.assign(new Error("big"), { code: "too_large" }); } };
+    const broken = { path: "a/broken.txt", base: null, theirs: async () => { throw new Error("gone"); } };
+    const many = Array.from({ length: 201 }, (_, i) => ({ path: `b/f${i}.txt`, base: null, theirs: async () => Buffer.from(`f${i}`) }));
+    const preview = await previewIncoming(s.folder, { source: "share-branch", files: [huge, broken, ...many], omitted: 3 }, s.applied);
+    expect(preview.find((f) => f.path === "a/huge.bin")).toMatchObject({ state: "refused", why: "Over 25 MB: files this large are never shared." });
+    expect(preview.find((f) => f.path === "a/broken.txt")).toMatchObject({ state: "refused", why: "The file could not be read." });
+    // 203 files were given (the step lists 200) and 3 more were left out by the source: 6 are not listed, and the last line says so.
+    expect(preview.at(-1)).toMatchObject({ path: "6 more files", state: "refused", why: expect.stringMatching(/Only the first 200 files are listed/) });
+    expect(preview).toHaveLength(201);
+  });
+});
