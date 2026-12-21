@@ -150,6 +150,7 @@ describe('Share through GitHub (no Cloud copy)', () => {
   it('says "arrives when shared", that main is never touched and that the person signs in themselves, before anything is sent', () => {
     const t = introText('manual');
     expect(t).toMatch(/It arrives when shared/);
+    expect(t).toMatch(/removals are not brought in through GitHub/);
     expect(t).toMatch(/never main and never a pull request/);
     expect(t).toMatch(/your own GitHub sign-in/);
     expect(t).toMatch(/over 5 MB.*stays in the repository's history/);
@@ -159,7 +160,7 @@ describe('Share through GitHub (no Cloud copy)', () => {
 
   it('speaks of the share branch, shows the warnings and the branch rule after sending', () => {
     const s = planSummary(plan({ toSend: [], toRemove: ['a/old.txt'], warnings: ['big.bin is 6.0 MB. It stays in the repository\'s history even if the branch is deleted.'] }), 'manual');
-    expect(s.lines).toEqual(['1 file you removed will be removed from the share branch.']);
+    expect(s.lines).toEqual(['1 file you removed will be removed from the share branch. Teammates do not get removals through GitHub: the files stay in their folders.']);
     expect(s.warnings).toHaveLength(1);
     expect(planSummary(plan({ toSend: [], toRemove: [] }), 'manual').lines).toEqual(['Nothing to share: the share branch already has everything in this area.']);
     expect(planSummary(plan({ toSend: [], toRemove: [] })).lines[0]).toMatch(/live copy/);
@@ -174,7 +175,8 @@ describe('Share through GitHub (no Cloud copy)', () => {
 
   it('shows a GitHub entry with its branch and when it arrives', () => {
     const e = entryLine({ name: 'Sara', files: ['a.txt'], removed: 0, unnamed: 0, held: 0, note: '', at: '', areaKey: 'characters', transport: 'github', ref: '0rqestra/share/characters/sara' }, 'Characters');
-    expect(e.via).toBe('On GitHub, branch 0rqestra/share/characters/sara. It arrives when you bring it in.');
+    // What a teammate gets is the branch as it is when they bring it in (the entry's commit is not used yet), and the sharer's removals do not arrive.
+    expect(e.via).toBe('On GitHub, branch 0rqestra/share/characters/sara. It arrives when you bring it in, as the branch is then: that can be newer than this entry. Files the sharer removed are not removed for you.');
     expect(entryLine({ name: 'Sara', files: [], removed: 0, unnamed: 0, held: 0, note: '', at: '', areaKey: 'c', transport: 'cloud', ref: null }, 'C').via).toBe('');
   });
 });

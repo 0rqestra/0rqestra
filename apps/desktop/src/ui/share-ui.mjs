@@ -6,7 +6,7 @@ export const GITHUB_LIMITS_TEXT = "Up to 50 files and 100 MB per Share. A file o
 export const BRANCH_RULE = 'The branch stays on GitHub until someone deletes it; Orqestra never deletes branches. It is safe to delete once your teammates have brought the files in.';
 export function introText(receives) {
   return receives === 'manual'
-    ? `Your teammates get the files that changed in this area through a branch on GitHub named 0rqestra/share/…, never main and never a pull request. It arrives when shared: they see it in “What changed” and bring it into their folder when they choose. Nothing is sent until you click the button below, and it uses your own GitHub sign-in. ${GITHUB_LIMITS_TEXT}`
+    ? `Your teammates get the files that changed in this area through a branch on GitHub named 0rqestra/share/…, never main and never a pull request. It arrives when shared: they see it in “What changed” and bring it into their folder when they choose. Files you remove are removed from the branch, but not from your teammates' folders: removals are not brought in through GitHub. Nothing is sent until you click the button below, and it uses your own GitHub sign-in. ${GITHUB_LIMITS_TEXT}`
     : `Your teammates get the files that changed in this area, through the project's Cloud copy. Nothing goes to GitHub, and nothing is sent until you click the button below. ${LIMITS_TEXT}`;
 }
 
@@ -49,7 +49,7 @@ export function planSummary(plan, receives = 'auto') {
   const send = plan.toSend || [];
   const lines = [];
   if (send.length) lines.push(`${count(send.length, 'file', 'files')} to share (${mb(plan.bytes || 0)}).`);
-  if (plan.toRemove?.length) lines.push(`${count(plan.toRemove.length, 'file', 'files')} you removed will be removed from ${where}.`);
+  if (plan.toRemove?.length) lines.push(`${count(plan.toRemove.length, 'file', 'files')} you removed will be removed from ${where}.${receives === 'manual' ? " Teammates do not get removals through GitHub: the files stay in their folders." : ''}`);
   if (!send.length && !plan.toRemove?.length) lines.push(`Nothing to share: ${where} already has everything in this area.`);
   return {
     lines,
@@ -111,7 +111,7 @@ export function entryLine(entry, areaName, when = (at) => new Date(at).toLocaleS
   if (entry.removed) parts.push(`${entry.removed} removed`);
   if (entry.unnamed) parts.push(`${entry.unnamed} more not named`);
   if (entry.held) parts.push(`${entry.held} held back`);
-  return { who: entry.name, area: areaName || entry.areaKey, when: entry.at ? when(entry.at) : '', note: entry.note, files: names, counts: parts.join(', '), headline: `${entry.name} shared ${areaName || entry.areaKey}`, via: entry.transport === 'github' && entry.ref ? `On GitHub, branch ${entry.ref}. It arrives when you bring it in.` : '' };
+  return { who: entry.name, area: areaName || entry.areaKey, when: entry.at ? when(entry.at) : '', note: entry.note, files: names, counts: parts.join(', '), headline: `${entry.name} shared ${areaName || entry.areaKey}`, via: entry.transport === 'github' && entry.ref ? `On GitHub, branch ${entry.ref}. It arrives when you bring it in, as the branch is then: that can be newer than this entry. Files the sharer removed are not removed for you.` : '' };
 }
 
 // The newest first. The list the main process sends is already newest first; this keeps it so whatever order it arrives in.
