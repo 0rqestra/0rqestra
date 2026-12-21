@@ -176,3 +176,21 @@ docker info --format '{{.Runtimes}}'
 ```
 
 Resultatet bekräftar eller motsäger avsnittets uppskattningar. Ingen av dessa ändrar något.
+
+## 9. Status per steg (2026-12-21)
+
+Vad som är byggt och provat, och vad som inte är det. "Provat" betyder en körning i den här sessionen, med Node 24. Inget är driftsatt.
+
+| Steg | Byggt | Provat hur | Återstår |
+|---|---|---|---|
+| H1 detektering, omstartspolicy | Ja | Enhetstester | Koppla till projektfiler från arbetsrummet |
+| H2 container-argument, Hosting Controller | Ja | Skriptad docker, 31 tester | Riktig docker och gVisor på worker-1 |
+| H3 omstartsbevakning, loggar, routing | Ja | Skriptad docker, rena funktioner | Caddy på riktig maskin, `supervise()` startad av en tjänst |
+| H4 databas för åtkomst | **Förslag**, tillämpad ingenstans | Lokal PostgreSQL 16 (inte Supabase), 8 tester inklusive rollback | **Philips godkännande**, sedan tillämpning och fingeravtrycksjämförelse |
+| H5 gateway, åtkomstnivåer | Ja | Riktiga sockets mot riktiga testservrar, 13 tester, säkerhetskontroller provade genom att bryta dem | Backend-funktion som signerar grant (som `cloud-preview`), länkflöde i appen |
+| H6 gränssnitt | Bara modellen (`hosting-ui.mjs`) | 11 tester | Montering i appen. Kräver väg från skrivbordet till hostingbackenden |
+| H7 kvoter och audit | Delvis: projektgränser, antal projekt, hastighetsgräns, anslutningstak, tomgångsstopp, städning, audit i databasen och som händelser | Som ovan | Hemligheter per projekt, utgående trafik för hostade backends, dygnstak |
+| H8 Test A–H | **Inte gjort** | | Kräver driftsättning på worker-1 (Philips godkännande) |
+
+**Saknas helt:** en väg för att be hostingen göra något. Skrivbordet (Run, Deploy, Share) behöver skicka en begäran till workern, till exempel via en
+kö i databasen som `cloud_runs`, och en tjänst på workern som kör `HostingController` och `HostingGateway`. Det är nästa stora steg och en egen migration.
