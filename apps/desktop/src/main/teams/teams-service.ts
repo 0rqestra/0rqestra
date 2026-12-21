@@ -2459,7 +2459,7 @@ export class TeamsService {
     const gh = !cloud && link ? this.deps.githubShare?.(link.localProjectId) ?? null : null;
     if (gh?.link) {
       // GitHub: no Cloud copy and no live view involved. "GitHub off" (level 0) closes it; the transport says so.
-      const transport = new GitHubTransport({ git: gh.git, link: gh.link, areaKey: area.key, sharer: mine?.name ?? "me", worktrees: gh.worktrees, level: gh.level, signedIn: gh.signedIn,
+      const transport = new GitHubTransport({ git: gh.git, link: gh.link, areaKey: area.key, sharer: mine?.name ?? "me", sharerId: this.session.user.id, worktrees: gh.worktrees, level: gh.level, signedIn: gh.signedIn,
         unavailable: mine?.role === "viewer" ? "You can view this project but not share changes." : null });
       return { transport, via: "github", paths: area.folders, project: id, workDir: gh.link.path, dir: gh.stateDir, refresh: gh.refresh };
     }

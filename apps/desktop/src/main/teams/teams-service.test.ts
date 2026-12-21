@@ -553,7 +553,8 @@ describe("areas in the view", () => {
     // No Cloud copy, a linked repository: GitHub, "arrives when shared", and the files come from the linked folder.
     const t = a.service.shareTransportFor(project.id, "map");
     expect(t).toMatchObject({ via: "github", workDir: folder, paths: ["map/"] });
-    expect(t.transport).toMatchObject({ kind: "github", receives: "manual", branch: "0rqestra/share/map/a-user" });
+    // The branch is the person's own: their name and eight characters from their user id.
+    expect(t.transport).toMatchObject({ kind: "github", receives: "manual", branch: expect.stringMatching(/^0rqestra\/share\/map\/a-user-[0-9a-f]{8}$/) });
     expect(a.service.shareStatus(project.id)).toEqual({ via: "github", reason: null });
     // Level 0 ("GitHub off") closes it; level 2 is not needed (level 1 was enough above).
     level = 0;
