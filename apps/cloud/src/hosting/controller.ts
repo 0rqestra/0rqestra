@@ -69,6 +69,8 @@ interface Entry {
   restartAt: number | null;
   // The last lines of the container that stopped, kept because the container is removed.
   crashLog: string[];
+  // The last time anyone opened the project (touch), or when it was started.
+  lastUsed: number;
 }
 
 export interface HostingOptions {
@@ -93,6 +95,8 @@ export interface HostingOptions {
   keepVersions?: number;
   // When and how often a project that stops on its own is started again (restart-policy.ts).
   restart?: RestartPolicy;
+  // Stop a project nobody has opened for this long (ms). Off when not set. It starts again with start().
+  idleStopMs?: number;
   onEvent?: (e: HostEvent) => void;
 }
 
@@ -207,6 +211,25 @@ export class HostingController {
     }
   }
 
+  // Someone opened the project (the gateway calls this), so it is not idle.
+  touch(project: string): void {
+    const e = this.entries.get(project);
+    if (e) e.lastUsed = this.now();
+  }
+
+  // Removes containers this controller does not know: left behind by an earlier worker that was killed, or by a failed deploy.
+  async cleanup(): Promise<number> {
+    const known = new Set<string>();
+    for (const [project, e] of this.entries) if (e.current?.kind === "container") known.add(containerName(project, e.current.version));
+    const r = await this.o.docker.run(["ps", "-a", "--filter", "label=dev.orqestra.host=1", "--format", "{{.Names}}"]);
+    if (r.code !== 0) return 0;
+    let removed = 0;
+    for (const name of r.stdout.split("\n").map((n) => n.trim()).filter((n) => /^orq-host-[A-Za-z0-9_-]+-v\d+$/.test(n) && !known.has(n))) {
+      if ((await this.o.docker.run(["rm", "-f", name])).code === 0) removed++;
+    }
+    return removed;
+  }
+
   // The project's own output (what it prints), newest last. From the container while it exists; after it stopped on its
   // own, the last lines saved when that was noticed.
   async logs(project: string, lines = 200): Promise<string[]> {
@@ -230,6 +253,11 @@ export class HostingController {
       }
       const c = e.current;
       if (!c || c.kind !== "container" || e.state !== "running") continue;
+      if (this.o.idleStopMs && this.now() - e.lastUsed > this.o.idleStopMs) {
+        await this.stop(project);
+        e.lastError = `Stopped after ${Math.round(this.o.idleStopMs / 60_000)} minutes without visitors. Start it again when you need it.`;
+        continue;
+      }
       const name = containerName(project, c.version);
       const s = await this.o.docker.run(["inspect", name, "--format", "{{.State.Running}} {{.State.ExitCode}}"]);
       if (s.code === 0 && s.stdout.trim().startsWith("true")) continue;
@@ -308,7 +336,7 @@ export class HostingController {
   private entry(project: string): Entry {
     let e = this.entries.get(project);
     if (!e) {
-      e = { state: "not_deployed", versions: [], current: null, lastGood: null, lastError: null, buildLog: [], next: 1, crashes: [], restartAt: null, crashLog: [] };
+      e = { state: "not_deployed", versions: [], current: null, lastGood: null, lastError: null, buildLog: [], next: 1, crashes: [], restartAt: null, crashLog: [], lastUsed: 0 };
       this.entries.set(project, e);
     }
     return e;
@@ -385,6 +413,7 @@ export class HostingController {
   private async launch(project: string, e: Entry, v: Version): Promise<{ ok: true; live: Live } | { ok: false; error: string }> {
     const { docker } = this.o;
     const since = this.now();
+    e.lastUsed = since;
     if (!v.plan.start) {
       const root = path.join(v.dir, v.plan.staticDir ?? ".");
       if (!fs.existsSync(root)) return { ok: false, error: `The folder to serve (${v.plan.staticDir ?? "."}) does not exist. Did the build make it?` };

@@ -302,4 +302,41 @@ describe("the Hosting Controller", () => {
     await c.tick();
     expect(calls).toEqual([]);
   });
+
+  it("stops a project nobody has opened for a while, and not one that is being used", async () => {
+    const c = make({ idleStopMs: 10 * 60_000 });
+    await c.deploy("busy", project("busy", { "package.json": "{}", "server.js": "x" }), nodePlan);
+    await c.deploy("idle", project("idle", { "package.json": "{}", "server.js": "x" }), nodePlan);
+    now += 9 * 60_000;
+    c.touch("busy");
+    now += 2 * 60_000;
+    await c.tick();
+    expect(c.status("busy").state).toBe("running");
+    expect(c.status("idle")).toMatchObject({ state: "stopped" });
+    expect(c.status("idle").lastError).toMatch(/Stopped after 10 minutes without visitors/);
+    expect(calls.some((a) => a[0] === "rm" && a.at(-1) === "orq-host-idle-v1")).toBe(true);
+    // It starts again by hand, and the idle clock starts from then.
+    expect((await c.start("idle")).state).toBe("running");
+    now += 60_000;
+    await c.tick();
+    expect(c.status("idle").state).toBe("running");
+    // Without a limit nothing is ever stopped for being idle.
+    const never = make();
+    await never.deploy("old", project("old", { "package.json": "{}", "server.js": "x" }), nodePlan);
+    now += 365 * 24 * 3_600_000;
+    await never.tick();
+    expect(never.status("old").state).toBe("running");
+  });
+
+  it("removes hosting containers it does not know, and only those", async () => {
+    const c = make();
+    await c.deploy("padel", project("padel", { "package.json": "{}", "server.js": "x" }), nodePlan);
+    const listed = "orq-host-padel-v1\norq-host-ghost-v4\nsome-other-container\norq-host-$(rm -rf)-v1\n";
+    const real = docker.run;
+    docker.run = (args, o) => (args[0] === "ps" ? res(0, listed) : real(args, o));
+    calls.length = 0;
+    expect(await c.cleanup()).toBe(1);
+    docker.run = real;
+    expect(calls.filter((a) => a[0] === "rm").map((a) => a.at(-1))).toEqual(["orq-host-ghost-v4"]);
+  });
 });
