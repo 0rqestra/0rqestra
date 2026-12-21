@@ -192,5 +192,12 @@ Vad som är byggt och provat, och vad som inte är det. "Provat" betyder en kör
 | H7 kvoter och audit | Delvis: projektgränser, antal projekt, hastighetsgräns, anslutningstak, tomgångsstopp, städning, audit i databasen och som händelser | Som ovan | Hemligheter per projekt, utgående trafik för hostade backends, dygnstak |
 | H8 Test A–H | **Inte gjort** | | Kräver driftsättning på worker-1 (Philips godkännande) |
 
-**Saknas helt:** en väg för att be hostingen göra något. Skrivbordet (Run, Deploy, Share) behöver skicka en begäran till workern, till exempel via en
-kö i databasen som `cloud_runs`, och en tjänst på workern som kör `HostingController` och `HostingGateway`. Det är nästa stora steg och en egen migration.
+**Vägen från appen (steg 10, byggd som förslag):** migreringen `20261221110000_hosting_requests.sql` (kö, status och en brytare som är **av** tills Philip slår på den, rollback
+`supabase/deploy/rollback-20261221110000_hosting_requests.sql`, provad mot lokal PostgreSQL 16 med 10 tester, ej tillämpad) och `apps/cloud/src/hosting/service.ts` (workerns loop:
+tar begäranden, kör dem på controllern, rapporterar status och adress, sparar och tar tillbaka tillstånd efter omstart, städar okända containrar; 11 tester).
+
+**Saknas fortfarande:**
+- Skrivbordssidan: IPC och klient i huvudprocessen som anropar `hosting_request` och läser `hosting_status`, samt att montera `hosting-ui.mjs` i förhandsvisningen.
+- En `HostingSource` som hämtar projektets filer från lagringen (`project-files.ts`), och en `main`-fil som startar service, controller och gateway på workern.
+- Backend-funktionen som signerar gatewayens grant (förebild: `supabase/functions/cloud-preview`), och en Caddy-konfiguration på worker-1.
+- Driftsättning och Test A–H (H8), som kräver Philips godkännande.

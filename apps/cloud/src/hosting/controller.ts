@@ -11,7 +11,7 @@ import http from "node:http";
 import path from "node:path";
 import type { Docker } from "../docker";
 import { folderBytes, openToContainer } from "../run-box";
-import type { HostingPlan } from "./detect";
+import { isHostingPlan, type HostingPlan } from "./detect";
 import { DEFAULT_RESTART, nextRestart, type RestartPolicy } from "./restart-policy";
 import { buildArgs, buildName, clampLimits, containerName, networkArgs, networkName, PROJECT_ID, serveArgs, type BoxInput, type HostLimits } from "./host-box";
 
@@ -209,6 +209,39 @@ export class HostingController {
     } finally {
       this.busy.delete(project);
     }
+  }
+
+  // What must survive a restart of the worker: which versions exist, which one runs, and where. The files are on disk already.
+  snapshot(): unknown {
+    return { v: 1, entries: [...this.entries].map(([project, e]) => ({ project, versions: e.versions, current: e.current, lastGood: e.lastGood, lastError: e.lastError, next: e.next })) };
+  }
+
+  // Takes a snapshot back after a restart. Anything that does not look exactly like what snapshot() writes, or whose files are
+  // gone, is left out; a project with a running version is "running" again and tick() looks at its container. Returns how many.
+  restore(raw: unknown): number {
+    const root = path.resolve(this.o.root);
+    const r = raw as { v?: unknown; entries?: unknown } | null;
+    if (!r || r.v !== 1 || !Array.isArray(r.entries) || r.entries.length > 500) return 0;
+    let n = 0;
+    for (const item of r.entries) {
+      const i = item as Record<string, unknown> | null;
+      if (!i || typeof i.project !== "string" || !PROJECT_ID.test(i.project) || !Array.isArray(i.versions) || this.entries.has(i.project)) continue;
+      const versions: Version[] = [];
+      for (const raw of i.versions.slice(0, 20)) {
+        const v = raw as Record<string, unknown> | null;
+        const dir = v && typeof v.dir === "string" ? path.resolve(v.dir) : "";
+        if (!v || !Number.isInteger(v.version) || (v.version as number) < 1 || !dir.startsWith(root + path.sep) || !isHostingPlan(v.plan) || !fs.existsSync(dir)) continue;
+        versions.push({ version: v.version as number, dir, plan: v.plan, limits: clampLimits((v.limits ?? {}) as Partial<HostLimits>) });
+      }
+      const c = i.current as Record<string, unknown> | null;
+      const live: Live | null = c && versions.some((v) => v.version === c.version) && (c.kind === "container" || c.kind === "files") && typeof c.port === "number"
+        ? { version: c.version as number, kind: c.kind, address: typeof c.address === "string" && /^[0-9.]{7,15}$/.test(c.address) ? c.address : null, port: c.port, root: typeof c.root === "string" ? c.root : null, since: this.now() }
+        : null;
+      const next = Math.max(Number.isInteger(i.next) ? (i.next as number) : 1, ...versions.map((v) => v.version + 1));
+      this.entries.set(i.project, { state: live ? "running" : versions.length ? "stopped" : "not_deployed", versions, current: live, lastGood: live?.version ?? (Number.isInteger(i.lastGood) ? (i.lastGood as number) : null), lastError: null, buildLog: [], next, crashes: [], restartAt: null, crashLog: [], lastUsed: this.now() });
+      n++;
+    }
+    return n;
   }
 
   // Someone opened the project (the gateway calls this), so it is not idle.

@@ -141,3 +141,21 @@ export function detectHosting({ packageJson, files, manual }: DetectInput): Host
     reason: "Set by hand in the project's config.",
   };
 }
+
+const WORD = /^[A-Za-z0-9_@./:=+-]{1,200}$/;
+const command = (x: unknown): boolean => x === null || (Array.isArray(x) && x.length > 0 && x.length <= 20 && x.every((w) => typeof w === "string" && WORD.test(w)));
+
+// Is this a plan that detectHosting or the manual config could have made? Used when a plan comes back from disk (a saved state):
+// nothing read from a file is run unless it has exactly this shape.
+export function isHostingPlan(x: unknown): x is HostingPlan {
+  if (!x || typeof x !== "object") return false;
+  const p = x as Record<string, unknown>;
+  return (
+    ["static", "vite", "next", "node", "unknown"].includes(p.framework as string) &&
+    (p.source === "auto" || p.source === "manual") &&
+    typeof p.reason === "string" && p.reason.length <= 400 &&
+    command(p.install) && command(p.build) && command(p.start) &&
+    typeof p.port === "number" && Number.isInteger(p.port) && p.port >= 1 && p.port <= 65535 &&
+    (p.staticDir === null || (typeof p.staticDir === "string" && DIR.test(p.staticDir) && !p.staticDir.split("/").includes("..")))
+  );
+}

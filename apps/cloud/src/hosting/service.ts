@@ -1,0 +1,280 @@
+// The hosting worker's loop: takes the requests people made in the app (deploy, stop, start, restart, rollback) one at a time, runs
+// them on the Hosting Controller, and tells the database what the project is now, so the app can show it. It also keeps what must
+// survive a restart of the worker (which versions exist and which one runs), and watches the projects (crashes, idle).
+//
+// Files come from the project's own storage through `HostingSource`, never from the request. Nothing in a request is run: it names an
+// action and a project, and what to start is read from the project's files by plain code (detect.ts) or set by hand and checked.
+
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { supabaseHeaders, type SupabaseAuth } from "../queue";
+import { HostingController, HostingError, type HostStatus } from "./controller";
+import { detectHosting } from "./detect";
+import { PROJECT_ID, type HostLimits } from "./host-box";
+
+export const ACTIONS = ["deploy", "stop", "start", "restart", "rollback"] as const;
+export type HostingAction = (typeof ACTIONS)[number];
+
+export interface HostingRequest {
+  id: string;
+  ownerId: string;
+  projectId: string;
+  action: HostingAction;
+  manual: unknown;
+  limits: unknown;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+// A claimed row, checked before the worker acts on it.
+export function parseHostingRequest(raw: unknown): HostingRequest | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.id !== "string" || !UUID.test(r.id) || typeof r.owner_id !== "string" || !UUID.test(r.owner_id)) return null;
+  if (typeof r.project_id !== "string" || !PROJECT_ID.test(r.project_id) || !ACTIONS.includes(r.action as HostingAction)) return null;
+  return { id: r.id, ownerId: r.owner_id, projectId: r.project_id, action: r.action as HostingAction, manual: r.manual ?? undefined, limits: r.limits ?? {} };
+}
+
+export interface HostingBackend {
+  claim(worker: string, leaseSeconds: number): Promise<HostingRequest | null>;
+  finish(request: string, worker: string, status: "done" | "failed", message: string): Promise<boolean>;
+  report(owner: string, project: string, status: Record<string, unknown>, url: string | null): Promise<void>;
+}
+
+// The database functions of 20261221110000_hosting_requests.sql, called with the worker's own sign-in.
+export class SupabaseHostingBackend implements HostingBackend {
+  constructor(private readonly o: SupabaseAuth) {}
+
+  private async rpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
+    const res = await (this.o.fetch ?? fetch)(`${this.o.url.replace(/\/+$/, "")}/rest/v1/rpc/${fn}`, {
+      method: "POST",
+      headers: { ...supabaseHeaders(this.o), "content-type": "application/json" },
+      body: JSON.stringify(args),
+    });
+    const text = await res.text();
+    if (!res.ok) throw new Error(`${fn} failed (${res.status}): ${text.slice(0, 300)}`);
+    return text ? JSON.parse(text) : null;
+  }
+  async claim(worker: string, leaseSeconds: number) {
+    return parseHostingRequest(await this.rpc("hosting_claim", { p_worker: worker, p_lease_seconds: leaseSeconds }));
+  }
+  async finish(request: string, worker: string, status: "done" | "failed", message: string) {
+    return (await this.rpc("hosting_finish", { p_request: request, p_worker: worker, p_status: status, p_message: message })) === true;
+  }
+  async report(owner: string, project: string, status: Record<string, unknown>, url: string | null) {
+    await this.rpc("hosting_report", { p_owner: owner, p_project: project, p_status: status, p_url: url });
+  }
+}
+
+// Where the project's files come from: the person's own project, as the worker may read it (project-files.ts in production).
+export interface HostingSource {
+  pull(owner: string, project: string, into: string): Promise<void>;
+}
+
+export interface HostingServiceOptions {
+  controller: HostingController;
+  backend: HostingBackend;
+  source: HostingSource;
+  worker: string;
+  // Where a project is reached (routing.ts urlFor), or null when it has no address.
+  urlOf: (key: string) => string | null;
+  // A folder for temporary copies of a project's files, and the file the service keeps its state in (outside the version folders).
+  workdir: string;
+  stateFile?: string;
+  leaseSeconds?: number;
+  onError?: (what: string, error: unknown) => void;
+}
+
+const MAX_FILES = 5_000;
+const SKIP = new Set(["node_modules", ".git"]);
+
+// The project's file list (relative, without dependencies), its package.json and its orqestra.json, read without running anything.
+export function readProject(dir: string): { files: string[]; packageJson: unknown; manual: unknown } {
+  const files: string[] = [];
+  const walk = (rel: string, depth: number): void => {
+    if (files.length >= MAX_FILES || depth > 8) return;
+    for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
+      if (SKIP.has(e.name) || e.isSymbolicLink()) continue;
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) walk(r, depth + 1);
+      else if (e.isFile() && files.length < MAX_FILES) files.push(r);
+    }
+  };
+  walk("", 0);
+  const json = (name: string, max: number): unknown => {
+    try {
+      const f = path.join(dir, name);
+      return fs.statSync(f).size <= max ? JSON.parse(fs.readFileSync(f, "utf8")) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  return { files, packageJson: json("package.json", 200_000) ?? null, manual: json("orqestra.json", 20_000) };
+}
+
+const limitsOf = (raw: unknown): Partial<HostLimits> => {
+  const out: Partial<HostLimits> = {};
+  if (raw && typeof raw === "object") for (const k of ["cpus", "memoryMb", "pids", "tmpMb", "diskMb"] as const) if (typeof (raw as Record<string, unknown>)[k] === "number") out[k] = (raw as Record<string, number>)[k]!;
+  return out;
+};
+
+export class HostingService {
+  private readonly keys = new Map<string, { owner: string; project: string }>();
+  private readonly reported = new Map<string, string>();
+
+  constructor(private readonly o: HostingServiceOptions) {}
+
+  // One name per owner and project, valid for the controller, and never the same for two owners.
+  keyOf(owner: string, project: string): string {
+    const key = `${project.slice(0, 40)}_${createHash("sha256").update(owner).digest("hex").slice(0, 12)}`;
+    this.keys.set(key, { owner, project });
+    return key;
+  }
+
+  ownerOf(key: string): string | null {
+    return this.keys.get(key)?.owner ?? null;
+  }
+
+  // Takes one request, if there is one, and does it. True when there was one.
+  async runOnce(): Promise<boolean> {
+    const req = await this.o.backend.claim(this.o.worker, this.o.leaseSeconds ?? 1_800);
+    if (!req) return false;
+    const key = this.keyOf(req.ownerId, req.projectId);
+    let ok = false;
+    let message: string;
+    try {
+      message = await this.handle(req, key);
+      ok = true;
+    } catch (e) {
+      if (e instanceof HostingError) message = e.message;
+      else {
+        this.o.onError?.(`request ${req.id}`, e);
+        message = "Something went wrong on the hosting worker. Try again.";
+      }
+    }
+    this.save();
+    await this.report(key, true);
+    await this.o.backend.finish(req.id, this.o.worker, ok ? "done" : "failed", message);
+    return true;
+  }
+
+  private async handle(req: HostingRequest, key: string): Promise<string> {
+    const c = this.o.controller;
+    switch (req.action) {
+      case "deploy": {
+        const dir = fs.mkdtempSync(path.join(this.o.workdir, "src-"));
+        try {
+          await this.o.source.pull(req.ownerId, req.projectId, dir);
+          const p = readProject(dir);
+          // What was set by hand in the request wins over the project's own orqestra.json, which wins over the guess.
+          const plan = detectHosting({ packageJson: p.packageJson, files: p.files, manual: req.manual ?? p.manual });
+          const s = await c.deploy(key, dir, plan, limitsOf(req.limits));
+          if (s.lastError) throw new HostingError(s.lastError);
+          return `Version ${s.current?.version ?? "?"} is running.`;
+        } finally {
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
+      }
+      case "stop":
+        await c.stop(key);
+        return "Stopped.";
+      case "start":
+        await c.start(key);
+        return "Started.";
+      case "restart":
+        if (c.status(key).state === "running") await c.stop(key);
+        await c.start(key);
+        return "Restarted.";
+      case "rollback": {
+        const s = await c.rollback(key);
+        if (s.lastError) throw new HostingError(s.lastError);
+        return `Back to version ${s.current?.version ?? "?"}.`;
+      }
+    }
+  }
+
+  // What the app may see of a project: its state, version, last error and log. Never an address inside the machine.
+  private view(s: HostStatus): { status: Record<string, unknown>; url: string | null } {
+    const live = s.current && (s.state === "running" || s.state === "updating");
+    return {
+      status: { state: s.state, version: s.current?.version ?? null, versions: s.versions, lastError: s.lastError, log: s.buildLog.slice(-100), kind: s.current?.kind ?? null },
+      url: live ? this.o.urlOf(s.project) : null,
+    };
+  }
+
+  private async report(key: string, force = false): Promise<void> {
+    const who = this.keys.get(key);
+    if (!who) return;
+    const { status, url } = this.view(this.o.controller.status(key));
+    const text = JSON.stringify([status, url]);
+    if (!force && this.reported.get(key) === text) return;
+    this.reported.set(key, text);
+    await this.o.backend.report(who.owner, who.project, status, url);
+  }
+
+  // Tells the database about every project whose state changed since it was last told (a crash, a restart, an idle stop).
+  async sync(): Promise<void> {
+    for (const key of [...this.keys.keys()]) {
+      try {
+        await this.report(key);
+      } catch (e) {
+        this.o.onError?.(`report ${key}`, e);
+      }
+    }
+  }
+
+  private save(): void {
+    if (!this.o.stateFile) return;
+    const text = JSON.stringify({ v: 1, keys: [...this.keys].map(([key, w]) => [key, w.owner, w.project]), controller: this.o.controller.snapshot() });
+    const tmp = `${this.o.stateFile}.tmp`;
+    fs.writeFileSync(tmp, text, { mode: 0o600 });
+    fs.renameSync(tmp, this.o.stateFile);
+  }
+
+  // After a restart: takes the saved state back, then removes only the hosting containers nobody remembers.
+  async resume(): Promise<{ restored: number; removed: number }> {
+    let restored = 0;
+    if (this.o.stateFile && fs.existsSync(this.o.stateFile)) {
+      try {
+        const data = JSON.parse(fs.readFileSync(this.o.stateFile, "utf8")) as { v?: unknown; keys?: unknown; controller?: unknown };
+        if (data.v === 1 && Array.isArray(data.keys)) {
+          for (const k of data.keys.slice(0, 1_000)) {
+            if (Array.isArray(k) && typeof k[0] === "string" && PROJECT_ID.test(k[0]) && typeof k[1] === "string" && UUID.test(k[1]) && typeof k[2] === "string" && PROJECT_ID.test(k[2])) this.keys.set(k[0], { owner: k[1], project: k[2] });
+          }
+          restored = this.o.controller.restore(data.controller);
+        }
+      } catch (e) {
+        this.o.onError?.("state file", e);
+      }
+    }
+    return { restored, removed: await this.o.controller.cleanup() };
+  }
+
+  // The loop: requests as they come, then a look at every project. Stops when the returned function is called.
+  start(everyMs = 3_000): () => void {
+    fs.mkdirSync(this.o.workdir, { recursive: true });
+    const stopWatch = this.o.controller.supervise();
+    let running = false;
+    const t = setInterval(() => {
+      if (running) return;
+      running = true;
+      void (async () => {
+        try {
+          while (await this.runOnce());
+          await this.sync();
+          this.save();
+        } catch (e) {
+          this.o.onError?.("loop", e);
+        } finally {
+          running = false;
+        }
+      })();
+    }, everyMs);
+    t.unref();
+    return () => {
+      clearInterval(t);
+      stopWatch();
+    };
+  }
+}
