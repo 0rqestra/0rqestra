@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { realGitRun, repoOfRemote, type GitRun } from "../github/broker.js";
 import { ghEnv } from "../github/github.js";
 import { AppliedState, applyIncoming, previewIncoming } from "./apply-incoming";
-import { GitHubTransport, ShareFetchError, type GitHubShareDeps } from "./github-transport";
+import { GitHubTransport, ShareFetchError, shareBranch, type GitHubShareDeps } from "./github-transport";
 
 // Receiving a GitHub share (G2): a sharer's computer pushes the share branch to a bare repository, a teammate's clone fetches it and brings the area's files
 // in through the shared apply step. Real git on disk; no network, no model, no real GitHub.
@@ -18,7 +18,10 @@ const ident = { GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COM
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, ...ident } }).trim();
 const put = (root: string, rel: string, content: string | Buffer) => { const f = path.join(root, ...rel.split("/")); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, content); };
 const read = (root: string, rel: string) => fs.readFileSync(path.join(root, ...rel.split("/")));
-const REF = "0rqestra/share/characters/sara";
+// Each person has a branch of their own (their name and a short id from their user id).
+const IDS: Record<string, string> = { Sara: "11111111-aaaa-4aaa-8aaa-111111111111", Per: "22222222-bbbb-4bbb-8bbb-222222222222" };
+const REF = shareBranch("characters", "Sara", IDS.Sara!)!;
+const PRIVATE = `refs/orqestra/share/${REF.slice("0rqestra/share/".length)}`;
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0xfe, 0x00, 0x80, 0x0d, 0x0a, 0xc3]);
 
 beforeEach(async () => {
@@ -49,7 +52,7 @@ afterEach(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, r
 const remoteRepo = (u: string) => (u.trim() === bare ? "acme/maps" : repoOfRemote(u));
 const real = realGitRun(() => ({ ...ghEnv(process.env), ...ident }));
 function transport(root: string, who: string, over: Partial<GitHubShareDeps> = {}, g: GitRun = real) {
-  return new GitHubTransport({ git: g, link: { owner: "acme", name: "maps", path: root }, areaKey: "characters", sharer: who, worktrees: path.join(dir, `trees-${who}`), level: () => 1, remoteRepo, transports: ["file"], ...over });
+  return new GitHubTransport({ git: g, link: { owner: "acme", name: "maps", path: root }, areaKey: "characters", sharer: who, sharerId: IDS[who]!, worktrees: path.join(dir, `trees-${who}`), level: () => 1, remoteRepo, transports: ["file"], ...over });
 }
 const share = { paths: ["characters/"], ref: REF };
 const applied = () => new AppliedState(path.join(dir, "share-applied.json"));
@@ -64,7 +67,7 @@ describe("fetching a share", () => {
     expect(await set.files.find((f) => f.path === "characters/hero.txt")!.theirs()).toEqual(Buffer.from("hero v2\n"));
     // Pictures come through byte for byte.
     expect(await set.files.find((f) => f.path.endsWith(".png"))!.theirs()).toEqual(PNG);
-    expect(git(per, "rev-parse", "refs/orqestra/share/characters/sara")).toBe(git(bare, "rev-parse", REF));
+    expect(git(per, "rev-parse", PRIVATE)).toBe(git(bare, "rev-parse", REF));
     expect({ head: git(per, "rev-parse", "HEAD"), branches: git(per, "branch", "--list"), status: git(per, "status", "--porcelain") }).toEqual(before);
     expect(fs.existsSync(path.join(per, "characters", "hero.txt")) && read(per, "characters/hero.txt").toString()).toBe("hero v1\n");
   });
@@ -132,6 +135,21 @@ describe("what goes wrong", () => {
     expect(git(per, "status", "--porcelain")).toBe("");
   });
 
+  it("says so when the sharer rewrote the branch on GitHub, keeps what was fetched before, and never forces the private ref", async () => {
+    await transport(per, "Per").incoming(share);
+    const before = git(per, "rev-parse", PRIVATE);
+    // Sara's branch is replaced by one that does not contain the old tip.
+    git(sara, "checkout", "-q", "--orphan", "rewritten");
+    put(sara, "characters/hero.txt", "hero from nowhere\n");
+    git(sara, "add", "characters/hero.txt");
+    git(sara, "commit", "-qm", "rewritten");
+    git(sara, "push", "-q", "--force", "origin", `rewritten:${REF}`);
+    const e = await transport(per, "Per").incoming(share).catch((x) => x as ShareFetchError);
+    expect(e).toMatchObject({ kind: "blocked", message: expect.stringMatching(/sara rewrote this share on GitHub.*Ask sara to share again/s) });
+    expect((e as Error).message).not.toMatch(/[0-9a-f]{8}\b/);
+    expect(git(per, "rev-parse", PRIVATE)).toBe(before);
+  });
+
   it("is closed at level 0 and when signed out, and runs no git at all", async () => {
     const calls: string[][] = [];
     const spy: GitRun = (args, o) => { calls.push(args); return real(args, o); };
@@ -155,7 +173,9 @@ describe("what goes wrong", () => {
     await transport(per, "Per", {}, spy).incoming(share);
     const fetches = calls.filter((c) => c.includes("fetch"));
     expect(fetches).toHaveLength(1);
-    expect(fetches[0]!.at(-1)).toBe(`+refs/heads/${REF}:refs/orqestra/share/characters/sara`);
+    expect(fetches[0]!.at(-1)).toBe(`refs/heads/${REF}:${PRIVATE}`);
+    // No "+" anywhere: nothing is forced, not even into the private ref.
+    expect(fetches[0]!.some((x) => x.startsWith("+"))).toBe(false);
     expect(calls.some((c) => c.includes("push") || c.includes("merge") || c.includes("checkout") || c.includes("reset") || c.includes("pull"))).toBe(false);
   });
 });
