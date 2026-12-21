@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import type { GitRun } from "../github/broker";
 import { gitRunner, readCheckout } from "./git-checkout";
 import { LinkStore, SessionStore, type SecretBox } from "./local-store";
 import type { PresenceTarget } from "./presence";
@@ -534,6 +535,45 @@ describe("areas in the view", () => {
     await a.service.announceShareChecked(project.id, { ...announcement, verified: false });
     expect(server.shares[0]).toMatchObject({ verified: true, task_keys: ["draw-tiles"] });
     expect(a.service.shareGateFor(project.id, "nope")).toMatchObject({ unverified: [], keys: [], verified: false });
+  });
+
+  it("Share without Cloud goes through GitHub when the project is linked to a repository, is closed at level 0 and for viewers, and says why it is off otherwise", async () => {
+    const server = new FakeSupabase();
+    let level: 0 | 1 | 2 = 1;
+    let linked = true;
+    const folder = checkout(`gh-${crypto.randomUUID().slice(0, 6)}`, { origin: `https://github.com/seastick/gh-${crypto.randomUUID().slice(0, 6)}.git` });
+    const never: GitRun = async () => { throw new Error("Share must not run git while only looking."); };
+    const a = computer("ghshare", server, undefined, { githubShare: () => (linked ? { link: { owner: "seastick", name: "maps", path: folder }, level: () => level, signedIn: () => true, refresh: async () => undefined, git: never, worktrees: path.join(tmp, "trees"), stateDir: path.join(tmp, "gh-state") } : null) });
+    await signIn(a.service, "a@example.test");
+    const teamId = (await a.service.createTeam("T")).teams[0]!.id;
+    const pick = await a.service.inspectFolder(folder);
+    const project = (await a.service.registerProject({ teamId, selectionId: pick.id, localProjectId: "la", name: "P" })).teams[0]!.projects[0]!;
+    server.areas.push({ project_id: project.id, key: "map", name: "Map", folders: ["map/"], version: 1 });
+    await a.service.refreshBriefs(project.id);
+    // No Cloud copy, a linked repository: GitHub, "arrives when shared", and the files come from the linked folder.
+    const t = a.service.shareTransportFor(project.id, "map");
+    expect(t).toMatchObject({ via: "github", workDir: folder, paths: ["map/"] });
+    expect(t.transport).toMatchObject({ kind: "github", receives: "manual", branch: "0rqestra/share/map/a-user" });
+    expect(a.service.shareStatus(project.id)).toEqual({ via: "github", reason: null });
+    // Level 0 ("GitHub off") closes it; level 2 is not needed (level 1 was enough above).
+    level = 0;
+    expect(a.service.shareStatus(project.id)).toEqual({ via: null, reason: expect.stringMatching(/GitHub is off/) });
+    level = 2;
+    expect(a.service.shareStatus(project.id).via).toBe("github");
+    // Nothing linked to GitHub: Cloud's old line, now naming both ways.
+    linked = false;
+    expect(a.service.shareStatus(project.id)).toEqual({ via: null, reason: expect.stringMatching(/Orqestra Cloud, or a GitHub repository/) });
+    expect(a.service.shareTransportFor(project.id, "map").via).toBe("cloud");
+    // The window gets the same answer on every project it shows.
+    expect(a.service.view().teams[0]!.projects[0]!.share).toEqual({ via: null, reason: expect.stringMatching(/Orqestra Cloud, or a GitHub repository/) });
+    // What a teammate brings in: the newest GitHub share of the area by someone else, with the branch and commit the database holds; never a Cloud one.
+    expect(a.service.shareToBringIn(project.id, "map")).toEqual({});
+    await a.service.announceShare(project.id, { areaKey: "map", note: "", files: ["map/a.txt"], removed: 0, held: 0, unnamed: 0, transport: "github", ref: "0rqestra/share/map/a-user", commit: "a".repeat(40), verified: false, taskKeys: [] });
+    await a.service.announceShare(project.id, { areaKey: "map", note: "", files: ["map/b.txt"], removed: 0, held: 0, unnamed: 0, transport: "cloud", verified: false, taskKeys: [] });
+    const own = a.service.shareToBringIn(project.id, "map");
+    expect(own).toEqual({});
+    expect(a.service.shareToBringIn(project.id, "map", server.shares.find((x) => x.transport === "github")!.id)).toEqual({ ref: "0rqestra/share/map/a-user", commit: "a".repeat(40) });
+    expect(a.service.shareToBringIn(project.id, "map", server.shares.find((x) => x.transport === "cloud")!.id)).toEqual({});
   });
 
   it("isolates incoming pause by signed-in account and server, and rejects non-member resume", async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { WITHHELD_TEXT } from '../main/live/live-filter.ts';
-import { LIMITS_TEXT, NOTE_MAX, WITHHELD_WORDS, disabledReason, entryLine, newestShares, outcomeLines, planSummary, sendState, shown, gateSummary, VERIFIED_HELP } from './share-ui.mjs';
+import { BRANCH_RULE, GITHUB_OR_CLOUD, LIMITS_TEXT, introText, NOTE_MAX, WITHHELD_WORDS, disabledReason, entryLine, newestShares, outcomeLines, planSummary, sendState, shown, gateSummary, VERIFIED_HELP } from './share-ui.mjs';
 
 const project = { link: { localProjectId: 'p' }, workspace: { kind: 'managed', status: 'ready' } };
 const team = { members: [{ isYou: true, role: 'member' }] };
@@ -132,5 +132,49 @@ describe('the warning about tasks that are not verified', () => {
     expect(sendState({ plan: plan(), note: 'x'.repeat(NOTE_MAX + 1), busy: false, gate: g }).disabled).toBe(true);
     expect(sendState({ plan: plan({ blocked: 'No room' }), note: '', busy: false, gate: g }).disabled).toBe(true);
     expect(sendState({ plan: plan({ toSend: [], toRemove: ['x'] }), note: '', busy: false, gate: g }).label).toBe('Share the removals');
+  });
+});
+
+describe('Share through GitHub (no Cloud copy)', () => {
+  const gh = { link: { localProjectId: 'p' }, workspace: null, share: { via: 'github', reason: null } };
+  it('is offered without Cloud when the main process says GitHub, and says why when it is off', () => {
+    expect(disabledReason({ project: gh, team, record })).toBeNull();
+    expect(disabledReason({ project: { ...gh, share: { via: null, reason: 'GitHub is off for this project, so Share through GitHub is closed.' } }, team, record })).toMatch(/GitHub is off/);
+    expect(disabledReason({ project: { ...gh, share: { via: null, reason: null } }, team, record })).toBe(GITHUB_OR_CLOUD);
+    expect(disabledReason({ project: gh, team: { members: [{ isYou: true, role: 'viewer' }] }, record })).toMatch(/view this project but not share/);
+    expect(disabledReason({ project: gh, team, record: { ...record, folders: [] } })).toMatch(/no folders yet/);
+    expect(disabledReason({ project: gh, team, record, running: true })).toBe('A Share is already running.');
+    expect(disabledReason({ project: { ...gh, link: null }, team, record })).toMatch(/no folder on this computer/);
+  });
+
+  it('says "arrives when shared", that main is never touched and that the person signs in themselves, before anything is sent', () => {
+    const t = introText('manual');
+    expect(t).toMatch(/It arrives when shared/);
+    expect(t).toMatch(/never main and never a pull request/);
+    expect(t).toMatch(/your own GitHub sign-in/);
+    expect(t).toMatch(/over 5 MB.*stays in the repository's history/);
+    expect(introText('auto')).toMatch(/Cloud copy/);
+    expect(introText('auto')).not.toMatch(/arrives when shared/);
+  });
+
+  it('speaks of the share branch, shows the warnings and the branch rule after sending', () => {
+    const s = planSummary(plan({ toSend: [], toRemove: ['a/old.txt'], warnings: ['big.bin is 6.0 MB. It stays in the repository\'s history even if the branch is deleted.'] }), 'manual');
+    expect(s.lines).toEqual(['1 file you removed will be removed from the share branch.']);
+    expect(s.warnings).toHaveLength(1);
+    expect(planSummary(plan({ toSend: [], toRemove: [] }), 'manual').lines).toEqual(['Nothing to share: the share branch already has everything in this area.']);
+    expect(planSummary(plan({ toSend: [], toRemove: [] })).lines[0]).toMatch(/live copy/);
+    const lines = outcomeLines(outcome({ sent: ['a.txt', 'b.txt'], ref: '0rqestra/share/characters/sara', commit: 'abcdef0123456789', announced: true }));
+    expect(lines[0]).toBe('Shared 2 files to the branch 0rqestra/share/characters/sara (commit abcdef0). Your teammates bring them in from “What changed”.');
+    expect(lines).toContain(BRANCH_RULE);
+    expect(BRANCH_RULE).toMatch(/never deletes branches/);
+    // A refused push is said in the push's own words, with nothing claimed as shared and no branch rule.
+    expect(outcomeLines(outcome({ failed: { kind: 'rejected', message: 'GitHub refused the share branch. Nothing was changed, and nothing is forced.' } }))).toEqual(['GitHub refused the share branch. Nothing was changed, and nothing is forced.']);
+    expect(outcomeLines(outcome({ failed: { kind: 'auth', message: 'Push once in a terminal to sign in.' } }))).toEqual(['Push once in a terminal to sign in.']);
+  });
+
+  it('shows a GitHub entry with its branch and when it arrives', () => {
+    const e = entryLine({ name: 'Sara', files: ['a.txt'], removed: 0, unnamed: 0, held: 0, note: '', at: '', areaKey: 'characters', transport: 'github', ref: '0rqestra/share/characters/sara' }, 'Characters');
+    expect(e.via).toBe('On GitHub, branch 0rqestra/share/characters/sara. It arrives when you bring it in.');
+    expect(entryLine({ name: 'Sara', files: [], removed: 0, unnamed: 0, held: 0, note: '', at: '', areaKey: 'c', transport: 'cloud', ref: null }, 'C').via).toBe('');
   });
 });

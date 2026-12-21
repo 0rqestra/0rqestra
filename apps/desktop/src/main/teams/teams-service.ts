@@ -3,6 +3,8 @@ import { publicMemberTree } from "./multiplayer/public-member-tree";
 import crypto from "node:crypto";
 import type { BackupInfo, HistoryEntry } from "../workspace/workspace-sync";
 import { CloudTransport } from "../share/cloud-transport";
+import { GitHubTransport, type GithubShareContext } from "../share/github-transport";
+import type { ShareTransport } from "../share/transport";
 import { parseShare, type ShareEntry } from "../share/share-entries";
 import { IncomingPauseStore, holdBack, incomingView, type IncomingView } from "../share/incoming-pause";
 import { emptyGate, shareGate, type ShareGate } from "../share/share-gate";
@@ -119,6 +121,8 @@ export interface ProjectWorkspaceView { kind: "managed" | "remote"; endpoint: st
 export interface SharedProjectView { id: string; name: string; repo: { owner: string; name: string; key: string } | null; branch: string; repoUrl: string | null; createdBy: string | null; link: LinkView | null; briefs: BriefView[]; reservations: ReservationView[]; registry?: RegistryView[]; workspace?: ProjectWorkspaceView | null; sharedTasks?: SharedTaskView | null;
   // Areas: the named parts of the project, and the dots derived from runs, claims and reservations (areas.ts).
   areas?: AreaRecord[]; areaDots?: AreaDots;
+  // How Share works for this person in this project (Cloud, or GitHub when there is no Cloud copy), or why it is off. Computed on this computer.
+  share?: { via: "cloud" | "github" | null; reason: string | null };
   // "Pause incoming" on this computer; absent when it is off. Only this person's own view.
   incoming?: IncomingView;
   // Share: the "what changed" list (the 50 newest Shares, newest first), read like the areas.
@@ -446,6 +450,8 @@ export interface TeamsDeps {
   // owner's project already works in (copied into a new workspace).
   workspaceDir?: (sharedProjectId: string) => string;
   seedFolder?: (localProjectId: string) => string | null;
+  // Share through GitHub (no Cloud copy needed): the linked repository, level and sign-in of a local project, set up in team-ipc.ts.
+  githubShare?: (localProjectId: string) => GithubShareContext | null;
   // Phase 4: keep linked workspace copies in step automatically (default true; tests sync by hand), where
   // the work log's last seen entries are kept, and told when this computer's copy reaches a version.
   autoSync?: boolean;
@@ -575,7 +581,7 @@ export class TeamsService {
       needsPassword: status === "signed_in" && this.needsPassword,
       signInWith: config && this.deps.oauth ? [...this.deps.oauth.providers] : [],
       oauthProblem: status === "signed_in" ? null : this.oauthProblem,
-      teams: status === "signed_in" ? this.teams.map((t) => ({ ...t, projects: t.projects.map((p) => this.withPause(p)).map((p) => (p.areas?.length ? { ...p, areaDots: deriveDots({ areas: p.areas, registry: p.registry ?? [], reservations: p.reservations, shared: p.sharedTasks ?? null, members: t.members, me: this.session?.user.id ?? "", nowMs: this.now() }) } : p)) })) : [],
+      teams: status === "signed_in" ? this.teams.map((t) => ({ ...t, projects: t.projects.map((p) => this.withPause(p)).map((p) => ({ ...p, share: this.shareStatus(p.id) })).map((p) => (p.areas?.length ? { ...p, areaDots: deriveDots({ areas: p.areas, registry: p.registry ?? [], reservations: p.reservations, shared: p.sharedTasks ?? null, members: t.members, me: this.session?.user.id ?? "", nowMs: this.now() }) } : p)) })) : [],
       loadProblem: status === "signed_in" ? this.loadProblem : null,
       presence: status === "signed_in" ? this.presence : {},
       areaFocus: Object.fromEntries(this.focus),
@@ -2437,9 +2443,10 @@ export class TeamsService {
     await this.announceShare(rawProject, { ...a, verified: g.verified, taskKeys: g.keys });
   }
 
-  // Share (Cloud): the transport for one area, with what this computer knows: who may share, where the files are, how much room is left.
-  // It reads only; nothing is copied until the person presses Share and the plan is sent.
-  shareTransportFor(rawProject: unknown, rawKey: unknown): { transport: CloudTransport; paths: string[]; project: string; workDir: string | null; dir: string } {
+  // Share: the transport for one area, with what this computer knows: who may share, where the files are, and how they travel. Cloud when the project has
+  // its files in Orqestra Cloud; otherwise GitHub, when the project is linked to a repository on this computer. It reads only; nothing is copied or pushed
+  // until the person presses Share and the plan is sent.
+  shareTransportFor(rawProject: unknown, rawKey: unknown): { transport: ShareTransport; via: "cloud" | "github"; paths: string[]; project: string; workDir: string | null; dir: string; refresh: () => Promise<void> } {
     const id = this.uuid(rawProject, "shared project");
     const found = this.sharedProject(id);
     if (!found || !this.session) throw new Error("Unknown shared project.");
@@ -2447,23 +2454,55 @@ export class TeamsService {
     if (!area) throw new Error("Unknown area.");
     const ws = found.project.workspace;
     const mine = found.team.members.find((m) => m.isYou);
-    const unavailable = !ws || ws.kind !== "managed" || ws.status !== "ready" || !this.deps.workspaceDir ? "Share needs the project's files in Orqestra Cloud."
+    const cloud = Boolean(ws && ws.kind === "managed" && ws.status === "ready" && this.deps.workspaceDir);
+    const link = this.myLinks().find((l) => l.sharedProjectId === id);
+    const gh = !cloud && link ? this.deps.githubShare?.(link.localProjectId) ?? null : null;
+    if (gh?.link) {
+      // GitHub: no Cloud copy and no live view involved. "GitHub off" (level 0) closes it; the transport says so.
+      const transport = new GitHubTransport({ git: gh.git, link: gh.link, areaKey: area.key, sharer: mine?.name ?? "me", worktrees: gh.worktrees, level: gh.level, signedIn: gh.signedIn,
+        unavailable: mine?.role === "viewer" ? "You can view this project but not share changes." : null });
+      return { transport, via: "github", paths: area.folders, project: id, workDir: gh.link.path, dir: gh.stateDir, refresh: gh.refresh };
+    }
+    const unavailable = !cloud ? "Share needs the project's files in Orqestra Cloud, or a GitHub repository linked to this project on this computer."
       : mine?.role === "viewer" ? "You can view this project but not share changes."
       : (this.liveModes.get(id) ?? "off") !== "off" ? "The live view is on, so the builder's changes are already shared."
       : null;
     const dir = this.deps.workspaceDir ? this.deps.workspaceDir(id) : "";
-    const link = this.myLinks().find((l) => l.sharedProjectId === id);
     const seed = link ? this.deps.seedFolder?.(link.localProjectId) ?? null : null;
     const workDir = seed && !this.isMirror(seed) ? seed : null;
     const transport = new CloudTransport({
-      workDir, receiveBlocked: !ws || ws.kind !== "managed" || ws.status !== "ready" || !this.deps.workspaceDir ? "Bringing files into your folder needs the project's files in Orqestra Cloud." : null, mirrorFiles: path.join(dir, "files"), stateFile: path.join(dir, "share", "outbox.json"), unavailable,
+      workDir, receiveBlocked: !cloud ? "Bringing files into your folder needs the project's files in Orqestra Cloud." : null, mirrorFiles: path.join(dir, "files"), stateFile: path.join(dir, "share", "outbox.json"), unavailable,
       freeBytes: ws?.usage ? Math.max(0, ws.usage.quotaBytes - ws.usage.usedBytes) : null,
       upload: async () => {
         const { report } = await this.pushWorkspace(id);
         return { uploaded: report.uploaded, conflicts: report.conflicts, full: report.full ?? null };
       },
     });
-    return { transport, paths: area.folders, project: id, workDir, dir };
+    return { transport, via: "cloud", paths: area.folders, project: id, workDir, dir, refresh: async () => undefined };
+  }
+
+  // How Share works for this person in one project, in one line for the window: "cloud", "github", or null with why not.
+  shareStatus(sharedProjectId: string): { via: "cloud" | "github" | null; reason: string | null } {
+    try {
+      const found = this.sharedProject(sharedProjectId);
+      const area = found?.project.areas?.[0];
+      if (!found || !area) return { via: null, reason: null };
+      const t = this.shareTransportFor(sharedProjectId, area.key);
+      const a = t.transport.available();
+      return { via: a.ok ? t.via : null, reason: a.ok ? null : a.reason };
+    } catch {
+      return { via: null, reason: null };
+    }
+  }
+
+  // The share a person brings in: the newest one in the area made by someone else (or the one named), with the branch and commit it announced.
+  shareToBringIn(rawProject: unknown, rawKey: unknown, rawShareId?: unknown): { ref?: string; commit?: string } {
+    const found = this.sharedProject(this.uuid(rawProject, "shared project"));
+    const me = this.session?.user.id;
+    const list = [...(found?.project.shares ?? [])].filter((s) => s.areaKey === rawKey && s.transport === "github" && s.ref && (typeof rawShareId === "string" ? s.id === rawShareId : s.userId !== me))
+      .sort((x, y) => y.at.localeCompare(x.at));
+    const pick = list[0];
+    return pick?.ref ? { ref: pick.ref, ...(pick.commit ? { commit: pick.commit } : {}) } : {};
   }
 
   // The live view learned a project's mode: partners' copies become read-only (or writable again).

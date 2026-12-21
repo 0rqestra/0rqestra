@@ -57,5 +57,8 @@ describe('when the button is offered', () => {
     expect(canBringIn({ ...ready, workspace: { kind: 'remote', status: 'ready' } }, { folders: ['a/'] })).toBe(false);
     expect(canBringIn({ ...ready, workspace: { kind: 'managed', status: 'provisioning' } }, { folders: ['a/'] })).toBe(false);
     expect(canBringIn({ workspace: ready.workspace }, { folders: ['a/'] })).toBe(false);
+    // Without Cloud, a project whose Share goes through GitHub offers it too (the files come from the share branch).
+    expect(canBringIn({ link: ready.link, workspace: null, share: { via: 'github', reason: null } }, { folders: ['a/'] })).toBe(true);
+    expect(canBringIn({ link: ready.link, workspace: null, share: { via: null, reason: 'x' } }, { folders: ['a/'] })).toBe(false);
   });
 });
