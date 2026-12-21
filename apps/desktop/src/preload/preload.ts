@@ -267,6 +267,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     applyRun: (previewId: string, choices: Record<string, string>) => ipcRenderer.invoke("teams:apply-run", String(previewId), choices ?? {}),
     sharePlan: (sharedProjectId: string, areaKey: string) => ipcRenderer.invoke("teams:share-plan", String(sharedProjectId), String(areaKey)),
     shareSend: (planId: string, note?: string) => ipcRenderer.invoke("teams:share-send", String(planId), String(note ?? "")),
+    incomingPause: (sharedProjectId: string, paused: boolean) => ipcRenderer.invoke("teams:incoming-pause", String(sharedProjectId), paused === true),
     areaFocus: (localProjectId: string, key: string | null) => ipcRenderer.invoke("teams:area-focus", String(localProjectId), key ? String(key) : null),
     setWorkspaceAdmin: (sharedProjectId: string, userId: string, allowed: boolean) => ipcRenderer.invoke("teams:workspace-admin", String(sharedProjectId), String(userId), allowed === true),
     workspaceHistory: (sharedProjectId: string, rel?: string) => ipcRenderer.invoke("teams:workspace-history", String(sharedProjectId), typeof rel === "string" ? rel : null),

@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import type { BackupInfo, HistoryEntry } from "../workspace/workspace-sync";
 import { CloudTransport } from "../share/cloud-transport";
 import { parseShare, type ShareEntry } from "../share/share-entries";
+import { IncomingPauseStore, holdBack, incomingView, type IncomingView } from "../share/incoming-pause";
 import { emptyGate, shareGate, type ShareGate } from "../share/share-gate";
 import type { Announcement } from "../share/share-service";
 import { areaBriefText, areaErrorText, AreasClient, type AreaInput, deriveDots, parseArea, type AreaDots, type AreaRecord, type NotesPatch } from "./areas";
@@ -118,6 +119,8 @@ export interface ProjectWorkspaceView { kind: "managed" | "remote"; endpoint: st
 export interface SharedProjectView { id: string; name: string; repo: { owner: string; name: string; key: string } | null; branch: string; repoUrl: string | null; createdBy: string | null; link: LinkView | null; briefs: BriefView[]; reservations: ReservationView[]; registry?: RegistryView[]; workspace?: ProjectWorkspaceView | null; sharedTasks?: SharedTaskView | null;
   // Areas: the named parts of the project, and the dots derived from runs, claims and reservations (areas.ts).
   areas?: AreaRecord[]; areaDots?: AreaDots;
+  // "Pause incoming" on this computer; absent when it is off. Only this person's own view.
+  incoming?: IncomingView;
   // Share: the "what changed" list (the 50 newest Shares, newest first), read like the areas.
   shares?: ShareEntry[];
   // Phase 6: editors the owner authorized to configure the workspace, and whether you may configure it.
@@ -410,6 +413,9 @@ function sameFolder(a: string, b: string, caseInsensitive: boolean): boolean {
 
 export interface TeamsDeps {
   config: () => ConfigResult;
+  // "Pause incoming": the switch's local store, and what else must freeze or catch up when it changes (the Live view's change list).
+  incomingPause?: IncomingPauseStore;
+  onIncomingPause?: (sharedProjectId: string, paused: boolean) => void;
   // Sign-in with Google (oauth.ts), where it is set up; absent: only email and password.
   oauth?: OAuthWiring;
   fetch: FetchLike;
@@ -569,7 +575,7 @@ export class TeamsService {
       needsPassword: status === "signed_in" && this.needsPassword,
       signInWith: config && this.deps.oauth ? [...this.deps.oauth.providers] : [],
       oauthProblem: status === "signed_in" ? null : this.oauthProblem,
-      teams: status === "signed_in" ? this.teams.map((t) => ({ ...t, projects: t.projects.map((p) => (p.areas?.length ? { ...p, areaDots: deriveDots({ areas: p.areas, registry: p.registry ?? [], reservations: p.reservations, shared: p.sharedTasks ?? null, members: t.members, me: this.session?.user.id ?? "", nowMs: this.now() }) } : p)) })) : [],
+      teams: status === "signed_in" ? this.teams.map((t) => ({ ...t, projects: t.projects.map((p) => this.withPause(p)).map((p) => (p.areas?.length ? { ...p, areaDots: deriveDots({ areas: p.areas, registry: p.registry ?? [], reservations: p.reservations, shared: p.sharedTasks ?? null, members: t.members, me: this.session?.user.id ?? "", nowMs: this.now() }) } : p)) })) : [],
       loadProblem: status === "signed_in" ? this.loadProblem : null,
       presence: status === "signed_in" ? this.presence : {},
       areaFocus: Object.fromEntries(this.focus),
@@ -1010,6 +1016,42 @@ export class TeamsService {
     const tasks = project.sharedTasks ? sharedTasksText(project.sharedTasks) : null;
     const focused = project.areas?.find((a) => a.key === this.focus.get(localProjectId));
     return [note, tasks, focused ? areaBriefText(focused) : null].filter(Boolean).join("\n\n") || null;
+  }
+
+  // "Pause incoming" for this account and project: new Shares from teammates are held back from the "What changed" list, and the Live view's change
+  // list and preview copy stop updating (see LiveService), until the person catches up. The sync engine is not paused: files keep arriving in the
+  // live copy. Local only (per computer; the entry is keyed by server, account and project): nothing is sent and teammates cannot see it.
+  private withPause(p: SharedProjectView): SharedProjectView {
+    const key = this.incomingKey(p.id);
+    const entry = key ? this.deps.incomingPause?.get(key) ?? null : null;
+    if (!entry) return p;
+    const { visible, waiting } = holdBack(p.shares ?? [], entry, this.session?.user.id ?? "");
+    return { ...p, shares: visible, incoming: incomingView(entry, waiting) };
+  }
+
+  private incomingKey(projectId: string): string | null {
+    const config = this.configured();
+    return config && this.session ? JSON.stringify([config.url, this.session.user.id, projectId]) : null;
+  }
+
+  isIncomingPaused(projectId: string): boolean {
+    const key = this.incomingKey(projectId);
+    return key && this.teams.some(t => t.projects.some(p => p.id === projectId)) ? this.deps.incomingPause?.isPaused(key) ?? false : false;
+  }
+
+  setIncomingPaused(rawProjectId: unknown, rawPaused: unknown): TeamsView {
+    const id = this.uuid(rawProjectId, "shared project");
+    const store = this.deps.incomingPause;
+    if (!store) throw new Error("Pause incoming is not available.");
+    const key = this.incomingKey(id);
+    const project = this.teams.flatMap((t) => t.projects).find((p) => p.id === id);
+    if (!key || !project) throw new Error("Unknown project.");
+    if (typeof rawPaused !== "boolean") throw new Error("Choose whether to pause incoming.");
+    if (rawPaused === true) {
+      store.pause(key, (project.shares ?? []).map((s) => s.id));
+    } else store.resume(key);
+    this.deps.onIncomingPause?.(id, rawPaused === true);
+    return this.changed();
   }
 
   // Areas: focus this computer's agents on one area (null clears it). Only the Manager's note changes: the area's folders and a
