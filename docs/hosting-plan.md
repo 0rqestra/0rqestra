@@ -1,7 +1,7 @@
 # Fjärrhosting av projekt: granskning och genomförandeplan
 
-Status: **förslag** (2026-12-21, Edwin). Inget här är driftsatt. Inga resurser är skapade, ingen domän är köpt och ingen migration
-är körd. Det som står under "Läst i koden" är läst på `main` (`9ccdf55`). Det som är provat är markerat med vad som kördes.
+Status: **förslag** (2026-12-21, Edwin). Inget i den här planen är driftsatt av planen. **Rättelse samma dag:** en tidigare version påstod att
+worker-dropleten inte fanns och att domänerna inte var köpta. Båda påståendena var fel (se avsnitt 3 och 8). Det som står under "Läst i koden" är läst på `main` (`9ccdf55`). Det som är provat är markerat med vad som kördes.
 Bygger på `docs/delbar-forhandsvisning.md` (nivåer och grant) och `docs/molnkorning.md` / `docs/molnproduktion.md`.
 
 ## 1. Vad som redan finns (läst i koden)
@@ -30,17 +30,19 @@ Bygger på `docs/delbar-forhandsvisning.md` (nivåer och grant) och `docs/molnko
 
 ## 3. Fynd som ändrar uppdraget
 
-1. **Användarkod får inte köras på den befintliga dropleten (201.79.3.175).** Den kör Live-servrar (dev och commercial), webben och
-   begränsade deploynycklar. Beslutet den 15 december (`docs/driftsattning.md`) är att molnworkern får en egen droplet, eftersom
-   workern kräver root och kör kod som modeller skrivit. Uppdragets egen fas 7 kräver samma sak. "Använd befintlig DigitalOcean" kan
-   därför bara gälla **Dev-utveckling och tester**, inte att externa användare får köra kod där.
-   **Blockerare:** den egna worker-dropleten (cirka 24 USD i månaden) är inte skapad och kräver ditt och Philips godkännande.
+1. **Användarkod ska inte köras på Live-dropleten (201.79.3.175).** Den kör Live-servrar (dev och commercial), webben och begränsade
+   deploynycklar. Beslutet den 15 december (`docs/driftsattning.md`) är att workern kör på en egen droplet, eftersom den kräver root och kör
+   kod som modeller skrivit. **Den dropleten finns redan:** `orqestra-worker-1` (FRA1, 2 vCPU, 4 GB, 80 GB, 24 USD i månaden, skapad
+   2026-12-17, publik IP 161.35.194.152, status `active`; läst via DigitalOcean API 2026-12-21, bara läsning). Driftloggen (19 dec) säger att den är
+   driftsatt och serververifierad. Dev-hosting behöver alltså **ingen ny droplet**. Se avsnitt 8 för jämförelsen och mätvärden.
 2. **URL utan domän: sökvägar på en och samma IP-adress ger ingen isolering.** Om alla projekt ligger på `https://<ip>/p/<id>/` delar de
    origin: ett projekt kan läsa ett annats cookies, `localStorage` och anropa dess API som en inloggad användare. Ramverk som antar att
    de ligger på `/` går dessutom sönder. Det bryter mot den princip som redan gäller för förhandsvisningar (egen origin per
    förhandsvisning). Portar per projekt hjälper inte, eftersom cookies delas mellan portar på samma värd, och du vill inte öppna
    enskilda portar publikt.
-3. **Förslag för URL-struktur (inte beslutat): en värd per projekt på `sslip.io`,** `<projekt>.<ip-med-bindestreck>.sslip.io`. Samma
+3. **Domänerna `orqestra.se` och `orqestra-sites.se` är köpta (17 dec, enligt driftloggen, ej verifierat av mig).** Då kan varje projekt få
+   `<projekt>.orqestra-sites.se` utan extra kostnad, och sslip.io behövs bara som reserv. Resten av punkten gäller reservläget.
+   **Reservläge: en värd per projekt på `sslip.io`,** `<projekt>.<ip-med-bindestreck>.sslip.io`. Samma
    mönster används redan för Live och webben. Det ger egen origin per projekt, rot-routing och HTTPS utan köpt domän.
    Begränsningar som är kända eller **inte verifierade**:
    - Let's Encrypt ger högst 50 certifikat per registrerad domän och 7 dagar, och 5 per exakt identifierarmängd
@@ -86,13 +88,91 @@ Bygger på `docs/delbar-forhandsvisning.md` (nivåer och grant) och `docs/molnko
 
 ## 6. Beslut som behövs från dig eller Philip
 
-1. **Worker-droplet** (cirka 24 USD/mån): kör vi Dev-hosting på den, eller väntar vi? Utan den kan H8 inte genomföras.
-2. **URL-läge:** `sslip.io` per projekt för Dev, med egen domän senare. Godkänner du?
-3. **Starkare isolering:** gVisor är provat i en testcontainer men inte på en riktig droplet. Ska kunna köras innan externa användare släpps in.
+1. **Vilken maskin kör Dev-hosting?** Rekommendation: `orqestra-worker-1` (avsnitt 8, alternativ 3). Ingen ny droplet, ingen extra kostnad.
+2. **Ska molnet få användas för hosting medan det är avstängt för körningar?** Driftloggen (steg 9) säger att molnet hålls avstängt tills
+   Philip fattat ett uttryckligt ägarbeslut. Hosting på worker-1 kräver hans besked.
+3. **URL-läge:** `<projekt>.orqestra-sites.se` (domänen är köpt) med `sslip.io` som reserv. Konfigurerbart, så att läget byts utan ombyggnad.
+4. **Starkare isolering:** gVisor är provat i en testcontainer, och `verify-server.sh` rapporteras godkänd på worker-1. Det jag inte har sett är
+   en provkörning av ett hostat, långlivat projekt där.
 
 ## 7. Ej granskat eller ej verifierat
 
 - Jag har **inte** läst GitHub-förmedlaren (`apps/desktop/src/main/github`), Friends-systemet eller Manager Bridge i detalj, bara deras plats i koden.
 - Jag har inte provat något mot DigitalOcean, Supabase eller en riktig droplet (ingen åtkomst härifrån).
 - Docker-klienten finns i den här sessionen. Att en Docker-daemon kör har jag inte verifierat.
+- Jag har **inte** kunnat titta in på någon av dropletarna (ingen SSH, inga nycklar). Containrar, tjänster, Caddy-konfiguration och brandvägg på
+  dropletarna är därför inte observerade. Siffrorna i avsnitt 8 kommer från DigitalOceans mätvärden och från enhetsfilerna i repot.
 - Det andra utvecklare arbetar med lokalt och inte pushat kan jag inte se.
+
+## 8. Kapacitet och alternativ (mätt 2026-12-21)
+
+Mätvärden hämtade via DigitalOcean API (Insights, PromQL, bara läsning). De visar droplet-nivå, inte vilka processer som använder resurserna.
+"Tillgängligt minne" inkluderar sidcache som kan frigöras, så toppanvändningen är en övre gräns för vad tjänsterna behöver.
+
+| Mått | Live-droplet `614839584` (201.79.3.175) | Worker-droplet `630879543` (161.35.194.152) |
+|---|---|---|
+| Storlek, pris | 2 vCPU, 4 GB, 120 GB, **32 USD/mån** (+ backup, enligt loggen cirka 6,40) | 2 vCPU, 4 GB, 80 GB, **24 USD/mån** |
+| Tillgängligt minne nu | 3,30 GB | 3,48 GB |
+| Lägsta tillgängliga minne senaste 7 dygn | 3,01 GB (topp ca 1,29 GB använt, cirka 30 %) | 3,28–3,33 GB (topp ca 1 GB) |
+| Belastning (5 min), 7 dygn: medel, topp | 0,014 och 0,39 | 0,003–0,15 och 0,15–0,92 (två serier, se nedan) |
+| Högsta CPU-användning, 7 dygn | 24,8 % | 9,8 % och 51,8 % (två serier) |
+| Ledigt disk | 118,1 GB av 123,7 GB | 77,2 GB av 82,1 GB |
+| Känd minnestak i tjänstefilerna | Live dev 512 MB, Live commercial 384 MB, webben 192 MB (summa 1 088 MB, inklusive pids-gränser 256, 192, 64) | Workerns containrar: upp till 4 GB per körning enligt `CLOUD_CEILING` |
+
+Worker-droplet gav två mätserier för några mått (troligen omstart eller ny agent). Jag vet inte vilken som är vilken, så båda redovisas.
+
+### Alternativ 1: återanvänd Live-dropleten (0 USD extra)
+
+- **Kapacitet (min uträkning, antaganden anges):** topp ca 1,3 GB använt av 4,3 GB. Med minst 1 GB reserv för Live och systemet återstår cirka 1,8 GB, alltså
+  ungefär tre projekt på 512 MB, och bara om hosting begränsas till 1 av 2 vCPU. Det är en uppskattning, inte ett prov.
+- **Prestanda:** nuvarande last är mycket låg (medelbelastning 0,014), men all Live-trafik (vänner, multiplayer, Manager Bridge, filsynk) delar CPU, nätverk och
+  Docker-demon med hostade projekt. Jag har inte mätt vad ett hostat projekt skulle göra med Live-fördröjningen.
+- **Säkerhet (stor nackdel):** Docker körs som root på samma värd som Live commercial och webben, deras miljöfiler under `/etc/orqestra/` och de begränsade
+  deploynycklarna. En container som bryter sig ut når dem. gVisor finns enligt dokumenten inte installerat där (ej kontrollerat).
+  Containergränser (`--memory`, `--cpus`, `--pids-limit`, `--read-only`, `--cap-drop ALL`) skyddar mot resursmissbruk och vanliga rättighetsfel, inte mot kärnsårbarheter.
+- **Begränsningar:** strider mot beslutet 15 dec. En oväntad minnestopp eller en full Docker-demon slår mot Live och därmed Friends, multiplayer, Manager Bridge och synk.
+- **Kan göras säkrare med:** hård gräns på antal projekt (högst 2–3), `--cpus` 1 totalt, `--memory` 512 MB och `--pids-limit` per projekt, eget Docker-nätverk utan
+  väg till värden, ingen `host`-nätverksläge, egen användare, gVisor installerat, och `MemoryMax` på hela hostingtjänsten. Allt detta kräver ändringar på produktionsservern.
+
+### Alternativ 2: uppgradera Live-dropleten
+
+- **Kostnad (DigitalOceans prislista, API):** `s-2vcpu-8gb-160gb-intel` 48 USD/mån (+16), `s-4vcpu-8gb-intel` 56 USD/mån (+24), jämfört med 32 idag. Backupen följer priset.
+- **Kapacitet:** dubbelt minne, och med 4 vCPU dubbel CPU.
+- **Säkerhet:** oförändrad nackdel. Mer kapacitet gör inte isoleringen bättre, bara att fler projekt får plats på samma värd som Live.
+- **Begränsningar:** en storleksändring av en droplet kräver normalt att den stängs av en stund (allmän kunskap om DigitalOcean, ej verifierad för just den här), så Live
+  går ner. Disken kan inte krympas igen om den ökas. Kräver ditt och Philips godkännande, och en ändring av produktion.
+
+### Alternativ 3: separat worker-droplet
+
+- **Kostnad:** **0 USD extra.** `orqestra-worker-1` finns och kostar redan 24 USD/mån (godkänd 15 dec). En ny droplet skulle kosta ytterligare cirka 24 USD/mån.
+- **Kapacitet:** 3,3–3,5 GB tillgängligt minne, belastning nära noll mellan topparna. Samma 4 GB-ram måste delas med framtida molnkörningar (upp till 4 GB var enligt
+  `CLOUD_CEILING`), så hosting behöver en egen minnesbudget (förslag: högst 2 GB för hostade projekt).
+- **Säkerhet:** bäst av de tre. Maskinen innehåller bara workerns egna uppgifter (workerns Supabase-konto, ev. GitHub-appens nyckel, förhandsvisningens nyckel) och inga
+  Live-hemligheter. gVisor ingår i dess uppsättning (`cloud-init.yaml`) och `verify-server.sh` rapporteras godkänd (driftloggen, ej verifierat av mig). Ett hostat projekt som bryter sig ut
+  når workerns uppgifter men inte Live eller webben.
+- **Prestanda:** Live påverkas inte. Hostade projekt konkurrerar bara med molnkörningar, som är avstängda tills Philip beslutat annat.
+- **Begränsningar:** molnet är avstängt (driftloggen steg 9). Långlivade projekt är ett nytt arbetssätt för en worker som byggts för körningar som tar slut. Hosting behöver
+  alltså ett eget livscykelspår, utgående trafik för hostade backends (egress-proxyn är byggd för installationer) och en gräns som skyddar körningarna.
+
+### Rekommendation
+
+**Alternativ 3, men på `orqestra-worker-1`, inte en ny droplet.** Skälen är mätvärdena: båda maskinerna har gott om minne och nästan ingen belastning, men bara worker-1 saknar Live-hemligheter och
+deploynycklar. Alternativ 1 är tekniskt möjligt för 2–3 interna projekt, men riskerar den enda server som bär Friends, multiplayer och synk, och bryter mot ett fattat beslut. Alternativ 2
+löser inget av isoleringsproblemet.
+
+### Förberedd för flytt senare
+
+Hosting Controller byggs mot `Docker`-gränssnittet (`apps/cloud/src/docker.ts`) och en konfigurerad målvärd, så att den kan köras på vilken maskin som helst. URL-funktionen och
+minnes- och projektgränserna är inställningar, inte kod. Då är en flytt mellan worker-1, en uppgraderad droplet eller en ny maskin en konfigurationsändring.
+
+### Läsning som kan göras på dropletarna (read-only, körs av Philip eller Edwin, inte av mig)
+
+```bash
+free -m; df -h /; uptime; nproc
+docker ps --format '{{.Names}} {{.Image}} {{.Status}}'; docker stats --no-stream
+systemctl list-units --type=service --state=running | head -30
+ss -ltnp | head -30; ufw status 2>&1 | head -5
+docker info --format '{{.Runtimes}}'
+```
+
+Resultatet bekräftar eller motsäger avsnittets uppskattningar. Ingen av dessa ändrar något.
