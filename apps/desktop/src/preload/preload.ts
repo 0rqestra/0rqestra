@@ -37,6 +37,17 @@ contextBridge.exposeInMainWorld("orqestra", {
   },
   // App updates (main/update/index.ts). The page receives state messages and can only ask for a
   // check or answer the "Restart now / Later" question; the main process decides everything else.
+  // Hosted projects (main/hosting/hosting-ipc.ts): asked for, shared and opened with the person's session. The window never gets a link
+  // to anything but the project's own address.
+  hosting: {
+    available: () => ipcRenderer.invoke("hosting:available"),
+    view: (projectId: string) => ipcRenderer.invoke("hosting:view", String(projectId)),
+    request: (projectId: string, action: string, manual?: unknown) => ipcRenderer.invoke("hosting:request", String(projectId), String(action), manual),
+    access: (projectId: string, access: string, shared?: string) => ipcRenderer.invoke("hosting:access", String(projectId), String(access), shared === undefined ? null : String(shared)),
+    link: (projectId: string, minutes: number) => ipcRenderer.invoke("hosting:link", String(projectId), Number(minutes)),
+    open: (projectId: string) => ipcRenderer.invoke("hosting:open", String(projectId)),
+    revoke: (projectId: string) => ipcRenderer.invoke("hosting:revoke", String(projectId)),
+  },
   // Cloud runs (main/cloud/cloud-ipc.ts): started, followed and stopped with the person's session.
   cloud: {
     defaults: () => ipcRenderer.invoke("cloud:defaults"),

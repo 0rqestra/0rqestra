@@ -24,20 +24,23 @@ export const HOST_ACCESS_LABEL = { private: 'Only you', shared: 'Project members
 const state = (status) => (HOST_STATES.includes(status?.state) ? status.state : 'not_deployed');
 
 // Which controls are enabled. Share, Copy Link and Open need an address that works (running, or updating while the old version
-// still serves). Deploy is possible whenever nothing is in progress; Restart and Stop only for a project that exists.
-export function hostControls(status, { where = 'remote' } = {}) {
-  const s = state(status);
-  const busy = HOST_BUSY.includes(s);
-  const live = s === 'running' || (s === 'updating' && Boolean(status?.current));
+// still serves) and a project the person owns: others in a shared project only look. Deploy is possible whenever nothing is in
+// progress; Restart and Stop only for a project that exists.
+export function hostControls(view, { where = 'remote' } = {}) {
+  const s = state(view);
+  const busy = HOST_BUSY.includes(s) || ['queued', 'running'].includes(view?.pending?.status);
+  const owned = view?.owned !== false;
+  const live = (s === 'running' || (s === 'updating' && view?.version != null)) && Boolean(view?.url);
+  const remote = where === 'remote';
   return {
-    run: !busy && (s === 'stopped' || s === 'failed') && Boolean(status?.versions?.length),
-    stop: s === 'running',
-    restart: s === 'running' || s === 'failed',
-    deploy: !busy && where === 'remote',
-    share: live && where === 'remote',
-    copyLink: live && where === 'remote',
-    open: live && where === 'remote',
-    rollback: !busy && (status?.versions?.length ?? 0) > 1,
+    run: remote && owned && !busy && (s === 'stopped' || s === 'failed') && Boolean(view?.versions?.length),
+    stop: remote && owned && s === 'running' && !busy,
+    restart: remote && owned && (s === 'running' || s === 'failed') && !busy,
+    deploy: remote && owned && !busy,
+    share: remote && owned && live,
+    copyLink: remote && owned && live,
+    open: remote && owned && live,
+    rollback: remote && owned && !busy && (view?.versions?.length ?? 0) > 1,
   };
 }
 
@@ -48,13 +51,13 @@ export function hostLine(status) {
     const why = String(status?.lastError || '').trim().slice(0, 240);
     return why ? `${HOST_LABEL[s]}: ${why}` : HOST_LABEL[s];
   }
-  if (s === 'running' && status?.current?.version) return `${HOST_LABEL[s]} · version ${status.current.version}`;
+  if (s === 'running' && status?.version) return `${HOST_LABEL[s]} · version ${status.version}`;
   return HOST_LABEL[s];
 }
 
 // The address to show and copy, only while it works and only when it is a https address we recognise.
 export function hostAddress(status, url) {
-  const live = HOST_STATES.includes(status?.state) && (status.state === 'running' || (status.state === 'updating' && status.current));
+  const live = HOST_STATES.includes(status?.state) && (status.state === 'running' || (status.state === 'updating' && status.version != null));
   if (!live || typeof url !== 'string') return null;
   try {
     const u = new URL(url);

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { HOST_LABEL, HOST_STATES, hostAddress, hostControls, hostLine, hostLogLines, shareChoices } from './hosting-ui.mjs';
 
-const status = (state, extra = {}) => ({ state, current: null, lastError: null, versions: [], ...extra });
+const status = (state, extra = {}) => ({ state, version: null, url: null, owned: true, pending: null, lastError: null, versions: [], ...extra });
+const URL = 'https://padel-12345678.sites.test/';
 const on = (c) => Object.entries(c).filter(([, v]) => v).map(([k]) => k).sort();
 
 describe('hosted project controls', () => {
@@ -20,13 +21,13 @@ describe('hosted project controls', () => {
   });
 
   it('lets a running project be stopped, restarted, shared, opened, redeployed and rolled back', () => {
-    expect(on(hostControls(status('running', { current: { version: 2 }, versions: [1, 2] })))).toEqual(['copyLink', 'deploy', 'open', 'restart', 'rollback', 'share', 'stop']);
-    expect(on(hostControls(status('running', { current: { version: 1 }, versions: [1] })))).not.toContain('rollback');
+    expect(on(hostControls(status('running', { version: 2, url: URL, versions: [1, 2] })))).toEqual(['copyLink', 'deploy', 'open', 'restart', 'rollback', 'share', 'stop']);
+    expect(on(hostControls(status('running', { version: 1, url: URL, versions: [1] })))).not.toContain('rollback');
   });
 
   it('keeps the address usable while an update is built, because the old version still serves', () => {
-    expect(on(hostControls(status('updating', { current: { version: 1 }, versions: [1] })))).toEqual(['copyLink', 'open', 'share']);
-    expect(on(hostControls(status('updating', { current: null, versions: [] })))).toEqual([]);
+    expect(on(hostControls(status('updating', { version: 1, url: URL, versions: [1] })))).toEqual(['copyLink', 'open', 'share']);
+    expect(on(hostControls(status('updating', { version: null, url: URL, versions: [] })))).toEqual([]);
   });
 
   it('can run a stopped project that has a version, and restart or redeploy a failed one', () => {
@@ -35,22 +36,27 @@ describe('hosted project controls', () => {
     expect(on(hostControls(status('failed', { versions: [1] })))).toEqual(['deploy', 'restart', 'run']);
   });
 
-  it('turns Share, Copy Link, Open and Deploy off when the project runs on this computer', () => {
-    const c = hostControls(status('running', { current: { version: 1 }, versions: [1] }), { where: 'local' });
-    expect(on(c)).toEqual(['restart', 'stop']);
+  it('turns every hosting control off when the project is shown as running on this computer', () => {
+    expect(on(hostControls(status('running', { version: 1, url: URL, versions: [1] }), { where: 'local' }))).toEqual([]);
+  });
+
+  it('lets a member of a shared project look, and nothing more, and waits while a request is open', () => {
+    expect(on(hostControls(status('running', { version: 1, url: URL, versions: [1], owned: false })))).toEqual([]);
+    expect(on(hostControls(status('running', { version: 1, url: URL, versions: [1], pending: { action: 'deploy', status: 'queued' } })))).toEqual(['copyLink', 'open', 'share']);
+    expect(on(hostControls(status('running', { version: 1, url: null, versions: [1] })))).toEqual(['deploy', 'restart', 'stop']);
   });
 });
 
 describe('what is shown', () => {
   it('says why a project failed, and shows the version of a running one', () => {
     expect(hostLine(status('failed', { lastError: 'npm run build failed (exit 1).' }))).toBe('Failed: npm run build failed (exit 1).');
-    expect(hostLine(status('running', { current: { version: 3 } }))).toBe('Running · version 3');
-    expect(hostLine(status('running', { current: { version: 3 }, lastError: 'The new version did not answer.' }))).toBe('Running: The new version did not answer.');
+    expect(hostLine(status('running', { version: 3 }))).toBe('Running · version 3');
+    expect(hostLine(status('running', { version: 3, lastError: 'The new version did not answer.' }))).toBe('Running: The new version did not answer.');
     expect(hostLine(status('failed', { lastError: 'x'.repeat(1000) })).length).toBeLessThan(260);
   });
 
   it('shows an address only while it works and only a plain https one', () => {
-    const live = status('running', { current: { version: 1 } });
+    const live = status('running', { version: 1 });
     expect(hostAddress(live, 'https://padel-12345678.sites.test/')).toBe('https://padel-12345678.sites.test/');
     expect(hostAddress(status('stopped'), 'https://padel-12345678.sites.test/')).toBeNull();
     for (const bad of ['http://x.test/', 'javascript:alert(1)', 'https://user:pw@x.test/', 'not a url', null, 5]) expect(hostAddress(live, bad)).toBeNull();

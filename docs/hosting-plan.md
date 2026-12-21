@@ -188,7 +188,7 @@ Vad som är byggt och provat, och vad som inte är det. "Provat" betyder en kör
 | H3 omstartsbevakning, loggar, routing | Ja | Skriptad docker, rena funktioner | Caddy på riktig maskin, `supervise()` startad av en tjänst |
 | H4 databas för åtkomst | **Förslag**, tillämpad ingenstans | Lokal PostgreSQL 16 (inte Supabase), 8 tester inklusive rollback | **Philips godkännande**, sedan tillämpning och fingeravtrycksjämförelse |
 | H5 gateway, åtkomstnivåer | Ja | Riktiga sockets mot riktiga testservrar, 13 tester, säkerhetskontroller provade genom att bryta dem | Backend-funktion som signerar grant (som `cloud-preview`), länkflöde i appen |
-| H6 gränssnitt | Bara modellen (`hosting-ui.mjs`) | 11 tester | Montering i appen. Kräver väg från skrivbordet till hostingbackenden |
+| H6 gränssnitt | Ja: klient och IPC i huvudprocessen, förladdning, `HostingBar.jsx` under förhandsvisningens rubrik, avstängd om man inte är inloggad i Commercial | Tester för klienten (11), modellen (12) och förladdningen, appen bygger (`npm run build`). **Inte provad i ett riktigt fönster** | Se till att `smoke` går i CI, titta på det i en riktig app, "Project members" som delningsval (kräver delat projekt-id), öppna för medlemmar (kräver grant-funktionen) |
 | H7 kvoter och audit | Delvis: projektgränser, antal projekt, hastighetsgräns, anslutningstak, tomgångsstopp, städning, audit i databasen och som händelser | Som ovan | Hemligheter per projekt, utgående trafik för hostade backends, dygnstak |
 | H8 Test A–H | **Inte gjort** | | Kräver driftsättning på worker-1 (Philips godkännande) |
 
@@ -197,7 +197,8 @@ Vad som är byggt och provat, och vad som inte är det. "Provat" betyder en kör
 tar begäranden, kör dem på controllern, rapporterar status och adress, sparar och tar tillbaka tillstånd efter omstart, städar okända containrar; 11 tester).
 
 **Saknas fortfarande:**
-- Skrivbordssidan: IPC och klient i huvudprocessen som anropar `hosting_request` och läser `hosting_status`, samt att montera `hosting-ui.mjs` i förhandsvisningen.
-- En `HostingSource` som hämtar projektets filer från lagringen (`project-files.ts`), och en `main`-fil som startar service, controller och gateway på workern.
-- Backend-funktionen som signerar gatewayens grant (förebild: `supabase/functions/cloud-preview`), och en Caddy-konfiguration på worker-1.
-- Driftsättning och Test A–H (H8), som kräver Philips godkännande.
+- **Filer till workern.** Efter `20261216100000_cloud_production.sql` får workerns roll bara läsa projektfiler för en körning den håller (`private.cloud_worker_may`). En hosting-begäran är ingen körning, så en deploy kan inte hämta filer ännu. Ett beslut behövs: en lagringspolicy som släpper in workern medan den håller en hosting-begäran för just det projektet (Philips område), eller att filer går via Git.
+- En `main`-fil på workern som startar tjänst, controller och gateway, avstängd som standard (`ORQ_HOSTING`), så att en driftsättning inte ändrar något förrän någon slår på den. Gatewayn behöver `hosting_check`, som workerns roll inte har i dag.
+- Backend-funktionen som signerar gatewayens grant (förebild: `supabase/functions/cloud-preview`), så att medlemmar kan öppna. Idag öppnar bara ägaren, genom en länk på fem minuter.
+- Caddy på worker-1 mot gatewayn, och riktiga docker och gVisor där.
+- Driftsättning och Test A–H (H8). `worker-deploy.yml` driftsätter workern automatiskt när något under `apps/cloud/**` når `main`, via miljön `worker-production`.
