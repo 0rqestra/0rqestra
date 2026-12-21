@@ -31,22 +31,24 @@ async function hmac(secret: string, text: string): Promise<string> {
   return [...mac].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-// Same text as previewGrant in apps/cloud/src/preview.ts.
+// Same text as previewGrant in apps/cloud/src/preview.ts. The worker lets in whoever the grant names, so this is only
+// made for the run's owner or for a member of its project (previewLink).
 export async function grantFor(secret: string, token: string, userId: string, expiresAt: number): Promise<string> {
-  return `${expiresAt}.${await hmac(secret, `grant|${token}|${userId}|${expiresAt}`)}`;
+  return `${expiresAt}.${userId}.${await hmac(secret, `grant|${token}|${userId}|${expiresAt}`)}`;
 }
 
 export type PreviewAnswer = { status: 200; body: { url: string } } | { status: 400 | 403 | 404 | 503; body: { error: string } };
 
-// `run` is the row the person can read (row-level security), or null.
+// `run` is the run's row, or null. `member`: the caller is in the project the run belongs to (index.ts checked it);
+// without it only the run's owner gets a link.
 // A page inside the project, as the worker lists it (relative, plain characters only).
 const ENTRY = /^[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*$/;
 
-export async function previewLink(config: PreviewConfig | null, input: unknown, userId: string, run: { user_id?: unknown; result?: unknown } | null, now = Date.now()): Promise<PreviewAnswer> {
+export async function previewLink(config: PreviewConfig | null, input: unknown, userId: string, run: { user_id?: unknown; result?: unknown } | null, now = Date.now(), member = false): Promise<PreviewAnswer> {
   if (!config) return { status: 503, body: { error: "previews_not_configured" } };
   const i = (input ?? {}) as { run?: unknown; token?: unknown };
   if (typeof i.run !== "string" || !RUN.test(i.run) || typeof i.token !== "string" || !TOKEN.test(i.token)) return { status: 400, body: { error: "invalid_request" } };
-  if (!run || run.user_id !== userId) return { status: 404, body: { error: "unknown_run" } };
+  if (!run || (run.user_id !== userId && !member)) return { status: 404, body: { error: "unknown_run" } };
   const previews = (run.result as { previews?: unknown } | null)?.previews;
   const listed = Array.isArray(previews) ? (previews.find((p) => (p as { token?: unknown })?.token === i.token) as { entry?: unknown } | undefined) : undefined;
   if (!listed) return { status: 403, body: { error: "not_this_runs_preview" } };
