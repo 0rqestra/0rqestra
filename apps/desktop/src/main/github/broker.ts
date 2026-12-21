@@ -206,7 +206,7 @@ export interface BrokerOptions {
 interface RunState { projectId: string; link: RepoLink; branch: string; tree: string; approved: boolean; pushed: boolean; pr: string | null }
 
 // No hooks run for the broker's commits and pushes: an agent could have written one into the repository.
-const EMPTY_HOOKS = process.platform === "win32" ? "NUL" : "/dev/null";
+export const EMPTY_HOOKS = process.platform === "win32" ? "NUL" : "/dev/null";
 
 const secretRefusal = (hits: { file: string; kind: string }[]) => `Not committed: ${hits.map((h) => `${h.file} contains what looks like ${h.kind}`).join("; ")}. Remove it and keep secrets out of the repository.`;
 
@@ -230,6 +230,26 @@ export function linkInTheWay(tree: string, rel: string): string | null {
   return null;
 }
 
+// The linked repository, checked against where origin fetches from AND every address it pushes to, as git resolves
+// them (pushurl, url.*.insteadOf and pushInsteadOf included). Also used by the Share button's transport.
+export async function checkRepoLink(git: GitRun, remoteRepo: (url: string) => string | null, link: RepoLink, cwd = link.path): Promise<string | null> {
+  if (!OWNER.test(link.owner) || !NAME.test(link.name)) return "The linked repository's name is not valid.";
+  if (!path.isAbsolute(link.path) || !fs.existsSync(link.path)) return "The linked repository is not cloned on this computer.";
+  if (fs.lstatSync(link.path).isSymbolicLink()) return "The linked folder is a link; the broker does not follow it.";
+  const want = `${link.owner}/${link.name}`.toLowerCase();
+  const of = remoteRepo;
+  const fetch = await git(["remote", "get-url", "--all", "origin"], { cwd, timeoutMs: 15_000 });
+  const push = await git(["remote", "get-url", "--push", "--all", "origin"], { cwd, timeoutMs: 15_000 });
+  const urls = (r: { code: number | null; stdout: string }) => (r.code === 0 ? r.stdout.split("\n").map((u) => u.trim()).filter(Boolean) : []);
+  // The repository's own settings were refused before git ran (git-safety.ts): say that, not a wrong origin.
+  if (fetch.code !== 0 && /send to another place/.test(fetch.stderr)) return fetch.stderr;
+  const fetchUrls = urls(fetch);
+  const pushUrls = urls(push);
+  if (!fetchUrls.length || fetchUrls.some((u) => of(u) !== want)) return `The folder's origin is not ${link.owner}/${link.name}, so nothing is written there.`;
+  if (!pushUrls.length || pushUrls.some((u) => of(u) !== want)) return `The folder pushes somewhere other than ${link.owner}/${link.name}, so nothing is pushed.`;
+  return null;
+}
+
 export class GithubBroker {
   private runs = new Map<string, RunState>();
   constructor(private readonly o: BrokerOptions) {}
@@ -242,22 +262,8 @@ export class GithubBroker {
 
   // The linked repository, checked against where origin fetches from AND every address it pushes to, as git resolves
   // them (pushurl, url.*.insteadOf and pushInsteadOf included). Run again right before each push.
-  private async checkLink(link: RepoLink, cwd = link.path): Promise<string | null> {
-    if (!OWNER.test(link.owner) || !NAME.test(link.name)) return "The linked repository's name is not valid.";
-    if (!path.isAbsolute(link.path) || !fs.existsSync(link.path)) return "The linked repository is not cloned on this computer.";
-    if (fs.lstatSync(link.path).isSymbolicLink()) return "The linked folder is a link; the broker does not follow it.";
-    const want = `${link.owner}/${link.name}`.toLowerCase();
-    const of = this.o.remoteRepo ?? repoOfRemote;
-    const fetch = await this.o.git(["remote", "get-url", "--all", "origin"], { cwd, timeoutMs: 15_000 });
-    const push = await this.o.git(["remote", "get-url", "--push", "--all", "origin"], { cwd, timeoutMs: 15_000 });
-    const urls = (r: { code: number | null; stdout: string }) => (r.code === 0 ? r.stdout.split("\n").map((u) => u.trim()).filter(Boolean) : []);
-    // The repository's own settings were refused before git ran (git-safety.ts): say that, not a wrong origin.
-    if (fetch.code !== 0 && /send to another place/.test(fetch.stderr)) return fetch.stderr;
-    const fetchUrls = urls(fetch);
-    const pushUrls = urls(push);
-    if (!fetchUrls.length || fetchUrls.some((u) => of(u) !== want)) return `The folder's origin is not ${link.owner}/${link.name}, so nothing is written there.`;
-    if (!pushUrls.length || pushUrls.some((u) => of(u) !== want)) return `The folder pushes somewhere other than ${link.owner}/${link.name}, so nothing is pushed.`;
-    return null;
+  private checkLink(link: RepoLink, cwd = link.path): Promise<string | null> {
+    return checkRepoLink(this.o.git, this.o.remoteRepo ?? repoOfRemote, link, cwd);
   }
 
   // Starts the run's work branch in its own worktree, from the checkout's current commit.

@@ -707,10 +707,10 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   });
   // Share: "plan" lists what would be shared and copies nothing; "send" shares exactly that plan. A person presses both, never an agent.
   const shares = new ShareService();
-  ipcMain.handle("teams:share-plan", (event, sharedProjectId: unknown, areaKey: unknown) => {
+  ipcMain.handle("teams:share-plan", async (event, sharedProjectId: unknown, areaKey: unknown) => {
     guard(event);
     const { transport, paths } = service.shareTransportFor(sharedProjectId, areaKey);
-    const prepared = shares.prepare(transport, paths, { areaKey: String(areaKey), announce: (a) => service.announceShareChecked(sharedProjectId, a) });
+    const prepared = await shares.prepare(transport, paths, { areaKey: String(areaKey), announce: (a) => service.announceShareChecked(sharedProjectId, a) });
     // What the window shows before the click; the announcement is checked again when it is sent.
     return { ...prepared, gate: { unverified: service.shareGateFor(sharedProjectId, areaKey).unverified } };
   });
