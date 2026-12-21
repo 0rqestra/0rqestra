@@ -659,6 +659,41 @@ describe("workspace sync between two independent clients", () => {
     expect(ws.files.get("x.txt")!.data.toString()).toBe("2");
     c.stop();
   });
+
+  it("recovers by itself after an outage: the scheduled retries fire (5 s, then 10 s) and nobody calls run()", async () => {
+    const ws = new MemoryWorkspace();
+    const ann = client(ws, "ann");
+    const timers: { fn: () => void; ms: number }[] = [];
+    const statuses: string[] = [];
+    const c = new WorkspaceSyncController(ann.sync, { watch: false, setTimer: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; }, clearTimer: (t) => { const i = timers.indexOf(t as never); if (i >= 0) timers.splice(i, 1); }, onStatus: (s) => statuses.push(s.phase) });
+    // The clock is the test's: a timer runs only when it is fired here, so what runs is exactly what the controller scheduled for itself.
+    const fire = async (ms: number) => {
+      const i = timers.findIndex((t) => t.ms === ms);
+      expect(i, `a ${ms} ms timer is scheduled (have ${timers.map((t) => t.ms).join(", ")})`).toBeGreaterThanOrEqual(0);
+      timers.splice(i, 1)[0]!.fn();
+      await new Promise((r) => setTimeout(r, 20));
+    };
+    ws.down = true;
+    ann.write("x.txt", "1");
+    c.start();
+    await fire(0);
+    expect(statuses.at(-1)).toBe("host_unavailable");
+    expect(ws.files.has("x.txt")).toBe(false);
+    // Still down at the first retry (5 s): it fails again and the next pause doubles.
+    await fire(5_000);
+    await fire(0);
+    expect(statuses.at(-1)).toBe("host_unavailable");
+    expect(timers.some((t) => t.ms === 10_000)).toBe(true);
+    // The workspace comes back. Only the scheduled retry runs; the file is sent and the regular 30 s check returns.
+    ws.down = false;
+    await fire(10_000);
+    await fire(0);
+    expect(statuses.at(-1)).toBe("idle");
+    expect(ws.files.get("x.txt")!.data.toString()).toBe("1");
+    expect(timers.some((t) => t.ms === 30_000)).toBe(true);
+    expect(timers.some((t) => t.ms === 5_000 || t.ms === 10_000)).toBe(false);
+    c.stop();
+  });
 });
 
 describe("sync rules", () => {
