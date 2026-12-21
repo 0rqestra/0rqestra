@@ -125,8 +125,8 @@ function ShareFeed({ project, rows, onBring }) {
   );
 }
 
-// "Pause incoming": this person's own switch (per computer and project). The news about teammates' new Shares and the Live view's change list wait until
-// "Catch up". It does not stop files from being synced. Nobody else sees it.
+// "Pause incoming": this person's own switch (per computer, account and project). The news about teammates' new Shares and the Live view's list and
+// preview wait until "Catch up". It does not stop files from being synced. Nobody else sees it.
 function PauseBox({ project, rows, notify, onView }) {
   const [busy, setBusy] = useState(false);
   const names = Object.fromEntries(rows.map((r) => [r.record.key, r.record.name]));

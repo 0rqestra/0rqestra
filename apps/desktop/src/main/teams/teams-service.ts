@@ -1018,27 +1018,38 @@ export class TeamsService {
     return [note, tasks, focused ? areaBriefText(focused) : null].filter(Boolean).join("\n\n") || null;
   }
 
-  // "Pause incoming" for this person and project: new Shares from teammates are held back from the "What changed" list, and the Live view's change
-  // list stops updating (see LiveService), until the person catches up. The files in the live copy are not paused. Local only (per computer and
-  // project, not per account): nothing is sent and teammates cannot see it.
+  // "Pause incoming" for this account and project: new Shares from teammates are held back from the "What changed" list, and the Live view's change
+  // list and preview copy stop updating (see LiveService), until the person catches up. The sync engine is not paused: files keep arriving in the
+  // live copy. Local only (per computer; the entry is keyed by server, account and project): nothing is sent and teammates cannot see it.
   private withPause(p: SharedProjectView): SharedProjectView {
-    const entry = this.deps.incomingPause?.get(p.id) ?? null;
+    const key = this.incomingKey(p.id);
+    const entry = key ? this.deps.incomingPause?.get(key) ?? null : null;
     if (!entry) return p;
     const { visible, waiting } = holdBack(p.shares ?? [], entry, this.session?.user.id ?? "");
     return { ...p, shares: visible, incoming: incomingView(entry, waiting) };
   }
 
-  isIncomingPaused(projectId: string): boolean { return this.deps.incomingPause?.isPaused(projectId) ?? false; }
+  private incomingKey(projectId: string): string | null {
+    const config = this.configured();
+    return config && this.session ? JSON.stringify([config.url, this.session.user.id, projectId]) : null;
+  }
+
+  isIncomingPaused(projectId: string): boolean {
+    const key = this.incomingKey(projectId);
+    return key && this.teams.some(t => t.projects.some(p => p.id === projectId)) ? this.deps.incomingPause?.isPaused(key) ?? false : false;
+  }
 
   setIncomingPaused(rawProjectId: unknown, rawPaused: unknown): TeamsView {
     const id = this.uuid(rawProjectId, "shared project");
     const store = this.deps.incomingPause;
     if (!store) throw new Error("Pause incoming is not available.");
+    const key = this.incomingKey(id);
+    const project = this.teams.flatMap((t) => t.projects).find((p) => p.id === id);
+    if (!key || !project) throw new Error("Unknown project.");
+    if (typeof rawPaused !== "boolean") throw new Error("Choose whether to pause incoming.");
     if (rawPaused === true) {
-      const project = this.teams.flatMap((t) => t.projects).find((p) => p.id === id);
-      if (!project) throw new Error("Unknown project.");
-      store.pause(id, (project.shares ?? []).map((s) => s.id));
-    } else store.resume(id);
+      store.pause(key, (project.shares ?? []).map((s) => s.id));
+    } else store.resume(key);
     this.deps.onIncomingPause?.(id, rawPaused === true);
     return this.changed();
   }

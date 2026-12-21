@@ -46,9 +46,9 @@ export interface LiveServiceDeps {
   onMode?: (sharedProjectId: string, mode: LiveMode, isBuilder: boolean) => void;
   // The view changed: the window should read it again.
   notify?: (sharedProjectId: string) => void;
-  // "Pause incoming" is on for this project on this computer: the change feed (a metadata log, no file contents) is not read, so the Live view's list
-  // stays as it was. Files already being synced into the live copy are not affected: this does not touch the sync engine. With the live view off
-  // nothing is read here either way.
+  // "Pause incoming" is on for this project and account on this computer: the change feed (a metadata log, no file contents) is not read and the
+  // preview copy is not refreshed, so the Live view's list and preview stay as they were. The sync engine (WorkspaceSyncController) is not touched.
+  // With the live view off nothing is read here either way.
   paused?: (sharedProjectId: string) => boolean;
   now?: () => number;
   signalDebounceMs?: number;
@@ -114,7 +114,7 @@ export class LiveService {
     }
     const notes = new LiveNotes(ctx.calls, id);
     const r: Runtime = {
-      ctx, notes, feed: new LiveFeed({ backend: ctx.backend, dir: path.join(ctx.dir, "live"), nameOf: ctx.nameOf, now: this.now }),
+      ctx, notes, feed: new LiveFeed({ backend: ctx.backend, dir: path.join(ctx.dir, "live"), nameOf: ctx.nameOf, now: this.now, paused: () => this.deps.paused?.(id) ?? false }),
       evaluator: new IdeaEvaluator(ctx.calls, notes, id, this.now), outbox: null, mode: "off", modeAt: Number.NEGATIVE_INFINITY, noteList: [], lastEvalAt: Number.NEGATIVE_INFINITY, timer: null, unavailable: false, bridge: null, wantNotes: false,
     };
     this.rt.set(id, r);
@@ -392,8 +392,25 @@ export class LiveService {
   async previewCopy(id: string): Promise<string> {
     const r = this.runtime(id);
     if (r.mode === "off") throw new Error("The live view is not on for this project.");
-    const sync = new WorkspaceSync({ dir: path.join(r.ctx.dir, "live-copy"), backend: r.ctx.backend, canWrite: false, settleMs: 0 });
+    const dir = path.join(r.ctx.dir, "live-copy");
+    const ready = path.join(dir, "preview-ready");
+    const paused = () => this.deps.paused?.(id) ?? false;
+    const check = () => { if (paused()) throw new Error("Incoming is paused. Catch up before refreshing the live preview."); };
+    if (paused()) {
+      if (fs.existsSync(ready) && fs.existsSync(path.join(dir, "files"))) return path.join(dir, "files");
+      check();
+    }
+    // Check both sides of each network wait: a pause can start while a response is in flight.
+    const guarded = async <T>(read: () => Promise<T>): Promise<T> => { check(); const value = await read(); check(); return value; };
+    const backend = Object.create(r.ctx.backend) as SyncBackend;
+    backend.list = () => guarded(() => r.ctx.backend.list());
+    backend.changes = (...args) => guarded(() => r.ctx.backend.changes(...args));
+    backend.getVersion = (...args) => guarded(() => r.ctx.backend.getVersion(...args));
+    fs.rmSync(ready, { force: true });
+    const sync = new WorkspaceSync({ dir, backend, canWrite: false, settleMs: 0 });
     await sync.sync({ push: false, settleMs: 0 });
+    check();
+    fs.writeFileSync(ready, "ready");
     return sync.filesDir;
   }
 

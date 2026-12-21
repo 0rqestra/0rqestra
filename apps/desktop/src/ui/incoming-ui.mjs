@@ -2,7 +2,7 @@
 import { shown } from './share-ui.mjs';
 
 export const REMIND_AFTER_MS = 2 * 60 * 60 * 1000;
-export const PAUSE_HELP = "Holds back the news about teammates' new Shares, and the change list in the Live view, while you test. It does not stop files from being synced. Nobody else sees that you paused. Nothing is written to your folder.";
+export const PAUSE_HELP = "Holds back the news about teammates' new Shares, and the list and preview in the Live view, while you test. It does not stop files from being synced. Nobody else sees that you paused. Nothing is written to your folder.";
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const clock = (at) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
