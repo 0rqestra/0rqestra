@@ -69,11 +69,20 @@ export function realGitBlob(env: () => NodeJS.ProcessEnv = () => ghEnv()): (sha:
     const child = spawn("git", [...SAFE_GIT_ARGS, "cat-file", "blob", sha], { cwd, env: safeGitEnv(env()), stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
     const chunks: Buffer[] = [];
     let size = 0;
-    child.stdout.on("data", (c: Buffer) => { size += c.length; if (size <= SHARE_LIMITS.maxFile + 1) chunks.push(c); });
-    child.on("error", reject);
-    child.on("close", (code) => (code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error(`git could not read ${sha}`))));
+    let done = false;
+    const end = (fn: () => void) => { if (!done) { done = true; fn(); } };
+    child.stdout.on("data", (c: Buffer) => {
+      size += c.length;
+      // Over the limit: stop reading and refuse the file. A shortened copy is never handed on as if it were the file.
+      if (size > SHARE_LIMITS.maxFile) { child.kill("SIGKILL"); end(() => reject(tooLarge())); return; }
+      chunks.push(c);
+    });
+    child.on("error", (e) => end(() => reject(e)));
+    child.on("close", (code) => end(() => (code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error(`git could not read ${sha}`)))));
   });
 }
+// An error the apply step shows as "too large" (code "too_large") rather than "could not be read".
+const tooLarge = () => Object.assign(new Error("Over 25 MB: files this large are never shared."), { code: "too_large" });
 
 const blobSha = (data: Buffer) => crypto.createHash("sha1").update(`blob ${data.length}\0`).update(data).digest("hex");
 // The same bytes with Windows line endings read as LF, for a repository that stores LF (core.autocrlf).
@@ -181,7 +190,7 @@ export class GitHubTransport implements ShareTransport {
     const out: SharePlan = { paths, toSend: [], toRemove: [], unchanged: 0, withheld: [], tooLarge: [], clashes: [], bytes: 0, blocked: null, warnings: [] };
     const base = await this.base();
     if ("blocked" in base) return { ...out, blocked: base.blocked };
-    const tree = await this.run(["ls-tree", "-r", "-z", base.sha, "--", ...paths], root);
+    const tree = await this.run(["--literal-pathspecs", "ls-tree", "-r", "-z", base.sha, "--", ...paths], root);
     if (tree.code !== 0) return { ...out, blocked: `git could not read the share branch (${text(tree).slice(0, 200)}).` };
     const held = new Map<string, string>();
     for (const row of tree.stdout.split("\0").filter(Boolean)) { const m = /^\d+ blob ([0-9a-f]+)\t(.+)$/s.exec(row); if (m) held.set(m[2]!, m[1]!); }
@@ -329,16 +338,16 @@ export class GitHubTransport implements ShareTransport {
     // What the share changed: the files that differ between where it left the person's history and its tip.
     const from = (await this.run(["merge-base", tip, "HEAD"], link.path, 30_000)).stdout.trim();
     if (!from) throw new ShareFetchError("blocked", "This share has no history in common with your project, so it cannot be compared. Ask them to share again.");
-    const changed = await this.run(["diff", "--name-status", "-z", "--no-renames", "--diff-filter=AMT", from, tip, "--", ...paths], link.path, 60_000);
+    const changed = await this.run(["--literal-pathspecs", "diff", "--name-status", "-z", "--no-renames", "--diff-filter=AMT", from, tip, "--", ...paths], link.path, 60_000);
     if (changed.code !== 0) throw new ShareFetchError("blocked", `git could not compare the share (${text(changed).slice(0, 200)}).`);
     const names: string[] = [];
     const parts = changed.stdout.split("\0").filter(Boolean);
     for (let i = 0; i + 1 < parts.length; i += 2) names.push(parts[i + 1]!);
     const shaOf = async (rev: string, rels: string[]) => {
-      const out = new Map<string, string>();
+      const out = new Map<string, { sha: string; size: number }>();
       if (!rels.length) return out;
-      const r = await this.run(["--literal-pathspecs", "ls-tree", "-z", rev, "--", ...rels], link.path, 60_000);
-      for (const row of r.stdout.split("\0").filter(Boolean)) { const m = /^\d+ blob ([0-9a-f]+)\t(.+)$/s.exec(row); if (m) out.set(m[2]!, m[1]!); }
+      const r = await this.run(["--literal-pathspecs", "ls-tree", "-l", "-z", rev, "--", ...rels], link.path, 60_000);
+      for (const row of r.stdout.split("\0").filter(Boolean)) { const m = /^\d+ blob ([0-9a-f]+) +(\d+)\t(.+)$/s.exec(row); if (m) out.set(m[3]!, { sha: m[1]!, size: Number(m[2]) }); }
       return out;
     };
     const theirs = await shaOf(tip, names);
@@ -346,25 +355,28 @@ export class GitHubTransport implements ShareTransport {
     const read = this.d.readBlob ?? realGitBlob();
     const autocrlf = (await this.run(["config", "--get", "core.autocrlf"], link.path, 15_000)).stdout.trim().toLowerCase() === "true";
     const files: IncomingSet["files"] = [];
-    for (const rel of names.slice(0, 200)) {
-      const blob = theirs.get(rel);
-      if (!blob) continue;
+    const listed = names.slice(0, 200);
+    for (const rel of listed) {
+      const entry = theirs.get(rel);
+      if (!entry) continue;
+      const blob = entry.sha;
       const here = path.join(link.path, ...rel.split("/"));
       let local: Buffer | null = null;
       try { if (fs.statSync(here).size <= SHARE_LIMITS.maxFile) local = fs.readFileSync(here); } catch { /* not in the person's folder yet */ }
       // Their own line endings: the file as it is in their folder, or git's setting for a file they do not have yet.
       const crlf = local ? crlfStyle(local) : autocrlf;
       // base: this file as the person's own latest commit has it (as git wrote it into their folder), so a file they have edited since is a conflict, never overwritten.
-      const had = mine.get(rel);
+      const had = mine.get(rel)?.sha;
       const bytes = had ? await read(had, link.path).catch(() => null) : null;
       let base: string | null = null;
       if (bytes) {
         const converted = sha256(toCrlf(bytes));
         base = local && sha256(local) === converted ? converted : sha256(bytes);
       }
-      files.push({ path: rel, base, theirs: async () => { const b = await read(blob, link.path); return crlf ? toCrlf(b) : b; } });
+      files.push({ path: rel, base, theirs: async () => { if (entry.size > SHARE_LIMITS.maxFile) throw tooLarge(); const b = await read(blob, link.path); return crlf ? toCrlf(b) : b; } });
     }
-    return { source: "share-branch", files };
+    // The list is cut at 200 files at a time, and the apply step says how many were left out.
+    return { source: "share-branch", files, ...(names.length > listed.length ? { omitted: names.length - listed.length } : {}) };
   }
 
   private failure(r: { stdout: string; stderr: string; error: string | null }, link: RepoLink, action: "push" | "fetch"): { kind: NonNullable<ShareOutcome["failed"]>["kind"]; message: string } {

@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { realGitRun, repoOfRemote, type GitRun } from "../github/broker.js";
 import { ghEnv } from "../github/github.js";
 import { AppliedState, applyIncoming, previewIncoming } from "./apply-incoming";
-import { GitHubTransport, ShareFetchError, shareBranch, type GitHubShareDeps } from "./github-transport";
+import { GitHubTransport, ShareFetchError, realGitBlob, shareBranch, type GitHubShareDeps } from "./github-transport";
+import { SHARE_LIMITS } from "./transport";
 
 // Receiving a GitHub share (G2): a sharer's computer pushes the share branch to a bare repository, a teammate's clone fetches it and brings the area's files
 // in through the shared apply step. Real git on disk; no network, no model, no real GitHub.
@@ -214,5 +215,57 @@ describe("a folder with core.autocrlf=true", () => {
     await applyIncoming({ folder: per, set, preview, choices: { "characters/notes.txt": "theirs", "characters/Kartor åäö/Karta 1.png": "theirs" }, applied: applied(), backupDir: path.join(dir, "backup") });
     expect(read(per, "characters/notes.txt").toString()).toBe("one\r\ntwo\r\n");
     expect(read(per, "characters/Kartor åäö/Karta 1.png")).toEqual(PNG);
+  });
+});
+
+describe("limits on what is brought in", () => {
+  // A blob written straight into the sharer's repository (the sharing side never sends one this big), then put on the share branch by hand.
+  const withBlob = (size: number) => { fs.writeFileSync(path.join(dir, "blob.bin"), Buffer.alloc(size, 7)); return git(sara, "hash-object", "-w", path.join(dir, "blob.bin")); };
+
+  it("a blob over the size limit is stopped and refused, never delivered as a shorter file; one exactly at the limit comes whole", async () => {
+    const read = realGitBlob(() => ({ ...ghEnv(process.env), ...ident }));
+    const exact = await read(withBlob(SHARE_LIMITS.maxFile), sara);
+    expect(exact.length).toBe(SHARE_LIMITS.maxFile);
+    await expect(read(withBlob(SHARE_LIMITS.maxFile + 1), sara)).rejects.toMatchObject({ code: "too_large", message: expect.stringMatching(/25 MB/) });
+    // End to end: the share branch holds a file one byte over the limit and a normal one; the window gets the normal one and a refusal for the big one.
+    const big = withBlob(SHARE_LIMITS.maxFile + 1);
+    git(sara, "update-index", "--add", "--cacheinfo", `100644,${big},characters/huge.bin`);
+    git(sara, "update-index", "--add", "--cacheinfo", `100644,${withBlob(10)},characters/small.bin`);
+    git(sara, "commit", "-qm", "two more files");
+    git(sara, "push", "-q", "--force", "origin", `HEAD:${REF}`);
+    const set = await transport(per, "Per").incoming(share);
+    const preview = await previewIncoming(per, set, applied());
+    expect(preview.find((f) => f.path === "characters/huge.bin")).toMatchObject({ state: "refused", why: expect.stringMatching(/Over 25 MB/) });
+    expect(preview.find((f) => f.path === "characters/small.bin")?.state).toBe("new");
+    await expect(set.files.find((f) => f.path === "characters/huge.bin")!.theirs()).rejects.toMatchObject({ code: "too_large" });
+  });
+
+  // Windows cannot make a folder called "maps *", so the case cannot occur there; everywhere else it can.
+  it.skipIf(process.platform === "win32")("a folder name with a wildcard is a name, not a pattern, when the share is compared", async () => {
+    put(sara, "maps */x.txt", "in the star folder\n");
+    put(sara, "maps b/y.txt", "another folder, not this one\n");
+    const t = transport(sara, "Sara");
+    const out = await t.send(await t.plan(["maps */", "maps b/"]));
+    expect(out.failed).toBeUndefined();
+    expect(out.sent.sort()).toEqual(["maps */x.txt", "maps b/y.txt"]);
+    const set = await transport(per, "Per").incoming({ paths: ["maps */"], ref: REF });
+    expect(set.files.map((f) => f.path)).toEqual(["maps */x.txt"]);
+  });
+
+  it("says when the list is cut: nothing is dropped silently", async () => {
+    git(sara, "checkout", "-q", "-b", "many");
+    for (let i = 0; i < 205; i++) put(sara, `characters/many/f${String(i).padStart(3, "0")}.txt`, `file ${i}\n`);
+    git(sara, "add", ".");
+    git(sara, "commit", "-qm", "many files");
+    git(sara, "push", "-q", "--force", "origin", `HEAD:${REF}`);
+    const set = await transport(per, "Per").incoming(share);
+    expect(set.files).toHaveLength(200);
+    expect(set.omitted).toBeGreaterThanOrEqual(5);
+    const preview = await previewIncoming(per, set, applied());
+    const note = preview.at(-1)!;
+    expect(note).toMatchObject({ state: "refused", path: `${set.omitted} more files`, why: expect.stringMatching(/Only the first 200 files are listed/) });
+    // The ones that are listed can be brought in, and a second look lists the rest.
+    // (The branch also carries Sara's changed hero and her picture from the shared setup, so not all of them are new.)
+    expect(preview.filter((f) => f.state !== "refused")).toHaveLength(200);
   });
 });

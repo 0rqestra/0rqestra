@@ -92,8 +92,10 @@ export async function previewIncoming(rawFolder: string, set: IncomingSet, appli
     const rel = syncablePath(String(f.path).replace(/\\/g, "/"));
     const refuse = (why: string, localHash: string | null = null): PreviewFile => ({ path: rel ?? String(f.path).slice(0, 200), state: "refused", why, size: 0, localHash });
     if (!rel) { out.push(refuse("Not a plain file path inside the project, or a folder that is never shared (.git, dependencies, caches).")); continue; }
-    const theirs = await f.theirs().catch(() => null);
-    if (!theirs) { out.push(refuse("The file could not be read.")); continue; }
+    // A source that stops reading a file over the limit says so (code "too_large"): it is refused as too large, not as unreadable.
+    let big = false;
+    const theirs = await f.theirs().catch((e: unknown) => { big = (e as { code?: unknown } | null)?.code === "too_large"; return null; });
+    if (!theirs) { out.push(refuse(big ? "Over 25 MB: files this large are never shared." : "The file could not be read.")); continue; }
     if (theirs.length > MAX_FILE) { out.push(refuse("Over 25 MB: files this large are never shared.")); continue; }
     const withheld = liveWithheld(rel, theirs.subarray(0, 8192));
     if (withheld) { out.push(refuse(WITHHELD_TEXT[withheld])); continue; }
@@ -107,6 +109,9 @@ export async function previewIncoming(rawFolder: string, set: IncomingSet, appli
     out.push({ path: rel, state, size: theirs.length, theirsHash, localHash,
       ...(d ? { diff: { lines: d.lines.slice(0, MAX_DIFF_LINES), added: d.added, removed: d.removed, binary: d.binary, cut: d.lines.length > MAX_DIFF_LINES } } : {}) });
   }
+  // Nothing is dropped silently: files the source did not list, or this step does not list, are counted in one line the window shows.
+  const omitted = Math.max(0, set.files.length - MAX_FILES) + (set.omitted ?? 0);
+  if (omitted > 0) out.push({ path: `${omitted} more files`, state: "refused", why: `Only the first ${MAX_FILES} files are listed. Bring these in, then look again for the rest.`, size: 0, localHash: null });
   return out;
 }
 
