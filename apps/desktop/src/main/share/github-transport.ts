@@ -4,15 +4,17 @@
 // and the broker's levels do not apply except that level 0 ("GitHub off") closes it. The work happens in a separate git worktree, so the person's branch and
 // unsaved files are never touched. Receiving (fetch and apply) is G2.
 
+import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { checkRepoLink, EMPTY_HOOKS, linkInTheWay, refusedPath, repoOfRemote, secretsInContent, secretsInDiff, type AutonomyLevel, type GitRun, type RepoLink } from "../github/broker";
-import { gitSettingsProblem, SAFE_GIT_ARGS } from "../git-safety";
+import { ghEnv } from "../github/github";
+import { gitSettingsProblem, SAFE_GIT_ARGS, safeGitEnv } from "../git-safety";
 import { liveWithheld } from "../live/live-filter";
 import { pathsOverlap } from "../teams/reservations";
 import { scanWorkspace } from "../workspace/sync-policy";
-import { SHARE_LIMITS, type ShareOutcome, type SharePlan, type ShareTransport } from "./transport";
+import { SHARE_LIMITS, type IncomingSet, type ShareOutcome, type SharePlan, type ShareTransport } from "./transport";
 
 // A file over this size is shared, but the person is told it stays in the repository's history (decided 2026-12-20).
 export const BIG_FILE = 5 * 1024 * 1024;
@@ -29,6 +31,8 @@ export function shareBranch(areaKey: string, sharer: string, userId: string): st
   return `0rqestra/share/${areaKey}/${slug(sharer).slice(0, 31).replace(/-+$/, "") || "me"}-${id}`;
 }
 export const isShareBranch = (branch: string) => SHARE_BRANCH.test(branch);
+// The sharer as people read them: the last part of a share branch without its id ("sara-1a2b3c4d" is "sara").
+const sharerOf = (ref: string) => (ref.split("/").pop() ?? "").replace(/-[0-9a-f]{8}$/, "") || "them";
 
 export interface GitHubShareDeps {
   git: GitRun;
@@ -49,11 +53,46 @@ export interface GitHubShareDeps {
   remoteRepo?: (url: string) => string | null;
   // The git transports a push may use. The app: https and ssh. Tests add file.
   transports?: string[];
+  // The exact bytes of a stored file (git cat-file blob). GitRun returns text, which would damage a picture, so receiving reads bytes here.
+  readBlob?: (sha: string, cwd: string) => Promise<Buffer>;
 }
+
+// Why a share could not be fetched. "gone": the share branch is no longer on GitHub.
+export class ShareFetchError extends Error {
+  constructor(readonly kind: "rejected" | "auth" | "offline" | "no_repo" | "blocked" | "gone", message: string) { super(message); }
+}
+
+// The bytes of a blob, with the same safe git environment as every other git call (no hooks, no repository settings that run programs).
+export function realGitBlob(env: () => NodeJS.ProcessEnv = () => ghEnv()): (sha: string, cwd: string) => Promise<Buffer> {
+  return (sha, cwd) => new Promise((resolve, reject) => {
+    if (!/^[0-9a-f]{40,64}$/.test(sha)) return reject(new Error("Not an object id."));
+    const child = spawn("git", [...SAFE_GIT_ARGS, "cat-file", "blob", sha], { cwd, env: safeGitEnv(env()), stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let done = false;
+    const end = (fn: () => void) => { if (!done) { done = true; fn(); } };
+    child.stdout.on("data", (c: Buffer) => {
+      size += c.length;
+      // Over the limit: stop reading and refuse the file. A shortened copy is never handed on as if it were the file.
+      if (size > SHARE_LIMITS.maxFile) { child.kill("SIGKILL"); end(() => reject(tooLarge())); return; }
+      chunks.push(c);
+    });
+    child.on("error", (e) => end(() => reject(e)));
+    child.on("close", (code) => end(() => (code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error(`git could not read ${sha}`)))));
+  });
+}
+// An error the apply step shows as "too large" (code "too_large") rather than "could not be read".
+const tooLarge = () => Object.assign(new Error("Over 25 MB: files this large are never shared."), { code: "too_large" });
 
 const blobSha = (data: Buffer) => crypto.createHash("sha1").update(`blob ${data.length}\0`).update(data).digest("hex");
 // The same bytes with Windows line endings read as LF, for a repository that stores LF (core.autocrlf).
 const lf = (data: Buffer) => (data.includes(0) ? data : Buffer.from(data.toString("latin1").replace(/\r\n/g, "\n"), "latin1"));
+// Line endings. A person whose git has core.autocrlf=true (the Windows default) has CRLF in every text file of their folder while git stores LF, so what
+// is brought in must be compared with, and written as, their own endings; otherwise an untouched file looks edited (a false conflict).
+const isText = (b: Buffer) => !b.includes(0);
+const toCrlf = (b: Buffer) => (isText(b) ? Buffer.from(b.toString("latin1").replace(/\r?\n/g, "\r\n"), "latin1") : b);
+const crlfStyle = (b: Buffer) => isText(b) && b.includes("\r\n") && !b.toString("latin1").replace(/\r\n/g, "").includes("\n");
+const sha256 = (b: Buffer) => crypto.createHash("sha256").update(b).digest("hex");
 const posix = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`;
 const text = (r: { stdout: string; stderr: string; error: string | null }) => `${r.stderr}\n${r.error ?? ""}\n${r.stdout}`.trim();
@@ -123,7 +162,7 @@ export class GitHubTransport implements ShareTransport {
     const remote = ls.code === 0 ? /^([0-9a-f]{40,64})\t/.exec(ls.stdout.trim())?.[1] ?? null : null;
     if (remote && remote !== local) {
       const priv = `refs/orqestra/share/${this.branch!.slice("0rqestra/share/".length)}`;
-      const f = await this.run(["-c", "protocol.allow=never", ...allow, "fetch", "--quiet", "--no-tags", "origin", `refs/heads/${this.branch}:${priv}`], cwd, 180_000);
+      const f = await this.run(["-c", "protocol.allow=never", ...allow, "fetch", "--no-tags", "origin", `refs/heads/${this.branch}:${priv}`], cwd, 180_000);
       if (f.code !== 0) return { blocked: `Your share branch on GitHub could not be fetched (${text(f).slice(0, 160)}), so nothing was shared.` };
       const tip = (await this.run(["rev-parse", "--verify", "-q", priv], cwd, 15_000)).stdout.trim();
       // This computer's own branch is only moved forward to GitHub's; one that has commits GitHub lacks is left, and the push says so.
@@ -156,10 +195,10 @@ export class GitHubTransport implements ShareTransport {
     const base = await this.base();
     if ("blocked" in base) return { ...out, blocked: base.blocked };
     // Commits that exist only here and changed this area: their files are shared as files below, the commits themselves are not.
-    const unpushed = await this.run(["rev-list", "--count", "HEAD", "--not", "--remotes", "--", ...paths], root, 30_000);
+    const unpushed = await this.run(["--literal-pathspecs", "rev-list", "--count", "HEAD", "--not", "--remotes", "--", ...paths], root, 30_000);
     const n = unpushed.code === 0 ? Number(unpushed.stdout.trim()) || 0 : 0;
     if (n > 0) out.warnings!.push(`${n === 1 ? "1 commit you have not pushed changes" : `${n} commits you have not pushed changed`} this area. Their files are shared as they are in your folder; the commits themselves stay here.`);
-    const tree = await this.run(["ls-tree", "-r", "-z", base.sha, "--", ...paths], root);
+    const tree = await this.run(["--literal-pathspecs", "ls-tree", "-r", "-z", base.sha, "--", ...paths], root);
     if (tree.code !== 0) return { ...out, blocked: `git could not read the share branch (${text(tree).slice(0, 200)}).` };
     const held = new Map<string, string>();
     for (const row of tree.stdout.split("\0").filter(Boolean)) { const m = /^\d+ blob ([0-9a-f]+)\t(.+)$/s.exec(row); if (m) held.set(m[2]!, m[1]!); }
@@ -262,7 +301,7 @@ export class GitHubTransport implements ShareTransport {
       const allow = (this.d.transports ?? ["https", "ssh"]).flatMap((t) => ["-c", `protocol.${t}.allow=always`]);
       // One ref, spelled out, without "+" and without any force option: a branch that moved on GitHub is refused, not overwritten.
       const r = await this.run(["-c", "protocol.allow=never", ...allow, "-c", `core.hooksPath=${EMPTY_HOOKS}`, "push", "--no-verify", "--porcelain", "origin", `refs/heads/${branch}:refs/heads/${branch}`], tree, 180_000);
-      if (r.code !== 0) { const f = this.pushFailure(r, link); return fail(f.kind, f.message, withheld); }
+      if (r.code !== 0) { const f = this.failure(r, link, "push"); return fail(f.kind, f.message, withheld); }
       pushed = true;
       return outcome({ ref: branch, commit: head });
     } finally {
@@ -276,12 +315,84 @@ export class GitHubTransport implements ShareTransport {
     }
   }
 
-  private pushFailure(r: { stdout: string; stderr: string; error: string | null }, link: RepoLink): { kind: NonNullable<ShareOutcome["failed"]>["kind"]; message: string } {
+  // Receiving (G2): fetch the share branch into a private ref (an explicit refspec; the person's branches, work folder and index are never touched) and
+  // list the files that share changed inside the area. Nothing is written to the person's folder here: the shared apply step shows the diff and asks.
+  async incoming(share: { paths?: string[]; ref?: string; commit?: string }): Promise<IncomingSet> {
+    const a = this.available();
+    if (!a.ok) throw new ShareFetchError("blocked", a.reason);
+    const link = this.d.link!;
+    const ref = share.ref ?? "";
+    // The ref comes from the team's database: only a share branch is ever fetched.
+    if (!isShareBranch(ref)) throw new ShareFetchError("blocked", "This share names no share branch on GitHub, so there is nothing to fetch.");
+    const unsafe = await this.settingsProblem();
+    if (unsafe) throw new ShareFetchError("blocked", unsafe);
+    const problem = await checkRepoLink(this.git, this.d.remoteRepo ?? repoOfRemote, link);
+    if (problem) throw new ShareFetchError("no_repo", problem);
+    const paths = (share.paths ?? []).map(posix).filter(Boolean);
+    if (!paths.length) throw new ShareFetchError("blocked", "This area has no folders yet, so there is nothing to bring in.");
+    const priv = `refs/orqestra/share/${ref.slice("0rqestra/share/".length)}`;
+    const allow = (this.d.transports ?? ["https", "ssh"]).flatMap((t) => ["-c", `protocol.${t}.allow=always`]);
+    // A plain refspec (no "+"): the private ref only ever moves forward. A branch its owner rewrote is refused and said so in words below.
+    const f = await this.run(["-c", "protocol.allow=never", ...allow, "fetch", "--no-tags", "origin", `refs/heads/${ref}:${priv}`], link.path, 180_000);
+    if (f.code !== 0) {
+      const t = text(f);
+      if (/couldn't find remote ref/i.test(t)) throw new ShareFetchError("gone", `This share is no longer on GitHub. Ask ${sharerOf(ref)} to share again. Nothing was changed.`);
+      if (/rejected|non-fast-forward|would clobber|\(forced update\)/i.test(t) && !/403|401|denied|authentication/i.test(t)) throw new ShareFetchError("blocked", `${sharerOf(ref)} rewrote this share on GitHub, so it cannot be compared with the one you fetched before. Ask ${sharerOf(ref)} to share again. Nothing was changed.`);
+      const why = this.failure(f, link, "fetch");
+      throw new ShareFetchError(why.kind, why.message);
+    }
+    const tip = (await this.run(["rev-parse", "--verify", "-q", priv], link.path, 15_000)).stdout.trim();
+    if (!tip) throw new ShareFetchError("gone", `This share is no longer on GitHub. Ask ${sharerOf(ref)} to share again. Nothing was changed.`);
+    // What the share changed: the files that differ between where it left the person's history and its tip.
+    const from = (await this.run(["merge-base", tip, "HEAD"], link.path, 30_000)).stdout.trim();
+    if (!from) throw new ShareFetchError("blocked", "This share has no history in common with your project, so it cannot be compared. Ask them to share again.");
+    const changed = await this.run(["--literal-pathspecs", "diff", "--name-status", "-z", "--no-renames", "--diff-filter=AMT", from, tip, "--", ...paths], link.path, 60_000);
+    if (changed.code !== 0) throw new ShareFetchError("blocked", `git could not compare the share (${text(changed).slice(0, 200)}).`);
+    const names: string[] = [];
+    const parts = changed.stdout.split("\0").filter(Boolean);
+    for (let i = 0; i + 1 < parts.length; i += 2) names.push(parts[i + 1]!);
+    const shaOf = async (rev: string, rels: string[]) => {
+      const out = new Map<string, { sha: string; size: number }>();
+      if (!rels.length) return out;
+      const r = await this.run(["--literal-pathspecs", "ls-tree", "-l", "-z", rev, "--", ...rels], link.path, 60_000);
+      for (const row of r.stdout.split("\0").filter(Boolean)) { const m = /^\d+ blob ([0-9a-f]+) +(\d+)\t(.+)$/s.exec(row); if (m) out.set(m[3]!, { sha: m[1]!, size: Number(m[2]) }); }
+      return out;
+    };
+    const theirs = await shaOf(tip, names);
+    const mine = await shaOf("HEAD", names);
+    const read = this.d.readBlob ?? realGitBlob();
+    const autocrlf = (await this.run(["config", "--get", "core.autocrlf"], link.path, 15_000)).stdout.trim().toLowerCase() === "true";
+    const files: IncomingSet["files"] = [];
+    const listed = names.slice(0, 200);
+    for (const rel of listed) {
+      const entry = theirs.get(rel);
+      if (!entry) continue;
+      const blob = entry.sha;
+      const here = path.join(link.path, ...rel.split("/"));
+      let local: Buffer | null = null;
+      try { if (fs.statSync(here).size <= SHARE_LIMITS.maxFile) local = fs.readFileSync(here); } catch { /* not in the person's folder yet */ }
+      // Their own line endings: the file as it is in their folder, or git's setting for a file they do not have yet.
+      const crlf = local ? crlfStyle(local) : autocrlf;
+      // base: this file as the person's own latest commit has it (as git wrote it into their folder), so a file they have edited since is a conflict, never overwritten.
+      const had = mine.get(rel)?.sha;
+      const bytes = had ? await read(had, link.path).catch(() => null) : null;
+      let base: string | null = null;
+      if (bytes) {
+        const converted = sha256(toCrlf(bytes));
+        base = local && sha256(local) === converted ? converted : sha256(bytes);
+      }
+      files.push({ path: rel, base, theirs: async () => { if (entry.size > SHARE_LIMITS.maxFile) throw tooLarge(); const b = await read(blob, link.path); return crlf ? toCrlf(b) : b; } });
+    }
+    // The list is cut at 200 files at a time, and the apply step says how many were left out.
+    return { source: "share-branch", files, ...(names.length > listed.length ? { omitted: names.length - listed.length } : {}) };
+  }
+
+  private failure(r: { stdout: string; stderr: string; error: string | null }, link: RepoLink, action: "push" | "fetch"): { kind: NonNullable<ShareOutcome["failed"]>["kind"]; message: string } {
     const t = text(r);
     const repo = `${link.owner}/${link.name}`;
-    if (/could not resolve host|network is unreachable|timed out|connection (refused|reset|timed)|unable to access|early eof/i.test(t) && !/403|401|denied/i.test(t)) return { kind: "offline", message: "Could not reach GitHub, so nothing was shared. Check the connection and try again." };
-    if (/authentication|permission denied|could not read username|terminal prompts disabled|403|401/i.test(t)) return { kind: "auth", message: `GitHub did not accept your sign-in, or you cannot write to ${repo}. Push once in a terminal to sign in, then try again. Nothing was shared.` };
-    if (/repository not found|does not appear to be a git repository/i.test(t)) return { kind: "no_repo", message: `GitHub cannot find ${repo}. Nothing was shared.` };
+    if (/could not resolve host|network is unreachable|timed out|connection (refused|reset|timed)|unable to access|early eof/i.test(t) && !/403|401|denied/i.test(t)) return { kind: "offline", message: `Could not reach GitHub, so nothing was ${action === "push" ? "shared" : "changed"}. Check the connection and try again.` };
+    if (/authentication|permission denied|could not read username|terminal prompts disabled|403|401/i.test(t)) return { kind: "auth", message: `GitHub did not accept your sign-in, or you cannot write to ${repo}. ${action === "push" ? "Push" : "Fetch"} once in a terminal to sign in, then try again. Nothing was ${action === "push" ? "shared" : "changed"}.` };
+    if (/repository not found|does not appear to be a git repository/i.test(t)) return { kind: "no_repo", message: `GitHub cannot find ${repo}. Nothing was ${action === "push" ? "shared" : "changed"}.` };
     if (/rejected|non-fast-forward|fetch first|protected branch|declined|failed to push some refs/i.test(t)) return { kind: "rejected", message: `GitHub refused the share branch (it has newer commits, or a rule blocks branches named 0rqestra/*). Nothing was changed, and nothing is forced. ${t.split("\n").find((l) => /rejected|declined|protected/i.test(l))?.trim().slice(0, 160) ?? ""}`.trim() };
     return { kind: "rejected", message: `GitHub did not take the share: ${t.slice(0, 200)}` };
   }
