@@ -57,6 +57,18 @@ export interface GitHubShareDeps {
   readBlob?: (sha: string, cwd: string) => Promise<Buffer>;
 }
 
+// What the app knows about GitHub for one local project (wired in team-ipc.ts, where the broker's levels live): the linked repository's folder, the project's
+// level (0 closes Share), whether the person is signed in (a cached answer, refreshed before Share is offered), and where Share keeps its own files.
+export interface GithubShareContext {
+  link: RepoLink | null;
+  level: () => AutonomyLevel;
+  signedIn: () => boolean;
+  refresh: () => Promise<void>;
+  git: GitRun;
+  worktrees: string;
+  stateDir: string;
+}
+
 // Why a share could not be fetched. "gone": the share branch is no longer on GitHub.
 export class ShareFetchError extends Error {
   constructor(readonly kind: "rejected" | "auth" | "offline" | "no_repo" | "blocked" | "gone", message: string) { super(message); }

@@ -263,7 +263,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     areaNotes: (sharedProjectId: string, key: string, version: number, patch: Record<string, unknown>) => ipcRenderer.invoke("teams:area-notes", String(sharedProjectId), String(key), Number(version), patch ?? {}),
     areaPropose: (localProjectId: string, goal: string, better: boolean, provider: string | null, model: string | null) => ipcRenderer.invoke("teams:area-propose", String(localProjectId), String(goal ?? ""), better === true, provider ? String(provider) : null, model ? String(model) : null),
     areaApprove: (sharedProjectId: string, areas: unknown[]) => ipcRenderer.invoke("teams:area-approve", String(sharedProjectId), Array.isArray(areas) ? areas : []),
-    applyPreview: (sharedProjectId: string, areaKey: string) => ipcRenderer.invoke("teams:apply-preview", String(sharedProjectId), String(areaKey)),
+    applyPreview: (sharedProjectId: string, areaKey: string, shareId?: string) => ipcRenderer.invoke("teams:apply-preview", String(sharedProjectId), String(areaKey), shareId === undefined ? undefined : String(shareId)),
     applyRun: (previewId: string, choices: Record<string, string>) => ipcRenderer.invoke("teams:apply-run", String(previewId), choices ?? {}),
     sharePlan: (sharedProjectId: string, areaKey: string) => ipcRenderer.invoke("teams:share-plan", String(sharedProjectId), String(areaKey)),
     shareSend: (planId: string, note?: string) => ipcRenderer.invoke("teams:share-send", String(planId), String(note ?? "")),

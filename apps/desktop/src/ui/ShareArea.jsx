@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LIMITS_TEXT, NOTE_MAX, gateSummary, outcomeLines, planSummary, sendState } from './share-ui.mjs';
+import { NOTE_MAX, gateSummary, introText, outcomeLines, planSummary, sendState } from './share-ui.mjs';
 
 const clean = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']*': (Error: )?/, '');
 
@@ -20,7 +20,7 @@ export function ShareDialog({ project, area, withNote, onClose, onRunning, notif
   }, [project.id, area.key]);
   useEffect(() => { box.current?.focus(); }, [prepared, outcome]);
   const plan = prepared?.plan;
-  const sum = plan ? planSummary(plan) : null;
+  const sum = plan ? planSummary(plan, prepared?.receives) : null;
   const gate = gateSummary(prepared?.gate);
   const state = sendState({ plan, note, busy, gate: prepared?.gate });
   const send = async () => {
@@ -46,10 +46,11 @@ export function ShareDialog({ project, area, withNote, onClose, onRunning, notif
           </>
         ) : (
           <>
-            <p className="team-muted">Your teammates get the files that changed in this area, through the project's Cloud copy. Nothing goes to GitHub, and nothing is sent until you click the button below. {LIMITS_TEXT}</p>
+            {prepared && <p className="team-muted">{introText(prepared.receives)}</p>}
             {busy && !plan && <p role="status">Looking at what changed…</p>}
             {sum && sum.lines.map((l) => <p key={l} role="status">{l}</p>)}
             {sum?.blocked && <p role="alert">{sum.blocked}</p>}
+            {sum?.warnings.length > 0 && <ul className="share-held" aria-label="Warnings">{sum.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
             {gate && (
               <div className="share-held" aria-label="Not verified">
                 <strong role="status">{gate.line}</strong>

@@ -37,6 +37,7 @@ import { AppliedState } from "../share/apply-incoming";
 import { ApplyService } from "../share/apply-service";
 import { IncomingPauseStore } from "../share/incoming-pause";
 import { ShareService } from "../share/share-service";
+import type { GithubShareContext } from "../share/github-transport";
 import { AreaProposer, FileProposalCache, topFolders, type Ask } from "./area-proposal";
 
 // Electron wiring for Teams. Every request is accepted only from the app's own window. The window
@@ -79,6 +80,11 @@ export function setProjectFolders(fn: (localProjectId: string) => string[]): voi
 let seedFolder: (localProjectId: string) => string | null = () => null;
 export function setSeedFolder(fn: (localProjectId: string) => string | null): void {
   seedFolder = fn;
+}
+// Share through GitHub: the linked repository, level and sign-in of a local project, set once the GitHub broker is wired (team-ipc.ts).
+let githubShare: (localProjectId: string) => GithubShareContext | null = () => null;
+export function setGithubShare(fn: (localProjectId: string) => GithubShareContext | null): void {
+  githubShare = fn;
 }
 // Lets a project's agents work in its shared checkout (Computer access), set once access is wired.
 let grantCheckout: (localProjectId: string, folder: string) => void = () => undefined;
@@ -415,6 +421,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     // Remote and managed workspaces (phase 3): each project's copy in the app's own data.
     workspaceDir: (sharedProjectId) => path.join(app.getPath("userData"), "workspaces", "remote", sharedProjectId),
     seedFolder: (localProjectId) => seedFolder(localProjectId),
+    githubShare: (localProjectId) => githubShare(localProjectId),
     workLogFile: path.join(dir(), "work-log.json"),
     onWorkspaceVersion: (sharedProjectId, userId, version, files) => workLog.versionReached(sharedProjectId, userId, version, files),
     workLogLost: (): Record<string, number> => workLog.lostView(),
@@ -709,18 +716,23 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   const shares = new ShareService();
   ipcMain.handle("teams:share-plan", async (event, sharedProjectId: unknown, areaKey: unknown) => {
     guard(event);
-    const { transport, paths } = service.shareTransportFor(sharedProjectId, areaKey);
+    const { transport, paths, refresh } = service.shareTransportFor(sharedProjectId, areaKey);
+    // GitHub: whether the person is signed in is looked at now, so a closed button says why.
+    await refresh();
     const prepared = await shares.prepare(transport, paths, { areaKey: String(areaKey), announce: (a) => service.announceShareChecked(sharedProjectId, a) });
     // What the window shows before the click; the announcement is checked again when it is sent.
     return { ...prepared, gate: { unverified: service.shareGateFor(sharedProjectId, areaKey).unverified } };
   });
   // Bring into my folder: the shared apply step. "preview" writes nothing; "run" applies only what the person chose, after the click.
   const applies = new ApplyService();
-  ipcMain.handle("teams:apply-preview", async (event, sharedProjectId: unknown, areaKey: unknown) => {
+  ipcMain.handle("teams:apply-preview", async (event, sharedProjectId: unknown, areaKey: unknown, shareId?: unknown) => {
     guard(event);
-    const { transport, paths, workDir, dir } = service.shareTransportFor(sharedProjectId, areaKey);
-    if (!workDir) throw new Error("This project has no folder on this computer to bring files into.");
-    return applies.prepare({ folder: workDir, set: await transport.incoming({ paths }), applied: new AppliedState(path.join(dir, "share", "applied.json")), backupDir: path.join(dir, "share", "backup") });
+    const { transport, via, paths, workDir, dir, refresh } = service.shareTransportFor(sharedProjectId, areaKey);
+    if (!workDir || !transport.incoming) throw new Error("This project has no folder on this computer to bring files into.");
+    await refresh();
+    // GitHub: the branch and commit come from the team's announcement (the database), never from the window.
+    const which = via === "github" ? service.shareToBringIn(sharedProjectId, areaKey, shareId) : {};
+    return applies.prepare({ folder: workDir, set: await transport.incoming({ paths, ...which }), applied: new AppliedState(path.join(dir, "share", "applied.json")), backupDir: path.join(dir, "share", "backup") });
   });
   ipcMain.handle("teams:apply-run", (event, previewId: unknown, choices: unknown) => {
     guard(event);

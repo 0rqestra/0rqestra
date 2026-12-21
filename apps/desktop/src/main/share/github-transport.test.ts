@@ -240,11 +240,30 @@ describe("what is refused, and how", () => {
   it("is not wired to anything an agent can reach: only a person's Share button may import it", () => {
     const root = path.join(__dirname, "..");
     const importers: string[] = [];
-    const walk = (d: string) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (/\.(ts|tsx)$/.test(e.name) && !/\.test\./.test(e.name) && /github-transport/.test(fs.readFileSync(p, "utf8")) && !p.endsWith("github-transport.ts")) importers.push(path.relative(root, p).replace(/\\/g, "/")); } };
+    const walk = (d: string) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (/\.(ts|tsx)$/.test(e.name) && !/\.test\./.test(e.name) && /from "[^"]*github-transport"/.test(fs.readFileSync(p, "utf8")) && !p.endsWith("github-transport.ts")) importers.push(path.relative(root, p).replace(/\\/g, "/")); } };
     walk(root);
-    // G1 builds the transport only; the button (G3) is the one place allowed to use it, never the agent code, the broker or the guard.
+    // Only the Share button's side of the app (the Teams service and its IPC, behind a person's click) imports it: never the agent code, the broker or the guard.
+    expect(importers.sort()).toEqual(["teams/teams-ipc.ts", "teams/teams-service.ts"]);
     expect(importers.filter((f) => /^(team|github|capabilities|providers|tool-engine|sandbox)\//.test(f))).toEqual([]);
     expect(fs.readFileSync(path.join(root, "github", "agent-guard.ts"), "utf8")).not.toMatch(/github-transport|shareBranch/);
+  });
+
+  it("never deletes anything on GitHub: no delete push, no empty source in a refspec, no branch removal outside the person's own folder", async () => {
+    put("characters/a.txt", "x\n");
+    const calls: string[][] = [];
+    const spy: GitRun = (args, o) => { calls.push(args); return real(args, o); };
+    const t = transport({}, spy);
+    await t.send(await t.plan(["characters/"]));
+    fs.rmSync(path.join(checkout, "characters", "a.txt"));
+    await t.send(await t.plan(["characters/"]));
+    for (const c of calls.filter((x) => x.includes("push"))) {
+      expect(c).not.toContain("--delete");
+      expect(c.at(-1)).toMatch(/^refs\/heads\/0rqestra\/share\/[^:]+:refs\/heads\/0rqestra\/share\/[^:]+$/);
+    }
+    // A removed file leaves the branch's tree, but the branch itself stays on GitHub.
+    expect(git(bare, "rev-parse", BRANCH)).toMatch(/^[0-9a-f]{40}$/);
+    // The only branch the transport ever removes is the local one a failed first share created (nothing was published then).
+    expect(calls.filter((c) => c[0] === "branch" && c.includes("-D"))).toEqual([]);
   });
 
   it("works through the Share service like Cloud: plan first, then send exactly that plan, then the announcement carries the branch and commit", async () => {

@@ -15,7 +15,7 @@ export function ApplyIncoming({ project, area, onClose, notify }) {
   const box = useRef(null);
   useEffect(() => {
     let live = true;
-    window.orqestra.teams.applyPreview(project.id, area.key)
+    window.orqestra.teams.applyPreview(project.id, area.key, area.shareId)
       .then((p) => { if (live) { setPreview(p); setPicks(initialPicks(p.files)); setBusy(false); } })
       .catch((error) => { if (live) { notify?.(clean(error)); onClose(); } });
     return () => { live = false; };
