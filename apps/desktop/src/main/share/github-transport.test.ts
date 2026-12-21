@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { realGitRun, repoOfRemote, type GitRun } from "../github/broker.js";
 import { ghEnv } from "../github/github.js";
 import { BIG_FILE, GitHubTransport, isShareBranch, shareBranch, type GitHubShareDeps } from "./github-transport";
+
+// The same branch the transport builds for Sara (her user id makes it hers alone).
+const SARA_ID = "11111111-aaaa-4aaa-8aaa-111111111111";
 import { ShareService } from "./share-service";
 
 // The GitHub transport against real git repositories on disk (no network, no model, nothing on GitHub). The checkout's origin names github.com/acme/maps;
@@ -16,7 +19,7 @@ let bare: string;
 const ident = { GIT_AUTHOR_NAME: "Sara", GIT_AUTHOR_EMAIL: "s@example.com", GIT_COMMITTER_NAME: "Sara", GIT_COMMITTER_EMAIL: "s@example.com" };
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, ...ident } }).trim();
 const put = (rel: string, content: string | Buffer) => { const f = path.join(checkout, ...rel.split("/")); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, content); };
-const BRANCH = "0rqestra/share/characters/sara";
+const BRANCH = shareBranch("characters", "Sara", SARA_ID)!;
 
 beforeEach(() => {
   dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "orq-share-gh-")));
@@ -41,21 +44,27 @@ afterEach(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, r
 const remoteRepo = (u: string) => (u.trim() === bare ? "acme/maps" : repoOfRemote(u));
 const real = realGitRun(() => ({ ...ghEnv(process.env), ...ident }));
 function transport(over: Partial<GitHubShareDeps> = {}, git: GitRun = real) {
-  return new GitHubTransport({ git, link: { owner: "acme", name: "maps", path: checkout }, areaKey: "characters", sharer: "Sara", worktrees: path.join(dir, "trees"), level: () => 1, remoteRepo, transports: ["file", "https", "ssh"], ...over });
+  return new GitHubTransport({ git, link: { owner: "acme", name: "maps", path: checkout }, areaKey: "characters", sharer: "Sara", sharerId: SARA_ID, worktrees: path.join(dir, "trees"), level: () => 1, remoteRepo, transports: ["file", "https", "ssh"], ...over });
 }
 const remoteFiles = () => git(bare, "ls-tree", "-r", "--name-only", BRANCH).split("\n").filter(Boolean);
 
 describe("branch names", () => {
-  it("is 0rqestra/share/<area>/<sharer>, safe for any name, and never main", () => {
-    expect(shareBranch("characters", "Sara")).toBe(BRANCH);
-    expect(shareBranch("characters", "Åsa Öberg")).toBe("0rqestra/share/characters/asa-oberg");
-    expect(shareBranch("characters", "!!!")).toBe("0rqestra/share/characters/me");
-    expect(shareBranch("../main", "Sara")).toBeNull();
-    expect(shareBranch("Bad Key", "Sara")).toBeNull();
-    expect(isShareBranch(BRANCH)).toBe(true);
+  it("is 0rqestra/share/<area>/<name>-<id>, ASCII, inside the branch rule and the database's, and never main", () => {
+    expect(BRANCH).toMatch(/^0rqestra\/share\/characters\/sara-[0-9a-f]{8}$/);
+    expect(shareBranch("characters", "Åsa Öberg", SARA_ID)).toMatch(/^0rqestra\/share\/characters\/asa-oberg-[0-9a-f]{8}$/);
+    expect(shareBranch("characters", "!!!", SARA_ID)).toMatch(/\/me-[0-9a-f]{8}$/);
+    expect(shareBranch("../main", "Sara", SARA_ID)).toBeNull();
+    expect(shareBranch("Bad Key", "Sara", SARA_ID)).toBeNull();
+    expect(shareBranch("characters", "Sara", "")).toBeNull();
+    // The longest names and area keys still fit, and every name passes the share-branch rule and the database check on a ref (^[A-Za-z0-9][A-Za-z0-9/_.-]{0,159}$).
+    const long = shareBranch("a".repeat(40), "x".repeat(200), SARA_ID)!;
+    expect(isShareBranch(long)).toBe(true);
+    for (const b of [BRANCH, long, shareBranch("characters", "Åsa", SARA_ID)!]) { expect(isShareBranch(b)).toBe(true); expect(b).toMatch(/^[A-Za-z0-9][A-Za-z0-9/_.-]{0,159}$/); }
     for (const b of ["main", "orqestra/run/x", "0rqestra/share/a", "0rqestra/share/a/b/c", "0rqestra/share/../main/x"]) expect(isShareBranch(b)).toBe(false);
-    // Two people sharing the same area never push to the same branch.
-    expect(shareBranch("characters", "Per")).not.toBe(shareBranch("characters", "Sara"));
+    // The same person gets the same branch on every computer; two people whose names give the same text never share one.
+    expect(shareBranch("characters", "Sara", SARA_ID)).toBe(BRANCH);
+    expect(shareBranch("characters", "Asa", "id-one")).not.toBe(shareBranch("characters", "Åsa", "id-two"));
+    expect(shareBranch("characters", "Sara", "id-one")).not.toBe(shareBranch("characters", "Sara", "id-two"));
   });
 });
 
@@ -85,7 +94,7 @@ describe("share to the branch", () => {
     expect(git(checkout, "branch", "--show-current")).toBe("main");
     expect(git(checkout, "-c", "core.quotepath=false", "status", "--porcelain").split("\n").map((l) => l.trim()).sort()).toEqual(["M characters/hero.txt", "M world/map.txt", "?? \"characters/Kartor åäö/\"", "?? notes.txt"].sort());
     expect(git(checkout, "worktree", "list")).not.toMatch(/trees/);
-    expect(git(bare, "branch", "--list").replace(/[* ]/g, "").split("\n").sort()).toEqual(["0rqestra/share/characters/sara", "main"]);
+    expect(git(bare, "branch", "--list").replace(/[* ]/g, "").split("\n").sort()).toEqual([BRANCH, "main"]);
   });
 
   it("sends only what changed since the last share, and removes a file the person deleted", async () => {
