@@ -509,6 +509,30 @@ describe("areas in the view", () => {
     expect(() => a.service.setIncomingPaused("not-a-uuid", true)).toThrow();
   });
 
+  it("warns about my unverified tasks in the area before a Share, and the announcement carries their keys and whether all are verified", async () => {
+    const server = new FakeSupabase();
+    const a = computer("sharegate", server);
+    await signIn(a.service, "a@example.test");
+    const teamId = (await a.service.createTeam("T")).teams[0]!.id;
+    const pick = await a.service.inspectFolder(checkout(`sg-${crypto.randomUUID().slice(0, 6)}`, { origin: `https://github.com/seastick/sg-${crypto.randomUUID().slice(0, 6)}.git` }));
+    const project = (await a.service.registerProject({ teamId, selectionId: pick.id, localProjectId: "la", name: "P" })).teams[0]!.projects[0]!;
+    server.areas.push({ project_id: project.id, key: "map", name: "Map", folders: ["map/"], version: 1 });
+    const task = (key: string, status: string, verification: string, over: Record<string, unknown> = {}) => ({ key, title: `Task ${key}`, paths: ["map/tiles.ts"], depends_on: [], status, owner: "a_user", owner_id: "x", mine: true, verification, version: 1, updated_at: "2026-12-20T12:00:00Z", ...over });
+    server.sharedTaskViews.set(project.id, { tasks: [task("draw-tiles", "claimed", "not_run"), task("other", "claimed", "not_run", { paths: ["engine/x.ts"] }), task("theirs", "claimed", "not_run", { mine: false })], reserved: [], server_now: "2026-12-20T12:00:00Z" });
+    await a.service.refreshBriefs(project.id);
+    expect(a.service.shareGateFor(project.id, "map")).toMatchObject({ unverified: [{ key: "draw-tiles", state: "working" }], keys: ["draw-tiles"], verified: false });
+    const announcement = { areaKey: "map", note: "", files: ["map/tiles.ts"], removed: 0, held: 0, unnamed: 0, transport: "cloud" as const, verified: true, taskKeys: [] };
+    await a.service.announceShareChecked(project.id, announcement);
+    expect(server.shares[0]).toMatchObject({ verified: false, task_keys: ["draw-tiles"] });
+
+    server.sharedTaskViews.set(project.id, { tasks: [task("draw-tiles", "done", "passed")], reserved: [], server_now: "2026-12-20T12:05:00Z" });
+    await a.service.refreshBriefs(project.id);
+    expect(a.service.shareGateFor(project.id, "map")).toMatchObject({ unverified: [], verified: true });
+    await a.service.announceShareChecked(project.id, { ...announcement, verified: false });
+    expect(server.shares[0]).toMatchObject({ verified: true, task_keys: ["draw-tiles"] });
+    expect(a.service.shareGateFor(project.id, "nope")).toMatchObject({ unverified: [], keys: [], verified: false });
+  });
+
   it("focus adds the area's brief to the Manager's note on this computer only, and clearing it takes it away", async () => {
     const server = new FakeSupabase();
     const a = computer("areafocus", server);

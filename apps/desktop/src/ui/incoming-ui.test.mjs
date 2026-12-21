@@ -8,6 +8,7 @@ const when = () => '13:40';
 describe('the pause box', () => {
   it('offers Pause incoming when off, and says what it does and does not do', () => {
     expect(pauseState(undefined)).toMatchObject({ paused: false, button: 'Pause incoming', lines: [] });
+    expect(PAUSE_HELP).toMatch(/does not stop files from being synced/);
     expect(PAUSE_HELP).toMatch(/Nobody else sees/);
     expect(PAUSE_HELP).toMatch(/Nothing is written/);
   });

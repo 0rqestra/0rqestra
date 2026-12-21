@@ -5,6 +5,7 @@ import type { BackupInfo, HistoryEntry } from "../workspace/workspace-sync";
 import { CloudTransport } from "../share/cloud-transport";
 import { parseShare, type ShareEntry } from "../share/share-entries";
 import { IncomingPauseStore, holdBack, incomingView, type IncomingView } from "../share/incoming-pause";
+import { emptyGate, shareGate, type ShareGate } from "../share/share-gate";
 import type { Announcement } from "../share/share-service";
 import { areaBriefText, areaErrorText, AreasClient, type AreaInput, deriveDots, parseArea, type AreaDots, type AreaRecord, type NotesPatch } from "./areas";
 import { parseView as parseSharedTaskView, sharedTasksText, type SharedTaskView } from "./shared-tasks";
@@ -412,7 +413,7 @@ function sameFolder(a: string, b: string, caseInsensitive: boolean): boolean {
 
 export interface TeamsDeps {
   config: () => ConfigResult;
-  // "Pause incoming": the switch's local store, and what else must stop or catch up when it changes (the live copy).
+  // "Pause incoming": the switch's local store, and what else must freeze or catch up when it changes (the Live view's change list).
   incomingPause?: IncomingPauseStore;
   onIncomingPause?: (sharedProjectId: string, paused: boolean) => void;
   // Sign-in with Google (oauth.ts), where it is set up; absent: only email and password.
@@ -1017,8 +1018,9 @@ export class TeamsService {
     return [note, tasks, focused ? areaBriefText(focused) : null].filter(Boolean).join("\n\n") || null;
   }
 
-  // "Pause incoming" for this person and project: new Shares from teammates are held back from the list and the live copy stops moving, until
-  // the person catches up. Local only: nothing is sent and teammates cannot see it.
+  // "Pause incoming" for this person and project: new Shares from teammates are held back from the "What changed" list, and the Live view's change
+  // list stops updating (see LiveService), until the person catches up. The files in the live copy are not paused. Local only (per computer and
+  // project, not per account): nothing is sent and teammates cannot see it.
   private withPause(p: SharedProjectView): SharedProjectView {
     const entry = this.deps.incomingPause?.get(p.id) ?? null;
     if (!entry) return p;
@@ -2408,6 +2410,20 @@ export class TeamsService {
       p_ref: a.ref ?? null, p_commit: a.commit ?? null, p_verified: a.verified, p_task_keys: a.taskKeys,
     }));
     await this.refreshBriefs(id);
+  }
+
+  // Share: my tasks in this area that are not verified yet, from the team's shared task list (read only; nothing is blocked). A run that started
+  // without coordination is not in that list and does not show.
+  shareGateFor(rawProject: unknown, rawKey: unknown): ShareGate {
+    const found = this.sharedProject(this.uuid(rawProject, "shared project"));
+    const area = found?.project.areas?.find((a) => a.key === rawKey);
+    return found && area ? shareGate(area, found.project.sharedTasks?.tasks) : emptyGate;
+  }
+
+  // The announcement of a Share, with what the shared task list says at the moment of sending: the keys of my tasks in the area and whether all of them are verified.
+  async announceShareChecked(rawProject: unknown, a: Announcement): Promise<void> {
+    const g = this.shareGateFor(rawProject, a.areaKey);
+    await this.announceShare(rawProject, { ...a, verified: g.verified, taskKeys: g.keys });
   }
 
   // Share (Cloud): the transport for one area, with what this computer knows: who may share, where the files are, how much room is left.

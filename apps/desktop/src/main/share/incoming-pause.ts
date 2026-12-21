@@ -2,9 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ShareEntry } from "./share-entries";
 
-// "Pause incoming": a switch that belongs to one person on one computer, for one shared project. While it is on, new Shares from teammates are
-// not shown as news and the live copy stops moving, so someone can test a build without it changing underneath. Nothing is written to any project
-// folder, nothing is sent, and teammates are not told (this file never leaves the computer). A person ends the pause; it never ends by itself.
+// "Pause incoming": a switch that belongs to one person on one computer, for one shared project. It freezes two lists only: the news about teammates'
+// Shares in the Areas section ("What changed"), and the change list of the Live view (the metadata log, never file contents). It does NOT stop the
+// files themselves: the sync engine (WorkspaceSyncController) knows nothing of the pause and keeps writing teammates' files into the live copy, and when
+// the live view is off the pause hides only the Share news. Nothing is written to any project folder, nothing is sent, and teammates are not told
+// (this file never leaves the computer, and it is shared by every account on this computer). A person ends the pause; it never ends by itself.
 
 export const REMIND_AFTER_MS = 2 * 60 * 60 * 1000;
 const MAX_KNOWN = 200;

@@ -6,7 +6,10 @@ import { Clock, computer, settle, SimServer, tmpRoot } from "./live-sim.fixture"
 const root = tmpRoot();
 afterAll(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
-describe("the live copy while incoming is paused", () => {
+// What this proves, and what it does not: in a simulator with two computers, the Live view's list (view().tree) does not show a new file while
+// paused and shows it after one catch-up. It does not check the files in the live copy (the sync engine is not paused), and a real pause between
+// two people has not been tried.
+describe("the Live view's list while incoming is paused", () => {
   it("stays as it was while paused, and one catch-up shows what changed meanwhile (including a Windows-style path)", async () => {
     const clock = new Clock();
     const server = new SimServer(clock);

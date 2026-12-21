@@ -46,7 +46,9 @@ export interface LiveServiceDeps {
   onMode?: (sharedProjectId: string, mode: LiveMode, isBuilder: boolean) => void;
   // The view changed: the window should read it again.
   notify?: (sharedProjectId: string) => void;
-  // "Pause incoming" is on for this project on this computer: the change feed is not read, so the live copy stays as it is.
+  // "Pause incoming" is on for this project on this computer: the change feed (a metadata log, no file contents) is not read, so the Live view's list
+  // stays as it was. Files already being synced into the live copy are not affected: this does not touch the sync engine. With the live view off
+  // nothing is read here either way.
   paused?: (sharedProjectId: string) => boolean;
   now?: () => number;
   signalDebounceMs?: number;
@@ -204,7 +206,7 @@ export class LiveService {
     (r.timer as NodeJS.Timeout).unref?.();
   }
 
-  // The end of a pause: read what changed meanwhile, once, and tell the window.
+  // The end of a pause: read the change list once, so what changed meanwhile shows, and tell the window.
   async catchUp(id: string): Promise<void> {
     await this.refreshAll(this.runtime(id), true);
     this.deps.notify?.(id);
