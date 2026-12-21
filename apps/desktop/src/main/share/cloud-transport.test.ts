@@ -171,13 +171,13 @@ describe("the Share action", () => {
     const svc = new ShareService(() => now);
     const s = setup();
     put(s.work, "a/x.txt");
-    const { id, plan, receives } = svc.prepare(s.t, ["a/"], { areaKey: "characters", announce: async () => undefined });
+    const { id, plan, receives } = await svc.prepare(s.t, ["a/"], { areaKey: "characters", announce: async () => undefined });
     expect(receives).toBe("auto");
     expect(plan.toSend).toHaveLength(1);
     await expect(svc.send("made-up")).rejects.toThrow(/again/);
     expect((await svc.send(id)).sent).toEqual(["a/x.txt"]);
     await expect(svc.send(id)).rejects.toThrow(/again/);
-    const second = svc.prepare(s.t, ["a/"], { areaKey: "characters", announce: async () => undefined });
+    const second = await svc.prepare(s.t, ["a/"], { areaKey: "characters", announce: async () => undefined });
     now += 11 * 60_000;
     await expect(svc.send(second.id)).rejects.toThrow(/again/);
   });
@@ -188,7 +188,7 @@ describe("the announcement", () => {
     const s = setup(extra);
     const told: Announcement[] = [];
     const svc = new ShareService();
-    const send = async (note: unknown, announce: Announce = async (a) => { told.push(a); }) => svc.send(svc.prepare(s.t, ["a/"], { areaKey: "characters", announce }).id, note);
+    const send = async (note: unknown, announce: Announce = async (a) => { told.push(a); }) => svc.send((await svc.prepare(s.t, ["a/"], { areaKey: "characters", announce })).id, note);
     return { s, told, send };
   };
 
@@ -208,7 +208,7 @@ describe("the announcement", () => {
       send: async () => ({ sent, removed: [], unchanged: 0, withheld: [], tooLarge: [], clashes: [], pending: false }) };
     const told: Announcement[] = [];
     const svc = new ShareService();
-    const out = await svc.send(svc.prepare(fake, ["ok/"], { areaKey: "characters", announce: async (a) => { told.push(a); } }).id, "");
+    const out = await svc.send((await svc.prepare(fake, ["ok/"], { areaKey: "characters", announce: async (a) => { told.push(a); } })).id, "");
     expect(out.announced).toBe(true);
     expect(told[0]!.files).toEqual(["ok/hat.png", "Sprite Sheet.png", "Chapter 1/Intro (draft).docx"]);
     expect(told[0]!.unnamed).toBe(6);

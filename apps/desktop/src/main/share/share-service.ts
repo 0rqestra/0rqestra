@@ -36,10 +36,10 @@ export class ShareService {
   constructor(private readonly now: () => number = Date.now) {}
 
   // The transport says whether Share is available; the plan lists what would be shared, copies nothing.
-  prepare(transport: ShareTransport, paths: string[], to: { areaKey: string; announce: Announce }): { id: string; plan: SharePlan; receives: ShareTransport["receives"] } {
+  async prepare(transport: ShareTransport, paths: string[], to: { areaKey: string; announce: Announce }): Promise<{ id: string; plan: SharePlan; receives: ShareTransport["receives"] }> {
     const available = transport.available();
     if (!available.ok) throw new Error(available.reason);
-    const plan = transport.plan(paths);
+    const plan = await transport.plan(paths);
     const id = crypto.randomUUID();
     this.plans.set(id, { plan, transport, areaKey: to.areaKey, announce: to.announce, at: this.now() });
     for (const [key, p] of [...this.plans]) if (this.now() - p.at > EXPIRES_MS || this.plans.size > KEEP) this.plans.delete(key);

@@ -1,0 +1,222 @@
+// The GitHub transport (docs/superpowers/specs/2026-12-20-share-github-design.md, G1): Share for a project that has no Cloud. The area's changed files go to a
+// share branch, 0rqestra/share/<area>/<sharer>, and nowhere else: never main, never the person's current branch, never a pull request, never a force push.
+// It is a button a person presses with their own git sign-in (the app never reads a token); no agent path reaches it (github-transport.test.ts checks that),
+// and the broker's levels do not apply except that level 0 ("GitHub off") closes it. The work happens in a separate git worktree, so the person's branch and
+// unsaved files are never touched. Receiving (fetch and apply) is G2.
+
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { checkRepoLink, EMPTY_HOOKS, linkInTheWay, refusedPath, repoOfRemote, secretsInContent, secretsInDiff, type AutonomyLevel, type GitRun, type RepoLink } from "../github/broker";
+import { liveWithheld } from "../live/live-filter";
+import { pathsOverlap } from "../teams/reservations";
+import { scanWorkspace } from "../workspace/sync-policy";
+import { SHARE_LIMITS, type ShareOutcome, type SharePlan, type ShareTransport } from "./transport";
+
+// A file over this size is shared, but the person is told it stays in the repository's history (decided 2026-12-20).
+export const BIG_FILE = 5 * 1024 * 1024;
+
+const AREA = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const SHARE_BRANCH = /^0rqestra\/share\/[a-z0-9][a-z0-9-]{0,39}\/[a-z0-9][a-z0-9-]{0,39}$/;
+const slug = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "");
+
+// 0rqestra/share/<area>/<sharer>: two people sharing the same area never push to the same branch.
+export function shareBranch(areaKey: string, sharer: string): string | null {
+  return AREA.test(areaKey) ? `0rqestra/share/${areaKey}/${slug(sharer) || "me"}` : null;
+}
+export const isShareBranch = (branch: string) => SHARE_BRANCH.test(branch);
+
+export interface GitHubShareDeps {
+  git: GitRun;
+  // The project's linked repository and its folder on this computer (null: not linked).
+  link: RepoLink | null;
+  areaKey: string;
+  sharer: string;
+  // Where the share work trees live (the app's folder, never the person's checkout).
+  worktrees: string;
+  // The project's GitHub level: 0 ("GitHub off") closes Share. Share needs no more than that (not level 1 or 2).
+  level: () => AutonomyLevel;
+  // false: the person is not signed in to GitHub (Share is off with a line saying so).
+  signedIn?: () => boolean;
+  // null: the person may share; otherwise one line of why not (a viewer).
+  unavailable?: string | null;
+  remoteRepo?: (url: string) => string | null;
+  // The git transports a push may use. The app: https and ssh. Tests add file.
+  transports?: string[];
+}
+
+const blobSha = (data: Buffer) => crypto.createHash("sha1").update(`blob ${data.length}\0`).update(data).digest("hex");
+// The same bytes with Windows line endings read as LF, for a repository that stores LF (core.autocrlf).
+const lf = (data: Buffer) => (data.includes(0) ? data : Buffer.from(data.toString("latin1").replace(/\r\n/g, "\n"), "latin1"));
+const posix = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`;
+const text = (r: { stdout: string; stderr: string; error: string | null }) => `${r.stderr}\n${r.error ?? ""}\n${r.stdout}`.trim();
+
+export class GitHubTransport implements ShareTransport {
+  readonly kind = "github" as const;
+  // Files arrive only when someone presses Share and the other person fetches: the window says "arrives when shared".
+  readonly receives = "manual" as const;
+  readonly branch: string | null;
+
+  constructor(private readonly d: GitHubShareDeps) {
+    this.branch = shareBranch(d.areaKey, d.sharer);
+  }
+
+  available(): { ok: true } | { ok: false; reason: string } {
+    if (this.d.level() === 0) return { ok: false, reason: "GitHub is off for this project, so Share through GitHub is closed. Turn GitHub on in the project's settings." };
+    if (this.d.unavailable) return { ok: false, reason: this.d.unavailable };
+    if (!this.d.link) return { ok: false, reason: "This project is not linked to a GitHub repository on this computer." };
+    if (this.d.signedIn && !this.d.signedIn()) return { ok: false, reason: "Sign in to GitHub first." };
+    if (!this.branch) return { ok: false, reason: "This area's key cannot be used in a branch name." };
+    return { ok: true };
+  }
+
+  private run(args: string[], cwd: string, timeoutMs = 120_000) { return this.d.git(args, { cwd, timeoutMs }); }
+
+  // What the share branch holds now: its own tip when it exists here, otherwise the person's HEAD, but only when GitHub already has that commit
+  // (Share must not publish commits the person has not pushed).
+  private async base(): Promise<{ sha: string; existing: boolean } | { blocked: string }> {
+    const cwd = this.d.link!.path;
+    const own = await this.run(["rev-parse", "--verify", "-q", `refs/heads/${this.branch}`], cwd, 15_000);
+    if (own.code === 0 && own.stdout.trim()) return { sha: own.stdout.trim(), existing: true };
+    const head = await this.run(["rev-parse", "--verify", "-q", "HEAD"], cwd, 15_000);
+    if (head.code !== 0 || !head.stdout.trim()) return { blocked: "This repository has no commits yet, so there is nothing to share from." };
+    const remote = await this.run(["branch", "-r", "--contains", "HEAD"], cwd, 15_000);
+    if (remote.code !== 0 || !remote.stdout.trim()) return { blocked: "Your latest commits are not on GitHub yet. Push them first, or Share would publish them too." };
+    return { sha: head.stdout.trim(), existing: false };
+  }
+
+  // Looks at the area's files in the person's folder and at the share branch's tip. Copies and commits nothing.
+  async plan(rawPaths: string[]): Promise<SharePlan> {
+    const a = this.available();
+    if (!a.ok) throw new Error(a.reason);
+    const paths = rawPaths.map(posix).filter(Boolean);
+    if (!paths.length) throw new Error("This area has no folders yet, so there is nothing to share.");
+    const root = this.d.link!.path;
+    const inArea = (rel: string) => paths.some((p) => pathsOverlap(rel, p));
+    const out: SharePlan = { paths, toSend: [], toRemove: [], unchanged: 0, withheld: [], tooLarge: [], clashes: [], bytes: 0, blocked: null, warnings: [] };
+    const base = await this.base();
+    if ("blocked" in base) return { ...out, blocked: base.blocked };
+    const tree = await this.run(["ls-tree", "-r", "-z", base.sha, "--", ...paths], root);
+    if (tree.code !== 0) return { ...out, blocked: `git could not read the share branch (${text(tree).slice(0, 200)}).` };
+    const held = new Map<string, string>();
+    for (const row of tree.stdout.split("\0").filter(Boolean)) { const m = /^\d+ blob ([0-9a-f]+)\t(.+)$/s.exec(row); if (m) held.set(m[2]!, m[1]!); }
+    const local = new Set<string>();
+    for (const f of scanWorkspace(root).files.filter((x) => inArea(x.rel))) {
+      local.add(f.rel);
+      const why = this.verdict(f.rel, f.size, () => fs.readFileSync(path.join(root, ...f.rel.split("/"))));
+      if (why.kind === "large") { out.tooLarge.push({ path: f.rel, size: f.size }); continue; }
+      if (why.kind === "held") { out.withheld.push({ path: f.rel, why: why.why }); continue; }
+      const sha = held.get(f.rel);
+      if (sha && (sha === blobSha(why.data) || sha === blobSha(lf(why.data)))) { out.unchanged++; continue; }
+      out.toSend.push({ path: f.rel, size: f.size });
+      out.bytes += f.size;
+      if (f.size > BIG_FILE) out.warnings!.push(`${f.rel} is ${mb(f.size)}. It stays in the repository's history even if the branch is deleted.`);
+    }
+    // A file the branch holds that is gone from the person's folder is removed from the branch (never one that is merely held back).
+    for (const rel of held.keys()) if (!local.has(rel) && !fs.existsSync(path.join(root, ...rel.split("/")))) out.toRemove.push(rel);
+    if (out.toSend.length > SHARE_LIMITS.maxFiles) out.blocked = `Too many files for one Share (${out.toSend.length}; the limit is ${SHARE_LIMITS.maxFiles}). Share a smaller part of the area.`;
+    else if (out.bytes > SHARE_LIMITS.maxBytes) out.blocked = `Too much for one Share (${mb(out.bytes)}; the limit is ${mb(SHARE_LIMITS.maxBytes)}).`;
+    return out;
+  }
+
+  // The strict filter, run on the bytes: sync rules were applied by the scan; here the live filter (names and key-like heads), the broker's refused paths
+  // (workflows, archives, anything outside a plain path) and a read of every byte for known secret formats.
+  private verdict(rel: string, size: number, read: () => Buffer): { kind: "ok"; data: Buffer } | { kind: "held"; why: SharePlan["withheld"][number]["why"] } | { kind: "large" } {
+    if (size > SHARE_LIMITS.maxFile) return { kind: "large" };
+    let data: Buffer;
+    try { data = read(); } catch { return { kind: "held", why: "junk" }; }
+    const byName = liveWithheld(rel, data.subarray(0, 8192));
+    if (byName) return { kind: "held", why: byName };
+    if (refusedPath(rel)) return { kind: "held", why: "app" };
+    if (secretsInContent(rel, data).length) return { kind: "held", why: "has-key" };
+    return { kind: "ok", data };
+  }
+
+  async send(plan: SharePlan): Promise<ShareOutcome> {
+    const fail = (kind: NonNullable<ShareOutcome["failed"]>["kind"], message: string, withheld = plan.withheld): ShareOutcome => ({ sent: [], removed: [], unchanged: plan.unchanged, withheld, tooLarge: plan.tooLarge, clashes: [], pending: false, failed: { kind, message } });
+    const a = this.available();
+    if (!a.ok) return fail("blocked", a.reason);
+    if (plan.blocked) return fail("blocked", plan.blocked);
+    const link = this.d.link!;
+    const branch = this.branch!;
+    const problem = await checkRepoLink(this.d.git, this.d.remoteRepo ?? repoOfRemote, link);
+    if (problem) return fail("no_repo", problem);
+    const base = await this.base();
+    if ("blocked" in base) return fail("blocked", base.blocked);
+    const files = [...new Set([...plan.toSend.map((f) => f.path), ...plan.toRemove])];
+    if (!files.length) return { sent: [], removed: [], unchanged: plan.unchanged, withheld: plan.withheld, tooLarge: plan.tooLarge, clashes: [], pending: false };
+
+    const tree = path.join(this.d.worktrees, `share-${this.d.areaKey}-${crypto.randomBytes(4).toString("hex")}`);
+    fs.mkdirSync(this.d.worktrees, { recursive: true });
+    await this.run(["worktree", "prune"], link.path, 30_000);
+    const made = await this.run(base.existing ? ["worktree", "add", tree, branch] : ["worktree", "add", "-b", branch, tree, base.sha], link.path);
+    if (made.code !== 0) return fail("blocked", `git could not make a separate work tree for the share (${text(made).slice(0, 200)}). Nothing was shared.`);
+    let pushed = false;
+    try {
+      const real = fs.realpathSync(tree);
+      const withheld = [...plan.withheld];
+      const stage: string[] = [];
+      for (const rel of files) {
+        const src = path.join(link.path, ...rel.split("/"));
+        const why = linkInTheWay(real, rel);
+        if (why) return fail("blocked", `${why} Nothing was shared.`);
+        if (!fs.existsSync(src)) { stage.push(rel); fs.rmSync(path.join(real, ...rel.split("/")), { force: true }); continue; }
+        const st = fs.lstatSync(src);
+        const v = !st.isFile() ? ({ kind: "held", why: "junk" } as const) : this.verdict(rel, st.size, () => fs.readFileSync(src));
+        // A file that changed since the plan and is now held back is left out, never copied.
+        if (v.kind !== "ok") { if (v.kind === "held") withheld.push({ path: rel, why: v.why }); continue; }
+        fs.mkdirSync(path.dirname(path.join(real, ...rel.split("/"))), { recursive: true });
+        fs.writeFileSync(path.join(real, ...rel.split("/")), v.data);
+        stage.push(rel);
+      }
+      if (!stage.length) return { sent: [], removed: [], unchanged: plan.unchanged, withheld, tooLarge: plan.tooLarge, clashes: [], pending: false };
+      // Literal pathspecs: a name with brackets or a leading colon is a file name, not a pattern.
+      const add = await this.run(["--literal-pathspecs", "add", "-A", "--", ...stage], tree);
+      if (add.code !== 0) return fail("blocked", `git could not stage the files (${text(add).slice(0, 200)}). Nothing was shared.`, withheld);
+      const diff = await this.run(["diff", "--cached", "--text", "-U0", "--no-color", "--no-ext-diff", "--no-textconv"], tree);
+      if (diff.code !== 0 || diff.error || diff.truncated) return fail("blocked", "The secret check could not read everything that would be shared, so nothing was shared.", withheld);
+      const hits = secretsInDiff(diff.stdout);
+      if (hits.length) return fail("blocked", `Not shared: ${hits.map((h) => `${h.file} contains what looks like ${h.kind}`).join("; ")}.`, withheld);
+      const names = await this.run(["diff", "--cached", "--name-status", "-z"], tree);
+      const parts = names.stdout.split("\0").filter(Boolean);
+      const sent: string[] = [];
+      const removed: string[] = [];
+      for (let i = 0; i + 1 < parts.length; i += 2) (parts[i] === "D" ? removed : sent).push(parts[i + 1]!);
+      if (sent.concat(removed).some((f) => !stage.includes(f))) return fail("blocked", "Something other than the area's files was staged, so nothing was shared.", withheld);
+      const outcome = (extra: Partial<ShareOutcome> = {}): ShareOutcome => ({ sent, removed, unchanged: plan.unchanged + (stage.length - sent.length - removed.length), withheld, tooLarge: plan.tooLarge, clashes: [], pending: false, ...extra });
+      if (!sent.length && !removed.length) return outcome({ sent: [] });
+      const msg = `Share ${this.d.areaKey}: ${sent.length + removed.length} file${sent.length + removed.length === 1 ? "" : "s"}`;
+      const c = await this.run(["-c", `core.hooksPath=${EMPTY_HOOKS}`, "commit", "-q", "--no-verify", "-m", msg], tree);
+      if (c.code !== 0) return fail("blocked", `git did not commit (${text(c).slice(0, 200)}). Nothing was shared.`, withheld);
+      const head = (await this.run(["rev-parse", "HEAD"], tree)).stdout.trim();
+      // The destination is checked again right before the push: the folder's settings may have changed since the plan.
+      const again = await checkRepoLink(this.d.git, this.d.remoteRepo ?? repoOfRemote, link, tree);
+      if (again) return fail("no_repo", again, withheld);
+      const allow = (this.d.transports ?? ["https", "ssh"]).flatMap((t) => ["-c", `protocol.${t}.allow=always`]);
+      // One ref, spelled out, without "+" and without any force option: a branch that moved on GitHub is refused, not overwritten.
+      const r = await this.run(["-c", "protocol.allow=never", ...allow, "-c", `core.hooksPath=${EMPTY_HOOKS}`, "push", "--no-verify", "--porcelain", "origin", `refs/heads/${branch}:refs/heads/${branch}`], tree, 180_000);
+      if (r.code !== 0) { const f = this.pushFailure(r, link); return fail(f.kind, f.message, withheld); }
+      pushed = true;
+      return outcome({ ref: branch, commit: head });
+    } finally {
+      await this.run(["worktree", "remove", "--force", tree], link.path, 60_000);
+      fs.rmSync(tree, { recursive: true, force: true });
+      // A share that did not reach GitHub leaves the local branch as it was, so the next plan still sees those files as not shared.
+      if (!pushed) {
+        if (base.existing) await this.run(["update-ref", `refs/heads/${branch}`, base.sha], link.path, 30_000);
+        else await this.run(["branch", "-D", branch], link.path, 30_000);
+      }
+    }
+  }
+
+  private pushFailure(r: { stdout: string; stderr: string; error: string | null }, link: RepoLink): { kind: NonNullable<ShareOutcome["failed"]>["kind"]; message: string } {
+    const t = text(r);
+    const repo = `${link.owner}/${link.name}`;
+    if (/could not resolve host|network is unreachable|timed out|connection (refused|reset|timed)|unable to access|early eof/i.test(t) && !/403|401|denied/i.test(t)) return { kind: "offline", message: "Could not reach GitHub, so nothing was shared. Check the connection and try again." };
+    if (/authentication|permission denied|could not read username|terminal prompts disabled|403|401/i.test(t)) return { kind: "auth", message: `GitHub did not accept your sign-in, or you cannot write to ${repo}. Push once in a terminal to sign in, then try again. Nothing was shared.` };
+    if (/repository not found|does not appear to be a git repository/i.test(t)) return { kind: "no_repo", message: `GitHub cannot find ${repo}. Nothing was shared.` };
+    if (/rejected|non-fast-forward|fetch first|protected branch|declined|failed to push some refs/i.test(t)) return { kind: "rejected", message: `GitHub refused the share branch (it has newer commits, or a rule blocks branches named 0rqestra/*). Nothing was changed, and nothing is forced. ${t.split("\n").find((l) => /rejected|declined|protected/i.test(l))?.trim().slice(0, 160) ?? ""}`.trim() };
+    return { kind: "rejected", message: `GitHub did not take the share: ${t.slice(0, 200)}` };
+  }
+}
