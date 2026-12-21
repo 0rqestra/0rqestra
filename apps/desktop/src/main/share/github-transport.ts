@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { checkRepoLink, EMPTY_HOOKS, linkInTheWay, refusedPath, repoOfRemote, secretsInContent, secretsInDiff, type AutonomyLevel, type GitRun, type RepoLink } from "../github/broker";
 import { ghEnv } from "../github/github";
-import { SAFE_GIT_ARGS, safeGitEnv } from "../git-safety";
+import { gitSettingsProblem, SAFE_GIT_ARGS, safeGitEnv } from "../git-safety";
 import { liveWithheld } from "../live/live-filter";
 import { pathsOverlap } from "../teams/reservations";
 import { scanWorkspace } from "../workspace/sync-policy";
@@ -21,20 +21,27 @@ export const BIG_FILE = 5 * 1024 * 1024;
 
 const AREA = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const SHARE_BRANCH = /^0rqestra\/share\/[a-z0-9][a-z0-9-]{0,39}\/[a-z0-9][a-z0-9-]{0,39}$/;
-const slug = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "");
+const slug = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 
-// 0rqestra/share/<area>/<sharer>: two people sharing the same area never push to the same branch.
-export function shareBranch(areaKey: string, sharer: string): string | null {
-  return AREA.test(areaKey) ? `0rqestra/share/${areaKey}/${slug(sharer) || "me"}` : null;
+// 0rqestra/share/<area>/<sharer>-<id>: the sharer's name for people to read, and eight characters of a hash of their user id so that two people whose names
+// give the same text never share a branch (and the same person gets the same branch on every computer). ASCII only, 40 characters at most.
+export function shareBranch(areaKey: string, sharer: string, userId: string): string | null {
+  if (!AREA.test(areaKey) || !userId) return null;
+  const id = crypto.createHash("sha256").update(userId).digest("hex").slice(0, 8);
+  return `0rqestra/share/${areaKey}/${slug(sharer).slice(0, 31).replace(/-+$/, "") || "me"}-${id}`;
 }
 export const isShareBranch = (branch: string) => SHARE_BRANCH.test(branch);
+// The sharer as people read them: the last part of a share branch without its id ("sara-1a2b3c4d" is "sara").
+const sharerOf = (ref: string) => (ref.split("/").pop() ?? "").replace(/-[0-9a-f]{8}$/, "") || "them";
 
 export interface GitHubShareDeps {
   git: GitRun;
   // The project's linked repository and its folder on this computer (null: not linked).
   link: RepoLink | null;
   areaKey: string;
+  // The person's name (shown in the branch name) and their user id (makes the branch theirs alone).
   sharer: string;
+  sharerId: string;
   // Where the share work trees live (the app's folder, never the person's checkout).
   worktrees: string;
   // The project's GitHub level: 0 ("GitHub off") closes Share. Share needs no more than that (not level 1 or 2).
@@ -83,6 +90,12 @@ export function realGitBlob(env: () => NodeJS.ProcessEnv = () => ghEnv()): (sha:
 const blobSha = (data: Buffer) => crypto.createHash("sha1").update(`blob ${data.length}\0`).update(data).digest("hex");
 // The same bytes with Windows line endings read as LF, for a repository that stores LF (core.autocrlf).
 const lf = (data: Buffer) => (data.includes(0) ? data : Buffer.from(data.toString("latin1").replace(/\r\n/g, "\n"), "latin1"));
+// Line endings. A person whose git has core.autocrlf=true (the Windows default) has CRLF in every text file of their folder while git stores LF, so what
+// is brought in must be compared with, and written as, their own endings; otherwise an untouched file looks edited (a false conflict).
+const isText = (b: Buffer) => !b.includes(0);
+const toCrlf = (b: Buffer) => (isText(b) ? Buffer.from(b.toString("latin1").replace(/\r?\n/g, "\r\n"), "latin1") : b);
+const crlfStyle = (b: Buffer) => isText(b) && b.includes("\r\n") && !b.toString("latin1").replace(/\r\n/g, "").includes("\n");
+const sha256 = (b: Buffer) => crypto.createHash("sha256").update(b).digest("hex");
 const posix = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`;
 const text = (r: { stdout: string; stderr: string; error: string | null }) => `${r.stderr}\n${r.error ?? ""}\n${r.stdout}`.trim();
@@ -94,7 +107,7 @@ export class GitHubTransport implements ShareTransport {
   readonly branch: string | null;
 
   constructor(private readonly d: GitHubShareDeps) {
-    this.branch = shareBranch(d.areaKey, d.sharer);
+    this.branch = shareBranch(d.areaKey, d.sharer, d.sharerId);
   }
 
   available(): { ok: true } | { ok: false; reason: string } {
@@ -106,19 +119,65 @@ export class GitHubTransport implements ShareTransport {
     return { ok: true };
   }
 
-  private run(args: string[], cwd: string, timeoutMs = 120_000) { return this.d.git(args, { cwd, timeoutMs }); }
+  // Every git call carries the app's safe arguments (hooks and the file-system monitor off) whatever runner was given: git worktree add runs post-checkout,
+  // add may start core.fsmonitor, commit and push run their hooks, and agents can write into .git. The runner adds the rest (git's environment).
+  private readonly git: GitRun = (args, o) => this.d.git([...SAFE_GIT_ARGS, ...args], o);
+  private run(args: string[], cwd: string, timeoutMs = 120_000) { return this.git(args, { cwd, timeoutMs }); }
 
-  // What the share branch holds now: its own tip when it exists here, otherwise the person's HEAD, but only when GitHub already has that commit
-  // (Share must not publish commits the person has not pushed).
-  private async base(): Promise<{ sha: string; existing: boolean } | { blocked: string }> {
+  // The repository's own git settings that could start a program or send somewhere else (git-safety.ts): Share does not run git in such a repository.
+  private async settingsProblem(): Promise<string | null> {
+    // A guarded runner refuses the settings read itself and says exactly which setting; that sentence is the one to show.
+    let said = "";
+    const problem = await gitSettingsProblem(async (args) => {
+      const r = await this.d.git(args, { cwd: this.d.link!.path, timeoutMs: 20_000 });
+      if (r.code !== 0 && /Orqestra does not run git/.test(r.stderr)) said = r.stderr.trim();
+      return r;
+    });
+    return said || problem;
+  }
+
+  // Removes this feature's own leftovers: share work trees (share-<area>-<hex>) under the app's own folder that an earlier Share left behind (a crash, a closed
+  // laptop), by explicit path. A tree younger than half an hour may belong to a Share still running and is left. Nothing else is pruned: a person's own
+  // worktrees, even ones whose folder is on a drive that is not plugged in, keep their records.
+  private async removeLeftovers(repo: string): Promise<void> {
+    const root = path.resolve(this.d.worktrees);
+    const ours = (p: string) => path.dirname(path.resolve(p)).toLowerCase() === root.toLowerCase() && /^share-[a-z0-9][a-z0-9-]*-[0-9a-f]{8}$/.test(path.basename(p));
+    const listed = await this.run(["worktree", "list", "--porcelain"], repo, 30_000);
+    const paths = listed.stdout.split(/\r?\n/).filter((l) => l.startsWith("worktree ")).map((l) => l.slice(9)).filter(ours);
+    const stale = (p: string) => { try { return Date.now() - fs.statSync(p).mtimeMs > 30 * 60_000; } catch { return true; } };
+    for (const p of paths) if (stale(p)) await this.run(["worktree", "remove", "--force", p], repo, 60_000);
+    let names: string[] = [];
+    try { names = fs.readdirSync(root); } catch { /* no folder yet */ }
+    for (const n of names) { const p = path.join(root, n); if (ours(p) && stale(p)) fs.rmSync(p, { recursive: true, force: true }); }
+  }
+
+  // What the share branch holds now, and where a Share starts from: the tip GitHub has for it (this person's earlier Share, perhaps from another computer or
+  // before a reinstall), else its own tip here, else the person's HEAD, but only when GitHub already has that commit (Share must not publish commits the
+  // person has not pushed). The tip from GitHub is fetched into a private ref with a plain refspec (no "+"), never into one of the person's branches.
+  // local: this computer's own share branch (null when there is none), which a failed Share puts back exactly as it was.
+  private async base(): Promise<{ sha: string; local: string | null } | { blocked: string }> {
     const cwd = this.d.link!.path;
     const own = await this.run(["rev-parse", "--verify", "-q", `refs/heads/${this.branch}`], cwd, 15_000);
-    if (own.code === 0 && own.stdout.trim()) return { sha: own.stdout.trim(), existing: true };
+    const local = own.code === 0 && own.stdout.trim() ? own.stdout.trim() : null;
+    const allow = (this.d.transports ?? ["https", "ssh"]).flatMap((t) => ["-c", `protocol.${t}.allow=always`]);
+    const ls = await this.run(["-c", "protocol.allow=never", ...allow, "ls-remote", "origin", `refs/heads/${this.branch}`], cwd, 60_000);
+    // Not reachable now (offline): the plan goes on with what is here, and the push says so in words if it still cannot be reached.
+    const remote = ls.code === 0 ? /^([0-9a-f]{40,64})\t/.exec(ls.stdout.trim())?.[1] ?? null : null;
+    if (remote && remote !== local) {
+      const priv = `refs/orqestra/share/${this.branch!.slice("0rqestra/share/".length)}`;
+      const f = await this.run(["-c", "protocol.allow=never", ...allow, "fetch", "--no-tags", "origin", `refs/heads/${this.branch}:${priv}`], cwd, 180_000);
+      if (f.code !== 0) return { blocked: `Your share branch on GitHub could not be fetched (${text(f).slice(0, 160)}), so nothing was shared.` };
+      const tip = (await this.run(["rev-parse", "--verify", "-q", priv], cwd, 15_000)).stdout.trim();
+      // This computer's own branch is only moved forward to GitHub's; one that has commits GitHub lacks is left, and the push says so.
+      const ahead = local ? (await this.run(["merge-base", "--is-ancestor", local, tip], cwd, 15_000)).code !== 0 : false;
+      if (tip && !ahead) return { sha: tip, local };
+    }
+    if (local) return { sha: local, local };
     const head = await this.run(["rev-parse", "--verify", "-q", "HEAD"], cwd, 15_000);
     if (head.code !== 0 || !head.stdout.trim()) return { blocked: "This repository has no commits yet, so there is nothing to share from." };
-    const remote = await this.run(["branch", "-r", "--contains", "HEAD"], cwd, 15_000);
-    if (remote.code !== 0 || !remote.stdout.trim()) return { blocked: "Your latest commits are not on GitHub yet. Push them first, or Share would publish them too." };
-    return { sha: head.stdout.trim(), existing: false };
+    const onRemote = await this.run(["branch", "-r", "--contains", "HEAD"], cwd, 15_000);
+    if (onRemote.code !== 0 || !onRemote.stdout.trim()) return { blocked: "Your latest commits are not on GitHub yet. Push them first, or Share would publish them too." };
+    return { sha: head.stdout.trim(), local: null };
   }
 
   // Looks at the area's files in the person's folder and at the share branch's tip. Copies and commits nothing.
@@ -127,6 +186,8 @@ export class GitHubTransport implements ShareTransport {
     if (!a.ok) throw new Error(a.reason);
     const paths = rawPaths.map(posix).filter(Boolean);
     if (!paths.length) throw new Error("This area has no folders yet, so there is nothing to share.");
+    const unsafe = await this.settingsProblem();
+    if (unsafe) throw new Error(unsafe);
     const root = this.d.link!.path;
     const inArea = (rel: string) => paths.some((p) => pathsOverlap(rel, p));
     const out: SharePlan = { paths, toSend: [], toRemove: [], unchanged: 0, withheld: [], tooLarge: [], clashes: [], bytes: 0, blocked: null, warnings: [] };
@@ -175,7 +236,9 @@ export class GitHubTransport implements ShareTransport {
     if (plan.blocked) return fail("blocked", plan.blocked);
     const link = this.d.link!;
     const branch = this.branch!;
-    const problem = await checkRepoLink(this.d.git, this.d.remoteRepo ?? repoOfRemote, link);
+    const unsafe = await this.settingsProblem();
+    if (unsafe) return fail("blocked", `${unsafe} Nothing was shared.`);
+    const problem = await checkRepoLink(this.git, this.d.remoteRepo ?? repoOfRemote, link);
     if (problem) return fail("no_repo", problem);
     const base = await this.base();
     if ("blocked" in base) return fail("blocked", base.blocked);
@@ -184,8 +247,10 @@ export class GitHubTransport implements ShareTransport {
 
     const tree = path.join(this.d.worktrees, `share-${this.d.areaKey}-${crypto.randomBytes(4).toString("hex")}`);
     fs.mkdirSync(this.d.worktrees, { recursive: true });
-    await this.run(["worktree", "prune"], link.path, 30_000);
-    const made = await this.run(base.existing ? ["worktree", "add", tree, branch] : ["worktree", "add", "-b", branch, tree, base.sha], link.path);
+    await this.removeLeftovers(link.path);
+    // A new share branch starts at GitHub's tip (or HEAD); this computer's own one is used as it is, or moved forward to GitHub's tip when that is ahead of it.
+    const add = base.local === null ? ["worktree", "add", "-b", branch, tree, base.sha] : base.local === base.sha ? ["worktree", "add", tree, branch] : ["worktree", "add", "-B", branch, tree, base.sha];
+    const made = await this.run(add, link.path);
     if (made.code !== 0) return fail("blocked", `git could not make a separate work tree for the share (${text(made).slice(0, 200)}). Nothing was shared.`);
     let pushed = false;
     try {
@@ -226,7 +291,7 @@ export class GitHubTransport implements ShareTransport {
       if (c.code !== 0) return fail("blocked", `git did not commit (${text(c).slice(0, 200)}). Nothing was shared.`, withheld);
       const head = (await this.run(["rev-parse", "HEAD"], tree)).stdout.trim();
       // The destination is checked again right before the push: the folder's settings may have changed since the plan.
-      const again = await checkRepoLink(this.d.git, this.d.remoteRepo ?? repoOfRemote, link, tree);
+      const again = await checkRepoLink(this.git, this.d.remoteRepo ?? repoOfRemote, link, tree);
       if (again) return fail("no_repo", again, withheld);
       const allow = (this.d.transports ?? ["https", "ssh"]).flatMap((t) => ["-c", `protocol.${t}.allow=always`]);
       // One ref, spelled out, without "+" and without any force option: a branch that moved on GitHub is refused, not overwritten.
@@ -239,7 +304,7 @@ export class GitHubTransport implements ShareTransport {
       fs.rmSync(tree, { recursive: true, force: true });
       // A share that did not reach GitHub leaves the local branch as it was, so the next plan still sees those files as not shared.
       if (!pushed) {
-        if (base.existing) await this.run(["update-ref", `refs/heads/${branch}`, base.sha], link.path, 30_000);
+        if (base.local) await this.run(["update-ref", `refs/heads/${branch}`, base.local], link.path, 30_000);
         else await this.run(["branch", "-D", branch], link.path, 30_000);
       }
     }
@@ -254,22 +319,25 @@ export class GitHubTransport implements ShareTransport {
     const ref = share.ref ?? "";
     // The ref comes from the team's database: only a share branch is ever fetched.
     if (!isShareBranch(ref)) throw new ShareFetchError("blocked", "This share names no share branch on GitHub, so there is nothing to fetch.");
-    const problem = await checkRepoLink(this.d.git, this.d.remoteRepo ?? repoOfRemote, link);
+    const unsafe = await this.settingsProblem();
+    if (unsafe) throw new ShareFetchError("blocked", unsafe);
+    const problem = await checkRepoLink(this.git, this.d.remoteRepo ?? repoOfRemote, link);
     if (problem) throw new ShareFetchError("no_repo", problem);
     const paths = (share.paths ?? []).map(posix).filter(Boolean);
     if (!paths.length) throw new ShareFetchError("blocked", "This area has no folders yet, so there is nothing to bring in.");
     const priv = `refs/orqestra/share/${ref.slice("0rqestra/share/".length)}`;
     const allow = (this.d.transports ?? ["https", "ssh"]).flatMap((t) => ["-c", `protocol.${t}.allow=always`]);
-    // The "+" only lets this private ref follow the branch if its owner rewrote it; it names nothing but our own ref.
-    const f = await this.run(["-c", "protocol.allow=never", ...allow, "fetch", "--quiet", "--no-tags", "origin", `+refs/heads/${ref}:${priv}`], link.path, 180_000);
+    // A plain refspec (no "+"): the private ref only ever moves forward. A branch its owner rewrote is refused and said so in words below.
+    const f = await this.run(["-c", "protocol.allow=never", ...allow, "fetch", "--no-tags", "origin", `refs/heads/${ref}:${priv}`], link.path, 180_000);
     if (f.code !== 0) {
       const t = text(f);
-      if (/couldn't find remote ref/i.test(t)) throw new ShareFetchError("gone", `This share is no longer on GitHub. Ask ${ref.split("/").pop()} to share again. Nothing was changed.`);
+      if (/couldn't find remote ref/i.test(t)) throw new ShareFetchError("gone", `This share is no longer on GitHub. Ask ${sharerOf(ref)} to share again. Nothing was changed.`);
+      if (/rejected|non-fast-forward|would clobber|\(forced update\)/i.test(t) && !/403|401|denied|authentication/i.test(t)) throw new ShareFetchError("blocked", `${sharerOf(ref)} rewrote this share on GitHub, so it cannot be compared with the one you fetched before. Ask ${sharerOf(ref)} to share again. Nothing was changed.`);
       const why = this.failure(f, link, "fetch");
       throw new ShareFetchError(why.kind, why.message);
     }
     const tip = (await this.run(["rev-parse", "--verify", "-q", priv], link.path, 15_000)).stdout.trim();
-    if (!tip) throw new ShareFetchError("gone", `This share is no longer on GitHub. Ask ${ref.split("/").pop()} to share again. Nothing was changed.`);
+    if (!tip) throw new ShareFetchError("gone", `This share is no longer on GitHub. Ask ${sharerOf(ref)} to share again. Nothing was changed.`);
     // What the share changed: the files that differ between where it left the person's history and its tip.
     const from = (await this.run(["merge-base", tip, "HEAD"], link.path, 30_000)).stdout.trim();
     if (!from) throw new ShareFetchError("blocked", "This share has no history in common with your project, so it cannot be compared. Ask them to share again.");
@@ -288,15 +356,25 @@ export class GitHubTransport implements ShareTransport {
     const theirs = await shaOf(tip, names);
     const mine = await shaOf("HEAD", names);
     const read = this.d.readBlob ?? realGitBlob();
+    const autocrlf = (await this.run(["config", "--get", "core.autocrlf"], link.path, 15_000)).stdout.trim().toLowerCase() === "true";
     const files: IncomingSet["files"] = [];
     for (const rel of names.slice(0, 200)) {
       const blob = theirs.get(rel);
       if (!blob) continue;
-      // base: this file as the person's own latest commit has it, so a file they have edited since is a conflict, never overwritten.
+      const here = path.join(link.path, ...rel.split("/"));
+      let local: Buffer | null = null;
+      try { if (fs.statSync(here).size <= SHARE_LIMITS.maxFile) local = fs.readFileSync(here); } catch { /* not in the person's folder yet */ }
+      // Their own line endings: the file as it is in their folder, or git's setting for a file they do not have yet.
+      const crlf = local ? crlfStyle(local) : autocrlf;
+      // base: this file as the person's own latest commit has it (as git wrote it into their folder), so a file they have edited since is a conflict, never overwritten.
       const had = mine.get(rel);
       const bytes = had ? await read(had, link.path).catch(() => null) : null;
-      const base = bytes ? crypto.createHash("sha256").update(bytes).digest("hex") : null;
-      files.push({ path: rel, base, theirs: () => read(blob, link.path) });
+      let base: string | null = null;
+      if (bytes) {
+        const converted = sha256(toCrlf(bytes));
+        base = local && sha256(local) === converted ? converted : sha256(bytes);
+      }
+      files.push({ path: rel, base, theirs: async () => { const b = await read(blob, link.path); return crlf ? toCrlf(b) : b; } });
     }
     return { source: "share-branch", files };
   }
