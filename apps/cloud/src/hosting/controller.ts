@@ -1,0 +1,343 @@
+// The Hosting Controller: keeps a project running after the run that made it has ended, and changes what runs without
+// breaking what is running. Plain program code, no AI calls, with docker, the clock and the health probe passed in, so
+// every path (a good deploy, a failed build, a project that never answers, a rollback) is tested without a server.
+//
+// A deploy copies the project's files to a version folder, installs and builds them in a throwaway container, starts the
+// new version next to the old one, waits until it answers, and only then stops the old one. If anything fails the old
+// version keeps running and the failed one is removed, so the last working version is never lost.
+
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import type { Docker } from "../docker";
+import { folderBytes, openToContainer } from "../run-box";
+import type { HostingPlan } from "./detect";
+import { buildArgs, buildName, clampLimits, containerName, networkArgs, networkName, PROJECT_ID, serveArgs, type BoxInput, type HostLimits } from "./host-box";
+
+export type HostState = "not_deployed" | "queued" | "building" | "starting" | "running" | "updating" | "stopped" | "failed";
+
+export interface HostEvent {
+  at: number;
+  project: string;
+  type: "deploy_started" | "deploy_ok" | "deploy_failed" | "stopped" | "started" | "rolled_back" | "refused";
+  version: number | null;
+  detail: string;
+}
+
+// Something the caller did wrong or asked too much of; nothing was changed.
+export class HostingError extends Error {}
+
+export interface Live {
+  version: number;
+  kind: "container" | "files";
+  // The container's address on its project network (the reverse proxy reaches it there); null for a page of files.
+  address: string | null;
+  port: number;
+  // The folder to serve when kind is "files".
+  root: string | null;
+  since: number;
+}
+
+export interface HostStatus {
+  project: string;
+  state: HostState;
+  current: Live | null;
+  lastError: string | null;
+  versions: number[];
+  buildLog: string[];
+}
+
+interface Version {
+  version: number;
+  dir: string;
+  plan: HostingPlan;
+  limits: HostLimits;
+}
+
+interface Entry {
+  state: HostState;
+  versions: Version[];
+  current: Live | null;
+  // The version to start again after a stop.
+  lastGood: number | null;
+  lastError: string | null;
+  buildLog: string[];
+  next: number;
+}
+
+export interface HostingOptions {
+  docker: Docker;
+  // Where version folders are kept: <root>/<project>/v<N>.
+  root: string;
+  // The user the containers run as (never root).
+  user?: string;
+  runtime?: string;
+  image?: string;
+  now?: () => number;
+  // True when the project answers at this URL. Default: any HTTP answer below 500.
+  probe?: (url: string) => Promise<boolean>;
+  sleep?: (ms: number) => Promise<void>;
+  healthAttempts?: number;
+  healthEveryMs?: number;
+  // A docker network that reaches the package mirror for install and build; without it those steps have no network.
+  buildNetwork?: string;
+  buildTimeoutMs?: number;
+  // Projects that may run at once, and versions kept for rollback.
+  maxProjects?: number;
+  keepVersions?: number;
+  onEvent?: (e: HostEvent) => void;
+}
+
+const BUSY: HostState[] = ["queued", "building", "starting", "running", "updating"];
+const LOG_LINES = 200;
+
+const tail = (...parts: string[]): string[] => parts.join("\n").split("\n").filter(Boolean).slice(-LOG_LINES);
+
+function probeHttp(url: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const req = http.get(url, { timeout: 2_000 }, (res) => {
+      res.resume();
+      resolve((res.statusCode ?? 500) < 500);
+    });
+    req.on("timeout", () => req.destroy());
+    req.on("error", () => resolve(false));
+  });
+}
+
+export class HostingController {
+  private readonly entries = new Map<string, Entry>();
+  private readonly busy = new Set<string>();
+  private readonly user: string;
+
+  constructor(private readonly o: HostingOptions) {
+    // The worker may run as root; the containers never do.
+    const uid = typeof process.getuid === "function" ? process.getuid() : 1000;
+    this.user = o.user ?? (uid === 0 ? "1000:1000" : `${uid}:${process.getgid?.() ?? uid}`);
+  }
+
+  status(project: string): HostStatus {
+    const e = this.entries.get(project);
+    return { project, state: e?.state ?? "not_deployed", current: e?.current ?? null, lastError: e?.lastError ?? null, versions: (e?.versions ?? []).map((v) => v.version), buildLog: e?.buildLog ?? [] };
+  }
+
+  async deploy(project: string, source: string, plan: HostingPlan, asked?: Partial<HostLimits>): Promise<HostStatus> {
+    this.assertProject(project);
+    if (this.busy.has(project)) this.refuse(project, "A deploy is already running for this project.");
+    if (plan.framework === "unknown" || (!plan.start && plan.staticDir === null)) this.refuse(project, "Nothing here says how to run it. Set the start command first.");
+    const limits = clampLimits(asked);
+    if (!this.hasRoom(project)) this.refuse(project, `Only ${this.max} projects can run at once. Stop one first.`);
+    if (folderBytes(source, limits.diskMb * 1024 * 1024 + 1) > limits.diskMb * 1024 * 1024) this.refuse(project, `The project is over its ${limits.diskMb} MB limit.`);
+    this.busy.add(project);
+    try {
+      return await this.runDeploy(project, source, plan, limits);
+    } finally {
+      this.busy.delete(project);
+    }
+  }
+
+  // Back to the version before the current one (or the newest older one that is still kept).
+  async rollback(project: string): Promise<HostStatus> {
+    this.assertProject(project);
+    const e = this.entry(project);
+    if (this.busy.has(project)) this.refuse(project, "A deploy is already running for this project.");
+    const from = e.current?.version ?? e.lastGood ?? Number.POSITIVE_INFINITY;
+    const target = [...e.versions].reverse().find((v) => v.version < from && fs.existsSync(v.dir));
+    if (!target) this.refuse(project, "There is no earlier version to go back to.");
+    this.busy.add(project);
+    try {
+      const was = e.current;
+      this.phase(e, "starting");
+      const r = await this.launch(project, e, target!);
+      if (!r.ok) return this.failed(project, e, null, r.error, []);
+      await this.retire(project, was);
+      e.current = r.live;
+      e.lastGood = target!.version;
+      e.lastError = null;
+      e.state = "running";
+      this.emit(project, "rolled_back", target!.version, `Back to version ${target!.version}.`);
+      return this.status(project);
+    } finally {
+      this.busy.delete(project);
+    }
+  }
+
+  async stop(project: string): Promise<HostStatus> {
+    this.assertProject(project);
+    const e = this.entry(project);
+    if (this.busy.has(project)) this.refuse(project, "A deploy is running for this project; wait for it.");
+    await this.retire(project, e.current);
+    if (e.current) e.lastGood = e.current.version;
+    e.current = null;
+    e.state = "stopped";
+    this.emit(project, "stopped", e.lastGood, "Stopped.");
+    return this.status(project);
+  }
+
+  // Starts the last version that ran, after a stop.
+  async start(project: string): Promise<HostStatus> {
+    this.assertProject(project);
+    const e = this.entry(project);
+    if (e.current) return this.status(project);
+    const v = e.versions.find((x) => x.version === e.lastGood);
+    if (!v || !fs.existsSync(v.dir)) this.refuse(project, "There is nothing to start. Deploy first.");
+    if (!this.hasRoom(project)) this.refuse(project, `Only ${this.max} projects can run at once. Stop one first.`);
+    this.busy.add(project);
+    try {
+      e.state = "starting";
+      const r = await this.launch(project, e, v!);
+      if (!r.ok) return this.failed(project, e, null, r.error, []);
+      e.current = r.live;
+      e.lastError = null;
+      e.state = "running";
+      this.emit(project, "started", v!.version, "Started.");
+      return this.status(project);
+    } finally {
+      this.busy.delete(project);
+    }
+  }
+
+  private get max(): number {
+    return this.o.maxProjects ?? 3;
+  }
+
+  private now(): number {
+    return (this.o.now ?? Date.now)();
+  }
+
+  private assertProject(project: string): void {
+    if (!PROJECT_ID.test(project)) throw new HostingError("Invalid project id.");
+  }
+
+  private entry(project: string): Entry {
+    let e = this.entries.get(project);
+    if (!e) {
+      e = { state: "not_deployed", versions: [], current: null, lastGood: null, lastError: null, buildLog: [], next: 1 };
+      this.entries.set(project, e);
+    }
+    return e;
+  }
+
+  private hasRoom(project: string): boolean {
+    let running = 0;
+    for (const [name, e] of this.entries) if (name !== project && BUSY.includes(e.state)) running++;
+    return running < this.max;
+  }
+
+  private refuse(project: string, detail: string): never {
+    this.emit(project, "refused", null, detail);
+    throw new HostingError(detail);
+  }
+
+  private emit(project: string, type: HostEvent["type"], version: number | null, detail: string): void {
+    this.o.onEvent?.({ at: this.now(), project, type, version, detail });
+  }
+
+  // The state while something new starts: "updating" when an older version is still serving.
+  private phase(e: Entry, plain: HostState): void {
+    e.state = e.current ? "updating" : plain;
+  }
+
+  private box(project: string, v: Version): BoxInput {
+    return { project, version: v.version, folder: v.dir, limits: v.limits, user: this.user, runtime: this.o.runtime, image: this.o.image };
+  }
+
+  private async runDeploy(project: string, source: string, plan: HostingPlan, limits: HostLimits): Promise<HostStatus> {
+    const e = this.entry(project);
+    this.phase(e, "queued");
+    const version = e.next++;
+    const dir = path.join(this.o.root, project, `v${version}`);
+    this.emit(project, "deploy_started", version, `Deploying version ${version}.`);
+    const v: Version = { version, dir, plan, limits };
+    const log: string[] = [];
+    try {
+      fs.mkdirSync(path.dirname(dir), { recursive: true });
+      fs.cpSync(source, dir, { recursive: true, filter: (s) => !["node_modules", ".git"].includes(path.basename(s)) });
+      // A worker that runs as root hands the files to the container's user for the build, never root itself.
+      if (process.getuid?.() === 0) openToContainer(dir);
+      this.phase(e, "building");
+      for (const step of [plan.install, plan.build]) {
+        if (!step) continue;
+        const r = await this.o.docker.run(buildArgs(this.box(project, v), step, this.o.buildNetwork), { timeoutMs: this.o.buildTimeoutMs ?? 10 * 60_000 });
+        log.push(`$ ${step.join(" ")}`, ...tail(r.stdout, r.stderr));
+        if (r.code !== 0) {
+          await this.o.docker.run(["rm", "-f", buildName(project, version)]);
+          return this.failed(project, e, v, `${step.join(" ")} failed (exit ${r.code ?? "none"}).`, log);
+        }
+      }
+      this.phase(e, "starting");
+      const r = await this.launch(project, e, v);
+      if (!r.ok) return this.failed(project, e, v, r.error, log);
+      const was = e.current;
+      e.versions.push(v);
+      e.current = r.live;
+      e.lastGood = version;
+      e.lastError = null;
+      e.buildLog = log;
+      e.state = "running";
+      await this.retire(project, was);
+      this.prune(e);
+      this.emit(project, "deploy_ok", version, `Version ${version} is running.`);
+      return this.status(project);
+    } catch (err) {
+      // Whatever went wrong, the project is never left half-way in a state.
+      return this.failed(project, e, v, err instanceof Error ? err.message : String(err), log);
+    }
+  }
+
+  // Starts a version and waits until it answers. On failure nothing of it is left behind.
+  private async launch(project: string, e: Entry, v: Version): Promise<{ ok: true; live: Live } | { ok: false; error: string }> {
+    const { docker } = this.o;
+    const since = this.now();
+    if (!v.plan.start) {
+      const root = path.join(v.dir, v.plan.staticDir ?? ".");
+      if (!fs.existsSync(root)) return { ok: false, error: `The folder to serve (${v.plan.staticDir ?? "."}) does not exist. Did the build make it?` };
+      return { ok: true, live: { version: v.version, kind: "files", address: null, port: v.plan.port, root, since } };
+    }
+    if ((await docker.run(["network", "inspect", networkName(project)])).code !== 0) {
+      const net = await docker.run(networkArgs(project));
+      if (net.code !== 0) return { ok: false, error: `Could not create the project's network: ${net.stderr.trim()}` };
+    }
+    const name = containerName(project, v.version);
+    await docker.run(["rm", "-f", name]);
+    const run = await docker.run(serveArgs(this.box(project, v), v.plan), { timeoutMs: 120_000 });
+    if (run.code !== 0) return { ok: false, error: `Could not start the project: ${run.stderr.trim()}` };
+    const ip = (await docker.run(["inspect", name, "--format", `{{(index .NetworkSettings.Networks "${networkName(project)}").IPAddress}}`])).stdout.trim();
+    const fail = async (error: string) => {
+      await docker.run(["rm", "-f", name]);
+      return { ok: false as const, error };
+    };
+    if (!ip) return fail("The project has no address on its network.");
+    const probe = this.o.probe ?? probeHttp;
+    const sleep = this.o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    for (let i = 0; i < (this.o.healthAttempts ?? 30); i++) {
+      if (await probe(`http://${ip}:${v.plan.port}/`)) return { ok: true, live: { version: v.version, kind: "container", address: ip, port: v.plan.port, root: null, since } };
+      await sleep(this.o.healthEveryMs ?? 1_000);
+    }
+    return fail(`The project did not answer on port ${v.plan.port}. Does it listen on the PORT it is given?`);
+  }
+
+  private async retire(project: string, live: Live | null): Promise<void> {
+    if (live?.kind === "container") await this.o.docker.run(["rm", "-f", containerName(project, live.version)]);
+  }
+
+  // A failed deploy leaves the version that was serving as it was; with nothing serving, the project is failed.
+  private failed(project: string, e: Entry, v: Version | null, error: string, log: string[]): HostStatus {
+    if (v) fs.rmSync(v.dir, { recursive: true, force: true });
+    e.lastError = error;
+    e.buildLog = log;
+    e.state = e.current ? "running" : "failed";
+    this.emit(project, "deploy_failed", v?.version ?? null, error);
+    return this.status(project);
+  }
+
+  // Keeps the newest few versions (and the one running); the rest are removed from disk.
+  private prune(e: Entry): void {
+    const keep = this.o.keepVersions ?? 3;
+    const newest = e.versions.slice(-keep).map((v) => v.version);
+    e.versions = e.versions.filter((v) => {
+      const stay = newest.includes(v.version) || v.version === e.current?.version;
+      if (!stay) fs.rmSync(v.dir, { recursive: true, force: true });
+      return stay;
+    });
+  }
+}
