@@ -129,3 +129,48 @@ describe("what Share leaves alone in the person's repository", () => {
     expect(fs.existsSync(fresh)).toBe(true);
   });
 });
+
+describe("a Share starts from GitHub's default branch, not from the person's HEAD", () => {
+  it("shares the area's files from commits that were never pushed, without publishing those commits or anything outside the area", async () => {
+    // Two commits that exist only here: one in the area (the work to share), one outside it (never to be shared).
+    put(a, "characters/hero.txt", "hero v2\n");
+    git(a, "commit", "-qam", "hero v2, local only");
+    put(a, "world/secret-plan.txt", "not for the team\n");
+    git(a, "add", ".");
+    git(a, "commit", "-qm", "world, local only");
+    const localTip = git(a, "rev-parse", "HEAD");
+    const t = transport(a);
+    const plan = await t.plan(["characters/"]);
+    expect(plan.blocked).toBeNull();
+    expect(plan.toSend.map((f) => f.path)).toEqual(["characters/hero.txt"]);
+    expect(plan.warnings).toEqual(["1 commit you have not pushed changes this area. Their files are shared as they are in your folder; the commits themselves stay here."]);
+    const out = await t.send(plan);
+    expect(out.failed).toBeUndefined();
+    // GitHub got one commit on top of its own default branch: the area's file. The local commits and the other area never left this computer.
+    expect(git(bare, "rev-list", "--count", `main..${BRANCH}`)).toBe("1");
+    expect(git(bare, "show", `${BRANCH}:characters/hero.txt`)).toBe("hero v2");
+    expect(git(bare, "ls-tree", "-r", "--name-only", BRANCH)).not.toContain("secret-plan");
+    expect(() => git(bare, "cat-file", "-e", localTip)).toThrow();
+    expect(git(a, "rev-parse", "HEAD")).toBe(localTip);
+    // The next plan is measured against the share branch: nothing new to send.
+    expect((await t.plan(["characters/"])).toSend).toEqual([]);
+  });
+
+  it("uses origin/HEAD when it names another branch, takes a file deleted here as a removal, and says so in words when no default branch is known", async () => {
+    git(a, "branch", "develop");
+    put(a, "characters/extra.txt", "extra\n");
+    git(a, "add", ".");
+    git(a, "commit", "-qm", "extra on develop");
+    git(a, "push", "-q", "origin", "main:develop");
+    git(a, "reset", "-q", "--hard", "HEAD~1");
+    git(a, "remote", "set-head", "origin", "develop");
+    expect(git(a, "symbolic-ref", "refs/remotes/origin/HEAD")).toBe("refs/remotes/origin/develop");
+    const t = transport(a);
+    // develop has extra.txt; the working folder does not: it is a removal on the share branch.
+    const plan = await t.plan(["characters/"]);
+    expect(plan.toRemove).toEqual(["characters/extra.txt"]);
+    git(a, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD");
+    for (const n of ["main", "develop"]) git(a, "update-ref", "-d", `refs/remotes/origin/${n}`);
+    expect((await transport(a).plan(["characters/"])).blocked).toMatch(/default branch is not known/);
+  });
+});

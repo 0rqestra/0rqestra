@@ -175,12 +175,8 @@ describe("what is refused, and how", () => {
     expect(() => git(bare, "rev-parse", BRANCH)).toThrow();
   });
 
-  it("refuses to publish commits GitHub does not have yet, and a folder whose origin is another repository", async () => {
+  it("refuses a folder whose origin is another repository", async () => {
     put("characters/a.txt", "x\n");
-    git(checkout, "add", ".");
-    git(checkout, "commit", "-q", "-m", "local only");
-    expect((await transport().plan(["characters/"])).blocked).toMatch(/not on GitHub yet/);
-    git(checkout, "update-ref", "refs/remotes/origin/main", "HEAD");
     const plan = await transport().plan(["characters/"]);
     expect(plan.blocked).toBeNull();
     git(checkout, "remote", "set-url", "--push", "origin", "https://github.com/other/repo.git");
