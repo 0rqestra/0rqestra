@@ -12,6 +12,7 @@ import path from "node:path";
 import type { Docker } from "../docker";
 import { folderBytes, openToContainer } from "../run-box";
 import type { HostingPlan } from "./detect";
+import { DEFAULT_RESTART, nextRestart, type RestartPolicy } from "./restart-policy";
 import { buildArgs, buildName, clampLimits, containerName, networkArgs, networkName, PROJECT_ID, serveArgs, type BoxInput, type HostLimits } from "./host-box";
 
 export type HostState = "not_deployed" | "queued" | "building" | "starting" | "running" | "updating" | "stopped" | "failed";
@@ -19,7 +20,7 @@ export type HostState = "not_deployed" | "queued" | "building" | "starting" | "r
 export interface HostEvent {
   at: number;
   project: string;
-  type: "deploy_started" | "deploy_ok" | "deploy_failed" | "stopped" | "started" | "rolled_back" | "refused";
+  type: "deploy_started" | "deploy_ok" | "deploy_failed" | "stopped" | "started" | "rolled_back" | "refused" | "crashed" | "restarting" | "restarted" | "gave_up";
   version: number | null;
   detail: string;
 }
@@ -63,6 +64,11 @@ interface Entry {
   lastError: string | null;
   buildLog: string[];
   next: number;
+  // When the project's container stopped on its own, newest last; and when it is due to start again.
+  crashes: number[];
+  restartAt: number | null;
+  // The last lines of the container that stopped, kept because the container is removed.
+  crashLog: string[];
 }
 
 export interface HostingOptions {
@@ -85,13 +91,18 @@ export interface HostingOptions {
   // Projects that may run at once, and versions kept for rollback.
   maxProjects?: number;
   keepVersions?: number;
+  // When and how often a project that stops on its own is started again (restart-policy.ts).
+  restart?: RestartPolicy;
   onEvent?: (e: HostEvent) => void;
 }
 
 const BUSY: HostState[] = ["queued", "building", "starting", "running", "updating"];
 const LOG_LINES = 200;
 
-const tail = (...parts: string[]): string[] => parts.join("\n").split("\n").filter(Boolean).slice(-LOG_LINES);
+// The last `n` lines of some output, without control characters (a project's own log is text from outside).
+const tail = (n: number, ...parts: string[]): string[] =>
+  // eslint-disable-next-line no-control-regex
+  parts.join("\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").split("\n").filter(Boolean).slice(-n);
 
 function probeHttp(url: string): Promise<boolean> {
   return new Promise((resolve) => {
@@ -196,6 +207,92 @@ export class HostingController {
     }
   }
 
+  // The project's own output (what it prints), newest last. From the container while it exists; after it stopped on its
+  // own, the last lines saved when that was noticed.
+  async logs(project: string, lines = 200): Promise<string[]> {
+    this.assertProject(project);
+    const e = this.entries.get(project);
+    const n = Math.min(Math.max(1, Math.floor(Number.isFinite(lines) ? lines : 200)), 1_000);
+    const v = e?.current ?? (e?.lastGood != null ? { version: e.lastGood, kind: "container" as const } : null);
+    if (!e || !v || v.kind !== "container") return e?.crashLog.slice(-n) ?? [];
+    const r = await this.o.docker.run(["logs", "--tail", String(n), containerName(project, v.version)]);
+    return r.code === 0 ? tail(n, r.stdout, r.stderr) : e.crashLog.slice(-n);
+  }
+
+  // One look at every running project: has one stopped on its own? Then start it again after the policy's wait, or give up
+  // when it keeps stopping. Run it every few seconds (supervise); the clock is passed in, so tests need no waiting.
+  async tick(): Promise<void> {
+    for (const [project, e] of [...this.entries]) {
+      if (this.busy.has(project)) continue;
+      if (e.restartAt !== null) {
+        if (this.now() >= e.restartAt) await this.restartNow(project, e);
+        continue;
+      }
+      const c = e.current;
+      if (!c || c.kind !== "container" || e.state !== "running") continue;
+      const name = containerName(project, c.version);
+      const s = await this.o.docker.run(["inspect", name, "--format", "{{.State.Running}} {{.State.ExitCode}}"]);
+      if (s.code === 0 && s.stdout.trim().startsWith("true")) continue;
+      const exit = s.code === 0 ? s.stdout.trim().split(" ")[1] ?? "?" : "gone";
+      const log = await this.o.docker.run(["logs", "--tail", "20", name]);
+      e.crashLog = tail(20, log.stdout, log.stderr);
+      await this.crashed(project, e, `It stopped on its own (exit ${exit}).`);
+    }
+  }
+
+  // Runs tick() every `everyMs` until the returned function is called. A tick that is still running is not started twice.
+  supervise(everyMs = 5_000): () => void {
+    let running = false;
+    const timer = setInterval(() => {
+      if (running) return;
+      running = true;
+      void this.tick().finally(() => {
+        running = false;
+      });
+    }, everyMs);
+    timer.unref();
+    return () => clearInterval(timer);
+  }
+
+  private async crashed(project: string, e: Entry, why: string): Promise<void> {
+    const c = e.current!;
+    e.crashes.push(this.now());
+    this.emit(project, "crashed", c.version, why);
+    const d = nextRestart(e.crashes, this.now(), this.o.restart ?? DEFAULT_RESTART);
+    if (d.restart) {
+      e.state = "starting";
+      e.restartAt = this.now() + d.delayMs;
+      e.lastError = `${why} Starting it again in ${Math.ceil(d.delayMs / 1_000)} s.`;
+      this.emit(project, "restarting", c.version, e.lastError);
+      return;
+    }
+    await this.retire(project, c);
+    e.lastGood = c.version;
+    e.current = null;
+    e.restartAt = null;
+    e.state = "failed";
+    e.lastError = d.reason;
+    this.emit(project, "gave_up", c.version, d.reason);
+  }
+
+  private async restartNow(project: string, e: Entry): Promise<void> {
+    const c = e.current!;
+    const v = e.versions.find((x) => x.version === c.version);
+    this.busy.add(project);
+    try {
+      e.restartAt = null;
+      if (!v) return void (await this.crashed(project, e, "The files of the running version are gone."));
+      const r = await this.launch(project, e, v);
+      if (!r.ok) return void (await this.crashed(project, e, r.error));
+      e.current = r.live;
+      e.state = "running";
+      e.lastError = null;
+      this.emit(project, "restarted", v.version, "Started again.");
+    } finally {
+      this.busy.delete(project);
+    }
+  }
+
   private get max(): number {
     return this.o.maxProjects ?? 3;
   }
@@ -211,7 +308,7 @@ export class HostingController {
   private entry(project: string): Entry {
     let e = this.entries.get(project);
     if (!e) {
-      e = { state: "not_deployed", versions: [], current: null, lastGood: null, lastError: null, buildLog: [], next: 1 };
+      e = { state: "not_deployed", versions: [], current: null, lastGood: null, lastError: null, buildLog: [], next: 1, crashes: [], restartAt: null, crashLog: [] };
       this.entries.set(project, e);
     }
     return e;
@@ -258,7 +355,7 @@ export class HostingController {
       for (const step of [plan.install, plan.build]) {
         if (!step) continue;
         const r = await this.o.docker.run(buildArgs(this.box(project, v), step, this.o.buildNetwork), { timeoutMs: this.o.buildTimeoutMs ?? 10 * 60_000 });
-        log.push(`$ ${step.join(" ")}`, ...tail(r.stdout, r.stderr));
+        log.push(`$ ${step.join(" ")}`, ...tail(LOG_LINES, r.stdout, r.stderr));
         if (r.code !== 0) {
           await this.o.docker.run(["rm", "-f", buildName(project, version)]);
           return this.failed(project, e, v, `${step.join(" ")} failed (exit ${r.code ?? "none"}).`, log);
