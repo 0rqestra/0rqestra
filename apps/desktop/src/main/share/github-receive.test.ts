@@ -40,7 +40,8 @@ beforeEach(async () => {
   git(sara, "commit", "-q", "-m", "start");
   git(sara, "remote", "add", "origin", bare);
   git(sara, "push", "-q", "origin", "main");
-  git(dir, "clone", "-q", bare, per);
+  // The clone is explicit about line endings: a CI machine's global core.autocrlf (Windows runners have it on) must not decide what these tests see.
+  git(dir, "clone", "-q", "-c", "core.autocrlf=false", bare, per);
   // Sara changes the area and shares it.
   put(sara, "characters/hero.txt", "hero v2\n");
   put(sara, "characters/Kartor åäö/Karta 1.png", PNG);
@@ -177,5 +178,41 @@ describe("what goes wrong", () => {
     // No "+" anywhere: nothing is forced, not even into the private ref.
     expect(fetches[0]!.some((x) => x.startsWith("+"))).toBe(false);
     expect(calls.some((c) => c.includes("push") || c.includes("merge") || c.includes("checkout") || c.includes("reset") || c.includes("pull"))).toBe(false);
+  });
+});
+
+// A Windows person with core.autocrlf=true: every text file in their folder has CRLF endings while git stores LF. A file they have not touched must never look
+// like a conflict, and what is brought in must arrive with their own line endings, so their diff shows the real change and not the whole file.
+describe("a folder with core.autocrlf=true", () => {
+  const crlf = (root: string) => { git(root, "config", "core.autocrlf", "true"); fs.rmSync(path.join(root, "characters"), { recursive: true }); git(root, "checkout", "--", "characters"); };
+  it("shows an untouched file as changed (not conflict), brings it in with CRLF, and a locally edited one stays a conflict", async () => {
+    crlf(per);
+    expect(read(per, "characters/hero.txt").toString()).toBe("hero v1\r\n");
+    const set = await transport(per, "Per").incoming(share);
+    const preview = await previewIncoming(per, set, applied());
+    expect(Object.fromEntries(preview.map((f) => [f.path, f.state]))).toEqual({ "characters/hero.txt": "changed", "characters/Kartor åäö/Karta 1.png": "new" });
+    const r = await applyIncoming({ folder: per, set, preview, choices: { "characters/hero.txt": "theirs", "characters/Kartor åäö/Karta 1.png": "theirs" }, applied: applied(), backupDir: path.join(dir, "backup") });
+    expect(r.applied).toHaveLength(2);
+    expect(read(per, "characters/hero.txt").toString()).toBe("hero v2\r\n");
+    expect(read(per, "characters/Kartor åäö/Karta 1.png")).toEqual(PNG);
+    // Git sees one line changed in the hero, not a file whose every line ending differs.
+    expect(git(per, "diff", "--numstat", "--", "characters/hero.txt")).toBe("1\t1\tcharacters/hero.txt");
+    // An edit of their own is still a conflict (their file is CRLF, their edit is not the committed text).
+    put(per, "characters/villain.txt", "villain, my own edit\r\n");
+    put(sara, "characters/villain.txt", "villain v2\n");
+    expect((await transport(sara, "Sara").send(await transport(sara, "Sara").plan(["characters/"]))).failed).toBeUndefined();
+    const again = await previewIncoming(per, await transport(per, "Per").incoming(share), applied());
+    expect(again.find((f) => f.path === "characters/villain.txt")!.state).toBe("conflict");
+  });
+
+  it("writes a new text file with CRLF when git is set to, and leaves binary files alone", async () => {
+    crlf(per);
+    put(sara, "characters/notes.txt", "one\ntwo\n");
+    await transport(sara, "Sara").send(await transport(sara, "Sara").plan(["characters/"]));
+    const set = await transport(per, "Per").incoming(share);
+    const preview = await previewIncoming(per, set, applied());
+    await applyIncoming({ folder: per, set, preview, choices: { "characters/notes.txt": "theirs", "characters/Kartor åäö/Karta 1.png": "theirs" }, applied: applied(), backupDir: path.join(dir, "backup") });
+    expect(read(per, "characters/notes.txt").toString()).toBe("one\r\ntwo\r\n");
+    expect(read(per, "characters/Kartor åäö/Karta 1.png")).toEqual(PNG);
   });
 });

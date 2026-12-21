@@ -78,6 +78,12 @@ export function realGitBlob(env: () => NodeJS.ProcessEnv = () => ghEnv()): (sha:
 const blobSha = (data: Buffer) => crypto.createHash("sha1").update(`blob ${data.length}\0`).update(data).digest("hex");
 // The same bytes with Windows line endings read as LF, for a repository that stores LF (core.autocrlf).
 const lf = (data: Buffer) => (data.includes(0) ? data : Buffer.from(data.toString("latin1").replace(/\r\n/g, "\n"), "latin1"));
+// Line endings. A person whose git has core.autocrlf=true (the Windows default) has CRLF in every text file of their folder while git stores LF, so what
+// is brought in must be compared with, and written as, their own endings; otherwise an untouched file looks edited (a false conflict).
+const isText = (b: Buffer) => !b.includes(0);
+const toCrlf = (b: Buffer) => (isText(b) ? Buffer.from(b.toString("latin1").replace(/\r?\n/g, "\r\n"), "latin1") : b);
+const crlfStyle = (b: Buffer) => isText(b) && b.includes("\r\n") && !b.toString("latin1").replace(/\r\n/g, "").includes("\n");
+const sha256 = (b: Buffer) => crypto.createHash("sha256").update(b).digest("hex");
 const posix = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "");
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)} MB`;
 const text = (r: { stdout: string; stderr: string; error: string | null }) => `${r.stderr}\n${r.error ?? ""}\n${r.stdout}`.trim();
@@ -338,15 +344,25 @@ export class GitHubTransport implements ShareTransport {
     const theirs = await shaOf(tip, names);
     const mine = await shaOf("HEAD", names);
     const read = this.d.readBlob ?? realGitBlob();
+    const autocrlf = (await this.run(["config", "--get", "core.autocrlf"], link.path, 15_000)).stdout.trim().toLowerCase() === "true";
     const files: IncomingSet["files"] = [];
     for (const rel of names.slice(0, 200)) {
       const blob = theirs.get(rel);
       if (!blob) continue;
-      // base: this file as the person's own latest commit has it, so a file they have edited since is a conflict, never overwritten.
+      const here = path.join(link.path, ...rel.split("/"));
+      let local: Buffer | null = null;
+      try { if (fs.statSync(here).size <= SHARE_LIMITS.maxFile) local = fs.readFileSync(here); } catch { /* not in the person's folder yet */ }
+      // Their own line endings: the file as it is in their folder, or git's setting for a file they do not have yet.
+      const crlf = local ? crlfStyle(local) : autocrlf;
+      // base: this file as the person's own latest commit has it (as git wrote it into their folder), so a file they have edited since is a conflict, never overwritten.
       const had = mine.get(rel);
       const bytes = had ? await read(had, link.path).catch(() => null) : null;
-      const base = bytes ? crypto.createHash("sha256").update(bytes).digest("hex") : null;
-      files.push({ path: rel, base, theirs: () => read(blob, link.path) });
+      let base: string | null = null;
+      if (bytes) {
+        const converted = sha256(toCrlf(bytes));
+        base = local && sha256(local) === converted ? converted : sha256(bytes);
+      }
+      files.push({ path: rel, base, theirs: async () => { const b = await read(blob, link.path); return crlf ? toCrlf(b) : b; } });
     }
     return { source: "share-branch", files };
   }
