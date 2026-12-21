@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { WITHHELD_TEXT } from '../main/live/live-filter.ts';
-import { LIMITS_TEXT, NOTE_MAX, WITHHELD_WORDS, disabledReason, entryLine, newestShares, outcomeLines, planSummary, sendState, shown } from './share-ui.mjs';
+import { LIMITS_TEXT, NOTE_MAX, WITHHELD_WORDS, disabledReason, entryLine, newestShares, outcomeLines, planSummary, sendState, shown, gateSummary, VERIFIED_HELP } from './share-ui.mjs';
 
 const project = { link: { localProjectId: 'p' }, workspace: { kind: 'managed', status: 'ready' } };
 const team = { members: [{ isYou: true, role: 'member' }] };
@@ -99,5 +99,38 @@ describe('what teammates see', () => {
 describe('the words match the main process', () => {
   it('uses the same held-back texts as the live filter', () => {
     expect(WITHHELD_WORDS).toEqual(WITHHELD_TEXT);
+  });
+});
+
+describe('the warning about tasks that are not verified', () => {
+  const gate = (...t) => ({ unverified: t.map(([key, title, state]) => ({ key, title, state })) });
+  it('says nothing when every task here passed, or there are none', () => {
+    expect(gateSummary(undefined)).toBeNull();
+    expect(gateSummary(gate())).toBeNull();
+    expect(sendState({ plan: plan(), note: '', busy: false, gate: gate() }).label).toBe('Share 1 file');
+  });
+
+  it('counts the tasks, names each with its state in words, and explains what verified means', () => {
+    const one = gateSummary(gate(['a', 'Write chapter 4', 'working']));
+    expect(one.line).toBe('1 task in this area is not verified.');
+    expect(one.items).toEqual(['Write chapter 4 (still working)']);
+    const many = gateSummary(gate(['a', 'A', 'failed'], ['b', 'B', 'blocked'], ['c', 'C', 'not_checked'], ['d', '', 'working'], ['e', 'E', 'working'], ['f', 'F', 'working']));
+    expect(many.line).toBe('6 tasks in this area are not verified.');
+    expect(many.items).toEqual(['A (failed)', 'B (blocked)', 'C (not checked yet)', 'd (still working)', 'E (still working)']);
+    expect(many.more).toBe(1);
+    expect(many.help).toBe(VERIFIED_HELP);
+    expect(VERIFIED_HELP).toMatch(/reviewer approved/);
+    expect(VERIFIED_HELP).toMatch(/delivery check passed/);
+    expect(VERIFIED_HELP).toMatch(/always share anyway/);
+  });
+
+  it('turns the button into "Share anyway" but never turns it off, and keeps the note and plan rules', () => {
+    const g = gate(['a', 'A', 'working']);
+    const s = sendState({ plan: plan({ toSend: [{ path: 'map\\Kartor och skisser\\Östra delen.png', size: 1 }, { path: 'map/b.ts', size: 1 }] }), note: '', busy: false, gate: g });
+    expect(s).toEqual({ disabled: false, label: 'Share anyway: 2 files' });
+    expect(sendState({ plan: plan({ withheld: [{ path: '.env', why: 'secret' }] }), note: '', busy: false, gate: g }).label).toBe('Share anyway: 1 file');
+    expect(sendState({ plan: plan(), note: 'x'.repeat(NOTE_MAX + 1), busy: false, gate: g }).disabled).toBe(true);
+    expect(sendState({ plan: plan({ blocked: 'No room' }), note: '', busy: false, gate: g }).disabled).toBe(true);
+    expect(sendState({ plan: plan({ toSend: [], toRemove: ['x'] }), note: '', busy: false, gate: g }).label).toBe('Share the removals');
   });
 });

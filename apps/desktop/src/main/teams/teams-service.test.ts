@@ -499,7 +499,10 @@ describe("areas in the view", () => {
     expect(held.shares?.map((x) => x.id)).toEqual(["00000000-0000-4000-8000-000000000001"]);
     expect(held.incoming).toMatchObject({ paused: true, waiting: 1, areas: ["map"], files: ["map/Kartor åäö/Ny.ts"] });
     // A restart keeps the pause.
-    expect(new IncomingPauseStore(pauseFile).isPaused(project.id)).toBe(true);
+    const restored = computer("pause-restored", server, undefined, { incomingPause: new IncomingPauseStore(pauseFile) });
+    await restored.service.sendCode("a@example.test", { mode: "sign_in" });
+    await restored.service.verifyCode("123456");
+    expect(restored.service.isIncomingPaused(project.id)).toBe(true);
 
     const after = a.service.setIncomingPaused(project.id, false);
     const shown = after.teams[0]!.projects[0]!;
@@ -507,6 +510,57 @@ describe("areas in the view", () => {
     expect(shown.incoming).toBeUndefined();
     expect(paused).toEqual([[project.id, true], [project.id, false]]);
     expect(() => a.service.setIncomingPaused("not-a-uuid", true)).toThrow();
+  });
+
+  it("warns about my unverified tasks in the area before a Share, and the announcement carries their keys and whether all are verified", async () => {
+    const server = new FakeSupabase();
+    const a = computer("sharegate", server);
+    await signIn(a.service, "a@example.test");
+    const teamId = (await a.service.createTeam("T")).teams[0]!.id;
+    const pick = await a.service.inspectFolder(checkout(`sg-${crypto.randomUUID().slice(0, 6)}`, { origin: `https://github.com/seastick/sg-${crypto.randomUUID().slice(0, 6)}.git` }));
+    const project = (await a.service.registerProject({ teamId, selectionId: pick.id, localProjectId: "la", name: "P" })).teams[0]!.projects[0]!;
+    server.areas.push({ project_id: project.id, key: "map", name: "Map", folders: ["map/"], version: 1 });
+    const task = (key: string, status: string, verification: string, over: Record<string, unknown> = {}) => ({ key, title: `Task ${key}`, paths: ["map/tiles.ts"], depends_on: [], status, owner: "a_user", owner_id: "x", mine: true, verification, version: 1, updated_at: "2026-12-20T12:00:00Z", ...over });
+    server.sharedTaskViews.set(project.id, { tasks: [task("draw-tiles", "claimed", "not_run"), task("other", "claimed", "not_run", { paths: ["engine/x.ts"] }), task("theirs", "claimed", "not_run", { mine: false })], reserved: [], server_now: "2026-12-20T12:00:00Z" });
+    await a.service.refreshBriefs(project.id);
+    expect(a.service.shareGateFor(project.id, "map")).toMatchObject({ unverified: [{ key: "draw-tiles", state: "working" }], keys: ["draw-tiles"], verified: false });
+    const announcement = { areaKey: "map", note: "", files: ["map/tiles.ts"], removed: 0, held: 0, unnamed: 0, transport: "cloud" as const, verified: true, taskKeys: [] };
+    await a.service.announceShareChecked(project.id, announcement);
+    expect(server.shares[0]).toMatchObject({ verified: false, task_keys: ["draw-tiles"] });
+
+    server.sharedTaskViews.set(project.id, { tasks: [task("draw-tiles", "done", "passed")], reserved: [], server_now: "2026-12-20T12:05:00Z" });
+    await a.service.refreshBriefs(project.id);
+    expect(a.service.shareGateFor(project.id, "map")).toMatchObject({ unverified: [], verified: true });
+    await a.service.announceShareChecked(project.id, { ...announcement, verified: false });
+    expect(server.shares[0]).toMatchObject({ verified: true, task_keys: ["draw-tiles"] });
+    expect(a.service.shareGateFor(project.id, "nope")).toMatchObject({ unverified: [], keys: [], verified: false });
+  });
+
+  it("isolates incoming pause by signed-in account and server, and rejects non-member resume", async () => {
+    const server = new FakeSupabase();
+    const store = new IncomingPauseStore(path.join(tmp, `scope-${crypto.randomUUID()}.json`));
+    const a = computer("scope-a", server, undefined, { incomingPause: store });
+    const b = computer("scope-b", server, undefined, { incomingPause: store });
+    const other = computer("scope-server", server, undefined, { incomingPause: store, config: () => ({ ok: true, config: { url: "https://other.example.test", publishableKey: "sb_publishable_test", source: "test" } }) });
+    await signIn(a.service, "scopea@example.test");
+    const teamId = (await a.service.createTeam("Scope")).teams[0]!.id;
+    const id = crypto.randomUUID();
+    server.projects.push({ id, team_id: teamId, name: "Scope", repo_owner: null, repo_name: null, repo_key: null });
+    await a.service.refresh();
+    a.service.setIncomingPaused(id, true);
+    await signIn(b.service, "scopeb@example.test");
+    expect(() => b.service.setIncomingPaused(id, false)).toThrow(/Unknown project/);
+    server.members.push({ team_id: teamId, user_id: server.users.get("scopeb@example.test")!, email: "scopeb@example.test", role: "member" });
+    await b.service.refresh();
+    expect(b.service.isIncomingPaused(id)).toBe(false);
+    b.service.setIncomingPaused(id, false);
+    expect(a.service.isIncomingPaused(id)).toBe(true);
+    await other.service.sendCode("scopea@example.test", { mode: "sign_in" });
+    await other.service.verifyCode("123456");
+    expect(other.service.isIncomingPaused(id)).toBe(false);
+    await a.service.signOut();
+    expect(a.service.isIncomingPaused(id)).toBe(false);
+    expect(() => a.service.setIncomingPaused(id, false)).toThrow();
   });
 
   it("focus adds the area's brief to the Manager's note on this computer only, and clearing it takes it away", async () => {

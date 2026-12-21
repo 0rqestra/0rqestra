@@ -710,7 +710,9 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   ipcMain.handle("teams:share-plan", (event, sharedProjectId: unknown, areaKey: unknown) => {
     guard(event);
     const { transport, paths } = service.shareTransportFor(sharedProjectId, areaKey);
-    return shares.prepare(transport, paths, { areaKey: String(areaKey), announce: (a) => service.announceShare(sharedProjectId, a) });
+    const prepared = shares.prepare(transport, paths, { areaKey: String(areaKey), announce: (a) => service.announceShareChecked(sharedProjectId, a) });
+    // What the window shows before the click; the announcement is checked again when it is sent.
+    return { ...prepared, gate: { unverified: service.shareGateFor(sharedProjectId, areaKey).unverified } };
   });
   // Bring into my folder: the shared apply step. "preview" writes nothing; "run" applies only what the person chose, after the click.
   const applies = new ApplyService();

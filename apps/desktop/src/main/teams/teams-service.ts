@@ -5,6 +5,7 @@ import type { BackupInfo, HistoryEntry } from "../workspace/workspace-sync";
 import { CloudTransport } from "../share/cloud-transport";
 import { parseShare, type ShareEntry } from "../share/share-entries";
 import { IncomingPauseStore, holdBack, incomingView, type IncomingView } from "../share/incoming-pause";
+import { emptyGate, shareGate, type ShareGate } from "../share/share-gate";
 import type { Announcement } from "../share/share-service";
 import { areaBriefText, areaErrorText, AreasClient, type AreaInput, deriveDots, parseArea, type AreaDots, type AreaRecord, type NotesPatch } from "./areas";
 import { parseView as parseSharedTaskView, sharedTasksText, type SharedTaskView } from "./shared-tasks";
@@ -1020,23 +1021,34 @@ export class TeamsService {
   // "Pause incoming" for this person and project: new Shares from teammates are held back from the list and the live copy stops moving, until
   // the person catches up. Local only: nothing is sent and teammates cannot see it.
   private withPause(p: SharedProjectView): SharedProjectView {
-    const entry = this.deps.incomingPause?.get(p.id) ?? null;
+    const key = this.incomingKey(p.id);
+    const entry = key ? this.deps.incomingPause?.get(key) ?? null : null;
     if (!entry) return p;
     const { visible, waiting } = holdBack(p.shares ?? [], entry, this.session?.user.id ?? "");
     return { ...p, shares: visible, incoming: incomingView(entry, waiting) };
   }
 
-  isIncomingPaused(projectId: string): boolean { return this.deps.incomingPause?.isPaused(projectId) ?? false; }
+  private incomingKey(projectId: string): string | null {
+    const config = this.configured();
+    return config && this.session ? JSON.stringify([config.url, this.session.user.id, projectId]) : null;
+  }
+
+  isIncomingPaused(projectId: string): boolean {
+    const key = this.incomingKey(projectId);
+    return key && this.teams.some(t => t.projects.some(p => p.id === projectId)) ? this.deps.incomingPause?.isPaused(key) ?? false : false;
+  }
 
   setIncomingPaused(rawProjectId: unknown, rawPaused: unknown): TeamsView {
     const id = this.uuid(rawProjectId, "shared project");
     const store = this.deps.incomingPause;
     if (!store) throw new Error("Pause incoming is not available.");
+    const key = this.incomingKey(id);
+    const project = this.teams.flatMap((t) => t.projects).find((p) => p.id === id);
+    if (!key || !project) throw new Error("Unknown project.");
+    if (typeof rawPaused !== "boolean") throw new Error("Choose whether to pause incoming.");
     if (rawPaused === true) {
-      const project = this.teams.flatMap((t) => t.projects).find((p) => p.id === id);
-      if (!project) throw new Error("Unknown project.");
-      store.pause(id, (project.shares ?? []).map((s) => s.id));
-    } else store.resume(id);
+      store.pause(key, (project.shares ?? []).map((s) => s.id));
+    } else store.resume(key);
     this.deps.onIncomingPause?.(id, rawPaused === true);
     return this.changed();
   }
@@ -2408,6 +2420,20 @@ export class TeamsService {
       p_ref: a.ref ?? null, p_commit: a.commit ?? null, p_verified: a.verified, p_task_keys: a.taskKeys,
     }));
     await this.refreshBriefs(id);
+  }
+
+  // Share: my tasks in this area that are not verified yet, from the team's shared task list (read only; nothing is blocked). A run that started
+  // without coordination is not in that list and does not show.
+  shareGateFor(rawProject: unknown, rawKey: unknown): ShareGate {
+    const found = this.sharedProject(this.uuid(rawProject, "shared project"));
+    const area = found?.project.areas?.find((a) => a.key === rawKey);
+    return found && area ? shareGate(area, found.project.sharedTasks?.tasks) : emptyGate;
+  }
+
+  // The announcement of a Share, with what the shared task list says at the moment of sending: the keys of my tasks in the area and whether all of them are verified.
+  async announceShareChecked(rawProject: unknown, a: Announcement): Promise<void> {
+    const g = this.shareGateFor(rawProject, a.areaKey);
+    await this.announceShare(rawProject, { ...a, verified: g.verified, taskKeys: g.keys });
   }
 
   // Share (Cloud): the transport for one area, with what this computer knows: who may share, where the files are, how much room is left.
