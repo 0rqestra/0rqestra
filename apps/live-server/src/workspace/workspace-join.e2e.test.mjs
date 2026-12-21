@@ -239,7 +239,8 @@ describe("Owner-run workspace server, end to end", () => {
     const OWN = `http://127.0.0.1:${port}`;
     const granted = [];
     const ann = computer("own-ann", supa, { grantCheckout: (id, f) => granted.push([id, f]) });
-    const bob = computer("own-bob", supa);
+    // Bob's background sync is off here: after the server restart its cycle could fetch Ann's file before this test's own pull, and report.downloaded would be empty.
+    const bob = computer("own-bob", supa, { autoSync: false });
     await register(ann.service, "ann@example.test");
     await register(bob.service, "bob@example.test");
     await friends(ann.service, bob.service, "bob@example.test");
