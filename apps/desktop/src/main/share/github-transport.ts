@@ -131,11 +131,15 @@ export class GitHubTransport implements ShareTransport {
       if (tip && !ahead) return { sha: tip, local };
     }
     if (local) return { sha: local, local };
-    const head = await this.run(["rev-parse", "--verify", "-q", "HEAD"], cwd, 15_000);
-    if (head.code !== 0 || !head.stdout.trim()) return { blocked: "This repository has no commits yet, so there is nothing to share from." };
-    const onRemote = await this.run(["branch", "-r", "--contains", "HEAD"], cwd, 15_000);
-    if (onRemote.code !== 0 || !onRemote.stdout.trim()) return { blocked: "Your latest commits are not on GitHub yet. Push them first, or Share would publish them too." };
-    return { sha: head.stdout.trim(), local: null };
+    // A first Share starts from the tip of the default branch GitHub already has (origin/HEAD, else origin/main or origin/master), never from the person's
+    // HEAD: only the area's files from the working folder go on top, so commits the person has not pushed are never published as commits and nothing has
+    // to be pushed first. The files in those commits are shared as files, and the plan says how many commits there are.
+    const sym = await this.run(["symbolic-ref", "-q", "refs/remotes/origin/HEAD"], cwd, 15_000);
+    for (const name of [sym.code === 0 ? sym.stdout.trim() : "", "refs/remotes/origin/main", "refs/remotes/origin/master"].filter((n) => /^refs\/remotes\/origin\/[A-Za-z0-9._/-]+$/.test(n))) {
+      const tip = await this.run(["rev-parse", "--verify", "-q", `${name}^{commit}`], cwd, 15_000);
+      if (tip.code === 0 && tip.stdout.trim()) return { sha: tip.stdout.trim(), local: null };
+    }
+    return { blocked: "GitHub's default branch is not known on this computer yet. Run git fetch once in this project, then try again." };
   }
 
   // Looks at the area's files in the person's folder and at the share branch's tip. Copies and commits nothing.
@@ -151,6 +155,10 @@ export class GitHubTransport implements ShareTransport {
     const out: SharePlan = { paths, toSend: [], toRemove: [], unchanged: 0, withheld: [], tooLarge: [], clashes: [], bytes: 0, blocked: null, warnings: [] };
     const base = await this.base();
     if ("blocked" in base) return { ...out, blocked: base.blocked };
+    // Commits that exist only here and changed this area: their files are shared as files below, the commits themselves are not.
+    const unpushed = await this.run(["rev-list", "--count", "HEAD", "--not", "--remotes", "--", ...paths], root, 30_000);
+    const n = unpushed.code === 0 ? Number(unpushed.stdout.trim()) || 0 : 0;
+    if (n > 0) out.warnings!.push(`${n === 1 ? "1 commit you have not pushed changes" : `${n} commits you have not pushed changed`} this area. Their files are shared as they are in your folder; the commits themselves stay here.`);
     const tree = await this.run(["ls-tree", "-r", "-z", base.sha, "--", ...paths], root);
     if (tree.code !== 0) return { ...out, blocked: `git could not read the share branch (${text(tree).slice(0, 200)}).` };
     const held = new Map<string, string>();
