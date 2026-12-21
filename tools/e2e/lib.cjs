@@ -125,3 +125,23 @@ exports.accessText = async (win) => {
   await win.keyboard.press("Escape");
   return t;
 };
+
+// Areas and Share. This computer's own working folder of the shared project (the app's project folder, not the Cloud
+// mirror that workspace() returns), from the link file: <user data>/projects/<local project id>/workspace.
+exports.ownFolder = (inst) => {
+  const links = readJson(path.join(DIR, "ud", inst, "teams", "links.json"))?.links ?? [];
+  const link = links.find((l) => l.sharedProjectId === exports.project()?.sharedProjectId && l.localProjectId);
+  return link ? path.join(DIR, "ud", inst, "projects", link.localProjectId, "workspace") : null;
+};
+// Opens the project and its Team Bridge (the box beside the Manager); the Areas section is in the panel.
+exports.openBridge = async (win, name) => {
+  await exports.dismissFirstRun(win);
+  for (let i = 0; i < 2; i++) await win.keyboard.press("Escape");
+  await exports.openProject(win, name);
+  if (!(await win.locator("aside.team-bridge-panel").count())) {
+    await win.locator(".team-bridge-node").first().click({ timeout: 120000 });
+  }
+  await win.locator("aside.team-bridge-panel").waitFor({ timeout: 30000 });
+};
+// One area's row in the Areas list, by part of its name (the folders give the names: "map", "docs").
+exports.areaRow = (win, part) => win.locator("section[aria-label=Areas] li.area-row").filter({ has: win.locator(".area-name", { hasText: new RegExp(part, "i") }) }).first();
