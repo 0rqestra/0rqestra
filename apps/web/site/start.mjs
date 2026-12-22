@@ -39,19 +39,39 @@ export function guestClient({ fetch, turnstile, storage, publishableKey }) {
       return { error: "guest_busy" };
     }
   };
+  let starting = null;
+  const begin = async () => {
+    const token = await (turnstile.take ?? turnstile)().catch(() => null);
+    if (!token) return { stop: "guest_check_failed" };
+    const s = await post({ action: "start", turnstile: token });
+    if (s.error) return { stop: ["guest_closed", "guest_check_failed", "guest_busy", "guest_network", "guest_slow_down"].includes(s.error) ? s.error : "guest_limit" };
+    state.guest = s.guest;
+    save();
+    return null;
+  };
   return {
     turnstile,
     get turns() { return state.turns; },
     // Whether the next message starts a guest, so it needs a Turnstile token (fetched ahead with warm()).
     get needsCheck() { return !state.guest && !state.spent; },
+    // Starts the guest ahead, when the visitor begins to type (not on page load, so a visit that asks nothing does not
+    // use a guest place). The first message then waits only for its answer. A start that fails shows nothing now: the
+    // message tries again when it is sent. Never more than one guest at a time per tab.
+    prepare() {
+      if (state.guest || state.spent || starting) return;
+      const p = begin().then((r) => { if (r && starting === p) starting = null; return r; });
+      starting = p;
+    },
     async send(text) {
       if (state.spent) return { stop: "guest_limit" };
+      // A start already under way is waited for, not begun again.
+      if (!state.guest && starting) await starting;
       if (!state.guest) {
-        const token = await (turnstile.take ?? turnstile)().catch(() => null);
-        if (!token) return { stop: "guest_check_failed" };
-        const s = await post({ action: "start", turnstile: token });
-        if (s.error) return { stop: ["guest_closed", "guest_check_failed", "guest_busy", "guest_network", "guest_slow_down"].includes(s.error) ? s.error : "guest_limit" };
-        state.guest = s.guest;
+        const p = begin();
+        starting = p;
+        const r = await p;
+        if (starting === p) starting = null;
+        if (r) return r;
       }
       const turns = [...state.turns, { role: "user", content: text }];
       const r = await post({ action: "chat", guest: state.guest, messages: turns.slice(-5) });
@@ -69,27 +89,33 @@ export function guestClient({ fetch, turnstile, storage, publishableKey }) {
   };
 }
 
-// Turnstile tokens for new guests, from one widget. warm() fetches a token ahead (while the visitor types), take()
-// returns it, and a token is used once: the next take() resets the same widget instead of rendering a second one in
-// the slot (which never answered, and left the send button stuck). A try that does not answer in time fails.
+// Turnstile tokens for new guests, from one widget. warm() fetches a token ahead (from page load), take() returns it,
+// and a token is used once: the next one resets the same widget instead of rendering a second one in the slot (which
+// never answered, and left the send button stuck). A token that expires before it is used is refreshed by the widget
+// itself ("refresh-expired": "auto"). A take() that gets no token in time fails.
 export function tokenSource({ load, render, reset, timeoutMs = 30_000, timers = globalThis }) {
-  let widget = null, pending = null, settle = null;
-  const fresh = () => {
-    const p = new Promise((resolve, reject) => {
-      const timer = timers.setTimeout(() => settle?.(null, new Error("turnstile timeout")), timeoutMs);
-      settle = (token, error) => { timers.clearTimeout(timer); settle = null; if (error) reject(error); else resolve(token); };
-    });
-    pending = p;
-    p.catch(() => { if (pending === p) pending = null; });
+  let widget = null, token = null, running = false;
+  const waiters = [];
+  const give = (t) => { running = false; const w = waiters.shift(); if (w) w.done(t); else token = t; };
+  const fail = (e) => { running = false; token = null; for (const w of waiters.splice(0)) w.done(null, e); };
+  const start = () => {
+    running = true;
     Promise.resolve().then(load).then(() => {
-      if (widget === null) widget = render({ token: (t) => settle?.(t), error: () => settle?.(null, new Error("turnstile")), expired: () => { if (pending === p) pending = null; } });
+      if (widget === null) widget = render({ token: give, error: () => fail(new Error("turnstile")), expired: () => { token = null; } });
       else reset(widget);
-    }).catch((e) => settle?.(null, e));
-    return p;
+    }).catch(fail);
   };
   return {
-    warm() { if (!pending) fresh().catch(() => {}); },
-    take() { const p = pending ?? fresh(); pending = null; return p; },
+    warm() { if (!token && !running) start(); },
+    take() {
+      if (token) { const t = token; token = null; return Promise.resolve(t); }
+      return new Promise((resolve, reject) => {
+        const w = { done: (t, e) => { timers.clearTimeout(timer); if (e) reject(e); else resolve(t); } };
+        const timer = timers.setTimeout(() => { waiters.splice(waiters.indexOf(w), 1); running = false; reject(new Error("turnstile timeout")); }, timeoutMs);
+        waiters.push(w);
+        if (!running) start();
+      });
+    },
   };
 }
 
@@ -110,7 +136,7 @@ function turnstileFor(doc, win, slot, siteKey) {
   };
   return tokenSource({
     load,
-    render: (on) => { slot.hidden = false; return win.turnstile.render(slot, { sitekey: siteKey, callback: (t) => { slot.hidden = true; on.token(t); }, "error-callback": on.error, "expired-callback": on.expired }); },
+    render: (on) => { slot.hidden = false; return win.turnstile.render(slot, { sitekey: siteKey, callback: (t) => { slot.hidden = true; on.token(t); }, "error-callback": on.error, "expired-callback": on.expired, "refresh-expired": "auto" }); },
     reset: (id) => { slot.hidden = false; win.turnstile.reset(id); },
   });
 }
@@ -191,10 +217,12 @@ export function guestChat(doc, win, form, box, settings, client = null) {
   // The last question goes with the person to the app, as today's draft does.
   for (const a of doc.querySelectorAll("[data-carry]")) a.addEventListener("click", () => { const p = packDraft(last); if (p) win.name = p; });
   doc.querySelector("[data-limit-close]")?.addEventListener("click", () => dialog.close());
-  // The check runs while the visitor types, so the first answer does not wait for it.
+  // The check starts when the page has loaded, and the guest when the visitor begins to type, so the first answer
+  // waits only for the model.
   const warm = () => { if (client.needsCheck) client.turnstile?.warm?.(); };
+  warm();
   box.addEventListener("focus", warm);
-  box.addEventListener("input", warm);
+  box.addEventListener("input", () => { if (box.value.trim()) client.prepare?.(); });
   for (const t of client.turns) line(t.role, t.content);
   if (client.turns.length) { thread.hidden = false; view?.classList.add("talking"); }
   return async () => {

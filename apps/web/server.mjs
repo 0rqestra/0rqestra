@@ -162,6 +162,8 @@ async function forward(req, res) {
       return;
     }
     if (cookieSession && isLogout(rest)) out["set-cookie"] = clearCookie(secure);
+    // Guest chat: how long the backend took as seen from this server (the function's own steps are in x-orqestra-timing).
+    if (guest) out["server-timing"] = `backend;dur=${Date.now() - started}`;
     res.writeHead(upstream.status, out);
     if (process.env.ORQESTRA_WEB_LOG) {
       console.log(`${req.method} ${req.url.split("?")[0]} ${upstream.status} ${Date.now() - started}ms`);

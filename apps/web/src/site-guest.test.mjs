@@ -144,7 +144,7 @@ function fakeDocument() {
     const e = { tag, children: [], textContent: "", value: "", hidden: false, open: false, attrs: {}, parent: null,
       classList: { add() {}, remove() {} }, setAttribute(k, v) { e.attrs[k] = v; }, removeAttribute(k) { delete e.attrs[k]; },
       append(...c) { for (const x of c) { x.parent = e; e.children.push(x); } }, remove() { if (e.parent) e.parent.children = e.parent.children.filter((x) => x !== e); },
-      addEventListener(t, f) { (listeners[t] ??= []).push(f); }, click() { for (const f of listeners.click ?? []) f(); },
+      addEventListener(t, f) { (listeners[t] ??= []).push(f); }, click() { for (const f of listeners.click ?? []) f(); }, fire(t) { for (const f of listeners[t] ?? []) f(); },
       focus() {}, closest() { return null }, scrollIntoView() {}, showModal() { e.open = true; }, close() { e.open = false; } };
     return e;
   };
@@ -152,3 +152,78 @@ function fakeDocument() {
   const map = { "[data-thread]": doc.thread, "[data-limit]": doc.dialog, "[data-limit-title]": doc.title, "[data-limit-text]": doc.text, "[data-limit-close]": doc.close };
   return Object.assign(doc, { querySelector: (q) => map[q] ?? null, querySelectorAll: () => [], createElement: el });
 }
+
+describe("the first answer waits only for the model", () => {
+  it("starts the guest while the visitor types, and the first message then only chats", async () => {
+    const s = server([[200, { guest: GUEST, messages_left: 3 }], [200, { reply: "4", messages_left: 2 }]]);
+    const c = guestClient({ fetch: s.fetch, turnstile: async () => "t", storage: memory() });
+    c.prepare();
+    c.prepare();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(s.sent.map((r) => r.body.action)).toEqual(["start"]);
+    expect(await c.send("2+2?")).toEqual({ reply: "4", last: false });
+    expect(s.sent.map((r) => r.body.action)).toEqual(["start", "chat"]);
+  });
+
+  it("a start that fails while typing shows nothing and is made again on Enter", async () => {
+    const s = server([[503, { error: "guest_busy" }], [200, { guest: GUEST, messages_left: 3 }], [200, { reply: "ok", messages_left: 2 }]]);
+    const c = guestClient({ fetch: s.fetch, turnstile: async () => "t", storage: memory() });
+    c.prepare();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(await c.send("hi")).toEqual({ reply: "ok", last: false });
+    expect(s.sent.map((r) => r.body.action)).toEqual(["start", "start", "chat"]);
+  });
+
+  it("Enter before the start is done waits for it: one guest per tab, however the visitor types and sends", async () => {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const sent = [];
+    const fetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      sent.push(body.action);
+      if (body.action === "start") { await gate; return new Response(JSON.stringify({ guest: GUEST, messages_left: 3 }), { status: 200 }); }
+      return new Response(JSON.stringify({ reply: "ok", messages_left: 2 }), { status: 200 });
+    };
+    let tokens = 0;
+    const c = guestClient({ fetch, turnstile: async () => { tokens += 1; return "t"; }, storage: memory() });
+    c.prepare();
+    const first = c.send("hi");
+    c.prepare();
+    await new Promise((r) => setTimeout(r, 0));
+    release();
+    expect(await first).toEqual({ reply: "ok", last: false });
+    c.prepare();
+    expect(await c.send("again")).toEqual({ reply: "ok", last: false });
+    expect(sent).toEqual(["start", "chat", "chat"]);
+    expect(tokens).toBe(1);
+  });
+
+  it("the page fetches a Turnstile token on load but starts no guest until the visitor types", async () => {
+    const doc = fakeDocument();
+    const s = server([[200, { guest: GUEST, messages_left: 3 }]]);
+    let warmed = 0;
+    const turnstile = Object.assign(async () => "t", { warm: () => { warmed += 1; } });
+    const client = guestClient({ fetch: s.fetch, turnstile, storage: memory() });
+    const box = doc.el("textarea");
+    guestChat(doc, { matchMedia: () => ({ matches: true }) }, doc.el("form"), box, { siteKey: "k" }, client);
+    expect(warmed).toBe(1);
+    expect(s.sent).toEqual([]);
+    box.value = "H";
+    box.fire("input");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(s.sent.map((r) => r.body.action)).toEqual(["start"]);
+  });
+
+  it("keeps a token that came before it was asked for, and drops one that expired", async () => {
+    let on = null;
+    const calls = [];
+    const src = tokenSource({ load: async () => {}, render: (cb) => { calls.push("render"); on = cb; return "w"; }, reset: () => calls.push("reset"), timeoutMs: 50 });
+    src.warm();
+    await new Promise((r) => setTimeout(r, 0));
+    on.token("old");
+    on.expired();
+    on.token("refreshed");
+    expect(await src.take()).toBe("refreshed");
+    expect(calls).toEqual(["render"]);
+  });
+});

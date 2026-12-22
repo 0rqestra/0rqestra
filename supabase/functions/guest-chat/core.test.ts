@@ -9,7 +9,10 @@ type Call = { url: string; body: string };
 function fake(opts: { turnstile?: Record<string, unknown>; models?: (number | Record<string, unknown>)[]; reserve?: Record<string, unknown>; start?: Record<string, unknown> } = {}) {
   const calls: Call[] = [], rpcs: [string, Record<string, unknown>][] = [];
   const models = [...(opts.models ?? [{ choices: [{ message: { content: "4" } }], usage: { prompt_tokens: 90, completion_tokens: 3 } }])];
+  let clock = 0;
   const deps: Deps = {
+    // Each step takes 100 ms on this clock, so the timing is exact.
+    now: () => (clock += 100),
     fetch: (async (url: string, init?: RequestInit) => {
       calls.push({ url: String(url), body: String(init?.body ?? "") });
       if (String(url).includes("turnstile")) return Response.json(opts.turnstile ?? { success: true, hostname: "orqestra.se" });
@@ -39,15 +42,15 @@ describe("guest chat", () => {
 
   it("starts a guest only after Turnstile passes for our own site", async () => {
     const ok = fake();
-    expect(await handleGuest(config, { action: "start", turnstile: "t" }, ok.deps)).toEqual({ status: 200, body: { guest: GUEST, messages_left: 3 } });
+    expect(await handleGuest(config, { action: "start", turnstile: "t" }, ok.deps)).toEqual({ status: 200, body: { guest: GUEST, messages_left: 3 }, timing: { verify: 100, db: 100 } });
     expect(ok.calls[0].body).toContain("secret=synthetic-secret");
     for (const turnstile of [{ success: false, hostname: "orqestra.se" }, { success: true, hostname: "evil.example" }]) {
       const f = fake({ turnstile });
-      expect(await handleGuest(config, { action: "start", turnstile: "t" }, f.deps)).toEqual({ status: 403, body: { error: "guest_check_failed" } });
+      expect(await handleGuest(config, { action: "start", turnstile: "t" }, f.deps)).toEqual({ status: 403, body: { error: "guest_check_failed" }, timing: { verify: 100 } });
       expect(f.rpcs).toEqual([]);
     }
     expect((await handleGuest(config, { action: "start" }, fake().deps)).status).toBe(403);
-    expect(await handleGuest(config, { action: "start", turnstile: "t" }, fake({ start: { ok: false, reason: "guest_closed" } }).deps)).toEqual({ status: 503, body: { error: "guest_closed" } });
+    expect(await handleGuest(config, { action: "start", turnstile: "t" }, fake({ start: { ok: false, reason: "guest_closed" } }).deps)).toEqual({ status: 503, body: { error: "guest_closed" }, timing: { verify: 100, db: 100 } });
   });
 
   it("answers with a free model only, capped, and settles what was used", async () => {
