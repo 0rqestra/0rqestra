@@ -1,13 +1,13 @@
 # Presentkoder: AI-krediter till personer vi känner (plan)
 
-**Status 22 december 2026:** förslag. Inget är byggt. Siffrorna nedan är förslag tills Philip har godkänt dem.
+**Status 22 december 2026:** planen och siffrorna är godkända av Philip. Inget är byggt.
 
 ## Vad Philip bad om
 
 De tre skaparna (Philip, Edwin och Kevin) ska kunna ge ut koder som ger till exempel 5 USD i AI-förbrukning på
 Orqestra till personer de känner.
 
-## Hur det fungerar för användaren (förslag)
+## Hur det fungerar för användaren (godkänt)
 
 1. **En administratör skapar en kod** i adminpanelen (`apps/web/admin/`). Hen väljer belopp, antal inlösningar (normalt 1),
    sista dag för inlösen och en anteckning, till exempel "till Kalle". Koden visas **en gång**, till exempel `ORQ-7K4M-Q2XP`,
@@ -28,12 +28,12 @@ Orqestra till personer de känner.
 
 **Problemet:** en presentkredit i `balance_micros` skulle försvinna vid nästa månadsskifte.
 
-## Förslag på lösning
+## Lösning (godkänd)
 
 - **Ett eget presentsaldo:** `billing_accounts.gift_micros`, som inte nollställs vid månadsskiftet.
 - **Ordning:** gatewayen drar först från månadssaldot och sedan från presentsaldot, så att gåvan räcker så länge som
   möjligt. Det gäller både reservationen när ett anrop startar och avräkningen efteråt, och båda måste vara exakta.
-- **Utgång (förslag):** presentkrediter gäller 90 dagar från inlösen. Det som är kvar efter det tas bort och loggas.
+- **Utgång:** presentkrediter gäller 90 dagar från inlösen. Det som är kvar efter det tas bort och loggas.
 - **Tabeller:** `private.gift_codes` (hash av koden, belopp, antal inlösningar kvar, sista dag, skapare, anteckning,
   tillbakadragen) och `private.gift_redemptions` (kod, användare, tid, belopp). Koden lagras bara som hash, aldrig i klartext.
 - **Funktioner:**
@@ -43,7 +43,7 @@ Orqestra till personer de känner.
   - `public.gift_code_redeem`: för inloggade användare.
   - Allt körs i databasen, så ingen ny Edge Function behövs.
 
-## Skydd mot kostnader och missbruk (förslag)
+## Skydd mot kostnader och missbruk (godkänt)
 
 | Skydd | Förslag |
 |---|---|
@@ -56,18 +56,18 @@ Orqestra till personer de känner.
 
 Taket för alla tillsammans kontrolleras när en kod **skapas**, så att en utgiven kod alltid går att lösa in.
 
-## Steg (förslag, en PR per steg)
+## Steg (en PR per steg)
 
-1. Den här planen, godkänd av Philip med siffror.
+1. Den här planen (godkänd).
 2. Migrering: presentsaldot, tabellerna och funktionerna, med SQL-tester mot lokal Postgres. Gäller bara Commercial och
    körs först efter Philips godkännande.
 3. Gatewayen drar från presentsaldot när månadssaldot är slut, med tester.
 4. Inlösen i appen och på webben (Settings → Billing och länken `/redeem`).
 5. Koderna i adminpanelen: skapa, lista och dra tillbaka.
 
-## Vad Philip bestämmer
+## Philips beslut (22 december)
 
-- Beloppen och taken i tabellen ovan.
-- Hur länge presentkrediten gäller (förslag 90 dagar).
-- Om Edwin och Kevin ska kunna skapa koder själva eller bara Philip. Förslag: alla tre som finns i `private.admins` (inte kontrollerat vilka som finns där i Commercial),
-  och varje kod loggas med skaparen.
+- Beloppen och taken i tabellen ovan gäller.
+- Presentkrediten gäller 90 dagar.
+- Alla tre skaparna kan skapa koder, om de finns i `private.admins` (inte kontrollerat vilka som finns där i Commercial).
+  Varje kod loggas med skaparen.
