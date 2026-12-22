@@ -47,8 +47,8 @@ export function migrationOrder(order) {
 }
 
 // Creates the database, the Supabase stand-in, every migration in order, and two teams.
-export async function createDatabase(db, beforeMigration) {
-  const psql = psqlRunner(db);
+export async function createDatabase(db, beforeMigration, runner = psqlRunner) {
+  const psql = runner(db);
   await psql(`drop database if exists ${db}`, "postgres");
   await psql(`create database ${db}`, "postgres");
   await psql(fs.readFileSync(path.join(here, "stub.sql"), "utf8"));

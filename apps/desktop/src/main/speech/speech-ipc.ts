@@ -6,12 +6,13 @@ import { ipcMain, type IpcMainInvokeEvent } from "electron";
 export interface Transcriber {
   transcriptionReady(): boolean;
   refresh(): Promise<void>;
-  transcribe(audio: Uint8Array, mimeType: string, opts?: { language?: string }): Promise<{ text: string } | { error: string; code: string }>;
+  transcribe(audio: Uint8Array, mimeType: string, opts?: { language?: string; requestId?: string }): Promise<{ text: string } | { error: string; code: string }>;
 }
 
 export const MAX_SPEECH_BYTES = 4 * 1024 * 1024;
 const MIME = /^audio\/[a-z0-9.+-]{1,40}(;\s*codecs=[a-z0-9.,+-]{1,40})?$/i;
 const LANGUAGE = /^[a-z]{2}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export async function speechStatus(ai: Transcriber | null): Promise<{ ready: boolean }> {
   if (!ai) return { ready: false };
@@ -19,7 +20,7 @@ export async function speechStatus(ai: Transcriber | null): Promise<{ ready: boo
   return { ready: ai.transcriptionReady() };
 }
 
-export async function transcribeSpeech(ai: Transcriber | null, request: unknown): Promise<{ text: string }> {
+export async function transcribeSpeech(ai: Transcriber | null, request: unknown): Promise<{ text: string } | { error: { message: string; retry: false } }> {
   if (!ai) throw new Error("Voice input needs Orqestra AI.");
   const r = (request ?? {}) as Record<string, unknown>;
   const audio = r.audio instanceof Uint8Array ? r.audio : null;
@@ -27,8 +28,12 @@ export async function transcribeSpeech(ai: Transcriber | null, request: unknown)
   if (!audio || !audio.length || !mimeType) throw new Error("The recording could not be read.");
   if (audio.length > MAX_SPEECH_BYTES) throw new Error("The recording is too long to turn into text.");
   const language = typeof r.language === "string" && LANGUAGE.test(r.language) ? r.language : undefined;
-  const result = await ai.transcribe(audio, mimeType, language ? { language } : {});
-  if ("error" in result) throw new Error(result.error);
+  if (typeof r.requestId !== "string" || !UUID.test(r.requestId)) throw new Error("The recording needs a valid request identity.");
+  const result = await ai.transcribe(audio, mimeType, { ...(language ? { language } : {}), requestId: r.requestId });
+  if ("error" in result) {
+    if (["transcribe_recovered", "transcribe_expired"].includes(result.code)) return { error: { message: result.error, retry: false } };
+    throw new Error(result.error);
+  }
   return { text: result.text };
 }
 
