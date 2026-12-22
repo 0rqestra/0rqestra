@@ -2584,7 +2584,8 @@ export class TeamsService {
     };
   }
 
-  // One cycle for a project: through its controller when it has one (never two at once).
+  // One cycle for a project, on the same engine as its automatic sync: WorkspaceSync runs one cycle at a
+  // time, so this waits for an automatic cycle already under way (never two at once).
   private async runSync(id: string, opts: { push?: boolean }): Promise<CycleReport> {
     const kept = this.syncs.get(id);
     const engine = kept?.sync ?? this.engine(id);
