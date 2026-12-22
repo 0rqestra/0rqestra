@@ -42,3 +42,10 @@ it("names every down service in the report, and checks only public https address
   expect(verdict({ status: [200], text: "x" }, 200, "y")).toMatch(/does not contain/);
   for (const t of TARGETS) expect(t.url).toMatch(/^https:\/\//);
 });
+
+it("passes staging only while it sends visitors to the Cloudflare Access sign-in", () => {
+  const staging = TARGETS.find((t) => t.name.startsWith("Staging")).expect;
+  expect(verdict(staging, 302, "", "https://damp-sunset-0f8a.cloudflareaccess.com/cdn-cgi/access/login/staging.orqestra.se?kid=x")).toBe("");
+  expect(verdict(staging, 200, "<html>")).toMatch(/may be open to everyone/);
+  expect(verdict(staging, 302, "", "https://evil.example/")).toMatch(/instead of the sign-in page/);
+});

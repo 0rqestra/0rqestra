@@ -340,8 +340,8 @@ några fynd.
 - **Hälsokontroll:** var femte minut på servern. DigitalOceans Monitoring larmar för CPU, minne och disk till Philips
   e-post. Ställ in larmen under Monitoring → Create Alert, gratis.
 - **Tillgänglighet utifrån:** arbetsflödet *Uptime* (`.github/workflows/uptime.yml`, `tools/uptime/check.mjs`) kontrollerar var
-  30:e minut att orqestra.se, app.orqestra.se och båda Live-servrarnas `/healthz` (rätt `environment`) svarar. Bara GET mot
-  publika adresser, inga nycklar. En misslyckad körning betyder att en tjänst är nere, och GitHub mejlar. Staging ingår inte än.
+  30:e minut att orqestra.se, app.orqestra.se och båda Live-servrarnas `/healthz` (rätt `environment`) svarar, och att staging fortfarande skickar besökare till Cloudflare Access-inloggningen. Bara GET mot
+  publika adresser, inga nycklar. En misslyckad körning betyder att en tjänst är nere, och GitHub mejlar.
 - **Avstängning:** se nedan, och [molnproduktion.md](molnproduktion.md), avsnitt 6.
 
   ```sql
