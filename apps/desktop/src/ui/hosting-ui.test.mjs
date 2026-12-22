@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HOST_LABEL, HOST_STATES, buildLogPanel, hostAddress, hostControls, hostLine, hostLogLines, runtimeLogPanel, shareChoices } from './hosting-ui.mjs';
+import { HOST_LABEL, HOST_STATES, buildLogPanel, hostAddress, hostControls, hostLine, hostLogLines, runtimeLogPanel, shareChoices, sourceNote } from './hosting-ui.mjs';
 
 const status = (state, extra = {}) => ({ state, version: null, url: null, owned: true, pending: null, lastError: null, versions: [], ...extra });
 const URL = 'https://padel-12345678.sites.test/';
@@ -156,5 +156,59 @@ describe('files, logs and secrets in the hosting row', () => {
     expect(p.lines).toHaveLength(200);
     expect(p.lines.at(-1)).toBe('bell');
     expect(p.lines.at(-2)).toHaveLength(400);
+  });
+});
+
+describe('which files the running version was built from', () => {
+  const run = (workspaceVersion) => status('running', { version: 2, workspaceVersion });
+  const live = (head, sync = { pending: 0, conflicts: 0 }) => ({ head, sync });
+  const levels = (n) => n.map((x) => x.level);
+
+  it('says the running version is built from the current files when the versions are the same', () => {
+    const n = sourceNote(run(12), live(12));
+    expect(n).toEqual([{ level: 'ok', text: 'Built from the current files (workspace version 12).' }]);
+  });
+
+  it('warns, with both versions, when the files have moved on since the running version was built', () => {
+    const n = sourceNote(run(12), live(15));
+    expect(levels(n)).toEqual(['warn']);
+    expect(n[0].text).toMatch(/workspace version 12; the files are at 15 now\. Redeploy/);
+  });
+
+  it('says so, and does not claim anything, when this computer has read less than the deploy used', () => {
+    expect(sourceNote(run(15), live(12))).toEqual([{ level: 'info', text: 'Built from workspace version 15; this computer has read up to 12.' }]);
+  });
+
+  it('says only what it knows when the live view has not read anything yet, and nothing when it knows nothing', () => {
+    expect(sourceNote(run(12), live(null))).toEqual([{ level: 'info', text: 'Built from workspace version 12.' }]);
+    expect(sourceNote(run(null), live(12))).toEqual([]);
+    expect(sourceNote(run(12), null)).toEqual([]);
+    expect(sourceNote(run(12), undefined)).toEqual([]);
+  });
+
+  it('warns that changes made on this computer are not in the workspace, so a deploy leaves them out, also before anything is deployed', () => {
+    const one = sourceNote(status('not_deployed'), live(3, { pending: 1, conflicts: 0 }));
+    expect(one).toEqual([{ level: 'warn', text: '1 change on this computer is not in the workspace yet. A deploy will not include it.' }]);
+    const many = sourceNote(run(3), live(3, { pending: 4, conflicts: 0 }));
+    expect(many[0]).toEqual({ level: 'warn', text: '4 changes on this computer are not in the workspace yet. A deploy will not include them.' });
+    expect(levels(many)).toEqual(['warn', 'ok']);
+  });
+
+  it('warns about files changed on both sides, and that a deploy uses the workspace version of them', () => {
+    const n = sourceNote(run(3), live(3, { pending: 0, conflicts: 2 }));
+    expect(n[0].text).toBe("2 files were changed on both sides and are waiting for a choice. A deploy uses the workspace's version.");
+    expect(sourceNote(run(3), live(3, { pending: 0, conflicts: 1 }))[0].text).toMatch(/^1 file was changed on both sides and is waiting/);
+  });
+
+  it('does not take anything but whole numbers from what it is given', () => {
+    for (const bad of [-1, 1.5, NaN, Infinity, '12', {}, [], true]) {
+      expect(sourceNote(run(bad), live(12))).toEqual([]);
+      expect(sourceNote(run(12), live(bad))).toEqual([{ level: 'info', text: 'Built from workspace version 12.' }]);
+      expect(sourceNote(status('not_deployed'), live(1, { pending: bad, conflicts: bad }))).toEqual([]);
+    }
+  });
+
+  it('says nothing about a built version for a project that is not running or stopped', () => {
+    for (const s of ['not_deployed', 'queued', 'building', 'starting', 'failed']) expect(sourceNote(status(s, { workspaceVersion: 5 }), live(5)), s).toEqual([]);
   });
 });

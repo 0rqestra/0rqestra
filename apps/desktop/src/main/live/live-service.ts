@@ -37,7 +37,11 @@ export interface LiveContext {
   nameOf: (userId: string | null) => string | null;
   // Short lines from the work log (agent.activity titles): never conversations.
   workLines: () => { text: string; at: number }[];
+  // How this computer's copy stands against the workspace: changes made here and not yet sent, and files changed on both sides (null: no engine runs for it).
+  syncState?: () => LiveSync | null;
 }
+
+export interface LiveSync { phase: string; pending: number; conflicts: number; readOnly: boolean; lastSyncAt: number | null }
 
 export interface LiveServiceDeps {
   context: (sharedProjectId: string) => LiveContext;
@@ -70,6 +74,8 @@ export interface LiveView {
   bridge: { active: boolean; hasFolder: boolean; copied: number; clashes: string[]; withheld: { path: string; why: string; text: string }[] };
   activity: { text: string; at: number }[];
   canPublish: boolean;
+  // Changes made on this computer that are not in the workspace yet, and files changed on both sides. A deploy reads the workspace, so it does not carry these.
+  sync: LiveSync | null;
 }
 
 export const MIN_EVAL_MS = 15_000;
@@ -228,6 +234,7 @@ export class LiveService {
       tree: r.feed.tree(), hidden: r.feed.hiddenCount(), head: r.feed.head(), notes: r.noteList, counts,
       bridge: { active: r.outbox !== null, hasFolder: r.ctx.workDir !== null, copied: r.bridge?.copied.length ?? 0, clashes: r.bridge?.clashes ?? [], withheld: held.map((h) => ({ path: h.path, why: h.why, text: WITHHELD_TEXT[h.why] })) },
       activity, canPublish: r.ctx.isBuilder && r.ctx.workDir !== null,
+      sync: r.ctx.syncState?.() ?? null,
     };
   }
 

@@ -2577,6 +2577,10 @@ export class TeamsService {
       backend: this.backend(id), calls: this.managedCalls(), dir, mirrorFiles: path.join(dir, "files"),
       workDir: seed && !this.isMirror(seed) ? seed : null,
       nameOf: (u) => (u ? names.get(u) ?? null : null),
+      syncState: () => {
+        const st = this.syncs.get(id)?.status;
+        return st ? { phase: st.phase, pending: st.pending, conflicts: st.conflicts.length, readOnly: st.readOnly, lastSyncAt: st.lastSyncAt } : null;
+      },
       workLines: () => (this.workLog?.view(id).entries ?? []).filter((e) => e.kind === "agent.activity").slice(-5).map((e) => ({
         text: `${names.get(e.actor ?? "") ?? "A teammate"}: ${String(e.info.action ?? "").replace(/_/g, " ")} ${String(e.info.title ?? "")}`.trim().slice(0, 140),
         at: Date.parse(e.at) || 0,

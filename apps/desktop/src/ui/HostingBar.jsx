@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { HOST_ACCESS_LABEL, HOST_BUSY, buildLogPanel, hostAddress, hostControls, hostLine, runtimeLogPanel, shareChoices } from './hosting-ui.mjs';
+import { HOST_ACCESS_LABEL, HOST_BUSY, buildLogPanel, hostAddress, hostControls, hostLine, runtimeLogPanel, shareChoices, sourceNote } from './hosting-ui.mjs';
 import { askConfirm } from './Confirm.jsx';
 
 // A project that Orqestra hosts (main/hosting): one row under the preview's header with its state, its address and the controls
@@ -31,6 +31,8 @@ export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = t
   const [minutes, setMinutes] = useState(1440);
   const [where, setWhere] = useState(() => (typeof localStorage !== 'undefined' && localStorage.getItem(where_key(projectId))) === 'local' ? 'local' : 'remote');
   const latest = useRef(null);
+  // This computer's live view of the shared project (what it has read of the workspace, and what is not sent yet): read from memory, never from the server.
+  const [files, setFiles] = useState(null);
   const say = (text) => (notify ? notify(text) : undefined);
 
   const load = useCallback(async () => {
@@ -39,10 +41,15 @@ export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = t
       latest.current = v;
       setView(v);
       setError('');
+      const liveApi = shared ? window.orqestra?.teams?.live : null;
+      if (liveApi) {
+        // Not having it is no reason to hide the row: the line about the files is simply not shown.
+        try { setFiles(await liveApi.view(shared.sharedProjectId, false)); } catch { setFiles(null); }
+      }
     } catch (e) {
       setError(message(e));
     }
-  }, [api, projectId]);
+  }, [api, projectId, shared?.sharedProjectId]);
 
   // Looks every few seconds while something is going on, and every now and then otherwise.
   useEffect(() => {
@@ -58,7 +65,9 @@ export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = t
     api.available().then((a) => { if (live) { setOk(Boolean(a)); if (a) tick(); } }, () => {});
     // A change in the shared project (a member deployed, the worker reported a new state) shows at once, not at the next look.
     const off = api.onChanged?.((m) => { if (live && (!shared || m?.sharedProjectId === shared.sharedProjectId)) void load(); });
-    return () => { live = false; clearTimeout(timer); off?.(); };
+    // The project's live view moved (a member's change arrived, or this computer sent its own): the line about the files is read again.
+    const offLive = shared ? window.orqestra?.teams?.live?.onEvent?.((e) => { if (live && e?.id === shared.sharedProjectId) void load(); }) : null;
+    return () => { live = false; clearTimeout(timer); off?.(); offLive?.(); };
   }, [api, projectId, shared?.sharedProjectId, load]);
 
   // The log of the open panel: read now, and again while it is open (the running application's every few seconds, a build's while it is being made).
@@ -154,6 +163,7 @@ export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = t
     <div className="hosting-row">
       <span className={`status-dot ${view?.state === 'running' ? 'status-dot-live' : ''}`} />
       <strong>{view ? hostLine(view) : 'Hosting…'}</strong>
+      {(shared && view ? sourceNote(view, files) : []).map((n, i) => <span key={i} className={`hosting-note hosting-source hosting-source-${n.level}`} role={n.level === 'warn' ? 'status' : undefined}>{n.text}</span>)}
       {waiting && <span className="hosting-note">{view.pending.status === 'queued' ? 'Waiting for the hosting worker' : `${view.pending.action} in progress`}</span>}
       {address && where === 'remote' && <code title={address}>{address.replace(/^https:\/\//, '').replace(/\/$/, '')}</code>}
       <span className="hosting-spacer" />

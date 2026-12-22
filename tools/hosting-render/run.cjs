@@ -1,5 +1,5 @@
 /* eslint-disable no-undef, @typescript-eslint/no-require-imports -- a plain CommonJS script (Playwright is loaded from where it is installed), and the functions given to page.evaluate run in the browser, where window and document exist */
-// See build.mjs. Scenarios: an editor of a shared app (running), a viewer, a failed deploy, nothing deployed, and a log that cannot be read.
+// See build.mjs. Scenarios: an editor of a shared app (running), a viewer, a failed deploy, nothing deployed, a log that cannot be read, and the files the running version was built from (current, moved on, unsent changes).
 const { chromium } = require('playwright');
 const fs = require('fs');
 const S = require('path').resolve(process.argv[2] || '.');
@@ -12,6 +12,8 @@ const scenarios = {
   'viewer-running': { canEdit: false, view: base, logs: {} },
   'failed': { canEdit: true, view: { ...base, state: 'failed', version: null, url: null, versions: [1], lastError: 'npm run build failed (exit 1).' }, logs: { build: [{ attempt: 3, ok: false, at: 'x', lines: ['$ npm run build', 'the build is broken on purpose'] }, { attempt: 2, ok: true, at: 'x', lines: ['built in 2s'] }], runtime: [] } },
   'not-deployed': { canEdit: true, view: { ...base, state: 'not_deployed', version: null, url: null, versions: [] }, logs: { build: [], runtime: [] } },
+  'built-current': { canEdit: true, view: { ...base, workspaceVersion: 12 }, logs: {}, live: { head: 12, sync: { pending: 0, conflicts: 0 } } },
+  'built-old': { canEdit: true, view: { ...base, workspaceVersion: 12 }, logs: {}, live: { head: 15, sync: { pending: 2, conflicts: 1 } } },
   'logs-error': { canEdit: true, view: base, logsError: 'Hosting could not do that. Try again in a moment.', logs: {} },
 };
 (async () => {
@@ -36,12 +38,13 @@ const scenarios = {
         secrets: async () => [{ name: 'STRIPE_KEY', version: 1, updatedAt: null }], setSecret: async (...a) => { rec('setSecret', a[1]); return { name: a[1], version: 1 }; }, deleteSecret: async () => true,
         open: async () => rec('open'), link: async () => ({ url: 'x', minutes: 60 }), access: async () => 1, revoke: async () => 0,
       } };
+      window.orqestra.teams = { live: { view: async (id, refresh) => { rec('liveView', id, refresh); if (!sc.live) throw new Error('not a Cloud project'); return sc.live; }, onEvent: () => () => {} } };
       const Icon = ({ name }) => React.createElement('span', null, name);
       createRoot(document.getElementById('root')).render(React.createElement(HostingBar, { projectId: PROJECT, Icon, notify: () => {}, shared: NODE, canEdit: sc.canEdit, onOpenFiles: () => rec('openFiles') }));
     }, { sc, NODE, PROJECT });
     await page.waitForSelector('.hosting-bar .hosting-row strong:not(:has-text("Hosting…"))', { timeout: 5000 });
     const buttons = async () => (await page.$$eval('.hosting-bar .hosting-row button', (b) => b.map((x) => x.textContent.trim()))).filter(Boolean);
-    const r = { buttons: await buttons() };
+    const r = { buttons: await buttons(), notes: await page.$$eval('.hosting-source', (n) => n.map((x) => `${x.className.match(/hosting-source-(\w+)/)[1]}: ${x.textContent}`)) };
     const calls = () => page.evaluate(() => window.__calls);
     const clickText = (t) => page.locator('.hosting-bar button', { hasText: t }).first().click();
     const panelText = async () => (await page.locator('.hosting-logs').first().innerText().catch(() => null));

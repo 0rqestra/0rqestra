@@ -1373,6 +1373,8 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .hosting-row strong{color:var(--shell-text);font-weight:600}
 .hosting-row code{font-size:12px;color:var(--shell-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px}
 .hosting-spacer{flex:1}
+.hosting-source-warn{color:var(--warning,#d9a441)}
+.hosting-source-ok{color:var(--shell-muted)}
 .hosting-note{font-size:12px;color:var(--shell-muted)}
 .hosting-error{color:var(--shell-danger,#c0392b)}
 .hosting-log{margin:0;max-height:160px;overflow:auto;padding:8px;border:1px solid var(--shell-line);border-radius:8px;font-size:11.5px;white-space:pre-wrap}
