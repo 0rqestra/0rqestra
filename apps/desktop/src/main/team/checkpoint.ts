@@ -13,6 +13,11 @@ export type CheckpointStep = "started" | "delivered" | "reviewed" | "switching";
 export interface AgentSwitch { fromId: string; fromName: string; toId: string; toName: string; reason: string; at: string }
 
 export interface TaskCheckpoint {
+  pendingReview?: {
+    kinds: import("./assignment").Capability[];
+    versions: [string, string | null][];
+    checks: string[];
+  } | null;
   taskId: string;
   title: string;
   role: string;

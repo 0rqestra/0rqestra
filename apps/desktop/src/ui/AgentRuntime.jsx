@@ -1,3 +1,4 @@
+import { routeLabel } from './live-chat.mjs';
 // What an agent runs on, in the agent editor: the tool (Claude Code or Codex, or none yet), its model and
 // effort, and a button that sends one short real request to try the choice.
 import React, { useEffect, useRef, useState } from 'react';
@@ -18,13 +19,13 @@ export function AgentRunsOn({ run, onChange, tools, canAuto = false, problem = n
         <select value={run.provider} onChange={(e) => {
           if (e.target.value === 'auto') { onChange({ provider: 'auto', model: 'auto', effort: null }); return; }
           const next = tools.find((t) => t.provider === e.target.value);
-          const first = next?.models.find((m) => m.isDefault) || next?.models[0];
+          const first = next?.models.find(m => m.isDefault && !m.exhausted) || next?.models.find(m => !m.exhausted);
           onChange({ provider: e.target.value, model: first ? first.id : null, effort: null });
         }}>
           <option value="none">No tool yet (cannot work)</option>
           {unavailable && <option value={run.provider}>{savedName || 'Saved AI'} · needs reconfiguring</option>}
-          {canAuto && tools.length > 0 && <option value="auto">Auto (0rqestra picks the tool and level)</option>}
-          {tools.map((t) => <option key={t.provider} value={t.provider}>{t.name}{t.billing === 'api' ? ' · API key, billed per use' : t.billing === 'local' ? ' · your own model' : t.billing === 'orqestra' ? ' · from your Orqestra credits' : ''}</option>)}
+          {canAuto && tools.length > 0 && <option value="auto">Auto (Orqestra picks the tool and level)</option>}
+          {tools.map((t) => <option key={t.provider} disabled={Boolean(t.exhausted || t.meteredDisabled)} value={t.provider}>{t.name} · {routeLabel(t)}</option>)}
         </select>
         {problem && <small className="tone-warn" role="status">{problem}</small>}
         {roles && <small>Can do: {roles.map((r) => ROLE_WORDS[r]).filter(Boolean).join(', ')}.</small>}
@@ -35,7 +36,7 @@ export function AgentRunsOn({ run, onChange, tools, canAuto = false, problem = n
           <label>Model
             <select value={run.model ?? ''} onChange={(e) => set({ model: e.target.value, effort: null })}>
               {status.connection && run.model && run.model !== 'auto' && !model && <option value={run.model}>{run.model} · not available</option>}
-              {status.models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+              {status.models.map((m) => <option key={m.id} disabled={Boolean(m.exhausted)} value={m.id}>{m.label}{m.exhausted && " · " + routeLabel(status,m.id)}</option>)}
             </select>
           </label>
           <label>Effort

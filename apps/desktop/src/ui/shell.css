@@ -152,8 +152,6 @@ html,body,.application>.titlebar,.workspace,.main-area{background:var(--shell-bg
 .chats-menu-line { height: 1px; margin: 4px 6px; background: var(--shell-line, rgba(127, 127, 127, 0.25)); }
 .project-notices { padding: 0 28px; }
 .project-home-shared { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; margin: 14px 0; padding: 12px 14px; border: 1px solid rgba(127, 127, 127, 0.35); border-radius: 12px; font-size: 14px; }
-.nav-shared-note { display: flex; gap: 8px; align-items: flex-start; margin: 6px 12px; padding: 8px 10px; border: 1px solid rgba(127, 127, 127, 0.35); border-radius: 10px; background: none; color: inherit; font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
-.nav-shared-note:hover { background: rgba(127, 127, 127, 0.12); }
 
 /* In-app folder menu (instead of the system's file explorer) */
 .folder-menu { display: inline-flex; position: relative; }
@@ -214,3 +212,21 @@ html,body,.application>.titlebar,.workspace,.main-area{background:var(--shell-bg
 .settings-row input[type=checkbox][role=switch]:focus-visible{outline:2px solid light-dark(#333,#ddd);outline-offset:2px}
 .settings-row input[type=checkbox][role=switch]:disabled{opacity:.55;cursor:not-allowed}
 @media (prefers-reduced-motion:reduce){.settings-row input[type=checkbox][role=switch],.settings-row input[type=checkbox][role=switch]::before{transition:none}}
+/* Settings → AI: the model list, grouped by company, with a switch per model. */
+.settings-lead{margin:0 0 6px}
+.ai-model-group{margin-top:10px}
+.ai-model-family{padding:12px 0 8px}
+.ai-model-name{display:flex!important;flex-direction:row!important;align-items:center;gap:10px!important}
+.ai-model-name>span:last-child{display:flex;flex-direction:column;gap:2px}
+.ai-model-logo{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:8px;background:var(--shell-hover);flex:none}
+.ai-model-row{padding:9px 0 9px 38px}
+.ai-model-row strong{font-weight:500}
+.settings-row input[type=checkbox][role=switch]:disabled{opacity:.5;cursor:not-allowed}
+.settings-empty{padding:18px;border:1px dashed var(--shell-line);border-radius:12px;margin-top:12px}
+.settings-empty p{margin:0 0 12px;font-size:12.5px;color:var(--shell-muted)}
+.settings-link{appearance:none;border:0;background:none;padding:0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer}
+/* The "more" (three dots) help toggle (HelpToggle.jsx): a quiet icon button next to a section title; its text sits under the title. */
+.help-toggle{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:6px;background:none;color:var(--shell-muted)}
+.help-toggle:hover,.help-toggle[aria-expanded="true"]{background:var(--shell-hover);color:var(--shell-text)}
+.help-text{display:flex;flex-direction:column;gap:6px}
+.help-text[hidden]{display:none}

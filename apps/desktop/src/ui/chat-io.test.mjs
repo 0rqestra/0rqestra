@@ -19,7 +19,7 @@ const gptExport = JSON.stringify([{ title: 'Matteprov', update_time: 1790000000,
 } }]);
 
 describe('Exporting a chat', () => {
-  it('writes readable Markdown that 0rqestra reads back exactly', () => {
+  it('writes readable Markdown that Orqestra reads back exactly', () => {
     const messages = exportMessages([
       { kind: 'user', text: 'Förklara fotosyntes', attachments: [{ name: 'bild.png' }] },
       { kind: 'assistant', status: 'done', text: '## Fotosyntes\n\nVäxter gör **socker**.\n\n## You\nnot a turn', providerName: 'Claude Code', model: 'sonnet' },

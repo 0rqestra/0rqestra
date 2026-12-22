@@ -1,6 +1,16 @@
+import { buildInviteLink } from "./invite-link";
+import { authorizeUrl, challengeOf, isOAuthProvider, newVerifier, OAUTH_TTL_MS, type OAuthProvider, type OAuthReturn, type OAuthWiring } from "./oauth";
 import { publicMemberTree } from "./multiplayer/public-member-tree";
 import crypto from "node:crypto";
 import type { BackupInfo, HistoryEntry } from "../workspace/workspace-sync";
+import { CloudTransport } from "../share/cloud-transport";
+import { GitHubTransport, type GithubShareContext } from "../share/github-transport";
+import type { ShareTransport } from "../share/transport";
+import { parseShare, type ShareEntry } from "../share/share-entries";
+import { IncomingPauseStore, holdBack, incomingView, type IncomingView } from "../share/incoming-pause";
+import { emptyGate, shareGate, type ShareGate } from "../share/share-gate";
+import type { Announcement } from "../share/share-service";
+import { areaBriefText, areaErrorText, AreasClient, type AreaInput, deriveDots, parseArea, type AreaDots, type AreaRecord, type NotesPatch } from "./areas";
 import { parseView as parseSharedTaskView, sharedTasksText, type SharedTaskView } from "./shared-tasks";
 import fs from "node:fs";
 import path from "node:path";
@@ -14,8 +24,9 @@ import type { MyStatus } from "./friend-status";
 import { teamNowText } from "./team-now";
 import { pathsOverlap } from "./reservations";
 import { checkEndpoint, RemoteMirror, RemoteWorkspaceClient, type SyncBackend, type SyncReport } from "../workspace/remote-workspace";
+import type { LiveContext } from "../live/live-service";
 import { WorkspaceSync, WorkspaceSyncController, type CycleReport, type SyncStatus } from "../workspace/workspace-sync";
-import { WorkLogReader, type WorkKind, type WorkLogView } from "./work-log";
+import { WorkLogReader, WorkNotStored, type WorkKind, type WorkLogView } from "./work-log";
 import { cleanupOrphans, ManagedWorkspaceClient, type ManagedCalls, type ManagedUsage } from "../workspace/managed-workspace";
 import { JoinStore, joinView, needsGithub, type JoinRecord, type JoinView } from "./project-join";
 import { prepareCheckout, updateFromOrigin, type CloneProgress, type GitSpawner, type SyncResult } from "./shared-checkout";
@@ -30,14 +41,34 @@ const LOCAL_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 // Lower case letters, digits and _, 3 to 24 characters, not starting with _ (the database checks the same).
 export const USERNAME = /^[a-z0-9][a-z0-9_]{2,23}$/;
-const SERVER_DOWN = "Can't reach the 0rqestra server. Check your internet connection and try again. Local projects keep working without it.";
+const SERVER_DOWN = "Can't reach the Orqestra server. Check your internet connection and try again. Local projects keep working without it.";
 const REFRESH_MARGIN_MS = 60_000;
 const SELECTION_TTL_MS = 30 * 60_000;
 
 export type TeamsStatus = "unconfigured" | "signed_out" | "code_sent" | "signed_in";
-// The 0rqestra account flow: create an account, or sign in to an existing one (never creates one).
-export type CodeMode = "register" | "sign_in";
+// The email code being waited for: confirming a new account ("register"), the second step of a
+// sign-in ("sign_in", after the password, or alone), or a password reset ("recovery").
+export type CodeMode = "register" | "sign_in" | "recovery";
 export const RESEND_COOLDOWN_MS = 60_000;
+// Supabase stores passwords with bcrypt, which reads at most 72 bytes.
+export const MIN_PASSWORD = 8;
+const MAX_PASSWORD_BYTES = 72;
+
+// Why a new password cannot be used, or null. The window checks the same rule (account-ui.mjs);
+// Supabase may ask for more (its own minimum length or character rules), and then says so.
+export function passwordProblem(password: unknown, confirm: unknown): string | null {
+  if (typeof password !== "string" || password.length < MIN_PASSWORD) return `Use at least ${MIN_PASSWORD} characters.`;
+  if (Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES) return `Use at most ${MAX_PASSWORD_BYTES} characters.`;
+  if (!password.trim()) return "A password cannot be only spaces.";
+  if (password !== confirm) return "The passwords do not match.";
+  return null;
+}
+
+// A refused refresh: Supabase no longer knows the refresh token or its session. Other answers
+// (rate limits, timeouts, server errors) leave the session as it is.
+const ENDED_CODES = new Set(["refresh_token_not_found", "refresh_token_already_used", "session_not_found", "session_expired", "user_not_found", "user_banned", "bad_jwt"]);
+const sessionRefused = (error: unknown) =>
+  error instanceof SupabaseError && (ENDED_CODES.has(error.code) || ((error.status === 400 || error.status === 401 || error.status === 403) && error.code !== "over_request_rate_limit"));
 
 // Teammates are shown by username; their email addresses are never sent to other people.
 export interface MemberView { userId: string; name: string; role: "owner" | "member" | "viewer"; isYou: boolean }
@@ -55,7 +86,8 @@ export type FriendSendOutcome = "sent" | "already_pending" | "already_friends" |
 // An invitation to one shared project, sent to a friend (incoming: to me; outgoing: from me).
 export interface ProjectInviteView { id: string; projectId: string; teamId: string; projectName: string; repo: { owner: string; name: string } | null; userId: string; username: string; displayName: string | null; direction: "incoming" | "outgoing" }
 export interface TeamInviteView { id: string; teamId: string; teamName: string; userId: string; username: string; direction: "incoming" | "outgoing" }
-export interface InviteView { id: string; email: string; expiresAt: string; state: "pending" | "used" | "revoked" | "expired" }
+// kind "link": an invite link for one project (no email); uses of maxUses are used up.
+export interface InviteView { id: string; email: string | null; expiresAt: string; state: "pending" | "used" | "revoked" | "expired"; kind: "email" | "link"; projectId: string | null; uses: number; maxUses: number }
 export interface LinkView {
   localProjectId: string;
   path: string;
@@ -89,6 +121,14 @@ export interface WorkspaceUsageView {
 }
 export interface ProjectWorkspaceView { kind: "managed" | "remote"; endpoint: string | null; quotaBytes: number; retentionDays: number; status: "provisioning" | "ready" | "failed" | "disabled"; lastError: string | null; revoked: string[]; usage: WorkspaceUsageView | null }
 export interface SharedProjectView { id: string; name: string; repo: { owner: string; name: string; key: string } | null; branch: string; repoUrl: string | null; createdBy: string | null; link: LinkView | null; briefs: BriefView[]; reservations: ReservationView[]; registry?: RegistryView[]; workspace?: ProjectWorkspaceView | null; sharedTasks?: SharedTaskView | null;
+  // Areas: the named parts of the project, and the dots derived from runs, claims and reservations (areas.ts).
+  areas?: AreaRecord[]; areaDots?: AreaDots;
+  // How Share works for this person in this project (Cloud, or GitHub when there is no Cloud copy), or why it is off. Computed on this computer.
+  share?: { via: "cloud" | "github" | null; reason: string | null };
+  // "Pause incoming" on this computer; absent when it is off. Only this person's own view.
+  incoming?: IncomingView;
+  // Share: the "what changed" list (the 50 newest Shares, newest first), read like the areas.
+  shares?: ShareEntry[];
   // Phase 6: editors the owner authorized to configure the workspace, and whether you may configure it.
   workspaceAdmins?: string[]; canConfigureWorkspace?: boolean }
 // One message in a shared project's team chat. "summary": a Manager summary a member chose to share.
@@ -120,6 +160,10 @@ export interface CheckoutStateView {
 export interface TeamView { id: string; name: string; isOwner: boolean; members: MemberView[]; invites: InviteView[]; projects: SharedProjectView[] }
 
 export interface TeamsView {
+  // Only the acceptInvite response carries this target, never a later sync event.
+  joinedProjectId?: string;
+  // Areas: the area each local project's agents are focused on, on this computer only (lost when the app closes).
+  areaFocus?: Record<string, string>;
   status: TeamsStatus;
   userId: string | null;
   configProblem: string | null;
@@ -145,8 +189,14 @@ export interface TeamsView {
   resendAt: number;
   // Set when Supabase ended the session (expired or revoked): the user is asked to sign in again.
   sessionEnded: string | null;
-  // False when this computer cannot encrypt the session: it then ends when the app quits.
+  // False when this computer cannot encrypt the session: it then ends when the app quits (and
+  // "Keep me logged in" is not offered).
   rememberSession: boolean;
+  // Signed in with a password reset code: the account chooses its new password before going on.
+  needsPassword: boolean;
+  // Other accounts the person may sign in with (["google"] when set up), and why the last such sign-in did not finish.
+  signInWith: OAuthProvider[];
+  oauthProblem: string | null;
   teams: TeamView[];
   // Set when the last load failed (for example offline); the previous teams are kept.
   loadProblem: string | null;
@@ -172,6 +222,8 @@ export interface TeamsView {
   sync: Record<string, SyncStatus>;
   // The team's work log per shared project (phase 4): recent activity, task progress, reviews, versions.
   workLog: Record<string, WorkLogView>;
+  // Critical work log entries this computer had to give up (outbox memory guard), per shared project. Normally empty.
+  workLogLost?: Record<string, number>;
   // Opening (cloning) and updating this computer's copy, per shared project.
   checkouts: Record<string, CheckoutStateView>;
   // Automatic project joins (Accept & Join Project) in progress, waiting for a sign-in, failed, or
@@ -190,7 +242,7 @@ export interface CheckoutSelection {
   needsRemoteChoice: boolean;
 }
 
-export interface CreatedInvite { id: string; teamId: string; teamName: string; email: string; code: string; expiresAt: string; shareText: string }
+export interface CreatedInvite { id: string; teamId: string; teamName: string; email: string; code: string; expiresAt: string; shareText: string; link?: string | null; maxUses?: number }
 
 const validAvatar = (v: unknown): v is string => typeof v === "string" && v.length <= 60_000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(v);
 
@@ -207,7 +259,7 @@ const registryView = (r: RegistryRow): RegistryView => ({ id: r.id, runId: r.run
 const reservationView = (r: ReservationRow): ReservationView => ({ id: r.id, runId: r.run_id, userId: r.reserved_by, name: r.reserved_by_name ?? "", task: r.summary, branch: r.branch, paths: r.paths ?? [], expiresAt: r.expires_at });
 const BRIEF_COLUMNS = "id,project_id,run_id,title,status,author_id,author_name,branch,paths,updated_at";
 const briefView = (b: BriefRow): BriefView => ({ id: b.id, runId: b.run_id, title: b.title, status: b.status, authorId: b.author_id, authorName: b.author_name ?? "", branch: b.branch, paths: b.paths ?? [], updatedAt: b.updated_at });
-interface InviteRow { id: string; team_id: string; email: string; expires_at: string; redeemed_at: string | null; revoked_at: string | null }
+interface InviteRow { id: string; team_id: string; email: string | null; expires_at: string; redeemed_at: string | null; revoked_at: string | null; project_id?: string | null; max_uses?: number; uses?: number }
 interface FriendRow { request_id: string; user_id: string; username: string; display_name?: string | null; state: string; last_active?: string | null }
 interface NoteRow { id: string; project_id: string; sender_id: string; recipient_id: string; body: string; created_at: string; read_at: string | null }
 interface CandidateRow { user_id: string; username: string; display_name: string | null; relation: string; request_id: string | null }
@@ -219,14 +271,20 @@ interface ProjectInviteRow { invite_id: string; project_id: string; team_id: str
 interface TeamInviteRow { invite_id: string; team_id: string; team_name: string; user_id: string; username: string; direction: string }
 
 const MESSAGES: Record<string, string> = {
-  otp_expired: "That code is wrong or has expired. Check the newest email, or ask for a new code.",
-  over_email_send_rate_limit: "The Teams server has sent as many emails as it may for now. Supabase's built-in email allows only a few per hour: wait, or ask the server's owner to set up custom SMTP.",
-  over_request_rate_limit: "Too many attempts. Wait a minute and try again.",
+  otp_expired: "That code is wrong or has expired. Type it again from the newest email, or press \"Send a new code\".",
+  over_email_send_rate_limit: "Many people are signing up right now, so email is slow. Wait a few minutes and try again.",
+  over_request_rate_limit: "Many people are signing in right now. Wait a minute and try again.",
   email_address_invalid: "That email address is not accepted.",
   signup_disabled: "This Teams server does not allow new accounts. Ask its owner to allow email sign-up.",
   email_provider_disabled: "Email sign-in is turned off on this Teams server.",
   not_signed_in: "Sign in to Teams first.",
   email_not_confirmed: "Your email address is not confirmed yet. Sign in again with a code.",
+  invalid_credentials: "Wrong email or password. If you made your account with email codes only, choose \"Forgot password?\" to set a password.",
+  weak_password: "That password is too weak for the Teams server. Use a longer one with letters, digits and symbols.",
+  same_password: "Choose a password you have not used for this account before.",
+  user_already_exists: "There is already an account with that email. Sign in instead.",
+  email_exists: "There is already an account with that email. Sign in instead.",
+  reauthentication_needed: "For your safety, ask for a new reset code and set the password right after.",
   invalid_team_name: "Give the team a name of 1 to 80 characters.",
   too_many_teams: "You already own 20 teams.",
   not_team_owner: "Only the team owner can do that.",
@@ -241,7 +299,7 @@ const MESSAGES: Record<string, string> = {
   invalid_username: "A username has 3 to 24 lower-case letters, digits or _, and does not start with _.",
   username_taken: "That username is taken. Choose another one.",
   username_required: "Choose a username first.",
-  user_not_found: "No 0rqestra account has that username. Check the spelling: it must match exactly.",
+  user_not_found: "No Orqestra account has that username. Check the spelling: it must match exactly.",
   cannot_friend_self: "That is your own username.",
   request_not_found: "That friend request is no longer there.",
   not_friends: "You can only invite people who accepted your friend request.",
@@ -281,17 +339,44 @@ const PROJECT_INVITE_MESSAGES: Record<string, string> = {
   too_many_invites: "You have 50 project invitations waiting. Cancel some first.",
 };
 
+// Invite links (a code for a project, not for an email address).
+const LINK_MESSAGES: Record<string, string> = {
+  project_not_found: "Only the owner of a project can make an invite link for it.",
+  project_team_has_other_projects: "This project shares its team with other projects, so a link would open them too. Share this project with a team of its own instead.",
+  too_many_links: "This project has 20 invite links that still work. Withdraw some first.",
+  invalid_validity: "An invite link works for 1 to 168 hours.",
+  invalid_uses: "An invite link can be used by 1 to 10 people.",
+};
+export const LINKS_MISSING = "The Teams server cannot make invite links yet. The owner of the server applies its database update (supabase/migrations/20261219120000_invite_links.sql).";
+
 // Invitations to friends have no code, so their errors are worded differently.
 const FRIEND_INVITE_MESSAGES: Record<string, string> = {
   invite_not_found: "That invitation is no longer there. Ask the team owner to invite you again.",
   invite_revoked: "The team owner withdrew that invitation.",
 };
 
+// How long the account screens wait before they retry a request that was refused for volume (nothing was sent).
+export const BUSY_RETRY_SECONDS = 30;
+const BUSY_NEW_ACCOUNTS = "Too many accounts were made from this network in the last hour. Try again in an hour, or from another network.";
+
+// A refusal for volume (Supabase's email and request limits, our web server's limit per visitor): a retry is safe,
+// because nothing was sent or checked. The wording ends in "We will retry in N seconds." and the account screens count
+// down and retry on their own (account-ui.mjs). The same words for every address, so they say nothing about accounts.
+// A limit that lasts an hour (new accounts from one network) is not retried.
+export function busyNotice(error: unknown): { seconds: number; message: string } | null {
+  if (!(error instanceof SupabaseError) || error.status !== 429 || /new accounts/i.test(error.message)) return null;
+  const wait = /after (\d{1,4}) seconds?/i.exec(error.message);
+  if (wait) return { seconds: Number(wait[1]), message: `Email for one address is limited to one every minute. We will retry in ${wait[1]} seconds.` };
+  const email = error.code === "over_email_send_rate_limit";
+  return { seconds: BUSY_RETRY_SECONDS, message: `${email ? "Many people are signing up right now, so email is slow." : "Many people are signing in right now."} We will retry in ${BUSY_RETRY_SECONDS} seconds.` };
+}
+
 export function friendlyError(error: unknown): string {
   if (error instanceof SupabaseError) {
+    // Before the lookups below: the web server's own 429 says "too_many_requests", which is also the code of the friend-request limit.
+    if (error.status === 429) return /new accounts/i.test(error.message) ? BUSY_NEW_ACCOUNTS : (error.code.startsWith("over_") ? MESSAGES[error.code] : undefined) ?? MESSAGES.over_request_rate_limit!;
     const known = MESSAGES[error.message] ?? MESSAGES[error.code];
     if (known) return known;
-    if (error.status === 429) return MESSAGES.over_request_rate_limit!;
     if (error.code === "42501") return "You do not have permission to do that in this team.";
     if (error.code === "network") return error.message;
     return `The Teams server refused: ${error.message}`;
@@ -333,7 +418,7 @@ interface MemberTreeRow { project_id: string; user_id: string; tree: unknown; ve
 interface MemberTreeSaveRow { outcome: string; version: number; tree: unknown; updated_at: string | null }
 interface LegacyTreeRow { project_id: string; tree: unknown; version: number; updated_at: string | null }
 const legacyOf = (rows: LegacyTreeRow[], id: string): MemberTree | null => { const r = rows.find((x) => x.project_id === id); return r ? { graph: treeGraph(r.tree), version: r.version, updatedAt: r.updated_at } : null; };
-const TREE_MISSING = "The 0rqestra server does not store each member's tree yet. The owner of the server applies its database update (supabase/migrations/20261201202041_member_trees.sql).";
+const TREE_MISSING = "The Orqestra server does not store each member's tree yet. The owner of the server applies its database update (supabase/migrations/20261201202041_member_trees.sql).";
 const TREE_MESSAGES: Record<string, string> = {
   not_project_member: "You are not a member of this shared project.",
   invalid_tree: "The tree could not be read.",
@@ -363,6 +448,11 @@ function sameFolder(a: string, b: string, caseInsensitive: boolean): boolean {
 
 export interface TeamsDeps {
   config: () => ConfigResult;
+  // "Pause incoming": the switch's local store, and what else must freeze or catch up when it changes (the Live view's change list).
+  incomingPause?: IncomingPauseStore;
+  onIncomingPause?: (sharedProjectId: string, paused: boolean) => void;
+  // Sign-in with Google (oauth.ts), where it is set up; absent: only email and password.
+  oauth?: OAuthWiring;
   fetch: FetchLike;
   sessions: SessionStore;
   links: LinkStore;
@@ -377,6 +467,8 @@ export interface TeamsDeps {
   // This computer's own briefs for a shared project (from the brief publisher).
   localBriefs?: (projectId: string) => LocalBriefView[];
   now?: () => number;
+  // The web address invite links point to (invite-link.ts), or null when none is set: then the person gets the code itself.
+  inviteBase?: () => string | null;
   caseInsensitivePaths?: boolean;
   // Where 0rqestra puts the repositories it clones (the folder for repositories), and git for cloning
   // and updating them. Without these, shared projects can only be linked by hand.
@@ -391,11 +483,28 @@ export interface TeamsDeps {
   // owner's project already works in (copied into a new workspace).
   workspaceDir?: (sharedProjectId: string) => string;
   seedFolder?: (localProjectId: string) => string | null;
+  // Share through GitHub (no Cloud copy needed): the linked repository, level and sign-in of a local project, set up in team-ipc.ts.
+  githubShare?: (localProjectId: string) => GithubShareContext | null;
   // Phase 4: keep linked workspace copies in step automatically (default true; tests sync by hand), where
   // the work log's last seen entries are kept, and told when this computer's copy reaches a version.
   autoSync?: boolean;
   workLogFile?: string;
   onWorkspaceVersion?: (sharedProjectId: string, userId: string, version: number, files: number) => void;
+  workLogLost?: () => Record<string, number>;
+  // The live view (main/live): its notes or mode changed, or the workspace did; it only READS on this.
+  onLiveSignal?: (sharedProjectId: string, kind: "files" | "live") => void;
+  // A shared app node or a shared project's hosting changed: the window reads its products again.
+  onHostingChanged?: (sharedProjectId: string) => void;
+}
+
+// Whether to tell the team which workspace version this computer reached. Only the first time, and after a
+// cycle that really moved files: the version also counts the team's work entries, and the announcement is
+// itself such an entry. Announcing every new version made each announcement start the next one (an endless
+// loop of database writes and Realtime broadcasts, millions a day).
+export function announceVersion(last: number | null, status: { version: number | null }, report: { downloaded: unknown[]; uploaded: unknown[]; removed: unknown[]; renamed: unknown[] }): boolean {
+  if (status.version === null || status.version === last) return false;
+  if (last === null) return true;
+  return report.downloaded.length + report.uploaded.length + report.removed.length + report.renamed.length > 0;
 }
 
 export class TeamsService {
@@ -403,6 +512,11 @@ export class TeamsService {
   private pendingEmail: string | null = null;
   private pendingMode: CodeMode | null = null;
   private pendingUsername: string | null = null;
+  // "Keep me logged in": whether the session is written to this computer. A session read from the
+  // computer was kept, so it stays kept.
+  private keepSignedIn = true;
+  private needsPassword = false;
+  private oauthProblem: string | null = null;
   private username: string | null = null;
   private profileLoaded = false;
   private friends: FriendView[] = [];
@@ -423,6 +537,7 @@ export class TeamsService {
   private restored = false;
   private presence: PresenceSnapshot = {};
   private briefsAt: Record<string, number> = {};
+  private readonly focus = new Map<string, string>();
   private chat: Record<string, TeamChatView> = {};
   private checklist: Record<string, ChecklistView> = {};
   private trees: Record<string, TreeView> = {};
@@ -460,11 +575,17 @@ export class TeamsService {
     return this.apiFor.api;
   }
 
+  // Reads the saved session once. Before Electron is ready the system's encryption reports itself
+  // unavailable, so a read then would find nothing and the app would ask for a code again: it is
+  // tried again on the next call instead (a computer that never offers encryption saves nothing).
   private restore(): void {
     if (this.restored) return;
-    this.restored = true;
     const config = this.configured();
-    if (config) this.session = this.deps.sessions.load(config.url);
+    if (!config || !this.deps.sessions.canPersist()) return;
+    this.restored = true;
+    if (this.session) return;
+    this.session = this.deps.sessions.load(config.url);
+    if (this.session) this.keepSignedIn = true;
   }
 
   view(): TeamsView {
@@ -492,9 +613,13 @@ export class TeamsService {
       resendAt: this.resendAt > this.now() ? this.resendAt : 0,
       sessionEnded: this.session ? null : this.sessionEnded,
       rememberSession: this.deps.sessions.canPersist(),
-      teams: status === "signed_in" ? this.teams : [],
+      needsPassword: status === "signed_in" && this.needsPassword,
+      signInWith: config && this.deps.oauth ? [...this.deps.oauth.providers] : [],
+      oauthProblem: status === "signed_in" ? null : this.oauthProblem,
+      teams: status === "signed_in" ? this.teams.map((t) => ({ ...t, projects: t.projects.map((p) => this.withPause(p)).map((p) => ({ ...p, share: this.shareStatus(p.id) })).map((p) => (p.areas?.length ? { ...p, areaDots: deriveDots({ areas: p.areas, registry: p.registry ?? [], reservations: p.reservations, shared: p.sharedTasks ?? null, members: t.members, me: this.session?.user.id ?? "", nowMs: this.now() }) } : p)) })) : [],
       loadProblem: status === "signed_in" ? this.loadProblem : null,
       presence: status === "signed_in" ? this.presence : {},
+      areaFocus: Object.fromEntries(this.focus),
       friendsPresence: status === "signed_in" ? this.friendsPresence : { connection: "off", online: [], statuses: {}, problem: null },
       myStatus: this.myStatus,
       briefsAt: status === "signed_in" ? this.briefsAt : {},
@@ -507,6 +632,7 @@ export class TeamsService {
       trees: status === "signed_in" ? this.trees : {},
       sync: status === "signed_in" ? Object.fromEntries([...this.syncs].map(([id, x]) => [id, x.status])) : {},
       workLog: status === "signed_in" && this.workLog ? Object.fromEntries(this.teams.flatMap((t) => t.projects).map((p) => [p.id, this.workLog!.view(p.id)])) : {},
+      workLogLost: status === "signed_in" ? (this.deps.workLogLost?.() ?? {}) : {},
       checkouts: status === "signed_in" ? this.checkouts : {},
       joins: this.visibleJoins(status),
     };
@@ -578,6 +704,39 @@ export class TeamsService {
     }
   }
 
+  // Areas: the catalogue of named areas. A server without the Areas migration: none (no dots, nothing else changes).
+  private async fetchAreas(projectIds: string[]): Promise<Map<string, AreaRecord[]>> {
+    const out = new Map<string, AreaRecord[]>();
+    if (!projectIds.length) return out;
+    try {
+      const rows = await this.call((api, token) => api.select<Record<string, unknown>>(token, "project_areas", `select=*&project_id=in.(${projectIds.join(",")})&order=position.asc,name.asc&limit=300`));
+      for (const r of rows) {
+        const a = parseArea(r);
+        if (a) out.set(String(r.project_id), [...(out.get(String(r.project_id)) ?? []), a]);
+      }
+    } catch {
+      /* not available: no areas shown */
+    }
+    return out;
+  }
+
+  // Share: the list of Shares. A server without the Share migration: none (nothing else changes).
+  private async fetchShares(projectIds: string[]): Promise<Map<string, ShareEntry[]>> {
+    const out = new Map<string, ShareEntry[]>();
+    if (!projectIds.length) return out;
+    try {
+      const rows = await this.call((api, token) => api.select<Record<string, unknown>>(token, "area_shares", `select=*&project_id=in.(${projectIds.join(",")})&order=created_at.desc&limit=${Math.min(500, projectIds.length * 50)}`));
+      for (const r of rows) {
+        const s = parseShare(r);
+        const id = String(r.project_id);
+        if (s && (out.get(id)?.length ?? 0) < 50) out.set(id, [...(out.get(id) ?? []), s]);
+      }
+    } catch {
+      /* not available: no list shown */
+    }
+    return out;
+  }
+
   // Universal Workspace phase 5: each project's shared tasks (who holds what, what blocks it) and the files
   // reserved right now. A server without the phase 5 migration: none (the bridge and the Manager see no list).
   private async fetchSharedTasks(projectIds: string[]): Promise<Map<string, SharedTaskView>> {
@@ -603,6 +762,71 @@ export class TeamsService {
     }
   }
 
+  // Account sync (main/sync): the caller's own projects, conversations and messages.
+  syncRpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
+    if (fn !== "sync_push" && fn !== "sync_pull") throw new Error("Unknown sync call.");
+    return this.call((api, token) => api.rpc(token, fn, args));
+  }
+
+  // Cloud runs (main/cloud): the person's own runs, under the tables' row-level security.
+  cloudRpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
+    if (!["cloud_run_start", "cloud_run_stop", "cloud_approval_answer"].includes(fn)) throw new Error("Unknown cloud call.");
+    return this.call((api, token) => api.rpc(token, fn, args));
+  }
+
+  cloudSelect(table: string, query: string): Promise<unknown[]> {
+    if (!["cloud_runs", "cloud_run_events", "cloud_approvals", "cloud_run_costs"].includes(table)) throw new Error("Unknown cloud table.");
+    return this.call((api, token) => api.select<unknown>(token, table, query));
+  }
+
+  // Hosted projects (main/hosting): requests, access and links through the person's own session, and their status under row-level security.
+  hostingRpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
+    if (!["hosting_request", "hosting_request_shared", "hosting_set_access", "hosting_create_link", "hosting_revoke_all"].includes(fn)) throw new Error("Unknown hosting call.");
+    return this.call((api, token) => api.rpc(token, fn, args));
+  }
+
+  // Shared app nodes (main/hosting/artifacts.ts): read under row-level security, changed only through the database's own functions.
+  artifactRpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
+    if (!["artifact_upsert", "artifact_remove", "artifact_set_hosting"].includes(fn)) throw new Error("Unknown call.");
+    return this.call((api, token) => api.rpc(token, fn, args));
+  }
+
+  artifactSelect(table: string, query: string): Promise<unknown[]> {
+    if (table !== "project_artifacts") throw new Error("Unknown table.");
+    return this.call((api, token) => api.select<unknown>(token, table, query));
+  }
+
+  private artifactListeners = new Set<(sharedProjectId: string) => void>();
+
+  // Told when a shared node, or the hosting of a shared project, changed (a broadcast, or the channel joined again).
+  onArtifactsChanged(listener: (sharedProjectId: string) => void): () => void {
+    this.artifactListeners.add(listener);
+    return () => this.artifactListeners.delete(listener);
+  }
+
+  artifactsChanged(projectId: string): void {
+    if (!UUID.test(projectId) || !this.session) return;
+    for (const l of this.artifactListeners) l(projectId);
+    this.deps.onHostingChanged?.(projectId);
+  }
+
+  hostingOpen(owner: string, project: string): Promise<unknown> {
+    return this.call((api, token) => api.invoke(token, "hosting-open", { owner, project, next: "/" }));
+  }
+
+  hostingSelect(table: string, query: string): Promise<unknown[]> {
+    if (!["hosting_status", "hosted_projects", "hosting_requests"].includes(table)) throw new Error("Unknown hosting table.");
+    return this.call((api, token) => api.select<unknown>(token, table, query));
+  }
+
+  cloudPreview(run: string, token: string): Promise<unknown> {
+    return this.call((api, t) => api.invoke(t, "cloud-preview", { run, token }));
+  }
+
+  cloudDownload(name: string): Promise<Buffer> {
+    return this.call((api, token) => api.downloadObject(token, "cloud-projects", name));
+  }
+
   orchestrationRpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
     if (fn !== "shared_orchestration_view" && fn !== "write_shared_orchestration") throw new Error("Unknown orchestration call.");
     return this.call((api, token) => api.rpc(token, fn, args));
@@ -618,9 +842,11 @@ export class TeamsService {
       const held = await this.fetchReservations(ids);
       const registry = await this.fetchRegistry(ids);
       const shared = await this.fetchSharedTasks(ids);
+      const areas = await this.fetchAreas(ids);
+      const shares = await this.fetchShares(ids);
       this.teams = this.teams.map((t) => ({
         ...t,
-        projects: t.projects.map((p) => (ids.includes(p.id) ? { ...p, briefs: rows.filter((b) => b.project_id === p.id).map(briefView), reservations: held.filter((r) => r.project_id === p.id).map(reservationView), registry: registry.filter((r) => r.project_id === p.id).map(registryView), sharedTasks: shared.get(p.id) ?? null } : p)),
+        projects: t.projects.map((p) => (ids.includes(p.id) ? { ...p, briefs: rows.filter((b) => b.project_id === p.id).map(briefView), reservations: held.filter((r) => r.project_id === p.id).map(reservationView), registry: registry.filter((r) => r.project_id === p.id).map(registryView), sharedTasks: shared.get(p.id) ?? null, areas: areas.get(p.id) ?? [], shares: shares.get(p.id) ?? [] } : p)),
       }));
     } catch {
       /* keep what is shown; briefsAt tells how old it is */
@@ -869,7 +1095,85 @@ export class TeamsService {
     });
     // Phase 5: the shared tasks a plan may take or wait for, and the files reserved right now.
     const tasks = project.sharedTasks ? sharedTasksText(project.sharedTasks) : null;
-    return [note, tasks].filter(Boolean).join("\n\n") || null;
+    const focused = project.areas?.find((a) => a.key === this.focus.get(localProjectId));
+    return [note, tasks, focused ? areaBriefText(focused) : null].filter(Boolean).join("\n\n") || null;
+  }
+
+  // "Pause incoming" for this account and project: new Shares from teammates are held back from the "What changed" list, and the Live view's change
+  // list and preview copy stop updating (see LiveService), until the person catches up. The sync engine is not paused: files keep arriving in the
+  // live copy. Local only (per computer; the entry is keyed by server, account and project): nothing is sent and teammates cannot see it.
+  private withPause(p: SharedProjectView): SharedProjectView {
+    const key = this.incomingKey(p.id);
+    const entry = key ? this.deps.incomingPause?.get(key) ?? null : null;
+    if (!entry) return p;
+    const { visible, waiting } = holdBack(p.shares ?? [], entry, this.session?.user.id ?? "");
+    return { ...p, shares: visible, incoming: incomingView(entry, waiting) };
+  }
+
+  private incomingKey(projectId: string): string | null {
+    const config = this.configured();
+    return config && this.session ? JSON.stringify([config.url, this.session.user.id, projectId]) : null;
+  }
+
+  isIncomingPaused(projectId: string): boolean {
+    const key = this.incomingKey(projectId);
+    return key && this.teams.some(t => t.projects.some(p => p.id === projectId)) ? this.deps.incomingPause?.isPaused(key) ?? false : false;
+  }
+
+  setIncomingPaused(rawProjectId: unknown, rawPaused: unknown): TeamsView {
+    const id = this.uuid(rawProjectId, "shared project");
+    const store = this.deps.incomingPause;
+    if (!store) throw new Error("Pause incoming is not available.");
+    const key = this.incomingKey(id);
+    const project = this.teams.flatMap((t) => t.projects).find((p) => p.id === id);
+    if (!key || !project) throw new Error("Unknown project.");
+    if (typeof rawPaused !== "boolean") throw new Error("Choose whether to pause incoming.");
+    if (rawPaused === true) {
+      store.pause(key, (project.shares ?? []).map((s) => s.id));
+    } else store.resume(key);
+    this.deps.onIncomingPause?.(id, rawPaused === true);
+    return this.changed();
+  }
+
+  // Areas: focus this computer's agents on one area (null clears it). Only the Manager's note changes: the area's folders and a
+  // short brief. Nothing is sent anywhere and nothing is blocked.
+  setAreaFocus(rawLocalProject: unknown, rawKey: unknown): TeamsView {
+    const local = typeof rawLocalProject === "string" ? rawLocalProject.slice(0, 200) : "";
+    if (!local) throw new Error("Unknown project.");
+    if (typeof rawKey === "string" && rawKey) this.focus.set(local, rawKey.slice(0, 40));
+    else this.focus.delete(local);
+    return this.changed();
+  }
+
+  // Areas: a note, hand-off, status or "needs help" change by an editor. "stale": someone changed the area first.
+  async updateAreaNotes(rawProject: unknown, rawKey: unknown, rawVersion: unknown, rawPatch: unknown): Promise<{ status: "updated" | "stale" | "not_found"; view: TeamsView }> {
+    const id = this.uuid(rawProject, "shared project");
+    if (typeof rawKey !== "string" || typeof rawVersion !== "number") throw new Error("Unknown area.");
+    let status: "updated" | "stale" | "not_found";
+    try {
+      status = (await new AreasClient((fn, args) => this.call((api, token) => api.rpc(token, fn, args))).notes(id, { key: rawKey, version: rawVersion }, (rawPatch ?? {}) as NotesPatch)).status;
+    } catch (error) {
+      throw new Error(areaErrorText(error), { cause: error });
+    }
+    await this.refreshBriefs(id);
+    return { status, view: this.view() };
+  }
+
+  // Areas: the owner approves a proposal and the areas are saved, all or none (the database checks the right again).
+  async saveAreas(rawProject: unknown, rawAreas: unknown): Promise<TeamsView> {
+    const id = this.uuid(rawProject, "shared project");
+    const found = this.sharedProject(id);
+    if (!found) throw new Error("Unknown shared project.");
+    if (!found.team.isOwner && !found.project.canConfigureWorkspace) throw new Error(areaErrorText(new Error("not_area_admin")));
+    if (!Array.isArray(rawAreas) || !rawAreas.length) throw new Error("There are no areas to save.");
+    const areas = rawAreas.slice(0, 30).map((a: Record<string, unknown>): AreaInput => ({ key: String(a.key ?? ""), name: String(a.name ?? ""), purpose: String(a.purpose ?? ""), folders: Array.isArray(a.folders) ? a.folders.map(String) : [], position: Number(a.position ?? 0) || 0 }));
+    try {
+      await new AreasClient((fn, args) => this.call((api, token) => api.rpc(token, fn, args))).save(id, areas);
+    } catch (error) {
+      throw new Error(areaErrorText(error), { cause: error });
+    }
+    await this.refreshBriefs(id);
+    return this.view();
   }
 
   currentUserId(): string | null {
@@ -1019,42 +1323,226 @@ export class TeamsService {
   // ---- Sign-in ------------------------------------------------------------------------------
 
   // Sends a one-time code. "sign_in" (the default) never creates an account; "register" creates one
-  // with the display name in its profile.
+  // with the display name in its profile. The account screens use register / signInWithPassword /
+  // requestPasswordReset; this code-only way stays for resending and for accounts made before passwords.
   async sendCode(raw: unknown, rawOptions?: unknown): Promise<TeamsView> {
-    const email = typeof raw === "string" ? raw.trim().toLowerCase() : "";
-    if (!EMAIL.test(email) || email.length > 254) throw new Error(MESSAGES.invalid_email);
+    const email = this.cleanEmail(raw);
     const o = (rawOptions ?? {}) as Record<string, unknown>;
     const mode: CodeMode = o.mode === "register" ? "register" : "sign_in";
     // A resend for the same new account keeps the username given the first time.
     const given = typeof o.username === "string" ? o.username.trim().replace(/^@/, "").toLowerCase() : "";
     const username = given || (mode === "register" && email === this.pendingEmail ? (this.pendingUsername ?? "") : "");
     if (mode === "register" && !USERNAME.test(username)) throw new Error(MESSAGES.invalid_username);
-    if (email === this.pendingEmail && this.resendAt > this.now()) {
-      throw new Error(`You can ask for a new code in ${Math.ceil((this.resendAt - this.now()) / 1000)} seconds.`);
-    }
-    if (mode === "register") {
-      let free: unknown;
-      try {
-        free = await this.api().rpc<boolean>(null, "username_available", { p_username: username });
-      } catch (error) {
-        this.noteNetwork(error);
-        throw new Error(friendlyError(error), { cause: error });
-      }
-      if (free !== true) throw new Error(MESSAGES.username_taken);
-    }
+    this.checkCooldown(email);
+    if (mode === "register") await this.checkUsernameFree(username);
     try {
       await this.api().sendCode(email, { createUser: mode === "register", ...(mode === "register" ? { displayName: username, username } : {}) });
       this.serverProblem = null;
     } catch (error) {
-      this.noteNetwork(error);
-      // Supabase's own wait ("…only request this after 42 seconds") becomes the cooldown.
-      const wait = error instanceof SupabaseError ? /after (\d+) seconds?/i.exec(error.message) : null;
-      if (wait) this.resendAt = this.now() + Number(wait[1]) * 1000;
-      if (error instanceof SupabaseError && (error.code === "otp_disabled" || /signups not allowed/i.test(error.message))) {
-        throw new Error(`There is no 0rqestra account for ${email}. Choose Create account to make one.`, { cause: error });
-      }
-      throw new Error(wait ? `You can ask for a new code in ${wait[1]} seconds.` : friendlyError(error), { cause: error });
+      this.emailFailed(error, email);
     }
+    return this.codeSent(email, mode, mode === "register" ? username : null);
+  }
+
+  // Creates an account with a password. Supabase emails a code that confirms the address; the
+  // account is signed in when that code is entered (verifyCode). The password goes straight to
+  // Supabase and is not kept.
+  async register(rawEmail: unknown, rawUsername: unknown, password: unknown, confirm: unknown): Promise<TeamsView> {
+    const email = this.cleanEmail(rawEmail);
+    const username = typeof rawUsername === "string" ? rawUsername.trim().replace(/^@/, "").toLowerCase() : "";
+    if (!USERNAME.test(username)) throw new Error(MESSAGES.invalid_username);
+    const problem = passwordProblem(password, confirm);
+    if (problem) throw new Error(problem);
+    this.checkCooldown(email);
+    await this.checkUsernameFree(username);
+    let session: AuthSession | null;
+    try {
+      session = await this.api().signUp(email, password as string, { display_name: username, username });
+      this.serverProblem = null;
+    } catch (error) {
+      if (error instanceof SupabaseError && error.code === "weak_password") throw new Error(`The Teams server needs a stronger password. ${error.message}`.trim(), { cause: error });
+      this.emailFailed(error, email);
+    }
+    // "Confirm email" off on the server: the account is signed in at once (kept, as before).
+    if (session) return this.signedIn(session, username, true);
+    return this.codeSent(email, "register", username);
+  }
+
+  // Sign-in with Google, step 1: where to send the window. The verifier stays in this window (oauth.ts).
+  async startOAuth(provider: unknown): Promise<{ url: string }> {
+    const oauth = this.deps.oauth;
+    const c = this.deps.config();
+    if (!oauth || !c.ok || !isOAuthProvider(provider) || !oauth.providers.includes(provider)) throw new Error("Sign-in with Google is not available here. Sign in with your email instead.");
+    const verifier = newVerifier();
+    oauth.store.save({ verifier, at: this.now() });
+    this.oauthProblem = null;
+    return { url: authorizeUrl(c.config.url, provider, oauth.redirectTo(), await challengeOf(verifier)) };
+  }
+
+  // Step 2, when the window comes back: the code is exchanged only with the verifier this window kept, within
+  // OAUTH_TTL_MS. Google confirmed the address itself, so no email code follows. A new account
+  // then chooses its username, as after registering.
+  async finishOAuth(back: OAuthReturn): Promise<TeamsView> {
+    const pending = this.deps.oauth?.store.take() ?? null;
+    if ("error" in back) {
+      this.oauthProblem = /denied|cancel/i.test(back.error) ? "Sign-in with Google was cancelled. Nothing changed." : "Google sign-in did not finish. Try again, or sign in with your email.";
+      return this.changed();
+    }
+    if (!pending || this.now() - pending.at > OAUTH_TTL_MS || pending.at > this.now() + 60_000) {
+      this.oauthProblem = "That Google sign-in was not started in this window, or it took too long. Try again.";
+      return this.changed();
+    }
+    let session: AuthSession;
+    try {
+      session = await this.api().exchangeCode(back.code, pending.verifier);
+      this.serverProblem = null;
+    } catch (error) {
+      this.noteNetwork(error);
+      this.oauthProblem = "Google sign-in did not finish. Try again, or sign in with your email.";
+      return this.changed();
+    }
+    this.oauthProblem = null;
+    return this.signedIn(session, null, true);
+  }
+
+  // Signs in with email and password. No email code follows (Philip, 18 December 2026): Supabase gives a valid session
+  // for the password itself, so a code after it was a step in the app only, not a check on the server
+  // (docs/auth-sakerhet.md). An address that was never confirmed still gets its confirmation code.
+  async signInWithPassword(rawEmail: unknown, password: unknown, options: { keep?: boolean } = {}): Promise<TeamsView> {
+    const email = this.cleanEmail(rawEmail);
+    if (typeof password !== "string" || !password) throw new Error("Enter your password.");
+    this.checkCooldown(email);
+    let checked: AuthSession;
+    try {
+      checked = await this.api().signInWithPassword(email, password);
+      this.serverProblem = null;
+    } catch (error) {
+      this.noteNetwork(error);
+      // An account whose address was never confirmed gets the confirmation code again.
+      if (error instanceof SupabaseError && error.code === "email_not_confirmed") {
+        try {
+          await this.api().resendSignupCode(email);
+        } catch (again) {
+          this.emailFailed(again, email);
+        }
+        return this.codeSent(email, "register", null);
+      }
+      this.authFailed(error);
+    }
+    return this.signedIn(checked, null, options.keep !== false);
+  }
+
+  // "Forgot password?" (and accounts made before passwords): emails a code; after it, the account
+  // chooses a new password (setPassword). Supabase says nothing about whether the address has an account.
+  async requestPasswordReset(rawEmail: unknown): Promise<TeamsView> {
+    const email = this.cleanEmail(rawEmail);
+    this.checkCooldown(email);
+    try {
+      await this.api().sendPasswordReset(email);
+      this.serverProblem = null;
+    } catch (error) {
+      this.emailFailed(error, email);
+    }
+    return this.codeSent(email, "recovery", null);
+  }
+
+  // "Send a new code" for the code being waited for.
+  async resendCode(): Promise<TeamsView> {
+    const email = this.pendingEmail;
+    if (!email || !this.pendingMode) throw new Error("Ask for a code first.");
+    const mode = this.pendingMode;
+    this.checkCooldown(email);
+    try {
+      if (mode === "register") await this.api().resendSignupCode(email);
+      else if (mode === "recovery") await this.api().sendPasswordReset(email);
+      else await this.api().sendCode(email, { createUser: false });
+      this.serverProblem = null;
+    } catch (error) {
+      this.emailFailed(error, email);
+    }
+    return this.codeSent(email, mode, this.pendingUsername);
+  }
+
+  // Enters the emailed code. keep ("Keep me logged in", default on): the session is saved on this
+  // computer and the next start signs in directly; off: it lasts until the app quits.
+  async verifyCode(raw: unknown, rawOptions?: unknown): Promise<TeamsView> {
+    const code = typeof raw === "string" ? raw.replace(/\s+/g, "") : "";
+    if (!this.pendingEmail || !this.pendingMode) throw new Error("Ask for a code first.");
+    if (!/^\d{6,10}$/.test(code)) throw new Error("Enter the code from the email (only digits).");
+    const keep = (rawOptions as { keep?: unknown } | undefined)?.keep !== false;
+    const mode = this.pendingMode;
+    let session: AuthSession;
+    try {
+      session = await this.api().verifyCode(this.pendingEmail, code, mode === "recovery" ? "recovery" : "email");
+    } catch (error) {
+      this.authFailed(error);
+    }
+    const wanted = mode === "register" ? this.pendingUsername : null;
+    const view = await this.signedIn(session, wanted, keep);
+    if (mode === "recovery") {
+      this.needsPassword = true;
+      return this.changed();
+    }
+    return view;
+  }
+
+  // The new password after a reset code.
+  async setPassword(password: unknown, confirm: unknown): Promise<TeamsView> {
+    this.restore();
+    if (!this.session) throw new Error(MESSAGES.not_signed_in);
+    const problem = passwordProblem(password, confirm);
+    if (problem) throw new Error(problem);
+    try {
+      await this.call((api, token) => api.setPassword(token, password as string));
+    } catch (error) {
+      this.noteNetwork(error);
+      if (error instanceof SupabaseError && error.code === "weak_password") throw new Error(`The Teams server needs a stronger password. ${error.message}`.trim(), { cause: error });
+      throw new Error(friendlyError(error), { cause: error });
+    }
+    this.needsPassword = false;
+    return this.changed();
+  }
+
+  private cleanEmail(raw: unknown): string {
+    const email = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+    if (!EMAIL.test(email) || email.length > 254) throw new Error(MESSAGES.invalid_email);
+    return email;
+  }
+
+  private checkCooldown(email: string): void {
+    if (email === this.pendingEmail && this.resendAt > this.now()) {
+      throw new Error(`You can ask for a new code in ${Math.ceil((this.resendAt - this.now()) / 1000)} seconds.`);
+    }
+  }
+
+  private async checkUsernameFree(username: string): Promise<void> {
+    let free: unknown;
+    try {
+      free = await this.api().rpc<boolean>(null, "username_available", { p_username: username });
+    } catch (error) {
+      this.authFailed(error);
+    }
+    if (free !== true) throw new Error(MESSAGES.username_taken);
+  }
+
+  // A failed email request: Supabase's own wait ("…only request this after 42 seconds") becomes the cooldown.
+  private emailFailed(error: unknown, email: string): never {
+    this.noteNetwork(error);
+    const busy = busyNotice(error);
+    if (busy) this.resendAt = this.now() + busy.seconds * 1000;
+    if (error instanceof SupabaseError && (error.code === "otp_disabled" || /signups not allowed/i.test(error.message))) {
+      throw new Error(`There is no Orqestra account for ${email}. Choose Register to make one.`, { cause: error });
+    }
+    throw new Error(busy ? busy.message : friendlyError(error), { cause: error });
+  }
+
+  // A refused sign-in or code check: a limit for volume says when the screen retries, anything else is plain.
+  private authFailed(error: unknown): never {
+    this.noteNetwork(error);
+    throw new Error(busyNotice(error)?.message ?? friendlyError(error), { cause: error });
+  }
+
+  private codeSent(email: string, mode: CodeMode, username: string | null): TeamsView {
     this.pendingEmail = email;
     this.pendingMode = mode;
     this.pendingUsername = mode === "register" ? username : null;
@@ -1062,19 +1550,9 @@ export class TeamsService {
     return this.changed();
   }
 
-  async verifyCode(raw: unknown): Promise<TeamsView> {
-    const code = typeof raw === "string" ? raw.replace(/\s+/g, "") : "";
-    if (!this.pendingEmail) throw new Error("Ask for a code first.");
-    if (!/^\d{6,10}$/.test(code)) throw new Error("Enter the code from the email (only digits).");
-    let session: AuthSession;
-    try {
-      session = await this.api().verifyCode(this.pendingEmail, code);
-    } catch (error) {
-      this.noteNetwork(error);
-      throw new Error(friendlyError(error), { cause: error });
-    }
-    const wanted = this.pendingMode === "register" ? this.pendingUsername : null;
-    // Another account's teams, presence, briefs and friends must not remain in the view.
+  // A new session from a code (or a sign-up without confirmation): another account's data leaves
+  // the view, the session is kept or not, and a new account gets the username it registered with.
+  private async signedIn(session: AuthSession, wanted: string | null, keep: boolean): Promise<TeamsView> {
     this.resetAccountData();
     this.teams = [];
     this.presence = {};
@@ -1084,14 +1562,19 @@ export class TeamsService {
     this.checklist = {};
     this.loadProblem = null;
     this.createdInvites.clear();
+    this.needsPassword = false;
+    this.keepSignedIn = keep && this.deps.sessions.canPersist();
+    // A session from before (another account, or one not kept) must not be read back later.
+    this.restored = true;
+    if (!this.keepSignedIn) this.deps.sessions.clear();
     this.setSession(session);
     this.pendingEmail = null;
     this.pendingMode = null;
     this.pendingUsername = null;
     this.resendAt = 0;
     this.sessionEnded = null;
-    // A new account gets the username it registered with. An account that already had one keeps
-    // it; if the name was taken in the meantime, the app asks for another.
+    // An account that already had a username keeps it; if the name was taken in the meantime, the
+    // app asks for another.
     if (wanted) {
       try {
         const rows = await this.call((api, token) => api.select<{ username: string }>(token, "profiles", `select=username&user_id=eq.${session.user.id}`));
@@ -1113,17 +1596,21 @@ export class TeamsService {
     return this.changed();
   }
 
+  // Signs out: the saved session leaves this computer at once, and the session is ended on the
+  // server (with a fresh token, so an expired one does not leave it alive there).
   async signOut(): Promise<TeamsView> {
     this.restore();
     const s = this.session;
     this.clearSession();
     this.sessionEnded = null;
+    this.needsPassword = false;
     if (s) {
-      // The local session is gone either way; telling the server is best effort.
+      // Best effort: offline or already ended, the local session is gone either way.
       try {
-        await this.api().signOut(s.accessToken);
+        const access = s.expiresAt - REFRESH_MARGIN_MS > this.now() ? s.accessToken : (await this.api().refresh(s.refreshToken)).accessToken;
+        await this.api().signOut(access);
       } catch {
-        /* offline or already expired */
+        /* offline or already ended */
       }
     }
     return this.changed();
@@ -1132,10 +1619,16 @@ export class TeamsService {
   private setSession(session: AuthSession): void {
     this.session = session;
     const config = this.configured();
-    if (config) this.deps.sessions.save(config.url, session);
+    if (!config || !this.keepSignedIn) return;
+    try {
+      this.deps.sessions.save(config.url, session);
+    } catch {
+      /* not written this time; the next refresh writes it again */
+    }
   }
 
   private clearSession(): void {
+    this.restored = true;
     this.stopSyncs();
     this.workLog?.forget();
     this.session = null;
@@ -1220,17 +1713,21 @@ export class TeamsService {
       this.refreshing = this.api()
         .refresh(s.refreshToken)
         .then((next) => {
+          // The web app's cookie can hold another account's session (signed in in another tab): never switch
+          // accounts silently, end this one instead.
+          if (next.user.id !== s.user.id) throw new SupabaseError("Signed in as another account.", 401, "session_not_found");
           const kept = next.user.displayName ? next : { ...next, user: { ...next.user, displayName: s.user.displayName } };
           this.setSession(kept);
           return kept;
         })
         .catch((error: unknown) => {
-          // A refused refresh token means the session is over; a network problem does not.
-          if (error instanceof SupabaseError && error.status >= 400 && error.status < 500) {
+          // A refused refresh token means the session is over; a network problem, a rate limit or a
+          // timeout does not.
+          if (sessionRefused(error)) {
             this.clearSession();
-            this.sessionEnded = "Your 0rqestra session has ended. Sign in again to use your account and Teams.";
+            this.sessionEnded = "Your Orqestra session has ended. Sign in again to use your account and Teams.";
             this.changed();
-            throw new Error("Your 0rqestra session has ended. Sign in again.", { cause: error });
+            throw new Error("Your Orqestra session has ended. Sign in again.", { cause: error });
           }
           throw error;
         })
@@ -1265,6 +1762,10 @@ export class TeamsService {
     if (this.session) {
       await this.load();
       this.resumeJoins("sign_in");
+      // The safety net also reads each shared project's work log: the server caps announcements per minute, so an
+      // entry whose announcement was not sent still reaches teammates here, at the latest.
+      const log = this.workLog;
+      if (log) for (const team of this.teams) for (const project of team.projects) void log.catchUp(project.id).catch(() => undefined);
     } else await this.checkServer();
     return this.changed();
   }
@@ -1348,17 +1849,15 @@ export class TeamsService {
       }
       const me = this.userId();
       const owned = rows.filter((t) => t.owner_id === me).map((t) => t.id);
-      const invites = owned.length
-        ? await this.call((api, token) =>
-            api.select<InviteRow>(token, "team_invitations", `select=id,team_id,email,expires_at,redeemed_at,revoked_at&team_id=in.(${owned.join(",")})&order=created_at.desc&limit=200`),
-          )
-        : [];
+      const invites = owned.length ? await this.fetchInvites(owned) : [];
       const projectIds = rows.flatMap((t) => t.shared_projects.map((p) => p.id));
       const briefs = await this.fetchBriefs(projectIds);
       const reservations = await this.fetchReservations(projectIds);
       const registry = await this.fetchRegistry(projectIds);
       const workspaces = await this.fetchWorkspaces(projectIds);
       const sharedTasks = await this.fetchSharedTasks(projectIds);
+      const areas = await this.fetchAreas(projectIds);
+      const shares = await this.fetchShares(projectIds);
       const admins = await this.fetchWorkspaceAdmins(projectIds);
       const now = this.now();
       await this.loadSocial();
@@ -1370,7 +1869,7 @@ export class TeamsService {
           members: t.team_members
             .map((m) => ({ userId: m.user_id, name: m.username ?? (m.user_id === me ? (this.username ?? "you") : "teammate"), role: m.role, isYou: m.user_id === me }))
             .sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "owner" ? -1 : 1)),
-          invites: invites.filter((i) => i.team_id === t.id).map((i) => ({ id: i.id, email: i.email, expiresAt: i.expires_at, state: inviteState(i, now) })),
+          invites: invites.filter((i) => i.team_id === t.id).map((i) => ({ id: i.id, email: i.email, expiresAt: i.expires_at, state: inviteState(i, now), kind: i.project_id ? ("link" as const) : ("email" as const), projectId: i.project_id ?? null, uses: i.uses ?? (i.redeemed_at ? 1 : 0), maxUses: i.max_uses ?? 1 })),
           projects: await Promise.all(
             t.shared_projects.map(async (p) => ({ id: p.id, name: p.name, repo: p.repo_owner && p.repo_name && p.repo_key ? { owner: p.repo_owner, name: p.repo_name, key: p.repo_key } : null,
               branch: p.default_branch ?? "main", repoUrl: p.repo_owner && p.repo_name ? `https://github.com/${p.repo_owner}/${p.repo_name}.git` : null, createdBy: p.created_by ?? null, link: await this.linkView(p.id, p.repo_key),
@@ -1379,6 +1878,8 @@ export class TeamsService {
               registry: registry.filter((r) => r.project_id === p.id).map(registryView),
               workspace: workspaces.get(p.id) ?? null,
               sharedTasks: sharedTasks.get(p.id) ?? null,
+              areas: areas.get(p.id) ?? [],
+              shares: shares.get(p.id) ?? [],
               workspaceAdmins: admins.get(p.id) ?? [],
               canConfigureWorkspace: t.owner_id === me || ((admins.get(p.id) ?? []).includes(me) && t.team_members.some((m) => m.user_id === me && m.role === "member") && !(workspaces.get(p.id)?.revoked ?? []).includes(me)),
             })),
@@ -1466,7 +1967,73 @@ export class TeamsService {
       email: row.email,
       code: row.code,
       expiresAt: row.expires_at,
-      shareText: `You are invited to the 0rqestra team "${team.name}".\nSign in to Teams in 0rqestra as ${row.email}, choose "Join a team" and enter this code:\n\n${row.code}\n\nThe code works once and expires ${expires.toUTCString()}.`,
+      shareText: `You are invited to the Orqestra team "${team.name}".\nSign in to Teams in Orqestra as ${row.email}, choose "Join a team" and enter this code:\n\n${row.code}\n\nThe code works once and expires ${expires.toUTCString()}.`,
+    };
+    this.createdInvites.set(invite.id, invite);
+    await this.load();
+    return { invite, view: this.changed() };
+  }
+
+  // The owner's invitations. A server that has not got the link columns yet (its migration is not applied) is asked again without them.
+  private inviteColumns = true;
+  private async fetchInvites(owned: string[]): Promise<InviteRow[]> {
+    const query = (extra: string) => `select=id,team_id,email,expires_at,redeemed_at,revoked_at${extra}&team_id=in.(${owned.join(",")})&order=created_at.desc&limit=200`;
+    if (this.inviteColumns) {
+      try {
+        return await this.call((api, token) => api.select<InviteRow>(token, "team_invitations", query(",project_id,max_uses,uses")));
+      } catch (error) {
+        if (!(error instanceof SupabaseError && error.status === 400 && (error.code === "42703" || /project_id|max_uses/.test(error.message)))) throw error;
+        this.inviteColumns = false;
+      }
+    }
+    return this.call((api, token) => api.select<InviteRow>(token, "team_invitations", query("")));
+  }
+
+  // Makes an invite link for one of my projects: shares it first if it is not shared yet (a team of its own, no repository,
+  // as "Start a project together" does), then asks the server for a code. Returns the link once; only the server keeps its hash.
+  async createInviteLink(raw: unknown): Promise<{ invite: CreatedInvite; view: TeamsView }> {
+    const o = (raw ?? {}) as Record<string, unknown>;
+    const maxUses = o.maxUses === undefined ? 1 : Number(o.maxUses);
+    if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 10) throw new Error(LINK_MESSAGES.invalid_uses!);
+    const localProjectId = this.localId(o.localProjectId);
+    const shared = this.teams.flatMap((t) => t.projects.map((p) => ({ t, p }))).find((x) => x.p.link?.localProjectId === localProjectId);
+    if (shared && !shared.t.isOwner) throw new Error(LINK_MESSAGES.project_not_found!);
+    let projectId = shared?.p.id ?? "";
+    let teamName = shared?.t.name ?? "";
+    if (!shared) {
+      const name = typeof o.name === "string" ? o.name.trim() : "";
+      if (name.length < 1 || name.length > 80) throw new Error("Give the project a name of 1 to 80 characters.");
+      // A server without the link migration cannot make the link, so the project is not shared for nothing.
+      try {
+        await this.call((api, token) => api.select<{ project_id: string | null }>(token, "team_invitations", "select=project_id&limit=1"));
+      } catch (error) {
+        if (error instanceof SupabaseError && error.status === 400 && (error.code === "42703" || /project_id/.test(error.message))) throw new Error(LINKS_MISSING, { cause: error });
+        throw new Error(friendlyError(error), { cause: error });
+      }
+      try {
+        const teamId = await this.call((api, token) => api.rpc<string>(token, "create_team", { p_name: name }));
+        const row = await this.call((api, token) => api.insert<{ id: string }>(token, "shared_projects", { team_id: teamId, name, repo_owner: null, repo_name: null }, "id"));
+        projectId = row.id;
+        teamName = name;
+        this.saveLink(localProjectId, projectId, teamId, "", "");
+      } catch (error) {
+        throw new Error(friendlyError(error), { cause: error });
+      }
+    }
+    let rows: { invitation_id: string; code: string; project_id: string; expires_at: string; max_uses: number }[];
+    try {
+      rows = await this.call((api, token) => api.rpc(token, "create_invite_link", { p_project_id: projectId, p_valid_hours: 72, p_max_uses: maxUses }));
+    } catch (error) {
+      if (!shared) await this.load().catch(() => undefined);
+      if (isMissingTable(error)) throw new Error(LINKS_MISSING, { cause: error });
+      throw new Error(error instanceof SupabaseError && LINK_MESSAGES[error.message] ? LINK_MESSAGES[error.message]! : friendlyError(error), { cause: error });
+    }
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row || typeof row.code !== "string") throw new Error("The Teams server did not return an invite link.");
+    const link = buildInviteLink(this.deps.inviteBase?.() ?? null, row.code);
+    const invite: CreatedInvite = {
+      id: row.invitation_id, teamId: this.teams.find((t) => t.projects.some((p) => p.id === projectId))?.id ?? "", teamName, email: "", code: row.code, expiresAt: row.expires_at, link, maxUses: row.max_uses,
+      shareText: `${link ? `Join my project on Orqestra: ${link}\n\nOpen it in a browser, create an account or sign in, and you are in.` : `Join my project on Orqestra with this invite code: ${row.code}\n\nIn Orqestra choose "Join with an invite link" and enter it.`}\nIt works for ${row.max_uses === 1 ? "one person" : `${row.max_uses} people`} until ${new Date(row.expires_at).toUTCString()}.`,
     };
     this.createdInvites.set(invite.id, invite);
     await this.load();
@@ -1496,13 +2063,17 @@ export class TeamsService {
     const code = typeof raw === "string" ? raw.trim() : "";
     const hex = code.replace(/[^0-9A-Fa-f]/g, "");
     if (hex.length !== 24 || code.length > 60) throw new Error("An invite code has 24 letters and digits, like 1A2B3C-4D5E6F-7A8B9C-0D1E2F.");
+    let teamId: string;
     try {
-      await this.call((api, token) => api.rpc<string>(token, "redeem_invitation", { p_code: code }));
+      teamId = await this.call((api, token) => api.rpc<string>(token, "redeem_invitation", { p_code: code }));
     } catch (error) {
       throw new Error(friendlyError(error), { cause: error });
     }
     await this.load();
-    return this.changed();
+    const view = this.changed();
+    const projects = view.teams.find((team) => team.id === teamId)?.projects;
+    // Link invitations are restricted to single-project teams. Do not guess from sync differences.
+    return projects?.length === 1 ? { ...view, joinedProjectId: projects[0]!.id } : view;
   }
 
   // ---- Username and friends ------------------------------------------------------------------
@@ -1874,7 +2445,7 @@ export class TeamsService {
   }
 
   private mirror(sharedProjectId: string): RemoteMirror {
-    if (!this.deps.workspaceDir) throw new Error("This copy of 0rqestra cannot keep remote workspaces.");
+    if (!this.deps.workspaceDir) throw new Error("This copy of Orqestra cannot keep remote workspaces.");
     return new RemoteMirror(this.deps.workspaceDir(sharedProjectId), this.backend(sharedProjectId));
   }
 
@@ -1904,7 +2475,7 @@ export class TeamsService {
     try {
       await this.call((api, token) => api.rpc(token, "set_project_workspace", { p_project_id: id, p_kind: kind, p_endpoint: checked, p_quota_bytes: quota, p_retention_days: retention }));
     } catch (error) {
-      if (error instanceof SupabaseError && (error.code === "PGRST202" || error.status === 404)) throw new Error("The 0rqestra server does not have remote workspaces yet (its database update is missing).", { cause: error });
+      if (error instanceof SupabaseError && (error.code === "PGRST202" || error.status === 404)) throw new Error("The Orqestra server does not have remote workspaces yet (its database update is missing).", { cause: error });
       throw new Error(WORKSPACE_MESSAGES[error instanceof SupabaseError ? error.message : ""] ?? friendlyError(error), { cause: error });
     }
     this.tickets.delete(id);
@@ -1975,12 +2546,149 @@ export class TeamsService {
   }
 
   private engine(sharedProjectId: string): WorkspaceSync {
-    if (!this.deps.workspaceDir) throw new Error("This copy of 0rqestra cannot keep remote workspaces.");
+    if (!this.deps.workspaceDir) throw new Error("This copy of Orqestra cannot keep remote workspaces.");
     const found = this.sharedProject(sharedProjectId);
-    return new WorkspaceSync({ dir: this.deps.workspaceDir(sharedProjectId), backend: this.backend(sharedProjectId), canWrite: found ? this.myRole(found) !== "viewer" : true, now: this.now });
+    return new WorkspaceSync({ dir: this.deps.workspaceDir(sharedProjectId), backend: this.backend(sharedProjectId), canWrite: found ? this.myRole(found) !== "viewer" && !this.liveReadOnly(sharedProjectId) : true, now: this.now });
   }
 
-  // One cycle for a project: through its controller when it has one (never two at once).
+  // ---- Live view (main/live) ------------------------------------------------------------------------
+
+  private liveModes = new Map<string, "off" | "watch" | "collaborate">();
+
+  // While a project's live view is on, a member who is not a builder only receives: whatever they want to add
+  // goes through a comment, an idea or a proposed edit, never straight into the shared files.
+  private liveReadOnly(sharedProjectId: string): boolean {
+    const mode = this.liveModes.get(sharedProjectId);
+    if (!mode || mode === "off") return false;
+    const found = this.sharedProject(sharedProjectId);
+    return !found || !(found.team.isOwner || found.project.canConfigureWorkspace);
+  }
+
+  // Share: tells the team what arrived (the announcement). Only for files the transport has confirmed; the database checks it all again.
+  async announceShare(rawProject: unknown, a: Announcement): Promise<void> {
+    const id = this.uuid(rawProject, "shared project");
+    await this.call((api, token) => api.rpc(token, "record_area_share", {
+      p_project_id: id, p_area_key: a.areaKey, p_note: a.note, p_files: a.files, p_removed: a.removed, p_held: a.held, p_unnamed: a.unnamed, p_transport: a.transport,
+      p_ref: a.ref ?? null, p_commit: a.commit ?? null, p_verified: a.verified, p_task_keys: a.taskKeys,
+    }));
+    await this.refreshBriefs(id);
+  }
+
+  // Share: my tasks in this area that are not verified yet, from the team's shared task list (read only; nothing is blocked). A run that started
+  // without coordination is not in that list and does not show.
+  shareGateFor(rawProject: unknown, rawKey: unknown): ShareGate {
+    const found = this.sharedProject(this.uuid(rawProject, "shared project"));
+    const area = found?.project.areas?.find((a) => a.key === rawKey);
+    return found && area ? shareGate(area, found.project.sharedTasks?.tasks) : emptyGate;
+  }
+
+  // The announcement of a Share, with what the shared task list says at the moment of sending: the keys of my tasks in the area and whether all of them are verified.
+  async announceShareChecked(rawProject: unknown, a: Announcement): Promise<void> {
+    const g = this.shareGateFor(rawProject, a.areaKey);
+    await this.announceShare(rawProject, { ...a, verified: g.verified, taskKeys: g.keys });
+  }
+
+  // Share: the transport for one area, with what this computer knows: who may share, where the files are, and how they travel. Cloud when the project has
+  // its files in Orqestra Cloud; otherwise GitHub, when the project is linked to a repository on this computer. It reads only; nothing is copied or pushed
+  // until the person presses Share and the plan is sent.
+  shareTransportFor(rawProject: unknown, rawKey: unknown): { transport: ShareTransport; via: "cloud" | "github"; paths: string[]; project: string; workDir: string | null; dir: string; refresh: () => Promise<void> } {
+    const id = this.uuid(rawProject, "shared project");
+    const found = this.sharedProject(id);
+    if (!found || !this.session) throw new Error("Unknown shared project.");
+    const area = found.project.areas?.find((a) => a.key === rawKey);
+    if (!area) throw new Error("Unknown area.");
+    const ws = found.project.workspace;
+    const mine = found.team.members.find((m) => m.isYou);
+    const cloud = Boolean(ws && ws.kind === "managed" && ws.status === "ready" && this.deps.workspaceDir);
+    const link = this.myLinks().find((l) => l.sharedProjectId === id);
+    const gh = !cloud && link ? this.deps.githubShare?.(link.localProjectId) ?? null : null;
+    if (gh?.link) {
+      // GitHub: no Cloud copy and no live view involved. "GitHub off" (level 0) closes it; the transport says so.
+      const transport = new GitHubTransport({ git: gh.git, link: gh.link, areaKey: area.key, sharer: mine?.name ?? "me", sharerId: this.session.user.id, worktrees: gh.worktrees, level: gh.level, signedIn: gh.signedIn,
+        unavailable: mine?.role === "viewer" ? "You can view this project but not share changes." : null });
+      return { transport, via: "github", paths: area.folders, project: id, workDir: gh.link.path, dir: gh.stateDir, refresh: gh.refresh };
+    }
+    const unavailable = !cloud ? "Share needs the project's files in Orqestra Cloud, or a GitHub repository linked to this project on this computer."
+      : mine?.role === "viewer" ? "You can view this project but not share changes."
+      : (this.liveModes.get(id) ?? "off") !== "off" ? "The live view is on, so the builder's changes are already shared."
+      : null;
+    const dir = this.deps.workspaceDir ? this.deps.workspaceDir(id) : "";
+    const seed = link ? this.deps.seedFolder?.(link.localProjectId) ?? null : null;
+    const workDir = seed && !this.isMirror(seed) ? seed : null;
+    const transport = new CloudTransport({
+      workDir, receiveBlocked: !cloud ? "Bringing files into your folder needs the project's files in Orqestra Cloud." : null, mirrorFiles: path.join(dir, "files"), stateFile: path.join(dir, "share", "outbox.json"), unavailable,
+      freeBytes: ws?.usage ? Math.max(0, ws.usage.quotaBytes - ws.usage.usedBytes) : null,
+      upload: async () => {
+        const { report } = await this.pushWorkspace(id);
+        return { uploaded: report.uploaded, conflicts: report.conflicts, full: report.full ?? null };
+      },
+    });
+    return { transport, via: "cloud", paths: area.folders, project: id, workDir, dir, refresh: async () => undefined };
+  }
+
+  // How Share works for this person in one project, in one line for the window: "cloud", "github", or null with why not.
+  shareStatus(sharedProjectId: string): { via: "cloud" | "github" | null; reason: string | null } {
+    try {
+      const found = this.sharedProject(sharedProjectId);
+      const area = found?.project.areas?.[0];
+      if (!found || !area) return { via: null, reason: null };
+      const t = this.shareTransportFor(sharedProjectId, area.key);
+      const a = t.transport.available();
+      return { via: a.ok ? t.via : null, reason: a.ok ? null : a.reason };
+    } catch {
+      return { via: null, reason: null };
+    }
+  }
+
+  // The share a person brings in: the newest one in the area made by someone else (or the one named), with the branch and commit it announced.
+  shareToBringIn(rawProject: unknown, rawKey: unknown, rawShareId?: unknown): { ref?: string; commit?: string } {
+    const found = this.sharedProject(this.uuid(rawProject, "shared project"));
+    const me = this.session?.user.id;
+    const list = [...(found?.project.shares ?? [])].filter((s) => s.areaKey === rawKey && s.transport === "github" && s.ref && (typeof rawShareId === "string" ? s.id === rawShareId : s.userId !== me))
+      .sort((x, y) => y.at.localeCompare(x.at));
+    const pick = list[0];
+    return pick?.ref ? { ref: pick.ref, ...(pick.commit ? { commit: pick.commit } : {}) } : {};
+  }
+
+  // The live view learned a project's mode: partners' copies become read-only (or writable again).
+  setLiveMode(sharedProjectId: string, mode: "off" | "watch" | "collaborate"): void {
+    const before = this.liveReadOnly(sharedProjectId);
+    this.liveModes.set(sharedProjectId, mode);
+    if (before !== this.liveReadOnly(sharedProjectId)) this.ensureSyncs();
+  }
+
+  liveChanged(projectId: string): void {
+    if (UUID.test(projectId) && this.session) this.deps.onLiveSignal?.(projectId, "live");
+  }
+
+  // What the live view needs of one shared project: this member's own session, the workspace backend and the
+  // folders involved. Refuses when the project has no ready 0rqestra Cloud workspace.
+  liveContext(raw: unknown): LiveContext {
+    const id = this.uuid(raw, "shared project");
+    const found = this.sharedProject(id);
+    const ws = found?.project.workspace;
+    if (!found || !ws || ws.kind !== "managed" || ws.status !== "ready" || !this.deps.workspaceDir || !this.session) throw new Error("The live view needs the project's files in Orqestra Cloud.");
+    const me = this.session.user.id;
+    const link = this.myLinks().find((l) => l.sharedProjectId === id);
+    const dir = this.deps.workspaceDir(id);
+    const seed = link ? this.deps.seedFolder?.(link.localProjectId) ?? null : null;
+    const owner = found.team.members.find((m) => m.role === "owner");
+    const names = new Map(found.team.members.map((m) => [m.userId, m.name]));
+    return {
+      sharedProjectId: id, userId: me, userName: names.get(me) ?? this.username ?? "you", builderName: owner?.name ?? "The owner",
+      isBuilder: found.team.isOwner || found.project.canConfigureWorkspace === true,
+      backend: this.backend(id), calls: this.managedCalls(), dir, mirrorFiles: path.join(dir, "files"),
+      workDir: seed && !this.isMirror(seed) ? seed : null,
+      nameOf: (u) => (u ? names.get(u) ?? null : null),
+      workLines: () => (this.workLog?.view(id).entries ?? []).filter((e) => e.kind === "agent.activity").slice(-5).map((e) => ({
+        text: `${names.get(e.actor ?? "") ?? "A teammate"}: ${String(e.info.action ?? "").replace(/_/g, " ")} ${String(e.info.title ?? "")}`.trim().slice(0, 140),
+        at: Date.parse(e.at) || 0,
+      })),
+    };
+  }
+
+  // One cycle for a project, on the same engine as its automatic sync: WorkspaceSync runs one cycle at a
+  // time, so this waits for an automatic cycle already under way (never two at once).
   private async runSync(id: string, opts: { push?: boolean }): Promise<CycleReport> {
     const kept = this.syncs.get(id);
     const engine = kept?.sync ?? this.engine(id);
@@ -2000,7 +2708,7 @@ export class TeamsService {
     if (kept) kept.status = status;
     else if (this.deps.workspaceDir) this.syncs.set(id, { key: "", sync: this.engine(id), controller: null, status, lastVersion: null });
     const entry = this.syncs.get(id);
-    if (entry && report && status.version !== null && status.version !== entry.lastVersion && this.session) {
+    if (entry && report && this.session && status.version !== null && announceVersion(entry.lastVersion, status, report)) {
       entry.lastVersion = status.version;
       this.deps.onWorkspaceVersion?.(id, this.session.user.id, status.version, status.files);
     }
@@ -2034,7 +2742,7 @@ export class TeamsService {
       }
       if (ws.status !== "ready") continue;
       wanted.add(id);
-      const key = `${ws.kind}|${ws.endpoint ?? ""}|${this.myRole(found)}`;
+      const key = `${ws.kind}|${ws.endpoint ?? ""}|${this.myRole(found)}|${this.liveReadOnly(id) ? "live" : ""}`;
       if (kept && kept.key === key) continue;
       kept?.controller?.stop();
       const sync = this.engine(id);
@@ -2073,6 +2781,8 @@ export class TeamsService {
   // after a connection loss: bring in what changed (files and the work log).
   workspaceChanged(projectId: string): void {
     if (!UUID.test(projectId) || !this.session) return;
+    // The live view reads the change feed on a file signal (it has its own debounce and only reads).
+    this.deps.onLiveSignal?.(projectId, "files");
     this.syncs.get(projectId)?.controller?.trigger(0);
     if (this.workLog && this.sharedProject(projectId)) void this.workLog.catchUp(projectId).catch(() => undefined);
   }
@@ -2098,7 +2808,16 @@ export class TeamsService {
 
   // Records one entry of this computer's work in the shared project's log (work-log.ts).
   async appendWorkEvent(projectId: string, opId: string, kind: WorkKind, info: Record<string, unknown>): Promise<void> {
-    await this.call((api, token) => api.rpc(token, "append_work_event", { p_project_id: projectId, p_op_id: opId, p_kind: kind, p_info: info }));
+    let answer: { stored?: boolean; throttled?: boolean; retry_after_ms?: number } | null;
+    try {
+      answer = await this.call((api, token) => api.rpc<{ stored?: boolean; throttled?: boolean; retry_after_ms?: number } | null>(token, "append_work_event", { p_project_id: projectId, p_op_id: opId, p_kind: kind, p_info: info }));
+    } catch (error) {
+      // A critical entry over the server's cap: kept and sent again when the minute turns.
+      if (/rate_limited/.test(error instanceof Error ? error.message : "")) throw new WorkNotStored(60_000 - (this.now() % 60_000) + 1_000);
+      throw error;
+    }
+    // The server answered but did not store it (traffic guard): the entry stays in the outbox and is sent again.
+    if (answer && answer.stored === false) throw new WorkNotStored(Math.max(1_000, Math.min(120_000, Number(answer.retry_after_ms) || 15_000)));
   }
 
   // Owner: ends (or gives back) one member's access to the workspace; they stay in the project.
@@ -2140,7 +2859,7 @@ export class TeamsService {
     const name = typeof v.name === "string" ? v.name.trim() : "";
     if (name.length < 1 || name.length > 80) throw new Error("Give the project a name of 1 to 80 characters.");
     const kind = v.kind === "remote" ? "remote" : v.kind === "managed" ? "managed" : null;
-    if (!kind) throw new Error("Choose 0rqestra Cloud or a workspace server.");
+    if (!kind) throw new Error("Choose Orqestra Cloud or a workspace server.");
     if (kind === "remote") checkEndpoint(typeof v.endpoint === "string" ? v.endpoint.trim() : "");
     let teamId: string;
     let projectId: string;
@@ -2303,9 +3022,9 @@ export class TeamsService {
       return r;
     };
     const name = r.projectName;
-    if (!this.session) return joinView(set({ state: "needs_sign_in", message: `Sign in to 0rqestra to finish joining ${name}. It continues by itself afterwards.` }));
+    if (!this.session) return joinView(set({ state: "needs_sign_in", message: `Sign in to Orqestra to finish joining ${name}. It continues by itself afterwards.` }));
     const me = this.session.user.id;
-    if (r.userId && r.userId !== me) return joinView(set({ state: "failed", retryable: false, message: `This invitation to ${name} is for another 0rqestra account. Sign in with that account to join.` }));
+    if (r.userId && r.userId !== me) return joinView(set({ state: "failed", retryable: false, message: `This invitation to ${name} is for another Orqestra account. Sign in with that account to join.` }));
     let kind: "github" | "files" | "managed" | "remote" | null = null;
     try {
       // 1. Membership: accept (accepting again returns the same project), then confirm it on the server.
@@ -2321,12 +3040,12 @@ export class TeamsService {
       if (this.loadProblem) throw new Error(this.loadProblem);
       const found = this.sharedProject(projectId);
       const role = found?.team.members.find((m) => m.isYou)?.role ?? null;
-      if (!found || !role) return joinView(set({ state: "failed", retryable: true, message: `0rqestra could not confirm your membership of ${name} yet. Press Retry in a moment; if it stays, ask the owner to invite you again.` }));
+      if (!found || !role) return joinView(set({ state: "failed", retryable: true, message: `Orqestra could not confirm your membership of ${name} yet. Press Retry in a moment; if it stays, ask the owner to invite you again.` }));
       // 2. The project's workspace configuration: a GitHub repository, or files in 0rqestra only.
       const ws = found.project.workspace ?? null;
       kind = ws ? ws.kind : found.project.repo ? "github" : "files";
       const repo = found.project.repo;
-      set({ role, step: "workspace", projectName: found.project.name, workspace: { kind, path: null, reused: false }, message: ws ? `${found.project.name} keeps its files in ${ws.kind === "managed" ? "0rqestra Cloud" : "its owner's workspace server"}.` : kind === "github" ? `${found.project.name} uses ${repo!.owner}/${repo!.name} (${found.project.branch}).` : `${found.project.name} keeps its files in 0rqestra.` });
+      set({ role, step: "workspace", projectName: found.project.name, workspace: { kind, path: null, reused: false }, message: ws ? `${found.project.name} keeps its files in ${ws.kind === "managed" ? "Orqestra Cloud" : "its owner's workspace server"}.` : kind === "github" ? `${found.project.name} uses ${repo!.owner}/${repo!.name} (${found.project.branch}).` : `${found.project.name} keeps its files in Orqestra.` });
       // 3. Connect: reuse this computer's valid copy, else clone it (never into a folder holding anything else).
       set({ step: "provision", message: kind === "github" ? `Connecting to ${repo!.owner}/${repo!.name}…` : kind === "managed" || kind === "remote" ? "Fetching the project's files…" : `Connecting ${found.project.name}…` });
       let localProjectId: string;
@@ -2352,11 +3071,11 @@ export class TeamsService {
         }
       }
       // 4. Ready: the window adds the project with this person's own Manager and agent tree, and opens it.
-      const where = kind === "github" ? (reused ? `your copy in ${folder}` : `a new copy in ${folder}`) : kind === "managed" ? "its 0rqestra Cloud workspace" : kind === "remote" ? "its owner's workspace server" : "0rqestra";
+      const where = kind === "github" ? (reused ? `your copy in ${folder}` : `a new copy in ${folder}`) : kind === "managed" ? "its Orqestra Cloud workspace" : kind === "remote" ? "its owner's workspace server" : "Orqestra";
       return joinView(set({ state: "joined", step: "open", localProjectId, workspace: { kind, path: folder, reused }, message: `You joined ${found.project.name}${role === "viewer" ? " as a viewer (read only)" : ""}. It works in ${where}.` }));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (!this.session) return joinView(set({ state: "needs_sign_in", message: `Your 0rqestra sign-in ended. Sign in again to finish joining ${name}; it continues by itself afterwards.` }));
+      if (!this.session) return joinView(set({ state: "needs_sign_in", message: `Your Orqestra sign-in ended. Sign in again to finish joining ${name}; it continues by itself afterwards.` }));
       if (kind === "github" && needsGithub(message)) return joinView(set({ state: "needs_github", message }));
       const final = message === PROJECT_INVITE_MESSAGES.invite_revoked || message === PROJECT_INVITE_MESSAGES.invite_not_found || message === WORKSPACE_MESSAGES.workspace_access_revoked;
       return joinView(set({ state: "failed", retryable: !final, message }));
@@ -2500,7 +3219,7 @@ export class TeamsService {
       let reused = true;
       if (existing && (await this.linkView(project.id, repo.key))?.state === "linked") folder = existing.path;
       if (!folder) {
-        if (!this.deps.reposFolder || !this.deps.spawnGit) throw new Error("This copy of 0rqestra cannot clone repositories. Link your checkout instead.");
+        if (!this.deps.reposFolder || !this.deps.spawnGit) throw new Error("This copy of Orqestra cannot clone repositories. Link your checkout instead.");
         const r = await prepareCheckout({
           parent: this.deps.reposFolder(),
           repo: { owner: repo.owner, name: repo.name, key: repo.key, url: repoUrl, branch: project.branch },
@@ -2613,7 +3332,7 @@ export class TeamsService {
   }
 
   private localId(raw: unknown): string {
-    if (typeof raw !== "string" || !LOCAL_ID.test(raw)) throw new Error("Choose a 0rqestra project.");
+    if (typeof raw !== "string" || !LOCAL_ID.test(raw)) throw new Error("Choose an Orqestra project.");
     return raw;
   }
 

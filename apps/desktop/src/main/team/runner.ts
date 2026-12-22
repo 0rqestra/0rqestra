@@ -1,15 +1,24 @@
+import { asSignInProblem } from "../providers/auth-failure";
+import { upstreamFamily } from "../quality-policy";
+import { EXPLICIT_ONLY, FRONTIER_ONLY } from "../intelligent-routing";
+import { sharedLimits } from "../providers/limits-store";
+import { chainInOrder, chooseMode, type ModeChoice, type ModeDecision } from "./team-mode";
+import { createHash, randomUUID } from "node:crypto";
+import { availableChecks, errorsIn, isCheckId, type CheckId, type CheckOutcome, type CheckRunner } from "./project-checks";
+import { enforceDependencies } from "./dependencies";
 import { relevantShared, sharedBook, type SharedContext } from "../teams/multiplayer/shared-orchestration";
 import { taskKey } from "../teams/shared-tasks";
 import { applyPlaybook, assessmentOf, decisionRef, decisionVersion, decisionView, DECISIONS_REF, DISTRIBUTION_REF, MEMORY_REF, memoryMatch, memoryRef, orchestrationResource, PLAYBOOK_REF, ASSESSMENT_REF, relevantDecisions, specialistProtocol, WORKFLOW_REF, type ManagerPlaybook, type MemorySource } from "./orchestration-context";
 import { catalogFor, FIXED_CHECK_SCHEMA, searchCapabilities, type CapabilityEntry, type CapabilityScope } from "../capabilities/tool-catalog";
 import { WORKSPACE_FILES } from "../workspace/virtual-resources";
 import { isAgentFolderRef, normalizeFolderRef, PROJECT_VIEW, readAgentFolder, RoleIndex } from "../workspace/agent-folders";
-import { formatIndexHits, RESOURCE_INDEX, ResourceIndex, type IndexSource } from "../workspace/resource-index";
+import { formatIndexHits, indexableWorkspaceFiles, RESOURCE_INDEX, ResourceIndex, type IndexSource } from "../workspace/resource-index";
 import type { VirtualResources } from "../workspace/virtual-resources";
 import type { ComputerGate } from "../access/access-service";
-import { adapterOf, isConnectionId, type AdapterSet, type ChatEvent, type ProviderId, type ToolId, type Usage } from "../providers/types";
-import { ancestors, safeRelativePath, type Plan, type PlanTask } from "./plan";
-import { deliveryProblems, parseFiles, parseReview, reviewPrompt, workerPrompt, type AgentRef, type LoadedSkill } from "./prompts";
+import { adapterOf, isConnectionId, type AdapterSet, type ChatEvent, type ProviderAdapter, type ProviderId, type ToolId, type Usage } from "../providers/types";
+import { ancestors, CODE_FILE, DB_FILE, fileOwner, safeRelativePath, type Plan, type PlanTask } from "./plan";
+import { blamedFiles, countResults, findSuites, runTests, type TestDocker, type TestResult, type TestSuite } from "./test-check";
+import { deliveryProblems, joinPrompt, parseFiles, parseReview, reviewPromptParts, workerPromptParts, type AgentRef, type LoadedSkill, type PromptParts } from "./prompts";
 import { loadSkill, skillsFor, skillStore, type SkillSummary } from "../capabilities/registry";
 import { resolveHandoff, type ResolvedHandoff, type TaskOutput } from "./handoff";
 import { discoverableWorkspaceFiles, followUpPrompt, needKey, parseAnswer, readablePaths, researchedFiles, resolveNeed } from "./context-request";
@@ -30,8 +39,8 @@ import { admitShare, fromShares, INTERFACE_TOPICS, optionsFromText, parseShares,
 import { readableFiles } from "./context-request";
 import { accessFingerprint, clashWith, CONCURRENCY_ERROR, ContextMemo, FileClaims, integrationCheck, isCode, ProviderGate, readSet, sectionSizes, writeSet, type IntegrationResult, type PromptSection } from "./execution";
 import { applyEdits } from "./edits";
-import { changesText, skillsText } from "./prompts";
-import { answerReviewerNeed, bottlenecks, SLOW_FIRST_OUTPUT_MS, type Bottleneck, type ReviewStats } from "./review";
+import { changesText, neededSkills, skillsText } from "./prompts";
+import { answerReviewerNeed, bottlenecks, reviewLevel, SLOW_FIRST_OUTPUT_MS, type Bottleneck, type ReviewLevel, type ReviewStats } from "./review";
 import { attachmentHeader, handoffText } from "./handoff";
 import { admitFollowUp, buildResult, isVerified, followUpFormat, missionHeader, missionIdOf, missionOf, parseFollowUps, validateMission, verificationLine, type FollowUpProposal, type MissionResult } from "./mission";
 
@@ -61,6 +70,8 @@ export interface TeamAgent extends AgentRef {
   // Phase 3 (assignment.ts): capabilities it declares beyond its role's, and its permissions (replacing the role's).
   capabilities?: string[];
   permissions?: string[];
+  // The person chose this model for their own agent: the run never swaps it for another on its own.
+  modelPinned?: boolean;
 }
 
 export type TaskStatus = "waiting" | "queued" | "working" | "waiting_context" | "reviewing" | "done" | "unverified" | "failed" | "blocked" | "stopped";
@@ -76,6 +87,9 @@ const INDEX_EVIDENCE_REFUSED = "Indexed workspace evidence is no longer availabl
 const GRANTED_REF = /^f[0-9a-z]{6,}(\/|$)/i;
 
 export type TeamEvent =
+  | { type: "check"; check: string; ok: boolean; note: string; mode: "docker" | "local" }
+  | { type: "mode"; mode: "solo" | "team"; why: string; source: "auto" | "you"; shape: { tasks: number; parts: number; crossDependencies: number; files: number } }
+  | { type: "dependency-added"; taskId: string; dependsOn: string; file: string; reason: string }
   | { type: "run-started"; tasks: { id: string; title: string; role: string; agentId: string; agentName: string; deliverables: string[] }[] }
   // reason: why a failed or blocked task stopped, and what helps next (recovery.ts).
   | { type: "task"; taskId: string; status: TaskStatus; agentId: string | null; attempt: number; note?: string; reason?: TaskReason; tool?: ToolId; agentName?: string; agentRole?: string }
@@ -108,9 +122,13 @@ export type TeamEvent =
   // usage: token sums over the requests that reported them; totals: the full breakdown (Stage 3).
   // decisions: the open decision points (fresh: raised for the first time, so the Manager has not been asked yet).
   // starts: how often tasks were started, for the measurements (a duplicate is a task started while it ran).
+  // Pause (unified-conversation-plan §4.3): no new agent request starts while paused; requests already running finish.
+  | { type: "paused"; paused: boolean }
   | { type: "run-finished"; status: "done" | "failed" | "stopped"; summary: string; files: { path: string; bytes: number }[]; calls: number; usage: { inputTokens: number; outputTokens: number }; totals?: UsageTotals; decisions?: (DecisionRequest & { fresh: boolean })[]; starts?: { tasks: number; attempts: number; duplicates: number; repeatedDecisions: number }; integration?: IntegrationResult; parallel?: ParallelStats; reviews?: ReviewStats & { contextRequests: number }; capacity?: Bottleneck[]; slowCalls?: number }
   // Phase 7 (execution.ts): the run's changes checked together (imports between files), after parallel work.
   | { type: "integration"; result: IntegrationResult }
+  // The project's own tests, run by the app in a locked container (test-check.ts). running: they have started.
+  | { type: "tests"; running?: boolean; result?: TestResult }
   // Phase 7.1: a provider request with no output yet after slowMs (started: the provider's process is alive and began the
   // reply), reported once per request; nothing about the request changes.
   | { type: "slow"; taskId: string; agentId: string; agentName: string; tool: ToolId; model: string | null; kind: "work" | "review"; afterMs: number; started: boolean };
@@ -141,10 +159,26 @@ export interface RunOptions {
   cwd: string;
   emit: (event: TeamEvent) => void;
   limits?: Partial<Limits>;
+  // Requests that earlier runs of the same chain already used (an automatic re-plan continues the work): the chain
+  // shares one request budget, so a re-plan never starts with a fresh one.
+  spentCalls?: number;
+  // The chain's cost budget in micro-dollars (what Orqestra AI charged), and what earlier runs and re-plans of the chain
+  // already spent: the work, its reviews, its re-plans and its tests share one budget. null or absent: no cost cap.
+  budget?: { maxMicros: number; spentMicros: number } | null;
   // Coordinated runs (Teams phase 5): every write is authorised against the run's reservation
   // first. A refusal stops the run's writing; nothing is written without it.
   // taskId: which task writes (its shared-task claim must still be held, phase 5).
   writeGuard?: { authorize(paths: string[], taskId?: string): Promise<void> };
+  // Runs the project's tests in a locked container once the work passes its other checks (test-check.ts). Without it,
+  // or without Docker, tests are not run and the run says so.
+  tests?: { docker: TestDocker | null; extraInstall?: string[] };
+  // Step 1: the project's own checks (install, type check, tests) for authors before review and for the test check at
+  // the end (project-checks.ts). Null or missing: nothing runs, as before.
+  checks?: CheckRunner | null;
+  // Step 2: one continuing conversation per agent (on by default for adapters that keep one; false: every request cold).
+  sessions?: boolean;
+  // Step 4: solo or team for this run (team-mode.ts chooseMode). Not set: a team, as before.
+  mode?: ModeChoice;
   // Keeps the files as they were before this run first writes them, for Undo (history.ts).
   snapshot?: { before(paths: string[]): void };
   // Reads a skill's full instructions (Capabilities); the app's skill store by default.
@@ -188,6 +222,10 @@ export interface RunOptions {
   providerLimits?: Partial<Record<string, number>>;
   // Phase 7.1 (review.ts): after how long without output a provider request is reported as slow.
   slowMs?: number;
+  // Review matched to risk (review.ts reviewLevel): none for docs, styling and config, one reviewer for code, two for
+  // server, database, sign-in, file, network or secret work and for work a review rejected before. The app turns it on
+  // for every run (team-service.ts); without it every task is reviewed, as before.
+  reviewByRisk?: boolean;
 }
 
 // The agents a run may give work to: everyone but the Manager (strict Manager role).
@@ -210,10 +248,69 @@ export function reviewerFor(worker: TeamAgent, agents: TeamAgent[], kind: Capabi
   return reviewers.find((r) => r.tool !== worker.tool) ?? reviewers[0] ?? null;
 }
 
+// The delivered files that pass the delivery check on their own (asked for, not empty, readable), stored in partial by
+// their lower-case path; returns the names now kept. Used when the answer as a whole failed, for example a file missing.
+export function keepWholeFiles(task: PlanTask, files: { path: string; content: string }[], partial: Map<string, { path: string; content: string }>): string[] {
+  const wanted = [...task.deliverables, ...(task.extra ?? [])];
+  for (const f of files) {
+    const name = wanted.find((d) => d.toLowerCase() === f.path.replace(/\\/g, "/").toLowerCase());
+    if (!name || files.filter((g) => g.path.replace(/\\/g, "/").toLowerCase() === name.toLowerCase()).length > 1) continue;
+    if (deliveryProblems({ ...task, deliverables: [name], extra: [] }, [f]).length) continue;
+    partial.set(name.toLowerCase(), { path: name, content: f.content });
+  }
+  return [...partial.values()].map((f) => f.path);
+}
+
 // Tasks no agent in the team may do (capability and permission, assignment.ts), with what is missing.
 export function unassignable(plan: Plan, agents: TeamAgent[]): { task: PlanTask; missing: string }[] {
   const team = withoutManager(agents);
   return plan.tasks.filter((t) => !qualified(team, needsOf(t)).length).map((task) => ({ task, missing: missingText(team, needsOf(task)) }));
+}
+// Before a run starts, a task no agent in the team qualifies for, because it needs capabilities that no single agent
+// has together (for example code and database), is split into one part per capability, in order, each part with the
+// files that belong to that capability. Each part needs only its own capability, so every limit the person set on an
+// agent still holds: nothing is relaxed, and no agent gets work its role does not allow. Permissions are never changed.
+// A task is split only when every part has a qualified agent; otherwise it stays as it is and is blocked with its
+// reason (the window then sets up the agent that is missing). Each split is returned in words for the run card.
+const TEST_FILE = /(^|\/)(tests?|__tests__)\/|(^|\/)test_[^/]*$|\.(test|spec)\.[a-z]+$/i;
+const PART_ORDER: Capability[] = ["research", "database", "code", "test", "debug", "review", "security-review"];
+function filesFor(cap: Capability, files: string[]): string[] {
+  if (cap === "database") return files.filter((f) => DB_FILE.test(f));
+  if (cap === "test") return files.filter((f) => TEST_FILE.test(f) && !DB_FILE.test(f));
+  if (cap === "code") return files.filter((f) => CODE_FILE.test(f) && !DB_FILE.test(f) && !TEST_FILE.test(f));
+  return [];
+}
+export function splitForTeam(plan: Plan, agents: TeamAgent[]): { plan: Plan; adjusted: string[] } {
+  const team = withoutManager(agents);
+  const adjusted: string[] = [];
+  const lastPart = new Map<string, string>();
+  const ids = new Set(plan.tasks.map((t) => t.id));
+  const out: PlanTask[] = [];
+  for (const t of plan.tasks) {
+    const needs = needsOf(t);
+    if (t.open || needs.capabilities.length < 2 || qualified(team, needs).length) { out.push(t); continue; }
+    const caps = [...needs.capabilities].sort((x, y) => PART_ORDER.indexOf(x) - PART_ORDER.indexOf(y));
+    // Files that belong to no capability's part (a report, an image) go with the first part.
+    const claimed = new Set(caps.flatMap((c) => filesFor(c, t.deliverables)));
+    const rest = t.deliverables.filter((f) => !claimed.has(f));
+    const parts = caps.map((cap, i) => {
+      let id = `${t.id.slice(0, 19)}-${cap.slice(0, 4)}`;
+      for (let n = 2; ids.has(id); n += 1) id = `${t.id.slice(0, 17)}-${cap.slice(0, 4)}${n}`;
+      ids.add(id);
+      const deliverables = [...filesFor(cap, t.deliverables), ...(i === 0 ? rest : [])];
+      return { ...t, id, title: `${t.title} (${cap})`.slice(0, 160), requires: [cap], deliverables, dependsOn: i === 0 ? [...t.dependsOn] : [] as string[], goal: `${t.goal}\nThis part: the ${cap} work${deliverables.length ? ` (${deliverables.join(", ")})` : ""}. The other parts of this task are done by other agents.`.slice(0, 3000) } as PlanTask;
+    });
+    const who = parts.map((p) => qualified(team, needsOf(p))[0]);
+    if (who.some((w) => !w)) { out.push(t); continue; }
+    parts.forEach((p, i) => { if (i) p.dependsOn = [parts[i - 1]!.id]; });
+    lastPart.set(t.id, parts[parts.length - 1]!.id);
+    adjusted.push(`${t.title}: split into ${parts.map((p, i) => `${caps[i]} (${who[i]!.name})`).join(", then ")}`);
+    out.push(...parts);
+  }
+  if (!adjusted.length) return { plan, adjusted };
+  // Work that waited for a split task now waits for its last part.
+  const tasks = out.map((t) => (t.dependsOn.some((d) => lastPart.has(d)) ? { ...t, dependsOn: t.dependsOn.map((d) => lastPart.get(d) ?? d) } : t));
+  return { plan: { ...plan, tasks }, adjusted };
 }
 export function missingRoles(plan: Plan, agents: TeamAgent[]): string[] {
   return [...new Set(unassignable(plan, agents).map((u) => u.task.role))];
@@ -228,6 +325,18 @@ export function needsOf(task: PlanTask): TaskNeeds {
 class Stopped extends Error {}
 // answerNeeds: the task waits for the person's answer (phase 6), not for the Manager.
 const USER_INPUT = "orqestra:user-input";
+// Solo mode: rounds of the one review of the whole job before its tasks fail.
+export const MAX_FINAL_ROUNDS = 2;
+// Step 2: an agent's conversation is started afresh past this much prompt text (about 60k tokens), and at most this much
+// of shared project documents goes into every prompt's fixed part.
+export const SESSION_MAX_CHARS = 240_000;
+export const SHARED_DOC_CHARS = 40_000;
+// A task's own failing checks send it back at most this often before review; after that the reviewer sees the result.
+export const MAX_SELF_FIXES = 2;
+// answerNeeds: the task asked for a file another, unfinished task writes; it now waits for that task (see waitForOwners).
+const WAIT_FOR_OWNER = "orqestra:wait-for-owner";
+// Requests left at which a pending integration-check fix starts before any other task (a fix and its review).
+export const FIX_FIRST_RESERVE = 6;
 
 export class TeamRun {
   // One task per agent at a time (phase 3): a task whose qualified agents are all busy waits in line.
@@ -249,6 +358,8 @@ export class TeamRun {
   private readonly graphNotes = new Map<string, LoadedSkill>();
   private readonly graphFound = new Map<string, { path: string; content: string }[]>();
   private readonly notices: string[] = [];
+  // Models on a multi-model connection (Orqestra AI) that failed with a provider error in this run ("tool:model").
+  private readonly brokenModels = new Set<string>();
   // Why a task is blocked or stopped: its own problem, an earlier task it needs, or the run halting.
   private readonly cause = new Map<string, "own" | "dependency" | "halted">();
   // A failed task's last findings and submitted files, so a retry fixes them instead of starting over.
@@ -258,6 +369,8 @@ export class TeamRun {
   // answer never replaces a newer change made meanwhile by another agent, a teammate's sync or an editor.
   private readonly seen = new Map<string, Map<string, string | null>>();
   private callLimit: number;
+  // What this run's requests cost (Orqestra AI's charge; subscriptions report none).
+  private micros = 0;
   private active_ = false;
   private readonly o: RunOptions;
   // Each task's checkpoint (the last finished step), saved with the run's state.
@@ -296,6 +409,17 @@ export class TeamRun {
   private readonly failedChecks = new Map<string, string[]>();
   private readonly approvedBy = new Map<string, string[]>();
   private readonly rejected = new Map<string, string[]>();
+  // Reviews don't block the next task: a task whose files are written and pass the app's checks counts as ready for its
+  // dependents while its review runs. It is only done when the review approves; the run waits for every review.
+  private readonly provisional = new Set<string>();
+  // A dependent that finished on a version that later changed (a rejected review was fixed): it checks its own work
+  // against the change, once it is no longer running. taskId -> what changed and why.
+  private readonly recheck = new Map<string, string[]>();
+  // Tasks re-checking after a change, with the status they had: unchanged files keep that status without a review.
+  private readonly rechecking = new Map<string, TaskStatus>();
+  // Tasks started while a task they build on was still under review: if that review never passes, their result rests on
+  // rejected work and they are reported as waiting for it (blocked by the dependency), whatever their own outcome.
+  private readonly startedOnProvisional = new Set<string>();
   private readonly missingReviews = new Map<string, string[]>();
   private readonly checksRun = new Map<string, { label: string; ok: boolean }[]>();
   private readonly reviewNotes = new Map<string, string[]>();
@@ -325,9 +449,39 @@ export class TeamRun {
   private readonly codeWriters = new Map<string, string>();
   private readonly writerOf = new Map<string, string>();
   private integrationDirty = false;
+  private testsDirty = false;
+  private tests: TestResult | null = null;
+  private readonly testsRedone = new Set<string>();
   private integration: IntegrationResult | null = null;
   private readonly integrationRedone = new Set<string>();
   private readonly clashNote = new Map<string, string>();
+  // Step 4: the run's mode (solo or team) and, in solo mode, its builder and the one review of the whole job.
+  private mode: ModeDecision | null = null;
+  private soloAgent: string | null = null;
+  private readonly soloPending = new Set<string>();
+  private readonly holderOf = new Map<string, string>();
+  private finalDirty = false;
+  private finalRounds = 0;
+  private finalNotes: string[] = [];
+  private readonly finalSeen = new Map<string, string>();
+  // Step 3: who rejected a task's last reviewed version (and for which kinds of review), that version, and the tasks the
+  // app itself sent back to line up with the project (a small follow-up).
+  private readonly rejectedBy = new Map<string, string[]>();
+  private readonly rejectedKinds = new Map<string, Capability[]>();
+  private readonly reviewedFiles = new Map<string, { path: string; content: string }[]>();
+  private readonly followUpRedo = new Set<string>();
+  // Step 2: the agents' conversations (sessionFor) and the shared documents (sharedDocs).
+  private readonly sessions = new Map<string, { id: string; tool: ToolId; turns: number; chars: number; busy: boolean }>();
+  private shared: { path: string; content: string }[] | null = null;
+  private sharedStamp = "";
+  // Step 1: how often each task was sent back by its own check before review, and one check at a time (one workspace).
+  private readonly selfFixes = new Map<string, number>();
+  private checkQueue: Promise<unknown> = Promise.resolve();
+  private installedFor: string | null = null;
+  // Why a task waits for a task it asked a file from (answerNeeds), shown on the task.
+  private readonly waitNote = new Map<string, string>();
+  // Integration-check fixes not started yet: near the request limit they start before any other task (schedule).
+  private readonly integrationPending = new Set<string>();
   // Phase 7.1 (review.ts): the review queue (waits, time waited and spent, the longest queue), the reviewers that took a
   // review, and the provider requests that were slow to answer.
   private readonly reviewStats: ReviewStats & { contextRequests: number } = { reviews: 0, waits: 0, waitMs: 0, execMs: 0, maxQueue: 0, reviewers: 0, peakAuthors: 0, securityWaitMs: 0, contextRequests: 0 };
@@ -353,7 +507,7 @@ export class TeamRun {
     // More AIs in the pool: more tasks side by side (up to 8), unless the caller set the limit.
     const pool = options.pool?.length ?? 0;
     if (pool > 1 && !options.limits?.maxParallel) this.limits.maxParallel = Math.max(this.limits.maxParallel, Math.min(8, pool));
-    this.callLimit = this.limits.maxCalls;
+    this.callLimit = Math.max(0, this.limits.maxCalls - Math.max(0, Math.floor(options.spentCalls ?? 0)));
     this.gate = new ProviderGate(options.providerLimits ?? {});
     if (options.restore) this.restoreFrom(options.restore);
   }
@@ -368,7 +522,7 @@ export class TeamRun {
       this.status.set(t.id, status);
       this.cause.set(t.id, status === "stopped" ? "halted" : "own");
       const out = r.outputs[t.id];
-      if (out && (status === "done" || status === "unverified")) this.outputs.set(t.id, out);
+      if (out && (status === "done" || status === "unverified" || r.tasks[t.id]?.pendingReview)) this.outputs.set(t.id, out);
       const cp = r.tasks[t.id];
       if (cp) this.checkpoints.set(t.id, cp);
       if (cp && status !== "done" && status !== "unverified") {
@@ -431,8 +585,33 @@ export class TeamRun {
     return this.status.get(taskId);
   }
 
+  // Pause: requests already running finish (their work is kept), and no new request starts until Resume or Stop. Parallel
+  // tasks all wait at the same place (ask), before they take a provider slot, so a paused run holds no slot.
+  private pausedNow: { wait: Promise<void>; release: () => void } | null = null;
+  get paused(): boolean {
+    return this.pausedNow !== null;
+  }
+  pause(): boolean {
+    if (this.stopped || this.pausedNow) return false;
+    let release = () => {};
+    const wait = new Promise<void>((resolve) => { release = resolve; });
+    this.pausedNow = { wait, release };
+    this.o.emit({ type: "paused", paused: true });
+    return true;
+  }
+  resume(): boolean {
+    const p = this.pausedNow;
+    if (!p) return false;
+    this.pausedNow = null;
+    p.release();
+    if (!this.stopped) this.o.emit({ type: "paused", paused: false });
+    return true;
+  }
+
   stop(): void {
     this.stopped = true;
+    // A paused run stops too: the waiting requests see the stop and end.
+    this.resume();
     for (const handle of this.active) handle.stop();
     // Tasks waiting in line for an agent stop waiting (they see the stop and end).
     this.locks.abort();
@@ -442,6 +621,8 @@ export class TeamRun {
 
   private set(task: PlanTask, status: TaskStatus, agentId: string | null, attempt: number, note?: string, reason?: TaskReason, cause: "own" | "dependency" | "halted" = "own"): void {
     this.status.set(task.id, status);
+    // Ready for dependents only while its delivered version is being reviewed; a fix, a failure or Stop ends that.
+    if (status !== "reviewing") this.provisional.delete(task.id);
     this.cause.set(task.id, cause);
     if (reason && (status === "blocked" || status === "failed")) this.reasonOf.set(task.id, reason.kind);
     else this.reasonOf.delete(task.id);
@@ -451,7 +632,7 @@ export class TeamRun {
     // A decision point (orchestration.ts): only for a task's own blocker the rules cannot settle, once per fingerprint.
     // Everything else (queue, dependency, retry, backup, a changed file) is routine and never reaches the Manager.
     if (["done", "unverified", "failed", "blocked"].includes(status)) this.publishResult(task, status, note, reason);
-    const decision = reason && cause === "own" && (status === "blocked" || status === "failed") ? decisionFor(task, reason, this.waitingFor(task.id), reason.kind === "agent_missing" ? teamSignature(this.team()) : "", this.triedFor(task, reason)) : null;
+    const decision = reason && reason.kind !== "usage_limit" && cause === "own" && (status === "blocked" || status === "failed") ? decisionFor(task, reason, this.waitingFor(task.id), reason.kind === "agent_missing" ? teamSignature(this.team()) : "", this.triedFor(task, reason)) : null;
     if (decision) {
       if (this.decisions.raise(decision)) this.o.emit({ type: "decision", decision });
     } else this.decisions.settle(task.id);
@@ -607,7 +788,7 @@ The user answered: ${q.answer}`);
         // Routine when the rules cover it: while the run works, a finished task is redone once on the changed interface
         // (like a file changed under it, phase 5), within the request budget and through review again. Otherwise, or a
         // second time, it is a decision.
-        if (this.active_ && !this.interfaceRedone.has(id) && this.calls < this.callLimit) {
+        if (this.active_ && !this.interfaceRedone.has(id) && !this.outOfBudget()) {
           this.interfaceRedone.add(id);
           this.carry.set(id, { problems: [`${by} changed ${a.share.title} (${a.share.topic}) after this task finished: ${a.share.content.replace(/[.\s]+$/, "")}. Update your files to it.`], files: [] });
           this.set(t, "waiting", null, 0, `${a.share.title} changed: redoing on the new version.`);
@@ -669,12 +850,26 @@ The user answered: ${q.answer}`);
     for (const t of this.o.plan.tasks) if (back.has(t.id)) this.set(t, "waiting", null, 0, "The team changed: trying again.");
   }
 
+  // The chain's budget: its requests (callLimit) and, through Orqestra AI, its cost (options.budget).
+  private outOfBudget(): boolean {
+    const b = this.o.budget;
+    return this.calls >= this.callLimit || Boolean(b && b.spentMicros + this.micros >= b.maxMicros);
+  }
+
+  private budgetMessage(): string {
+    const b = this.o.budget;
+    if (this.calls < this.callLimit && b) return `The cost budget of $${(b.maxMicros / 1_000_000).toFixed(2)} for this piece of work is used up ($${((b.spentMicros + this.micros) / 1_000_000).toFixed(2)} spent, including earlier rounds, re-plans and reviews).`;
+    return `The limit of ${this.limits.maxCalls} agent requests for this run is reached.`;
+  }
+
   // One request to one agent. Returns the full text, or throws with a message for the next attempt.
   // Every request is recorded once in the usage ledger (Stage 3), also when it fails or is stopped:
   // only the final event of a reply counts, so streamed updates never add up twice.
-  private async ask(agent: TeamAgent, prompt: string, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number }): Promise<string> {
+  private async ask(agent: TeamAgent, prompt: string | PromptParts, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number }): Promise<string> {
     if (this.stopped) throw new Stopped();
-    if (this.calls >= this.callLimit) throw new Error(`The limit of ${this.limits.maxCalls} agent requests for this run is reached.`);
+    while (this.pausedNow && !this.stopped) await this.pausedNow.wait;
+    if (this.stopped) throw new Stopped();
+    if (this.outOfBudget()) throw new Error(this.budgetMessage());
     // Phase 7: the provider's limit of requests at once (execution.ts ProviderGate); the request waits for a place.
     // Free: taken at once, so the AI pool's load is counted before anything is awaited (a task starting right after
     // sees this AI as busy).
@@ -685,7 +880,7 @@ The user answered: ${q.answer}`);
       this.stats.providerWaits += 1;
       this.stats.providerWaitMs += waited;
       if (this.stopped) { this.gate.release(agent.tool); throw new Stopped(); }
-      if (this.calls >= this.callLimit) { this.gate.release(agent.tool); throw new Error(`The limit of ${this.limits.maxCalls} agent requests for this run is reached.`); }
+      if (this.outOfBudget()) { this.gate.release(agent.tool); throw new Error(this.budgetMessage()); }
     }
     try {
       return await this.askNow(agent, prompt, { ...meta, queueMs });
@@ -694,19 +889,22 @@ The user answered: ${q.answer}`);
     }
   }
 
-  private async askNow(agent: TeamAgent, prompt: string, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number }): Promise<string> {
+  private async askNow(agent: TeamAgent, input: string | PromptParts, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number }): Promise<string> {
+    // The fixed part first, so the provider's prompt cache can reuse it (prompts.ts PromptParts).
+    const stable = typeof input === "string" ? "" : input.stable;
+    let prompt = typeof input === "string" ? input : input.text;
     // The task's model when the Manager chose one and this agent's tool offers it; else the agent's own.
-    const managerChose = Boolean(meta.model && agent.models?.includes(meta.model));
+    const managerChose = Boolean(meta.model && this.allowed(agent.tool, meta.model) && agent.models?.includes(meta.model));
     let model = managerChose ? meta.model! : agent.model;
     let effort = agent.effort;
     // Routing fills in where the agent runs on its AI's default model (a model set by the person always wins).
     const planTask = this.o.plan.tasks.find((t) => t.id === meta.taskId);
-    const task = this.o.routing && !managerChose && (!agent.model || agent.model === "default") ? planTask : undefined;
+    const task = this.o.routing && !managerChose && (!agent.model || agent.model === "default" || agent.model === "auto") ? planTask : undefined;
     if (task && this.o.routing) {
-      const offered = this.o.toolModels?.[agent.tool] ?? [];
+      const offered = (this.o.toolModels?.[agent.tool] ?? []).filter(m => this.allowed(agent.tool, m.id));
       const retryLevel = Math.max(0, meta.attempt - 1);
       const need = routingNeed(this.o.routing, task, meta.kind, retryLevel);
-      const routeSignals: RoutingTask = { surface: "team", text: [task.title, task.goal, ...task.deliverables, ...(task.handoff?.acceptance ?? []), task.handoff?.verify].filter(Boolean).join("\n"), role: task.role, deliverables: task.deliverables.length, dependencies: task.dependsOn.length, acceptanceChecks: task.handoff?.acceptance.length ?? 0, review: meta.kind === "review" || Boolean(task.review?.length), discovery: Boolean(task.discovery), panel: Boolean(task.panel), requiredAbilities: task.requires ?? [], retryLevel };
+      const routeSignals: RoutingTask = { surface: "team", text: [task.title, task.goal, ...task.deliverables, ...(task.handoff?.acceptance ?? []), task.handoff?.verify].filter(Boolean).join("\n"), role: task.role, deliverables: task.deliverables.length, dependencies: task.dependsOn.length, acceptanceChecks: task.handoff?.acceptance.length ?? 0, review: meta.kind === "review", discovery: Boolean(task.discovery), panel: Boolean(task.panel), retryLevel };
       const routed = routeModel(need, offered, this.o.router, this.o.routing === "automatic" ? routeSignals : undefined, agent.tool);
       if (routed.model) {
         model = routed.model;
@@ -734,7 +932,27 @@ The user answered: ${q.answer}`);
         meta.sections = { ...meta.sections, orchestration: extra.length + 2 };
       }
     }
-    const handle = adapterOf(this.o.adapters, agent.tool).chat({ provider: agent.tool, model, effort, history: [], text: prompt, cwd: this.o.cwd, raw: true });
+    // A model on a multi-model connection that failed with a provider error in this run is not asked again: the agent
+    // continues on another family's model on the same connection, so one model's outage does not fail the run.
+    // A model the person chose for their own agent is kept: the failure is reported with a way out instead.
+    if (isConnectionId(agent.tool) && model && this.brokenModels.has(`${agent.tool}:${model}`) && !(agent.modelPinned && model === agent.model)) {
+      const swap = this.replacementModel(agent.tool, model, planTask, meta.kind, meta.attempt);
+      if (swap) {
+        this.notices.push(`${model} could not answer for ${agent.name}; ${agent.name} continued on ${swap.model}.`);
+        model = swap.model;
+        effort = swap.effort;
+      }
+    }
+    const adapter = adapterOf(this.o.adapters, agent.tool);
+    // An adapter that takes the fixed part apart (Claude Code: its cached system prompt) gets it so; any other gets the
+    // whole prompt as one text with the fixed part first.
+    const apart = Boolean(stable && adapter.takesStable);
+    const session = this.sessionFor(agent, meta.kind, adapter, stable, prompt.length);
+    if (!this.allowed(agent.tool, model)) {
+      const limit = sharedLimits.limit(agent.tool, model);
+      throw new ProviderFailure(limit ? "Out of usage" : "Route disabled by your provider settings", limit ? "usage_limit" : "not_subscription", agent.tool, agent.id, agent.name, model, limit?.reset ?? null, model && !sharedLimits.limit(agent.tool) ? model : undefined);
+    }
+    const handle = adapter.chat({ provider: agent.tool, model, effort, history: [], text: apart ? prompt : joinPrompt({ stable, text: prompt }), ...(apart ? { stable } : {}), ...(session ? { session: { id: session.id, resume: session.resume } } : {}), cwd: this.o.cwd, raw: true });
     this.calls += 1;
     const seq = this.ledger.open();
     this.active.add(handle);
@@ -771,6 +989,7 @@ The user answered: ${q.answer}`);
       }
     } finally {
       clearTimeout(slowTimer);
+      if (session) this.sessionDone(session.key, last?.type === "completed", prompt.length + (last?.type === "completed" ? last.text.length : 0));
       this.load.set(agent.tool, Math.max(0, (this.load.get(agent.tool) ?? 1) - 1));
       this.active.delete(handle);
       const usage: Usage | null = last?.type === "completed" ? last.usage : null;
@@ -778,8 +997,9 @@ The user answered: ${q.answer}`);
       const { sections, model: _asked, queueMs, ...rest } = meta;
       void _asked;
       const timing = { queueMs: queueMs ?? 0, firstOutputMs: firstOutputMs ?? (last?.type === "completed" ? Date.now() - sentAtMs : null), durationMs: Date.now() - sentAtMs };
-      const entry = this.ledger.record(seq, { ...rest, agentId: agent.id, agentName: agent.name, role: agent.role, tool: agent.tool, model, effort: effort ?? null, outcome, promptChars: prompt.length, ...(sections ? { sections } : {}), timing }, usage);
+      const entry = this.ledger.record(seq, { ...rest, agentId: agent.id, agentName: agent.name, role: agent.role, tool: agent.tool, model, effort: effort ?? null, outcome, promptChars: prompt.length + (stable ? stable.length + 2 : 0), ...(sections ? { sections } : {}), timing }, usage);
       if (entry) this.o.emit({ type: "usage", entry });
+      if (usage?.chargedMicros && usage.chargedMicros > 0) this.micros += usage.chargedMicros;
       try {
         const routingOutcome: RoutingOutcome = {
           provider: agent.tool, model: model ?? "default",
@@ -796,9 +1016,34 @@ The user answered: ${q.answer}`);
     if (last?.type === "completed") text = last.text || text;
     output(true, last?.type === "failed" ? last.message : last?.type === "completed" ? undefined : this.stopped || last?.type === "cancelled" ? "Stopped." : "No answer.");
     if (this.stopped || last?.type === "cancelled") throw new Stopped();
-    if (last?.type === "failed") throw new ProviderFailure(`${agent.name}: ${last.message}`, last.reason, agent.tool, agent.id, agent.name, model, last.resetsAt ?? null);
+    // An expired sign-in while working is a sign-in problem (signed_out), not a vague provider error (auth-failure.ts).
+    if (last?.type === "failed" && model && isConnectionId(agent.tool) && (last.reason === "provider_error" || last.reason === "crashed") && !CONCURRENCY_ERROR.test(last.message ?? "")) {
+      const key = `${agent.tool}:${model}`;
+      if (agent.modelPinned && model === agent.model && !this.brokenModels.has(key)) this.notices.push(`${model}, the model you chose for ${agent.name}, could not answer. Choose another model for ${agent.name}, or set it to Auto so Orqestra can switch by itself.`);
+      this.brokenModels.add(key);
+    }
+    if (last?.type === "failed") { const f = asSignInProblem(last, agent.tool); throw new ProviderFailure(`${agent.name}: ${f.message}`, f.reason, agent.tool, agent.id, agent.name, model, f.resetsAt ?? null, f.limitModel); }
     if (last?.type !== "completed") throw new Error(`${agent.name} gave no answer.`);
     return last.text;
+  }
+
+  // Another model on the same connection for a model that failed: a different upstream family, not one that failed in
+  // this run, and never a trial or frontier model Auto does not choose on its own. Routed for the task as usual.
+  private replacementModel(tool: ToolId, failed: string, task: PlanTask | undefined, kind: CallKind, attempt: number): { model: string; effort: string | null } | null {
+    const broken = new Set([...this.brokenModels].filter((k) => k.startsWith(`${tool}:`)).map((k) => k.slice(tool.length + 1)));
+    const families = new Set([...broken].map(upstreamFamily));
+    const open = (this.o.toolModels?.[tool] ?? []).filter((m) => m.id !== "auto" && m.id !== "default" && !broken.has(m.id) && this.allowed(tool, m.id) && !EXPLICIT_ONLY.has(m.id) && !FRONTIER_ONLY.has(m.id));
+    // Never a dearer class than the model that failed when a model of its class or lighter is offered (the run's
+    // budget and the server's run cap still apply to every call).
+    const rank = { light: 0, standard: 1, strong: 2 } as const;
+    const atMost = (list: ToolModel[]) => { const fit = list.filter((m) => rank[modelTier(m.id)] <= rank[modelTier(failed)]); return fit.length ? fit : list; };
+    const other = atMost(open.filter((m) => !families.has(upstreamFamily(m.id))));
+    const choices = other.length ? other : atMost(open);
+    if (!choices.length) return null;
+    const need = task ? routingNeed("automatic", task, kind, Math.max(0, attempt - 1)) : modelTier(failed);
+    const routed = routeModel(need, choices, this.o.router, task ? { surface: "team", text: [task.title, task.goal, ...task.deliverables].join("\n"), role: task.role } : undefined, tool);
+    const model = routed.model ?? choices[0]!.id;
+    return { model, effort: routed.model ? routed.effort : null };
   }
 
   // A worker's answer came back (technical success); what the checks and reviewers then said is its verified quality:
@@ -812,6 +1057,81 @@ The user answered: ${q.answer}`);
     }
   }
 
+  private billing(tool: ToolId) {
+    if (!isConnectionId(tool)) return "Included subscription";
+    if (tool === "conn_orqestraai") return "Orqestra AI";
+    return this.o.adapters.connections?.billing?.(tool) === "local" ? "Local" : "Metered API";
+  }
+
+  private allowed(tool: ToolId, model?: string | null) {
+    return (!this.o.plan.codexOnly || tool === "codex") &&
+      (this.billing(tool) !== "Metered API" || sharedLimits.allowMetered) &&
+      !sharedLimits.limit(tool, model);
+  }
+
+  preview() {
+    const solo = this.o.mode && chooseMode(this.o.plan, this.o.mode).mode === "solo";
+    return this.o.plan.tasks.map(task => {
+      const workers = this.candidates(task).filter(a => a.ready !== false);
+      const worker = workers[0];
+      const routes: string[] = [];
+      const describe = (role: string, a: TeamAgent) => {
+        const author = role === task.role || role.startsWith("Retry ");
+        const usesPool = author ? !task.handoff?.tools?.length : !task.panel && !solo;
+        const pool = usesPool && this.pooled(a) ? this.o.pool! : [a.tool];
+        routes.push([role, a.name, "Prefers " + toolLabel(a) + " / " + (a.model || "default"),
+          this.billing(a.tool), "Can run on " + pool.map(tool => TOOL_NAME[tool] ?? toolLabel(a)).join(", ")].join(" · "));
+      };
+      let problem = "";
+      if (!worker) {
+        const qualifiedAgents = qualified(withoutManager(this.o.agents), needsOf(task));
+        const reasons = qualifiedAgents.map(a => {
+          const limit = sharedLimits.limit(a.tool, a.model);
+          const why = this.o.plan.codexOnly && a.tool !== "codex" ? "Codex only" :
+            limit ? "Out of usage" + (limit.reset ? " until " + new Date(limit.reset * 1000).toLocaleString() : "") :
+            this.billing(a.tool) === "Metered API" && !sharedLimits.allowMetered ? "Metered API is off" : "not connected";
+          return a.name + " (" + toolLabel(a) + ") · " + why;
+        });
+        problem = [task.title + " needs an available " + task.role + " with the required permissions.", ...reasons].join(" ");
+      }
+      else {
+        describe(task.role, worker);
+        for (const other of workers.slice(1)) describe("Retry " + task.role, other);
+        const review = this.reviewersFor(task, worker, solo ? 1 : null);
+        if (this.o.reviewByRisk && !task.open && !task.panel)
+          routes.push(solo ? "One final review if the changes need it" : "Review depends on the files delivered");
+        for (const r of review.reviewers) {
+          const label = review.kinds.get(r.id)?.map(k => k === "security-review" ? "Security review" : "Code review").join(", ") || r.role;
+          describe(label, r);
+          for (const alt of review.options.get(r.id) ?? []) if (alt.id !== r.id) describe("Alternate " + label, alt);
+        }
+        if (!review.reviewers.length && !task.review?.length) routes.push("No independent reviewer · work will be unverified");
+        if (review.missing.length && (task.review?.length || withoutManager(this.o.agents).some(a => a.id !== worker.id && capabilitiesOf(a).includes("review")))) problem = task.title + " needs an independent agent for " + review.missing.join(", ");
+      }
+      return { id: task.id, assigned: worker?.name, routes, problem };
+    });
+  }
+
+  canReplace(task: PlanTask, a: TeamAgent) {
+    if (a.ready === false || !this.allowed(a.tool, a.model) || a.role === "Manager") return false;
+    const cp = this.checkpoints.get(task.id);
+    if (cp?.pendingReview) return a.id !== cp.agentId && (!this.o.playbook || !this.o.virtualResources || this.mayReadWorkspace(a)) && (task.handoff?.reviewSkills ?? []).every(id => this.liveSkills(a).some(skill => skill.id === id)) && cp.pendingReview.kinds.every(k => capabilitiesOf(a).includes(k));
+    return a.role === task.role && this.matchesTaskCapabilities(task, a) && qualifies(a, needsOf(task)) && (!task.review?.length || !this.reviewersFor(task, a).missing.length);
+  }
+
+  replacements(task: PlanTask, agents: TeamAgent[]) {
+    return withoutManager(agents).filter(a => this.canReplace(task,a) && !this.exhausted.has(a.tool))
+      .map(a => ({ id: a.id, label: [a.name, a.role, toolLabel(a), a.model || "default", this.billing(a.tool)].join(" · ") }));
+  }
+
+  private approvedForRetry(task: PlanTask, agent: TeamAgent) {
+    const cp = this.checkpoints.get(task.id);
+    return !(cp?.pendingReview || cp?.step === "switching") || this.billing(agent.tool) !== "Metered API" ||
+      this.selected.get(task.id) === agent.id;
+  }
+
+  private selected = new Map<string, string>();
+
   // The team as it is now, never with the Manager (phase 2) and never anyone else after a change (phase 3).
   private mayReadWorkspace(agent: TeamAgent): boolean {
     const current = this.team().find((member) => member.id === agent.id);
@@ -819,7 +1139,7 @@ The user answered: ${q.answer}`);
   }
 
   private team(): TeamAgent[] {
-    return withoutManager(this.o.agentsNow?.() ?? this.o.agents);
+    return withoutManager(this.o.agentsNow?.() ?? this.o.agents).filter(a => this.allowed(a.tool, a.model));
   }
 
   // Who may do a task, in the order they are chosen (assignment.ts): qualified by capability and permission, the
@@ -834,7 +1154,7 @@ The user answered: ${q.answer}`);
   }
 
   private candidates(task: PlanTask): TeamAgent[] {
-    const list = this.roleIndex().candidates(task, needsOf(task), (agent) => this.matchesTaskCapabilities(task, agent));
+    const list = this.roleIndex().candidates(task, needsOf(task), (agent) => this.approvedForRetry(task,agent) && this.matchesTaskCapabilities(task, agent));
     const named = task.agentId ? list.find((a) => a.id === task.agentId) : task.agent ? list.find((a) => a.name.toLowerCase() === task.agent!.toLowerCase()) : undefined;
     const ordered = named ? [named, ...list.filter((a) => a !== named)] : list;
     const balanced = balanceWorkers(ordered, this.o.usageLeft?.() ?? {});
@@ -846,11 +1166,28 @@ The user answered: ${q.answer}`);
   // queue, when every qualified agent that can work is busy; or the person's decision, when no agent qualifies or
   // none of them can work. The agent the person chose on Retry, or a named agent, is waited for when busy.
   private assign(task: PlanTask): { agent: TeamAgent; workers: TeamAgent[] } | { queued: string } | { missing: string; unavailable: boolean } {
+    // A delivered task needs only a reviewer. The original author is attribution
+    // for the handoff, and need not have remaining usage to read the saved work.
+    const delivery = this.checkpoints.get(task.id);
+    if (delivery?.pendingReview) {
+      const author = this.o.agents.find(a => a.id === delivery.agentId);
+      if (author) return { agent: author, workers: [author] };
+    }
     const workers = this.candidates(task);
     if (!workers.length) return { missing: missingText(this.team(), needsOf(task)) ||
       "No qualified agent has the skills or tools required by this task.", unavailable: false };
     const able = workers.filter((a) => a.ready !== false && !this.exhausted.has(a.tool));
     if (!able.length) return { missing: `${workers.map((a) => a.name).join(", ")} can do this work but cannot work now (signed out, or out of usage). Sign one in, wait for its limit to reset, or add an agent.`, unavailable: true };
+    // Step 4, solo mode: the one builder takes every task it qualifies for.
+    if (this.mode?.mode === "solo" && !this.pin.has(task.id)) {
+      const solo = this.soloAgent ? able.find((a) => a.id === this.soloAgent) : undefined;
+      if (solo) {
+        if (!this.locks.claim(solo.id, task.id)) return { queued: `Queued: waiting for ${solo.name}, the run's one builder.` };
+        this.holder.set(task.id, solo.id);
+        this.holderOf.set(task.id, solo.id);
+        return { agent: solo, workers: [solo, ...workers.filter((a) => a !== solo)] };
+      }
+    }
     const pinned = this.pin.get(task.id);
     const wanted = pinned ? able.find((a) => a.id === pinned) : task.agentId || task.agent ? able[0] : undefined;
     const keep = wanted && (wanted.id === task.agentId || wanted.name.toLowerCase() === task.agent?.toLowerCase() || wanted.id === pinned);
@@ -861,6 +1198,8 @@ The user answered: ${q.answer}`);
       return { queued: `Queued: waiting for ${busy} to be free.` };
     }
     this.holder.set(task.id, free.id);
+    this.holderOf.set(task.id, free.id);
+    if (this.mode?.mode === "solo" && !this.soloAgent) this.soloAgent = free.id;
     return { agent: free, workers: [free, ...workers.filter((a) => a !== free)] };
   }
 
@@ -950,11 +1289,51 @@ The user answered: ${q.answer}`);
     const asked = new Set<string>();
     let rounds = 0;
     // A retry of this task starts from the last findings and the last submitted files.
+    const delivery = this.checkpoints.get(task.id);
+    const pending = delivery?.pendingReview;
+    if (pending && delivery) {
+      const worker = this.o.agents.find(a => a.id === delivery.agentId);
+      const brief = this.outputs.get(task.id)?.brief;
+      const versions = fileVersions(workspace, delivery.files);
+      if (!worker || !brief || pending.versions.some(([file, version]) => versions.get(file) !== version)) {
+        this.checkpoint(task, {pendingReview: null});
+        this.set(task, "blocked", null, 0, "The delivery changed. Retry to rebuild it.", {kind:"unknown", title:"The delivery changed. Retry to rebuild it.", detail:"The saved review no longer matches the files or author."});
+        return;
+      }
+      const selected = this.selected.get(task.id);
+      const reviewers = this.reviewersFor(task, worker);
+      if (selected) {
+        const replacement = this.team().find(a => a.id === selected);
+        if (!replacement || !this.canReplace(task, replacement)) throw new Error("That reviewer is unavailable.");
+        reviewers.reviewers = [replacement, ...reviewers.reviewers.filter(r => r.id !== selected &&
+          !(reviewers.kinds.get(r.id) ?? []).every(k => pending.kinds.includes(k)))];
+        reviewers.kinds.set(selected, pending.kinds);
+        reviewers.options.set(selected, [replacement]);
+        reviewers.missing = reviewers.missing.filter(label => !pending.kinds.includes(label === "security review" ? "security-review" : "review"));
+      }
+      if (!reviewers.reviewers.length || reviewers.missing.length) {
+        this.set(task, "blocked", null, 0, "Review paused", {kind:"usage_limit", title:"An independent reviewer with available usage is needed.", detail:"Review paused.", suggestions:this.replacements(task, this.team())});
+        return;
+      }
+      this.release(task);
+      const changes = readFiles(workspace, delivery.files, Number.MAX_SAFE_INTEGER).map(f => ({...f, diff:null, isNew:false}));
+      const rejected = await this.reviewDelivery(task, worker, delivery.attempt, resolved, changes, pending.checks, brief, reviewers, "");
+      if (!rejected) return;
+      this.carry.set(task.id, {problems: rejected.problems, files: changes});
+      if (!this.team().some(a => a.id === worker.id && a.ready !== false && qualifies(a, needsOf(task)))) {
+        this.set(task, "blocked", worker.id, delivery.attempt, "The review needs changes.", rejected.lastReason ??
+          {kind:"unknown", title:"The review needs a response.", detail:rejected.problems.join(" ")});
+        return;
+      }
+    }
     const carried = this.carry.get(task.id);
     this.carry.delete(task.id);
     let problems: string[] = carried?.problems ?? [];
     // The latest submitted version: a retry fixes it instead of starting over (Stage 3).
     let current: { path: string; content: string }[] = carried?.files ?? [];
+    // Files an earlier answer delivered whole and correct while others were missing (an answer cut off at the model's
+    // output limit, seen with three web files in the Commercial padel test): kept, so the retry only adds what is missing.
+    const partial = new Map<string, { path: string; content: string }>();
     // Why the last attempt did not pass, for the card if this task fails.
     let lastReason: TaskReason | null = null;
     const stuck = new Set<string>();
@@ -987,6 +1366,7 @@ The user answered: ${q.answer}`);
     let lastTool: string | null = null;
     let rebasedNote: string | null;
     let concurrencyRetries = 0;
+    let continuations = 0;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       rebasedNote = null;
       // A retry goes to the next agent with the same role, if there is one (escalation by priority).
@@ -1001,9 +1381,9 @@ The user answered: ${q.answer}`);
         const now = this.team();
         const fit = (a: TeamAgent) => { const cur = now.find((x) => x.id === a.id); return cur && cur.ready !== false && qualifies(cur, needsOf(task)) && this.matchesTaskCapabilities(task, cur) ? cur : null; };
         const replacement = fit(next) ?? workers.map(fit).find((a): a is TeamAgent => Boolean(a)) ?? null;
-        const check = mayAttempt({ attempt, maxAttempts, callsLeft: this.callLimit - this.calls, stopped: this.stopped, qualified: Boolean(replacement) });
+        const check = mayAttempt({ attempt, maxAttempts, callsLeft: this.outOfBudget() ? 0 : this.callLimit - this.calls, stopped: this.stopped, qualified: Boolean(replacement) });
         if (!check.ok && check.why === "stopped") throw new Stopped();
-        if (!check.ok && check.why === "budget") throw new Error(`The limit of ${this.limits.maxCalls} agent requests for this run is reached.`);
+        if (!check.ok && check.why === "budget") throw new Error(this.budgetMessage());
         if (!check.ok && check.why === "permission") {
           const missing = missingText(now, needsOf(task)) || "A required skill or tool is unavailable to the qualified agents.";
           this.carry.set(task.id, { problems, files: current });
@@ -1033,20 +1413,22 @@ The user answered: ${q.answer}`);
       try {
         if (attempt > 1) this.ledger.retries += 1;
         // Phase 6: only what this mission needs beyond its handoff (nothing for a plain mission; see missionHeader).
-        const extra = [missionHeader(missionOf(plan, task, this.o.runId ?? "run"), resolved.earlier.length > 0 || resolved.provided.length > 0), followUpFormat(task, plan, this.team()), shareFormat(plan, task)].filter(Boolean).join("\n");
+        const extra = [missionHeader(missionOf(plan, task, this.o.runId ?? "run"), resolved.earlier.length > 0 || resolved.provided.length > 0), followUpFormat(task, plan, this.team()), shareFormat(plan, task), this.checksHint()].filter(Boolean).join("\n");
         const workSkills = this.skills(task, worker, "work");
         const sent = problems.length || resumeNote ? current : [];
         const workerContext = this.indexHandoff(worker, resolved, workSkills);
         const indexed = [this.resourceHint(task, worker, workerContext),
           this.capabilityHint(task, worker, workSkills.length > 0),
         ].filter(Boolean).join("\n");
-        const base = withComputer(workerPrompt(plan, task, worker, workerContext, problems, sent, { context: openContext, files: existing }, workSkills), this.o.computer?.describe(worker.agentKey));
+        const workParts = workerPromptParts(plan, task, worker, { ...workerContext, shared: this.sharedDocs() }, problems, sent, { context: openContext, files: existing }, workSkills);
+        const base = withComputer(workParts.text, this.o.computer?.describe(worker.agentKey));
         const prompt = extra ? `${base}\n\n${extra}` : base;
         const full = resumeNote ? `${prompt}\n\n${resumeNote}` : prompt;
+        const fixed = workParts.stable ? workParts.stable.length + 2 : 0;
         if ((resolved.virtualReads || resolved.attachments.some((a) => a.version)) && !this.mayReadWorkspace(worker)) {
           throw new Error("The agent no longer has read permission for the workspace files.");
         }
-        text = await this.ask(worker, indexed ? `${full}\n\n${indexed}` : full, { taskId: task.id, kind: "worker", attempt, model: task.model, sections: workSections(full.length + (indexed ? indexed.length + 2 : 0), plan, task, workerContext, { skills: workSkills, problems, current: sent, open: openContext, resume: resumeNote, extra }) });
+        text = await this.ask(worker, { stable: workParts.stable, text: indexed ? `${full}\n\n${indexed}` : full }, { taskId: task.id, kind: "worker", attempt, model: task.model, sections: workSections(fixed + full.length + (indexed ? indexed.length + 2 : 0), plan, task, workerContext, { skills: workSkills, problems, current: sent, open: openContext, resume: resumeNote, extra }) });
       } catch (error) {
         if (error instanceof Stopped) throw error;
         // Phase 7: the provider refused the request for having too many at once. One fewer at once with that provider
@@ -1064,9 +1446,9 @@ The user answered: ${q.answer}`);
         // The provider's usage limit: a configured backup continues from the checkpoint. Whatever the
         // agent wrote before it stopped is unfinished and is not used.
         if (error instanceof ProviderFailure && action === "switch") {
-          this.exhausted.set(error.provider, error.resetsAt);
+          if (!error.limitModel) this.exhausted.set(error.provider, error.resetsAt);
           // With the AI pool, another free AI continues the task at once (not a failed attempt).
-          if (this.pooled(worker) && this.poolLeft()) {
+          if (!error.limitModel && this.pooled(worker) && this.poolLeft()) {
             this.notices.push(`${toolLabel(worker)} reached its usage limit during ${task.title}; another AI in the pool continued.`);
             attempt -= 1;
             continue;
@@ -1105,6 +1487,11 @@ The user answered: ${q.answer}`);
         this.finishWorkerRouting(task.id, attempt, null);
         rounds += 1;
         const blocker = await this.answerNeeds(task, worker, needs, asked, resolved, rounds);
+        if (blocker === WAIT_FOR_OWNER) {
+          // Not a failed attempt: the task waits for the task that writes what it asked for, then starts again.
+          this.set(task, "waiting", null, attempt - 1, this.waitNote.get(task.id));
+          return;
+        }
         if (blocker === USER_INPUT) {
           // Phase 6: a question for the person, shown in the Manager chat without a model call. Only this task (and the
           // ones waiting for it) waits; its answer reaches it by code.
@@ -1133,7 +1520,8 @@ The user answered: ${q.answer}`);
         const name = task.open ? safeRelativePath(p) : allowed.find((d) => d.toLowerCase() === key);
         return name ? readFiles(workspace, [name], Number.MAX_SAFE_INTEGER)[0]?.content ?? null : null;
       });
-      const files = [...whole, ...patched.files];
+      const delivered = [...whole, ...patched.files];
+      const files = task.open ? delivered : [...delivered, ...[...partial.entries()].filter(([key]) => !delivered.some((f) => f.path.replace(/\\/g, "/").toLowerCase() === key)).map(([, f]) => f)];
       // A direct request may only change files when its agent may (phase 3 permissions).
       if (task.open && files.length && !permissionsOf(worker).includes("write")) patched.problems.push(`${worker.name} may not change project files; answer in text, or give ${worker.name} the permission to change files.`);
       // Deterministic checks first (missing or extra files, empty files, broken JSON or JavaScript):
@@ -1152,6 +1540,19 @@ The user answered: ${q.answer}`);
       if (delivery.length || invalid.length) {
         this.finishWorkerRouting(task.id, attempt, false);
         problems = [...delivery, ...invalid];
+        const keptBefore = partial.size;
+        const kept = task.open || !delivery.length ? [] : keepWholeFiles(task, files, partial);
+        if (kept.length) problems.push(`Received and kept: ${kept.join(", ")}. Deliver only the missing files now, each whole; do not send the kept files again.`);
+        // An answer that delivered new whole files and only left others out (cut off at the output limit, or split on
+        // purpose) is a part of the delivery, not a failed attempt: the same agent continues, at most once per file.
+        if (partial.size > keptBefore && delivery.every((p) => / is missing\.$/.test(p)) && continuations < task.deliverables.length && !this.outOfBudget() && !this.stopped) {
+          continuations += 1;
+          this.finishWorkerRouting(task.id, attempt, null);
+          this.checkpoint(task, { findings: problems, agentId: worker.id, agentName: worker.name, attempt });
+          if (outgoing.length) current = outgoing;
+          attempt -= 1;
+          continue;
+        }
         this.failedChecks.set(task.id, problems.map((p) => `The app's delivery check: ${p}`));
         lastReason = { kind: "review_rejected", title: "The delivered files did not pass the app's checks.", detail: problems.join(" "), findings: problems, reviewer: "The app's checks", agentId: worker.id, agentName: worker.name };
         if (outgoing.length) current = outgoing;
@@ -1160,6 +1561,15 @@ The user answered: ${q.answer}`);
       }
       // What the files were before this answer, so the reviewer can read the change.
       const previous = new Map(readFiles(workspace, outgoing.map((f) => f.path), Number.MAX_SAFE_INTEGER).map((f) => [f.path.toLowerCase(), f.content]));
+      // A re-check after a dependency changed that found nothing to change: the files are exactly the reviewed ones, so
+      // the task keeps the status it had, without another review.
+      const recheckOf = this.rechecking.get(task.id);
+      this.rechecking.delete(task.id);
+      if (recheckOf && outgoing.length && outgoing.every((f) => previous.get(f.path.toLowerCase()) === f.content)) {
+        this.finishWorkerRouting(task.id, attempt, true);
+        this.set(task, recheckOf, worker.id, attempt, "Re-checked after a task it builds on changed: nothing to change.");
+        return;
+      }
       if (this.o.writeGuard) {
         try {
           await this.o.writeGuard.authorize(outgoing.map((f) => f.path), task.id);
@@ -1264,16 +1674,67 @@ The user answered: ${q.answer}`);
       for (const f of saved) {
         this.written.set(f.path.toLowerCase(), f);
         this.writerOf.set(f.path.toLowerCase(), task.id);
+        this.testsDirty = true;
         if (isCode(f.path)) { this.codeWriters.set(f.path.toLowerCase(), task.id); this.integrationDirty = true; }
       }
       this.o.emit({ type: "files", taskId: task.id, files: saved });
+      // Step 1: the author's own check before review. With the project's checks available (Docker, or local checks the
+      // project turned on), the app runs the type check (and the tests, when this task writes tests) on what was just
+      // delivered; errors in this task's own files go back to it as its next attempt, before any reviewer reads it.
+      const own = await this.selfCheck(task, saved.map((f) => f.path));
+      if (own.failed.length && (this.selfFixes.get(task.id) ?? 0) < MAX_SELF_FIXES && attempt < maxAttempts && !this.outOfBudget()) {
+        this.selfFixes.set(task.id, (this.selfFixes.get(task.id) ?? 0) + 1);
+        this.finishWorkerRouting(task.id, attempt, null);
+        problems = [`The project's checks fail on your files (run by the app on what you delivered):\n${own.failed.join("\n\n")}`, "Fix your files so these checks pass; keep the rest as it is."];
+        this.set(task, "working", worker.id, attempt, `Fixing before review: ${own.notes.join(", ")}`);
+        continue;
+      }
       this.o.computer?.delivered(task.id, worker.agentKey, worker.name, saved.map((f) => f.path));
       const observed = [`Delivered ${saved.map((f) => f.path).join(", ")}: the expected files, none empty, no others.`];
       const brief = completeBrief(parseBrief(text, task.id, plan.tasks.map((t) => t.id)), task.id, summary, saved.map((f) => f.path), observed);
       this.outputs.set(task.id, { title: task.title, role: task.role, summary: brief.summary, files: saved.map((f) => f.path), brief });
+      // Dependents that finished on the version this one replaces check their work against it (a fixed review).
+      this.markStaleDependents(task, saved.map((f) => f.path), problems);
+      // Review matched to risk (fix 5): how many reviewers this version needs, from its files, the plan and earlier
+      // rejections. A direct request and a panel task keep their reviews.
+      const lastReviewed = this.reviewedFiles.get(task.id);
+      const followUp = this.followUpRedo.has(task.id);
+      this.followUpRedo.delete(task.id);
+      const rejectedBefore = (this.rejectedBy.get(task.id)?.length ?? 0) > 0 || (this.reviewNotes.get(task.id)?.length ?? 0) > 0;
+      const risk = task.open || task.panel || !this.o.reviewByRisk ? null : reviewLevel({ files: outgoing, planned: task.review ?? [], rejectedBefore, ...(lastReviewed ? { previous: lastReviewed } : {}), followUp });
+      if (risk?.level === 0) {
+        this.finishWorkerRouting(task.id, attempt, true);
+        this.keepBrief(task, brief);
+        this.checkpoint(task, { step: "reviewed", agentId: worker.id, agentName: worker.name, attempt, files: saved.map((f) => f.path), summary: brief.summary, completed: [...(this.checkpoints.get(task.id)?.completed ?? []), `Delivered ${saved.map((f) => f.path).join(", ")}; no review needed (${risk.why}).`], pending: [], findings: [] });
+        this.passedChecks.set(task.id, [`Delivery check: ${saved.map((f) => f.path).join(", ")} delivered, none empty`, ...(outgoing.some((f) => /\.(json|c?js)$/i.test(f.path)) ? ["Syntax check of the JSON and JavaScript files (compiled, not run)"] : [])]);
+        this.set(task, "done", worker.id, attempt, `No review needed: ${risk.why}. The app's delivery check passed.`);
+        const shares = parseShares(text);
+        if (shares.length) this.receiveShares(task.id, shares, this.versions.get(task.id) ?? 0, worker.name);
+        const proposals = parseFollowUps(text);
+        if (proposals.length) this.receiveFollowUps(task.id, proposals, this.versions.get(task.id) ?? 0, worker.name);
+        return;
+      }
+      // Step 4, solo mode: one builder, its own checks, and one review of the whole job at the end (finalReview). Until
+      // then the task is delivered with its review pending (the next task builds on it), never done.
+      if (this.mode?.mode === "solo") {
+        this.finishWorkerRouting(task.id, attempt, null);
+        this.keepBrief(task, brief);
+        this.release(task);
+        this.passedChecks.set(task.id, [`Delivery check: ${saved.map((f) => f.path).join(", ")} delivered, none empty`, ...(rebasedNote ? [rebasedNote] : [])]);
+        this.soloPending.add(task.id);
+        this.finalDirty = true;
+        this.set(task, "reviewing", worker.id, attempt, "Delivered; one review at the end checks the whole job");
+        this.provisional.add(task.id);
+        { const w = this.wakeUp; this.wakeUp = null; w?.(); }
+        return;
+      }
       // A panel has one reviewer per AI; the usual reviewer takes a free AI from the pool other than the author's.
-      // Every task is reviewed, test tasks too (phase 3); a review's author is never its own reviewer.
-      const chosen = this.reviewersFor(task, worker);
+      // A review's author is never its own reviewer.
+      // Step 3: a fix goes back only to the reviewer(s) who rejected it, when they can still review; else as usual.
+      const rechecking = risk?.recheck ? (this.rejectedBy.get(task.id) ?? []).map((id) => this.team().find((a) => a.id === id && a.ready !== false && !this.exhausted.has(a.tool) && a.id !== worker.id)).filter((a): a is TeamAgent => Boolean(a)) : [];
+      const chosen = rechecking.length
+        ? { reviewers: rechecking, kinds: new Map(rechecking.map((r) => [r.id, this.rejectedKinds.get(`${task.id}:${r.id}`) ?? (["review"] as Capability[])])), missing: [] as string[], options: new Map<string, TeamAgent[]>() }
+        : this.reviewersFor(task, worker, risk?.level ?? null);
       // Phase 7.1: the planned reviewer per kind of review; the agent that actually reviews is the first free one among
       // the qualified reviewers for that kind (chosen.options), picked when the review starts.
       const panel = chosen.reviewers;
@@ -1310,9 +1771,29 @@ The user answered: ${q.answer}`);
         ...(outgoing.some((f) => /\.(json|c?js)$/i.test(f.path)) ? ["Syntax check passed for the JSON and JavaScript files (compiled, not run)."] : []),
         ...(attempt > 1 ? [`This is attempt ${attempt}; the problems found last time were sent to the author.`] : []),
         ...(panel.length > 1 ? [`${panel.length} reviewers (${panel.map((r) => TOOL_NAME[r.tool] ?? r.tool).join(", ")}) review this at the same time; the author gets all your points together. Approve only when you would hand this in as it is.`] : []),
-        "No code was run: agents cannot run tools in this version, so any test results in the author's brief are agent-reported.",
+        ...(own.ran.length ? [`The app ran the project's checks on this version (${this.o.checks?.mode === "local" ? "on this computer" : "in a locked container"}): ${own.notes.join(", ")}.`] : ["No code was run: agents cannot run tools in this version, so any test results in the author's brief are agent-reported."]),
       ];
-      this.set(task, "reviewing", panel[0]!.id, attempt, panel.length > 1 ? `Reviewed at the same time by ${panel.map((r) => r.name).join(", ")}` : undefined);
+      const rejected = await this.reviewDelivery(task, worker, attempt, resolved, changes, checks, brief, chosen, approvedText, rechecking);
+      if (!rejected) return;
+      problems = rejected.problems;
+      lastReason = rejected.lastReason;
+    }
+    this.carry.set(task.id, { problems, files: current });
+    this.set(task, "failed", null, maxAttempts, problems[0] ?? "Not approved.", lastReason ?? { kind: "unknown", title: "The task did not pass.", detail: problems.join(" ") || "Not approved." });
+  }
+
+  private async reviewDelivery(task: PlanTask, worker: TeamAgent, attempt: number, resolved: ResolvedHandoff,
+    changes: {path: string; content: string; diff: string | null; isNew: boolean}[], checks: string[], brief: ReturnBrief,
+    chosen: ReturnType<TeamRun["reviewersFor"]>, approvedText: string, rechecking: TeamAgent[] = []) {
+      const workspace = this.o.workspace;
+      const plan = this.o.plan;
+      const panel = chosen.reviewers;
+      let problems: string[];
+      // Delivered, review pending: the tasks that build on it may start now; it is done only when the review approves.
+      const waitingOnThis = plan.tasks.filter((t) => t.dependsOn.includes(task.id)).length;
+      this.set(task, "reviewing", panel[0]!.id, attempt, [panel.length > 1 ? `Reviewed at the same time by ${panel.map((r) => r.name).join(", ")}` : "", waitingOnThis ? "Delivered, review pending: the tasks that build on it have started" : ""].filter(Boolean).join(". ") || undefined);
+      this.provisional.add(task.id);
+      { const w = this.wakeUp; this.wakeUp = null; w?.(); }
       // Every reviewer at once. A reviewer that fails (a limit, an error) is noted, not waited for.
       // Phase 7.1: the reviewer keeps the full context (phase 7). A compact context was measured in an A/B test and gave no
       // proven benefit (docs/manager-fas7-1-reviewer-optimization-performance.md), so it was not kept.
@@ -1379,13 +1860,14 @@ The user answered: ${q.answer}`);
           verifyReviewSources();
           const reviewSkills = this.skills(task, reviewer, "review");
           const reviewContext = this.indexHandoff(reviewer, reviewResolved, reviewSkills);
-          const reviewBase = withComputer(reviewPrompt(plan, task, reviewer, worker, changes, reviewContext, checks, brief, reviewSkills, slotKinds, this.reviewNotes.get(task.id) ?? [], this.checksRun.get(task.id) ?? []), this.o.computer?.describe(reviewer.agentKey));
+          const reviewParts = reviewPromptParts(plan, task, reviewer, worker, changes, { ...reviewContext, shared: this.sharedDocs() }, checks, brief, reviewSkills, slotKinds, this.reviewNotes.get(task.id) ?? [], this.checksRun.get(task.id) ?? [], rechecking.length > 0);
+          const reviewBase = withComputer(reviewParts.text, this.o.computer?.describe(reviewer.agentKey));
           const reviewerHints = [this.resourceHint(task, reviewer, reviewContext, true),
             this.capabilityHint(task, reviewer),
           ].filter(Boolean).join("\n");
           const reviewerPromptText = reviewerHints ? `${reviewBase}\n\n${reviewerHints}` : reviewBase;
           const folderReplies: ResolvedHandoff[] = [];
-          let reviewText = await this.ask(reviewer, reviewerPromptText, { taskId: task.id, kind: "review", attempt, sections: reviewSections(reviewerPromptText.length, plan, task, reviewContext, changes, checks, this.reviewNotes.get(task.id) ?? []) });
+          let reviewText = await this.ask(reviewer, { stable: reviewParts.stable, text: reviewerPromptText }, { taskId: task.id, kind: "review", attempt, sections: reviewSections(reviewParts.stable.length + 2 + reviewerPromptText.length, plan, task, reviewContext, changes, checks, this.reviewNotes.get(task.id) ?? []) });
           // A reviewer with computer access may read the checkout or run an approved check, then review. Any reviewer that
           // asks for a file of the task, or an item the author was given (#n), gets it in code (phase 7.1), within the task.
           for (let round = 0; round < 2; round += 1) {
@@ -1423,7 +1905,7 @@ The user answered: ${q.answer}`);
             }
             if (this.indexHandoff(reviewer, reviewResolved, reviewSkills).provided.length !== reviewContext.provided.length) throw new Error(INDEX_EVIDENCE_REFUSED);
             for (const reply of currentFolderReplies) answers.push(...this.indexHandoff(reviewer, reply, reviewSkills).provided);
-            reviewText = await this.ask(reviewer, `${reviewerPromptText}\n\n## What you asked for\n${answers.join("\n\n")}\n\nNow give your review.`, { taskId: task.id, kind: "review", attempt });
+            reviewText = await this.ask(reviewer, { stable: reviewParts.stable, text: `${reviewerPromptText}\n\n## What you asked for\n${answers.join("\n\n")}\n\nNow give your review.` }, { taskId: task.id, kind: "review", attempt });
           }
           verifyReviewSources(true);
           this.indexHandoff(reviewer, reviewResolved);
@@ -1435,6 +1917,20 @@ The user answered: ${q.answer}`);
           return { reviewer, kinds: slotKinds, review: null, error: error as Error };
         }
       }));
+      const limited = results.find(r => r.error instanceof ProviderFailure && r.error.reason === "usage_limit");
+      if (limited && limited.error instanceof ProviderFailure) {
+        const error = limited.error;
+        if (!error.limitModel) this.exhausted.set(error.provider, error.resetsAt);
+        const pendingReview = { kinds: limited.kinds,
+          versions: [...fileVersions(this.o.workspace, changes.map(c => c.path))], checks };
+        this.checkpoint(task, {pendingReview});
+        const suggestions = this.replacements(task, this.team());
+        this.set(task, "blocked", limited.reviewer.id, attempt, "Review paused. Out of usage.", {
+          ...providerReason(error), suggestions, title: toolLabel(limited.reviewer) + " is out of usage. Switch reviewer to continue."
+        });
+        return;
+      }
+      this.checkpoint(task, {pendingReview: null});
       const budget = results.find((r) => r.error && /limit of \d+ agent requests/.test(r.error.message));
       if (budget) throw budget.error!;
       const answered = results.filter((r) => r.review);
@@ -1446,25 +1942,14 @@ The user answered: ${q.answer}`);
           return;
         }
         problems = results.map((r) => `${r.reviewer.name}: ${r.error?.message ?? "no review"}`);
-        if (reviewResolved.virtualReads || reviewResolved.attachments.some((a) => a.version)) {
-          resolved = resolveHandoff(plan, task, workspace, this.outputs, handoffBudget, this.o.virtualResources, this.mayReadWorkspace(worker));
-          if (resolved.problems.length) {
-            this.set(task, "blocked", worker.id, attempt, resolved.problems.join(" "));
-            return;
-          }
-          this.addGraphSource(task, resolved);
-          this.addResearchedFiles(task, resolved);
-          this.addCommunication(task, resolved);
-          this.noteReads(task, resolved);
-          asked.clear();
-        }
-        continue;
+        return { problems, lastReason: null };
       }
       for (const r of answered) this.o.emit({ type: "review", taskId: task.id, reviewerId: r.reviewer.id, approved: r.review!.approved, problems: r.review!.problems });
       const approvedBy = answered.filter((r) => r.review!.approved).map((r) => r.reviewer);
       // Phase 7: every kind of review the task needs must have an answer. A security review whose reviewer did not
       // answer is not covered by an approving code review: the task is approved but not verified (the check is blocked).
-      const wantedKinds = (task.review?.length ? task.review : (["review"] as Capability[])).filter((k) => !chosen.missing.includes(k === "security-review" ? "security review" : "code review"));
+      // A re-check covers the kinds of review that rejected the last version; the others approved it already.
+      const wantedKinds = (rechecking.length ? [...new Set([...chosen.kinds.values()].flat())] : task.review?.length ? task.review : (["review"] as Capability[])).filter((k) => !chosen.missing.includes(k === "security-review" ? "security review" : "code review"));
       const covered = new Set(answered.flatMap((r) => r.kinds));
       const uncovered = wantedKinds.filter((k) => !covered.has(k));
       if (approvedBy.length === answered.length && uncovered.length) {
@@ -1489,6 +1974,8 @@ The user answered: ${q.answer}`);
         const one = approvedBy[0]!;
         this.approvedBy.set(task.id, approvedBy.map((r) => r.name));
         this.rejected.delete(task.id);
+        this.rejectedBy.delete(task.id);
+        this.reviewedFiles.set(task.id, changes.map((f) => ({ path: f.path, content: f.content })));
         if (chosen.missing.length) {
           this.set(task, "unverified", worker.id, attempt, `Approved by ${names}, but no agent in the team can do the ${chosen.missing.join(" and ")} this task needs.`);
           return;
@@ -1505,13 +1992,15 @@ The user answered: ${q.answer}`);
       this.finishWorkerRouting(task.id, attempt, false);
       problems = against.flatMap((r) => (r.review!.problems.length ? r.review!.problems : ["Not approved."]).map((p) => (panel.length > 1 ? `${r.reviewer.name}: ${p}` : p)));
       this.rejected.set(task.id, problems);
+      // Step 3: who rejected this version, and the version they saw, so the fix is re-checked by them from the diff.
+      this.rejectedBy.set(task.id, against.map((r) => r.reviewer.id));
+      for (const r of against) this.rejectedKinds.set(`${task.id}:${r.reviewer.id}`, chosen.kinds.get(r.reviewer.id) ?? ["review"]);
+      this.reviewedFiles.set(task.id, changes.map((f) => ({ path: f.path, content: f.content })));
       this.reviewNotes.set(task.id, [...(this.reviewNotes.get(task.id) ?? []), ...problems.map((p) => `Attempt ${attempt} (${against.map((r) => r.reviewer.name).join(", ")}): ${p}`)].slice(-12));
       this.checkpoint(task, { findings: problems, pending: ["Fix the review findings", "Pass review"] });
       const who = against.map((r) => r.reviewer.name).join(", ");
-      lastReason = { kind: "review_rejected", title: `${who} did not approve the work after ${attempt} attempt${attempt === 1 ? "" : "s"}.`, detail: problems.join(" ") || "Not approved.", findings: problems, reviewer: who, agentId: worker.id, agentName: worker.name };
-    }
-    this.carry.set(task.id, { problems, files: current });
-    this.set(task, "failed", null, maxAttempts, problems[0] ?? "Not approved.", lastReason ?? { kind: "unknown", title: "The task did not pass.", detail: problems.join(" ") || "Not approved." });
+      const lastReason: TaskReason = { kind: "review_rejected", title: `${who} did not approve the work after ${attempt} attempt${attempt === 1 ? "" : "s"}.`, detail: problems.join(" ") || "Not approved.", findings: problems, reviewer: who, agentId: worker.id, agentName: worker.name };
+      return { problems, lastReason };
   }
 
   // A usage limit on a task's agent. Only the backups configured for the task's primary agent are
@@ -1533,26 +2022,27 @@ The user answered: ${q.answer}`);
       next = b;
       break;
     }
+    const suggestions = this.replacements(task, agents).filter(a => !tried.has(a.id));
     const base = providerReason(error ?? new ProviderFailure(why, "usage_limit", worker.tool, worker.id, worker.name, worker.model, resetsAt));
     this.carry.set(task.id, { problems, files: current });
     const sw = next ? { fromId: worker.id, fromName: worker.name, toId: next.id, toName: next.name, reason: `${why}`, at: new Date().toISOString() } : null;
     const prev = this.checkpoints.get(task.id);
     const cp = this.checkpoint(task, { step: "switching", ...(sw ? { switches: [...(prev?.switches ?? []), sw] } : {}), findings: problems, files: current.map((f) => f.path).length ? current.map((f) => f.path) : prev?.files ?? [] });
     const resets = resetsAt ? { resetsAt } : {};
-    if (next && (primary.backupMode ?? "auto") === "auto") {
+    if (next && this.billing(next.tool) !== "Metered API" && (primary.backupMode ?? "auto") === "auto") {
       this.o.emit({ type: "switch", taskId: task.id, fromId: worker.id, fromName: worker.name, fromTool: worker.tool, toId: next.id, toName: next.name, toTool: next.tool, reason: why, resetsAt, step: prev?.step === "switching" ? "started" : prev?.step ?? "started" });
       this.set(task, "working", next.id, attempt, `${toolLabel(worker)} reached its usage limit. ${next.name} resumed from the last checkpoint.`);
       return { agent: next, note: checkpointPrompt(cp) };
     }
     if (next) {
       this.set(task, "blocked", worker.id, attempt, `${toolLabel(worker)} reached its usage limit. ${next.name} can continue from the last checkpoint.`, {
-        ...base, ...resets, kind: "usage_limit", title: `${toolLabel(worker)} reached its usage limit. ${next.name} can continue from the last checkpoint when you switch.`, backup: { id: next.id, name: next.name, tool: next.tool },
+        ...base, suggestions, ...resets, kind: "usage_limit", title: `${toolLabel(worker)} reached its usage limit. ${next.name} can continue from the last checkpoint when you switch.`, backup: { id: next.id, name: next.name, tool: next.tool },
       });
       return null;
     }
     const detail = [base.detail, configured.length ? "" : "No backup agents are set for this agent.", ...skipped].filter(Boolean).join(" ");
     this.set(task, "failed", worker.id, attempt, `${toolLabel(worker)} reached its usage limit and no backup agent can continue.`, {
-      ...base, ...resets, kind: "usage_limit", detail, title: configured.length ? `${toolLabel(worker)} reached its usage limit, and none of ${primary.name}'s backup agents can continue.` : `${toolLabel(worker)} reached its usage limit, and ${primary.name} has no backup agents.`,
+      ...base, suggestions, ...resets, kind: "usage_limit", detail, title: configured.length ? `${toolLabel(worker)} reached its usage limit, and none of ${primary.name}'s backup agents can continue.` : `${toolLabel(worker)} reached its usage limit, and ${primary.name} has no backup agents.`,
     });
     return null;
   }
@@ -1639,12 +2129,113 @@ The user answered: ${q.answer}`);
     const read = (p: string) => readFiles(this.o.workspace, [p], Number.MAX_SAFE_INTEGER)[0]?.content ?? null;
     const shape = (t: PlanTask) => ({ id: t.id, writes: [...new Set([...writeSet(t), ...this.claims.held(t.id)])], reads: readSet(t, read, files) });
     const others = [...running].map((id) => this.o.plan.tasks.find((t) => t.id === id)).filter((t): t is PlanTask => Boolean(t)).map(shape);
-    return others.length ? clashWith(shape(task), others) : null;
+    if (!others.length) return null;
+    const me = shape(task);
+    // A task whose files are written and under review may be read: only writing the same file waits. If its review
+    // rejects, the fix changes the files and a dependent that read them redoes or re-checks its work (version checks).
+    const inReview = others.filter((o) => this.provisional.has(o.id));
+    for (const o of inReview) { const same = me.writes.find((f) => o.writes.includes(f)); if (same) return { taskId: o.id, file: same, kind: "file" }; }
+    return clashWith(me, others.filter((o) => !this.provisional.has(o.id)));
+  }
+
+  // After a task wrote a new version: every dependent that already finished on an older version of a file it read is
+  // told what changed and why, and checks its own work against it (recheck). A dependent still working sees the change
+  // in the version check before it writes, and redoes its answer then.
+  private markStaleDependents(task: PlanTask, written: string[], why: string[]): void {
+    const now = fileVersions(this.o.workspace, written);
+    for (const t of this.o.plan.tasks) {
+      if (!t.dependsOn.includes(task.id)) continue;
+      const state = this.status.get(t.id);
+      if (!["reviewing", "done", "unverified"].includes(state ?? "")) continue;
+      const reads = this.readSeen.get(t.id);
+      const touched = written.filter((p) => reads?.has(p) && reads.get(p) !== now.get(p.toLowerCase()));
+      if (!touched.length) continue;
+      const note = `Task "${task.title}" changed ${touched.join(", ")} after you used ${touched.length === 1 ? "it" : "them"}${why.length ? `, because a review found: ${why.slice(0, 4).join("; ")}` : ""}. Check your files against the new version and change only what this affects. If nothing you wrote depends on the change, deliver your files unchanged.`;
+      this.recheck.set(t.id, [...(this.recheck.get(t.id) ?? []), note]);
+      this.notices.push(`${t.title}: re-checked after ${task.title} changed ${touched.join(", ")}.`);
+      const version = this.versions.get(task.id) ?? 0;
+      this.o.emit({ type: "share", share: { key: `recheck-${task.id}-${t.id}-${version}`, from: task.id, fromAgent: task.title.slice(0, 48), to: [t.id], topic: "note", title: `${task.title} changed after review`.slice(0, 100), content: note.slice(0, 1200), files: touched, version } });
+    }
+  }
+
+  // Dependents marked for a re-check start again once they are not running: with the change as their problem, and their
+  // own files as the version to check. Returns true when one was reopened.
+  private reopenRechecks(running: Map<string, Promise<void>>): boolean {
+    let reopened = false;
+    for (const [id, notes] of [...this.recheck]) {
+      if (running.has(id)) continue;
+      const t = this.o.plan.tasks.find((x) => x.id === id);
+      const state = this.status.get(id);
+      this.recheck.delete(id);
+      if (!t || (state !== "done" && state !== "unverified")) continue;
+      const files = readFiles(this.o.workspace, [...t.deliverables, ...(t.extra ?? [])], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
+      this.carry.set(id, { problems: notes, files });
+      this.rechecking.set(id, state);
+      this.set(t, "waiting", null, 0, `Re-checking: ${notes[0]!.slice(0, 200)}`);
+      reopened = true;
+    }
+    return reopened;
   }
 
   // Phase 7: the run's code changes checked together (execution.ts integrationCheck), once the run has nothing running.
   // A problem goes back to the task that should fix it (once per task, within the budget, and reviewed again); with no
   // redo left the task fails with the problem. Returns true when a task was reopened.
+  // The project's tests, run by the app (test-check.ts) after the run's tasks passed. A failing test sends the tasks
+  // whose files the output names (else the ones that wrote the tests) back once, with the output; then the tests run
+  // again. Returns true when a task was sent back.
+  private async checkTests(): Promise<boolean> {
+    this.testsDirty = false;
+    if (!this.o.tests && !this.o.checks) return false;
+    const { workspace, plan } = this.o;
+    const files = listFiles(workspace, 2000);
+    const suites = findSuites(files, (p) => readFiles(workspace, [p], 200_000)[0]?.content ?? null);
+    if (!suites.length) return false;
+    this.o.emit({ type: "tests", running: true });
+    // Without Docker, the same runner the authors use (step 1) when the project turned local checks on; else not run.
+    const local = this.o.checks?.mode === "local" && !this.o.tests?.docker?.available() && availableChecks(workspace).includes("test");
+    const result = local ? await this.localTests(suites) : await runTests(this.o.tests?.docker ?? null, workspace, suites, this.o.tests?.extraInstall ?? []);
+    this.tests = result;
+    this.o.emit({ type: "tests", result });
+    const label = `The project's tests, run by the app ${local ? "on this computer (local checks on)" : "in a locked container without network"}: ${result.note}`.slice(0, 300);
+    const touched = [...new Set([...this.writerOf.values()])];
+    if (result.state !== "failed") {
+      for (const id of touched) {
+        const t = plan.tasks.find((x) => x.id === id);
+        const status = this.status.get(id) ?? "";
+        if (!t || !["done", "unverified"].includes(status)) continue;
+        if (result.state === "passed") this.passedChecks.set(id, [...(this.passedChecks.get(id) ?? []).filter((c) => !c.startsWith("The project's tests")), label]);
+        else this.blockedChecks.set(id, [...(this.blockedChecks.get(id) ?? []).filter((c) => !c.startsWith("The project's tests")), label]);
+        this.publishResult(t, status);
+      }
+      return false;
+    }
+    const written = [...this.writerOf.keys()];
+    const blamed = blamedFiles(result, written).map((f) => this.writerOf.get(f.toLowerCase())!).filter(Boolean);
+    const testWriters = result.suites.filter((s) => s.state === "failed").flatMap((s) => s.files).map((f) => this.writerOf.get(f.toLowerCase())).filter((x): x is string => Boolean(x));
+    const owners = [...new Set(blamed.length ? blamed : testWriters.length ? testWriters : [...this.codeWriters.values()])];
+    const output = result.suites.filter((s) => s.state === "failed").map((s) => `${s.root || "project"}:\n${s.output.slice(-1800)}`).join("\n\n");
+    let reopened = false;
+    for (const id of owners) {
+      const t = plan.tasks.find((x) => x.id === id);
+      if (!t || !["done", "unverified"].includes(this.status.get(id) ?? "")) continue;
+      const problems = [`The project's tests fail when the app runs them (${result.note}). Output:\n${output}`, "Fix your files so the tests pass. Change a test only if it is yours and it is wrong; keep the rest as it is."];
+      this.failedChecks.set(id, problems.slice(0, 1));
+      if (this.active_ && !this.testsRedone.has(id) && !this.outOfBudget() && !this.stopped) {
+        this.testsRedone.add(id);
+        this.followUpRedo.add(id);
+        if (!this.reviewedFiles.has(id)) this.reviewedFiles.set(id, readFiles(workspace, this.outputs.get(id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content })));
+        const files = readFiles(workspace, this.outputs.get(id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
+        this.carry.set(id, { problems, files });
+        this.set(t, "waiting", null, 0, `The project's tests fail: ${result.note}`.slice(0, 300));
+        reopened = true;
+        continue;
+      }
+      // No redo left: the task does not pass. A failing test is never shown as finished.
+      this.set(t, "failed", null, 0, `The project's tests fail: ${result.note}`.slice(0, 300), { kind: "review_rejected", title: "The project's tests fail when the app runs them.", detail: output.slice(-1500), findings: [result.note.slice(0, 300)], reviewer: "The project's tests" });
+    }
+    return reopened;
+  }
+
   private integrate(): boolean {
     this.integrationDirty = false;
     const { workspace, plan } = this.o;
@@ -1680,8 +2271,11 @@ The user answered: ${q.answer}`);
       }
       this.passedChecks.set(id, keep);
       const problems = mine.map((m) => `The app's integration check: ${m}`);
-      if (this.active_ && !this.integrationRedone.has(id) && this.calls < this.callLimit && !this.stopped) {
+      if (this.active_ && !this.integrationRedone.has(id) && !this.outOfBudget() && !this.stopped) {
         this.integrationRedone.add(id);
+        this.followUpRedo.add(id);
+        if (!this.reviewedFiles.has(id)) this.reviewedFiles.set(id, readFiles(workspace, this.outputs.get(id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content })));
+        this.integrationPending.add(id);
         this.stats.integrationRedos += 1;
         const files = readFiles(workspace, this.outputs.get(id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
         this.carry.set(id, { problems: [...problems, "Fix it in your files so they fit the project's other files; keep the rest as it is."], files });
@@ -1713,17 +2307,17 @@ The user answered: ${q.answer}`);
   }
 
   private poolLeft(): boolean {
-    return (this.o.pool ?? []).some((t) => !this.exhausted.has(t) && !this.out.has(t));
+    return (this.o.pool ?? []).some((t) => this.allowed(t) && !this.exhausted.has(t) && !this.out.has(t));
   }
 
   // The AI an agent works on for this request (see RunOptions.pool).
   private seat(agent: TeamAgent, avoid: string[] = [], task?: PlanTask, attempt = 1): TeamAgent {
-    if (!this.pooled(agent)) return agent;
+    if (!this.pooled(agent) || (task && this.selected.get(task.id) === agent.id)) return agent;
     if (this.o.routing === "automatic" && task && this.o.router) {
       const left = this.o.usageLeft?.() ?? {};
-      const candidates = (this.o.pool ?? []).filter((tool) => !avoid.includes(tool) && !this.exhausted.has(tool as ToolId) && !this.out.has(tool)).flatMap((tool) => {
+      const candidates = (this.o.pool ?? []).filter((tool) => this.allowed(tool) && !avoid.includes(tool) && !this.exhausted.has(tool as ToolId) && !this.out.has(tool)).flatMap((tool) => {
         const models = this.o.toolModels?.[tool] ?? [];
-        const available = models.filter((model) => model.id !== "auto" && model.id !== "default");
+        const available = models.filter((model) => this.allowed(tool, model.id) && model.id !== "auto" && model.id !== "default");
         const strengths: NonNullable<RoutingCandidate["strengths"]> = tool === "codex" ? ["code", "test", "security", "data"] : tool === "claude" ? ["chat", "writing", "research", "design", "security"] : tool === "gemini" ? ["chat", "research"] : ["chat"];
         return (available.length ? available : [{ id: "default", efforts: [] }]).map((model) => ({
           provider: tool, model: model.id, efforts: model.efforts, tier: model.id === "default" ? "standard" as const : modelTier(model.id),
@@ -1737,7 +2331,7 @@ The user answered: ${q.answer}`);
       const choice = this.o.router.choose({ surface: "team", text: [task.title, task.goal, ...task.deliverables].join("\n"), deliverables: task.deliverables.length, dependencies: task.dependsOn.length, acceptanceChecks: task.handoff?.acceptance.length ?? 0, review: Boolean(task.review?.length), discovery: Boolean(task.discovery), panel: Boolean(task.panel), retryLevel: Math.max(0, attempt - 1), explicitNeed: need }, candidates, { avoid });
       if (choice) return { ...agent, tool: choice.provider as ToolId, model: choice.model === "default" ? null : choice.model, effort: choice.effort, models: [], ready: true };
     }
-    const tool = pickAI(this.o.pool!, { preferred: agent.tool, avoid, load: this.load, used: this.used, unavailable: (t) => this.exhausted.has(t as ToolId) || this.out.has(t) });
+    const tool = pickAI(this.o.pool!, { preferred: agent.tool, avoid, load: this.load, used: this.used, unavailable: (t) => !this.allowed(t as ToolId) || this.exhausted.has(t as ToolId) || this.out.has(t) });
     if (!tool || tool === agent.tool) return agent;
     // Another AI: its own default model and effort (the agent's are for its own AI).
     return { ...agent, tool, model: null, effort: null, models: [], ready: true };
@@ -1745,13 +2339,15 @@ The user answered: ${q.answer}`);
 
   // Who reviews a task: the tree's reviewer, and for a panel task one reviewer per connected AI, so Claude,
   // Codex and Gemini all read it at once. An AI with no agent in the tree reviews as "<AI> reviewer".
-  private reviewersFor(task: PlanTask, worker: TeamAgent): { reviewers: TeamAgent[]; kinds: Map<string, Capability[]>; missing: string[]; options: Map<string, TeamAgent[]> } {
-    const agents = this.team();
+  private reviewersFor(task: PlanTask, worker: TeamAgent, level: ReviewLevel | null = null): { reviewers: TeamAgent[]; kinds: Map<string, Capability[]>; missing: string[]; options: Map<string, TeamAgent[]> } {
+    const agents = this.team().filter(a => this.approvedForRetry(task,a));
     const reviewSkills = task.handoff?.reviewSkills ?? [];
     const usable = (a: TeamAgent) => a.ready !== false && !this.exhausted.has(a.tool) &&
       (!this.o.playbook || !this.o.virtualResources || this.mayReadWorkspace(a)) &&
       reviewSkills.every((id) => this.liveSkills(a).some((skill) => skill.id === id));
-    const wanted: Capability[] = task.review?.length ? task.review : ["review"];
+    const planned: Capability[] = task.review?.length ? task.review : ["review"];
+    // One reviewer: the code review only (a security review is planned, or the files call for one, at level 2).
+    const wanted: Capability[] = level === 1 ? (planned.includes("review") ? ["review"] : planned.slice(0, 1)) : planned;
     const kinds = new Map<string, Capability[]>();
     const missing: string[] = [];
     const reviewers: TeamAgent[] = [];
@@ -1766,6 +2362,14 @@ The user answered: ${q.answer}`);
       if (!covering) reviewers.push(r);
       kinds.set(r.id, [...(kinds.get(r.id) ?? []), kind]);
     }
+    // Two reviewers at level 2: a second, independent review by another agent that may review (another tool when there
+    // is one) when the planned kinds gave only one.
+    if (level === 2 && reviewers.length === 1) {
+      const first = reviewers[0]!;
+      const second = agents.filter((a) => a.id !== worker.id && a.id !== first.id && usable(a) && !reserve(a) && capabilitiesOf(a).some((k) => k === "review" || k === "security-review"))
+        .sort((a, b) => Number(a.tool === worker.tool) - Number(b.tool === worker.tool) || Number(a.tool === first.tool) - Number(b.tool === first.tool) || byPriority(a, b))[0];
+      if (second) { reviewers.push(second); kinds.set(second.id, capabilitiesOf(second).includes("review") ? ["review"] : ["security-review"]); }
+    }
     // Phase 7.1: every qualified reviewer for a slot's kinds, in the order reviewerFor prefers (another tool than the
     // author's, the standard role, the configured priority). Never the author, never a reviewer that has a slot of its
     // own in this task (no duplicate review), and a configured backup only after its primary's usage limit.
@@ -1775,7 +2379,12 @@ The user answered: ${q.answer}`);
       const others = new Set(reviewers.filter((x) => x.id !== r.id).map((x) => x.id));
       const list = qualified(agents.filter((a) => a.id !== worker.id && usable(a) && !others.has(a.id) && !reserve(a) && need.every((k) => capabilitiesOf(a).includes(k))), { capabilities: need, permissions: [], role: need.includes("security-review") ? "Security Reviewer" : "Reviewer" });
       const ordered = [...list.filter((a) => a.tool !== worker.tool), ...list.filter((a) => a.tool === worker.tool)];
-      options.set(r.id, [r, ...ordered.filter((a) => a.id !== r.id)]);
+      // Spread the plain code reviews (fix 5): when the code reviewers are busy, another free agent whose role reviews
+      // (a Security Reviewer) may take one, so no review waits while a fitting reviewer is free.
+      const family = need.length === 1 && need[0] === "review"
+        ? agents.filter((a) => a.id !== worker.id && usable(a) && !others.has(a.id) && !reserve(a) && !list.includes(a) && capabilitiesOf(a).includes("security-review"))
+        : [];
+      options.set(r.id, [r, ...ordered.filter((a) => a.id !== r.id), ...family.filter((a) => a.id !== r.id)]);
     }
     if (!task.panel || reviewSkills.length) return { reviewers, kinds, missing, options };
     // A panel task: one reviewer per connected AI (Claude, Codex, Gemini), each with the review capability when the
@@ -1784,6 +2393,7 @@ The user answered: ${q.answer}`);
     const tools = [...new Set([...(this.o.panelTools ?? []), ...(usual ? [usual.tool] : [])])];
     const panel: TeamAgent[] = [];
     for (const tool of tools) {
+      if (!this.allowed(tool)) continue;
       const own = (usual && usual.tool === tool ? usual : null)
         ?? agents.filter((a) => a.tool === tool && a.id !== worker.id && capabilitiesOf(a).includes("review")).sort(byPriority)[0]
         ?? agents.filter((a) => a.tool === tool && a.id !== worker.id).sort(byPriority)[0];
@@ -1797,10 +2407,7 @@ The user answered: ${q.answer}`);
     const note = kind === "work" ? this.graphNotes.get(task.id) : undefined;
     const own = this.liveSkills(agent);
     const named = kind === "review" ? task.handoff?.reviewSkills ?? task.handoff?.skills ?? [] : [...(task.handoff?.skills ?? []), ...(task.handoff?.requiredSkills ?? [])];
-    const taskWords = ` ${`${task.title} ${task.goal}`.toLowerCase().replace(/[^a-z0-9]+/g, " ")} `;
-    const inferred = kind === "work" && !named.length
-      ? [...own].sort((a, b) => b.id.length - a.id.length || a.id.localeCompare(b.id)).find((skill) => skill.id.length >= 5 && taskWords.includes(` ${skill.id.replace(/-/g, " ")} `)) : undefined;
-    const wanted = [...new Set(inferred ? [inferred.id] : named)];
+    const wanted = kind === "work" ? neededSkills(own, `${task.title} ${task.goal}`, named) : [...new Set(named)];
     if (!wanted.length && !note) return [];
     const allowed = new Set(own.map((s) => s.id));
     const load = this.o.loadSkill ?? loadSkill;
@@ -1845,6 +2452,24 @@ The user answered: ${q.answer}`);
     const briefs = new Map([...this.outputs].flatMap(([id, out]) => (out.brief ? [[id, out.brief] as const] : [])));
     const blockers: string[] = [];
     const userAsks: ContextNeed[] = [];
+    // A file another, unfinished task writes is not refused and not asked for again: the task waits for that task and
+    // starts again with the file (benchmark quality run, B-3: a test task asked three times for code still being written).
+    const { wait: owners, adopt } = this.waitForOwners(task, needs, asked);
+    // Already delivered (done, or under review): it becomes an earlier task of this one, so the file is given now. Built on
+    // a version still under review, this task follows that review like any dependent (startedOnProvisional).
+    for (const o of adopt) {
+      task.dependsOn.push(o.owner.id);
+      if (this.provisional.has(o.owner.id)) this.startedOnProvisional.add(task.id);
+      this.o.emit({ type: "dependency-added", taskId: task.id, dependsOn: o.owner.id, file: o.file, reason: `task ${task.id} asked for ${o.file} during the run, which task ${o.owner.id} has delivered` });
+    }
+    if (owners.length) {
+      for (const o of owners) {
+        task.dependsOn.push(o.owner.id);
+        this.o.emit({ type: "dependency-added", taskId: task.id, dependsOn: o.owner.id, file: o.file, reason: `task ${task.id} asked for ${o.file} during the run, which task ${o.owner.id} writes and has not finished` });
+      }
+      this.waitNote.set(task.id, `Waiting for ${owners.map((o) => `task ${o.owner.id}, which writes ${o.file}`).join(" and ")}; it starts again with the file once it is delivered.`);
+      return WAIT_FOR_OWNER;
+    }
     for (let need of needs) {
       if ((need.kind === "question" || need.kind === "decision") && !need.options?.length) { const options = optionsFromText(need.ref); if (options.length) need = { ...need, ref: withoutOptions(need.ref), options }; }
       const key = needKey(need.kind === "file" && this.o.virtualResources
@@ -1858,6 +2483,16 @@ The user answered: ${q.answer}`);
         continue;
       }
       asked.add(key);
+      // Step 1: one of the project's fixed checks (install, typecheck, test), when they can run here. Any other "check" goes
+      // on to the person's approved commands as before.
+      if (need.kind === "check" && isCheckId(need.ref.trim().toLowerCase())) {
+        const id = need.ref.trim().toLowerCase() as CheckId;
+        if (!this.o.checks) { resolved.provided.push(`Not run: the project's checks cannot run here (no Docker, and local checks are off for this project). Deliver; the reviewer checks the code by reading it.`); continue; }
+        const r = await this.runCheck(id);
+        this.checksRun.set(task.id, [...(this.checksRun.get(task.id) ?? []), { label: r.note, ok: r.ok }].slice(-6));
+        resolved.provided.push(`You asked to run ${id}: ${r.note}.\n${r.output}`);
+        continue;
+      }
       if (!task.open && await this.answerCapabilityNeed(task, worker, need, resolved)) continue;
       if (this.o.virtualResources && !task.open && need.kind === "file" && isAgentFolderRef(need.ref) && !need.ref.startsWith(RESOURCE_INDEX)) {
         this.giveFolderResult(task, worker, need, resolved);
@@ -1908,6 +2543,12 @@ The user answered: ${q.answer}`);
       else if (r.kind === "refused") {
         resolved.provided.push(`Not given: ${r.message}${need.kind === "question" || need.kind === "finding" ? " Do not ask this again: decide it yourself with the facts you have, state your assumption under \"unresolved\" in your brief, and deliver." : ""}`);
         this.notices.push(`Task ${task.id} asked for something outside its scope: ${r.message}`);
+      } else if (r.kind === "escalate" && (need.kind === "decision" || need.kind === "question") && this.o.decisions && this.o.projectId && !this.lookedUp.get(task.id)?.has(key) && this.mayReadWorkspace(worker) && this.projectFilesFor(task).length) {
+        // Files other agents made (this run or an earlier round) often answer it: in the Commercial padel test the web page's
+        // agent asked the person for the API's status codes while padel/app/main.py was in the project folder. It gets one
+        // round to read them; asked again, the question goes to the person.
+        this.lookedUp.set(task.id, new Set([...(this.lookedUp.get(task.id) ?? []), key]));
+        resolved.provided.push(`Not given yet: no earlier task has the answer to "${need.ref.slice(0, 200)}". The project folder already has these files, made by other agents or the person: ${this.projectFilesFor(task).join(", ")}. If one of them answers it (for example the code your work calls or builds on), ask for it with kind "file" and follow it. Only if no file can answer it, ask the same question again: it then goes to the person.`);
       } else if (r.kind === "escalate" && (need.kind === "decision" || need.kind === "question") && this.o.decisions && this.o.projectId && routeQuestion(need.ref, need.options ?? []) === "simple" && (!this.o.computer || need.kind === "decision" || (need.options?.length ?? 0) > 0 || round > 1)) {
         // Phase 6: the person's input, as a card in the Manager chat. With computer access a plain question first gets one
         // round to look it up in the granted folders; a decision, a choice with options or a question asked again goes to
@@ -1935,6 +2576,225 @@ The user answered: ${q.answer}`);
     if (userAsks.length) { this.askUser(task, worker, userAsks); return USER_INPUT; }
     if (task.discovery && round === maxRounds) resolved.provided.push(`That was your last round of requests. ${FINAL_TURN}`);
     return null;
+  }
+
+  // The files a task asks for that another task writes and has not finished, when waiting for it is possible (it does not
+  // wait for this task in turn). A question asked a second time counts too when it names such a file.
+  private waitForOwners(task: PlanTask, needs: ContextNeed[], asked: Set<string>): { wait: { owner: PlanTask; file: string }[]; adopt: { owner: PlanTask; file: string }[] } {
+    const { plan } = this.o;
+    const before = new Set(ancestors(plan, task).map((t) => t.id));
+    const finished = (id: string) => ["done", "unverified"].includes(this.status.get(id) ?? "") || (this.status.get(id) === "reviewing" && this.provisional.has(id));
+    const out: { owner: PlanTask; file: string }[] = [];
+    const adopt: { owner: PlanTask; file: string }[] = [];
+    for (const need of needs) {
+      const files = need.kind === "file" ? [need.ref.replace(new RegExp(`^${WORKSPACE_FILES}/`), "").replace(/#L\d.*$/, "")]
+        : (need.kind === "question" || need.kind === "decision") && asked.has(needKey(need)) ? [...need.ref.matchAll(/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.[A-Za-z][A-Za-z0-9]{0,5}\b/g)].map((m) => m[0]) : [];
+      for (const f of files) {
+        const file = safeRelativePath(f);
+        const owner = file ? fileOwner(plan, file) : null;
+        if (!file || !owner || owner.id === task.id || before.has(owner.id)) continue;
+        if (ancestors(plan, owner).some((a) => a.id === task.id)) continue;
+        if (["failed", "blocked", "stopped"].includes(this.status.get(owner.id) ?? "")) continue;
+        const list = finished(owner.id) ? adopt : out;
+        if (!list.some((o) => o.owner.id === owner.id)) list.push({ owner, file });
+      }
+    }
+    return { wait: out, adopt };
+  }
+
+  // One project check, never two at once (they share the workspace and its node_modules). The install runs first when
+  // package.json or its lock file changed since the last one.
+  private runCheck(id: CheckId): Promise<CheckOutcome> {
+    const runner = this.o.checks!;
+    const { workspace } = this.o;
+    const next = this.checkQueue.then(async () => {
+      if (id !== "install" && availableChecks(workspace).includes("install")) {
+        const stamp = ["package.json", "package-lock.json"].map((f) => readFiles(workspace, [f], 400_000)[0]?.content ?? "").join("\u0000");
+        if (stamp !== this.installedFor) {
+          const install = await runner.run("install", workspace);
+          this.o.emit({ type: "check", check: "install", ok: install.ok, note: install.note, mode: runner.mode });
+          if (!install.ok) return { ...install, id, note: `${install.note}, so ${id} did not run` };
+          this.installedFor = stamp;
+        }
+      }
+      const r = await runner.run(id, workspace);
+      this.o.emit({ type: "check", check: id, ok: r.ok, note: r.note, mode: runner.mode });
+      return r;
+    });
+    this.checkQueue = next.catch(() => undefined);
+    return next;
+  }
+
+  // The author's own check of what it just delivered (step 1): the type check, limited to its own files, and the tests
+  // when it writes tests. Evidence for the review either way.
+  private async selfCheck(task: PlanTask, files: string[]): Promise<{ ran: string[]; failed: string[]; notes: string[] }> {
+    const out = { ran: [] as string[], failed: [] as string[], notes: [] as string[] };
+    if (!this.o.checks || task.open || !files.some((f) => /\.(m?[jt]sx?|cjs|cts|mts|json)$/i.test(f))) return out;
+    const offered = availableChecks(this.o.workspace);
+    const wanted: CheckId[] = [...(offered.includes("typecheck") ? ["typecheck" as const] : []), ...(offered.includes("test") && files.some((f) => /(^|\/)(tests?|__tests__)\/|\.(test|spec)\.[cm]?[jt]sx?$/i.test(f)) ? ["test" as const] : [])];
+    for (const id of wanted) {
+      const r = await this.runCheck(id);
+      out.ran.push(id);
+      // The type check counts only errors in this task's own files: another task may still be writing its part.
+      const mine = id === "typecheck" && !r.ok ? errorsIn(r.output, files) : [];
+      const failed = id === "typecheck" ? mine.length > 0 : !r.ok;
+      const note = id === "typecheck" && !r.ok && !mine.length ? "typecheck clean in this task's files" : r.note;
+      out.notes.push(note);
+      this.checksRun.set(task.id, [...(this.checksRun.get(task.id) ?? []), { label: note, ok: !failed }].slice(-6));
+      if (failed) out.failed.push(`--- ${id} (${r.note}) ---\n${id === "typecheck" ? mine.join("\n") : r.output}`);
+    }
+    return out;
+  }
+
+  // The project's tests on this computer (local checks), as one suite for the project folder.
+  private async localTests(suites: TestSuite[]): Promise<TestResult> {
+    const r = await this.runCheck("test");
+    const counts = countResults(r.output);
+    const state: TestResult["state"] = r.ok ? "passed" : r.code === null ? "not_run" : "failed";
+    const files = suites.flatMap((s) => s.files);
+    return { state, suites: [{ kind: "node", root: "", files, state, ...counts, output: r.output, note: r.note }], note: `the project: ${r.note} (run on this computer)` };
+  }
+
+  // What a worker is told about the checks it may ask for (only when they can run).
+  private checksHint(): string {
+    if (!this.o.checks) return "";
+    const ids = availableChecks(this.o.workspace);
+    if (!ids.length) return "";
+    return `The project's checks can run on your work (${ids.join(", ")}): the app runs the type check, and the tests when you write tests, on what you deliver and sends failures back to you before review. You may also ask for one before delivering: <orqestra-need>[{"kind": "check", "ref": "typecheck", "why": "..."}]</orqestra-need>.`;
+  }
+
+  // Step 2: one continuing conversation per agent and kind of request (its work, its reviews) with the same fixed part,
+  // so the provider reuses the earlier turns from its cache. Never two requests of one conversation at once (Claude Code
+  // docs: concurrent resumes of one session can lose messages): a busy one means this request goes without. A
+  // conversation that grew past SESSION_MAX_CHARS ends and a fresh one starts (every prompt carries its whole task).
+  private sessionFor(agent: TeamAgent, kind: CallKind, adapter: ProviderAdapter, stable: string, chars: number): { key: string; id: string; resume: boolean } | null {
+    if (this.o.sessions === false || !adapter.takesSession || (kind !== "worker" && kind !== "review")) return null;
+    const key = `${agent.tool}:${agent.id}:${kind}:${createHash("sha256").update(stable).digest("hex").slice(0, 16)}`;
+    let s = this.sessions.get(key);
+    if (s?.busy) return null;
+    if (s && s.chars + chars > SESSION_MAX_CHARS) { this.endSession(key); s = undefined; }
+    if (!s) { s = { id: randomUUID(), tool: agent.tool, turns: 0, chars: 0, busy: false }; this.sessions.set(key, s); }
+    s.busy = true;
+    return { key, id: s.id, resume: s.turns > 0 };
+  }
+
+  private sessionDone(key: string, ok: boolean, chars: number): void {
+    const s = this.sessions.get(key);
+    if (!s) return;
+    s.busy = false;
+    // A failed or stopped request may have left the conversation half-written: the next one starts fresh.
+    if (ok) { s.turns += 1; s.chars += chars; } else this.endSession(key);
+  }
+
+  private endSession(key: string): void {
+    const s = this.sessions.get(key);
+    this.sessions.delete(key);
+    if (s && s.turns + (s.busy ? 1 : 0) > 0) void adapterOf(this.o.adapters, s.tool).endSession?.(s.id, this.o.cwd).catch(() => undefined);
+  }
+
+  // Step 2: the project documents the tasks work from (files two or more tasks reference in full and no task writes,
+  // such as SPEC.md), put in every prompt's fixed part, so each request reuses them from the cache. Read again only when
+  // one of them changed (a teammate's sync or the person's editor): a redo always sees the current version.
+  private sharedDocs(): { path: string; content: string }[] {
+    const { plan, workspace } = this.o;
+    // Documents two or more tasks work from (a spec): one task's own reference stays with that task.
+    const uses = new Map<string, number>();
+    for (const t of plan.tasks) for (const f of new Set((t.handoff?.references ?? []).filter((r) => r.file && r.full).map((r) => r.file!))) uses.set(f, (uses.get(f) ?? 0) + 1);
+    const names = [...uses].filter(([f, n]) => n >= 2 && !fileOwner(plan, f)).map(([f]) => f).sort();
+    const stamp = JSON.stringify([...fileVersions(workspace, names)]);
+    if (this.shared && this.sharedStamp === stamp) return this.shared;
+    this.sharedStamp = stamp;
+    const out: { path: string; content: string }[] = [];
+    let total = 0;
+    for (const f of names) {
+      const [read] = readFiles(workspace, [f], SHARED_DOC_CHARS);
+      if (!read || total + read.content.length > SHARED_DOC_CHARS) continue;
+      total += read.content.length;
+      out.push({ path: read.path, content: read.content });
+    }
+    this.shared = out;
+    return out;
+  }
+
+  // Step 4, solo mode: one review of the whole job, after the integration and test checks, by one reviewer. Approved:
+  // every task waiting for it is done. Not approved: the tasks whose files the problems name (else the last one) fix
+  // them, and the reviewer re-checks the diff. At most MAX_FINAL_ROUNDS rounds; after that the tasks fail, never done.
+  private async finalReview(): Promise<boolean> {
+    this.finalDirty = false;
+    const { plan, workspace } = this.o;
+    const waiting = plan.tasks.filter((t) => this.soloPending.has(t.id) && this.status.get(t.id) === "reviewing");
+    if (!waiting.length) return false;
+    const last = waiting[waiting.length - 1]!;
+    const builder = this.o.agents.find((a) => a.id === this.soloAgent) ?? this.o.agents.find((a) => a.id === this.holderOf.get(last.id)) ?? this.o.agents[0]!;
+    const paths = [...new Set(waiting.flatMap((t) => this.outputs.get(t.id)?.files ?? []))];
+    const files = readFiles(workspace, paths, Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
+    const whole: PlanTask = { id: "whole-job", title: "The whole job", role: last.role, goal: plan.goal, dependsOn: [], deliverables: files.map((f) => f.path),
+      handoff: { deliverable: plan.goal, decisions: [], rules: [], findings: [], references: [], acceptance: waiting.flatMap((t) => t.handoff?.acceptance ?? []).slice(0, 24), verify: "" } };
+    const reviewer = this.reviewersFor(last, builder, 1).reviewers[0];
+    if (!reviewer) {
+      for (const t of waiting) { this.soloPending.delete(t.id); this.set(t, "unverified", null, 0, "No reviewer in the team, so the whole job was not checked."); }
+      return false;
+    }
+    const recheck = this.finalRounds > 0;
+    const changes = files.map((f) => {
+      const before = this.finalSeen.get(f.path.toLowerCase());
+      return { path: f.path, content: f.content, diff: before === undefined ? null : unifiedDiff(f.path, before, f.content), isNew: before === undefined };
+    }).filter((c) => !recheck || c.isNew || this.finalSeen.get(c.path.toLowerCase()) !== c.content);
+    const evidence = [
+      `Delivered by ${builder.name}: ${files.map((f) => f.path).join(", ")}.`,
+      ...waiting.flatMap((t) => this.checksRun.get(t.id) ?? []).slice(-6).map((c) => `Check ${c.label} run by the app: ${c.ok ? "passed" : "failed"}.`),
+      ...(this.integration ? [`Integration check: ${this.integration.note}`] : []),
+      ...(this.tests ? [`The project's tests: ${this.tests.note}`] : []),
+    ];
+    const resolved = { handoff: whole.handoff!, attachments: [], earlier: waiting.map((t) => `Task ${t.id} (${t.title}): ${this.outputs.get(t.id)?.summary ?? ""}`), problems: [], provided: [], dependents: [], shared: this.sharedDocs() };
+    this.o.emit({ type: "task", taskId: last.id, status: "reviewing", agentId: reviewer.id, attempt: this.finalRounds + 1, note: recheck ? "One review of the whole job: re-checking the fixes" : "One review of the whole job" } as TeamEvent);
+    const parts = reviewPromptParts(plan, whole, reviewer, builder, changes, resolved, evidence, undefined, [], ["review"], this.finalNotes, [], recheck);
+    let text: string;
+    try {
+      text = await this.ask(reviewer, parts, { taskId: last.id, kind: "review", attempt: this.finalRounds + 1 });
+    } catch (error) {
+      if (error instanceof Stopped) throw error;
+      if (error instanceof ProviderFailure && error.reason === "usage_limit") {
+        if (!error.limitModel) this.exhausted.set(error.provider, error.resetsAt);
+        for (const t of waiting) {
+          this.soloPending.delete(t.id);
+          const delivered = this.outputs.get(t.id)?.files ?? [];
+          const author = this.holderOf.get(t.id) ?? builder.id;
+          this.checkpoint(t, {step:"delivered", agentId:author, files:delivered, attempt:1, pendingReview:{
+            kinds:["review"], versions:[...fileVersions(workspace,delivered)], checks:["Delivery checks passed before the final review."]
+          }});
+          this.set(t, "blocked", reviewer.id, 1, "Review paused. Out of usage.", {
+            ...providerReason(error), suggestions:this.replacements(t,this.team())
+          });
+        }
+        return false;
+      }
+      for (const t of waiting) { this.soloPending.delete(t.id); this.set(t, "unverified", null, 0, `The review of the whole job could not run: ${(error as Error).message}`.slice(0, 300)); }
+      return false;
+    }
+    const review = parseReview(text);
+    this.o.emit({ type: "review", taskId: last.id, reviewerId: reviewer.id, approved: review.approved, problems: review.problems });
+    for (const f of files) this.finalSeen.set(f.path.toLowerCase(), f.content);
+    if (review.approved) {
+      for (const t of waiting) { this.soloPending.delete(t.id); this.set(t, "done", this.holderOf.get(t.id) ?? null, 0, `Approved by ${reviewer.name} in one review of the whole job.`); }
+      return false;
+    }
+    this.finalRounds += 1;
+    this.finalNotes = [...this.finalNotes, ...review.problems.map((p) => `Round ${this.finalRounds} (${reviewer.name}): ${p}`)].slice(-12);
+    const named = (t: PlanTask) => (this.outputs.get(t.id)?.files ?? []).some((f) => review.problems.some((p) => p.includes(f) || p.includes(f.split("/").pop()!)));
+    const owners = waiting.filter(named);
+    const fix = owners.length ? owners : [last];
+    if (this.finalRounds > MAX_FINAL_ROUNDS || this.outOfBudget() || this.stopped) {
+      for (const t of waiting) { this.soloPending.delete(t.id); this.set(t, "failed", null, 0, review.problems[0] ?? "Not approved.", { kind: "review_rejected", title: `${reviewer.name} did not approve the whole job.`, detail: review.problems.join(" ") || "Not approved.", findings: review.problems, reviewer: reviewer.name }); }
+      return false;
+    }
+    for (const t of fix) {
+      const own = readFiles(workspace, this.outputs.get(t.id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
+      this.carry.set(t.id, { problems: [`${reviewer.name} reviewed the whole job and did not approve it:`, ...review.problems, "Fix what concerns your files; keep the rest as it is."], files: own });
+      this.soloPending.delete(t.id);
+      this.set(t, "waiting", null, 0, `The review of the whole job found problems: ${review.problems[0] ?? "Not approved."}`.slice(0, 300));
+    }
+    return true;
   }
 
   private indexHandoff(agent: TeamAgent, resolved: ResolvedHandoff, loaded: LoadedSkill[] = []): ResolvedHandoff {
@@ -1970,12 +2830,20 @@ The user answered: ${q.answer}`);
     return { ...resolved, provided };
   }
 
+  // The project files a task may read on request that it does not write itself (other agents' work and the person's
+  // files; never a file a later task will write), at most 60, without installed packages.
+  private projectFilesFor(task: PlanTask): string[] {
+    const own = new Set(task.deliverables.map((f) => f.toLowerCase()));
+    const existing = listFiles(this.o.workspace, 2000).filter((f) => !own.has(f.toLowerCase()) && !/(^|\/)(node_modules|\.deps|\.git|__pycache__|\.venv|venv)(\/|$)/.test(f));
+    return [...discoverableWorkspaceFiles(this.o.plan, task, existing)].slice(0, 60);
+  }
+
   private discoverySources(task: PlanTask, agent: TeamAgent, review = false, appOnly = false): IndexSource[] {
     const resources = this.o.virtualResources;
     if (!resources || task.open || !this.mayReadWorkspace(agent)) return [];
     const plan = this.o.plan;
     const paths = discoverableWorkspaceFiles(plan, task, task.discovery && !review
-      ? listFiles(this.o.workspace) : readablePaths(plan, task));
+      ? indexableWorkspaceFiles(this.o.workspace) : readablePaths(plan, task));
     return [{ id: "app", resources, paths }, ...(review || appOnly ? [] : this.o.indexSources?.(agent) ?? [])];
   }
 
@@ -2368,13 +3236,31 @@ The user answered: ${q.answer}`);
     // A run starts once (a repeated start, for example after a reconnect, never runs its tasks twice).
     if (this.begun) throw new Error("This run has already started.");
     this.begun = true;
-    const { plan, emit } = this.o;
     const agents = this.team();
+    // A task that needs capabilities no single agent has together is split into parts the team can do (splitForTeam),
+    // before anything is assigned, so no task waits for an agent that could never take it.
+    const fitted = splitForTeam(this.o.plan, agents);
+    if (fitted.adjusted.length) {
+      this.o.plan = fitted.plan;
+      this.notices.push(`Split to fit the team: ${fitted.adjusted.join("; ")}`);
+    }
+    const { plan, emit } = this.o;
     const assignments = plan.tasks.map((t) => {
-      const agent = this.candidates(t)[0];
+      const agent = this.candidates(t).find(a => a.ready !== false);
       return { id: t.id, title: t.title, role: t.role, agentId: agent?.id ?? "", agentName: agent?.name ?? "", deliverables: t.deliverables };
     });
     emit({ type: "run-started", tasks: assignments });
+    // Dependencies the engine adds itself (dependencies.ts): when the plan was parsed, and again here for a plan built
+    // any other way. Each one is logged with its reason.
+    for (const d of [...(plan.addedDependencies ?? []), ...enforceDependencies(plan).added]) {
+      emit({ type: "dependency-added", taskId: d.taskId, dependsOn: d.dependsOn, file: d.file, reason: d.reason });
+    }
+    // Step 4: the team size fits the task. Solo: the tasks one after another, preferably by one builder.
+    if (this.o.mode && !this.mode) {
+      this.mode = chooseMode(plan, this.o.mode);
+      emit({ type: "mode", mode: this.mode.mode, why: this.mode.why, source: this.mode.source, shape: this.mode.shape });
+      if (this.mode.mode === "solo") chainInOrder(plan);
+    }
     // No qualified agent for a task (capability or permission, phase 3): that task is blocked with what is missing, and
     // so are the tasks that wait for it (the scheduler marks them). Independent tasks run (phase 5). The Manager never
     // does the work instead; it is asked to decide (re-plan or ask the person) once, when the run has nothing else to do.
@@ -2406,10 +3292,12 @@ The user answered: ${q.answer}`);
     if (!["failed", "blocked", "stopped"].includes(this.status.get(taskId) ?? "")) throw new Error("Only a task that failed or is blocked can be retried.");
     const lacking = unassignable({ ...plan, tasks: [task] }, agents);
     if (lacking.length) throw new Error(lacking[0]!.missing);
+    this.selected.delete(taskId);
     if (options.switchTo) {
       const to = withoutManager(agents).find((a) => a.id === options.switchTo);
-      if (!to || to.role !== task.role || !qualifies(to, needsOf(task)) || !this.matchesTaskCapabilities(task, to)) throw new Error("That backup agent does not have this task's role, capability or permission.");
-      this.pin.set(taskId, to.id);
+      if (!to || !this.canReplace(task, to)) throw new Error("That backup agent does not have this task's role, capability or permission.");
+      if (!this.checkpoints.get(taskId)?.pendingReview) this.pin.set(taskId, to.id);
+      this.selected.set(taskId, to.id);
       this.resumed.add(taskId);
     }
     this.o.agents = withoutManager(agents);
@@ -2420,6 +3308,8 @@ The user answered: ${q.answer}`);
     this.stopped = false;
     // A fresh request budget for the retry; usage keeps adding up for the whole run.
     this.callLimit = this.calls + this.limits.maxCalls;
+    // Likewise a fresh cost budget, counted from what the run has spent so far (the person asked for the retry).
+    if (this.o.budget) this.o.budget = { maxMicros: this.o.budget.maxMicros, spentMicros: -this.micros };
     // The task, and every task that waited for it (directly or through others) or never started
     // because the run halted. Tasks blocked for their own reasons stay as they are.
     const again = new Set(ids);
@@ -2449,12 +3339,20 @@ The user answered: ${q.answer}`);
     try {
       while (true) {
         if (this.teamDirty && !this.stopped) this.reopenForTeam();
-        const finished = (id: string) => ["done", "unverified"].includes(this.status.get(id) ?? "");
+        if (!this.stopped && !failure) this.reopenRechecks(running);
+        // Ready for a dependent: finished, or delivered and under review (the review runs alongside; see provisional).
+        const finished = (id: string) => ["done", "unverified"].includes(this.status.get(id) ?? "") || (this.status.get(id) === "reviewing" && this.provisional.has(id));
         for (const t of plan.tasks) {
           const failedDeps = t.dependsOn.filter((d) => ["failed", "blocked", "stopped"].includes(this.status.get(d) ?? ""));
           if (!this.stopped && ["waiting", "queued"].includes(this.status.get(t.id) ?? "") && failedDeps.length) {
             const names = failedDeps.map((d) => plan.tasks.find((x) => x.id === d)?.title ?? d);
             this.set(t, "blocked", null, 0, "An earlier task it needs did not finish.", { kind: "dependency", title: `Waiting for ${names.join(", ")} to pass. Retry that task first.`, detail: `Depends on ${failedDeps.join(", ")}.`, after: failedDeps }, "dependency");
+          }
+          // A dependent that finished on a version still under review, whose review then never passed: its work rests on
+          // rejected work, so it is not done either (it waits for that task, like one that never started).
+          if (!this.stopped && failedDeps.length && !running.has(t.id) && this.startedOnProvisional.has(t.id) && ["done", "unverified", "failed"].includes(this.status.get(t.id) ?? "") && this.cause.get(t.id) !== "dependency") {
+            const names = failedDeps.map((d) => plan.tasks.find((x) => x.id === d)?.title ?? d);
+            this.set(t, "blocked", null, 0, `Built on ${names.join(", ")}, which did not pass review.`, { kind: "dependency", title: `Built on ${names.join(", ")}, which did not pass review. Retry that task first.`, detail: `Depends on ${failedDeps.join(", ")}.`, after: failedDeps }, "dependency");
           }
         }
         if (!this.stopped && !failure) {
@@ -2463,6 +3361,8 @@ The user answered: ${q.answer}`);
             if (running.size >= this.limits.maxParallel) break;
             const state = this.status.get(t.id);
             if ((state !== "waiting" && state !== "queued") || running.has(t.id) || !t.dependsOn.every(finished)) continue;
+            // Near the request limit a pending integration-check fix comes first: no other task starts until it has.
+            if (this.integrationPending.size && !this.integrationPending.has(t.id) && this.callLimit - this.calls <= FIX_FIRST_RESERVE) continue;
             // Assignment, checked again right before the start (phase 3): a free qualified agent, else the queue, else
             // the person's decision. No model is asked who should do it, and the Manager is never woken for it.
             // Phase 6: the mission is validated before an agent is chosen (goal, files, dependencies, references).
@@ -2486,20 +3386,34 @@ The user answered: ${q.answer}`);
               continue;
             }
             if ("missing" in pick) {
+              const exhausted = qualified(withoutManager(this.o.agentsNow?.() ?? this.o.agents), needsOf(t))
+                .find(a => (!plan.codexOnly || a.tool === "codex") && sharedLimits.limit(a.tool, a.model));
+              if (exhausted) {
+                this.checkpoint(t, {step:"switching"});
+                this.set(t, "blocked", exhausted.id, 0, "Out of usage", {
+                  kind:"usage_limit", title:toolLabel(exhausted) + " is out of usage. Switch agent to continue.",
+                  detail:pick.missing, provider:exhausted.tool, agentId:exhausted.id,
+                  resetsAt:sharedLimits.limit(exhausted.tool, exhausted.model)?.reset ?? null,
+                  suggestions:this.replacements(t, this.team())
+                });
+                continue;
+              }
               this.set(t, "blocked", null, 0, pick.missing, { kind: pick.unavailable ? "signed_out" : "agent_missing", title: pick.unavailable ? pick.missing : `No agent in the team may do this task now. ${pick.missing}`, detail: pick.missing, role: t.role });
               continue;
             }
+            this.integrationPending.delete(t.id);
             const job = this.runTask(t, pick).catch((error: unknown) => {
               if (error instanceof Stopped) this.set(t, "stopped", null, 0);
               else {
                 failure = (error as Error).message;
-                const limit = /limit of \d+ agent requests/.test(failure);
+                const limit = /limit of \d+ agent requests|cost budget .* is used up/.test(failure);
                 this.set(t, "failed", null, 0, failure, limit
-                  ? { kind: "limit", title: "The run reached its limit of agent requests before this task passed.", detail: failure }
+                  ? { kind: "limit", title: /cost budget/.test(failure) ? "The work reached its cost budget before this task passed." : "The run reached its limit of agent requests before this task passed.", detail: failure }
                   : { kind: "unknown", title: "The task stopped with an error the app did not expect.", detail: failure });
               }
             }).finally(() => { running.delete(t.id); this.workingOn.delete(t.id); this.release(t); this.locks.releaseAll(`${t.id}:review`); this.claims.release(t.id); });
             this.claims.claim(t.id, writeSet(t));
+            if (t.dependsOn.some((d) => this.provisional.has(d))) this.startedOnProvisional.add(t.id);
             running.set(t.id, job);
             this.stats.peakTasks = Math.max(this.stats.peakTasks, running.size);
           }
@@ -2507,6 +3421,8 @@ The user answered: ${q.answer}`);
         if (running.size === 0) {
           // Phase 7: the combined result of the run's code changes, checked in code before the run ends.
           if (!this.stopped && !failure && this.integrationDirty && this.integrate()) continue;
+          if (!this.stopped && !failure && this.testsDirty && await this.checkTests()) continue;
+          if (!this.stopped && !failure && this.finalDirty && await this.finalReview()) continue;
           break;
         }
         // Wake when a task ends or an agent is given back (a queued task may start then).
@@ -2531,10 +3447,16 @@ The user answered: ${q.answer}`);
     if (failure) parts.push(String(failure).replace(/[.\s]+$/, ""));
     if (this.escalations.length) parts.push(`Needs the Manager or you: ${this.escalations.join("; ").replace(/[.\s]+$/, "")}`);
     if (this.notices.length) parts.push(this.notices.join(" ").replace(/[.\s]+$/, ""));
-    return this.finish(ok ? "done" : "failed", `${parts.join(". ")}.`);
+    // The project's own tests decide too: a run whose tests fail is not done, however its reviews went.
+    if (this.tests?.state === "failed") parts.push(`The project's tests fail (${this.tests.note.replace(/[.\s]+$/, "")})`);
+    else if (this.tests?.state === "passed") parts.push(`The project's tests pass (${this.tests.note.replace(/[.\s]+$/, "")})`);
+    else if (this.tests?.suites.length) parts.push(`The project's tests were not run (${this.tests.note.replace(/[.\s]+$/, "")})`);
+    return this.finish(ok && this.tests?.state !== "failed" ? "done" : "failed", `${parts.join(". ")}.`);
   }
 
   private finish(status: "done" | "failed" | "stopped", summary: string): void {
+    // Step 2: the run's conversations are removed from disk when it ends.
+    for (const key of [...this.sessions.keys()]) this.endSession(key);
     const totals = this.ledger.totals();
     const decisions = status === "stopped" ? [] : this.decisions.report();
     const starts = { tasks: [...this.startsOf.values()].reduce((a, b) => a + b, 0), attempts: this.attemptsStarted, duplicates: this.duplicateStarts, repeatedDecisions: this.decisions.repeats };

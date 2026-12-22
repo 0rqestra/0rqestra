@@ -1,0 +1,474 @@
+{
+ "annaView": {
+  "sharedProjectId": "p",
+  "mode": "collaborate",
+  "available": true,
+  "you": {
+   "id": "Anna",
+   "name": "Anna",
+   "isBuilder": false
+  },
+  "builderName": "Edwin",
+  "tree": [
+   {
+    "path": "README.md",
+    "sha": "eb0ce4c5ba733654b00723dbeb3464436ad8558c51303a03eed9a326b42065e2",
+    "size": 11,
+    "status": "same",
+    "by": "Edwin",
+    "byName": "Edwin",
+    "at": 1800000000000,
+    "unseen": false
+   },
+   {
+    "path": "server/auth.js",
+    "sha": "0b06373bb7ae311ff856fc64adbaba120df2bf738be28760d3929e81242c98eb",
+    "size": 51,
+    "status": "new",
+    "by": "Edwin",
+    "byName": "Edwin",
+    "at": 1800000006000,
+    "unseen": true
+   },
+   {
+    "path": "server/index.js",
+    "sha": "b557380a48f30c8b075cc82c64b440618e98566de0c90181b02dfec59b0ab373",
+    "size": 188,
+    "status": "changed",
+    "by": "Edwin",
+    "byName": "Edwin",
+    "at": 1800000006000,
+    "unseen": true
+   },
+   {
+    "path": "ui/old.js",
+    "sha": null,
+    "size": null,
+    "status": "deleted",
+    "by": "Edwin",
+    "byName": "Edwin",
+    "at": 1800000006000,
+    "unseen": false
+   },
+   {
+    "path": "ui/page.js",
+    "sha": "9972128b25973c0b4fb6810b2129451928decd6b3aa7bbe22e7d5bc149af9db2",
+    "size": 53,
+    "status": "same",
+    "by": "Edwin",
+    "byName": "Edwin",
+    "at": 1800000000000,
+    "unseen": false
+   }
+  ],
+  "hidden": 0,
+  "head": 7,
+  "notes": [
+   {
+    "id": "0a9d8876-8be6-44cb-89a3-1bb93279a636",
+    "kind": "idea",
+    "status": "merged",
+    "path": null,
+    "line": null,
+    "sha": null,
+    "body": "Make the first page say who is building",
+    "authorId": "Anna",
+    "authorName": "Anna",
+    "blockedPaths": [],
+    "reason": null,
+    "taskKey": "idea:0a9d8876",
+    "editText": null,
+    "version": 2,
+    "evaluations": 1,
+    "createdAt": "2027-01-15T08:00:24.000Z",
+    "updatedAt": "2027-01-15T08:00:44.000Z"
+   },
+   {
+    "id": "7b91c5da-ebeb-49b5-acb2-93342eabc498",
+    "kind": "idea",
+    "status": "blocked",
+    "path": "server/index.js",
+    "line": null,
+    "sha": "b557380a48f30c8b075cc82c64b440618e98566de0c90181b02dfec59b0ab373",
+    "body": "Rate limit the API to 60 requests a minute",
+    "authorId": "Anna",
+    "authorName": "Anna",
+    "blockedPaths": [
+     "server/index.js"
+    ],
+    "reason": "Collides with server/index.js (Edwin: Build login).",
+    "taskKey": null,
+    "editText": null,
+    "version": 2,
+    "evaluations": 1,
+    "createdAt": "2027-01-15T08:00:18.000Z",
+    "updatedAt": "2027-01-15T08:00:44.000Z"
+   },
+   {
+    "id": "404bb038-edeb-4c21-bada-b95b13ec5e9b",
+    "kind": "idea",
+    "status": "merged",
+    "path": "ui/page.js",
+    "line": null,
+    "sha": "9972128b25973c0b4fb6810b2129451928decd6b3aa7bbe22e7d5bc149af9db2",
+    "body": "Add a dark mode toggle to the page",
+    "authorId": "Anna",
+    "authorName": "Anna",
+    "blockedPaths": [],
+    "reason": null,
+    "taskKey": "idea:404bb038",
+    "editText": null,
+    "version": 2,
+    "evaluations": 1,
+    "createdAt": "2027-01-15T08:00:12.000Z",
+    "updatedAt": "2027-01-15T08:00:44.000Z"
+   },
+   {
+    "id": "d4b24001-1c9a-44f2-9a23-83e3ac343a2f",
+    "kind": "comment",
+    "status": "noted",
+    "path": "server/index.js",
+    "line": 5,
+    "sha": "b557380a48f30c8b075cc82c64b440618e98566de0c90181b02dfec59b0ab373",
+    "body": "Should the session use a cookie?",
+    "authorId": "Anna",
+    "authorName": "Anna",
+    "blockedPaths": [],
+    "reason": null,
+    "taskKey": null,
+    "editText": null,
+    "version": 1,
+    "evaluations": 0,
+    "createdAt": "2027-01-15T08:00:06.000Z",
+    "updatedAt": "2027-01-15T08:00:06.000Z"
+   }
+  ],
+  "counts": {
+   "noted": 0,
+   "waiting": 0,
+   "merged": 2,
+   "rejected": 0,
+   "blocked": 1
+  },
+  "bridge": {
+   "active": false,
+   "hasFolder": false,
+   "copied": 0,
+   "clashes": [],
+   "withheld": []
+  },
+  "activity": [
+   {
+    "text": "Edwin added server/auth.js",
+    "at": 1800000006000
+   },
+   {
+    "text": "Edwin changed server/index.js",
+    "at": 1800000006000
+   },
+   {
+    "text": "Edwin removed ui/old.js",
+    "at": 1800000006000
+   }
+  ],
+  "canPublish": false
+ },
+ "annaFile": {
+  "path": "server/index.js",
+  "sha": "b557380a48f30c8b075cc82c64b440618e98566de0c90181b02dfec59b0ab373",
+  "by": "Edwin",
+  "byName": "Edwin",
+  "at": 1800000006000,
+  "text": "const express = require('express');\nconst session = require('./auth');\nconst app = express();\n\napp.use(session());\napp.get('/', (req, res) => res.send('Hello, world'));\n\napp.listen(3000);\n",
+  "binary": false,
+  "size": 188,
+  "withheld": null,
+  "tooLarge": false,
+  "diff": {
+   "lines": [
+    {
+     "kind": "same",
+     "text": "const express = require('express');",
+     "oldLine": 1,
+     "newLine": 1
+    },
+    {
+     "kind": "add",
+     "text": "const session = require('./auth');",
+     "oldLine": null,
+     "newLine": 2
+    },
+    {
+     "kind": "same",
+     "text": "const app = express();",
+     "oldLine": 2,
+     "newLine": 3
+    },
+    {
+     "kind": "same",
+     "text": "",
+     "oldLine": 3,
+     "newLine": 4
+    },
+    {
+     "kind": "del",
+     "text": "app.get('/', (req, res) => res.send('Hello'));",
+     "oldLine": 4,
+     "newLine": null
+    },
+    {
+     "kind": "add",
+     "text": "app.use(session());",
+     "oldLine": null,
+     "newLine": 5
+    },
+    {
+     "kind": "add",
+     "text": "app.get('/', (req, res) => res.send('Hello, world'));",
+     "oldLine": null,
+     "newLine": 6
+    },
+    {
+     "kind": "same",
+     "text": "",
+     "oldLine": 5,
+     "newLine": 7
+    },
+    {
+     "kind": "same",
+     "text": "app.listen(3000);",
+     "oldLine": 6,
+     "newLine": 8
+    }
+   ],
+   "added": 3,
+   "removed": 1,
+   "binary": false,
+   "tooLarge": false
+  },
+  "baseKnown": true
+ },
+ "edwinView": {
+  "sharedProjectId": "p",
+  "mode": "collaborate",
+  "available": true,
+  "you": {
+   "id": "Edwin",
+   "name": "Edwin",
+   "isBuilder": true
+  },
+  "builderName": "Edwin",
+  "tree": [
+   {
+    "path": "README.md",
+    "sha": "eb0ce4c5ba733654b00723dbeb3464436ad8558c51303a03eed9a326b42065e2",
+    "size": 11,
+    "status": "new",
+    "by": "Edwin",
+    "byName": "Edwin",
+    "at": 1800000000000,
+    "unseen": true
+   },
+   {
+    "path": "server/auth.js",
+    "sha": "0b06373bb7ae311ff856fc64adbaba120df2bf738be28760d3929e81242c98eb",
+    "size": 51,
+    "status": "new",
+    "by": "Edwin",
+    "byName": "Edwin",
+    "at": 1800000006000,
+    "unseen": true
+   },
+   {
+    "path": "server/index.js",
+    "sha": "b557380a48f30c8b075cc82c64b440618e98566de0c90181b02dfec59b0ab373",
+    "size": 188,
+    "status": "new",
+    "by": "Edwin",
+    "byName": "Edwin",
+    "at": 1800000006000,
+    "unseen": true
+   },
+   {
+    "path": "ui/page.js",
+    "sha": "9972128b25973c0b4fb6810b2129451928decd6b3aa7bbe22e7d5bc149af9db2",
+    "size": 53,
+    "status": "new",
+    "by": "Edwin",
+    "byName": "Edwin",
+    "at": 1800000000000,
+    "unseen": true
+   }
+  ],
+  "hidden": 0,
+  "head": 7,
+  "notes": [
+   {
+    "id": "0a9d8876-8be6-44cb-89a3-1bb93279a636",
+    "kind": "idea",
+    "status": "merged",
+    "path": null,
+    "line": null,
+    "sha": null,
+    "body": "Make the first page say who is building",
+    "authorId": "Anna",
+    "authorName": "Anna",
+    "blockedPaths": [],
+    "reason": null,
+    "taskKey": "idea:0a9d8876",
+    "editText": null,
+    "version": 2,
+    "evaluations": 1,
+    "createdAt": "2027-01-15T08:00:24.000Z",
+    "updatedAt": "2027-01-15T08:00:44.000Z"
+   },
+   {
+    "id": "7b91c5da-ebeb-49b5-acb2-93342eabc498",
+    "kind": "idea",
+    "status": "blocked",
+    "path": "server/index.js",
+    "line": null,
+    "sha": "b557380a48f30c8b075cc82c64b440618e98566de0c90181b02dfec59b0ab373",
+    "body": "Rate limit the API to 60 requests a minute",
+    "authorId": "Anna",
+    "authorName": "Anna",
+    "blockedPaths": [
+     "server/index.js"
+    ],
+    "reason": "Collides with server/index.js (Edwin: Build login).",
+    "taskKey": null,
+    "editText": null,
+    "version": 2,
+    "evaluations": 1,
+    "createdAt": "2027-01-15T08:00:18.000Z",
+    "updatedAt": "2027-01-15T08:00:44.000Z"
+   },
+   {
+    "id": "404bb038-edeb-4c21-bada-b95b13ec5e9b",
+    "kind": "idea",
+    "status": "merged",
+    "path": "ui/page.js",
+    "line": null,
+    "sha": "9972128b25973c0b4fb6810b2129451928decd6b3aa7bbe22e7d5bc149af9db2",
+    "body": "Add a dark mode toggle to the page",
+    "authorId": "Anna",
+    "authorName": "Anna",
+    "blockedPaths": [],
+    "reason": null,
+    "taskKey": "idea:404bb038",
+    "editText": null,
+    "version": 2,
+    "evaluations": 1,
+    "createdAt": "2027-01-15T08:00:12.000Z",
+    "updatedAt": "2027-01-15T08:00:44.000Z"
+   },
+   {
+    "id": "d4b24001-1c9a-44f2-9a23-83e3ac343a2f",
+    "kind": "comment",
+    "status": "noted",
+    "path": "server/index.js",
+    "line": 5,
+    "sha": "b557380a48f30c8b075cc82c64b440618e98566de0c90181b02dfec59b0ab373",
+    "body": "Should the session use a cookie?",
+    "authorId": "Anna",
+    "authorName": "Anna",
+    "blockedPaths": [],
+    "reason": null,
+    "taskKey": null,
+    "editText": null,
+    "version": 1,
+    "evaluations": 0,
+    "createdAt": "2027-01-15T08:00:06.000Z",
+    "updatedAt": "2027-01-15T08:00:06.000Z"
+   }
+  ],
+  "counts": {
+   "noted": 0,
+   "waiting": 0,
+   "merged": 2,
+   "rejected": 0,
+   "blocked": 1
+  },
+  "bridge": {
+   "active": true,
+   "hasFolder": true,
+   "copied": 2,
+   "clashes": [],
+   "withheld": [
+    {
+     "path": ".env",
+     "why": "secret",
+     "text": "A key or credential file."
+    },
+    {
+     "path": "notes/plan.md",
+     "why": "private",
+     "text": "Notes or app folders are not shared in the live view."
+    }
+   ]
+  },
+  "activity": [
+   {
+    "text": "Edwin added server/auth.js",
+    "at": 1800000006000
+   },
+   {
+    "text": "Edwin added server/index.js",
+    "at": 1800000006000
+   },
+   {
+    "text": "Edwin added README.md",
+    "at": 1800000000000
+   },
+   {
+    "text": "Edwin added ui/page.js",
+    "at": 1800000000000
+   }
+  ],
+  "canPublish": true
+ },
+ "publish": {
+  "state": {
+   "repo": true,
+   "branch": "main",
+   "upstream": "origin/main",
+   "ahead": 0,
+   "remote": true,
+   "problem": null
+  },
+  "files": [
+   {
+    "path": "server/auth.js",
+    "status": "new",
+    "added": null,
+    "removed": null
+   },
+   {
+    "path": "server/index.js",
+    "status": "changed",
+    "added": 3,
+    "removed": 1
+   },
+   {
+    "path": "ui/old.js",
+    "status": "deleted",
+    "added": 0,
+    "removed": 1
+   }
+  ],
+  "held": [
+   {
+    "path": ".env",
+    "why": "secret",
+    "text": "A key or credential file."
+   },
+   {
+    "path": "notes/plan.md",
+    "why": "private",
+    "text": "Notes or app folders are not shared in the live view."
+   }
+  ],
+  "token": "e99830cb920a020468bf61a26a1a8a5eba85cc6dd7facc3898fa5e3d70383d60",
+  "summary": "3 files: 1 new, 1 changed, 1 deleted. 2 held back (not published)."
+ }
+}

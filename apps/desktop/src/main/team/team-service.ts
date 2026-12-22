@@ -1,24 +1,27 @@
+import { isModeChoice, type ModeChoice } from "./team-mode";
 import { resourceKey, sharedBook, sharedManagerDecisions, type SharedDocument, type SharedOrchestration } from "../teams/multiplayer/shared-orchestration";
 import { taskKey } from "../teams/shared-tasks";
 import { assessmentOf, memoryRef } from "./orchestration-context";
 import { isVerified } from "./mission";
 import { applyPlaybook, DECISION_CATEGORIES, decisionVersion, managerProtocol, type DecisionCategory, type ManagerPlaybook } from "./orchestration-context";
-import type { IndexSource } from "../workspace/resource-index";
+import { INDEX_FILE_LIMIT, type IndexSource } from "../workspace/resource-index";
 import { workspaces } from "../workspace";
 import { VirtualResources } from "../workspace/virtual-resources";
 import { sharedLimits, usageLeftText } from "../providers/limits-store";
 import { EFFORT_NAME, MODEL_NAME } from "../providers/process";
 import { instructionsFor, parseSkillRefs, skillsFor } from "../capabilities/registry";
+import { agentWithModelsOff, parseModelsOff, toolModelsWithModelsOff, type ModelsOff } from "../model-switches";
 import type { ChatEvent, ChatHandle, TeamMember, Usage } from "../providers/types";
-import { extractPlan, plannerPrompt } from "./planner";
+import { extractPlan, plannerPromptParts } from "./planner";
+import { joinPrompt } from "./prompts";
 import { listFiles } from "./workspace";
 import { adapterOf, isConnectionId, isToolId, PROVIDER_IDS, type AdapterSet, type ProviderId, type ToolId } from "../providers/types";
 
 // Model ids: a connection's may have a slash (hosted models) and never reach a command line.
-type Prepared = { playbook?: ManagerPlaybook; runId: string; projectId: string; plan: Plan; agents: TeamAgent[]; panelTools?: ProviderId[]; routing?: RoutingMode; toolModels?: ToolModels };
+type Prepared = { mode?: ModeChoice; playbook?: ManagerPlaybook; runId: string; projectId: string; plan: Plan; agents: TeamAgent[]; panelTools?: ProviderId[]; routing?: RoutingMode; toolModels?: ToolModels; spentCalls?: number; budget?: { maxMicros: number; spentMicros: number } };
 const modelPattern = (tool: unknown) => (isConnectionId(tool) ? MODEL_ID : MODEL_NAME);
 import { directPlan, missingProjectFiles, parsePlan, TEAM_ROLES, type Plan } from "./plan";
-import { needsOf, reviewerFor, TeamRun, withoutManager, type TeamAgent, type TeamEvent } from "./runner";
+import { DEFAULT_LIMITS, needsOf, reviewerFor, TeamRun, withoutManager, type RunOptions, type TeamAgent, type TeamEvent } from "./runner";
 import { isCapability, isPermission, missingText, qualified } from "./assignment";
 import { knownReferences } from "./mission";
 import { ProjectDecisions, type UserQuestion } from "./communication";
@@ -68,7 +71,7 @@ export function parseAgents(value: unknown): TeamAgent[] {
     // replaces the role's); unknown words are dropped.
     const capabilities = Array.isArray(a.capabilities) ? [...new Set(a.capabilities.filter(isCapability))] : [];
     const permissions = Array.isArray(a.permissions) ? [...new Set(a.permissions.filter(isPermission))] : null;
-    return { id: a.id, name: a.name.trim(), role: a.role, priority: a.priority as number, tool: a.tool as ToolId, ...(toolName ? { toolName } : {}), model: model as string | null, effort: effort as string | null, ...(models.length ? { models } : {}), ...refs, ...(skills.length ? { skills } : {}), ...(instructions ? { instructions } : {}), ...(backups.length ? { backups, backupMode } : {}), ...(a.ready === false ? { ready: false } : {}), ...(capabilities.length ? { capabilities } : {}), ...(permissions ? { permissions } : {}) };
+    return { id: a.id, name: a.name.trim(), role: a.role, priority: a.priority as number, tool: a.tool as ToolId, ...(toolName ? { toolName } : {}), model: model as string | null, effort: effort as string | null, ...(models.length ? { models } : {}), ...refs, ...(skills.length ? { skills } : {}), ...(instructions ? { instructions } : {}), ...(backups.length ? { backups, backupMode } : {}), ...(a.ready === false ? { ready: false } : {}), ...(capabilities.length ? { capabilities } : {}), ...(permissions ? { permissions } : {}), ...(a.modelPinned === true && model ? { modelPinned: true } : {}) };
   });
 }
 
@@ -123,7 +126,7 @@ export type TeamEmit = (runId: string, event: TeamEvent) => void;
 
 // A run the window may still retry a task of: kept in memory after it finished, and rebuilt from its
 // checkpoint after the app restarts (checkpoint.ts). emit: where its events go now.
-interface KeptRun { playbook?: ManagerPlaybook; projectId: string; run: TeamRun; plan: Plan; coordId: string; retries: number; emit: TeamEmit | null; panelTools?: ProviderId[]; routing?: RoutingMode; toolModels?: ToolModels }
+interface KeptRun { mode?: ModeChoice; playbook?: ManagerPlaybook; projectId: string; run: TeamRun; plan: Plan; coordId: string; retries: number; emit: TeamEmit | null; panelTools?: ProviderId[]; routing?: RoutingMode; toolModels?: ToolModels; spentCalls?: number; budget?: { maxMicros: number; spentMicros: number } }
 type ToolModels = Partial<Record<string, ToolModel[]>>;
 
 // The models each signed-in AI offers (from its status), for routing: only names the command line accepts.
@@ -134,7 +137,7 @@ export function parseToolModels(raw: unknown): ToolModels {
     if (!isToolId(tool) || !Array.isArray(list)) continue;
     out[tool] = list.slice(0, 32).flatMap((m) => {
       const v = (m ?? {}) as Record<string, unknown>;
-      if (typeof v.id !== "string" || !MODEL_NAME.test(v.id)) return [];
+      if (typeof v.id !== "string" || !modelPattern(tool).test(v.id)) return [];
       const efforts = Array.isArray(v.efforts) ? v.efforts.filter((e): e is string => typeof e === "string" && EFFORT_NAME.test(e)).slice(0, 8) : [];
       return [{ id: v.id, efforts }];
     });
@@ -153,7 +156,19 @@ export class TeamService {
   private retrying = new Set<string>();
   // The latest agents per project (launch, retry, and the window's changes during a run), phase 3.
   private readonly liveAgents = new Map<string, TeamAgent[]>();
+  // Models turned off in each project (model-switches.ts), as the window last sent them. Every team the window sends is
+  // read through it, so routing, the per-request model choice and backups never use a model that is off.
+  private readonly modelsOff = new Map<string, ModelsOff>();
+  private agentsIn(v: Record<string, unknown>, value: unknown = v.agents): TeamAgent[] {
+    const projectId = typeof v.projectId === "string" ? v.projectId : "";
+    if (v.modelsOff !== undefined && projectId) this.modelsOff.set(projectId, parseModelsOff(v.modelsOff));
+    const off = this.modelsOff.get(projectId);
+    return parseAgents(value).map((a) => agentWithModelsOff(a, off));
+  }
   private planning = new Map<string, ChatHandle>();
+  // How runs run the project's tests (test-check.ts); set by the app at start. Unset: tests are not run.
+  private testRunner: RunOptions["tests"] | undefined;
+  private checksFor: ((projectId: string) => RunOptions["checks"]) | undefined;
 
   constructor(
     private readonly adapters: AdapterSet,
@@ -171,12 +186,29 @@ export class TeamService {
     private readonly shared?: SharedOrchestration,
   ) {}
 
+  useTests(tests: RunOptions["tests"]): void {
+    this.testRunner = tests;
+  }
+
+  // Step 1: the project's own checks for each run (project-checks.ts chooseCheckRunner): Docker, else this computer when
+  // the project turned local checks on, else none.
+  useChecks(checksFor: (projectId: string) => RunOptions["checks"]): void {
+    this.checksFor = checksFor;
+  }
+
   // Validates a start request without starting anything (so a reservation can be made first).
+  preview(p: Prepared) {
+    return new TeamRun({ plan: p.plan, agents: p.agents, adapters: this.adapters,
+      projectId:p.projectId, reviewByRisk:true, mode:p.mode ?? "auto", ...(p.playbook ? {playbook:p.playbook} : {}),
+      workspace: this.workspaceFor(p.projectId), cwd: this.cwd(), emit() {},
+      usageLeft: () => sharedLimits.left(), pool: p.panelTools ?? [], panelTools: p.panelTools ?? [] }).preview();
+  }
+
   prepare(raw: unknown): Prepared {
     const v = (raw ?? {}) as Record<string, unknown>;
     if (typeof v.runId !== "string" || !ID.test(v.runId)) throw new Error("Invalid run id.");
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
-    const agents = parseAgents(v.agents);
+    const agents = this.agentsIn(v);
     const approvedShared = sharedBook(this.shared?.view(v.projectId) ?? null);
     const playbook = approvedShared ?? this.decisions.playbook(v.projectId);
     const parsed = parsePlan(v.plan, [...new Set(agents.map((a) => a.role))]);
@@ -202,10 +234,22 @@ export class TeamService {
     if ([...this.runs.values()].some((r) => r.projectId === projectId)) throw new Error("The team is already working in this project. Stop it or wait.");
     // The AIs that review a "panel" task: the tools connected with a subscription on this computer.
     const panelTools = Array.isArray(v.panelTools) ? [...new Set(v.panelTools.filter((t): t is ProviderId => PROVIDER_IDS.includes(t as ProviderId)))] : [];
+    if (v.codexOnly === true) plan.codexOnly = true;
+    plan.pool = panelTools.filter(t => (!plan.codexOnly || t === "codex") && !sharedLimits.limit(t));
     // AI & Billing: how Orqestra chooses a model for each request (routing.ts), and the models to choose from.
     const routing = isRoutingMode(v.routing) ? v.routing : null;
-    const toolModels = routing ? parseToolModels(v.toolModels) : {};
-    return { runId, projectId, playbook, plan, agents, ...(panelTools.length ? { panelTools } : {}), ...(routing ? { routing, toolModels } : {}) };
+    const toolModels = routing ? toolModelsWithModelsOff(parseToolModels(v.toolModels), this.modelsOff.get(v.projectId as string)) : {};
+    // A re-plan in a chain: the requests the chain's earlier runs used count against this run's budget too.
+    const spentCalls = typeof v.spentCalls === "number" && Number.isInteger(v.spentCalls) && v.spentCalls > 0 ? Math.min(v.spentCalls, 10_000) : 0;
+    if (spentCalls >= DEFAULT_LIMITS.maxCalls) throw new Error(`The ${DEFAULT_LIMITS.maxCalls} agent requests for this piece of work are used up.`);
+    // The chain's cost budget (micro-dollars): what earlier rounds and re-plans spent counts (runner.ts budget).
+    const b = (v.budget ?? null) as { maxMicros?: unknown; spentMicros?: unknown } | null;
+    const budget = b && typeof b === "object" && typeof b.maxMicros === "number" && Number.isFinite(b.maxMicros) && b.maxMicros > 0 && b.maxMicros <= 100_000_000
+      ? { maxMicros: Math.round(b.maxMicros), spentMicros: typeof b.spentMicros === "number" && Number.isFinite(b.spentMicros) && b.spentMicros > 0 ? Math.round(b.spentMicros) : 0 } : null;
+    if (budget && budget.spentMicros >= budget.maxMicros) throw new Error(`The cost budget of $${(budget.maxMicros / 1_000_000).toFixed(2)} for this piece of work is used up.`);
+    // Step 4: solo or team for this run, as the person chose under Settings (auto by default).
+    const mode: ModeChoice = isModeChoice(v.mode) ? v.mode : "auto";
+    return { mode, runId, projectId, playbook, plan, agents, ...(spentCalls ? { spentCalls } : {}), ...(budget ? { budget } : {}), ...(plan.pool.length ? { panelTools: plan.pool } : {}), ...(routing ? { routing, toolModels } : {}) };
   }
 
   // A request the user gives one agent directly, from its panel in the tree: a one-task plan for that agent.
@@ -213,7 +257,7 @@ export class TeamService {
     const v = (raw ?? {}) as Record<string, unknown>;
     if (typeof v.runId !== "string" || !ID.test(v.runId)) throw new Error("Invalid run id.");
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
-    const agents = parseAgents(v.agents);
+    const agents = this.agentsIn(v);
     const agent = agents.find((a) => a.id === v.agentId);
     if (!agent) throw new Error("This agent does not run on Claude Code, Codex, Gemini, Copilot or Kimi yet. Set its tool first.");
     const plan = directPlan(v.request, agent);
@@ -231,7 +275,7 @@ export class TeamService {
     if (this.runs.has(runId)) throw new Error("This run already exists.");
     if ([...this.runs.values()].some((r) => r.projectId === projectId)) throw new Error("The team is already working in this project. Stop it or wait.");
     const workspace = this.workspaceFor(projectId);
-    const kept: KeptRun = { projectId, run: null as unknown as TeamRun, plan, coordId: runId, retries: 0, emit, ...(prepared.playbook ? { playbook: prepared.playbook } : {}), ...(prepared.panelTools ? { panelTools: prepared.panelTools } : {}), ...(prepared.routing ? { routing: prepared.routing, toolModels: prepared.toolModels ?? {} } : {}) };
+    const kept: KeptRun = { ...(prepared.mode ? { mode: prepared.mode } : {}), projectId, run: null as unknown as TeamRun, plan, coordId: runId, retries: 0, emit, ...(prepared.playbook ? { playbook: prepared.playbook } : {}), ...(prepared.panelTools ? { panelTools: prepared.panelTools } : {}), ...(prepared.routing ? { routing: prepared.routing, toolModels: prepared.toolModels ?? {} } : {}), ...(prepared.spentCalls ? { spentCalls: prepared.spentCalls } : {}), ...(prepared.budget ? { budget: prepared.budget } : {}) };
     this.liveAgents.set(projectId, agents);
     const run = this.makeRun(runId, kept, agents, writeGuard);
     kept.run = run;
@@ -282,14 +326,14 @@ export class TeamService {
           const resources = new VirtualResources({
             ...location, purpose: "access", location: registered, dir: folder.path, source: "granted-folder",
           }, access, grant);
-          sources.push({ id: registered.id, resources, paths: new Set(metadataOnly ? [] : access.grantedWorkspaceFiles(projectId, folder.path, grant, 200)) });
+          sources.push({ id: registered.id, resources, paths: new Set(metadataOnly ? [] : access.grantedWorkspaceFiles(projectId, folder.path, grant, INDEX_FILE_LIMIT)) });
         }
         return sources;
       } : undefined;
     const store = this.checkpoints;
     const checkpoints = store ? { save: (state: RunState) => store.save({ version: 1, runId, projectId, plan, savedAt: new Date().toISOString(), ...state }) } : undefined;
-    return new TeamRun({ runId, projectId, decisions: this.decisions, playbook: kept.playbook ?? sharedBook(this.shared?.view(projectId) ?? null) ?? this.decisions.playbook(projectId),
-      ...(this.shared ? { sharedContext: () => this.shared?.view(projectId) ?? null, refreshSharedContext: () => this.shared!.load(projectId) } : {}), ...(access && virtualResources ? { memory: (id) => access.missionMemory(id) } : {}), plan, agents, agentsNow: () => this.liveAgents.get(projectId) ?? agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(kept.routing ? { routing: kept.routing, toolModels: kept.toolModels ?? {} } : {}), ...(this.router ? { router: this.router } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(virtualResources ? { virtualResources } : {}), ...(indexSources ? { indexSources } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
+    return new TeamRun({ runId, projectId, decisions: this.decisions, reviewByRisk: true, mode: kept.mode ?? "auto", ...(this.testRunner ? { tests: this.testRunner } : {}), checks: this.checksFor?.(projectId) ?? null, playbook: kept.playbook ?? sharedBook(this.shared?.view(projectId) ?? null) ?? this.decisions.playbook(projectId),
+      ...(this.shared ? { sharedContext: () => this.shared?.view(projectId) ?? null, refreshSharedContext: () => this.shared!.load(projectId) } : {}), ...(access && virtualResources ? { memory: (id) => access.missionMemory(id) } : {}), plan, agents, agentsNow: () => this.liveAgents.get(projectId) ?? agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.spentCalls && !restore ? { spentCalls: kept.spentCalls } : {}), ...(kept.budget ? { budget: restore ? { maxMicros: kept.budget.maxMicros, spentMicros: 0 } : kept.budget } : {}), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(kept.routing ? { routing: kept.routing, toolModels: kept.toolModels ?? {} } : {}), ...(this.router ? { router: this.router } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(virtualResources ? { virtualResources } : {}), ...(indexSources ? { indexSources } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
       kept.emit?.(runId, event);
       // The run's review (Manager chat → Review changes) shows what the app saw: outcomes per task.
       try {
@@ -312,7 +356,7 @@ export class TeamService {
   private restored(runId: string, projectId: string, agents: TeamAgent[]): KeptRun | null {
     const cp = this.checkpoints?.load(runId);
     if (!cp || cp.projectId !== projectId) return null;
-    const kept: KeptRun = { projectId, run: null as unknown as TeamRun, plan: cp.plan, coordId: runId, retries: 0, emit: null };
+    const kept: KeptRun = { projectId, run: null as unknown as TeamRun, plan: cp.plan, ...(cp.plan.pool ? {panelTools: cp.plan.pool} : {}), coordId: runId, retries: 0, emit: null };
     kept.run = this.makeRun(runId, kept, agents, undefined, cp);
     this.keep(runId, kept);
     return kept;
@@ -326,12 +370,22 @@ export class TeamService {
 
   // Validates a retry of one task of a finished run, without starting it. Throws with a message the
   // card shows; the caller then checks the tools and Teams reservations and calls launchRetry.
+  suggestions(raw: unknown) {
+    const v = (raw ?? {}) as Record<string, unknown>;
+    if (typeof v.runId !== "string" || !ID.test(v.runId) || typeof v.projectId !== "string" || !ID.test(v.projectId)) return [];
+    const agents = parseAgents(v.agents);
+    const kept = this.kept.get(v.runId) ?? this.restored(v.runId, v.projectId, agents);
+    if (!kept || kept.projectId !== v.projectId) return [];
+    const task = kept.plan.tasks.find(t => t.id === v.taskId);
+    return task ? kept.run.replacements(task, agents) : [];
+  }
+
   prepareRetry(raw: unknown): RetryPrepared {
     const v = (raw ?? {}) as Record<string, unknown>;
     if (typeof v.runId !== "string" || !ID.test(v.runId)) throw new Error("Invalid run id.");
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
     if (typeof v.taskId !== "string" || !ID.test(v.taskId)) throw new Error("Invalid task id.");
-    const agentsNow = parseAgents(v.agents);
+    const agentsNow = this.agentsIn(v);
     const kept = this.kept.get(v.runId) ?? this.restored(v.runId, v.projectId, agentsNow);
     if (!kept || kept.projectId !== v.projectId) throw new Error("This run's details are no longer on this computer (the app was restarted and no checkpoint was kept), so its task cannot be retried here. Ask the Manager to fix it instead.");
     if (this.retrying.has(v.runId) || kept.run.running) throw new Error("This task is already being retried.");
@@ -342,7 +396,7 @@ export class TeamService {
     const agents = agentsNow;
     // Retry with a backup agent the card offered after a usage limit.
     const switchTo = typeof v.switchTo === "string" && ID.test(v.switchTo) ? v.switchTo : undefined;
-    if (switchTo && !agents.some((a) => a.id === switchTo && a.role === task.role)) throw new Error("That backup agent is no longer in the team with this task's role.");
+    if (switchTo && !agents.some((a) => a.id === switchTo && kept.run.canReplace(task, a))) throw new Error("That backup agent is no longer in the team with this task's role.");
     this.retrying.add(v.runId);
     kept.retries += 1;
     // Coordinated under a new id: the earlier attempt's reservation and brief are final.
@@ -360,14 +414,16 @@ export class TeamService {
     // Phase 3: the agents qualified by capability and permission (assignment.ts), in the order they are chosen.
     const workers = chosen.length ? chosen : qualified(withoutManager(p.agents), needsOf(task));
     if (!workers.length) { const missing = missingText(withoutManager(p.agents), needsOf(task)); return { kind: "agent_missing", title: `No agent in the team may do this task. ${missing}`, detail: missing, role: task.role }; }
-    const reviewer = reviewerFor(workers[0]!, p.agents, task.review?.[0] ?? "review");
+    const reviewer = p.kept.run.checkpointOf(task.id)?.pendingReview && p.switchTo ? null :
+      reviewerFor(workers[0]!, p.agents, task.review?.[0] ?? "review", a => a.ready !== false &&
+        (!p.kept.plan.codexOnly || a.tool === "codex") && !sharedLimits.limit(a.tool, a.model));
     const tools = [...new Set([workers[0]!.tool, ...(reviewer ? [reviewer.tool] : [])])];
     for (const tool of tools) {
       let ready = false;
       let problem: string;
       try {
         const adapter = isConnectionId(tool) ? this.adapters.connections?.adapter(tool) : this.adapters[tool];
-        if (!adapter) throw new Error(isConnectionId(tool) ? "This AI connection was removed. Choose another under the agent's settings." : "This tool is not available in this version of 0rqestra.");
+        if (!adapter) throw new Error(isConnectionId(tool) ? "This AI connection was removed. Choose another under the agent's settings." : "This tool is not available in this version of Orqestra.");
         const status = await adapter.status();
         ready = status.installed && status.signedIn && status.subscription;
         problem = status.problem ?? (status.installed ? (status.signedIn ? "Not signed in with a subscription." : "Not signed in.") : "Not installed.");
@@ -424,7 +480,7 @@ export class TeamService {
     const live = this.runs.get(q.runId);
     if (live && live.projectId === projectId && live.run.running) { const ids = live.run.answered(v.key); return repeat && !ids.length ? { status: "already" } : { status: "resumed", ids }; }
     // The team as the window has it now (sent with the answer, like a Retry); after a restart nothing else knows it.
-    const sent = Array.isArray(v.agents) && v.agents.length ? parseAgents(v.agents) : null;
+    const sent = Array.isArray(v.agents) && v.agents.length ? this.agentsIn(v) : null;
     if (sent) this.liveAgents.set(projectId, sent);
     const agents = sent ?? this.liveAgents.get(projectId);
     const kept = this.kept.get(q.runId) ?? (agents ? this.restored(q.runId, projectId, agents) : null);
@@ -574,7 +630,7 @@ export class TeamService {
   updateAgents(raw: unknown): number {
     const v = (raw ?? {}) as Record<string, unknown>;
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
-    const agents = Array.isArray(v.agents) && v.agents.length === 0 ? [] : parseAgents(v.agents);
+    const agents = Array.isArray(v.agents) && v.agents.length === 0 ? [] : this.agentsIn(v);
     this.liveAgents.set(v.projectId, agents);
     // Phase 5: the change drives the queue. A running run checks its queued tasks again, and a task blocked because no
     // agent could do it (or none could work) is tried again when one can now. The same team sent twice does nothing.
@@ -589,9 +645,13 @@ export class TeamService {
     if (typeof v.requestId !== "string" || !ID.test(v.requestId)) throw new Error("Invalid request id.");
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
     if (typeof v.brief !== "string" || !v.brief.trim() || v.brief.length > 6000) throw new Error("The brief is empty or too long.");
-    const [planner] = parseAgents([v.planner]);
+    const [planner] = this.agentsIn(v, [v.planner]);
+    if (v.codexOnly === true && planner!.tool !== "codex") throw new Error("This continuation needs a Codex Planner.");
+    if (isConnectionId(planner!.tool) && this.adapters.connections?.billing?.(planner!.tool) === "api" && !sharedLimits.allowMetered)
+      throw new Error("Metered API is off. Enable it in AI & Billing.");
+    if (sharedLimits.limit(planner!.tool, planner!.model)) throw new Error("The Planner is out of usage. Choose another available Planner.");
     if (planner!.role !== "Planner") throw new Error("The plan can only be made by a Planner.");
-    const agents = parseAgents(v.agents);
+    const agents = this.agentsIn(v);
     const team = parseTeamMembers(v.team);
     if (this.planning.has(v.requestId)) throw new Error("This request is already running.");
     const requestId = v.requestId;
@@ -599,9 +659,12 @@ export class TeamService {
     const playbook = sharedBook(shared) ?? this.decisions.playbook(v.projectId);
     const protocol = [managerProtocol(playbook, this.decisions.decided(v.projectId), v.brief, agents.map(({ role }) => role)),
       sharedManagerDecisions(shared, v.brief)].filter(Boolean).join("\n");
-    const prompt = [plannerPrompt(v.brief.trim(), planner!, team, listFiles(this.workspaceFor(v.projectId)), this.safeTeamNow(v.projectId), usageLeftText(sharedLimits.left())), protocol].filter(Boolean).join("\n\n");
+    const parts = plannerPromptParts(v.brief.trim(), planner!, team, listFiles(this.workspaceFor(v.projectId)), this.safeTeamNow(v.projectId), usageLeftText(sharedLimits.left()));
+    const text = [parts.text, protocol].filter(Boolean).join("\n\n");
     const startedAt = Date.now();
-    const handle = adapterOf(this.adapters, planner!.tool).chat({ provider: planner!.tool, model: planner!.model, effort: planner!.effort, history: [], text: prompt, cwd: this.cwd(), raw: true });
+    const adapter = adapterOf(this.adapters, planner!.tool);
+    // The Planner's fixed rules and format apart when the adapter takes them so (its prompt cache), else first in the text.
+    const handle = adapter.chat({ provider: planner!.tool, model: planner!.model, effort: planner!.effort, history: [], text: adapter.takesStable ? text : joinPrompt({ stable: parts.stable, text }), ...(adapter.takesStable ? { stable: parts.stable } : {}), cwd: this.cwd(), raw: true });
     this.planning.set(requestId, handle);
     let last: ChatEvent | null = null;
     try {
@@ -638,6 +701,14 @@ export class TeamService {
     // The run's files are back as they were, so none of them waits to be applied any more.
     accessService()?.dismissRun(projectId, v.runId);
     return undone;
+  }
+
+  // Pause or resume a running run (§4.3). Returns false when the run is not running here.
+  pause(runId: unknown, paused: unknown): boolean {
+    if (typeof runId !== "string" || typeof paused !== "boolean") return false;
+    const entry = this.runs.get(runId);
+    if (!entry) return false;
+    return paused ? entry.run.pause() : entry.run.resume();
   }
 
   stop(runId: unknown): boolean {

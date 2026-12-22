@@ -59,7 +59,7 @@ class RpcProcess {
     } else if (id !== undefined && typeof message.method === "string") {
       // A request from the server. Only approvals are expected, and nothing is ever granted.
       if (APPROVALS.includes(message.method)) this.send({ id, result: { decision: "decline" } });
-      else this.send({ id, error: { code: -32601, message: `0rqestra does not handle ${message.method}` } });
+      else this.send({ id, error: { code: -32601, message: `Orqestra does not handle ${message.method}` } });
     } else if (typeof message.method === "string") {
       this.onNotification(message.method, (message.params as Json) ?? {});
     }
@@ -87,7 +87,7 @@ class RpcProcess {
   }
 
   async initialize(): Promise<void> {
-    await this.request("initialize", { clientInfo: { name: "orqestra", title: "0rqestra", version: "0.1" } });
+    await this.request("initialize", { clientInfo: { name: "orqestra", title: "Orqestra", version: "0.1" } });
     this.send({ method: "initialized", params: {} });
   }
 
@@ -111,7 +111,8 @@ function limitsFrom(snapshot: unknown): RateLimit[] {
     if (!w || typeof w.usedPercent !== "number") return;
     const minutes = typeof w.windowDurationMins === "number" ? w.windowDurationMins : null;
     const label = minutes === null ? "Usage" : minutes <= 24 * 60 ? `${Math.round(minutes / 60)}-hour limit` : `${Math.round(minutes / 1440)}-day limit`;
-    out.push({ label, usedPercent: w.usedPercent, windowMinutes: minutes });
+    const {resetsAt} = w as {resetsAt?: number};
+    out.push({ label, usedPercent: w.usedPercent, windowMinutes: minutes, ...(typeof resetsAt === "number" ? {resetsAt} : {}) });
   };
   add(s?.primary);
   add(s?.secondary);
@@ -138,6 +139,11 @@ export function textOnlyFlags(featuresList: string): string[] {
 
 export class CodexAdapter implements ProviderAdapter {
   readonly id = "codex" as const;
+  // Step 2: the fixed part as the thread's developer instructions (sent once per thread), and one kept thread per
+  // session id (thread/start with ephemeral false, then thread/resume), deleted with thread/delete when the run ends.
+  readonly takesStable = true;
+  readonly takesSession = true;
+  private readonly threads = new Map<string, string>();
   private readonly find: () => ToolBinary | null;
 
   constructor(private readonly options: CodexOptions = {}) {
@@ -147,6 +153,20 @@ export class CodexAdapter implements ProviderAdapter {
   // Read at each use, so a PATH change found by a later check reaches the tool (tool-env.ts).
   private env(): NodeJS.ProcessEnv {
     return providerEnv(this.options.env ?? toolEnvironment.env());
+  }
+
+  async endSession(id: string, cwd: string): Promise<void> {
+    const threadId = this.threads.get(id);
+    this.threads.delete(id);
+    const bin = threadId ? this.find() : null;
+    if (!threadId || !bin) return;
+    const rpc = this.server(bin, cwd);
+    try {
+      await rpc.initialize();
+      await rpc.request("thread/delete", { threadId });
+    } catch { /* Codex removes old threads itself */ } finally {
+      rpc.stop();
+    }
   }
 
   private server(bin: ToolBinary, cwd?: string, extra: string[] = []): RpcProcess {
@@ -209,7 +229,7 @@ export class CodexAdapter implements ProviderAdapter {
         problem: type === null
           ? "Not signed in."
           : type !== "chatgpt"
-            ? "Codex is signed in with an API key, not a ChatGPT plan. 0rqestra only uses subscriptions."
+            ? "Codex is signed in with an API key, not a ChatGPT plan. Orqestra only uses subscriptions."
             : null,
       };
     } catch (error) {
@@ -310,7 +330,7 @@ export class CodexAdapter implements ProviderAdapter {
         else {
           const info = JSON.stringify(turn?.error?.codexErrorInfo ?? "");
           const limit = /usageLimitExceeded/i.test(info);
-          finish({ type: "failed", reason: limit ? "usage_limit" : "provider_error", message: turn?.error?.message ?? (limit ? "The ChatGPT plan's usage limit is reached." : "Codex could not finish the answer."), text });
+          finish({ type: "failed", reason: limit ? "usage_limit" : "provider_error", ...(limit ? { resetsAt: limits.find(l => l.usedPercent >= 100)?.resetsAt ?? null } : {}), message: turn?.error?.message ?? (limit ? "The ChatGPT plan's usage limit is reached." : "Codex could not finish the answer."), text });
         }
       } else if (method === "error" && params.willRetry === false) {
         const message = (params.error as { message?: string } | undefined)?.message ?? "Codex reported an error.";
@@ -336,21 +356,27 @@ export class CodexAdapter implements ProviderAdapter {
         return finish({ type: "failed", reason: "not_subscription", message: "Codex is not signed in with a ChatGPT plan, so nothing was sent.", text });
       }
       if (control.stopped) return finish({ type: "cancelled", text });
-      const thread = await rpc.request<{ thread?: { id?: string }; model?: string }>("thread/start", {
+      const session = request.raw && !request.workFolder && request.session ? request.session : null;
+      const kept = session?.resume ? this.threads.get(session.id) : undefined;
+      const thread = kept
+        ? await rpc.request<{ thread?: { id?: string }; model?: string }>("thread/resume", { threadId: kept, cwd: request.cwd, approvalPolicy: "never", approvalsReviewer: "user", sandbox: "read-only", ...(request.model && request.model !== "default" ? { model: request.model } : {}) })
+        : await rpc.request<{ thread?: { id?: string }; model?: string }>("thread/start", {
         // Working directly: Codex's own sandbox lets it write inside the project's folder only, with no network;
         // anything outside it would need an approval, and approvals are never granted here.
-        cwd: request.workFolder ?? request.cwd, approvalPolicy: "never", approvalsReviewer: "user", sandbox: request.workFolder ? "workspace-write" : "read-only", ephemeral: true,
+        cwd: request.workFolder ?? request.cwd, approvalPolicy: "never", approvalsReviewer: "user", sandbox: request.workFolder ? "workspace-write" : "read-only", ephemeral: !session,
+        ...(request.raw && request.stable && !request.workFolder ? { developerInstructions: request.stable } : {}),
         ...(request.model && request.model !== "default" ? { model: request.model } : {}),
       });
-      threadId = thread?.thread?.id ?? null;
+      threadId = thread?.thread?.id ?? kept ?? null;
       if (!threadId) return finish({ type: "failed", reason: "provider_error", message: "Codex did not start a conversation.", text });
+      if (session) this.threads.set(session.id, threadId);
       queue.push({ type: "started", model: thread?.model ?? request.model });
       const turn = await rpc.request<{ turn?: { id?: string } }>("turn/start", {
         threadId,
-        // Working directly with commands: Codex may write in the project folder and its .git, and reach the
-        // network (git push, gh). Nothing outside the folder; approvals are still never granted.
-        ...(request.workFolder ? { sandboxPolicy: { type: "workspaceWrite", writableRoots: [request.workFolder, path.join(request.workFolder, ".git")], networkAccess: true, excludeTmpdirEnvVar: false, excludeSlashTmp: false } } : {}),
-        input: codexInput(request.workFolder ? workPrompt(request.history, request.text, request.memory ?? [], true, true) : request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? [], request.manager, Boolean(request.coordinatorOnly), request), request.attachments ?? []), ...(request.effort ? { effort: request.effort } : {}),
+        // Working directly with commands: Codex may write in the project folder and its .git (to commit), without
+        // network: it never pushes, Orqestra publishes through its GitHub step (github/agent-guard.ts).
+        ...(request.workFolder ? { sandboxPolicy: { type: "workspaceWrite", writableRoots: [request.workFolder, path.join(request.workFolder, ".git")], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false } } : {}),
+        input: codexInput(request.workFolder ? workPrompt(request.history, request.text, request.memory ?? [], true, false) : request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? [], request.manager, Boolean(request.coordinatorOnly), request), request.attachments ?? []), ...(request.effort ? { effort: request.effort } : {}),
       });
       turnId = turn?.turn?.id ?? null;
       if (control.stopped) control.stop();

@@ -3,12 +3,12 @@
 // The main process checks everything again (main/workspace/registry.ts).
 
 export const KIND_LABELS = {
-  app: '0rqestra project folder',
+  app: 'Orqestra project folder',
   local: 'Folder on this computer',
   github: 'GitHub repository',
   remote: 'Server (SSH)',
   network: 'Network folder',
-  cloud: '0rqestra Cloud',
+  cloud: 'Orqestra Cloud',
 };
 
 export function kindLabel(kind) {
@@ -18,7 +18,7 @@ export function kindLabel(kind) {
 // The second line under a location: its folder here, or why it cannot be used from this computer.
 export function locationDetail(loc) {
   if (!loc) return '';
-  if (loc.kind === 'app') return 'Inside 0rqestra. Team runs always write here first, and you review changes before they reach a real folder.';
+  if (loc.kind === 'app') return 'Inside Orqestra. Team runs always write here first, and you review changes before they reach a real folder.';
   if (loc.available && loc.path) return loc.path;
   return loc.problem || 'Not available on this computer.';
 }
@@ -28,7 +28,7 @@ export function locationDetail(loc) {
 export function directSummary(view) {
   if (!view?.direct) return '';
   const primary = (view.locations || []).find((l) => l.primary);
-  const where = view.direct.source === 'app' ? 'the project folder inside 0rqestra' : view.direct.dir;
+  const where = view.direct.source === 'app' ? 'the project folder inside Orqestra' : view.direct.dir;
   const base = `Work directly uses ${where}.`;
   if (view.direct.fallbackReason) return `${base} ${primary ? `${primary.label}: ` : ''}${view.direct.fallbackReason}`;
   return base;
@@ -93,10 +93,10 @@ export function usageLine(usage) {
 export function usageWarning(usage) {
   if (!usage) return null;
   if (usage.warning === 'full') return { level: 'full', text: usage.retentionDays == null ? 'The workspace is full. New and changed files cannot be uploaded until files are removed or the owner gives it more space.' : 'The workspace is full even after removing old versions. New and changed files cannot be uploaded until files are removed or the owner gives it more space.' };
-  if (usage.cloudWarning === 'full') return { level: 'full', text: '0rqestra Cloud has no room left right now. Uploads wait; nothing is lost.' };
+  if (usage.cloudWarning === 'full') return { level: 'full', text: 'Orqestra Cloud has no room left right now. Uploads wait; nothing is lost.' };
   if (usage.warning === 'almost_full') return { level: 'almost_full', text: 'The workspace is almost full.' + (usage.retentionDays == null ? '' : ' Old versions are being removed to make room.') };
   if (usage.warning === 'high') return { level: 'high', text: usage.retentionDays == null ? 'The workspace is getting full.' : 'The workspace is getting full; the oldest old versions are removed first to keep room.' };
-  if (usage.cloudWarning === 'almost_full') return { level: 'high', text: '0rqestra Cloud is almost full.' };
+  if (usage.cloudWarning === 'almost_full') return { level: 'high', text: 'Orqestra Cloud is almost full.' };
   return null;
 }
 
@@ -148,14 +148,45 @@ export function workLine(entry, nameOf = (id) => id || 'A teammate') {
 //   teams:  the Teams view status (signed_in, signed_out, unconfigured, …) or null when Teams is absent
 //   github: GitHub CLI status ({ installed, signedIn }) or null while it is being checked
 export function workspaceProviders({ teams = null, github = null } = {}) {
-  const account = teams === 'signed_in' ? null : teams === 'unconfigured' || teams === null ? 'This copy of 0rqestra is not connected to a 0rqestra server.' : 'Sign in to your 0rqestra account first.';
+  const account = teams === 'signed_in' ? null : teams === 'unconfigured' || teams === null ? 'This copy of Orqestra is not connected to an Orqestra server.' : 'Sign in to your Orqestra account first.';
   const gh = github === null ? null : !github.installed ? 'Install the GitHub CLI (gh) first.' : !github.signedIn ? 'Sign in to GitHub first.' : null;
   return [
-    { id: 'new', label: 'Start from scratch', detail: 'Files stay in 0rqestra on this computer.', icon: 'spark', available: true, reason: null },
+    { id: 'new', label: 'Start from scratch', detail: 'Files stay in Orqestra on this computer.', icon: 'spark', available: true, reason: null },
     { id: 'folder', label: 'Local folder', detail: 'A folder on this computer.', icon: 'folder', available: true, reason: null },
     { id: 'github', label: 'GitHub repository', detail: 'Clone one of your repositories.', icon: 'code', available: gh === null, reason: gh },
     { id: 'remote', label: 'Remote server', detail: 'A workspace server you run (https). Invited friends get the files automatically.', icon: 'tree', available: account === null, reason: account },
-    { id: 'cloud', label: '0rqestra Cloud', detail: 'Stored for your team in 0rqestra Cloud. Invited friends get the files automatically.', icon: 'upload', available: account === null, reason: account },
+    { id: 'cloud', label: 'Orqestra Cloud', detail: 'Stored for your team in Orqestra Cloud. Invited friends get the files automatically.', icon: 'upload', available: account === null, reason: account },
     { id: 'network', label: 'Network storage', detail: 'A mounted network share (SMB, NFS or WebDAV).', icon: 'folder', available: true, reason: null },
   ];
+}
+
+// ---- Partial answers never crash the settings (an older main process, a failed load, a project half set up) ----
+const list = (v) => (Array.isArray(v) ? v : []);
+
+// The Workspace view from main, with every list and object the settings read.
+export function safeLocationsView(view) {
+  if (!view || typeof view !== 'object') return null;
+  const direct = view.direct && typeof view.direct === 'object' ? view.direct : { dir: '', source: 'app', fallbackReason: null };
+  return { ...view, direct, locations: list(view.locations).filter((l) => l && typeof l === 'object' && l.id) };
+}
+
+// A shared project's workspace, with its lists filled in.
+export function safeSharedWorkspace(ws) {
+  if (!ws || typeof ws !== 'object') return null;
+  return { ...ws, revoked: list(ws.revoked), quotaBytes: Number(ws.quotaBytes) || 0 };
+}
+
+// "3 fetched, 1 uploaded" for a sync report, or null; fields a report leaves out count as none.
+export function syncReportSummary(r) {
+  if (!r || typeof r !== 'object') return null;
+  const n = (k) => list(r[k]).length;
+  return [n('downloaded') && `${n('downloaded')} fetched`, n('uploaded') && `${n('uploaded')} uploaded`, n('removed') && `${n('removed')} removed`, n('conflicts') && `${n('conflicts')} need your attention`].filter(Boolean).join(', ') || 'Everything is up to date.';
+}
+
+// The shared project for a local project in the Teams view, or null; teams, projects and members may be missing.
+export function findSharedProject(view, project) {
+  for (const t of list(view?.teams)) for (const p of list(t?.projects)) {
+    if (p && (p.id === project?.sharedProjectId || p.link?.localProjectId === project?.id)) return { team: { ...t, members: list(t.members) }, sp: p };
+  }
+  return null;
 }

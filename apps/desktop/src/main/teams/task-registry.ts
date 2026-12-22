@@ -145,7 +145,7 @@ const whose = (o: OverlapWarning["other"]) => (o.yours ? "your own" : `${o.name}
 
 // One readable line per overlap, for the card and for a replan request to the Manager.
 export function warningText(w: OverlapWarning): string {
-  const what = w.kind === "file" ? `the file${w.overlaps.length === 1 ? "" : "s"} ${uniq(w.overlaps.map((o) => o.theirs)).join(", ")}` : `the work area ${uniq(w.overlaps.map((o) => o.theirs.replace(/^(folder|product):/, ""))).join(", ")}`;
+  const what = w.kind === "file" ? `the file${w.overlaps.length === 1 ? "" : "s"} ${uniq(w.overlaps.map((o) => o.theirs)).join(", ")}` : `the area ${uniq(w.overlaps.map((o) => o.theirs.replace(/^(folder|product|area):/, ""))).join(", ")}`;
   return `“${w.taskTitle}” shares ${what} with ${whose(w.other)} ${STATUS_WORD[w.other.status] ?? w.other.status} task “${w.other.title || "a task"}”.`;
 }
 
@@ -191,10 +191,10 @@ export class TaskRegistryClient {
     const warnings = parseWarnings(r.warnings, tasks);
     const blocking = parseBlockers(r.blocking, tasks);
     if (blocking.length) {
-      return { kind: "blocked", advice: ["wait", "replan"], blocking, warnings, checkedAt, message: `Assignment waits: ${blocking.map(blockerText).join(" ")} Start when the files are free, or ask the Manager to plan around them.` };
+      return { kind: "blocked", advice: ["wait", "replan"], blocking, warnings, checkedAt, message: `Assignment waits: ${blocking.map(blockerText).join(" ")} These tasks start by themselves when the files are free; the rest of the plan starts now.` };
     }
     if (warnings.length) {
-      return { kind: "warn", advice: ["review", "replan"], warnings, checkedAt, message: `Possible overlap: ${warnings.map(warningText).join(" ")} Review it before you start, or ask the Manager to split the work.` };
+      return { kind: "warn", advice: ["review", "replan"], warnings, checkedAt, message: `Possible overlap: ${warnings.map(warningText).join(" ")} Each file is reserved when its task starts, so nobody writes the same file.` };
     }
     return { kind: "clear", advice: ["start"], checkedAt };
   }

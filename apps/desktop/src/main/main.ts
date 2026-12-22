@@ -1,10 +1,13 @@
 import { ProjectDecisions } from "./team/communication";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, Menu, session, type IpcMainEvent, type IpcMainInvokeEvent } from "electron";
-import { isDevToolsShortcut, isSameFileUrl, isTrustedSender, mainWindowOptions, nextZoom, ZOOM_MAX, ZOOM_MIN, zoomShortcut, type SenderInfo } from "./security";
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, type IpcMainEvent, type WebContents, type IpcMainInvokeEvent } from "electron";
+import { isDevToolsShortcut, isSameFileUrl, isTrustedSender, mainWindowOptions, microphonePermission, nextZoom, previewPermission, ZOOM_MAX, ZOOM_MIN, zoomShortcut, type MediaPermissionDetails, type SenderInfo } from "./security";
 import { runSmoke } from "./smoke";
 import { registerNotificationIpc } from "./notifications-ipc";
+import { registerMicrophoneIpc } from "./speech/microphone";
+import { registerSpeechIpc } from "./speech/speech-ipc";
 import { registerUpdateIpc, startUpdater } from "./update";
 import { setWorkFolder, createAdapters, registerChatIpc } from "./chat-ipc";
 import { registerTeamIpc } from "./team/team-ipc";
@@ -12,6 +15,12 @@ import { registerDocsIpc } from "./docs/docs-ipc";
 import { registerCapabilitiesIpc } from "./capabilities/capabilities-ipc";
 import { createConnectionService, registerConnectionsIpc } from "./connections/connections-ipc";
 import { registerAccountsIpc } from "./accounts/accounts-ipc";
+import { registerSyncIpc } from "./sync/sync-ipc";
+import { registerCloudIpc } from "./cloud/cloud-ipc";
+import { SharedArtifacts } from "./hosting/artifacts";
+import { registerHostingIpc } from "./hosting/hosting-ipc";
+import { sharedProductsFor } from "./hosting/shared-products";
+import { openLoopback } from "./teams/oauth-loopback";
 import { registerTeamsIpc, setCheckoutGrant, setProjectFolders, setSeedFolder, type TeamsWiring } from "./teams/teams-ipc";
 import { OrqestraAI, withOrqestraAI } from "./orqestra-ai/orqestra-ai";
 import { registerOrqestraAIIpc } from "./orqestra-ai/orqestra-ai-ipc";
@@ -49,12 +58,15 @@ const ensureDir = (dir: string): string => {
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 };
-import { registerSandboxIpc } from "./sandbox/sandbox-ipc";
+import { registerSandboxIpc, setLivePreviewDir } from "./sandbox/sandbox-ipc";
 import { registerAccessIpc } from "./access/access-ipc";
 import { registerFolderIpc } from "./folders/folders-ipc";
 import { accessService } from "./access/registry";
 import { readFlavor } from "./flavor";
+import { macAppMenuTemplate } from "./app-menu";
 import { customerAdapters } from "./providers/customer";
+import { adapterOf, isConnectionId, isToolId } from "./providers/types";
+import { askOnce } from "./teams/area-proposal";
 import { handlePreviewScheme, isPreviewUrl, registerPreviewScheme, watchPreviewProblems } from "./preview/preview-protocol";
 import {
   createSmokeOutcome,
@@ -93,15 +105,21 @@ function senderInfo(event: IpcMainEvent | IpcMainInvokeEvent): SenderInfo {
 }
 
 function isFromMainWindow(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
-  return (
+  const trusted =
     mainWindow !== null &&
     !mainWindow.isDestroyed() &&
     isTrustedSender(senderInfo(event), {
       webContentsId: mainWindow.webContents.id,
       rendererUrl,
       caseInsensitivePaths,
-    })
-  );
+    });
+  // Smoke runs only: say who was refused, so an intermittent "Rejected IPC" failure explains itself
+  // (the frame's address, whether it is the main frame, and whether the window exists yet).
+  if (!trusted && smoke) {
+    const info = senderInfo(event);
+    console.error(`[smoke] refused IPC: frame ${info.frameUrl ?? "(none)"}, main frame ${info.isMainFrame}, sender ${info.webContentsId}, window ${mainWindow === null ? "not made yet" : mainWindow.isDestroyed() ? "destroyed" : `#${mainWindow.webContents.id}`}`);
+  }
+  return trusted;
 }
 
 function onStartupFailure(error: unknown): void {
@@ -109,7 +127,7 @@ function onStartupFailure(error: unknown): void {
     smoke.fail("startup", errorMessage(error));
     return;
   }
-  console.error("0rqestra failed to start:", error);
+  console.error("Orqestra failed to start:", error);
   app.exit(1);
 }
 
@@ -147,7 +165,8 @@ ipcMain.handle("app:get-info", (event) => {
 });
 
 if (process.platform === "win32") app.setAppUserModelId(FLAVOR.appUserModelId);
-const replyNotifications = registerNotificationIpc(isFromMainWindow, () => mainWindow);
+const replyNotifications = registerNotificationIpc(isFromMainWindow, () => mainWindow, FLAVOR.name);
+registerMicrophoneIpc(isFromMainWindow);
 registerUpdateIpc(isFromMainWindow);
 // Add AI: API providers and the user's own LLMs, beside the subscription tools.
 const connections = createConnectionService();
@@ -166,12 +185,47 @@ let teamNow: (projectId: string) => string | null = () => null;
 // The customer app's quick check of uncertain messages (hybrid assessment, docs/routing.md): Orqestra AI's cheapest model.
 const complexityAdvisor = orqestraAI ? (message: string, opts?: { sharedProjectId?: string }) => orqestraAI.judgeComplexity(message, opts) : null;
 const projectDecisions = new ProjectDecisions(path.join(app.getPath("userData"), "team-decisions"));
-const chatService = registerChatIpc(isFromMainWindow, () => mainWindow, providerAdapters, (projectId) => teamNow(projectId), replyNotifications, intelligentRouter, complexityAdvisor, projectDecisions, async (id) => (await teamsWiring?.orchestration.load(id)) ?? null);
+const chatService = registerChatIpc(isFromMainWindow, () => mainWindow, providerAdapters, (projectId) => teamNow(projectId), replyNotifications, intelligentRouter, complexityAdvisor, projectDecisions, async (id) => (await teamsWiring?.orchestration.load(id)) ?? null, (projectId, requestId, event) => teamsWiring?.onChatEvent(projectId, requestId, event));
+if (orqestraAI) chatService.webSearch = (query, context, opts) => orqestraAI.webSearch(query, context, opts);
 registerConnectionsIpc(isFromMainWindow, connections, () => chatService.invalidate());
 registerAccountsIpc(isFromMainWindow, () => mainWindow, providerAdapters, () => chatService.invalidate());
-const teams = registerTeamsIpc(isFromMainWindow, () => mainWindow, { refuseHosts: FLAVOR.flavor === "commercial" ? DEV_BACKEND_HOSTS : [], flavor: FLAVOR.flavor === "commercial" ? "commercial" : "dev" });
+// Sign-in with Google (oauth-loopback.ts): off until Google and Supabase are set up for it (docs/google-inloggning.md).
+const googleSignIn = process.env.ORQESTRA_GOOGLE_SIGN_IN === "1";
+const teams = registerTeamsIpc(isFromMainWindow, () => mainWindow, {
+  // Areas: one model call without a conversation, for "Suggest better". Only the user's own tools; never a metered API.
+  askModel: (provider, model, text) => {
+    if (!isToolId(provider)) throw new Error("Unknown AI.");
+    if (isConnectionId(provider) && providerAdapters.connections?.billing?.(provider) === "api") throw new Error("Suggestions do not use a metered API.");
+    return askOnce(adapterOf(providerAdapters, provider), { provider, model, text, cwd: os.tmpdir() });
+  },
+  refuseHosts: FLAVOR.flavor === "commercial" ? DEV_BACKEND_HOSTS : [],
+  flavor: FLAVOR.flavor === "commercial" ? "commercial" : "dev",
+  ...(googleSignIn ? { oauthLoopback: { providers: ["google"], open: () => openLoopback(), browse: async (url: string) => { if (!/^https:\/\//.test(url)) throw new Error("Sign-in with Google needs https."); await shell.openExternal(url); } } } : {}),
+});
 teamsWiring = teams;
-registerOrqestraAIIpc(isFromMainWindow, orqestraAI, () => chatService.invalidate());
+// Account sync: the same projects and chats on every device of the account (main/sync). Customer app only: the
+// tables exist in Commercial, not in Dev, so in Dev no account is ever synced.
+registerSyncIpc(isFromMainWindow, () => mainWindow, { rpc: (fn, args) => teams.service.syncRpc(fn, args), signedInUser: () => (FLAVOR.flavor === "commercial" ? teams.service.currentUserId() : null) });
+// Cloud runs (main/cloud): Commercial only, where the tables are; in Dev no account is signed in for them.
+registerCloudIpc(isFromMainWindow, {
+  rpc: (fn, args) => teams.service.cloudRpc(fn, args),
+  select: (table, query) => teams.service.cloudSelect(table, query),
+  download: (name) => teams.service.cloudDownload(name),
+  preview: (run, token) => teams.service.cloudPreview(run, token),
+  userId: () => (FLAVOR.flavor === "commercial" ? teams.service.currentUserId() : null),
+}, { web: false });
+// The shared app nodes of a project, merged into the tree's products (Commercial and Dev alike: they live in the shared project's own tables).
+const sharedArtifacts = new SharedArtifacts({ rpc: (fn, args) => teams.service.artifactRpc(fn, args), select: (table, query) => teams.service.artifactSelect(table, query) });
+teams.service.onArtifactsChanged((id) => sharedArtifacts.forget(id));
+// Hosted projects (main/hosting): Commercial only, like cloud runs. The worker that runs them is not part of this app.
+registerHostingIpc(isFromMainWindow, {
+  rpc: (fn, args) => teams.service.hostingRpc(fn, args),
+  select: (table, query) => teams.service.hostingSelect(table, query),
+  open: (owner, project) => teams.service.hostingOpen(owner, project),
+  userId: () => (FLAVOR.flavor === "commercial" ? teams.service.currentUserId() : null),
+}, (url) => shell.openExternal(url), sharedArtifacts);
+registerSpeechIpc(isFromMainWindow, orqestraAI);
+registerOrqestraAIIpc(isFromMainWindow, orqestraAI, () => chatService.invalidate(), (url) => shell.openExternal(url));
 
 // The Tool Engine's questions (install packages, push, read a page on another site, delete a file): one at a time, in
 // a dialog where the default is no. Without a window the answer is no.
@@ -190,6 +244,7 @@ setApprover((request: ApprovalRequest) => {
   return ask.catch(() => false);
 });
 registerSandboxIpc(isFromMainWindow, () => mainWindow);
+setLivePreviewDir((sharedProjectId) => teams.live.previewCopy(sharedProjectId));
 // What teammates do now, and the code this project works on (Computer access), for the Manager and the Planner.
 teamNow = (projectId) => [teams.service.teamNow(projectId), accessService()?.overview(projectId) ?? null].filter(Boolean).join("\n\n") || null;
 // Computer access stays on this computer; Teams only answers which checkout is linked and what is reserved.
@@ -223,20 +278,33 @@ registerDocsIpc(isFromMainWindow, () => mainWindow, (id) => {
   const r = workspaces.resolver.resolve(id, "direct");
   return r.source === "app" ? null : r.dir;
 });
-registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter, projectDecisions, teams.orchestration);
+registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter, projectDecisions, teams.orchestration, sharedProductsFor(sharedArtifacts, (id) => teams.service.linkFor(id)));
 
 if (!smoke) {
   app.on("window-all-closed", () => app.quit());
 }
 
 function createMainWindow(): void {
-  session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  session.defaultSession.setPermissionCheckHandler(() => false);
+  // Refused, except pointer lock for a preview page, fullscreen for the preview panel and the microphone (audio
+  // only) for the app's own page (security.ts).
+  const inMainWindow = (contents: WebContents | null) => Boolean(contents) && contents === mainWindow?.webContents;
+  const allowed = (permission: string, details: MediaPermissionDetails | undefined) =>
+    previewPermission(permission, details?.requestingUrl, isRendererUrl) || microphonePermission(permission, details, isRendererUrl);
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) =>
+    callback(inMainWindow(contents) && allowed(permission, details)));
+  session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
+    inMainWindow(contents) && allowed(permission, details));
   handlePreviewScheme();
 
   // No File/Edit/View menu bar on Windows and Linux. (macOS needs its system menu; see update/index.ts.)
   if (process.platform !== "darwin") Menu.setApplicationMenu(null);
-  const window = new BrowserWindow(mainWindowOptions(preloadFile, smoke !== null, iconFile));
+  // macOS: the app menu and About window carry the flavor's name, not "Electron" (app-menu.ts). An installed app
+  // replaces this menu with the same one plus "Check for Updates…" (update/index.ts).
+  else {
+    app.setAboutPanelOptions({ applicationName: FLAVOR.name, applicationVersion: app.getVersion() });
+    Menu.setApplicationMenu(Menu.buildFromTemplate(macAppMenuTemplate(FLAVOR.name)));
+  }
+  const window = new BrowserWindow(mainWindowOptions(preloadFile, smoke !== null, iconFile, FLAVOR.name));
   mainWindow = window;
   watchPreviewProblems(window);
   // Ctrl + / Ctrl - / Ctrl 0 zoom the whole app (the removed menu took Chromium's own zoom keys with it).
@@ -270,7 +338,7 @@ function createMainWindow(): void {
   });
   window.once("ready-to-show", () => window.show());
   window.loadFile(rendererFile).catch(onStartupFailure);
-  startUpdater(() => mainWindow);
+  startUpdater(() => mainWindow, FLAVOR.name);
 }
 
 app

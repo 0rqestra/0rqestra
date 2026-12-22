@@ -184,7 +184,18 @@ await check("Orqestra's monthly cap and the free accounts' cap stop everyone, wh
   await gateway("gateway_set_plan", B, "team");
   assert((await reserve(B, 600)).ok, "a paying account still can");
   assert((await reserve(B, 600)).reason === "service_cap", "until Orqestra's cap");
+  const disabled = await gateway("gateway_set_limits", null, s.free_micros + 500);
+  assert(disabled.monthly_cap_micros === null, JSON.stringify(disabled));
+  const paid = await reserve(B, 600);
+  assert(paid.ok, "paid account can continue without a shared cap");
+  await settle(paid.hold_id, "failed", 0, 0);
+  await gateway("gateway_set_limits", 0, 0);
+  const zero = await reserve(B, 0, 0);
+  assert(zero.ok, "zero-cost reservation is allowed even above a configured cap");
+  await settle(zero.hold_id, "ok", 0, 0);
   await refuses(() => gateway("gateway_set_limits", 10, 20), "invalid_limits");
+  await refuses(() => gateway("gateway_set_limits", -1, 0), "invalid_limits");
+  await refuses(() => gateway("gateway_set_limits", null, -1), "invalid_limits");
   await psql(`update public.gateway_limits set monthly_cap_micros = 1000000000, free_cap_micros = 1000000000`);
 });
 
@@ -291,11 +302,12 @@ await check("a run's own cap holds for requests at the same time, and counts wha
   const RUN = "6f1d2c3b-0a9e-4c7d-8b6a-5e4f3d2c1b0a";
   const r = (micros, run = RUN, cap = 5000) => gateway("gateway_reserve", A, "anthropic", "claude-test", "p1", micros, micros, "Builder 1", "t1", run, cap);
   // Two at the same time fit (2000 + 2000), a third (2000) would make 6000: refused, even before either settles.
+  // Only held, not charged: the run is busy (the engine waits for the others), not used up.
   const one = await r(2000);
   const two = await r(2000);
   assert(one.ok && two.ok, JSON.stringify([one, two]));
   const three = await r(2000);
-  assert(!three.ok && three.reason === "run_budget", JSON.stringify(three));
+  assert(!three.ok && three.reason === "run_busy", JSON.stringify(three));
   // Settled for less than held: only the charge counts afterwards (500 + 2000 held), so 2000 more fits again.
   await settle(one.hold_id, "ok", 500, 500);
   const four = await r(2000);
@@ -308,10 +320,13 @@ await check("a run's own cap holds for requests at the same time, and counts wha
   const held = Number(last(await psql(`select count(*) from public.gateway_holds where run_id = '${RUN}'`)));
   assert(held === 3, `three holds of the run were recorded, got ${held}`);
   for (const h of [two, four]) await settle(h.hold_id, "failed", 0, 0, 0, 0, false, 400);
+  // What was charged (500) plus a request past the cap: used up, whatever else is held.
+  const over = await r(4600);
+  assert(!over.ok && over.reason === "run_budget", JSON.stringify(over));
   // Really at the same time: five connections ask at once for 2000 each under a cap of 5000; exactly two get it.
   const PAR = "1a2b3c4d-0a9e-4c7d-8b6a-5e4f3d2c1b0a";
   const all = await Promise.all([1, 2, 3, 4, 5].map(() => r(2000, PAR)));
-  assert(all.filter((x) => x.ok).length === 2 && all.filter((x) => x.reason === "run_budget").length === 3, JSON.stringify(all));
+  assert(all.filter((x) => x.ok).length === 2 && all.filter((x) => x.reason === "run_busy").length === 3, JSON.stringify(all));
   for (const h of all.filter((x) => x.ok)) await settle(h.hold_id, "failed", 0, 0, 0, 0, false, 400);
 });
 
@@ -322,6 +337,17 @@ await check("bad numbers are refused", async () => {
   await refuses(() => settle(first, "ok", -1, 1), "invalid_amount");
   await refuses(() => settle(first, "failed", 0, 0, 0, 0, false, 42), "invalid_status");
   await refuses(() => ann("set_ai_budget", { p_micros: -5 }), "invalid_budget");
+});
+
+await check("Gemini can reserve and settle with its own provider identity", async () => {
+  // The earlier tests leave deliberately small caps; restore room for this independent check.
+  await psql("update public.gateway_limits set monthly_cap_micros = 1000000000, free_cap_micros = 1000000000");
+  await ann("set_ai_budget", { p_micros: null });
+  const held = await gateway("gateway_reserve", A, "google", "gemini-3.8-flash", null, 100, 100);
+  assert(held.ok && held.hold_id, JSON.stringify(held));
+  await settle(held.hold_id, "ok", 30, 30);
+  const row = JSON.parse(last(await psql("select row_to_json(u)::text from public.ai_usage u where provider = 'google'")));
+  assert(row.provider === "google" && row.model === "gemini-3.8-flash" && row.charged_micros === 30, JSON.stringify(row));
 });
 
 await db.drop();

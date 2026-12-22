@@ -45,13 +45,17 @@ export function ProjectMenu({ project, link, Icon, onAction }) {
           <button type="button" role="menuitem" onClick={pick('rename')}><Icon name="settings" size={14}/> Rename</button>
           <button type="button" role="menuitem" onClick={pick('open')}><Icon name="folder" size={14}/> Open folder</button>
           <button type="button" role="menuitem" onClick={pick('access')}><Icon name="link" size={14}/> Computer access</button>
+          <button type="button" role="menuitem" onClick={pick('add-repo')}><Icon name="code" size={14}/> Connect GitHub…</button>
           <button type="button" role="menuitem" onClick={pick('canvas')}><Icon name="download" size={14}/> Add from Canvas…</button>
           <button type="button" role="menuitem" onClick={pick('memory')}><Icon name="spark" size={14}/> Memory{project.memory?.length ? ` (${project.memory.length})` : ''}</button>
-          <button type="button" role="menuitem" onClick={pick('share')}><Icon name="user" size={14}/> Access…</button>
+          <button type="button" role="menuitem" onClick={pick('share')}><Icon name="user" size={14}/> Add a teammate…</button>
+          {link?.project?.workspace?.kind === 'managed' && <button type="button" role="menuitem" onClick={pick('live')}><Icon name="spark" size={14}/> Live view…</button>}
+          <div className="project-menu-line" role="separator"/>
+          <button type="button" role="menuitemcheckbox" aria-checked={project.autoStart === false} onClick={pick('confirm-plans')}><span className="menu-check" aria-hidden="true">{project.autoStart === false ? '✓' : ''}</span> Confirm plans before they start</button>
           <div className="project-menu-line" role="separator"/>
           {link && <button type="button" role="menuitem" onClick={pick('unlink')}>Disconnect from the shared project</button>}
           {link?.team.isOwner && <button type="button" role="menuitem" className="danger-button" onClick={pick('remove-team')}>Stop sharing…</button>}
-          <button type="button" role="menuitem" className="danger-button" onClick={pick('remove')}>Remove from 0rqestra…</button>
+          <button type="button" role="menuitem" className="danger-button" onClick={pick('remove')}>Remove from Orqestra…</button>
         </div>
       )}
     </div>
@@ -60,10 +64,10 @@ export function ProjectMenu({ project, link, Icon, onAction }) {
 
 const TEXT = {
   remove: {
-    title: (p) => `Remove “${p.name}” from 0rqestra?`,
+    title: (p) => `Remove “${p.name}” from Orqestra?`,
     gone: ['The project in the sidebar, with its conversations and team tree', 'Its link to a checkout on this computer, and its computer access'],
     kept: ['The project folder and every file in it', 'The Git working tree, including changes not yet committed', 'The GitHub repository', 'Your agents and their skills: you can add them to another project'],
-    button: 'Remove from 0rqestra',
+    button: 'Remove from Orqestra',
   },
   unlink: {
     title: (p) => `Disconnect “${p.name}” on this computer?`,
@@ -114,14 +118,14 @@ export function ProjectActionDialog({ kind, project, link, running, Icon, onStop
   );
 }
 
-export function RenameProjectForm({ project, Icon, onSave, onClose }) {
+export function RenameProjectForm({ project, Icon, onSave, onClose, entity = 'project' }) {
   const [name, setName] = useState(project.name);
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) onSave(name.trim()); }}>
       <div className="dialog-heading"><span className="dialog-icon"><Icon name="settings" size={21}/></span><button className="icon-button" type="button" aria-label="Close" onClick={onClose}><Icon name="close"/></button></div>
-      <h2 id="dialog-title">Rename project</h2>
+      <h2 id="dialog-title">Rename {entity}</h2>
       
-      <div className="form-fields"><label>Project name<input value={name} onChange={(e) => setName(e.target.value)} maxLength={50} required/></label></div>
+      <div className="form-fields"><label>{entity==='chat'?'Chat name':'Project name'}<input value={name} onChange={(e) => setName(e.target.value)} maxLength={50} required/></label></div>
       <div className="dialog-footer"><button className="button" type="button" onClick={onClose}>Cancel</button><button className="button primary-button" type="submit" disabled={!name.trim() || name.trim() === project.name}>Rename</button></div>
     </form>
   );

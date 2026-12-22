@@ -1,0 +1,182 @@
+name: Deploy web app
+
+# Website, web app and admin panel on the droplet (docs/webb-uppdateringar.md):
+#
+#   push to main  ->  test and build once  ->  staging (automatic)  ->  production (waits for approval)
+#
+# Production follows a push only when the repository variable WEB_PRODUCTION_ON_PUSH is "true", which is set together
+# with a required reviewer on web-production. Until then production is deployed by hand (Run workflow, production),
+# always after staging in the same run.
+# - One bundle per commit is built and sent to both, so production gets exactly what passed on staging.
+# - On the droplet the trusted tool (apps/web/deploy/orqestra-web-deploy) start-tests every release on a separate
+#   port, runs the acceptance checks, switches, checks again and puts the previous release back by itself when the
+#   switched one fails.
+# - Production then checks the public address (vars.WEB_PUBLIC_URL) and rolls back if it does not answer.
+# - Rollback and status by hand: Actions -> this workflow -> Run workflow.
+# - Each environment (web-staging, web-production) has its own secrets WEB_DEPLOY_KEY (private half of that
+#   environment's deploy key) and WEB_KNOWN_HOSTS (the droplet's host key line). web-production should require a
+#   reviewer and allow only main. Until the secrets exist the deploy jobs only print a notice.
+# - The keys can only run /usr/local/bin/orqestra-web-ssh <environment> (sshd forced command):
+#   "deploy gh-<commit>", "rollback" and "status".
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', '**/*.md', 'supabase/**', 'apps/live-server/**', 'apps/cloud/**', 'tools/e2e/**']
+  pull_request:
+    paths: ['apps/web/**', '.github/workflows/web-deploy.yml']
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Where
+        type: choice
+        options: [staging, production]
+        default: staging
+      action:
+        description: What to do (deploy to production always goes through staging first)
+        type: choice
+        options: [deploy, rollback, status]
+        default: deploy
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-deploy-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name != 'workflow_dispatch' || inputs.action == 'deploy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck -w @0rqestra/web
+      # Includes src/deploy-tools.test.mjs: the droplet's deploy tool against the real server in a sandbox.
+      - run: npx vitest run apps/web
+      - name: Build the bundle (what the droplet gets)
+        run: |
+          set -euo pipefail
+          npm run build:web -w @0rqestra/web
+          tar -czf "$RUNNER_TEMP/web-bundle.tar.gz" -C apps/web --exclude='*.test.mjs' server.mjs src/server dist site admin
+          ls -l "$RUNNER_TEMP/web-bundle.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-bundle
+          path: ${{ runner.temp }}/web-bundle.tar.gz
+          retention-days: 30
+
+  staging:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && (github.event_name == 'push' || inputs.action == 'deploy')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: web-staging
+    concurrency:
+      group: web-staging
+      cancel-in-progress: false
+    env:
+      HAS_KEY: ${{ secrets.WEB_DEPLOY_KEY != '' && secrets.WEB_KNOWN_HOSTS != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-bundle
+          path: ${{ runner.temp }}
+      - name: Deploy key not set up yet
+        if: env.HAS_KEY != 'true'
+        run: echo "::notice::web-staging has no WEB_DEPLOY_KEY / WEB_KNOWN_HOSTS yet; nothing was sent to the droplet."
+      - name: Deploy to staging (start test, acceptance checks, switch, automatic restore)
+        if: env.HAS_KEY == 'true'
+        env:
+          KEY: ${{ secrets.WEB_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.WEB_KNOWN_HOSTS }}
+          HOST: ${{ vars.WEB_DEPLOY_HOST || '201.79.3.175' }}
+        run: bash .github/scripts/web-remote.sh staging deploy "$RUNNER_TEMP/web-bundle.tar.gz"
+
+  production:
+    needs: staging
+    if: >-
+      github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && needs.staging.result == 'success' &&
+      ((github.event_name == 'push' && vars.WEB_PRODUCTION_ON_PUSH == 'true') || (inputs.target == 'production' && inputs.action == 'deploy'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Waits here for a reviewer when web-production requires one (repository settings).
+    environment: web-production
+    concurrency:
+      group: web-production
+      cancel-in-progress: false
+    env:
+      HAS_KEY: ${{ secrets.WEB_DEPLOY_KEY != '' && secrets.WEB_KNOWN_HOSTS != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-bundle
+          path: ${{ runner.temp }}
+      - name: Deploy key not set up yet
+        if: env.HAS_KEY != 'true'
+        run: echo "::notice::web-production has no WEB_DEPLOY_KEY / WEB_KNOWN_HOSTS yet; nothing was sent to the droplet."
+      - name: Deploy to production (start test, acceptance checks, switch, automatic restore)
+        if: env.HAS_KEY == 'true'
+        env:
+          KEY: ${{ secrets.WEB_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.WEB_KNOWN_HOSTS }}
+          HOST: ${{ vars.WEB_DEPLOY_HOST || '201.79.3.175' }}
+        run: bash .github/scripts/web-remote.sh production deploy "$RUNNER_TEMP/web-bundle.tar.gz"
+      - name: The public address answers with this release (rolls back if not)
+        if: env.HAS_KEY == 'true' && vars.WEB_PUBLIC_URL != ''
+        env:
+          KEY: ${{ secrets.WEB_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.WEB_KNOWN_HOSTS }}
+          HOST: ${{ vars.WEB_DEPLOY_HOST || '201.79.3.175' }}
+          PUBLIC_URL: ${{ vars.WEB_PUBLIC_URL }}
+        run: |
+          set -euo pipefail
+          ok=no
+          for i in $(seq 1 10); do
+            if curl -fsS --max-time 10 "${PUBLIC_URL%/}/" | grep -q Orqestra; then ok=yes; break; fi
+            sleep 6
+          done
+          if [ "$ok" != yes ]; then
+            echo "::error::${PUBLIC_URL} does not answer with the Orqestra site; rolling back"
+            bash .github/scripts/web-remote.sh production rollback
+            exit 1
+          fi
+          echo "${PUBLIC_URL} answers"
+
+  manage:
+    if: github.event_name == 'workflow_dispatch' && inputs.action != 'deploy' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: web-${{ inputs.target }}
+    env:
+      HAS_KEY: ${{ secrets.WEB_DEPLOY_KEY != '' && secrets.WEB_KNOWN_HOSTS != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Deploy key not set up yet
+        if: env.HAS_KEY != 'true'
+        run: echo "::notice::web-${{ inputs.target }} has no WEB_DEPLOY_KEY / WEB_KNOWN_HOSTS yet."
+      - name: ${{ inputs.action }} on ${{ inputs.target }}
+        if: env.HAS_KEY == 'true'
+        env:
+          KEY: ${{ secrets.WEB_DEPLOY_KEY }}
+          KNOWN_HOSTS: ${{ secrets.WEB_KNOWN_HOSTS }}
+          HOST: ${{ vars.WEB_DEPLOY_HOST || '201.79.3.175' }}
+          TARGET: ${{ inputs.target }}
+          ACTION: ${{ inputs.action }}
+        run: bash .github/scripts/web-remote.sh "$TARGET" "$ACTION"

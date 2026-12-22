@@ -1,4 +1,6 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
+import { CLAUDE_GITHUB_DENIED, withoutGithubSignIn } from "../github/agent-guard";
 import { MATH_FORMAT } from "./math-format";
 import { claudeUsage } from "./usage";
 import os from "node:os";
@@ -8,6 +10,9 @@ import { findBinary, killTree, MODEL_NAME, onJsonLines, providerEnv, runShort, s
 import { toolEnvironment } from "./tool-env";
 import { withTextFiles, type Attachment } from "../attachments";
 import { EventQueue, type AuthMethod, type ChatEvent, type ChatHandle, type ChatRequest, type ChatTurn, type ModelOption, type ProviderAdapter, type ProviderStatus, type RateLimit } from "./types";
+
+// A session id Claude Code accepts (--session-id must be a valid UUID).
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Claude Code, signed in with the user's own Claude subscription, run in print mode with streamed
 // JSON. Launch profile A from docs/provider-integrations.md §1.4, probed on Windows with 2.1.325
@@ -77,7 +82,12 @@ export const WORK_DENIED_COMMANDS = [
 // The Claude in Chrome extension's tools (Claude Code's --chrome): the only MCP tools allowed, and only when asked.
 export const CHROME_TOOLS = "mcp__claude-in-chrome";
 
-export function claudeArgs(settingsFile: string, model: string | null, work = false, commands = false, browser = false): string[] {
+// stableFile: a team request's fixed part (ChatRequest.stable), added to Claude Code's system prompt. Claude Code caches
+// its system prompt, so requests with the same fixed part reuse it; without the per-machine sections (cwd, memory path)
+// that system prompt is identical from one request to the next (claude --help: --exclude-dynamic-system-prompt-sections).
+// session (step 2): Claude Code's own conversation (claude -p --session-id <uuid>, then --resume <uuid>; Claude Code
+// docs, headless and sessions, checked 2026-12-11). Without one, nothing is kept (--no-session-persistence).
+export function claudeArgs(settingsFile: string, model: string | null, work = false, commands = false, browser = false, stableFile: string | null = null, session: { id: string; resume: boolean } | null = null): string[] {
   if (work) {
     return [
       "-p",
@@ -95,7 +105,7 @@ export function claudeArgs(settingsFile: string, model: string | null, work = fa
       ...(commands || browser ? ["--allowedTools", ...(commands ? ["Bash"] : []), ...(browser ? [CHROME_TOOLS] : [])] : []),
       // With Chrome on, other MCP tools are simply not allowed (a call that is not allowed is refused, as
       // --permission-prompts none says); without it, every MCP tool is denied outright.
-      "--disallowedTools", "Agent", ...(commands ? WORK_DENIED_COMMANDS : ["Bash"]), "WebFetch", "WebSearch", ...(browser ? [] : ["mcp__*"]),
+      "--disallowedTools", "Agent", ...(commands ? [...WORK_DENIED_COMMANDS, ...CLAUDE_GITHUB_DENIED] : ["Bash"]), "WebFetch", "WebSearch", ...(browser ? [] : ["mcp__*"]),
       "--permission-mode", "acceptEdits",
       "--permission-prompts", "none",
       "--max-turns", String(WORK_MAX_TURNS),
@@ -118,13 +128,14 @@ export function claudeArgs(settingsFile: string, model: string | null, work = fa
     "--permission-mode", "default",
     "--permission-prompts", "none",
     "--max-turns", "1",
-    "--no-session-persistence",
+    ...(session ? (session.resume ? ["--resume", session.id] : ["--session-id", session.id]) : ["--no-session-persistence"]),
+    ...(stableFile ? ["--exclude-dynamic-system-prompt-sections", "--append-system-prompt-file", stableFile] : []),
     ...(model && model !== "default" ? ["--model", model] : []),
   ];
 }
 
 // Inline code in the chat's Markdown, so a command or path is shown as written (no italics from * or _).
-export const code = (text: string): string => `\`${text.replace(/`/g, "'")}\``;
+export const code = (text: string): string => `\`${text.replace(/`/g, "'").replace(/\s+/g, " ").trim()}\``;
 
 // One step's line, on its own paragraph so the chat shows each step on its own row.
 export const stepPiece = (sofar: string, line: string): string => `${sofar && !sofar.endsWith("\n\n") ? (sofar.endsWith("\n") ? "\n" : "\n\n") : ""}${line}\n\n`;
@@ -158,12 +169,12 @@ export function workStep(name: unknown, input: Record<string, unknown> | undefin
 export function workPrompt(history: ChatTurn[], text: string, memory: string[], commands = false, canPush = true, browser = false): string {
   const earlier = history.slice(-12).map((t) => `${t.role === "user" ? "User" : "You"}: ${t.text.slice(0, 2000)}`).join("\n\n");
   return [
-    "You work directly in the user's project folder (your working directory), like a developer in their checkout. The user asks in the app 0rqestra.",
+    "You work directly in the user's project folder (your working directory), like a developer in their checkout. The user asks in the app Orqestra.",
     "Do what they ask: read the code you need, then make the changes with your edit tools. Keep changes focused and in the project's own style.",
     commands
-      ? "You may run commands in this folder like a developer: read the project's own scripts and instructions (README, CLAUDE.md, AGENTS.md), run its tests, type checks and builds, and fix what fails. When the change is done and the checks pass, commit it with a clear message in the project's language and push it to the current branch (git pull --rebase first if the push is refused; never force). Then follow the GitHub checks with `gh run list` / `gh run watch` if gh is installed, and fix what fails. Never publish a release (the user clicks Publish release), install anything globally, delete things outside this folder, or rewrite git history. Do not search the web."
+      ? "You may run commands in this folder like a developer: read the project's own scripts and instructions (README, CLAUDE.md, AGENTS.md), run its tests, type checks and builds, and fix what fails. When the change is done and the checks pass, commit it with a clear message in the project's language. Never push, open pull requests or create repositories: you have no GitHub sign-in here, and Orqestra publishes the work through its own GitHub step. You may read the GitHub checks with `gh run list` / `gh pr checks` if gh is installed. Never publish a release (the user clicks Publish release), install anything globally, delete things outside this folder, or rewrite git history. Do not search the web."
       : "You cannot run commands, tests or git here, and you have no web access. Say what the user should run to check the change.",
-    ...(commands && !canPush ? ["Your sandbox has no network, so you cannot push or reach GitHub: commit, and tell the user to push."] : []),
+    ...(commands && !canPush ? ["Your sandbox has no network, so you cannot reach GitHub."] : []),
     ...(browser ? [
       "You can use the user's own Chrome (the Claude in Chrome tools), where they are signed in, for example to their school's Canvas. Open the pages you need, read them, click through course pages and download the files the task needs. Chrome saves downloads in the user's Downloads folder: " + (commands ? "move the ones you need into this project folder (for example into canvas/ or sources/) with commands." : "tell the user which files to move into the project folder, since you cannot run commands."),
       "You see only the tabs in your own Chrome tab group, never the user's other tabs: open the pages you need yourself in a new tab. If the user names a site without an address, go to it directly (Canvas at Chalmers is https://chalmers.instructure.com; for other schools try <school>.instructure.com or ask). If they mean a tab they already have open, ask them to drag it into your tab group or to give you its address.",
@@ -185,6 +196,8 @@ export function workPrompt(history: ChatTurn[], text: string, memory: string[], 
 // session window and the weekly one, as a fraction used. Newer versions list every window, older ones
 // only the window that limits right now. Unknown shapes give nothing rather than a wrong number.
 const CLAUDE_WINDOWS: Record<string, { label: string; minutes: number }> = {
+  seven_day_opus: { label: "7-day Opus limit", minutes: 7 * 1440 },
+  seven_day_sonnet: { label: "7-day Sonnet limit", minutes: 7 * 1440 },
   five_hour: { label: "5-hour limit", minutes: 300 },
   seven_day: { label: "7-day limit", minutes: 7 * 1440 },
 };
@@ -197,7 +210,7 @@ export function limitsFromClaude(info: unknown, known: Map<string, RateLimit> = 
     const v = raw as { utilization?: unknown; resetsAt?: unknown } | null;
     if (!w || !v || typeof v.utilization !== "number" || !Number.isFinite(v.utilization) || v.utilization < 0) return;
     const usedPercent = v.utilization > 5 ? v.utilization : v.utilization * 100;
-    next.set(kind, { label: w.label, usedPercent: Math.round(usedPercent * 10) / 10, windowMinutes: w.minutes, resetsAt: typeof v.resetsAt === "number" ? v.resetsAt : null });
+    next.set(kind, { ...(kind === "seven_day_opus" ? {model:"opus"} : kind === "seven_day_sonnet" ? {model:"sonnet"} : {}), label: w.label, usedPercent: Math.round(usedPercent * 10) / 10, windowMinutes: w.minutes, resetsAt: typeof v.resetsAt === "number" ? v.resetsAt : null });
   };
   const i = info as Record<string, unknown>;
   // unifiedWindows: every window at once (current Claude Code), read from the subscription's own headers.
@@ -223,6 +236,7 @@ export function claudeContent(prompt: string, attachments: Attachment[]): string
 
 export class ClaudeCodeAdapter implements ProviderAdapter {
   readonly id = "claude" as const;
+  readonly takesStable = true;
   private readonly find: () => ToolBinary | null;
   private auth: { at: number; value: AuthStatus } | null = null;
 
@@ -240,6 +254,15 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, "claude-chat-settings.json");
     fs.writeFileSync(file, JSON.stringify({ disableAllHooks: true, switchModelsOnFlag: false }));
+    return file;
+  }
+
+  // A team request's fixed part, in a file named by its content (the same text is written once and reused).
+  private stableFile(text: string): string {
+    const dir = path.join(this.options.settingsDir ?? path.join(os.tmpdir(), "orqestra"), "stable-prompts");
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `${crypto.createHash("sha256").update(text).digest("hex").slice(0, 32)}.txt`);
+    if (!fs.existsSync(file)) fs.writeFileSync(file, text);
     return file;
   }
 
@@ -285,9 +308,22 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
         : !auth.loggedIn
           ? "Not signed in."
           : !subscription
-            ? "Claude Code is signed in with an API key or another provider, not a Claude subscription. 0rqestra only uses subscriptions."
+            ? "Claude Code is signed in with an API key or another provider, not a Claude subscription. Orqestra only uses subscriptions."
             : null,
     };
+  }
+
+  readonly takesSession = true;
+
+  // Claude Code keeps a -p conversation in <config>/projects/<cwd with every other character as "-">/<id>.jsonl; there is
+  // no command to delete one, so the app removes it (the run's folder is the app's own, never the person's project).
+  async endSession(id: string, cwd: string): Promise<void> {
+    if (!UUID.test(id)) return;
+    const config = this.options.env?.CLAUDE_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), ".claude");
+    const folder = path.join(config, "projects", path.resolve(cwd).replace(/[^A-Za-z0-9]/g, "-"));
+    for (const p of [path.join(folder, `${id}.jsonl`), path.join(folder, id)]) {
+      try { fs.rmSync(p, { recursive: true, force: true }); } catch { /* removed later by Claude Code's own clean-up */ }
+    }
   }
 
   chat(request: ChatRequest): ChatHandle {
@@ -322,7 +358,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     }
 
     const child = spawnTool({
-      bin, prefixArgs: this.options.prefixArgs, args: claudeArgs(this.settingsFile(), request.model, Boolean(request.workFolder), Boolean(request.workFolder && request.workCommands), Boolean(request.workFolder && request.workBrowser)), cwd: request.workFolder ?? request.cwd, env: this.env(),
+      bin, prefixArgs: this.options.prefixArgs, args: claudeArgs(this.settingsFile(), request.model, Boolean(request.workFolder), Boolean(request.workFolder && request.workCommands), Boolean(request.workFolder && request.workBrowser), request.raw && request.stable && !request.workFolder ? this.stableFile(request.stable) : null, request.raw && !request.workFolder && request.session && UUID.test(request.session.id) ? request.session : null), cwd: request.workFolder ?? request.cwd, env: request.workFolder && request.workCommands ? withoutGithubSignIn(this.env()) : this.env(),
     });
     let finished = false;
     let sawDelta = false;
@@ -436,8 +472,8 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
           const message = typeof event.result === "string" && event.result ? event.result : `Claude Code ended with ${String(event.subtype)}.`;
           const limit = /limit|quota|usage/i.test(message);
           // The window that is used up says when it resets (rate_limit_event), if Claude Code sent one.
-          const full = [...windows.values()].filter((w) => w.usedPercent >= 100 && typeof w.resetsAt === "number").sort((a, b) => (b.resetsAt ?? 0) - (a.resetsAt ?? 0))[0];
-          return finish({ type: "failed", reason: limit ? "usage_limit" : "provider_error", message, text, ...(limit && full ? { resetsAt: full.resetsAt ?? null } : {}) });
+          const full = [...windows.values()].filter((w) => w.usedPercent >= 100 && (!w.model || !request.model || request.model === w.model)).sort((a, b) => Number(Boolean(a.model)) - Number(Boolean(b.model)) || (b.resetsAt ?? 0) - (a.resetsAt ?? 0))[0];
+          return finish({ type: "failed", reason: limit ? "usage_limit" : "provider_error", message, text, ...(limit && full ? { resetsAt: full.resetsAt ?? null, ...(full.model ? {limitModel: full.model} : {}) } : {}) });
         }
         const answer = text || (typeof event.result === "string" ? event.result : "");
         finish({ type: "completed", text: answer, usage: claudeUsage(event), limits: [...windows.values()] });

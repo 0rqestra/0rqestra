@@ -217,3 +217,103 @@ describe("the conversation's part in a chat assessment", () => {
     expect(chat("Varför?").need).toBe("strong");
   });
 });
+
+ describe("proof and visual follow-ups",()=>{
+  it("keeps a proof or derivation at strong quality even with a cheap advisor",()=>{
+    for (const text of ["bevis pythagaros sats","härled beviset","prove the theorem"]) {
+      const a=assessTask({surface:"chat",text,message:text});
+      expect(a.need).toBe("strong");expect(a.score).toBeGreaterThanOrEqual(2.5);
+      expect(adviseAssessment(a,{level:1,why:"simple"}).need).toBe("strong");
+    }
+  });
+  it("does not select low effort for a visual explanation when medium is available",()=>{
+    const r=new IntelligentRouter();const choice=r.choose({surface:"chat",text:"använd visualisering också",message:"använd visualisering också"},[{provider:"p",model:"gpt-6-luna",tier:"standard",efforts:["low","medium","high"]}]);
+    expect(choice?.effort).toBeDefined();expect(choice?.effort).not.toBe("low");
+  });
+});
+
+describe("quality-first commercial routing", () => {
+  const router = new IntelligentRouter();
+  it("uses the lowest sufficient effort for a free model on a simple question", () => {
+    const choice = router.choose({ surface: "chat", text: "Vad är huvudstaden i Sverige?", qualityFirst: true }, [
+      { provider: "conn_orqestraai", model: "groq-gpt-oss-120b", efforts: ["low", "medium", "high"], inputPrice: 0, outputPrice: 0 },
+    ]);
+    expect(choice?.effort).toBe("low");
+  });
+  it("does not mistake a free model for a premium expert merely because it costs nothing", () => {
+    const choice = router.choose({ surface: "chat", text: "Härled differentialekvationen och bevisa resultatet steg för steg.", qualityFirst: true }, [
+      { provider: "conn_orqestraai", model: "groq-gpt-oss-120b", efforts: ["low", "medium", "high"], inputPrice: 0, outputPrice: 0 },
+      { provider: "conn_orqestraai", model: "gpt-6.2-sol", efforts: ["low", "medium", "high", "xhigh"], inputPrice: 2, outputPrice: 10 },
+    ]);
+    expect(choice?.model).toBe("gpt-6.2-sol");
+    expect(["high", "xhigh"]).toContain(choice?.effort);
+    expect(choice?.requiredQuality).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe("trial models", () => {
+  it("never chooses the Cohere trial on its own, even when it is free and alone", () => {
+    const router = new IntelligentRouter();
+    const cohere: RoutingCandidate = { provider: "orqestra", model: "command-a-plus-05-2026", tier: "standard", inputPrice: 0, outputPrice: 0 };
+    const gemini: RoutingCandidate = { provider: "orqestra", model: "gemini-3.5-flash-lite", tier: "light", inputPrice: 0.1, outputPrice: 0.4 };
+    expect(router.choose({ surface: "chat", text: "Skriv ett kort mejl" }, [cohere, gemini])?.model).toBe("gemini-3.5-flash-lite");
+    expect(router.choose({ surface: "chat", text: "Skriv ett kort mejl" }, [cohere])).toBeNull();
+  });
+});
+
+describe("frontier models and data rules", () => {
+  const fable = { provider: "orqestra-ai", model: "claude-fable-5-2", efforts: ["low", "medium", "high", "xhigh", "max"], abilities: ["tools", "vision", "pdf"], inputPrice: 8, outputPrice: 40, retentionDays: 30 };
+  const luna = { provider: "orqestra-ai", model: "gpt-6-luna", efforts: ["low", "medium", "high"], abilities: ["tools", "vision", "pdf"], inputPrice: 0.1, outputPrice: 0.5 };
+  it("leaves Claude Fable out below complexity 5, and in at it (repeated failures count)", () => {
+    const router = new IntelligentRouter();
+    const plain = { surface: "tool-engine" as const, text: "Write a function that adds two numbers." };
+    expect(router.rank(plain, [fable, luna]).map((o) => o.model)).toEqual(expect.not.arrayContaining(["claude-fable-5-2"]));
+    expect(router.rank({ ...plain, explicitNeed: "strong" }, [fable]).length).toBe(0);
+    expect(router.rank({ ...plain, explicitNeed: "strong", retryLevel: 1 }, [fable])[0]?.model).toBe("claude-fable-5-2");
+  });
+  it("never offers it when the budget does not cover it", () => {
+    const router = new IntelligentRouter();
+    const hard = { surface: "tool-engine" as const, text: "x", explicitNeed: "strong" as const, retryLevel: 2 };
+    expect(router.rank(hard, [fable])[0]?.model).toBe("claude-fable-5-2");
+    expect(router.rank(hard, [fable], { budgetMicros: 1 })).toHaveLength(0);
+  });
+  it("leaves out models that keep requests when the data rules forbid retention", () => {
+    const router = new IntelligentRouter();
+    const hard = { surface: "tool-engine" as const, text: "x", explicitNeed: "strong" as const, retryLevel: 2 };
+    expect(router.rank(hard, [fable, luna], { noRetention: true }).map((o) => o.model)).toEqual(expect.not.arrayContaining(["claude-fable-5-2"]));
+    expect(router.rank(hard, [fable, luna], { noRetention: true }).length).toBeGreaterThan(0);
+  });
+});
+
+// A website, app or game with a high quality bar is complex work: a strong model plans it and the team builds it, not
+// a light model alone. Small edits and plain questions stay light.
+describe("product builds", () => {
+  const chat = (message: string) => assessTask({ surface: "chat", message, text: message });
+  it.each([
+    "skapa istället ett riktigt bra hemsida i klass med ett ai tech bolag",
+    "mer så massa coola animationer, i klass med stripe",
+    "Bygg en snygg webbsida för mitt café med meny och bokning",
+    "build a landing page like Linear with great animations",
+  ])("an ambitious build is strong and clear: %s", (message) => {
+    const a = chat(message);
+    expect(a.taskType).toBe("code");
+    expect(a.need).toBe("strong");
+    expect(a.certainty).toBe("clear");
+    expect(a.reasons).toContain("a high quality bar");
+  });
+  it("a plain build is strong too", () => {
+    expect(chat("gör ett spel i webbläsaren").need).toBe("strong");
+    expect(chat("skapa en hemsida för min förening").need).toBe("strong");
+  });
+  it.each([
+    "Ändra färgen på knappen på hemsidan",
+    "make the heading bigger in the app",
+    "vad är en bra hemsida för recept?",
+  ])("an edit or a question is not a build: %s", (message) => {
+    expect(chat(message).need).toBe("light");
+  });
+  it("a team task that builds an ambitious page gets a strong model", () => {
+    const a = assessTask({ surface: "team", text: "Hero section with lots of animations\nBuild a polished landing page\nindex.html" });
+    expect(a.need).toBe("strong");
+  });
+});

@@ -1,3 +1,5 @@
+import type { OAuthProvider, OAuthReturn, OAuthWiring, PendingOAuth } from "./oauth";
+import { logTrafficEvery } from "./traffic-guard";
 import { folderChoices } from "../folders/folders-ipc";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -18,9 +20,10 @@ import { PresenceHub, type PresenceTarget, type SocketLike } from "./presence";
 import { LinkStore, SessionStore } from "./local-store";
 import { dropStaleLiveUrl, resolveLiveUrl } from "./live-config";
 import { LiveSyncClient, type LiveSocket } from "./live-sync";
-import { LiveWorkPublisher, LiveWorkStore } from "./live-work";
+import { LiveWorkPublisher, LiveWorkStore, type ChatWorkEvent } from "./live-work";
 import { WorkLogPublisher } from "./work-log";
 import type { FetchLike } from "./supabase-api";
+import { inviteLinkBase, writeInviteToClipboard } from "./invite-link";
 import { loadTeamsConfig } from "./teams-config";
 import { TeamsService } from "./teams-service";
 import { gitSpawner } from "./shared-checkout";
@@ -29,6 +32,14 @@ import { GithubClient } from "../github/github";
 import { JoinStore } from "./project-join";
 import { BridgeLive, buildMessage, toPayload, wireId } from "./multiplayer/bridge-live";
 import { SharedOrchestration } from "./multiplayer/shared-orchestration";
+import { gitRunner as accessGitRunner } from "../access/git";
+import { LiveService } from "../live/live-service";
+import { AppliedState } from "../share/apply-incoming";
+import { ApplyService } from "../share/apply-service";
+import { IncomingPauseStore } from "../share/incoming-pause";
+import { ShareService } from "../share/share-service";
+import type { GithubShareContext } from "../share/github-transport";
+import { AreaProposer, FileProposalCache, topFolders, type Ask } from "./area-proposal";
 
 // Electron wiring for Teams. Every request is accepted only from the app's own window. The window
 // never sends a folder path: folders are chosen in the app's folder menu (main lists them, the window sends an id), and the window
@@ -46,6 +57,8 @@ const readFile = (file: string): string | null => {
 export interface TeamsWiring {
   service: TeamsService;
   orchestration: SharedOrchestration;
+  // The live view of shared projects (main/live).
+  live: LiveService;
   // The Supabase project this app uses, or null when none is set up (or it was refused).
   backend: () => { url: string; publishableKey: string } | null;
   // Team run events from main/team, for work briefs (phase 3) and releasing reservations (phase 5).
@@ -55,6 +68,8 @@ export interface TeamsWiring {
   beforeStart: (info: { runId: string; localProjectId: string; plan: Plan }, notify?: (notice: StartNotice) => void) => Promise<Gate>;
   // Stop pressed while a start still waits for coordination.
   cancelStart: (runId: string) => void;
+  // A chat reply's event in a local project: content-free status for teammates (live-work.ts onChatEvent).
+  onChatEvent: (localProjectId: string, requestId: string, event: ChatWorkEvent) => void;
 }
 
 // The folders a local project already works in (Computer access), set once access is wired in main.ts.
@@ -67,14 +82,37 @@ let seedFolder: (localProjectId: string) => string | null = () => null;
 export function setSeedFolder(fn: (localProjectId: string) => string | null): void {
   seedFolder = fn;
 }
+// Share through GitHub: the linked repository, level and sign-in of a local project, set once the GitHub broker is wired (team-ipc.ts).
+let githubShare: (localProjectId: string) => GithubShareContext | null = () => null;
+export function setGithubShare(fn: (localProjectId: string) => GithubShareContext | null): void {
+  githubShare = fn;
+}
 // Lets a project's agents work in its shared checkout (Computer access), set once access is wired.
 let grantCheckout: (localProjectId: string, folder: string) => void = () => undefined;
 export function setCheckoutGrant(fn: (localProjectId: string, folder: string) => void): void {
   grantCheckout = fn;
 }
 
+export interface OAuthLoopbackWiring {
+  providers: OAuthProvider[];
+  open: () => Promise<{ redirectTo: string; result: Promise<OAuthReturn>; close(): void }>;
+  // Opens the sign-in page in the person's own browser (shell.openExternal).
+  browse: (url: string) => Promise<void>;
+}
+
 // refuseHosts: Supabase projects this app must never use (the customer app refuses Orqestra Dev's).
-export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, opts: { refuseHosts?: readonly string[]; flavor?: "dev" | "commercial" } = {}): TeamsWiring {
+export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, opts: { askModel?: Ask; refuseHosts?: readonly string[]; flavor?: "dev" | "commercial"; tokensOnServer?: boolean; oauth?: OAuthWiring; oauthLoopback?: OAuthLoopbackWiring } = {}): TeamsWiring {
+  // The desktop app's Google sign-in: the system browser, and the answer on a loopback address (oauth-loopback.ts).
+  // The verifier stays in this process; each sign-in gets its own one-time server.
+  let loopbackRedirect = "";
+  let loopbackPending: PendingOAuth | null = null;
+  let loopbackOpen: { close(): void } | null = null;
+  const loopbackOAuth: OAuthWiring | null = opts.oauthLoopback ? {
+    providers: opts.oauthLoopback.providers,
+    redirectTo: () => loopbackRedirect,
+    store: { save: (p) => { loopbackPending = p; }, take: () => { const p = loopbackPending; loopbackPending = null; return p; } },
+  } : null;
+  const oauthWiring = opts.oauth ?? loopbackOAuth;
   const dir = () => path.join(app.getPath("userData"), "teams");
   const config = () =>
     loadTeamsConfig({
@@ -91,6 +129,9 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   // Presence (phase 2): one Realtime connection for this app session, created when Teams is
   // configured and there is something to watch.
   let hub: PresenceHub | null = null;
+  // Whether the Realtime connection is live: then changes arrive as broadcasts, and the safety-net polling
+  // below can run less often.
+  let realtimeLive = false;
   const sessionKey = crypto.randomUUID();
   const ensureHub = (): PresenceHub | null => {
     if (hub) return hub;
@@ -103,6 +144,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
       createSocket: (u) => new WebSocket(u) as unknown as SocketLike,
       getToken: () => service.accessToken(),
       onChange: (snapshot) => {
+        realtimeLive = Object.values(snapshot).some((p) => p.connection === "live");
         service.setPresence(snapshot);
         // Connected again: send any brief that is still waiting.
         if (Object.values(snapshot).some((p) => p.connection === "live")) {
@@ -118,6 +160,8 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
       onTree: (projectId) => void service.refreshTrees(projectId),
       onOrchestration: (projectId) => orchestration.invalidate(projectId),
       onWorkspace: (projectId) => service.workspaceChanged(projectId),
+      onLive: (projectId) => service.liveChanged(projectId),
+      onArtifacts: (projectId) => service.artifactsChanged(projectId),
       onFriends: (presence) => service.setFriendsPresence(presence),
     });
     hub.setActive(activity.isActive());
@@ -281,9 +325,20 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   });
   // Universal Workspace phase 4: the same work, durably and in order, for teammates who were offline
   // (catch-up), plus the workspace version this computer's copy reached. No AI calls (work-log.ts).
-  const workLog = new WorkLogPublisher({
+  const workLog: WorkLogPublisher = new WorkLogPublisher({
     linkFor: (localProjectId) => service.sharedLinkFor(localProjectId),
     append: (projectId, opId, kind, info) => service.appendWorkEvent(projectId, opId, kind, info),
+    file: path.join(dir(), "work-outbox.json"),
+    // Entries belong to the account (and backend) they were made under and are never sent under another one.
+    owner: (): string | null => {
+      const c = config();
+      const user: string | null = service.currentUserId();
+      return c.ok && user ? `${new URL(c.config.url).host}|${user}` : null;
+    },
+    onLost: (projectId: string, count: number): void => {
+      console.warn(`[work-log] ${count} critical entries for project ${projectId} were given up at the outbox limit`);
+      sendToWindow("teams:event", { view: service.view() });
+    },
     permanent: (error) => /not_project_member|project_read_only|bad_work_event|PGRST202/.test(`${(error as { code?: string })?.code ?? ""} ${(error as Error)?.message ?? ""}`),
   });
   // The user's own checklist change: publish each item whose version changed, so teammates re-read it.
@@ -324,7 +379,14 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     rpc: (fn, args) => service.reservationRpc(fn, args),
     linkFor: (localProjectId) => service.linkFor(localProjectId),
   });
+  // The live view (main/live): created below, after the service it reads through.
+  let liveRef: LiveService | null = null;
+  const incomingPause = new IncomingPauseStore(path.join(app.getPath("userData"), "incoming-pause.json"));
   const service = new TeamsService({
+    incomingPause,
+    // Ending a pause reads the Live view's change list once, so what changed meanwhile shows.
+    onIncomingPause: (id, paused) => { if (!paused) void liveRef?.catchUp(id).catch(() => undefined); },
+    ...(oauthWiring ? { oauth: oauthWiring } : {}),
     localBriefs: (projectId) => publisher.forProject(projectId).map((b) => ({ runId: b.runId, title: b.title, status: b.status, outcome: b.outcome, updatedAt: b.updatedAt, sync: b.sync, error: b.error })),
     onPresenceTargets: (targets: PresenceTarget[]) => {
       live?.setProjects(targets.map((t) => t.projectId));
@@ -350,22 +412,40 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
       available: () => safeStorage.isEncryptionAvailable(),
       encrypt: (text) => safeStorage.encryptString(text),
       decrypt: (data) => safeStorage.decryptString(data),
-    }),
+    }, { tokensOnServer: opts.tokensOnServer === true }),
     links: new LinkStore(path.join(dir(), "links.json")),
     joins: new JoinStore(path.join(dir(), "joins.json")),
     git: gitRunner(() => toolEnvironment.env()),
     caseInsensitivePaths: process.platform === "win32" || process.platform === "darwin",
+    // The web app runs this code inside the page, so its own address is the one the link should point to.
+    inviteBase: () => inviteLinkBase(process.env.ORQESTRA_WEB_URL) ?? inviteLinkBase((globalThis as { location?: { origin?: string } }).location?.origin),
     reposFolder: () => reposFolder(app.getPath("userData")),
     spawnGit: gitSpawner(() => toolEnvironment.env(), process.env.ORQESTRA_GIT_URL_BASE || null),
     grantCheckout: (localProjectId, folder) => grantCheckout(localProjectId, folder),
     // Remote and managed workspaces (phase 3): each project's copy in the app's own data.
     workspaceDir: (sharedProjectId) => path.join(app.getPath("userData"), "workspaces", "remote", sharedProjectId),
     seedFolder: (localProjectId) => seedFolder(localProjectId),
+    githubShare: (localProjectId) => githubShare(localProjectId),
     workLogFile: path.join(dir(), "work-log.json"),
     onWorkspaceVersion: (sharedProjectId, userId, version, files) => workLog.versionReached(sharedProjectId, userId, version, files),
+    workLogLost: (): Record<string, number> => workLog.lostView(),
     emit: (view) => {
       const window = getWindow();
       if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send("teams:event", { view });
+      // The live view reads each shared project's mode now and then (a select, at most every five minutes).
+      const ids = (view as { teams?: { projects?: { id: string; workspace?: { kind?: string; status?: string } | null }[] }[] }).teams?.flatMap((t) => t.projects ?? []).filter((p) => p.workspace?.kind === "managed" && p.workspace.status === "ready").map((p) => p.id) ?? [];
+      if (ids.length) void liveRef?.attach(ids).catch(() => undefined);
+    },
+    onHostingChanged: (sharedProjectId) => {
+      const window = getWindow();
+      if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send("hosting:changed", { sharedProjectId });
+    },
+    onLiveSignal: (projectId, kind) => {
+      try {
+        liveRef?.signal(projectId, kind);
+      } catch {
+        /* a project without a live view */
+      }
     },
   });
   service.setMyStatus(friendActivity.current());
@@ -380,15 +460,57 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     watchGithubForJoins();
     return view;
   });
-  // The 0rqestra account (also used by Teams): mode "register" creates an account with a display
-  // name; "sign_in" never creates one.
-  ipcMain.handle("teams:send-code", (event, email: unknown, options: unknown) => {
+  // The 0rqestra account (also used by Teams). Passwords come straight from the account form and go
+  // only to Supabase: they are never logged, saved or sent back to the window.
+  ipcMain.handle("teams:register", (event, email: unknown, username: unknown, password: unknown, confirm: unknown) => {
     guard(event);
-    return service.sendCode(email, options);
+    return service.register(email, username, password, confirm);
   });
-  ipcMain.handle("teams:verify-code", (event, code: unknown) => {
+  ipcMain.handle("teams:sign-in", (event, email: unknown, password: unknown, options: unknown) => {
     guard(event);
-    return service.verifyCode(code);
+    return service.signInWithPassword(email, password, { keep: (options as { keep?: unknown } | null)?.keep !== false });
+  });
+  // Sign-in with Google. The web app gets where to send the window; it comes back to the app (finishOAuth). The desktop
+  // app opens the system browser and waits here for the answer on the loopback address, then returns the new view.
+  ipcMain.handle("teams:oauth-start", async (event, provider: unknown) => {
+    guard(event);
+    const lb = opts.oauthLoopback;
+    if (!lb) return service.startOAuth(provider);
+    loopbackOpen?.close();
+    const server = await lb.open();
+    loopbackOpen = server;
+    loopbackRedirect = server.redirectTo;
+    try {
+      const { url } = await service.startOAuth(provider);
+      await lb.browse(url);
+      const back = await server.result;
+      if (loopbackOpen !== server) return { view: service.view() }; // a newer sign-in took over
+      return { view: await service.finishOAuth(back) };
+    } finally {
+      server.close();
+      if (loopbackOpen === server) loopbackOpen = null;
+    }
+  });
+  ipcMain.handle("teams:oauth-cancel", (event) => {
+    guard(event);
+    loopbackOpen?.close();
+    return true;
+  });
+  ipcMain.handle("teams:reset-password", (event, email: unknown) => {
+    guard(event);
+    return service.requestPasswordReset(email);
+  });
+  ipcMain.handle("teams:set-password", (event, password: unknown, confirm: unknown) => {
+    guard(event);
+    return service.setPassword(password, confirm);
+  });
+  ipcMain.handle("teams:resend-code", (event) => {
+    guard(event);
+    return service.resendCode();
+  });
+  ipcMain.handle("teams:verify-code", (event, code: unknown, options: unknown) => {
+    guard(event);
+    return service.verifyCode(code, { keep: (options as { keep?: unknown } | null)?.keep !== false });
   });
   ipcMain.handle("teams:cancel-code", (event) => {
     guard(event);
@@ -446,10 +568,20 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     guard(event);
     return service.createInvite(teamId, email);
   });
-  ipcMain.handle("teams:copy-invite", (event, inviteId: unknown) => {
+  ipcMain.handle("teams:create-invite-link", (event, options: unknown) => {
     guard(event);
-    clipboard.writeText(service.inviteText(inviteId));
-    return true;
+    return service.createInviteLink(options).then((r) => ({ invite: { id: r.invite.id, link: r.invite.link ?? null, code: r.invite.link ? null : r.invite.code, expiresAt: r.invite.expiresAt, maxUses: r.invite.maxUses ?? 1 }, view: r.view }));
+  });
+  ipcMain.handle("teams:copy-invite", async (event, inviteId: unknown) => {
+    guard(event);
+    const text = service.inviteText(inviteId);
+    const web = globalThis as { location?: { origin?: string }; navigator?: { clipboard?: { writeText?: (value: string) => Promise<void> } } };
+    const browserClip = web.navigator?.clipboard;
+    return writeInviteToClipboard(text, {
+      webOrigin: web.location?.origin ?? null,
+      browserWriteText: browserClip && typeof browserClip.writeText === "function" ? (v) => browserClip.writeText!(v) : null,
+      osWriteText: (v) => clipboard.writeText(v),
+    });
   });
   ipcMain.handle("teams:revoke-invite", (event, inviteId: unknown) => {
     guard(event);
@@ -572,6 +704,69 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   ipcMain.handle("teams:create-workspace-project", (event, input: unknown) => {
     guard(event);
     return service.createWorkspaceProject(input);
+  });
+  // Areas: notes and focus. The structure (create, rename, remove) is saved when the owner approves a proposal.
+  ipcMain.handle("teams:area-notes", (event, sharedProjectId: unknown, key: unknown, version: unknown, patch: unknown) => {
+    guard(event);
+    return service.updateAreaNotes(sharedProjectId, key, version, patch);
+  });
+  // Areas: suggest a split (rules first, the Manager's model only when they find no clear structure or on "Suggest better"),
+  // and save what the owner approves. Nothing is sent to the database before the approval.
+  const proposer = new AreaProposer({
+    counts: (local) => {
+      const link = service.linkFor(local);
+      return link?.path ? topFolders(link.path) : {};
+    },
+    name: (local) => service.view().teams.flatMap((t) => t.projects).find((p) => p.link?.localProjectId === local)?.name ?? "this project",
+    cache: new FileProposalCache(path.join(dir(), "area-proposals.json")),
+    ...(opts.askModel ? { ask: opts.askModel } : {}),
+  });
+  ipcMain.handle("teams:area-propose", (event, local: unknown, goal: unknown, better: unknown, provider: unknown, model: unknown) => {
+    guard(event);
+    if (typeof local !== "string" || !service.linkFor(local)) throw new Error("This project is not shared with a team.");
+    return proposer.propose({ projectId: local, goal: typeof goal === "string" ? goal : "", better: better === true, provider: typeof provider === "string" ? (provider as never) : null, model: typeof model === "string" ? model : null });
+  });
+  ipcMain.handle("teams:area-approve", (event, sharedProjectId: unknown, areas: unknown) => {
+    guard(event);
+    return service.saveAreas(sharedProjectId, areas);
+  });
+  // Share: "plan" lists what would be shared and copies nothing; "send" shares exactly that plan. A person presses both, never an agent.
+  const shares = new ShareService();
+  ipcMain.handle("teams:share-plan", async (event, sharedProjectId: unknown, areaKey: unknown) => {
+    guard(event);
+    const { transport, paths, refresh } = service.shareTransportFor(sharedProjectId, areaKey);
+    // GitHub: whether the person is signed in is looked at now, so a closed button says why.
+    await refresh();
+    const prepared = await shares.prepare(transport, paths, { areaKey: String(areaKey), announce: (a) => service.announceShareChecked(sharedProjectId, a) });
+    // What the window shows before the click; the announcement is checked again when it is sent.
+    return { ...prepared, gate: { unverified: service.shareGateFor(sharedProjectId, areaKey).unverified } };
+  });
+  // Bring into my folder: the shared apply step. "preview" writes nothing; "run" applies only what the person chose, after the click.
+  const applies = new ApplyService();
+  ipcMain.handle("teams:apply-preview", async (event, sharedProjectId: unknown, areaKey: unknown, shareId?: unknown) => {
+    guard(event);
+    const { transport, via, paths, workDir, dir, refresh } = service.shareTransportFor(sharedProjectId, areaKey);
+    if (!workDir || !transport.incoming) throw new Error("This project has no folder on this computer to bring files into.");
+    await refresh();
+    // GitHub: the branch and commit come from the team's announcement (the database), never from the window.
+    const which = via === "github" ? service.shareToBringIn(sharedProjectId, areaKey, shareId) : {};
+    return applies.prepare({ folder: workDir, set: await transport.incoming({ paths, ...which }), applied: new AppliedState(path.join(dir, "share", "applied.json")), backupDir: path.join(dir, "share", "backup") });
+  });
+  ipcMain.handle("teams:apply-run", (event, previewId: unknown, choices: unknown) => {
+    guard(event);
+    return applies.apply(previewId, choices);
+  });
+  ipcMain.handle("teams:share-send", (event, planId: unknown, note: unknown) => {
+    guard(event);
+    return shares.send(planId, note);
+  });
+  ipcMain.handle("teams:incoming-pause", (event, sharedProjectId: unknown, paused: unknown) => {
+    guard(event);
+    return service.setIncomingPaused(sharedProjectId, paused);
+  });
+  ipcMain.handle("teams:area-focus", (event, localProjectId: unknown, key: unknown) => {
+    guard(event);
+    return service.setAreaFocus(localProjectId, key);
   });
   ipcMain.handle("teams:workspace-admin", (event, sharedProjectId: unknown, userId: unknown, allowed: unknown) => {
     guard(event);
@@ -817,17 +1012,28 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   const tokenTimer = setInterval(() => void hub?.refreshToken(), 4 * 60_000);
   // A safety net: re-read the teams (members, briefs, reservations) once a minute, in case a change
   // broadcast was missed.
+  // While Realtime is live, every change arrives as a broadcast and the safety net runs every third minute.
+  let lastFull = Date.now();
   const briefsTimer = setInterval(() => {
-    if (service.currentUserId()) void service.refresh();
+    if (!service.currentUserId() || (realtimeLive && Date.now() - lastFull < 3 * 60_000 - 1_000)) return;
+    lastFull = Date.now();
+    void service.refresh();
   }, 60_000);
-  // Friend requests and team invitations arrive without a restart: read them every 20 seconds.
+  // Friend requests and team invitations arrive without a restart: read every 20 seconds, or every minute
+  // while Realtime is live (friend changes are also announced on the inbox channel).
+  let lastSocial = Date.now();
   const socialTimer = setInterval(() => {
-    if (service.currentUserId()) void service.refreshSocial();
+    if (!service.currentUserId() || (realtimeLive && Date.now() - lastSocial < 60_000 - 1_000)) return;
+    lastSocial = Date.now();
+    void service.refreshSocial();
   }, 20_000);
+  // Traffic per minute in the main log, for measuring (ORQ_TRAFFIC_LOG=1).
+  const stopTrafficLog = process.env.ORQ_TRAFFIC_LOG === "1" ? logTrafficEvery() : () => undefined;
   app.on("before-quit", () => {
     clearInterval(socialTimer);
     clearInterval(tokenTimer);
     clearInterval(briefsTimer);
+    stopTrafficLog();
     stopFriendTicks();
     activity.stop();
     // Closing the connection tells teammates right away that this session is gone.
@@ -838,9 +1044,60 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     void sharedTasks.releaseAll();
   });
   const taskReports = new Map<string, Promise<void>>();
+  liveRef = new LiveService({
+    context: (id) => service.liveContext(id),
+    paused: (id) => service.isIncomingPaused(id),
+    git: accessGitRunner(path.join(app.getPath("userData"), "git-no-hooks")),
+    onMode: (id, mode) => service.setLiveMode(id, mode),
+    notify: (id) => {
+      const window = getWindow();
+      if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send("live:event", { id });
+    },
+  });
+  const liveView = liveRef;
+  ipcMain.handle("live:view", (event, id: unknown, refresh: unknown) => {
+    guard(event);
+    return liveView.view(String(id), { refresh: refresh !== false });
+  });
+  ipcMain.handle("live:open-file", (event, id: unknown, rel: unknown) => {
+    guard(event);
+    return liveView.openFile(String(id), rel);
+  });
+  ipcMain.handle("live:seen", (event, id: unknown, rel: unknown) => {
+    guard(event);
+    if (rel === null) liveView.markAllSeen(String(id));
+    else liveView.markSeen(String(id), rel);
+  });
+  ipcMain.handle("live:mode", (event, id: unknown, mode: unknown) => {
+    guard(event);
+    return liveView.setMode(String(id), mode);
+  });
+  ipcMain.handle("live:add-note", (event, id: unknown, input: unknown) => {
+    guard(event);
+    return liveView.addNote(String(id), input);
+  });
+  ipcMain.handle("live:decide", (event, id: unknown, noteId: unknown, action: unknown) => {
+    guard(event);
+    return liveView.decide(String(id), noteId, action);
+  });
+  ipcMain.handle("live:proposed-edit", (event, id: unknown, noteId: unknown) => {
+    guard(event);
+    return liveView.proposedEdit(String(id), noteId);
+  });
+  ipcMain.handle("live:publish-preview", (event, id: unknown) => {
+    guard(event);
+    return liveView.publishPreview(String(id));
+  });
+  ipcMain.handle("live:publish", (event, id: unknown, approved: unknown, token: unknown, message: unknown) => {
+    guard(event);
+    return liveView.publish(String(id), approved, token, message);
+  });
+  app.on("before-quit", () => liveView.stopAll());
   return {
     service,
     orchestration,
+    live: liveView,
+    onChatEvent: (localProjectId, requestId, event) => workPublisher.onChatEvent(localProjectId, requestId, event),
     backend: () => {
       const c = config();
       return c.ok ? { url: c.config.url, publishableKey: c.config.publishableKey } : null;

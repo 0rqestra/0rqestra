@@ -1,3 +1,4 @@
+import { enforceDependencies, parseContracts, type AddedDependency, type Contract } from "./dependencies";
 import { isCapability, isReport, ROLE_CAPABILITIES, type Capability, type Permission } from "./assignment";
 
 // A plan from the Manager: tasks for the roles in the tree, their order, and the files each one
@@ -95,6 +96,9 @@ export interface PlanProduct {
 }
 
 export interface Plan {
+  // Trusted run settings, attached after parsing and saved with the checkpoint.
+  codexOnly?: boolean;
+  pool?: import("../providers/types").ProviderId[];
   goal: string;
   tasks: PlanTask[];
   // Project rules every agent must follow.
@@ -102,6 +106,10 @@ export interface Plan {
   products?: PlanProduct[];
   // The team this work needs, chosen by the Manager or the Planner; the window creates the missing agents.
   team?: { role: string; name: string; why?: string }[];
+  // Shared interfaces the plan pins (dependencies.ts): tasks that use a pinned file may run next to the task writing it.
+  contracts?: Contract[];
+  // Set by the engine, never by a plan: the dependencies it added because a task names a file another task writes.
+  addedDependencies?: AddedDependency[];
 }
 
 export const TEAM_ROLES = ["Developer", "Researcher", "Reviewer", "Database", "Builder", "Tester", "Debugger", "Code Reviewer", "Security Reviewer"];
@@ -249,8 +257,8 @@ export function fileOwner(plan: Plan, file: string): PlanTask | null {
 // What a task needs, checked against what it delivers so the work goes to the right specialist whatever its size:
 // a database file (.sql, migrations/) needs "database"; another code file needs "code" unless the task already
 // needs test, debug or database work. A research or review task that writes only notes keeps what it asked for.
-const CODE_FILE = /\.(js|mjs|cjs|ts|tsx|jsx|py|html?|css|scss|json|java|kt|go|rs|cs|php|rb|swift|c|cpp|h|sh|ps1|vue|svelte)$/i;
-const DB_FILE = /\.sql$|(^|\/)migrations?\//i;
+export const CODE_FILE = /\.(js|mjs|cjs|ts|tsx|jsx|py|html?|css|scss|json|java|kt|go|rs|cs|php|rb|swift|c|cpp|h|sh|ps1|vue|svelte)$/i;
+export const DB_FILE = /\.sql$|(^|\/)migrations?\//i;
 export function requiredCapabilities(role: string, requires: unknown, deliverables: string[]): Capability[] {
   const asked = Array.isArray(requires) ? requires.filter(isCapability).slice(0, 4) : [];
   const caps = new Set<Capability>(asked.length ? asked : ROLE_CAPABILITIES[role] ?? []);
@@ -258,7 +266,9 @@ export function requiredCapabilities(role: string, requires: unknown, deliverabl
   // Only database files and no capability asked for: database work, whatever role the plan named.
   if (!asked.length && files.length && files.every((f) => DB_FILE.test(f))) return ["database"];
   if (files.some((f) => DB_FILE.test(f))) caps.add("database");
-  if (files.some((f) => CODE_FILE.test(f) && !DB_FILE.test(f)) && !["code", "test", "debug"].some((c) => caps.has(c as Capability))) caps.add("code");
+  // The comment above already says it: a Database, Tester or Debugger task writes the code its work needs, so it does
+  // not also need "code" (no standard role has both, and such a task could never start).
+  if (files.some((f) => CODE_FILE.test(f) && !DB_FILE.test(f)) && !["code", "test", "debug", "database"].some((c) => caps.has(c as Capability))) caps.add("code");
   return [...caps];
 }
 
@@ -331,7 +341,8 @@ export function parsePlan(value: unknown, roles: string[]): Plan {
   }
   const rules = list(v.rules, "The plan's rules", 400);
   const team = parseTeam(v.team);
-  const plan: Plan = { goal, tasks, products, ...(rules.length ? { rules } : {}), ...(team.length ? { team } : {}) };
+  const contracts = parseContracts(v.contracts);
+  const plan: Plan = { goal, tasks, products, ...(rules.length ? { rules } : {}), ...(team.length ? { team } : {}), ...(contracts.length ? { contracts } : {}) };
   // References stay inside the task's scope: an earlier task it depends on, its own files, or a file
   // already in the project (checked against the folder before the run starts).
   // A reference to what another task makes means waiting for that task: the dependency is added. When that
@@ -355,6 +366,9 @@ export function parsePlan(value: unknown, roles: string[]): Plan {
     });
     t.handoff!.references = kept;
   }
+  // Whatever the plan says: a task that names a file another task writes waits for it (unless a contract pins it).
+  const { added } = enforceDependencies(plan);
+  if (added.length) plan.addedDependencies = added;
   return plan;
 }
 

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { readCheckout, type GitRunner as ReadRunner } from "./git-checkout";
 import { remoteMatching } from "./repo-identity";
+import { gitSettingsProblemSync, readsRepoSettings, SAFE_GIT_ARGS, safeGitEnv } from "../git-safety";
 
 // The local copy of a shared project's repository, managed by 0rqestra: cloned on first open into
 // the folder for repositories (no picker), reused afterwards once it is confirmed to be a clone of
@@ -21,10 +22,14 @@ export function gitSpawner(env: () => NodeJS.ProcessEnv, urlBase: string | null 
       const rewrite = urlBase ? ["-c", `url.${urlBase}.insteadOf=https://github.com/`] : [];
       let out = "";
       let child;
+      // Agents work in this checkout and can write its .git (git-safety.ts).
+      const gitEnv = { ...safeGitEnv(env()), GIT_MERGE_AUTOEDIT: "no", LC_ALL: "C" };
+      const refused = readsRepoSettings(args) ? gitSettingsProblemSync(cwd, gitEnv) : null;
+      if (refused) return resolve({ code: 1, out: refused });
       try {
-        child = spawn("git", [...rewrite, ...args], {
+        child = spawn("git", [...SAFE_GIT_ARGS, ...rewrite, ...args], {
           cwd,
-          env: { ...env(), GIT_TERMINAL_PROMPT: "0", GIT_EDITOR: "true", GIT_PAGER: "cat", GIT_MERGE_AUTOEDIT: "no", LC_ALL: "C" },
+          env: gitEnv,
           windowsHide: true,
           shell: false,
         });
@@ -142,7 +147,7 @@ export async function prepareCheckout(input: {
   try {
     fs.mkdirSync(parent, { recursive: true });
   } catch (error) {
-    return { ok: false, problem: `0rqestra could not make the folder for repositories (${parent}): ${(error as Error).message}` };
+    return { ok: false, problem: `Orqestra could not make the folder for repositories (${parent}): ${(error as Error).message}` };
   }
   let target: string | null = null;
   const skip = new Set((input.skip ?? []).map((p) => path.resolve(p).toLowerCase()));
@@ -219,7 +224,7 @@ export async function updateFromOrigin(git: GitSpawner, folder: string, branch: 
     if (/couldn't find remote ref/i.test(fetch.out)) return result("up_to_date", `GitHub has no ${branch} branch yet. The first push creates it.`);
     return result("failed", gitProblem(fetch.out, repo, fetch.missingGit).replace(/clone/g, "update").replace("Press Retry to try again.", "Try again later."));
   }
-  if (current !== branch) return result("other_branch", `You are on ${current || "a detached HEAD"}, not ${branch}, so 0rqestra did not update it. Switch to ${branch} to work with the others.`);
+  if (current !== branch) return result("other_branch", `You are on ${current || "a detached HEAD"}, not ${branch}, so Orqestra did not update it. Switch to ${branch} to work with the others.`);
   const counts = await git(folder, ["rev-list", "--left-right", "--count", `HEAD...origin/${branch}`]);
   const [ahead, behind] = counts.code === 0 ? counts.out.trim().split(/\s+/).map(Number) as [number, number] : [0, 0];
   if (!behind) return ahead ? result("ahead", `Up to date with origin/${branch}. You have ${ahead} commit${ahead === 1 ? "" : "s"} to push.`, { ahead }) : result("up_to_date", `Up to date with origin/${branch}.`);

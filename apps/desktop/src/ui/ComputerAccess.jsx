@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { askConfirm } from './Confirm.jsx';
 import { FolderMenu } from './FolderMenu.jsx';
+import { GithubAutonomy } from './GithubAutonomy.jsx';
 import { SharedWorkspace, WorkspaceLocations } from './Workspace.jsx';
 
 // Project → Computer access: the folders on this computer that this project's agents may use, what
@@ -72,7 +73,7 @@ function CommandForm({ view, busy, onAdd }) {
 // then push the branch. Only these buttons do it; agents never commit or push.
 function GitBox({ api, projectId, folderId, files, suggestion, notify, onView }) {
   const [git, setGit] = useState(null);
-  const [message, setMessage] = useState(suggestion || 'Changes from the 0rqestra team');
+  const [message, setMessage] = useState(suggestion || 'Changes from the Orqestra team');
   const [done, setDone] = useState(null);
   const [pushed, setPushed] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -300,7 +301,7 @@ function ProjectOrchestration({ projectId, notify }) {
   </section>;
 }
 
-export function ComputerAccess({ project, Icon, notify, onClose, onBack }) {
+export function ComputerAccess({ project, Icon, notify, onClose, onBack, backLabel = 'Review changes' }) {
   const { api, view, busy, run, setView } = useAccess(project.id, notify);
   if (!api) return <div><h2 id="dialog-title">Computer access</h2></div>;
   const agents = agentsOf(project);
@@ -310,7 +311,7 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack }) {
       <div className="dialog-heading"><span className="dialog-icon"><Icon name="link" size={21}/></span><button className="icon-button" type="button" aria-label="Close computer access" onClick={onClose}><Icon name="close"/></button></div>
       <h2 id="dialog-title">Computer access · {project.name}</h2>
       
-      {onBack && <div className="review-access"><span>When agents may change the folder the run’s files should land in, go back to the run’s changes.</span><button type="button" className="button primary-button" onClick={onBack}>Back to Review changes</button></div>}
+      {onBack && <div className="review-access">{backLabel==='Review changes'&&<span>When agents may change the folder the run’s files should land in, go back to the run’s changes.</span>}<button type="button" className="button" onClick={onBack}>Back to {backLabel}</button></div>}
       <div className="setup-actions">
         <FolderMenu className="button primary-button" disabled={busy} menuLabel="Add a folder agents may read" onPick={(choice) => run((a) => a.addFolder(project.id, choice.id))}><Icon name="plus" size={14}/> Add folder</FolderMenu>
         <button type="button" className="button" disabled={busy} onClick={() => run(async (a) => { await a.openProjectFolder(project.id); return null; })}><Icon name="folder" size={14}/> Open project folder</button>
@@ -319,9 +320,15 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack }) {
       {!view ? <p className="agent-muted">Loading…</p> : <>
         <section className="access-section">
           <h3>Workspace</h3>
+        {runsOn && onRunsOn && <div className="backup-mode" role="radiogroup" aria-label="Where the team works">
+          <label title={localAvailable ? 'On this computer, in its sandbox' : 'Local work needs the desktop app'}><input type="radio" name="runs-on" checked={runsOn === 'local'} disabled={!localAvailable} onChange={() => onRunsOn('local')}/> Local</label>
+          <label title="In an isolated cloud container; keeps going when you close the app"><input type="radio" name="runs-on" checked={runsOn === 'cloud'} onChange={() => onRunsOn('cloud')}/> Cloud</label>
+        </div>}
+        {runsOn === 'cloud' && <p className="agent-muted">The team works in an isolated cloud container. You can close the app and follow the work from any device.</p>}
           <SharedWorkspace project={project} notify={notify}/>
           <WorkspaceLocations projectId={project.id} notify={notify}/>
         </section>
+        <GithubAutonomy key={`gh-${project.id}`} projectId={project.id} notify={notify}/>
         <ProjectOrchestration key={project.id} projectId={project.id} notify={notify}/>
         <section className="access-section">
           <h3>Granted folders</h3>
@@ -344,6 +351,11 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack }) {
             {agents.map((n) => <li key={n.agentKey}><span><strong>{n.name}</strong><small>{n.role}</small></span><AccessToggles name={n.name} access={accessOf(view, n.agentKey)} busy={busy} onChange={(next) => run((a) => a.setAgent(project.id, n.agentKey, next))}/></li>)}
           </ul>
           {Object.keys(view.agents).length > 0 && <button type="button" className="button danger-button" disabled={busy} onClick={async () => { if (await askConfirm('Revoke computer access for every agent in this project?\n\nA check that is running stops.', { confirm: 'Revoke all', danger: true })) void run((a) => a.revokeAgents(project.id)); }}>Revoke all agents</button>}
+        </section>
+        <section className="access-section">
+          <h3>Agents check their own work</h3>
+          <label><input type="checkbox" checked={view.localChecks === true} disabled={busy} onChange={async (e) => { const on = e.target.checked; if (!on || await askConfirm('Let team agents run this project\'s install, type check and tests on this computer when Docker is not available?\n\nThese run as you, not in a sandbox: the test and type-check scripts come from package.json, which the agents write, and tests and packages are code that can read your files and use the network. Keys and tokens are kept out of their environment, install scripts are off and each check has a time limit. With Docker the checks run in a locked container instead, whatever this setting says.', { confirm: 'Turn on local checks', danger: true })) void run((a) => a.setLocalChecks(project.id, on)); }}/> Run the project's checks on this computer when Docker is not available</label>
+          <p className="agent-muted">Off by default. Without Docker and with this off, nothing runs. On: builders and testers run npm install (scripts off), the type check and the tests before review, like Claude Code runs commands — not sandboxed.</p>
         </section>
         <section className="access-section">
           <h3>Approved checks</h3>
@@ -384,7 +396,7 @@ const lastPart = (p) => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).po
 
 // A strip under the project title, like Claude's Environment: the folder or repository this project
 // works in on this computer, so it is clear at a glance what the agents can see.
-export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDirect, commands = false, onCommands, browser = false, onBrowser, notify }) {
+export function ProjectEnvironment({ project, Icon, onOpen, onShare, onClose, onAddAgent, onConfigureAgent, onRemoveAgent, onExport, onGithub, onNetwork, notify, runsOn = null, localAvailable = true, onRunsOn }) {
   const { api, view, busy, run } = useAccess(project.id, notify);
   // Publish release: the repository's own release workflow, started on GitHub from the checkout's branch.
   const [release, setRelease] = useState(null);
@@ -420,41 +432,23 @@ export function ProjectEnvironment({ project, Icon, onOpen, direct = false, onDi
   const agents = Object.values(view?.agents || {});
   const level = agents.some((a) => a.write) ? 'Can propose changes' : agents.some((a) => a.read) ? 'Read only' : 'No agent has access yet';
   return (
-    <div className="environment-strip" role="group" aria-label="Environment">
-      <span className="environment-label">Environment</span>
-      {!view ? <span className="environment-muted">Looking…</span>
-        : folders.length ? <>
-          {folders.map((f) => <button type="button" key={f.path} className="environment-chip" title={`${f.path}\nOpen computer access`} onClick={onOpen}><Icon name="folder" size={13}/><strong>{lastPart(f.path)}</strong></button>)}
-          <button type="button" className="environment-muted environment-level" onClick={onOpen}>{level}</button>
-        </> : <span className="environment-muted" title="Files the team and Work directly make or download are kept in this project's own folder in 0rqestra (⋯ → Open folder).">{direct ? 'Works in the project’s own folder' : 'No folder connected: the project’s own folder in 0rqestra'}</span>}
-      {onDirect && view && (folders.some((f) => f.write) || !folders.length) && <label className={`environment-direct ${direct ? 'is-on' : ''}`} title="When on, Claude Code reads and edits this folder itself when you write, like a developer in a terminal. It runs no commands. Check the changes in git.">
-        <input type="checkbox" role="switch" checked={direct} onChange={(e) => onDirect(e.target.checked)}/>
-        <span className="environment-switch" aria-hidden="true"/>
-        Work directly
-      </label>}
-      {direct && onCommands && (folders.some((f) => f.write) || !folders.length) && <label className={`environment-direct ${commands ? 'is-on is-strong' : ''}`} title="When on, it may also run commands in this folder: tests, builds, git commit and push to the branch. Claude Code or Codex does the work, whichever has more usage left (or the one you picked in the message box). Force pushes, history rewrites, releases, sudo and downloads stay blocked.">
-        <input type="checkbox" role="switch" checked={commands} onChange={async (e) => {
-          const on = e.target.checked;
-          if (on && !await askConfirm('Let the AI run commands in this folder on your computer?\n\nClaude Code or Codex can run tests, type checks and builds, fix what fails, and commit and push to the current branch, like a developer in a terminal. Force pushes, history rewrites, releases, sudo and downloads stay blocked, and it gets no API keys.\n\nCommands can still change or delete files in the folder, so keep your work committed.', { confirm: 'Allow commands' })) return;
-          onCommands(on);
-        }}/>
-        <span className="environment-switch" aria-hidden="true"/>
-        Run commands
-      </label>}
-      {direct && onBrowser && (folders.some((f) => f.write) || !folders.length) && <label className={`environment-direct ${browser ? 'is-on' : ''}`} title="Claude Code uses your own Chrome through the Claude in Chrome extension, where you are signed in (Canvas and other sites): it opens pages, reads them and downloads what the task needs. Chrome must be open with the extension installed and signed in to the same Claude account.">
-        <input type="checkbox" role="switch" checked={browser} onChange={async (e) => {
-          const on = e.target.checked;
-          if (on && !await askConfirm('Let Claude Code use your Chrome?\n\nIt works in your own Chrome through the Claude in Chrome extension, with the sites you are signed in to (like Canvas): it opens pages, reads them, clicks through and downloads the files the task needs. It is told never to submit, post, buy or type passwords, and Chrome asks you before it acts on a new site.\n\nChrome must be open, with the Claude extension installed and signed in to the same Claude account as Claude Code.', { confirm: 'Allow Chrome' })) return;
-          onBrowser(on);
-        }}/>
-        <span className="environment-switch" aria-hidden="true"/>
-        Use Chrome
-      </label>}
-      {folders.length > 0 && !folders.some((f) => f.write) && view && <button type="button" className="environment-add" disabled={busy} title={`Lets the Manager and Work directly read and edit ${folders[0].path}. Each change is still reviewed.`} onClick={() => run((a) => a.setFolderWrite(project.id, folders[0].id, true))}>Allow changes in {lastPart(folders[0].path)}</button>}
-      {folders.length > 0 && api.updateProject && <button type="button" className="environment-update" disabled={updating} title="Brings this folder up to date with GitHub: what your friends have pushed. It only adds their new work and never changes or discards yours." onClick={update}><Icon name="refresh" size={13}/> {updating ? 'Updating…' : 'Update'}</button>}
-      <FolderMenu className="environment-add" disabled={busy} menuLabel="Add a repository or folder" onPick={(choice) => run((a) => a.addFolder(project.id, choice.id, true))}><Icon name="plus" size={13}/> Add repository…</FolderMenu>
-      {(release?.workflows || []).slice(0, 1).map((wf) => <button key={wf.file} type="button" className="environment-publish" disabled={publishing} title={`Runs ${wf.name} on GitHub from ${release.branch || 'the current branch'}`} onClick={() => void publish(wf)}><Icon name="upload" size={13}/> {publishing ? 'Starting…' : 'Publish release'}</button>)}
-      <button type="button" className="environment-edit" onClick={onOpen}>Manage</button>
+    <div className="access-page environment-page">
+      <div className="dialog-heading"><h2 id="dialog-title">Environment</h2><button className="icon-button" type="button" aria-label="Close Environment" onClick={onClose}><Icon name="close"/></button></div>
+      {onShare&&<button type="button" className="environment-access-entry" onClick={onShare}><Icon name="user" size={18}/><span><strong>Access</strong><small>Invite friends and manage permissions</small></span><Icon name="chevron" size={14}/></button>}
+      <section className="access-section">
+        <h3>Workspace</h3>
+        {!view ? <p className="agent-muted">Loading…</p> : folders.length ? <ul className="cap-list">{folders.map(f=><li key={f.id}><span><strong title={f.path}>{lastPart(f.path)}</strong><small>{f.path}</small></span><small>{f.write?'Changes allowed':'Read only'}</small></li>)}</ul> : <p className="agent-muted">Using this project's own folder.</p>}
+        <div className="setup-actions">
+          <FolderMenu className="button" disabled={busy} menuLabel="Add a repository or folder" onPick={(choice) => run((a) => a.addFolder(project.id, choice.id))}><Icon name="plus" size={14}/> Add repository…</FolderMenu>
+          <button type="button" className="button" onClick={onOpen}>Computer access</button>{onGithub&&<button type="button" className="button" onClick={onGithub}>Connect GitHub</button>}{onNetwork&&<button type="button" className="button" onClick={onNetwork}>Network storage</button>}{onExport&&<button type="button" className="button" onClick={onExport}>Export chat</button>}
+        </div>
+        <p className="agent-muted">{folders.length?level+'. ':''}Direct work, commands and Chrome access are requested for individual messages rather than enabled for the whole project.</p>
+      </section>
+      {folders.length > 0 && <section className="access-section"><h3>Repository</h3><div className="setup-actions">
+        {api.updateProject && <button type="button" className="button" disabled={updating} onClick={update}><Icon name="refresh" size={14}/> {updating ? 'Updating…' : 'Update'}</button>}
+        {(release?.workflows || []).slice(0, 1).map(wf=><button key={wf.file} type="button" className="button" disabled={publishing} onClick={()=>void publish(wf)}><Icon name="upload" size={14}/> {publishing?'Starting…':'Publish release'}</button>)}
+      </div></section>}
+      <section className="access-section"><h3>Agents</h3><ul className="cap-list">{(project.graph?.nodes||[]).map(n=><li key={n.id}><span><strong>{n.name}</strong><small>{n.role}</small></span><div className="setup-actions"><button type="button" className="button" onClick={()=>onConfigureAgent?.(n.id)}>Configure</button>{n.role!=='Manager'&&onRemoveAgent&&<button type="button" className="provider-text-link" onClick={async()=>{if(await askConfirm(`Remove ${n.name} from this project?`,{confirm:'Remove',danger:true}))onRemoveAgent(n.id);}}>Remove</button>}</div></li>)}</ul>{onAddAgent&&<button type="button" className="button" onClick={onAddAgent}><Icon name="plus" size={14}/> Add agent</button>}</section>
     </div>
   );
 }

@@ -1,0 +1,82 @@
+name: Cloud
+
+# Molnkörningen (apps/cloud) mot riktig Docker: körningens container, gränser, isolering mellan körningar,
+# nätverksspärren och hela workern med en skriptad AI. Ingen riktig modell och inga nycklar används.
+
+on:
+  push:
+    branches: [main]
+    paths: ["apps/cloud/**", "apps/desktop/src/main/tool-engine/**", ".github/workflows/cloud.yml"]
+  pull_request:
+    paths: ["apps/cloud/**", "apps/desktop/src/main/tool-engine/**", ".github/workflows/cloud.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  docker:
+    name: Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: docker pull node:22-bookworm
+      - run: npx vitest run apps/cloud/src
+        env:
+          ORQ_CLOUD_DOCKER: "1"
+          ORQ_CLOUD_NETWORK: "1"
+
+  gvisor:
+    # Som i drift: gVisor (runsc) som containerns körmiljö, och workern som root med brandvägg och egen disk per körning.
+    # Körs på GitHubs Linux-maskin (en riktig virtuell maskin), inte i en container.
+    name: gVisor (root)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Installera gVisor
+        run: |
+          curl -fsSL https://gvisor.dev/archive.key | sudo gpg --dearmor -o /usr/share/keyrings/gvisor-archive-keyring.gpg
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/gvisor-archive-keyring.gpg] https://storage.googleapis.com/gvisor/releases release main" | sudo tee /etc/apt/sources.list.d/gvisor.list
+          sudo apt-get update && sudo apt-get install -y runsc
+          sudo runsc install
+          sudo systemctl restart docker
+          docker run --rm --runtime=runsc node:22-bookworm uname -r
+      - name: Bygg workern (apps/cloud/deploy)
+        run: |
+          npm --prefix apps/cloud run build
+          set +e; node apps/cloud/dist/worker.cjs; code=$?; set -e
+          test "$code" -eq 2
+      - run: docker pull node:22-bookworm
+      - run: sudo -E env "PATH=$PATH" npx vitest run apps/cloud/src/run-box.docker.test.ts apps/cloud/src/worker.test.ts
+        env:
+          ORQ_CLOUD_DOCKER: "1"
+          ORQ_CLOUD_NETWORK: "1"
+          ORQ_CLOUD_ROOT: "1"
+          ORQ_CLOUD_RUNTIME: runsc
+      # Hela kedjan (cloud-e2e.pg.test.ts): PostgREST i Docker framför Postgres med alla migreringar, workern som den
+      # levereras, en workerkrasch mitt i körningen och två personer. Ingen riktig AI anropas.
+      - name: Starta PostgreSQL för e2e-testet
+        run: |
+          sudo sed -i '1i host all all 127.0.0.1/32 trust' /etc/postgresql/*/main/pg_hba.conf
+          sudo systemctl start postgresql
+          pg_isready -h 127.0.0.1 -t 30
+          echo "PG_BIN=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)" >> "$GITHUB_ENV"
+      - run: docker pull postgrest/postgrest:v12.2.3
+      - run: sudo -E env "PATH=$PATH" npx vitest run apps/cloud/src/cloud-e2e.pg.test.ts
+        env:
+          ORQ_CLOUD_DOCKER: "1"
+          ORQ_CLOUD_ROOT: "1"
+          ORQ_CLOUD_RUNTIME: runsc
+          PG_HOST: 127.0.0.1
+          PG_PORT: "5432"

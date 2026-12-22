@@ -50,7 +50,7 @@ Errors use the OpenAI shape, `{ error: { message, type: "orqestra_error", code }
 | `no_credits`, `budget`, `project_budget` | 402 | Nothing left this month, the person's own cap, or the project's shared budget. |
 | `rate_limited`, `too_many_open` | 429 | Too many requests a minute, or at the same time, for the plan. |
 | `unconfirmed` | 403 | The email address is not confirmed. |
-| `service_cap`, `free_cap` | 503 | Orqestra's own monthly cap, for everyone or for free accounts. |
+| `service_cap`, `free_cap` | 503 | Optional service spending safeguard, or the shared free-account subsidy cap. |
 | `provider_error`, `provider_unreachable`, `provider_busy` | 502/503 | The AI company. Nothing is charged. |
 
 ## In the customer app
@@ -171,9 +171,7 @@ cost, rounded up to the next micro-dollar, not to a cent.
 
 ## Protection against runaway cost
 
-- **Orqestra's own monthly cap** (`gateway_limits`): one for everyone, one for all free accounts together. When it is
-  reached, new requests are refused with `service_cap` or `free_cap` until the next month. The test values are
-  10 USD and 2 USD. Change them with `select gateway_set_limits(<monthly micros>, <free micros>)` (service role only).
+- **Optional service spending safeguard** (`gateway_limits`): the old 10 USD shared monthly test cap is disabled (`NULL`), so one account's spending cannot exhaust every paying account's access. An operator can still configure an emergency cap. The separate free-account subsidy cap remains in force (initial test value 2 USD). Set the caps with `select gateway_set_limits(<monthly micros or null>, <free micros>)` (service role only). Zero-provider-cost reservations bypass these two spending caps, not the other account and request checks.
 - **Per plan**: requests a minute and requests open at the same time (Free 10/4, Pro 60/20, Team 120/40; test values).
 - **A confirmed email address** is required, so new free accounts cost an attacker a real inbox each.
 - **Locks** are always taken in the same order (the account, the project's budget, the month's spend, then the hold), so requests at
@@ -244,3 +242,79 @@ with the AI companies' own usage pages. Set the plan sizes and prices only from 
 
 - No payment provider and no checkout.
 - Nothing here has been run against a real Supabase project, Deno or a real AI company.
+
+## Google Gemini (December 2026)
+
+The native Gemini GenerateContent streaming integration uses the server-only `GEMINI_API_KEY` secret. Apply `20261208123000_ai_gateway_google.sql` to the commercial project **before** deploying `ai-gateway`. No Dev project changes. Existing `GATEWAY_RATES` entries are preserved. When the key exists, the three Gemini models are offered with the published standard paid-tier rates, including Flash's scheduled January 2027 increase. Optionally set `GATEWAY_GEMINI_RATES` to a separate JSON rate table to override the Gemini defaults; `GATEWAY_GEMINI_ENABLED=false` disables the new models without affecting the other providers. Verify the models and costs against https://ai.google.dev/gemini-api/docs/pricing before production use.
+
+Gemini supports ordinary chat, planning and text-output agent tasks, as well as native inline images and PDFs. The new models are deliberately not advertised for direct tool calls: Gemini 3's thought signatures require a separately tested round trip through the Tool Engine. The gateway counts cached input and thought tokens separately from visible output, and a provider-side 429 is mapped to provider_busy. No external grounding tools or explicit cache storage are enabled. The native integration is covered by fake-provider tests; verify each actual model and its availability using the deployed gateway and a small real request before considering it production-tested.
+
+## DeepSeek (December 2026)
+
+Apply the Google and DeepSeek commercial-only migrations in order before deploying the gateway. Store `DEEPSEEK_API_KEY` as a server secret. Set `GATEWAY_DEEPSEEK_ENABLED=true` only after review of customer data handling and disclosure; the key alone does not activate routing. The default `deepseekRates()` table uses published peak rates as fixed conservative Orqestra billing prices (off-peak upstream invoices may be lower). An operator may separately configure `GATEWAY_DEEPSEEK_RATES` without replacing `GATEWAY_RATES`. See https://api-docs.deepseek.com/quick_start/pricing/. Flash accepts images; Pro is text only; PDFs are not advertised. Text replies support reasoning effort; direct tools run in non-thinking mode to avoid storing and replaying private reasoning. No provider-side web tools are enabled. Verify actual model access, data protection requirements, pricing and live billing before commercial use. Provider credit exhaustion (HTTP 402) and rate limits (429) are eligible for chat failover; Orqestra account caps remain enforced.
+
+## The whole GPT family (December 2026)
+
+`GATEWAY_GPT_FAMILY_ENABLED=true` offers the GPT models that ChatGPT lists, on the existing `OPENAI_API_KEY`, through
+the Responses API. It never replaces a `GATEWAY_RATES` entry, so prices that the operator set for GPT-6.2 Sol, GPT-6 Luna
+and GPT-5.6 Terra stay. The prices are the Standard rates on https://developers.openai.com/api/docs/pricing
+(USD per million tokens, input / cached input / output). Long context above 272K input tokens costs more, as the page
+shows.
+
+| Model | Price | Reasoning levels |
+|---|---|---|
+| gpt-6.2-astra | 8 / 0.40 / 40 | low to max (model page) |
+| gpt-6.2-sol | 2 / 0.10 / 10 | low to max (model page) |
+| gpt-6.1-terra | 1 / 0.05 / 5 | none to max (model page) |
+| gpt-6.1-sol | 2 / 0.10 / 10 | low, medium, high |
+| gpt-6-astra | 10 / 1 / 50 | low, medium, high |
+| gpt-6-sol | 2 / 0.20 / 10 | low, medium, high |
+| gpt-6-luna | 0.10 / 0.01 / 0.50 | none to max (model page) |
+| gpt-5.6-luna | 0.20 / 0.02 / 1.20 | low, medium, high |
+| gpt-5.6-terra | 2 / 0.20 / 12 | low, medium, high |
+
+OpenAI's model catalog has its own pages only for 6.2 Astra, 6.2 Sol, 6.1 Terra and 6 Luna. The other five get the
+three levels that every reasoning model takes. Picture input is on every model page. PDFs are sent as `input_file`, as
+for GPT-6.2 Sol. Until each model has answered a real request, it is not tested. Auto keeps to the newest model of each
+size, because an older one costs the same or more. The older models are there for a person who chooses them.
+
+## OpenRouter free router
+
+Apply all three commercial provider migrations in timestamp order, then deploy the gateway. Store `OPENROUTER_API_KEY` server-side. After review of the provider's data terms, set `GATEWAY_OPENROUTER_ENABLED=true`. The only initial option, `openrouter-free`, maps to upstream `openrouter/free`, with zero token prices, text-only input/output, no tool calls, and conservative quality estimates. Requests require data_collection=deny, zdr=true and a zero prompt/completion max_price; these filters can reduce availability, and do not replace the operator's data-protection review. No paid OpenRouter models or automatic paid OpenRouter fallback are enabled. Existing account/request limits still apply. Verify actual free-route availability and usage with a non-sensitive test prompt. See https://openrouter.ai/collections/free-models and https://openrouter.ai/docs/guides/routing/provider-selection.
+
+## Grok (xAI)
+
+Apply the commercial provider migrations in timestamp order. The existing `GROK_API_KEY` secret is supported directly, with `XAI_API_KEY` as an alternate name. After reviewing customer data handling, set `GATEWAY_GROK_ENABLED=true`. The two initial models use the global standard rates in https://docs.x.ai/developers/pricing with long-context thresholds; override with `GATEWAY_GROK_RATES` if needed. No server-side paid search, priority processing, or image generation is enabled. Live availability and the provider's streaming token accounting must be verified before commercial activation. OpenRouter is a separate optional integration and does not use this key or balance.
+
+## Groq (Free plan)
+
+Store `GROQ_API_KEY` server-side. Apply the commercial-only migrations in order. Only set `GATEWAY_GROQ_FREE_ENABLED=true` after confirming the dedicated upstream project is on the free plan and reviewing customer data terms. The gateway cannot verify the upstream account's subscription; do not upgrade this project while the zero-rate configuration is active. The two local model IDs map to `openai/gpt-oss-20b` and `openai/gpt-oss-120b`. Only text and reasoning are offered initially, with a 2048-token output cap, no attachments, tools, priority or paid tier. Quotas are enforced upstream, and a 429 allows chat fallback. Account controls remain active. Consult https://console.groq.com/docs/rate-limits and verify the actual project limits and a non-sensitive live request before enabling commercial routing.
+
+## Cloudflare Workers AI (Workers Free)
+
+Store `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as server secrets. Apply the commercial-only migrations in order. Only set `GATEWAY_CLOUDFLARE_FREE_ENABLED=true` after confirming the Workers account is on the free plan and reviewing customer data terms. Do not upgrade the account while this zero-rate gateway is enabled. The API cannot verify the subscription. The text-only allowlist includes Gemma 4 26B, GLM 4.7 Flash, Llama 3.3 70B and Mistral Small 3.1. The latter two reuse the existing Cloudflare credentials; no extra provider account or migration is required. Verify their actual Workers Free availability with a live test. Nemotron 3 Super 120B was removed upstream on 2026-11-20 (https://developers.cloudflare.com/changelog/post/2026-11-05-planned-model-deprecations/) and is not offered; its display name remains for old chat history. Output is capped at 2048 tokens and direct tools, attachments and paid-only models are excluded until tested. Cloudflare enforces its daily Neuron allowance; 429 allows fallback. Confirm actual model availability and a live non-sensitive streaming request before commercial routing. See https://developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/ and https://developers.cloudflare.com/workers-ai/platform/pricing/.
+
+## Quality-first automatic orchestration
+
+The commercial Auto router raises the minimum expected quality for substantive work, treats trivial arithmetic proportionately, and accounts for free-model reasoning latency rather than treating maximum effort as free. A complex Auto chat (not a project plan or visual) may use one strong model from a different upstream to independently critique and return a complete answer. The draft stays hidden and the two usage records are combined. Failure of the optional check leaves the original answer and an explicit caveat. This is a bounded heuristic, not evidence that Orqestra beats any particular subscription.
+
+For direct Tool Engine work the current message, not unrelated conversation history, drives routing and the agent count. Workers receive complementary areas and acceptance checks; independent review is preferred when a capable separate upstream exists. An explicit provider_busy refusal triggers a fresh reservation on another compatible tool-capable upstream in the same run; actual account/project/run limits are not bypassed. Text-only providers cannot be selected for unsupported tool calls. The planner no longer requests a panel for every ordinary document. The next step is a real evaluation corpus of easy, expert and multi-file tasks with independently graded correctness, cost and latency, before making comparative quality claims.
+
+## Kimi / Moonshot AI
+
+Apply the commercial-only Kimi accounting migration in order with the other provider migrations. Store `KIMI_API_KEY` (or `MOONSHOT_API_KEY`) on the server. After reviewing commercial data protection, set `GATEWAY_KIMI_ENABLED=true`. The initial model is `kimi-k3.1-pro`, using the standard published USD/MTok rates ($2 input, $10 output, $0.20 cache hit and $2 cache write; https://platform.kimi.ai/). Optional separate `GATEWAY_KIMI_RATES` overrides that table. Native reasoning is not advertised as adjustable. Text-only chat and text-output agent tasks are supported initially; direct tools, attachments, paid built-in tools and highspeed are not enabled. Verify the model ID, actual rate, streaming usage and account limits with a non-sensitive real request before activation for customers. A 402/429 allows provider fallback, not bypass of account budgets.
+
+## Cohere Command A+ (isolated trial)
+
+`command-a-plus-05-2026` uses the native V2 chat stream. Only the server-side trial flag and dedicated auth test UUID allowlist can enable it. It is not a production or shared-project model. See docs/deploy-commercial-providers.md for the isolated evaluation procedure. Text only; thinking is disabled, output capped at 2048 tokens, and usage comes from message-end. Verify using synthetic prompts and the free trial key. No additional payments or automatic upgrades. Do not enable for customers. Cohere's public documentation describes trial/evaluation use and production through Model Vault: https://docs.cohere.com/docs/command-a-plus.
+
+## Voice input: speech to text (December 2026)
+
+Status: **prepared, not switched on.** The client now emits canonical 16 kHz mono 16-bit PCM-WAV, capped at 120 seconds. Durable retry protection requires the separately reviewed SQL candidate and recovery schedule in [diktering-idempotens.md](diktering-idempotens.md). Keep voice off until those prerequisites, provider/model support, end-to-end acceptance and Philip's activation/cost approval are verified.
+
+`POST …/ai-gateway/audio/transcriptions` (`transcribe-request.ts` around the `transcribe.ts` primitive) requires `{ request_id: <UUID>, audio: <base64>, mime_type, language?, project_id? }`. The recording keeps the same UUID through Retry. The account-scoped durable claim rejects a changed payload and never resends an uncertain attempt. Only a canonical uncompressed PCM/IEEE-float WAV (one fmt/data pair, 1–2 channels, 8–48 kHz, at most 150 seconds and 4 MB) passes server validation. WebM, Ogg, MP4 and MP3 are rejected before reservation or provider calls: a 750 B/s assumption from Opus does not prove a duration bound for those containers.
+
+- **Cost:** the reservation covers the entire documented 16,000-token context at the higher input price plus 2,000 output tokens: USD 0.058 for mini or USD 0.116 for the larger model, before `GATEWAY_MARKUP`. These are holds, not measured transcription costs. Limits and prices were checked on 19 December 2026 in the [mini model documentation](https://developers.openai.com/api/docs/models/gpt-4o-mini-transcribe) and [larger model documentation](https://developers.openai.com/api/docs/models/gpt-4o-transcribe). The bound depends on the provider honoring those limits; local fake tests verify our reservation arithmetic, not provider behavior. The person pays the reported actual cost times the markup, at most the hold. Missing usage is estimated and settlement retries up to three times. Both model pages now mark these models deprecated; review support before any activation.
+- **Retention:** no audio is stored or logged. Transcript responses have a private 24-hour replay window; scheduled maintenance clears expired text. Identity/digest tombstones remain to reject old retries. OpenAI's API data handling applies to what it receives.
+- **Activation remains blocked.** The Commercial-only SQL candidate, working recovery schedule, client/gateway versions, provider/model support and acceptance must be verified before separately approved deployment and activation. Missing schema fails closed. Permanent settlement failure returns 503; recovery closes the named hold without a second provider call. See [the installation/rollback prerequisites](diktering-idempotens.md).
+- `GET …/models` answers `orqestra.transcription: true` when it is on. The app shows the microphone button only then.

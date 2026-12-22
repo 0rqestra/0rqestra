@@ -19,7 +19,7 @@ export function ChatsMenu({ chats, Icon, renderState, onNewChat, onOpenChat, onD
   return (
     <div className="chats-menu" ref={ref}>
       <button type="button" className={`button ${open ? 'button-active' : ''}`} aria-haspopup="menu" aria-expanded={open} title="This project's chats" onClick={() => setOpen((o) => !o)}>
-        <Icon name="chat" size={14} /> Chats{chats.length > 1 ? <span className="count-badge">{chats.length}</span> : null}
+        Chats{chats.length > 1 ? <span className="count-badge">{chats.length}</span> : null}
       </button>
       {open && <div className="chats-menu-list" role="menu">
         <button type="button" role="menuitem" className="chats-menu-new" onClick={pick(onNewChat)}><Icon name="plus" size={14} /> New chat</button>
@@ -37,18 +37,14 @@ export function ChatsMenu({ chats, Icon, renderState, onNewChat, onOpenChat, onD
   );
 }
 
-export function ProjectNotices({ project, unlinked, waiting, teamsApi, notify, onTeamsView, onLink }) {
-  if (!waiting && unlinked.length === 0) return null;
+export function ProjectNotices({ project, waiting, teamsApi, notify, onTeamsView }) {
+  if (!waiting) return null;
   return (
     <div className="project-notices">
-      {waiting && <div className="project-home-shared" role="note">
+      <div className="project-home-shared" role="note">
         <strong>You joined {waiting.project.name}</strong>
         <button type="button" className="button primary-button" onClick={() => teamsApi?.linkWithoutCheckout(waiting.project.id, project.id).then(onTeamsView).catch((e) => notify?.(e?.message || 'Could not connect the project.'))}>Connect</button>
-      </div>}
-      {unlinked.length > 0 && <div className="project-home-shared" role="note">
-        <strong>{unlinked.length === 1 ? `${unlinked[0].project.name} is shared with you` : 'Projects are shared with you'}</strong>
-        <button type="button" className="button" onClick={() => onLink(unlinked[0])}>Add to my projects</button>
-      </div>}
+      </div>
     </div>
   );
 }

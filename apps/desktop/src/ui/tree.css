@@ -6,7 +6,7 @@
 .pt-world{position:absolute;left:0;top:0;height:1px;transform-origin:0 0}
 .pt-edges{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
 
-.pt-edge{fill:none;stroke-linecap:round;stroke-linejoin:round;transition:d .8s cubic-bezier(.2,.8,.2,1),opacity .6s ease}
+.pt-edge{fill:none;stroke-linecap:round;stroke-linejoin:round;transition:opacity .6s ease}
 .pt-edge.rail{stroke:var(--pt-rail);stroke-width:1.2}
 .pt-edge.rail.off{stroke-dasharray:3 5;opacity:.7}
 .pt-edge.link{stroke:color-mix(in srgb,var(--pt-violet) 55%,var(--pt-rail));stroke-width:1.6;stroke-dasharray:100 100;animation:pt-grow .9s cubic-bezier(.2,.8,.2,1) backwards}
@@ -18,15 +18,22 @@
 .pt-light{fill:none;stroke-linecap:round;stroke-width:3.4;stroke-dasharray:2.2 200;animation:pt-travel 1.6s linear infinite}
 .pt-light.v{stroke:var(--pt-violet)}
 .pt-light.g{stroke:var(--pt-gold)}
+/* A steady flow of pulses while work goes on (several on a line at once), fading in so it never pops. */
+.pt-light.is-stream{stroke-width:3;stroke-dasharray:1.8 23.2;animation:pt-stream 2.6s linear infinite,pt-fade .5s ease-out backwards;opacity:.9}
+@keyframes pt-stream{from{stroke-dashoffset:0}to{stroke-dashoffset:-25}}
+@keyframes pt-fade{from{opacity:0}}
 @keyframes pt-travel{from{stroke-dashoffset:3}to{stroke-dashoffset:-100}}
 @keyframes pt-grow{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
 
 .pt-node{position:absolute;width:0;height:0}
 .pt-box{position:absolute;left:0;top:0;transform:translate(-50%,-50%);display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--pt-card);border:1px solid var(--pt-line);border-radius:12px;box-shadow:var(--pt-shadow);color:var(--shell-text);font:inherit;text-align:left;cursor:pointer;
   animation:pt-in .6s cubic-bezier(.2,.8,.2,1) backwards;transition:opacity .6s ease,transform .6s cubic-bezier(.2,.8,.2,1),border-color .4s ease,box-shadow .4s ease}
-.pt-node{transition:left .8s cubic-bezier(.2,.8,.2,1),top .8s cubic-bezier(.2,.8,.2,1)}
+/* Boxes move in steps the view draws (useMoving in ProjectTree.jsx), with their lines; no CSS transition here. Each
+   box has the exact height the layout gives it (BOX in project-tree.mjs), so a line ends on its border. */
+.pt-box{box-sizing:border-box}
+.pt-person{height:44px}.pt-orq{height:52px}.pt-fam{height:46px}.pt-agent{height:52px}.pt-prod{height:108px}
 .pt-box:focus-visible{outline:2px solid var(--pt-violet);outline-offset:2px}
-.pt-box.is-leaving{opacity:0;transform:translate(-50%,-50%) scale(.85);pointer-events:none}
+.pt-box.is-leaving,.pt-fam.is-off.is-leaving{opacity:0;transform:translate(-50%,-50%) scale(.85);pointer-events:none}
 @keyframes pt-in{from{opacity:0;transform:translate(-50%,-50%) scale(.6)}}
 
 .pt-text{display:flex;flex-direction:column;min-width:0;flex:1}
@@ -107,8 +114,26 @@
 .pt-box.is-picked{border-color:var(--pt-violet);border-style:solid}
 
 @media (prefers-reduced-motion:reduce){
-  .pt-node,.pt-box,.pt-edge{transition:none}
+  .pt-box,.pt-edge{transition:none}
   .pt-box,.pt-agent.is-work,.pt-edge.link,.pt-edge.make{animation:none}
   .pt-edge.link,.pt-edge.make{stroke-dasharray:none}
-  .pt-light{animation:none;stroke-dasharray:none;stroke-width:2;opacity:.8}
+  .pt-light,.pt-light.is-stream{animation:none;stroke-dasharray:none;stroke-width:2;opacity:.8}
 }
+/* A new box under a branch grows down from where its branch ends, so the branch meets it from the first frame. */
+.pt-agent,.pt-prod{transform-origin:50% 0}
+
+.pt-gh{width:196px}
+.pt-gh-ic{background:color-mix(in srgb,var(--pt-ink,#111) 8%,transparent)}
+.pt-gh.is-ask{border-color:color-mix(in srgb,var(--pt-gold) 55%,var(--pt-line))}
+.pt-gh.is-refused .pt-line{color:var(--orq-accent,#b42318)}
+
+/* The product's picture (ProductThumb): its own page, app, image or document, above its name. */
+.pt-prod{flex-wrap:wrap;align-content:flex-start;padding:6px 10px 8px;gap:6px 10px}
+.pt-prod .pt-thumb{order:-1;flex:0 0 100%;height:54px;border-radius:8px;overflow:hidden;position:relative;pointer-events:none;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--pt-gold) 6%,var(--pt-card));border:1px solid var(--pt-line)}
+.pt-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.pt-thumb.is-page{background:#fff}
+.pt-thumb.is-page iframe{position:absolute;left:0;top:0;width:1000px;height:346px;border:0;transform:scale(.156);transform-origin:0 0;background:#fff}
+.pt-thumb.is-doc{justify-content:flex-start;align-items:flex-start;background:var(--pt-card)}
+.pt-thumb.is-doc span{font-size:7.5px;line-height:1.35;padding:4px 7px;color:var(--shell-muted);text-align:left;overflow:hidden;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical}
+.pt-thumb.is-empty svg{width:22px;height:22px;color:var(--pt-gold);opacity:.55}
+.pt-prod.is-building .pt-thumb{border-color:color-mix(in srgb,var(--pt-gold) 55%,var(--pt-line))}

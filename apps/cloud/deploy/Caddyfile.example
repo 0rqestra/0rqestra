@@ -1,0 +1,10 @@
+# Previews on the worker machine (only when ORQ_PREVIEW_DOMAIN is set). Not tested against a real domain yet.
+# Option B in docs/molnproduktion.md, section 5. Option A (Cloudflare in front, preview-cloudflare.sh) is recommended.
+# A wildcard certificate needs a DNS challenge: Caddy built with the DigitalOcean DNS module, and a DNS token with
+# access to that zone only, in Caddy's environment (never in git).
+*.orqestra-sites.se {
+	tls {
+		dns digitalocean {env.DO_DNS_TOKEN}
+	}
+	reverse_proxy 127.0.0.1:8080
+}

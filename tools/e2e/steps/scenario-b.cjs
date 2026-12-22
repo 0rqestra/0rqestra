@@ -6,7 +6,7 @@ module.exports = async ({ win, shot, text, check, signal, waitFor, until }) => {
   const item = `Skriv README för projektet ${L.RUN}`;
   await win.waitForTimeout(5000);
   await L.openGroupChat(win, name);
-  const live = await until(async () => { const s = await L.liveStatus(text); return s && /Connected/.test(s) ? s : null; }, 60000, 2000);
+  const live = await until(async () => { const s = await L.liveStatus(win); return s && /Connected/.test(s) ? s : null; }, 60000, 2000);
   check("B: Live Sync connected", Boolean(live), live);
   const ws = L.workspace("b");
   check("B: the project's files are linked after a restart", Boolean(ws), Boolean(ws));
@@ -25,7 +25,10 @@ module.exports = async ({ win, shot, text, check, signal, waitFor, until }) => {
   check("B sees the checklist item A added", await until(async () => (await text()).includes(item), 60000), item);
   await win.getByText(item).first().click().catch(() => {});
   await win.waitForTimeout(1200);
-  const start = win.getByRole("button", { name: /^(Start|Take it|Assign to me|Claim)$/ }).first();
+  // The item's actions (ChecklistPanel.jsx): Claim (unassigned items) only assigns it; Start sets "In progress".
+  const row = win.locator(".checklist-item").filter({ hasText: item }).first();
+  const start = row.getByRole("button", { name: "Start", exact: true });
+  await start.waitFor({ timeout: 30000 }).catch(() => {});
   if (await start.count()) { await start.click(); await win.waitForTimeout(2000); }
   await shot("scenario-checklist-b");
   signal("b-item-done");
@@ -58,15 +61,16 @@ module.exports = async ({ win, shot, text, check, signal, waitFor, until }) => {
   // 6. B's network is cut, then restored.
   await L.openGroupChat(win, name).catch(() => {});
   await waitFor("cut.done", 180000);
-  const during = await until(async () => { const s = await L.liveStatus(text); return s && !/Connected/.test(s) ? s : null; }, 60000, 2000);
+  const during = await until(async () => { const s = await L.liveStatus(win); return s && !/Connected/.test(s) ? s : null; }, 60000, 2000);
   check("B shows that Live Sync is reconnecting during the cut", Boolean(during), during);
   await waitFor("restore.done", 180000);
   await win.waitForTimeout(3000);
   await L.openGroupChat(win, name).catch(() => {});
-  const back = await until(async () => { const s = await L.liveStatus(text); return s && /Connected/.test(s) ? s : null; }, 120000, 2000);
+  const back = await until(async () => { const s = await L.liveStatus(win); return s && /Connected/.test(s) ? s : null; }, 120000, 2000);
   check("B is connected again after the cut", Boolean(back), back);
-  await until(async () => (await text()).includes(`Medan du var borta: meddelande från A ${L.RUN}`), 90000, 2000);
-  const times = (await text()).split(`Medan du var borta: meddelande från A ${L.RUN}`).length - 1;
+  const missedText = `Medan du var borta: meddelande från A ${L.RUN} ${L.readSignal("missed-tag")}`;
+  await until(async () => (await text()).includes(missedText), 90000, 2000);
+  const times = (await text()).split(missedText).length - 1;
   check("B gets the team chat message it missed, once", times === 1, times);
   const missed = await until(async () => L.read(ws, L.n("under-avbrott.md")), 120000, 2000);
   check("B gets the file A wrote during the cut", missed === "Skrivet medan B var utan nät\n", missed);

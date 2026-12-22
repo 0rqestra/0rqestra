@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import { liveRoot, relativeParts } from "./paths";
+import { gitSettingsProblemSync, readsRepoSettings, SAFE_GIT_ARGS, safeGitEnv } from "../git-safety";
 
 // Commit and push what the user applied to a granted folder. Only the user starts these, with a
 // button, never an agent. git runs without a shell (arguments, not a command line), never asks in a
@@ -31,11 +32,14 @@ export function insideGitFolder(rel: string): boolean {
 export function gitRunner(noHooksDir: string): GitRunner {
   return (cwd, args, timeoutMs = 60_000) => new Promise((resolve) => {
     fs.mkdirSync(noHooksDir, { recursive: true });
-    const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_EDITOR: "true", GIT_PAGER: "cat", LC_ALL: "C" };
+    const env: NodeJS.ProcessEnv = { ...safeGitEnv(process.env), LC_ALL: "C" };
+    // Hooks are off; so are the other settings in the repository that could start a program (git-safety.ts).
+    const refused = readsRepoSettings(args) ? gitSettingsProblemSync(cwd, env) : null;
+    if (refused) return resolve({ code: 1, out: refused });
     let out = "";
     let child;
     try {
-      child = spawn("git", ["-c", `core.hooksPath=${noHooksDir}`, ...args], { cwd, env, windowsHide: true, shell: false });
+      child = spawn("git", [...SAFE_GIT_ARGS, "-c", `core.hooksPath=${noHooksDir}`, ...args], { cwd, env, windowsHide: true, shell: false });
     } catch (error) {
       resolve({ code: null, out: (error as Error).message });
       return;
@@ -98,7 +102,7 @@ export async function gitPush(run: GitRunner, folder: string): Promise<{ branch:
   const args = state.upstream ? ["push"] : ["push", "-u", "origin", "HEAD"];
   const r = await run(cwd, args, 120_000);
   if (r.code !== 0) {
-    const auth = /authentication|permission denied|could not read username|403|401/i.test(r.out);
+    const auth = /authentication|permission denied|could not read username|\b40[13]\b/i.test(r.out);
     // Someone else pushed first. Never forced: their commits and these both stay.
     if (/\[rejected\]|non-fast-forward|fetch first|failed to push some refs/i.test(r.out) && !auth) {
       throw new Error(`GitHub has newer commits on ${state.branch} that this copy does not have yet (someone else pushed first), so the push was refused. Nothing was lost: your commits are still here. Update from origin/${state.branch} (or git pull), resolve any conflict, then push again.\n${r.out.trim()}`);
@@ -121,7 +125,7 @@ export async function gitUpdate(run: GitRunner, folder: string): Promise<PullRes
   const before = (await run(cwd, ["rev-parse", "HEAD"])).out.trim();
   const fetched = await run(cwd, ["fetch", "--prune"], 120_000);
   if (fetched.code !== 0) {
-    const auth = /authentication|permission denied|could not read username|403|401/i.test(fetched.out);
+    const auth = /authentication|permission denied|could not read username|\b40[13]\b/i.test(fetched.out);
     throw new Error(auth ? `git could not sign in to GitHub. Fetch once in a terminal to sign in, then try again.\n${fetched.out.trim()}` : `Could not reach GitHub: ${fetched.out.trim()}`);
   }
   if (!state.upstream) return { branch: state.branch, updated: false, commits: 0, message: `Fetched. ${state.branch} has no branch on GitHub to follow yet, so nothing was changed.` };

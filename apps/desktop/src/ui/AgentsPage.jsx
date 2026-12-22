@@ -1,3 +1,4 @@
+import { routeLabel } from './live-chat.mjs';
 // The Agents page: agents you name and set up once (role, AI, model, instructions and skills) and then
 // place in any project's tree, without opening a project first. The profiles live in the main process
 // (main/capabilities/profile-store.ts); a profile's id is the agent's permanent key, so its skills are
@@ -5,7 +6,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AgentRunsOn, TryAgent } from './AgentRuntime.jsx';
 import { SkillPicker } from './Capabilities.jsx';
+import { useHelpToggle } from './HelpToggle.jsx';
 import { agentFieldsToSave, agentTarget, runProblem } from './live-chat.mjs';
+import { agentWarning } from './chat-agents.mjs';
 import { AGENT_ROLES, MAX_INSTRUCTIONS, placements, profileSkillRows, roleChangeImpact, runsOnText, searchProfiles } from './agents-ui.mjs';
 
 const errorText = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -32,6 +35,7 @@ function ProfileSkills({ profile, Icon, notify }) {
   const [disabled, setDisabled] = useState([]);
   const [picker, setPicker] = useState(false);
   const [busy, setBusy] = useState(false);
+  const help = useHelpToggle('agents-skills-help', Icon);
   const load = () => api?.skills(profile.id).then((r) => { setLibrary(r.skills || []); setInstalled(r.installed || []); setDisabled(r.disabled || []); }).catch((e) => notify?.(errorText(e)));
   useEffect(() => { void load(); }, [profile.id]);
   const run = async (fn) => { setBusy(true); try { return await fn(); } catch (e) { notify?.(errorText(e)); return undefined; } finally { setBusy(false); } };
@@ -40,10 +44,10 @@ function ProfileSkills({ profile, Icon, notify }) {
   const node = { agentKey: profile.id, name: profile.name };
   return <section className="agents-section" aria-labelledby="agents-skills-title">
     <div className="agents-section-head">
-      <h3 id="agents-skills-title">Skills <span className="agents-count">{installed.length}</span></h3>
+      <div className="agents-section-title"><h3 id="agents-skills-title">Skills <span className="agents-count">{installed.length}</span></h3>{help.button}</div>
       <button type="button" className="agents-secondary" aria-expanded={picker} onClick={() => setPicker(!picker)}><Icon name="plus" size={14}/> Add skill</button>
     </div>
-    <p className="agents-muted">{profile.name} sees a short list of its skills and loads a skill’s full instructions only when a task needs it. Skills never widen a project’s file or tool permissions.</p>
+    {help.text(<p className="agents-muted">{profile.name} sees a short list of its skills and loads a skill’s full instructions only when a task needs it. Skills never widen a project’s file or tool permissions.</p>)}
     {picker && <SkillPicker api={api} node={node} library={library} installed={[...installed, ...disabled]} busy={busy} run={run} onClose={() => setPicker(false)}
       onAdded={(list, name) => { setInstalled(list); setPicker(false); void load(); notify?.(`${name} is on ${profile.name} in every project that uses it.`); }}/>}
     <ul className="agents-skill-rows" aria-label={`Skills of ${profile.name}`}>
@@ -58,9 +62,10 @@ function ProfileSkills({ profile, Icon, notify }) {
   </section>;
 }
 
-function Editor({ profile, profiles, projects, statuses, tools, Icon, notify, onTest, onSaved, onDeleted, onDuplicated, onOpenProject, onBack }) {
+function Editor({ profile, profiles, projects, statuses, modelsOff = null, tools, Icon, notify, onTest, onSaved, onDeleted, onDuplicated, onOpenProject, onBack }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.capabilities?.profiles : null;
   const isNew = !profile.id;
+  const usedHelp = useHelpToggle('agents-used-help', Icon);
   const [name, setName] = useState(profile.name);
   const [role, setRole] = useState(profile.role);
   const [instructions, setInstructions] = useState(profile.instructions || '');
@@ -102,6 +107,7 @@ function Editor({ profile, profiles, projects, statuses, tools, Icon, notify, on
         {AGENT_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
       </select><small>{ROLE_HINT[role] || ''}</small></label>
       <AgentRunsOn run={run} onChange={setRun} tools={tools} canAuto={role === 'Manager'} problem={runProblem(run, statuses, profile.agent?.tool === run.provider ? profile.provider : '')} savedName={profile.agent?.tool === run.provider ? profile.provider : ''}/>
+      {agentWarning(profile, statuses, modelsOff) && <p className="agent-model-off" role="note">{agentWarning(profile, statuses, modelsOff)}</p>}
       {toolStatus && onTest && <TryAgent run={run} onTest={onTest}/>}
       <label>Custom instructions <span className="optional">Optional</span>
         <textarea rows={6} maxLength={MAX_INSTRUCTIONS} value={instructions} placeholder={role === 'Code Reviewer' ? 'e.g. Read the change as someone new to the code. Flag anything unclear before style issues.' : 'How this agent should work, in every project it is in.'} onChange={(e) => setInstructions(e.target.value)}/>
@@ -126,15 +132,18 @@ function Editor({ profile, profiles, projects, statuses, tools, Icon, notify, on
     </div>}
     {!isNew && <ProfileSkills profile={profile} Icon={Icon} notify={notify}/>}
     {!isNew && <section className="agents-section" aria-labelledby="agents-used-title">
-      <div className="agents-section-head"><h3 id="agents-used-title">Used in <span className="agents-count">{projectsUsing.length}</span></h3></div>
+      <div className="agents-section-head"><div className="agents-section-title"><h3 id="agents-used-title">Used in <span className="agents-count">{projectsUsing.length}</span></h3>{usedHelp.button}</div></div>
+      {usedHelp.text(<>
+        {!projectsUsing.length && <p className="agents-muted">In a project’s team tree, press + on an agent and choose {profile.name}{profile.role === 'Manager' ? ', or open the Manager’s settings and choose it as the Manager' : ''}.</p>}
+        <p className="agents-muted">Each project keeps its own place in the tree, connections, priority and project skills for {profile.name}. Removing it from one project leaves the others.</p>
+      </>)}
       {projectsUsing.length ? <ul className="agents-used">{projectsUsing.map((u) => <li key={u.projectId}><span><Icon name="tree" size={14}/>{u.projectName}</span><button type="button" className="agents-link" onClick={() => onOpenProject(u.projectId)}>Open tree</button></li>)}</ul>
-        : <p className="agents-muted">Not in a project yet. In a project’s team tree, press + on an agent and choose {profile.name}{profile.role === 'Manager' ? ', or open the Manager’s settings and choose it as the Manager' : ''}.</p>}
-      <p className="agents-muted">Each project keeps its own place in the tree, connections, priority and project skills for {profile.name}. Removing it from one project leaves the others.</p>
+        : <p className="agents-muted">Not in a project yet.</p>}
     </section>}
   </form>;
 }
 
-export function AgentsPage({ profiles, projects, statuses, Icon, notify, onTest, onSaved, onDeleted, onOpenProject, onBack, focusId = null }) {
+export function AgentsPage({ profiles, projects, statuses, modelsOff = null, Icon, notify, onTest, onSaved, onDeleted, onOpenProject, onBack, focusId = null }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.capabilities?.profiles : null;
   const [query, setQuery] = useState('');
   const [role, setRole] = useState('');
@@ -162,10 +171,10 @@ export function AgentsPage({ profiles, projects, statuses, Icon, notify, onTest,
           </select>
         </div>
         <ul className="agents-list">
-          {shown.map((p) => { const n = usedCount(p.id); return <li key={p.id}>
+          {shown.map((p) => { const n = usedCount(p.id); const status = statuses?.find(s => s.provider === p.agent?.tool); return <li key={p.id}>
             <button type="button" className={`agents-item ${current?.id === p.id ? 'is-active' : ''}`} aria-current={current?.id === p.id ? 'true' : undefined} onClick={() => open(p.id)}>
               <span className="agents-avatar" aria-hidden="true">{(p.name || '?').trim()[0]?.toUpperCase()}</span>
-              <span className="agents-item-main"><strong>{p.name}</strong><small>{p.role} · {runsOnText(p)}</small></span>
+              <span className="agents-item-main"><strong>{p.name}</strong><small>{p.role} · {runsOnText(p)}{status && " · " + routeLabel(status,p.agent.model)}</small>{agentWarning(p, statuses, modelsOff) && <small className="agent-model-off">{agentWarning(p, statuses, modelsOff)}</small>}</span>
               <span className="agents-item-used">{n ? `${n} ${n === 1 ? 'project' : 'projects'}` : 'Not used'}</span>
             </button>
           </li>; })}
@@ -173,12 +182,12 @@ export function AgentsPage({ profiles, projects, statuses, Icon, notify, onTest,
         </ul>
       </aside>
       <div className="agents-detail">
-        {current ? <Editor key={current.id || 'new'} profile={current} profiles={profiles} projects={projects} statuses={statuses} tools={tools} Icon={Icon} notify={notify} onTest={onTest}
+        {current ? <Editor key={current.id || 'new'} profile={current} profiles={profiles} projects={projects} statuses={statuses} modelsOff={modelsOff} tools={tools} Icon={Icon} notify={notify} onTest={onTest}
           onSaved={(saved, before) => { setDraft(null); setSelected(saved.id); onSaved(saved, before); }}
           onDuplicated={(copy) => { onSaved(copy, null); open(copy.id); }}
           onDeleted={(p) => { setSelected(null); onDeleted(p); }}
           onOpenProject={onOpenProject} onBack={() => { setDraft(null); setSelected(null); }}/>
-          : <div className="agents-placeholder"><Icon name="spark" size={22}/><p>Choose an agent to change it, or make a new one. Every role works here: {AGENT_ROLES.join(', ')}.</p></div>}
+          : <div className="agents-placeholder"><Icon name="robot" size={40}/></div>}
       </div>
     </div>
   </div>;

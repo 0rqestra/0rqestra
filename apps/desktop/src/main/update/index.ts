@@ -12,8 +12,8 @@ import {
   session,
   type BrowserWindow,
   type IpcMainInvokeEvent,
-  type MenuItemConstructorOptions,
 } from "electron";
+import { macAppMenuTemplate } from "../app-menu";
 import { extractWithDitto, macBundlePath, startWindowsInstaller, swapMacBundle } from "./install";
 import { parseUpdateConfig, platformKey } from "./manifest";
 import { text, Updater, type UpdateSnapshot, type UpdaterUi } from "./updater";
@@ -228,33 +228,15 @@ export function registerUpdateIpc(isTrusted: (event: IpcMainInvokeEvent) => bool
 }
 
 // Windows and Linux have no menu bar in the window (main.ts removes it); updates are checked from the
-// profile menu in the interface. macOS keeps its system menu, which the OS expects.
-function installMenu(checkNow: () => void): void {
+// profile menu in the interface. macOS keeps its system menu, which the OS expects (app-menu.ts).
+function installMenu(appName: string, checkNow: () => void): void {
   if (process.platform !== "darwin") return;
-  const template: MenuItemConstructorOptions[] = [
-    {
-      label: app.name,
-      submenu: [
-        { role: "about" },
-        { label: "Check for Updates…", click: checkNow },
-        { type: "separator" },
-        { role: "hide" },
-        { role: "hideOthers" },
-        { role: "unhide" },
-        { type: "separator" },
-        { role: "quit" },
-      ],
-    },
-    { role: "editMenu" },
-    { role: "viewMenu" },
-    { role: "windowMenu" },
-  ];
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  Menu.setApplicationMenu(Menu.buildFromTemplate(macAppMenuTemplate(appName, checkNow)));
 }
 
 // Starts update checks for an installed app. Does nothing in development, in smoke mode (never
-// called there), or when no update key has been built in.
-export function startUpdater(getWindow: () => BrowserWindow | null): Updater | null {
+// called there), or when no update key has been built in. appName: the flavor's name for the macOS menu.
+export function startUpdater(getWindow: () => BrowserWindow | null, appName: string = app.name): Updater | null {
   if (!app.isPackaged) return null;
   let config;
   try {
@@ -343,7 +325,7 @@ export function startUpdater(getWindow: () => BrowserWindow | null): Updater | n
     if (details.isMainFrame && !details.isSameDocument) bridge.reset();
   });
 
-  installMenu(() => {
+  installMenu(appName, () => {
     bridge.send({ enabled: true, snapshot: updater.snapshot(), open: true });
     void updater.check(false).catch((error: unknown) => console.error("Update check failed:", error));
   });

@@ -22,7 +22,7 @@ afterEach(() => { try { fs.rmSync(dir, { recursive: true, force: true, maxRetrie
 
 const APPROVE = '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>';
 const isReview = (p: string) => p.includes("Review another agent's work");
-const who = (p: string) => /^You are ([^,]+),/.exec(p)?.[1] ?? "?";
+const who = (p: string) => /^Your name in the team: (.+?)\.\r?$/m.exec(p)?.[1] ?? "?";
 const fileOf = (p: string) => /Deliver exactly these files: ([^\s,]+)/.exec(p)?.[1] ?? "x.js";
 const deliver = (p: string, extra = "") => `Done.\n<orqestra-file path="${fileOf(p)}">\n// ${fileOf(p)}\n</orqestra-file>${extra}`;
 const share = (o: Record<string, unknown>) => `\n<orqestra-share>${JSON.stringify(o)}</orqestra-share>`;
@@ -273,7 +273,7 @@ describe("phase 7: answers to two cards, one after the other (found in the real 
     const done = () => new Promise<void>((resolve) => { const at = events.length; const t = setInterval(() => { if (events.slice(at).some((e) => e.type === "run-finished")) { clearInterval(t); resolve(); } }, 5); });
     const agents = [{ id: "d1", name: "d1", role: "Developer", priority: 1, tool: "codex" }, { id: "d2", name: "d2", role: "Developer", priority: 1, tool: "codex" }, { id: "rev", name: "rev", role: "Reviewer", priority: 1, tool: "claude" }];
     const finished = done();
-    service.start({ runId: "run1", projectId: "p1", agents, plan: { goal: "G", tasks: [task("t1", "a.js"), task("t2", "b.js")] } }, (_id, e) => void events.push(e));
+    service.start({ runId: "run1", projectId: "p1", agents, mode: "team", plan: { goal: "G", tasks: [task("t1", "a.js"), task("t2", "b.js")] } }, (_id, e) => void events.push(e));
     await finished;
     expect(service.questions("p1")).toHaveLength(2);
     const status = (id: string) => events.filter((e): e is Extract<TeamEvent, { type: "task" }> => e.type === "task" && e.taskId === id).at(-1)!.status;
@@ -298,7 +298,7 @@ describe("phase 7: answers to two cards, one after the other (found in the real 
     const done = () => new Promise<void>((resolve) => { const at = events.length; const t = setInterval(() => { if (events.slice(at).some((e) => e.type === "run-finished")) { clearInterval(t); resolve(); } }, 5); });
     const agents = [{ id: "d1", name: "d1", role: "Developer", priority: 1, tool: "codex" }, { id: "d2", name: "d2", role: "Developer", priority: 1, tool: "codex" }, { id: "rev", name: "rev", role: "Reviewer", priority: 1, tool: "claude" }];
     const finished = done();
-    service.start({ runId: "run1", projectId: "p1", agents, plan: { goal: "G", tasks: [task("t1", "a.js"), task("t2", "b.js")] } }, (_id, e) => void events.push(e));
+    service.start({ runId: "run1", projectId: "p1", agents, mode: "team", plan: { goal: "G", tasks: [task("t1", "a.js"), task("t2", "b.js")] } }, (_id, e) => void events.push(e));
     await finished;
     const status = (id: string) => events.filter((e): e is Extract<TeamEvent, { type: "task" }> => e.type === "task" && e.taskId === id).at(-1)!.status;
     const r = service.answer({ projectId: "p1", key: questionKey(qb, ["EUR", "SEK"]), answer: "SEK", agents });

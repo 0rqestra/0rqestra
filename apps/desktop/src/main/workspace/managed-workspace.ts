@@ -62,7 +62,7 @@ export class ManagedWorkspaceClient implements SyncBackend {
       const r = await this.calls.rpc<{ status: string; used_bytes?: number; quota_bytes?: number; max_file_bytes?: number }>("begin_workspace_upload", { p_project_id: this.projectId, p_sha256: hash, p_size: size });
       if (r.status === "exists" || r.status === "upload") return r.status;
       if (r.status === "too_large") throw new RemoteWorkspaceError("quota", `A file may be at most ${mb(Number(r.max_file_bytes ?? 0))}.`);
-      if (r.status === "cloud_full") throw new RemoteWorkspaceError("quota", "0rqestra Cloud has no room left for more files right now. Nothing was lost; try again later or remove files.");
+      if (r.status === "cloud_full") throw new RemoteWorkspaceError("quota", "Orqestra Cloud has no room left for more files right now. Nothing was lost; try again later or remove files.");
       if (r.status === "full") {
         if (attempt === 0 && (await this.cleanup(size)).removed > 0) continue;
         throw new RemoteWorkspaceError("quota", `The workspace is full (${mb(Number(r.used_bytes ?? 0))} of ${mb(Number(r.quota_bytes ?? 0))}). Old versions were already removed; remove files or ask the owner for more space.`);

@@ -1,9 +1,11 @@
-// The Manager's plan, and the team working on it, as cards in the chat.
+// Compact in-chat controls for plans and runs; operational details are shown only on request.
 import React, { useEffect, useState } from 'react';
 import { ActivityLog, Working } from './Activity.jsx';
 import { runFacts } from './reply-facts.mjs';
 import { ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
-import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, workingNow } from './live-chat.mjs';
+// The notice under a run that did not fully finish: what is done, unverified or open, written by code (never the model's claim).
+import { githubLine, runEndMessage } from './calm-run.mjs';
+import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
 import { Markdown } from './Markdown.jsx';
 
@@ -33,49 +35,84 @@ function Coordination({ coordination, onRecheck, onReplan }) {
   if (coordination.checking && !coordination.result) return <div className="plan-coord" role="status">Checking your team's planned and active work…</div>;
   const r = coordination.result;
   if (!r || r.kind === 'solo') return null;
-  const recheck = onRecheck && <button type="button" className="shell-button" disabled={coordination.checking} onClick={onRecheck}>{coordination.checking ? 'Checking…' : 'Check again'}</button>;
+  // Checking again happens by itself (on every change in the team's register and every 30 s while waiting); the
+  // button is only a quiet way to do it now.
+  const recheck = onRecheck && <button type="button" className="show-more" disabled={coordination.checking} onClick={onRecheck}>{coordination.checking ? 'Checking…' : 'Check now'}</button>;
   if (r.kind === 'clear') return <div className="plan-coord plan-coord-clear" role="status">No overlap with your team's planned or active work.</div>;
   if (r.kind === 'unavailable' || r.kind === 'not_allowed') return <div className="plan-coord plan-coord-warn" role="status"><p>{r.message}</p>{r.kind === 'unavailable' && <div className="plan-coord-actions">{recheck}</div>}</div>;
   const theirs = (xs) => [...new Set(xs.map((o) => o.theirs.replace(/^(folder|product):/, '')))].join(', ');
   return (
     <div className={`plan-coord ${r.kind === 'blocked' ? 'plan-coord-blocked' : 'plan-coord-warn'}`} role="alert">
-      <strong>{r.kind === 'blocked' ? 'Waits for a teammate' : 'Possible overlap — review before you start'}</strong>
+      <strong>{r.kind === 'blocked' ? `Waits for ${[...new Set((r.blocking || []).map((b) => b.name).filter(Boolean))].join(' and ') || 'a teammate'} · starts by itself when the files are free` : 'Shares an area with your team · each file is reserved when it starts, so nobody writes the same file'}</strong>
       <ul>
         {(r.blocking || []).map((b, i) => <li key={`b-${i}`}><span className="plan-coord-kind">Reserved</span> {theirs(b.overlaps)} · <strong>{b.name}</strong>, “{b.task || 'a team run'}”{b.branch ? ` on ${b.branch}` : ''}{b.tasks?.length ? <small> Needed by {b.tasks.map((t) => `“${t.title}”`).join(', ')}</small> : null}</li>)}
         {(r.warnings || []).map((w, i) => <li key={`w-${i}`}><span className="plan-coord-kind">{w.kind === 'file' ? 'Same file' : 'Same area'}</span> {theirs(w.overlaps)} · <strong>{w.other.yours ? 'you' : w.other.name}</strong>, “{w.other.title || 'a task'}” ({w.other.status === 'active' ? 'working' : w.other.status})<small> Your task “{w.taskTitle}”</small></li>)}
       </ul>
-      <p className="plan-coord-advice">{r.kind === 'blocked' ? 'Start when the files are free (Check again), or ask the Manager to plan around them.' : 'Split the work with the Manager, or review it and start anyway.'}</p>
+      <p className="plan-coord-advice">{r.kind === 'blocked' ? 'Tasks that do not need these files start now. You do not need to ask your teammate or attach anything: their files are in the shared workspace.' : 'With Start automatically on, it starts now.'}</p>
       <div className="plan-coord-actions">{recheck}{onReplan && <button type="button" className="shell-button" onClick={onReplan}>{r.kind === 'blocked' ? 'Ask the Manager to plan around them' : 'Ask the Manager to split the work'}</button>}</div>
     </div>
   );
 }
 
-export function PlanCard({ plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan }) {
+// A part of a started plan that waits for a teammate's files (App.jsx, splitForCoordination): what waits, for whom, and
+// that it starts by itself.
+function Queued({ queued }) {
+  if (!queued?.plan?.tasks?.length) return null;
+  const n = queued.plan.tasks.length;
+  const who = (queued.waitingFor || []).join(' and ') || 'a teammate';
+  if (queued.started) return <div className="plan-coord plan-coord-clear" role="status">The {n === 1 ? 'task' : `${n} tasks`} that waited for {who} started when the files were free.</div>;
+  if ((queued.tries || 0) >= 3) return <div className="plan-coord plan-coord-warn" role="status">{n === 1 ? 'One task' : `${n} tasks`} waiting for {who} could not start. Ask the Manager to plan them again.</div>;
+  return (
+    <div className="plan-coord plan-coord-warn" role="status">
+      <strong>{n === 1 ? '1 task waits' : `${n} tasks wait`} for {who}</strong>
+      <p className="plan-coord-advice">{queued.plan.tasks.map((t) => t.title).join(', ')}. {n === 1 ? 'It starts' : 'They start'} by itself when the files are free and this run is done.</p>
+    </div>
+  );
+}
+
+export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan, kept = [], queued = null }) {
   // Roles the app cannot create (only the plan's team roles are made automatically) and no agent has.
   const missing = [...new Set(assignments.filter((t) => !t.agent && !TEAM_ROLES.includes(t.role)).map((t) => t.role))];
+  const [routing, setRouting] = useState([]);
+  const key = JSON.stringify(preview);
+  useEffect(() => {
+    if (startedRunId || !window.orqestra?.team?.preview) return;
+    let active = true;
+    setRouting(null);
+    window.orqestra.team.preview(preview).then(rows => { if (active) setRouting(rows); })
+      .catch(e => { if (active) setRouting([{problem: e.message}]); });
+    return () => { active = false; };
+  }, [key, startedRunId, busy]);
   const [details, setDetails] = useState(false);
   const inTeam = (name) => (plan.team || []).some((m) => m.name.toLowerCase() === String(name).toLowerCase());
   const who = (t) => (t.planned && inTeam(t.planned) ? t.planned : t.agent?.name || t.planned || (plan.team || []).find((m) => m.role === t.role)?.name || t.role);
   const coord = coordination?.result?.kind;
   return (
-    <div className="plan-card" role="group" aria-label="Plan">
-      <div className="plan-head"><span className="plan-eyebrow">{plannedBy ? `Plan by ${plannedBy}` : 'Plan'}</span><strong>{plan.goal}</strong></div>
+    <div className="plan-card chat-work-inline" role="group" aria-label="Plan">
+      {!startedRunId && <div className="plan-head"><strong>{plan.goal}</strong></div>}
+      {(!startedRunId || details) && <div className="chat-work-details">
+      {plannedBy && <small className="plan-agent">Plan by {plannedBy}</small>}
+      {startedRunId && <p className="plan-agent">{plan.goal}</p>}
       <ol className="plan-tasks">
         {assignments.map((t) => (
           <li key={t.id} className="plan-task">
-            <div className="plan-task-main"><strong>{t.title}</strong><span className="plan-agent">{who(t)}</span></div>
+            <div className="plan-task-main"><strong>{t.title}</strong><span className="plan-agent">{routing?.find(r => r.id === t.id)?.assigned || who(t)}</span></div>
+            {routing?.find(r => r.id === t.id)?.routes?.map(line => <div key={line} className="plan-task-goal">{line}</div>)}
             {details && <div className="plan-task-goal">{t.goal}</div>}
           </li>
         ))}
       </ol>
-      {!startedRunId && <Coordination coordination={coordination} onRecheck={onRecheck} onReplan={onReplan}/>}
+      {kept.length > 0 && <p className="plan-kept" role="note">Kept from the earlier run, so nothing is left out: {kept.join(', ')}.</p>}
+      </div>}
+      {!startedRunId && (coord !== 'clear' && coord !== 'solo' || details) && <Coordination coordination={coordination} onRecheck={onRecheck} onReplan={onReplan}/>}
+      {startedRunId && <Queued queued={queued}/>}
+      {!startedRunId && routing?.filter(r => r.problem).map(r => <p role="alert" key={r.id || 'problem'}>{r.problem}</p>)}
       <div className="plan-actions">
-        <button type="button" className="show-more" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? 'Less' : 'Details'}</button>
+        <button type="button" className="show-more" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? 'Hide plan' : 'Plan'}</button>
         {onAutoStart && !startedRunId && <label className="plan-auto" title="Plans in this project start as soon as they are made"><input type="checkbox" checked={autoStart} onChange={(e) => onAutoStart(e.target.checked)}/> Start automatically</label>}
-        {missing.length > 0 && <button type="button" className="shell-button" onClick={onTree}>Set up {missing.join(', ')}</button>}
-        {startedRunId
-          ? <span className="plan-started">Started</span>
-          : <button type="button" className="shell-button primary" disabled={busy || missing.length > 0 || coord === 'blocked'} onClick={onStart}>{coord === 'blocked' ? 'Waiting for files' : coord === 'warn' ? 'Start anyway' : 'Start'}</button>}
+        {!startedRunId && <label className="plan-auto" style={{marginRight:0,marginLeft:'auto'}}><input type="checkbox" checked={codexOnly} onChange={e => onCodexOnly(e.target.checked)}/> Codex only</label>}
+        {!startedRunId && missing.length > 0 && <button type="button" className="shell-button" onClick={onTree}>Set up {missing.join(', ')}</button>}
+        {!startedRunId && <button type="button" className="shell-button primary" disabled={busy || !routing || routing.some(r => r.problem) || missing.length > 0 || coord === 'blocked'} onClick={onStart}>{coord === 'blocked' ? 'Waiting for files' : coord === 'warn' ? 'Start anyway' : 'Start'}</button>}
       </div>
     </div>
   );
@@ -176,6 +213,17 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
   const [pending, setPending] = useState(false);
   const shown = check?.reason || reason;
   const kind = shown.kind;
+  const [choices, setChoices] = useState(null);
+  const request = JSON.stringify(recovery?.routeRequest);
+  useEffect(() => {
+    if (kind !== 'usage_limit' || !request || !window.orqestra?.team?.suggestions) return;
+    let active = true;
+    setChoices([]);
+    window.orqestra.team.suggestions({...JSON.parse(request),taskId:task.id})
+      .then(rows => { if (active) setChoices(rows); }).catch(() => {});
+    return () => { active = false; };
+  }, [kind, request, task.id, run.status]);
+  const suggestions = choices ?? shown.suggestions;
   // A signed-out tool: check it again now, so "ready" is never based on an earlier status.
   useEffect(() => { if (kind === 'signed_out') recovery?.onRecheck?.(); }, [kind]);
   const providerReady = shown.provider ? recovery?.providerReady?.(shown.provider) : true;
@@ -199,9 +247,14 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
   const computerNeed = (shown.needs || []).some((n) => /computer access|read access|granted folder|approved check/i.test(n)) || /computer access|read access/i.test(shown.detail || '');
   return (
     <div className={`task-recovery reason-${kind}`} role="group" aria-label={`What happened to ${task.title}`}>
-      <p className="recovery-title">{check?.reason && check.reason !== reason ? <strong>Not retried: </strong> : null}{shown.title}</p>
+      {kind !== 'usage_limit' && <p className="recovery-title">{check?.reason && check.reason !== reason ? <strong>Not retried: </strong> : null}{shown.title}</p>}
       {kind === 'signed_out' && <p className="recovery-line">{providerReady ? `${tool} is ready now. Retry to continue.` : `Sign in to ${tool}, then come back here.`}</p>}
-      {kind === 'usage_limit' && <p className="recovery-line">{[resetText(shown.resetsAt), shown.backup ? `${shown.backup.name} (${TOOL_NAME[shown.backup.tool] || shown.backup.tool}) continues from the last checkpoint; finished work is kept.` : 'Finished work is kept. Retry when the limit has reset, or set backup agents in this agent’s settings.'].filter(Boolean).join(' ')}</p>}
+      {kind === 'usage_limit' && <div className="recovery-line">
+        <strong>{tool} · Out of usage</strong> {resetText(shown.resetsAt)}
+        <p>Switch this task to an available agent to continue. Finished work is kept.</p>
+        {suggestions?.length ? <><strong>Switch agent</strong>{suggestions.map(s => <div key={s.id}><button className="shell-button" disabled={!canRetry} onClick={() => retry({switchTo:s.id})}>{s.label}</button></div>)}</> :
+          <p>No eligible replacement. Connect an agent with the required permissions and available usage under this run’s provider settings.</p>}
+      </div>}
       {kind === 'needs_context' && shown.needs?.length > 0 && <div className="recovery-needs"><span>What is needed from you or the Manager:</span><ul>{shown.needs.map((n) => <li key={n}>{n}</li>)}</ul></div>}
       {kind === 'dependency' && <p className="recovery-line">Nothing to do here: it runs once {shown.after?.length ? shown.after.map((id) => `“${run.tasks.find((x) => x.id === id)?.title || id}”`).join(', ') : 'the tasks before it'} pass{shown.after?.length === 1 ? 'es' : ''}.</p>}
       {open === 'conflict' && kind === 'reservation' && <div className="recovery-panel">
@@ -218,14 +271,13 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
       <div className="recovery-actions">
         {kind === 'signed_out' && !providerReady && recovery?.onSignIn && button(`Sign in to ${tool}`, () => recovery.onSignIn(shown.provider), true)}
         {kind === 'signed_out' && recovery?.onRecheck && button('Check again', () => recovery.onRecheck())}
-        {kind === 'usage_limit' && shown.backup && recovery?.onRetry && button(pending ? 'Switching…' : `Switch to ${shown.backup.name}`, () => retry({ switchTo: shown.backup.id }), true, !canRetry)}
         {kind === 'usage_limit' && recovery?.onSignIn && button('See usage', () => recovery.onSignIn(shown.provider))}
         {['agent_missing', 'model_unavailable'].includes(kind) && recovery?.onConfigure && button(shown.agentId ? `Configure ${shown.agentName || nameOf?.(shown.agentId) || 'agent'}` : 'Configure agent', () => recovery.onConfigure(shown.agentId || null, shown.role || task.role), true)}
         {kind === 'reservation' && button(open === 'conflict' ? 'Hide conflict' : 'View conflict', () => setOpen(open === 'conflict' ? null : 'conflict'), true)}
         {kind === 'review_rejected' && button(open === 'findings' ? 'Hide findings' : 'See findings', () => setOpen(open === 'findings' ? null : 'findings'), true)}
         {kind === 'needs_context' && recovery?.onTellManager && button('Answer the Manager', () => recovery.onTellManager(`For the task “${task.title}”: ${(shown.needs || []).join(' ')}\n\nHere is what you need: `), true)}
         {kind === 'needs_context' && computerNeed && recovery?.onAccess && button('Open Computer access', () => recovery.onAccess())}
-        {kind !== 'dependency' && recovery?.onRetry && button(retryLabel, retry, false, !canRetry)}
+        {kind !== 'dependency' && recovery?.onRetry && button(kind === "usage_limit" ? "Retry after reset" : retryLabel, retry, false, !canRetry)}
         {['unknown', 'reservation', 'needs_context', 'limit'].includes(kind) && onReplan && button(kind === 'unknown' ? 'Ask the Manager to fix it' : 'Ask the Manager to change the plan', onReplan)}
       </div>
       {(shown.detail || check?.error) && <details className="recovery-details"><summary>Technical details</summary><pre>{[shown.detail, shown.agentName ? `Agent: ${shown.agentName}` : '', shown.model ? `Model: ${shown.model}` : '', shown.provider ? `Tool: ${tool}` : ''].filter(Boolean).join('\n')}</pre></details>}
@@ -235,19 +287,32 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
 
 // `changes` is { pending, current } for this run (main/access): files it delivered that wait to be
 // applied, and how many of them this run's review could still apply.
-export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPreview, onUndo, onReview, onDetails, changes, recovery, toolOf = () => null }) {
+export function TeamRunCard({ run, nameOf, onStop, onPause, onGithubApprove, onOpenLink, onOpenFolder, onReplan, onPreview, onUndo, onReview, onDetails, changes, recovery, toolOf = () => null }) {
   const running = run.status === 'running';
-  const now = workingNow(run, toolOf);
+  const attention = runNeedsAttention(run);
   return (
-    <div className={`team-card team-${run.status}`} role="status" aria-live="polite">
-      <div className="team-head">
-        {running
-          ? <Working label={run.direct ? `${run.direct.name} is working` : RUN_LABEL.running} since={run.startedAt} className="team-working" />
-          : <><span className="team-dot"/><strong>{RUN_LABEL[run.status] || run.status}</strong>{run.startedAt && run.endedAt ? <span className="team-took">in {elapsed(run.endedAt - run.startedAt)}</span> : null}</>}
-        <span className="team-goal">{run.goal}</span>
-      </div>
+    <div className={`team-card team-${run.status} chat-work-inline`} role="group" aria-label="Team work">
       {running && run.coordination && <p className="plan-coord plan-coord-warn" role="status">{run.coordination.message}</p>}
       {run.direct && <DirectReply run={run} nameOf={nameOf} />}
+      {attention && <p className="chat-work-notice" role="status">{runEndMessage(run)?.text || (run.status === 'failed' ? 'Work did not finish.' : run.status === 'stopped' ? 'Work stopped.' : 'Some work needs attention.')}</p>}
+      <GithubLine run={run} onApprove={onGithubApprove} onOpenLink={onOpenLink}/>
+      <div className="chat-work-toolbar">
+      {running && <Working label={run.paused ? 'Paused' : 'Working'} since={run.startedAt} className="team-working" />}
+      <div className="team-foot">
+        <span className="team-actions">
+          {running && onPause && <button type="button" className="shell-button" onClick={() => onPause(!run.paused)}>{run.paused ? 'Resume' : 'Pause'}</button>}
+          {running && <button type="button" className="shell-button" onClick={onStop}>Stop</button>}
+          {run.status === 'failed' && onReplan && <button type="button" className="shell-button" onClick={onReplan}>Ask the Manager to fix it</button>}
+          {onUndo && !running && !run.undone ? <button type="button" className="shell-button" title="Put the files back as they were before this run" onClick={onUndo}>Undo</button> : null}
+          {onReview && !running && changes?.pending > 0 ? <button type="button" className="shell-button" onClick={onReview}>Review changes</button> : null}
+          {onPreview ? <button type="button" className="shell-button" onClick={onPreview}>Open preview</button> : null}
+          {!onPreview && (run.files.length > 0 || run.tasks.some((t) => t.files.length)) ? <button type="button" className="shell-button" onClick={onOpenFolder}>Open folder</button> : null}
+        </span>
+      </div>
+      <details className="chat-work-disclosure">
+        <summary>Details</summary>
+        <div className="chat-work-details">
+          <div className="team-head"><strong>{RUN_LABEL[run.status] || run.status}</strong>{!running && run.startedAt && run.endedAt ? <span className="team-took">in {elapsed(run.endedAt - run.startedAt)}</span> : null}<span className="team-goal">{run.goal}</span></div>
       <ul className="team-tasks">
         {run.tasks.map((t) => (
           <li key={t.id} className={`team-task task-${t.status}`}>
@@ -280,20 +345,21 @@ export function TeamRunCard({ run, nameOf, onStop, onOpenFolder, onReplan, onPre
       <div className="run-more"><More label="Activity"><ActivityLog run={run} nameOf={nameOf} /><UsageDetails run={run}/></More>{onDetails && !run.direct && <RunDetails load={onDetails} nameOf={nameOf} />}</div>
 
       {!running && changes?.current > 0 && <p className="team-pending">Changes are ready to apply to your folder.</p>}
-      {run.undone && <p className="team-undone">Changes undone.</p>}
-      <div className="team-foot">
-        <span>{running ? `${run.tasks.filter((t) => t.status === 'done' || t.status === 'unverified').length} of ${run.tasks.length} done${now.tools > 1 ? ` · ${now.tools} AIs working at the same time` : ''}` : ''}</span>
-        <span className="team-actions">
-          {running && <button type="button" className="shell-button" onClick={onStop}>Stop</button>}
-          {run.status === 'failed' && onReplan && <button type="button" className="shell-button primary" onClick={onReplan}>Ask the Manager to fix it</button>}
-          {onUndo && !running && !run.undone ? <button type="button" className="shell-button" title="Put the files back as they were before this run" onClick={onUndo}>Undo</button> : null}
-          {onReview && !running && changes?.pending > 0 ? <button type="button" className="shell-button primary" onClick={onReview}>Review changes</button> : null}
-          {onPreview ? <button type="button" className="shell-button primary" onClick={onPreview}>Open preview</button> : null}
-          {!onPreview && (run.files.length > 0 || run.tasks.some((t) => t.files.length)) ? <button type="button" className="shell-button" onClick={onOpenFolder}>Open folder</button> : null}
-        </span>
+        </div>
+      </details>
       </div>
+      {run.undone && <p className="chat-work-notice" role="status">Changes undone.</p>}
     </div>
   );
+}
+
+// Where the run's work went on GitHub (main/github/broker.ts), and the one question level 1 asks.
+function GithubLine({ run, onApprove, onOpenLink }) {
+  const github = githubLine(run);
+  if (!github) return null;
+  return <p className="run-github">{github.text}
+    {github.ask && onApprove && <button type="button" className="run-github-yes" onClick={onApprove}>Push and open pull request</button>}
+    {github.url && onOpenLink && <button type="button" className="run-line-link" onClick={() => onOpenLink(github.url)}>Open pull request</button>}</p>;
 }
 
 // A request the user gave one agent directly: who answered, and what it said (files as one line each).
@@ -309,19 +375,18 @@ function DirectReply({ run }) {
 export function PlannerCard({ planning, brief, onStop, onRetry }) {
   if (planning?.status === 'failed') {
     return (
-      <div className="plan-card planner-card" role="alert">
-        <div className="plan-head"><span className="plan-eyebrow">PLANNER</span><strong>No plan this time</strong><small className="plan-summary">{planning.error}</small></div>
-        <div className="plan-actions"><button type="button" className="shell-button primary" onClick={onRetry}>Ask the Planner again</button></div>
+      <div className="plan-card planner-card chat-work-inline" role="alert">
+        <p className="chat-work-notice">{planning.error || 'Could not create a plan.'}</p>
+        <div className="plan-actions"><button type="button" className="shell-button" onClick={onRetry}>Ask the Planner again</button></div>
       </div>
     );
   }
   return (
-    <div className="plan-card planner-card" role="status" aria-live="polite">
-      <div className="plan-head">
-        <Working label={planning?.plannerName ? `${planning.plannerName} is planning` : 'Waiting for the Planner'} since={planning?.startedAt} className="plan-working" />
-        <strong>{brief.length > 220 ? `${brief.slice(0, 220)}…` : brief}</strong>
+    <div className="plan-card planner-card chat-work-inline" role="group" aria-label="Planning">
+      <div className="chat-work-toolbar">
+        <Working label={planning?.plannerName ? 'Planning' : 'Waiting to plan'} since={planning?.startedAt} className="plan-working" />
+        <div className="plan-actions">{planning?.status === 'running' && <button type="button" className="shell-button" onClick={onStop}>Stop</button>}</div>
       </div>
-      <div className="plan-actions">{planning?.status === 'running' && <button type="button" className="shell-button" onClick={onStop}>Stop</button>}</div>
     </div>
   );
 }

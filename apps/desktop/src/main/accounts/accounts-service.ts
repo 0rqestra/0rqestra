@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import type { ChildProcess } from "node:child_process";
 import { adapterOf, PROVIDER_IDS, TOOL_DISPLAY, type AdapterSet, type ChatEvent, type FailureReason, type ProviderId, type ProviderStatus } from "../providers/types";
+import { isAuthProblem } from "../providers/auth-failure";
 import { officialCommands, type CommandKind, type OfficialCommands } from "./commands";
 
 // AI accounts: takes each provider tool from "not installed" to a working chat, using only the
@@ -53,7 +54,7 @@ export interface AccountView extends ProviderStatus {
 
 export const LABELS: Record<ProviderId, string> = { claude: "Claude via Claude Code", codex: "ChatGPT via Codex", gemini: "Gemini via Antigravity CLI", copilot: "GitHub Copilot via Copilot CLI", kimi: "Kimi via Kimi Code CLI" };
 
-export const TEST_PROMPT = "Reply with one short sentence that confirms this connection test from 0rqestra works.";
+export const TEST_PROMPT = "Reply with one short sentence that confirms this connection test from Orqestra works.";
 export const MAX_LOG_LINES = 14;
 export const POLL_MS = 3000;
 export const SIGN_IN_WAIT_MS = 10 * 60_000;
@@ -72,12 +73,12 @@ export function setupState(status: ProviderStatus, lastTest: TestResult | null):
 
 // What to tell the user when the official installer fails. Matches the installer's own messages.
 export function installAdvice(output: string, code: number | null, timedOut = false): string {
-  if (timedOut) return "The installer took longer than 10 minutes and was stopped. Check your internet connection, then try again, or run the command in a terminal.";
+  if (timedOut) return "The installer took longer than 10 minutes and was stopped. Check your internet connection, then try again.";
   if (/could not be resolved|no such host|unable to connect|could not resolve|timed out|connection (was )?(closed|reset|refused)|ssl|tls|network/i.test(output)) {
-    return "The download did not work. Check your internet connection (and proxy or firewall), then try again.";
+    return "The download did not work. Check your internet connection (and any firewall at school or work), then try again.";
   }
   if (/execution polic|is disabled on this system|not digitally signed/i.test(output)) {
-    return "PowerShell blocked the installer script. Choose Open in terminal and run the command there, or copy it into PowerShell yourself.";
+    return "PowerShell blocked the installer script. Choose \"Install in a window\" and run the command there, or copy it into PowerShell yourself.";
   }
   if (/being used by another process|access (to the path .* )?is denied|access denied|eperm|ebusy|permission denied/i.test(output)) {
     return "Windows refused to write the files. Close any open Claude Code, Codex or Antigravity windows, then try again.";
@@ -85,7 +86,7 @@ export function installAdvice(output: string, code: number | null, timedOut = fa
   if (/unsupported|not supported|requires windows|architecture/i.test(output)) {
     return "The installer says this computer is not supported. See the provider's system requirements.";
   }
-  return `The installer stopped${code === null ? "" : ` with exit code ${code}`}. Choose Open in terminal to run the official command yourself and see its full message.`;
+  return `The installer stopped${code === null ? "" : ` with exit code ${code}`}. Choose "Install in a window" to run the official installer yourself and see its full message.`;
 }
 
 export function signInHint(provider: ProviderId): string {
@@ -329,8 +330,8 @@ export class AccountsService {
       if (spawnError) return this.end(provider, { message: `The installer could not start: ${spawnError}`, advice: installAdvice(spawnError, code) });
       if (code === 0) {
         return this.end(provider, {
-          message: `The installer finished, but 0rqestra cannot find ${status.name} yet.`,
-          advice: "Choose Check again in a moment. If it still is not found, open a new terminal and run the version command shown below.",
+          message: `The installer finished, but Orqestra cannot find ${status.name} yet.`,
+          advice: "Choose \"Check again\" in a moment. If it still is not found, restart Orqestra, then check again.",
         });
       }
       const last = output.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(-1)[0] ?? "";
@@ -379,8 +380,8 @@ export class AccountsService {
     // An old mark must not count for this sign-in.
     if (marker) try { fs.rmSync(marker, { force: true }); } catch { /* checked again below */ }
     const opened = open !== null && open(kind === "install"
-      ? { title: `0rqestra: install ${name}`, intro: [`This window runs the official ${name} installer from ${{ claude: "Anthropic", gemini: "Google", codex: "OpenAI", copilot: "GitHub (Microsoft)", kimi: "Moonshot AI" }[provider]}:`], command: commands.terminalInstall, confirm: true }
-      : { title: `0rqestra: sign in to ${name}`, intro: [`This window runs ${name}'s own sign-in. 0rqestra never sees your password or tokens.`, signInHint(provider)], command: commands.terminalSignIn, confirm: false, ...(marker ? { doneFile: marker } : {}) });
+      ? { title: `Orqestra: install ${name}`, intro: [`This window runs the official ${name} installer from ${{ claude: "Anthropic", gemini: "Google", codex: "OpenAI", copilot: "GitHub (Microsoft)", kimi: "Moonshot AI" }[provider]}:`], command: commands.terminalInstall, confirm: true }
+      : { title: `Orqestra: sign in to ${name}`, intro: [`This window runs ${name}'s own sign-in. Orqestra never sees your password or tokens.`, signInHint(provider)], command: commands.terminalSignIn, confirm: false, ...(marker ? { doneFile: marker } : {}) });
     if (kind === "install") {
       this.watch(provider, "waiting_install", INSTALL_WAIT_MS, (s) => s.installed, {
         message: `${name} was not found after 15 minutes.`, advice: "If the installer finished, choose Check again. Otherwise run the command again.",
@@ -392,7 +393,7 @@ export class AccountsService {
     }
     // Waiting goes on: the user can run the copied command, and the card still notices the result.
     if (!opened) {
-      entry.error = { message: "0rqestra could not open a terminal window here.", advice: "Copy the command below and run it in a terminal yourself. This card checks again by itself." };
+      entry.error = { message: "Orqestra could not open a terminal window here.", advice: "Copy the command below and run it in a terminal yourself. This card checks again by itself." };
       this.publish();
     }
     return opened;
@@ -577,6 +578,8 @@ export class AccountsService {
     } finally {
       timer.cancel();
     }
+    // A refusal that reads like an expired sign-in is one, whatever the tool called it.
+    if (last?.type === "failed" && (last.reason === "provider_error" || last.reason === "crashed") && isAuthProblem(last.message)) last = { ...last, reason: "not_signed_in" };
     const result: TestResult = last?.type === "completed"
       ? { ok: true, at: this.now(), text: last.text.trim().slice(0, 500), model, message: null, reason: null }
       : last?.type === "failed"
@@ -587,7 +590,8 @@ export class AccountsService {
       // A sign-in problem found by the test is shown from the tool's own status.
       if (!result.ok && (result.reason === "not_signed_in" || result.reason === "not_subscription" || result.reason === "not_installed")) {
         await this.check(provider);
-        entry.lastTest = null;
+        // The tool may still say it is signed in while the company refuses it (an expired session): keep the failure, so the card says so.
+        if (!(result.reason === "not_signed_in" && entry.status.signedIn && entry.status.subscription)) entry.lastTest = null;
       }
       this.deps.invalidate();
       this.end(provider);

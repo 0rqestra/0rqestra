@@ -1,0 +1,25 @@
+[Unit]
+Description=Orqestra Cloud worker
+After=network-online.target docker.service orqestra-net.service
+Wants=network-online.target
+Requires=docker.service orqestra-net.service
+
+[Service]
+# Root: the run firewall (iptables) and a disk of its own per run (loop mounts) need it, and so does Docker.
+ExecStart=/usr/local/bin/node /opt/orqestra-worker/current/worker.cjs
+EnvironmentFile=/etc/orqestra/worker.env
+Restart=on-failure
+RestartSec=10
+# On stop the worker finishes the step in progress; a run that is cut off is resumed by a worker from its journal.
+KillSignal=SIGTERM
+TimeoutStopSec=15min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectControlGroups=no
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

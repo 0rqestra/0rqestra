@@ -114,6 +114,18 @@ interface RunState {
 }
 
 const KEEP_FINISHED_MS = 30 * 60_000;
+// What teammates see of a chat reply: never its text (see onChatEvent).
+export const CHAT_TITLE = "Working with Orqestra";
+export const PLAN_TITLE = "Writing a plan";
+
+// The chat events onChatEvent reads (main/chat-service.ts); everything else in them is ignored.
+export interface ChatWorkEvent {
+  type: string;
+  model?: unknown;
+  provider?: unknown;
+  activity?: unknown;
+  agent?: { id?: unknown; status?: unknown; kind?: unknown; model?: unknown; provider?: unknown } | null;
+}
 const MAX_OUTBOX = 50;
 const FLUSH_MS = 150;
 
@@ -229,6 +241,69 @@ export class LiveWorkPublisher {
       this.activity(run, { action, runId: run.runId, title: run.title }, stableId(run.userId, run.runId, action, this.finishCount(run.runId)));
       this.schedule();
     }
+  }
+
+  // A chat reply in a linked project (the Manager chat, a plan being written, or agents working directly), as
+  // content-free status: teammates see that this person works with Orqestra, which models and how many agents,
+  // never the request, the answer, an agent's task text or why something failed (the private Manager chat stays
+  // private, docs/e2e-two-user-plan.md). One status per agent; several events in a moment become one (flush).
+  onChatEvent(localProjectId: string, requestId: string, event: ChatWorkEvent): void {
+    if (!event || typeof event.type !== "string" || typeof requestId !== "string" || !requestId) return;
+    const runId = `chat-${crypto.createHash("sha256").update(requestId).digest("hex").slice(0, 24)}`;
+    let run = this.runs.get(runId);
+    const finished = event.type === "completed" || event.type === "failed" || event.type === "cancelled";
+    if (!run) {
+      if (finished) return;
+      const link = this.deps.linkFor(localProjectId);
+      if (!link) return;
+      run = { projectId: link.sharedProjectId, userId: link.userId, runId, title: CHAT_TITLE, tasks: new Map(), agentNames: new Map(), finishedAt: null };
+      this.runs.set(runId, run);
+      run.tasks.set("reply", { title: CHAT_TITLE, summary: "", role: "Manager", agentId: "manager", agentName: "Orqestra", status: "working", attempt: 1, rev: this.rev(), sent: -1 });
+      this.dirty.add(`${runId}\u0000reply`);
+    }
+    const reply = run.tasks.get("reply")!;
+    const touch = (taskId: string, t: TaskInfo) => {
+      t.rev = this.rev();
+      this.dirty.add(`${runId}\u0000${taskId}`);
+    };
+    if (event.type === "working" || event.type === "routed" || event.type === "started") {
+      const model = typeof event.model === "string" && event.model && event.model !== "auto" ? line(event.model, 120) : reply.model;
+      const provider = typeof event.provider === "string" && isProviderId(event.provider) ? event.provider : reply.provider;
+      const title = event.type === "working" && event.activity === "planning" ? PLAN_TITLE : reply.title;
+      if (model !== reply.model || provider !== reply.provider || title !== reply.title) {
+        reply.model = model;
+        reply.provider = provider;
+        reply.title = title;
+        touch("reply", reply);
+      }
+    } else if (event.type === "agent" && event.agent && typeof event.agent.id === "string") {
+      const a = event.agent;
+      const taskId = `a-${crypto.createHash("sha256").update(String(a.id)).digest("hex").slice(0, 16)}`;
+      const status: TaskStatus | null = a.status === "working" ? "working" : a.status === "reviewing" ? "reviewing" : a.status === "done" ? "done" : a.status === "failed" ? "failed" : a.status === "stopped" ? "stopped" : null;
+      if (!status) return;
+      const known = run.tasks.get(taskId);
+      if (!known && run.tasks.size >= 13) return;
+      const role = a.kind === "reviewer" || status === "reviewing" ? "Reviewer" : a.kind === "lead" ? "Lead" : "Agent";
+      const t: TaskInfo = known ?? { title: role === "Reviewer" ? "Reviewing" : "Working directly", summary: "", role, agentId: taskId, agentName: role, status, attempt: 1, rev: 0, sent: -1 };
+      const model = typeof a.model === "string" && a.model ? line(a.model, 120) : t.model;
+      if (known && known.status === status && known.model === model) return;
+      t.status = status;
+      t.model = model;
+      if (typeof a.provider === "string" && isProviderId(a.provider)) t.provider = a.provider;
+      run.tasks.set(taskId, t);
+      touch(taskId, t);
+    } else if (finished) {
+      const status: TaskStatus = event.type === "completed" ? "done" : event.type === "failed" ? "failed" : "stopped";
+      for (const [taskId, t] of run.tasks) {
+        if (!["working", "reviewing", "waiting", "waiting_context"].includes(t.status)) continue;
+        t.status = taskId === "reply" ? status : t.status === "reviewing" || t.status === "working" ? (status === "done" ? "done" : "stopped") : t.status;
+        touch(taskId, t);
+      }
+      run.finishedAt = this.now();
+    } else {
+      return;
+    }
+    this.schedule();
   }
 
   // The project's channel was joined again (reconnect, or the server restarted): send the current

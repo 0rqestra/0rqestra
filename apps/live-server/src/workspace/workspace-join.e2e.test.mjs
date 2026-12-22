@@ -90,7 +90,7 @@ async function friends(a, b, bEmail) {
 
 const shared = (service, name) => service.view().teams.flatMap((t) => t.projects).find((p) => p.name === name);
 
-describe("Managed workspaces (0rqestra Cloud in Supabase Storage), end to end", () => {
+describe("Managed workspaces (Orqestra Cloud in Supabase Storage), end to end", () => {
   it("sets up, joins without an address, shares files, survives reconnecting, warns about the quota, cleans up old versions, and revokes", async () => {
     const supa = new FakeSupabase();
     const annFolder = path.join(tmp, `ann-project-${crypto.randomUUID()}`);
@@ -129,7 +129,7 @@ describe("Managed workspaces (0rqestra Cloud in Supabase Storage), end to end", 
     const { join } = await bob.service.joinProject(invite.id);
     const bobFiles = path.join(bob.dir, "workspaces", "remote", project.id, "files");
     expect(join).toMatchObject({ state: "joined", role: "member", workspace: { kind: "managed", path: bobFiles } });
-    expect(join.message).toMatch(/0rqestra Cloud workspace/);
+    expect(join.message).toMatch(/Orqestra Cloud workspace/);
     expect(read(path.join(bobFiles, "src", "app.js"))).toBe("console.log('hi')\n");
     expect(fs.existsSync(path.join(bobFiles, "node_modules"))).toBe(false);
     expect(bobGrants).toEqual([[`shared-${project.id}`, bobFiles]]);
@@ -239,7 +239,10 @@ describe("Owner-run workspace server, end to end", () => {
     const OWN = `http://127.0.0.1:${port}`;
     const granted = [];
     const ann = computer("own-ann", supa, { grantCheckout: (id, f) => granted.push([id, f]) });
-    const bob = computer("own-bob", supa);
+    // Bob's background sync is off here: an automatic cycle that started before the server restart keeps retrying
+    // (about 3.5 s), and when it gets through after Ann's push it fetches her file before this test's own pull, so
+    // report.downloaded would be empty (seen on macOS in CI). That is correct behaviour, not something to test here.
+    const bob = computer("own-bob", supa, { autoSync: false });
     await register(ann.service, "ann@example.test");
     await register(bob.service, "bob@example.test");
     await friends(ann.service, bob.service, "bob@example.test");

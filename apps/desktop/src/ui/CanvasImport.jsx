@@ -43,7 +43,7 @@ export function CanvasImport({ project, Icon, notify, onClose }) {
       <h2 id="dialog-title">Add from Canvas</h2>
       {!status ? <p className="dialog-description">Looking…</p> : !status.connected ? (
         <form onSubmit={(e) => { e.preventDefault(); void run(async () => { setStatus(await api.connect(base, token)); setToken(''); }); }}>
-          <p className="dialog-description">Connect your school's Canvas once. In Canvas, open <strong>Account → Settings</strong>, choose <strong>+ New access token</strong>, give it a name like “0rqestra”, and paste it here. It is kept encrypted on this computer and only sent to your Canvas.</p>
+          <p className="dialog-description">Connect your school's Canvas once. In Canvas, open <strong>Account → Settings</strong>, choose <strong>+ New access token</strong>, give it a name like “Orqestra”, and paste it here. It is kept encrypted on this computer and only sent to your Canvas.</p>
           <div className="form-fields">
             <label>Canvas address<input value={base} onChange={(e) => setBase(e.target.value)} placeholder="chalmers.instructure.com" required/></label>
             <label>Access token<input type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" required/></label>

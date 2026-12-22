@@ -61,7 +61,7 @@ describe("undo", () => {
     expect(() => new RunSnapshot(ws, "../x", "g")).toThrow(/Invalid run id/);
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "orq-outside-"));
     try {
-      fs.symlinkSync(outside, path.join(ws, "linked"), "dir");
+      fs.symlinkSync(outside, path.join(ws, "linked"), process.platform === "win32" ? "junction" : "dir");
       expect(() => new RunSnapshot(ws, "r9", "g").before(["linked/x.txt"])).toThrow(/link/);
     } finally {
       fs.rmSync(outside, { recursive: true, force: true });

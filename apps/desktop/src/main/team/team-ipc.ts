@@ -1,3 +1,6 @@
+import { sharedLimits } from "../providers/limits-store";
+import { AccessStore } from "../access/access-store";
+import { chooseCheckRunner } from "./project-checks";
 import { splitSharedScope } from "../teams/shared-tasks";
 import type { SharedOrchestration } from "../teams/multiplayer/shared-orchestration";
 import fs from "node:fs";
@@ -10,6 +13,8 @@ import type { Plan } from "./plan";
 import type { IntelligentRouter } from "../intelligent-routing";
 import type { TeamEvent } from "./runner";
 import { TeamService } from "./team-service";
+import { createDockerCli } from "../sandbox/docker-cli";
+import { extraInstallArgs } from "../sandbox/plan";
 
 export type StartGate =
   | { kind: "solo" }
@@ -18,10 +23,16 @@ export type StartGate =
 import { inside } from "./workspace";
 import { workspaceDir } from "../workspace";
 import { safeRelativePath } from "./plan";
-import { findProducts } from "../preview/products";
+import { choosePreviewSource, type Product } from "../preview/products";
 import { rememberPreviewHost } from "../preview/preview-protocol";
 import { CheckpointStore } from "./checkpoint";
 import { ProjectDecisions } from "./communication";
+import { AutonomyStore, GithubBroker, realGitRun } from "../github/broker";
+import { GithubPublisher, linkedRepo } from "../github/publish";
+import { GithubClient, realGhRun } from "../github/github";
+import { setGithubShare } from "../teams/teams-ipc";
+import { workspaces } from "../workspace";
+import { commandSandbox } from "../tool-engine/command-sandbox";
 
 // Electron wiring for team runs: start, stop, and open the project's folder. Requests are accepted
 // only from the app's own window.
@@ -41,6 +52,8 @@ export function registerTeamIpc(
   router?: IntelligentRouter,
   projectDecisions?: ProjectDecisions,
   orchestration?: SharedOrchestration,
+  // The shared app nodes of a project: this computer's products merged with the project's shared list (hosting/shared-products.ts).
+  sharedProducts?: (localProjectId: string, local: Product[]) => Promise<Product[]>,
 ): void {
   const base = () => app.getPath("userData");
   const cwd = () => {
@@ -50,6 +63,51 @@ export function registerTeamIpc(
   };
   // Team runs and direct requests write to the project's staging folder (workspace/resolver.ts, "team-run").
   const service = new TeamService(adapters, (projectId) => workspaceDir(base(), projectId, "team-run"), cwd, observe, teamNow, new CheckpointStore(path.join(base(), "team-checkpoints")), projectDecisions ?? new ProjectDecisions(path.join(base(), "team-decisions")), router, orchestration);
+  // The project's tests run in a locked container after a run's work passes its checks (test-check.ts).
+  const testDocker = createDockerCli();
+  service.useTests({ docker: testDocker, extraInstall: extraInstallArgs(process.env) });
+  // Step 1: agents check their own work: in Docker, else on this computer only when the project turned it on.
+  const accessStore = new AccessStore(base());
+  service.useChecks((projectId) => chooseCheckRunner({ docker: testDocker, localEnabled: () => accessStore.localChecks(projectId), sandbox: commandSandbox }));
+  // GitHub (github/broker.ts): a finished run in a project linked to a repository is committed on a work branch and,
+  // by the project's level (1 by default: ask first), pushed with a pull request. Nothing is merged.
+  const autonomy = new AutonomyStore(path.join(base(), "github-autonomy.json"));
+  const broker = new GithubBroker({ git: realGitRun(), gh: realGhRun(), autonomy, worktrees: path.join(base(), "github-worktrees") });
+  const linkFor = (projectId: string) => {
+    try {
+      const config = workspaces()?.resolver.config(projectId);
+      const link = config ? linkedRepo(config) : null;
+      return link && fs.existsSync(link.path) ? link : null;
+    } catch {
+      return null;
+    }
+  };
+  // Share through GitHub (share/github-transport.ts): a button a person presses, with their own git sign-in. Level 0 closes it; it needs neither level 1 nor 2.
+  const githubClient = new GithubClient(realGhRun());
+  // Not known yet counts as signed in: the real answer is fetched in the background and again whenever Share is opened, and a sign-in problem is said in words then.
+  let signedIn = true;
+  let checkedAt = 0;
+  const check = async () => { if (Date.now() - checkedAt > 60_000) { checkedAt = Date.now(); signedIn = (await githubClient.status().catch(() => null))?.signedIn !== false; } };
+  setGithubShare((projectId) => {
+    const link = linkFor(projectId);
+    if (link) void check();
+    return {
+      link,
+      level: () => autonomy.effective(projectId, link ? `${link.owner}/${link.name}` : ""),
+      signedIn: () => signedIn,
+      refresh: check,
+      git: realGitRun(),
+      worktrees: path.join(base(), "github-share-trees"),
+      stateDir: path.join(base(), "github-share", projectId.replace(/[^A-Za-z0-9_-]/g, "_")),
+    };
+  });
+  const publisher = new GithubPublisher(broker, linkFor, (projectId) => workspaceDir(base(), projectId, "team-run"));
+  // The window's events for a run; a finished run is then offered to GitHub.
+  const forward = (sender: Electron.WebContents, projectId: string, goal: string) => (id: string, teamEvent: TeamEvent | import("../github/publish").GithubEvent) => {
+    const window = getWindow();
+    if (window && !window.isDestroyed() && window.webContents === sender && !sender.isDestroyed()) sender.send("team:event", { runId: id, event: teamEvent });
+    if (teamEvent.type === "run-finished") void publisher.afterRun(projectId, id, goal, teamEvent, (e) => forward(sender, projectId, goal)(id, e)).catch(() => undefined);
+  };
   const guard = (event: IpcMainInvokeEvent) => {
     if (!isTrusted(event)) throw new Error("Rejected IPC from an untrusted sender.");
   };
@@ -81,16 +139,26 @@ export function registerTeamIpc(
     }
     if (decision.kind !== "solo" && decision.kind !== "granted") return { ok: false, reason: decision.kind, message: decision.message, ...(decision.kind === "conflict" && decision.conflicts ? { conflicts: decision.conflicts } : {}) };
     try {
-      const runId = service.launch(prepared, (id, teamEvent) => {
-        const window = getWindow();
-        if (window && !window.isDestroyed() && window.webContents === sender && !sender.isDestroyed()) sender.send("team:event", { runId: id, event: teamEvent });
-      }, decision.kind === "granted" ? decision.guard : undefined);
+      const runId = service.launch(prepared, forward(sender, prepared.projectId, prepared.plan.goal), decision.kind === "granted" ? decision.guard : undefined);
       return { ok: true, runId, plan: prepared.plan };
     } catch (error) {
       if (decision.kind === "granted") await decision.guard.release();
       throw error;
     }
   };
+  ipcMain.handle("team:metered", (event, value: unknown) => {
+    guard(event);
+    if (typeof value === "boolean") sharedLimits.setMetered(value);
+    return sharedLimits.allowMetered;
+  });
+  ipcMain.handle("team:suggestions", (event, payload: unknown) => {
+    guard(event);
+    return service.suggestions(payload);
+  });
+  ipcMain.handle("team:preview", (event, payload: unknown) => {
+    guard(event);
+    return service.preview(service.prepare(payload));
+  });
   ipcMain.handle("team:start", async (event, payload: unknown) => {
     guard(event);
     const localId = (payload as { projectId?: unknown } | null)?.projectId;
@@ -98,7 +166,10 @@ export function registerTeamIpc(
       const context = await orchestration?.load(localId);
       if (context?.status === "offline") throw new Error("Refresh the shared project before starting a new team run.");
     }
-    return launch(event.sender, service.prepare(payload));
+    const prepared = service.prepare(payload);
+    const blocker = service.preview(prepared).find(row => row.problem);
+    if (blocker) throw new Error(blocker.problem);
+    return launch(event.sender, prepared);
   });
   // A request the user gives one agent directly, from its panel in the tree.
   ipcMain.handle("team:direct", async (event, payload: unknown) => {
@@ -124,10 +195,7 @@ export function registerTeamIpc(
         const conflicts = decision.kind === "conflict" ? decision.conflicts ?? [] : [];
         return { ok: false, reason: { kind: decision.kind === "conflict" ? "reservation" : "unknown", title: decision.kind === "conflict" ? `${conflicts.map((c) => c.name).join(", ") || "A teammate"} still holds files this task writes.` : "The retry could not be coordinated with your team.", detail: decision.message, conflicts } };
       }
-      service.launchRetry(prepared, (id, teamEvent) => {
-        const window = getWindow();
-        if (window && !window.isDestroyed() && window.webContents === sender && !sender.isDestroyed()) sender.send("team:event", { runId: id, event: teamEvent });
-      }, decision.kind === "granted" ? decision.guard : undefined);
+      service.launchRetry(prepared, forward(sender, prepared.kept.projectId, prepared.kept.plan.goal), decision.kind === "granted" ? decision.guard : undefined);
       return { ok: true };
     } catch (error) {
       service.cancelRetry(prepared);
@@ -172,15 +240,34 @@ export function registerTeamIpc(
       if (notReady) { service.cancelRetry(prepared); return { status: "waiting", reason: notReady }; }
       const decision = gate ? await gate({ runId: prepared.coordId, localProjectId: prepared.kept.projectId, plan: prepared.scope }) : { kind: "solo" as const };
       if (decision.kind !== "solo" && decision.kind !== "granted") { service.cancelRetry(prepared); return { status: "waiting", reason: { kind: "reservation", title: "The answer was saved; the tasks wait until your team's files are free.", detail: decision.message } }; }
-      service.launchRetry(prepared, (id, teamEvent) => {
-        const window = getWindow();
-        if (window && !window.isDestroyed() && window.webContents === sender && !sender.isDestroyed()) sender.send("team:event", { runId: id, event: teamEvent });
-      }, decision.kind === "granted" ? decision.guard : undefined);
+      service.launchRetry(prepared, forward(sender, prepared.kept.projectId, prepared.kept.plan.goal), decision.kind === "granted" ? decision.guard : undefined);
       return { status: "resumed", ids: prepared.taskIds ?? [prepared.taskId] };
     } catch (error) {
       service.cancelRetry(prepared);
       throw error;
     }
+  });
+  // GitHub: the project's autonomy level, and the person's yes to publish a run at level 1.
+  ipcMain.handle("github:autonomy", (event, projectId: unknown) => {
+    guard(event);
+    if (typeof projectId !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(projectId)) throw new Error("Invalid project id.");
+    const link = linkFor(projectId);
+    const repo = link ? `${link.owner}/${link.name}` : null;
+    return { ...autonomy.get(projectId), repo, effective: repo ? autonomy.effective(projectId, repo) : autonomy.get(projectId).level === 0 ? 0 : 1 };
+  });
+  ipcMain.handle("github:set-autonomy", (event, projectId: unknown, level: unknown, approved: unknown) => {
+    guard(event);
+    if (typeof projectId !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(projectId)) throw new Error("Invalid project id.");
+    const link = linkFor(projectId);
+    if (level === 2 && !link) throw new Error("Link a GitHub repository to the project first.");
+    return autonomy.set(projectId, level, link ? `${link.owner}/${link.name}` : null, approved === true);
+  });
+  ipcMain.handle("github:approve-run", async (event, payload: unknown) => {
+    guard(event);
+    const v = (payload ?? {}) as { runId?: unknown; projectId?: unknown };
+    if (typeof v.runId !== "string" || typeof v.projectId !== "string") throw new Error("Invalid run.");
+    const sender = event.sender;
+    return publisher.approve(v.runId, (e) => forward(sender, v.projectId as string, "")(v.runId as string, e), v.projectId);
   });
   // The team as the window has it now, while a run works (phase 3): queued tasks are checked against it before they start.
   ipcMain.handle("team:agents", (event, payload: unknown) => {
@@ -199,6 +286,10 @@ export function registerTeamIpc(
     guard(event);
     return service.stopPlan(requestId);
   });
+  ipcMain.handle("team:pause", (event, runId: unknown, paused: unknown) => {
+    guard(event);
+    return service.pause(runId, paused);
+  });
   ipcMain.handle("team:stop", (event, runId: unknown) => {
     guard(event);
     if (typeof runId === "string") cancelGate?.(runId);
@@ -209,18 +300,25 @@ export function registerTeamIpc(
     guard(event);
     return service.stopProject(projectId);
   });
-  ipcMain.handle("team:products", (event, projectId: unknown) => {
+  // The staged folder in the app, or the project's own folder when Work directly changed a page there last.
+  const previewSource = (projectId: string) => {
+    let direct: string | null = null;
+    try { direct = workspaceDir(base(), projectId, "direct"); } catch { /* the app's folder only */ }
+    return choosePreviewSource(workspaceDir(base(), projectId, "preview"), direct);
+  };
+  ipcMain.handle("team:products", async (event, projectId: unknown) => {
     guard(event);
     if (typeof projectId !== "string") throw new Error("Invalid project id.");
-    const workspace = workspaceDir(base(), projectId, "preview");
-    return { host: rememberPreviewHost(projectId, workspace), products: findProducts(workspace) };
+    const source = previewSource(projectId);
+    const local = source.products;
+    return { host: rememberPreviewHost(projectId, source.root), from: source.from, products: sharedProducts ? await sharedProducts(projectId, local).catch(() => local) : local };
   });
   // A document product (a Markdown report): its text for the preview, and the same as a Word file.
   const documentFile = (projectId: unknown, rel: unknown) => {
     if (typeof projectId !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(projectId)) throw new Error("Unknown project.");
     const file = safeRelativePath(rel);
     if (!file || !/\.(md|pdf|docx)$/i.test(file)) throw new Error("Not a document in the project.");
-    const root = workspaceDir(base(), projectId, "preview");
+    const root = previewSource(projectId).root;
     const full = inside(root, file);
     const st = fs.statSync(full);
     if (st.size > (/\.md$/i.test(file) ? 3_000_000 : 20_000_000)) throw new Error("The document is too large to show.");

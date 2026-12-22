@@ -1,0 +1,72 @@
+name: Deploy Edge Functions (Commercial)
+
+# Edge Functions for Orqestra Commercial (pcvfhmoedimxzpvsybkh) only, by hand and after approval (docs/automatisering.md).
+# - The token is a SCOPED Supabase access token: only the project Commercial, permissions edge_functions_read and
+#   edge_functions_write, with an expiry. It cannot reach Dev, Tentify or the database, and cannot change secrets.
+# - It lives in the environment supabase-commercial (only main; required reviewer) as SUPABASE_FUNCTIONS_TOKEN.
+# - Before deploying, .github/scripts/supabase-token-scope.sh proves the scope with read-only requests: Commercial must
+#   answer, Dev and Tentify must refuse, a project list (if allowed) must hold Commercial only, and the token must be the
+#   one Philip reviewed (its fingerprint in the variable SUPABASE_TOKEN_REVIEWED). Anything else stops the job.
+# - The project ref is fixed here and checked; nothing from the run's input decides where it goes.
+# - Function secrets (Stripe, preview) are set by Philip in the dashboard, never here.
+
+on:
+  workflow_dispatch:
+    inputs:
+      function:
+        description: Which function
+        type: choice
+        options: [ai-gateway, billing, cloud-preview, hosting-open]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-functions-commercial
+  cancel-in-progress: false
+
+env:
+  PROJECT_REF: pcvfhmoedimxzpvsybkh
+  SUPABASE_CLI: supabase@2.122.1
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: supabase-commercial
+    env:
+      HAS_TOKEN: ${{ secrets.SUPABASE_FUNCTIONS_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx vitest run supabase/functions
+      - name: Token not set up yet
+        if: env.HAS_TOKEN != 'true'
+        run: echo "::notice::supabase-commercial has no SUPABASE_FUNCTIONS_TOKEN yet; nothing was deployed."
+      - name: The token reaches Commercial only, and is the reviewed one
+        if: env.HAS_TOKEN == 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_FUNCTIONS_TOKEN }}
+          SUPABASE_TOKEN_REVIEWED: ${{ vars.SUPABASE_TOKEN_REVIEWED }}
+        run: bash .github/scripts/supabase-token-scope.sh
+      - name: Deploy ${{ inputs.function }} to Commercial
+        if: env.HAS_TOKEN == 'true'
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_FUNCTIONS_TOKEN }}
+          FN: ${{ inputs.function }}
+        run: |
+          set -euo pipefail
+          case "$FN" in
+            # Stripe calls the webhook without a Supabase sign-in; checkout and portal check the sign-in in code.
+            billing) extra=(--no-verify-jwt) ;;
+            ai-gateway|cloud-preview|hosting-open) extra=() ;;
+            *) echo "::error::unknown function"; exit 1 ;;
+          esac
+          npx --yes "$SUPABASE_CLI" functions deploy "$FN" --project-ref "$PROJECT_REF" --use-api "${extra[@]}"

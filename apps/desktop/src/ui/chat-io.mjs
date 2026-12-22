@@ -20,7 +20,7 @@ export function exportFileName(title) {
 
 // messages: { role: 'user' | 'assistant', text, label? }[]
 export function chatToMarkdown(title, messages, at = new Date()) {
-  const lines = [`# ${clean(title) || 'Chat'}`, '', `_Exported from 0rqestra on ${at.toISOString().slice(0, 10)}._`, ''];
+  const lines = [`# ${clean(title) || 'Chat'}`, '', `_Exported from Orqestra on ${at.toISOString().slice(0, 10)}._`, ''];
   for (const m of messages) {
     const label = m.role === 'user' ? 'You' : (clean(m.label) || 'Assistant');
     lines.push(`<!-- orqestra:${m.role}${m.label ? ` ${clean(m.label).replace(/-->/g, '')}` : ''} -->`, `## ${label}`, '', clean(m.text), '');
@@ -113,7 +113,7 @@ export function parseImport(text, fileName = 'chat.md') {
     const list = Array.isArray(data) ? data : Array.isArray(data?.conversations) ? data.conversations : [data];
     if (list.some((c) => Array.isArray(c?.chat_messages))) { chats = fromClaude(list); source = 'Claude'; }
     else if (list.some((c) => c && typeof c.mapping === 'object')) { chats = fromChatGPT(list); source = 'ChatGPT'; }
-    else throw new Error('No chats found. Choose a chat exported from 0rqestra (.md), or conversations.json from a Claude or ChatGPT data export.');
+    else throw new Error('No chats found. Choose a chat exported from Orqestra (.md), or conversations.json from a Claude or ChatGPT data export.');
   } else {
     chats = fromMarkdown(raw, fileName);
     source = raw.includes('<!-- orqestra:') ? '0rqestra' : 'markdown';

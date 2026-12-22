@@ -4,7 +4,7 @@ import { askConfirm } from './Confirm.jsx';
 // folder and Git branch stay on their own computer.
 import React, { useEffect, useState } from 'react';
 import { Pic } from './Avatars.jsx';
-import { displayName, errorText, friendLabel, friendStatus, initialsOf, repoName, shareOptions } from './teams-ui.mjs';
+import { LINK_USES, copyInviteNow, displayName, errorText, friendLabel, friendStatus, initialsOf, inviteCopyStatus, inviteCopyTarget, inviteLinkLine, linkOptions, repoName, shareOptions } from './teams-ui.mjs';
 
 const ROLE_LABEL = { owner: 'Owner', member: 'Editor', viewer: 'Viewer' };
 
@@ -14,7 +14,7 @@ function Status({ view, userId }) {
   return <span className={`fr-status fr-status-${s.state}`}><i aria-hidden="true"/>{s.text}</span>;
 }
 
-export function ShareProjectDialog({ project, view, onView, notify, onClose }) {
+export function ShareProjectDialog({ project, view, onView, notify, onClose, onFriends, backLabel = null }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.teams : null;
   const options = shareOptions(view, project.id);
   const [friendId, setFriendId] = useState('');
@@ -22,6 +22,8 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose }) {
   const [name, setName] = useState(project.name);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState(null);
+  const [created, setCreated] = useState(null);
+  useEffect(() => { setCreated(null); }, [project.id]);
   // The project's own git folder gives the repository, so no folder has to be chosen.
   useEffect(() => {
     if (options?.linked || !api?.projectCheckout) return;
@@ -36,15 +38,16 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose }) {
 
   if (!api || !options) {
     return <div className="share-dialog">
-      <h2 id="dialog-title">Access to “{project.name}”</h2>
-      
-      <div className="share-actions"><button type="button" className="fr-secondary" onClick={onClose}>Close</button></div>
+      <h2 id="dialog-title">Access</h2>
+      <p className="fr-muted">{!api?'Sharing is available in the installed app.':view?.status==='signed_in'?'Sharing information is unavailable. Try reopening Access.':'Sign in to Orqestra in Friends to invite someone to this workspace.'}</p>
+      <div className="share-actions">{api&&onFriends&&<button type="button" className="fr-primary" onClick={onFriends}>Open Friends</button>}<button type="button" className="fr-secondary" onClick={onClose}>{backLabel?'Back to '+backLabel:'Close'}</button></div>
     </div>;
   }
   const { linked, friends } = options;
   const friend = friends.find((f) => f.userId === friendId) || null;
   const repoReady = Boolean(selection?.id && selection.repo);
   const sendInvite = () => run(async () => {
+    if (!friend || friend.reason) return;
     const v = linked
       ? await api.startProjectTogether({ friendUserId: friend.userId, sharedProjectId: linked.project.id })
       : repoReady
@@ -54,6 +57,29 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose }) {
     onView(v);
     setFriendId('');
     setMessage({ tone: 'ok', text: `Invitation sent to ${friendLabel(friend).name}. It shows as Pending until they accept.` });
+  });
+  // An invite link: for someone who has no account yet, or is not a friend yet. Shares the project first if it is not shared.
+  const links = linkOptions(view, project.id);
+  const [uses, setUses] = useState(1);
+  const createdState = created && linked?.team?.invites?.find((i) => i.id === created.id)?.state;
+  const activeCreated = created && (!createdState || createdState === 'pending') ? created : null;
+  const copyTarget = inviteCopyTarget(activeCreated);
+  const makeLink = () => run(async () => {
+    const r = await api.createInviteLink({ localProjectId: project.id, name: name.trim() || project.name, maxUses: uses });
+    onView(r.view);
+    setCreated(r.invite);
+    const copied = await copyInviteNow(api, r.invite.id);
+    setMessage(inviteCopyStatus(r.invite, copied));
+  });
+  const retryCopy = () => run(async () => {
+    if (!activeCreated) return;
+    const copied = await copyInviteNow(api, activeCreated.id);
+    setMessage(inviteCopyStatus(activeCreated, copied, { retry: true }));
+  });
+  const withdraw = (id) => run(async () => {
+    onView(await api.revokeInvite(id));
+    setCreated((cur) => (cur?.id === id ? null : cur));
+    setMessage({ tone: 'ok', text: 'That link no longer works.' });
   });
   // Owner only: Editor or Viewer, hand over ownership, or take access away.
   const changeRole = (m, role) => run(async () => {
@@ -96,7 +122,8 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose }) {
 
     {(
       <section className="share-body" role="tabpanel" aria-label="Invite a friend">
-        {friends.length === 0 ? <p className="fr-muted">No friends yet.</p> : (
+        <h3 className="share-invite-heading">Invite a friend</h3>
+        {friends.length === 0 ? <div><p className="fr-muted">Add your friend in Friends first. Once they accept your friend request, you can invite them here.</p>{onFriends&&<button type="button" className="fr-secondary" onClick={onFriends}>Open Friends</button>}</div> : (
           <ul className="share-choices" role="radiogroup" aria-label="Friends">
             {friends.map((f) => (
               <li key={f.userId}>
@@ -115,14 +142,29 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose }) {
           <p className="fr-muted">{friendLabel(friend).name} sees only this project: its group chat, checklist and what each of you works on. {repoReady ? `It also shares github.com/${repoName(selection.repo)}, the repository in this project’s folder.` : 'No GitHub repository is needed; files stay on each computer.'}</p>
           <label className="fr-field">Shared project name<input value={name} onChange={(e) => setName(e.target.value)} maxLength={80}/></label>
         </div>}
-        {friend && <p className="share-summary">Invite <strong>{friendLabel(friend).name}</strong> to <strong>{linked ? linked.project.name : (name.trim() || project.name)}</strong>{(linked ? linked.project.repo : repoReady ? selection.repo : null) ? ` · github.com/${repoName(linked ? linked.project.repo : selection.repo)}` : ''}. They can accept the next time they open 0rqestra; they do not need to be online now.</p>}
+        {friend && <p className="share-summary">Invite <strong>{friendLabel(friend).name}</strong> to <strong>{linked ? linked.project.name : (name.trim() || project.name)}</strong>{(linked ? linked.project.repo : repoReady ? selection.repo : null) ? ` · github.com/${repoName(linked ? linked.project.repo : selection.repo)}` : ''}. They can accept the next time they open Orqestra; they do not need to be online now.</p>}
         
         <div className="share-actions">
-          <button type="button" className="fr-primary" disabled={pending || !friend} onClick={sendInvite}>Send invitation</button>
-          <button type="button" className="fr-secondary" onClick={onClose}>Close</button>
+          <button type="button" className="fr-primary" disabled={pending || !friend || Boolean(friend.reason)} onClick={sendInvite}>Send invitation</button>
+          <button type="button" className="fr-secondary" onClick={onClose}>{backLabel?'Back to '+backLabel:'Close'}</button>
         </div>
       </section>
     )}
+    {links && api.createInviteLink && <section className="share-link" aria-label="Invite with a link">
+      <h3 className="share-invite-heading">Invite with a link</h3>
+      {links.reason ? <p className="fr-muted">{links.reason}</p> : <>
+        <p className="fr-muted">For someone who has no account yet. They open the link, create an account or sign in, and join. They see only this project’s group chat, checklist and shared files. If the project is not shared yet, it is shared first, on the Teams server.</p>
+        <div className="share-actions">
+          <label className="fr-field">Works for<select value={uses} disabled={pending} onChange={(e) => setUses(Number(e.target.value))}>{LINK_USES.map((n) => <option key={n} value={n}>{n === 1 ? 'one person' : `${n} people`}</option>)}</select></label>
+          <button type="button" className="fr-primary" disabled={pending} onClick={makeLink}>Copy invite link</button>
+        </div>
+        {copyTarget && <div className="fr-add-form" aria-label="Created invite">
+          <label className="fr-field">{copyTarget.label}<input readOnly aria-label={copyTarget.label} value={copyTarget.value} onFocus={(e) => e.currentTarget.select()}/></label>
+          <button type="button" className="fr-secondary" disabled={pending} onClick={retryCopy}>Copy</button>
+        </div>}
+        {links.active.length > 0 && <ul className="share-people" aria-label="Links that still work">{links.active.map((i) => <li key={i.id}><span className="share-name">Invite link</span><small>{inviteLinkLine(i)}</small><button type="button" className="fr-secondary" disabled={pending} onClick={() => withdraw(i.id)}>Withdraw</button></li>)}</ul>}
+      </>}
+    </section>}
     {message && <p className={`fr-message fr-message-${message.tone}`} role={message.tone === 'error' ? 'alert' : 'status'}>{message.text}</p>}
   </div>;
 }

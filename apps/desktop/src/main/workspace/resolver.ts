@@ -96,7 +96,7 @@ export class WorkspaceResolver {
       case "github": return own(loc.path, loc.platform, `${loc.owner}/${loc.name} is not cloned on this computer.`);
       case "remote": return own(loc.mountPath, loc.platform, loc.protocol === "https" ? `The project's files on ${loc.host} are not fetched on this computer yet.` : `Agents cannot work on ${loc.host} directly yet. Mount the server's folder on this computer to use it.`);
       case "network": return own(loc.mountPath, loc.platform, "The network folder is not mounted on this computer.");
-      case "cloud": return loc.mountPath ? own(loc.mountPath, loc.platform, "The project's 0rqestra Cloud files are not fetched on this computer yet.") : { path: null, problem: "The project's 0rqestra Cloud files are not fetched on this computer yet." };
+      case "cloud": return loc.mountPath ? own(loc.mountPath, loc.platform, "The project's Orqestra Cloud files are not fetched on this computer yet.") : { path: null, problem: "The project's Orqestra Cloud files are not fetched on this computer yet." };
     }
   }
 
@@ -111,7 +111,7 @@ export class WorkspaceResolver {
 
   resolve(projectId: string, purpose: WorkspacePurpose): ResolvedWorkspace {
     const appDir = this.deps.appDir(projectId);
-    const appLoc = { id: "app", kind: "app" as const, label: "0rqestra" };
+    const appLoc = { id: "app", kind: "app" as const, label: "Orqestra" };
     const answer = (dir: string, source: ResolvedWorkspace["source"], location: ResolvedWorkspace["location"], fallbackReason: string | null = null): ResolvedWorkspace =>
       ({ projectId, purpose, dir, appDir, location, source, fallbackReason });
     // Team runs and products always use the app's own folder: changes reach the real folder only

@@ -10,6 +10,7 @@
 //    whether its result was verified (tests passed, a reviewer approved). Only verified outcomes count as quality.
 //    Nothing of the prompt or the answer is kept.
 
+import { routineArithmetic } from "./quality-policy";
 import { presentationNeed } from "./visual-format";
 import fs from "node:fs";
 import path from "node:path";
@@ -39,6 +40,8 @@ export interface RoutingTask {
   expectedOutputTokens?: number;
   // Many steps with tools on its own (the Tool Engine's lead and workers): agentic skill counts too.
   agentic?: boolean;
+  // Commercial automatic routing: quality first, proportional reasoning, cost second.
+  qualityFirst?: boolean;
 }
 
 export interface RouteAssessment {
@@ -83,6 +86,8 @@ export interface RoutingCandidate {
   inputPrice?: number | null;
   outputPrice?: number | null;
   quotaRemaining?: number | null;
+  // Days the AI company must keep the requests (Claude Fable 5.2: 30). null or absent: no such requirement stated.
+  retentionDays?: number | null;
   speedMs?: number | null;
   activeRequests?: number;
   requestsUsed?: number;
@@ -157,6 +162,15 @@ const NOTATION = /[=∫∑∏√≤≥±∂∞πλσθ]|\\(?:frac|int|sum|partia
 const SMALL_TALK = /^\s*(?:hej|hejsan|hallå|tja|tjena|god (?:morgon|kväll|dag)|hi|hello|hey|tack(?: så mycket)?|thanks?(?: you)?|thx|ok(?:ej|ay)?|ja|nej|yes|no|bra|good|great|perfekt|perfect)[\s!.?,:)]*$/i;
 
 // Strength by name, for models without a profile (a subscription's own model names).
+// Trial integrations run only when the person picks them: Auto, fallbacks and teams never choose them on their own.
+export const EXPLICIT_ONLY: ReadonlySet<string> = new Set(["command-a-plus-05-2026"]);
+// Frontier models, dearer than everything else: Auto, the team and fallbacks offer them only for exceptionally complex
+// work (complexity 5 of 5, which repeated failures also reach, or a task the advisor judged very hard), and only within
+// the budget. A person can always choose
+// one, and a role (Lead, specialist, reviewer) gets one when its own task is that hard.
+export const FRONTIER_ONLY: ReadonlySet<string> = new Set(["claude-fable-5-2"]);
+export const FRONTIER_SCORE = 3.5;
+
 export function modelTier(model: string): RoutingNeed {
   const profile = profileOf(model);
   if (profile) return tierOfQuality(average(profile.quality));
@@ -177,12 +191,37 @@ export function offeredModelTier(model: Pick<RoutingCandidate, "model" | "output
   return at === 0 ? "light" : at === priced.length - 1 ? "strong" : "standard";
 }
 
+// Building a product someone will look at or use: a website, a web app, an app or a game. Long, specific stems are found
+// inside compounds too ("företagshemsidan", "webbutiken"); short words only as whole words ("app", "spel", "sajt").
+const PRODUCT_STEMS = "hemsid|webbsid|webbplats|landningssid|webbutik|webshop|nätbutik|webbapp|webapp|website|web site|webpage|web page|landing page|landing-page|homepage|home page|portfolio|webbspel|browser game";
+const PRODUCT_WORDS = "sajt|sajten|site|app|appen|appar|apps|application|applications|applikation[a-zåäö]*|mobilapp[a-zåäö]*|spel|spelet|game|games|dashboard|instrumentpanel[a-zåäö]*";
+const BUILD_VERBS = "build|develop|create|make|implement|design|code|bygg|bygga|skapa|gör|göra|utveckla|designa|koda|programmera|ta fram";
+// Front-end work that takes real craft: animations, parallax, scroll effects, interactive parts.
+const CRAFT_STEMS = "animat|animer|parallax|scrolleffekt|scroll-effekt|scroll effect|mikrointeraktion|micro-interaction|microinteraction|interaktiv|interactive|3d-";
+// A high quality bar: "riktigt bra", "i klass med Stripe", "world-class", "lots of cool animations".
+const AMBITION = /(?:^|[^a-zåäö])(?:riktigt (?:bra|snygg|fin|proffsig)|jättebra|grym[a-zåäö]*|snygg[a-zåäö]*|cool[a-zåäö]*|häftig[a-zåäö]*|imponerande|proffsig[a-zåäö]*|professionell[a-zåäö]*|i klass med|i nivå med|lika bra som|i världsklass|världsklass|massa|mängder|world[- ]class|high[- ]end|premium|polished|stunning|beautiful|impressive|professional|production[- ]ready|on par with|as good as|top[- ]notch|state of the art|avancerad[a-zåäö]*|advanced|komplex[a-zåäö]*|complex|lots of|tons of|full[- ]featured|great|amazing|awesome|fantastic|gorgeous|sleek|modern[a-zåäö]*|fantastisk[a-zåäö]*|grymt)(?:[^a-zåäö]|$)/i;
+const productNoun = (text: string) => within(text, PRODUCT_STEMS) || word(text, PRODUCT_WORDS);
+const buildsProduct = (text: string) => new RegExp("(?:^|[^a-zåäö])(?:" + BUILD_VERBS + ")(?:[^a-zåäö][^.?!\\n]{0,60})?(?:" + PRODUCT_STEMS + ")", "i").test(text) ||
+  new RegExp("(?:^|[^a-zåäö])(?:" + BUILD_VERBS + ")(?:[^a-zåäö][^.?!\\n]{0,60})?[^a-zåäö](?:" + PRODUCT_WORDS + ")(?:[^a-zåäö]|$)", "i").test(text);
+// A product build in any of three forms: "bygg en hemsida", "en riktigt bra hemsida", "massa coola animationer".
+export function productBuild(text: string): { build: boolean; ambitious: boolean } {
+  const ambitious = AMBITION.test(text);
+  const craft = within(text, CRAFT_STEMS);
+  const noun = productNoun(text);
+  // A small edit to something that exists ("ändra färgen på knappen i appen", "make the heading bigger") is not a build.
+  const edit = !ambitious && word(text, "change|adjust|rename|fix|tweak|move|ändra|justera|byt|fixa|flytta|bigger|smaller|larger|större|mindre");
+  const build = !edit && (buildsProduct(text) || (noun && ambitious) || (craft && (noun || ambitious || word(text, BUILD_VERBS))));
+  return { build, ambitious: build && ambitious };
+}
+
 // Engineering terms that contain "säkerhet" but are about strength calculations, not IT security.
 const NOT_SECURITY = /(?<![a-zåäö])(?:säkerhets(?:faktor|marginal|klass|koefficient)[a-zåäö]*|safety (?:factor|margin)s?)(?![a-zåäö])/giu;
 
 function taskTypeOf(text: string): RoutingTaskType {
   if (word(text.replace(NOT_SECURITY, " "), "security|privacy|authentication|authorization|encryption|compliance|säkerhet[a-zåäö]*|integritet[a-zåäö]*|autentisering[a-zåäö]*|kryptering[a-zåäö]*|behörighet[a-zåäö]*")) return "security";
   if (word(text, "database|sql|migration|schema|data|databas[a-zåäö]*|migrering[a-zåäö]*")) return "data";
+  // A product build that also asks for tests ("bygg en webbplats … och tester") is a build: the tests are one of its parts.
+  if (productBuild(text).build) return "code";
   if (word(text, "test|tests|pytest|vitest|jest|verify|verification|testa|tester|testerna|testet|verifiera")) return "test";
   if (word(text, "design|layout|color|colour|button|spacing|css|style|designa|färg|knapp|layout|mellanrum") && !word(text, "bug|bugg|debug|error|exception|typeerror|api|function|funktion|typescript|javascript|python|compile|refactor|programmera|kod")) return "design";
   if (word(text, "build|develop|create|implement|utveckla|bygg|skapa") && word(text, "app|application|website|webapp|mobilapp")) return "code";
@@ -199,7 +238,7 @@ function taskTypeOf(text: string): RoutingTaskType {
 
 // Quality needed for a task's score: 0 (a quick question) needs 2.5, each point 0.8 more, at most 4.6.
 // The least quality for a reply with a visual block (the block must be well-formed and right).
-export const VISUAL_QUALITY = 3.0;
+export const VISUAL_QUALITY = 3.7;
 const qualityForScore = (score: number) => Math.min(4.6, 2.5 + 0.8 * Math.max(0, score));
 
 // A message that leans on the conversation ("continue", "do the same for B", "why?") is judged with it; a message that
@@ -211,10 +250,11 @@ export function leansOnContext(message: string): boolean {
 }
 
 export function assessTask(task: RoutingTask): RouteAssessment {
-  const alone = task.message !== undefined && task.message.trim() !== "" && !leansOnContext(task.message);
+  const alone = task.message !== undefined && task.message.trim() !== "" && (!leansOnContext(task.message) || (task.qualityFirst && (SMALL_TALK.test(task.message) || routineArithmetic(task.message))));
   const text = alone ? task.message! : task.text ?? "";
   const lower = text.toLowerCase();
-  const taskType = taskTypeOf(text);
+  const proof = task.surface === "chat" && (stem(task.message ?? text, "härled|derive|bevis|prove|visa att|show that") || word(task.message ?? text,"proof|proofs|derivation|derivations|demonstrate"));
+  const taskType = proof ? "analysis" : taskTypeOf(text);
   const reasons: string[] = [];
   let score = 0;
   if (task.explicitNeed) {
@@ -229,12 +269,14 @@ export function assessTask(task: RoutingTask): RouteAssessment {
     if (taskType === "code") {
       score += 1;
       reasons.push("code change");
-      if ((word(lower, "build|develop|create|implement|utveckla|bygg|skapa") && word(lower, "app|application|website|webapp|mobilapp")) || word(lower, "multiple agents|parallel agents|new application|ny applikation")) { score += 1; reasons.push("substantial implementation"); }
+      const product = productBuild(lower);
+      if (product.build || (word(lower, "build|develop|create|implement|utveckla|bygg|skapa") && word(lower, "app|application|website|webapp|mobilapp")) || word(lower, "multiple agents|parallel agents|new application|ny applikation")) { score += 1; reasons.push("substantial implementation"); }
+      if (product.ambitious) { score += 1; reasons.push("a high quality bar"); }
       if (word(lower, "bugg[a-z]*|bug|debug|stacktrace|typeerror|exception|error|race condition|deadlock|regression|kraschar|felsök|databas|migration|migrering")) {
         score += 1;
         reasons.push("diagnosis or stateful code change");
       }
-      if (word(lower, "change|adjust|rename|color|colour|spacing|button label|copy|text|färg|knapptext|mellanrum|byt namn|justera")) score -= 1;
+      if (!product.build && word(lower, "change|adjust|rename|color|colour|spacing|button label|copy|text|färg|knapptext|mellanrum|byt namn|justera")) score -= 1;
     }
     if (task.deliverables !== undefined && task.deliverables >= 3) { score += 1; reasons.push("multiple deliverables"); }
     if (task.dependencies !== undefined && task.dependencies >= 2) { score += 1; reasons.push("dependent subtasks"); }
@@ -253,6 +295,7 @@ export function assessTask(task: RoutingTask): RouteAssessment {
     if (parts(ask) >= 3) { score += 1; reasons.push("several questions or instructions"); }
     // Prompt size alone does not raise model strength.
   }
+  if (proof && task.surface === "chat") { score = Math.max(score, 2.5); reasons.push("proof or derivation requires full reasoning"); }
   const retryLevel = Math.max(0, Math.min(3, Math.floor(task.retryLevel ?? 0)));
   if (retryLevel) { score += retryLevel; reasons.push(retryLevel === 1 ? "the last attempt did not hold up" : `${retryLevel} attempts did not hold up`); }
   const need: RoutingNeed = score <= 0 ? "light" : score >= 2 ? "strong" : "standard";
@@ -261,6 +304,14 @@ export function assessTask(task: RoutingTask): RouteAssessment {
   if (visual) reasons.push("a visual explanation helps");
   const requiredQuality = Math.max(qualityForScore(score), visual ? VISUAL_QUALITY : 0);
   return { need, taskType, score, requiredQuality, reasons, certainty: certaintyOf(task, score, reasons), complexity: complexityOf(score) };
+}
+
+// An assessment raised to at least a score (never lowered): for work that is known to be substantial whatever its words
+// say, such as planning a build the answering model itself decided needs a plan.
+export function atLeast(a: RouteAssessment, score: number, reason: string): RouteAssessment {
+  if (a.score >= score) return a;
+  const need: RoutingNeed = score <= 0 ? "light" : score >= 2 ? "strong" : "standard";
+  return { ...a, score, need, requiredQuality: Math.max(a.requiredQuality, qualityForScore(score)), reasons: [...a.reasons, reason], complexity: Math.max(a.complexity ?? 1, complexityOf(score)) };
 }
 
 // Sentences, questions and instructions in a request.
@@ -288,10 +339,10 @@ export function adviseAssessment(rules: RouteAssessment, advice: ComplexityAdvic
   const level = Math.max(1, Math.min(5, Math.round(advice.level)));
   // 1 → 0, 2 → 0.5, 3 → 1.5, 4 → 2.5, 5 → 3 (quality 2.5, 2.9, 3.7, 4.5, 4.6).
   const advised = [0, 0.5, 1.5, 2.5, 3][level - 1]!;
-  const score = Math.max(advised, rules.score - 1);
+  const score = Math.max(advised, rules.score - 1, rules.reasons.includes("proof or derivation requires full reasoning") ? 2.5 : 0);
   const need: RoutingNeed = score <= 0 ? "light" : score >= 2 ? "strong" : "standard";
   const judged = `judged ${["trivial", "simple", "moderate", "hard", "very hard"][level - 1]} by a quick check`;
-  return { ...rules, score, need, requiredQuality: Math.max(qualityForScore(score), rules.reasons.includes("a visual explanation helps") ? VISUAL_QUALITY : 0), reasons: [...rules.reasons, judged], complexity: level, advice: { ...advice, level } };
+  return { ...rules, score, need, requiredQuality: Math.max(qualityForScore(score), rules.reasons.includes("a visual explanation helps") ? VISUAL_QUALITY : 0), reasons: [...rules.reasons, judged], complexity: rules.reasons.includes("proof or derivation requires full reasoning") ? Math.max(level, complexityOf(score)) : level, advice: { ...advice, level } };
 }
 
 // ---- Reasoning levels ------------------------------------------------------------------------------------------
@@ -472,6 +523,8 @@ export interface ChooseOptions {
   requiredAbilities?: string[];
   // Never pick a reasoning level below this one (an escalation keeps the level it reached).
   minEffort?: string | null;
+  // The customer's data rules forbid retention: models whose AI company must keep requests are left out.
+  noRetention?: boolean;
 }
 
 export class IntelligentRouter {
@@ -481,11 +534,22 @@ export class IntelligentRouter {
 
   // Every option with its expected quality and cost, best first (for choose and for a report).
   rank(task: RoutingTask, candidates: RoutingCandidate[], options: ChooseOptions = {}): (RoutingChoice & { rank: number })[] {
-    const assessment = options.assessment ?? assessTask(task);
+    const raw = options.assessment ?? assessTask(task);
+    const routine = task.surface === "chat" && routineArithmetic(task.message ?? task.text ?? "") && raw.score < 2;
+    // Exceptional: complexity 5 by the rules (repeated failures reach it), or the advisor judged it very hard (5 of 5).
+    // The rules alone rate an easy proof as high as a hard one, so they never let a frontier model in on a first try.
+    const frontier = raw.score >= FRONTIER_SCORE || raw.advice?.level === 5;
+    const assessment = task.qualityFirst ? {
+      ...raw,
+      // Exceptional work asks for the best there is (4.9): a cheaper model still wins if it is expected to reach it.
+      requiredQuality: Math.max(raw.requiredQuality, raw.score <= 0 || routine ? 3.1 : raw.score < 2 ? 3.7 : raw.score < 2.5 ? 4.3 : frontier ? 4.9 : 4.55),
+    } : raw;
     const avoid = new Set(options.avoid ?? []);
     const required = new Set([...(task.requiredAbilities ?? []), ...(options.requiredAbilities ?? [])]);
-    const minAt = options.minEffort ? EFFORT_ORDER.indexOf(options.minEffort) : -1;
-    const viable = candidates.filter((candidate) => !avoid.has(candidate.model) && [...required].every((ability) => (candidate.abilities ?? []).includes(ability)) && (candidate.quotaRemaining === undefined || candidate.quotaRemaining === null || candidate.quotaRemaining > 0));
+    const reasoned = assessment.reasons.includes("proof or derivation requires full reasoning") || assessment.reasons.includes("a visual explanation helps");
+    const minAt = Math.max(options.minEffort ? EFFORT_ORDER.indexOf(options.minEffort) : -1, reasoned ? EFFORT_ORDER.indexOf("medium") : -1,
+      task.qualityFirst && assessment.score >= 2.5 ? EFFORT_ORDER.indexOf("high") : task.qualityFirst && assessment.score >= 2 ? EFFORT_ORDER.indexOf("medium") : -1);
+    const viable = candidates.filter((candidate) => !avoid.has(candidate.model) && !EXPLICIT_ONLY.has(candidate.model) && (frontier || !FRONTIER_ONLY.has(candidate.model)) && !(options.noRetention && candidate.retentionDays) && [...required].every((ability) => (candidate.abilities ?? []).includes(ability)) && (candidate.quotaRemaining === undefined || candidate.quotaRemaining === null || candidate.quotaRemaining > 0));
     const options2: (RoutingChoice & { relative: number })[] = [];
     for (const candidate of viable) {
       const stats = this.telemetry.profile(candidate.provider, candidate.model, assessment.taskType);
@@ -500,11 +564,13 @@ export class IntelligentRouter {
         const quota = candidate.quotaRemaining === null || candidate.quotaRemaining === undefined ? 1 : 1 + (100 - Math.max(0, Math.min(100, candidate.quotaRemaining))) / 25;
         const busy = 1 + Math.max(0, candidate.activeRequests ?? 0) * 0.5 + Math.max(0, candidate.requestsUsed ?? 0) * 0.05;
         const speed = SPEED_FACTOR[profileOf(candidate.model)?.speed ?? "medium"];
-        options2.push({ ...assessment, provider: candidate.provider, model: candidate.model, effort, estimatedCostMicros: cost.micros, expectedQuality: Math.round(quality * 100) / 100, sufficient: quality >= assessment.requiredQuality - 1e-9, relative: cost.relative * quota * busy * speed });
+        options2.push({ ...assessment, provider: candidate.provider, model: candidate.model, effort, estimatedCostMicros: cost.micros, expectedQuality: Math.round(quality * 100) / 100, sufficient: quality >= assessment.requiredQuality - 1e-9, relative: (cost.relative === 0 ? 0.0001 * (effort ? EFFORT_OUTPUT[effort] ?? 1 : 1) : cost.relative) * quota * busy * speed });
       }
     }
     // Enough quality: the cheapest, where quality above what is needed lowers the cost a little (each 0.1 about 5%),
     // so near-equal costs go to the better model. Not enough anywhere: the most quality, then the cheapest.
+    // Even free tokens consume latency and quota. For easy tasks, use the lowest sufficient effort on each model,
+    // instead of rewarding extra hidden reasoning at zero price. For harder work keep the stronger quality floor.
     const value = (o: { relative: number; expectedQuality: number; requiredQuality: number }) => o.relative * Math.exp(-0.5 * Math.min(1, o.expectedQuality - o.requiredQuality));
     options2.sort((a, b) => {
       if (a.sufficient !== b.sufficient) return a.sufficient ? -1 : 1;

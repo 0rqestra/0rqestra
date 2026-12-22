@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   isDevToolsShortcut,
+  previewPermission,
+  microphonePermission,
   nextZoom,
   zoomShortcut,
   isSameFileUrl,
@@ -144,5 +146,58 @@ describe("zoom shortcuts", () => {
     expect(nextZoom(3, "in")).toBe(3);
     expect(nextZoom(-3, "out")).toBe(-3);
     expect(nextZoom(2, "reset")).toBe(0);
+  });
+});
+
+describe("previewPermission", () => {
+  const renderer = "file:///opt/Orqestra/resources/app/dist/renderer/index.html";
+  const isRenderer = (url: string) => url === renderer;
+  it("lets a preview page lock the pointer, and nothing else", () => {
+    expect(previewPermission("pointerLock", "orqestra-preview://p-abc/index.html?v=3", isRenderer)).toBe(true);
+    expect(previewPermission("fullscreen", "orqestra-preview://p-abc/index.html", isRenderer)).toBe(false);
+    for (const p of ["media", "geolocation", "notifications", "clipboard-read", "openExternal", "hid", "usb"]) {
+      expect(previewPermission(p, "orqestra-preview://p-abc/", isRenderer)).toBe(false);
+    }
+  });
+  it("lets only the app's own page go fullscreen", () => {
+    expect(previewPermission("fullscreen", renderer, isRenderer)).toBe(true);
+    expect(previewPermission("fullscreen", "file:///tmp/other.html", isRenderer)).toBe(false);
+    expect(previewPermission("pointerLock", renderer, isRenderer)).toBe(false);
+  });
+  it("refuses web pages, local servers and missing or broken addresses", () => {
+    for (const url of ["https://example.com/", "http://localhost:5173/", "", "not a url", undefined]) {
+      expect(previewPermission("pointerLock", url, isRenderer)).toBe(false);
+      expect(previewPermission("fullscreen", url, isRenderer)).toBe(false);
+    }
+  });
+});
+
+describe("microphonePermission", () => {
+  const renderer = "file:///opt/Orqestra/resources/app/dist/renderer/index.html";
+  const isRenderer = (url: string) => url === renderer;
+  const ask = (details: Record<string, unknown>) => microphonePermission("media", { isMainFrame: true, requestingUrl: renderer, ...details }, isRenderer);
+  it("lets the app's own page use the microphone, when it asks and when it checks", () => {
+    expect(ask({ mediaTypes: ["audio"] })).toBe(true);
+    expect(ask({ mediaType: "audio" })).toBe(true);
+  });
+  it("never gives the camera or the screen, alone or with the microphone", () => {
+    expect(ask({ mediaTypes: ["video"] })).toBe(false);
+    expect(ask({ mediaTypes: ["audio", "video"] })).toBe(false);
+    expect(ask({ mediaType: "video" })).toBe(false);
+    expect(ask({ mediaType: "unknown" })).toBe(false);
+    expect(ask({ mediaTypes: [] })).toBe(false);
+    expect(ask({})).toBe(false);
+  });
+  it("refuses preview pages, frames, other pages and other permissions", () => {
+    expect(ask({ mediaTypes: ["audio"], requestingUrl: "orqestra-preview://p-abc/index.html" })).toBe(false);
+    expect(ask({ mediaTypes: ["audio"], isMainFrame: false })).toBe(false);
+    expect(ask({ mediaTypes: ["audio"], isMainFrame: undefined })).toBe(false);
+    for (const url of ["https://example.com/", "http://localhost:5173/", "file:///tmp/other.html", ""]) {
+      expect(ask({ mediaTypes: ["audio"], requestingUrl: url })).toBe(false);
+    }
+    for (const p of ["geolocation", "notifications", "display-capture", "clipboard-read"]) {
+      expect(microphonePermission(p, { isMainFrame: true, requestingUrl: renderer, mediaTypes: ["audio"] }, isRenderer)).toBe(false);
+    }
+    expect(microphonePermission("media", undefined, isRenderer)).toBe(false);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, peopleFor, projectTree, spread, treeLayout, treeLights } from './project-tree.mjs';
+import { FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, peopleFor, projectTree, thumbSource, spread, treeLayout, treeLights, relayout, between, WRAP } from './project-tree.mjs';
 
 const tools = [{ provider: 'conn_orqestraai', name: 'Orqestra AI', models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-haiku-5-5' }, { id: 'gpt-6.2-sol' }] }];
 const catalog = [
@@ -11,14 +11,28 @@ const runMessage = (status, outputs, tasks, extra = {}) => ({ id: 'm-run', kind:
 const out = (taskId, kind, model, over = {}) => ({ taskId, agentId: `${kind}-${taskId}`, kind, attempt: 1, tool: 'conn_orqestraai', model, done: false, startedAt: 10, at: 10, ...over });
 
 describe('the families', () => {
-  it('always shows the same twelve families in the same order, connected or not', () => {
+  it('shows only the families the person has switched on, in the usual order, and every family when none is', () => {
     const tree = projectTree({ tools, catalog });
-    expect(tree.families.map((f) => f.id)).toEqual(['claude', 'openai', 'gemini', 'deepseek', 'kimi', 'mistral', 'grok', 'qwen', 'llama', 'copilot', 'perplexity', 'cohere']);
-    expect(tree.families.filter((f) => f.connected).map((f) => f.id)).toEqual(['claude', 'openai']);
-    expect(tree.families.find((f) => f.id === 'deepseek').line).toBe('Not connected');
+    expect(tree.families.map((f) => f.id)).toEqual(['claude', 'openai']);
+    expect(tree.families.every((f) => f.connected)).toBe(true);
+    // A family that is not switched on shows only while it works.
+    const working = projectTree({ tools, catalog, messages: [runMessage('running', [out('a', 'work', 'deepseek-v4-pro')], [{ id: 'a', title: 'A', status: 'working' }])] });
+    expect(working.families.map((f) => f.id)).toEqual(['claude', 'openai', 'deepseek']);
+    // Nothing switched on: all twelve, dimmed, so the tree says what can be connected.
+    const none = projectTree({ tools: [], catalog });
+    expect(none.families.map((f) => f.id)).toEqual(['claude', 'openai', 'gemini', 'deepseek', 'kimi', 'mistral', 'grok', 'qwen', 'llama', 'copilot', 'perplexity', 'cohere']);
+    expect(none.families.find((f) => f.id === 'deepseek').line).toBe('Not connected');
     // Only what the catalogue really supports is marked as possible to connect.
-    expect(tree.families.find((f) => f.id === 'gemini').available).toBe(true);
-    expect(tree.families.find((f) => f.id === 'cohere').available).toBe(false);
+    expect(none.families.find((f) => f.id === 'gemini').available).toBe(true);
+    expect(none.families.find((f) => f.id === 'cohere').available).toBe(false);
+  });
+
+  it('centres the families that are shown, up to six a row', () => {
+    const four = [{ provider: 'conn_orqestraai', models: ['claude-sonnet-5-5', 'gpt-6.2-sol', 'deepseek-v4-pro', 'kimi-k3'].map((id) => ({ id })) }];
+    const layout = treeLayout(projectTree({ tools: four }));
+    const xs = ['claude', 'openai', 'deepseek', 'kimi'].map((f) => layout.pos[`fam:${f}`].x);
+    expect((xs[0] + xs[3]) / 2).toBeCloseTo(720);
+    expect(new Set(['claude', 'openai', 'deepseek', 'kimi'].map((f) => layout.pos[`fam:${f}`].y)).size).toBe(1);
   });
 
   it('knows the family of models and tools from every company', () => {
@@ -38,7 +52,7 @@ describe('the families', () => {
     expect(at.grok.x - at.claude.x).toBe(WORLD.COL / 2);
     for (const f of FAMILIES.slice(0, 6)) {
       // No box in the second row sits under a first-row family, so the branch drops through a gap.
-      for (const g of FAMILIES.slice(6)) expect(Math.abs(at[f.id].x - at[g.id].x)).toBeGreaterThanOrEqual(BOX.fam.w / 2);
+      for (const g of FAMILIES.slice(6).filter((x) => !x.optional)) expect(Math.abs(at[f.id].x - at[g.id].x)).toBeGreaterThanOrEqual(BOX.fam.w / 2);
     }
   });
 });
@@ -62,14 +76,14 @@ describe('work boxes come only from real work', () => {
     expect(tree.orq.line).toBe('3 models working');
   });
 
-  it('folds finished work into the family history and shows it again when the family is opened', () => {
+  it('folds finished work into the family history list, never back into the tree', () => {
     const tasks = [{ id: 't1', title: 'The report', status: 'done' }];
     const messages = [runMessage('done', [out('t1', 'work', 'claude-sonnet-5-5', { done: true })], tasks), { id: 'a1', kind: 'assistant', status: 'done', startedAt: 5, calls: [{ provider: 'conn_orqestraai', model: 'claude-haiku-5-5' }] }];
     const closed = projectTree({ tools, messages });
     expect(closed.work).toEqual([]);
-    expect(closed.families.find((f) => f.id === 'claude')).toMatchObject({ earlier: 2, open: false });
-    const opened = projectTree({ tools, messages, open: { claude: true } });
-    expect(opened.work.map((w) => [w.state, w.line])).toEqual([['past', 'Worked on The report'], ['past', 'Answered in the chat']]);
+    const claude = closed.families.find((f) => f.id === 'claude');
+    expect(claude.earlier).toBe(2);
+    expect(claude.history.map((h) => h.line)).toEqual(['Worked on The report', 'Answered in the chat']);
   });
 
   it('shows the model that answers the chat now, with the Lead mark when it leads', () => {
@@ -122,15 +136,15 @@ describe('work boxes come only from real work', () => {
 describe('products', () => {
   const tasks = [{ id: 't1', title: 'Write', status: 'reviewing', deliverables: ['rapport/rapport.md'] }, { id: 't2', title: 'Chart', status: 'done', deliverables: ['rapport/chart.svg'] }];
   const outputs = [out('t1', 'work', 'claude-sonnet-5-5', { done: true, at: 5 }), out('t2', 'work', 'gpt-6.2-sol', { done: true, at: 7 }), out('t1', 'review', 'gemini-3.8-flash')];
-  const products = [{ id: 'p1', name: 'KU2 report', kind: 'document', folder: 'rapport', files: ['rapport/rapport.md'], plannedIds: [], building: true, progress: 60 }];
+  const products = [{ id: 'p1', name: 'KU2 report', kind: 'document', folder: 'rapport', files: ['rapport/rapport.md'], plannedIds: [], building: true, progress: { done: 2, review: 1, working: 1, total: 5, finished: false } }];
 
   it('records who made, built on and reviewed a product', () => {
-    const tree = projectTree({ tools, products, messages: [runMessage('running', outputs, tasks)], open: { claude: true, openai: true } });
+    const tree = projectTree({ tools, products, messages: [runMessage('running', outputs, tasks)] });
     const [p] = tree.products;
     expect(p.facts).toMatchObject({ madeBy: ['Sonnet 5.5'], builtBy: ['GPT-6.2 Sol'], reviewedBy: ['Flash 3.8'] });
-    expect(p.line).toBe('Building 60%');
+    expect(p.line).toBe('2 of 5 tasks done · 1 in review');
     const kinds = treeLayout(tree).edges.filter((e) => e.to === p.id).map((e) => e.kind).sort();
-    expect(kinds).toEqual(['make', 'make', 'rev']);
+    expect(kinds).toEqual(['quiet', 'rev']);
   });
 
   it('hangs a product from its maker’s family by a quiet line once the maker folds away', () => {
@@ -141,6 +155,60 @@ describe('products', () => {
 });
 
 describe('the layout', () => {
+  // The end points of a line's path ("M x y ..." to the last "x y").
+  // A path that ends with "V y" ends at the x of the point before it.
+  const ends = (d) => { const n = d.match(/-?\d+(\.\d+)?/g).map(Number); const v = /V\s*-?[\d.]+\s*$/.test(d); return { from: { x: n[0], y: n[1] }, to: { x: n[n.length - (v ? 3 : 2)], y: n[n.length - 1] } }; };
+  const meets = (layout) => {
+    for (const e of layout.edges) {
+      const { from, to } = ends(e.d);
+      const a = layout.pos[e.from], b = layout.pos[e.to];
+      expect(from.x).toBeCloseTo(a.x, 0);
+      expect(from.y).toBeCloseTo(a.y + BOX[layout.kinds[e.from]].h / 2, 0);
+      expect(to.x).toBeCloseTo(b.x, 0);
+      expect(to.y).toBeCloseTo(b.y - BOX[layout.kinds[e.to]].h / 2, 0);
+    }
+  };
+  const many = (n) => {
+    const tasks = Array.from({ length: n }, (_, i) => ({ id: `t${i}`, title: `T${i}`, status: 'working' }));
+    return projectTree({ tools, messages: [runMessage('running', tasks.map((t, i) => out(t.id, 'work', 'claude-sonnet-5-5', { startedAt: i + 1 })), tasks)] });
+  };
+
+  it('ends every line on the borders of its two boxes, also part-way through a move (the Row view while work runs)', () => {
+    const before = treeLayout(many(2), { compact: true });
+    const after = treeLayout(many(5), { compact: true });
+    meets(after);
+    for (const t of [0, 0.3, 0.7]) meets(relayout(after, between(before.pos, after.pos, t)));
+  });
+
+  it('moves boxes part-way, eased, and puts a new box at its place at once', () => {
+    const from = { a: { x: 0, y: 0 } };
+    const to = { a: { x: 100, y: 50 }, b: { x: 7, y: 8 } };
+    const mid = between(from, to, 0.5);
+    expect(mid.a.x).toBeGreaterThan(50);
+    expect(mid.a.x).toBeLessThan(100);
+    expect(mid.b).toEqual(to.b);
+    expect(between(from, to, 1)).toBe(to);
+  });
+
+  it('routes a line to a box in a lower row beside the column, never through the box above it', () => {
+    const layout = treeLayout(many(6), { compact: true });
+    const lower = Object.keys(layout.pos).filter((id) => layout.kinds[id] === 'agent' && layout.via[id]);
+    expect(lower.length).toBeGreaterThan(0);
+    for (const id of lower) {
+      const e = layout.edges.find((x) => x.to === id);
+      const b = layout.pos[id];
+      // The line runs down a gap beside the column: its vertical stretch is at least half a box width from the centre.
+      const xs = [...e.d.matchAll(/C [^,]+, [^,]+, (-?[\d.]+) /g)].map((m) => Number(m[1]));
+      expect(Math.abs(xs[0] - b.x)).toBeGreaterThan(BOX.agent.w / 2);
+      // It turns in between the rows, above the box and below the box over it.
+      const hook = b.y - BOX.agent.h / 2 - 16;
+      const r1 = (n) => Math.round(n * 10) / 10;
+      expect(e.d).toContain(`Q ${r1(b.x)} ${r1(hook)} ${r1(b.x)} ${r1(hook + 8)}`);
+      expect(hook).toBeGreaterThan(b.y - WRAP + BOX.agent.h / 2);
+    }
+    meets(layout);
+  });
+
   it('centres work under its family and pushes neighbours aside, never stacking', () => {
     const tasks = ['a', 'b', 'c'].map((id) => ({ id, title: id, status: 'working' }));
     const outputs = [out('a', 'work', 'claude-sonnet-5-5', { startedAt: 1 }), out('b', 'work', 'claude-haiku-5-5', { startedAt: 2 }), out('c', 'work', 'gpt-6.2-sol', { startedAt: 3 })];
@@ -152,7 +220,7 @@ describe('the layout', () => {
   it('keeps earlier boxes in place when a new one joins another family', () => {
     const tasks = ['a', 'b'].map((id) => ({ id, title: id, status: 'working' }));
     const one = treeLayout(projectTree({ tools, messages: [runMessage('running', [out('a', 'work', 'gpt-6.2-sol', { startedAt: 1 })], tasks)] }));
-    const two = treeLayout(projectTree({ tools, messages: [runMessage('running', [out('a', 'work', 'gpt-6.2-sol', { startedAt: 1 }), out('b', 'work', 'llama-5-70b', { startedAt: 2 })], tasks)] }));
+    const two = treeLayout(projectTree({ tools, messages: [runMessage('running', [out('a', 'work', 'gpt-6.2-sol', { startedAt: 1 }), out('b', 'work', 'claude-haiku-5-5', { startedAt: 2 })], tasks)] }));
     const id = Object.keys(one.pos).find((k) => one.kinds[k] === 'agent');
     expect(two.pos[id]).toEqual(one.pos[id]);
     // The fixed layer never moves.
@@ -167,18 +235,21 @@ describe('the layout', () => {
   });
 
   it('makes the families compact in a narrow panel, without moving anything else', () => {
-    const wide = treeLayout(projectTree({ tools }));
-    const narrow = treeLayout(projectTree({ tools }), { compact: true });
+    // Every family shown (nothing switched on yet): the widest tree.
+    const wide = treeLayout(projectTree({ tools: [] }));
+    const narrow = treeLayout(projectTree({ tools: [] }), { compact: true });
     expect(narrow.bounds.w).toBeLessThan(wide.bounds.w * 0.75);
     expect(narrow.pos.orq).toEqual(wide.pos.orq);
     expect(narrow.pos['fam:grok'].x - narrow.pos['fam:claude'].x).toBe(66);
+    const two = treeLayout(projectTree({ tools }), { compact: true });
+    expect(two.pos['fam:openai'].x - two.pos['fam:claude'].x).toBe(132);
   });
 
-  it('draws rails to every family, dashed for families that are not connected', () => {
+  it('draws rails to every family shown, dashed for families that are not connected', () => {
     const layout = treeLayout(projectTree({ tools }));
     const rails = layout.edges.filter((e) => e.from === 'orq');
-    expect(rails).toHaveLength(12);
     expect(rails.filter((e) => e.kind === 'rail').map((e) => e.to)).toEqual(['fam:claude', 'fam:openai']);
+    expect(treeLayout(projectTree({ tools: [] })).edges.filter((e) => e.from === 'orq')).toHaveLength(12);
     expect(layout.bounds.w).toBeGreaterThan(0);
   });
 });
@@ -192,25 +263,43 @@ describe('lights run only for real events', () => {
     expect(lightsPending(tree, 1000)).toBe(false);
   });
 
-  it('runs a gold light from the person to Orqestra and a violet one to the model when a reply starts, then stops', () => {
+  it('runs a steady flow from the person to Orqestra and on to the model for as long as the reply works', () => {
     const messages = [{ id: 'a1', kind: 'assistant', status: 'streaming', text: '', startedAt: 1000, working: { provider: 'conn_orqestraai', model: 'claude-sonnet-5-5', activity: 'answering' } }];
     const tree = projectTree({ tools, people, messages });
     const layout = treeLayout(tree);
-    const at = (t) => treeLights(tree, layout, t).map((l) => [l.id, l.tone]);
-    expect(at(1500)).toEqual([['person:u1>orq', 'g'], ['orq>fam:claude', 'v'], ['fam:claude>chat:a1', 'v']]);
+    const at = (t) => treeLights(tree, layout, t).map((l) => [l.id, l.tone, l.kind]);
+    const flow = [['person:u1>orq', 'g', 'stream'], ['orq>fam:claude', 'v', 'stream'], ['fam:claude>chat:a1', 'v', 'stream']];
+    expect(at(1500)).toEqual(flow);
+    // Still running long after it started: the lights do not stop while the work goes on.
+    expect(at(1000 + 10 * LIGHT_MS)).toEqual(flow);
+    // Only the one-off light needs the clock; the steady flow is CSS.
     expect(lightsPending(tree, 1500)).toBe(true);
-    expect(at(1000 + LIGHT_MS + 1)).toEqual([]);
     expect(lightsPending(tree, 1000 + LIGHT_MS + 1)).toBe(false);
+    // Done: no light.
+    const done = projectTree({ tools, people, messages: [{ ...messages[0], status: 'done', calls: [{ model: 'claude-sonnet-5-5', provider: 'conn_orqestraai' }] }] });
+    expect(treeLights(done, treeLayout(done), 1500)).toEqual([]);
   });
 
-  it('runs a gold light while a product is written and while it is reviewed', () => {
+  it('runs the flow from a teammate to Orqestra while their agents work (Live Sync)', () => {
+    const two = [...people, { id: 'u2', name: 'Edwin', you: false, presence: 'online', line: 'Online' }];
+    const partners = [{ userId: 'u2', agentId: 'manager', agentName: 'Orqestra', status: 'working', title: 'Working with Orqestra', model: 'claude-haiku-4-5', provider: 'claude', sentAt: new Date(1000).toISOString() }];
+    const tree = projectTree({ tools, people: two, partners });
+    const ids = treeLights(tree, treeLayout(tree), 5000).map((l) => l.id);
+    expect(ids).toEqual(['person:u2>orq', 'orq>fam:claude', 'fam:claude>partner:u2:manager']);
+    // Edwin's box says what he does; yours has no light.
+    expect(tree.people.find((p) => p.id === 'person:u2').line).toBe('Working · Working with Orqestra');
+    expect(ids).not.toContain('person:u1>orq');
+  });
+
+  it('runs a gold flow while a product is written and while it is reviewed', () => {
     const tasks = [{ id: 't1', title: 'Write', status: 'working', deliverables: ['r/a.md'] }, { id: 't2', title: 'Check', status: 'reviewing', deliverables: ['r/b.md'] }];
     const outputs = [out('t1', 'work', 'claude-sonnet-5-5', { startedAt: 1 }), out('t2', 'work', 'gpt-6.2-sol', { done: true, startedAt: 1 }), out('t2', 'review', 'gemini-3.8-flash', { startedAt: 1 })];
     const products = [{ id: 'p', name: 'R', kind: 'document', folder: 'r', files: [], plannedIds: [], building: true }];
     const tree = projectTree({ tools, people, messages: [runMessage('running', outputs, tasks)], products });
     const lights = treeLights(tree, treeLayout(tree), 1e12);
-    expect(lights.map((l) => l.tone)).toEqual(['g', 'g']);
-    expect(lights.every((l) => l.id.endsWith('>prod:p'))).toBe(true);
+    const toProduct = lights.filter((l) => l.id.endsWith('>prod:p'));
+    expect(toProduct.map((l) => l.tone)).toEqual(['g', 'g']);
+    expect(lights.every((l) => l.kind === 'stream')).toBe(true);
   });
 });
 
@@ -313,5 +402,63 @@ describe('working together from the tree (phase 4)', () => {
     expect(h.map((x) => x.what)).toEqual(['Reviewed it', 'Made it']);
     expect(h[1].who).toMatch(/Writer/);
     expect(tree.products[0].facts.changes).toBe(2);
+  });
+});
+
+describe('GitHub in the tree', () => {
+  const run = (id, github, status = 'done') => ({ id, kind: 'team', run: { id: `r-${id}`, status, startedAt: 1, endedAt: 2, tasks: [{ id: 't1', title: 'Booking API', status: 'done', deliverables: ['api.py'] }], outputs: [{ taskId: 't1', kind: 'work', agentId: 'a1', model: 'claude-sonnet-5-5', tool: 'claude', done: true, at: 2 }], ...(github ? { github } : {}) } });
+  it('shows nothing until something really happened on GitHub', () => {
+    expect(projectTree({ messages: [run('m1')] }).github).toEqual([]);
+    expect(projectTree({ messages: [{ kind: 'githubRepo', status: 'ask', name: 'x' }] }).github).toEqual([]);
+  });
+  it('one box per repository, with its newest state and where it came from', () => {
+    const tree = projectTree({ messages: [
+      { id: 'c', kind: 'githubRepo', status: 'created', repo: 'philip-s/bokning', url: 'https://github.com/philip-s/bokning' },
+      run('m1', { state: 'ask', repo: 'philip-s/bokning', branch: 'orqestra/r-m1/booking', detail: '' }),
+    ] });
+    expect(tree.github).toHaveLength(1);
+    expect(tree.github[0]).toMatchObject({ id: 'gh:philip-s/bokning', state: 'ask', line: 'Waiting for your yes', branch: 'orqestra/r-m1/booking', runKey: 'm1' });
+    expect(tree.github[0].history.map((h) => h.state)).toEqual(['ask', 'created']);
+    const pr = projectTree({ messages: [run('m1', { state: 'pr', repo: 'philip-s/bokning', branch: 'b', url: 'https://github.com/philip-s/bokning/pull/7' })] });
+    expect(actionsFor({ kind: 'gh', data: pr.github[0] })).toEqual([{ id: 'github', kind: 'button', label: 'Open the pull request', hint: '' }]);
+  });
+  it('places the box below the work and draws its line from the run', () => {
+    const m = run('m1', { state: 'pr', repo: 'a/b', branch: 'b', url: 'https://github.com/a/b/pull/1' }, 'running');
+    m.run.tasks[0].status = 'working';
+    m.run.outputs[0].done = false;
+    const tree = projectTree({ messages: [m] });
+    const layout = treeLayout(tree);
+    expect(layout.kinds['gh:a/b']).toBe('gh');
+    expect(layout.edges.some((e) => e.to === 'gh:a/b')).toBe(true);
+    const work = Object.entries(layout.kinds).filter(([, k]) => k === 'agent').map(([id]) => layout.pos[id].y);
+    expect(layout.pos['gh:a/b'].y).toBeGreaterThan(Math.max(...work));
+  });
+});
+
+describe('family rows', () => {
+  const ids = (n) => FAMILIES.slice(0, n).map((f) => f.id);
+  for (const n of [7, 8, 9, 10, 11, 12]) {
+    it(`${n} families: rows as even as can be, and the second row in the first row's gaps`, () => {
+      const p = Object.values(familyPositions(100, ids(n)));
+      const top = p.filter((x) => x.row === 0).map((x) => x.x);
+      const low = p.filter((x) => x.row === 1).map((x) => x.x);
+      expect(Math.abs(top.length - low.length)).toBeLessThanOrEqual(1);
+      expect(top.length).toBeGreaterThanOrEqual(low.length);
+      for (const x of low) expect(Math.min(...top.map((t) => Math.abs(t - x)))).toBeGreaterThanOrEqual(25);
+      // Each row is centred (up to the quarter-column stagger).
+      const centre = (xs) => (Math.min(...xs) + Math.max(...xs)) / 2;
+      expect(Math.abs(centre(top) - centre(low))).toBeLessThanOrEqual(50);
+    });
+  }
+});
+
+describe('the product picture', () => {
+  it('comes from the product’s own files, and is nothing until there are files', () => {
+    expect(thumbSource({ kind: 'web', entry: 'game/index.html', files: ['game/index.html'], updatedAt: 5 })).toEqual({ type: 'page', entry: 'game/index.html', at: 5 });
+    expect(thumbSource({ kind: 'web', entry: 'art/logo.svg', files: ['art/logo.svg'] })).toMatchObject({ type: 'image' });
+    expect(thumbSource({ kind: 'document', entry: 'r.md', files: ['r.md'], projectId: 'p' })).toMatchObject({ type: 'doc', projectId: 'p' });
+    expect(thumbSource({ kind: 'app', app: { host: 'h1', status: { state: 'running' } } })).toMatchObject({ type: 'app', host: 'h1' });
+    expect(thumbSource({ kind: 'app', app: { status: { state: 'stopped' } } })).toEqual({ type: 'none', app: 'stopped' });
+    expect(thumbSource({ kind: 'web', entry: 'x/index.html', files: [] })).toEqual({ type: 'none' });
   });
 });

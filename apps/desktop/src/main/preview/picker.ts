@@ -59,6 +59,17 @@ export const PICKER_SCRIPT = `(() => {
       html: el.outerHTML.slice(0, 600),
     }, '*');
   }, true);
+  // Games: Escape always gives the mouse back (some shells do not do it themselves), and the window around the
+  // page hears about Escape and the pointer lock, so it can leave its fullscreen. Keys are not otherwise reported.
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const locked = Boolean(document.pointerLockElement);
+    if (locked) document.exitPointerLock();
+    window.parent.postMessage({ type: 'orqestra-escape', locked }, '*');
+  }, true);
+  document.addEventListener('pointerlockchange', () => {
+    window.parent.postMessage({ type: 'orqestra-pointer-lock', locked: Boolean(document.pointerLockElement) }, '*');
+  });
 })();
 `;
 

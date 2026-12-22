@@ -97,7 +97,7 @@ export function registerCapabilitiesIpc(isTrusted: (event: IpcMainInvokeEvent) =
     if (typeof projectId !== "string" || !PROJECT_ID.test(projectId)) throw new Error("Unknown project.");
     const dir = projectWorkspace(app.getPath("userData"), projectId);
     fs.mkdirSync(dir, { recursive: true });
-    const title = String(label ?? "0rqestra setup").replace(/[^A-Za-z0-9 ·:()_.-]/g, "").slice(0, 80) || "0rqestra setup";
+    const title = String(label ?? "Orqestra setup").replace(/[^A-Za-z0-9 ·:()_.-]/g, "").slice(0, 80) || "Orqestra setup";
     if (process.platform === "win32") {
       spawn("cmd.exe", ["/c", "start", `"${title}"`, "cmd.exe", "/k", `title ${title}`], { cwd: dir, detached: true, stdio: "ignore", windowsVerbatimArguments: false }).unref();
     } else if (process.platform === "darwin") {

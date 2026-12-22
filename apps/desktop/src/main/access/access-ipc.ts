@@ -6,13 +6,16 @@ import { AccessService } from "./access-service";
 import { AccessStore } from "./access-store";
 import { gitRunner } from "./git";
 import { suggestedChecks } from "./folder-info";
-import { ghEnv, currentBranch, GithubClient, releaseWorkflows, isSyncedFolder, REPO_NAME } from "../github/github";
+import { ghEnv, currentBranch, GithubClient, releaseWorkflows, isSyncedFolder, REPO_NAME, checkedRepo } from "../github/github";
+import { realGitRun } from "../github/broker";
+import { detectCheckout, firstCommitAndPush, initRepo } from "../github/repo-setup";
 import { openTerminalWindow } from "../accounts/terminal";
 import { useAccess } from "./registry";
 import { reposFolder, reposFolderFile } from "../github/repos-folder";
 import { addKnownFolders, folderChoices } from "../folders/folders-ipc";
 import { repoOf } from "../folders/local-folders";
 import { workspaceDir, workspaces } from "../workspace";
+import { commandSandbox } from "../tool-engine/command-sandbox";
 
 // Electron wiring for Project → Computer access. Requests come only from the app's window, and the
 // window never sends a path: a folder is granted only after the user chose it in the app's folder
@@ -37,6 +40,7 @@ export function registerAccessIpc(
     checkoutFor: (projectId) => teams.linkFor(projectId)?.path ?? null,
     onChanges: (projectId) => send("access:event", { projectId, kind: "changes" }),
     git: gitRunner(path.join(base(), "git-no-hooks")),
+    sandbox: commandSandbox,
   });
   addKnownFolders(() => service.store.allFolderPaths());
   useAccess(service);
@@ -136,8 +140,8 @@ export function registerAccessIpc(
     if (process.platform !== "win32" && process.platform !== "darwin") return false;
     const command = kind === "install" ? (process.platform === "win32" ? "winget install --id GitHub.cli" : "brew install gh") : "gh auth login --web --git-protocol https";
     return openTerminalWindow(kind === "install"
-      ? { title: "0rqestra: install GitHub CLI", intro: ["This window installs GitHub's official command line tool, gh:"], command, confirm: true }
-      : { title: "0rqestra: sign in to GitHub", intro: ["This window runs gh's own sign-in. 0rqestra never sees your password or token.", "Choose GitHub.com, HTTPS, and Login with a web browser. Say yes to authenticating git."], command, confirm: false }, ghEnv());
+      ? { title: "Orqestra: install GitHub CLI", intro: ["This window installs GitHub's official command line tool, gh:"], command, confirm: true }
+      : { title: "Orqestra: sign in to GitHub", intro: ["This window runs gh's own sign-in. Orqestra never sees your password or token.", "Choose GitHub.com, HTTPS, and Login with a web browser. Say yes to authenticating git."], command, confirm: false }, ghEnv());
   });
   // Where cloned repositories go: ~/repos unless the user chose another folder (kept in the app's own data).
   const folderFile = () => reposFolderFile(app.getPath("userData"));
@@ -161,6 +165,84 @@ export function registerAccessIpc(
     fs.mkdirSync(parent, { recursive: true });
     const cloned = await github.clone(fullName, parent);
     return { ...(await setupAt(id, cloned.path)), repo: fullName, reused: cloned.reused };
+  });
+  // A new private repository for the project, on the person's click in the chat's card: created on the signed-in
+  // account, cloned into the folder for repositories, set up like any folder and linked as the project's repository,
+  // so the team's finished runs are published there through the broker (github/broker.ts).
+  ipcMain.handle("github:create-repo", async (event, projectId: unknown, name: unknown, description: unknown) => {
+    guard(event);
+    const id = project(projectId);
+    const created = await github.createRepo(name, description);
+    const parent = githubFolder();
+    fs.mkdirSync(parent, { recursive: true });
+    const cloned = await github.clone(created.fullName, parent);
+    const setup = await setupAt(id, cloned.path);
+    const [owner, repoName] = created.fullName.split("/") as [string, string];
+    workspaces()?.recordCheckout(id, { path: setup.folder, owner, name: repoName });
+    send("access:event", { projectId: id, kind: "github" });
+    return { ...setup, repo: created.fullName, url: created.url };
+  });
+  // ---- New project wizard (ui/NewProject.jsx): the repository step. Every call is the person's Create. ----
+  const git = realGitRun();
+  // The project's working folder: its primary location (a chosen folder, a clone, the cloud copy), else its folder in the app.
+  const projectFolder = (id: string) => {
+    const dir = workspaces()?.dir(id, "open") ?? projectWorkspace(base(), id);
+    fs.mkdirSync(dir, { recursive: true });
+    return path.resolve(dir);
+  };
+  // Where a new project's files go when no folder is chosen (0rqestra's projects folder), to show the full path.
+  // create: true makes it (the wizard's "Create folder" step); otherwise it is only shown.
+  ipcMain.handle("access:default-folder", (event, projectId: unknown, create: unknown) => {
+    guard(event);
+    const dir = path.resolve(projectWorkspace(base(), project(projectId)));
+    if (create === true) fs.mkdirSync(dir, { recursive: true });
+    return { path: dir, synced: isSyncedFolder(dir) };
+  });
+  ipcMain.handle("github:owners", (event) => {
+    guard(event);
+    return github.owners();
+  });
+  ipcMain.handle("github:name-free", (event, owner: unknown, name: unknown) => {
+    guard(event);
+    return github.nameFree(owner, name);
+  });
+  ipcMain.handle("github:create-empty", (event, owner: unknown, name: unknown, visibility: unknown, description: unknown) => {
+    guard(event);
+    return github.createEmpty(owner, name, visibility, description);
+  });
+  // Connects the project's folder to the repository just created and pushes what is in it as the first commit.
+  ipcMain.handle("github:first-push", async (event, projectId: unknown, fullName: unknown) => {
+    guard(event);
+    const id = project(projectId);
+    const [owner, name] = typeof fullName === "string" ? fullName.split("/") : [];
+    const full = checkedRepo(owner, name);
+    const folder = projectFolder(id);
+    const login = (await github.status().catch(() => null))?.account ?? null;
+    const { branch } = await firstCommitAndPush(git, folder, `https://github.com/${full}.git`, login);
+    workspaces()?.recordCheckout(id, { path: folder, owner: owner!, name: name! });
+    send("access:event", { projectId: id, kind: "github" });
+    return { folder, branch, url: `https://github.com/${full}` };
+  });
+  ipcMain.handle("github:git-init", async (event, projectId: unknown) => {
+    guard(event);
+    const folder = projectFolder(project(projectId));
+    return { folder, ...(await initRepo(git, folder)) };
+  });
+  ipcMain.handle("github:detect-checkout", async (event, projectId: unknown) => {
+    guard(event);
+    return detectCheckout(git, projectFolder(project(projectId)));
+  });
+  // "Use its existing remote": the folder is already a checkout of a GitHub repository; it becomes the project's repository.
+  ipcMain.handle("github:use-remote", async (event, projectId: unknown) => {
+    guard(event);
+    const id = project(projectId);
+    const folder = projectFolder(id);
+    const info = await detectCheckout(git, folder);
+    if (!info.fullName) throw new Error(info.isRepo ? "This folder's git checkout has no GitHub remote (origin)." : "This folder is not a git checkout.");
+    const [owner, name] = info.fullName.split("/") as [string, string];
+    workspaces()?.recordCheckout(id, { path: folder, owner, name });
+    send("access:event", { projectId: id, kind: "github" });
+    return info;
   });
   // Grants this computer's linked checkout of a shared project (a path main already has).
   ipcMain.handle("access:add-checkout", (event, projectId: unknown) => {
@@ -215,6 +297,13 @@ export function registerAccessIpc(
     guard(event);
     const id = project(projectId);
     service.store.addCommand(id, command);
+    send("access:event", { projectId: id, kind: "folders" });
+    return state(id);
+  });
+  ipcMain.handle("access:set-local-checks", (event, projectId: unknown, on: unknown) => {
+    guard(event);
+    const id = project(projectId);
+    service.store.setLocalChecks(id, on === true);
     send("access:event", { projectId: id, kind: "folders" });
     return state(id);
   });

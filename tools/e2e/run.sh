@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run.sh <prepare|launch|seed|pair|scenario>: runs one phase of the two-user test with both app instances.
+# run.sh <prepare|launch|seed|pair|scenario|soak>: runs one phase of the two-user test with both app instances.
 # Must run as root (it switches to the two test users and cuts user B's network with iptables).
 # Settings come from the environment (see tools/e2e/README.md):
 #   E2E_DIR       work folder (user-data folders, logs, hand-off files)       required
@@ -7,13 +7,16 @@
 #   E2E_ELECTRON  the Electron binary                                           required
 #   E2E_USER_A    operating-system user for instance A                         required
 #   E2E_USER_B    operating-system user for instance B (its network is cut)    required
-#   E2E_CUT       iptables match for B's network cut, default "-p tcp --dport 443"
+#   E2E_CUT       iptables match for B's network cut, default "-p tcp --dport 443", or the proxy's port when E2E_PROXY is set
 #   E2E_NODE, E2E_PROXY, E2E_CA, STEP_TIMEOUT, MAINLOG                         optional
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 phase="${1:?usage: run.sh <prepare|launch|seed|pair|scenario>}"
 : "${E2E_DIR:?}" "${E2E_APP:?}" "${E2E_ELECTRON:?}" "${E2E_USER_A:?}" "${E2E_USER_B:?}"
-cut_match="${E2E_CUT:--p tcp --dport 443}"
+# Behind E2E_PROXY the app talks only to the proxy, so cutting port 443 would cut nothing: cut the proxy's port instead.
+proxy_port="${E2E_PROXY:-}"; proxy_port="${proxy_port##*:}"; proxy_port="${proxy_port%%/*}"
+if [ -n "$proxy_port" ]; then default_cut="-p tcp --dport $proxy_port"; else default_cut="-p tcp --dport 443"; fi
+cut_match="${E2E_CUT:-$default_cut}"
 env_file="$E2E_DIR/env.sh"
 
 if [ "$phase" = prepare ]; then
@@ -60,6 +63,7 @@ case "$phase" in
   seed) steps_a=steps/seed.cjs; steps_b=steps/seed.cjs ;;
   pair) steps_a=steps/pair-a.cjs; steps_b=steps/pair-b.cjs ;;
   scenario) steps_a=steps/scenario-a.cjs; steps_b=steps/scenario-b.cjs ;;
+  soak) steps_a=steps/soak.cjs; steps_b=steps/soak.cjs ;;
   *) echo "unknown phase $phase"; exit 2 ;;
 esac
 

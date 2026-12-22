@@ -41,12 +41,13 @@ export interface TaskReason {
   // Usage limit: when it resets (seconds since the epoch), only if the provider reported it.
   resetsAt?: number | null;
   // Usage limit: a configured backup agent that can continue from the checkpoint (when 0rqestra asks first).
+  suggestions?: {id: string; label: string}[];
   backup?: { id: string; name: string; tool: ToolId };
 }
 
 // A failed request to an agent's tool, with the tool's own reason (providers/types FailureReason).
 export class ProviderFailure extends Error {
-  constructor(message: string, readonly reason: FailureReason, readonly provider: ToolId, readonly agentId: string, readonly agentName: string, readonly model: string | null, readonly resetsAt: number | null = null) {
+  constructor(message: string, readonly reason: FailureReason, readonly provider: ToolId, readonly agentId: string, readonly agentName: string, readonly model: string | null, readonly resetsAt: number | null = null, readonly limitModel?: string) {
     super(message);
   }
 }

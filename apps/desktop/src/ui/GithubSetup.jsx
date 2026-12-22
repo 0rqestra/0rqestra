@@ -37,7 +37,7 @@ export function GithubSetup({ project, Icon, onClose, onCloned }) {
   const shown = useMemo(() => filterRepos(repos, query), [repos, query]);
   const terminal = async (kind) => {
     setError(null);
-    try { const opened = await api.openTerminal(kind); if (opened) setWaiting(kind); else setError('0rqestra could not open a terminal window here. Run the command below yourself; this window checks again by itself.'); if (!opened) setWaiting(kind); } catch (e) { setError(errorText(e)); }
+    try { const opened = await api.openTerminal(kind); if (opened) setWaiting(kind); else setError('Orqestra could not open a terminal window here. Run the command below yourself; this window checks again by itself.'); if (!opened) setWaiting(kind); } catch (e) { setError(errorText(e)); }
   };
   const clone = async (repo) => {
     setBusy(repo.fullName); setError(null);

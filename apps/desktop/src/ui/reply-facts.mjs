@@ -9,9 +9,28 @@ const COMPLEXITY_WORDS = ['Trivial', 'Simple', 'Moderate', 'Hard', 'Very hard'];
 
 // "gpt-6.2-sol" → "GPT-6.2 Sol", "claude-sonnet-5-5" → "Claude Sonnet 5.5". A model id without a known form is shown
 // as it is.
+// Orqestra AI's models whose id does not spell their name (the same names as main/model-profiles.ts).
+export const MODEL_NAMES = {
+  'gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite',
+  'gemini-3.1-pro-preview': 'Gemini 3.1 Pro (Preview)',
+  'deepseek-flash': 'DeepSeek V4.1 Flash',
+  'deepseek-v4-pro': 'DeepSeek V4 Pro',
+  'groq-gpt-oss-20b': 'GPT-OSS 20B (Groq)',
+  'groq-gpt-oss-120b': 'GPT-OSS 120B (Groq)',
+  'openrouter-free': 'OpenRouter Free',
+  'kimi-k3.1-pro': 'Kimi K3.1 Pro',
+  'command-a-plus-05-2026': 'Cohere Command A+ (Trial)',
+  'cloudflare-gemma-4-26b': 'Gemma 4 26B (Cloudflare)',
+  'cloudflare-glm-4.7-flash': 'GLM 4.7 Flash (Cloudflare)',
+  'cloudflare-nemotron-3-120b': 'Nemotron 3 Super 120B (Cloudflare)',
+  'cloudflare-llama-3.3-70b': 'Llama 3.3 70B (Cloudflare)',
+  'cloudflare-mistral-small-3.1': 'Mistral Small 3.1 (Cloudflare)',
+};
+
 export function modelLabel(id) {
   const raw = String(id || '').trim();
   if (!raw || raw === 'default' || raw === 'auto') return null;
+  if (Object.hasOwn(MODEL_NAMES, raw)) return MODEL_NAMES[raw];
   if (!/^[a-z0-9][a-z0-9.-]*$/i.test(raw)) return raw;
   const parts = raw.split('-');
   const words = [];
@@ -38,9 +57,16 @@ export function modelLabel(id) {
 export function vendorOf(model, provider) {
   const m = String(model || '').toLowerCase();
   if (/^claude|anthropic/.test(m)) return 'anthropic';
+  // Open models that Orqestra AI runs on Cloudflare, Groq or OpenRouter: by their maker where it has a family.
+  if (/^groq-gpt-oss/.test(m)) return 'openai';
+  if (/^cloudflare-gemma/.test(m)) return 'google';
+  if (/^cloudflare-llama/.test(m)) return 'meta';
+  if (/^cloudflare-mistral/.test(m)) return 'mistral';
+  if (/^(cloudflare-|openrouter-|groq-)/.test(m)) return 'open';
   if (/^(gpt|o\d|codex|chatgpt)/.test(m)) return 'openai';
   if (/^gemini|^gemma/.test(m)) return 'google';
   if (/^(kimi|moonshot)/.test(m)) return 'moonshot';
+  if (/^(cohere|command|aya)/.test(m)) return 'cohere';
   if (/^deepseek/.test(m)) return 'deepseek';
   if (/^(mistral|codestral|magistral|devstral)/.test(m)) return 'mistral';
   if (/^grok/.test(m)) return 'xai';
@@ -225,6 +251,7 @@ export function runFacts(run) {
 export function liveStatus(m, step = null) {
   const w = m && m.working ? m.working : null;
   if (w && w.activity === 'assessing' && !m.text) return { name: 'Orqestra', vendor: null, activity: 'Assessing the task', orqestra: true };
+  if (w && w.activity === 'searching' && !m.text) return { name: 'Orqestra', vendor: null, activity: 'Searching the web', orqestra: true };
   const routeModel = m?.route?.model || null;
   const model = (w && w.model) || routeModel || (m?.model && m.model !== 'auto' && m.model !== 'default' ? m.model : null);
   const provider = (w && w.provider) || m?.route?.provider || m?.provider || null;

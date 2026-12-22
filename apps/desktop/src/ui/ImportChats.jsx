@@ -60,16 +60,16 @@ export function ImportChats({ Icon, onClose, onImport, onFile }) {
       
       <div className="import-sources" role="radiogroup" aria-label="Where the chats come from">
         {SOURCES.map((s) => <button key={s.id} type="button" role="radio" aria-checked={source === s.id} className={source === s.id ? 'is-on' : ''} onClick={() => setSource(s.id)}><strong>{s.name}</strong><small>From your data export</small></button>)}
-        <button type="button" role="radio" aria-checked={source === 'file'} className={source === 'file' ? 'is-on' : ''} onClick={() => setSource('file')}><strong>A file</strong><small>A chat saved from 0rqestra (.md)</small></button>
+        <button type="button" role="radio" aria-checked={source === 'file'} className={source === 'file' ? 'is-on' : ''} onClick={() => setSource('file')}><strong>A file</strong><small>A chat saved from Orqestra (.md)</small></button>
       </div>
       {SOURCES.filter((s) => s.id === source).map((s) => <div key={s.id} className="import-how">
         <strong>How to get your chats from {s.name}</strong>
         <ol>{s.how.map((t) => <li key={t}>{t}</li>)}</ol>
-        <small>{s.name} gives out chats only as a data export. 0rqestra does not log in to {s.name} for you, so no password or token is needed.</small>
+        <small>{s.name} gives out chats only as a data export. Orqestra does not log in to {s.name} for you, so no password or token is needed.</small>
         <div className="setup-actions"><button type="button" className="button primary-button" disabled={busy} onClick={open}>{busy ? 'Reading the file…' : `Choose the ${s.name} zip`}</button></div>
       </div>)}
       {source === 'file' && <div className="import-how">
-        <strong>A chat from 0rqestra</strong>
+        <strong>A chat from Orqestra</strong>
         
         <div className="setup-actions"><button type="button" className="button primary-button" onClick={() => file.current?.click()}>Choose the file</button></div>
         <input ref={file} type="file" hidden accept=".md,.markdown,.txt" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onFile(f); }}/>

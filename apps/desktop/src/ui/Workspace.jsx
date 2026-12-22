@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { askConfirm } from './Confirm.jsx';
 import { FolderMenu } from './FolderMenu.jsx';
-import { conflictText, directSummary, kindLabel, locationDetail, networkFormProblem, networkProtocol, remoteFormProblem, RETENTION_CHOICES, splitAddress, syncLine, usageLine, usageWarning, workLine } from './workspace-ui.mjs';
+import { conflictText, directSummary, findSharedProject, kindLabel, locationDetail, networkFormProblem, networkProtocol, remoteFormProblem, RETENTION_CHOICES, safeLocationsView, safeSharedWorkspace, splitAddress, syncLine, syncReportSummary, usageLine, usageWarning, workLine } from './workspace-ui.mjs';
 
 // Project → Computer access → Workspace: the places this project's files can be (its folder in
 // 0rqestra, folders on this computer, GitHub checkouts, a server or a network share) and which one is
@@ -42,7 +42,7 @@ function RemoteForm({ busy, onAdd }) {
       <label className="workspace-check"><input type="checkbox" checked={primary} onChange={(e) => setPrimary(e.target.checked)}/> Make it the primary location</label>
       {form.address && problem && <p className="agent-muted">{problem}</p>}
       <button type="submit" className="button primary-button" disabled={busy || Boolean(problem)}>Add server folder</button>
-      <p className="agent-muted">0rqestra stores only the address and folder, never a password or key. Agents do not run on the server itself yet.</p>
+      <p className="agent-muted">Orqestra stores only the address and folder, never a password or key. Agents do not run on the server itself yet.</p>
     </form>
   );
 }
@@ -93,7 +93,7 @@ export function NetworkSetup({ projectId, Icon, notify, onClose }) {
     <div>
       <div className="dialog-heading"><span className="dialog-icon"><Icon name="folder" size={21}/></span><button className="icon-button" type="button" aria-label="Close" onClick={onClose}><Icon name="close"/></button></div>
       <h2 id="dialog-title">Network storage</h2>
-      <p className="dialog-description">Name the share and pick where it is mounted on this computer (a mapped drive or \\server\share on Windows, /Volumes/share on macOS). 0rqestra never stores a password.</p>
+      <p className="dialog-description">Name the share and pick where it is mounted on this computer (a mapped drive or \\server\share on Windows, /Volumes/share on macOS). Orqestra never stores a password.</p>
       <NetworkForm busy={busy} onAdd={add}/>
     </div>
   );
@@ -106,7 +106,7 @@ export function WorkspaceLocations({ projectId, notify }) {
   useEffect(() => {
     if (!api) return undefined;
     let live = true;
-    const load = () => api.view(projectId).then((v) => { if (live) setView(v); }).catch((e) => notify?.(errorText(e)));
+    const load = () => api.view(projectId).then((v) => { if (live) setView(safeLocationsView(v)); }).catch((e) => notify?.(errorText(e)));
     void load();
     // Granting, revoking or allowing changes in a folder changes where the project works.
     const off = window.orqestra?.access?.subscribe?.((event) => { if (event?.projectId === projectId && event.kind === 'folders') void load(); });
@@ -115,7 +115,7 @@ export function WorkspaceLocations({ projectId, notify }) {
   if (!api) return null;
   const run = async (fn) => {
     setBusy(true);
-    try { const v = await fn(api); if (v?.locations) setView(v); return Boolean(v); } catch (e) { notify?.(errorText(e)); return false; } finally { setBusy(false); }
+    try { const v = await fn(api); if (v?.locations) setView(safeLocationsView(v)); return Boolean(v); } catch (e) { notify?.(errorText(e)); return false; } finally { setBusy(false); }
   };
   if (!view) return <p className="agent-muted">Loading…</p>;
   return (
@@ -135,7 +135,7 @@ export function WorkspaceLocations({ projectId, notify }) {
       </ul>
       <details className="cap-project"><summary>Add a server folder (SSH)</summary><RemoteForm busy={busy} onAdd={(input) => run((a) => a.addLocation(projectId, input))}/></details>
       <details className="cap-project"><summary>Add a network folder</summary><NetworkForm busy={busy} onAdd={(input) => run((a) => a.addLocation(projectId, input))}/></details>
-      <p className="agent-muted">Folders on this computer and GitHub checkouts are added with Add folder above. 0rqestra Cloud comes later.</p>
+      <p className="agent-muted">Folders on this computer and GitHub checkouts are added with Add folder above. Orqestra Cloud comes later.</p>
     </div>
   );
 }
@@ -157,7 +157,7 @@ function WorkspaceHistory({ api, sp, nameOf, readOnly, busy, run, notify }) {
   const load = async (rel = file) => {
     try {
       setHistory(await api.workspaceHistory(sp.id, rel.trim() || undefined));
-      setBackups(await api.workspaceBackups(sp.id));
+      setBackups((await api.workspaceBackups(sp.id)) || []);
     } catch (e) {
       notify?.(errorText(e));
     }
@@ -170,7 +170,7 @@ function WorkspaceHistory({ api, sp, nameOf, readOnly, busy, run, notify }) {
         <div className="access-command-fields"><label>File<input value={file} onChange={(e) => setFile(e.target.value)} placeholder="All files, or e.g. src/app.js" maxLength={400}/></label></div>
         <button type="submit" className="button" disabled={busy}>Show history</button>
       </form>
-      {history && <ul className="cap-list">{history.entries.slice(0, 30).map((e) => (
+      {history && <ul className="cap-list">{(history.entries || []).slice(0, 30).map((e) => (
         <li key={`${e.version}-${e.path}`}><span><strong className="setup-path">{e.kind === 'rename' ? `${e.from} → ${e.path}` : e.path}</strong><small>Version {e.version} · {e.kind === 'delete' ? 'removed' : e.kind === 'rename' ? 'renamed' : short(e.sha256)} · {nameOf(e.by)}</small></span>
           {!readOnly && <span className="access-folder-actions">
             {e.kind === 'put' && <button type="button" className="provider-text-link" disabled={busy} onClick={() => run(() => api.restoreWorkspaceFile(sp.id, e.path, e.sha256))}>Restore this version</button>}
@@ -211,16 +211,14 @@ export function SharedWorkspace({ project, notify }) {
     return () => { live = false; off?.(); };
   }, [project.id]);
   if (!api?.setupWorkspace || view?.status !== 'signed_in') return null;
-  let team = null;
-  let sp = null;
-  for (const t of view.teams || []) for (const p of t.projects || []) if (p.id === project.sharedProjectId || p.link?.localProjectId === project.id) { team = t; sp = p; }
-  if (!sp) return null;
-  const ws = sp.workspace;
+  const found = findSharedProject(view, project);
+  if (!found) return null;
+  const { team, sp } = found;
+  const ws = safeSharedWorkspace(sp.workspace);
   const run = async (fn) => {
     setBusy(true);
     try { const r = await fn(); if (r?.view?.status) setView(r.view); else if (r?.status) setView(r); if (r?.report) setReport(r.report); return r; } catch (e) { notify?.(errorText(e)); return null; } finally { setBusy(false); }
   };
-  const summary = (r) => r ? [r.downloaded.length && `${r.downloaded.length} fetched`, r.uploaded.length && `${r.uploaded.length} uploaded`, r.removed.length && `${r.removed.length} removed`, r.conflicts.length && `${r.conflicts.length} need your attention`].filter(Boolean).join(', ') || 'Everything is up to date.' : null;
   // Owners, and admins the owner authorized (phase 6), configure the workspace; the server checks it again.
   const configures = team.isOwner || sp.canConfigureWorkspace === true;
   if (!ws) {
@@ -229,7 +227,7 @@ export function SharedWorkspace({ project, notify }) {
       <div className="workspace-shared">
         <p className="agent-muted">Keep this project's files on a server so everyone in it works on the same files, with or without GitHub. Members get access with their own account; you can end anyone's access.</p>
         <div className="workspace-mount">
-          {managed && <button type="button" className="button primary-button" disabled={busy} onClick={() => run(() => api.setupWorkspace({ sharedProjectId: sp.id, kind: 'managed', retentionDays: retention, localProjectId: project.id }))}>Keep files in 0rqestra Cloud</button>}
+          {managed && <button type="button" className="button primary-button" disabled={busy} onClick={() => run(() => api.setupWorkspace({ sharedProjectId: sp.id, kind: 'managed', retentionDays: retention, localProjectId: project.id }))}>Keep files in Orqestra Cloud</button>}
           {managed && <label className="workspace-check">Keep old versions <select value={retention} onChange={(e) => setRetention(Number(e.target.value))}>{RETENTION_CHOICES.map((d) => <option key={d} value={d}>{d} days</option>)}</select></label>}
           <input className="workspace-url" value={own} onChange={(e) => setOwn(e.target.value)} placeholder="https://your-workspace-server" aria-label="Your own workspace server"/>
           <button type="button" className="button" disabled={busy || !/^https:\/\//.test(own.trim())} onClick={() => run(() => api.setupWorkspace({ sharedProjectId: sp.id, kind: 'remote', endpoint: own.trim(), localProjectId: project.id }))}>Use my own server</button>
@@ -248,7 +246,7 @@ export function SharedWorkspace({ project, notify }) {
   return (
     <div className="workspace-shared">
       <p className={`workspace-direct${ws.status === 'ready' ? '' : ' is-fallback'}`}>
-        Files live in {ws.kind === 'managed' ? '0rqestra Cloud' : <span className="setup-path">{ws.endpoint}</span>} · {ws.status === 'ready' ? `up to ${mb(ws.quotaBytes)}` : ws.status === 'failed' ? `setup failed: ${ws.lastError || 'unknown reason'}` : ws.status}
+        Files live in {ws.kind === 'managed' ? 'Orqestra Cloud' : <span className="setup-path">{ws.endpoint}</span>} · {ws.status === 'ready' ? `up to ${mb(ws.quotaBytes)}` : ws.status === 'failed' ? `setup failed: ${ws.lastError || 'unknown reason'}` : ws.status}
       </p>
       {ws.usage && <p className="agent-muted">{usageLine(ws.usage)}</p>}
       {warning && <p className={`workspace-warning is-${warning.level}`} role="status">{warning.text}</p>}
@@ -266,7 +264,7 @@ export function SharedWorkspace({ project, notify }) {
         {configures && ws.status !== 'ready' && <button type="button" className="button" disabled={busy} onClick={() => run(() => api.setupWorkspace({ sharedProjectId: sp.id, kind: ws.kind, endpoint: ws.endpoint, localProjectId: project.id }))}>Set up again</button>}
       </div>
       {report?.full && <p className="workspace-warning is-full" role="alert">{report.full}</p>}
-      {report && <p className="agent-muted">{summary(report)}</p>}
+      {report && <p className="agent-muted">{syncReportSummary(report)}</p>}
       {(work.length > 0 || versions.length > 0) && <div className="workspace-worklog">
         <small className="agent-muted">Team activity{log?.unseen ? ` · ${log.unseen} while you were away` : ''}</small>
         <ul>{work.map(({ e, text }) => <li key={e.seq}>{text}</li>)}</ul>

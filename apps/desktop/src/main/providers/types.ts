@@ -27,9 +27,18 @@ export interface ChatTurn {
 export interface ChatRequest {
   provider: ToolId;
   model: string | null;
+  // Auto within one AI company (chat-service SendPayload.family): the Tool Engine picks among its models only.
+  family?: string;
   effort: string | null;
   history: ChatTurn[];
   text: string;
+  // Team runs: the part of the prompt that is the same on every request of one role (fixed rules, answer format), sent
+  // ahead of text so the provider's prompt cache can reuse it. Only for an adapter with takesStable; the runner puts it
+  // at the start of text for any other.
+  stable?: string;
+  // Team runs (step 2): one continuing conversation per agent. The first request with an id starts it, later ones
+  // (resume: true) continue it. Only for an adapter with takesSession; never two requests of one session at once.
+  session?: { id: string; resume: boolean };
   cwd: string;
   // Team runs send their own full prompt; the chat's Manager preamble and history are not added.
   raw?: boolean;
@@ -53,9 +62,14 @@ export interface ChatRequest {
   workBrowser?: boolean;
   // A shared (Teams) project's id: Orqestra AI records the use against its shared budget.
   sharedProjectId?: string;
+  // Asks the person before a web search leaves this computer (chat-service webPermit, access/direct-approvals.ts).
+  // Every search made for this request, by Orqestra or by an agent, goes through it.
+  webPermit?: (query: string) => Promise<boolean>;
   // The Manager's own skills (Capabilities), read from the skill store for this message: names and
   // short descriptions, plus the full instructions of a skill the user invoked by name (/id).
   manager?: ManagerSkills;
+  // A saved agent answering in the chat (chat-service chatAgentPrompt): the prompt opens with who it is.
+  agent?: string;
   // Strict Manager role (manager-role.ts): this request is the Manager's in a project with an agent team (or Ask
   // anything for someone who has one). It may only plan, delegate, coordinate and talk: the prompt says so, and the
   // adapter ends the reply if the tool still tries any tool step.
@@ -67,6 +81,8 @@ export interface ChatRequest {
   visual?: import("../visual-format").VisualKind[];
   projectProtocol?: string;
   detail?: string;
+  // Web search results (or the rule for answering without them) for a question about current facts (web-research.ts).
+  webContext?: string;
   // Shared router injected by the trusted main process; never accepted from renderer IPC.
   router?: import("../intelligent-routing").IntelligentRouter;
 }
@@ -113,6 +129,7 @@ export interface Usage {
 }
 
 export interface RateLimit {
+  model?: string;
   label: string;
   usedPercent: number;
   windowMinutes: number | null;
@@ -138,18 +155,40 @@ export type ChatEvent =
   | { type: "delta"; text: string }
   // A model call starts (or the quick check): who works now and on what, for the status line while the reply is
   // written. model is null while Orqestra assesses the task (the check's model is known only from its answer).
-  | { type: "working"; activity: "assessing" | "answering" | "planning" | "details"; provider: ToolId; model: string | null; effort: string | null }
+  | { type: "working"; activity: "assessing" | "searching" | "answering" | "planning" | "details"; provider: ToolId; model: string | null; effort: string | null }
   // How the model was chosen, for the label under the reply (sent once the choice is final, before the reply).
   | { type: "route"; route: RouteDetails }
   // Working directly: one of the Tool Engine's agents started, changed status or ended (the project tree shows each
   // as its own box, under the agent that started it).
   | { type: "agent"; agent: ChatAgent }
+  // The reply waits for the person: it needs access it was not given (web search sends words from the message to a
+  // search service outside this computer). reason: why; sends: what would leave the computer; to: where it goes. The
+  // reply continues by itself after Allow, Always allow (this project) or Deny (chat:answer-permission).
+  | { type: "permission"; need: "web"; reason: string; sends: string[]; to: string }
   // elapsedMs: from the message being sent to the finished reply, the quick check included.
   // calls: every model call the reply made, as reported (chat replies only): who wrote it, and any switch on the way.
   | { type: "completed"; text: string; usage: Usage | null; limits: RateLimit[]; elapsedMs?: number; calls?: ReplyCall[] }
   | { type: "cancelled"; text: string; calls?: ReplyCall[] }
   // resetsAt: when a usage limit resets (seconds since the epoch), only when the provider reported it.
-  | { type: "failed"; reason: FailureReason; message: string; text: string; resetsAt?: number | null; calls?: ReplyCall[] };
+  | { type: "failed"; reason: FailureReason; limitModel?: string; message: string; text: string; resetsAt?: number | null; calls?: ReplyCall[]; failureCode?: FailureCode };
+
+// An AI company behind Orqestra AI refused a call (supabase/functions/ai-gateway/core.ts): out of credit, set up
+// wrong, busy, refused the request as sent, or failed. None of these is the person's own limit and none was charged,
+// so Auto may try another company's model. (Rejected: a request one company refuses, another may take; an empty
+// company account has also looked like this, since some companies report it as an invalid request.)
+export type UpstreamFailure = "provider_busy" | "provider_no_balance" | "provider_config" | "provider_rejected" | "provider_error";
+export const UPSTREAM_FAILURES: readonly string[] = ["provider_busy", "provider_no_balance", "provider_config", "provider_rejected", "provider_error"];
+export function isUpstreamFailure(code: unknown): code is UpstreamFailure {
+  return typeof code === "string" && UPSTREAM_FAILURES.includes(code);
+}
+
+// empty_answer: the model answered with nothing (often its reasoning used the whole output limit). Unlike an
+// upstream refusal it was charged, so Auto tries another model only a limited number of times.
+export type FailureCode = UpstreamFailure | "empty_answer";
+// A failure that says nothing about the person's own limits: Auto may finish the task with another model.
+export function canTryAnotherModel(code: unknown): code is FailureCode {
+  return isUpstreamFailure(code) || code === "empty_answer";
+}
 
 export interface ChatAgent {
   id: string;
@@ -217,6 +256,8 @@ export interface ModelOption {
   abilities?: string[];
   inputPrice?: number | null;
   outputPrice?: number | null;
+  // Days the AI company must keep the requests (Claude Fable 5.2: 30), when the gateway says so.
+  retentionDays?: number;
 }
 
 export interface ProviderStatus {
@@ -269,6 +310,11 @@ export interface ChatHandle {
 
 export interface ProviderAdapter {
   readonly id: ToolId;
+  // Takes ChatRequest.stable apart from the text (Claude Code: in its system prompt, which it caches).
+  readonly takesStable?: boolean;
+  // Keeps a conversation across requests (ChatRequest.session), and removes it from disk when the run ends.
+  readonly takesSession?: boolean;
+  endSession?(id: string, cwd: string): Promise<void>;
   readonly specialistIntegration?: SpecialistIntegration;
   status(): Promise<ProviderStatus>;
   chat(request: ChatRequest): ChatHandle;
@@ -278,6 +324,7 @@ export interface ProviderAdapter {
 // example in a test that only needs two tools. A missing tool answers as "not installed".
 // `connections` serves the connections added under Add AI (main/connections), when the app has them.
 export interface ConnectionAdapters {
+  billing?(id: ConnectionId): "api" | "local";
   adapter(id: ConnectionId): ProviderAdapter | null;
   statuses(): Promise<ProviderStatus[]>;
 }

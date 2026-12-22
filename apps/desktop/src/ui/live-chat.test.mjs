@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyChatEvent, NO_TOOL, routeInfo, TOOL_NAMES, effectiveTarget, historyFor, newAssistant, readTarget, readyProviders, saveTarget, settleInterrupted, TARGET_KEY, usageLine } from './live-chat.mjs';
+import { routeLabel, applyChatEvent, NO_TOOL, routeInfo, TOOL_NAMES, effectiveTarget, historyFor, newAssistant, readTarget, readyProviders, saveTarget, settleInterrupted, TARGET_KEY, usageLine } from './live-chat.mjs';
 
 const memory = (entries = {}) => ({ data: new Map(Object.entries(entries)), getItem(k) { return this.data.has(k) ? this.data.get(k) : null; }, setItem(k, v) { this.data.set(k, v); } });
 const claude = { provider: 'claude', name: 'Claude Code', installed: true, subscription: true, models: [{ id: 'default', label: 'Default', efforts: [], isDefault: true }, { id: 'opus', label: 'Opus', efforts: [], isDefault: false }] };
@@ -158,7 +158,7 @@ describe('questions from the Manager', () => {
   });
 });
 
-import { applyTeamEvent, newTeamRun, nodeStates, parsePlan, planAssignments, settleTeamRun, teamAgents, teamMembers } from './live-chat.mjs';
+import { applyTeamEvent, newTeamRun, nodeStates, parsePlan, planAssignments, resolveDependencies, settleTeamRun, teamAgents, teamMembers } from './live-chat.mjs';
 
 describe('plans and team runs', () => {
   const planJson = { goal: 'A workout log', tasks: [
@@ -179,6 +179,13 @@ describe('plans and team runs', () => {
     expect(plan.tasks.map((t) => t.id)).toEqual(['t1', 't2']);
     expect(parsePlan('<orqestra-plan>{"goal":"x","tasks":[]}</orqestra-plan>').plan).toBeNull();
     expect(parsePlan('<orqestra-plan>nope</orqestra-plan>').plan).toBeNull();
+    // A dependency on a task of an earlier round is kept for resolveDependencies to check; one on itself is dropped.
+    const replan = parsePlan('<orqestra-plan>{"goal":"g","tasks":[{"id":"t2","title":"Web","role":"Developer","goal":"Build it.","dependsOn":["t1","t2"],"deliverables":["a.html"]}]}</orqestra-plan>');
+    expect(replan.plan.tasks[0].dependsOn).toEqual(['t1']);
+    // A remember note after the plan does not hide it (it stopped auto-start in the Commercial padel test).
+    const remembered = parsePlan(`${reply}\n\n<orqestra-remember>The project uses FastAPI.</orqestra-remember>`);
+    expect(remembered.plan.tasks.map((t) => t.id)).toEqual(['t1', 't2']);
+    expect(remembered.body).toBe('Here is the plan.');
     // A decision's answer without a goal still becomes a plan, headed by its first task.
     const noGoal = parsePlan('Changed.\n<orqestra-plan> {"tasks":[{"id":"t1","title":"Write the module","role":"Developer","goal":"Write it."}]} </orqestra-plan>');
     expect(noGoal.body).toBe('Changed.');
@@ -191,6 +198,10 @@ describe('plans and team runs', () => {
     // Phase 3: each member carries its priority, so the main process chooses by the team's configured order.
     expect(teamMembers(graph)).toEqual([{ name: 'Backup builder', role: 'Builder', ready: true, tool: 'claude', model: 'opus', priority: 2 }, { name: 'Code builder', role: 'Builder', ready: true, tool: 'codex', model: 'gpt-6.1-sol', priority: 1 }, { name: 'Reviewer', role: 'Code Reviewer', ready: false, priority: 1 }]);
     expect(teamAgents(graph).map((a) => [a.id, a.tool, a.model])).toEqual([['b2', 'claude', 'opus'], ['b1', 'codex', 'gpt-6.1-sol']]);
+    // The person's own agents with a chosen model keep it in a run; an agent the app made may switch.
+    expect(teamAgents(graph).map((a) => a.modelPinned === true)).toEqual([true, true]);
+    const made = { ...graph, nodes: graph.nodes.map((n) => (n.id === 'b2' ? { ...n, auto: true } : n)) };
+    expect(teamAgents(made).find((a) => a.id === 'b2').modelPinned).toBeUndefined();
     expect(planAssignments(parsePlan(reply).plan, graph).map((t) => t.agent?.id)).toEqual(['b1', 'b1']);
   });
 
@@ -290,6 +301,10 @@ describe('the Planner and re-planning', () => {
     expect(text).toContain('did not finish. 1 of 2 tasks finished.');
     expect(text).toContain('- Script (Builder): failed — Not approved; review: Saving does not work');
     expect(text).toContain('Files already in the project folder: index.html.');
+    expect(text).toContain('handoff references as {"file": "<path>", "full": true}');
+    // A run that wrote nothing still names what earlier runs wrote (the padel re-plan said "none").
+    const later = replanMessage({ goal: 'Log', summary: '', files: [], tasks: [{ title: 'Page', role: 'Builder', status: 'failed', files: [] }] }, ['padel/app/main.py', 'README.md']);
+    expect(later).toContain('Files already in the project folder: padel/app/main.py, README.md.');
   });
 });
 
@@ -868,7 +883,7 @@ describe('Live Sync phase 3: a start waiting for coordination', () => {
   });
 });
 
-import { planTeam, productProgress, teamForPlan } from './live-chat.mjs';
+import { planTeam, productProgress, progressText, splitForCoordination, teamForPlan } from './live-chat.mjs';
 
 describe('the team fits the task', () => {
   const manager = { id: 'm', name: 'Manager', role: 'Manager' };
@@ -918,13 +933,13 @@ describe('how far a product has come', () => {
     expect(productProgress(product, [run('working', [{ product: 'other', status: 'done' }])])).toBeNull();
   });
 
-  it('counts done tasks fully and working ones partly, and is 100 only when the run is done', () => {
+  it('counts only what can be checked: done, in review and working tasks of the latest run', () => {
     const tasks = [{ product: 'p1', status: 'done' }, { product: 'p1', status: 'working' }, { product: 'p1', status: 'waiting' }, { product: 'p1', status: 'reviewing' }];
-    expect(productProgress(product, [run('working', tasks)])).toBe(56);
-    expect(productProgress(product, [run('working', tasks.map((t) => ({ ...t, status: 'done' })))])).toBe(99);
-    expect(productProgress(product, [run('done', tasks)])).toBe(100);
-  });
-});
+    expect(productProgress(product, [run('working', tasks)])).toEqual({ done: 1, review: 1, working: 1, total: 4, finished: false });
+    expect(progressText(productProgress(product, [run('working', tasks)]))).toBe('1 of 4 tasks done · 1 in review');
+    expect(productProgress(product, [run('done', tasks.map((t) => ({ ...t, status: 'done' })))])).toMatchObject({ done: 4, total: 4, finished: true });
+    expect(progressText(null)).toBeNull();
+  });});
 
 import { wantsDocument } from './live-chat.mjs';
 describe('wantsDocument', () => {
@@ -1118,8 +1133,8 @@ describe('the project keeps its Lead (Orqestra owns it, not a model)', () => {
 import { quotaNotice } from './live-chat.mjs';
 describe('the card for a refused reply', () => {
   it('says a budget is the limit, in Orqestra AI’s own words, not that the AI reached its usage limit', () => {
-    const error = 'What is left of your own monthly AI budget is not enough for this request. Raise the budget in AI & Billing, or ask something shorter.';
-    expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error, providerName: 'Orqestra AI' })).toEqual({ title: 'Budget limit reached', detail: error, resetsAt: null });
+    const error = 'What is left of your own monthly AI budget is not enough for this request. Raise the budget in Alerts & Billing, or ask something shorter.';
+    expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error, providerName: 'Orqestra AI' })).toEqual({ title: 'Budget limit reached', detail: error, resetsAt: null, service: false });
   });
   it('keeps the usage limit card for an AI’s own limit', () => {
     expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error: 'limit', providerName: 'Claude Code' })).toMatchObject({ title: 'Usage limit reached', detail: 'Claude Code has reached its usage limit. You can try another AI.' });
@@ -1144,5 +1159,164 @@ describe('Tool Engine agents in a reply (project view phase 3)', () => {
     const m = newAssistant('m1', { provider: 'claude', name: 'Claude Code', model: 'default' });
     expect(applyChatEvent(m, ev({ ...lead, status: 'dancing' })).agents).toEqual([]);
     expect(applyChatEvent(m, ev(null)).agents).toEqual([]);
+  });
+});
+
+ describe('Orqestra gateway limits',()=>{
+  it('does not present an upstream busy error as the account running out',()=>{
+    const error='The AI company is busy. Try again in a moment. Nothing was charged.';
+    expect(quotaNotice({status:'failed',reason:'usage_limit',providerName:'Orqestra AI',error})).toMatchObject({title:'AI temporarily unavailable',detail:error});
+    expect(quotaNotice({status:'failed',reason:'provider_error',providerName:'Orqestra AI',error})).toBeNull();
+  });
+  it('shows the actual reason for a gateway-wide limit',()=>{
+    const error='Too many requests at the same time for your plan. Wait for one to finish.';
+    expect(quotaNotice({status:'failed',reason:'usage_limit',providerName:'Orqestra AI',error})).toMatchObject({title:'Request limit reached',detail:error});
+  });
+});
+
+describe('resolveDependencies', () => {
+  const web = (dependsOn) => ({ goal: 'Padel', tasks: [{ id: 't2', title: 'Web page', role: 'Developer', goal: 'Build it.', dependsOn, deliverables: ['padel/static/index.html'] }] });
+  const earlier = (status, files = []) => [{ id: 'r1', tasks: [{ id: 't1', title: 'Booking API', status, deliverables: ['padel/app/main.py'], files: files.map((path) => ({ path, bytes: 10 })) }] }];
+  it('turns a dependency on a finished earlier task into references to its files', () => {
+    const r = resolveDependencies(web(['t1']), earlier('done', ['padel/app/main.py']));
+    expect(r.plan.tasks[0].dependsOn).toEqual([]);
+    expect(r.plan.tasks[0].handoff.references).toEqual([{ file: 'padel/app/main.py', why: 'Made by "Booking API" in an earlier round.', full: true }]);
+    expect(r.met).toHaveLength(1);
+  });
+  it('waits for the task of this plan that makes an unfinished earlier task\'s files', () => {
+    const plan = web(['t1']);
+    plan.tasks.push({ id: 'api', title: 'API again', role: 'Developer', goal: 'Fix it.', dependsOn: [], deliverables: ['padel/app/main.py'] });
+    const r = resolveDependencies(plan, earlier('failed'));
+    expect(r.plan.tasks[0].dependsOn).toEqual(['api']);
+    expect(r.moved).toEqual([{ task: 't2', dependsOn: 't1', to: 'api' }]);
+  });
+  it('keeps a dependency it cannot verify, so the start is refused with the reason', () => {
+    expect(resolveDependencies(web(['t1']), earlier('failed')).plan.tasks[0].dependsOn).toEqual(['t1']);
+    expect(resolveDependencies(web(['t1']), earlier('done')).open[0].why).toMatch(/finished without files/);
+    expect(resolveDependencies(web(['zz']), earlier('done', ['padel/app/main.py'])).open).toEqual([{ task: 't2', dependsOn: 'zz', why: 'no task has that id in this plan or an earlier round' }]);
+  });
+  it('leaves a plan without outside dependencies as it is', () => {
+    const plan = web([]);
+    expect(resolveDependencies(plan, earlier('done')).plan).toBe(plan);
+  });
+});
+
+import { failureView } from './live-chat.mjs';
+
+describe('failureView: a calm card when a reply does not finish', () => {
+  it('says the connection was lost when the AI could not be reached, and keeps the code small', () => {
+    const v = failureView({ error: 'The AI could not be reached (net::ERR_NAME_NOT_RESOLVED)' });
+    expect(v.kind).toBe('offline');
+    expect(v.title).toBe('No connection');
+    expect(v.detail).toBe('net::ERR_NAME_NOT_RESOLVED');
+  });
+  it('shows any other error as it is', () => {
+    const v = failureView({ error: 'The model refused the request.' });
+    expect(v).toMatchObject({ kind: 'error', title: 'The reply did not finish', text: 'The model refused the request.' });
+  });
+});
+
+describe('quotaNotice: Orqestra AI service safeguard', () => {
+  it('says the service is paused, not the person, and offers no usage settings', () => {
+    const error = 'Orqestra AI is temporarily unavailable because a service spending safeguard is active. Contact support.';
+    expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error, provider: 'conn_orqestraai' })).toMatchObject({ title: 'Service temporarily paused', detail: error, service: true });
+    // Answers saved by 0.2.7 and earlier keep their old text.
+    expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error: 'Orqestra AI has reached its limit for this month. It is not your plan; try again later.', providerName: 'Orqestra AI' }).service).toBe(true);
+  });
+  it('names the free allowance, which a paid plan does not share', () => {
+    expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error: 'Free Orqestra AI is used up for this month. A paid plan still works.', providerName: 'Orqestra AI' })).toMatchObject({ title: 'Free use used up', service: false });
+  });
+});
+
+describe('the model menu', async () => {
+  const { companyOf, pickerGroups, readTarget, saveTarget, effectiveTarget } = await import('./live-chat.mjs');
+  it('groups Orqestra AI models per company and keeps other tools as their own row', () => {
+    const groups = pickerGroups([
+      { provider: 'conn_orqestraai', name: 'Orqestra AI', billing: 'orqestra', models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-opus-5-5' }, { id: 'gpt-6.2-sol' }, { id: 'kimi-k3' }, { id: 'mystery-1' }] },
+      { provider: 'codex', name: 'Codex', models: [{ id: 'gpt-6.2-sol' }] },
+    ]);
+    expect(groups.map((g) => [g.name, g.family, g.models.length])).toEqual([['Claude', 'anthropic', 2], ['ChatGPT', 'openai', 1], ['Kimi', 'kimi', 1], ['Other models', null, 1], ['Codex', null, 1]]);
+    expect(companyOf('deepseek-v4-pro')).toBe('deepseek');
+    expect(companyOf('mystery-1')).toBe(null);
+  });
+  it('remembers "Claude → Auto" and keeps it only while Claude has models', () => {
+    const store = new Map(); const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+    saveTarget(storage, { provider: 'conn_orqestraai', model: 'auto', effort: null, family: 'anthropic' });
+    const t = readTarget(storage);
+    expect(t.family).toBe('anthropic');
+    const status = (models) => [{ provider: 'conn_orqestraai', name: 'Orqestra AI', installed: true, signedIn: true, subscription: true, billing: 'orqestra', models: models.map((id) => ({ id, efforts: [] })) }];
+    expect(effectiveTarget(t, status(['claude-sonnet-5-5', 'gpt-6.2-sol'])).family).toBe('anthropic');
+    expect(effectiveTarget(t, status(['gpt-6.2-sol'])).family).toBeUndefined();
+  });
+});
+
+describe('web search card on a waiting reply', () => {
+  const ask = { type: 'permission', need: 'web', reason: 'Needs current facts.', sends: ['Enity Holding Q3', 42], to: 'Orqestra web search' };
+  it('keeps why, what is sent and where, as plain text', () => {
+    const m = applyChatEvent(newAssistant('a1', { provider: 'auto', model: 'auto', effort: null }), ask);
+    expect(m.permission).toEqual({ need: 'web', reason: 'Needs current facts.', sends: ['Enity Holding Q3'], to: 'Orqestra web search' });
+  });
+  it('closes the card as soon as the reply moves on, or when the app closed while it waited', () => {
+    const waiting = applyChatEvent(newAssistant('a1', { provider: 'auto', model: 'auto', effort: null }), ask);
+    expect(applyChatEvent(waiting, { type: 'working', activity: 'searching', provider: 'x', model: null, effort: null }).permission).toBeNull();
+    expect(applyChatEvent(waiting, { type: 'cancelled', text: '' })).toMatchObject({ permission: null, status: 'stopped' });
+    expect(settleInterrupted([{ ...waiting, kind: 'assistant' }])[0].permission).toBeNull();
+  });
+  it('ignores a question about anything but web search', () => {
+    expect(applyChatEvent(newAssistant('a1', { provider: 'auto', model: 'auto', effort: null }), { ...ask, need: 'files' }).permission).toBeNull();
+  });
+});
+
+it('displays the affected model and excludes exhausted subscriptions and disabled API connections', () => {
+  const full = { ...claude, exhausted: {reset: 1800000000} };
+  const api = { ...codex, billing:'api', provider:'conn_abcdefghijk', meteredDisabled:true };
+  expect(readyProviders([full,api,codex])).toEqual([codex]);
+  expect(routeLabel(full)).toContain('Out of usage · Resets');
+  expect(routeLabel(api)).toContain('Metered API · Off');
+  const scoped = {...claude,models:[{id:'opus',exhausted:{reset:null}},{id:'sonnet'}]};
+  expect(routeLabel(scoped,'opus')).toContain('Out of usage');
+  expect(routeLabel(scoped,'sonnet')).toBe('Included subscription');
+});
+
+describe('splitForCoordination', () => {
+  const plan = { goal: 'g', tasks: [{ id: 'a', title: 'A' }, { id: 'b', title: 'B', dependsOn: ['a'] }, { id: 'c', title: 'C' }, { id: 'd', title: 'D', dependsOn: ['c'] }] };
+  it('starts the whole plan when nothing holds its files, also on a possible overlap', () => {
+    for (const kind of ['clear', 'solo', 'unavailable', 'warn']) expect(splitForCoordination(plan, { kind }).now).toBe(plan);
+    expect(splitForCoordination(plan, { kind: 'not_allowed' }).now).toBeNull();
+  });
+  it('starts the free tasks now and queues the held ones with everything that depends on them', () => {
+    const r = splitForCoordination(plan, { kind: 'blocked', blocking: [{ name: 'Edwin', tasks: [{ id: 'c', title: 'C' }] }] });
+    expect(r.now.tasks.map((t) => t.id)).toEqual(['a', 'b']);
+    expect(r.later.tasks.map((t) => t.id)).toEqual(['c', 'd']);
+    expect(r.waitingFor).toEqual(['Edwin']);
+  });
+  it('drops a dependency on a task that runs in the other part', () => {
+    const p = { tasks: [{ id: 'a' }, { id: 'b', dependsOn: ['a', 'x'] }, { id: 'x' }] };
+    const r = splitForCoordination(p, { kind: 'blocked', blocking: [{ name: 'E', tasks: [{ id: 'a' }] }] });
+    expect(r.now.tasks).toEqual([{ id: 'x' }]);
+    expect(r.later.tasks.find((t) => t.id === 'b').dependsOn).toEqual(['a']);
+  });
+  it('waits with the whole plan when the register names no task', () => {
+    const r = splitForCoordination(plan, { kind: 'blocked', blocking: [{ name: 'E', tasks: [] }] });
+    expect(r).toEqual({ now: null, later: plan, waitingFor: ['E'] });
+  });
+});
+
+describe('a specialist question once answered', () => {
+  it('names the chosen option, who got it and what happened', async () => {
+    const { agentAnswerView } = await import('./live-chat.mjs');
+    const askers = [{ agentName: 'Builder', taskId: 't1' }, { agentName: 'Builder', taskId: 't2' }, { agentId: 'tester', taskId: 't3' }];
+    expect(agentAnswerView({ options: ['A', 'B'] })).toBeNull();
+    expect(agentAnswerView({ options: ['Postgres', 'SQLite'], askers, answered: { text: 'SQLite', note: 'The tasks continue.' } }))
+      .toEqual({ chosen: 1, headline: 'You chose “SQLite” (option 2 of 2).', detail: 'Sent to Builder, tester. The tasks continue.' });
+    expect(agentAnswerView({ options: ['A'], answered: { text: 'Something else' } })).toMatchObject({ chosen: -1, headline: 'You answered: “Something else”.', detail: 'Sent to the specialist.' });
+    expect(agentAnswerView({ answered: { text: 'x' }, revoked: true }).headline).toBe('You took this decision back.');
+  });
+  it('picks an option with the number keys', async () => {
+    const { optionForKey } = await import('./live-chat.mjs');
+    expect(optionForKey('2', ['a', 'b'])).toBe('b');
+    expect(optionForKey('3', ['a', 'b'])).toBeNull();
+    expect(optionForKey('0', ['a'])).toBeNull();
+    expect(optionForKey('Enter', ['a'])).toBeNull();
   });
 });

@@ -48,7 +48,10 @@ const L = require("./lib.cjs");
     log: (...a) => console.log(`[${inst}]`, ...a.map((x) => L.redact(typeof x === "string" ? x : JSON.stringify(x)))),
   };
   ctx.check = (name, ok, value) => ctx.log(`CHECK ${ok ? "PASS" : "FAIL"} ${name} ::`, JSON.stringify(value ?? null).slice(0, 400));
-  const killer = setTimeout(() => { console.log(`[${inst}] HARD TIMEOUT`); app.process().kill("SIGKILL"); process.exit(2); }, Number(process.env.STEP_TIMEOUT || 600000));
+  // The idle step waits SOAK_MS on purpose, so its hard timeout is STEP_TIMEOUT on top of that (a 15-minute idle
+  // period with STEP_TIMEOUT=900000 used to be killed just before its last check).
+  const idle = path.basename(stepsFile) === "soak.cjs" ? Number(process.env.SOAK_MS || 300000) : 0;
+  const killer = setTimeout(() => { console.log(`[${inst}] HARD TIMEOUT`); app.process().kill("SIGKILL"); process.exit(2); }, Number(process.env.STEP_TIMEOUT || 600000) + idle);
   let failed = false;
   try { await require(path.resolve(stepsFile))(ctx); }
   catch (e) { failed = true; ctx.log("STEP ERROR", String(e).slice(0, 800)); await ctx.shot("error"); }

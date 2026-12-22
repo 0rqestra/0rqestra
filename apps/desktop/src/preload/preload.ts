@@ -10,8 +10,61 @@ contextBridge.exposeInMainWorld("orqestra", {
     settings: () => ipcRenderer.invoke("notifications:settings"),
     save: (replies: boolean) => ipcRenderer.invoke("notifications:save", replies),
   },
+  // Voice input (main/speech/): whether the system lets the app use the microphone, whether speech can be turned
+  // into text (Orqestra AI), and doing it.
+  speech: {
+    microphoneAccess: () => ipcRenderer.invoke("speech:microphone-access"),
+    status: () => ipcRenderer.invoke("speech:status"),
+    transcribe: (request: { audio: Uint8Array; mimeType: string; language?: string }) =>
+      ipcRenderer.invoke("speech:transcribe", { audio: request?.audio, mimeType: String(request?.mimeType ?? ""), ...(typeof request?.language === "string" ? { language: request.language } : {}) }),
+  },
+  // Account sync (main/sync/sync-ipc.ts): the window reports its projects for the account its storage belongs to,
+  // and receives what other devices of that account changed.
+  sync: {
+    attach: (userId: string | null) => ipcRenderer.invoke("sync:attach", typeof userId === "string" ? userId : null),
+    local: (userId: string, gen: number, projects: unknown) => ipcRenderer.invoke("sync:local", { userId: String(userId), gen: Number(gen), projects }),
+    now: () => ipcRenderer.invoke("sync:now"),
+    onRemote: (listener: (message: unknown) => void) => {
+      const relay = (_event: unknown, message: unknown) => listener(message);
+      ipcRenderer.on("sync:remote", relay);
+      return () => { ipcRenderer.removeListener("sync:remote", relay); };
+    },
+    onStatus: (listener: (message: unknown) => void) => {
+      const relay = (_event: unknown, message: unknown) => listener(message);
+      ipcRenderer.on("sync:status", relay);
+      return () => { ipcRenderer.removeListener("sync:status", relay); };
+    },
+  },
   // App updates (main/update/index.ts). The page receives state messages and can only ask for a
   // check or answer the "Restart now / Later" question; the main process decides everything else.
+  // Hosted projects (main/hosting/hosting-ipc.ts): asked for, shared and opened with the person's session. The window never gets a link
+  // to anything but the project's own address.
+  hosting: {
+    available: () => ipcRenderer.invoke("hosting:available"),
+    view: (projectId: string) => ipcRenderer.invoke("hosting:view", String(projectId)),
+    request: (projectId: string, action: string, manual?: unknown, shared?: { sharedProjectId: string; key: string } | null) => ipcRenderer.invoke("hosting:request", String(projectId), String(action), manual, shared ? { sharedProjectId: String(shared.sharedProjectId), key: String(shared.key) } : null),
+    // A shared app node or a shared project's hosting changed (told to every member as it happens).
+    onChanged: (callback: (message: { sharedProjectId: string }) => void) => {
+      const relay = (_event: unknown, message: { sharedProjectId: string }) => callback(message);
+      ipcRenderer.on("hosting:changed", relay);
+      return () => { ipcRenderer.removeListener("hosting:changed", relay); };
+    },
+    access: (projectId: string, access: string, shared?: string) => ipcRenderer.invoke("hosting:access", String(projectId), String(access), shared === undefined ? null : String(shared)),
+    link: (projectId: string, minutes: number) => ipcRenderer.invoke("hosting:link", String(projectId), Number(minutes)),
+    open: (projectId: string) => ipcRenderer.invoke("hosting:open", String(projectId)),
+    revoke: (projectId: string) => ipcRenderer.invoke("hosting:revoke", String(projectId)),
+  },
+  // Cloud runs (main/cloud/cloud-ipc.ts): started, followed and stopped with the person's session.
+  cloud: {
+    defaults: () => ipcRenderer.invoke("cloud:defaults"),
+    start: (input: unknown) => ipcRenderer.invoke("cloud:start", input),
+    view: (runId: string, after?: number) => ipcRenderer.invoke("cloud:view", String(runId), Number(after) || 0),
+    runs: (projectId: string) => ipcRenderer.invoke("cloud:runs", String(projectId)),
+    answer: (questionId: string, allow: boolean) => ipcRenderer.invoke("cloud:answer", String(questionId), allow === true),
+    stop: (runId: string) => ipcRenderer.invoke("cloud:stop", String(runId)),
+    file: (runId: string, filePath: string) => ipcRenderer.invoke("cloud:file", String(runId), String(filePath)),
+    preview: (runId: string, token: string) => ipcRenderer.invoke("cloud:preview", String(runId), String(token)),
+  },
   updates: {
     subscribe: (listener: (message: unknown) => void) => {
       ipcRenderer.removeAllListeners("update:state");
@@ -28,6 +81,11 @@ contextBridge.exposeInMainWorld("orqestra", {
     providers: (refresh?: boolean) => ipcRenderer.invoke("chat:providers", refresh === true),
     send: (payload: unknown) => ipcRenderer.invoke("chat:send", payload),
     stop: (requestId: string) => ipcRenderer.invoke("chat:stop", String(requestId)),
+    allowDirect: (projectId: string, needs: { commands?: boolean; browser?: boolean }, scope: "once" | "standing", requestId?: string) => ipcRenderer.invoke("chat:allow-direct", String(projectId), { commands: needs?.commands === true, browser: needs?.browser === true }, scope === "standing" ? "standing" : "once", requestId === undefined ? undefined : String(requestId)),
+    // Without `what`: commands and Chrome (the Deny of the access card). Web search is revoked only by name.
+    revokeDirect: (projectId: string, what?: { commands?: boolean; browser?: boolean; web?: boolean }) => ipcRenderer.invoke("chat:revoke-direct", String(projectId), { commands: what ? what.commands === true : true, browser: what ? what.browser === true : true, web: what?.web === true }),
+    answerPermission: (projectId: string, requestId: string, answer: "once" | "standing" | "deny") => ipcRenderer.invoke("chat:answer-permission", String(projectId), String(requestId), String(answer)),
+    standingAccess: () => ipcRenderer.invoke("chat:standing-access"),
     copy: (text: string) => ipcRenderer.invoke("chat:copy", String(text)),
     projectFiles: (projectId: string) => ipcRenderer.invoke("chat:project-files", String(projectId)),
     paste: () => ipcRenderer.invoke("chat:paste"),
@@ -59,6 +117,9 @@ contextBridge.exposeInMainWorld("orqestra", {
   },
   // Team runs (main/team/team-ipc.ts): start an approved plan, stop it, open the project's folder.
   team: {
+    metered: (value?: boolean) => ipcRenderer.invoke("team:metered", value),
+    suggestions: (payload: unknown) => ipcRenderer.invoke("team:suggestions", payload),
+    preview: (payload: unknown) => ipcRenderer.invoke("team:preview", payload),
     start: (payload: unknown) => ipcRenderer.invoke("team:start", payload),
     direct: (payload: unknown) => ipcRenderer.invoke("team:direct", payload),
     undo: (payload: unknown) => ipcRenderer.invoke("team:undo", payload),
@@ -84,6 +145,9 @@ contextBridge.exposeInMainWorld("orqestra", {
     appSync: (payload: unknown) => ipcRenderer.invoke("team:app-sync", payload),
     appStop: (payload: unknown) => ipcRenderer.invoke("team:app-stop", payload),
     appStopProject: (projectId: string) => ipcRenderer.invoke("team:app-stop-project", String(projectId)),
+    appRoutes: (payload: unknown) => ipcRenderer.invoke("team:app-routes", payload),
+    appRequest: (payload: unknown) => ipcRenderer.invoke("team:app-request", payload),
+    appOpenBrowser: (payload: unknown) => ipcRenderer.invoke("team:app-open-browser", payload),
     onAppEvent: (listener: (message: unknown) => void) => {
       ipcRenderer.removeAllListeners("team:app-event");
       ipcRenderer.on("team:app-event", (_event, message: unknown) => listener(message));
@@ -91,6 +155,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     plan: (payload: unknown) => ipcRenderer.invoke("team:plan", payload),
     stopPlan: (requestId: string) => ipcRenderer.invoke("team:plan-stop", String(requestId)),
     stop: (runId: string) => ipcRenderer.invoke("team:stop", String(runId)),
+    pause: (runId: string, paused: boolean) => ipcRenderer.invoke("team:pause", String(runId), paused === true),
     stopProject: (projectId: string) => ipcRenderer.invoke("team:stop-project", String(projectId)),
     openFolder: (projectId: string) => ipcRenderer.invoke("team:open-folder", String(projectId)),
     openDocument: (projectId: string, path: string) => ipcRenderer.invoke("team:open-document", String(projectId), String(path)),
@@ -105,6 +170,18 @@ contextBridge.exposeInMainWorld("orqestra", {
     onPreviewProblem: (listener: (message: unknown) => void) => {
       ipcRenderer.removeAllListeners("team:preview-problem");
       ipcRenderer.on("team:preview-problem", (_event, message: unknown) => listener(message));
+    },
+  },
+  // Getting Docker ready (main/sandbox/docker-setup.ts): on the user's click only.
+  docker: {
+    status: () => ipcRenderer.invoke("docker:status"),
+    start: () => ipcRenderer.invoke("docker:start"),
+    install: () => ipcRenderer.invoke("docker:install"),
+    openPage: (which: string) => ipcRenderer.invoke("docker:open-page", String(which)),
+    subscribe: (listener: (view: unknown) => void) => {
+      const relay = (_event: unknown, view: unknown) => listener(view);
+      ipcRenderer.on("docker:event", relay);
+      return () => { ipcRenderer.removeListener("docker:event", relay); };
     },
   },
   // AI accounts (main/accounts/accounts-ipc.ts): check the tools, run the official installer or
@@ -135,9 +212,16 @@ contextBridge.exposeInMainWorld("orqestra", {
   },
   teams: {
     status: (refresh?: boolean) => ipcRenderer.invoke("teams:status", refresh === true),
-    sendCode: (email: string, options?: { mode?: string; username?: string }) =>
-      ipcRenderer.invoke("teams:send-code", String(email), { mode: options?.mode === "register" ? "register" : "sign_in", username: String(options?.username ?? "").slice(0, 100) }),
-    verifyCode: (code: string) => ipcRenderer.invoke("teams:verify-code", String(code)),
+    // Passwords go straight to the main process (which sends them only to Supabase); nothing here keeps them.
+    register: (email: string, username: string, password: string, confirm: string) =>
+      ipcRenderer.invoke("teams:register", String(email), String(username ?? "").slice(0, 100), String(password ?? "").slice(0, 200), String(confirm ?? "").slice(0, 200)),
+    signIn: (email: string, password: string, options?: { keep?: boolean }) => ipcRenderer.invoke("teams:sign-in", String(email), String(password ?? "").slice(0, 200), { keep: options?.keep !== false }),
+    oauthStart: (provider: string) => ipcRenderer.invoke("teams:oauth-start", String(provider)),
+    oauthCancel: () => ipcRenderer.invoke("teams:oauth-cancel"),
+    resetPassword: (email: string) => ipcRenderer.invoke("teams:reset-password", String(email)),
+    setPassword: (password: string, confirm: string) => ipcRenderer.invoke("teams:set-password", String(password ?? "").slice(0, 200), String(confirm ?? "").slice(0, 200)),
+    resendCode: () => ipcRenderer.invoke("teams:resend-code"),
+    verifyCode: (code: string, options?: { keep?: boolean }) => ipcRenderer.invoke("teams:verify-code", String(code), { keep: options?.keep !== false }),
     cancelCode: () => ipcRenderer.invoke("teams:cancel-code"),
     signOut: () => ipcRenderer.invoke("teams:sign-out"),
     sendMessage: (projectId: string, body: string, kind?: "message" | "summary") => ipcRenderer.invoke("teams:send-message", String(projectId), String(body ?? ""), kind === "summary" ? "summary" : "message"),
@@ -153,6 +237,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     },
     createTeam: (name: string) => ipcRenderer.invoke("teams:create-team", String(name)),
     createInvite: (teamId: string, email: string) => ipcRenderer.invoke("teams:create-invite", String(teamId), String(email)),
+    createInviteLink: (options: { localProjectId: string; name?: string; maxUses?: number }) => ipcRenderer.invoke("teams:create-invite-link", options),
     copyInvite: (inviteId: string) => ipcRenderer.invoke("teams:copy-invite", String(inviteId)),
     revokeInvite: (inviteId: string) => ipcRenderer.invoke("teams:revoke-invite", String(inviteId)),
     acceptInvite: (code: string) => ipcRenderer.invoke("teams:accept-invite", String(code)),
@@ -193,6 +278,15 @@ contextBridge.exposeInMainWorld("orqestra", {
     syncWorkspace: (sharedProjectId: string) => ipcRenderer.invoke("teams:workspace-sync", String(sharedProjectId)),
     resolveWorkspaceConflict: (sharedProjectId: string, conflictId: string, choice: "mine" | "theirs" | "both") => ipcRenderer.invoke("teams:workspace-resolve", String(sharedProjectId), String(conflictId), choice === "theirs" || choice === "both" ? choice : "mine"),
     createWorkspaceProject: (input: { localProjectId: string; name: string; kind: "managed" | "remote"; endpoint?: string }) => ipcRenderer.invoke("teams:create-workspace-project", { localProjectId: String(input?.localProjectId ?? ""), name: String(input?.name ?? ""), kind: input?.kind === "remote" ? "remote" : "managed", endpoint: typeof input?.endpoint === "string" ? input.endpoint : undefined }),
+    areaNotes: (sharedProjectId: string, key: string, version: number, patch: Record<string, unknown>) => ipcRenderer.invoke("teams:area-notes", String(sharedProjectId), String(key), Number(version), patch ?? {}),
+    areaPropose: (localProjectId: string, goal: string, better: boolean, provider: string | null, model: string | null) => ipcRenderer.invoke("teams:area-propose", String(localProjectId), String(goal ?? ""), better === true, provider ? String(provider) : null, model ? String(model) : null),
+    areaApprove: (sharedProjectId: string, areas: unknown[]) => ipcRenderer.invoke("teams:area-approve", String(sharedProjectId), Array.isArray(areas) ? areas : []),
+    applyPreview: (sharedProjectId: string, areaKey: string, shareId?: string) => ipcRenderer.invoke("teams:apply-preview", String(sharedProjectId), String(areaKey), shareId === undefined ? undefined : String(shareId)),
+    applyRun: (previewId: string, choices: Record<string, string>) => ipcRenderer.invoke("teams:apply-run", String(previewId), choices ?? {}),
+    sharePlan: (sharedProjectId: string, areaKey: string) => ipcRenderer.invoke("teams:share-plan", String(sharedProjectId), String(areaKey)),
+    shareSend: (planId: string, note?: string) => ipcRenderer.invoke("teams:share-send", String(planId), String(note ?? "")),
+    incomingPause: (sharedProjectId: string, paused: boolean) => ipcRenderer.invoke("teams:incoming-pause", String(sharedProjectId), paused === true),
+    areaFocus: (localProjectId: string, key: string | null) => ipcRenderer.invoke("teams:area-focus", String(localProjectId), key ? String(key) : null),
     setWorkspaceAdmin: (sharedProjectId: string, userId: string, allowed: boolean) => ipcRenderer.invoke("teams:workspace-admin", String(sharedProjectId), String(userId), allowed === true),
     workspaceHistory: (sharedProjectId: string, rel?: string) => ipcRenderer.invoke("teams:workspace-history", String(sharedProjectId), typeof rel === "string" ? rel : null),
     restoreWorkspaceFile: (sharedProjectId: string, rel: string, version: string | null) => ipcRenderer.invoke("teams:workspace-restore-file", String(sharedProjectId), String(rel), typeof version === "string" ? version : null),
@@ -201,6 +295,26 @@ contextBridge.exposeInMainWorld("orqestra", {
     backupWorkspace: (sharedProjectId: string) => ipcRenderer.invoke("teams:workspace-backup", String(sharedProjectId)),
     restoreWorkspaceBackup: (sharedProjectId: string, backupId: string) => ipcRenderer.invoke("teams:workspace-restore-backup", String(sharedProjectId), String(backupId)),
     workLog: (sharedProjectId: string) => ipcRenderer.invoke("teams:work-log", String(sharedProjectId)),
+    // Live view of a shared project (main/live): read-only feed, notes and ideas, and the builder's controls.
+    live: {
+      view: (id: string, refresh?: boolean) => ipcRenderer.invoke("live:view", String(id), refresh !== false),
+      openFile: (id: string, rel: string) => ipcRenderer.invoke("live:open-file", String(id), String(rel)),
+      seen: (id: string, rel: string | null) => ipcRenderer.invoke("live:seen", String(id), rel === null ? null : String(rel)),
+      setMode: (id: string, mode: "off" | "watch" | "collaborate") => ipcRenderer.invoke("live:mode", String(id), mode),
+      addNote: (id: string, input: { kind: "comment" | "idea" | "edit"; path?: string | null; line?: number | null; body: string; text?: string }) =>
+        ipcRenderer.invoke("live:add-note", String(id), { kind: input?.kind, path: input?.path ?? null, line: input?.line ?? null, body: String(input?.body ?? ""), ...(typeof input?.text === "string" ? { text: input.text } : {}) }),
+      decide: (id: string, noteId: string, action: "approve" | "reject" | "lift" | "managers") => ipcRenderer.invoke("live:decide", String(id), String(noteId), action),
+      proposedEdit: (id: string, noteId: string) => ipcRenderer.invoke("live:proposed-edit", String(id), String(noteId)),
+      publishPreview: (id: string) => ipcRenderer.invoke("live:publish-preview", String(id)),
+      publish: (id: string, approved: boolean, token: string, message: string) => ipcRenderer.invoke("live:publish", String(id), approved === true, String(token), String(message)),
+      previewStart: (id: string) => ipcRenderer.invoke("live:preview-start", String(id)),
+      previewStop: (id: string) => ipcRenderer.invoke("live:preview-stop", String(id)),
+      onEvent: (handler: (e: { id: string }) => void) => {
+        const listener = (_e: unknown, payload: { id: string }) => handler(payload);
+        ipcRenderer.on("live:event", listener);
+        return () => ipcRenderer.removeListener("live:event", listener);
+      },
+    },
     setWorkspaceAccess: (sharedProjectId: string, userId: string, allowed: boolean) => ipcRenderer.invoke("teams:workspace-access", String(sharedProjectId), String(userId), allowed === true),
     revokeProjectInvite: (inviteId: string) => ipcRenderer.invoke("teams:revoke-project-invite", String(inviteId)),
     // Opening a shared project: clones (or reuses) its repository, no folder picker; and the shared tree.
@@ -285,6 +399,16 @@ contextBridge.exposeInMainWorld("orqestra", {
       }),
     forget: (projectId: string) => ipcRenderer.invoke("workspace:forget", String(projectId)),
   },
+  // Workspace Library: files in the project's working folder, by paths relative to it.
+  library: {
+    list: (projectId: string, folder = "") => ipcRenderer.invoke("library:list", String(projectId), String(folder ?? "")),
+    add: (projectId: string, folder: string, files: { name: string; bytes: ArrayBuffer | Uint8Array }[]) =>
+      ipcRenderer.invoke("library:add", String(projectId), String(folder ?? ""), Array.isArray(files) ? files.slice(0, 50).map((f) => ({ name: String(f?.name ?? ""), bytes: f?.bytes })) : []),
+    makeFolder: (projectId: string, folder: string, name: string) => ipcRenderer.invoke("library:make-folder", String(projectId), String(folder ?? ""), String(name ?? "")),
+    rename: (projectId: string, file: string, name: string) => ipcRenderer.invoke("library:rename", String(projectId), String(file ?? ""), String(name ?? "")),
+    remove: (projectId: string, file: string) => ipcRenderer.invoke("library:remove", String(projectId), String(file ?? "")),
+    preview: (projectId: string, file: string) => ipcRenderer.invoke("library:preview", String(projectId), String(file ?? "")),
+  },
   access: {
     view: (projectId: string) => ipcRenderer.invoke("access:view", String(projectId)),
     addFolder: (projectId: string, choiceId: string, write?: boolean) => ipcRenderer.invoke("access:add-folder", String(projectId), String(choiceId), write === true),
@@ -297,16 +421,31 @@ contextBridge.exposeInMainWorld("orqestra", {
       repos: (refresh?: boolean) => ipcRenderer.invoke("github:repos", refresh === true),
       openTerminal: (kind: "install" | "signIn") => ipcRenderer.invoke("github:open-terminal", kind === "install" ? "install" : "signIn"),
       clone: (projectId: string, fullName: string) => ipcRenderer.invoke("github:clone", String(projectId), String(fullName)),
+      createRepo: (projectId: string, name: string, description: string) => ipcRenderer.invoke("github:create-repo", String(projectId), String(name), String(description ?? "")),
       folder: () => ipcRenderer.invoke("github:folder"),
       chooseFolder: (choiceId: string) => ipcRenderer.invoke("github:choose-folder", String(choiceId)),
+      // New project wizard: the repository step (main/github/repo-setup.ts).
+      owners: () => ipcRenderer.invoke("github:owners"),
+      nameFree: (owner: string, name: string) => ipcRenderer.invoke("github:name-free", String(owner), String(name)),
+      createEmpty: (owner: string, name: string, visibility: string, description: string) => ipcRenderer.invoke("github:create-empty", String(owner), String(name), String(visibility), String(description ?? "")),
+      firstPush: (projectId: string, fullName: string) => ipcRenderer.invoke("github:first-push", String(projectId), String(fullName)),
+      gitInit: (projectId: string) => ipcRenderer.invoke("github:git-init", String(projectId)),
+      detectCheckout: (projectId: string) => ipcRenderer.invoke("github:detect-checkout", String(projectId)),
+      useRemote: (projectId: string) => ipcRenderer.invoke("github:use-remote", String(projectId)),
+      // The broker (github/broker.ts): the project's autonomy level, and the person's yes to publish a run at level 1.
+      autonomy: (projectId: string) => ipcRenderer.invoke("github:autonomy", String(projectId)),
+      setAutonomy: (projectId: string, level: number, approved?: boolean) => ipcRenderer.invoke("github:set-autonomy", String(projectId), level === 0 || level === 2 ? level : 1, approved === true),
+      approveRun: (projectId: string, runId: string) => ipcRenderer.invoke("github:approve-run", { projectId: String(projectId), runId: String(runId) }),
     },
     openProjectFolder: (projectId: string) => ipcRenderer.invoke("access:open-project-folder", String(projectId)),
+    defaultFolder: (projectId: string, create?: boolean) => ipcRenderer.invoke("access:default-folder", String(projectId), create === true),
     setFolderWrite: (projectId: string, folderId: string, write: boolean) => ipcRenderer.invoke("access:set-folder-write", String(projectId), String(folderId), write === true),
     revokeFolder: (projectId: string, folderId: string) => ipcRenderer.invoke("access:revoke-folder", String(projectId), String(folderId)),
     setAgent: (projectId: string, agentKey: string, access: { read?: boolean; write?: boolean; commands?: boolean }) => ipcRenderer.invoke("access:set-agent", String(projectId), String(agentKey), { read: access?.read === true, write: access?.write === true, commands: access?.commands === true }),
     revokeAgents: (projectId: string) => ipcRenderer.invoke("access:revoke-agents", String(projectId)),
     addCommand: (projectId: string, command: { label: string; command: string; folderId: string; cwd: string }) => ipcRenderer.invoke("access:add-command", String(projectId), { label: String(command?.label ?? ""), command: String(command?.command ?? ""), folderId: String(command?.folderId ?? ""), cwd: String(command?.cwd ?? "") }),
     removeCommand: (projectId: string, commandId: string) => ipcRenderer.invoke("access:remove-command", String(projectId), String(commandId)),
+    setLocalChecks: (projectId: string, on: boolean) => ipcRenderer.invoke("access:set-local-checks", String(projectId), on === true),
     previewApply: (projectId: string, folderId: string) => ipcRenderer.invoke("access:preview-apply", String(projectId), String(folderId)),
     apply: (projectId: string, previewId: string, paths: string[]) => ipcRenderer.invoke("access:apply", String(projectId), String(previewId), Array.isArray(paths) ? paths.map(String) : []),
     pendingByRun: (projectId: string) => ipcRenderer.invoke("access:pending-by-run", String(projectId)),
@@ -365,6 +504,10 @@ contextBridge.exposeInMainWorld("orqestra", {
       setBudget: (micros: number | null) => ipcRenderer.invoke("orqestra-ai:set-budget", micros === null ? null : Number(micros)),
       projectUsage: (project: string) => ipcRenderer.invoke("orqestra-ai:project-usage", String(project)),
       setProjectBudget: (project: string, micros: number | null) => ipcRenderer.invoke("orqestra-ai:set-project-budget", String(project), micros === null ? null : Number(micros)),
+      setOffModels: (ids: string[]) => ipcRenderer.invoke("orqestra-ai:set-off-models", Array.isArray(ids) ? ids.map(String).slice(0, 200) : []),
+      setDataPolicy: (policy: string | null) => ipcRenderer.invoke("orqestra-ai:set-data-policy", policy === "no_retention" ? "no_retention" : null),
+      checkout: (plan: string, interval?: string) => ipcRenderer.invoke("orqestra-ai:checkout", String(plan), interval === "year" ? "year" : "month"),
+      portal: () => ipcRenderer.invoke("orqestra-ai:portal"),
     },
   },
 });

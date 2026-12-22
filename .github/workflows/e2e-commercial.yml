@@ -1,0 +1,160 @@
+name: Two-user test (Orqestra Commercial)
+
+# The traffic guard and Friends on the commercial backend (pcvfhmoedimxzpvsybkh), with two real app instances built
+# as the customer app, each with its own operating-system user and its own Commercial test account:
+#   1. friends, a shared project and invitation (pair), then chat, checklist, files, simultaneous edits and a network
+#      cut (scenario);
+#   2. the traffic guard's live test (5 tests, none may be skipped) in that shared project;
+#   3. an idle period of soak_minutes with both apps open, measured by traffic-observer.mjs;
+#   4. an audit of the shared project's whole log: no duplicates, the guard held, the idle period stayed quiet.
+# Never touches Orqestra Dev. No AI calls, no payments, no paid resources. Writes only into the test accounts' own
+# shared test project. The accounts come from the GitHub environment "e2e-commercial" (docs/e2e-commercial.md).
+on:
+  workflow_dispatch:
+    inputs:
+      soak_minutes:
+        description: "Idle period with both apps open (minutes)"
+        default: "15"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-commercial
+  cancel-in-progress: false
+
+jobs:
+  two-users:
+    name: Two users on Orqestra Commercial
+    runs-on: ubuntu-24.04
+    environment: e2e-commercial
+    timeout-minutes: 90
+    env:
+      E2E_DIR: /opt/orq-e2e
+      E2E_USER_A: orq-e2e-a
+      E2E_USER_B: orq-e2e-b
+      E2E_APP: ${{ github.workspace }}/apps/desktop
+      STEP_TIMEOUT: "900000"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check that the test accounts are set up
+        env:
+          A_EMAIL: ${{ secrets.E2E_A_EMAIL }}
+          A_PASSWORD: ${{ secrets.E2E_A_PASSWORD }}
+          B_EMAIL: ${{ secrets.E2E_B_EMAIL }}
+          B_PASSWORD: ${{ secrets.E2E_B_PASSWORD }}
+          SOAK: ${{ inputs.soak_minutes }}
+        run: |
+          missing=""
+          [ -n "$A_EMAIL" ] || missing="$missing E2E_A_EMAIL"
+          [ -n "$A_PASSWORD" ] || missing="$missing E2E_A_PASSWORD"
+          [ -n "$B_EMAIL" ] || missing="$missing E2E_B_EMAIL"
+          [ -n "$B_PASSWORD" ] || missing="$missing E2E_B_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::The environment e2e-commercial is missing:$missing. See docs/e2e-commercial.md."
+            exit 1
+          fi
+          case "$SOAK" in ''|*[!0-9]*) echo "::error::soak_minutes must be a number"; exit 1 ;; esac
+          [ "$SOAK" -ge 1 ] && [ "$SOAK" -le 45 ] || { echo "::error::soak_minutes must be 1-45"; exit 1; }
+          echo "SOAK_MINUTES=$SOAK" >> "$GITHUB_ENV"
+          echo "SOAK_MS=$((SOAK * 60000))" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install the desktop libraries, a virtual screen and a keyring
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb gnome-keyring dbus-x11 libnss3 libgbm1 libgtk-3-0t64 libasound2t64
+          # Ubuntu 24.04 blocks the user namespaces Chromium's sandbox uses.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Build the customer app (Orqestra, commercial backend; not released)
+        run: |
+          npm ci
+          # The commercial identity and backend, as a commercial release build gets them. Nothing is published.
+          node tools/releasing/prepare-release.mjs commercial "$(node -p "require('./apps/desktop/package.json').version")"
+          grep -q pcvfhmoedimxzpvsybkh apps/desktop/teams-config.json || { echo "::error::Not the commercial backend"; exit 1; }
+          # By path, not by name: prepare-release renames the package to @0rqestra/desktop-commercial above.
+          npm run build -w apps/desktop
+          (cd apps/desktop && node -e "require('electron')" >/dev/null)
+          electron="$(cd apps/desktop && node -p "require('electron')")"
+          test -x "$electron" || { echo "::error::No Electron binary at $electron"; exit 1; }
+          echo "E2E_ELECTRON=$electron" >> "$GITHUB_ENV"
+          npm ci --prefix tools/e2e --no-audit --no-fund
+          echo "Testing $(node -p "require('./apps/desktop/package.json').build.productName") at $(git rev-parse --short HEAD) against $(node -p "new URL(require('./apps/desktop/teams-config.json').supabaseUrl).host")"
+
+      - name: Two test users on this machine
+        env:
+          A_EMAIL: ${{ secrets.E2E_A_EMAIL }}
+          A_PASSWORD: ${{ secrets.E2E_A_PASSWORD }}
+          B_EMAIL: ${{ secrets.E2E_B_EMAIL }}
+          B_PASSWORD: ${{ secrets.E2E_B_PASSWORD }}
+          A_USERNAME: ${{ vars.E2E_A_USERNAME || 'orq_e2e_a' }}
+          B_USERNAME: ${{ vars.E2E_B_USERNAME || 'orq_e2e_b' }}
+        run: |
+          sudo useradd -m "$E2E_USER_A"
+          sudo useradd -m "$E2E_USER_B"
+          sudo chmod o+x /home/runner /home/runner/work
+          sudo mkdir -p "$E2E_DIR/creds"
+          # The credentials go from the environment straight into files only root and the instance's user can read.
+          sudo --preserve-env=A_EMAIL,A_PASSWORD,B_EMAIL,B_PASSWORD,A_USERNAME,B_USERNAME "$(command -v node)" -e '
+            const fs = require("fs");
+            for (const i of ["A", "B"]) {
+              const c = { email: process.env[i + "_EMAIL"], password: process.env[i + "_PASSWORD"], username: process.env[i + "_USERNAME"] };
+              fs.writeFileSync(`${process.argv[1]}/creds/${i.toLowerCase()}.json`, JSON.stringify(c), { mode: 0o600 });
+            }' "$E2E_DIR"
+          sudo -E env "PATH=$PATH" E2E_NODE="$(command -v node)" tools/e2e/run.sh prepare
+
+      - name: Both app instances start
+        run: sudo -E env "PATH=$PATH" tools/e2e/run.sh launch
+
+      - name: Sign in both test accounts
+        run: sudo -E env "PATH=$PATH" tools/e2e/run.sh seed
+
+      - name: Friends, shared project and invitation
+        run: sudo -E env "PATH=$PATH" tools/e2e/run.sh pair
+
+      - name: Working together (chat, checklist, files, network cut)
+        run: sudo -E env "PATH=$PATH" tools/e2e/run.sh scenario
+
+      - name: Traffic guard live test (5 of 5, none skipped)
+        if: always()
+        run: sudo -E env "PATH=$PATH" "$(command -v node)" tools/e2e/live-guard.mjs "$E2E_DIR" "$E2E_APP" "$GITHUB_WORKSPACE" | sudo tee "$E2E_DIR/out/live-a.log"
+
+      - name: Idle period with both apps open, measured
+        if: always()
+        run: |
+          sudo "$(command -v node)" tools/e2e/traffic-observer.mjs "$E2E_DIR" "$E2E_APP" "$SOAK_MINUTES" > observer.json &
+          sudo -E env "PATH=$PATH" SOAK_MS="$SOAK_MS" STEP_TIMEOUT="$((SOAK_MS + 600000))" tools/e2e/run.sh soak
+          wait
+          cat observer.json
+
+      - name: Audit of the shared log
+        if: always()
+        run: sudo "$(command -v node)" tools/e2e/log-audit.mjs "$E2E_DIR" "$E2E_APP" observer.json | sudo tee "$E2E_DIR/out/audit-a.log"
+
+      - name: Result
+        if: always()
+        run: |
+          [ -d "$E2E_DIR/out" ] || { echo "::error::The test did not start."; exit 1; }
+          node tools/e2e/report.mjs "$E2E_DIR" launch seed pair scenario live soak audit
+
+      # Logs only (no email addresses or passwords); screenshots stay on the runner because the repository is public.
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-commercial-logs
+          path: |
+            /opt/orq-e2e/out/*.log
+            observer.json
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Remove the credentials
+        if: always()
+        run: sudo rm -rf "$E2E_DIR/creds"

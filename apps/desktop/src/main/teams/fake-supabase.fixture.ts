@@ -10,13 +10,28 @@ export class FakeSupabase {
   tokens = new Map<string, { userId: string; expired?: boolean }>();
   refreshTokens = new Map<string, string>(); // refresh token -> user id
   codes = new Map<string, string>(); // email -> code
+  // Email + password accounts (Supabase Auth "Confirm email" on): passwords, confirmed addresses,
+  // and the sign-up and password reset codes waiting to be entered.
+  passwords = new Map<string, string>(); // email -> password
+  confirmed = new Set<string>();
+  signupCodes = new Map<string, string>();
+  recoveryCodes = new Map<string, string>();
+  // Supabase's "Minimum password length" (6 unless the project sets more).
+  minPassword = 6;
+  // Access tokens ended by /logout.
+  loggedOut: string[] = [];
   teams: { id: string; name: string; owner_id: string; created_at: number }[] = [];
   members: { team_id: string; user_id: string; email: string; role: "owner" | "member" | "viewer" }[] = [];
-  invites: { id: string; team_id: string; email: string; code: string; expires_at: number; redeemed_at: string | null; revoked_at: string | null; created_at: number }[] = [];
+  invites: { id: string; team_id: string; email: string | null; code: string; expires_at: number; redeemed_at: string | null; revoked_at: string | null; created_at: number; project_id?: string; max_uses?: number; uses?: number }[] = [];
+  // A server without 20261219120000_invite_links.sql: no links, and no link columns.
+  linksMissing = false;
   avatars = new Map<string, string>();
   projects: { id: string; team_id: string; name: string; repo_owner: string | null; repo_name: string | null; repo_key: string | null }[] = [];
   briefs: { id: string; project_id: string; run_id: string; title: string; status: string; author_id: string; author_name: string; branch: string | null; paths: string[]; updated_at: string; seq: number; outcome: string | null; finished_at: string | null }[] = [];
   reads = new Map<string, number>();
+  areas: Record<string, unknown>[] = [];
+  shares: Record<string, unknown>[] = [];
+  sharedTaskViews = new Map<string, unknown>();
   registry: { id: string; project_id: string; run_id: string; task_id: string; owner_id: string; owner_name: string | null; title: string; status: string; paths: string[]; areas: string[]; updated_at: string; expires_at: string }[] = [];
   reservations: { id: string; project_id: string; run_id: string; reserved_by: string; reserved_by_name: string; summary: string; branch: string | null; paths: string[]; expires_at: string }[] = [];
   now = Date.now();
@@ -100,20 +115,67 @@ export class FakeSupabase {
       this.codes.set(email, "123456");
       return reply(200, {});
     }
+    if (u.pathname === "/auth/v1/signup") {
+      const email = String(body.email);
+      const password = String(body.password ?? "");
+      if (password.length < this.minPassword) return reply(422, { code: 422, error_code: "weak_password", msg: `Password should be at least ${this.minPassword} characters.`, weak_password: { reasons: ["length"] } });
+      if (this.rateLimited) return reply(429, { code: 429, error_code: "over_email_send_rate_limit", msg: "For security purposes, you can only request this after 42 seconds." });
+      // As Supabase with "Confirm email" on: a confirmed address gets a made-up user and no email.
+      if (this.confirmed.has(email)) return reply(200, { id: crypto.randomUUID(), email, identities: [] });
+      if (!this.users.has(email)) this.users.set(email, crypto.randomUUID());
+      this.passwords.set(email, password);
+      const data = body.data as { display_name?: string } | undefined;
+      if (data?.display_name) this.meta.set(email, data.display_name);
+      this.signupCodes.set(email, "123456");
+      return reply(200, { id: this.users.get(email), email, identities: [{ provider: "email" }] });
+    }
+    if (u.pathname === "/auth/v1/resend") {
+      const email = String(body.email);
+      if (body.type === "signup" && this.users.has(email) && !this.confirmed.has(email)) this.signupCodes.set(email, "123456");
+      return reply(200, {});
+    }
+    if (u.pathname === "/auth/v1/recover") {
+      const email = String(body.email);
+      if (this.users.has(email)) this.recoveryCodes.set(email, "123456");
+      return reply(200, {});
+    }
     if (u.pathname === "/auth/v1/user" && init.method === "PUT") {
       const auth = this.tokens.get((init.headers.Authorization ?? "").replace(/^Bearer /, ""));
       if (!auth) return reply(401, { code: 401, msg: "invalid JWT" });
       const email = [...this.users].find(([, id]) => id === auth.userId)![0];
+      if (typeof body.password === "string") {
+        if (body.password.length < this.minPassword) return reply(422, { code: 422, error_code: "weak_password", msg: `Password should be at least ${this.minPassword} characters.` });
+        this.passwords.set(email, body.password);
+        return reply(200, { id: auth.userId, email, user_metadata: { display_name: this.meta.get(email) } });
+      }
       this.meta.set(email, String((body.data as { display_name?: string }).display_name ?? ""));
       return reply(200, { id: auth.userId, email, user_metadata: { display_name: this.meta.get(email) } });
     }
     if (u.pathname === "/auth/v1/verify") {
       const email = String(body.email);
-      if (body.type !== "email" || this.codes.get(email) !== body.token) return reply(403, { code: 403, error_code: "otp_expired", msg: "Token has expired or is invalid" });
-      this.codes.delete(email);
+      // As Supabase: type "email" checks a sign-in code and a sign-up confirmation code.
+      const codes = body.type === "email" ? (this.codes.has(email) ? this.codes : this.signupCodes) : body.type === "signup" ? this.signupCodes : body.type === "recovery" ? this.recoveryCodes : null;
+      if (!codes || codes.get(email) !== body.token) return reply(403, { code: 403, error_code: "otp_expired", msg: "Token has expired or is invalid" });
+      codes.delete(email);
+      this.confirmed.add(email);
+      return reply(200, this.issue(this.users.get(email)!, email));
+    }
+    // Sign-in with Google (PKCE): a code from googleCode, exchanged only with the verifier of its challenge.
+    if (u.pathname === "/auth/v1/token" && u.searchParams.get("grant_type") === "pkce") {
+      const pending = this.oauthCodes.get(String(body.auth_code));
+      const challenge = crypto.createHash("sha256").update(String(body.code_verifier ?? "")).digest("base64url");
+      if (!pending || pending.challenge !== challenge) return reply(400, { code: 400, error_code: "bad_code_verifier", msg: "code challenge does not match previously saved code verifier" });
+      this.oauthCodes.delete(String(body.auth_code));
+      return reply(200, this.issue(this.users.get(pending.email)!, pending.email));
+    }
+    if (u.pathname === "/auth/v1/token" && u.searchParams.get("grant_type") === "password") {
+      const email = String(body.email);
+      if (!this.users.has(email) || this.passwords.get(email) !== body.password) return reply(400, { code: 400, error_code: "invalid_credentials", msg: "Invalid login credentials" });
+      if (!this.confirmed.has(email)) return reply(400, { code: 400, error_code: "email_not_confirmed", msg: "Email not confirmed" });
       return reply(200, this.issue(this.users.get(email)!, email));
     }
     if (u.pathname === "/auth/v1/token") {
+      if (this.rateLimited) return reply(429, { code: 429, error_code: "over_request_rate_limit", msg: "Request rate limit reached" });
       const userId = this.refreshTokens.get(String(body.refresh_token));
       if (!userId) return reply(400, { code: 400, error_code: "refresh_token_not_found", msg: "Invalid Refresh Token" });
       this.refreshTokens.delete(String(body.refresh_token));
@@ -182,7 +244,14 @@ export class FakeSupabase {
       }
       return reply(400, { error: "not supported by the stand-in" });
     }
-    if (u.pathname === "/auth/v1/logout") return reply(204, undefined);
+    if (u.pathname === "/auth/v1/logout") {
+      // An expired or unknown token ends nothing, as on Supabase.
+      const token = (init.headers.Authorization ?? "").replace(/^Bearer /, "");
+      if (!auth || auth.expired) return reply(401, { code: 401, error_code: "bad_jwt", msg: "invalid JWT" });
+      this.tokens.delete(token);
+      this.loggedOut.push(token);
+      return reply(204, undefined);
+    }
     // Row deletes under the migration's row-level security: an owner removes members, a member
     // leaves (their own member row), an owner deletes the team or a shared project. A row the
     // policy does not allow is simply not deleted (an empty result), as in PostgREST.
@@ -221,6 +290,25 @@ export class FakeSupabase {
     if (init.method === "GET" && u.pathname === "/rest/v1/project_trees") {
       const ids = (/^in\.\((.*)\)$/.exec(u.searchParams.get("project_id") ?? "")?.[1] ?? "").split(",");
       return reply(200, [...this.trees].filter(([id]) => ids.includes(id) && this.projects.some((p) => p.id === id && isMember(p.team_id))).map(([project_id, t]) => ({ project_id, ...t })));
+    }
+    // Share: the list of Shares (members read) and the announcement (an editor records one; the real function checks much more).
+    if (init.method === "GET" && u.pathname === "/rest/v1/area_shares") return reply(200, this.shares.filter((s) => this.projects.some((p) => p.id === s.project_id && isMember(p.team_id))));
+    // A test sets what a project's shared task list shows (the rows as the database returns them).
+    if (u.pathname === "/rest/v1/rpc/shared_task_view" && this.sharedTaskViews.has(String(body.p_project_id))) return reply(200, this.sharedTaskViews.get(String(body.p_project_id)));
+    if (u.pathname === "/rest/v1/rpc/record_area_share") {
+      const pr = this.projects.find((x) => x.id === body.p_project_id);
+      if (!pr || !isMember(pr.team_id)) return pgError(403, "42501", "not_project_member");
+      if (!this.areas.some((a) => a.project_id === pr.id && a.key === body.p_area_key)) return pgError(400, "22023", "unknown_area");
+      const id = crypto.randomUUID();
+      this.shares.unshift({ id, project_id: pr.id, area_key: body.p_area_key, user_id: me, user_name: "a_user", note: body.p_note, files: body.p_files, removed_count: body.p_removed, held_count: body.p_held, unnamed_count: body.p_unnamed, transport: body.p_transport, ref: body.p_ref, commit: body.p_commit, verified: body.p_verified, task_keys: body.p_task_keys, created_at: new Date(this.now).toISOString() });
+      return reply(200, { status: "ok", id });
+    }
+    // Areas: the owner or a workspace admin saves a batch (the real function is all or none and checks more).
+    if (u.pathname === "/rest/v1/rpc/upsert_project_areas") {
+      const pr = this.projects.find((x) => x.id === body.p_project_id);
+      if (!pr || !(isOwner(pr.team_id) || this.workspaceAdmins.some((a) => a.project_id === pr.id && a.user_id === me))) return pgError(403, "42501", "not_area_admin");
+      for (const a of body.p_areas as Record<string, unknown>[]) this.areas = [...this.areas.filter((x) => !(x.project_id === pr.id && x.key === a.key)), { ...a, project_id: pr.id, version: 1 }];
+      return reply(200, { status: "ok", count: (body.p_areas as unknown[]).length });
     }
     if (u.pathname === "/rest/v1/rpc/save_project_tree") return pgError(403, "42501", "project_tree_read_only");
     if (u.pathname === "/rest/v1/project_workspaces" || u.pathname === "/rest/v1/project_workspace_revocations" || u.pathname === "/rest/v1/project_workspace_admins" || u.pathname === "/rest/v1/workspace_files" || (/workspace|^\/rest\/v1\/rpc\/(sync_(put|delete|rename)_file|append_work_event)$/.test(u.pathname) && u.pathname.startsWith("/rest/v1/rpc/"))) {
@@ -474,7 +562,9 @@ export class FakeSupabase {
       })));
     }
     if (init.method === "GET" && u.pathname === "/rest/v1/team_invitations") {
-      return reply(200, this.invites.filter((i) => isOwner(i.team_id)).map((i) => ({ id: i.id, team_id: i.team_id, email: i.email, expires_at: new Date(i.expires_at).toISOString(), redeemed_at: i.redeemed_at, revoked_at: i.revoked_at })));
+      const wide = /project_id/.test(u.search);
+      if (wide && this.linksMissing) return pgError(400, "42703", "column team_invitations.project_id does not exist");
+      return reply(200, this.invites.filter((i) => isOwner(i.team_id)).map((i) => ({ id: i.id, team_id: i.team_id, email: i.email, expires_at: new Date(i.expires_at).toISOString(), redeemed_at: i.redeemed_at, revoked_at: i.revoked_at, ...(wide ? { project_id: i.project_id ?? null, max_uses: i.max_uses ?? 1, uses: i.uses ?? 0 } : {}) })));
     }
     if (u.pathname === "/rest/v1/rpc/team_catch_up") {
       const projectId = String(body.p_project_id);
@@ -492,6 +582,10 @@ export class FakeSupabase {
         if (b) this.reads.set(`${me}:${b.id}`, Math.max(this.reads.get(`${me}:${b.id}`) ?? 0, Math.min(i.seq, b.seq)));
       }
       return reply(200, 1);
+    }
+    // Areas: the catalogue of named areas (members read).
+    if (init.method === "GET" && u.pathname === "/rest/v1/project_areas") {
+      return reply(200, this.areas.filter((a) => this.projects.some((p) => p.id === a.project_id && isMember(p.team_id))));
     }
     // Live Sync phase 3: the shared task register (members read; open entries only).
     if (init.method === "GET" && u.pathname === "/rest/v1/task_registry") {
@@ -587,6 +681,21 @@ export class FakeSupabase {
       this.invites.push(inv);
       return reply(200, [{ invitation_id: inv.id, code, email, expires_at: new Date(inv.expires_at).toISOString() }]);
     }
+    if (u.pathname === "/rest/v1/rpc/create_invite_link") {
+      if (this.linksMissing) return pgError(404, "PGRST202", "Could not find the function public.create_invite_link in the schema cache");
+      const project = this.projects.find((p) => p.id === body.p_project_id);
+      if (!project || !isOwner(project.team_id)) return pgError(404, "P0002", "project_not_found");
+      if (this.projects.filter((p) => p.team_id === project.team_id).length > 1) return pgError(403, "42501", "project_team_has_other_projects");
+      const hours = Number(body.p_valid_hours ?? 72);
+      const uses = Number(body.p_max_uses ?? 1);
+      if (!(hours >= 1 && hours <= 168)) return pgError(400, "22023", "invalid_validity");
+      if (!(uses >= 1 && uses <= 10)) return pgError(400, "22023", "invalid_uses");
+      if (this.invites.filter((i) => i.team_id === project.team_id && i.project_id && !i.revoked_at && !i.redeemed_at && i.expires_at > this.now).length >= 20) return pgError(400, "54000", "too_many_links");
+      const raw = crypto.randomBytes(12).toString("hex").toUpperCase();
+      const inv = { id: crypto.randomUUID(), team_id: project.team_id, email: null, code: raw, expires_at: this.now + hours * 3600_000, redeemed_at: null, revoked_at: null, created_at: this.now, project_id: project.id, max_uses: uses, uses: 0 };
+      this.invites.push(inv);
+      return reply(200, [{ invitation_id: inv.id, code: raw.match(/.{6}/g)!.join("-"), project_id: project.id, expires_at: new Date(inv.expires_at).toISOString(), max_uses: uses }]);
+    }
     if (u.pathname === "/rest/v1/rpc/revoke_invitation") {
       const inv = this.invites.find((i) => i.id === body.p_invitation_id && isOwner(i.team_id));
       if (!inv) return pgError(404, "P0002", "invite_not_found");
@@ -600,9 +709,11 @@ export class FakeSupabase {
       if (inv.revoked_at) return pgError(400, "P0001", "invite_revoked");
       if (inv.redeemed_at) return pgError(400, "P0001", "invite_used");
       if (inv.expires_at <= this.now) return pgError(400, "P0001", "invite_expired");
-      if (inv.email !== myEmail) return pgError(403, "42501", "invite_wrong_email");
+      if (!inv.project_id && inv.email !== myEmail) return pgError(403, "42501", "invite_wrong_email");
+      if (this.members.some((m) => m.team_id === inv.team_id && m.user_id === me)) return pgError(409, "23505", "already_member");
       this.members.push({ team_id: inv.team_id, user_id: me, email: myEmail, role: "member" });
-      inv.redeemed_at = new Date(this.now).toISOString();
+      inv.uses = (inv.uses ?? 0) + 1;
+      if (!inv.project_id || inv.uses >= (inv.max_uses ?? 1)) inv.redeemed_at = new Date(this.now).toISOString();
       return reply(200, inv.team_id);
     }
     // ---- usernames, friends and team invitations to friends (same rules as the migration)
@@ -832,6 +943,17 @@ export class FakeSupabase {
     }
     return reply(404, { message: `No route ${init.method} ${u.pathname}` });
   };
+
+  // What Google sends back to the app after the person chose an account: a one-time code bound to the challenge. An
+  // existing account with the same confirmed address is the same user (Supabase links a verified Google address).
+  readonly oauthCodes = new Map<string, { email: string; challenge: string }>();
+  googleCode(email: string, challenge: string): string {
+    if (!this.users.has(email)) this.users.set(email, crypto.randomUUID());
+    this.confirmed.add(email);
+    const code = crypto.randomUUID();
+    this.oauthCodes.set(code, { email, challenge });
+    return code;
+  }
 
   private issue(userId: string, email: string) {
     const access = crypto.randomUUID();

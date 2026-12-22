@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { safeRelativePath } from "../team/plan";
 import { inside, listFiles } from "../team/workspace";
+import { detectKind, type AppKind } from "../sandbox/app-kind";
+import { builtExecutable } from "../sandbox/desktop-launch";
 
 // Products are what the team builds in a project's folder: web pages, apps and reports.
 // The tree shows each product as a
@@ -24,6 +26,9 @@ export interface Product {
   kind: "web" | "app" | "document";
   files: string[];
   updatedAt: number;
+  // For an app: what kind it is (sandbox/app-kind.ts), and why. The window may choose another.
+  appKind?: AppKind;
+  appKindReason?: string;
 }
 
 const depth = (file: string) => file.split("/").length;
@@ -36,7 +41,11 @@ const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"'
 export function titleOf(html: string): string | null {
   const match = /<title[^>]*>([\s\S]{1,300}?)<\/title>/i.exec(html.slice(0, 20_000));
   if (!match) return null;
-  const text = match[1]!.replace(/&(amp|lt|gt|quot|apos|#39);/g, (_, e: string) => ENTITIES[e] ?? "").replace(/\s+/g, " ").trim();
+  // A template's title ({% block title %}Padel{% endblock %}, {{ title }}, <%= title %>, ${title}) keeps only its plain
+  // text; one that is nothing but template code gives no name, and the folder names the product instead.
+  const text = match[1]!.replace(/\{%[\s\S]*?%\}|\{\{[\s\S]*?\}\}|<%[\s\S]*?%>|\$\{[^}]*\}/g, " ")
+    .replace(/&(amp|lt|gt|quot|apos|#39);/g, (_, e: string) => ENTITIES[e] ?? "").replace(/\s+/g, " ").trim()
+    .replace(/^[\s·|•–—:-]+|[\s·|•–—:-]+$/g, "");
   return text ? text.slice(0, 60) : null;
 }
 
@@ -66,6 +75,13 @@ export function findProducts(root: string): Product[] {
     const page = files.find((f) => f === (folder ? `${folder}/index.html` : "index.html"));
     chosen.push({ folder, entry: page ?? pkg, kind: "app", appName: app.name });
     if (chosen.length >= MAX_PRODUCTS) break;
+  }
+  // A program the team built, with no package.json (a desktop app to launch on this computer).
+  const exe = builtExecutable(files, process.platform, true);
+  if (exe && chosen.length < MAX_PRODUCTS && !chosen.some((c) => within(exe, c.folder))) {
+    const parts = exe.split("/");
+    const folder = parts.slice(0, parts.findIndex((p) => /^(dist|release|out|build|bin)$/i.test(p))).join("/");
+    chosen.push({ folder, entry: exe, kind: "app", appName: path.basename(exe, path.extname(exe)) });
   }
   const html = files.filter((f) => /\.html?$/i.test(f)).sort(byDepth);
   let entries = html.filter((f) => /^index\.html?$/i.test(f.split("/").pop()!));
@@ -121,7 +137,17 @@ export function findProducts(root: string): Product[] {
         name = null;
       }
     }
+    let kindInfo: { appKind?: AppKind; appKindReason?: string } = {};
+    if (kind === "app") {
+      const rel = (f: string) => (folder ? f.slice(folder.length + 1) : f);
+      const read = (r: string) => { try { const full = inside(root, folder ? `${folder}/${r}` : r); return fs.statSync(full).size < 400_000 ? fs.readFileSync(full, "utf8") : null; } catch { return null; } };
+      let pkg: unknown;
+      try { pkg = entry.endsWith(".exe") || entry.endsWith(".AppImage") ? null : JSON.parse(read("package.json") ?? "null"); } catch { pkg = null; }
+      const guess = detectKind({ packageJson: pkg, files: own.map(rel), read });
+      kindInfo = { appKind: guess.kind, appKindReason: guess.reason };
+    }
     return {
+      ...kindInfo,
       id: kind === "document" && chosen.some(c => c.folder === folder && c.kind !== "document") ? `${folder || "root"}-document` : folder || "root",
       folder,
       entry,
@@ -221,4 +247,21 @@ export function resolvePreview(url: string, workspaceForHost: (host: string) => 
   } catch {
     return { status: 404, reason: "Not a project file." };
   }
+}
+
+// Where the preview shows pages and documents from. Team runs write to the project's folder in the app
+// (staging); Work directly writes to the project's own folder on this computer when one allows changes.
+// The preview showed only the app's folder, so pages the Manager changed directly never appeared there.
+// Now the folder with the most recently changed page or document wins. Apps (kind "app") always come from
+// the app's folder: they run in the sandbox from there.
+export interface PreviewSource { root: string; products: Product[]; from: "app" | "direct" }
+export function choosePreviewSource(appDir: string, directDir: string | null, find: (root: string) => Product[] = findProducts): PreviewSource {
+  const app = find(appDir);
+  if (!directDir || path.resolve(directDir) === path.resolve(appDir)) return { root: appDir, products: app, from: "app" };
+  const shown = (list: Product[]) => list.filter((p) => p.kind !== "app");
+  const newest = (list: Product[]) => Math.max(0, ...shown(list).map((p) => p.updatedAt));
+  let direct: Product[];
+  try { direct = find(directDir); } catch { return { root: appDir, products: app, from: "app" }; }
+  if (newest(direct) <= newest(app)) return { root: appDir, products: app, from: "app" };
+  return { root: directDir, products: [...app.filter((p) => p.kind === "app"), ...shown(direct).filter((p) => !app.some((a) => a.kind === "app" && a.id === p.id))].slice(0, MAX_PRODUCTS), from: "direct" };
 }

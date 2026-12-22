@@ -696,3 +696,154 @@ ul.reply-facts-plain{gap:4px}
 .orch-details dd{margin:0;overflow-wrap:anywhere}
 @media (max-width:640px){.orch-node.is-network{width:70px}.orch-node{width:92px}.orch-node-logo{width:34px;height:34px}.orch-center{max-width:60%}}
 @media (prefers-reduced-motion:reduce){.orch-edge,.orch-edge-handover,.orch-center.is-active .orch-center-mark,.orch-node.is-active .orch-node-logo{animation:none}.orch-node{transition:none}}
+
+/* Keep the input low even in a completely empty chat. */
+.chat-panel.is-empty>.composer-wrap{flex:0 0 auto;padding-bottom:24px}
+.chat-panel.is-empty>.chat-scroll{flex:1 1 0;justify-content:center}
+
+/* The chat is one aligned column; controls and metadata should not look like additional messages. */
+.chat-panel .messages{width:100%;max-width:760px;padding:24px clamp(16px,3vw,32px) 12px;box-sizing:border-box}
+.chat-panel .messages>.message{margin-bottom:20px}
+.chat-panel .messages>.message-user{margin-bottom:28px;border-radius:15px;max-width:84%;font-size:15px;padding:10px 15px}
+.chat-panel .messages .message-live .md-body,.chat-panel .messages .message-live .md{font-size:15.5px;line-height:1.65}
+.chat-panel .messages .message-live>.message-actions{margin-top:5px;gap:4px;opacity:.68}
+.chat-panel .messages .message-live:hover>.message-actions,.chat-panel .messages .message-live:focus-within>.message-actions{opacity:1}
+.chat-panel .messages .message-actions .message-who{font-size:11px;font-weight:400;margin-left:2px}
+.chat-panel .messages .message-actions .who-logo,.chat-panel .messages .message-actions .who-multi{display:none}
+.chat-panel .messages .message-actions .action-button{width:26px;height:26px}
+.chat-panel .messages .live-status{margin:4px 0 2px;gap:6px;font-size:12px}
+.chat-panel .messages .live-status-name{font-weight:400;color:var(--shell-muted)}
+/* While the AI works, the activity shimmers and the mark pulses violet: alive, but calm (none with reduced motion). */
+.chat-panel .messages .live-status-time{font-size:11px;opacity:.8}
+
+/* Sidebar rows: the title gets the whole row. The pin and ⋯ appear on hover or keyboard focus (and while the menu is
+   open), so they never cut a title short; a working chat keeps only its small spinner next to the title. */
+.navigation .nav-project>.project-button{padding-right:6px}
+.navigation :is(.nav-project,.nav-chat)>:is(.nav-row-pin,.project-menu){display:none}
+.navigation :is(.nav-project,.nav-chat):is(:hover,:focus-within)>:is(.nav-row-pin,.project-menu),
+.navigation .nav-project>.project-menu:has([aria-expanded="true"]){display:inline-flex}
+.navigation .nav-empty{margin:2px 12px 6px;font-size:12px;color:var(--shell-muted)}
+/* The message box grows with what is written or pasted, like Claude and ChatGPT: from two lines up to about 40% of the
+   window, then it scrolls inside. */
+.composer textarea{field-sizing:content;height:auto;min-height:52px;max-height:min(40vh,420px);overflow-y:auto;resize:none}
+
+/* Chat while it works, like Claude: a turning violet star with what it does now, quiet agent lines, and steps folded
+   into one grey line each. */
+.live-status{gap:7px;font-size:13px;margin:10px 0 2px}
+.live-spinner{display:inline-block;width:14px;text-align:center;color:#7c6cf0;font-size:15px;line-height:1}
+.live-spinner::before{content:"✻";animation:live-spinner-glyph 1.2s steps(1) infinite}
+.live-status .live-status-logo,.live-status .live-status-mark{animation:none;filter:none}
+.live-status-activity{color:var(--shell-text)}
+.live-status-name,.live-status-time{color:var(--shell-muted)}
+@keyframes live-spinner-glyph{0%{content:"·"}16%{content:"✢"}33%{content:"✳"}50%{content:"✶"}66%{content:"✻"}83%{content:"✽"}}
+.work-agent{display:flex;align-items:center;gap:7px;margin:12px 0 14px;font-size:13.5px;color:var(--shell-muted);line-height:1.4}
+.work-agent-name{color:var(--shell-text);font-weight:500}
+.work-agent-dot{width:7px;height:7px;border-radius:50%;background:#7c6cf0;flex-shrink:0}
+.work-agent.is-done .work-agent-dot{background:var(--shell-muted)}
+.work-agent.is-stopped .work-agent-what{color:light-dark(#b3261e, #f2b8b5)}
+.work-agent-what::before{content:"·";margin-right:7px;opacity:.6}
+@media (prefers-reduced-motion:reduce){.live-spinner::before{animation:none}}
+.live-team{display:flex;flex-direction:column;gap:6px;margin:12px 0 4px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:light-dark(#fafafa, #2a2a2a)}
+.live-team-row{display:flex;align-items:center;gap:7px;font-size:13px;min-width:0;color:var(--shell-muted)}
+.live-team-model{white-space:nowrap}
+.live-team-model::before,.live-team-now::before{content:"·";margin-right:7px;opacity:.6}
+.live-team-now{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.live-team-now code{font-size:12px;background:none;padding:0}
+/* The model menu: Auto, then one row per AI with its logo; a row opens to Auto and that AI's models. */
+.picker-menu .picker-group{display:flex;align-items:center;gap:10px}
+.picker-logo{flex-shrink:0}
+.picker-logo-blank{width:16px;flex-shrink:0}
+.picker-more{margin-left:auto;color:var(--shell-muted);font-size:16px;line-height:1}
+.picker-group .picker-check{margin-left:auto}
+.picker-group .picker-check+.picker-more{margin-left:8px}
+.picker-text small{display:block;font-size:12px;color:var(--shell-muted);font-weight:400;margin-top:1px}
+.picker-back{display:flex;align-items:center;gap:8px;font-weight:600;color:var(--shell-muted)}
+.picker-back span{font-size:17px;line-height:1}
+.picker-button .picker-logo{margin-right:2px}
+
+/* More room for the chat and the tree: the empty title bar folds away while the sidebar is open (the window has its
+   own frame), the chat's header is slimmer, and the tree's buttons float over the tree instead of taking a bar. */
+.application.nav-open>.titlebar{height:8px;min-height:8px;overflow:hidden}
+.project-header{padding:6px 28px 6px}
+.chat-panel>.panel-header.chat-header-minimal{height:40px;min-height:40px}
+.tree-panel{position:relative}
+.tree-panel>.panel-header{position:absolute;top:0;right:0;height:44px;min-height:44px;padding:0 10px;border-bottom:0;background:transparent;z-index:6;pointer-events:none}
+.tree-panel>.panel-header>*{pointer-events:auto}
+
+/* Airy answers, like ChatGPT and Claude: space between paragraphs, room above each section heading, lists that breathe. */
+.message-live .md{line-height:1.75}
+.message-live .md p{margin:0 0 1.05em}
+.message-live .md .md-h{margin:1.6em 0 .6em;font-weight:650}
+.message-live .md ul,.message-live .md ol{margin:.2em 0 1.1em;padding-left:1.6em}
+.message-live .md li{margin:.35em 0;padding-left:.2em}
+.message-live .md hr{margin:1.6em 0}
+
+/* Interactive visuals: tight frame, size that follows the chat column, quiet modern sliders, both themes. */
+.vis{padding:14px 16px 12px;border-radius:14px;border-color:light-dark(#e7e7ea,#2f2f32);background:light-dark(#ffffff,#1c1c1e)}
+.vis-title{font-size:14px;font-weight:620;margin:0 0 8px;letter-spacing:-.005em}
+.vis-plot{height:auto;aspect-ratio:16/10;min-height:220px;max-height:440px}
+.vis-plot3d{aspect-ratio:4/3;max-height:480px}
+@media (max-width:640px){.vis-plot{aspect-ratio:4/3}.vis{padding:12px 10px 10px}}
+.vis-params{grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 22px;margin-top:10px;padding-top:12px;border-top:1px solid light-dark(#efeff1,#2a2a2d)}
+.vis-params label{display:flex;flex-direction:column;gap:6px;grid-template-columns:none}
+.vis-param-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:12.5px;color:var(--shell-muted)}
+.vis-param-head output{font-size:13px;font-weight:600;color:var(--shell-text);font-variant-numeric:tabular-nums}
+.vis-params input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:18px;margin:0;background:transparent;cursor:pointer;--fill:50%}
+.vis-params input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:linear-gradient(90deg,#7c6cf0 0 var(--fill),light-dark(#e6e6ea,#3a3a3e) var(--fill) 100%)}
+.vis-params input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:16px;height:16px;margin-top:-6px;border-radius:50%;background:light-dark(#fff,#f2f2f2);border:1px solid light-dark(#d4d4da,#55555a);box-shadow:0 1px 3px rgba(0,0,0,.18);transition:transform .12s ease}
+.vis-params input[type=range]:hover::-webkit-slider-thumb,.vis-params input[type=range]:focus-visible::-webkit-slider-thumb{transform:scale(1.12)}
+.vis-params input[type=range]:focus-visible{outline:none}
+.vis-params input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px rgba(124,108,240,.25)}
+.vis-hint{font-size:11.5px;margin-top:8px}
+.vis .modebar{background:transparent!important}
+/* Plot tools: clearly visible on a white page, calm until hovered. */
+.vis .modebar-btn path{fill:light-dark(#5a5a60,#c2c2c8)!important}.vis .modebar-btn:hover path,.vis .modebar-btn.active path{fill:light-dark(#1f1f1f,#ffffff)!important}.vis .modebar-group{background:light-dark(rgba(255,255,255,.92),rgba(30,30,32,.9))!important;border-radius:6px}
+.vis-params label{text-align:left;width:100%}
+.vis-param-head{width:100%}
+.vis-plot3d{aspect-ratio:16/10}
+
+/* Sidebar: the collapsible Projects heading (toggle + New project) and the "Usage left" button above the profile. */
+.nav-projects-heading .nav-section-toggle{width:auto;flex:1;min-width:0;min-height:26px;border-radius:6px}
+.nav-projects-heading .nav-section-toggle:hover{filter:none}
+.nav-projects-heading .icon-button{color:var(--shell-muted)}
+.nav-tools{display:flex;align-items:center;padding:0 4px}
+.usage-button-wrap{position:relative}
+.usage-button{position:relative;width:32px;height:32px;border-radius:8px;color:var(--shell-muted)}
+.usage-button:hover,.usage-button.is-open{background:var(--shell-hover);color:var(--shell-text);filter:none}
+.usage-dot{position:absolute;top:4px;right:4px;width:9px;height:9px;border-radius:50%;border:2px solid var(--shell-side)}
+.usage-dot.is-warn{background:#d97706}
+.usage-dot.is-low{background:#dc2626}
+.usage-popup{position:absolute;left:0;bottom:calc(100% + 8px);width:272px;z-index:60;display:flex;flex-direction:column;gap:12px;background:var(--shell-card);color:var(--shell-text);border:1px solid var(--shell-line);border-radius:14px;padding:14px;box-shadow:var(--shell-pop);animation:shell-pop .16s ease-out both;transform-origin:bottom left;max-height:calc(100vh - 80px);overflow-y:auto}
+.usage-popup:focus{outline:none}
+.usage-popup-title{font-size:13.5px;font-weight:600}
+.usage-popup-empty{display:flex;flex-direction:column;gap:8px;font-size:12.5px;color:var(--shell-muted)}
+.usage-popup-empty p{margin:0}
+.usage-popup .usage-window{grid-template-columns:52px 1fr 64px}
+.usage-window.is-warn .usage-left{color:light-dark(#b45309,#f59e0b)}
+.usage-window.is-low .usage-left{color:light-dark(#b91c1c,#f87171)}
+.usage-window.is-warn .usage-bar b{background:#d97706}
+.usage-window.is-low .usage-bar b{background:#dc2626}
+@media (prefers-reduced-motion:reduce){.usage-popup,.nav-chevron{animation:none!important;transition:none!important}}
+
+/* "Who answers": a model row with its on/off switch for this project, saved agents, and the notes that go with them. */
+.picker-model-row{display:flex;align-items:center;gap:4px;border-radius:9px}
+.picker-model-row:hover{background:var(--shell-hover)}
+.picker-model-row>button[role=menuitemradio]{display:flex;align-items:center;gap:10px;flex:1;min-width:0;text-align:left;padding:8px 10px;border-radius:9px;color:var(--shell-text)}
+.picker-model-row>button[role=menuitemradio]:hover{filter:none}
+.picker-model-row.is-off>button[role=menuitemradio]{color:var(--shell-muted);cursor:default}
+.picker-model-row.is-off .picker-text strong{color:var(--shell-muted)}
+.picker-switch{flex:0 0 auto;width:32px;height:20px;margin-right:8px;padding:0;border-radius:999px;background:light-dark(#d4d4d4,#4a4a4a);position:relative;transition:background .15s}
+.picker-switch i{position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0003;transition:transform .15s}
+.picker-switch[aria-checked=true]{background:var(--look-accent)}
+.picker-switch[aria-checked=true] i{transform:translateX(12px)}
+.picker-switch:hover{filter:brightness(.95)}
+.picker-heading{padding:8px 10px 4px;font-size:12px;font-weight:500;color:var(--shell-muted)}
+.picker-heading small{font-weight:400;margin-left:4px}
+.picker-menu>.picker-agent .picker-logo{color:var(--shell-muted)}
+.picker-warning{color:light-dark(#b45309,#f59e0b)!important}
+.picker-note{display:block;font-size:12px;color:var(--shell-muted);margin-right:8px;max-width:280px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.picker-button .picker-logo{color:var(--shell-muted)}
+.message-agent{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;color:var(--shell-text);margin:0 0 6px}
+.message-agent svg{color:var(--shell-muted)}
+.agent-model-off{display:block;color:light-dark(#b45309,#f59e0b)!important;font-size:12px;margin:4px 0 0}
+@media (prefers-reduced-motion:reduce){.picker-switch,.picker-switch i{transition:none}}

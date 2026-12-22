@@ -37,7 +37,7 @@ export interface WorkspaceBackend {
 }
 
 // Phase 4: one change in the workspace's ordered log (its seq is the workspace version it leads to).
-export interface SyncChange { seq: number; opId: string | null; kind: "put" | "delete" | "rename"; path: string; from: string | null; sha256: string | null; base: string | null; size: number | null; actor: string | null }
+export interface SyncChange { seq: number; opId: string | null; kind: "put" | "delete" | "rename"; path: string; from: string | null; sha256: string | null; base: string | null; size: number | null; actor: string | null; at?: string | null }
 // last: the highest seq in the page, file change or not (work entries share the log in managed workspaces).
 export interface ChangesPage { head: number; oldest: number; resync: boolean; events: SyncChange[]; last: number }
 
@@ -78,6 +78,7 @@ export function parseChanges(raw: unknown): ChangesPage {
     events.push({
       seq, kind, path: p, opId: str(e.opId) ?? str(e.op_id), from: str(e.from), sha256: sha && SHA.test(sha) ? sha : null, base: base && SHA.test(base) ? base : null,
       size: Number.isFinite(Number(e.size)) && e.size !== null ? Number(e.size) : null, actor: str(e.by) ?? str(e.actor),
+      ...(str(e.at) ? { at: str(e.at) } : {}),
     });
   }
   events.sort((a, b) => a.seq - b.seq);

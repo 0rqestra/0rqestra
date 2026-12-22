@@ -8,7 +8,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { BILLING_TEXT, agentsUsing, aiTiles, draftFor, draftProblem, removeQuestion, roleChips, savePayload, testLine, useTargets } from './add-ai-ui.mjs';
 import { AccountDetail, useAccounts } from './AccountsSetup.jsx';
 import { colorFor, logoFor } from './ai-logos.mjs';
-import { budgetMicros, budgetText, CUSTOMER_PLAN_PREVIEW, dollars, orqestraAIView, projectBudgetView, ROUTING_MODES, toggleAI, usageSummary } from './ai-settings.mjs';
+import { budgetMicros, budgetText, CUSTOMER_PLAN_PREVIEW, dollars, orqestraAIView, planOffers, freeHoldNote, projectBudgetView, ROUTING_MODES, subscriptionNote, toggleAI, usageSummary } from './ai-settings.mjs';
 import { TOOL_NAMES } from './live-chat.mjs';
 
 const message = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -188,7 +188,7 @@ function AiSheet({ tile, vendor, account, accountsApi, now, refresh, use, connec
           notify?.(test ? (test.ok ? `${saved.name} is connected.` : `${saved.name} was saved, but the check failed: ${test.message}`) : `${saved.name} saved.`);
           await changed();
         }}/>}
-        {!tile.available && <p className="ai-detail-line">0rqestra cannot use {tile.name} yet.</p>}
+        {!tile.available && <p className="ai-detail-line">Orqestra cannot use {tile.name} yet.</p>}
       </section>
     </div>
   );
@@ -216,12 +216,42 @@ function SubRow({ tile, on, last, onOpen, onToggle }) {
 function OrqestraAICard({ commercial, refreshKey, onChanged }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.capabilities?.orqestraAI : null;
   const [answer, setAnswer] = useState(commercial && api ? { state: 'checking' } : { state: 'off' });
+  const [interval, setBillingInterval] = useState('month');
+  const [paying, setPaying] = useState(null);
+  // Back from Stripe (?checkout=done or cancelled), or a message from the last Upgrade or Manage click.
+  const [payNote, setPayNote] = useState(() => {
+    try {
+      const back = new URLSearchParams(window.location.search).get('checkout');
+      if (back) {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('checkout');
+        window.history.replaceState(null, '', url.href);
+      }
+      return back === 'done' ? 'Thank you. Your plan and credits change here as soon as Stripe confirms the payment.' : back === 'cancelled' ? 'Checkout was cancelled. Nothing was charged.' : null;
+    } catch { return null; }
+  });
+  const [tick, setTick] = useState(0);
   useEffect(() => {
     if (!commercial || !api) return undefined;
     let live = true;
     api.billing(refreshKey > 0).then((a) => { if (live) setAnswer(a); }).catch(() => { if (live) setAnswer({ state: 'unreachable' }); });
     return () => { live = false; };
-  }, [commercial, refreshKey]);
+  }, [commercial, refreshKey, tick]);
+  // After Checkout or the portal in another window, read the plan again when the person comes back.
+  useEffect(() => {
+    if (!paying) return undefined;
+    const back = () => { setPaying(null); setTick((t) => t + 1); };
+    window.addEventListener('focus', back);
+    return () => window.removeEventListener('focus', back);
+  }, [paying]);
+  const openPage = async (kind, plan) => {
+    setPayNote(null);
+    setPaying(kind);
+    try {
+      const r = kind === 'portal' ? await api.portal() : await api.checkout(plan, interval);
+      if (!r?.ok) { setPaying(null); setPayNote(r?.message || 'Payments could not be reached. Try again.'); }
+    } catch { setPaying(null); setPayNote('Payments could not be reached. Try again.'); }
+  };
   const v = orqestraAIView(answer);
   if (commercial) {
     const activePlan = v.credits?.plan?.toLowerCase() || null;
@@ -237,21 +267,7 @@ function OrqestraAICard({ commercial, refreshKey, onChanged }) {
           {v.credits?.models.length > 0 && <ul className="billing-credit-models" aria-label="Actual AI usage by model">{v.credits.models.map((m) => <li key={`${m.provider}:${m.model}`}><span>{m.provider ? `${m.provider} · ` : ''}{m.model}</span><em>{m.requests} {m.requests === 1 ? 'request' : 'requests'} · {(m.inputTokens + m.outputTokens).toLocaleString()} tokens · {m.charged}</em></li>)}</ul>}
           {v.credits?.test && <p className="billing-note-line">Test mode · These are actual recorded usage and credit values. No payment is taken.</p>}
         </section>
-        <section className="billing-card customer-plan-chooser" aria-label="Choose your plan">
-          <div className="billing-card-head"><h2>Choose your plan</h2><span>Plan preview</span></div>
-          <div className="customer-plan-grid">
-            {CUSTOMER_PLAN_PREVIEW.map((plan) => (
-              <article className={`customer-plan-option${activePlan === plan.name.toLowerCase() ? ' is-current' : ''}`} key={plan.id}>
-                <h3>{plan.name}</h3><p>{plan.subtitle}</p><strong className="customer-plan-price">Pricing to be announced</strong>
-                <ul>{plan.features.map((feature) => <li key={feature}>{feature}</li>)}</ul>
-                <button type="button" className={`button${activePlan === plan.id ? ' primary-button' : ''}`} disabled>
-                  {activePlan === plan.id ? 'Current plan' : plan.id === 'free' ? 'Included in preview' : 'Coming soon'}
-                </button>
-              </article>
-            ))}
-          </div>
-          <p className="billing-note-line">Plan limits and prices are not configured. Plan changes and payments are disabled.</p>
-        </section>
+        <PlanChooser billing={answer?.billing} activePlan={activePlan} interval={interval} onInterval={setBillingInterval} paying={paying} note={payNote} onOpen={openPage} canPay={typeof api?.checkout === 'function'}/>
         <section className="billing-card customer-routing" aria-label="Intelligent model routing">
           <div className="billing-card-head"><h2>Intelligent model routing</h2><span>Automatic</span></div>
           <p className="billing-empty">Orqestra routes work automatically and matches model strength to each task. Project planning handles the team and parallel work. You can still choose a model manually in chat.</p>
@@ -273,6 +289,53 @@ function OrqestraAICard({ commercial, refreshKey, onChanged }) {
         <BudgetForm label="Your own monthly cap" hint="Orqestra AI stops for you when this much is used in a month, even with credits left. Empty: no cap of your own." current={answer?.billing?.budgetMicros ?? null} save={(micros) => api.setBudget(micros)} onSaved={onChanged}/>
       </> : <p className="billing-empty">{v.note || v.text}</p>}
       {v.models.length > 0 && <p className="billing-note-line">Models: {v.models.join(', ')}</p>}
+    </section>
+  );
+}
+
+// Free, Pro, Max and Business with the server's prices and credits. Upgrade opens Stripe Checkout; with a subscription,
+// changes and cancelling go through Stripe's portal. Without prices from the server nothing can be bought.
+function PlanChooser({ billing, activePlan, interval, onInterval, paying, note, onOpen, canPay }) {
+  const offers = planOffers(billing, interval);
+  const sub = subscriptionNote(billing);
+  const hold = freeHoldNote(billing);
+  const yearly = offers.some((o) => o.id !== 'free' && o.price) && (billing?.plans || []).some((p) => p.priceYearCents);
+  return (
+    <section className="billing-card customer-plan-chooser" aria-label="Choose your plan">
+      <div className="billing-card-head"><h2>Choose your plan</h2>
+        {yearly && <span className="customer-plan-interval" role="group" aria-label="Billing period">
+          <button type="button" className={`button${interval === 'month' ? ' primary-button' : ''}`} aria-pressed={interval === 'month'} onClick={() => onInterval('month')}>Monthly</button>
+          <button type="button" className={`button${interval === 'year' ? ' primary-button' : ''}`} aria-pressed={interval === 'year'} onClick={() => onInterval('year')}>Yearly</button>
+        </span>}
+      </div>
+      {sub && <p className={`billing-note-line ${sub.tone}`}>{sub.text}</p>}
+      {hold && <p className={`billing-note-line ${hold.tone}`}>{hold.text}</p>}
+      {offers.length ? <div className="customer-plan-grid">
+        {offers.map((plan) => (
+          <article className={`customer-plan-option${plan.current ? ' is-current' : ''}`} key={plan.id}>
+            <h3>{plan.name}</h3><p>{plan.subtitle}</p>
+            <strong className="customer-plan-price">{plan.price || 'Price not set'}{plan.price && plan.per && <small> {plan.per}</small>}</strong>
+            <ul><li>{plan.credits}</li>{plan.features.map((feature) => <li key={feature}>{feature}</li>)}</ul>
+            <button type="button" className={`button${plan.action === 'checkout' ? ' primary-button' : ''}`} disabled={!plan.action || !canPay || Boolean(paying)} onClick={() => onOpen(plan.action, plan.id)}>
+              {paying && plan.action === paying ? 'Opening…' : plan.label}
+            </button>
+          </article>
+        ))}
+      </div> : <div className="customer-plan-grid">
+        {CUSTOMER_PLAN_PREVIEW.map((plan) => (
+          <article className={`customer-plan-option${activePlan === plan.id ? ' is-current' : ''}`} key={plan.id}>
+            <h3>{plan.name}</h3><p>{plan.subtitle}</p><strong className="customer-plan-price">Pricing to be announced</strong>
+            <ul>{plan.features.map((feature) => <li key={feature}>{feature}</li>)}</ul>
+            <button type="button" className="button" disabled>{activePlan === plan.id ? 'Current plan' : 'Coming soon'}</button>
+          </article>
+        ))}
+      </div>}
+      {billing?.subscription && <div className="settings-actions"><button type="button" className="button" disabled={!canPay || Boolean(paying)} onClick={() => onOpen('portal')}>{paying === 'portal' ? 'Opening…' : 'Manage subscription'}</button></div>}
+      {note && <p className="billing-note-line" role="status">{note}</p>}
+      <p className="billing-note-line">{offers.length
+        ? (billing?.paymentsMode === 'live' ? 'Payments are handled by Stripe. Cancel any time; your plan runs to the end of the period.' : 'Test mode: no real payment is taken. In Stripe Checkout, use the test card 4242 4242 4242 4242 with any future date and any CVC.')
+        : 'Plans and prices are not set up yet. Plan changes and payments are off.'}</p>
+      {offers.length > 0 && billing?.pricesFinal === false && <p className="billing-note-line">Prices and credit levels are test values and may change before launch.</p>}
     </section>
   );
 }
@@ -383,6 +446,9 @@ function UsageCard({ projects, now, commercial = false }) {
 export function AddAIPage({ projects = [], sharedProjects = [], nodes = [], chatTool = null, notify, onChanged, onUseForManager, onUseForAgent, onBack, backLabel = null, focus = null, onProvidersChanged, managerProvider, agents, flavor = null, aiSettings = { off: [], mode: 'balanced' }, onAISettings }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.capabilities?.connections : null;
   const { api: accountsApi, accounts, loading, refresh, now } = useAccounts(onProvidersChanged);
+  const [metered, setMetered] = useState(null);
+  const billingApi = window.orqestra?.team?.metered;
+  useEffect(() => { billingApi?.().then(setMetered); }, []);
   const [catalog, setCatalog] = useState([]);
   const [connections, setConnections] = useState([]);
   const [open, setOpen] = useState(null);
@@ -409,14 +475,21 @@ export function AddAIPage({ projects = [], sharedProjects = [], nodes = [], chat
   const teamOn = subs.filter((t) => t.tone === 'is-ready' && t.tool && !aiSettings.off.includes(t.tool));
   const toggle = (tool, on) => onAISettings?.(toggleAI(aiSettings, tool, on));
   return (
-    <section className="accounts-page addai-page billing-page" aria-label="AI & Billing">
+    <section className="accounts-page addai-page billing-page" aria-label="AI accounts">
       <div className="accounts-heading">
-        <div><h1>AI &amp; Billing</h1></div>
+        <div><h1>AI accounts</h1></div>
         <div className="accounts-actions">
           {accountsApi && <button className="button" disabled={loading} onClick={check}>{loading ? 'Checking…' : 'Check again'}</button>}
           <button className={`button${backLabel ? ' primary-button' : ''}`} onClick={onBack}>{backLabel || 'Back'}</button>
         </div>
       </div>
+      <section className="billing-card">
+        <label><input type="checkbox" checked={metered === true} disabled={metered === null}
+          onChange={async e => { setMetered(await billingApi(e.target.checked)); await onChanged?.(); }}/> Allow metered API usage</label>
+        <p>Metered API calls are billed per use by the provider.</p>
+        {connections.map(c => <div key={c.id}>{c.name} · {c.billing === 'api' ? 'Metered API' : 'Local'}</div>)}
+        {subs.filter(t => t.tone === 'is-ready').map(t => <div key={t.id}>{t.name || t.tool} · Included subscription</div>)}
+      </section>
       {!commercial && <section className="billing-card" aria-label="How Orqestra chooses a model">
         <div className="billing-card-head"><h2>How Orqestra chooses a model</h2><span>For team work</span></div>
         <div className="billing-modes" role="radiogroup" aria-label="Routing">

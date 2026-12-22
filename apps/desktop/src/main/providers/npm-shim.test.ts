@@ -12,7 +12,7 @@ const SHIM = [
 ].join("\r\n");
 
 const dirs: string[] = [];
-afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
+afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
 
 function install(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-shim-"));
@@ -22,7 +22,9 @@ function install(): string {
   fs.mkdirSync(pkg, { recursive: true });
   // Answers with the arguments it got, so the test sees exactly what reached the tool.
   fs.writeFileSync(path.join(pkg, "npm-loader.js"), "process.stdout.write(JSON.stringify(process.argv.slice(2)));");
-  fs.symlinkSync(process.execPath, path.join(dir, "node.exe"));
+  // npm can install a real node.exe beside its launcher. Avoid privileged file links on Windows.
+  if (process.platform === "win32") fs.copyFileSync(process.execPath, path.join(dir, "node.exe"));
+  else fs.symlinkSync(process.execPath, path.join(dir, "node.exe"));
   return dir;
 }
 

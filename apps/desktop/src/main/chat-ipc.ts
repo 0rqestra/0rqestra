@@ -18,6 +18,7 @@ import { GeminiAdapter } from "./providers/gemini";
 import { COPILOT, KIMI, kimiSignInMarker, TextCliAdapter } from "./providers/text-cli";
 import type { AdapterSet } from "./providers/types";
 import { toolEnvironment } from "./providers/tool-env";
+import { DirectApprovals } from "./access/direct-approvals";
 import { sharedLimits, recordLimits } from "./providers/limits-store";
 
 // The usage windows the tools last reported (shown in the sidebar).
@@ -40,13 +41,17 @@ export function createAdapters(): AdapterSet & { claude: ClaudeCodeAdapter; code
   };
 }
 
+// Commands and Chrome for working directly, and web search, as the person allowed them. Commands and Chrome are
+// kept only in memory (a restart asks again); "Always allow" web search is kept per project until revoked in Settings.
+let directApprovals = new DirectApprovals();
+
 // Work directly: which folder of a project allows changes (main/access), set in main.ts once access is wired.
 let workFolder: (projectId: string) => string | null = () => null;
 export function setWorkFolder(fn: (projectId: string) => string | null): void {
   workFolder = fn;
 }
 
-export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, adapters: AdapterSet = createAdapters(), teamNow: (projectId: string) => string | null = () => null, notifications?: ReplyNotifications, router?: IntelligentRouter, advisor?: Advisor | null, projectDecisions?: ProjectDecisions, loadOrchestration?: (projectId: string) => Promise<SharedContext | null>): ChatService {
+export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, adapters: AdapterSet = createAdapters(), teamNow: (projectId: string) => string | null = () => null, notifications?: ReplyNotifications, router?: IntelligentRouter, advisor?: Advisor | null, projectDecisions?: ProjectDecisions, loadOrchestration?: (projectId: string) => Promise<SharedContext | null>, onChatWork?: (projectId: string, requestId: string, event: { type: string }) => void): ChatService {
   // An empty folder that is the working directory of every chat. The tools get no tools in a
   // chat, but if one ever looked around, there is nothing here to find.
   const cwd = () => {
@@ -57,6 +62,12 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
   const store = new AttachmentStore(path.join(app.getPath("userData"), "attachments"));
   store.prune();
   service = new ChatService(adapters, cwd, Date.now, teamNow, (id) => store.get(id), (id) => workFolder(id), router, advisor ?? null, projectDecisions, loadOrchestration);
+  const standingFile = path.join(app.getPath("userData"), "web-search-approvals.json");
+  directApprovals = new DirectApprovals(Date.now, {
+    load: () => { try { const v = JSON.parse(fs.readFileSync(standingFile, "utf8")) as unknown; return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []; } catch { return []; } },
+    save: (ids) => fs.writeFileSync(standingFile, JSON.stringify(ids), { mode: 0o600 }),
+  });
+  service.useDirectApprovals(directApprovals);
   const guard = (event: IpcMainInvokeEvent) => {
     if (!isTrusted(event)) throw new Error("Rejected IPC from an untrusted sender.");
   };
@@ -74,7 +85,16 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
     await service!.providers(false);
     const sender = event.sender;
     const notify = (payload as { notifyOnCompletion?: unknown } | null)?.notifyOnCompletion === true ? notifications?.watch() : undefined;
+    const projectId = (payload as { projectId?: unknown } | null)?.projectId;
     return service!.start(payload, (requestId, chatEvent) => {
+      // Teammates in a linked project see that work goes on (status only, never the text: live-work.ts).
+      if (typeof projectId === "string" && onChatWork) {
+        try {
+          onChatWork(projectId, requestId, chatEvent as { type: string });
+        } catch {
+          /* status for teammates never stops the reply */
+        }
+      }
       const window = getWindow();
       if (window && !window.isDestroyed() && window.webContents === sender && !sender.isDestroyed()) {
         sender.send("chat:event", { requestId, event: chatEvent });
@@ -204,7 +224,7 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
     const file = result.filePaths[0];
     if (result.canceled || !file) return null;
     const size = fs.statSync(file).size;
-    if (size > 1_000_000_000) throw new Error("The file is too large for 0rqestra (over 1 GB).");
+    if (size > 1_000_000_000) throw new Error("The file is too large for Orqestra (over 1 GB).");
     const lib = ChatLibrary.fromFile(fs.readFileSync(file), path.basename(file));
     libraries.clear();
     const token = crypto.randomUUID();
@@ -252,6 +272,34 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
     if (!url) return false;
     await shell.openExternal(url);
     return true;
+  });
+  // Allow / Deny for commands and Chrome (direct-approvals.ts): the window asks, main keeps and checks the answer.
+  const readNeeds = (v: unknown) => ({ commands: (v as { commands?: unknown } | null)?.commands === true, browser: (v as { browser?: unknown } | null)?.browser === true, web: (v as { web?: unknown } | null)?.web === true });
+  const projectOk = (id: unknown): id is string => typeof id === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(id);
+  ipcMain.handle("chat:allow-direct", (event, projectId: unknown, needs: unknown, scope: unknown, requestId: unknown) => {
+    guard(event);
+    if (!projectOk(projectId)) return false;
+    if (scope !== "standing" && (typeof requestId !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(requestId))) return false;
+    directApprovals.allow(projectId, readNeeds(needs), scope === "standing" ? "standing" : "once", typeof requestId === "string" ? requestId : undefined);
+    return true;
+  });
+  ipcMain.handle("chat:revoke-direct", (event, projectId: unknown, what: unknown) => {
+    guard(event);
+    if (!projectOk(projectId)) return false;
+    directApprovals.revoke(projectId, readNeeds(what));
+    return true;
+  });
+  // The answer to a question a running reply waits on (web search): Allow, Always allow (this project) or Deny.
+  ipcMain.handle("chat:answer-permission", (event, projectId: unknown, requestId: unknown, answer: unknown) => {
+    guard(event);
+    if (!projectOk(projectId) || typeof requestId !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(requestId)) return false;
+    if (answer !== "once" && answer !== "standing" && answer !== "deny") return false;
+    return directApprovals.answer(projectId, requestId, answer);
+  });
+  // Settings: the projects where web search is always allowed, so each can be revoked.
+  ipcMain.handle("chat:standing-access", (event) => {
+    guard(event);
+    return { web: directApprovals.standingWeb() };
   });
   ipcMain.handle("chat:stop", (event, requestId: unknown) => {
     guard(event);

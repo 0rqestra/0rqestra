@@ -1,0 +1,66 @@
+// The website's start page (apps/web/site/start.mjs): a message typed before signing in reaches the app's message box,
+// and never a URL, a cookie or a request.
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { adoptDraft, takeDraft } from "../../desktop/src/ui/start-draft.mjs";
+import { DRAFT_MARK as SITE_MARK, packDraft, startPage } from "../site/start.mjs";
+import { DRAFT_MARK as APP_MARK } from "../../desktop/src/ui/start-draft.mjs";
+
+const memory = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; };
+
+function fakePage() {
+  const on = {};
+  const box = { value: "", focus() {}, addEventListener: (t, f) => { on[`box:${t}`] = f; } };
+  const form = { getAttribute: () => "/app/", querySelector: () => box, addEventListener: (t, f) => { on[`form:${t}`] = f; } };
+  const example = { textContent: " Build a website for my padel club ", addEventListener: (t, f) => { on[`ex:${t}`] = f; } };
+  const doc = { querySelector: () => form, querySelectorAll: () => [example] };
+  const went = [];
+  const win = { name: "", location: { assign: (u) => went.push(u) } };
+  startPage(doc, win);
+  return { on, box, win, went };
+}
+
+describe("the start page", () => {
+  it("hands the message to the app in the app's own format", () => {
+    expect(SITE_MARK).toBe(APP_MARK);
+    const win = { name: packDraft("Plan a launch\r\nfor my app", 5) };
+    const s = memory();
+    adoptDraft(win, s, 10);
+    expect(takeDraft(s, 10)).toBe("Plan a launch\nfor my app");
+  });
+
+  it("opens the app without the message in the address, on Send and on Enter", () => {
+    const p = fakePage();
+    p.on["ex:click"]();
+    expect(p.box.value).toBe("Build a website for my padel club");
+    p.on["form:submit"]({ preventDefault() {} });
+    expect(p.went).toEqual(["/app/"]);
+    expect(JSON.parse(p.win.name).text).toBe("Build a website for my padel club");
+    let prevented = false;
+    p.on["box:keydown"]({ key: "Enter", shiftKey: false, isComposing: false, preventDefault: () => { prevented = true; } });
+    expect(prevented).toBe(true);
+    expect(p.went).toEqual(["/app/", "/app/"]);
+    p.on["box:keydown"]({ key: "Enter", shiftKey: true, preventDefault: () => { throw new Error("Shift+Enter is a new line"); } });
+  });
+
+  it("has no field that a form without scripts would put in the address", () => {
+    const html = fs.readFileSync(path.join(__dirname, "..", "site", "index.html"), "utf8");
+    const form = /<form[^>]*data-start[\s\S]*?<\/form>/.exec(html)?.[0] ?? "";
+    expect(form).toContain("<textarea");
+    expect(form).not.toMatch(/\sname=/);
+    // The landing and pricing parts stay.
+    for (const id of ["how", "features", "desktop", "pricing"]) expect(html).toContain(`id="${id}"`);
+  });
+
+  it("puts the production website on the app origin before a draft is typed, keeping the beta gate scoped", () => {
+    const domain = fs.readFileSync(path.join(__dirname, "..", "deploy", "domain.sh"), "utf8");
+    expect(domain).toContain("redir https://app.$domain/start{uri} 302");
+    expect(domain).toContain("redir / /start/ 302");
+    const publicPaths = domain.split("\n").find(l => l.includes("@guarded not path"));
+    expect(publicPaths).toBe("\t@guarded not path /supabase/* /start /start/ /start/config.js /start/start.mjs /start/pricing.mjs /start/site.css /start/favicon.png /start/logo.png");
+    expect(domain).toContain("basicauth @guarded");
+    const html = fs.readFileSync(path.join(__dirname, "..", "site", "index.html"), "utf8");
+    expect(html).toContain('src="/start/config.js"');
+  });
+});

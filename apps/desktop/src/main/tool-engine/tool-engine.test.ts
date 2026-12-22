@@ -5,10 +5,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { WorkAreas, hashOf } from "./areas";
 import { RunBudget, DEFAULT_LIMITS } from "./budget";
 import { anthropicClient, errorFor, openAIClient } from "./clients";
-import { compact, ToolEngine, type EngineEvent } from "./engine";
+import { compact, deliverNotes, spreadChoice, ToolEngine, type EngineEvent } from "./engine";
 import { WorkspaceGuard, isSecretPath } from "./guard";
 import { classifyCommand, commandEnv, type ApprovalRequest, type CommandRunner } from "./permissions";
-import { chooseModel, type OfferedModel } from "./router";
+import { chooseModel, type Need, type OfferedModel } from "./router";
 import { anthropicMessages, AnthropicStream, OpenAIStream, type EngineMessage, type ModelClient, type ModelTurn, type ToolCall, type TurnRequest } from "./standard";
 import { detectTests, testSummary } from "./tools";
 import { IntelligentRouter } from "../intelligent-routing";
@@ -138,7 +138,8 @@ describe("commands", () => {
     expect(classifyCommand("npm install express")).toBe("install");
     expect(classifyCommand("pip install requests")).toBe("install");
     expect(classifyCommand("npx create-vite app")).toBe("install");
-    expect(classifyCommand("git push origin main")).toBe("push");
+    expect(classifyCommand("git push origin main")).toBe("github");
+    expect(classifyCommand("npm publish")).toBe("push");
     expect(classifyCommand("curl https://example.com")).toBe("network");
     expect(classifyCommand("cat ~/.bashrc")).toBe("outside");
     expect(classifyCommand("cp ../other/x .")).toBe("outside");
@@ -239,6 +240,9 @@ describe("the tool standard", () => {
     expect(errorFor(402, JSON.stringify({ error: { code: "project_budget", message: "used up" } })).kind).toBe("budget");
     expect(errorFor(401, "{}").kind).toBe("auth");
     expect(errorFor(500, "x").kind).toBe("unreachable");
+    // An AI company out of credit is not the person's budget, and a wrong setup is not a passing limit.
+    expect(errorFor(503, JSON.stringify({ error: { code: "provider_no_balance" } }))).toMatchObject({ kind: "limit", code: "provider_no_balance" });
+    expect(errorFor(503, JSON.stringify({ error: { code: "provider_config" } }))).toMatchObject({ kind: "refused", code: "provider_config" });
     await expect(openAIClient({ name: "x", url: "u", headers: async () => ({}), fetch: fakeFetch("{\"error\":{\"code\":\"no_credits\",\"message\":\"none\"}}", 402) }).turn(req)).rejects.toMatchObject({ kind: "budget" });
   });
   it("keeps Orqestra AI's encrypted reasoning with the answer and hands it back only to Orqestra AI", async () => {
@@ -281,6 +285,21 @@ describe("the tool standard", () => {
     await engine.run();
     const second = seen.find((r) => kindOf(r) === "lead" && r.messages.some((m) => m.role === "tool"))!;
     expect(second.messages.find((m) => m.role === "assistant")).toMatchObject({ carry: [item], carryModel: second.model });
+  });
+  // Regression (benchmark baseline 2026-12): Anthropic refused every request ("refused this request as sent"), and an
+  // Orqestra run whose lead was a Claude model ended as failed instead of moving to another company.
+  it("with quality first, a lead whose company refuses every request is taken over by another company's model", async () => {
+    const { ModelError } = await import("./standard.js");
+    const seen: TurnRequest[] = [];
+    const inner = scripted({}, seen);
+    const client: ModelClient = { name: "fake", async turn(r) {
+      if (r.model.startsWith("claude")) throw new ModelError("Anthropic refused this request as sent. Nothing was charged.", "refused", 502, "provider_rejected");
+      return inner.turn(r);
+    } };
+    const engine = new ToolEngine({ folder: dir, goal: "Look at the project and summarize it", currentRequest: "Look at the project and summarize it", qualityFirst: true, client, models: MODELS, commands: false, browse: false, approve: async () => true, sleep: async () => {} });
+    const r = await engine.run();
+    expect(r.status).toBe("done");
+    expect(seen.some((x) => x.model === "gpt-x")).toBe(true);
   });
   it("tells every agent to write math in LaTeX, which the app draws", async () => {
     const { MATH_FORMAT } = await import("../providers/math-format.js");
@@ -569,6 +588,24 @@ describe("a run", () => {
     expect(r).toMatchObject({ status: "limit", summary: expect.stringContaining("This run's budget is used up.") });
   });
 
+  it("waits for the run's other agents when Orqestra AI calls the run busy, without spending a turn", async () => {
+    const busy = () => errorFor(429, JSON.stringify({ error: { code: "run_busy", message: "Other agents in this run are still waiting for answers; trying again shortly." } }));
+    let refusals = 0;
+    const inner = scripted({});
+    const client: ModelClient = { name: "x", turn: async (r) => { if (refusals < 3) { refusals += 1; throw busy(); } return inner.turn(r); } };
+    const waits: number[] = [];
+    const r = await new ToolEngine({ folder: dir, goal: "Look", client, models: MODELS, commands: false, browse: false, sleep: async (ms) => { waits.push(ms); } }).run();
+    expect(r.status).toBe("done");
+    expect(waits).toEqual([2000, 4000, 8000]);
+
+    const always: ModelClient = { name: "x", turn: async () => { throw busy(); } };
+    const waited: number[] = [];
+    const s = await new ToolEngine({ folder: dir, goal: "Look", client: always, models: MODELS, commands: false, browse: false, sleep: async (ms) => { waited.push(ms); } }).run();
+    expect(s).toMatchObject({ status: "limit", summary: expect.stringContaining("too small for its agents to work at the same time") });
+    expect(waited.length).toBe(10);
+    expect(Math.max(...waited)).toBe(15_000);
+  });
+
   it("counts a run's usage per agent and task, and stops on turns, tokens or time", () => {
     let now = 0;
     const b = new RunBudget({ ...DEFAULT_LIMITS, maxTurns: 3, maxMs: 1000 }, () => now);
@@ -578,5 +615,119 @@ describe("a run", () => {
     expect(b.stopReason()).toBeNull();
     now = 1000;
     expect(b.stopReason()).toMatch(/time limit/);
+  });
+});
+
+describe("spreadChoice: a team of several AIs", () => {
+  const c = (model: string, q: number, cost: number | null, sufficient = true) => ({ model, choice: { expectedQuality: q, sufficient, estimatedCostMicros: cost } });
+  it("gives a parallel subtask to another family when it is as able and not much dearer", () => {
+    expect(spreadChoice(c("gpt-6.2-sol", 4, 100), ["gpt-6.2-sol"], () => c("claude-sonnet-5-5", 3.9, 140))?.model).toBe("claude-sonnet-5-5");
+  });
+  it("keeps the first choice when the other is weaker, much dearer, not sufficient, or the family is free", () => {
+    expect(spreadChoice(c("gpt-6.2-sol", 4, 100), ["gpt-6.2-sol"], () => c("kimi-k3", 3.5, 50))?.model).toBe("gpt-6.2-sol");
+    expect(spreadChoice(c("gpt-6.2-sol", 4, 100), ["gpt-6.2-sol"], () => c("claude-opus-5-5", 4.5, 400))?.model).toBe("gpt-6.2-sol");
+    expect(spreadChoice(c("gpt-6.2-sol", 4, 100), ["gpt-6.2-sol"], () => c("kimi-k3", 4, 50, false))?.model).toBe("gpt-6.2-sol");
+    expect(spreadChoice(c("gpt-6.2-sol", 4, 100), ["claude-sonnet-5-5"], () => { throw new Error("not asked"); })?.model).toBe("gpt-6.2-sol");
+  });
+});
+
+describe("Claude Opus 5.5 in Auto", () => {
+  const claude: OfferedModel[] = [
+    { id: "claude-sonnet-5-5", abilities: { ...ABLE, reasoning: false }, inputPrice: 2, outputPrice: 10 },
+    { id: "claude-opus-5-5", abilities: { ...ABLE, reasoning: false }, inputPrice: 4, outputPrice: 20 },
+  ];
+  it("keeps ordinary work on Sonnet and takes Opus only when the work needs it", () => {
+    expect(chooseModel(claude, "standard", { task: { surface: "tool-engine", text: "Rename a variable in utils.ts", agentic: true } })?.model).toBe("claude-sonnet-5-5");
+    // A security task of middling size: Sonnet is good enough, so Auto does not pay twice as much.
+    expect(chooseModel(claude, "strong", { qualityFirst: true, task: { surface: "tool-engine", text: "Audit the payment service for security holes and fix the race condition in settlement", agentic: true } })?.model).toBe("claude-sonnet-5-5");
+    // Large, high-impact work: Sonnet's expected quality falls short, so Auto takes Opus.
+    expect(chooseModel(claude, "strong", { qualityFirst: true, task: { surface: "tool-engine", text: "Implement OAuth sign-in with database migrations and audit logging", agentic: true, deliverables: 3, dependencies: 2, review: true } })?.model).toBe("claude-opus-5-5");
+    // Sonnet's work failed its tests twice: the next attempt moves up to Opus.
+    expect(chooseModel(claude, "standard", { retryLevel: 2, escalateFrom: { model: "claude-sonnet-5-5", effort: null }, task: { surface: "tool-engine", text: "Fix the race condition in settlement", agentic: true } })?.model).toBe("claude-opus-5-5");
+  });
+  it("can be chosen by hand", () => {
+    expect(chooseModel(claude.filter((m) => m.id === "claude-opus-5-5"), "light")?.model).toBe("claude-opus-5-5");
+  });
+});
+
+describe("the whole GPT family in Auto", () => {
+  const gpt = (id: string, inputPrice: number, outputPrice: number): OfferedModel => ({ id, abilities: ABLE, inputPrice, outputPrice });
+  const family: OfferedModel[] = [
+    gpt("gpt-6.2-sol", 2, 10), gpt("gpt-6.2-astra", 8, 40), gpt("gpt-6.1-terra", 1, 5), gpt("gpt-6.1-sol", 2, 10),
+    gpt("gpt-6-astra", 10, 50), gpt("gpt-6-sol", 2, 10), gpt("gpt-6-luna", 0.1, 0.5), gpt("gpt-5.6-luna", 0.2, 1.2), gpt("gpt-5.6-terra", 2, 12),
+  ];
+  const older = ["gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-5.6-luna", "gpt-5.6-terra"];
+  it("keeps to the newest model of each size and never pays for Astra on ordinary work", () => {
+    const tasks: [Need, Parameters<typeof chooseModel>[2]][] = [
+      ["light", { task: { surface: "chat", text: "Hej, hur mår du?" } }],
+      ["standard", { task: { surface: "tool-engine", text: "Rename a variable in utils.ts", agentic: true } }],
+      ["strong", { qualityFirst: true, task: { surface: "tool-engine", text: "Audit the payment service for security holes and fix the race condition in settlement", agentic: true } }],
+      ["strong", { qualityFirst: true, task: { surface: "tool-engine", text: "Implement OAuth sign-in with database migrations and audit logging", agentic: true, deliverables: 3, dependencies: 2, review: true } }],
+    ];
+    for (const [need, o] of tasks) {
+      const pick = chooseModel(family, need, o)?.model;
+      expect(older).not.toContain(pick);
+      if (need !== "strong") expect(pick).not.toMatch(/astra/);
+    }
+  });
+  it("lets a person choose any of them by hand", () => {
+    for (const m of family) expect(chooseModel([m], "light")?.model).toBe(m.id);
+  });
+});
+
+describe("cheaper runs and agents that talk", () => {
+  it("compacts seldom and well below the limit, so the start of the conversation stays the same for the cache", () => {
+    const big = "x".repeat(30_000);
+    const messages: EngineMessage[] = [{ role: "user", content: "goal" }];
+    for (let i = 0; i < 20; i++) {
+      messages.push({ role: "assistant", content: "", toolCalls: [{ id: `c${i}`, name: "read_file", arguments: "{}" }] });
+      messages.push({ role: "tool", toolCallId: `c${i}`, name: "read_file", content: big });
+    }
+    expect(compact(messages, 1_000_000)).toBe(false);
+    expect(compact(messages, 400_000)).toBe(true);
+    const size = messages.reduce((n, m) => n + m.content.length, 0);
+    expect(size).toBeLessThanOrEqual(400_000 * 0.6 + 30_000);
+    // Just under the limit again: nothing changes, so the cached prefix holds.
+    const before = JSON.stringify(messages);
+    expect(compact(messages, 400_000)).toBe(false);
+    expect(JSON.stringify(messages)).toBe(before);
+  });
+  it("puts other agents' notes at the end of the latest message, once, and never an agent's own", () => {
+    const notes = [{ agentId: "a", name: "Lead", text: "API is /api/v1" }, { agentId: "b", name: "Tester", text: "use port 8080" }];
+    const messages: EngineMessage[] = [{ role: "user", content: "task" }];
+    expect(deliverNotes(messages, notes, 0, "b")).toBe(2);
+    expect(messages[0]!.content).toContain("[Notes from your team]\n- Lead: API is /api/v1");
+    expect(messages[0]!.content).not.toContain("port 8080");
+    expect(deliverNotes(messages, notes, 2, "b")).toBe(2);
+    expect(messages[0]!.content.match(/Notes from your team/g)).toHaveLength(1);
+  });
+  it("does not send an unchanged file twice, sends it again once changed, and shares notes between agents", async () => {
+    fs.writeFileSync(path.join(dir, "a.txt"), "one\ntwo\n");
+    const seen: TurnRequest[] = [];
+    const client = scripted({
+      lead: [
+        () => turn([call("read_file", { path: "a.txt" })]),
+        () => turn([call("read_file", { path: "a.txt" })]),
+        () => turn([call("share_note", { note: "a.txt holds the numbers" })]),
+        () => { fs.writeFileSync(path.join(dir, "a.txt"), "one\ntwo\nthree\n"); return turn([call("read_file", { path: "a.txt" })]); },
+      ],
+    }, seen);
+    const engine = new ToolEngine({ folder: dir, goal: "Look", client, models: MODELS, commands: false, browse: false, approve: async () => true, sleep: async () => {} });
+    await engine.run();
+    const outputs = seen.flatMap((r) => r.messages.filter((m) => m.role === "tool").map((m) => m.content));
+    expect(outputs).toContainEqual(expect.stringMatching(/unchanged since you last read them/));
+    expect(outputs).toContainEqual(expect.stringMatching(/three/));
+    expect(outputs).toContainEqual(expect.stringMatching(/^Shared\./));
+  });
+  it("gives every agent Orqestra's web search, with sources, and counts its cost", async () => {
+    const seen: TurnRequest[] = [];
+    const queries: string[] = [];
+    const client = scripted({ lead: [() => turn([call("web_search", { query: "Enity Holding kvartalsrapport" })])] }, seen);
+    const engine = new ToolEngine({ folder: dir, goal: "Research", client, models: MODELS, commands: false, browse: false, approve: async () => true, sleep: async () => {},
+      webSearch: async (q) => { queries.push(q); return { found: true, notes: "Q3 [1].", sources: [{ url: "https://ir.example-enity.se/q3", title: "Enity Q3", age: null }], queries: [q], costMicros: 21000, model: "claude-haiku-5-5" }; } });
+    const r = await engine.run();
+    expect(queries).toEqual(["Enity Holding kvartalsrapport"]);
+    expect(seen.flatMap((x) => x.messages.map((m) => m.content)).join("\n")).toContain("https://ir.example-enity.se/q3");
+    expect(r.usage.some((l) => l.model === "web-search" && l.chargedMicros === 21000)).toBe(true);
   });
 });
