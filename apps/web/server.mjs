@@ -217,3 +217,14 @@ const webServer = http
     }
   })
   .listen(port, () => console.log(`Orqestra web: http://localhost:${webServer.address().port}`));
+
+// In the container the server is process 1, and Linux gives process 1 no default action for SIGTERM: without this,
+// `docker stop` waited its full 10 seconds and then killed the server, so every restart took that long. Open requests
+// get a moment to finish; then the process ends.
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.once(signal, () => {
+    webServer.close(() => process.exit(0));
+    webServer.closeIdleConnections?.();
+    setTimeout(() => process.exit(0), 3000).unref();
+  });
+}
