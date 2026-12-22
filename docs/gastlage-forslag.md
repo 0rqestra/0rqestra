@@ -21,7 +21,7 @@ Riktiga anonyma AI-anrop kräver Philips godkännande av den färdiga lösningen
    meddelande högst 2 000 tecken. Inga verktyg, filer, bilder, sökningar, projekt eller molnkörning.
 3. **Gräns för alla gäster tillsammans** (godkänt): 500 gästmeddelanden per dygn, så att gästerna inte förbrukar den
    gratiskvot som också används som reserv för inloggade.
-4. **Per IP-adress** (godkänt): högst 2 gäster per IP och dygn och 5 meddelanden per minut. IP-adressen sparas bara som
+4. **Per IP-adress** (godkänt, ändrat 22 december): högst 20 nya gäster per IP och dygn (inställbart med `ORQESTRA_GUEST_NEW_PER_DAY` i webbserverns env-fil, 1–1000) och 5 meddelanden per minut. Gränsen var först 2, men en skola, ett kontor eller ett wifi delar en adress, och då stoppades alla efter två gäster. Nätverksgränsen svarar `guest_network` och minutgränsen `guest_slow_down`, så sidan inte säger att frågorna är slut till någon som inte har frågat. IP-adressen sparas bara som
    hash med ett salt som byts varje dygn.
 5. **Botskydd:** Cloudflare Turnstile (gratis) innan första meddelandet. Token kontrolleras på serversidan.
 6. **Ingen inloggning för gäster.** En egen Edge Function (`guest-chat`) svarar gäster utan Supabase-konto, så Auth

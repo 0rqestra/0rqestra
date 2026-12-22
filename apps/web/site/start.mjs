@@ -19,6 +19,8 @@ export const STOP_TEXT = {
   guest_busy: ["Free chat is busy right now", "Too many people are trying Orqestra at the moment. Log in or sign up for free to keep going now."],
   guest_closed: ["Free chat is paused for today", "Log in or sign up for free to keep chatting."],
   guest_check_failed: ["We could not check your browser", "Log in or sign up for free to chat with Orqestra."],
+  guest_network: ["Free chat is full on this network today", "Many people on your network have tried Orqestra today. Log in or sign up for free to keep chatting."],
+  guest_slow_down: ["One moment", "You are sending questions quickly. Wait a minute and try again, or log in or sign up for free."],
 };
 const stopFor = (reason) => STOP_TEXT[reason] ?? STOP_TEXT.guest_busy;
 
@@ -38,14 +40,17 @@ export function guestClient({ fetch, turnstile, storage, publishableKey }) {
     }
   };
   return {
+    turnstile,
     get turns() { return state.turns; },
+    // Whether the next message starts a guest, so it needs a Turnstile token (fetched ahead with warm()).
+    get needsCheck() { return !state.guest && !state.spent; },
     async send(text) {
       if (state.spent) return { stop: "guest_limit" };
       if (!state.guest) {
-        const token = await turnstile().catch(() => null);
+        const token = await (turnstile.take ?? turnstile)().catch(() => null);
         if (!token) return { stop: "guest_check_failed" };
         const s = await post({ action: "start", turnstile: token });
-        if (s.error) return { stop: ["guest_closed", "guest_check_failed", "guest_busy"].includes(s.error) ? s.error : "guest_limit" };
+        if (s.error) return { stop: ["guest_closed", "guest_check_failed", "guest_busy", "guest_network", "guest_slow_down"].includes(s.error) ? s.error : "guest_limit" };
         state.guest = s.guest;
       }
       const turns = [...state.turns, { role: "user", content: text }];
@@ -54,7 +59,7 @@ export function guestClient({ fetch, turnstile, storage, publishableKey }) {
         if (r.error === "guest_expired") state.guest = null;
         if (r.error === "guest_limit") state.spent = true;
         save();
-        return { stop: ["guest_limit", "guest_closed", "guest_busy"].includes(r.error) ? r.error : "guest_busy" };
+        return { stop: ["guest_limit", "guest_closed", "guest_busy", "guest_slow_down"].includes(r.error) ? r.error : "guest_busy" };
       }
       state.turns = [...turns, { role: "assistant", content: String(r.reply ?? "") }];
       if (r.messages_left === 0) state.spent = true;
@@ -64,20 +69,49 @@ export function guestClient({ fetch, turnstile, storage, publishableKey }) {
   };
 }
 
-// Cloudflare Turnstile, loaded only when guest chat is on. Resolves with a token for one new guest.
+// Turnstile tokens for new guests, from one widget. warm() fetches a token ahead (while the visitor types), take()
+// returns it, and a token is used once: the next take() resets the same widget instead of rendering a second one in
+// the slot (which never answered, and left the send button stuck). A try that does not answer in time fails.
+export function tokenSource({ load, render, reset, timeoutMs = 30_000, timers = globalThis }) {
+  let widget = null, pending = null, settle = null;
+  const fresh = () => {
+    const p = new Promise((resolve, reject) => {
+      const timer = timers.setTimeout(() => settle?.(null, new Error("turnstile timeout")), timeoutMs);
+      settle = (token, error) => { timers.clearTimeout(timer); settle = null; if (error) reject(error); else resolve(token); };
+    });
+    pending = p;
+    p.catch(() => { if (pending === p) pending = null; });
+    Promise.resolve().then(load).then(() => {
+      if (widget === null) widget = render({ token: (t) => settle?.(t), error: () => settle?.(null, new Error("turnstile")), expired: () => { if (pending === p) pending = null; } });
+      else reset(widget);
+    }).catch((e) => settle?.(null, e));
+    return p;
+  };
+  return {
+    warm() { if (!pending) fresh().catch(() => {}); },
+    take() { const p = pending ?? fresh(); pending = null; return p; },
+  };
+}
+
+// Cloudflare Turnstile, loaded only when guest chat is on.
 function turnstileFor(doc, win, slot, siteKey) {
-  return () => new Promise((resolve, reject) => {
-    const render = () => {
-      slot.hidden = false;
-      win.turnstile.render(slot, { sitekey: siteKey, callback: (token) => { slot.hidden = true; resolve(token); }, "error-callback": () => reject(new Error("turnstile")), "expired-callback": () => reject(new Error("turnstile")) });
-    };
-    if (win.turnstile) return render();
-    const script = doc.createElement("script");
-    script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-    script.async = true;
-    script.onload = render;
-    script.onerror = () => reject(new Error("turnstile"));
-    doc.head.append(script);
+  let loading = null;
+  const load = () => {
+    if (win.turnstile) return Promise.resolve();
+    loading ??= new Promise((resolve, reject) => {
+      const script = doc.createElement("script");
+      script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+      script.async = true;
+      script.onload = () => resolve();
+      script.onerror = () => { loading = null; script.remove(); reject(new Error("turnstile")); };
+      doc.head.append(script);
+    });
+    return loading;
+  };
+  return tokenSource({
+    load,
+    render: (on) => { slot.hidden = false; return win.turnstile.render(slot, { sitekey: siteKey, callback: (t) => { slot.hidden = true; on.token(t); }, "error-callback": on.error, "expired-callback": on.expired }); },
+    reset: (id) => { slot.hidden = false; win.turnstile.reset(id); },
   });
 }
 
@@ -101,14 +135,14 @@ export function startPage(doc, win) {
   }
 }
 
-function guestChat(doc, win, form, box, settings) {
+export function guestChat(doc, win, form, box, settings, client = null) {
   const view = form.closest(".chat-view");
   const thread = doc.querySelector("[data-thread]");
   const dialog = doc.querySelector("[data-limit]");
   const note = doc.querySelector("#start-note");
   if (note) note.textContent = "Try Orqestra without an account: a few short questions. Log in or sign up for free for more.";
   box.placeholder = "Ask anything";
-  const client = guestClient({ fetch: win.fetch.bind(win), turnstile: turnstileFor(doc, win, doc.querySelector("[data-turnstile]"), settings.siteKey), storage: win.sessionStorage, publishableKey: win.__ORQESTRA_WEB__?.publishableKey });
+  client ??= guestClient({ fetch: win.fetch.bind(win), turnstile: turnstileFor(doc, win, doc.querySelector("[data-turnstile]"), settings.siteKey), storage: win.sessionStorage, publishableKey: win.__ORQESTRA_WEB__?.publishableKey });
   let last = "", busy = false;
   const line = (who, text) => {
     const li = doc.createElement("li");
@@ -157,6 +191,10 @@ function guestChat(doc, win, form, box, settings) {
   // The last question goes with the person to the app, as today's draft does.
   for (const a of doc.querySelectorAll("[data-carry]")) a.addEventListener("click", () => { const p = packDraft(last); if (p) win.name = p; });
   doc.querySelector("[data-limit-close]")?.addEventListener("click", () => dialog.close());
+  // The check runs while the visitor types, so the first answer does not wait for it.
+  const warm = () => { if (client.needsCheck) client.turnstile?.warm?.(); };
+  box.addEventListener("focus", warm);
+  box.addEventListener("input", warm);
   for (const t of client.turns) line(t.role, t.content);
   if (client.turns.length) { thread.hidden = false; view?.classList.add("talking"); }
   return async () => {
@@ -164,12 +202,19 @@ function guestChat(doc, win, form, box, settings) {
     if (!text || busy) return;
     busy = true; last = text; box.value = "";
     thread.hidden = false; view?.classList.add("talking");
-    line("user", text);
+    const asked = line("user", text);
     const waiting = thinking();
-    const r = await client.send(text);
-    busy = false;
-    clearTimeout(waiting.slow);
-    if (r.stop) { waiting.li.remove(); stop(r.stop); return; }
+    let r;
+    try {
+      r = await client.send(text);
+    } catch {
+      r = { stop: "guest_busy" };
+    } finally {
+      busy = false;
+      clearTimeout(waiting.slow);
+    }
+    // Stopped: the question was not answered, so it goes back in the box (nothing the visitor wrote is lost).
+    if (r.stop) { waiting.li.remove(); asked.remove(); if (!box.value) box.value = text; stop(r.stop); return; }
     await reveal(waiting.li, r.reply);
     if (r.last) line("orqestra", "That was the last free question. Log in or sign up for free to keep going.").classList.add("waiting");
   };
