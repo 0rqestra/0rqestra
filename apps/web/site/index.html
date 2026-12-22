@@ -12,87 +12,104 @@
 <script type="module" src="start.mjs"></script>
 </head>
 <body>
-<header class="top">
-  <a class="brand" href="/"><img src="logo.png" alt="" width="28" height="28"><span>Orqestra</span></a>
-  <nav aria-label="Main">
-    <a href="#how">How it works</a>
-    <a href="#pricing">Pricing</a>
-    <a href="#desktop">Download</a>
-    <a class="btn btn-small btn-ghost" href="/app/">Sign in</a>
-    <a class="btn btn-small" href="/app/">Create account</a>
-  </nav>
-</header>
+<div class="shell">
+  <aside class="side" aria-label="Orqestra">
+    <a class="brand" href="/"><img src="logo.png" alt="" width="26" height="26"><span>Orqestra</span></a>
+    <nav class="side-nav" aria-label="Main">
+      <a href="/" data-new><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>New chat</span></a>
+      <a href="#how"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>How it works</span></a>
+      <a href="#features"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Features</span></a>
+      <a href="#pricing"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v10H3zM7 12h.01M17 12h.01M12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Pricing</span></a>
+      <a href="#desktop"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H4zM9 20h6M12 16v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Download</span></a>
+    </nav>
+    <div class="side-card">
+      <p><strong>Answers built for your work</strong></p>
+      <p class="muted">Sign in to keep your chats, work in projects with a team of AI models and use the strongest ones.</p>
+      <a class="btn btn-block" href="/app/">Log in</a>
+    </div>
+  </aside>
 
-<main>
-  <section class="hero start">
-    <p class="eyebrow"><span class="dot"></span> Private beta</p>
-    <h1>What should your team build?</h1>
-    <p class="lead">One conversation. Orqestra plans the work, gives each part to the AI model best suited for it and checks the result.</p>
-    <form class="composer" data-start action="/app/" method="get">
-      <label class="sr-only" for="start-message">Your message</label>
-      <textarea id="start-message" rows="3" maxlength="8000" placeholder="Describe what you want, for example a website for your padel club" autocomplete="off" autofocus></textarea>
-      <div class="composer-footer">
-        <span class="hint" id="start-hint">Enter to continue, Shift+Enter for a new line</span>
-        <button class="send-button" type="submit" aria-label="Continue in Orqestra" aria-describedby="start-hint start-note"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  <div class="main">
+    <header class="bar">
+      <details class="menu">
+        <summary aria-label="Menu"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></summary>
+        <nav aria-label="Main">
+      <a href="/" data-new><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>New chat</span></a>
+      <a href="#how"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>How it works</span></a>
+      <a href="#features"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Features</span></a>
+      <a href="#pricing"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v10H3zM7 12h.01M17 12h.01M12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Pricing</span></a>
+      <a href="#desktop"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H4zM9 20h6M12 16v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Download</span></a>
+        </nav>
+      </details>
+      <a class="brand bar-brand" href="/"><img src="logo.png" alt="" width="24" height="24"><span>Orqestra</span></a>
+      <div class="bar-actions">
+        <a class="btn btn-small" href="/app/">Log in</a>
+        <a class="btn btn-small btn-ghost" href="/app/">Sign up for free</a>
       </div>
-    </form>
-    <div class="examples" role="group" aria-label="Examples">
-      <button type="button" data-example>Build a website for my padel club</button>
-      <button type="button" data-example>Plan a launch for my app</button>
-      <button type="button" data-example>Explain this contract in plain words</button>
-    </div>
-    <p class="note" id="start-note">Next you sign in or create an account. Your message waits in the message box, and nothing is sent until you press Send.</p>
-  </section>
+    </header>
 
-  <section id="how" class="section">
-    <h2>How it works</h2>
-    <ol class="steps">
-      <li><span>1</span><h3>A lead plans</h3><p>Describe what you want. A lead model breaks it into tasks with clear goals and a budget.</p></li>
-      <li><span>2</span><h3>Specialists do the work</h3><p>Each task goes to the model that fits it — fast and cheap for simple parts, the strongest for the hard ones.</p></li>
-      <li><span>3</span><h3>Nothing passes unchecked</h3><p>Results are reviewed before they move on. A failed check is reported as a failure, not dressed up as success.</p></li>
-    </ol>
-  </section>
+    <main>
+      <section class="chat-view start" aria-labelledby="start-title">
+        <h1 id="start-title">What should we build?</h1>
+        <form class="composer" data-start action="/app/" method="get">
+          <label class="sr-only" for="start-message">Your message</label>
+          <textarea id="start-message" rows="1" maxlength="8000" placeholder="Ask Orqestra" autocomplete="off" autofocus></textarea>
+          <button class="send-button" type="submit" aria-label="Continue in Orqestra" aria-describedby="start-note"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </form>
+        <div class="examples" role="group" aria-label="Examples">
+          <button type="button" data-example>Build a website for my padel club</button>
+          <button type="button" data-example>Plan a launch for my app</button>
+          <button type="button" data-example>Explain this contract in plain words</button>
+        </div>
+        <p class="note" id="start-note">Next you log in or sign up. Your message waits in the message box, and nothing is sent until you press Send.</p>
+      </section>
 
-  <section id="features" class="section">
-    <h2>Built for real work</h2>
-    <div class="grid">
-      <article><h3>Projects with memory</h3><p>Every project keeps its chats, its team of agents and what it has learned, so you never start from zero.</p></article>
-      <article><h3>Same work everywhere</h3><p>Sign in on the web or the desktop app and continue the same projects and conversations.</p></article>
-      <article><h3>Cost you can see</h3><p>Every answer shows which models worked on it and what it cost. Set a budget per run and Orqestra stops at it.</p></article>
-      <article><h3>Work together</h3><p>Share a project with friends or teammates. Private chats stay private.</p></article>
-      <article><h3>Many models, one place</h3><p>Leading models from several AI companies, chosen automatically or by you.</p></article>
-      <article><h3>Your data, your account</h3><p>No API keys to manage. Your projects belong to your account and are kept apart from everyone else's.</p></article>
-    </div>
-  </section>
+    <section id="how" class="page" aria-labelledby="how-title">
+      <h2 id="how-title">How it works</h2>
+      <ol class="steps">
+        <li><span>1</span><h3>A lead plans</h3><p>Describe what you want. A lead model breaks it into tasks with clear goals and a budget.</p></li>
+        <li><span>2</span><h3>Specialists do the work</h3><p>Each task goes to the model that fits it — fast and cheap for simple parts, the strongest for the hard ones.</p></li>
+        <li><span>3</span><h3>Nothing passes unchecked</h3><p>Results are reviewed before they move on. A failed check is reported as a failure, not dressed up as success.</p></li>
+      </ol>
+    </section>
 
-  <section id="desktop" class="section split">
-    <div>
-      <h2>On your desktop, too</h2>
-      <p>The desktop app adds what a browser can't: working in folders on your computer, running code in a sandbox and connecting your own tools. Same account, same projects.</p>
-    </div>
-    <div class="card"><p class="muted">Windows and macOS</p><p><strong>Available to private beta testers.</strong></p><a class="btn btn-ghost" href="/app/">Start in the browser</a></div>
-  </section>
+    <section id="features" class="page" aria-labelledby="features-title">
+      <h2 id="features-title">Built for real work</h2>
+      <div class="grid">
+        <article><h3>Projects with memory</h3><p>Every project keeps its chats, its team of agents and what it has learned, so you never start from zero.</p></article>
+        <article><h3>Same work everywhere</h3><p>Sign in on the web or the desktop app and continue the same projects and conversations.</p></article>
+        <article><h3>Cost you can see</h3><p>Every answer shows which models worked on it and what it cost. Set a budget per run and Orqestra stops at it.</p></article>
+        <article><h3>Work together</h3><p>Share a project with friends or teammates. Private chats stay private.</p></article>
+        <article><h3>Many models, one place</h3><p>Leading models from several AI companies, chosen automatically or by you.</p></article>
+        <article><h3>Your data, your account</h3><p>No API keys to manage. Your projects belong to your account and are kept apart from everyone else's.</p></article>
+      </div>
+    </section>
 
-  <section id="pricing" class="section">
-    <h2>Pricing</h2>
-    <p class="muted pricing-intro">Every plan includes Orqestra's AI with monthly credits, in the browser and on the desktop.</p>
-    <div class="interval" data-interval role="group" aria-label="Billing period" hidden>
-      <button type="button" data-value="month" aria-pressed="true">Monthly</button>
-      <button type="button" data-value="year" aria-pressed="false">Yearly</button>
-    </div>
-    <div class="plans" data-cards></div>
-    <p class="note" data-note>Loading prices…</p>
-  </section>
+    <section id="desktop" class="page split" aria-labelledby="desktop-title">
+      <div>
+        <h2 id="desktop-title">On your desktop, too</h2>
+        <p>The desktop app adds what a browser can't: working in folders on your computer, running code in a sandbox and connecting your own tools. Same account, same projects.</p>
+      </div>
+      <div class="card"><p class="muted">Windows and macOS</p><p><strong>Available to private beta testers.</strong></p><a class="btn btn-ghost" href="/app/">Start in the browser</a></div>
+    </section>
 
-  <section class="final">
-    <h2>Give your next project a team.</h2>
-    <a class="btn" href="/app/">Start Orqestra</a>
-  </section>
-</main>
+    <section id="pricing" class="page" aria-labelledby="pricing-title">
+      <h2 id="pricing-title">Pricing</h2>
+      <p class="muted pricing-intro">Every plan includes Orqestra's AI with monthly credits, in the browser and on the desktop.</p>
+      <div class="interval" data-interval role="group" aria-label="Billing period" hidden>
+        <button type="button" data-value="month" aria-pressed="true">Monthly</button>
+        <button type="button" data-value="year" aria-pressed="false">Yearly</button>
+      </div>
+      <div class="plans" data-cards></div>
+      <p class="note" data-note>Loading prices…</p>
+    </section>
+    </main>
 
-<footer class="foot">
-  <span>© 2026 Orqestra</span>
-  <span class="muted">Private beta — features may change.</span>
-</footer>
+    <footer class="foot">
+      <span>Orqestra is AI and can make mistakes. Private beta, features may change.</span>
+      <span>© 2026 Orqestra</span>
+    </footer>
+  </div>
+</div>
 </body>
 </html>
