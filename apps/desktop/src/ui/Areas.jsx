@@ -3,6 +3,7 @@ import { ApplyIncoming } from './ApplyIncoming.jsx';
 import { canBringIn } from './apply-ui.mjs';
 import { ShareButton, ShareDialog } from './ShareArea.jsx';
 import { disabledReason, entryLine, newestShares } from './share-ui.mjs';
+import { PAUSE_HELP, pauseState } from './incoming-ui.mjs';
 import { SOURCE_TEXT, STATUS_LABELS, approvable, areaRows, canEditNotes, canSplit, draftOf, notesPatch, removeArea, renameArea } from './areas-ui.mjs';
 
 // One mark: a shape and words, with the details on hover and for assistive technology.
@@ -114,13 +115,44 @@ function ShareFeed({ project, rows, onBring }) {
               <strong>{e.headline}</strong> <small>{e.when}</small>
               {e.note && <div>“{e.note}”</div>}
               {e.counts && <div className="area-purpose">{e.counts}</div>}
+              {e.via && <div className="area-purpose">{e.via}</div>}
               {e.files.length > 0 && <div className="area-purpose">{e.files.slice(0, 8).join(', ')}{e.files.length > 8 ? ` and ${e.files.length - 8} more` : ''}</div>}
-              {record && s.transport === 'cloud' && canBringIn(project, record) && <button className="secondary-button" onClick={() => onBring(record)}>Bring into my folder</button>}
+              {record && (s.transport === 'cloud' || (s.transport === 'github' && s.ref)) && canBringIn(project, record) && <button className="secondary-button" onClick={() => onBring(s.transport === 'github' ? { ...record, shareId: s.id } : record)}>Bring into my folder</button>}
             </li>
           );
         })}
       </ul>
     </section>
+  );
+}
+
+// "Pause incoming": this person's own switch (per computer, account and project). The news about teammates' new Shares and the Live view's list and
+// preview wait until "Catch up". It does not stop files from being synced. Nobody else sees it.
+function PauseBox({ project, rows, notify, onView }) {
+  const [busy, setBusy] = useState(false);
+  const names = Object.fromEntries(rows.map((r) => [r.record.key, r.record.name]));
+  const s = pauseState(project.incoming, names);
+  const toggle = async () => {
+    setBusy(true);
+    try {
+      const v = await window.orqestra.teams.incomingPause(project.id, !s.paused);
+      if (v) onView?.(v);
+    } catch (error) {
+      notify?.(String(error?.message || error).replace(/^Error invoking remote method '[^']*': (Error: )?/, ''));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="area-row" role="group" aria-label="Pause incoming">
+      <div className="area-head">
+        <span className="area-name">{s.paused ? 'Paused' : 'Testing something?'}</span>
+        <div className="area-actions"><button className="secondary-button" aria-pressed={s.paused} disabled={busy} onClick={toggle}>{s.button}</button></div>
+      </div>
+      {!s.paused && <div className="area-purpose">{PAUSE_HELP}</div>}
+      {s.paused && <div role="status" aria-live="polite">{s.lines.map((l) => <div key={l} className="area-purpose">{l}</div>)}</div>}
+      {s.paused && s.files.length > 0 && <div className="area-purpose">{s.files.slice(0, 8).join(', ')}{s.files.length > 8 ? ` and ${s.files.length - 8} more` : ''}</div>}
+    </div>
   );
 }
 
@@ -153,6 +185,7 @@ export function AreasSection({ team, project, focus, manager, onView, notify }) 
       {!rows.length && !suggesting && <p className="team-muted">Areas split a project into parts, so teammates can see what is free. They are optional.</p>}
       {sharing && <ShareDialog project={project} area={sharing.area} withNote={sharing.withNote} notify={notify} onRunning={setRunning} onClose={() => setSharing(null)}/>}
       {bringing && <ApplyIncoming project={project} area={bringing} notify={notify} onClose={() => setBringing(null)}/>}
+      {rows.length > 0 && <PauseBox project={project} rows={rows} notify={notify} onView={onView}/>}
       <ul className="areas-list">
         {rows.map(({ record, marks }) => (
           <li key={record.key} className="area-row">

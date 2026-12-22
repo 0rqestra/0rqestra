@@ -35,7 +35,9 @@ import { gitRunner as accessGitRunner } from "../access/git";
 import { LiveService } from "../live/live-service";
 import { AppliedState } from "../share/apply-incoming";
 import { ApplyService } from "../share/apply-service";
+import { IncomingPauseStore } from "../share/incoming-pause";
 import { ShareService } from "../share/share-service";
+import type { GithubShareContext } from "../share/github-transport";
 import { AreaProposer, FileProposalCache, topFolders, type Ask } from "./area-proposal";
 
 // Electron wiring for Teams. Every request is accepted only from the app's own window. The window
@@ -78,6 +80,11 @@ export function setProjectFolders(fn: (localProjectId: string) => string[]): voi
 let seedFolder: (localProjectId: string) => string | null = () => null;
 export function setSeedFolder(fn: (localProjectId: string) => string | null): void {
   seedFolder = fn;
+}
+// Share through GitHub: the linked repository, level and sign-in of a local project, set once the GitHub broker is wired (team-ipc.ts).
+let githubShare: (localProjectId: string) => GithubShareContext | null = () => null;
+export function setGithubShare(fn: (localProjectId: string) => GithubShareContext | null): void {
+  githubShare = fn;
 }
 // Lets a project's agents work in its shared checkout (Computer access), set once access is wired.
 let grantCheckout: (localProjectId: string, folder: string) => void = () => undefined;
@@ -153,6 +160,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
       onOrchestration: (projectId) => orchestration.invalidate(projectId),
       onWorkspace: (projectId) => service.workspaceChanged(projectId),
       onLive: (projectId) => service.liveChanged(projectId),
+      onArtifacts: (projectId) => service.artifactsChanged(projectId),
       onFriends: (presence) => service.setFriendsPresence(presence),
     });
     hub.setActive(activity.isActive());
@@ -372,7 +380,11 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   });
   // The live view (main/live): created below, after the service it reads through.
   let liveRef: LiveService | null = null;
+  const incomingPause = new IncomingPauseStore(path.join(app.getPath("userData"), "incoming-pause.json"));
   const service = new TeamsService({
+    incomingPause,
+    // Ending a pause reads the Live view's change list once, so what changed meanwhile shows.
+    onIncomingPause: (id, paused) => { if (!paused) void liveRef?.catchUp(id).catch(() => undefined); },
     ...(oauthWiring ? { oauth: oauthWiring } : {}),
     localBriefs: (projectId) => publisher.forProject(projectId).map((b) => ({ runId: b.runId, title: b.title, status: b.status, outcome: b.outcome, updatedAt: b.updatedAt, sync: b.sync, error: b.error })),
     onPresenceTargets: (targets: PresenceTarget[]) => {
@@ -410,6 +422,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     // Remote and managed workspaces (phase 3): each project's copy in the app's own data.
     workspaceDir: (sharedProjectId) => path.join(app.getPath("userData"), "workspaces", "remote", sharedProjectId),
     seedFolder: (localProjectId) => seedFolder(localProjectId),
+    githubShare: (localProjectId) => githubShare(localProjectId),
     workLogFile: path.join(dir(), "work-log.json"),
     onWorkspaceVersion: (sharedProjectId, userId, version, files) => workLog.versionReached(sharedProjectId, userId, version, files),
     workLogLost: (): Record<string, number> => workLog.lostView(),
@@ -419,6 +432,10 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
       // The live view reads each shared project's mode now and then (a select, at most every five minutes).
       const ids = (view as { teams?: { projects?: { id: string; workspace?: { kind?: string; status?: string } | null }[] }[] }).teams?.flatMap((t) => t.projects ?? []).filter((p) => p.workspace?.kind === "managed" && p.workspace.status === "ready").map((p) => p.id) ?? [];
       if (ids.length) void liveRef?.attach(ids).catch(() => undefined);
+    },
+    onHostingChanged: (sharedProjectId) => {
+      const window = getWindow();
+      if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send("hosting:changed", { sharedProjectId });
     },
     onLiveSignal: (projectId, kind) => {
       try {
@@ -702,18 +719,25 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   });
   // Share: "plan" lists what would be shared and copies nothing; "send" shares exactly that plan. A person presses both, never an agent.
   const shares = new ShareService();
-  ipcMain.handle("teams:share-plan", (event, sharedProjectId: unknown, areaKey: unknown) => {
+  ipcMain.handle("teams:share-plan", async (event, sharedProjectId: unknown, areaKey: unknown) => {
     guard(event);
-    const { transport, paths } = service.shareTransportFor(sharedProjectId, areaKey);
-    return shares.prepare(transport, paths, { areaKey: String(areaKey), announce: (a) => service.announceShare(sharedProjectId, a) });
+    const { transport, paths, refresh } = service.shareTransportFor(sharedProjectId, areaKey);
+    // GitHub: whether the person is signed in is looked at now, so a closed button says why.
+    await refresh();
+    const prepared = await shares.prepare(transport, paths, { areaKey: String(areaKey), announce: (a) => service.announceShareChecked(sharedProjectId, a) });
+    // What the window shows before the click; the announcement is checked again when it is sent.
+    return { ...prepared, gate: { unverified: service.shareGateFor(sharedProjectId, areaKey).unverified } };
   });
   // Bring into my folder: the shared apply step. "preview" writes nothing; "run" applies only what the person chose, after the click.
   const applies = new ApplyService();
-  ipcMain.handle("teams:apply-preview", async (event, sharedProjectId: unknown, areaKey: unknown) => {
+  ipcMain.handle("teams:apply-preview", async (event, sharedProjectId: unknown, areaKey: unknown, shareId?: unknown) => {
     guard(event);
-    const { transport, paths, workDir, dir } = service.shareTransportFor(sharedProjectId, areaKey);
-    if (!workDir) throw new Error("This project has no folder on this computer to bring files into.");
-    return applies.prepare({ folder: workDir, set: await transport.incoming({ paths }), applied: new AppliedState(path.join(dir, "share", "applied.json")), backupDir: path.join(dir, "share", "backup") });
+    const { transport, via, paths, workDir, dir, refresh } = service.shareTransportFor(sharedProjectId, areaKey);
+    if (!workDir || !transport.incoming) throw new Error("This project has no folder on this computer to bring files into.");
+    await refresh();
+    // GitHub: the branch and commit come from the team's announcement (the database), never from the window.
+    const which = via === "github" ? service.shareToBringIn(sharedProjectId, areaKey, shareId) : {};
+    return applies.prepare({ folder: workDir, set: await transport.incoming({ paths, ...which }), applied: new AppliedState(path.join(dir, "share", "applied.json")), backupDir: path.join(dir, "share", "backup") });
   });
   ipcMain.handle("teams:apply-run", (event, previewId: unknown, choices: unknown) => {
     guard(event);
@@ -722,6 +746,10 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   ipcMain.handle("teams:share-send", (event, planId: unknown, note: unknown) => {
     guard(event);
     return shares.send(planId, note);
+  });
+  ipcMain.handle("teams:incoming-pause", (event, sharedProjectId: unknown, paused: unknown) => {
+    guard(event);
+    return service.setIncomingPaused(sharedProjectId, paused);
   });
   ipcMain.handle("teams:area-focus", (event, localProjectId: unknown, key: unknown) => {
     guard(event);
@@ -1005,6 +1033,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   const taskReports = new Map<string, Promise<void>>();
   liveRef = new LiveService({
     context: (id) => service.liveContext(id),
+    paused: (id) => service.isIncomingPaused(id),
     git: accessGitRunner(path.join(app.getPath("userData"), "git-no-hooks")),
     onMode: (id, mode) => service.setLiveMode(id, mode),
     notify: (id) => {

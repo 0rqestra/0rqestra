@@ -37,7 +37,7 @@ export interface LiveFile {
 
 interface State { cursor: number | null; tree: Record<string, { sha: string | null; size: number | null; status: LiveStatus; by: string | null; at: number | null }>; seen: Record<string, string>; hidden: number }
 
-export interface LiveFeedOptions { backend: SyncBackend; dir: string; nameOf?: (userId: string | null) => string | null; now?: () => number }
+export interface LiveFeedOptions { backend: SyncBackend; dir: string; nameOf?: (userId: string | null) => string | null; now?: () => number; paused?: () => boolean }
 
 export class LiveFeed {
   private s: State;
@@ -78,6 +78,7 @@ export class LiveFeed {
 
   // Reads what changed since the last read (the first time: the file list). Never downloads content.
   refresh(): Promise<void> {
+    if (this.o.paused?.()) return Promise.resolve();
     if (this.reading) return this.reading;
     this.reading = (async () => {
       this.reads++;
@@ -93,6 +94,7 @@ export class LiveFeed {
   private async initial(): Promise<void> {
     const files = await this.o.backend.list();
     const page = await this.o.backend.changes(Number.MAX_SAFE_INTEGER, 1);
+    if (this.o.paused?.()) return;
     this.s.tree = {};
     this.s.hidden = 0;
     for (const f of files) {
@@ -108,6 +110,7 @@ export class LiveFeed {
   private async incremental(): Promise<void> {
     for (let pages = 0; pages < 20; pages++) {
       const page = await this.o.backend.changes(this.s.cursor ?? 0, 500);
+      if (this.o.paused?.()) return;
       if (page.resync) {
         await this.relist(page.head);
         return;
@@ -148,6 +151,7 @@ export class LiveFeed {
 
   private async relist(head: number): Promise<void> {
     const files = await this.o.backend.list();
+    if (this.o.paused?.()) return;
     const now = this.now();
     const seen = new Set<string>();
     for (const f of files) {

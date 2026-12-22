@@ -46,6 +46,10 @@ export interface LiveServiceDeps {
   onMode?: (sharedProjectId: string, mode: LiveMode, isBuilder: boolean) => void;
   // The view changed: the window should read it again.
   notify?: (sharedProjectId: string) => void;
+  // "Pause incoming" is on for this project and account on this computer: the change feed (a metadata log, no file contents) is not read and the
+  // preview copy is not refreshed, so the Live view's list and preview stay as they were. The sync engine (WorkspaceSyncController) is not touched.
+  // With the live view off nothing is read here either way.
+  paused?: (sharedProjectId: string) => boolean;
   now?: () => number;
   signalDebounceMs?: number;
   modeEveryMs?: number;
@@ -110,7 +114,7 @@ export class LiveService {
     }
     const notes = new LiveNotes(ctx.calls, id);
     const r: Runtime = {
-      ctx, notes, feed: new LiveFeed({ backend: ctx.backend, dir: path.join(ctx.dir, "live"), nameOf: ctx.nameOf, now: this.now }),
+      ctx, notes, feed: new LiveFeed({ backend: ctx.backend, dir: path.join(ctx.dir, "live"), nameOf: ctx.nameOf, now: this.now, paused: () => this.deps.paused?.(id) ?? false }),
       evaluator: new IdeaEvaluator(ctx.calls, notes, id, this.now), outbox: null, mode: "off", modeAt: Number.NEGATIVE_INFINITY, noteList: [], lastEvalAt: Number.NEGATIVE_INFINITY, timer: null, unavailable: false, bridge: null, wantNotes: false,
     };
     this.rt.set(id, r);
@@ -172,7 +176,7 @@ export class LiveService {
     this.stats.refreshes++;
     await this.readMode(r, force);
     if (r.mode === "off") return;
-    await r.feed.refresh();
+    if (!this.deps.paused?.(r.ctx.sharedProjectId)) await r.feed.refresh();
     r.noteList = await r.notes.list();
     // The queue: only the builder, only in Collaborate, at most every MIN_EVAL_MS, and only for ideas that wait.
     if (r.ctx.isBuilder && r.mode === "collaborate" && this.now() - r.lastEvalAt >= MIN_EVAL_MS && r.noteList.some((n) => n.kind !== "comment" && (n.status === "waiting" || n.status === "blocked"))) {
@@ -196,10 +200,16 @@ export class LiveService {
       r.timer = null;
       const notes = r.wantNotes;
       r.wantNotes = false;
-      const work = notes ? this.refreshAll(r, true) : r.mode === "off" ? Promise.resolve() : (this.stats.refreshes++, r.feed.refresh());
+      const work = notes ? this.refreshAll(r, true) : r.mode === "off" || this.deps.paused?.(id) ? Promise.resolve() : (this.stats.refreshes++, r.feed.refresh());
       void work.then(() => this.deps.notify?.(id)).catch(() => undefined);
     }, this.deps.signalDebounceMs ?? 1000);
     (r.timer as NodeJS.Timeout).unref?.();
+  }
+
+  // The end of a pause: read the change list once, so what changed meanwhile shows, and tell the window.
+  async catchUp(id: string): Promise<void> {
+    await this.refreshAll(this.runtime(id), true);
+    this.deps.notify?.(id);
   }
 
   async view(id: string, o: { refresh?: boolean } = {}): Promise<LiveView> {
@@ -382,8 +392,25 @@ export class LiveService {
   async previewCopy(id: string): Promise<string> {
     const r = this.runtime(id);
     if (r.mode === "off") throw new Error("The live view is not on for this project.");
-    const sync = new WorkspaceSync({ dir: path.join(r.ctx.dir, "live-copy"), backend: r.ctx.backend, canWrite: false, settleMs: 0 });
+    const dir = path.join(r.ctx.dir, "live-copy");
+    const ready = path.join(dir, "preview-ready");
+    const paused = () => this.deps.paused?.(id) ?? false;
+    const check = () => { if (paused()) throw new Error("Incoming is paused. Catch up before refreshing the live preview."); };
+    if (paused()) {
+      if (fs.existsSync(ready) && fs.existsSync(path.join(dir, "files"))) return path.join(dir, "files");
+      check();
+    }
+    // Check both sides of each network wait: a pause can start while a response is in flight.
+    const guarded = async <T>(read: () => Promise<T>): Promise<T> => { check(); const value = await read(); check(); return value; };
+    const backend = Object.create(r.ctx.backend) as SyncBackend;
+    backend.list = () => guarded(() => r.ctx.backend.list());
+    backend.changes = (...args) => guarded(() => r.ctx.backend.changes(...args));
+    backend.getVersion = (...args) => guarded(() => r.ctx.backend.getVersion(...args));
+    fs.rmSync(ready, { force: true });
+    const sync = new WorkspaceSync({ dir, backend, canWrite: false, settleMs: 0 });
     await sync.sync({ push: false, settleMs: 0 });
+    check();
+    fs.writeFileSync(ready, "ready");
     return sync.filesDir;
   }
 

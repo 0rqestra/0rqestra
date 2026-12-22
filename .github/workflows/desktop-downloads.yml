@@ -2,7 +2,7 @@ name: Desktop app downloads
 
 on:
   pull_request:
-    paths: ['apps/**', 'packages/**', 'package*.json', '.github/workflows/desktop-downloads.yml']
+    # Build is required by main's prepared ruleset. A path-filtered workflow would leave other PRs waiting forever.
   push:
     branches: [main]
     paths: ['apps/**', 'packages/**', 'package*.json', '.github/workflows/desktop-downloads.yml']

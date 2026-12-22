@@ -17,6 +17,9 @@ import { createConnectionService, registerConnectionsIpc } from "./connections/c
 import { registerAccountsIpc } from "./accounts/accounts-ipc";
 import { registerSyncIpc } from "./sync/sync-ipc";
 import { registerCloudIpc } from "./cloud/cloud-ipc";
+import { SharedArtifacts } from "./hosting/artifacts";
+import { registerHostingIpc } from "./hosting/hosting-ipc";
+import { sharedProductsFor } from "./hosting/shared-products";
 import { openLoopback } from "./teams/oauth-loopback";
 import { registerTeamsIpc, setCheckoutGrant, setProjectFolders, setSeedFolder, type TeamsWiring } from "./teams/teams-ipc";
 import { OrqestraAI, withOrqestraAI } from "./orqestra-ai/orqestra-ai";
@@ -210,6 +213,16 @@ registerCloudIpc(isFromMainWindow, {
   preview: (run, token) => teams.service.cloudPreview(run, token),
   userId: () => (FLAVOR.flavor === "commercial" ? teams.service.currentUserId() : null),
 }, { web: false });
+// The shared app nodes of a project, merged into the tree's products (Commercial and Dev alike: they live in the shared project's own tables).
+const sharedArtifacts = new SharedArtifacts({ rpc: (fn, args) => teams.service.artifactRpc(fn, args), select: (table, query) => teams.service.artifactSelect(table, query) });
+teams.service.onArtifactsChanged((id) => sharedArtifacts.forget(id));
+// Hosted projects (main/hosting): Commercial only, like cloud runs. The worker that runs them is not part of this app.
+registerHostingIpc(isFromMainWindow, {
+  rpc: (fn, args) => teams.service.hostingRpc(fn, args),
+  select: (table, query) => teams.service.hostingSelect(table, query),
+  open: (owner, project) => teams.service.hostingOpen(owner, project),
+  userId: () => (FLAVOR.flavor === "commercial" ? teams.service.currentUserId() : null),
+}, (url) => shell.openExternal(url), sharedArtifacts);
 registerSpeechIpc(isFromMainWindow, orqestraAI);
 registerOrqestraAIIpc(isFromMainWindow, orqestraAI, () => chatService.invalidate(), (url) => shell.openExternal(url));
 
@@ -264,7 +277,7 @@ registerDocsIpc(isFromMainWindow, () => mainWindow, (id) => {
   const r = workspaces.resolver.resolve(id, "direct");
   return r.source === "app" ? null : r.dir;
 });
-registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter, projectDecisions, teams.orchestration);
+registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter, projectDecisions, teams.orchestration, sharedProductsFor(sharedArtifacts, (id) => teams.service.linkFor(id)));
 
 if (!smoke) {
   app.on("window-all-closed", () => app.quit());

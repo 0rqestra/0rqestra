@@ -23,6 +23,8 @@ export interface SharePlan {
   bytes: number;
   // Set when the whole Share is refused before anything is copied (too many files, too big, storage full).
   blocked: string | null;
+  // Said before the click, nothing is refused (GitHub: a file over 5 MB stays in the repository's history).
+  warnings?: string[];
 }
 
 export interface ShareOutcome {
@@ -48,6 +50,8 @@ export interface ShareOutcome {
 export interface IncomingSet {
   source: "live-copy" | "share-branch" | "agent-run";
   files: { path: string; theirs: () => Promise<Buffer>; base: string | null }[];
+  // Files the source had but did not list (a cap on how many are listed at once): the apply step says so instead of dropping them silently.
+  omitted?: number;
 }
 
 export interface ShareTransport {
@@ -55,7 +59,8 @@ export interface ShareTransport {
   // Cloud: files arrive by themselves. GitHub: only when someone presses Share ("arrives when shared").
   readonly receives: "auto" | "manual";
   available(): { ok: true } | { ok: false; reason: string };
-  plan(paths: string[]): SharePlan;
+  // Cloud plans from the folder alone; GitHub also asks git what the share branch already holds, so a plan may be async.
+  plan(paths: string[]): SharePlan | Promise<SharePlan>;
   send(plan: SharePlan): Promise<ShareOutcome>;
   // The files a person can bring into their own folder: Cloud reads the live copy for the area's paths; GitHub fetches the share's ref.
   incoming?(share: { paths?: string[]; ref?: string; commit?: string }): Promise<IncomingSet>;

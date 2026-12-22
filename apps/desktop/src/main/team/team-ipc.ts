@@ -23,13 +23,14 @@ export type StartGate =
 import { inside } from "./workspace";
 import { workspaceDir } from "../workspace";
 import { safeRelativePath } from "./plan";
-import { findProducts } from "../preview/products";
+import { findProducts, type Product } from "../preview/products";
 import { rememberPreviewHost } from "../preview/preview-protocol";
 import { CheckpointStore } from "./checkpoint";
 import { ProjectDecisions } from "./communication";
 import { AutonomyStore, GithubBroker, realGitRun } from "../github/broker";
 import { GithubPublisher, linkedRepo } from "../github/publish";
-import { realGhRun } from "../github/github";
+import { GithubClient, realGhRun } from "../github/github";
+import { setGithubShare } from "../teams/teams-ipc";
 import { workspaces } from "../workspace";
 import { commandSandbox } from "../tool-engine/command-sandbox";
 
@@ -51,6 +52,8 @@ export function registerTeamIpc(
   router?: IntelligentRouter,
   projectDecisions?: ProjectDecisions,
   orchestration?: SharedOrchestration,
+  // The shared app nodes of a project: this computer's products merged with the project's shared list (hosting/shared-products.ts).
+  sharedProducts?: (localProjectId: string, local: Product[]) => Promise<Product[]>,
 ): void {
   const base = () => app.getPath("userData");
   const cwd = () => {
@@ -79,6 +82,25 @@ export function registerTeamIpc(
       return null;
     }
   };
+  // Share through GitHub (share/github-transport.ts): a button a person presses, with their own git sign-in. Level 0 closes it; it needs neither level 1 nor 2.
+  const githubClient = new GithubClient(realGhRun());
+  // Not known yet counts as signed in: the real answer is fetched in the background and again whenever Share is opened, and a sign-in problem is said in words then.
+  let signedIn = true;
+  let checkedAt = 0;
+  const check = async () => { if (Date.now() - checkedAt > 60_000) { checkedAt = Date.now(); signedIn = (await githubClient.status().catch(() => null))?.signedIn !== false; } };
+  setGithubShare((projectId) => {
+    const link = linkFor(projectId);
+    if (link) void check();
+    return {
+      link,
+      level: () => autonomy.effective(projectId, link ? `${link.owner}/${link.name}` : ""),
+      signedIn: () => signedIn,
+      refresh: check,
+      git: realGitRun(),
+      worktrees: path.join(base(), "github-share-trees"),
+      stateDir: path.join(base(), "github-share", projectId.replace(/[^A-Za-z0-9_-]/g, "_")),
+    };
+  });
   const publisher = new GithubPublisher(broker, linkFor, (projectId) => workspaceDir(base(), projectId, "team-run"));
   // The window's events for a run; a finished run is then offered to GitHub.
   const forward = (sender: Electron.WebContents, projectId: string, goal: string) => (id: string, teamEvent: TeamEvent | import("../github/publish").GithubEvent) => {
@@ -278,11 +300,12 @@ export function registerTeamIpc(
     guard(event);
     return service.stopProject(projectId);
   });
-  ipcMain.handle("team:products", (event, projectId: unknown) => {
+  ipcMain.handle("team:products", async (event, projectId: unknown) => {
     guard(event);
     if (typeof projectId !== "string") throw new Error("Invalid project id.");
     const workspace = workspaceDir(base(), projectId, "preview");
-    return { host: rememberPreviewHost(projectId, workspace), products: findProducts(workspace) };
+    const local = findProducts(workspace);
+    return { host: rememberPreviewHost(projectId, workspace), products: sharedProducts ? await sharedProducts(projectId, local).catch(() => local) : local };
   });
   // A document product (a Markdown report): its text for the preview, and the same as a Word file.
   const documentFile = (projectId: unknown, rel: unknown) => {

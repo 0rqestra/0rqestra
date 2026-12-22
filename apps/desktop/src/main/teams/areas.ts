@@ -95,7 +95,7 @@ export interface DotInput {
 interface Activity { userId: string; name: string; title: string; kind: "working" | "planned"; paths: string[]; labels: string[]; since: string | null }
 
 const live = (expiresAt: string | null, nowMs: number) => !expiresAt || Date.parse(expiresAt) > nowMs;
-const touches = (a: AreaRecord, x: Pick<Activity, "paths" | "labels">) => x.labels.includes(`area:${a.key}`) || x.paths.some((p) => a.folders.some((f) => pathsOverlap(p, f)));
+export const touches = (a: AreaRecord, x: Pick<Activity, "paths" | "labels">) => x.labels.includes(`area:${a.key}`) || x.paths.some((p) => a.folders.some((f) => pathsOverlap(p, f)));
 
 function activities(i: DotInput): Activity[] {
   const out: Activity[] = [];

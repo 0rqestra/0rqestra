@@ -37,6 +37,23 @@ contextBridge.exposeInMainWorld("orqestra", {
   },
   // App updates (main/update/index.ts). The page receives state messages and can only ask for a
   // check or answer the "Restart now / Later" question; the main process decides everything else.
+  // Hosted projects (main/hosting/hosting-ipc.ts): asked for, shared and opened with the person's session. The window never gets a link
+  // to anything but the project's own address.
+  hosting: {
+    available: () => ipcRenderer.invoke("hosting:available"),
+    view: (projectId: string) => ipcRenderer.invoke("hosting:view", String(projectId)),
+    request: (projectId: string, action: string, manual?: unknown, shared?: { sharedProjectId: string; key: string } | null) => ipcRenderer.invoke("hosting:request", String(projectId), String(action), manual, shared ? { sharedProjectId: String(shared.sharedProjectId), key: String(shared.key) } : null),
+    // A shared app node or a shared project's hosting changed (told to every member as it happens).
+    onChanged: (callback: (message: { sharedProjectId: string }) => void) => {
+      const relay = (_event: unknown, message: { sharedProjectId: string }) => callback(message);
+      ipcRenderer.on("hosting:changed", relay);
+      return () => { ipcRenderer.removeListener("hosting:changed", relay); };
+    },
+    access: (projectId: string, access: string, shared?: string) => ipcRenderer.invoke("hosting:access", String(projectId), String(access), shared === undefined ? null : String(shared)),
+    link: (projectId: string, minutes: number) => ipcRenderer.invoke("hosting:link", String(projectId), Number(minutes)),
+    open: (projectId: string) => ipcRenderer.invoke("hosting:open", String(projectId)),
+    revoke: (projectId: string) => ipcRenderer.invoke("hosting:revoke", String(projectId)),
+  },
   // Cloud runs (main/cloud/cloud-ipc.ts): started, followed and stopped with the person's session.
   cloud: {
     defaults: () => ipcRenderer.invoke("cloud:defaults"),
@@ -263,10 +280,11 @@ contextBridge.exposeInMainWorld("orqestra", {
     areaNotes: (sharedProjectId: string, key: string, version: number, patch: Record<string, unknown>) => ipcRenderer.invoke("teams:area-notes", String(sharedProjectId), String(key), Number(version), patch ?? {}),
     areaPropose: (localProjectId: string, goal: string, better: boolean, provider: string | null, model: string | null) => ipcRenderer.invoke("teams:area-propose", String(localProjectId), String(goal ?? ""), better === true, provider ? String(provider) : null, model ? String(model) : null),
     areaApprove: (sharedProjectId: string, areas: unknown[]) => ipcRenderer.invoke("teams:area-approve", String(sharedProjectId), Array.isArray(areas) ? areas : []),
-    applyPreview: (sharedProjectId: string, areaKey: string) => ipcRenderer.invoke("teams:apply-preview", String(sharedProjectId), String(areaKey)),
+    applyPreview: (sharedProjectId: string, areaKey: string, shareId?: string) => ipcRenderer.invoke("teams:apply-preview", String(sharedProjectId), String(areaKey), shareId === undefined ? undefined : String(shareId)),
     applyRun: (previewId: string, choices: Record<string, string>) => ipcRenderer.invoke("teams:apply-run", String(previewId), choices ?? {}),
     sharePlan: (sharedProjectId: string, areaKey: string) => ipcRenderer.invoke("teams:share-plan", String(sharedProjectId), String(areaKey)),
     shareSend: (planId: string, note?: string) => ipcRenderer.invoke("teams:share-send", String(planId), String(note ?? "")),
+    incomingPause: (sharedProjectId: string, paused: boolean) => ipcRenderer.invoke("teams:incoming-pause", String(sharedProjectId), paused === true),
     areaFocus: (localProjectId: string, key: string | null) => ipcRenderer.invoke("teams:area-focus", String(localProjectId), key ? String(key) : null),
     setWorkspaceAdmin: (sharedProjectId: string, userId: string, allowed: boolean) => ipcRenderer.invoke("teams:workspace-admin", String(sharedProjectId), String(userId), allowed === true),
     workspaceHistory: (sharedProjectId: string, rel?: string) => ipcRenderer.invoke("teams:workspace-history", String(sharedProjectId), typeof rel === "string" ? rel : null),

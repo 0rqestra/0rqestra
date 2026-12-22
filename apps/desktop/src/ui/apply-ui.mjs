@@ -66,5 +66,5 @@ export function summaryLines(r) {
   return out;
 }
 
-// The button is offered when the project is in Orqestra Cloud and this computer has a folder for it, and the area has folders.
-export const canBringIn = (project, record) => Boolean(project?.link?.localProjectId && project.workspace?.kind === 'managed' && project.workspace.status === 'ready' && record?.folders?.length);
+// The button is offered when the project is in Orqestra Cloud (or Share goes through GitHub) and this computer has a folder for it, and the area has folders.
+export const canBringIn = (project, record) => Boolean(project?.link?.localProjectId && (project.share?.via === 'github' || (project.workspace?.kind === 'managed' && project.workspace.status === 'ready')) && record?.folders?.length);

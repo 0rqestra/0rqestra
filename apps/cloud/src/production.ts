@@ -135,9 +135,9 @@ export class StorageClient {
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
-const safeRel = (rel: string) => rel.length > 0 && rel.length < 1000 && !rel.split("/").some((x) => x === "" || x === "." || x === "..") && !rel.includes("\\");
+export const safeRel = (rel: string) => rel.length > 0 && rel.length < 1000 && !rel.split("/").some((x) => x === "" || x === "." || x === "..") && !rel.includes("\\");
 
-function writeInside(root: string, rel: string, body: Buffer): void {
+export function writeInside(root: string, rel: string, body: Buffer): void {
   const target = path.join(root, rel);
   if (path.relative(root, target).startsWith("..")) throw new Error("Outside the folder.");
   fs.mkdirSync(path.dirname(target), { recursive: true });
