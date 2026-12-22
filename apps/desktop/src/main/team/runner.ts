@@ -324,6 +324,8 @@ export function needsOf(task: PlanTask): TaskNeeds {
 
 class Stopped extends Error {}
 // answerNeeds: the task waits for the person's answer (phase 6), not for the Manager.
+// Provider errors or crashes of one AI tool in a run after which its tasks go to other AIs first (noteToolFailure).
+const UNRELIABLE_AFTER = 2;
 const USER_INPUT = "orqestra:user-input";
 // Solo mode: rounds of the one review of the whole job before its tasks fail.
 export const MAX_FINAL_ROUNDS = 2;
@@ -389,6 +391,9 @@ export class TeamRun {
   private readonly load = new Map<string, number>();
   private readonly used = new Map<string, number>();
   private readonly out = new Set<string>();
+  // Provider errors and crashes per AI tool in this run (a connection's models are counted per model in brokenModels).
+  // An AI that failed twice is tried last for the rest of the run, so one broken AI does not keep failing every task.
+  private readonly toolFailures = new Map<string, number>();
   private readonly toolNow = new Map<string, ToolId>();
   // Phase 5: why each blocked task waits (its reason's kind), so a change in the team re-opens exactly the tasks it can
   // help; the decision points raised in this run (saved with its checkpoint); tasks inside runTask now, and counters.
@@ -1159,7 +1164,24 @@ The user answered: ${q.answer}`);
     const ordered = named ? [named, ...list.filter((a) => a !== named)] : list;
     const balanced = balanceWorkers(ordered, this.o.usageLeft?.() ?? {});
     if (balanced.note) this.notices.push(`Task ${task.id}: ${balanced.note}`);
-    return balanced.workers;
+    return [...balanced.workers.filter((a) => !this.unreliable(a.tool)), ...balanced.workers.filter((a) => this.unreliable(a.tool))];
+  }
+
+  private unreliable(tool: string): boolean {
+    return !isConnectionId(tool) && (this.toolFailures.get(tool) ?? 0) >= UNRELIABLE_AFTER;
+  }
+
+  // A provider error or crash of an AI tool (not a sign-in, usage limit or "too many at once"): counted, and after the
+  // second one in the run the AI is tried last, and taken out of the AI pool while others are left in it.
+  private noteToolFailure(error: unknown, worker: TeamAgent): void {
+    if (!(error instanceof ProviderFailure) || isConnectionId(worker.tool) || !["provider_error", "crashed"].includes(error.reason) || CONCURRENCY_ERROR.test(error.message)) return;
+    const count = (this.toolFailures.get(worker.tool) ?? 0) + 1;
+    this.toolFailures.set(worker.tool, count);
+    if (count !== UNRELIABLE_AFTER) return;
+    const pooled = this.pooled(worker);
+    if (pooled) this.out.add(worker.tool);
+    if (pooled && !this.poolLeft()) this.out.delete(worker.tool);
+    this.notices.push(`${toolLabel(worker)} failed ${count} times in this run, so Orqestra gives its tasks to the other AIs first.`);
   }
 
   // Assignment, checked when a task may start (also after it waited in the queue): a free qualified agent; or the
@@ -1431,6 +1453,7 @@ The user answered: ${q.answer}`);
         text = await this.ask(worker, { stable: workParts.stable, text: indexed ? `${full}\n\n${indexed}` : full }, { taskId: task.id, kind: "worker", attempt, model: task.model, sections: workSections(fixed + full.length + (indexed ? indexed.length + 2 : 0), plan, task, workerContext, { skills: workSkills, problems, current: sent, open: openContext, resume: resumeNote, extra }) });
       } catch (error) {
         if (error instanceof Stopped) throw error;
+        this.noteToolFailure(error, worker);
         // Phase 7: the provider refused the request for having too many at once. One fewer at once with that provider
         // for the rest of the run, and the same attempt again (twice at most per task); not a failed attempt.
         if (error instanceof ProviderFailure && error.reason === "provider_error" && CONCURRENCY_ERROR.test(error.message) && concurrencyRetries < 2) {
