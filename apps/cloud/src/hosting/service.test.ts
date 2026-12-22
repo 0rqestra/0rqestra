@@ -184,7 +184,8 @@ describe("the hosting worker's loop", () => {
     const s1 = serviceFor(controllerFor(), { stateFile });
     backend.add(OWNER_A, "padel", "deploy");
     await s1.runOnce();
-    expect(fs.statSync(stateFile).mode & 0o077).toBe(0);
+    // Windows has no owner-only file modes: it reports 0o666, so the check is for the systems the worker runs on.
+    if (process.platform !== "win32") expect(fs.statSync(stateFile).mode & 0o077).toBe(0);
     const key = s1.keyOf(OWNER_A, "padel");
     // A new worker process: nothing in memory but the file.
     const c2 = controllerFor();
