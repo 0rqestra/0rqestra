@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Puts the web app on its own domain behind Cloudflare (docs/driftsattning-chrome.md, part C and G). Run as root on the
+# Puts the web app on its own domain behind Cloudflare (0rqestra-ops/docs/driftsattning-chrome.md, part C and G). Run as root on the
 # droplet after deploy/install.sh (and, for staging, deploy/install.sh --staging):
 #
 #   bash deploy/domain.sh <domain>            writes Caddy's settings for the domain and starts the admin panel

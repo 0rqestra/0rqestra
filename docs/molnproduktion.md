@@ -4,7 +4,7 @@ Status 14 december 2026: **förberett och provat lokalt, inte driftsatt.** Ingen
 resurs är skapad. Ingen migrering är körd mot Dev eller Commercial. Ingen riktig AI-körning i molnet är gjord. Allt nedan
 som kräver pengar, konton eller produktionsdata väntar på Philips godkännande (sista avsnittet).
 
-Körplanen för driftsättningen, steg för steg: [driftsattning.md](driftsattning.md).
+Körplanen för driftsättningen, steg för steg: [driftsattning.md](https://github.com/SEASTICK/0rqestra-ops/blob/main/docs/driftsattning.md).
 
 Bakgrund: [molnkorning.md](molnkorning.md) (hur molnkörningen fungerar) och [apps/cloud/deploy/](../apps/cloud/deploy/README.md)
 (filerna för servern).
