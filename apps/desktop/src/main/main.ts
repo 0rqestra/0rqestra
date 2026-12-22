@@ -63,6 +63,7 @@ import { registerAccessIpc } from "./access/access-ipc";
 import { registerFolderIpc } from "./folders/folders-ipc";
 import { accessService } from "./access/registry";
 import { readFlavor } from "./flavor";
+import { macAppMenuTemplate } from "./app-menu";
 import { customerAdapters } from "./providers/customer";
 import { adapterOf, isConnectionId, isToolId } from "./providers/types";
 import { askOnce } from "./teams/area-proposal";
@@ -297,6 +298,12 @@ function createMainWindow(): void {
 
   // No File/Edit/View menu bar on Windows and Linux. (macOS needs its system menu; see update/index.ts.)
   if (process.platform !== "darwin") Menu.setApplicationMenu(null);
+  // macOS: the app menu and About window carry the flavor's name, not "Electron" (app-menu.ts). An installed app
+  // replaces this menu with the same one plus "Check for Updates…" (update/index.ts).
+  else {
+    app.setAboutPanelOptions({ applicationName: FLAVOR.name, applicationVersion: app.getVersion() });
+    Menu.setApplicationMenu(Menu.buildFromTemplate(macAppMenuTemplate(FLAVOR.name)));
+  }
   const window = new BrowserWindow(mainWindowOptions(preloadFile, smoke !== null, iconFile, FLAVOR.name));
   mainWindow = window;
   watchPreviewProblems(window);
@@ -331,7 +338,7 @@ function createMainWindow(): void {
   });
   window.once("ready-to-show", () => window.show());
   window.loadFile(rendererFile).catch(onStartupFailure);
-  startUpdater(() => mainWindow);
+  startUpdater(() => mainWindow, FLAVOR.name);
 }
 
 app
