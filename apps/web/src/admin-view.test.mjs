@@ -1,6 +1,6 @@
 // The admin panel's numbers (apps/web/admin/admin-view.mjs) from an admin_overview answer.
 import { describe, expect, it } from "vitest";
-import { alerts, dailyRows, errorText, kpis, planRows, secondFactor, userRow } from "../admin/admin-view.mjs";
+import { alerts, dailyRows, errorText, factorName, kpis, planRows, qrSource, secondFactor, userRow } from "../admin/admin-view.mjs";
 
 const overview = {
   days: 30,
@@ -57,5 +57,33 @@ describe("admin panel view", () => {
     expect(secondFactor({ factors: [{ id: "p", factor_type: "phone", status: "verified" }] })).toEqual({ step: "enroll" });
     expect(secondFactor({})).toEqual({ step: "enroll" });
     expect(secondFactor(null)).toEqual({ step: "enroll" });
+  });
+});
+
+describe("adding the authenticator app", () => {
+  it("shows Supabase's raw SVG QR code as an image, not as an address on our server", () => {
+    const svg = '<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="10"><path d="M0 0h1"/></svg>';
+    const src = qrSource(svg);
+    expect(src.startsWith("data:image/svg+xml;utf-8,")).toBe(true);
+    expect(decodeURIComponent(src.slice("data:image/svg+xml;utf-8,".length))).toBe(svg);
+    expect(qrSource("<svg viewBox='0 0 1 1'></svg>")).toMatch(/^data:image\/svg\+xml;utf-8,%3Csvg/);
+    expect(qrSource("data:image/svg+xml;utf-8,%3Csvg%3E")).toBe("data:image/svg+xml;utf-8,%3Csvg%3E");
+    expect(qrSource("data:image/png;base64,AAAA")).toBe("data:image/png;base64,AAAA");
+  });
+
+  it("gives no image for anything that is not a QR code, so the key under it is used", () => {
+    for (const bad of ["https://evil.example/qr.svg", "javascript:alert(1)", "data:text/html,<svg>", "", null, undefined, 42]) expect(qrSource(bad)).toBe(null);
+  });
+
+  it("names every attempt differently, so a half-done attempt the same day does not block the next", () => {
+    const now = new Date("2026-12-22T21:03:00Z");
+    expect(factorName(now, () => 0.5)).toBe("Orqestra admin 2026-12-22 21:03 8000");
+    expect(factorName(now, () => 0.1)).not.toBe(factorName(now, () => 0.2));
+    expect(factorName(new Date("2026-12-22T21:04:00Z"), () => 0.5)).not.toBe(factorName(now, () => 0.5));
+  });
+
+  it("explains a name conflict and too many unfinished apps instead of showing Supabase's code", () => {
+    expect(errorText("mfa_factor_name_conflict")).toMatch(/Wait five minutes/);
+    expect(errorText("too_many_enrolled_mfa_factors")).toMatch(/remove them in Supabase/);
   });
 });

@@ -4,7 +4,7 @@
 // is not in private.admins and, from 20261218120000_admin_aal2.sql, an admin whose session has no second factor (AAL2).
 // The database decides; this page only leads the admin through the steps. Refunds, prices and products are changed in
 // Stripe's Dashboard, not here.
-import { HOLD_TEXT, alerts, dailyRows, errorText, kpis, planRows, secondFactor, userRow } from './admin-view.mjs';
+import { HOLD_TEXT, alerts, dailyRows, errorText, factorName, kpis, planRows, qrSource, secondFactor, userRow } from './admin-view.mjs';
 
 const config = window.__ORQESTRA_WEB__ ?? {};
 // Tells the web server to leave this page's session out of the app's HttpOnly cookie (another account may be signed in
@@ -83,11 +83,12 @@ async function factorStep(first) {
   let factorId = next.factorId;
   let setup = null;
   if (next.step === 'enroll') {
-    const enrolled = await authCall('factors', { factor_type: 'totp', friendly_name: `Orqestra admin ${new Date().toISOString().slice(0, 10)}` }, first.access);
+    const enrolled = await authCall('factors', { factor_type: 'totp', friendly_name: factorName() }, first.access);
     factorId = enrolled.id;
+    const qr = qrSource(enrolled.totp?.qr_code);
     setup = el('div', { class: 'enroll' }, [
       el('p', {}, 'Add Orqestra to your authenticator app (for example 1Password, Google Authenticator or Authy): scan the code, or type the key.'),
-      enrolled.totp?.qr_code ? el('img', { src: enrolled.totp.qr_code, alt: 'QR code for your authenticator app', width: 180, height: 180 }) : null,
+      qr ? el('img', { src: qr, alt: 'QR code for your authenticator app', width: 180, height: 180 }) : null,
       el('code', { class: 'secret' }, enrolled.totp?.secret ?? ''),
     ]);
   }
