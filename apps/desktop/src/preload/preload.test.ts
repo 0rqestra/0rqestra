@@ -36,3 +36,21 @@ describe("preload Live Sync messages", () => {
     expect(work).toHaveLength(1);
   });
 });
+
+describe("preload hosting API", () => {
+  it("passes only plain values to the main process, and offers nothing that opens an address the window chose", async () => {
+    const invoke = (ipc as unknown as { invoke: ReturnType<typeof vi.fn> }).invoke;
+    await import("./preload.js");
+    const hosting = (exposed.orqestra as { hosting: Record<string, (...a: unknown[]) => unknown> }).hosting;
+    expect(Object.keys(hosting).sort()).toEqual(["access", "available", "link", "open", "request", "revoke", "view"]);
+    invoke.mockClear();
+    await hosting.view!({ toString: () => "padel" });
+    await hosting.link!("padel", "60");
+    await hosting.access!("padel", "shared", undefined);
+    await hosting.open!("padel");
+    expect(invoke.mock.calls).toEqual([["hosting:view", "padel"], ["hosting:link", "padel", 60], ["hosting:access", "padel", "shared", null], ["hosting:open", "padel"]]);
+    // open takes a project, not an address.
+    expect(hosting.open!.length).toBe(1);
+  });
+});
+

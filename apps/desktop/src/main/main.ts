@@ -17,6 +17,7 @@ import { createConnectionService, registerConnectionsIpc } from "./connections/c
 import { registerAccountsIpc } from "./accounts/accounts-ipc";
 import { registerSyncIpc } from "./sync/sync-ipc";
 import { registerCloudIpc } from "./cloud/cloud-ipc";
+import { registerHostingIpc } from "./hosting/hosting-ipc";
 import { openLoopback } from "./teams/oauth-loopback";
 import { registerTeamsIpc, setCheckoutGrant, setProjectFolders, setSeedFolder, type TeamsWiring } from "./teams/teams-ipc";
 import { OrqestraAI, withOrqestraAI } from "./orqestra-ai/orqestra-ai";
@@ -210,6 +211,12 @@ registerCloudIpc(isFromMainWindow, {
   preview: (run, token) => teams.service.cloudPreview(run, token),
   userId: () => (FLAVOR.flavor === "commercial" ? teams.service.currentUserId() : null),
 }, { web: false });
+// Hosted projects (main/hosting): Commercial only, like cloud runs. The worker that runs them is not part of this app.
+registerHostingIpc(isFromMainWindow, {
+  rpc: (fn, args) => teams.service.hostingRpc(fn, args),
+  select: (table, query) => teams.service.hostingSelect(table, query),
+  userId: () => (FLAVOR.flavor === "commercial" ? teams.service.currentUserId() : null),
+}, (url) => shell.openExternal(url));
 registerSpeechIpc(isFromMainWindow, orqestraAI);
 registerOrqestraAIIpc(isFromMainWindow, orqestraAI, () => chatService.invalidate(), (url) => shell.openExternal(url));
 
