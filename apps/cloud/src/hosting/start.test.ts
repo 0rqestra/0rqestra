@@ -161,7 +161,8 @@ describe("hosting started on a worker", () => {
     stop = second.stop;
     expect(second.service.statuses().map((s) => [s.state, s.versions])).toEqual([["running", [1]]]);
     expect(dockerCalls.filter((a) => a[0] === "rm")).toEqual([]);
-    expect(fs.statSync(path.join(tmp, "hosting-state.json")).mode & 0o077).toBe(0);
+    // Windows has no owner-only file modes (it reports 0o666), so this is checked where the worker runs.
+    if (process.platform !== "win32") expect(fs.statSync(path.join(tmp, "hosting-state.json")).mode & 0o077).toBe(0);
   });
 
   it("says what is wrong when a project has no files in the cloud, and goes on", async () => {
