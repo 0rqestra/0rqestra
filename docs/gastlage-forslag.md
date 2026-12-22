@@ -1,7 +1,7 @@
 # Gästläge på orqestra.se – plan
 
-**Status 22 december 2026:** riktningen är beslutad av Philip, siffrorna nedan är förslag. Inget är påslaget. Riktiga
-anonyma AI-anrop kräver Philips godkännande av den färdiga lösningen.
+**Status 22 december 2026:** riktningen och siffrorna i punkt 1–4 är godkända av Philip. Inget är byggt eller påslaget.
+Riktiga anonyma AI-anrop kräver Philips godkännande av den färdiga lösningen.
 
 ## Beslut (Philip, 22 december)
 
@@ -11,17 +11,17 @@ anonyma AI-anrop kräver Philips godkännande av den färdiga lösningen.
   och en ruta ber personen logga in eller skapa konto.
 - Gästläget får inte kosta något, och det får inte finnas en risk att det plötsligt kostar mycket.
 
-## Förslag: så blir det gratis och säkert
+## Så blir det gratis och säkert
 
 1. **Bara gratismodeller.** Gäster får bara Cloudflare Workers AI på gratisplanen (GLM 4.7 Flash, med de andra
    gratismodellerna som reserv), som gatewayen redan har stöd för. Cloudflare stoppar med 429 när dygnets gratiskvot är
    slut, i stället för att debitera. Gästläget går **aldrig** vidare till en betald modell: när kvoten är slut visar
    sidan "Skapa konto för att fortsätta". Cloudflare-kontot måste ligga kvar på gratisplanen.
-2. **Gräns per gäst** (förslag): 3 meddelanden och högst 6 000 tokens per dygn. Varje svar högst 600 tokens, varje
+2. **Gräns per gäst** (godkänt): 3 meddelanden och högst 6 000 tokens per dygn. Varje svar högst 600 tokens, varje
    meddelande högst 2 000 tecken. Inga verktyg, filer, bilder, sökningar, projekt eller molnkörning.
-3. **Gräns för alla gäster tillsammans** (förslag): 500 gästmeddelanden per dygn, så att gästerna inte förbrukar den
+3. **Gräns för alla gäster tillsammans** (godkänt): 500 gästmeddelanden per dygn, så att gästerna inte förbrukar den
    gratiskvot som också används som reserv för inloggade.
-4. **Per IP-adress** (förslag): högst 2 gäster per IP och dygn och 5 meddelanden per minut. IP-adressen sparas bara som
+4. **Per IP-adress** (godkänt): högst 2 gäster per IP och dygn och 5 meddelanden per minut. IP-adressen sparas bara som
    hash med ett salt som byts varje dygn.
 5. **Botskydd:** Cloudflare Turnstile (gratis) innan första meddelandet. Token kontrolleras på serversidan.
 6. **Ingen inloggning för gäster.** En egen Edge Function (`guest-chat`) svarar gäster utan Supabase-konto, så Auth
@@ -42,7 +42,6 @@ anonyma AI-anrop kräver Philips godkännande av den färdiga lösningen.
 
 ## Vad Philip gör innan gästläget slås på
 
-- Godkänner siffrorna i punkt 2–4 (eller ändrar dem).
 - Bekräftar att Cloudflare-kontot är på gratisplanen.
 - Skapar en Turnstile-widget för orqestra.se (gratis) och lägger dess hemlighet som secret. Aldrig i Git.
 - Godkänner migreringen för Commercial och sätter `GUEST_CHAT_ENABLED=true`.
