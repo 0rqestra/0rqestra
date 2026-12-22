@@ -324,6 +324,12 @@
         "commercial"
       ],
       "reason": "Project Hosting files: lets the hosting worker read a project's files for a deploy it holds (never write), on top of the commercial-only cloud worker registry and storage bucket (docs/hosting-plan.md). Proposal: not applied until Philip approves."
+    },
+    "20261221130000_shared_artifacts.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
     }
   }
 }
