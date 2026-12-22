@@ -117,6 +117,36 @@ function guestChat(doc, win, form, box, settings) {
     thread.append(li);
     return li;
   };
+  const calm = win.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const follow = (li) => li.scrollIntoView?.({ block: "end", behavior: calm ? "auto" : "smooth" });
+  // Pulsing dots while the answer is on its way; after a while it says so, so a slow answer does not look stuck.
+  const thinking = () => {
+    const li = line("orqestra", "");
+    li.classList.add("thinking");
+    li.setAttribute("aria-label", "Orqestra is thinking");
+    const label = doc.createElement("span");
+    label.textContent = "Thinking";
+    const dots = doc.createElement("span");
+    dots.className = "dots";
+    for (let i = 0; i < 3; i += 1) dots.append(doc.createElement("i"));
+    li.append(label, dots);
+    follow(li);
+    const slow = setTimeout(() => { label.textContent = "Still thinking"; }, 8000);
+    return { li, slow };
+  };
+  // The answer appears a few words at a time (at once with reduced motion). Text only, never HTML.
+  const reveal = async (li, reply) => {
+    li.classList.remove("thinking");
+    li.removeAttribute("aria-label");
+    const words = reply.split(/(\s+)/);
+    if (calm || words.length < 4) { li.textContent = reply; follow(li); return; }
+    li.textContent = "";
+    for (let i = 0; i < words.length; i += 6) {
+      li.textContent += words.slice(i, i + 6).join("");
+      await new Promise((r) => win.requestAnimationFrame ? win.requestAnimationFrame(() => r()) : setTimeout(r, 16));
+    }
+    follow(li);
+  };
   const stop = (reason) => {
     const [title, text] = stopFor(reason);
     doc.querySelector("[data-limit-title]").textContent = title;
@@ -135,13 +165,12 @@ function guestChat(doc, win, form, box, settings) {
     busy = true; last = text; box.value = "";
     thread.hidden = false; view?.classList.add("talking");
     line("user", text);
-    const waiting = line("orqestra", "Thinking…");
-    waiting.classList.add("waiting");
+    const waiting = thinking();
     const r = await client.send(text);
     busy = false;
-    if (r.stop) { waiting.remove(); stop(r.stop); return; }
-    waiting.classList.remove("waiting");
-    waiting.textContent = r.reply;
+    clearTimeout(waiting.slow);
+    if (r.stop) { waiting.li.remove(); stop(r.stop); return; }
+    await reveal(waiting.li, r.reply);
     if (r.last) line("orqestra", "That was the last free question. Log in or sign up for free to keep going.").classList.add("waiting");
   };
 }
