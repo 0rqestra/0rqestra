@@ -1,3 +1,4 @@
+import { buildInviteLink } from "./invite-link";
 import { authorizeUrl, challengeOf, isOAuthProvider, newVerifier, OAUTH_TTL_MS, type OAuthProvider, type OAuthReturn, type OAuthWiring } from "./oauth";
 import { publicMemberTree } from "./multiplayer/public-member-tree";
 import crypto from "node:crypto";
@@ -85,7 +86,8 @@ export type FriendSendOutcome = "sent" | "already_pending" | "already_friends" |
 // An invitation to one shared project, sent to a friend (incoming: to me; outgoing: from me).
 export interface ProjectInviteView { id: string; projectId: string; teamId: string; projectName: string; repo: { owner: string; name: string } | null; userId: string; username: string; displayName: string | null; direction: "incoming" | "outgoing" }
 export interface TeamInviteView { id: string; teamId: string; teamName: string; userId: string; username: string; direction: "incoming" | "outgoing" }
-export interface InviteView { id: string; email: string; expiresAt: string; state: "pending" | "used" | "revoked" | "expired" }
+// kind "link": an invite link for one project (no email); uses of maxUses are used up.
+export interface InviteView { id: string; email: string | null; expiresAt: string; state: "pending" | "used" | "revoked" | "expired"; kind: "email" | "link"; projectId: string | null; uses: number; maxUses: number }
 export interface LinkView {
   localProjectId: string;
   path: string;
@@ -238,7 +240,7 @@ export interface CheckoutSelection {
   needsRemoteChoice: boolean;
 }
 
-export interface CreatedInvite { id: string; teamId: string; teamName: string; email: string; code: string; expiresAt: string; shareText: string }
+export interface CreatedInvite { id: string; teamId: string; teamName: string; email: string; code: string; expiresAt: string; shareText: string; link?: string | null; maxUses?: number }
 
 const validAvatar = (v: unknown): v is string => typeof v === "string" && v.length <= 60_000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(v);
 
@@ -255,7 +257,7 @@ const registryView = (r: RegistryRow): RegistryView => ({ id: r.id, runId: r.run
 const reservationView = (r: ReservationRow): ReservationView => ({ id: r.id, runId: r.run_id, userId: r.reserved_by, name: r.reserved_by_name ?? "", task: r.summary, branch: r.branch, paths: r.paths ?? [], expiresAt: r.expires_at });
 const BRIEF_COLUMNS = "id,project_id,run_id,title,status,author_id,author_name,branch,paths,updated_at";
 const briefView = (b: BriefRow): BriefView => ({ id: b.id, runId: b.run_id, title: b.title, status: b.status, authorId: b.author_id, authorName: b.author_name ?? "", branch: b.branch, paths: b.paths ?? [], updatedAt: b.updated_at });
-interface InviteRow { id: string; team_id: string; email: string; expires_at: string; redeemed_at: string | null; revoked_at: string | null }
+interface InviteRow { id: string; team_id: string; email: string | null; expires_at: string; redeemed_at: string | null; revoked_at: string | null; project_id?: string | null; max_uses?: number; uses?: number }
 interface FriendRow { request_id: string; user_id: string; username: string; display_name?: string | null; state: string; last_active?: string | null }
 interface NoteRow { id: string; project_id: string; sender_id: string; recipient_id: string; body: string; created_at: string; read_at: string | null }
 interface CandidateRow { user_id: string; username: string; display_name: string | null; relation: string; request_id: string | null }
@@ -334,6 +336,16 @@ const PROJECT_INVITE_MESSAGES: Record<string, string> = {
   not_team_owner: "Only the project's team owner can invite people to it.",
   too_many_invites: "You have 50 project invitations waiting. Cancel some first.",
 };
+
+// Invite links (a code for a project, not for an email address).
+const LINK_MESSAGES: Record<string, string> = {
+  project_not_found: "Only the owner of a project can make an invite link for it.",
+  project_team_has_other_projects: "This project shares its team with other projects, so a link would open them too. Share this project with a team of its own instead.",
+  too_many_links: "This project has 20 invite links that still work. Withdraw some first.",
+  invalid_validity: "An invite link works for 1 to 168 hours.",
+  invalid_uses: "An invite link can be used by 1 to 10 people.",
+};
+export const LINKS_MISSING = "The Teams server cannot make invite links yet. The owner of the server applies its database update (supabase/migrations/20261219120000_invite_links.sql).";
 
 // Invitations to friends have no code, so their errors are worded differently.
 const FRIEND_INVITE_MESSAGES: Record<string, string> = {
@@ -453,6 +465,8 @@ export interface TeamsDeps {
   // This computer's own briefs for a shared project (from the brief publisher).
   localBriefs?: (projectId: string) => LocalBriefView[];
   now?: () => number;
+  // The web address invite links point to (invite-link.ts), or null when none is set: then the person gets the code itself.
+  inviteBase?: () => string | null;
   caseInsensitivePaths?: boolean;
   // Where 0rqestra puts the repositories it clones (the folder for repositories), and git for cloning
   // and updating them. Without these, shared projects can only be linked by hand.
@@ -1833,11 +1847,7 @@ export class TeamsService {
       }
       const me = this.userId();
       const owned = rows.filter((t) => t.owner_id === me).map((t) => t.id);
-      const invites = owned.length
-        ? await this.call((api, token) =>
-            api.select<InviteRow>(token, "team_invitations", `select=id,team_id,email,expires_at,redeemed_at,revoked_at&team_id=in.(${owned.join(",")})&order=created_at.desc&limit=200`),
-          )
-        : [];
+      const invites = owned.length ? await this.fetchInvites(owned) : [];
       const projectIds = rows.flatMap((t) => t.shared_projects.map((p) => p.id));
       const briefs = await this.fetchBriefs(projectIds);
       const reservations = await this.fetchReservations(projectIds);
@@ -1857,7 +1867,7 @@ export class TeamsService {
           members: t.team_members
             .map((m) => ({ userId: m.user_id, name: m.username ?? (m.user_id === me ? (this.username ?? "you") : "teammate"), role: m.role, isYou: m.user_id === me }))
             .sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "owner" ? -1 : 1)),
-          invites: invites.filter((i) => i.team_id === t.id).map((i) => ({ id: i.id, email: i.email, expiresAt: i.expires_at, state: inviteState(i, now) })),
+          invites: invites.filter((i) => i.team_id === t.id).map((i) => ({ id: i.id, email: i.email, expiresAt: i.expires_at, state: inviteState(i, now), kind: i.project_id ? ("link" as const) : ("email" as const), projectId: i.project_id ?? null, uses: i.uses ?? (i.redeemed_at ? 1 : 0), maxUses: i.max_uses ?? 1 })),
           projects: await Promise.all(
             t.shared_projects.map(async (p) => ({ id: p.id, name: p.name, repo: p.repo_owner && p.repo_name && p.repo_key ? { owner: p.repo_owner, name: p.repo_name, key: p.repo_key } : null,
               branch: p.default_branch ?? "main", repoUrl: p.repo_owner && p.repo_name ? `https://github.com/${p.repo_owner}/${p.repo_name}.git` : null, createdBy: p.created_by ?? null, link: await this.linkView(p.id, p.repo_key),
@@ -1956,6 +1966,72 @@ export class TeamsService {
       code: row.code,
       expiresAt: row.expires_at,
       shareText: `You are invited to the Orqestra team "${team.name}".\nSign in to Teams in Orqestra as ${row.email}, choose "Join a team" and enter this code:\n\n${row.code}\n\nThe code works once and expires ${expires.toUTCString()}.`,
+    };
+    this.createdInvites.set(invite.id, invite);
+    await this.load();
+    return { invite, view: this.changed() };
+  }
+
+  // The owner's invitations. A server that has not got the link columns yet (its migration is not applied) is asked again without them.
+  private inviteColumns = true;
+  private async fetchInvites(owned: string[]): Promise<InviteRow[]> {
+    const query = (extra: string) => `select=id,team_id,email,expires_at,redeemed_at,revoked_at${extra}&team_id=in.(${owned.join(",")})&order=created_at.desc&limit=200`;
+    if (this.inviteColumns) {
+      try {
+        return await this.call((api, token) => api.select<InviteRow>(token, "team_invitations", query(",project_id,max_uses,uses")));
+      } catch (error) {
+        if (!(error instanceof SupabaseError && error.status === 400 && (error.code === "42703" || /project_id|max_uses/.test(error.message)))) throw error;
+        this.inviteColumns = false;
+      }
+    }
+    return this.call((api, token) => api.select<InviteRow>(token, "team_invitations", query("")));
+  }
+
+  // Makes an invite link for one of my projects: shares it first if it is not shared yet (a team of its own, no repository,
+  // as "Start a project together" does), then asks the server for a code. Returns the link once; only the server keeps its hash.
+  async createInviteLink(raw: unknown): Promise<{ invite: CreatedInvite; view: TeamsView }> {
+    const o = (raw ?? {}) as Record<string, unknown>;
+    const maxUses = o.maxUses === undefined ? 1 : Number(o.maxUses);
+    if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > 10) throw new Error(LINK_MESSAGES.invalid_uses!);
+    const localProjectId = this.localId(o.localProjectId);
+    const shared = this.teams.flatMap((t) => t.projects.map((p) => ({ t, p }))).find((x) => x.p.link?.localProjectId === localProjectId);
+    if (shared && !shared.t.isOwner) throw new Error(LINK_MESSAGES.project_not_found!);
+    let projectId = shared?.p.id ?? "";
+    let teamName = shared?.t.name ?? "";
+    if (!shared) {
+      const name = typeof o.name === "string" ? o.name.trim() : "";
+      if (name.length < 1 || name.length > 80) throw new Error("Give the project a name of 1 to 80 characters.");
+      // A server without the link migration cannot make the link, so the project is not shared for nothing.
+      try {
+        await this.call((api, token) => api.select<{ project_id: string | null }>(token, "team_invitations", "select=project_id&limit=1"));
+      } catch (error) {
+        if (error instanceof SupabaseError && error.status === 400 && (error.code === "42703" || /project_id/.test(error.message))) throw new Error(LINKS_MISSING, { cause: error });
+        throw new Error(friendlyError(error), { cause: error });
+      }
+      try {
+        const teamId = await this.call((api, token) => api.rpc<string>(token, "create_team", { p_name: name }));
+        const row = await this.call((api, token) => api.insert<{ id: string }>(token, "shared_projects", { team_id: teamId, name, repo_owner: null, repo_name: null }, "id"));
+        projectId = row.id;
+        teamName = name;
+        this.saveLink(localProjectId, projectId, teamId, "", "");
+      } catch (error) {
+        throw new Error(friendlyError(error), { cause: error });
+      }
+    }
+    let rows: { invitation_id: string; code: string; project_id: string; expires_at: string; max_uses: number }[];
+    try {
+      rows = await this.call((api, token) => api.rpc(token, "create_invite_link", { p_project_id: projectId, p_valid_hours: 72, p_max_uses: maxUses }));
+    } catch (error) {
+      if (!shared) await this.load().catch(() => undefined);
+      if (isMissingTable(error)) throw new Error(LINKS_MISSING, { cause: error });
+      throw new Error(error instanceof SupabaseError && LINK_MESSAGES[error.message] ? LINK_MESSAGES[error.message]! : friendlyError(error), { cause: error });
+    }
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row || typeof row.code !== "string") throw new Error("The Teams server did not return an invite link.");
+    const link = buildInviteLink(this.deps.inviteBase?.() ?? null, row.code);
+    const invite: CreatedInvite = {
+      id: row.invitation_id, teamId: this.teams.find((t) => t.projects.some((p) => p.id === projectId))?.id ?? "", teamName, email: "", code: row.code, expiresAt: row.expires_at, link, maxUses: row.max_uses,
+      shareText: `${link ? `Join my project on Orqestra: ${link}\n\nOpen it in a browser, create an account or sign in, and you are in.` : `Join my project on Orqestra with this invite code: ${row.code}\n\nIn Orqestra choose "Join with an invite link" and enter it.`}\nIt works for ${row.max_uses === 1 ? "one person" : `${row.max_uses} people`} until ${new Date(row.expires_at).toUTCString()}.`,
     };
     this.createdInvites.set(invite.id, invite);
     await this.load();
