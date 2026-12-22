@@ -13,6 +13,9 @@ interface Script {
   runCode: number;
   ip: string;
   healthy: boolean;
+  // What `docker inspect` says about the running container ("true 0", "false 137"), and what `docker logs` prints.
+  running: string;
+  logs: string;
 }
 
 describe("the Hosting Controller", () => {
@@ -20,7 +23,7 @@ describe("the Hosting Controller", () => {
   let script: Script;
   let calls: string[][];
   let events: HostEvent[];
-  const now = 1_000;
+  let now = 1_000;
   const nets = new Set<string>();
 
   const res = (code: number, stdout = "", stderr = "") => Promise.resolve({ code, stdout, stderr });
@@ -35,7 +38,9 @@ describe("the Hosting Controller", () => {
       }
       if (c === "run" && args.includes("--rm")) return res(script.buildCode, "built ok\n", script.buildCode ? "boom\n" : "");
       if (c === "run") return res(script.runCode, "id\n", script.runCode ? "no space left\n" : "");
+      if (c === "inspect" && args.includes("{{.State.Running}} {{.State.ExitCode}}")) return res(0, `${script.running}\n`);
       if (c === "inspect") return res(0, `${script.ip}\n`);
+      if (c === "logs") return res(0, script.logs, "");
       return res(0);
     },
     start() {
@@ -60,7 +65,8 @@ describe("the Hosting Controller", () => {
 
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "orq-hosting-"));
-    script = { buildCode: 0, runCode: 0, ip: "172.30.0.2", healthy: true };
+    script = { buildCode: 0, runCode: 0, ip: "172.30.0.2", healthy: true, running: "true 0", logs: "" };
+    now = 1_000;
     calls = [];
     events = [];
     nets.clear();
@@ -212,5 +218,125 @@ describe("the Hosting Controller", () => {
     expect(s.state).toBe("failed");
     expect(s.lastError).toBeTruthy();
     expect(await make().deploy("x", project("x", { "package.json": "{}", "server.js": "x" }), nodePlan)).toMatchObject({ state: "running" });
+  });
+
+  it("starts a project again when it stops on its own, after the policy's wait, and keeps what it printed", async () => {
+    const src = project("padel", { "package.json": "{}", "server.js": "x" });
+    const c = make();
+    await c.deploy("padel", src, nodePlan);
+    await c.tick();
+    expect(c.status("padel").state).toBe("running");
+    script.running = "false 137";
+    script.logs = "listening\nTypeError: x is not a function\n";
+    await c.tick();
+    expect(c.status("padel")).toMatchObject({ state: "starting" });
+    expect(c.status("padel").lastError).toMatch(/exit 137.*again in 2 s/);
+    expect(await c.logs("padel")).toEqual(["listening", "TypeError: x is not a function"]);
+    // Not yet due: nothing happens.
+    calls.length = 0;
+    now += 1_000;
+    await c.tick();
+    expect(calls.some((a) => a[0] === "run")).toBe(false);
+    // Due: it starts again and is running.
+    script.running = "true 0";
+    now += 1_500;
+    await c.tick();
+    expect(c.status("padel")).toMatchObject({ state: "running", lastError: null });
+    expect(calls.some((a) => a[0] === "run" && !a.includes("--rm"))).toBe(true);
+    expect(events.map((e) => e.type)).toEqual(expect.arrayContaining(["crashed", "restarting", "restarted"]));
+  });
+
+  it("gives up after too many crashes in a short time, and says why; a manual start works afterwards", async () => {
+    const src = project("padel", { "package.json": "{}", "server.js": "x" });
+    const c = make({ restart: { maxRestarts: 2, windowMs: 60_000, baseDelayMs: 1_000, maxDelayMs: 4_000 } });
+    await c.deploy("padel", src, nodePlan);
+    script.running = "false 1";
+    script.logs = "boom\n";
+    for (let i = 0; i < 3; i++) {
+      await c.tick();
+      now += 5_000;
+      await c.tick();
+    }
+    const s = c.status("padel");
+    expect(s).toMatchObject({ state: "failed", current: null });
+    expect(s.lastError).toMatch(/left stopped/);
+    expect(events.at(-1)).toMatchObject({ type: "gave_up" });
+    expect(await c.logs("padel")).toEqual(["boom"]);
+    // Fixed, and started by hand.
+    script.running = "true 0";
+    expect((await c.start("padel")).state).toBe("running");
+  });
+
+  it("counts a failed restart as another crash", async () => {
+    const src = project("padel", { "package.json": "{}", "server.js": "x" });
+    const c = make();
+    await c.deploy("padel", src, nodePlan);
+    script.running = "false 1";
+    await c.tick();
+    script.runCode = 125;
+    now += 3_000;
+    await c.tick();
+    expect(c.status("padel").lastError).toMatch(/Could not start/);
+    expect(events.filter((e) => e.type === "crashed")).toHaveLength(2);
+  });
+
+  it("reads the project's log with a cap, without control characters, and returns nothing for an unknown project", async () => {
+    const src = project("padel", { "package.json": "{}", "server.js": "x" });
+    const c = make();
+    expect(await c.logs("nobody")).toEqual([]);
+    await c.deploy("padel", src, nodePlan);
+    script.logs = `${Array.from({ length: 5 }, (_, i) => `line ${i}`).join("\n")}\n\u001b[31mred\u0000\n`;
+    expect((await c.logs("padel", 3)).length).toBe(3);
+    // eslint-disable-next-line no-control-regex
+    expect((await c.logs("padel", 1_000_000)).join("\n")).not.toMatch(/[\u0000-\u0008\u001b]/);
+    expect((await c.logs("padel", Number.NaN)).length).toBeGreaterThan(0);
+    await expect(c.logs("../x")).rejects.toThrow(HostingError);
+    const calls1 = calls.filter((a) => a[0] === "logs").at(-1)!;
+    expect(calls1).toContain("200");
+  });
+
+  it("does not look at a project while it is being deployed, and does nothing for pages of files", async () => {
+    const c = make();
+    await c.deploy("site", project("site", { "index.html": "x" }), detectHosting({ packageJson: null, files: ["index.html"] }));
+    calls.length = 0;
+    await c.tick();
+    expect(calls).toEqual([]);
+  });
+
+  it("stops a project nobody has opened for a while, and not one that is being used", async () => {
+    const c = make({ idleStopMs: 10 * 60_000 });
+    await c.deploy("busy", project("busy", { "package.json": "{}", "server.js": "x" }), nodePlan);
+    await c.deploy("idle", project("idle", { "package.json": "{}", "server.js": "x" }), nodePlan);
+    now += 9 * 60_000;
+    c.touch("busy");
+    now += 2 * 60_000;
+    await c.tick();
+    expect(c.status("busy").state).toBe("running");
+    expect(c.status("idle")).toMatchObject({ state: "stopped" });
+    expect(c.status("idle").lastError).toMatch(/Stopped after 10 minutes without visitors/);
+    expect(calls.some((a) => a[0] === "rm" && a.at(-1) === "orq-host-idle-v1")).toBe(true);
+    // It starts again by hand, and the idle clock starts from then.
+    expect((await c.start("idle")).state).toBe("running");
+    now += 60_000;
+    await c.tick();
+    expect(c.status("idle").state).toBe("running");
+    // Without a limit nothing is ever stopped for being idle.
+    const never = make();
+    await never.deploy("old", project("old", { "package.json": "{}", "server.js": "x" }), nodePlan);
+    now += 365 * 24 * 3_600_000;
+    await never.tick();
+    expect(never.status("old").state).toBe("running");
+  });
+
+  it("removes hosting containers it does not know, and only those", async () => {
+    const c = make();
+    await c.deploy("padel", project("padel", { "package.json": "{}", "server.js": "x" }), nodePlan);
+    const listed = "orq-host-padel-v1\norq-host-ghost-v4\nsome-other-container\norq-host-$(rm -rf)-v1\n";
+    const real = docker.run;
+    docker.run = (args, o) => (args[0] === "ps" ? res(0, listed) : real(args, o));
+    calls.length = 0;
+    expect(await c.cleanup()).toBe(1);
+    docker.run = real;
+    expect(calls.filter((a) => a[0] === "rm").map((a) => a.at(-1))).toEqual(["orq-host-ghost-v4"]);
   });
 });

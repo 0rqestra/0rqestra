@@ -11,7 +11,8 @@ import http from "node:http";
 import path from "node:path";
 import type { Docker } from "../docker";
 import { folderBytes, openToContainer } from "../run-box";
-import type { HostingPlan } from "./detect";
+import { isHostingPlan, type HostingPlan } from "./detect";
+import { DEFAULT_RESTART, nextRestart, type RestartPolicy } from "./restart-policy";
 import { buildArgs, buildName, clampLimits, containerName, networkArgs, networkName, PROJECT_ID, serveArgs, type BoxInput, type HostLimits } from "./host-box";
 
 export type HostState = "not_deployed" | "queued" | "building" | "starting" | "running" | "updating" | "stopped" | "failed";
@@ -19,7 +20,7 @@ export type HostState = "not_deployed" | "queued" | "building" | "starting" | "r
 export interface HostEvent {
   at: number;
   project: string;
-  type: "deploy_started" | "deploy_ok" | "deploy_failed" | "stopped" | "started" | "rolled_back" | "refused";
+  type: "deploy_started" | "deploy_ok" | "deploy_failed" | "stopped" | "started" | "rolled_back" | "refused" | "crashed" | "restarting" | "restarted" | "gave_up";
   version: number | null;
   detail: string;
 }
@@ -63,6 +64,13 @@ interface Entry {
   lastError: string | null;
   buildLog: string[];
   next: number;
+  // When the project's container stopped on its own, newest last; and when it is due to start again.
+  crashes: number[];
+  restartAt: number | null;
+  // The last lines of the container that stopped, kept because the container is removed.
+  crashLog: string[];
+  // The last time anyone opened the project (touch), or when it was started.
+  lastUsed: number;
 }
 
 export interface HostingOptions {
@@ -85,13 +93,20 @@ export interface HostingOptions {
   // Projects that may run at once, and versions kept for rollback.
   maxProjects?: number;
   keepVersions?: number;
+  // When and how often a project that stops on its own is started again (restart-policy.ts).
+  restart?: RestartPolicy;
+  // Stop a project nobody has opened for this long (ms). Off when not set. It starts again with start().
+  idleStopMs?: number;
   onEvent?: (e: HostEvent) => void;
 }
 
 const BUSY: HostState[] = ["queued", "building", "starting", "running", "updating"];
 const LOG_LINES = 200;
 
-const tail = (...parts: string[]): string[] => parts.join("\n").split("\n").filter(Boolean).slice(-LOG_LINES);
+// The last `n` lines of some output, without control characters (a project's own log is text from outside).
+const tail = (n: number, ...parts: string[]): string[] =>
+  // eslint-disable-next-line no-control-regex
+  parts.join("\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").split("\n").filter(Boolean).slice(-n);
 
 function probeHttp(url: string): Promise<boolean> {
   return new Promise((resolve) => {
@@ -196,6 +211,149 @@ export class HostingController {
     }
   }
 
+  // What must survive a restart of the worker: which versions exist, which one runs, and where. The files are on disk already.
+  snapshot(): unknown {
+    return { v: 1, entries: [...this.entries].map(([project, e]) => ({ project, versions: e.versions, current: e.current, lastGood: e.lastGood, lastError: e.lastError, next: e.next })) };
+  }
+
+  // Takes a snapshot back after a restart. Anything that does not look exactly like what snapshot() writes, or whose files are
+  // gone, is left out; a project with a running version is "running" again and tick() looks at its container. Returns how many.
+  restore(raw: unknown): number {
+    const root = path.resolve(this.o.root);
+    const r = raw as { v?: unknown; entries?: unknown } | null;
+    if (!r || r.v !== 1 || !Array.isArray(r.entries) || r.entries.length > 500) return 0;
+    let n = 0;
+    for (const item of r.entries) {
+      const i = item as Record<string, unknown> | null;
+      if (!i || typeof i.project !== "string" || !PROJECT_ID.test(i.project) || !Array.isArray(i.versions) || this.entries.has(i.project)) continue;
+      const versions: Version[] = [];
+      for (const raw of i.versions.slice(0, 20)) {
+        const v = raw as Record<string, unknown> | null;
+        const dir = v && typeof v.dir === "string" ? path.resolve(v.dir) : "";
+        if (!v || !Number.isInteger(v.version) || (v.version as number) < 1 || !dir.startsWith(root + path.sep) || !isHostingPlan(v.plan) || !fs.existsSync(dir)) continue;
+        versions.push({ version: v.version as number, dir, plan: v.plan, limits: clampLimits((v.limits ?? {}) as Partial<HostLimits>) });
+      }
+      const c = i.current as Record<string, unknown> | null;
+      const live: Live | null = c && versions.some((v) => v.version === c.version) && (c.kind === "container" || c.kind === "files") && typeof c.port === "number"
+        ? { version: c.version as number, kind: c.kind, address: typeof c.address === "string" && /^[0-9.]{7,15}$/.test(c.address) ? c.address : null, port: c.port, root: typeof c.root === "string" ? c.root : null, since: this.now() }
+        : null;
+      const next = Math.max(Number.isInteger(i.next) ? (i.next as number) : 1, ...versions.map((v) => v.version + 1));
+      this.entries.set(i.project, { state: live ? "running" : versions.length ? "stopped" : "not_deployed", versions, current: live, lastGood: live?.version ?? (Number.isInteger(i.lastGood) ? (i.lastGood as number) : null), lastError: null, buildLog: [], next, crashes: [], restartAt: null, crashLog: [], lastUsed: this.now() });
+      n++;
+    }
+    return n;
+  }
+
+  // Someone opened the project (the gateway calls this), so it is not idle.
+  touch(project: string): void {
+    const e = this.entries.get(project);
+    if (e) e.lastUsed = this.now();
+  }
+
+  // Removes containers this controller does not know: left behind by an earlier worker that was killed, or by a failed deploy.
+  async cleanup(): Promise<number> {
+    const known = new Set<string>();
+    for (const [project, e] of this.entries) if (e.current?.kind === "container") known.add(containerName(project, e.current.version));
+    const r = await this.o.docker.run(["ps", "-a", "--filter", "label=dev.orqestra.host=1", "--format", "{{.Names}}"]);
+    if (r.code !== 0) return 0;
+    let removed = 0;
+    for (const name of r.stdout.split("\n").map((n) => n.trim()).filter((n) => /^orq-host-[A-Za-z0-9_-]+-v\d+$/.test(n) && !known.has(n))) {
+      if ((await this.o.docker.run(["rm", "-f", name])).code === 0) removed++;
+    }
+    return removed;
+  }
+
+  // The project's own output (what it prints), newest last. From the container while it exists; after it stopped on its
+  // own, the last lines saved when that was noticed.
+  async logs(project: string, lines = 200): Promise<string[]> {
+    this.assertProject(project);
+    const e = this.entries.get(project);
+    const n = Math.min(Math.max(1, Math.floor(Number.isFinite(lines) ? lines : 200)), 1_000);
+    const v = e?.current ?? (e?.lastGood != null ? { version: e.lastGood, kind: "container" as const } : null);
+    if (!e || !v || v.kind !== "container") return e?.crashLog.slice(-n) ?? [];
+    const r = await this.o.docker.run(["logs", "--tail", String(n), containerName(project, v.version)]);
+    return r.code === 0 ? tail(n, r.stdout, r.stderr) : e.crashLog.slice(-n);
+  }
+
+  // One look at every running project: has one stopped on its own? Then start it again after the policy's wait, or give up
+  // when it keeps stopping. Run it every few seconds (supervise); the clock is passed in, so tests need no waiting.
+  async tick(): Promise<void> {
+    for (const [project, e] of [...this.entries]) {
+      if (this.busy.has(project)) continue;
+      if (e.restartAt !== null) {
+        if (this.now() >= e.restartAt) await this.restartNow(project, e);
+        continue;
+      }
+      const c = e.current;
+      if (!c || c.kind !== "container" || e.state !== "running") continue;
+      if (this.o.idleStopMs && this.now() - e.lastUsed > this.o.idleStopMs) {
+        await this.stop(project);
+        e.lastError = `Stopped after ${Math.round(this.o.idleStopMs / 60_000)} minutes without visitors. Start it again when you need it.`;
+        continue;
+      }
+      const name = containerName(project, c.version);
+      const s = await this.o.docker.run(["inspect", name, "--format", "{{.State.Running}} {{.State.ExitCode}}"]);
+      if (s.code === 0 && s.stdout.trim().startsWith("true")) continue;
+      const exit = s.code === 0 ? s.stdout.trim().split(" ")[1] ?? "?" : "gone";
+      const log = await this.o.docker.run(["logs", "--tail", "20", name]);
+      e.crashLog = tail(20, log.stdout, log.stderr);
+      await this.crashed(project, e, `It stopped on its own (exit ${exit}).`);
+    }
+  }
+
+  // Runs tick() every `everyMs` until the returned function is called. A tick that is still running is not started twice.
+  supervise(everyMs = 5_000): () => void {
+    let running = false;
+    const timer = setInterval(() => {
+      if (running) return;
+      running = true;
+      void this.tick().finally(() => {
+        running = false;
+      });
+    }, everyMs);
+    timer.unref();
+    return () => clearInterval(timer);
+  }
+
+  private async crashed(project: string, e: Entry, why: string): Promise<void> {
+    const c = e.current!;
+    e.crashes.push(this.now());
+    this.emit(project, "crashed", c.version, why);
+    const d = nextRestart(e.crashes, this.now(), this.o.restart ?? DEFAULT_RESTART);
+    if (d.restart) {
+      e.state = "starting";
+      e.restartAt = this.now() + d.delayMs;
+      e.lastError = `${why} Starting it again in ${Math.ceil(d.delayMs / 1_000)} s.`;
+      this.emit(project, "restarting", c.version, e.lastError);
+      return;
+    }
+    await this.retire(project, c);
+    e.lastGood = c.version;
+    e.current = null;
+    e.restartAt = null;
+    e.state = "failed";
+    e.lastError = d.reason;
+    this.emit(project, "gave_up", c.version, d.reason);
+  }
+
+  private async restartNow(project: string, e: Entry): Promise<void> {
+    const c = e.current!;
+    const v = e.versions.find((x) => x.version === c.version);
+    this.busy.add(project);
+    try {
+      e.restartAt = null;
+      if (!v) return void (await this.crashed(project, e, "The files of the running version are gone."));
+      const r = await this.launch(project, e, v);
+      if (!r.ok) return void (await this.crashed(project, e, r.error));
+      e.current = r.live;
+      e.state = "running";
+      e.lastError = null;
+      this.emit(project, "restarted", v.version, "Started again.");
+    } finally {
+      this.busy.delete(project);
+    }
+  }
+
   private get max(): number {
     return this.o.maxProjects ?? 3;
   }
@@ -211,7 +369,7 @@ export class HostingController {
   private entry(project: string): Entry {
     let e = this.entries.get(project);
     if (!e) {
-      e = { state: "not_deployed", versions: [], current: null, lastGood: null, lastError: null, buildLog: [], next: 1 };
+      e = { state: "not_deployed", versions: [], current: null, lastGood: null, lastError: null, buildLog: [], next: 1, crashes: [], restartAt: null, crashLog: [], lastUsed: 0 };
       this.entries.set(project, e);
     }
     return e;
@@ -258,7 +416,7 @@ export class HostingController {
       for (const step of [plan.install, plan.build]) {
         if (!step) continue;
         const r = await this.o.docker.run(buildArgs(this.box(project, v), step, this.o.buildNetwork), { timeoutMs: this.o.buildTimeoutMs ?? 10 * 60_000 });
-        log.push(`$ ${step.join(" ")}`, ...tail(r.stdout, r.stderr));
+        log.push(`$ ${step.join(" ")}`, ...tail(LOG_LINES, r.stdout, r.stderr));
         if (r.code !== 0) {
           await this.o.docker.run(["rm", "-f", buildName(project, version)]);
           return this.failed(project, e, v, `${step.join(" ")} failed (exit ${r.code ?? "none"}).`, log);
@@ -288,6 +446,7 @@ export class HostingController {
   private async launch(project: string, e: Entry, v: Version): Promise<{ ok: true; live: Live } | { ok: false; error: string }> {
     const { docker } = this.o;
     const since = this.now();
+    e.lastUsed = since;
     if (!v.plan.start) {
       const root = path.join(v.dir, v.plan.staticDir ?? ".");
       if (!fs.existsSync(root)) return { ok: false, error: `The folder to serve (${v.plan.staticDir ?? "."}) does not exist. Did the build make it?` };
