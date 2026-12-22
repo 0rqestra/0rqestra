@@ -7,6 +7,7 @@ import { execFile, isMountPoint } from "./disk-quota";
 import { dockerCli } from "./docker";
 import { EgressProxy } from "./egress-proxy";
 import type { GitHubApp } from "./github-app";
+import { readHostingConfig, startHosting, type HostingConfig } from "./hosting/start";
 import { PreviewServer } from "./preview";
 import { ceilingFor } from "./limits";
 import { gatewayClient, RunTokens, StorageClient, SupabaseProjectFiles } from "./production";
@@ -37,6 +38,8 @@ export interface WorkerConfig {
   mirrorPort: number;
   preview: { port: number; domain: string; secret: string } | null;
   github: GitHubApp | null;
+  // Hosting of projects (hosting/start.ts); null unless ORQ_HOSTING=1.
+  hosting: HostingConfig | null;
   isolation: boolean;
   pollMs: number;
 }
@@ -104,8 +107,10 @@ export function readConfig(env: NodeJS.ProcessEnv): { config: WorkerConfig } | {
     github = { appId, privateKey };
   }
   const pollMs = port("ORQ_POLL_MS", 3000);
+  const hosting = readHostingConfig(env);
+  if ("problems" in hosting) problems.push(...hosting.problems);
   if (problems.length) return { problems };
-  return { config: { id, supabaseUrl: supabaseUrl.replace(/\/+$/, ""), apiKey, email, password, workRoot, runtime, listenHost, egressPort, mirrorPort, preview, github, isolation, pollMs } };
+  return { config: { id, supabaseUrl: supabaseUrl.replace(/\/+$/, ""), apiKey, email, password, workRoot, runtime, listenHost, egressPort, mirrorPort, preview, github, hosting: "config" in hosting ? hosting.config : null, isolation, pollMs } };
 }
 
 // The models the gateway offers this run's owner, read with the run's token (prices are what the person pays).
@@ -132,7 +137,8 @@ export async function startWorker(config: WorkerConfig, log: (line: string) => v
   await session.start();
   const auth: SupabaseAuth = { url: config.supabaseUrl, apiKey: config.apiKey, workerToken: session };
   const queue = new SupabaseQueue(auth);
-  const files = new SupabaseProjectFiles(new StorageClient(auth));
+  const storage = new StorageClient(auth);
+  const files = new SupabaseProjectFiles(storage);
   const proxy = new EgressProxy();
   await proxy.listen(config.listenHost, config.egressPort);
   const mirror = config.isolation ? new RegistryMirror() : null;
@@ -153,6 +159,10 @@ export async function startWorker(config: WorkerConfig, log: (line: string) => v
   const left = session.daysLeft();
   if (left !== null && left < 7) log(`the worker's registration ends in ${Math.max(0, Math.floor(left))} days: renew it (admin_cloud_worker_register)`);
   log(`worker ${config.id} ready`);
+  // Hosting of projects, only when it is switched on in the settings.
+  const hosting = config.hosting
+    ? await startHosting({ config: config.hosting, auth, store: storage, docker, workRoot: config.workRoot, worker: config.id, ...(config.runtime ? { runtime: config.runtime } : {}), log })
+    : null;
 
   // One token holder per run, so a run's token is renewed rather than asked for on every call.
   const tokens = new Map<string, RunTokens>();
@@ -216,7 +226,7 @@ export async function startWorker(config: WorkerConfig, log: (line: string) => v
       (idle as (() => void) | null)?.();
       await loop;
       session.stop();
-      await Promise.allSettled([proxy.close(), mirror?.close(), previews?.close()]);
+      await Promise.allSettled([proxy.close(), mirror?.close(), previews?.close(), hosting?.stop()]);
     },
   };
 }

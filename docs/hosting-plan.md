@@ -196,9 +196,15 @@ Vad som är byggt och provat, och vad som inte är det. "Provat" betyder en kör
 `supabase/deploy/rollback-20261221110000_hosting_requests.sql`, provad mot lokal PostgreSQL 16 med 10 tester, ej tillämpad) och `apps/cloud/src/hosting/service.ts` (workerns loop:
 tar begäranden, kör dem på controllern, rapporterar status och adress, sparar och tar tillbaka tillstånd efter omstart, städar okända containrar; 11 tester).
 
+**Steg 11 (byggt som förslag och kod): workerns startfil och lagringspolicy.**
+- `apps/cloud/src/hosting/start.ts` kopplar ihop begäranslinga, controller och gateway på workern. **Avstängd om inte `ORQ_HOSTING=1`**, så en worker som får den här koden men inte inställningen hostar ingenting. Inställningar: `apps/cloud/deploy/worker.env.example`. Caddy-mall: `apps/cloud/deploy/Caddyfile.hosting.example`.
+- `supabase/migrations/20261221120000_hosting_files.sql` (**förslag, ej tillämpad, bara Commercial**): workern får läsa, aldrig skriva, filerna under `<ägare>/<projekt>/` medan den håller en pågående deploy-begäran för just det, och bara så länge lånet gäller. Provad mot lokal PostgreSQL 16 med fem tester, och fyra medvetet trasiga versioner av policyn gav röda tester.
+- Workerns claim och finish binds nu till workerns egen token där workerregistret finns, och workerns roll får `hosting_check` för gatewayen (och inget annat av åtkomstfunktionerna).
+- **Ordning vid återställning (omvänd mot tillämpning):** `20261221120000`, sedan `20261221110000`, sedan `20261221100000`. Policyn läser begärantabellen, så att ta bort tabellen först skulle få varje lagringsfråga från workern att misslyckas.
+
 **Saknas fortfarande:**
-- **Filer till workern.** Efter `20261216100000_cloud_production.sql` får workerns roll bara läsa projektfiler för en körning den håller (`private.cloud_worker_may`). En hosting-begäran är ingen körning, så en deploy kan inte hämta filer ännu. Ett beslut behövs: en lagringspolicy som släpper in workern medan den håller en hosting-begäran för just det projektet (Philips område), eller att filer går via Git.
-- En `main`-fil på workern som startar tjänst, controller och gateway, avstängd som standard (`ORQ_HOSTING`), så att en driftsättning inte ändrar något förrän någon slår på den. Gatewayn behöver `hosting_check`, som workerns roll inte har i dag.
+- **Paket vid bygget.** Install- och byggsteget har inget nätverk (`--network none`), så `npm ci` fungerar inte på en riktig maskin. Det behöver en väg till paketspegeln som inte ger projektet nätverk i övrigt, och är ett eget beslut.
 - Backend-funktionen som signerar gatewayens grant (förebild: `supabase/functions/cloud-preview`), så att medlemmar kan öppna. Idag öppnar bara ägaren, genom en länk på fem minuter.
-- Caddy på worker-1 mot gatewayn, och riktiga docker och gVisor där.
+- Caddy, DNS och riktiga docker och gVisor på worker-1, samt att brandväggen släpper in 443 men inte gatewayens port.
 - Driftsättning och Test A–H (H8). `worker-deploy.yml` driftsätter workern automatiskt när något under `apps/cloud/**` når `main`, via miljön `worker-production`.
+- **Äldre fel som inte är mina:** tre Postgres-testfiler som bara körs lokalt (`cloud-c1.pg`, `cloud-production.pg`, `beta-guard.pg`) har tolv röda tester redan utan mina migreringar. Misstänkt orsak för åtminstone sju: admin-funktionerna kräver sedan `20261218120000_admin_aal2.sql` en andra faktor (`aal2`) som testerna inte skickar med.

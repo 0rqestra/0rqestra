@@ -99,6 +99,8 @@ declare
   r record;
 begin
   if p_worker is null or p_worker !~ '^[A-Za-z0-9_.-]{1,64}$' or p_lease_seconds not between 10 and 3600 then raise exception 'hosting_bad_claim'; end if;
+  -- Where the commercial worker registry exists (cloud_production), the token's worker must be the worker this call is made for.
+  if to_regprocedure('private.cloud_worker_check(text)') is not null then execute 'select private.cloud_worker_check($1)' using p_worker; end if;
   update public.hosting_requests set status = 'failed', message = 'The hosting worker stopped before it finished. Try again.', finished_at = now()
     where status = 'running' and lease_until < now();
   select * into r from public.hosting_requests where status = 'queued' order by created_at for update skip locked limit 1;
@@ -112,6 +114,7 @@ returns boolean
 language plpgsql security definer set search_path = '' as $$
 begin
   if p_status not in ('done', 'failed') then raise exception 'hosting_bad_status'; end if;
+  if to_regprocedure('private.cloud_worker_check(text)') is not null then execute 'select private.cloud_worker_check($1)' using p_worker; end if;
   update public.hosting_requests set status = p_status, message = left(p_message, 500), finished_at = now(), lease_until = null
     where id = p_request and worker = p_worker and status = 'running';
   return found;
@@ -133,9 +136,11 @@ grant execute on function public.hosting_request(text, text, jsonb, jsonb) to au
 grant execute on function public.hosting_claim(text, integer), public.hosting_finish(uuid, text, text, text), public.hosting_report(uuid, text, jsonb, text) to service_role;
 
 -- The commercial worker signs in as its own role (cloud_worker, 20261215100000_cloud_c1.sql), which exists only in Commercial. Where it
--- exists it gets exactly these three worker functions and nothing else of hosting.
+-- exists it gets exactly these worker functions (the request queue, the status, and hosting_check for the gateway that runs beside it)
+-- and nothing else of hosting. It cannot ask for hosting, change who may open a project, or make a link.
 do $$ begin
   if exists (select 1 from pg_roles where rolname = 'cloud_worker') then
-    grant execute on function public.hosting_claim(text, integer), public.hosting_finish(uuid, text, text, text), public.hosting_report(uuid, text, jsonb, text) to cloud_worker;
+    grant execute on function public.hosting_claim(text, integer), public.hosting_finish(uuid, text, text, text), public.hosting_report(uuid, text, jsonb, text),
+      public.hosting_check(uuid, text, uuid, bytea) to cloud_worker;
   end if;
 end $$;

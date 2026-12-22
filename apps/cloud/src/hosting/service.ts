@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { supabaseHeaders, type SupabaseAuth } from "../queue";
 import { HostingController, HostingError, type HostStatus } from "./controller";
+import type { AccessDecision } from "./gateway";
 import { detectHosting } from "./detect";
 import { PROJECT_ID, type HostLimits } from "./host-box";
 
@@ -64,6 +65,12 @@ export class SupabaseHostingBackend implements HostingBackend {
   }
   async report(owner: string, project: string, status: Record<string, unknown>, url: string | null) {
     await this.rpc("hosting_report", { p_owner: owner, p_project: project, p_status: status, p_url: url });
+  }
+
+  // May this person, or whoever holds this link, open the project? (hosting_check). Anything that is not a clear answer is a no.
+  async check(q: { owner: string; project: string; user: string | null; linkHash: Buffer | null }): Promise<AccessDecision> {
+    const r = (await this.rpc("hosting_check", { p_owner: q.owner, p_project: q.project, p_user: q.user, p_token_hash: q.linkHash ? `\\x${q.linkHash.toString("hex")}` : null })) as Record<string, unknown> | null;
+    return { allow: r?.allow === true, epoch: typeof r?.epoch === "number" ? r.epoch : 0, reason: typeof r?.reason === "string" ? r.reason.slice(0, 40) : "unknown" };
   }
 }
 
@@ -130,6 +137,11 @@ export class HostingService {
     const key = `${project.slice(0, 40)}_${createHash("sha256").update(owner).digest("hex").slice(0, 12)}`;
     this.keys.set(key, { owner, project });
     return key;
+  }
+
+  // Every project this worker knows (for the route table).
+  statuses(): HostStatus[] {
+    return [...this.keys.keys()].map((k) => this.o.controller.status(k));
   }
 
   ownerOf(key: string): string | null {
