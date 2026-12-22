@@ -23,14 +23,17 @@ const lit = (v: unknown): string =>
     : Array.isArray(v) ? `array[${v.map((x) => `'${String(x).replace(/'/g, "''")}'`).join(",")}]::text[]`
     : typeof v === "object" ? `'${JSON.stringify(v).replace(/'/g, "''")}'::jsonb` : `'${String(v).replace(/'/g, "''")}'`;
 const lastLine = (out: string) => out.split(/\r?\n/).filter(Boolean).pop() ?? "null";
-const call = (role: string, user: string | null) => async <T = unknown>(fn: string, ...args: unknown[]): Promise<T> => {
-  const who = user ? `select set_config('request.jwt.claim.sub', '${user}', true);` : "";
+// aal: the session's assurance level in the token, as Supabase sets it. The admin_* functions need "aal2"
+// (20261218120000_admin_aal2.sql).
+const call = (role: string, user: string | null, aal?: "aal2") => async <T = unknown>(fn: string, ...args: unknown[]): Promise<T> => {
+  const who = user ? `select set_config('request.jwt.claim.sub', '${user}', true);${aal ? ` select set_config('request.jwt.claims', '${JSON.stringify({ sub: user, role, aal })}', true);` : ""}` : "";
   const out = await db.psql(`begin; set local role ${role}; ${who} select to_jsonb(public.${fn}(${args.map(lit).join(", ")}))::text; commit;`);
   return JSON.parse(lastLine(out)) as T;
 };
 const service = call("service_role", null);
 const workerRole = call("cloud_worker", null);
 const person = (user: string) => call("authenticated", user);
+const admin = (user: string) => call("authenticated", user, "aal2");
 const one = async (sql: string) => lastLine(await db.psql(sql));
 const fails = async (p: Promise<unknown>) => {
   try {
@@ -178,9 +181,9 @@ describe.skipIf(!enabled)("cloud C1 in PostgreSQL", () => {
     await service("cloud_run_claim", "w1", 60);
     await spend(A, run, 100_000, 0);
     await service("cloud_run_finish", run, "w1", "done", "ok", { measured: { cpu_seconds: 40 } });
-    expect(await fails(person(B)("admin_cloud_costs", 7))).toMatch(/not_admin|42501|permission/);
+    expect(await fails(admin(B)("admin_cloud_costs", 7))).toMatch(/not_admin|42501|permission/);
     await db.psql(`insert into private.admins (user_id) values ('${B}')`);
-    const o = await person(B)<{ per_day: unknown[] }>("admin_cloud_costs", 7);
+    const o = await admin(B)<{ per_day: unknown[] }>("admin_cloud_costs", 7);
     expect(o).toMatchObject({ days: 7, runs: 1, by_status: { done: 1 }, total: { ai: 100_000, cpu: 100, total: 100_100, per_run: 100_100 } });
     expect(o.per_day).toHaveLength(1);
   });
