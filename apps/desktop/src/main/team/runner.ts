@@ -766,7 +766,18 @@ The user answered: ${q.answer}`);
     const back = this.o.plan.tasks.filter((t) => (this.asksOf.get(t.id) ?? []).includes(key) && this.status.get(t.id) === "blocked" && this.reasonOf.get(t.id) === "user_input");
     if (!this.active_) return back.map((t) => t.id);
     for (const t of back) this.set(t, "waiting", null, 0, "The user answered: trying again.");
-    for (const t of this.o.plan.tasks) if (this.status.get(t.id) === "blocked" && this.cause.get(t.id) === "dependency" && t.dependsOn.some((d) => back.some((b) => b.id === d))) this.set(t, "waiting", null, 0);
+    // Every task that waited for them, directly or through others, waits again (not only the next one): the chain goes
+    // on by itself, without a Retry.
+    const reopened = new Set(back.map((t) => t.id));
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const t of this.o.plan.tasks) {
+        if (reopened.has(t.id) || this.status.get(t.id) !== "blocked" || this.cause.get(t.id) !== "dependency" || !t.dependsOn.some((d) => reopened.has(d))) continue;
+        reopened.add(t.id);
+        this.set(t, "waiting", null, 0);
+        grew = true;
+      }
+    }
     const w = this.wakeUp; this.wakeUp = null; w?.();
     return back.map((t) => t.id);
   }
