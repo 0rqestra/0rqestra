@@ -13,7 +13,8 @@ process på `orqestra-worker-1`, inte en ny maskin. Commercial rörs inte.
 | Registrerade hostingworkers (`private.hosting_workers`) | 0 |
 | Hostingbrytaren (`private.hosting_settings.enabled`) | av |
 | Migrationerna `20261222100000` till `130000` | tillämpade (4 av 4) |
-| `20261222140000_hosting_workspace_managed` | **inte tillämpad** (förslag, väntar på godkännande) |
+| `20261222140000_hosting_workspace_managed` | **tillämpad på Dev 2026-12-22** (på Edwins uppdrag, som uppgav att Philip godkänt; jag har inte sett det godkännandet) |
+| `20261222150000_hosting_worker_heartbeat` | **tillämpad på Dev 2026-12-22**, på samma sätt |
 | Arbetsrum på Dev | 11 stycken, **alla Cloud-arbetsrum** (`managed`), inga på en arbetsrumsserver |
 | Hostade projekt | 0 |
 
@@ -25,16 +26,14 @@ biljetten från `20261222100000` bara gäller en arbetsrumsserver. Det finns ett
 Inget lösenord och ingen långlivad token passerar chatten, git eller en fil i repot. Det som är hemligt skapas av Philip och ligger bara i Supabase och
 i `/etc/orqestra/worker-dev.env` på maskinen (chmod 600).
 
-1. **Philip** granskar och tillämpar `20261222140000_hosting_workspace_managed.sql` på Dev (`supabase/README.md`, för hand, efter godkännande).
-   Commercial får den bara om Philip beslutar det; den är deklarerad för båda.
+1. ~~Tillämpa `20261222140000`~~ **Gjort på Dev** (se tabellen). Commercial får den bara efter ett eget beslut; den är deklarerad för båda och är **inte** tillämpad där.
 2. **Philip** skapar workerns Auth-användare: Dashboard, Authentication, Users, *Add user*. Egen e-postadress som inte är en persons, ett långt
    slumpat lösenord som bara skrivs in på maskinen. Aldrig ett konto som är medlem i ett team (`admin_hosting_worker_register` vägrar det).
 3. **Philip** registrerar den i SQL-editorn med service-rollen (aldrig som en person eller workern själv):
    `select public.admin_hosting_worker_register('dev-hosting-1', '<användarens id>', 30);`
    Tre skillnader mot Commercial: id:t är `dev-hosting-1` (samma som `ORQ_WORKER_ID` i `worker-dev.env.example`), giltigheten 30 dagar (förnyas med ett nytt anrop, gammalt gäller tills det går ut), och Dev har en egen
    tabell (`private.hosting_workers`), inte Commercials `cloud_workers`.
-4. **Philip** tillämpar `20261222150000_hosting_worker_heartbeat.sql` (bara Dev, förslag): utan den sätter inget `last_seen_at`, så det går inte att se att en
-   Dev-worker lever eller att den kom tillbaka. Commercials egen kontroll gör det redan, Dev:s gjorde det inte.
+4. ~~Heartbeat~~ **Gjort på Dev** (`20261222150000`): utan den satte inget `last_seen_at`. Commercials egen kontroll gör det redan, Dev:s gjorde det inte.
 5. **Philip** slår på åtkomsthooken: Authentication, Hooks, *Customize Access Token (JWT) Claims*, Postgres-funktionen `public.hosting_access_token_hook`.
    Ett projekt har en sådan hook och Dev har ingen i dag, så den ersätter ingenting. Utan hooken får workerns token aldrig rollen `hosting_worker`.
 6. **Philip** lägger `/etc/orqestra/worker-dev.env` på maskinen utifrån `worker-dev.env.example` (inställningarnas namn, aldrig värden, finns i exemplet).

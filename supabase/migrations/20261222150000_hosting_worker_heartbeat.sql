@@ -1,4 +1,4 @@
--- Dev hosting worker: a heartbeat (docs/hosting-dev-worker-registrering.md). PROPOSAL, not applied anywhere. Dev only. Philip approves it before it is applied.
+-- Dev hosting worker: a heartbeat (docs/hosting-dev-worker-registrering.md). APPLIED TO DEV (wlwspolislzdkdqukdfd) on 2026-12-22 at Edwin's instruction, who stated that Philip had approved it. Dev only.
 --
 -- 20261222110000 made the worker's registration table with a last_seen_at column, but nothing ever sets it, so there is no way to see that a Dev worker is
 -- alive, or that it came back after a restart. Commercial's own check (private.cloud_worker_check, 20261216100000) does it on every call; Dev's did not.

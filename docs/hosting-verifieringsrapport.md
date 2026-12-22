@@ -31,7 +31,25 @@ faktor som testerna inte skickar med). De fallerar likadant på `main` utan någ
 | Migrationerna `100000` till `130000`: tabeller, funktioner, radnivåskydd, Dev-rollens rättigheter, Vault, loggarna | återrullade transaktioner mot Dev, efter godkännande | tidigare i sessionen |
 | Skrivskyddat i dag: 0 registrerade workers, hostingbrytaren av, 4 av 4 hostingmigrationer tillämpade, `140000` ej tillämpad, 11 Cloud-arbetsrum och 0 på arbetsrumsserver, 0 hostade projekt | `select`-frågor | 2026-12-22 |
 
-**`20261222140000` (öppna ett Cloud-arbetsrum) och `20261222150000` (heartbeat) är inte provade mot Dev**, för de är inte godkända av Philip och inte tillämpade. De är bara provade lokalt.
+**`20261222140000` (öppna ett Cloud-arbetsrum) och `20261222150000` (heartbeat) är tillämpade på Dev 2026-12-22** på Edwins uppdrag (han uppgav att Philip godkänt; det har jag inte sett) och provade där som de riktiga rollerna
+`hosting_worker`, `authenticated`, `anon` och `service_role`, i transaktioner som rullades tillbaka (inga testrader kvar, inga workers registrerade, hostingbrytaren av):
+
+| Kontroll mot riktig Dev | Utfall |
+|---|---|
+| `storage.objects` har bara `authenticated`-policyer sedan förut och ingen för PUBLIC; `hosting_worker` är medlem i inget och ärver inget | ja, innan tillämpning |
+| Workern öppnar ett riktigt Cloud-arbetsrum med sin token för en deploy den håller | `kind: managed`, 1 fil, versionsnummer |
+| Workern ser i Storage exakt 2 objekt: de två innehållen i projektet den håller; ett annat projekts innehåll och en annan bucket syns inte (0) | ja |
+| Workerns namn förfalskat i parametern | `worker_not_allowed` |
+| Workern kan inte skriva, ändra eller ta bort i Storage, och inte läsa `private` | `permission denied` |
+| När deployen är klar ser workern 0 objekt och kan inte öppna igen | ja |
+| Inloggad person och anon kan inte anropa funktionen; anon ser 0 objekt | `permission denied` |
+| Heartbeat: egen rad flyttar sig, en annan workers rad rörs inte, direkt SQL som service-rollen markerar ingen, tillbaka efter en timme syns, en återkallad worker nekas och markeras inte | ja, alla |
+| Ett befintligt Cloud-arbetsrum fungerar för en medlem (`workspace_usage`, `workspace_changes`); policyerna för medlemmar är oförändrade | ja |
+| Dev-rollens rättigheter efter: 8 hostingfunktioner, ingen tabellrättighet utom `SELECT` på `storage.objects`, use på `public` och `storage` men inte `private` eller `auth` | ja |
+
+**Inte gjort mot Supabase Storage-API:t (HTTP).** Det kräver en token för rollen `hosting_worker` (en registrerad Auth-användare och åtkomsthooken, som Philip eller ägaren skapar) och att den här sessionens nätverk
+tillåter Dev-värden (proxyn nekar den i dag). Testerna ovan sätter samma roll och samma claims som Storage gör, men är SQL och inte API:t. Skriptet `tools/hosting-storage-check.mjs` är förberett för när en token finns.
+
 
 ## Verifierat i Electron
 

@@ -1,5 +1,5 @@
--- Project Hosting reads a shared project's files from the SAME place the members' file view does (docs/hosting-dev-worker-och-arbetsrum.md). PROPOSAL, not applied
--- anywhere. For both projects. Philip approves it before it is applied (supabase/README.md).
+-- Project Hosting reads a shared project's files from the SAME place the members' file view does (docs/hosting-dev-worker-och-arbetsrum.md). APPLIED TO DEV
+-- (wlwspolislzdkdqukdfd) on 2026-12-22 at Edwin's instruction, who stated that Philip had approved it; NOT applied to Commercial. Declared for both projects.
 --
 -- Why: 20261222100000 let a deploy read a workspace on an owner-run workspace server (kind 'remote'). Every workspace that exists on Dev is a Cloud workspace (kind
 -- 'managed': the files are rows in workspace_files with their contents in the Storage bucket "workspaces" under <project>/blobs/<sha256>), so a deploy could read none.
