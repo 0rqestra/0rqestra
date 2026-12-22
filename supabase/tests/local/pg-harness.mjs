@@ -85,12 +85,16 @@ const literal = (v) => {
 };
 
 // The app's rpc(fn, args) for one signed-in user, as PostgREST would run it: role authenticated, the
-// user's id as auth.uid(), one transaction per call. Errors come back as the database message.
-export function rpcAs(psql, user) {
+// user's id as auth.uid(), one transaction per call. Errors come back as the database message. aal ("aal1" or
+// "aal2") puts the session's assurance level in the token's claims, as Supabase does: the admin_* functions need
+// "aal2" (20261218120000_admin_aal2.sql).
+export function rpcAs(psql, user, aal) {
+  if (aal !== undefined && !/^aal[12]$/.test(aal)) throw new Error("bad aal");
+  const claims = aal ? ` select set_config('request.jwt.claims', '${JSON.stringify({ sub: user, role: "authenticated", aal })}', true);` : "";
   return async (fn, args) => {
     if (!/^[a-z_]+$/.test(fn)) throw new Error("bad function");
     const named = Object.entries(args).map(([k, v]) => `${k} => ${literal(v)}`).join(", ");
-    const out = await psql(`begin; set local role authenticated; select set_config('request.jwt.claim.sub', '${user}', true); select (public.${fn}(${named}))::text; commit;`);
+    const out = await psql(`begin; set local role authenticated; select set_config('request.jwt.claim.sub', '${user}', true);${claims} select (public.${fn}(${named}))::text; commit;`);
     return JSON.parse(out.split(/\r?\n/).filter(Boolean).pop());
   };
 }
