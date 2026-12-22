@@ -312,6 +312,12 @@
         "dev",
         "commercial"
       ]
+    },
+    "20261221110000_hosting_requests.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
     }
   }
 }
