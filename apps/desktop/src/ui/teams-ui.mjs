@@ -702,3 +702,18 @@ export function logbookEntries(items, now = Date.now()) {
   }
   return days;
 }
+
+// One notice for the whole window when something the app depends on cannot be reached, or null.
+//   online:    navigator.onLine
+//   view:      the Teams view (serverProblem, friendsPresence.connection), or null
+//   liveSince: when the live connection started reconnecting (ms), or null
+// A live connection that drops for a moment is normal; it is shown only after `graceMs`.
+export function connectionNotice({ online = true, view = null, liveSince = null, now = Date.now(), graceMs = 20_000 } = {}) {
+  if (!online) return { level: 'offline', title: 'You are offline', text: 'Chats with an AI need the internet. Your files and projects stay on this computer, and shared projects send your changes when you are back.' };
+  if (view?.status === 'signed_in' && view.serverProblem) return { level: 'warn', title: 'The Orqestra server cannot be reached', text: `Shared projects, friends and sign-in wait until it answers; it is tried again automatically. Your own projects keep working. (${view.serverProblem})` };
+  const live = view?.status === 'signed_in' ? view.friendsPresence?.connection : null;
+  if ((live === 'reconnecting' || live === 'unavailable') && liveSince != null && now - liveSince >= graceMs) {
+    return { level: 'warn', title: 'Live updates are reconnecting', text: 'Teammates’ changes and presence arrive when the connection is back; it reconnects by itself. Nothing you did is lost.' };
+  }
+  return null;
+}
