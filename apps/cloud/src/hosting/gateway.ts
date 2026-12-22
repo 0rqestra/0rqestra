@@ -345,6 +345,8 @@ export class HostingGateway {
       if (ok.route.kind !== "container") return refuse(400, "Only a running project takes a live connection.");
       const perHost = [...this.sockets.values()].filter((s) => s.host === ok.host).length;
       if (perHost >= (this.o.maxSockets ?? 100)) return refuse(503, "Too many live connections to this project.");
+      // Only a WebSocket is an upgrade the gateway passes on.
+      if (String(req.headers.upgrade ?? "").toLowerCase() !== "websocket") return refuse(400, "Only a WebSocket connection is supported.");
       const target = ok.route.upstream;
       const url = new URL(req.url ?? "/", "http://gateway");
       const upstream = net.connect({ host: target.host, port: target.port });
@@ -356,6 +358,8 @@ export class HostingGateway {
         const headers = this.upstreamHeaders(req, ok.host, target);
         // Raw header names keep their spelling; the ones we set or removed come from `headers`.
         for (const [k, v] of Object.entries(headers)) for (const one of Array.isArray(v) ? v : [v]) if (one !== undefined) lines.push(`${k}: ${String(one)}`);
+        // The hop-by-hop headers were taken out above, and this is the one hop that needs them: the project must be asked to upgrade.
+        lines.push("connection: Upgrade", "upgrade: websocket");
         upstream.write(`${lines.join("\r\n")}\r\n\r\n`);
         if (head.length) upstream.write(head);
         socket.pipe(upstream);

@@ -46,6 +46,8 @@ describe("the Hosting Gateway", () => {
         head += d.toString();
         if (head.includes("\r\n\r\n")) {
           seen = Object.fromEntries(head.split("\r\n").slice(1).filter(Boolean).map((l) => [l.slice(0, l.indexOf(":")).toLowerCase(), l.slice(l.indexOf(":") + 2)]));
+          // A real WebSocket server answers only a real upgrade request.
+          if (seen.upgrade?.toLowerCase() !== "websocket" || !/upgrade/i.test(seen.connection ?? "")) return void s.end("HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\n\r\n");
           s.write("HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\n\r\n");
         }
         return;
@@ -240,6 +242,7 @@ describe("the Hosting Gateway", () => {
     socket!.write("hello");
     expect(await echoed).toBe("HELLO");
     expect(seen.cookie).toBe("sid=mine");
+    expect(seen).toMatchObject({ upgrade: "websocket", connection: "Upgrade", "x-forwarded-proto": "https" });
     socket!.destroy();
     // A page of files has nothing to talk to.
     expect((await connect(SITE, cookie)).status).toBe(403);
