@@ -688,7 +688,7 @@ Virtual Folder Structure – fas 1
   [x] Återanvänd dokumenterad historisk evidens med jämförbarhetsgränser.
   [x] Kör befintliga deterministiska tester och dokumentera utfallet.
   [x] Dokumentera minimalt fas 2-förslag och acceptanskriterier.
-  [ ] Verifiera länkskydd i en miljö som tillåter testfixturerna (fyra EPERM).
+  [x] Verifiera länkskydd i en miljö som tillåter testfixturerna (fyra EPERM). (22 dec: verifierat på main a5aefda i Linux, där symlänkar skapas: de fyra länktesterna i history, team och products passerade, och de riktade sviterna gav 184/184. Gäller main, inte acde333. Windows utan utvecklarläge är fortfarande otestat.)
   [ ] Godkänn fas 2 innan implementation påbörjas.
   Evidens: docs/virtual-folder-fas1-architecture-audit.md
 
@@ -708,7 +708,7 @@ Virtual Folder Structure – fas 1.1
   [x] Historiska mätningar, mätluckor och förslag för tillfällig instrumentering dokumenterade.
   [x] Riktade Windows-tester: 153 passerade, fyra EPERM. 25 tidigare överhoppade förklarade.
   [x] Lokal Live Sync och driftens hälsoroute kontrollerade; tvåkontoprotokoll dokumenterat.
-  [ ] Verifiera länkfixturer i kompatibel miljö.
+  [x] Verifiera länkfixturer i kompatibel miljö. (22 dec: verifierat på main a5aefda i Linux, där symlänkar skapas: de fyra länktesterna i history, team och products passerade, och de riktade sviterna gav 184/184. Gäller main, inte acde333. Windows utan utvecklarläge är fortfarande otestat.)
   [ ] Godkänn eventuell testinstrumentering och kör jämförbar baslinje före mätpåverkande ändringar.
   [ ] Verifiera två konton i samma delade Dev-projekt före delad exponering.
   [ ] Godkänn målrevision och lokal skrivskyddad fas 2; delade resurser är No-Go.
