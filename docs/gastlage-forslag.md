@@ -45,3 +45,7 @@ Riktiga anonyma AI-anrop kräver Philips godkännande av den färdiga lösningen
 - Bekräftar att Cloudflare-kontot är på gratisplanen.
 - Skapar en Turnstile-widget för orqestra.se (gratis) och lägger dess hemlighet som secret. Aldrig i Git.
 - Godkänner migreringen för Commercial och sätter `GUEST_CHAT_ENABLED=true`.
+- Driftsätter `guest-chat` med den manuella knappen (Supabase functions, `--no-verify-jwt`).
+- På webbservern: `ORQESTRA_GUEST_CHAT=1` och `ORQESTRA_TURNSTILE_SITE_KEY=<widgetens publika site key>` i
+  webbserverns env-fil (`/etc/orqestra-web/*.env`, se `apps/web/deploy/install.sh`). Site key är publik och ingen hemlighet. Utan båda visar startsidan ingen gästchatt, och webbservern
+  vägrar anrop till `guest-chat`.

@@ -51,6 +51,7 @@
     <main>
       <section class="chat-view start" aria-labelledby="start-title">
         <h1 id="start-title">What should we build?</h1>
+        <ol class="thread" data-thread aria-live="polite" hidden></ol>
         <form class="composer" data-start action="/app/" method="get">
           <label class="sr-only" for="start-message">Your message</label>
           <textarea id="start-message" rows="1" maxlength="8000" placeholder="Ask Orqestra" autocomplete="off" autofocus></textarea>
@@ -61,6 +62,7 @@
           <button type="button" data-example>Plan a launch for my app</button>
           <button type="button" data-example>Explain this contract in plain words</button>
         </div>
+        <div class="turnstile" data-turnstile hidden></div>
         <p class="note" id="start-note">Next you log in or sign up. Your message waits in the message box, and nothing is sent until you press Send.</p>
       </section>
 
@@ -104,6 +106,16 @@
       <p class="note" data-note>Loading prices…</p>
     </section>
     </main>
+
+    <dialog class="limit" data-limit aria-labelledby="limit-title">
+      <h2 id="limit-title" data-limit-title tabindex="-1" autofocus>Thanks for trying Orqestra</h2>
+      <p class="muted" data-limit-text>Log in or sign up for free to keep chatting, save your chats and work in projects with a team of AI models.</p>
+      <div class="limit-actions">
+        <a class="btn btn-block" href="/app/" data-carry>Log in</a>
+        <a class="btn btn-ghost btn-block" href="/app/" data-carry>Sign up for free</a>
+        <button type="button" class="limit-close" data-limit-close>Stay logged out</button>
+      </div>
+    </dialog>
 
     <footer class="foot">
       <span>Orqestra is AI and can make mistakes. Private beta, features may change.</span>
