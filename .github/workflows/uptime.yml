@@ -7,7 +7,7 @@ name: Uptime
 # at all (22 Dec), so a change to the line is merged by Philip himself.
 on:
   schedule:
-    - cron: '11,41 * * * *'
+    - cron: '12,42 * * * *'
   workflow_dispatch:
 
 permissions:
