@@ -135,6 +135,8 @@ modules.liveViewUI = compile('LiveView.jsx', jsx);
 modules.liveViewText = compile('live-ui.mjs', plain);
 modules.projectJoinUI = compile('ProjectJoin.jsx', jsx);
 modules.joinText = compile('join-ui.mjs', plain);
+modules.joinLinkUI = compile('JoinLink.jsx', jsx);
+modules.joinLinkText = compile('join-link.mjs', plain);
 modules.workspaceText = compile('workspace-ui.mjs', plain);
 modules.paneLayout = compile('pane-layout.mjs', plain);
 modules.heroBand = compile('hero-band.mjs', plain);
@@ -174,6 +176,7 @@ modules.hostingText = compile('hosting-ui.mjs', plain);
 modules.hostingBarUI = compile('HostingBar.jsx', jsx);
 
 const aliases = {
+  './JoinLink.jsx': 'joinLinkUI', './join-link.mjs': 'joinLinkText',
   '../main/teams/multiplayer/public-member-tree.ts': 'publicMemberTree', '../../team/assignment': 'assignment',
   './ImageGallery.jsx': 'imageGallery', './Confirm.jsx': 'confirmUI', './confirm-ui.mjs': 'confirmText',
   './SearchDialog.jsx': 'searchUI', './workspace-search.mjs': 'workspaceSearch',
