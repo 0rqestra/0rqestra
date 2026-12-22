@@ -151,6 +151,10 @@ export const DEFAULT_LIMITS: Limits = { maxCalls: 25, maxAttempts: 3, maxParalle
 // A panel task: more rounds, and room for every reviewer's request in each of them.
 export const PANEL_ROUNDS = 4;
 
+export type TeamWebSearch = (query: string, ask: { taskId: string; agentName: string; why: string }) => Promise<{ ok: true; text: string } | { ok: false; message: string }>;
+// Web searches one task may make: each sends words outside this computer and costs Orqestra AI credits.
+export const WEB_SEARCHES_PER_TASK = 3;
+
 export interface RunOptions {
   plan: Plan;
   agents: TeamAgent[];
@@ -185,6 +189,9 @@ export interface RunOptions {
   loadSkill?: (id: string) => { name: string; instructions: string } | null;
   // Computer access (main/access): reading granted folders and running approved checks, per agent.
   computer?: ComputerGate;
+  // Web search for agents (a need of kind "web"): Orqestra searches and hands back the sources. The service decides
+  // whether the person allowed it for this project; without it agents are not told they can search.
+  webSearch?: TeamWebSearch;
   virtualResources?: VirtualResources;
   indexSources?: (agent: TeamAgent, metadataOnly?: boolean) => IndexSource[];
   // Checkpoints (checkpoint.ts): saved after each step and before an agent switch, on this computer.
@@ -394,6 +401,8 @@ export class TeamRun {
   // Provider errors and crashes per AI tool in this run (a connection's models are counted per model in brokenModels).
   // An AI that failed twice is tried last for the rest of the run, so one broken AI does not keep failing every task.
   private readonly toolFailures = new Map<string, number>();
+  // Web searches made per task (WEB_SEARCHES_PER_TASK).
+  private readonly webSearches = new Map<string, number>();
   private readonly toolNow = new Map<string, ToolId>();
   // Phase 5: why each blocked task waits (its reason's kind), so a change in the team re-opens exactly the tasks it can
   // help; the decision points raised in this run (saved with its checkpoint); tasks inside runTask now, and counters.
@@ -1451,7 +1460,7 @@ The user answered: ${q.answer}`);
       try {
         if (attempt > 1) this.ledger.retries += 1;
         // Phase 6: only what this mission needs beyond its handoff (nothing for a plain mission; see missionHeader).
-        const extra = [missionHeader(missionOf(plan, task, this.o.runId ?? "run"), resolved.earlier.length > 0 || resolved.provided.length > 0), followUpFormat(task, plan, this.team()), shareFormat(plan, task), this.checksHint()].filter(Boolean).join("\n");
+        const extra = [missionHeader(missionOf(plan, task, this.o.runId ?? "run"), resolved.earlier.length > 0 || resolved.provided.length > 0), followUpFormat(task, plan, this.team()), shareFormat(plan, task), this.checksHint(), this.webHint()].filter(Boolean).join("\n");
         const workSkills = this.skills(task, worker, "work");
         const sent = problems.length || resumeNote ? current : [];
         const workerContext = this.indexHandoff(worker, resolved, workSkills);
@@ -2541,6 +2550,10 @@ The user answered: ${q.answer}`);
         this.giveIndexResult(task, worker, need, resolved);
         continue;
       }
+      if (need.kind === "web") {
+        resolved.provided.push(await this.webNeed(task, worker, need));
+        continue;
+      }
       if (need.kind === "computer" || need.kind === "check" || need.kind === "search") {
         if (need.kind !== "check") resolved.externalEvidence = true;
         resolved.provided.push(await this.computerNeed(task, worker, need));
@@ -2692,6 +2705,25 @@ The user answered: ${q.answer}`);
     const state: TestResult["state"] = r.ok ? "passed" : r.code === null ? "not_run" : "failed";
     const files = suites.flatMap((s) => s.files);
     return { state, suites: [{ kind: "node", root: "", files, state, ...counts, output: r.output, note: r.note }], note: `the project: ${r.note} (run on this computer)` };
+  }
+
+  // What a worker is told about web search (only when the person allowed it for the project).
+  private webHint(): string {
+    if (!this.o.webSearch) return "";
+    return `You may search the web for current or specific facts (versions, documentation, prices, news) when the task needs them, at most ${WEB_SEARCHES_PER_TASK} times: <orqestra-need>[{"kind": "web", "ref": "what to find, with exact names", "why": "..."}]</orqestra-need>. Cite the sources you use; never invent facts the search did not give.`;
+  }
+
+  // A web search an agent asked for: Orqestra searches (the service checks the person's approval), at most a few per task.
+  private async webNeed(task: PlanTask, agent: TeamAgent, need: ContextNeed): Promise<string> {
+    if (!this.o.webSearch) return "Not given: web search is not allowed in this project. Work from what you have and list what you could not check as unresolved.";
+    const used = this.webSearches.get(task.id) ?? 0;
+    if (used >= WEB_SEARCHES_PER_TASK) return `Not given: this task has used its ${WEB_SEARCHES_PER_TASK} web searches. Work from what you found.`;
+    this.webSearches.set(task.id, used + 1);
+    const r = await this.o.webSearch(need.ref, { taskId: task.id, agentName: agent.name, why: need.why }).catch((e: unknown) => ({ ok: false as const, message: e instanceof Error ? e.message : String(e) }));
+    if (this.stopped) throw new Stopped();
+    if (r.ok) return `You searched the web for ${need.ref}${need.why ? ` (${need.why})` : ""}:\n${r.text}`;
+    this.notices.push(`Task ${task.id}: web search not made (${r.message.replace(/[.\s]+$/, "")})`);
+    return `Not given: ${r.message}`;
   }
 
   // What a worker is told about the checks it may ask for (only when they can run).
