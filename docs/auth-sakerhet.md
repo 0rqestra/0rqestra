@@ -28,8 +28,13 @@ den publika nyckeln måste vara skyddat där.
 
 ## Ordning för att slå på det (kräver Philips godkännande)
 
-1. Kontrollera i Supabase (Authentication → Multi-Factor) att TOTP är på. Det är standard, men inte verifierat för Commercial.
-2. Varje administratör loggar in i adminpanelen efter att denna PR är driftsatt och lägger till sin autentiseringsapp.
+0. **Adminpanelen i produktion måste ha tvåfaktorskoden (PR #222) innan något annat görs.** Den 22 december var
+   web-production senast driftsatt vid #215 (`5402c20`, 18 dec), alltså utan #222. Deploy web app #113 (`aa38d21`)
+   väntade då på Philips godkännande. Kontrollera efter driftsättningen att admin.orqestra.se frågar efter en kod
+   från autentiseringsappen. Körs SQL:en innan dess blir alla administratörer utelåsta.
+1. Kontrollera i Supabase (Authentication → Multi-Factor) att TOTP är på. **Avläst 22 dec i Commercial: Enabled,
+   högst 10 faktorer per användare.**
+2. Varje administratör loggar in i adminpanelen efter steg 0 och lägger till sin autentiseringsapp.
    Det fungerar redan innan migreringen körs.
 3. Philip kör blocket i Commercial. Från och med då vägras en adminsession utan andra faktor (`admin_needs_second_factor`).
 4. Prova: logga in i adminpanelen med kod (ska fungera) och anropa `admin_overview` med en lösenordstoken (ska vägras).
