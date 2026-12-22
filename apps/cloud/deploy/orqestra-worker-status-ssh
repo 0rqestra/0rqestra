@@ -1,0 +1,19 @@
+#!/bin/bash
+# Forced command for the worker's STATUS key (user orqworker-status), a key that is NOT the deploy key. sshd runs it for every connection with
+# that key, whatever the client asked for; the request is only read from SSH_ORIGINAL_COMMAND and must be exactly one of:
+#   status     what runs: versions, services, Docker, hosting containers (names and limits, never their environment)
+#   metrics    how loaded the machine is: CPU, memory, disk, Docker's use, network counters
+# Nothing else is accepted: no deploy, no rollback, no verify, no other command, no arguments. Installed as
+# /usr/local/bin/orqestra-worker-status-ssh (root:root 755) by setup-status.sh. It only asks the read-only collector (orqestra-worker-status-run)
+# through the one sudo rule that allows that and nothing else.
+set -euo pipefail
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+[ "$(id -un)" = "orqworker-status" ] || { echo "refused: wrong user" >&2; exit 2; }
+
+# The whole request, as one string, must be one of the two words: no second line, no argument, no other character.
+CMD="${SSH_ORIGINAL_COMMAND:-}"
+if [[ "$CMD" =~ ^(status|metrics)$ ]]; then
+  exec sudo -n /usr/local/sbin/orqestra-worker-status-run "$CMD" < /dev/null
+fi
+echo "refused: allowed commands are 'status' and 'metrics'" >&2
+exit 2

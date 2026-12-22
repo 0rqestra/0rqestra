@@ -1,0 +1,55 @@
+#!/bin/bash
+# The read-only collector behind the status key (docs/hosting-dev-worker-och-arbetsrum.md). Root, because Docker's numbers need it, but it only
+# READS: it starts, stops, removes and changes nothing, reads no file in /etc/orqestra (settings and keys live there) and no container's
+# environment (that is where project secrets are), and prints no token. Output is plain text for a person.
+# Installed as /usr/local/sbin/orqestra-worker-status-run (root:root 755). Run as: orqestra-worker-status-run status|metrics
+set -u
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+section() { printf '\n== %s\n' "$1"; }
+try() { "$@" 2>&1 | head -n 60 || true; }
+
+case "${1:-}" in
+  status)
+    section "machine"
+    try uname -srm
+    try uptime
+    section "worker release"
+    printf 'current -> %s\n' "$(readlink /opt/orqestra-worker/current 2>/dev/null || echo none)"
+    section "services"
+    for unit in orqestra-worker orqestra-worker-dev docker caddy orqestra-net; do printf '%-24s %s\n' "$unit" "$(systemctl is-active "$unit" 2>/dev/null || true)"; done
+    section "docker"
+    try docker version --format 'client {{.Client.Version}} server {{.Server.Version}}'
+    try docker info --format 'runtimes: {{json .Runtimes}}  cpus: {{.NCPU}}  memory: {{.MemTotal}} bytes  containers: {{.Containers}} (running {{.ContainersRunning}})'
+    section "caddy"
+    try caddy version
+    section "hosting containers (name, state, worker; nothing of what they hold)"
+    try docker ps -a --filter label=dev.orqestra.host=1 --format '{{.Names}}  {{.Status}}  worker={{.Label "dev.orqestra.worker"}}'
+    section "other containers (count)"
+    printf '%s\n' "$(docker ps -q 2>/dev/null | wc -l)"
+    section "networks of hosted projects"
+    try docker network ls --filter name=orq-hnet- --format '{{.Name}}  {{.Driver}}'
+    ;;
+  metrics)
+    section "cpu"
+    printf 'cpus: %s\n' "$(nproc)"
+    try cat /proc/loadavg
+    try top -bn1 -w 120 | head -n 12
+    section "memory (MB)"
+    try free -m
+    section "disk"
+    try df -hT / /var/lib/docker /var/lib/orqestra /var/lib/orqestra-dev
+    try df -i /
+    section "docker use"
+    try docker system df
+    try docker stats --no-stream --format '{{.Name}}  cpu {{.CPUPerc}}  mem {{.MemUsage}} ({{.MemPerc}})  pids {{.PIDs}}  net {{.NetIO}}'
+    section "network (bytes since boot)"
+    try cat /proc/net/dev
+    section "sockets"
+    try ss -s
+    ;;
+  *)
+    echo "usage: orqestra-worker-status-run status|metrics" >&2
+    exit 2
+    ;;
+esac

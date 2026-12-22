@@ -1,0 +1,3 @@
+# One rule, for the status key's user: it may run the read-only collector with "status" or "metrics", and nothing else, without a password.
+# Installed as /etc/sudoers.d/orqestra-worker-status (root:root 440) by setup-status.sh.
+orqworker-status ALL=(root) NOPASSWD: /usr/local/sbin/orqestra-worker-status-run status, /usr/local/sbin/orqestra-worker-status-run metrics
