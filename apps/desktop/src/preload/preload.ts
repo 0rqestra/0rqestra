@@ -42,7 +42,13 @@ contextBridge.exposeInMainWorld("orqestra", {
   hosting: {
     available: () => ipcRenderer.invoke("hosting:available"),
     view: (projectId: string) => ipcRenderer.invoke("hosting:view", String(projectId)),
-    request: (projectId: string, action: string, manual?: unknown) => ipcRenderer.invoke("hosting:request", String(projectId), String(action), manual),
+    request: (projectId: string, action: string, manual?: unknown, shared?: { sharedProjectId: string; key: string } | null) => ipcRenderer.invoke("hosting:request", String(projectId), String(action), manual, shared ? { sharedProjectId: String(shared.sharedProjectId), key: String(shared.key) } : null),
+    // A shared app node or a shared project's hosting changed (told to every member as it happens).
+    onChanged: (callback: (message: { sharedProjectId: string }) => void) => {
+      const relay = (_event: unknown, message: { sharedProjectId: string }) => callback(message);
+      ipcRenderer.on("hosting:changed", relay);
+      return () => { ipcRenderer.removeListener("hosting:changed", relay); };
+    },
     access: (projectId: string, access: string, shared?: string) => ipcRenderer.invoke("hosting:access", String(projectId), String(access), shared === undefined ? null : String(shared)),
     link: (projectId: string, minutes: number) => ipcRenderer.invoke("hosting:link", String(projectId), Number(minutes)),
     open: (projectId: string) => ipcRenderer.invoke("hosting:open", String(projectId)),

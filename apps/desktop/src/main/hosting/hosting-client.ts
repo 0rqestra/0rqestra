@@ -1,15 +1,18 @@
 import { createHash, randomBytes } from "node:crypto";
+import { hostingProjectFor } from "./artifacts";
 
 // Hosted projects, as the window sees them (docs/hosting-plan.md). The window asks; the main process calls Supabase with the
 // person's own session, under the tables' row-level security. Nothing here reaches the hosting worker directly: a request is a
 // row the worker takes, and what the project is now is a row the worker writes.
 
-export type HostingRpc = "hosting_request" | "hosting_set_access" | "hosting_create_link" | "hosting_revoke_all";
+export type HostingRpc = "hosting_request" | "hosting_request_shared" | "hosting_set_access" | "hosting_create_link" | "hosting_revoke_all";
 export type HostingTable = "hosting_status" | "hosted_projects" | "hosting_requests";
 
 export interface HostingBackend {
   rpc(fn: HostingRpc, args: Record<string, unknown>): Promise<unknown>;
   select(table: HostingTable, query: string): Promise<unknown[]>;
+  // The hosting-open function: a link that opens the project as this person, for the owner and for everyone the project is shared with.
+  open(owner: string, project: string): Promise<unknown>;
   userId(): string | null;
 }
 
@@ -21,6 +24,9 @@ const PROJECT = /^[A-Za-z0-9_-]{1,64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // The same shape the database accepts for a project's address.
 const ADDRESS = /^https:\/\/[a-z0-9.-]{3,200}\/$/;
+// The links the window may open: a grant to enter (from the function) or the owner's own short link.
+const ENTER = /^https:\/\/[a-z0-9.-]{3,200}\/__orq\/enter\?g=\d{10,16}\.[0-9a-f-]{36}\.[0-9a-f]{64}&next=%2F[A-Za-z0-9._~%-]{0,200}$/;
+const LINK = /^https:\/\/[a-z0-9.-]{3,200}\/__orq\/link\?k=[A-Za-z0-9_-]{20,128}$/;
 
 export interface HostingView {
   project: string;
@@ -33,6 +39,8 @@ export interface HostingView {
   access: HostingAccess | null;
   // True for the person who made the project's hosting; others in a shared project only look.
   owned: boolean;
+  // Whose hosting it is (the owner's id), which is what opening it asks for.
+  ownerId: string;
   // The latest request, so the window can say "Deploy waiting" before the worker has taken it.
   pending: { action: string; status: string; message: string | null } | null;
   updatedAt: string | null;
@@ -46,7 +54,10 @@ function friendly(error: unknown): Error {
   const m = error instanceof Error ? error.message : String(error);
   const pairs: [RegExp, string][] = [
     [/hosting_off/, "Hosting is not switched on yet."],
+    [/hosting_project_busy/, "Another command for this project is still running. Wait until it has finished."],
     [/hosting_busy/, "Wait until your earlier hosting requests have finished."],
+    [/view this project but not change it/, "You can view this project but not change it. Ask the owner for editor access."],
+    [/not_project_member/, "You are not a member of this project."],
     [/unknown_hosted_project/, "Deploy the project first."],
     [/hosting_not_a_member/, "Only a member of that shared project can do that."],
     [/hosting_too_many_links/, "This project already has 20 open links. Revoke some first."],
@@ -108,14 +119,19 @@ export class Hosting {
       url: typeof row?.url === "string" && ADDRESS.test(row.url) ? row.url : null,
       access: a === "private" || a === "shared" || a === "public" ? a : null,
       owned: owner === me,
+      ownerId: owner,
       pending: requests.length ? { action: text(req.action, 20), status: text(req.status, 20), message: text(req.message, 500) || null } : null,
       updatedAt: typeof row?.updated_at === "string" ? row.updated_at.slice(0, 40) : null,
     };
   }
 
-  // Asks the worker to deploy, stop, start, restart or roll back. What to start is set by hand only for a deploy.
-  async request(projectId: unknown, action: unknown, manual?: unknown): Promise<string> {
+  // Asks the worker to deploy, stop, start, restart or roll back. What to start is set by hand only for a deploy. For a shared app node
+  // (`shared`: the project and the node's key) the hosting is the project's, and any editor of the project may ask.
+  async request(projectId: unknown, action: unknown, manual?: unknown, shared?: unknown): Promise<string> {
     const project = this.project(projectId);
+    const node = shared && typeof shared === "object" ? (shared as { sharedProjectId?: unknown; key?: unknown }) : null;
+    if (shared != null && (!node || typeof node.sharedProjectId !== "string" || !UUID.test(node.sharedProjectId) || typeof node.key !== "string" || !/^[0-9a-f]{16}$/.test(node.key))) throw new Error("That is not a shared app of this project.");
+    if (node && hostingProjectFor(node.sharedProjectId as string, node.key as string) !== project) throw new Error("That hosting does not belong to this app.");
     if (!HOSTING_ACTIONS.includes(action as HostingAction)) throw new Error("That is not something hosting can do.");
     let m: Record<string, unknown> | null = null;
     if (manual !== undefined && manual !== null) {
@@ -126,7 +142,9 @@ export class Hosting {
     }
     let id: unknown;
     try {
-      id = await this.backend.rpc("hosting_request", { p_project: project, p_action: action, p_manual: m, p_limits: {} });
+      id = node
+        ? await this.backend.rpc("hosting_request_shared", { p_shared: node.sharedProjectId, p_project: project, p_action: action, p_manual: m })
+        : await this.backend.rpc("hosting_request", { p_project: project, p_action: action, p_manual: m, p_limits: {} });
     } catch (e) {
       throw friendly(e);
     }
@@ -163,10 +181,24 @@ export class Hosting {
     return { url: `${view.url}__orq/link?k=${secret}`, minutes };
   }
 
-  // Opens the project in the person's browser through a link that lasts five minutes.
+  // Opens the project in the person's browser, as the person: through the hosting-open function, which asks the database whether this
+  // person may open it (the owner, a member of the project it is shared with, or anyone if it is public). Only the owner has a fallback,
+  // a link that lasts five minutes, for when that function is not switched on.
   async open(projectId: unknown): Promise<void> {
-    const { url } = await this.link(projectId, 5);
-    if (!/^https:\/\/[a-z0-9.-]{3,200}\/__orq\/link\?k=[A-Za-z0-9_-]{20,128}$/.test(url)) throw new Error("The project's address looks wrong.");
+    const project = this.project(projectId);
+    const view = await this.view(project);
+    let url: string | null;
+    try {
+      const r = (await this.backend.open(view.ownerId, project)) as { url?: unknown } | null;
+      url = typeof r?.url === "string" && ENTER.test(r.url) ? r.url : null;
+    } catch {
+      url = null;
+    }
+    if (!url) {
+      if (!view.owned) throw new Error("Opening this project is not switched on yet. Ask the owner.");
+      url = (await this.link(project, 5)).url;
+      if (!LINK.test(url)) throw new Error("The project's address looks wrong.");
+    }
     await this.o.openExternal(url);
   }
 

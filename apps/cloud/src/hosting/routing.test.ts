@@ -31,14 +31,17 @@ describe("project addresses", () => {
 const status = (project: string, state: HostStatus["state"], current: HostStatus["current"]): HostStatus => ({ project, state, current, lastError: null, versions: [1], buildLog: [] });
 
 describe("the route table", () => {
-  it("has a route only for projects that are running, and none for stopped or failed ones", () => {
+  it("has a route for projects that are running, updating or starting again, and none for stopped, failed or never started ones", () => {
     const t = routeTable([
       status("api", "running", { version: 1, kind: "container", address: "172.30.0.2", port: 3000, root: null, since: 1 }),
       status("site", "updating", { version: 2, kind: "files", address: null, port: 8080, root: "/srv/site/v2/dist", since: 1 }),
       status("off", "stopped", null),
       status("bad", "failed", null),
+      // Starting again after a crash it still has an address; starting for the first time it has none yet.
+      status("again", "starting", { version: 1, kind: "container", address: "172.30.0.3", port: 3000, root: null, since: 1 }),
+      status("first", "starting", null),
     ], DOMAIN);
-    expect([...t.values()].map((r) => r.project).sort()).toEqual(["api", "site"]);
+    expect([...t.values()].map((r) => r.project).sort()).toEqual(["again", "api", "site"]);
     expect(t.get(hostFor("api", DOMAIN))).toEqual({ project: "api", kind: "container", upstream: { host: "172.30.0.2", port: 3000 } });
     expect(t.get(hostFor("site", DOMAIN))).toMatchObject({ kind: "files", root: "/srv/site/v2/dist" });
   });

@@ -136,6 +136,7 @@ describe.skipIf(!enabled)("who may open a hosted project, in PostgreSQL", () => 
     await asUser(A, "select public.hosting_set_access('padel', 'public')");
     // In the opposite order they were applied: the request tables of 20261221110000 depend on these.
     const sql = (f: string) => fs.readFileSync(path.resolve(f), "utf8");
+    await db.psql(sql("supabase/deploy/rollback-20261221130000_shared_artifacts.sql"));
     await db.psql(sql("supabase/deploy/rollback-20261221120000_hosting_files.sql"));
     await db.psql(sql("supabase/deploy/rollback-20261221110000_hosting_requests.sql"));
     await db.psql(sql("supabase/deploy/rollback-20261221100000_project_hosting.sql"));
@@ -144,6 +145,7 @@ describe.skipIf(!enabled)("who may open a hosted project, in PostgreSQL", () => 
     await db.psql(sql("supabase/migrations/20261221100000_project_hosting.sql"));
     await db.psql(sql("supabase/migrations/20261221110000_hosting_requests.sql"));
     await db.psql(sql("supabase/migrations/20261221120000_hosting_files.sql"));
+    await db.psql(sql("supabase/migrations/20261221130000_shared_artifacts.sql"));
     await asUser(A, "select public.hosting_set_access('padel', 'private')");
     expect(await check(A)).toMatchObject({ allow: true, reason: "owner" });
   });

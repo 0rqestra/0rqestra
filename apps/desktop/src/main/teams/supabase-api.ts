@@ -210,7 +210,7 @@ export class SupabaseApi {
   }
 
   // An Edge Function of the project, with the caller's session (cloud-preview).
-  invoke(token: string, fn: "cloud-preview", body: unknown): Promise<unknown> {
+  invoke(token: string, fn: "cloud-preview" | "hosting-open", body: unknown): Promise<unknown> {
     return this.request("POST", `/functions/v1/${fn}`, { token, body });
   }
 

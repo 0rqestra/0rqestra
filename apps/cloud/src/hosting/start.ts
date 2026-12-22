@@ -12,7 +12,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Docker } from "../docker";
+import type { EgressProxy } from "../egress-proxy";
+import type { IptablesRun } from "../firewall";
 import type { SupabaseAuth } from "../queue";
+import type { RegistryMirror } from "../registry-mirror";
+import { boxBuilder } from "./builder";
 import { HostingController } from "./controller";
 import { HostingGateway } from "./gateway";
 import { checkUrlConfig, routeTable, urlFor, type UrlConfig } from "./routing";
@@ -66,6 +70,9 @@ export interface HostingStartOptions {
   workRoot: string;
   worker: string;
   runtime?: string;
+  // The worker's egress proxy and package mirror, and its firewall: with them an install builds in a box that can read packages from the
+  // mirror and nothing else. Without them (a test machine) builds have no network at all.
+  build?: { egress: { proxy: EgressProxy; port: number }; mirror?: { mirror: RegistryMirror; port: number }; firewall?: IptablesRun };
   // How often the loop looks for requests (default 3 seconds).
   pollMs?: number;
   log: (line: string) => void;
@@ -84,6 +91,7 @@ export async function startHosting(o: HostingStartOptions): Promise<{ stop: () =
     root,
     maxProjects: config.maxProjects,
     ...(o.runtime ? { runtime: o.runtime } : {}),
+    ...(o.build ? { builder: boxBuilder({ docker: o.docker, ...o.build, ...(o.runtime ? { runtime: o.runtime } : {}), owner: o.worker }) } : {}),
     ...(config.idleMinutes > 0 ? { idleStopMs: config.idleMinutes * 60_000 } : {}),
     onEvent: (e) => log(`hosting ${e.project}: ${e.type}${e.version ? ` v${e.version}` : ""}: ${e.detail.replace(/\s+/g, " ").slice(0, 200)}`),
   });
