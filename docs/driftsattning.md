@@ -342,6 +342,11 @@ några fynd.
 - **Tillgänglighet utifrån:** arbetsflödet *Uptime* (`.github/workflows/uptime.yml`, `tools/uptime/check.mjs`) kontrollerar var
   30:e minut att orqestra.se, app.orqestra.se och båda Live-servrarnas `/healthz` (rätt `environment`) svarar, och att staging fortfarande skickar besökare till Cloudflare Access-inloggningen. Bara GET mot
   publika adresser, inga nycklar. En misslyckad körning betyder att en tjänst är nere, och GitHub mejlar.
+- **Nycklar som går ut:** `RELEASES_TOKEN` (Actions-hemlighet i SEASTICK/0rqestra) går ut **2027-12-22**. Det är en
+  fine-grained token för bara SEASTICK/0rqestra-realeases med *Contents: Read and write*, och release-arbetsflödet skapar
+  appens releaser med den ([release.md](release.md)). Förnya den i början av december 2027: skapa en ny med samma
+  inställningar och ersätt hemligheten. När den har gått ut stoppar release-arbetsflödet innan något byggs, och appen kan
+  inte få nya uppdateringar.
 - **Avstängning:** se nedan, och [molnproduktion.md](molnproduktion.md), avsnitt 6.
 
   ```sql
