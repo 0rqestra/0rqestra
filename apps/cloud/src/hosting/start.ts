@@ -21,6 +21,7 @@ import { HostingController } from "./controller";
 import { HostingGateway } from "./gateway";
 import { checkUrlConfig, routeTable, urlFor, type UrlConfig } from "./routing";
 import { HostingService, SupabaseHostingBackend } from "./service";
+import { StorageClient } from "../production";
 import { StorageHostingSource, type StorageLike } from "./source";
 import { WorkspaceHostingSource } from "./workspace-source";
 
@@ -101,11 +102,19 @@ export async function startHosting(o: HostingStartOptions): Promise<{ stop: () =
     onEvent: (e) => log(`hosting ${e.project}: ${e.type}${e.version ? ` v${e.version}` : ""}: ${e.detail.replace(/\s+/g, " ").slice(0, 200)}`),
   });
   const backend = new SupabaseHostingBackend(o.auth);
+  // The Cloud workspaces' own bucket: this worker may read a stored content there only while it holds a deploy of that project (20261222140000).
+  const workspaceBlobs = new StorageClient({ ...o.auth, bucket: "workspaces" });
   service = new HostingService({
     controller,
     backend,
     // A shared project is built from its workspace (the files its members are editing), anything else from the person's own cloud copy.
-    source: new WorkspaceHostingSource({ ticketFor: (request) => backend.workspaceTicket(request, o.worker), fallback: new StorageHostingSource(o.store) }),
+    source: new WorkspaceHostingSource({
+      ticketFor: (request) => backend.workspaceTicket(request, o.worker),
+      // Both kinds of workspace: a workspace server by ticket, a Cloud workspace by its file list and the contents stored under their SHA-256.
+      open: (request) => backend.workspaceOpen(request, o.worker),
+      readBlob: (project, sha256) => workspaceBlobs.get(`${project}/blobs/${sha256}`),
+      fallback: new StorageHostingSource(o.store),
+    }),
     worker: o.worker,
     urlOf: (key) => urlFor(key, config.url),
     workdir,

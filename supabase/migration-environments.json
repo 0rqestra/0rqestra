@@ -354,6 +354,12 @@
         "dev",
         "commercial"
       ]
+    },
+    "20261222140000_hosting_workspace_managed.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
     }
   }
 }

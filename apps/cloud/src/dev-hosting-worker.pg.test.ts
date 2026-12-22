@@ -23,8 +23,8 @@ const TEAM = "50000000-0000-4000-8000-000000000001";
 const S = "50000000-0000-4000-8000-000000000002";
 const HOSTED = `${S}-0123456789abcdef`;
 const MIGRATION = path.resolve("supabase/migrations/20261222110000_dev_hosting_worker.sql");
-// The five of the hosting worker, the one that gives it a project's secrets (20261222120000) and the one it saves logs with (20261222130000).
-const HOSTING_FUNCTIONS = ["hosting_check", "hosting_claim", "hosting_finish", "hosting_log_put", "hosting_report", "hosting_secrets_for_project", "hosting_workspace_ticket"];
+// The five of the hosting worker, the one that gives it a project's secrets (20261222120000), the one it saves logs with (20261222130000) and the one that opens a Cloud workspace (20261222140000).
+const HOSTING_FUNCTIONS = ["hosting_check", "hosting_claim", "hosting_finish", "hosting_log_put", "hosting_report", "hosting_secrets_for_project", "hosting_workspace_open", "hosting_workspace_ticket"];
 
 const lastLine = (out: string) => out.split(/\r?\n/).filter(Boolean).pop() ?? "null";
 const claims = (sub: string, worker: string) => JSON.stringify({ sub, role: "hosting_worker", worker_id: worker });
@@ -83,7 +83,9 @@ describe.skipIf(!enabled)("the Dev hosting worker's role, in PostgreSQL", () => 
     }
     // The wall is the schemas as well as the tables: no use of private or auth, and no table grant of its own anywhere.
     expect(lastLine(await db.psql("select has_schema_privilege('hosting_worker', 'private', 'usage') or has_schema_privilege('hosting_worker', 'auth', 'usage')"))).toBe("f");
-    expect(lastLine(await db.psql("select count(*) from information_schema.role_table_grants where grantee = 'hosting_worker'"))).toBe("0");
+    // The one table grant it has is to read Storage, and only the rows a policy lets it see (the stored contents of the project it holds a deploy of, 20261222140000;
+    // checked in hosting-workspace-managed.pg.test.ts). No grant on any table of the database itself.
+    expect(lastLine(await db.psql("select coalesce(string_agg(table_schema || '.' || table_name || ':' || privilege_type, ',' order by table_schema, table_name, privilege_type), 'none') from information_schema.role_table_grants where grantee = 'hosting_worker'"))).toBe("storage.objects:SELECT");
     expect(await fails(asWorker("insert into public.hosting_requests (owner_id, project_id, action) values (gen_random_uuid(), 'x', 'deploy')"))).toMatch(/permission denied/);
     expect(await fails(asWorker("update private.hosting_settings set enabled = false"))).toMatch(/permission denied/);
     expect(await fails(asWorker("delete from private.hosting_workers"))).toMatch(/permission denied/);
