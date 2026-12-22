@@ -23,7 +23,7 @@ export type StartGate =
 import { inside } from "./workspace";
 import { workspaceDir } from "../workspace";
 import { safeRelativePath } from "./plan";
-import { findProducts, type Product } from "../preview/products";
+import { choosePreviewSource, type Product } from "../preview/products";
 import { rememberPreviewHost } from "../preview/preview-protocol";
 import { CheckpointStore } from "./checkpoint";
 import { ProjectDecisions } from "./communication";
@@ -300,19 +300,25 @@ export function registerTeamIpc(
     guard(event);
     return service.stopProject(projectId);
   });
+  // The staged folder in the app, or the project's own folder when Work directly changed a page there last.
+  const previewSource = (projectId: string) => {
+    let direct: string | null = null;
+    try { direct = workspaceDir(base(), projectId, "direct"); } catch { /* the app's folder only */ }
+    return choosePreviewSource(workspaceDir(base(), projectId, "preview"), direct);
+  };
   ipcMain.handle("team:products", async (event, projectId: unknown) => {
     guard(event);
     if (typeof projectId !== "string") throw new Error("Invalid project id.");
-    const workspace = workspaceDir(base(), projectId, "preview");
-    const local = findProducts(workspace);
-    return { host: rememberPreviewHost(projectId, workspace), products: sharedProducts ? await sharedProducts(projectId, local).catch(() => local) : local };
+    const source = previewSource(projectId);
+    const local = source.products;
+    return { host: rememberPreviewHost(projectId, source.root), from: source.from, products: sharedProducts ? await sharedProducts(projectId, local).catch(() => local) : local };
   });
   // A document product (a Markdown report): its text for the preview, and the same as a Word file.
   const documentFile = (projectId: unknown, rel: unknown) => {
     if (typeof projectId !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(projectId)) throw new Error("Unknown project.");
     const file = safeRelativePath(rel);
     if (!file || !/\.(md|pdf|docx)$/i.test(file)) throw new Error("Not a document in the project.");
-    const root = workspaceDir(base(), projectId, "preview");
+    const root = previewSource(projectId).root;
     const full = inside(root, file);
     const st = fs.statSync(full);
     if (st.size > (/\.md$/i.test(file) ? 3_000_000 : 20_000_000)) throw new Error("The document is too large to show.");
