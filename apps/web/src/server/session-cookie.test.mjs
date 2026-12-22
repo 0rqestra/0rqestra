@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PLACEHOLDER, issuesSession, readCookie, refreshBody, withdrawRefresh } from "./session-cookie.mjs";
 
+import { waitForWebPort } from './test-startup.mjs';
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 describe("session cookie rules", () => {
@@ -69,18 +71,12 @@ beforeAll(async () => {
     });
   });
   authPort = await listen(auth);
-  // A free port for the web server: listen on 0, close, and use it.
-  const probe = http.createServer();
-  webPort = await listen(probe);
-  await new Promise((r) => probe.close(r));
+  // Let the server reserve its own port atomically; no probe-close/spawn race.
   web = spawn(process.execPath, [path.resolve(here, "../../server.mjs")], {
-    env: { ...process.env, PORT: String(webPort), ORQESTRA_SUPABASE_URL: `http://127.0.0.1:${authPort}`, ORQESTRA_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test", ORQESTRA_TRUST_PROXY: "1", ORQESTRA_WEB_SIGNUPS_PER_HOUR: "3" },
+    env: { ...process.env, PORT: "0", ORQESTRA_SUPABASE_URL: `http://127.0.0.1:${authPort}`, ORQESTRA_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test", ORQESTRA_TRUST_PROXY: "1", ORQESTRA_WEB_SIGNUPS_PER_HOUR: "3" },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  await new Promise((resolve, reject) => {
-    web.stdout.on("data", (d) => String(d).includes("Orqestra web") && resolve());
-    web.on("exit", (code) => reject(new Error(`server exited ${code}`)));
-  });
+  webPort = await waitForWebPort(web);
 }, 20_000);
 
 afterAll(async () => {

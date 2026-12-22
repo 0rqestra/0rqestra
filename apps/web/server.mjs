@@ -180,7 +180,7 @@ function serveFile(req, res) {
   fs.createReadStream(file).pipe(res);
 }
 
-http
+const webServer = http
   .createServer((req, res) => {
     if (req.url.startsWith("/supabase/")) void forward(req, res);
     else if (req.method === "GET" || req.method === "HEAD") serveFile(req, res);
@@ -189,4 +189,4 @@ http
       res.end();
     }
   })
-  .listen(port, () => console.log(`Orqestra web: http://localhost:${port}`));
+  .listen(port, () => console.log(`Orqestra web: http://localhost:${webServer.address().port}`));
