@@ -136,17 +136,16 @@ First-time download: `https://seastick.github.io/0rqestra-realeases/downloads.ht
    `gh-pages` exists. Still to do by hand: Settings → Pages → *Deploy from a branch* → `gh-pages`
    → `/ (root)`. Its `gh-pages` branch holds only `latest.json` and the download page, and its Releases hold the
    installers. Never the source code.
-2. **Deploy key:** create a key pair
-   (`ssh-keygen -t ed25519 -f 0rqestra-deploy-key -N ""`). Add the **public** key as a deploy
-   key with **write access** in `0rqestra-realeases`.
+2. *(Removed.)* The update site used to be pushed with a deploy key; `RELEASES_TOKEN` (step 4) does it now. The old
+   deploy key and the `RELEASES_DEPLOY_KEY` secret can be deleted once a release has run with the token.
 3. **Update signing key:** `node tools/releasing/generate-update-key.mjs 0rqestra-updater.key`
    (set `UPDATE_SIGNING_PRIVATE_KEY_PASSWORD` first to protect it with a password). Do not reuse
    the Trader_go or Vinstly key. Put the **public** key it prints in
    `apps/desktop/update-config.json` as `publicKey`, and commit that.
 4. **Secrets** in this repository (Settings → Secrets and variables → Actions):
-   - `RELEASES_DEPLOY_KEY`: the contents of the **private** deploy key.
    - `RELEASES_TOKEN`: a fine-grained personal access token with access to **only** `SEASTICK/0rqestra-realeases`
-     and the permission *Contents: Read and write* (nothing else). The workflow creates the releases there with it.
+     and the permission *Contents: Read and write* (nothing else). The workflow creates the releases there with it
+     and pushes `latest.json` and the download page to its `gh-pages` branch.
      Give it an expiry date and renew it before then: when it has expired, the workflow stops before anything is built.
    - `UPDATE_SIGNING_PRIVATE_KEY`: the contents of `0rqestra-updater.key`.
    - `UPDATE_SIGNING_PRIVATE_KEY_PASSWORD`: the password, if you set one.

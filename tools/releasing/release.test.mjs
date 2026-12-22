@@ -295,4 +295,12 @@ describe("where installed apps download updates from", () => {
       expect(step).not.toContain("target_commitish");
     }
   });
+
+  it("pushes the update site with the same token, in a header and never in a URL", () => {
+    expect(workflow).not.toContain("RELEASES_DEPLOY_KEY");
+    expect(workflow).not.toMatch(/https:\/\/[^"\s]*\$\{?RELEASES_TOKEN/);
+    expect(workflow).not.toMatch(/https:\/\/[^"\s]*@github\.com/);
+    expect(workflow).toContain('git -c http.extraheader="$auth" clone');
+    expect(workflow).toContain('echo "::add-mask::$basic"');
+  });
 });
