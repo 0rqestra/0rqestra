@@ -355,6 +355,8 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   function refreshProducts(projectId,changed){const team=window.orqestra?.team;if(!team?.products)return;team.products(projectId).then(info=>{if(!info||!Array.isArray(info.products))return;const stamp=info.products.map(p=>`${p.id}:${p.updatedAt}`).join('|');const before=productStamps.current[projectId];productStamps.current[projectId]=stamp;setProductsByProject(all=>({...all,[projectId]:{host:info.host,products:info.products}}));if(changed||(before!==undefined&&before!==stamp)){for(const p of info.products)if(p.kind==='app')team.appSync?.({projectId,productId:p.id}).catch(()=>{});setPreviewVersion(v=>v+1);setPreviewProblems(all=>({...all,[projectId]:[]}));}}).catch(()=>{});}
   async function refreshProviders(refresh){if(!window.orqestra?.chat)return;setProvidersLoading(true);try{const list=await window.orqestra.chat.providers(refresh===true);setChatProviders(Array.isArray(list)?list:[]);}catch{/* AI accounts shows the problem on the next check. */}finally{setProvidersLoading(false);}}
   useEffect(()=>{void refreshProviders(false);},[]);
+  // A shared app node or the hosting of a shared project changed (a member added or removed one, deployed, or the worker reported a new state): read the products again.
+  useEffect(()=>{const off=window.orqestra?.hosting?.onChanged?.(()=>refreshProducts(activeId));return ()=>off?.();},[activeId]);
   // Re-read local availability when a provider's announced window expires.
   useEffect(()=>{
     const resets=chatProviders.flatMap(s=>[s.exhausted,...(s.models||[]).map(m=>m.exhausted)])

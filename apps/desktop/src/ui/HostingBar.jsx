@@ -10,7 +10,8 @@ const message = (error) => String(error?.message || error).replace(/^Error invok
 const LINK_TIMES = [[60, '1 hour'], [1440, '24 hours'], [10080, '7 days']];
 const where_key = (projectId) => `orqestra.hosting.where.${projectId}`;
 
-export function HostingBar({ projectId, Icon, notify }) {
+// `shared`: for a shared app node, the project and the node's key; its hosting then belongs to the project, and any editor may control it.
+export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = true }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.hosting : null;
   const [ok, setOk] = useState(false);
   const [view, setView] = useState(null);
@@ -46,18 +47,20 @@ export function HostingBar({ projectId, Icon, notify }) {
       if (live) timer = setTimeout(tick, busy ? 2000 : 10000);
     };
     api.available().then((a) => { if (live) { setOk(Boolean(a)); if (a) tick(); } }, () => {});
-    return () => { live = false; clearTimeout(timer); };
-  }, [api, projectId, load]);
+    // A change in the shared project (a member deployed, the worker reported a new state) shows at once, not at the next look.
+    const off = api.onChanged?.((m) => { if (live && (!shared || m?.sharedProjectId === shared.sharedProjectId)) void load(); });
+    return () => { live = false; clearTimeout(timer); off?.(); };
+  }, [api, projectId, shared?.sharedProjectId, load]);
 
   if (!api || !projectId || !ok) return null;
 
   const switchWhere = (next) => { setWhere(next); try { localStorage.setItem(where_key(projectId), next); } catch { /* the choice is only a convenience */ } };
-  const controls = hostControls(view, { where });
+  const controls = hostControls(view, { where, canEdit });
   const address = hostAddress(view, view?.url);
   const run = async (action, text) => {
     setWorking(true);
     try {
-      await api.request(projectId, action);
+      await api.request(projectId, action, null, shared);
       say(text);
       await load();
     } catch (e) { setError(message(e)); } finally { setWorking(false); }
