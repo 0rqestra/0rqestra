@@ -20,13 +20,20 @@ den publika nyckeln måste vara skyddat där.
   `aal` är `aal2` (Supabase MFA med autentiseringsapp, TOTP). Alla `admin_*` och molnoperatörens funktioner går
   genom den. Migrering: `supabase/migrations/20261218120000_admin_aal2.sql`. Klistra-in-block:
   `supabase/deploy/commercial-20261218120000_admin_aal2.sql`.
-- **Adminpanelen** frågar efter koden från autentiseringsappen efter lösenordet. En administratör utan app lägger till
-  den där (QR-kod eller nyckel). Sessionen från lösenordet används aldrig för adminfunktionerna.
+- **Adminpanelen (ändrat 22 dec, beslut av Philip): tvåfaktor är frivillig tills vidare.** En administratör med en
+  verifierad autentiseringsapp får ange koden efter lösenordet. Utan verifierad app räcker lösenordet, och ingen faktor
+  skapas vid inloggningen. En halvfärdig (overifierad) faktor räknas inte och hindrar inte inloggningen. Knappen
+  "Turn on two-step sign-in" i panelen lägger till en app (QR-kod eller nyckel) när administratören själv vill.
+  Panelen skyddas fortsatt av Cloudflare Access och kontots lösenord. Databasens krav på AAL2 är inte påslaget (se nedan).
 - **Webbservern** släpper igenom `/auth/v1/factors` (lägga till faktor), `/factors/<id>/challenge` och
   `/factors/<id>/verify`, inget annat under `factors`. De räknas mot samma gräns per besökare som inloggning.
 - SQL-redigeraren (postgres utan token) kan fortfarande köra molnoperatörens funktioner, som förut.
 
 ## Ordning för att slå på det (kräver Philips godkännande)
+
+> **Pausat 22 dec (beslut av Philip).** `commercial-20261218120000_admin_aal2.sql` ska **inte** köras. Den låser ute
+> varje administratör som saknar en verifierad faktor. Det ska tas upp igen innan riktiga betalande kunder släpps in.
+> Stegen nedan gäller när det beslutet ändras.
 
 0. **Adminpanelen i produktion måste ha tvåfaktorskoden (PR #222) innan något annat görs.** Den 22 december var
    web-production senast driftsatt vid #215 (`5402c20`, 18 dec), alltså utan #222. Deploy web app #113 (`aa38d21`)

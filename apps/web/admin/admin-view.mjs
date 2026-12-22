@@ -78,12 +78,14 @@ export function userRow(u) {
   };
 }
 
-// The second factor after the password: a verified authenticator app (TOTP) is asked for its code; without one, the
-// admin first adds one. A factor that was started but never verified is left alone: Supabase replaces it.
+// The second factor after the password (decision by Philip, 22 Dec: optional for now). An admin with a verified
+// authenticator app (TOTP) is asked for its code. Without one, the password is enough and nothing is created: the admin
+// can turn it on later from the panel. A factor that was started but never verified does not count and does not stop the
+// sign-in; Supabase removes it after a while.
 export function secondFactor(user) {
   const totp = (user?.factors ?? []).filter((f) => f?.factor_type === 'totp' && typeof f.id === 'string');
   const verified = totp.find((f) => f.status === 'verified');
-  return verified ? { step: 'verify', factorId: verified.id } : { step: 'enroll' };
+  return verified ? { step: 'verify', factorId: verified.id } : { step: 'none' };
 }
 
 // Supabase returns the QR code as raw SVG markup ("<svg ..."), not a URL. Used as an img src as it is, the browser asks

@@ -51,12 +51,16 @@ describe("admin panel view", () => {
     expect(errorText("mfa_verification_failed")).toMatch(/Wrong code/);
   });
 
-  it("asks for the authenticator code when a factor is verified, and to add one otherwise", () => {
+  it("asks for the authenticator code only when a factor is verified; otherwise the password is enough (optional, 22 Dec)", () => {
     expect(secondFactor({ factors: [{ id: "f1", factor_type: "totp", status: "verified" }] })).toEqual({ step: "verify", factorId: "f1" });
-    expect(secondFactor({ factors: [{ id: "f2", factor_type: "totp", status: "unverified" }] })).toEqual({ step: "enroll" });
-    expect(secondFactor({ factors: [{ id: "p", factor_type: "phone", status: "verified" }] })).toEqual({ step: "enroll" });
-    expect(secondFactor({})).toEqual({ step: "enroll" });
-    expect(secondFactor(null)).toEqual({ step: "enroll" });
+    expect(secondFactor({ factors: [{ id: "p", factor_type: "phone", status: "verified" }] })).toEqual({ step: "none" });
+    expect(secondFactor({})).toEqual({ step: "none" });
+    expect(secondFactor(null)).toEqual({ step: "none" });
+  });
+
+  it("does not let a half-done (unverified) app stop the sign-in, also next to a verified one", () => {
+    expect(secondFactor({ factors: [{ id: "f2", factor_type: "totp", status: "unverified" }] })).toEqual({ step: "none" });
+    expect(secondFactor({ factors: [{ id: "f2", factor_type: "totp", status: "unverified" }, { id: "f3", factor_type: "totp", status: "verified" }] })).toEqual({ step: "verify", factorId: "f3" });
   });
 });
 
