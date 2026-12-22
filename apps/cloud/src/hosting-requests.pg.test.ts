@@ -158,6 +158,8 @@ describe.skipIf(!enabled)("asking the hosting worker for something, in PostgreSQ
     await ask(A);
     const sql = (f: string) => fs.readFileSync(path.resolve(f), "utf8");
     // The storage policy of 20261221120000 and the shared nodes of 20261221130000 read the request table, so they go first and come back last.
+    // The ticket function of 20261222100000 reads the request table, so it goes first and comes back last.
+    await db.psql(sql("supabase/deploy/rollback-20261222100000_hosting_workspace.sql"));
     await db.psql(sql("supabase/deploy/rollback-20261221130000_shared_artifacts.sql"));
     await db.psql(sql("supabase/deploy/rollback-20261221120000_hosting_files.sql"));
     await db.psql(sql("supabase/deploy/rollback-20261221110000_hosting_requests.sql"));
@@ -165,6 +167,7 @@ describe.skipIf(!enabled)("asking the hosting worker for something, in PostgreSQ
     await db.psql(sql("supabase/migrations/20261221110000_hosting_requests.sql"));
     await db.psql(sql("supabase/migrations/20261221120000_hosting_files.sql"));
     await db.psql(sql("supabase/migrations/20261221130000_shared_artifacts.sql"));
+    await db.psql(sql("supabase/migrations/20261222100000_hosting_workspace.sql"));
     await db.psql("update private.hosting_settings set enabled = true");
     expect(await ask(A)).toMatch(/^[0-9a-f-]{36}$/);
   });

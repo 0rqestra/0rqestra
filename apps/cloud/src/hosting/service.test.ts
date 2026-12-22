@@ -234,6 +234,11 @@ describe("the hosting worker's loop", () => {
   it("checks a claimed row, and reads a project's files without running anything", async () => {
     const ok = { id: "10000000-0000-4000-8000-000000000001", owner_id: OWNER_A, project_id: "padel", action: "deploy", manual: null, limits: {} };
     expect(parseHostingRequest(ok)).toMatchObject({ projectId: "padel", action: "deploy" });
+    // Which shared project it is for and who asked come through only when they are real ids: the worker reads a workspace only for those.
+    const SHARED = "10000000-0000-4000-8000-0000000000aa";
+    expect(parseHostingRequest({ ...ok, shared_project_id: SHARED, requested_by: OWNER_A })).toMatchObject({ sharedProject: SHARED, requestedBy: OWNER_A });
+    expect(parseHostingRequest({ ...ok, shared_project_id: "../x", requested_by: 5 })).toMatchObject({ sharedProject: undefined, requestedBy: undefined });
+    expect(parseHostingRequest(ok)).toMatchObject({ sharedProject: undefined });
     for (const bad of [null, "x", { ...ok, id: "nope" }, { ...ok, owner_id: "x" }, { ...ok, project_id: "../x" }, { ...ok, action: "rm -rf" }]) expect(parseHostingRequest(bad)).toBeNull();
     const dir = path.join(tmp, "proj");
     fs.mkdirSync(path.join(dir, "node_modules/x"), { recursive: true });

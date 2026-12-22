@@ -24,6 +24,9 @@ export interface HostingRequest {
   action: HostingAction;
   manual: unknown;
   limits: unknown;
+  // The shared project this hosting belongs to, and who asked: the files of a shared project are read from its workspace, as that person.
+  sharedProject?: string | undefined;
+  requestedBy?: string | undefined;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -34,7 +37,9 @@ export function parseHostingRequest(raw: unknown): HostingRequest | null {
   const r = raw as Record<string, unknown>;
   if (typeof r.id !== "string" || !UUID.test(r.id) || typeof r.owner_id !== "string" || !UUID.test(r.owner_id)) return null;
   if (typeof r.project_id !== "string" || !PROJECT_ID.test(r.project_id) || !ACTIONS.includes(r.action as HostingAction)) return null;
-  return { id: r.id, ownerId: r.owner_id, projectId: r.project_id, action: r.action as HostingAction, manual: r.manual ?? undefined, limits: r.limits ?? {} };
+  const shared = typeof r.shared_project_id === "string" && UUID.test(r.shared_project_id) ? r.shared_project_id : undefined;
+  const by = typeof r.requested_by === "string" && UUID.test(r.requested_by) ? r.requested_by : undefined;
+  return { id: r.id, ownerId: r.owner_id, projectId: r.project_id, action: r.action as HostingAction, manual: r.manual ?? undefined, limits: r.limits ?? {}, sharedProject: shared, requestedBy: by };
 }
 
 export interface HostingBackend {
@@ -60,6 +65,12 @@ export class SupabaseHostingBackend implements HostingBackend {
   async claim(worker: string, leaseSeconds: number) {
     return parseHostingRequest(await this.rpc("hosting_claim", { p_worker: worker, p_lease_seconds: leaseSeconds }));
   }
+  // A ticket for the project's workspace server, for a deploy this worker holds (hosting_workspace_ticket).
+  async workspaceTicket(request: string, worker: string): Promise<{ ticket: string; endpoint: string; project: string }> {
+    const r = (await this.rpc("hosting_workspace_ticket", { p_request: request, p_worker: worker })) as Record<string, unknown> | null;
+    if (!r || typeof r.ticket !== "string" || typeof r.endpoint !== "string" || typeof r.project !== "string") throw new Error("hosting_workspace_ticket answered nothing usable");
+    return { ticket: r.ticket, endpoint: r.endpoint, project: r.project };
+  }
   async finish(request: string, worker: string, status: "done" | "failed", message: string) {
     return (await this.rpc("hosting_finish", { p_request: request, p_worker: worker, p_status: status, p_message: message })) === true;
   }
@@ -76,7 +87,8 @@ export class SupabaseHostingBackend implements HostingBackend {
 
 // Where the project's files come from: the person's own project, as the worker may read it (project-files.ts in production).
 export interface HostingSource {
-  pull(owner: string, project: string, into: string): Promise<void>;
+  // May answer a line about what was copied (for the request's message).
+  pull(owner: string, project: string, into: string, request?: HostingRequest): Promise<string | void>;
 }
 
 export interface HostingServiceOptions {
@@ -177,13 +189,13 @@ export class HostingService {
       case "deploy": {
         const dir = fs.mkdtempSync(path.join(this.o.workdir, "src-"));
         try {
-          await this.o.source.pull(req.ownerId, req.projectId, dir);
+          const copied = await this.o.source.pull(req.ownerId, req.projectId, dir, req);
           const p = readProject(dir);
           // What was set by hand in the request wins over the project's own orqestra.json, which wins over the guess.
           const plan = detectHosting({ packageJson: p.packageJson, files: p.files, manual: req.manual ?? p.manual });
           const s = await c.deploy(key, dir, plan, limitsOf(req.limits));
           if (s.lastError) throw new HostingError(s.lastError);
-          return `Version ${s.current?.version ?? "?"} is running.`;
+          return `Version ${s.current?.version ?? "?"} is running.${copied ? ` ${copied}` : ""}`;
         } finally {
           fs.rmSync(dir, { recursive: true, force: true });
         }

@@ -226,11 +226,14 @@ describe.skipIf(!enabled)("shared app nodes and members' control of hosting, in 
     await upsert(A);
     await ask(B);
     const sql = (f: string) => fs.readFileSync(path.resolve(f), "utf8");
+    // The ticket function of 20261222100000 reads the request table, so it goes first and comes back last.
+    await db.psql(sql("supabase/deploy/rollback-20261222100000_hosting_workspace.sql"));
     await db.psql(sql("supabase/deploy/rollback-20261221130000_shared_artifacts.sql"));
     expect(await db.psql("select to_regclass('public.project_artifacts') is null, to_regclass('public.hosting_requests') is not null, to_regclass('public.hosted_projects') is not null")).toMatch(/t\s*\|\s*t\s*\|\s*t/);
     expect(await db.psql("select count(*) from information_schema.columns where table_name = 'hosting_requests' and column_name = 'requested_by'")).toMatch(/0/);
     expect(await db.psql("select count(*) from public.hosting_audit where event = 'shared_request'")).toMatch(/0/);
     await db.psql(sql("supabase/migrations/20261221130000_shared_artifacts.sql"));
+    await db.psql(sql("supabase/migrations/20261222100000_hosting_workspace.sql"));
     await db.psql("update private.hosting_settings set enabled = true");
     expect(await upsert(A)).toMatchObject({ created: true });
   });

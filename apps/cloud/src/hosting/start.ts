@@ -22,6 +22,7 @@ import { HostingGateway } from "./gateway";
 import { checkUrlConfig, routeTable, urlFor, type UrlConfig } from "./routing";
 import { HostingService, SupabaseHostingBackend } from "./service";
 import { StorageHostingSource, type StorageLike } from "./source";
+import { WorkspaceHostingSource } from "./workspace-source";
 
 export interface HostingConfig {
   gatewayPort: number;
@@ -99,7 +100,8 @@ export async function startHosting(o: HostingStartOptions): Promise<{ stop: () =
   const service = new HostingService({
     controller,
     backend,
-    source: new StorageHostingSource(o.store),
+    // A shared project is built from its workspace (the files its members are editing), anything else from the person's own cloud copy.
+    source: new WorkspaceHostingSource({ ticketFor: (request) => backend.workspaceTicket(request, o.worker), fallback: new StorageHostingSource(o.store) }),
     worker: o.worker,
     urlOf: (key) => urlFor(key, config.url),
     workdir,

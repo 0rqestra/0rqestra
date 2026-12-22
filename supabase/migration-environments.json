@@ -330,6 +330,12 @@
         "dev",
         "commercial"
       ]
+    },
+    "20261222100000_hosting_workspace.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
     }
   }
 }
