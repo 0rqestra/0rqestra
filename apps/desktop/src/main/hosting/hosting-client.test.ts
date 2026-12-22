@@ -7,24 +7,29 @@ const OWNER = "00000000-0000-4000-8000-0000000000bb";
 const RUN = "10000000-0000-4000-8000-000000000001";
 const URL_OK = "https://padel-12345678.sites.test/";
 
-function setup(rows: Partial<Record<HostingTable, unknown[]>> = {}, over: { userId?: string | null; fail?: string } = {}) {
+function setup(rows: Partial<Record<HostingTable, unknown[]>> = {}, over: { userId?: string | null; fail?: string; open?: unknown } = {}) {
   const calls: { fn: HostingRpc; args: Record<string, unknown> }[] = [];
   const selects: { table: HostingTable; query: string }[] = [];
   const opened: string[] = [];
+  const opens: { owner: string; project: string }[] = [];
   const backend: HostingBackend = {
     rpc(fn, args) {
       calls.push({ fn, args });
       if (over.fail) return Promise.reject(new Error(over.fail));
-      return Promise.resolve(fn === "hosting_request" ? RUN : fn === "hosting_revoke_all" ? 3 : fn === "hosting_set_access" ? 2 : "link-id");
+      return Promise.resolve(fn === "hosting_request" || fn === "hosting_request_shared" ? RUN : fn === "hosting_revoke_all" ? 3 : fn === "hosting_set_access" ? 2 : "link-id");
     },
     select(table, query) {
       selects.push({ table, query });
       return Promise.resolve(rows[table] ?? []);
     },
+    open(owner, project) {
+      opens.push({ owner, project });
+      return over.open instanceof Error ? Promise.reject(over.open) : Promise.resolve(over.open ?? null);
+    },
     userId: () => (over.userId === undefined ? ME : over.userId),
   };
   const hosting = new Hosting(backend, { openExternal: (u) => void opened.push(u) });
-  return { hosting, calls, selects, opened };
+  return { hosting, calls, selects, opened, opens };
 }
 const running = (owner = ME) => ({
   hosting_status: [{ owner_id: owner, status: { state: "running", version: 2, versions: [1, 2], lastError: null, log: ["ok"] }, url: URL_OK, updated_at: "2026-12-21T20:00:00Z" }],
@@ -83,6 +88,26 @@ describe("hosted projects in the window", () => {
     expect(s.calls[1]!.args).toMatchObject({ p_action: "stop", p_manual: null });
   });
 
+  const S = "30000000-0000-4000-8000-000000000002";
+  const KEY = "0123456789abcdef";
+
+  it("asks for a shared app's hosting through the project, for any editor, with the name everyone shares", async () => {
+    const s = setup();
+    expect(await s.hosting.request(`${S}-${KEY}`, "deploy", undefined, { sharedProjectId: S, key: KEY })).toBe(RUN);
+    expect(s.calls).toEqual([{ fn: "hosting_request_shared", args: { p_shared: S, p_project: `${S}-${KEY}`, p_action: "deploy", p_manual: null } }]);
+    // Not another project's hosting, not a made-up key, not a name that is not the project's.
+    for (const [project, shared] of [["padel", { sharedProjectId: S, key: KEY }], [`${S}-${KEY}`, { sharedProjectId: S, key: "nope" }], [`${S}-${KEY}`, { sharedProjectId: "x", key: KEY }], [`${S}-${KEY}`, "yes"], [`${S}-ffffffffffffffff`, { sharedProjectId: S, key: KEY }]] as const) {
+      await expect(s.hosting.request(project, "deploy", undefined, shared)).rejects.toThrow(/not a shared app|does not belong/);
+    }
+    expect(s.calls).toHaveLength(1);
+  });
+
+  it("says in plain words when another command is running or the person may only look", async () => {
+    await expect(setup({}, { fail: "hosting_project_busy" }).hosting.request(`${S}-${KEY}`, "stop", undefined, { sharedProjectId: S, key: KEY })).rejects.toThrow(/Another command/);
+    await expect(setup({}, { fail: "You can view this project but not change it. Ask the owner for editor access." }).hosting.request(`${S}-${KEY}`, "stop", undefined, { sharedProjectId: S, key: KEY })).rejects.toThrow(/Ask the owner for editor access/);
+    await expect(setup({}, { fail: "not_project_member" }).hosting.request(`${S}-${KEY}`, "stop", undefined, { sharedProjectId: S, key: KEY })).rejects.toThrow(/not a member/);
+  });
+
   it("turns database errors into plain sentences, never the raw error", async () => {
     const cases: [string, RegExp][] = [["hosting_off", /not switched on/], ["hosting_busy", /Wait until/], ["unknown_hosted_project", /Deploy the project first/], ["hosting_not_a_member", /member/], ["relation \"public.x\" does not exist", /could not do that/]];
     for (const [raw, re] of cases) await expect(setup({}, { fail: raw }).hosting.request("padel", "deploy")).rejects.toThrow(re);
@@ -92,7 +117,7 @@ describe("hosted projects in the window", () => {
   it("makes a link whose secret never leaves this computer except in the link itself, and gives the database only its hash", async () => {
     const s = setup(running());
     const fixed = Buffer.alloc(24, 7);
-    const h = new Hosting({ rpc: (fn, args) => (s.calls.push({ fn, args }), Promise.resolve("id")), select: (t, q) => (s.selects.push({ table: t, query: q }), Promise.resolve(running()[t as keyof ReturnType<typeof running>] ?? [])), userId: () => ME }, { openExternal: () => undefined, random: () => fixed });
+    const h = new Hosting({ rpc: (fn, args) => (s.calls.push({ fn, args }), Promise.resolve("id")), select: (t, q) => (s.selects.push({ table: t, query: q }), Promise.resolve(running()[t as keyof ReturnType<typeof running>] ?? [])), open: () => Promise.resolve(null), userId: () => ME }, { openExternal: () => undefined, random: () => fixed });
     const secret = fixed.toString("base64url");
     const link = await h.link("padel", 1440);
     expect(link).toEqual({ url: `${URL_OK}__orq/link?k=${secret}`, minutes: 1440 });
@@ -115,12 +140,36 @@ describe("hosted projects in the window", () => {
     expect(s.calls).toEqual([]);
   });
 
-  it("opens the project in the browser through a five-minute link, and only through one", async () => {
-    const s = setup(running());
-    await s.hosting.open("padel");
-    expect(s.opened).toHaveLength(1);
-    expect(s.opened[0]).toMatch(/^https:\/\/padel-12345678\.sites\.test\/__orq\/link\?k=[A-Za-z0-9_-]{20,128}$/);
-    expect(s.calls.at(-1)!.args).toMatchObject({ p_ttl_minutes: 5 });
+  const ENTER_URL = `https://padel-12345678.sites.test/__orq/enter?g=1797890000000.${ME}.${"a".repeat(64)}&next=%2F`;
+
+  it("opens the project as the person through the function, for the owner and for a member alike, asking for the owner's hosting", async () => {
+    const own = setup(running(), { open: { url: ENTER_URL } });
+    await own.hosting.open("padel");
+    expect(own.opens).toEqual([{ owner: ME, project: "padel" }]);
+    expect(own.opened).toEqual([ENTER_URL]);
+    expect(own.calls).toEqual([]);
+    const member = setup({ ...running(OWNER), hosting_requests: [] }, { open: { url: ENTER_URL } });
+    await member.hosting.open("padel");
+    expect(member.opens).toEqual([{ owner: OWNER, project: "padel" }]);
+    expect(member.opened).toEqual([ENTER_URL]);
+  });
+
+  it("opens through a five-minute link when only the owner can and the function is not switched on, and tells a member to ask", async () => {
+    const own = setup(running(), { open: new Error("503") });
+    await own.hosting.open("padel");
+    expect(own.opened[0]).toMatch(/^https:\/\/padel-12345678\.sites\.test\/__orq\/link\?k=[A-Za-z0-9_-]{20,128}$/);
+    expect(own.calls.at(-1)!.args).toMatchObject({ p_ttl_minutes: 5 });
+    const member = setup({ ...running(OWNER), hosting_requests: [] }, { open: new Error("503") });
+    await expect(member.hosting.open("padel")).rejects.toThrow(/not switched on yet/);
+    expect(member.opened).toEqual([]);
+  });
+
+  it("never opens an address the function did not make for this purpose", async () => {
+    for (const url of ["http://x.test/__orq/enter?g=1.a.b&next=%2F", "https://evil.example/", "https://x.test/__orq/enter?g=1797890000000.nope.zz&next=%2F", `${ENTER_URL}&x=1`, 5, null]) {
+      const s = setup({ ...running(OWNER), hosting_requests: [] }, { open: { url } });
+      await expect(s.hosting.open("padel")).rejects.toThrow(/not switched on yet/);
+      expect(s.opened).toEqual([]);
+    }
   });
 
   it("sets access, and only to a way the database knows, with a shared project when it is shared", async () => {

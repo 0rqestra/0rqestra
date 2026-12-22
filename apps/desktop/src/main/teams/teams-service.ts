@@ -460,6 +460,8 @@ export interface TeamsDeps {
   workLogLost?: () => Record<string, number>;
   // The live view (main/live): its notes or mode changed, or the workspace did; it only READS on this.
   onLiveSignal?: (sharedProjectId: string, kind: "files" | "live") => void;
+  // A shared app node or a shared project's hosting changed: the window reads its products again.
+  onHostingChanged?: (sharedProjectId: string) => void;
 }
 
 // Whether to tell the team which workspace version this computer reached. Only the first time, and after a
@@ -746,8 +748,37 @@ export class TeamsService {
 
   // Hosted projects (main/hosting): requests, access and links through the person's own session, and their status under row-level security.
   hostingRpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
-    if (!["hosting_request", "hosting_set_access", "hosting_create_link", "hosting_revoke_all"].includes(fn)) throw new Error("Unknown hosting call.");
+    if (!["hosting_request", "hosting_request_shared", "hosting_set_access", "hosting_create_link", "hosting_revoke_all"].includes(fn)) throw new Error("Unknown hosting call.");
     return this.call((api, token) => api.rpc(token, fn, args));
+  }
+
+  // Shared app nodes (main/hosting/artifacts.ts): read under row-level security, changed only through the database's own functions.
+  artifactRpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
+    if (!["artifact_upsert", "artifact_remove", "artifact_set_hosting"].includes(fn)) throw new Error("Unknown call.");
+    return this.call((api, token) => api.rpc(token, fn, args));
+  }
+
+  artifactSelect(table: string, query: string): Promise<unknown[]> {
+    if (table !== "project_artifacts") throw new Error("Unknown table.");
+    return this.call((api, token) => api.select<unknown>(token, table, query));
+  }
+
+  private artifactListeners = new Set<(sharedProjectId: string) => void>();
+
+  // Told when a shared node, or the hosting of a shared project, changed (a broadcast, or the channel joined again).
+  onArtifactsChanged(listener: (sharedProjectId: string) => void): () => void {
+    this.artifactListeners.add(listener);
+    return () => this.artifactListeners.delete(listener);
+  }
+
+  artifactsChanged(projectId: string): void {
+    if (!UUID.test(projectId) || !this.session) return;
+    for (const l of this.artifactListeners) l(projectId);
+    this.deps.onHostingChanged?.(projectId);
+  }
+
+  hostingOpen(owner: string, project: string): Promise<unknown> {
+    return this.call((api, token) => api.invoke(token, "hosting-open", { owner, project, next: "/" }));
   }
 
   hostingSelect(table: string, query: string): Promise<unknown[]> {

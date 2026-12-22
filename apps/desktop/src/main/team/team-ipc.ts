@@ -23,7 +23,7 @@ export type StartGate =
 import { inside } from "./workspace";
 import { workspaceDir } from "../workspace";
 import { safeRelativePath } from "./plan";
-import { findProducts } from "../preview/products";
+import { findProducts, type Product } from "../preview/products";
 import { rememberPreviewHost } from "../preview/preview-protocol";
 import { CheckpointStore } from "./checkpoint";
 import { ProjectDecisions } from "./communication";
@@ -52,6 +52,8 @@ export function registerTeamIpc(
   router?: IntelligentRouter,
   projectDecisions?: ProjectDecisions,
   orchestration?: SharedOrchestration,
+  // The shared app nodes of a project: this computer's products merged with the project's shared list (hosting/shared-products.ts).
+  sharedProducts?: (localProjectId: string, local: Product[]) => Promise<Product[]>,
 ): void {
   const base = () => app.getPath("userData");
   const cwd = () => {
@@ -298,11 +300,12 @@ export function registerTeamIpc(
     guard(event);
     return service.stopProject(projectId);
   });
-  ipcMain.handle("team:products", (event, projectId: unknown) => {
+  ipcMain.handle("team:products", async (event, projectId: unknown) => {
     guard(event);
     if (typeof projectId !== "string") throw new Error("Invalid project id.");
     const workspace = workspaceDir(base(), projectId, "preview");
-    return { host: rememberPreviewHost(projectId, workspace), products: findProducts(workspace) };
+    const local = findProducts(workspace);
+    return { host: rememberPreviewHost(projectId, workspace), products: sharedProducts ? await sharedProducts(projectId, local).catch(() => local) : local };
   });
   // A document product (a Markdown report): its text for the preview, and the same as a Word file.
   const documentFile = (projectId: unknown, rel: unknown) => {

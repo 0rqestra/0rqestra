@@ -78,6 +78,8 @@ export interface PresenceDeps {
   onWorkspace?: (projectId: string) => void;
   // The live view's notes or mode changed (a "live_changed" broadcast); it only reads on this.
   onLive?: (projectId: string) => void;
+  // A shared app node changed, or the hosting of a shared project changed state (an "artifact_changed" or "hosting_changed" broadcast).
+  onArtifacts?: (projectId: string) => void;
   // Friends' presence changed (someone came online or left, or the connection changed).
   onFriends?: (presence: FriendsPresence) => void;
   // A random id per app session; several sessions of one person each publish their own entry.
@@ -519,6 +521,7 @@ export class PresenceHub {
         if (ch.kind === "briefs" && (event === "tree_changed" || event === "member_tree_changed")) once("tree", this.deps.onTree && (() => this.deps.onTree?.(p)));
         if (ch.kind === "briefs" && event === "decision_changed") once("orchestration", this.deps.onOrchestration && (() => this.deps.onOrchestration?.(p)));
         if (ch.kind === "briefs" && event === "workspace_changed") once("workspace", this.deps.onWorkspace && (() => this.deps.onWorkspace?.(p)));
+        if (ch.kind === "briefs" && (event === "artifact_changed" || event === "hosting_changed")) once("artifacts", this.deps.onArtifacts && (() => this.deps.onArtifacts?.(p)));
         if (ch.kind === "briefs" && event === "live_changed") once("live", this.deps.onLive && (() => this.deps.onLive?.(p)));
         return;
       }
