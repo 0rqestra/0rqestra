@@ -161,7 +161,9 @@ export async function startWorker(config: WorkerConfig, log: (line: string) => v
   log(`worker ${config.id} ready`);
   // Hosting of projects, only when it is switched on in the settings.
   const hosting = config.hosting
-    ? await startHosting({ config: config.hosting, auth, store: storage, docker, workRoot: config.workRoot, worker: config.id, ...(config.runtime ? { runtime: config.runtime } : {}), log })
+    ? await startHosting({ config: config.hosting, auth, store: storage, docker, workRoot: config.workRoot, worker: config.id, ...(config.runtime ? { runtime: config.runtime } : {}),
+        // With the worker's isolation on, an install builds in a box that reads packages from the mirror and goes nowhere else.
+        ...(mirror && iptables ? { build: { egress: { proxy, port: config.egressPort }, mirror: { mirror, port: config.mirrorPort }, firewall: iptables } } : {}), log })
     : null;
 
   // One token holder per run, so a run's token is renewed rather than asked for on every call.
