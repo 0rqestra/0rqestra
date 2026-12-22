@@ -342,6 +342,12 @@
         "commercial"
       ],
       "reason": "Voice input idempotency builds on the AI gateway's holds and billing, which are commercial only (docs/diktering-idempotens.md)."
+    },
+    "20261222220000_guest_chat.sql": {
+      "environments": [
+        "commercial"
+      ],
+      "reason": "Guest chat on orqestra.se is served by the commercial project only; Dev has no guest chat (docs/gastlage-forslag.md)."
     }
   }
 }
