@@ -1,6 +1,6 @@
 # Diktering: beständig begäransidentitet och återhämtning
 
-CODE-VOICE-IDEMPOTENCY-02. Kod och lokal SQL-kandidat, inte installerad eller aktiverad i drift.
+CODE-VOICE-IDEMPOTENCY-02. Kod och migration för Commercial, inte installerad eller aktiverad i drift.
 Diktering är fortsatt avstängd som standard. Denna PR ger inget tillstånd till migrering, croninstallation,
 gatewaydriftsättning, aktivering eller provideranrop. Dev och Tentify är orörda.
 
@@ -24,14 +24,20 @@ skickas aldrig igen. Återhämtning avslutar den som unknown, med konservativt u
 noll användardebitering. En oskickad begäran avslutas kostnadsfritt. Resultatet blir ett terminalt fel där personen
 får spela in igen. Det kan inte garantera ett användbart transkript efter en permanent databasförlust.
 
-## SQL-kandidaten och aktiveringsvillkor
+## Migrationen och aktiveringsvillkor
 
-[supabase/proposed/20261220210000_voice_request_idempotency.sql](../supabase/proposed/20261220210000_voice_request_idempotency.sql)
-är ett separat granskningsunderlag för Commercial. Vid godkänd installation ska det bli en riktig migration,
-deklarerad endast för Commercial med motivering i migration-environments.json. Kandidaten ligger inte i den
-ordinarie migrationskedjan och har inte körts i någon riktig Supabase-miljö.
+**22 dec:** kandidaten är nu en riktig migration,
+[supabase/migrations/20261222210000_voice_request_idempotency.sql](../supabase/migrations/20261222210000_voice_request_idempotency.sql).
+Den är deklarerad endast för Commercial i `migration-environments.json` och har ett färdigt klistra-in-block,
+[supabase/deploy/commercial-20261222210000_voice_request_idempotency.sql](../supabase/deploy/commercial-20261222210000_voice_request_idempotency.sql).
+**Den är inte körd någonstans.** Att den finns på main tillämpar ingenting. Philip kör den i Commercial, med Chrome,
+först efter eget godkännande och efter att pg_cron är påslaget där (avläst 22 dec: av, 1.6.4 finns).
 
-Kandidaten installerar service-role-RPC:er och registrerar cronjobbet orqestra-voice-recovery om pg_cron redan
+Ordning i Commercial: (1) slå på pg_cron under Database → Extensions, (2) klistra in blocket och kör det,
+(3) kontrollera att `cron.job` har `orqestra-voice-recovery` och att det körs varje minut, (4) först därefter
+kan diktering slås på, som ett separat beslut.
+
+Migrationen installerar service-role-RPC:er och registrerar cronjobbet orqestra-voice-recovery om pg_cron redan
 är installerat. Saknas tillägget skrivs en notice; diktering får då inte aktiveras. Lokal PostgreSQL saknar tillägget:
 testerna anropar samma underhållsfunktion direkt. Verklig schemaläggning är alltså inte driftverifierad här.
 
@@ -58,6 +64,6 @@ Stoppa inte underhållsjobbet med öppna begäranden eller cachetext som ännu i
 
 Vanlig CI kör protokoll- och klientregressionerna utan nätverk. Den riktiga SQL-sviten är lokal och explicit:
 ställ ORQESTRA_VOICE_PG_DOCKER till en egen isolerad testcontainer, eller använd befintlig PG_BIN-harness.
-Testet skapar och tar bort en egen syntetisk databas, laddar befintliga migreringar och kandidaten.
+Testet skapar och tar bort en egen syntetisk databas, laddar alla migreringar i ordning, där dikteringsmigrationen ingår.
 Det verifierar samtidighet, tappat svar, annan nyttolast/konto, temporärt och permanent avräkningsfel,
 tappat ACK, avbrott, återhämtning utan klient, cacheutgång och behörigheter. Inga betalda provideranrop görs.
