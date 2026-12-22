@@ -3428,11 +3428,14 @@ The user answered: ${q.answer}`);
             const job = this.runTask(t, pick).catch((error: unknown) => {
               if (error instanceof Stopped) this.set(t, "stopped", null, 0);
               else {
-                failure = (error as Error).message;
-                const limit = /limit of \d+ agent requests|cost budget .* is used up/.test(failure);
-                this.set(t, "failed", null, 0, failure, limit
-                  ? { kind: "limit", title: /cost budget/.test(failure) ? "The work reached its cost budget before this task passed." : "The run reached its limit of agent requests before this task passed.", detail: failure }
-                  : { kind: "unknown", title: "The task stopped with an error the app did not expect.", detail: failure });
+                const message = (error as Error).message;
+                const limit = /limit of \d+ agent requests|cost budget .* is used up/.test(message);
+                // Only the run's limits stop the whole run. Any other error fails this task alone: the tasks that do not
+                // depend on it go on (a dependent task waits for it as for any failed task).
+                if (limit) failure = message;
+                this.set(t, "failed", null, 0, message, limit
+                  ? { kind: "limit", title: /cost budget/.test(message) ? "The work reached its cost budget before this task passed." : "The run reached its limit of agent requests before this task passed.", detail: message }
+                  : { kind: "unknown", title: "The task stopped with an error the app did not expect.", detail: message });
               }
             }).finally(() => { running.delete(t.id); this.workingOn.delete(t.id); this.release(t); this.locks.releaseAll(`${t.id}:review`); this.claims.release(t.id); });
             this.claims.claim(t.id, writeSet(t));
