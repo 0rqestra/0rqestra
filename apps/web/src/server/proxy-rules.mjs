@@ -73,6 +73,13 @@ export function startsGuest(body) {
 }
 
 // The page's guest-chat settings: only when the server has it switched on and has the widget's public site key.
+// Guest chat limits per network address (the server's own, before the database's 3 messages a guest and 500 a day).
+// A school, office or café shares one address, so new guests a day is set by ORQESTRA_GUEST_NEW_PER_DAY (1-1000).
+export function guestLimits(env) {
+  const n = Math.floor(Number(env.ORQESTRA_GUEST_NEW_PER_DAY));
+  return { perMinute: 5, newPerDay: Number.isFinite(n) && n >= 1 ? Math.min(n, 1000) : 20 };
+}
+
 export function guestSettings(env) {
   const siteKey = String(env.ORQESTRA_TURNSTILE_SITE_KEY ?? "").trim();
   return env.ORQESTRA_GUEST_CHAT === "1" && /^[0-9A-Za-z_-]{10,100}$/.test(siteKey) ? { siteKey } : null;

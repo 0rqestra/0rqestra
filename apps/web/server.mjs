@@ -8,7 +8,7 @@ import http from "node:http";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { GUEST_PATH, RateLimit, SENSITIVE, allowedPath, clientAddress, createsAccount, guestSettings, startsGuest } from "./src/server/proxy-rules.mjs";
+import { GUEST_PATH, RateLimit, SENSITIVE, allowedPath, clientAddress, createsAccount, guestLimits, guestSettings, startsGuest } from "./src/server/proxy-rules.mjs";
 import { NO_SESSION, clearCookie, isLogout, isRefresh, issuesSession, refreshBody, secureRequest, setCookie, withdrawRefresh } from "./src/server/session-cookie.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -70,9 +70,11 @@ const trustProxy = process.env.ORQESTRA_TRUST_PROXY === "1";
 const authLimit = new RateLimit({ limit: Number(process.env.ORQESTRA_WEB_AUTH_PER_MINUTE) || 20, windowMs: 60_000 });
 // New accounts per visitor: a few an hour is plenty for a person, and slows down mass registration.
 const signupLimit = new RateLimit({ limit: Number(process.env.ORQESTRA_WEB_SIGNUPS_PER_HOUR || 5), windowMs: 3_600_000 });
-// Guest chat per visitor: 5 messages a minute and 2 new guests a day (Philip's limits, 22 December 2026).
-const guestMinute = new RateLimit({ limit: 5, windowMs: 60_000 });
-const guestDay = new RateLimit({ limit: 2, windowMs: 86_400_000 });
+// Guest chat per network address: 5 messages a minute and 20 new guests a day by default (guestLimits). Each has its
+// own error, so a visitor who has asked nothing is not told the free questions are used up.
+const guestLimit = guestLimits(process.env);
+const guestMinute = new RateLimit({ limit: guestLimit.perMinute, windowMs: 60_000 });
+const guestDay = new RateLimit({ limit: guestLimit.newPerDay, windowMs: 86_400_000 });
 // Only what a browser request to the backend needs goes on; cookies and the site's own headers do not.
 const FORWARD = ["authorization", "apikey", "content-type", "accept", "x-client-info", "prefer", "range", "accept-profile", "content-profile"];
 
@@ -110,7 +112,7 @@ async function forward(req, res) {
   }
   if (guest && !guestMinute.allow(visitor)) {
     res.writeHead(429, { "content-type": "application/json", "x-content-type-options": "nosniff", "retry-after": "60" });
-    res.end(JSON.stringify({ error: "guest_limit" }));
+    res.end(JSON.stringify({ error: "guest_slow_down" }));
     return;
   }
   if (SENSITIVE.test(rest) && !authLimit.allow(visitor)) {
@@ -131,7 +133,7 @@ async function forward(req, res) {
     let body = req.method === "GET" || req.method === "HEAD" ? undefined : await readBody(req);
     if (guest && startsGuest(body) && !guestDay.allow(visitor)) {
       res.writeHead(429, { "content-type": "application/json", "x-content-type-options": "nosniff", "retry-after": "3600" });
-      res.end(JSON.stringify({ error: "guest_limit" }));
+      res.end(JSON.stringify({ error: "guest_network" }));
       return;
     }
     if (req.method === "POST" && createsAccount(rest, body) && !signupLimit.allow(visitor)) {
