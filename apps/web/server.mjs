@@ -12,7 +12,8 @@ import { RateLimit, SENSITIVE, allowedPath, clientAddress, createsAccount } from
 import { NO_SESSION, clearCookie, isLogout, isRefresh, issuesSession, refreshBody, secureRequest, setCookie, withdrawRefresh } from "./src/server/session-cookie.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-// The app is served at /app/, the website (apps/web/site) at /.
+// The app is served at /app/, the website at / and /start/. Production opens /start/ on the app's origin before a
+// draft is typed, so COOP never discards it during the transition to /app/.
 const dist = path.join(here, "dist");
 const site = path.join(here, "site");
 // The admin panel (apps/web/admin), only where it is switched on: Philip's own computer, or the private test.
@@ -152,16 +153,17 @@ async function forward(req, res) {
 
 function serveFile(req, res) {
   const url = new URL(req.url, "http://site");
-  if (url.pathname === "/app" || (adminOn && url.pathname === "/admin")) {
+  if (url.pathname === "/app" || url.pathname === "/start" || (adminOn && url.pathname === "/admin")) {
     res.writeHead(301, { ...security, location: `${url.pathname}/` });
     res.end();
     return;
   }
   const inApp = url.pathname.startsWith("/app/");
+  const inStart = url.pathname.startsWith("/start/");
   const inAdmin = adminOn && url.pathname.startsWith("/admin/");
   const base = inApp ? dist : inAdmin ? admin : site;
-  const pathname = inApp ? url.pathname.slice("/app".length) : inAdmin ? url.pathname.slice("/admin".length) : url.pathname;
-  if (inApp && pathname === "/config.js") {
+  const pathname = inApp ? url.pathname.slice("/app".length) : inStart ? url.pathname.slice("/start".length) : inAdmin ? url.pathname.slice("/admin".length) : url.pathname;
+  if ((inApp || inStart) && pathname === "/config.js") {
     res.writeHead(200, { ...security, "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
     res.end(`window.__ORQESTRA_WEB__=${JSON.stringify({ supabaseUrl, publishableKey, version, ...(googleSignIn ? { googleSignIn: true } : {}) })};`);
     return;
