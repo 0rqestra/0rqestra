@@ -157,9 +157,12 @@ describe.skipIf(!enabled)("asking the hosting worker for something, in PostgreSQ
   it("can be taken out again, and put back, leaving the access tables alone", async () => {
     await ask(A);
     const sql = (f: string) => fs.readFileSync(path.resolve(f), "utf8");
+    // The storage policy of 20261221120000 reads the request table, so it goes first and comes back last.
+    await db.psql(sql("supabase/deploy/rollback-20261221120000_hosting_files.sql"));
     await db.psql(sql("supabase/deploy/rollback-20261221110000_hosting_requests.sql"));
     expect(await db.psql("select to_regclass('public.hosting_requests') is null, to_regclass('public.hosted_projects') is not null, to_regclass('private.hosting_settings') is null")).toMatch(/t\s*\|\s*t\s*\|\s*t/);
     await db.psql(sql("supabase/migrations/20261221110000_hosting_requests.sql"));
+    await db.psql(sql("supabase/migrations/20261221120000_hosting_files.sql"));
     await db.psql("update private.hosting_settings set enabled = true");
     expect(await ask(A)).toMatch(/^[0-9a-f-]{36}$/);
   });
