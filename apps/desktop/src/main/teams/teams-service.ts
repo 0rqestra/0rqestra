@@ -744,6 +744,17 @@ export class TeamsService {
     return this.call((api, token) => api.select<unknown>(token, table, query));
   }
 
+  // Hosted projects (main/hosting): requests, access and links through the person's own session, and their status under row-level security.
+  hostingRpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
+    if (!["hosting_request", "hosting_set_access", "hosting_create_link", "hosting_revoke_all"].includes(fn)) throw new Error("Unknown hosting call.");
+    return this.call((api, token) => api.rpc(token, fn, args));
+  }
+
+  hostingSelect(table: string, query: string): Promise<unknown[]> {
+    if (!["hosting_status", "hosted_projects", "hosting_requests"].includes(table)) throw new Error("Unknown hosting table.");
+    return this.call((api, token) => api.select<unknown>(token, table, query));
+  }
+
   cloudPreview(run: string, token: string): Promise<unknown> {
     return this.call((api, t) => api.invoke(t, "cloud-preview", { run, token }));
   }
