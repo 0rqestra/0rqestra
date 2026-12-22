@@ -360,6 +360,12 @@
         "dev",
         "commercial"
       ]
+    },
+    "20261222150000_hosting_worker_heartbeat.sql": {
+      "environments": [
+        "dev"
+      ],
+      "reason": "Marks a Dev hosting worker as seen on every call, so a heartbeat and a reconnect can be seen (docs/hosting-dev-worker-registrering.md). Commercial's own worker check already does it. Proposal: not applied until Philip approves."
     }
   }
 }

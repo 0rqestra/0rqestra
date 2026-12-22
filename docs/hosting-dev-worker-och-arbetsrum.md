@@ -206,7 +206,43 @@ Källor: [Let's Encrypt: 6day and IP general availability (2026-01-15)](https://
   inget deployat och en logg som inte kan läsas, med klick på Open Files, Build log (och att välja ett tidigare bygge), Runtime log och Secrets, utan
   ett enda fel i sidan. **Det är inte ett Electron-fönster** och inte mot en riktig worker.
 
-## 10. Det som återstår, och varför
+## 12. Open Files och Deploy: samma filer, samma version (kartläggning och åtgärd)
+
+Status: **kartlagt i koden och mot Dev (skrivskyddat)**. Åtgärden är **förslag**: migrationen `20261222140000` är **inte tillämpad**, ingen worker finns, och inget är
+provat mot en riktig worker. Det som är läst är läst i koden (filer angivna); det som är provat är provat i lokal PostgreSQL 16 och i testerna, inte i Supabase.
+
+**Var filerna finns.** I ett Cloud-arbetsrum (`project_workspaces.kind = 'managed'`) är filerna rader i `workspace_files` (sökväg, SHA-256, storlek) och innehållen ligger i Storage,
+bucketen `workspaces`, under `<projekt>/blobs/<sha256>` och ändras aldrig. Varje ändring får ett löpnummer (`workspace_heads.seq`, händelserna i `workspace_events`). På Dev är
+alla 11 arbetsrum av den typen, inga ligger på en arbetsrumsserver. Varje dator har dessutom en speglad mapp (`<data>/files`), och byggaren har sin egen arbetsmapp som en bro
+kopierar in i spegeln (`live-service.ts`, `bridge`). Den lokala mappen och spegeln är *kopior*; arbetsrummet är sanningen.
+
+| Fråga | Svar | Källa |
+|---|---|---|
+| Vad visar Open Files? | Live-vyn läser **ändringsloggen** (`workspace_changes`) och hämtar ett innehåll först när det öppnas, via dess SHA-256. Den visar alltså arbetsrummets filer, inte byggarens mapp. | `live-feed.ts`, `live-service.ts` |
+| Vilken version får en deploy? | Idag: ingen på Dev. Biljetten (`20261222100000`) gäller en arbetsrumsserver, och en Cloud-workspace har ingen. En deploy av ett delat projekt kunde därför inte läsa några filer. | `hosting-workspace-managed.pg.test.ts` |
+| Hur får andra medlemmar uppdateringar? | Servern skickar `workspace_changed`, och varje dators synkmotor hämtar ändringarna. | `workspace-sync.ts` |
+| Samtidiga ändringar | Samma regel som all synk: ändras en fil på båda sidor sparas båda versionerna som en konflikt och ingen skrivs över. En ändring på en gammal version avvisas av databasen. | `workspace-sync.ts`, `commit_workspace_file` |
+| Ägaren offline | Inget i filläsningen behöver ägarens dator: filerna ligger i databasen och Storage. | provat i `hosting-workspace-managed.pg.test.ts` |
+
+**Skillnaden som fanns.** Open Files och en deploy läste olika saker, och på Dev kunde en deploy inte läsa något alls. Inget i vyn sa heller vilken version som deployades.
+
+**Åtgärd (förslag, ingen ny källa till koden):**
+- **`hosting_workspace_open`** (`20261222140000`): en funktion som för ett Cloud-arbetsrum svarar med fillistan **och** arbetsrumsversionen i *ett* uttalande, så att listan och versionen är samma
+  ögonblick. Samma regler som biljetten: bara en deploy som workern håller just nu, bara för den som bad om den och som fortfarande är redaktör och inte avstängd från arbetsrummet, bara ett
+  färdigt arbetsrum. Ett projekt på en arbetsrumsserver får sin biljett som förut. Workern får läsa ett lagrat innehåll i Storage bara medan den håller en deploy av just det projektet, och
+  inget annat (en policy per roll). **Det ger Dev-rollen en tabellrättighet, `SELECT` på `storage.objects`, begränsad av den policyn.** Det är en uttrycklig lättnad av regeln "ingen
+  tabellrättighet alls" (testet säger nu exakt det), och den behöver Philips granskning.
+- **Workern** läser varje innehåll på dess SHA-256, kontrollerar hash och storlek en gång till, vägrar sökvägar som lämnar mappen, tar inte med hemligheter eller beroendemappar, och
+  börjar om med en ny lista (högst tre gånger) om ett innehåll har tagits bort. Versionen står i bygglogg och status (`workspaceVersion`) och finns kvar efter en omstart och efter en rollback.
+- **Raden i appen** jämför versionen som kör med den som den här datorn har läst, och säger det: "Built from the current files", "the files are at N now, redeploy to update" eller
+  "this computer has read up to N". Den varnar också för ändringar på den här datorn som inte är i arbetsrummet än (en deploy tar inte med dem) och för filer som ändrats på båda sidor
+  (en deploy använder arbetsrummets version). **Begränsning:** antalet osända ändringar kommer från synkmotorn och räknas först vid dess nästa varv, så en ändring som gjordes för några sekunder
+  sedan syns inte än. Det går inte att deploya "tyst" en annan version: versionen står alltid i loggen.
+
+**Inte verifierat:** att en riktig worker läser Storage med sin token (policyn är provad som rollen i PostgreSQL, inte genom Supabase Storage-API:t), att Open Files och en deploy visar samma
+filer hos två riktiga användare, och allt som kräver en server.
+
+## 13. Det som återstår, och varför
 
 | Del | Läge |
 |---|---|

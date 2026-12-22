@@ -23,6 +23,8 @@ const TEAM = "50000000-0000-4000-8000-000000000001";
 const S = "50000000-0000-4000-8000-000000000002";
 const HOSTED = `${S}-0123456789abcdef`;
 const MIGRATION = path.resolve("supabase/migrations/20261222110000_dev_hosting_worker.sql");
+const HEARTBEAT = path.resolve("supabase/migrations/20261222150000_hosting_worker_heartbeat.sql");
+const HEARTBEAT_BACK = path.resolve("supabase/deploy/rollback-20261222150000_hosting_worker_heartbeat.sql");
 // The five of the hosting worker, the one that gives it a project's secrets (20261222120000), the one it saves logs with (20261222130000) and the one that opens a Cloud workspace (20261222140000).
 const HOSTING_FUNCTIONS = ["hosting_check", "hosting_claim", "hosting_finish", "hosting_log_put", "hosting_report", "hosting_secrets_for_project", "hosting_workspace_open", "hosting_workspace_ticket"];
 
@@ -161,5 +163,61 @@ describe.skipIf(!enabled)("the Dev hosting worker's role, in PostgreSQL", () => 
     await db.psql(fs.readFileSync(path.resolve("supabase/migrations/20261222120000_hosting_secrets.sql"), "utf8"));
     await db.psql(fs.readFileSync(path.resolve("supabase/migrations/20261222130000_hosting_logs.sql"), "utf8"));
     expect(lastLine(await db.psql("select count(*) from pg_roles where rolname = 'hosting_worker'"))).toBe("1");
+  });
+
+  describe("the heartbeat (20261222150000)", () => {
+    const seen = async (worker = "dev-1") => lastLine(await db.psql(`select coalesce(extract(epoch from (now() - last_seen_at))::int::text, 'never') from private.hosting_workers where id = '${worker}'`));
+    beforeEach(async () => {
+      await db.psql(fs.readFileSync(HEARTBEAT, "utf8"));
+    });
+
+    it("marks a worker as seen when it calls, only that worker, and only for a call made with its own token", async () => {
+      expect(await seen()).toBe("never");
+      await asWorker("select public.hosting_claim('dev-1', 60)");
+      expect(Number(await seen())).toBeLessThan(5);
+      // Direct SQL as the service role is not the worker being alive; another worker's row is not touched.
+      await db.psql(`select public.admin_hosting_worker_register('dev-2', '${W2}', 30); update private.hosting_workers set last_seen_at = null where id = 'dev-1'`);
+      await asService("select public.hosting_claim('dev-1', 60)");
+      expect(await seen()).toBe("never");
+      expect(await seen("dev-2")).toBe("never");
+      await asWorker("select public.hosting_claim('dev-2', 60)", W2, "dev-2");
+      expect(Number(await seen("dev-2"))).toBeLessThan(5);
+      expect(await seen()).toBe("never");
+    });
+
+    it("shows a worker coming back: the time moves again after it was away", async () => {
+      await asWorker("select public.hosting_claim('dev-1', 60)");
+      await db.psql("update private.hosting_workers set last_seen_at = now() - interval '1 hour' where id = 'dev-1'");
+      expect(Number(await seen())).toBeGreaterThan(3000);
+      await asWorker("select public.hosting_claim('dev-1', 60)");
+      expect(Number(await seen())).toBeLessThan(5);
+    });
+
+    it("does not make a revoked or expired worker look alive, and still refuses it", async () => {
+      await db.psql("select public.admin_hosting_worker_revoke('dev-1', 'test')");
+      expect(await fails(asWorker("select public.hosting_claim('dev-1', 60)"))).toMatch(/worker_not_allowed/);
+      expect(await seen()).toBe("never");
+    });
+
+    it("can be taken out again, and put back, without changing who may do what", async () => {
+      await db.psql(fs.readFileSync(HEARTBEAT_BACK, "utf8"));
+      await asWorker("select public.hosting_claim('dev-1', 60)");
+      expect(await seen()).toBe("never");
+      expect(await fails(asWorker("select public.hosting_claim('dev-2', 60)"))).toMatch(/worker_not_allowed/);
+      await db.psql(fs.readFileSync(HEARTBEAT, "utf8"));
+      expect(await fails(asWorker("select public.hosting_claim('dev-2', 60)"))).toMatch(/worker_not_allowed/);
+    });
+
+    it("leaves a check that is not Dev's own alone", async () => {
+      await db.psql("create or replace function private.cloud_worker_check(p_worker text) returns void language plpgsql stable security definer set search_path = '' as $$ begin null; end $$");
+      const before = lastLine(await db.psql("select md5(pg_get_functiondef('private.cloud_worker_check(text)'::regprocedure))"));
+      await db.psql(fs.readFileSync(HEARTBEAT, "utf8"));
+      expect(lastLine(await db.psql("select md5(pg_get_functiondef('private.cloud_worker_check(text)'::regprocedure))"))).toBe(before);
+      await db.psql(fs.readFileSync(HEARTBEAT_BACK, "utf8"));
+      expect(lastLine(await db.psql("select md5(pg_get_functiondef('private.cloud_worker_check(text)'::regprocedure))"))).toBe(before);
+      // Put Dev's own back for what runs after.
+      await db.psql("drop function private.cloud_worker_check(text)");
+      await db.psql(fs.readFileSync(MIGRATION, "utf8"));
+    });
   });
 });
