@@ -8,6 +8,9 @@ export const TARGETS = [
   // The web app sends a signed-out visitor to sign in: a redirect is healthy.
   { name: "Web app", url: "https://app.orqestra.se/", expect: { status: [200, 301, 302, 303, 307, 308] } },
   { name: "Live server (dev)", url: "https://201-79-3-175.sslip.io/healthz", expect: { status: [200], json: { ok: true, environment: "dev" } } },
+  // Staging is behind Cloudflare Access: a visitor without a sign-in must be sent to the Access login. That shows
+  // Cloudflare answers and, as important, that staging is still not open to everyone. Its own server is not reached.
+  { name: "Staging (protected)", url: "https://staging.orqestra.se/", expect: { status: [302, 303], location: /^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com\// } },
   { name: "Live server (commercial)", url: "https://commercial.201-79-3-175.sslip.io/healthz", expect: { status: [200], json: { ok: true, environment: "commercial" } } },
 ];
 
@@ -21,7 +24,7 @@ export async function checkTarget(target, { fetchImpl = fetch, attempts = 2, tim
       const res = await fetchImpl(target.url, { redirect: "manual", signal: AbortSignal.timeout(timeoutMs), headers: { "user-agent": "orqestra-uptime-check" } });
       const body = await res.text();
       const ms = Date.now() - started;
-      problem = verdict(target.expect, res.status, body);
+      problem = verdict(target.expect, res.status, body, res.headers.get("location") || "");
       if (!problem) return { name: target.name, url: target.url, ok: true, status: res.status, ms, problem: "" };
     } catch (error) {
       problem = error?.name === "TimeoutError" ? `no answer within ${timeoutMs / 1000} s` : `request failed (${error?.cause?.code ?? error?.name ?? "error"})`;
@@ -30,8 +33,9 @@ export async function checkTarget(target, { fetchImpl = fetch, attempts = 2, tim
   return { name: target.name, url: target.url, ok: false, status: null, ms: null, problem };
 }
 
-export function verdict(expect, status, body) {
-  if (!expect.status.includes(status)) return `HTTP ${status}`;
+export function verdict(expect, status, body, location = "") {
+  if (!expect.status.includes(status)) return expect.location ? `HTTP ${status}: not sent to the sign-in page, so it may be open to everyone` : `HTTP ${status}`;
+  if (expect.location && !expect.location.test(location)) return `sent to ${location.split("?")[0] || "nowhere"} instead of the sign-in page`;
   if (expect.text && !body.includes(expect.text)) return `the page does not contain "${expect.text}"`;
   if (expect.json) {
     let data;
