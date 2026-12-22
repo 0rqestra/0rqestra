@@ -1,13 +1,13 @@
 # Driftsättning via GitHub Actions
 
 Målet är att Philip så sällan som möjligt ska behöva använda PowerShell och SSH för hand. Status 18 dec 2026: engångssteget
-är gjort på båda servrarna via DigitalOceans konsol ([demo-installation.md](demo-installation.md), "Konsolvägen").
+är gjort på båda servrarna via DigitalOceans konsol ([demo-installation.md](https://github.com/SEASTICK/0rqestra-ops/blob/main/docs/demo-installation.md), "Konsolvägen").
 - **Webben:** staging driftsätts automatiskt vid push till main. Den första lyckade körningen är
   [50290483046](https://github.com/SEASTICK/0rqestra/actions/runs/50290483046). Produktion har inte driftsatts via Actions än.
 - **`billing`:** driftsatt via `supabase-functions.yml`.
 - **Workern:** har sin nyckel, men ingen driftsättning har körts. Den väntar på `worker.env`.
 
-Aktuellt läge finns i [driftsattning-logg.md](driftsattning-logg.md).
+Aktuellt läge finns i [driftsattning-logg.md](https://github.com/SEASTICK/0rqestra-ops/blob/main/docs/driftsattning-logg.md).
 
 ## Vad som går automatiskt efter engångssteget
 
@@ -42,7 +42,7 @@ Skriptet stoppar innan någon nyckel skapas eller någon server rörs om:
 - en produktionsmiljö saknar granskare;
 - en driftsättningshemlighet ligger på repo-nivå, där alla grenar kan läsa den.
 
-Det är provat med `tools/deploy/bootstrap-ci.test.mjs` (11/11). `bash tools/deploy/bootstrap-ci.sh --github` gör bara GitHub-delen. Utan SSH används `--console` och `--known-hosts`, se [demo-installation.md](demo-installation.md), "Konsolvägen".
+Det är provat med `tools/deploy/bootstrap-ci.test.mjs` (11/11). `bash tools/deploy/bootstrap-ci.sh --github` gör bara GitHub-delen. Utan SSH används `--console` och `--known-hosts`, se [demo-installation.md](https://github.com/SEASTICK/0rqestra-ops/blob/main/docs/demo-installation.md), "Konsolvägen".
 Inget visas på skärmen eller i chatten. En lokal Claude Code kan köra skriptet åt Philip.
 
 Skriptet sätter Philip som obligatorisk granskare för `web-production`, `worker-production` och `supabase-commercial`.
@@ -95,7 +95,7 @@ de sex migreringarna, eftersom de använder tabellerna som migreringarna skapar.
 
 | Vad | Varför det inte automatiseras nu | Förslag |
 |---|---|---|
-| Webbens första installation (`install.sh`, `domain.sh`) | Installationen frågar efter betans lösenord och den publika nyckeln, och domänen behöver origin-certifikatet. Båda görs en gång | En gång enligt [demo-installation.md](demo-installation.md), steg 2. Därefter sköter `web-deploy.yml` uppdateringarna |
+| Webbens första installation (`install.sh`, `domain.sh`) | Installationen frågar efter betans lösenord och den publika nyckeln, och domänen behöver origin-certifikatet. Båda görs en gång | En gång enligt [demo-installation.md](https://github.com/SEASTICK/0rqestra-ops/blob/main/docs/demo-installation.md), steg 2. Därefter sköter `web-deploy.yml` uppdateringarna |
 | `worker.env` och origin-certifikatet för förhandsvisningar | Innehåller workerns lösenord och förhandsvisningsnyckeln. Hemligheter skrivs bara direkt på servern | En gång, efter godkänd migrering |
 | De sex migreringarna i Commercial | Kräver Philips godkännande. Automatisering skulle kräva databaslösenordet i GitHub | Behålls manuellt (SQL-redigeraren, med förkontroll och provad återställning). Kan automatiseras senare med en miljö som kräver granskare |
 | Function secrets (Stripe, förhandsvisning) | Hemligheter skrivs bara av Philip | Philip lägger in dem i Dashboard (Edge Functions → Secrets). Det är redan gjort för Stripe |

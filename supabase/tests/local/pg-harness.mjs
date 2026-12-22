@@ -38,7 +38,7 @@ const TEAMS = { t1: "20000000-0000-4000-8000-000000000001", t2: "20000000-0000-4
 
 // The migrations in the order a database got them. "commercial": Commercial got the traffic guard
 // (20261217100000) right after 20261208220000, before the six migrations that are still waiting for approval
-// (docs/driftsattning-logg.md). Anything else: filename order, as a new database gets them.
+// (0rqestra-ops/docs/driftsattning-logg.md). Anything else: filename order, as a new database gets them.
 export function migrationOrder(order) {
   const files = fs.readdirSync(path.join(root, "supabase/migrations")).filter((f) => f.endsWith(".sql")).sort();
   if (order !== "commercial") return files;
