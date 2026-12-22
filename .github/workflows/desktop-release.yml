@@ -119,11 +119,9 @@ jobs:
         env:
           UPDATE_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_SIGNING_PRIVATE_KEY }}
           UPDATE_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.UPDATE_SIGNING_PRIVATE_KEY_PASSWORD }}
-          RELEASES_DEPLOY_KEY: ${{ secrets.RELEASES_DEPLOY_KEY }}
           RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
           set -euo pipefail
-          test -n "$RELEASES_DEPLOY_KEY" || { echo "Repository secret RELEASES_DEPLOY_KEY is missing." >&2; exit 1; }
           test -n "$RELEASES_TOKEN" || { echo "Repository secret RELEASES_TOKEN is missing (a fine-grained token for $RELEASES_REPO with Contents: read and write). See docs/release.md." >&2; exit 1; }
           node tools/releasing/sign-update.mjs --check
 
@@ -264,7 +262,6 @@ jobs:
       matrix:
         channel: ${{ fromJSON(needs.version.outputs.channels) }}
     env:
-      RELEASES_DEPLOY_KEY: ${{ secrets.RELEASES_DEPLOY_KEY }}
       RELEASE_VERSION: ${{ needs.version.outputs.version }}
       RELEASE_TAG: ${{ needs.version.outputs.tag }}
       CHANNEL: ${{ matrix.channel }}
@@ -411,17 +408,17 @@ jobs:
             $ok || { echo "Update file did not return HTTP 200: $url" >&2; exit 1; }
           done < "$RUNNER_TEMP/updater-urls.txt"
       # 3. Last: the small files that the installed apps and the download page read.
-      - name: Require the deploy key for the update site
-        run: test -n "$RELEASES_DEPLOY_KEY" || { echo "Repository secret RELEASES_DEPLOY_KEY is missing." >&2; exit 1; }
       - name: Publish latest.json and the download page to GitHub Pages
+        env:
+          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
           set -euo pipefail
-          key_path="$RUNNER_TEMP/releases_deploy_key"
-          printf '%s\n' "$RELEASES_DEPLOY_KEY" > "$key_path"
-          chmod 600 "$key_path"
-          export GIT_SSH_COMMAND="ssh -i $key_path -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          # The same token that created the release. It goes in a header, never in the URL or the clone's config.
+          basic="$(printf 'x-access-token:%s' "$RELEASES_TOKEN" | base64 -w0)"
+          echo "::add-mask::$basic"
+          auth="AUTHORIZATION: basic $basic"
           site="$RUNNER_TEMP/updates-site"
-          git clone --quiet --depth 1 --branch gh-pages "git@github.com:${RELEASES_REPO}.git" "$site"
+          git -c http.extraheader="$auth" clone --quiet --depth 1 --branch gh-pages "https://github.com/${RELEASES_REPO}.git" "$site"
           destination="$site"
           if [ "$CHANNEL" != "stable" ]; then destination="$site/$CHANNEL"; fi
           mkdir -p "$destination"
@@ -437,5 +434,4 @@ jobs:
           cp latest.json downloads.html "$destination/"
           git -C "$site" add -A
           git -C "$site" -c user.name="0rqestra-ci" -c user.email="ci@0rqestra.invalid" commit --quiet -m "0rqestra $RELEASE_VERSION ($CHANNEL)"
-          git -C "$site" push --quiet origin HEAD:gh-pages
-          rm -f "$key_path"
+          git -C "$site" -c http.extraheader="$auth" push --quiet origin HEAD:gh-pages
