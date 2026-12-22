@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -90,6 +91,20 @@ describe("previews on their own origins", () => {
     expect((await get(host, "/index.html", cookie)).status).toBe(200);
     // Their cookie with someone else's name on it is nothing.
     expect((await get(host, "/index.html", cookie.replace(OTHER, OWNER))).status).toBe(403);
+  });
+
+  it("still takes the older grant (expires.mac), as the owner's only, so the worker can be deployed before the function that signs the new one", async () => {
+    const t = server.link({ kind: "files", root }, 60 * 60_000, OWNER);
+    const host = `${t}.${DOMAIN}`;
+    const legacy = (user: string, expires: number) => `${expires}.${createHmac("sha256", SECRET).update(`grant|${t}|${user}|${expires}`).digest("hex")}`;
+    const enter = await get(host, `/__orq/enter?g=${legacy(OWNER, now + 60_000)}`);
+    expect(enter.status).toBe(303);
+    expect((await get(host, "/index.html", String(enter.headers["set-cookie"]).split(";")[0])).status).toBe(200);
+    // An older grant made for someone else, a changed one, one that ran out or one from another key is nothing.
+    expect((await get(host, `/__orq/enter?g=${legacy(OTHER, now + 60_000)}`)).status).toBe(403);
+    expect((await get(host, `/__orq/enter?g=${now + 60_000}.${"0".repeat(64)}`)).status).toBe(403);
+    expect((await get(host, `/__orq/enter?g=${legacy(OWNER, now - 1)}`)).status).toBe(403);
+    expect((await get(host, `/__orq/enter?g=${legacy(OWNER, now + 3_600_000)}`)).status).toBe(403);
   });
 
   it("stops letting a cookie in when it runs out", async () => {

@@ -199,7 +199,10 @@ export class PreviewServer {
       if (rest === "/__orq/enter") {
         // The owner's grant becomes a cookie for this origin only; then on to the page.
         const g = url.searchParams.get("g") ?? "";
-        const [exp, who, mac] = g.split(".");
+        // The older grant has no name in it (expires.mac) and is the owner's, as it always was; the newer one is expires.user.mac. Both are
+        // accepted, so the worker can be deployed before the backend function that signs the newer one.
+        const parts = g.split(".");
+        const [exp, who, mac] = parts.length === 2 ? [parts[0], link.owner ?? "", parts[1]] : parts;
         const expires = Number(exp);
         const next = url.searchParams.get("next") ?? "/";
         if (!who || !USER.test(who) || !mac || !Number.isFinite(expires) || expires < this.now() || expires > this.now() + 10 * 60_000 ||
