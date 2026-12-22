@@ -1,10 +1,7 @@
 // The scheduled voice recovery under a real pg_cron, local only. Needs a PostgreSQL started with
 // shared_preload_libraries='pg_cron' and cron.database_name equal to ORQESTRA_PG_CRON_DB (the database this
 // test creates and drops). Runs for about three minutes because pg_cron fires once a minute.
-import fs from "node:fs";
-import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDatabase, pgConfigured, psqlRunner, USERS } from "../../tests/local/pg-harness.mjs";
 import { configFrom } from "./core.ts";
@@ -30,9 +27,8 @@ describe.skipIf(!cronDb || !pgConfigured())("voice recovery scheduled by a real 
   const dropForced = () => psqlRunner("postgres")(`drop database if exists ${cronDb} with (force)`);
   beforeAll(async () => {
     await dropForced();
-    db = await createDatabase(cronDb!);
-    await db.psql("create extension if not exists pg_cron");
-    await db.psql(fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../proposed/20261220210000_voice_request_idempotency.sql"), "utf8"));
+    // pg_cron is turned on before the voice migration, as in Commercial, so the migration schedules the recovery job itself.
+    db = await createDatabase(cronDb!, async (file, psql) => { if (file.startsWith("20261222210000_")) await psql("create extension if not exists pg_cron"); });
     await db.psql("update public.gateway_limits set monthly_cap_micros=1000000000,free_cap_micros=1000000000; update public.billing_plans set requests_per_minute=1000,max_open_requests=20 where id='free'");
   }, 120_000);
   afterAll(async () => {

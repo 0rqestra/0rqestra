@@ -1,8 +1,5 @@
-import fs from "node:fs";
-import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDatabase, pgConfigured, psqlRunner, USERS } from "../../tests/local/pg-harness.mjs";
 import { configFrom } from "./core.ts";
@@ -33,7 +30,7 @@ describe.skipIf(!container && !pgConfigured())("durable voice requests, real loc
   let db: Awaited<ReturnType<typeof createDatabase>>;
   beforeAll(async () => {
     db = await createDatabase(`orq_voice_idempotency_${process.pid}`, undefined, runner);
-    await db.psql(fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../proposed/20261220210000_voice_request_idempotency.sql"), "utf8"));
+    // The voice migration (20261222210000) is one of the migrations createDatabase applies.
     await db.psql("update public.gateway_limits set monthly_cap_micros=1000000000,free_cap_micros=1000000000; update public.billing_plans set requests_per_minute=1000,max_open_requests=20 where id='free'");
   }, 120_000);
   afterAll(async () => { await db?.drop(); });
