@@ -50,12 +50,13 @@ export type Route =
   | { project: string; kind: "container"; upstream: { host: string; port: number } }
   | { project: string; kind: "files"; root: string };
 
-// host -> where the gateway sends the request. Only projects that are running get a route.
+// host -> where the gateway sends the request. Only projects that are running, being updated, or starting again after a crash get a route.
 export function routeTable(statuses: HostStatus[], cfg: UrlConfig): Map<string, Route> {
   const out = new Map<string, Route>();
   for (const s of statuses) {
     const c = s.current;
-    if (!c || (s.state !== "running" && s.state !== "updating")) continue;
+    // A project that stopped on its own and waits to start again keeps its address: a visitor is told it is not answering, not that nothing is here.
+    if (!c || (s.state !== "running" && s.state !== "updating" && s.state !== "starting")) continue;
     const host = hostFor(s.project, cfg);
     if (c.kind === "container" && c.address) out.set(host, { project: s.project, kind: "container", upstream: { host: c.address, port: c.port } });
     else if (c.kind === "files" && c.root) out.set(host, { project: s.project, kind: "files", root: c.root });
