@@ -39,6 +39,8 @@ const sqlAs = async (role: string, claims: Record<string, unknown>, sql: string)
 const execAs = (claims: Record<string, unknown>, stmt: string) =>
   db.psql(`begin; set local role cloud_worker; select set_config('request.jwt.claims', ${lit(JSON.stringify(claims))}, true) is null; ${stmt}; commit;`);
 const person = (user: string) => as("authenticated", { role: "authenticated", sub: user });
+// Admin functions also need the second-factor level (aal2) in the token (private.require_admin()).
+const admin = (user: string) => as("authenticated", { role: "authenticated", sub: user, aal: "aal2" });
 const service = as("service_role", { role: "service_role" });
 // A worker's session token as Supabase Auth makes it with the access token hook: the worker's own auth user (sub),
 // the role cloud_worker and the worker's id.
@@ -59,7 +61,7 @@ const workerUser = async (): Promise<string> => {
   await db.psql(`insert into auth.users (id, email) values ('${id}', '${id}@workers.test')`);
   return id;
 };
-const register = (id: string, user: string, days = 30) => person(ADMIN)("admin_cloud_worker_register", id, `${user}@workers.test`, days);
+const register = (id: string, user: string, days = 30) => admin(ADMIN)("admin_cloud_worker_register", id, `${user}@workers.test`, days);
 const hook = async (user: string, claims: Record<string, unknown> = { role: "authenticated", sub: user, aud: "authenticated" }) =>
   JSON.parse(await one(`select public.cloud_access_token_hook(${lit(JSON.stringify({ user_id: user, claims, authentication_method: "password" }))}::jsonb)::text`)) as Record<string, unknown>;
 
@@ -150,7 +152,7 @@ describe.skipIf(!enabled)("Cloud Production in PostgreSQL", () => {
     await worker("w1", j1)("cloud_run_finish", runA, "w1", "done", "ok", {});
     expect(await seen("w1", j1)).toBe("");
     // A revoked worker reaches nothing.
-    await person(ADMIN)("admin_cloud_worker_revoke", "w2", "test");
+    await admin(ADMIN)("admin_cloud_worker_revoke", "w2", "test");
     expect(await fails(seen("w2", j2))).toMatch(/worker_not_allowed/);
   });
 
@@ -164,8 +166,8 @@ describe.skipIf(!enabled)("Cloud Production in PostgreSQL", () => {
     expect(await service("gateway_run_token", token)).not.toBeNull();
 
     expect(await fails(person(A)("admin_cloud_kill", "costs"))).toMatch(/not_admin/);
-    expect(await fails(person(ADMIN)("admin_cloud_kill", " "))).toMatch(/reason_needed/);
-    expect(await person(ADMIN)("admin_cloud_kill", "Unexpected costs")).toEqual({ cancelled: 1, stopping: 1 });
+    expect(await fails(admin(ADMIN)("admin_cloud_kill", " "))).toMatch(/reason_needed/);
+    expect(await admin(ADMIN)("admin_cloud_kill", "Unexpected costs")).toEqual({ cancelled: 1, stopping: 1 });
     // AI: refused at once. The container: told to stop at its next heartbeat. Nothing new is taken or started.
     expect(await service("gateway_run_token", token)).toBeNull();
     expect(await worker("w1", j)("cloud_run_heartbeat", running, "w1", 120)).toEqual({ stop: true });
@@ -174,10 +176,10 @@ describe.skipIf(!enabled)("Cloud Production in PostgreSQL", () => {
     expect(await fails(start(A))).toMatch(/cloud_off/);
     await db.psql(`update public.cloud_runs set status = 'queued', finished_at = null where id = '${queued}'`);
     expect(await worker("w1", j)("cloud_run_claim", "w1", 120)).toBeNull();
-    expect(await person(ADMIN)<{ enabled: boolean; stopped_reason: string; workers: { id: string; runs: number }[] }>("admin_cloud_status"))
+    expect(await admin(ADMIN)<{ enabled: boolean; stopped_reason: string; workers: { id: string; runs: number }[] }>("admin_cloud_status"))
       .toMatchObject({ enabled: false, stopped_reason: "Unexpected costs", workers: [{ id: "w1", runs: 1 }] });
 
-    await person(ADMIN)("admin_cloud_resume");
+    await admin(ADMIN)("admin_cloud_resume");
     expect(await worker("w1", j)<{ id: string }>("cloud_run_claim", "w1", 120)).toMatchObject({ id: queued });
   });
 
@@ -203,7 +205,7 @@ describe.skipIf(!enabled)("Cloud Production in PostgreSQL", () => {
     await worker("w1", j)("cloud_run_claim", "w1", 120);
     const token = await worker("w1", j)<string>("cloud_run_token", run, "w1", 600);
     expect(await fails(person(A)("admin_cloud_worker_revoke", "w1", "x"))).toMatch(/not_admin/);
-    expect(await person(ADMIN)("admin_cloud_worker_revoke", "w1", "Machine may be compromised")).toEqual({ worker: "w1", runs_failed: 1 });
+    expect(await admin(ADMIN)("admin_cloud_worker_revoke", "w1", "Machine may be compromised")).toEqual({ worker: "w1", runs_failed: 1 });
     expect(await service("gateway_run_token", token)).toBeNull();
     expect(await one(`select status || ' ' || coalesce(worker, '-') from public.cloud_runs where id = '${run}'`)).toBe("failed -");
     expect(await fails(worker("w1", j)("cloud_run_claim", "w1", 120))).toMatch(/worker_not_allowed/);
@@ -226,7 +228,7 @@ describe.skipIf(!enabled)("Cloud Production in PostgreSQL", () => {
     expect(c).toMatchObject({ role: "cloud_worker", worker_id: "w1", sub: w, aud: "authenticated" });
     expect(Number(c.worker_until)).toBeGreaterThan(Date.now() / 1000 + 29 * 86_400);
     // Revoked or run out: anon, which reaches nothing of the worker's.
-    await person(ADMIN)("admin_cloud_worker_revoke", "w1", "test");
+    await admin(ADMIN)("admin_cloud_worker_revoke", "w1", "test");
     expect(await hook(w)).toMatchObject({ claims: { role: "anon" } });
     await register("w1", w, 30);
     await db.psql(`update private.cloud_workers set expires_at = now() - interval '1 second' where id = 'w1'`);
@@ -238,16 +240,16 @@ describe.skipIf(!enabled)("Cloud Production in PostgreSQL", () => {
 
   it("a worker is never a person's account, and revoking it ends its sessions", async () => {
     // An admin, a person with credits, an unknown address and an account that already is another worker are refused.
-    expect(await fails(person(ADMIN)("admin_cloud_worker_register", "w1", await one(`select email from auth.users where id = '${ADMIN}'`), 30))).toMatch(/not_a_worker_account/);
-    expect(await fails(person(ADMIN)("admin_cloud_worker_register", "w1", await one(`select email from auth.users where id = '${A}'`), 30))).toMatch(/not_a_worker_account/);
-    expect(await fails(person(ADMIN)("admin_cloud_worker_register", "w1", "nobody@workers.test", 30))).toMatch(/unknown_user/);
+    expect(await fails(admin(ADMIN)("admin_cloud_worker_register", "w1", await one(`select email from auth.users where id = '${ADMIN}'`), 30))).toMatch(/not_a_worker_account/);
+    expect(await fails(admin(ADMIN)("admin_cloud_worker_register", "w1", await one(`select email from auth.users where id = '${A}'`), 30))).toMatch(/not_a_worker_account/);
+    expect(await fails(admin(ADMIN)("admin_cloud_worker_register", "w1", "nobody@workers.test", 30))).toMatch(/unknown_user/);
     const w = await workerUser();
     await register("w1", w);
     expect(await fails(register("w2", w))).toMatch(/user_is_another_worker/);
     // Sessions (and with them the refresh tokens) are deleted, so the worker cannot renew its token.
     await db.psql(`create table if not exists auth.sessions (id uuid primary key, user_id uuid not null);
       insert into auth.sessions values ('${randomUUID()}', '${w}'), ('${randomUUID()}', '${A}');`);
-    await person(ADMIN)("admin_cloud_worker_revoke", "w1", "test");
+    await admin(ADMIN)("admin_cloud_worker_revoke", "w1", "test");
     expect(await one(`select count(*) from auth.sessions where user_id = '${w}'`)).toBe("0");
     expect(await one(`select count(*) from auth.sessions where user_id = '${A}'`)).toBe("1");
     await db.psql(`drop table auth.sessions`);

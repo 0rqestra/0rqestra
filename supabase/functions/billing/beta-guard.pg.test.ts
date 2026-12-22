@@ -44,6 +44,13 @@ const newUser = async (email: string, confirmed = true) => {
 };
 const asUser = (user: string | null, sql: string) =>
   db.psql(`begin; set local role ${user ? "authenticated" : "anon"}; select set_config('request.jwt.claim.sub', '${user ?? ""}', true); ${sql}; commit;`);
+// An admin's rpc: private.require_admin() also wants the second-factor level (aal2) in the token.
+const adminRpc = (user: string) => async (fn: string, args: Record<string, unknown>) => {
+  const named = Object.entries(args).map(([k, v]) => `${k} => ${q(v)}`).join(", ");
+  const claims = JSON.stringify({ role: "authenticated", sub: user, aal: "aal2" });
+  const out = await db.psql(`begin; set local role authenticated; select set_config('request.jwt.claims', ${q(claims)}, true); select set_config('request.jwt.claim.sub', '${user}', true); select (public.${fn}(${named}))::text; commit;`);
+  return JSON.parse(out.split(/\r?\n/).filter(Boolean).pop() ?? "null");
+};
 const lastLine = (out: string) => out.split(/\r?\n/).filter(Boolean).pop() ?? "";
 
 describe.skipIf(!enabled)("beta protections in PostgreSQL", () => {
@@ -144,7 +151,7 @@ describe.skipIf(!enabled)("beta protections in PostgreSQL", () => {
       expect(await one("select count(*) from public.billing_subscriptions")).toBe("1");
       // Once a tester, the next event gives the plan.
       await db.psql(`insert into private.admins (user_id) values ('${B}')`);
-      await h.rpcAs(db.psql, B)("admin_set_tester", { p_user: A, p_on: true });
+      await adminRpc(B)("admin_set_tester", { p_user: A, p_on: true });
       await server("billing_sync_subscription", A, sub());
       expect(await plan(A)).toBe("pro");
       expect(await one("select action from private.admin_log")).toBe("set_tester");
@@ -223,7 +230,7 @@ describe.skipIf(!enabled)("beta protections in PostgreSQL", () => {
       await server("billing_invoice_paid", A, "in_2", "pro", now() - 60);
       expect(await balance(A)).toBe(20 * USD);
       await db.psql(`insert into private.admins (user_id) values ('${B}')`);
-      const o = (await h.rpcAs(db.psql, B)("admin_overview", { p_days: 30 })) as { alerts: { two_active_subscriptions: string[] } };
+      const o = (await adminRpc(B)("admin_overview", { p_days: 30 })) as { alerts: { two_active_subscriptions: string[] } };
       expect(o.alerts.two_active_subscriptions).toEqual([A]);
     });
 
@@ -246,17 +253,17 @@ describe.skipIf(!enabled)("beta protections in PostgreSQL", () => {
       expect(await server("billing_record_payment", A, { id: "in_1", kind: "invoice", amount_cents: 2000, currency: "usd", mode: "test", plan: "pro", paid_at: now() })).toBe(false);
       await server("billing_record_payment", A, { id: "refund:ch_1:500", kind: "refund", amount_cents: -500, currency: "usd", mode: "test", plan: "pro", paid_at: now() });
       await db.psql(`insert into public.ai_usage (user_id, provider, model, provider_cost_micros, charged_micros, outcome) values ('${A}', 'anthropic', 'claude-test', 3000000, 4500000, 'ok')`);
-      const o = (await h.rpcAs(db.psql, B)("admin_overview", { p_days: 7 })) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+      const o = (await adminRpc(B)("admin_overview", { p_days: 7 })) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
       expect(o.revenue.by_currency.usd).toEqual({ paid_cents: 2000, refunded_cents: -500, net_cents: 1500 });
       expect(o.ai).toMatchObject({ provider_cost_micros: 3 * USD, charged_micros: 4.5 * USD, requests: 1 });
       expect(o.margin).toMatchObject({ revenue_usd_cents: 1500, ai_cost_usd_cents: 300, margin_usd_cents: 1200, margin_percent: 80 });
       expect(o.subscriptions.mrr_cents).toEqual({ usd: 2000 });
       expect(o.daily).toHaveLength(7);
       expect(o.per_plan.find((p: { plan: string }) => p.plan === "pro")).toMatchObject({ users: 1, revenue_cents: 1500, ai_cost_micros: 3 * USD, margin_usd_cents: 1200 });
-      const list = (await h.rpcAs(db.psql, B)("admin_users", { p_search: "edwin", p_limit: 10, p_offset: 0 })) as Record<string, unknown>[];
+      const list = (await adminRpc(B)("admin_users", { p_search: "edwin", p_limit: 10, p_offset: 0 })) as Record<string, unknown>[];
       expect(list).toHaveLength(1);
       expect(list[0]).toMatchObject({ id: A, plan: "pro", tester: true, subscription: "active", paid_cents: 1500, ai_cost_30d_micros: 3 * USD });
-      const one_ = (await h.rpcAs(db.psql, B)("admin_user", { p_user: A })) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+      const one_ = (await adminRpc(B)("admin_user", { p_user: A })) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
       expect(one_.payments).toHaveLength(2);
       expect(one_.usage[0]).toMatchObject({ model: "claude-test", requests: 1 });
     });
@@ -265,9 +272,9 @@ describe.skipIf(!enabled)("beta protections in PostgreSQL", () => {
       await db.psql(`insert into private.admins (user_id) values ('${B}')`);
       const u = await newUser("abuser@beta.test");
       await billing(u);
-      expect(await h.rpcAs(db.psql, B)("admin_hold_free", { p_user: u, p_hold: true })).toEqual({ free_hold: "admin", balance_micros: 0 });
+      expect(await adminRpc(B)("admin_hold_free", { p_user: u, p_hold: true })).toEqual({ free_hold: "admin", balance_micros: 0 });
       expect(await billing(u)).toMatchObject({ balance_micros: 0, free_hold: "admin" });
-      expect(await h.rpcAs(db.psql, B)("admin_hold_free", { p_user: u, p_hold: false })).toEqual({ free_hold: null, balance_micros: 1 * USD });
+      expect(await adminRpc(B)("admin_hold_free", { p_user: u, p_hold: false })).toEqual({ free_hold: null, balance_micros: 1 * USD });
       expect(await billing(u)).toMatchObject({ balance_micros: 1 * USD, free_hold: null });
     });
   });
