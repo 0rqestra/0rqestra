@@ -19,6 +19,11 @@ export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = t
   const [working, setWorking] = useState(false);
   const [share, setShare] = useState(false);
   const [showLog, setShowLog] = useState(false);
+  // Secrets: the names are listed, a value is typed here once and cleared at once; nothing here ever holds a value that was saved.
+  const [secretsOpen, setSecretsOpen] = useState(false);
+  const [secretNames, setSecretNames] = useState([]);
+  const [secretName, setSecretName] = useState('');
+  const [secretValue, setSecretValue] = useState('');
   const [minutes, setMinutes] = useState(1440);
   const [where, setWhere] = useState(() => (typeof localStorage !== 'undefined' && localStorage.getItem(where_key(projectId))) === 'local' ? 'local' : 'remote');
   const latest = useRef(null);
@@ -89,6 +94,22 @@ export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = t
     if (await askConfirm('Go back to the previous version?\n\nThe current version stops serving when the earlier one answers.', { confirm: 'Go back' })) await run('rollback', 'Going back to the previous version.');
   };
 
+  const loadSecrets = async () => { try { setSecretNames(await api.secrets(projectId, shared)); setError(''); } catch (e) { setError(message(e)); } };
+  const toggleSecrets = () => { const next = !secretsOpen; setSecretsOpen(next); if (next) void loadSecrets(); else { setSecretValue(''); } };
+  const saveSecret = async (event) => {
+    event.preventDefault();
+    const name = secretName.trim();
+    const value = secretValue;
+    setSecretValue('');
+    if (!name || !value) return;
+    setWorking(true);
+    try { await api.setSecret(projectId, name, value, shared); setSecretName(''); say(`${name} saved. It reaches the project the next time it starts.`); await loadSecrets(); } catch (e) { setError(message(e)); } finally { setWorking(false); }
+  };
+  const removeSecret = async (name) => {
+    if (!(await askConfirm(`Remove ${name}?\n\nThe project stops getting it the next time it starts.`, { confirm: 'Remove', danger: true }))) return;
+    setWorking(true);
+    try { await api.deleteSecret(projectId, name, shared); await loadSecrets(); } catch (e) { setError(message(e)); } finally { setWorking(false); }
+  };
   const lines = hostLogLines(view?.log);
   const waiting = view?.pending && (view.pending.status === 'queued' || view.pending.status === 'running');
   return <div className="hosting-bar" aria-label="Hosting">
@@ -107,6 +128,7 @@ export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = t
         {controls.restart && <button type="button" className="preview-select" disabled={working} onClick={() => run('restart', 'Restarting.')}>Restart</button>}
         {controls.deploy && <button type="button" className="preview-select" disabled={working} title="Put the project's current files on Orqestra's servers" onClick={() => run('deploy', 'Deploy requested.')}>Deploy</button>}
         {controls.rollback && <button type="button" className="preview-select" disabled={working} onClick={rollback}>Previous version</button>}
+        {canEdit && (shared || view?.owned !== false) && <button type="button" className={`preview-select ${secretsOpen ? 'is-active' : ''}`} aria-expanded={secretsOpen} title="Environment variables the project needs and must not keep in its files" onClick={toggleSecrets}>Secrets</button>}
         {controls.share && <button type="button" className={`preview-select ${share ? 'is-active' : ''}`} aria-expanded={share} onClick={() => setShare(!share)}>Share</button>}
         {controls.copyLink && <button type="button" className="icon-button" disabled={working} title="Copy a link anyone can open" aria-label="Copy link" onClick={copyLink}><Icon name="link" size={15} /></button>}
         {controls.open && <button type="button" className="icon-button" disabled={working} title="Open in your browser" aria-label="Open in your browser" onClick={open}><Icon name="globe" size={15} /></button>}
@@ -121,6 +143,16 @@ export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = t
       <label className="hosting-note">Link lasts <select value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>{LINK_TIMES.map(([m, t]) => <option key={m} value={m}>{t}</option>)}</select></label>
       <button type="button" className="preview-select" disabled={working} onClick={copyLink}>Copy link</button>
       <button type="button" className="preview-select" disabled={working} onClick={revoke}>Revoke links</button>
+    </div>}
+    {where === 'remote' && secretsOpen && <div className="hosting-share hosting-secrets">
+      <span className="hosting-note">Stored encrypted. A value is never shown again: save the same name to replace it.</span>
+      {secretNames.map((s) => <span key={s.name} className="hosting-secret"><code>{s.name}</code><button type="button" className="preview-select" disabled={working} aria-label={`Remove ${s.name}`} onClick={() => removeSecret(s.name)}>Remove</button></span>)}
+      {secretNames.length === 0 && <span className="hosting-note">No secrets yet.</span>}
+      <form onSubmit={saveSecret} autoComplete="off">
+        <input aria-label="Secret name" placeholder="NAME_LIKE_THIS" value={secretName} maxLength={64} spellCheck={false} onChange={(e) => setSecretName(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, ''))} />
+        <input aria-label="Secret value" type="password" placeholder="Value" value={secretValue} autoComplete="new-password" spellCheck={false} onChange={(e) => setSecretValue(e.target.value)} />
+        <button type="submit" className="preview-select" disabled={working || !secretName || !secretValue}>Save</button>
+      </form>
     </div>}
     {where === 'remote' && showLog && lines.length > 0 && <pre className="hosting-log">{lines.join('\n')}</pre>}
   </div>;

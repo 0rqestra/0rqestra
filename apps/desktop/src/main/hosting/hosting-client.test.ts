@@ -16,7 +16,7 @@ function setup(rows: Partial<Record<HostingTable, unknown[]>> = {}, over: { user
     rpc(fn, args) {
       calls.push({ fn, args });
       if (over.fail) return Promise.reject(new Error(over.fail));
-      return Promise.resolve(fn === "hosting_request" || fn === "hosting_request_shared" ? RUN : fn === "hosting_revoke_all" ? 3 : fn === "hosting_set_access" ? 2 : "link-id");
+      return Promise.resolve(fn === "hosting_request" || fn === "hosting_request_shared" ? RUN : fn === "hosting_revoke_all" ? 3 : fn === "hosting_set_access" ? 2 : fn === "hosting_secret_set" ? { name: "X", version: 2, scope: "runtime" } : fn === "hosting_secret_delete" ? true : fn === "hosting_secrets_list" ? [{ name: "STRIPE_KEY", version: 3, updated_at: "2026-12-22T10:00:00Z", scope: "runtime", vault_id: "must-not-pass" }, { name: "lower", version: 1 }, "junk"] : "link-id");
     },
     select(table, query) {
       selects.push({ table, query });
@@ -192,4 +192,53 @@ describe("hosted projects in the window", () => {
     await expect(s.hosting.link("padel", 60)).rejects.toThrow(/Sign in/);
     expect(setup().hosting.available()).toBe(true);
   });
+
+  describe("a project's secrets", () => {
+    const VALUE = "sk_live_THE-SECRET-VALUE-1234567890";
+    const NODE = { sharedProjectId: "30000000-0000-4000-8000-000000000002", key: "0123456789abcdef" };
+    const SHARED_PROJECT = `${NODE.sharedProjectId}-${NODE.key}`;
+
+    it("sends a value once, to the database's own function, and answers the name and version, never the value", async () => {
+      const s = setup();
+      const r = await s.hosting.setSecret("padel", "STRIPE_KEY", VALUE);
+      expect(r).toEqual({ name: "STRIPE_KEY", version: 2 });
+      expect(s.calls).toEqual([{ fn: "hosting_secret_set", args: { p_project: "padel", p_name: "STRIPE_KEY", p_value: VALUE, p_shared: null } }]);
+      expect(JSON.stringify(r)).not.toContain("THE-SECRET");
+    });
+
+    it("lists names and versions only, and nothing else the database might have said", async () => {
+      const s = setup();
+      const list = await s.hosting.secrets("padel");
+      expect(list).toEqual([{ name: "STRIPE_KEY", version: 3, updatedAt: "2026-12-22T10:00:00Z" }]);
+      expect(JSON.stringify(list)).not.toMatch(/vault|must-not-pass/);
+    });
+
+    it("refuses a bad name or value before anything is sent", async () => {
+      const s = setup();
+      for (const name of ["lower", "1BAD", "HAS-DASH", "", "A".repeat(65), 5, null]) await expect(s.hosting.setSecret("padel", name, VALUE), String(name)).rejects.toThrow(/name cannot be used/);
+      for (const value of ["", 5, null, "x".repeat(8193), undefined]) await expect(s.hosting.setSecret("padel", "OK_NAME", value), String(value)).rejects.toThrow(/needs a value/);
+      await expect(s.hosting.deleteSecret("padel", "lower")).rejects.toThrow(/name cannot be used/);
+      expect(s.calls).toEqual([]);
+    });
+
+    it("says what went wrong without the value or the database's own words", async () => {
+      for (const fail of ["hosting_secret_bad_name", "hosting_secret_too_many", `boom: ${VALUE} in table hosting_secrets`, "permission denied for table hosting_secrets"]) {
+        const s = setup({}, { fail });
+        const e = await s.hosting.setSecret("padel", "OK_NAME", VALUE).catch((x: Error) => x);
+        expect(String((e as Error).message)).not.toMatch(/THE-SECRET|hosting_secrets|permission denied|boom/);
+      }
+      expect(await setup({}, { fail: "hosting_secret_too_many" }).hosting.setSecret("padel", "OK_NAME", VALUE).catch((x: Error) => x.message)).toMatch(/50 secrets/);
+    });
+
+    it("sets and removes them for a shared app through the shared project, and refuses another app's hosting", async () => {
+      const s = setup();
+      await s.hosting.setSecret(SHARED_PROJECT, "STRIPE_KEY", VALUE, NODE);
+      expect(await s.hosting.deleteSecret(SHARED_PROJECT, "STRIPE_KEY", NODE)).toBe(true);
+      expect(s.calls.map((c) => [c.fn, c.args.p_shared])).toEqual([["hosting_secret_set", NODE.sharedProjectId], ["hosting_secret_delete", NODE.sharedProjectId]]);
+      await expect(s.hosting.setSecret("padel", "STRIPE_KEY", VALUE, NODE)).rejects.toThrow(/does not belong to this app/);
+      await expect(s.hosting.secrets(SHARED_PROJECT, { sharedProjectId: "x", key: NODE.key })).rejects.toThrow(/does not belong/);
+      expect(s.calls).toHaveLength(2);
+    });
+  });
 });
+

@@ -66,8 +66,8 @@ describe("the hosting worker's loop", () => {
   };
   const NODE = { "package.json": JSON.stringify({ scripts: { start: "node server.js" } }), "server.js": "x" };
   const controllerFor = (root = path.join(tmp, "hosting")) => new HostingController({ docker, root, user: "1000:1000", now: () => now, sleep: () => Promise.resolve(), healthAttempts: 2, probe: () => Promise.resolve(true), maxProjects: 3 });
-  const serviceFor = (controller = controllerFor(), more: { stateFile?: string } = {}) =>
-    new HostingService({ controller, backend, source, worker: "w1", workdir: path.join(tmp, "work"), urlOf: (k) => `https://${k.replace(/_/g, "-")}.sites.test/`, ...more });
+  const serviceFor = (controller = controllerFor(), more: { stateFile?: string; backend?: HostingBackend } = {}) =>
+    new HostingService({ controller, backend: more.backend ?? backend, source, worker: "w1", workdir: path.join(tmp, "work"), urlOf: (k) => `https://${k.replace(/_/g, "-")}.sites.test/`, ...more });
 
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "orq-hservice-"));
@@ -269,5 +269,23 @@ describe("the hosting worker's loop", () => {
     expect(seen.map((s) => s.url)).toEqual(["https://db.test/rest/v1/rpc/hosting_claim", "https://db.test/rest/v1/rpc/hosting_finish", "https://db.test/rest/v1/rpc/hosting_report"]);
     expect(seen[0]).toMatchObject({ body: { p_worker: "w1", p_lease_seconds: 60 }, auth: "Bearer tok" });
     expect(seen[2]!.body).toEqual({ p_owner: OWNER_A, p_project: "padel", p_status: { state: "running" }, p_url: "https://x.test/" });
+  });
+
+  it("reads a project's secrets for a project it has served, drops anything that is not a plain name with a text value, and answers none for a key it does not know", async () => {
+    const answer: unknown = { runtime: { OK_KEY: "value-1234", lower: "x", PATH: "/evil", NODE_OPTIONS: "--x", EMPTY: "", NUM: 5, BIG: "x".repeat(8193), "A-B": "y" } };
+    const calls: string[] = [];
+    const backend = new SupabaseHostingBackend({
+      url: "https://db.test/", apiKey: "pub", workerToken: "tok",
+      fetch: ((url: string, init: { body: string }) => {
+        calls.push(`${url.split("/").pop()} ${init.body}`);
+        return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(answer)) });
+      }) as never,
+    });
+    expect(await backend.secrets("w1", OWNER_A, "padel")).toEqual({ OK_KEY: "value-1234" });
+    expect(calls).toEqual([`hosting_secrets_for_project ${JSON.stringify({ p_worker: "w1", p_owner: OWNER_A, p_project: "padel" })}`]);
+    const service = serviceFor(controllerFor(), { backend });
+    const key = service.keyOf(OWNER_A, "padel");
+    expect(await service.secretsFor(key)).toEqual({ OK_KEY: "value-1234" });
+    expect(await service.secretsFor("nobody_000000000000")).toBeNull();
   });
 });

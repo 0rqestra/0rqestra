@@ -1367,6 +1367,9 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .app-kind-picker select{font:inherit;font-size:12px;padding:3px 6px;border-radius:7px;border:1px solid light-dark(#e0e0e0,#444);background:var(--shell-card);color:var(--shell-text)}
 .hosting-bar{display:flex;flex-direction:column;gap:6px;padding:6px 14px;font-size:12px;color:var(--shell-muted);border-bottom:1px solid var(--shell-line);min-width:0}
 .hosting-row,.hosting-share{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.hosting-secrets form{display:flex;gap:6px;flex-wrap:wrap}
+.hosting-secrets input{background:var(--surface-2,transparent);border:1px solid var(--line,#444);border-radius:6px;color:inherit;font:inherit;padding:4px 8px;min-width:0}
+.hosting-secret{display:inline-flex;align-items:center;gap:6px}
 .hosting-row strong{color:var(--shell-text);font-weight:600}
 .hosting-row code{font-size:12px;color:var(--shell-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px}
 .hosting-spacer{flex:1}

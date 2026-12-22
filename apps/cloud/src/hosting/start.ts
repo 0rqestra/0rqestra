@@ -87,7 +87,10 @@ export async function startHosting(o: HostingStartOptions): Promise<{ stop: () =
   // A copy left by a worker that was killed half-way through a deploy is not worth keeping.
   fs.rmSync(workdir, { recursive: true, force: true });
   fs.mkdirSync(workdir, { recursive: true, mode: 0o700 });
+  // The service is made after the controller and the controller asks it for secrets, so it is reached through this.
+  let service: HostingService | null = null;
   const controller = new HostingController({
+    secretsFor: (key) => (service ? service.secretsFor(key) : Promise.resolve(null)),
     docker: o.docker,
     root,
     maxProjects: config.maxProjects,
@@ -98,7 +101,7 @@ export async function startHosting(o: HostingStartOptions): Promise<{ stop: () =
     onEvent: (e) => log(`hosting ${e.project}: ${e.type}${e.version ? ` v${e.version}` : ""}: ${e.detail.replace(/\s+/g, " ").slice(0, 200)}`),
   });
   const backend = new SupabaseHostingBackend(o.auth);
-  const service = new HostingService({
+  service = new HostingService({
     controller,
     backend,
     // A shared project is built from its workspace (the files its members are editing), anything else from the person's own cloud copy.

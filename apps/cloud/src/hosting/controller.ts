@@ -14,7 +14,7 @@ import { folderBytes, openToContainer } from "../run-box";
 import { isHostingPlan, type HostingPlan } from "./detect";
 import { DEFAULT_RESTART, nextRestart, type RestartPolicy } from "./restart-policy";
 import type { Builder, BuildResult } from "./builder";
-import { buildArgs, buildName, clampLimits, containerName, networkArgs, networkName, PROJECT_ID, serveArgs, type BoxInput, type HostLimits } from "./host-box";
+import { secretNameOk, buildArgs, buildName, clampLimits, containerName, networkArgs, networkName, PROJECT_ID, serveArgs, type BoxInput, type HostLimits } from "./host-box";
 
 export type HostState = "not_deployed" | "queued" | "building" | "starting" | "running" | "updating" | "stopped" | "failed";
 
@@ -98,6 +98,8 @@ export interface HostingOptions {
   maxProjects?: number;
   // This worker's id: it labels what it makes, and cleans up only what carries its own label (Dev and Commercial may share one machine).
   worker?: string;
+  // The project's own secrets (name to value), asked for when a version starts. Held in memory only: never written to the state file, a folder or a log.
+  secretsFor?: (project: string) => Promise<Record<string, string> | null>;
   keepVersions?: number;
   // When and how often a project that stops on its own is started again (restart-policy.ts).
   restart?: RestartPolicy;
@@ -127,6 +129,20 @@ function probeHttp(url: string): Promise<boolean> {
 
 export class HostingController {
   private readonly entries = new Map<string, Entry>();
+  // The projects' secrets as last given to a container, by project: in memory only.
+  private readonly secrets = new Map<string, Record<string, string>>();
+
+  // Anything a project printed or an error repeated, with the project's secret values taken out. A value shorter than four characters is
+  // not hidden (it would be everywhere); the database refuses nothing so short that matters, and names are always safe to show.
+  private redact(project: string, text: string): string {
+    const values = Object.values(this.secrets.get(project) ?? {}).filter((v) => v.length >= 4).sort((a, b) => b.length - a.length);
+    let out = text;
+    for (const v of values) out = out.split(v).join("***");
+    return out;
+  }
+  private redactAll(project: string, lines: string[]): string[] {
+    return lines.map((l) => this.redact(project, l));
+  }
   private readonly busy = new Set<string>();
   private readonly user: string;
 
@@ -138,7 +154,7 @@ export class HostingController {
 
   status(project: string): HostStatus {
     const e = this.entries.get(project);
-    return { project, state: e?.state ?? "not_deployed", current: e?.current ?? null, lastError: e?.lastError ?? null, versions: (e?.versions ?? []).map((v) => v.version), buildLog: e?.buildLog ?? [] };
+    return { project, state: e?.state ?? "not_deployed", current: e?.current ?? null, lastError: e?.lastError == null ? null : this.redact(project, e.lastError), versions: (e?.versions ?? []).map((v) => v.version), buildLog: this.redactAll(project, e?.buildLog ?? []) };
   }
 
   async deploy(project: string, source: string, plan: HostingPlan, asked?: Partial<HostLimits>): Promise<HostStatus> {
@@ -276,9 +292,9 @@ export class HostingController {
     const e = this.entries.get(project);
     const n = Math.min(Math.max(1, Math.floor(Number.isFinite(lines) ? lines : 200)), 1_000);
     const v = e?.current ?? (e?.lastGood != null ? { version: e.lastGood, kind: "container" as const } : null);
-    if (!e || !v || v.kind !== "container") return e?.crashLog.slice(-n) ?? [];
+    if (!e || !v || v.kind !== "container") return this.redactAll(project, e?.crashLog.slice(-n) ?? []);
     const r = await this.o.docker.run(["logs", "--tail", String(n), containerName(project, v.version)]);
-    return r.code === 0 ? tail(n, r.stdout, r.stderr) : e.crashLog.slice(-n);
+    return this.redactAll(project, r.code === 0 ? tail(n, r.stdout, r.stderr) : e.crashLog.slice(-n));
   }
 
   // One look at every running project: has one stopped on its own? Then start it again after the policy's wait, or give up
@@ -393,7 +409,7 @@ export class HostingController {
   }
 
   private emit(project: string, type: HostEvent["type"], version: number | null, detail: string): void {
-    this.o.onEvent?.({ at: this.now(), project, type, version, detail });
+    this.o.onEvent?.({ at: this.now(), project, type, version, detail: this.redact(project, detail) });
   }
 
   // The state while something new starts: "updating" when an older version is still serving.
@@ -402,7 +418,7 @@ export class HostingController {
   }
 
   private box(project: string, v: Version): BoxInput {
-    return { project, version: v.version, folder: v.dir, limits: v.limits, user: this.user, runtime: this.o.runtime, image: this.o.image, worker: this.o.worker };
+    return { project, version: v.version, folder: v.dir, limits: v.limits, user: this.user, runtime: this.o.runtime, image: this.o.image, worker: this.o.worker, env: [...(this.secrets.get(project) ? Object.keys(this.secrets.get(project)!) : [])] };
   }
 
   private async runDeploy(project: string, source: string, plan: HostingPlan, limits: HostLimits): Promise<HostStatus> {
@@ -477,7 +493,16 @@ export class HostingController {
     }
     const name = containerName(project, v.version);
     await docker.run(["rm", "-f", name]);
-    const run = await docker.run(serveArgs(this.box(project, v), v.plan), { timeoutMs: 120_000 });
+    // The values come from the database now, so a changed or removed secret is what the next start gets, and they stay in this process.
+    let own: Record<string, string>;
+    try {
+      // Only plain names the database would also have accepted ever reach a container.
+      own = Object.fromEntries(Object.entries((await this.o.secretsFor?.(project)) ?? {}).filter(([k]) => secretNameOk(k)));
+    } catch {
+      return { ok: false, error: "The project's secrets could not be read, so it was not started. Try again." };
+    }
+    this.secrets.set(project, own);
+    const run = await docker.run(serveArgs(this.box(project, v), v.plan), { timeoutMs: 120_000, ...(Object.keys(own).length ? { env: own } : {}) });
     if (run.code !== 0) return { ok: false, error: `Could not start the project: ${run.stderr.trim()}` };
     const ip = (await docker.run(["inspect", name, "--format", `{{(index .NetworkSettings.Networks "${networkName(project)}").IPAddress}}`])).stdout.trim();
     const fail = async (error: string) => {

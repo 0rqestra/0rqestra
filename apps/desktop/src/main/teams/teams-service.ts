@@ -748,7 +748,7 @@ export class TeamsService {
 
   // Hosted projects (main/hosting): requests, access and links through the person's own session, and their status under row-level security.
   hostingRpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
-    if (!["hosting_request", "hosting_request_shared", "hosting_set_access", "hosting_create_link", "hosting_revoke_all"].includes(fn)) throw new Error("Unknown hosting call.");
+    if (!["hosting_request", "hosting_request_shared", "hosting_set_access", "hosting_create_link", "hosting_revoke_all", "hosting_secret_set", "hosting_secret_delete", "hosting_secrets_list"].includes(fn)) throw new Error("Unknown hosting call.");
     return this.call((api, token) => api.rpc(token, fn, args));
   }
 

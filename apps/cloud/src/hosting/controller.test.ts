@@ -25,11 +25,13 @@ describe("the Hosting Controller", () => {
   let events: HostEvent[];
   let now = 1_000;
   const nets = new Set<string>();
+  let envLog: { args: string[]; env: Record<string, string> | undefined }[] = [];
 
   const res = (code: number, stdout = "", stderr = "") => Promise.resolve({ code, stdout, stderr });
   const docker: Docker = {
-    run(args) {
+    run(args, opts) {
       calls.push(args);
+      envLog.push({ args, env: opts?.env });
       const [c, sub] = args;
       if (c === "network" && sub === "inspect") return res(nets.has(args[2]!) ? 0 : 1);
       if (c === "network" && sub === "create") {
@@ -68,6 +70,7 @@ describe("the Hosting Controller", () => {
     script = { buildCode: 0, runCode: 0, ip: "172.30.0.2", healthy: true, running: "true 0", logs: "" };
     now = 1_000;
     calls = [];
+    envLog = [];
     events = [];
     nets.clear();
   });
@@ -363,5 +366,82 @@ describe("the Hosting Controller", () => {
     const odd = make({ worker: "a b;c" });
     await odd.deploy("odd", project("odd", { "package.json": "{}", "server.js": "x" }), nodePlan);
     expect(calls.flat().some((x) => x.startsWith("dev.orqestra.worker="))).toBe(false);
+  });
+
+  describe("a project's own secrets", () => {
+    const VALUE = "sk_live_THE-SECRET-VALUE-1234567890";
+    const withSecrets = (more: Partial<ConstructorParameters<typeof HostingController>[0]> = {}) => make({ secretsFor: () => Promise.resolve({ STRIPE_KEY: VALUE, DATABASE_URL: "postgres://user:pw-12345@db/app" }), ...more });
+    const deployIt = (c: HostingController) => c.deploy("padel", project("padel", { "package.json": "{}", "server.js": "x" }), nodePlan);
+
+    it("hands them to the container as environment by name, with the value in docker's environment and in no argument anywhere", async () => {
+      const c = withSecrets();
+      await deployIt(c);
+      const started = envLog.find((x) => x.args[0] === "run" && !x.args.includes("--rm"))!;
+      expect(started.args).toEqual(expect.arrayContaining(["-e", "STRIPE_KEY", "-e", "DATABASE_URL"]));
+      expect(started.env).toEqual({ STRIPE_KEY: VALUE, DATABASE_URL: "postgres://user:pw-12345@db/app" });
+      // Not in one argument of any docker call (a command line can be read by every process on the machine), nor in any event or the status.
+      expect(JSON.stringify(calls)).not.toContain("THE-SECRET-VALUE");
+      expect(JSON.stringify(calls)).not.toContain("pw-12345");
+      expect(JSON.stringify([events, c.status("padel"), c.snapshot()])).not.toContain("THE-SECRET-VALUE");
+      // The build never gets them: it runs third-party install scripts.
+      for (const b of envLog.filter((x) => x.args.includes("--rm"))) expect(b.env).toBeUndefined();
+    });
+
+    it("never writes them into the state it keeps for a restart", async () => {
+      const c = withSecrets();
+      await deployIt(c);
+      expect(JSON.stringify(c.snapshot())).not.toMatch(/THE-SECRET-VALUE|pw-12345|STRIPE_KEY/);
+    });
+
+    it("takes them out of what the project prints, of the crash log, of the status and of the events", async () => {
+      const c = withSecrets();
+      await deployIt(c);
+      script.logs = `listening\nusing key ${VALUE} to charge\nconnect postgres://user:pw-12345@db/app failed\n`;
+      const logs = (await c.logs("padel")).join("\n");
+      expect(logs).toContain("listening");
+      expect(logs).not.toMatch(/THE-SECRET-VALUE|pw-12345/);
+      expect(logs).toContain("using key *** to charge");
+      // A start that fails and quotes a value in its error says nothing of it.
+      const d = withSecrets();
+      const real = docker.run;
+      docker.run = (args, o) => (args[0] === "run" && !args.includes("--rm") ? res(1, "", `could not start with ${VALUE}`) : real(args, o));
+      try {
+        const failed = await d.deploy("other", project("other", { "package.json": "{}", "server.js": "x" }), nodePlan);
+        expect(failed.lastError).toMatch(/Could not start the project: could not start with \*\*\*/);
+        expect(JSON.stringify([failed, events])).not.toContain("THE-SECRET-VALUE");
+      } finally {
+        docker.run = real;
+      }
+    });
+
+    it("asks again at every start, so a changed or removed secret is what the next start gets", async () => {
+      let current: Record<string, string> = { A_KEY: "first-value-1" };
+      const c = make({ secretsFor: () => Promise.resolve(current) });
+      await deployIt(c);
+      await c.stop("padel");
+      current = { A_KEY: "second-value-2" };
+      await c.start("padel");
+      const runs = envLog.filter((x) => x.args[0] === "run" && !x.args.includes("--rm"));
+      expect(runs.map((r) => r.env)).toEqual([{ A_KEY: "first-value-1" }, { A_KEY: "second-value-2" }]);
+      await c.stop("padel");
+      current = {};
+      await c.start("padel");
+      expect(envLog.filter((x) => x.args[0] === "run" && !x.args.includes("--rm")).at(-1)!.env).toBeUndefined();
+    });
+
+    it("does not start a project whose secrets cannot be read, and does not start it without them", async () => {
+      const c = make({ secretsFor: () => Promise.reject(new Error("db down")) });
+      const s = await deployIt(c);
+      expect(s.lastError).toMatch(/secrets could not be read/);
+      expect(calls.filter((x) => x[0] === "run" && !x.includes("--rm"))).toEqual([]);
+    });
+
+    it("gives a container only names that are plain and not ones that change how the box behaves", async () => {
+      const c = make({ secretsFor: () => Promise.resolve({ OK_NAME: "value-1234", PATH: "/evil", NODE_OPTIONS: "--require /x", LD_PRELOAD: "/x.so", HTTPS_PROXY: "http://x", lower: "x", "A-B": "y", NPM_CONFIG_REGISTRY: "http://evil" }) });
+      await deployIt(c);
+      const started = envLog.find((x) => x.args[0] === "run" && !x.args.includes("--rm"))!;
+      expect(started.env).toEqual({ OK_NAME: "value-1234" });
+      expect(started.args.filter((a, i) => started.args[i - 1] === "-e" && !a.includes("="))).toEqual(["OK_NAME"]);
+    });
   });
 });
