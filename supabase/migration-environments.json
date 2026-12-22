@@ -306,6 +306,12 @@
         "dev",
         "commercial"
       ]
+    },
+    "20261221100000_project_hosting.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
     }
   }
 }
