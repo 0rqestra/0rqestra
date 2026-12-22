@@ -39,12 +39,18 @@ export const containerName = (project: string, version: number): string => `orq-
 export const buildName = (project: string, version: number): string => `orq-build-${project}-v${version}`;
 export const networkName = (project: string): string => `orq-hnet-${project}`;
 
-const LABELS = (project: string): string[] => ["--label", "dev.orqestra.host=1", "--label", `dev.orqestra.project=${project}`];
+// Every container and network is labelled with the worker that made it, so two workers on one machine (Dev and Commercial) never clean up,
+// list or touch each other's. A worker id is letters, digits, dot, dash and underscore only (the same rule the database has).
+const WORKER = /^[A-Za-z0-9_.-]{1,64}$/;
+const LABELS = (project: string, worker?: string): string[] => [
+  "--label", "dev.orqestra.host=1", "--label", `dev.orqestra.project=${project}`,
+  ...(worker !== undefined && WORKER.test(worker) ? ["--label", `dev.orqestra.worker=${worker}`] : []),
+];
 
 // An internal network: containers on it cannot reach the internet or other networks. Only the machine itself (the reverse
 // proxy) can reach a container's address on it.
-export function networkArgs(project: string): string[] {
-  return ["network", "create", "--internal", ...LABELS(project), networkName(project)];
+export function networkArgs(project: string, worker?: string): string[] {
+  return ["network", "create", "--internal", ...LABELS(project, worker), networkName(project)];
 }
 
 // The shared lock: every hosted or build container gets it.
@@ -69,13 +75,15 @@ export interface BoxInput {
   user: string;
   runtime?: string | undefined;
   image?: string | undefined;
+  // The worker that runs it (its id), for the labels.
+  worker?: string | undefined;
 }
 
 // The container that serves the project: its start command, the files read-only, on the project's own internal network.
 export function serveArgs(i: BoxInput, plan: HostingPlan): string[] {
   if (!plan.start) throw new Error("This plan has no start command (a page of files is served without a container).");
   return [
-    "run", "-d", "--init", "--name", containerName(i.project, i.version), ...LABELS(i.project),
+    "run", "-d", "--init", "--name", containerName(i.project, i.version), ...LABELS(i.project, i.worker),
     "--network", networkName(i.project),
     ...locked(i.limits, i.user, i.runtime),
     "-e", `PORT=${plan.port}`, "-e", "HOST=0.0.0.0", "-e", "NODE_ENV=production",
@@ -88,7 +96,7 @@ export function serveArgs(i: BoxInput, plan: HostingPlan): string[] {
 // the docker network that reaches the package mirror; without one the step has no network at all.
 export function buildArgs(i: BoxInput, command: string[], network: string | undefined): string[] {
   return [
-    "run", "--rm", "--init", "--name", buildName(i.project, i.version), ...LABELS(i.project),
+    "run", "--rm", "--init", "--name", buildName(i.project, i.version), ...LABELS(i.project, i.worker),
     "--network", network ?? "none",
     ...locked(i.limits, i.user, i.runtime),
     "-v", `${i.folder}:${APP_DIR}`,

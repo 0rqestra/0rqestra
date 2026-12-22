@@ -40,6 +40,8 @@ export interface WorkerConfig {
   github: GitHubApp | null;
   // Hosting of projects (hosting/start.ts); null unless ORQ_HOSTING=1.
   hosting: HostingConfig | null;
+  // "cloud" (the default): cloud runs, and hosting when it is on. "hosting": hosting only, with the role hosting_worker (the Dev worker).
+  mode: "cloud" | "hosting";
   isolation: boolean;
   pollMs: number;
 }
@@ -109,8 +111,11 @@ export function readConfig(env: NodeJS.ProcessEnv): { config: WorkerConfig } | {
   const pollMs = port("ORQ_POLL_MS", 3000);
   const hosting = readHostingConfig(env);
   if ("problems" in hosting) problems.push(...hosting.problems);
+  const mode = (env.ORQ_MODE ?? "cloud").trim();
+  if (mode !== "cloud" && mode !== "hosting") problems.push("ORQ_MODE (cloud or hosting)");
+  if (mode === "hosting" && "config" in hosting && hosting.config === null) problems.push("ORQ_HOSTING (the hosting mode needs hosting switched on)");
   if (problems.length) return { problems };
-  return { config: { id, supabaseUrl: supabaseUrl.replace(/\/+$/, ""), apiKey, email, password, workRoot, runtime, listenHost, egressPort, mirrorPort, preview, github, hosting: "config" in hosting ? hosting.config : null, isolation, pollMs } };
+  return { config: { id, supabaseUrl: supabaseUrl.replace(/\/+$/, ""), apiKey, email, password, workRoot, runtime, listenHost, egressPort, mirrorPort, preview, github, hosting: "config" in hosting ? hosting.config : null, mode: mode === "hosting" ? "hosting" : "cloud", isolation, pollMs } };
 }
 
 // The models the gateway offers this run's owner, read with the run's token (prices are what the person pays).
@@ -133,7 +138,7 @@ export async function gatewayModels(o: { url: string; apiKey: string; token: str
 
 export async function startWorker(config: WorkerConfig, log: (line: string) => void = (l) => console.log(l)): Promise<{ stop: () => Promise<void> }> {
   // Signed in first: a worker that is not registered, revoked, or whose token is not cloud_worker does not start.
-  const session = new WorkerSession({ url: config.supabaseUrl, apiKey: config.apiKey, email: config.email, password: config.password, workerId: config.id, log });
+  const session = new WorkerSession({ url: config.supabaseUrl, apiKey: config.apiKey, email: config.email, password: config.password, workerId: config.id, role: config.mode === "hosting" ? "hosting_worker" : "cloud_worker", log });
   await session.start();
   const auth: SupabaseAuth = { url: config.supabaseUrl, apiKey: config.apiKey, workerToken: session };
   const queue = new SupabaseQueue(auth);
@@ -165,6 +170,17 @@ export async function startWorker(config: WorkerConfig, log: (line: string) => v
         // With the worker's isolation on, an install builds in a box that reads packages from the mirror and goes nowhere else.
         ...(mirror && iptables ? { build: { egress: { proxy, port: config.egressPort }, mirror: { mirror, port: config.mirrorPort }, firewall: iptables } } : {}), log })
     : null;
+
+  // The Dev worker does hosting and nothing else: no run is ever claimed, no preview or GitHub is served, and nothing below is built.
+  if (config.mode === "hosting") {
+    log(`worker ${config.id}: hosting only`);
+    return {
+      stop: async () => {
+        session.stop();
+        await Promise.allSettled([proxy.close(), mirror?.close(), hosting?.stop()]);
+      },
+    };
+  }
 
   // One token holder per run, so a run's token is renewed rather than asked for on every call.
   const tokens = new Map<string, RunTokens>();
@@ -237,7 +253,7 @@ export async function startWorker(config: WorkerConfig, log: (line: string) => v
 // is a cloud_worker token for this worker, a worker function answers, and a person's function and the admin
 // functions are refused. Prints one line per check; true when all pass. Never prints a token.
 export async function checkAuth(config: WorkerConfig, out: (line: string) => void = (l) => console.log(l), fetchFn: typeof fetch = fetch): Promise<boolean> {
-  const session = new WorkerSession({ url: config.supabaseUrl, apiKey: config.apiKey, email: config.email, password: config.password, workerId: config.id, fetch: fetchFn });
+  const session = new WorkerSession({ url: config.supabaseUrl, apiKey: config.apiKey, email: config.email, password: config.password, workerId: config.id, role: config.mode === "hosting" ? "hosting_worker" : "cloud_worker", fetch: fetchFn });
   let ok = true;
   const say = (pass: boolean, what: string) => {
     ok &&= pass;
@@ -245,7 +261,7 @@ export async function checkAuth(config: WorkerConfig, out: (line: string) => voi
   };
   try {
     await session.start();
-    say(true, `signed in; the token's role is cloud_worker for ${config.id}`);
+    say(true, `signed in; the token's role is ${config.mode === "hosting" ? "hosting_worker" : "cloud_worker"} for ${config.id}`);
   } catch (e) {
     say(false, e instanceof Error ? e.message : "sign-in failed");
     return false;
@@ -260,6 +276,18 @@ export async function checkAuth(config: WorkerConfig, out: (line: string) => voi
     return { status: res.status, text: (await res.text()).slice(0, 200) };
   };
   const nobody = "00000000-0000-4000-8000-000000000000";
+  if (config.mode === "hosting") {
+    // Nothing here claims a request or makes a ticket: the checks that must be refused are the only calls, and every one is refused before it does anything.
+    const other = await call("hosting_claim", { p_worker: `${config.id}-other`, p_lease_seconds: 60 });
+    say(other.status >= 400 && /worker_not_allowed/.test(other.text), `acting as another worker is refused (${other.status})`);
+    const someoneElse = await call("hosting_workspace_ticket", { p_request: nobody, p_worker: `${config.id}-other` });
+    say(someoneElse.status >= 400 && /worker_not_allowed/.test(someoneElse.text), `a workspace ticket as another worker is refused (${someoneElse.status})`);
+    for (const [fn, args] of [["hosting_request", { p_project: "x", p_action: "deploy" }], ["hosting_set_access", { p_project: "x", p_access: "public" }], ["issue_workspace_ticket", { p_project_id: nobody }], ["admin_hosting_worker_revoke", { p_worker: config.id }], ["admin_hosting_worker_register", { p_worker: "x", p_auth_user: nobody }]] as const) {
+      const r = await call(fn, args);
+      say(r.status >= 400, `${fn} is refused (${r.status})`);
+    }
+    return ok;
+  }
   const own = await call("cloud_run_heartbeat", { p_run: nobody, p_worker: config.id, p_lease_seconds: 60 });
   say(own.status === 200, `a worker function answers (cloud_run_heartbeat: ${own.status})`);
   const other = await call("cloud_run_heartbeat", { p_run: nobody, p_worker: `${config.id}-other`, p_lease_seconds: 60 });

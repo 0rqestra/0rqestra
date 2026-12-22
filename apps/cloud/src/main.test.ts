@@ -58,6 +58,47 @@ describe("gateway models", () => {
   });
 });
 
+describe("the hosting-only worker (Dev)", () => {
+  const HOST = { ...BASE, ORQ_HOSTING: "1", ORQ_HOSTING_SSLIP_IP: "161.35.194.152", ORQ_HOSTING_SECRET: "s".repeat(40), ORQ_WORKER_ID: "dev-hosting-1" };
+
+  it("is cloud mode unless it says hosting, and hosting mode needs hosting switched on", () => {
+    expect((readConfig({ ...BASE }) as { config: WorkerConfig }).config.mode).toBe("cloud");
+    expect((readConfig({ ...HOST, ORQ_MODE: "hosting" }) as { config: WorkerConfig }).config).toMatchObject({ mode: "hosting", id: "dev-hosting-1" });
+    expect(readConfig({ ...BASE, ORQ_MODE: "hosting" })).toEqual({ problems: ["ORQ_HOSTING (the hosting mode needs hosting switched on)"] });
+    expect(readConfig({ ...BASE, ORQ_MODE: "both" })).toEqual({ problems: ["ORQ_MODE (cloud or hosting)"] });
+  });
+
+  const body = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const supabase = (role: string, answer: (fn: string, args: Record<string, unknown>) => number) =>
+    (async (url: string, init: { body?: string }) => {
+      if (url.includes("/auth/v1/token")) return new Response(JSON.stringify({ access_token: `h.${body({ role, worker_id: "dev-hosting-1" })}.s`, refresh_token: "r", expires_in: 3600 }), { status: 200 });
+      const fn = url.split("/rpc/")[1] ?? "";
+      const status = answer(fn, JSON.parse(init.body ?? "{}") as Record<string, unknown>);
+      return new Response(status === 200 ? "null" : JSON.stringify({ message: /^hosting_(claim|workspace_ticket)$/.test(fn) ? "worker_not_allowed" : "permission denied" }), { status });
+    }) as unknown as typeof fetch;
+  const config = (readConfig({ ...HOST, ORQ_MODE: "hosting" }) as { config: WorkerConfig }).config;
+
+  it("passes the server check as hosting_worker when everything but its own work is refused, and claims nothing to find out", async () => {
+    const lines: string[] = [];
+    const called: string[] = [];
+    const ok = await checkAuth(config, (l) => lines.push(l), supabase("hosting_worker", (fn) => (called.push(fn), 400)));
+    expect(ok).toBe(true);
+    expect(lines.every((l) => l.startsWith("PASS"))).toBe(true);
+    expect(lines[0]).toMatch(/role is hosting_worker for dev-hosting-1/);
+    // It never calls a function that would take a request, or end a worker, when it is allowed to.
+    expect(called).toEqual(["hosting_claim", "hosting_workspace_ticket", "hosting_request", "hosting_set_access", "issue_workspace_ticket", "admin_hosting_worker_revoke", "admin_hosting_worker_register"]);
+  });
+
+  it("fails when the token is a cloud worker's, when it may act as another worker, or when a person's or an admin function answers", async () => {
+    const wrong: string[] = [];
+    expect(await checkAuth(config, (l) => wrong.push(l), supabase("cloud_worker", () => 400))).toBe(false);
+    expect(wrong[0]).toMatch(/FAIL .*not "hosting_worker"/);
+    const more: string[] = [];
+    expect(await checkAuth(config, (l) => more.push(l), supabase("hosting_worker", (fn) => (fn === "hosting_claim" || fn === "hosting_request" || fn === "admin_hosting_worker_revoke" ? 200 : 400)))).toBe(false);
+    expect(more.filter((l) => l.startsWith("FAIL")).sort()).toEqual(["FAIL acting as another worker is refused (200)", "FAIL admin_hosting_worker_revoke is refused (200)", "FAIL hosting_request is refused (200)"]);
+  });
+});
+
 describe("the auth check on the server", () => {
   const body = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
   const token = (claims: object) => `h.${body(claims)}.s`;

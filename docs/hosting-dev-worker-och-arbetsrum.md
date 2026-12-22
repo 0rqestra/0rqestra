@@ -1,6 +1,6 @@
 # Hosting: Dev-worker och filer från det delade arbetsrummet
 
-Status: **delvis byggt, inget driftsatt** (2026-12-22, Edwin). Det här dokumentet skiljer det som är **verifierat** (jag har sett det själv,
+Status: **delvis byggt; två migrationer tillämpade på Dev, inget annat driftsatt** (2026-12-22, Edwin). Det här dokumentet skiljer det som är **verifierat** (jag har sett det själv,
 med datum och källa) från **förslag** och från det som **inte är provat**. Kostnaden för det här arbetet är **0 USD**: inga droplets,
 databaser, domäner eller betaltjänster har skapats eller ändrats, och Commercial är orört.
 
@@ -69,7 +69,7 @@ egna mappar följer aldrig med, även om en server listade dem.
 - Biljetten ger läsning av projektet i tio minuter åt den som bad. Den kan inte användas till annat, men den är ett bärarbevis under den tiden.
 - **Inte provat mot Philips riktiga Live-server**, bara mot den riktiga serverkoden i ett test. Jag vet inte vilka projekt i Dev som har ett
   arbetsrum (`project_workspaces`).
-- Migrationen `20261222100000_hosting_workspace.sql` är **ett förslag, inte tillämpad** någonstans.
+- Migrationen `20261222100000_hosting_workspace.sql` är **tillämpad på Dev** (2026-12-22, Edwin godkände och sa att Philip också gjort det; jag har inte sett Philips godkännande själv) och **inte på Commercial**. Mot riktiga Dev har jag provat den i en transaktion som rullades tillbaka (inga testdata kvar): claim ger delat projekt och vem som bad, biljetten godtas av `check_workspace_ticket` för rätt server och nekas för en annan, fel worker, en person och anonym nekas, en begärande som blivit läsare eller stängts ute nekas.
 
 ## 4. Status per funktion
 
@@ -77,10 +77,71 @@ egna mappar följer aldrig med, även om en server listade dem.
 |---|---|
 | Hosting Controller, gateway, WebSocket, routing | Implementerad, lokalt verifierad (fakedocker och riktiga processer). **Inte på riktig server.** |
 | Filer från arbetsrummet till workern | Implementerad, lokalt verifierad mot den riktiga workspace-serverkoden. **Inte på riktig server.** |
-| Biljettfunktionen i databasen | Implementerad, lokalt verifierad (lokal PostgreSQL, sex tester, sex medvetna fel fångade). **Inte tillämpad.** |
+| Biljettfunktionen i databasen | Implementerad, lokalt verifierad (sex tester, sex medvetna fel fångade) och **verifierad mot riktiga Dev** i en återrullad transaktion. Tillämpad på Dev, inte på Commercial. Aldrig anropad av en riktig worker. |
 | Dev-worker | **Blockerad:** beslut om isolering (samma maskin) och en begränsad Dev-roll (Philip). |
 | `hosting-open` i Dev | Implementerad, lokalt verifierad. **Inte driftsatt.** |
 | Caddy, brandvägg, gVisor, paketspegel på servern | **Ej testat** (ingen serverkoppling härifrån). `verify-hosting.sh` är skriven men inte körd. |
 | Deploy från början till slut | **Ej testat på riktig server.** |
 | Öppna från flera datorer och nätverk, Test A–H | **Ej verifierat.** Körda lokalt på en dator. |
 | Flygspelet | **Ej testat:** jag har inte sett något projekt med det namnet. |
+
+## 5. Begränsad Dev-roll och Dev-worker på `orqestra-worker-1` (beslut: ingen ny droplet, ingen full nyckel)
+
+**Beslutat av Edwin:** inga nya droplets, ingen uppgradering, 0 USD, ingen Dev-nyckel med full databasåtkomst, en begränsad roll förbereds med
+Philip, och en separat Dev-process på `orqestra-worker-1` utvärderas.
+
+**Byggt som förslag, lokalt provat, EJ tillämpat och EJ installerat:**
+- `supabase/migrations/20261222110000_dev_hosting_worker.sql` (bara Dev, med återställning i `supabase/deploy/`). Samma principer som Commercials
+  `cloud_worker`: rollen `hosting_worker` får köra exakt fem funktioner (`hosting_claim`, `_finish`, `_report`, `_check`, `_workspace_ticket`) och
+  ingenting annat, ingen tabell, ingen användning av schemana `private` eller `auth`. Workern är en registrerad Auth-användare (aldrig en person)
+  med slutdatum, och dess token får rollen av en åtkomsthook. Den som inte är registrerad, har gått ut eller är återkallad får ingenting, och en
+  gammal token slutar fungera direkt. `admin_hosting_worker_register` och `_revoke` kan bara köras med service-rollen, och en återkallning stänger
+  även det workern höll.
+- **Verifierat lokalt (PostgreSQL 16, inte Supabase):** 8 tester. Jag bröt sju kontroller i migrationen en i taget, och en åttonde som inte fångades
+  fick ett eget test (schemaanvändningen); alla fångas nu.
+- **Verifierat mot riktiga Dev, bara läsning:** på Dev kan PUBLIC (alltså även den nya rollen) köra **0** funktioner i `public`, har **0**
+  tabellrättigheter och ingen användning av `private`. Rollen ärver alltså ingenting. Dev har ingen åtkomsthook och inga worker-roller i dag.
+- **Philip måste göra** (inget av det kan jag göra eller ska jag göra): skapa worker-användaren i Auth (eget konto, långt slumpmässigt lösenord som
+  bara ligger på maskinen), tillämpa migrationen, registrera workern, slå på hooken (*Authentication, Hooks, Customize Access Token*). Dev har bara
+  plats för en sådan hook.
+- **Dev-processen:** `apps/cloud/deploy/orqestra-worker-dev.service` och `worker-dev.env.example`, och ett nytt läge `ORQ_MODE=hosting` i workern.
+  I det läget görs ingen molnkörning, ingen förhandsvisning och ingen GitHub, token måste ha rollen `hosting_worker`, och `--check-auth` provar att allt
+  annat nekas utan att ta något ärende. Allt som en Dev-worker gör märks med sitt id, så att den aldrig städar, listar eller rör Commercial-workerns
+  containrar eller nät (jag hittade att städningen annars tog **alla** hostingcontainrar på maskinen; rättat och provat).
+- **Separat:** miljöfil, id, arbetsmapp, egress- och mirror-portar (3138 och 3139), gateway-port (8831), tillståndsmapp, loggnamn, databas
+  (kön ligger i Dev-databasen, Commercials i Commercial) och ett eget minnes- och CPU-tak för själva processen (`MemoryMax=512M`, `CPUQuota=50%`).
+  Projektens egna containrar begränsas av Docker en och en, inte av enheten.
+- **Delas med Commercial-workern, och det går inte att komma ifrån på en maskin:** kärnan, Docker-daemonen, gVisor, minnet och disken. Det betyder
+  att en flykt ur en container kan nå båda. Jag har **inte** verifierat gVisor-isolering eller att de två workrarnas brandväggsregler (iptables)
+  inte krockar, för ingen av dem går att köra härifrån. **Dev-workern ska inte startas förrän Philip har kört `verify-server.sh` och
+  `verify-hosting.sh` på maskinen.**
+
+## 6. Mätningar på servrarna
+
+**Inte gjort, blockerat.** Det finns ingen dator ansluten till sessionen och ingen SSH från den här miljön. Den enda godkända, läsande vägen är
+arbetsflödet `Deploy cloud worker` med åtgärden `status` (nyckeln kan bara köra `deploy`, `rollback`, `status` och `verify`). Jag startade den
+(körning 51044990329), men den **väntar på godkännande** i miljön `worker-production`, och det godkännandet är ditt eller Philips. Utan det har jag
+inga mått på CPU, minne, disk, Docker eller trafik. Därför börjar gränserna på det lägsta: ett samtidigt Dev-projekt och en samtidig build, och de
+höjs inte förrän belastningsprov på maskinen visar att det är säkert.
+
+## 7. Hemligheter per projekt
+
+**Inte byggt.** Befintlig infrastruktur finns: **Supabase Vault (`supabase_vault` 0.3.2) är installerad på Dev** (verifierat 2026-12-22), så
+hemligheter kan krypteras vid lagring utan någon ny tjänst. Förslaget (inte byggt): en tabell med bara namn och Vault-id per projekt och miljö, utan
+läsrättighet för någon person eller app; en funktion som en redaktör ändrar och återkallar värden med (värdet visas aldrig igen); en funktion som
+workern anropar för en deploy den håller just nu och som ger värdena till bygget och körningen i minnet, aldrig till loggar, appnoder, ögonblicksbild
+eller statusrad; `.env` synkas aldrig (arbetsrummet vägrar redan). Dev och Commercial har egna Vault. Varken Vault-delen eller injektionen i
+containern är provad.
+
+## 8. Det som återstår, och varför
+
+| Del | Läge |
+|---|---|
+| Tillämpa Dev-rollen, skapa worker-användare, slå på hook | Väntar på Philip |
+| Starta Dev-workern och köra `--check-auth`, `verify-server.sh`, `verify-hosting.sh` | Blockerat av ovan, och av att `status`-körningen väntar på godkännande |
+| Caddy, brandvägg, riktig gVisor, paketspegel, dependency-installation | Ej testat (ingen serverkoppling) |
+| TLS utan egen domän | **Öppet beslut.** `sslip.io` ger namn men inget eget certifikat, och Let's Encrypt begränsar certifikat för `sslip.io` gemensamt. Jag kringgår inte TLS eller inloggning för att få det att fungera. |
+| `hosting-open` i Dev | Funktionen är byggd; den kräver hemligheter och att Philip driftsätter den |
+| Hemligheter per projekt | Designat, inte byggt |
+| Riktiga Docker-tester i CI | Inte tillagda (jag kunde hämta bilden först efter flera försök, Docker Hub begränsar) |
+| Test A–H på riktig infrastruktur, Flygspelet, flera nätverk | Ej verifierat. Jag har inte sett något projekt som heter Flygspelet. |
