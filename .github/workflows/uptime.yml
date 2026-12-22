@@ -3,9 +3,11 @@ name: Uptime
 # Read-only check every 30 minutes that the website, the web app and both Live servers answer
 # (tools/uptime/check.mjs). A failed run means a service is down: GitHub notifies by email.
 # No secrets, no environments, no deploys.
+# GitHub runs a schedule as the person who last changed this cron line. Merged by an app, it did not start
+# at all (22 Dec), so a change to the line is merged by Philip himself.
 on:
   schedule:
-    - cron: '7,37 * * * *'
+    - cron: '11,41 * * * *'
   workflow_dispatch:
 
 permissions:
