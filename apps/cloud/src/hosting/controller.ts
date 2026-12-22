@@ -13,6 +13,7 @@ import type { Docker } from "../docker";
 import { folderBytes, openToContainer } from "../run-box";
 import { isHostingPlan, type HostingPlan } from "./detect";
 import { DEFAULT_RESTART, nextRestart, type RestartPolicy } from "./restart-policy";
+import type { Builder, BuildResult } from "./builder";
 import { buildArgs, buildName, clampLimits, containerName, networkArgs, networkName, PROJECT_ID, serveArgs, type BoxInput, type HostLimits } from "./host-box";
 
 export type HostState = "not_deployed" | "queued" | "building" | "starting" | "running" | "updating" | "stopped" | "failed";
@@ -90,6 +91,9 @@ export interface HostingOptions {
   // A docker network that reaches the package mirror for install and build; without it those steps have no network.
   buildNetwork?: string;
   buildTimeoutMs?: number;
+  // Where install and build run when they need packages: a box with a firewall and the package mirror (builder.ts). Without it they run in
+  // a throwaway container with no network at all, which is enough for a project with nothing to install.
+  builder?: Builder;
   // Projects that may run at once, and versions kept for rollback.
   maxProjects?: number;
   keepVersions?: number;
@@ -413,14 +417,11 @@ export class HostingController {
       // A worker that runs as root hands the files to the container's user for the build, never root itself.
       if (process.getuid?.() === 0) openToContainer(dir);
       this.phase(e, "building");
-      for (const step of [plan.install, plan.build]) {
-        if (!step) continue;
-        const r = await this.o.docker.run(buildArgs(this.box(project, v), step, this.o.buildNetwork), { timeoutMs: this.o.buildTimeoutMs ?? 10 * 60_000 });
-        log.push(`$ ${step.join(" ")}`, ...tail(LOG_LINES, r.stdout, r.stderr));
-        if (r.code !== 0) {
-          await this.o.docker.run(["rm", "-f", buildName(project, version)]);
-          return this.failed(project, e, v, `${step.join(" ")} failed (exit ${r.code ?? "none"}).`, log);
-        }
+      const steps = [plan.install, plan.build].filter((x): x is string[] => x !== null);
+      if (steps.length) {
+        const built = await this.build(project, v, steps);
+        log.push(...built.log);
+        if (!built.ok) return this.failed(project, e, v, built.error ?? "The build failed.", log);
       }
       this.phase(e, "starting");
       const r = await this.launch(project, e, v);
@@ -440,6 +441,22 @@ export class HostingController {
       // Whatever went wrong, the project is never left half-way in a state.
       return this.failed(project, e, v, err instanceof Error ? err.message : String(err), log);
     }
+  }
+
+  // Install and build, in the builder when there is one, else step by step in a throwaway container with no network.
+  private async build(project: string, v: Version, steps: string[][]): Promise<BuildResult> {
+    const timeoutMs = this.o.buildTimeoutMs ?? 10 * 60_000;
+    if (this.o.builder) return this.o.builder({ project, version: v.version, dir: v.dir, steps, limits: v.limits, timeoutMs });
+    const log: string[] = [];
+    for (const step of steps) {
+      const r = await this.o.docker.run(buildArgs(this.box(project, v), step, this.o.buildNetwork), { timeoutMs });
+      log.push(`$ ${step.join(" ")}`, ...tail(LOG_LINES, r.stdout, r.stderr));
+      if (r.code !== 0) {
+        await this.o.docker.run(["rm", "-f", buildName(project, v.version)]);
+        return { ok: false, error: `${step.join(" ")} failed (exit ${r.code ?? "none"}).`, log };
+      }
+    }
+    return { ok: true, error: null, log };
   }
 
   // Starts a version and waits until it answers. On failure nothing of it is left behind.
