@@ -45,6 +45,12 @@ export function createAdapters(): AdapterSet & { claude: ClaudeCodeAdapter; code
 // kept only in memory (a restart asks again); "Always allow" web search is kept per project until revoked in Settings.
 let directApprovals = new DirectApprovals();
 
+// Whether the person chose "Always allow" web search for this project (Settings lists and revokes it). Team runs
+// search for their agents only then (web-research.ts teamWebSearch).
+export function webSearchAllowed(projectId: string): boolean {
+  return directApprovals.standing(projectId).web === true;
+}
+
 // Work directly: which folder of a project allows changes (main/access), set in main.ts once access is wired.
 let workFolder: (projectId: string) => string | null = () => null;
 export function setWorkFolder(fn: (projectId: string) => string | null): void {

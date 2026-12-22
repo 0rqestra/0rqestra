@@ -9,7 +9,8 @@ import { registerNotificationIpc } from "./notifications-ipc";
 import { registerMicrophoneIpc } from "./speech/microphone";
 import { registerSpeechIpc } from "./speech/speech-ipc";
 import { registerUpdateIpc, startUpdater } from "./update";
-import { setWorkFolder, createAdapters, registerChatIpc } from "./chat-ipc";
+import { setWorkFolder, createAdapters, registerChatIpc, webSearchAllowed } from "./chat-ipc";
+import { teamWebSearch } from "./web-research";
 import { registerTeamIpc } from "./team/team-ipc";
 import { registerDocsIpc } from "./docs/docs-ipc";
 import { registerCapabilitiesIpc } from "./capabilities/capabilities-ipc";
@@ -278,7 +279,7 @@ registerDocsIpc(isFromMainWindow, () => mainWindow, (id) => {
   const r = workspaces.resolver.resolve(id, "direct");
   return r.source === "app" ? null : r.dir;
 });
-registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter, projectDecisions, teams.orchestration, sharedProductsFor(sharedArtifacts, (id) => teams.service.linkFor(id)));
+registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter, projectDecisions, teams.orchestration, sharedProductsFor(sharedArtifacts, (id) => teams.service.linkFor(id)), orqestraAI ? (projectId) => teamWebSearch((query, context, opts) => orqestraAI.webSearch(query, context, opts), () => webSearchAllowed(projectId)) : undefined);
 
 if (!smoke) {
   app.on("window-all-closed", () => app.quit());

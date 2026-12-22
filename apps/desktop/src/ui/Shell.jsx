@@ -154,7 +154,7 @@ function PermissionSettings({ projects = [] }) {
   return <>
     <h3>Permissions</h3>
     <h4>Web search</h4>
-    <p className="settings-note">When a question needs current facts, Orqestra asks before it searches the web, because the search sends words from your message to a web search service. "Always allow" skips the question in that project only.</p>
+    <p className="settings-note">When a question needs current facts, Orqestra asks before it searches the web, because the search sends words from your message to a web search service. "Always allow" skips the question in that project only, and also lets the agents of its team runs search the web (at most 3 searches per task, which use Orqestra AI credits).</p>
     {!api?.standingAccess && <p className="settings-note">Permissions are available in the installed app.</p>}
     {web && web.length === 0 && <p className="settings-note">Web search is not always allowed anywhere. Orqestra asks each time.</p>}
     {web && web.map(id => <div className="settings-row" key={id}><span><strong>{nameOf(id)}</strong><small>Web search always allowed</small></span><button type="button" className="shell-button" onClick={() => revoke(id)}>Turn off</button></div>)}
