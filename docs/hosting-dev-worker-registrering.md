@@ -42,6 +42,26 @@ i `/etc/orqestra/worker-dev.env` på maskinen (chmod 600).
    att Commercial-workern är oförändrad. Alla tre är skrivna men **inte körda**.
 8. **Först därefter** `systemctl enable --now orqestra-worker-dev` och `update private.hosting_settings set enabled = true` (Philip).
 
+## Läget på riktiga Dev (provat 2026-12-22 med en tillfällig identitet som sedan togs bort)
+
+En tillfällig, registrerad worker-identitet (utgång efter ett dygn, skapad utan att lösenordet passerade chatten: slumpat lokalt, bara hashen gick till databasen) loggade in genom Auth-API:t och fick en
+token med livslängd 3600 s. **Dess roll var `authenticated`, inget `worker_id`: åtkomsthooken `public.hosting_access_token_hook` är inte påslagen på Dev.** Utan hooken blir workerns token aldrig
+`hosting_worker`, så ingenting av det som den rollen får göra går att pröva över HTTP. Att slå på hooken görs i Dashboard (*Authentication, Hooks, Customize Access Token*) eller med en
+Management-API-token, och sessionen har ingen av dem.
+
+Genom de riktiga HTTP-API:erna med den token (utan worker-roll) nekades: att köra `hosting_claim` och `hosting_workspace_open` (403, 42501), att skriva i bucketen `workspaces` (`AccessDenied`),
+att läsa ett objekt i den (`NoSuchKey`) och att nå registertabellen (404). Det visar att en registrerad identitet utan roll inte får något. Det bevisar **inte** att workern med rätt roll får läsa rätt filer.
+
+När Philip har skapat identiteten, registrerat den och slagit på hooken körs Storage-kontrollen så här (token fångas i en variabel och skrivs aldrig ut eller sparas):
+
+```bash
+ORQ_WORKER_JWT=$(set -a; . /etc/orqestra/worker-dev.env; set +a; node tools/hosting-worker-token.mjs) \
+  ORQ_STORAGE_URL=https://wlwspolislzdkdqukdfd.supabase.co node tools/hosting-storage-check.mjs <projekt-id> <sha256> <annat-projekt-id> <sha256>
+```
+
+`hosting-worker-token.mjs` vägrar skriva ut en token som saknar worker-rollen och säger då att hooken är av. Kontrollen kräver att en deploy av det första projektet pågår (workern håller den)
+och att båda projekten har ett lagrat innehåll; den prövar läsning av eget och andras innehåll, skrivning och borttagning.
+
 ## Hur det går att kontrollera utan att något läcker
 
 Det här är skrivskyddade frågor som Edwin eller jag kan köra mot Dev när stegen är gjorda (de returnerar antal och sant eller falskt, aldrig ett värde):

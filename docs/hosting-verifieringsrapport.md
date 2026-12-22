@@ -47,8 +47,10 @@ faktor som testerna inte skickar med). De fallerar likadant på `main` utan någ
 | Ett befintligt Cloud-arbetsrum fungerar för en medlem (`workspace_usage`, `workspace_changes`); policyerna för medlemmar är oförändrade | ja |
 | Dev-rollens rättigheter efter: 8 hostingfunktioner, ingen tabellrättighet utom `SELECT` på `storage.objects`, use på `public` och `storage` men inte `private` eller `auth` | ja |
 
-**Inte gjort mot Supabase Storage-API:t (HTTP).** Det kräver en token för rollen `hosting_worker` (en registrerad Auth-användare och åtkomsthooken, som Philip eller ägaren skapar) och att den här sessionens nätverk
-tillåter Dev-värden (proxyn nekar den i dag). Testerna ovan sätter samma roll och samma claims som Storage gör, men är SQL och inte API:t. Skriptet `tools/hosting-storage-check.mjs` är förberett för när en token finns.
+**Storage-API:t över HTTP, bara delvis.** Nätverket mot Dev-värden är nu öppet (en enda värd, `wlwspolislzdkdqukdfd.supabase.co`, i den personliga miljön `0rqestra`). En tillfällig registrerad identitet loggade in
+genom det riktiga Auth-API:t, men dess token fick rollen `authenticated`, inte `hosting_worker`: **åtkomsthooken är inte påslagen på Dev.** Därför är det positiva provet (workern läser rätt innehåll, nekas andra projekt och
+buckets, nekas efter avslutad eller återkallad deploy) **inte gjort över HTTP**, och `tools/hosting-storage-check.mjs` är **inte körd**. Det som provades över HTTP är att en registrerad identitet utan roll inte får något: se
+`docs/hosting-dev-worker-registrering.md`. Identiteten och dess registrering är borttagna och token- och lösenordsfilerna raderade.
 
 
 ## Verifierat i Electron
@@ -69,7 +71,7 @@ paketspegel, `verify-server.sh`, `verify-hosting.sh`, heartbeat och återanslutn
 |---|---|---|
 | Tillämpa `20261222140000` på Dev (och beslut om Commercial) | Philip | utan den kan en deploy av ett delat projekt inte läsa några filer på Dev; ger Dev-rollen en tabellrättighet (`SELECT` på `storage.objects`, begränsad av en policy) |
 | Tillämpa `20261222150000` (heartbeat, bara Dev) | Philip | |
-| Skapa Dev-workerns Auth-användare, registrera den, slå på hooken | Philip | `docs/hosting-dev-worker-registrering.md`; inget lösenord får passera chatten |
+| Slå på åtkomsthooken på Dev (Dashboard, Authentication, Hooks, eller en Management-API-token som sessionen inte har) och skapa den riktiga identiteten | Philip eller den med Dashboard-åtkomst | `docs/hosting-dev-worker-registrering.md`; inget lösenord får passera chatten. **Utan hooken går Storage-kontrollen över HTTP inte att göra** |
 | Serverkontrollerna och att starta `orqestra-worker-dev` | Philip, med serveråtkomst | status-flödet i `worker-status.yml` väntar på godkännande i miljön `worker-production` (körning 51044990329) |
 | TLS utan egen domän | beslut | `sslip.io`-kvoten hos Let's Encrypt är inte verifierad (`docs/hosting-dev-worker-och-arbetsrum.md`, avsnitt 9) |
 | Paketspegeln för `npm ci` i bygget | Philip/Edwin | bygget har inget nätverk tills spegeln är kopplad |
