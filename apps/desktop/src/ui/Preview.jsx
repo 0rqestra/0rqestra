@@ -4,6 +4,7 @@ import { Markdown, MarkdownImages } from './Markdown.jsx';
 import { OpenAs } from './OpenAs.jsx';
 import { askConfirm } from './Confirm.jsx';
 import { DockerCard, useDocker } from './DockerSetup.jsx';
+import { HostingBar } from './HostingBar.jsx';
 import { KINDS, KIND_LABEL, METHODS, frameSize, gameEscape, readGameMessage, inContainer, inFrame, nativeHelp, requestProblem, saveKind, savedKind, showBody } from './app-run-ui.mjs';
 
 // A document product's text, read again when its files change, and every few seconds while the team
@@ -293,6 +294,7 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
         <button className="icon-button" title="Close preview" aria-label="Close preview" onClick={onClose}><Icon name="close" size={16} /></button>
       </div>
     </div>
+    {product.projectId && <HostingBar projectId={product.projectId} Icon={Icon} />}
     {isApp && appState === 'running' && inContainer(kind) && <div className="preview-address" aria-label="Address"><span className="status-dot status-dot-live" /><code>localhost:{product.app.status.port ?? ''}</code>{product.appKindReason && <span>{product.appKindReason}</span>}</div>}
     <div className={`preview-stage ${stageClass}`}>
       {isApp && appState === 'running' && kind === 'api' ? <ApiStage product={product} />
