@@ -1089,7 +1089,7 @@ The user answered: ${q.answer}`);
       };
       let problem = "";
       if (!worker) {
-        const qualifiedAgents = qualified(withoutManager(this.o.agents), needsOf(task));
+        const qualifiedAgents = qualified(this.members(), needsOf(task));
         const reasons = qualifiedAgents.map(a => {
           const limit = sharedLimits.limit(a.tool, a.model);
           const why = this.o.plan.codexOnly && a.tool !== "codex" ? "Codex only" :
@@ -1111,7 +1111,7 @@ The user answered: ${q.answer}`);
           for (const alt of review.options.get(r.id) ?? []) if (alt.id !== r.id) describe("Alternate " + label, alt);
         }
         if (!review.reviewers.length && !task.review?.length) routes.push("No independent reviewer · work will be unverified");
-        if (review.missing.length && (task.review?.length || withoutManager(this.o.agents).some(a => a.id !== worker.id && capabilitiesOf(a).includes("review")))) problem = task.title + " needs an independent agent for " + review.missing.join(", ");
+        if (review.missing.length && (task.review?.length || this.members().some(a => a.id !== worker.id && capabilitiesOf(a).includes("review")))) problem = task.title + " needs an independent agent for " + review.missing.join(", ");
       }
       return { id: task.id, assigned: worker?.name, routes, problem };
     });
@@ -1141,6 +1141,11 @@ The user answered: ${q.answer}`);
   private mayReadWorkspace(agent: TeamAgent): boolean {
     const current = this.team().find((member) => member.id === agent.id);
     return Boolean(current && permissionsOf(current).includes("read"));
+  }
+
+  // Everyone in the tree now (the person may add or remove agents during a run), allowed or not.
+  private members(): TeamAgent[] {
+    return withoutManager(this.o.agentsNow?.() ?? this.o.agents);
   }
 
   private team(): TeamAgent[] {
@@ -2748,7 +2753,9 @@ The user answered: ${q.answer}`);
     const waiting = plan.tasks.filter((t) => this.soloPending.has(t.id) && this.status.get(t.id) === "reviewing");
     if (!waiting.length) return false;
     const last = waiting[waiting.length - 1]!;
-    const builder = this.o.agents.find((a) => a.id === this.soloAgent) ?? this.o.agents.find((a) => a.id === this.holderOf.get(last.id)) ?? this.o.agents[0]!;
+    // The agents in the tree now: one removed during the run is never asked to fix the whole job.
+    const now = this.team();
+    const builder = now.find((a) => a.id === this.soloAgent) ?? now.find((a) => a.id === this.holderOf.get(last.id)) ?? now.find((a) => a.role === last.role) ?? now[0] ?? this.o.agents[0]!;
     const paths = [...new Set(waiting.flatMap((t) => this.outputs.get(t.id)?.files ?? []))];
     const files = readFiles(workspace, paths, Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
     const whole: PlanTask = { id: "whole-job", title: "The whole job", role: last.role, goal: plan.goal, dependsOn: [], deliverables: files.map((f) => f.path),
