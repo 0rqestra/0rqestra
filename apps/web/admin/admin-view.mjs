@@ -86,6 +86,24 @@ export function secondFactor(user) {
   return verified ? { step: 'verify', factorId: verified.id } : { step: 'enroll' };
 }
 
+// Supabase returns the QR code as raw SVG markup ("<svg ..."), not a URL. Used as an img src as it is, the browser asks
+// the server for "/admin/<svg ..." and shows a broken image. Raw SVG becomes a data URL; a data URL stays as it is; anything
+// else (an http address, script) gives no image, and the admin types the key shown under it instead.
+export function qrSource(value) {
+  if (typeof value !== 'string') return null;
+  const v = value.trim();
+  if (/^data:image\/(svg\+xml|png)[;,]/i.test(v)) return v;
+  if (/^<(\?xml|svg)\b/i.test(v)) return `data:image/svg+xml;utf-8,${encodeURIComponent(v)}`;
+  return null;
+}
+
+// Supabase refuses a second factor with the same name as one the account already has, also one that was never verified
+// (mfa_factor_name_conflict). An earlier attempt that was left half done keeps its name for a while, so every attempt
+// gets its own name.
+export function factorName(now = new Date(), random = Math.random) {
+  return `Orqestra admin ${now.toISOString().slice(0, 16).replace('T', ' ')} ${Math.floor(random() * 0x10000).toString(16).padStart(4, '0')}`;
+}
+
 // The admin functions answer not_admin to everyone else, and admin_needs_second_factor to an admin signed in with a
 // password only (20261218120000_admin_aal2.sql).
 export function errorText(message) {
@@ -93,5 +111,7 @@ export function errorText(message) {
   if (/not_admin/.test(message ?? '')) return 'This account is not an Orqestra admin.';
   if (/mfa_verification_failed|invalid_code|Invalid TOTP/i.test(message ?? '')) return 'Wrong code. Try the newest code in your authenticator app.';
   if (/invalid_credentials|Invalid login/i.test(message ?? '')) return 'Wrong e-mail or password.';
+  if (/mfa_factor_name_conflict/.test(message ?? '')) return 'An earlier attempt to add the app is still open. Wait five minutes and sign in again.';
+  if (/too_many_enrolled_mfa_factors/.test(message ?? '')) return 'This account has too many unfinished authenticator apps. Ask Philip to remove them in Supabase (Authentication, Users).';
   return message || 'Something went wrong.';
 }
