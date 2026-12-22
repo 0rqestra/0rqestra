@@ -12,7 +12,9 @@ export type Deps = {
 };
 
 // Only free Workers AI models, tried in order when one is busy. The gateway's allowlist (ai-gateway/core.ts) has the same ids.
-export const GUEST_MODELS = ["@cf/zai-org/glm-4.7-flash", "@cf/mistralai/mistral-small-3.1-24b-instruct", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"];
+// Mistral Small first: it answers without thinking aloud first. GLM 4.7 Flash thinks in a few hundred tokens before it
+// answers, and a one-line answer took 25–30 seconds on orqestra.se (22 December; Philip chose the new order).
+export const GUEST_MODELS = ["@cf/mistralai/mistral-small-3.1-24b-instruct", "@cf/zai-org/glm-4.7-flash", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"];
 export const MAX_ANSWER_TOKENS = 600;
 export const MAX_MESSAGE_CHARS = 2000;
 export const MAX_TURNS = 6; // three questions and their answers

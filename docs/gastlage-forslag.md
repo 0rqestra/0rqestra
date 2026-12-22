@@ -13,8 +13,8 @@ Riktiga anonyma AI-anrop kräver Philips godkännande av den färdiga lösningen
 
 ## Så blir det gratis och säkert
 
-1. **Bara gratismodeller.** Gäster får bara Cloudflare Workers AI på gratisplanen (GLM 4.7 Flash, med de andra
-   gratismodellerna som reserv), som gatewayen redan har stöd för. Cloudflare stoppar med 429 när dygnets gratiskvot är
+1. **Bara gratismodeller.** Gäster får bara Cloudflare Workers AI på gratisplanen (Mistral Small 3.1, med GLM 4.7
+   Flash och Llama 3.3 som reserv; ordningen ändrad av Philip 22 december eftersom GLM tänker länge innan den svarar), som gatewayen redan har stöd för. Cloudflare stoppar med 429 när dygnets gratiskvot är
    slut, i stället för att debitera. Gästläget går **aldrig** vidare till en betald modell: när kvoten är slut visar
    sidan "Skapa konto för att fortsätta". Cloudflare-kontot måste ligga kvar på gratisplanen.
 2. **Gräns per gäst** (godkänt): 3 meddelanden och högst 6 000 tokens per dygn. Varje svar högst 600 tokens, varje
