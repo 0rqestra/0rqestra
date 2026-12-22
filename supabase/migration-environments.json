@@ -336,6 +336,12 @@
         "dev",
         "commercial"
       ]
+    },
+    "20261222210000_voice_request_idempotency.sql": {
+      "environments": [
+        "commercial"
+      ],
+      "reason": "Voice input idempotency builds on the AI gateway's holds and billing, which are commercial only (docs/diktering-idempotens.md)."
     }
   }
 }

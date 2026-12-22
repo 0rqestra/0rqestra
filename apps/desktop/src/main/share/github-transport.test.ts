@@ -238,7 +238,8 @@ describe("what is refused, and how", () => {
       expect(() => git(bare, "rev-parse", BRANCH)).toThrow();
       expect(() => git(checkout, "rev-parse", BRANCH)).toThrow();
     }
-  });
+    // Seven real git plans and sends: slow on a Windows runner, so more than the default 30 s.
+  }, 90_000);
 
   it("is not wired to anything an agent can reach: only a person's Share button may import it", () => {
     const root = path.join(__dirname, "..");
