@@ -72,7 +72,7 @@ import {NetworkSetup} from './Workspace.jsx';
 import {LiveDialog} from './LiveView.jsx';
 
 import {CanvasImport} from './CanvasImport.jsx';
-import {errorText,displayName,linkedTeamProject,disconnectKey,sharedIdsToRecord,sharedProjectsToConnect,sharedProjectsOf,memberStatus,memberLabel,waitingCount,unreadCount,NODE_H,SORT_REQUEST,checklistProgress,planPrompt,friendsTabCounts} from './teams-ui.mjs';
+import {connectionNotice,errorText,displayName,linkedTeamProject,disconnectKey,sharedIdsToRecord,sharedProjectsToConnect,sharedProjectsOf,memberStatus,memberLabel,waitingCount,unreadCount,NODE_H,SORT_REQUEST,checklistProgress,planPrompt,friendsTabCounts} from './teams-ui.mjs';
 import {FriendsPage} from './FriendsPage.jsx';
 import {applyTree,mergeTrees,sharedTree,treeKey} from './shared-tree.mjs';
 import {SearchDialog} from './SearchDialog.jsx';
@@ -276,6 +276,15 @@ function App() {
   useEffect(()=>{if(page!=='accounts'&&(accountsFocus||wasOnAccounts.current)){setAccountsFocus(null);void refreshProviders(true);}wasOnAccounts.current=page==='accounts';},[page]);
   // Teams: the main process sends the whole Teams view (sign-in, teams, links, presence) on every change.
   const [teamsView,setTeamsView]=useState(null);
+  // Whether something the app depends on cannot be reached (teams-ui.mjs connectionNotice): offline, the Orqestra
+  // server, or live updates reconnecting for a while. Shown above every page.
+  const [online,setOnline]=useState(()=>typeof navigator==='undefined'||navigator.onLine!==false);
+  const [liveSince,setLiveSince]=useState(null);
+  const [noticeNow,setNoticeNow]=useState(()=>Date.now());
+  useEffect(()=>{const on=()=>setOnline(true),off=()=>setOnline(false);window.addEventListener('online',on);window.addEventListener('offline',off);return()=>{window.removeEventListener('online',on);window.removeEventListener('offline',off);};},[]);
+  const liveConnection=teamsView?.status==='signed_in'?teamsView.friendsPresence?.connection:null;
+  useEffect(()=>{if(liveConnection==='reconnecting'||liveConnection==='unavailable'){setLiveSince(t=>t??Date.now());const id=setTimeout(()=>setNoticeNow(Date.now()),21000);return()=>clearTimeout(id);}setLiveSince(null);return undefined;},[liveConnection]);
+  const connection=connectionNotice({online,view:teamsView,liveSince,now:Math.max(noticeNow,Date.now())});
   // An invite link (…/app/#join=<code>): the code is kept for this tab, the address is cleaned, and once signed in the person is asked to join.
   const [joinCode,setJoinCode]=useState(()=>{const storage=sessionStore();const c=takeJoinFromAddress(window,storage);return c===undefined?pendingJoin(storage):c;});
   const joinAsked=useRef(null);
@@ -1122,7 +1131,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
     <div className="workspace">
       <main className={`main-area view-${page==='project'?shown:view} ${
 page==='accounts'||page==='friends'||page==='agents'?'accounts-main':''}
- ${page==='friends'?'friends-main':''}`}>{
+ ${page==='friends'?'friends-main':''}`}>{connection&&<div className={`connection-notice is-${connection.level}`} role="status" aria-live="polite"><Icon name={connection.level==='offline'?'globe':'info'} size={15}/><span><strong>{connection.title}.</strong> {connection.text}</span></div>}{
 page==='agents'?<AgentsPage profiles={profiles} projects={projects.filter(p=>!isGeneral(p))} statuses={chatProviders} modelsOff={modelsOff} Icon={Icon} notify={setToast} onTest={testAgent} focusId={agentsFocus}
           onSaved={(saved,before)=>{keepProfile(saved);if(before?.id===saved.id&&before.role!==saved.role)setProjects(ps=>applyRoleChange(ps,saved.id,saved.role));}}
           onDeleted={p=>{setProjects(ps=>unlinkProfile(ps,p));setProfiles(list=>list.filter(x=>x.id!==p.id));}}

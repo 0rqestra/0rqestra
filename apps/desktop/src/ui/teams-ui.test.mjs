@@ -531,3 +531,23 @@ describe('invite links in Add a teammate', () => {
     expect(okCode).toEqual({ tone: 'ok', text: 'Invite code copied. It works for one person for 72 hours. Send them the code: they choose “Join with an invite link” and enter it.' });
   });
 });
+
+describe('the window says when a server cannot be reached', () => {
+  it('says offline first, then the Orqestra server, then a long live reconnect', async () => {
+    const { connectionNotice } = await import('./teams-ui.mjs');
+    const signedIn = (extra) => ({ status: 'signed_in', serverProblem: null, friendsPresence: { connection: 'live' }, ...extra });
+    expect(connectionNotice({ online: true, view: signedIn() })).toBeNull();
+    expect(connectionNotice({ online: false, view: signedIn({ serverProblem: 'x' }) }).level).toBe('offline');
+    expect(connectionNotice({ view: signedIn({ serverProblem: 'fetch failed' }) })).toMatchObject({ level: 'warn', title: 'The Orqestra server cannot be reached' });
+    expect(connectionNotice({ view: signedIn({ serverProblem: 'x' }), online: true }).text).toMatch(/\(x\)$/);
+    // Signed out: a server problem shows on the sign-in page instead.
+    expect(connectionNotice({ view: { status: 'signed_out', serverProblem: 'x' } })).toBeNull();
+  });
+  it('waits before showing a live reconnect, so a short drop is not an alarm', async () => {
+    const { connectionNotice } = await import('./teams-ui.mjs');
+    const view = { status: 'signed_in', friendsPresence: { connection: 'reconnecting' } };
+    expect(connectionNotice({ view, liveSince: 1000, now: 5000 })).toBeNull();
+    expect(connectionNotice({ view, liveSince: 1000, now: 30_000 }).title).toBe('Live updates are reconnecting');
+    expect(connectionNotice({ view, liveSince: null, now: 30_000 })).toBeNull();
+  });
+});
