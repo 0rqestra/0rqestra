@@ -24,23 +24,26 @@ export const HOST_ACCESS_LABEL = { private: 'Only you', shared: 'Project members
 const state = (status) => (HOST_STATES.includes(status?.state) ? status.state : 'not_deployed');
 
 // Which controls are enabled. Share, Copy Link and Open need an address that works (running, or updating while the old version
-// still serves) and a project the person owns: others in a shared project only look. Deploy is possible whenever nothing is in
+// still serves) and a project the person owns: links and access are the owner's. Others it is shared with can open it and, as editors, control it. Deploy is possible whenever nothing is in
 // progress; Restart and Stop only for a project that exists.
-export function hostControls(view, { where = 'remote' } = {}) {
+export function hostControls(view, { where = 'remote', canEdit = true } = {}) {
   const s = state(view);
   const busy = HOST_BUSY.includes(s) || ['queued', 'running'].includes(view?.pending?.status);
   const owned = view?.owned !== false;
+  // Everyone a project is shared with, except a viewer (`canEdit` false), controls its hosting; links and access stay with the owner.
+  const control = (owned || view?.access === 'shared') && canEdit;
   const live = (s === 'running' || (s === 'updating' && view?.version != null)) && Boolean(view?.url);
   const remote = where === 'remote';
   return {
-    run: remote && owned && !busy && (s === 'stopped' || s === 'failed') && Boolean(view?.versions?.length),
-    stop: remote && owned && s === 'running' && !busy,
-    restart: remote && owned && (s === 'running' || s === 'failed') && !busy,
-    deploy: remote && owned && !busy,
+    run: remote && control && !busy && (s === 'stopped' || s === 'failed') && Boolean(view?.versions?.length),
+    stop: remote && control && s === 'running' && !busy,
+    restart: remote && control && (s === 'running' || s === 'failed') && !busy,
+    deploy: remote && control && !busy,
     share: remote && owned && live,
     copyLink: remote && owned && live,
-    open: remote && owned && live,
-    rollback: remote && owned && !busy && (view?.versions?.length ?? 0) > 1,
+    // Opening asks the database whether this person may; it is offered to everyone who sees the project.
+    open: remote && live,
+    rollback: remote && control && !busy && (view?.versions?.length ?? 0) > 1,
   };
 }
 

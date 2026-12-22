@@ -40,9 +40,14 @@ describe('hosted project controls', () => {
     expect(on(hostControls(status('running', { version: 1, url: URL, versions: [1] }), { where: 'local' }))).toEqual([]);
   });
 
-  it('lets a member of a shared project look, and nothing more, and waits while a request is open', () => {
-    expect(on(hostControls(status('running', { version: 1, url: URL, versions: [1], owned: false })))).toEqual([]);
+  it('lets a member of a shared project open it and, as an editor, control it, but never share or make links; a viewer can only open it', () => {
+    const member = status('running', { version: 1, url: URL, versions: [1, 2], owned: false, access: 'shared' });
+    expect(on(hostControls(member))).toEqual(['deploy', 'open', 'restart', 'rollback', 'stop']);
+    expect(on(hostControls(member, { canEdit: false }))).toEqual(['open']);
+    // Someone else's private project is not theirs to control.
+    expect(on(hostControls(status('running', { version: 1, url: URL, versions: [1], owned: false, access: 'private' })))).toEqual(['open']);
     expect(on(hostControls(status('running', { version: 1, url: URL, versions: [1], pending: { action: 'deploy', status: 'queued' } })))).toEqual(['copyLink', 'open', 'share']);
+    expect(on(hostControls(status('stopped', { versions: [1], owned: false, access: 'shared' })))).toEqual(['deploy', 'run']);
     expect(on(hostControls(status('running', { version: 1, url: null, versions: [1] })))).toEqual(['deploy', 'restart', 'stop']);
   });
 });
