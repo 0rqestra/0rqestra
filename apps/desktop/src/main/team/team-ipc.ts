@@ -11,7 +11,7 @@ import { markdownToDocx } from "../docs/docx";
 import type { AdapterSet } from "../providers/types";
 import type { Plan } from "./plan";
 import type { IntelligentRouter } from "../intelligent-routing";
-import type { TeamEvent } from "./runner";
+import type { RunOptions, TeamEvent } from "./runner";
 import { TeamService } from "./team-service";
 import { createDockerCli } from "../sandbox/docker-cli";
 import { extraInstallArgs } from "../sandbox/plan";
@@ -54,6 +54,8 @@ export function registerTeamIpc(
   orchestration?: SharedOrchestration,
   // The shared app nodes of a project: this computer's products merged with the project's shared list (hosting/shared-products.ts).
   sharedProducts?: (localProjectId: string, local: Product[]) => Promise<Product[]>,
+  // Web search for agents (web-research.ts teamWebSearch), only in projects where the person allowed it.
+  webSearch?: (projectId: string) => RunOptions["webSearch"] | null,
 ): void {
   const base = () => app.getPath("userData");
   const cwd = () => {
@@ -68,6 +70,7 @@ export function registerTeamIpc(
   service.useTests({ docker: testDocker, extraInstall: extraInstallArgs(process.env) });
   // Step 1: agents check their own work: in Docker, else on this computer only when the project turned it on.
   const accessStore = new AccessStore(base());
+  if (webSearch) service.useWebSearch(webSearch);
   service.useChecks((projectId) => chooseCheckRunner({ docker: testDocker, localEnabled: () => accessStore.localChecks(projectId), sandbox: commandSandbox }));
   // GitHub (github/broker.ts): a finished run in a project linked to a repository is committed on a work branch and,
   // by the project's level (1 by default: ask first), pushed with a pull request. Nothing is merged.
