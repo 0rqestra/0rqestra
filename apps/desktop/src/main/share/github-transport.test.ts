@@ -227,6 +227,9 @@ describe("what is refused, and how", () => {
       ["remote: Permission denied to sara.\nfatal: unable to access: The requested URL returned error: 403", "auth", /sign-in/],
       ["remote: Repository not found.\nfatal: repository 'https://github.com/acme/maps.git/' not found", "no_repo", /cannot find acme\/maps/],
       ["! [remote rejected] x -> x (protected branch hook declined)", "rejected", /refused the share branch/],
+      // A commit id can contain 401 or 403 by chance: that is not GitHub refusing the sign-in.
+      ["To https://github.com/acme/maps.git\n ! [rejected]        e4013a9..7c403f1 -> x (non-fast-forward)", "rejected", /refused the share branch/],
+      ["fatal: unable to access: The requested URL returned error: 401", "auth", /sign-in/],
     ] as const) {
       const t = transport({}, failing(stderr));
       const out = await t.send(await t.plan(["characters/"]));

@@ -102,7 +102,7 @@ export async function gitPush(run: GitRunner, folder: string): Promise<{ branch:
   const args = state.upstream ? ["push"] : ["push", "-u", "origin", "HEAD"];
   const r = await run(cwd, args, 120_000);
   if (r.code !== 0) {
-    const auth = /authentication|permission denied|could not read username|403|401/i.test(r.out);
+    const auth = /authentication|permission denied|could not read username|\b40[13]\b/i.test(r.out);
     // Someone else pushed first. Never forced: their commits and these both stay.
     if (/\[rejected\]|non-fast-forward|fetch first|failed to push some refs/i.test(r.out) && !auth) {
       throw new Error(`GitHub has newer commits on ${state.branch} that this copy does not have yet (someone else pushed first), so the push was refused. Nothing was lost: your commits are still here. Update from origin/${state.branch} (or git pull), resolve any conflict, then push again.\n${r.out.trim()}`);
@@ -125,7 +125,7 @@ export async function gitUpdate(run: GitRunner, folder: string): Promise<PullRes
   const before = (await run(cwd, ["rev-parse", "HEAD"])).out.trim();
   const fetched = await run(cwd, ["fetch", "--prune"], 120_000);
   if (fetched.code !== 0) {
-    const auth = /authentication|permission denied|could not read username|403|401/i.test(fetched.out);
+    const auth = /authentication|permission denied|could not read username|\b40[13]\b/i.test(fetched.out);
     throw new Error(auth ? `git could not sign in to GitHub. Fetch once in a terminal to sign in, then try again.\n${fetched.out.trim()}` : `Could not reach GitHub: ${fetched.out.trim()}`);
   }
   if (!state.upstream) return { branch: state.branch, updated: false, commits: 0, message: `Fetched. ${state.branch} has no branch on GitHub to follow yet, so nothing was changed.` };
