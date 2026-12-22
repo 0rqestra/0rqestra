@@ -23,7 +23,7 @@ export type StartGate =
 import { inside } from "./workspace";
 import { workspaceDir } from "../workspace";
 import { safeRelativePath } from "./plan";
-import { choosePreviewSource, findProducts, type Product } from "../preview/products";
+import { choosePreviewSource, type Product } from "../preview/products";
 import { rememberPreviewHost } from "../preview/preview-protocol";
 import { CheckpointStore } from "./checkpoint";
 import { ProjectDecisions } from "./communication";
