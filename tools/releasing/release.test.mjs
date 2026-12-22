@@ -271,3 +271,28 @@ describe("release scripts", () => {
     expect(spawnSync(process.execPath, [script, out], { env: childEnv() }).status).toBe(1);
   });
 });
+
+describe("where installed apps download updates from", () => {
+  const root = path.join(here, "../..");
+  const config = JSON.parse(fs.readFileSync(path.join(root, "apps/desktop/update-config.json"), "utf8"));
+  const workflow = fs.readFileSync(path.join(root, ".github/workflows/desktop-release.yml"), "utf8");
+  const env = (name) => workflow.match(new RegExp(`^  ${name}: (.+)$`, "m"))?.[1].trim();
+
+  it("is the public releases repository, so this repository can be private", () => {
+    const repo = env("RELEASES_REPO");
+    expect(repo).toBe("SEASTICK/0rqestra-realeases");
+    expect(config.downloadBase).toBe(`https://github.com/${repo}/releases/download`);
+    expect(env("DOWNLOAD_BASE")).toBe(config.downloadBase);
+    expect(config.feedUrl).toBe(env("RELEASES_PAGES_URL"));
+  });
+
+  it("is where every release step publishes, with the releases token", () => {
+    const steps = workflow.split(/\n {6}- /).filter((step) => step.includes("softprops/action-gh-release"));
+    expect(steps).toHaveLength(3);
+    for (const step of steps) {
+      expect(step).toContain("repository: ${{ env.RELEASES_REPO }}");
+      expect(step).toContain("token: ${{ secrets.RELEASES_TOKEN }}");
+      expect(step).not.toContain("target_commitish");
+    }
+  });
+});

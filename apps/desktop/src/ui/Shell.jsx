@@ -281,7 +281,7 @@ export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, motion = '
               <h3>About</h3>
               <div className="about-head"><img src="logo.png" alt="" width="48" height="48"/><div><strong>{appInfo?.flavorName || 'Orqestra Dev'}</strong><small>{version ? `Version ${version}` : 'Interface preview'}</small></div></div>
               <div className="settings-row"><span><strong>Platform</strong><small>{appInfo ? `${appInfo.platform} · Electron ${appInfo.electronVersion}` : 'Browser preview'}</small></span></div>
-              <div className="settings-row"><span><strong>Releases</strong><small>github.com/SEASTICK/0rqestra/releases</small></span></div>
+              <div className="settings-row"><span><strong>Releases</strong><small>github.com/SEASTICK/0rqestra-realeases/releases</small></span></div>
             </>}
           </section>
         </div>
