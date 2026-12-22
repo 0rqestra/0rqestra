@@ -1042,6 +1042,29 @@ export function askersText(askers) {
   return (askers || []).map((a) => `${a.agentName || a.agentId} (task ${a.taskId})`).join(', ') || 'a specialist';
 }
 
+// How a specialist's question reads once answered: the choice in quotes, which option it was (or that it was
+// written), who it went to, and what happened with it. Nothing is left for the person to guess.
+export function agentAnswerView(m) {
+  const a = m?.answered;
+  if (!a) return null;
+  const options = Array.isArray(m.options) ? m.options : [];
+  const chosen = options.indexOf(a.text);
+  const names = [...new Set((m.askers || []).map((x) => x.agentName || x.agentId).filter(Boolean))];
+  const to = names.length ? names.join(', ') : 'the specialist';
+  if (m.revoked) return { chosen: -1, headline: 'You took this decision back.', detail: 'The next task that needs it asks again.' };
+  return {
+    chosen,
+    headline: chosen >= 0 ? `You chose “${a.text}” (option ${chosen + 1} of ${options.length}).` : `You answered: “${a.text}”.`,
+    detail: a.note ? `Sent to ${to}. ${a.note}` : `Sent to ${to}.`,
+  };
+}
+
+// The option for a number key (1–9) while a question card has focus, or null.
+export function optionForKey(key, options) {
+  const n = /^[1-9]$/.test(String(key)) ? Number(key) : 0;
+  return n && Array.isArray(options) && options[n - 1] != null ? options[n - 1] : null;
+}
+
 // The cards to add or update in a project's chat: one message per question key, from the runs' questions (and, after a
 // restart, the main process's pending questions). Returns the new message list, or null when nothing changed.
 export function withQuestionCards(messages, pending = []) {
