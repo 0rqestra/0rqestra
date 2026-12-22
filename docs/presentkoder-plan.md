@@ -45,7 +45,7 @@ Orqestra till personer de känner.
 
 ## Skydd mot kostnader och missbruk (godkänt)
 
-| Skydd | Förslag |
+| Skydd | Gräns |
 |---|---|
 | Största belopp per kod | 10 USD |
 | Tak för alla presentkrediter tillsammans, per kalendermånad | 50 USD. Bara Philip höjer det. |
