@@ -5,6 +5,7 @@ import { managerProtocol } from "./team/orchestration-context";
 import type { ProjectDecisions } from "./team/communication";
 import { execFile } from "node:child_process";
 import path from "node:path";
+import { changesNote, changesSince, snapshotFolder, type FolderSnapshot } from "./work-changes";
 import { sharedLimits } from "./providers/limits-store";
 import { MAX_MEMORY, MAX_MESSAGE_CHARS, PLAN_NEEDED, wantsTeamWork } from "./providers/history";
 import { MAX_PER_MESSAGE, type Attachment } from "./attachments";
@@ -868,6 +869,8 @@ export class ChatService {
       folder = null;
     }
     if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Computer access and allow changes for the project's folder.");
+    // What this reply changes, compared with how the folder is now (work-changes.ts).
+    const before = snapshotFolder(folder);
     const model = payload.provider === tool && payload.model !== AUTO ? payload.model : null;
     emit(payload.requestId, { type: "routed", provider: tool, model, reason: `works directly in ${path.basename(folder)} with Orqestra's tools${payload.directCommands ? " and runs commands there" : ""}` });
     const handle = adapterOf(this.adapters, tool).chat({
@@ -883,7 +886,7 @@ export class ChatService {
       try {
         for await (const event of handle.events) {
           if (event.type === "completed" || event.type === "cancelled" || event.type === "failed") {
-            const changed = await changedFiles(root);
+            const changed = await replyChanges(root, before);
             if (changed) emit(payload.requestId, { type: "delta", text: `\n\n${changed}` });
             emit(payload.requestId, { ...event, text: `${event.text}${changed ? `\n\n${changed}` : ""}` });
           } else emit(payload.requestId, event);
@@ -909,6 +912,8 @@ export class ChatService {
       folder = null;
     }
     if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Computer access and allow changes for the project's folder.");
+    // What this reply changes, compared with how the folder is now (work-changes.ts).
+    const before = snapshotFolder(folder);
     // Chrome goes through Claude Code's extension, so with it on, Claude does the work.
     if (payload.provider === "codex" && !payload.directCommands) throw new Error("Codex needs command access to work directly. Ask to run commands and approve the request, or continue with normal chat.");
     if (payload.provider !== AUTO && payload.provider !== "claude" && payload.provider !== "codex") throw new Error("This AI cannot work directly in project files. Continue without direct access to chat with the selected AI.");
@@ -939,7 +944,7 @@ export class ChatService {
               if (payload.provider === AUTO) { retry = event; continue; }
             }
             if (event.type === "completed" || event.type === "cancelled" || event.type === "failed") {
-              const changed = await changedFiles(root);
+              const changed = await replyChanges(root, before);
               if (changed) emit(payload.requestId, { type: "delta", text: `\n\n${changed}` });
               const extra = changed ? `\n\n${changed}` : "";
               emit(payload.requestId, event.type === "completed" ? { ...event, text: `${event.text}${extra}` } : { ...event, text: `${event.text}${extra}` });
@@ -983,6 +988,8 @@ export class ChatService {
       folder = null;
     }
     if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Computer access and allow changes for the project's folder.");
+    // What this reply changes, compared with how the folder is now (work-changes.ts).
+    const before = snapshotFolder(folder);
     const statuses = this.statusCache?.value ?? [];
     const known = Boolean(this.statusCache);
     const left = () => ({ ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? statuses, this.now()), ...sharedLimits.blockedLeft(this.now()) });
@@ -1022,7 +1029,7 @@ export class ChatService {
               continue;
             }
             if (event.type === "completed" || event.type === "cancelled" || event.type === "failed") {
-              const changed = await changedFiles(root);
+              const changed = await replyChanges(root, before);
               if (changed) emit(payload.requestId, { type: "delta", text: `\n\n${changed}` });
               emit(payload.requestId, { ...event, text: `${event.text}${changed ? `\n\n${changed}` : ""}` });
             } else emit(payload.requestId, event);
@@ -1153,6 +1160,18 @@ export async function changedFiles(folder: string): Promise<string | null> {
   const word = (c: string) => (c === "??" || c === "A" ? "new" : c === "D" ? "removed" : "changed");
   const shown = lines.slice(0, 20).map((l) => `- ${l.file} (${word(l.code)})`);
   return [`Changed in ${path.basename(folder)} (not committed):`, ...shown, ...(lines.length > 20 ? [`- and ${lines.length - 20} more`] : [])].join("\n");
+}
+
+// The note for the end of a Work directly reply: what this reply changed (a snapshot before it started), or the
+// folder's uncommitted changes from git when the folder is too large to compare.
+export async function replyChanges(folder: string, before: FolderSnapshot): Promise<string | null> {
+  try {
+    const changes = changesSince(before);
+    if (changes) return changesNote(folder, changes);
+  } catch {
+    /* below */
+  }
+  return changedFiles(folder);
 }
 
 // Working directly: Claude Code or Codex, whichever has clearly more left (or the one the person chose).

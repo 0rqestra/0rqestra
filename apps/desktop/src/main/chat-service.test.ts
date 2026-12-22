@@ -307,7 +307,7 @@ describe("Auto picks the tool", () => {
     await new Promise<void>((resolve) => service.start({ ...valid, provider: "auto", model: "auto", text: "fixa detta i appen", direct: true }, (_id, e) => { events.push(e as never); if (e.type === "completed") resolve(); }));
     expect(seen[0]!.workFolder).toBe(repo);
     expect(events[0]).toMatchObject({ type: "routed", provider: "claude", reason: expect.stringContaining("works directly") });
-    expect(events.at(-1)!.text).toMatch(/Klart\.\n\nChanged in .+ \(not committed\):\n- fix\.txt \(new\)/);
+    expect(events.at(-1)!.text).toMatch(/Klart\.\n\nChanged in .+ by this reply:\n- fix\.txt \(new\)/);
     // A native visual is drawn in the chat: Work directly neither needs nor gets a folder (p2 has none).
     seen.length = 0;
     await new Promise<void>((resolve) => service.start({ ...valid, requestId: "req-vis-0001", projectId: "p2", provider: "auto", model: "auto", text: "Skapa en roterbar 3D-yta för z = sin(x) · cos(y)", direct: true }, (_id, e) => { if (e.type === "completed" || e.type === "failed") resolve(); }));
@@ -455,7 +455,7 @@ describe("Auto picks the tool", () => {
     await new Promise<void>((resolve) => service.start({ ...valid, provider: "auto", model: "auto", text: "Bygg en app", direct: true, directCommands: true }, (_id, e) => { events.push(e as never); if (e.type === "completed") resolve(); }));
     expect(events[0]).toMatchObject({ type: "routed", provider: "conn_orqestraai", reason: expect.stringContaining("with Orqestra's tools and runs commands there") });
     expect(seen).toEqual([expect.objectContaining({ workFolder: repo, workCommands: true, model: null })]);
-    expect(events.at(-1)!.text).toMatch(/Built it\.\n\nChanged in .+ \(not committed\):\n- app\.js \(new\)/);
+    expect(events.at(-1)!.text).toMatch(/Built it\.\n\nChanged in .+ by this reply:\n- app\.js \(new\)/);
     fs.rmSync(repo, { recursive: true, force: true });
   });
 });
