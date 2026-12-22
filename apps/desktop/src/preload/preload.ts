@@ -399,6 +399,16 @@ contextBridge.exposeInMainWorld("orqestra", {
       }),
     forget: (projectId: string) => ipcRenderer.invoke("workspace:forget", String(projectId)),
   },
+  // Workspace Library: files in the project's working folder, by paths relative to it.
+  library: {
+    list: (projectId: string, folder = "") => ipcRenderer.invoke("library:list", String(projectId), String(folder ?? "")),
+    add: (projectId: string, folder: string, files: { name: string; bytes: ArrayBuffer | Uint8Array }[]) =>
+      ipcRenderer.invoke("library:add", String(projectId), String(folder ?? ""), Array.isArray(files) ? files.slice(0, 50).map((f) => ({ name: String(f?.name ?? ""), bytes: f?.bytes })) : []),
+    makeFolder: (projectId: string, folder: string, name: string) => ipcRenderer.invoke("library:make-folder", String(projectId), String(folder ?? ""), String(name ?? "")),
+    rename: (projectId: string, file: string, name: string) => ipcRenderer.invoke("library:rename", String(projectId), String(file ?? ""), String(name ?? "")),
+    remove: (projectId: string, file: string) => ipcRenderer.invoke("library:remove", String(projectId), String(file ?? "")),
+    preview: (projectId: string, file: string) => ipcRenderer.invoke("library:preview", String(projectId), String(file ?? "")),
+  },
   access: {
     view: (projectId: string) => ipcRenderer.invoke("access:view", String(projectId)),
     addFolder: (projectId: string, choiceId: string, write?: boolean) => ipcRenderer.invoke("access:add-folder", String(projectId), String(choiceId), write === true),
