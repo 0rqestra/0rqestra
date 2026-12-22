@@ -348,6 +348,12 @@
         "dev",
         "commercial"
       ]
+    },
+    "20261222130000_hosting_logs.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
     }
   }
 }

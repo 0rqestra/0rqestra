@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { HOST_LABEL, HOST_STATES, hostAddress, hostControls, hostLine, hostLogLines, shareChoices } from './hosting-ui.mjs';
+import { HOST_LABEL, HOST_STATES, buildLogPanel, hostAddress, hostControls, hostLine, hostLogLines, runtimeLogPanel, shareChoices } from './hosting-ui.mjs';
 
 const status = (state, extra = {}) => ({ state, version: null, url: null, owned: true, pending: null, lastError: null, versions: [], ...extra });
 const URL = 'https://padel-12345678.sites.test/';
-const on = (c) => Object.entries(c).filter(([, v]) => v).map(([k]) => k).sort();
+// The action buttons that are on (the logs, the files and the secrets are checked on their own below).
+const ACTIONS = ['run', 'stop', 'restart', 'deploy', 'share', 'copyLink', 'open', 'rollback'];
+const on = (c) => Object.entries(c).filter(([k, v]) => v === true && ACTIONS.includes(k)).map(([k]) => k).sort();
 
 describe('hosted project controls', () => {
   it('has a label for every state the backend can report', () => {
@@ -78,5 +80,81 @@ describe('what is shown', () => {
     expect(hostLogLines(['ok', 'a\u001b[31mred\u0000', 'x'.repeat(900)]).map((l) => l.length)).toEqual([2, 8, 400]);
     expect(hostLogLines(null)).toEqual([]);
     expect(hostLogLines(Array.from({ length: 500 }, (_, i) => `l${i}`), 50)).toHaveLength(50);
+  });
+});
+
+describe('files, logs and secrets in the hosting row', () => {
+  const entry = (attempt, ok, lines = [`build ${attempt}`]) => ({ attempt, ok, at: '2026-12-22T10:00:00Z', lines });
+
+  it('offers Open Files for a shared app whatever state the hosting is in, in either place, and never for one without a shared project', () => {
+    for (const s of HOST_STATES) {
+      expect(hostControls(status(s), { hasFiles: true }).openFiles, s).toBe(true);
+      expect(hostControls(status(s), { hasFiles: true, where: 'local' }).openFiles, s).toBe(true);
+      expect(hostControls(status(s), { hasFiles: false }).openFiles, s).toBe(false);
+    }
+    expect(hostControls(status('not_deployed'), { hasFiles: true, canEdit: false, }).openFiles).toBe(true);
+    expect(hostControls(status('failed', { access: 'shared', owned: false }), { hasFiles: true, canEdit: false }).openFiles).toBe(true);
+  });
+
+  it('offers the logs and the secrets to the owner and to editors only, and only for the remote hosting', () => {
+    const mine = hostControls(status('running', { url: URL, version: 1, versions: [1] }));
+    expect([mine.buildLog, mine.runtimeLog, mine.secrets]).toEqual([true, true, true]);
+    const editor = hostControls(status('running', { owned: false, access: 'shared', url: URL, version: 1 }), { canEdit: true });
+    expect([editor.buildLog, editor.runtimeLog, editor.secrets]).toEqual([true, true, true]);
+    const viewer = hostControls(status('running', { owned: false, access: 'shared', url: URL, version: 1 }), { canEdit: false });
+    expect([viewer.buildLog, viewer.runtimeLog, viewer.secrets]).toEqual([false, false, false]);
+    const stranger = hostControls(status('running', { owned: false, access: 'private', url: URL, version: 1 }), { canEdit: true });
+    expect([stranger.buildLog, stranger.runtimeLog, stranger.secrets]).toEqual([false, false, false]);
+    const local = hostControls(status('running', { url: URL, version: 1 }), { where: 'local' });
+    expect([local.buildLog, local.runtimeLog, local.secrets]).toEqual([false, false, false]);
+  });
+
+  it('calls the same button Deploy the first time and Redeploy after that', () => {
+    expect(hostControls(status('not_deployed')).deployLabel).toBe('Deploy');
+    expect(hostControls(status('running', { version: 2, versions: [1, 2], url: URL })).deployLabel).toBe('Redeploy');
+    expect(hostControls(status('failed', { versions: [1] })).deployLabel).toBe('Redeploy');
+    expect(hostControls(status('stopped', { versions: [3] })).deployLabel).toBe('Redeploy');
+  });
+
+  it('shows the build log of the latest attempt, with the earlier ones to choose from, and says what happened to each', () => {
+    const p = buildLogPanel({ entries: [entry(3, false, ['$ npm ci', 'boom']), entry(2, true), entry(1, true)] });
+    expect(p.status).toBe('Build 3 failed');
+    expect(p.lines).toEqual(['$ npm ci', 'boom']);
+    expect(p.picks.map((x) => [x.attempt, x.selected, x.label])).toEqual([[3, true, 'Build 3 · failed · latest'], [2, false, 'Build 2 · succeeded'], [1, false, 'Build 1 · succeeded']]);
+    const earlier = buildLogPanel({ entries: [entry(3, false), entry(2, true, ['ok'])] }, 2);
+    expect(earlier.lines).toEqual(['ok']);
+    expect(earlier.picks.find((x) => x.selected).attempt).toBe(2);
+    // A choice that is no longer there falls back to the latest.
+    expect(buildLogPanel({ entries: [entry(3, true)] }, 9).picks[0].attempt).toBe(3);
+    expect(buildLogPanel({ entries: [entry(4, null)] }).status).toBe('Build 4 running');
+  });
+
+  it('says plainly when there is no build log, and when a build printed nothing', () => {
+    expect(buildLogPanel({ entries: [] }, null, status('not_deployed')).empty).toMatch(/Nothing has been built yet/);
+    expect(buildLogPanel({ entries: [] }, null, status('building')).empty).toMatch(/No build log has arrived yet/);
+    expect(buildLogPanel(null).lines).toEqual([]);
+    expect(buildLogPanel({ entries: [entry(1, true, [])] }).empty).toBe('This build printed nothing.');
+  });
+
+  it('shows the runtime log apart from the build log, and says clearly when nothing runs', () => {
+    const live = runtimeLogPanel({ entries: [entry(0, null, ['listening', 'GET / 200'])] }, status('running'));
+    expect(live).toMatchObject({ title: 'Runtime log', lines: ['listening', 'GET / 200'], status: 'Live', empty: null });
+    expect(runtimeLogPanel({ entries: [entry(0, null, ['crashed'])] }, status('failed')).status).toMatch(/Failed: the last lines/);
+    expect(runtimeLogPanel({ entries: [entry(0, null, ['bye'])] }, status('stopped')).status).toMatch(/Stopped/);
+    const said = Object.fromEntries(HOST_STATES.map((s) => [s, runtimeLogPanel({ entries: [] }, status(s)).empty]));
+    expect(said.not_deployed).toMatch(/Nothing runs yet. Deploy/);
+    expect(said.building).toMatch(/still being built/);
+    expect(said.running).toMatch(/not printed anything/);
+    expect(said.failed).toMatch(/failed before it printed/);
+    for (const s of HOST_STATES) expect(said[s], s).toBeTruthy();
+    expect(buildLogPanel({ entries: [entry(1, true, ['build only'])] }).lines).not.toEqual(runtimeLogPanel({ entries: [entry(0, null, ['runtime only'])] }).lines);
+  });
+
+  it('cuts a log to what a window shows: 200 lines of 400 characters without control characters', () => {
+    const many = Array.from({ length: 300 }, (_, i) => `l${i}`);
+    const p = runtimeLogPanel({ entries: [entry(0, null, [...many, 'x'.repeat(900), 'bell\u0007'])] }, status('running'));
+    expect(p.lines).toHaveLength(200);
+    expect(p.lines.at(-1)).toBe('bell');
+    expect(p.lines.at(-2)).toHaveLength(400);
   });
 });

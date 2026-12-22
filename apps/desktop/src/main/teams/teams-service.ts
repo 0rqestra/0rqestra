@@ -782,7 +782,7 @@ export class TeamsService {
   }
 
   hostingSelect(table: string, query: string): Promise<unknown[]> {
-    if (!["hosting_status", "hosted_projects", "hosting_requests"].includes(table)) throw new Error("Unknown hosting table.");
+    if (!["hosting_status", "hosted_projects", "hosting_requests", "hosting_logs"].includes(table)) throw new Error("Unknown hosting table.");
     return this.call((api, token) => api.select<unknown>(token, table, query));
   }
 

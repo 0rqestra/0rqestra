@@ -23,8 +23,8 @@ const TEAM = "50000000-0000-4000-8000-000000000001";
 const S = "50000000-0000-4000-8000-000000000002";
 const HOSTED = `${S}-0123456789abcdef`;
 const MIGRATION = path.resolve("supabase/migrations/20261222110000_dev_hosting_worker.sql");
-// The five of the hosting worker, and the one that gives it a project's secrets (20261222120000).
-const HOSTING_FUNCTIONS = ["hosting_check", "hosting_claim", "hosting_finish", "hosting_report", "hosting_secrets_for_project", "hosting_workspace_ticket"];
+// The five of the hosting worker, the one that gives it a project's secrets (20261222120000) and the one it saves logs with (20261222130000).
+const HOSTING_FUNCTIONS = ["hosting_check", "hosting_claim", "hosting_finish", "hosting_log_put", "hosting_report", "hosting_secrets_for_project", "hosting_workspace_ticket"];
 
 const lastLine = (out: string) => out.split(/\r?\n/).filter(Boolean).pop() ?? "null";
 const claims = (sub: string, worker: string) => JSON.stringify({ sub, role: "hosting_worker", worker_id: worker });
@@ -148,13 +148,16 @@ describe.skipIf(!enabled)("the Dev hosting worker's role, in PostgreSQL", () => 
   it("can be taken out again, leaving the hosting tables alone", async () => {
     await ask();
     // The secrets migration grants the role one more function, so it goes first and comes back last.
+    await db.psql(fs.readFileSync(path.resolve("supabase/deploy/rollback-20261222130000_hosting_logs.sql"), "utf8"));
     await db.psql(fs.readFileSync(path.resolve("supabase/deploy/rollback-20261222120000_hosting_secrets.sql"), "utf8"));
     await db.psql(fs.readFileSync(path.resolve("supabase/deploy/rollback-20261222110000_dev_hosting_worker.sql"), "utf8"));
-    expect(lastLine(await db.psql("select count(*) from pg_roles where rolname = 'hosting_worker'"))).toBe("0");
+    // The role may stay if another database of the cluster still uses it (as here), but with nothing granted: it can run none of the functions.
+    expect(lastLine(await db.psql("select has_function_privilege('hosting_worker', 'public.hosting_claim(text, integer)', 'execute')"))).toBe("f");
     expect(lastLine(await db.psql("select to_regclass('private.hosting_workers') is null"))).toBe("t");
     expect(lastLine(await db.psql("select count(*) from public.hosting_requests"))).toBe("1");
     await db.psql(fs.readFileSync(MIGRATION, "utf8"));
     await db.psql(fs.readFileSync(path.resolve("supabase/migrations/20261222120000_hosting_secrets.sql"), "utf8"));
+    await db.psql(fs.readFileSync(path.resolve("supabase/migrations/20261222130000_hosting_logs.sql"), "utf8"));
     expect(lastLine(await db.psql("select count(*) from pg_roles where rolname = 'hosting_worker'"))).toBe("1");
   });
 });

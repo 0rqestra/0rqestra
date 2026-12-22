@@ -6,7 +6,7 @@ import { hostingProjectFor } from "./artifacts";
 // row the worker takes, and what the project is now is a row the worker writes.
 
 export type HostingRpc = "hosting_request" | "hosting_request_shared" | "hosting_set_access" | "hosting_create_link" | "hosting_revoke_all" | "hosting_secret_set" | "hosting_secret_delete" | "hosting_secrets_list";
-export type HostingTable = "hosting_status" | "hosted_projects" | "hosting_requests";
+export type HostingTable = "hosting_status" | "hosted_projects" | "hosting_requests" | "hosting_logs";
 
 export interface HostingBackend {
   rpc(fn: HostingRpc, args: Record<string, unknown>): Promise<unknown>;
@@ -204,6 +204,34 @@ export class Hosting {
       if (!LINK.test(url)) throw new Error("The project's address looks wrong.");
     }
     await this.o.openExternal(url);
+  }
+
+  // The build logs (the last five attempts, newest first) or the running application's last lines. Read under the database's own row-level security, which
+  // lets only the owner and the project's editors read them, and cut again here: at most 200 lines of 400 characters, no control characters.
+  async logs(projectId: unknown, kind: unknown, shared?: unknown): Promise<{ kind: "build" | "runtime"; entries: { attempt: number; ok: boolean | null; at: string | null; lines: string[] }[] }> {
+    const project = this.project(projectId);
+    if (kind !== "build" && kind !== "runtime") throw new Error("That is not a log.");
+    const s = this.sharedNode(project, shared);
+    const me = this.backend.userId();
+    if (!me) throw friendly(new Error("not_signed_in"));
+    // A shared project's hosting has its own owner (whoever deployed first), so it is found by the project's name, which holds the shared project's id; a private one is the person's own.
+    const owner = s ? "" : `&owner_id=eq.${me}`;
+    let rows: unknown[];
+    try {
+      rows = await this.backend.select("hosting_logs", `select=attempt,ok,lines,updated_at&project_id=eq.${project}${owner}&kind=eq.${kind}&order=attempt.desc&limit=${kind === "build" ? 5 : 1}`);
+    } catch (e) {
+      throw friendly(e);
+    }
+    return {
+      kind,
+      entries: rows.slice(0, 5).flatMap((r) => {
+        const o = obj(r);
+        if (typeof o.attempt !== "number") return [];
+        // eslint-disable-next-line no-control-regex
+        const lines = (Array.isArray(o.lines) ? o.lines : []).filter((l): l is string => typeof l === "string").slice(-200).map((l) => l.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 400));
+        return [{ attempt: o.attempt, ok: typeof o.ok === "boolean" ? o.ok : null, at: typeof o.updated_at === "string" ? o.updated_at.slice(0, 40) : null, lines }];
+      }),
+    };
   }
 
   // A project's secrets: the names only. A value goes in with setSecret and is never read back: nothing here can return one.

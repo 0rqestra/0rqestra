@@ -179,6 +179,33 @@ och inte använder någon tredjepartsåtgärd. **Inte körd mot en maskin.** Det
 Källor: [Let's Encrypt: 6day and IP general availability (2026-01-15)](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability.html),
 [Caddy: Automatic HTTPS](https://caddyserver.com/docs/automatic-https), [Let's Encrypt: Rate Limits](https://letsencrypt.org/docs/rate-limits/).
 
+
+## 11. Hostingraden: Open Files, Build log och Runtime log
+
+**Byggt och verifierat så långt det går utan en riktig server** (PR ovanpå #298). Raden visar nu det som är tillgängligt för rollen och läget:
+**Open Files**, **Local/Remote**, **Run/Stop/Restart**, **Deploy / Redeploy**, **Previous version**, **Build log**, **Runtime log**, **Secrets**, **Share**,
+**Copy link** och **Open App**, plus statusraden.
+
+- **Open Files** öppnar det delade projektets egen filvy (samma dialog som projektets rubrik, `LiveDialog`), med projektets id och samma behörigheter som
+  resten av appen. Den visar aldrig en lokal mapp och gör ingen egen kopia. Den finns för varje medlem av ett delat projekt, i vilket läge hostingen än är
+  (inte deployad, misslyckad, stoppad), för ett delat appnod. Laddning, tomt projekt ("No files shared yet"), otillgänglig server och ett projekt utan åtkomst
+  visas av filvyn själv. **Viktigt att veta:** filvyn är Live-vyn, som visar *byggarens* filer som de ändras. Det som deployas läses av workern från
+  arbetsrummet (workspace-servern). Det är samma projekt men inte samma lagring, och jag har inte kunnat visa att de alltid innehåller samma filer.
+- **Build log och Runtime log är två skilda källor.** Workern sparar varje bygges log under sitt försöksnummer (de fem senaste, högst 14 dagar) och de sista
+  raderna som den körande appen skriver (en rad, ersätts när den skriver, högst var tionde sekund och bara när den ändrats). Båda tvättas på projektets
+  hemligheter i workern innan de sparas. Raderna begränsas ytterligare i databasen (200 rader, 400 tecken, 24 000 byte, utan styrtecken) och i fönstret.
+  Bygglogg-panelen visar senaste bygget och låter dig välja tidigare; runtime-panelen uppdateras var tredje sekund medan den är öppen och säger tydligt när
+  inget kör ("Nothing runs yet. Deploy the project first." och liknande, per läge).
+- **Vem som ser loggarna:** ägaren och redaktörerna av det delade projektet. Inte läsare, inte utomstående och aldrig ett annat projekts medlemmar (policyn
+  är per hostat projekt). Ändrar någon sin roll eller lämnar projektet slutar nästa läsning fungera direkt (radnivåskyddet läses vid varje fråga).
+- **Migrationen `20261222130000_hosting_logs.sql`** är **tillämpad på Dev** (inte på Commercial) och verifierad mot riktiga Dev i en återrullad transaktion:
+  redaktören ser båda loggarna, läsaren ingen, ett annat teams ägare bara sin egen, ingen person eller anonym kan skriva eller anropa funktionen, och en annan
+  worker än den som kört projektet nekas.
+- **Verifierat:** 7 Postgres-tester (sju medvetna fel fångade), 7 klienttester, 7 modelltester, 2 tester i tjänsten, 1 i controllern, och en **riktig
+  rendering** av den riktiga `HostingBar.jsx` med appens egen CSS i Chromium (`tools/hosting-render`): en redaktör, en läsare, ett misslyckat deploy,
+  inget deployat och en logg som inte kan läsas, med klick på Open Files, Build log (och att välja ett tidigare bygge), Runtime log och Secrets, utan
+  ett enda fel i sidan. **Det är inte ett Electron-fönster** och inte mot en riktig worker.
+
 ## 10. Det som återstår, och varför
 
 | Del | Läge |

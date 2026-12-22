@@ -19,7 +19,10 @@
 
 do $$
 begin
-  if not exists (select 1 from pg_roles where rolname = 'hosting_worker') then create role hosting_worker nologin noinherit; end if;
+  if not exists (select 1 from pg_roles where rolname = 'hosting_worker') then
+    -- Two sessions on one cluster may both get here; the second finds the role made and goes on.
+    begin create role hosting_worker nologin noinherit; exception when duplicate_object or unique_violation then null; end;
+  end if;
   if exists (select 1 from pg_roles where rolname = 'authenticator') then execute 'grant hosting_worker to authenticator'; end if;
 end $$;
 grant usage on schema public to hosting_worker;

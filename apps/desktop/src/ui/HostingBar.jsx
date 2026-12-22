@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { HOST_ACCESS_LABEL, HOST_BUSY, hostAddress, hostControls, hostLine, hostLogLines, shareChoices } from './hosting-ui.mjs';
+import { HOST_ACCESS_LABEL, HOST_BUSY, buildLogPanel, hostAddress, hostControls, hostLine, runtimeLogPanel, shareChoices } from './hosting-ui.mjs';
 import { askConfirm } from './Confirm.jsx';
 
 // A project that Orqestra hosts (main/hosting): one row under the preview's header with its state, its address and the controls
@@ -11,16 +11,20 @@ const LINK_TIMES = [[60, '1 hour'], [1440, '24 hours'], [10080, '7 days']];
 const where_key = (projectId) => `orqestra.hosting.where.${projectId}`;
 
 // `shared`: for a shared app node, the project and the node's key; its hosting then belongs to the project, and any editor may control it.
-export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = true }) {
+// `onOpenFiles`: opens the shared project's own file view (the same one as the project's header), for a shared app; the row never shows a folder of its own.
+export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = true, onOpenFiles = null }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.hosting : null;
   const [ok, setOk] = useState(false);
   const [view, setView] = useState(null);
   const [error, setError] = useState('');
   const [working, setWorking] = useState(false);
-  const [share, setShare] = useState(false);
-  const [showLog, setShowLog] = useState(false);
+  // One panel at a time under the row: 'share', 'build', 'runtime' or 'secrets'.
+  const [panel, setPanel] = useState(null);
+  const [logs, setLogs] = useState({ build: null, runtime: null });
+  const [logError, setLogError] = useState('');
+  const [logLoading, setLogLoading] = useState(false);
+  const [attempt, setAttempt] = useState(null);
   // Secrets: the names are listed, a value is typed here once and cleared at once; nothing here ever holds a value that was saved.
-  const [secretsOpen, setSecretsOpen] = useState(false);
   const [secretNames, setSecretNames] = useState([]);
   const [secretName, setSecretName] = useState('');
   const [secretValue, setSecretValue] = useState('');
@@ -57,10 +61,32 @@ export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = t
     return () => { live = false; clearTimeout(timer); off?.(); };
   }, [api, projectId, shared?.sharedProjectId, load]);
 
+  // The log of the open panel: read now, and again while it is open (the running application's every few seconds, a build's while it is being made).
+  const loadLog = useCallback(async (kind, quiet) => {
+    if (!quiet) setLogLoading(true);
+    try {
+      const r = await api.logs(projectId, kind, shared);
+      setLogs((l) => ({ ...l, [kind]: r }));
+      setLogError('');
+    } catch (e) { setLogError(message(e)); } finally { if (!quiet) setLogLoading(false); }
+  }, [api, projectId, shared?.sharedProjectId, shared?.key]);
+  useEffect(() => {
+    if (!api || !projectId || (panel !== 'build' && panel !== 'runtime')) return undefined;
+    let live = true;
+    let timer = null;
+    const tick = async (first) => {
+      if (first || !document.hidden) await loadLog(panel, !first);
+      if (live) timer = setTimeout(() => tick(false), panel === 'runtime' ? 3000 : HOST_BUSY.includes(latest.current?.state) ? 2000 : 8000);
+    };
+    void tick(true);
+    return () => { live = false; clearTimeout(timer); };
+  }, [api, projectId, panel, loadLog]);
+
   if (!api || !projectId || !ok) return null;
 
   const switchWhere = (next) => { setWhere(next); try { localStorage.setItem(where_key(projectId), next); } catch { /* the choice is only a convenience */ } };
-  const controls = hostControls(view, { where, canEdit });
+  const controls = hostControls(view, { where, canEdit, hasFiles: Boolean(onOpenFiles && shared) });
+  const togglePanel = (name) => { setPanel(panel === name ? null : name); setLogError(''); if (name === 'secrets' && panel !== 'secrets') void loadSecrets(); };
   const address = hostAddress(view, view?.url);
   const run = async (action, text) => {
     setWorking(true);
@@ -95,7 +121,6 @@ export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = t
   };
 
   const loadSecrets = async () => { try { setSecretNames(await api.secrets(projectId, shared)); setError(''); } catch (e) { setError(message(e)); } };
-  const toggleSecrets = () => { const next = !secretsOpen; setSecretsOpen(next); if (next) void loadSecrets(); else { setSecretValue(''); } };
   const saveSecret = async (event) => {
     event.preventDefault();
     const name = secretName.trim();
@@ -110,8 +135,21 @@ export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = t
     setWorking(true);
     try { await api.deleteSecret(projectId, name, shared); await loadSecrets(); } catch (e) { setError(message(e)); } finally { setWorking(false); }
   };
-  const lines = hostLogLines(view?.log);
   const waiting = view?.pending && (view.pending.status === 'queued' || view.pending.status === 'running');
+  const logPanel = (kind) => {
+    const p = kind === 'build' ? buildLogPanel(logs.build, attempt, view) : runtimeLogPanel(logs.runtime, view);
+    const first = logLoading && !logs[kind];
+    return <div className="hosting-share hosting-logs" aria-label={p.title}>
+      {kind === 'build' && p.picks.length > 1 && <div className="preview-devices" role="group" aria-label="Which build">
+        {p.picks.map((x) => <button key={x.attempt} type="button" className={`preview-select ${x.selected ? 'is-active' : ''}`} aria-pressed={x.selected} onClick={() => setAttempt(x.attempt)}>{x.label}</button>)}
+      </div>}
+      {p.status && !logError && <span className="hosting-note">{p.status}</span>}
+      {first ? <span className="hosting-note">Loading…</span>
+        : logError ? <><span className="hosting-error" role="alert">{logError}</span><button type="button" className="preview-select" onClick={() => loadLog(kind, false)}>Try again</button></>
+        : p.empty ? <span className="hosting-note">{p.empty}</span>
+        : <pre className="hosting-log" aria-live={kind === 'runtime' ? 'polite' : 'off'}>{p.lines.join('\n')}</pre>}
+    </div>;
+  };
   return <div className="hosting-bar" aria-label="Hosting">
     <div className="hosting-row">
       <span className={`status-dot ${view?.state === 'running' ? 'status-dot-live' : ''}`} />
@@ -119,6 +157,7 @@ export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = t
       {waiting && <span className="hosting-note">{view.pending.status === 'queued' ? 'Waiting for the hosting worker' : `${view.pending.action} in progress`}</span>}
       {address && where === 'remote' && <code title={address}>{address.replace(/^https:\/\//, '').replace(/\/$/, '')}</code>}
       <span className="hosting-spacer" />
+      {controls.openFiles && <button type="button" className="preview-select" title="Open the project's files, the same ones every member sees" onClick={onOpenFiles}>Open Files</button>}
       <div className="preview-devices" role="group" aria-label="Where it runs">
         {[['local', 'Local'], ['remote', 'Remote']].map(([id, label]) => <button key={id} type="button" className={`preview-select ${where === id ? 'is-active' : ''}`} aria-pressed={where === id} onClick={() => switchWhere(id)}>{label}</button>)}
       </div>
@@ -126,17 +165,18 @@ export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = t
         {controls.run && <button type="button" className="preview-select" disabled={working} onClick={() => run('start', 'Starting.')}>Run</button>}
         {controls.stop && <button type="button" className="preview-select" disabled={working} onClick={() => run('stop', 'Stopping.')}>Stop</button>}
         {controls.restart && <button type="button" className="preview-select" disabled={working} onClick={() => run('restart', 'Restarting.')}>Restart</button>}
-        {controls.deploy && <button type="button" className="preview-select" disabled={working} title="Put the project's current files on Orqestra's servers" onClick={() => run('deploy', 'Deploy requested.')}>Deploy</button>}
+        {controls.deploy && <button type="button" className="preview-select" disabled={working} title="Put the project's current files on Orqestra's servers" onClick={() => run('deploy', `${controls.deployLabel} requested.`)}>{controls.deployLabel}</button>}
         {controls.rollback && <button type="button" className="preview-select" disabled={working} onClick={rollback}>Previous version</button>}
-        {canEdit && (shared || view?.owned !== false) && <button type="button" className={`preview-select ${secretsOpen ? 'is-active' : ''}`} aria-expanded={secretsOpen} title="Environment variables the project needs and must not keep in its files" onClick={toggleSecrets}>Secrets</button>}
-        {controls.share && <button type="button" className={`preview-select ${share ? 'is-active' : ''}`} aria-expanded={share} onClick={() => setShare(!share)}>Share</button>}
-        {controls.copyLink && <button type="button" className="icon-button" disabled={working} title="Copy a link anyone can open" aria-label="Copy link" onClick={copyLink}><Icon name="link" size={15} /></button>}
-        {controls.open && <button type="button" className="icon-button" disabled={working} title="Open in your browser" aria-label="Open in your browser" onClick={open}><Icon name="globe" size={15} /></button>}
-        {lines.length > 0 && <button type="button" className={`preview-select ${showLog ? 'is-active' : ''}`} aria-pressed={showLog} onClick={() => setShowLog(!showLog)}>Log</button>}
+        {controls.buildLog && <button type="button" className={`preview-select ${panel === 'build' ? 'is-active' : ''}`} aria-expanded={panel === 'build'} onClick={() => togglePanel('build')}>Build log</button>}
+        {controls.runtimeLog && <button type="button" className={`preview-select ${panel === 'runtime' ? 'is-active' : ''}`} aria-expanded={panel === 'runtime'} onClick={() => togglePanel('runtime')}>Runtime log</button>}
+        {controls.secrets && <button type="button" className={`preview-select ${panel === 'secrets' ? 'is-active' : ''}`} aria-expanded={panel === 'secrets'} title="Environment variables the project needs and must not keep in its files" onClick={() => togglePanel('secrets')}>Secrets</button>}
+        {controls.share && <button type="button" className={`preview-select ${panel === 'share' ? 'is-active' : ''}`} aria-expanded={panel === 'share'} onClick={() => togglePanel('share')}>Share</button>}
+        {controls.copyLink && <button type="button" className="icon-button" disabled={working} title="Copy a link anyone can open" aria-label="Copy link" onClick={copyLink}><Icon name="link" size={14} /></button>}
+        {controls.open && <button type="button" className="preview-select" disabled={working} title="Open the hosted app in your browser" onClick={open}>Open App</button>}
       </>}
     </div>
     {error && <div className="hosting-error" role="alert">{error}</div>}
-    {where === 'remote' && share && controls.share && <div className="hosting-share">
+    {where === 'remote' && panel === 'share' && controls.share && <div className="hosting-share">
       <div className="preview-devices" role="group" aria-label="Who can open it">
         {shareChoices(view?.access).filter((c) => c.id !== 'shared').map((c) => <button key={c.id} type="button" className={`preview-select ${c.current ? 'is-active' : ''}`} aria-pressed={c.current} disabled={working} onClick={() => setAccess(c)}>{c.label}</button>)}
       </div>
@@ -144,9 +184,9 @@ export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = t
       <button type="button" className="preview-select" disabled={working} onClick={copyLink}>Copy link</button>
       <button type="button" className="preview-select" disabled={working} onClick={revoke}>Revoke links</button>
     </div>}
-    {where === 'remote' && secretsOpen && <div className="hosting-share hosting-secrets">
+    {where === 'remote' && panel === 'secrets' && controls.secrets && <div className="hosting-share hosting-secrets">
       <span className="hosting-note">Stored encrypted. A value is never shown again: save the same name to replace it.</span>
-      {secretNames.map((s) => <span key={s.name} className="hosting-secret"><code>{s.name}</code><button type="button" className="preview-select" disabled={working} aria-label={`Remove ${s.name}`} onClick={() => removeSecret(s.name)}>Remove</button></span>)}
+      {secretNames.map((x) => <span key={x.name} className="hosting-secret"><code>{x.name}</code><button type="button" className="preview-select" disabled={working} aria-label={`Remove ${x.name}`} onClick={() => removeSecret(x.name)}>Remove</button></span>)}
       {secretNames.length === 0 && <span className="hosting-note">No secrets yet.</span>}
       <form onSubmit={saveSecret} autoComplete="off">
         <input aria-label="Secret name" placeholder="NAME_LIKE_THIS" value={secretName} maxLength={64} spellCheck={false} onChange={(e) => setSecretName(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, ''))} />
@@ -154,6 +194,7 @@ export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = t
         <button type="submit" className="preview-select" disabled={working || !secretName || !secretValue}>Save</button>
       </form>
     </div>}
-    {where === 'remote' && showLog && lines.length > 0 && <pre className="hosting-log">{lines.join('\n')}</pre>}
+    {where === 'remote' && panel === 'build' && controls.buildLog && logPanel('build')}
+    {where === 'remote' && panel === 'runtime' && controls.runtimeLog && logPanel('runtime')}
   </div>;
 }

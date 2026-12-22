@@ -7,7 +7,7 @@ const OWNER = "00000000-0000-4000-8000-0000000000bb";
 const RUN = "10000000-0000-4000-8000-000000000001";
 const URL_OK = "https://padel-12345678.sites.test/";
 
-function setup(rows: Partial<Record<HostingTable, unknown[]>> = {}, over: { userId?: string | null; fail?: string; open?: unknown } = {}) {
+function setup(rows: Partial<Record<HostingTable, unknown[]>> = {}, over: { userId?: string | null; fail?: string; failSelect?: string; open?: unknown } = {}) {
   const calls: { fn: HostingRpc; args: Record<string, unknown> }[] = [];
   const selects: { table: HostingTable; query: string }[] = [];
   const opened: string[] = [];
@@ -20,6 +20,7 @@ function setup(rows: Partial<Record<HostingTable, unknown[]>> = {}, over: { user
     },
     select(table, query) {
       selects.push({ table, query });
+      if (over.failSelect) return Promise.reject(new Error(over.failSelect));
       return Promise.resolve(rows[table] ?? []);
     },
     open(owner, project) {
@@ -240,5 +241,56 @@ describe("hosted projects in the window", () => {
       expect(s.calls).toHaveLength(2);
     });
   });
+
+  describe("a project's logs", () => {
+    const NODE = { sharedProjectId: "30000000-0000-4000-8000-000000000002", key: "0123456789abcdef" };
+    const SHARED_PROJECT = `${NODE.sharedProjectId}-${NODE.key}`;
+    const row = (attempt: number, over: Record<string, unknown> = {}) => ({ attempt, ok: attempt % 2 === 0, lines: [`build ${attempt}`], updated_at: "2026-12-22T10:00:00Z", ...over });
+
+    it("asks for builds and for the runtime separately, with their own limits, and never for the one when it is asked for the other", async () => {
+      const s = setup({ hosting_logs: [row(3), row(2)] });
+      const builds = await s.hosting.logs("padel", "build");
+      expect(builds.entries.map((e) => [e.attempt, e.ok])).toEqual([[3, false], [2, true]]);
+      await s.hosting.logs("padel", "runtime");
+      expect(s.selects.map((x) => x.query)).toEqual([
+        `select=attempt,ok,lines,updated_at&project_id=eq.padel&owner_id=eq.${ME}&kind=eq.build&order=attempt.desc&limit=5`,
+        `select=attempt,ok,lines,updated_at&project_id=eq.padel&owner_id=eq.${ME}&kind=eq.runtime&order=attempt.desc&limit=1`,
+      ]);
+      expect(s.selects.every((x) => x.table === "hosting_logs")).toBe(true);
+    });
+
+    it("finds a shared project's logs by the project's own name, and refuses another app's", async () => {
+      const s = setup({ hosting_logs: [row(1)] });
+      await s.hosting.logs(SHARED_PROJECT, "build", NODE);
+      expect(s.selects[0]!.query).toBe(`select=attempt,ok,lines,updated_at&project_id=eq.${SHARED_PROJECT}&kind=eq.build&order=attempt.desc&limit=5`);
+      await expect(s.hosting.logs("padel", "build", NODE)).rejects.toThrow(/does not belong to this app/);
+      expect(s.selects).toHaveLength(1);
+    });
+
+    it("cuts what it is given again: 200 lines, 400 characters, no control characters, no non-text, and drops rows that are not logs", async () => {
+      const lines = [...Array.from({ length: 300 }, (_, i) => `l${i}`), "x".repeat(900), "red\u001b[31mtext\u0007", 5, null, { a: 1 }];
+      const s = setup({ hosting_logs: [row(1, { lines }), { ok: true, lines: ["no attempt"] }, "junk", row(2, { lines: "not a list", ok: "yes" })] });
+      const r = await s.hosting.logs("padel", "build");
+      expect(r.entries.map((e) => e.attempt)).toEqual([1, 2]);
+      expect(r.entries[0]!.lines).toHaveLength(200);
+      expect(r.entries[0]!.lines.at(-1)).toBe("red[31mtext");
+      expect(r.entries[0]!.lines.at(-2)).toHaveLength(400);
+      expect(r.entries[1]).toMatchObject({ lines: [], ok: null });
+    });
+
+    it("says what went wrong in plain words, and refuses what is not a log or a signed-in person", async () => {
+      const s = setup({}, { failSelect: "permission denied for table hosting_logs" });
+      await expect(s.hosting.logs("padel", "build")).rejects.toThrow(/^Hosting could not do that/);
+      for (const kind of ["secrets", "", 5, null, "build; drop"]) await expect(setup().hosting.logs("padel", kind)).rejects.toThrow(/not a log/);
+      await expect(setup({}, { userId: null }).hosting.logs("padel", "build")).rejects.toThrow(/Sign in/);
+      await expect(setup().hosting.logs("../x", "build")).rejects.toThrow();
+    });
+
+    it("answers nothing for a project without logs, which the window says as 'no runtime yet' and not as an error", async () => {
+      const r = await setup().hosting.logs("padel", "runtime");
+      expect(r).toEqual({ kind: "runtime", entries: [] });
+    });
+  });
 });
+
 
