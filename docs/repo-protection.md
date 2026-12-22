@@ -1,6 +1,7 @@
 # Protecting main and the deploy flows
 
-Prepared in the repository, **not applied**: applying it needs the repository owner's settings access.
+**Applied on 22 December 2026** as the ruleset *Protect main* (id 30241531), with the owner's approval. The JSON below is
+the source; keep the live ruleset equal to it.
 It is meant to stop accidents (a force-push, a deleted branch, a red merge, a deploy from a branch)
 without slowing down the normal way of working, where Claude and Codex open pull requests and merge
 them only after the required task approval and green CI. A ruleset's review count does not replace that approval.
@@ -25,6 +26,14 @@ To pause it without deleting it, set its enforcement to *Disabled*.
 
 When a check is renamed in `ci.yml`, update the ruleset too, or every PR waits for a check that never
 comes.
+
+### Applied, 22 December 2026 UTC
+
+Read back through the API after the owner created it: enforcement `active`, no bypass actors, target the default
+branch, rules `pull_request` (0 approvals; merge, squash and rebase), `required_status_checks` (the four contexts
+below, GitHub Actions, not strict), `deletion` and `non_fast_forward`. That equals the JSON above. The workflow fix
+(#244) was merged first, and main 54a5b86 had all four checks green. Raising the review count to 1 is a separate
+team decision.
 
 ### Readiness check, 20 December 2026 UTC
 
