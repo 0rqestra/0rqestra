@@ -542,3 +542,27 @@ describe("friends' presence", () => {
     expect(h.hub.friendsSnapshot()).toMatchObject({ connection: "live", online: [ANN], statuses: { [ANN]: "online" }, problem: null });
   });
 });
+
+describe("shared app nodes and hosting over the private briefs channel", () => {
+  it("tells the window when a node changes or the hosting of a shared project changes state, and not for other events", async () => {
+    const told: string[] = [];
+    const h = harness();
+    (h.hub as unknown as { deps: { onArtifacts: (p: string) => void } }).deps.onArtifacts = (p) => told.push(p);
+    h.hub.setTargets([{ projectId: P, selfId: ME, memberIds: [ME] }]);
+    const s = h.sockets[0]!;
+    s.onopen?.();
+    await h.flush();
+    const join = s.joins().find((j) => j.topic === `realtime:teams:${P}:briefs`)!;
+    s.acceptJoins();
+    const send = (event: string) => s.serverSends({ topic: join.topic, event: "broadcast", payload: { type: "broadcast", event, payload: {} }, ref: null });
+    send("artifact_changed");
+    expect(told).toEqual([P]);
+    h.advance(5_000);
+    send("hosting_changed");
+    expect(told).toEqual([P, P]);
+    h.advance(5_000);
+    send("brief_changed");
+    send("something_else");
+    expect(told).toEqual([P, P]);
+  });
+});

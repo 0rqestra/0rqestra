@@ -42,13 +42,21 @@ describe("preload hosting API", () => {
     const invoke = (ipc as unknown as { invoke: ReturnType<typeof vi.fn> }).invoke;
     await import("./preload.js");
     const hosting = (exposed.orqestra as { hosting: Record<string, (...a: unknown[]) => unknown> }).hosting;
-    expect(Object.keys(hosting).sort()).toEqual(["access", "available", "link", "open", "request", "revoke", "view"]);
+    expect(Object.keys(hosting).sort()).toEqual(["access", "available", "link", "onChanged", "open", "request", "revoke", "view"]);
     invoke.mockClear();
     await hosting.view!({ toString: () => "padel" });
     await hosting.link!("padel", "60");
     await hosting.access!("padel", "shared", undefined);
     await hosting.open!("padel");
-    expect(invoke.mock.calls).toEqual([["hosting:view", "padel"], ["hosting:link", "padel", 60], ["hosting:access", "padel", "shared", null], ["hosting:open", "padel"]]);
+    await hosting.request!("padel", "deploy", undefined, { sharedProjectId: "s", key: "k", extra: "ignored" });
+    expect(invoke.mock.calls).toEqual([["hosting:view", "padel"], ["hosting:link", "padel", 60], ["hosting:access", "padel", "shared", null], ["hosting:open", "padel"], ["hosting:request", "padel", "deploy", undefined, { sharedProjectId: "s", key: "k" }]]);
+    // The window hears of changes, and stops listening when asked.
+    const seen: unknown[] = [];
+    const stop = (hosting.onChanged as unknown as (cb: (m: unknown) => void) => () => void)((m) => seen.push(m));
+    ipc.emit("hosting:changed", {}, { sharedProjectId: "s" });
+    stop();
+    ipc.emit("hosting:changed", {}, { sharedProjectId: "t" });
+    expect(seen).toEqual([{ sharedProjectId: "s" }]);
     // open takes a project, not an address.
     expect(hosting.open!.length).toBe(1);
   });

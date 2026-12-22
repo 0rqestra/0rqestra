@@ -1,9 +1,10 @@
 // IPC for hosted projects (hosting-client.ts). The window asks; the main process calls Supabase with the person's session.
 
 import { ipcMain, type IpcMainInvokeEvent } from "electron";
+import { hostingProjectFor, type SharedArtifacts } from "./artifacts";
 import { Hosting, type HostingBackend } from "./hosting-client";
 
-export function registerHostingIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, backend: HostingBackend, openExternal: (url: string) => Promise<void> | void): Hosting {
+export function registerHostingIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, backend: HostingBackend, openExternal: (url: string) => Promise<void> | void, artifacts?: Pick<SharedArtifacts, "link">): Hosting {
   const hosting = new Hosting(backend, { openExternal });
   const guard = (event: IpcMainInvokeEvent) => {
     if (!isTrusted(event)) throw new Error("Rejected IPC from an untrusted sender.");
@@ -16,9 +17,13 @@ export function registerHostingIpc(isTrusted: (event: IpcMainInvokeEvent) => boo
     guard(event);
     return hosting.view(projectId);
   });
-  ipcMain.handle("hosting:request", (event, projectId: unknown, action: unknown, manual: unknown) => {
+  ipcMain.handle("hosting:request", async (event, projectId: unknown, action: unknown, manual: unknown, shared: unknown) => {
     guard(event);
-    return hosting.request(projectId, action, manual);
+    const id = await hosting.request(projectId, action, manual, shared);
+    // The first deploy of a shared app makes its hosting; the node is linked to it so every member's window opens the same one.
+    const node = shared as { sharedProjectId?: string; key?: string } | null;
+    if (action === "deploy" && node?.sharedProjectId && node.key && artifacts) await artifacts.link(node.sharedProjectId, node.key, hostingProjectFor(node.sharedProjectId, node.key)).catch(() => undefined);
+    return id;
   });
   ipcMain.handle("hosting:access", (event, projectId: unknown, access: unknown, shared: unknown) => {
     guard(event);

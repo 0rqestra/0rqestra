@@ -160,6 +160,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
       onOrchestration: (projectId) => orchestration.invalidate(projectId),
       onWorkspace: (projectId) => service.workspaceChanged(projectId),
       onLive: (projectId) => service.liveChanged(projectId),
+      onArtifacts: (projectId) => service.artifactsChanged(projectId),
       onFriends: (presence) => service.setFriendsPresence(presence),
     });
     hub.setActive(activity.isActive());
@@ -431,6 +432,10 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
       // The live view reads each shared project's mode now and then (a select, at most every five minutes).
       const ids = (view as { teams?: { projects?: { id: string; workspace?: { kind?: string; status?: string } | null }[] }[] }).teams?.flatMap((t) => t.projects ?? []).filter((p) => p.workspace?.kind === "managed" && p.workspace.status === "ready").map((p) => p.id) ?? [];
       if (ids.length) void liveRef?.attach(ids).catch(() => undefined);
+    },
+    onHostingChanged: (sharedProjectId) => {
+      const window = getWindow();
+      if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send("hosting:changed", { sharedProjectId });
     },
     onLiveSignal: (projectId, kind) => {
       try {
