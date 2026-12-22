@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const src = fs.readFileSync(path.join(root, '.github/workflows/live-server-deploy.yml'), 'utf8');
+// Windows checks the workflow out with CRLF line endings.
+const src = fs.readFileSync(path.join(root, '.github/workflows/live-server-deploy.yml'), 'utf8').replace(/\r\n/g, '\n');
 const block = (event) => new RegExp(`^ {2}${event}:\\n([\\s\\S]*?)(?=^ {2}\\S)`, 'm').exec(src)?.[1] ?? '';
 
 it('a push to main that changes only Live server tests deploys nothing to dev', () => {
