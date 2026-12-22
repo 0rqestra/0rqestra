@@ -202,9 +202,17 @@ tar begäranden, kör dem på controllern, rapporterar status och adress, sparar
 - Workerns claim och finish binds nu till workerns egen token där workerregistret finns, och workerns roll får `hosting_check` för gatewayen (och inget annat av åtkomstfunktionerna).
 - **Ordning vid återställning (omvänd mot tillämpning):** `20261221120000`, sedan `20261221110000`, sedan `20261221100000`. Policyn läser begärantabellen, så att ta bort tabellen först skulle få varje lagringsfråga från workern att misslyckas.
 
+**Steg 12 (byggt som förslag och kod, provat lokalt):**
+- **Byggbox** (`hosting/builder.ts`): install och build körs i samma sorts box som en körnings kommandon (eget internt nätverk, brandvägg som bara öppnar paketspegeln, skrivskyddat system, inga capabilities, aldrig root). Bara `npm ci`/`npm install` får nå paketspegeln; inget annat steg får nätverk. Startas av `start.ts` när workerns isolering är på.
+- **`hosting-open`** (`supabase/functions/hosting-open`): en funktion som frågar databasen (`hosting_check`) om personen får öppna projektet och signerar en kort grant för just det namnet, så att medlemmar kan öppna. Ägaren har kvar femminuterslänken om funktionen inte är påslagen. **Inte driftsatt**, kräver `ORQ_HOSTING_SECRET` och `ORQ_HOSTING_DOMAIN` som funktionens hemligheter (aldrig i git).
+- **Delade appnoder och medlemmars styrning** (`20261221130000_shared_artifacts.sql`, **förslag, ej tillämpad**): en gemensam lista över ett delat projekts appnoder med nyckel ur mappen och startfilen (aldrig en sökväg från någons dator), borttagning som når alla, och att redaktörer får be om deploy, stop, start, restart och rollback med högst ett kommando åt gången per projekt. Ändringar skickas till projektets medlemmar genom trafikskyddet (högst 120 per minut).
+- **Skrivbordet:** appnoder slås ihop med de lokala (`artifacts.ts`, `shared-products.ts`), fönstret läser om vid `artifact_changed` och `hosting_changed`, och hosting-raden fungerar för delade noder.
+- **Acceptans:** `docs/hosting-acceptance.md`, riktiga testprojekt i `tools/hosting-acceptance/fixtures/` och `apps/cloud/deploy/verify-hosting.sh` för servern. Provet hittade och rättade ett fel där gatewayen inte bad ett projekt om en WebSocket.
+
 **Saknas fortfarande:**
-- **Paket vid bygget.** Install- och byggsteget har inget nätverk (`--network none`), så `npm ci` fungerar inte på en riktig maskin. Det behöver en väg till paketspegeln som inte ger projektet nätverk i övrigt, och är ett eget beslut.
-- Backend-funktionen som signerar gatewayens grant (förebild: `supabase/functions/cloud-preview`), så att medlemmar kan öppna. Idag öppnar bara ägaren, genom en länk på fem minuter.
-- Caddy, DNS och riktiga docker och gVisor på worker-1, samt att brandväggen släpper in 443 men inte gatewayens port.
-- Driftsättning och Test A–H (H8). `worker-deploy.yml` driftsätter workern automatiskt när något under `apps/cloud/**` når `main`, via miljön `worker-production`.
+- **Filer från det delade arbetsrummet till workern** (se `docs/hosting-acceptance.md`): ett beslut för dig och Philip och en ändring i Live-servern.
+- **Grant-funktionen** är byggd men inte driftsatt, och medlemmar kan inte öppna förrän den är det.
+- **Caddy, DNS, riktiga docker och gVisor** på worker-1, och brandväggen (443 öppen, gatewayens port stängd). `verify-hosting.sh` kontrollerar det, men är inte körd på en maskin.
+- **Test A–H på servern** och de tio stegen från olika nätverk: körda lokalt på en dator, inte på worker-1.
+- **Driftsättning.** `worker-deploy.yml` driftsätter workern automatiskt när något under `apps/cloud/**` når `main`, via miljön `worker-production`.
 - **Äldre fel som inte är mina:** tre Postgres-testfiler som bara körs lokalt (`cloud-c1.pg`, `cloud-production.pg`, `beta-guard.pg`) har tolv röda tester redan utan mina migreringar. Misstänkt orsak för åtminstone sju: admin-funktionerna kräver sedan `20261218120000_admin_aal2.sql` en andra faktor (`aal2`) som testerna inte skickar med.
