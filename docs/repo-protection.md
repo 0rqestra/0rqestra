@@ -3,7 +3,7 @@
 Prepared in the repository, **not applied**: applying it needs the repository owner's settings access.
 It is meant to stop accidents (a force-push, a deleted branch, a red merge, a deploy from a branch)
 without slowing down the normal way of working, where Claude and Codex open pull requests and merge
-them when CI is green.
+them only after the required task approval and green CI. A ruleset's review count does not replace that approval.
 
 ## 1. Ruleset for main
 
@@ -25,6 +25,32 @@ To pause it without deleting it, set its enforcement to *Disabled*.
 
 When a check is renamed in `ci.yml`, update the ruleset too, or every PR waits for a check that never
 comes.
+
+### Readiness check, 20 December 2026 UTC
+
+Read-only GitHub evidence currently reports `main.protected=false`, no enforced status checks, and an empty
+repository ruleset list. The JSON above is a proposal in git, not an installed rule. No settings have been changed.
+
+The Desktop workflow previously filtered PRs by path. Documentation, SQL and some tooling changes therefore never
+produced the two required `Build` checks. Its PR trigger is now unfiltered, just like CI. All four checks run their
+real test/build steps; no placeholder statuses or skipped matrix jobs are used. The existing push path filter remains
+to avoid repackaging main for unrelated changes. Permissions and required check names are unchanged.
+
+Before enabling protection, with the owner's explicit approval:
+
+1. Review and merge the workflow fix through the normal approval process. Do not import the ruleset first and strand
+   the open PRs behind missing checks.
+2. Verify all four contexts on each current PR head, including SQL/docs-only and stacked PRs. Existing green `Check`
+   runs can be reused. For older heads without `Build`, the owner can run the existing **Desktop app downloads** manual
+   workflow on that exact PR branch; it already supports `workflow_dispatch`. Re-check the head SHA afterwards.
+3. Only after coverage is verified, review/import the prepared ruleset through Settings with the owner's approval.
+   Keep the four GitHub Actions check names, no bypass actors, and the agreed review policy. Do not weaken rules to
+   compensate for a missing workflow.
+4. Read back the live rules and verify they actually apply to main. Test enforcement using a disposable PR with a
+   failing check; never push a deliberately broken change to main. Deployment environment approvals are separate.
+
+`tools/required-checks.test.mjs` verifies that the prepared contexts match the matrix names and that PR triggers cannot
+exclude docs/database/stacked changes. It cannot prove live GitHub settings or replace the owner's activation decision.
 
 ## 2. CODEOWNERS
 
