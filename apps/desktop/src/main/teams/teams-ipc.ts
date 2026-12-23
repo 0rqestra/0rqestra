@@ -879,17 +879,46 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     guard(event);
     return service.setMemberRole(teamId, userId, role);
   });
-  ipcMain.handle("teams:transfer-ownership", (event, teamId: unknown, userId: unknown) => {
+  ipcMain.handle("teams:offer-ownership", (event, teamId: unknown, userId: unknown) => {
     guard(event);
-    return service.transferOwnership(teamId, userId);
+    return service.offerOwnership(teamId, userId);
+  });
+  ipcMain.handle("teams:cancel-ownership-offer", (event, teamId: unknown) => {
+    guard(event);
+    return service.cancelOwnershipOffer(teamId);
+  });
+  ipcMain.handle("teams:answer-ownership", (event, teamId: unknown, accept: unknown) => {
+    guard(event);
+    return service.answerOwnership(teamId, accept);
   });
   ipcMain.handle("teams:delete-team", (event, teamId: unknown) => {
     guard(event);
     return service.deleteTeam(teamId);
   });
-  ipcMain.handle("teams:remove-shared-project", (event, sharedProjectId: unknown) => {
+  // Deleting a project for good: three separate steps, each checked again by the database. Only the app's own window can take them.
+  ipcMain.handle("teams:deletion-begin", (event, kind: unknown, project: unknown, name: unknown) => {
     guard(event);
-    return service.removeSharedProject(sharedProjectId);
+    return service.beginDeletion(kind, project, name);
+  });
+  ipcMain.handle("teams:deletion-acknowledge", (event, session: unknown) => {
+    guard(event);
+    return service.acknowledgeDeletion(session);
+  });
+  ipcMain.handle("teams:deletion-cancel", (event, session: unknown) => {
+    guard(event);
+    return service.cancelDeletion(session);
+  });
+  ipcMain.handle("teams:deletion-confirm", (event, session: unknown, typed: unknown) => {
+    guard(event);
+    return service.confirmDeletion(session, typed);
+  });
+  ipcMain.handle("teams:deletion-retry", (event, id: unknown) => {
+    guard(event);
+    return service.retryDeletion(id);
+  });
+  ipcMain.handle("teams:deleted-projects", (event, ids: unknown) => {
+    guard(event);
+    return service.deletedProjects(ids);
   });
   ipcMain.handle("teams:unlink", (event, sharedProjectId: unknown) => {
     guard(event);

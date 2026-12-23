@@ -11,7 +11,7 @@ drop trigger if exists teams_owner_changed on public.teams;
 drop trigger if exists hosted_projects_gone on public.hosted_projects;
 drop trigger if exists hosted_projects_not_deleted on public.hosted_projects;
 drop function if exists public.project_deletion_begin(text, text, text), public.project_deletion_acknowledge(uuid), public.project_deletion_cancel(uuid),
-  public.project_deletion_confirm(uuid, text), public.project_deletions(), public.project_deletion_files(uuid), public.project_deletion_retry(uuid), public.delete_empty_team(uuid),
+  public.project_deletion_confirm(uuid, text), public.project_deletions(), public.deleted_projects(text[]), public.project_deletion_files(uuid), public.project_deletion_retry(uuid), public.delete_empty_team(uuid),
   public.hosting_purge_claim(text, integer), public.hosting_purge_finish(uuid, text, boolean, text);
 drop function if exists private.end_deletion_sessions(), private.hosted_project_gone(), private.refuse_deleted_hosting(), private.deleted_project_object(text, text),
   private.project_deletion_target(text, text, text), private.project_deletion_session(uuid, integer), private.project_deletion_settle(uuid), private.project_deletion_objects(private.project_deletions),

@@ -373,6 +373,15 @@ describe.skipIf(!enabled)("deleting a project for good, in PostgreSQL", () => {
       expect(await fails(asUser(A, `insert into storage.objects (bucket_id, name) values ('workspaces', '${S}/blobs/${"b".repeat(64)}')`))).toMatch(/row-level security/);
     });
 
+    it("and a member who was away is told that it is gone, but nothing about a project that is not, or a solo project of someone else", async () => {
+      const gone = (user: string, ...ids: string[]) => asUser(user, `select coalesce(nullif(array_to_string(public.deleted_projects(array[${ids.map(q).join(", ")}]::text[]), ','), ''), 'none')`);
+      expect(await gone(B, S, OTHER)).toBe("none");
+      await remove(A);
+      await remove(A, "local-1", "solo", "Mine");
+      expect(await gone(B, S, OTHER, "local-1")).toBe(S);
+      expect((await gone(A, S, "local-1")).split(",").sort()).toEqual([S, "local-1"].sort());
+      expect(await fails(db.psql(`begin; set local role anon; select public.deleted_projects(array['${S}']); commit;`))).toMatch(/permission denied/);
+    });
     it("and deleting it once more is refused without doing anything", async () => {
       await remove(A);
       expect(await fails(begin(A))).toMatch(/not_project_owner/);

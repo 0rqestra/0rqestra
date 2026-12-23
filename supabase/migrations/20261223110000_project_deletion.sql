@@ -366,6 +366,14 @@ begin
   return v_out;
 end $$;
 
+-- Which of these projects were deleted for good, so an app that was away takes them off its list instead of connecting them again. A shared project's id
+-- is known only to those who were in it, and this says nothing but that it is gone; a solo project's deletion is told to its own owner alone.
+create or replace function public.deleted_projects(p_projects text[]) returns text[]
+language sql stable security definer set search_path = '' as $$
+  select coalesce(array_agg(d.project), '{}') from private.project_deletions d
+  where auth.uid() is not null and d.project = any (p_projects[1:200]) and (d.kind = 'shared' or d.owner_id = auth.uid());
+$$;
+
 -- Up to a hundred stored files of one of the caller's deletions, to delete through the Storage API. None left: the deletion moves on.
 create or replace function public.project_deletion_files(p_deletion uuid) returns jsonb
 language plpgsql security definer set search_path = '' as $$
@@ -470,10 +478,10 @@ begin
 end $$;
 
 revoke all on function public.project_deletion_begin(text, text, text), public.project_deletion_acknowledge(uuid), public.project_deletion_cancel(uuid),
-  public.project_deletion_confirm(uuid, text), public.project_deletions(), public.project_deletion_files(uuid), public.project_deletion_retry(uuid), public.delete_empty_team(uuid),
+  public.project_deletion_confirm(uuid, text), public.project_deletions(), public.deleted_projects(text[]), public.project_deletion_files(uuid), public.project_deletion_retry(uuid), public.delete_empty_team(uuid),
   public.hosting_purge_claim(text, integer), public.hosting_purge_finish(uuid, text, boolean, text) from public, anon, authenticated;
 grant execute on function public.project_deletion_begin(text, text, text), public.project_deletion_acknowledge(uuid), public.project_deletion_cancel(uuid),
-  public.project_deletion_confirm(uuid, text), public.project_deletions(), public.project_deletion_files(uuid), public.project_deletion_retry(uuid), public.delete_empty_team(uuid) to authenticated;
+  public.project_deletion_confirm(uuid, text), public.project_deletions(), public.deleted_projects(text[]), public.project_deletion_files(uuid), public.project_deletion_retry(uuid), public.delete_empty_team(uuid) to authenticated;
 grant execute on function public.hosting_purge_claim(text, integer), public.hosting_purge_finish(uuid, text, boolean, text) to service_role;
 do $$
 declare

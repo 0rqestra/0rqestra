@@ -59,6 +59,7 @@ function friendly(error: unknown): Error {
     [/hosting_busy/, "Wait until your earlier hosting requests have finished."],
     [/view this project but not change it/, "You can view this project but not change it. Ask the owner for editor access."],
     [/not_project_member/, "You are not a member of this project."],
+    [/project_deleted/, "This project was deleted."],
     [/unknown_hosted_project/, "Deploy the project first."],
     [/hosting_not_a_member/, "Only a member of that shared project can do that."],
     [/hosting_too_many_links/, "This project already has 20 open links. Revoke some first."],

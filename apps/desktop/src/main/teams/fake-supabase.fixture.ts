@@ -82,6 +82,22 @@ export class FakeSupabase {
   memberTrees: { project_id: string; user_id: string; tree: unknown; version: number; updated_at: string }[] = [];
   memberTreesMissing = false;
 
+  // Leaving, handing over and deleting; lifecycleMissing: an older server.
+  offers: { team_id: string; from: string; to: string }[] = [];
+  deletionSessions = new Map<string, { user: string; kind: string; project: string; name: string; step: number }>();
+  deletions: { id: string; owner: string; kind: string; project: string; name: string; hosting: number }[] = [];
+  // How many hosted copies a deletion waits for (a worker takes them down).
+  hostingLeft = 0;
+  lifecycleMissing = false;
+  private filesOf(project: string): string[] {
+    return [...this.storageObjects.keys()].filter((n) => n.startsWith(`${project}/`));
+  }
+  private deletionRow(d: FakeSupabase["deletions"][number]) {
+    const files = this.filesOf(d.project).length;
+    const done = !files && !d.hosting;
+    return { id: d.id, kind: d.kind, project: d.project, name: done ? null : d.name, state: done ? "deleted" : "deleting", hosting_left: d.hosting, files_left: files, stage: done ? "done" : d.hosting ? "hosting" : "files" };
+  }
+
   fetch: FetchLike = async (url, init) => {
     if (this.offline) throw new Error("offline");
     this.requests.push({ method: init.method, url, headers: init.headers });
@@ -212,7 +228,7 @@ export class FakeSupabase {
     const deletable = (name: string) => {
       const m = objectName(name);
       const b = m ? this.workspaceBlobs.find((x) => x.project_id === m[1] && x.sha256 === m[2]) : undefined;
-      return Boolean(b && b.state === "trash" && (wsWriter(b.project_id) || (b.uploaded_by === me && !this.projects.some((x) => x.id === b.project_id))));
+      return Boolean(b && b.state === "trash" && (wsWriter(b.project_id) || (b.uploaded_by === me && !this.projects.some((x) => x.id === b.project_id)) || this.deletions.some((d) => d.owner === me && d.project === b.project_id)));
     };
     if (u.pathname.startsWith("/storage/v1/object/")) {
       if (this.workspacesMissing) return reply(404, { error: "Bucket not found" });
@@ -256,34 +272,89 @@ export class FakeSupabase {
     if (init.method === "DELETE") {
       const eq = (k: string) => (u.searchParams.get(k) ?? "").replace(/^eq\./, "");
       if (u.pathname === "/rest/v1/team_members") {
-        const gone = this.members.filter((m) => m.team_id === eq("team_id") && m.user_id === eq("user_id") && m.role === "member" && (isOwner(m.team_id) || m.user_id === me));
+        const gone = this.members.filter((m) => m.team_id === eq("team_id") && m.user_id === eq("user_id") && m.role !== "owner" && (isOwner(m.team_id) || m.user_id === me));
         this.members = this.members.filter((m) => !gone.includes(m));
         return reply(200, gone.map(({ team_id, user_id, role }) => ({ team_id, user_id, role })));
       }
-      if (u.pathname === "/rest/v1/teams") {
-        const gone = this.teams.filter((t) => t.id === eq("id") && t.owner_id === me);
-        this.teams = this.teams.filter((t) => !gone.includes(t));
-        this.members = this.members.filter((m) => !gone.some((t) => t.id === m.team_id));
-        this.projects = this.projects.filter((p) => !gone.some((t) => t.id === p.team_id));
-        return reply(200, gone);
-      }
-      if (u.pathname === "/rest/v1/shared_projects") {
-        const gone = this.projects.filter((p) => p.id === eq("id") && isOwner(p.team_id));
-        this.projects = this.projects.filter((p) => !gone.includes(p));
-        this.reservations = this.reservations.filter((x) => !gone.some((p) => p.id === x.project_id));
-        return reply(200, gone);
-      }
+      // Deleting a project or a team directly is refused to everyone, its owner included (migration …_project_deletion.sql).
+      if (u.pathname === "/rest/v1/teams" || u.pathname === "/rest/v1/shared_projects") return pgError(403, "42501", `permission denied for table ${u.pathname.split("/").pop()}`);
       return reply(404, { message: "not found" });
     }
-    if (u.pathname === "/rest/v1/rpc/transfer_team_ownership") {
-      const teamId = String(body.p_team_id);
-      const to = String(body.p_new_owner);
-      if (!isOwner(teamId)) return pgError(403, "42501", "not_team_owner");
-      if (to === me) return pgError(400, "22023", "invalid_new_owner");
-      if (!this.members.some((m) => m.team_id === teamId && m.user_id === to)) return pgError(404, "P0002", "not_a_member");
-      for (const m of this.members) if (m.team_id === teamId) m.role = m.user_id === to ? "owner" : m.user_id === me ? "member" : m.role;
-      this.teams.find((t) => t.id === teamId)!.owner_id = to;
-      return reply(204, undefined);
+    // Leaving, handing over and deleting (migrations 20261223100000 and 20261223110000), as far as the app needs them; the database's own tests are in apps/cloud.
+    const nameOf = (id: string) => this.profiles.get(id) ?? "";
+    if (this.lifecycleMissing && /project_deletion|deleted_projects|_ownership/.test(u.pathname)) return pgError(404, "PGRST202", "Could not find the function");
+    switch (u.pathname.replace("/rest/v1/rpc/", "")) {
+      case "transfer_team_ownership": return pgError(403, "42501", "permission denied for function transfer_team_ownership");
+      case "offer_team_ownership": {
+        const team = String(body.p_team_id);
+        if (!isOwner(team)) return pgError(403, "42501", "not_team_owner");
+        if (!this.members.some((m) => m.team_id === team && m.user_id === body.p_new_owner && m.role === "member")) return pgError(403, "42501", "not_an_editor");
+        this.offers = [...this.offers.filter((o) => o.team_id !== team), { team_id: team, from: me, to: String(body.p_new_owner) }];
+        return reply(200, null);
+      }
+      case "cancel_team_ownership_offer":
+        this.offers = this.offers.filter((o) => !(o.team_id === body.p_team_id && o.from === me));
+        return reply(200, true);
+      case "list_ownership_offers":
+        return reply(200, this.offers.filter((o) => o.from === me || o.to === me).map((o) => ({ team_id: o.team_id, team_name: this.teams.find((t) => t.id === o.team_id)?.name, direction: o.to === me ? "incoming" : "outgoing",
+          user_id: o.to === me ? o.from : o.to, username: nameOf(o.to === me ? o.from : o.to), expires_at: "2030-01-01T00:00:00Z" })));
+      case "respond_team_ownership": {
+        const o = this.offers.find((x) => x.team_id === body.p_team_id && x.to === me);
+        if (!o) return pgError(404, "P0002", "offer_not_found");
+        this.offers = this.offers.filter((x) => x !== o);
+        if (body.p_accept !== true) return reply(200, "declined");
+        for (const m of this.members) if (m.team_id === o.team_id) m.role = m.user_id === me ? "owner" : m.user_id === o.from ? "member" : m.role;
+        this.teams.find((t) => t.id === o.team_id)!.owner_id = me;
+        this.deletionSessions.clear();
+        return reply(200, "accepted");
+      }
+      case "delete_empty_team":
+        if (!isOwner(String(body.p_team_id))) return pgError(403, "42501", "not_team_owner");
+        if (this.projects.some((p) => p.team_id === body.p_team_id)) return pgError(400, "P0001", "team_has_projects");
+        this.teams = this.teams.filter((t) => t.id !== body.p_team_id);
+        this.members = this.members.filter((m) => m.team_id !== body.p_team_id);
+        return reply(200, true);
+      case "project_deletion_begin": {
+        const shared = body.p_kind === "shared";
+        const pr = this.projects.find((p) => p.id === body.p_project);
+        if (shared && (!pr || !isOwner(pr.team_id))) return pgError(403, "42501", "not_project_owner");
+        const session = crypto.randomUUID();
+        const name = shared ? pr!.name : String(body.p_name);
+        this.deletionSessions.set(session, { user: me, kind: String(body.p_kind), project: String(body.p_project), name, step: 1 });
+        const blobs = this.workspaceBlobs.filter((b) => b.project_id === body.p_project);
+        return reply(200, { session, name, expires_at: "2030-01-01T00:00:00Z", has: { members: shared ? this.members.filter((m) => m.team_id === pr!.team_id).length : 1, files: blobs.length, bytes: blobs.reduce((n, b) => n + b.size, 0), hosted: 0, secrets: 0 } });
+      }
+      case "project_deletion_acknowledge":
+      case "project_deletion_confirm": {
+        const s = this.deletionSessions.get(String(body.p_session));
+        if (!s || s.user !== me) return pgError(400, "P0001", "confirmation_expired");
+        const confirm = u.pathname.endsWith("confirm");
+        if (s.step !== (confirm ? 2 : 1)) return pgError(400, "P0001", "confirmation_out_of_order");
+        if (!confirm) { s.step = 2; return reply(200, "2030-01-01T00:00:00Z"); }
+        if (body.p_name !== s.name) return pgError(400, "22023", "wrong_project_name");
+        this.deletionSessions.delete(String(body.p_session));
+        const team = this.projects.find((p) => p.id === s.project)?.team_id;
+        this.projects = this.projects.filter((p) => p.id !== s.project);
+        this.reservations = this.reservations.filter((x) => x.project_id !== s.project);
+        for (const b of this.workspaceBlobs) if (b.project_id === s.project) b.state = "trash";
+        if (team && !this.projects.some((p) => p.team_id === team)) {
+          this.teams = this.teams.filter((t) => t.id !== team);
+          this.members = this.members.filter((m) => m.team_id !== team);
+        }
+        const d = { id: crypto.randomUUID(), owner: me, kind: s.kind, project: s.project, name: s.name, hosting: this.hostingLeft };
+        this.deletions.push(d);
+        return reply(200, this.deletionRow(d));
+      }
+      case "project_deletion_cancel": return reply(200, this.deletionSessions.delete(String(body.p_session)));
+      case "project_deletions": return reply(200, this.deletions.filter((d) => d.owner === me).map((d) => this.deletionRow(d)));
+      case "deleted_projects": return reply(200, this.deletions.filter((d) => (body.p_projects as string[]).includes(d.project) && (d.kind === "shared" || d.owner === me)).map((d) => d.project));
+      case "project_deletion_files":
+      case "project_deletion_retry": {
+        const d = this.deletions.find((x) => x.id === body.p_deletion && x.owner === me);
+        if (!d) return pgError(404, "P0002", "unknown_deletion");
+        const row = this.deletionRow(d);
+        return reply(200, u.pathname.endsWith("retry") ? row : { files: this.filesOf(d.project).slice(0, 100).map((name) => ({ bucket: "workspaces", name })), deletion: row });
+      }
     }
     if (init.method === "GET" && u.pathname === "/rest/v1/project_trees") {
       const ids = (/^in\.\((.*)\)$/.exec(u.searchParams.get("project_id") ?? "")?.[1] ?? "").split(",");
