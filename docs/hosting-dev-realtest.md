@@ -22,7 +22,8 @@ Ett riktigt projekt (`tools/hosting-acceptance/fixtures/probe`, en prob som bara
 
 ## Villkor: stopp om något av det här inte stämmer
 
-1. **Den rättade releasen är installerad och verifierad.** Gatewayfelet (workerns interna namn skickades till databasen, så varje besökare nekades) är rättat i releasen som körs. `bash install-dev-release.sh status` ska visa den sha256 som står i `docs/hosting-dev-worker-registrering.md`.
+1. **Releasen som körs har rättningen i gatewayen och städningen av raderade projekt, och är verifierad.** Gatewayfelet (workerns interna namn skickades till databasen, så varje besökare nekades) är rättat i `dev-20261223-b4424f7`, och den städar också raderade projekt. `bash install-dev-release.sh status` ska visa
+   `f51f2141103f1766d89b067a29ca687688c822b947f97d9f56e0516dfb3cf8e5` (tabellen i `docs/hosting-dev-worker-registrering.md` säger vilka releaser som finns och vilken som inte ska installeras). En release utan städningen skulle lämna det här testprojektets containrar, nätverk och filer kvar.
 2. `bash verify-hosting.sh --before-start` och `--check-auth` har passerat, tjänsten och Dev:s Caddy är startade och `--after-start` har passerat.
 3. Commercial är oförändrad: `Deploy cloud worker` med åtgärden `status` visar samma release som före, och `verify-hosting.sh` visar att inga nya portar öppnats.
 4. **Databasbrytaren är fortfarande av** tills någon har sagt ja till att slå på den för det här testet.
@@ -31,7 +32,8 @@ Ett riktigt projekt (`tools/hosting-acceptance/fixtures/probe`, en prob som bara
 
 Allt som rör databasen görs av Claude (Dev, syntetiska data); allt på maskinen görs av den som har root. Ingen hemlighet passerar chatten: länkens hemlighet skapas på maskinen och bara dess hash skickas.
 
-1. **Syntetiskt underlag i Dev** (Claude): ett team `tmp hosting realtest` med en byggare som inte är en riktig person, ett delat projekt med ett Cloud-arbetsrum och fixturens två filer (`package.json`, `server.js`), uppladdade genom de riktiga API:erna. Byggarens lösenord slumpas lokalt och sparas inte.
+1. **Syntetiskt underlag i Dev** (Claude): ett team `tmp hosting realtest` med en byggare som inte är en riktig person, ett delat projekt med ett Cloud-arbetsrum och fixturens två filer (`package.json`, `server.js`), uppladdade genom de riktiga API:erna.
+   **Det här steget skapar ett nytt, slumpat engångslösenord** (för den syntetiska byggaren, inte för något riktigt konto och inte för workern): det slumpas lokalt, hålls i en fil som bara ägaren kan läsa, skrivs aldrig ut och raderas efter testet, tillsammans med kontot. Det kräver **Edwins uttryckliga ja**; "generera inga nya lösenord" gäller tills dess. Utan ett inloggat konto går Storage-uppladdningen inte att göra (bara databasens rader går att skapa utan), så det finns ingen väg runt det.
 2. **Slå på brytaren för testet** (Claude, efter ja): `update private.hosting_settings set enabled = true, max_pending = 1;` Det är första gången hosting aktiveras. `ORQ_HOSTING_MAX_PROJECTS=1` gäller redan, så ett projekt och en build åt gången.
 3. **Be om en deploy** (Claude, som byggaren): `hosting_request_shared(<delat projekt>, '<delat projekt>-<16 hex>', 'deploy')`. Följ `hosting_status` och loggarna (`hosting_logs`): Queued, Building, Starting, Running, och `Files from workspace version N` där N är arbetsrummets version.
 4. **Skapa ägarens länk.** På maskinen (hemligheten lämnar den inte):
@@ -47,7 +49,7 @@ Allt som rör databasen görs av Claude (Dev, syntetiska data); allt på maskine
    Allt ska passera, också isoleringen i containern (varje rad "blocked: …") och att inga grannar och inga inställningar finns.
 6. **Gränser:** `node real-check.mjs --host <namn> --phase limits`. Containern stoppar processerna, disken och minnet; projektet kommer tillbaka av workerns omstart. Bara på testprojektet.
 7. **Återkalla:** Claude anropar `hosting_revoke_link(<länkens id, den uuid som `hosting_create_link` svarade med>)`. Sedan: `node real-check.mjs --host <namn> --phase revoked --cookie-file /root/dev-worker/realtest.cookie`: cookien och länken ska sluta fungera inom ungefär en halv minut.
-8. **Städa.** Claude: `hosting_request_shared(..., 'stop')` och tar bort det syntetiska underlaget i Dev, **slår av brytaren igen** (`enabled = false`) och kontrollerar att inget annat ändrats (0 testanvändare, workern fortfarande registrerad, ingen länk kvar).
+8. **Städa.** Claude: `hosting_request_shared(..., 'stop')` **först** (när brytaren är av nekar databasen också `stop`), sedan tar bort det syntetiska underlaget i Dev (släpper projektet så att workern städar det, enligt `hosting_purge_claim`), **slår av brytaren igen** (`enabled = false`) och kontrollerar att inget annat ändrats (0 testanvändare, workern fortfarande registrerad, ingen länk kvar).
    På maskinen: `bash hosting-leftovers.sh --project <projektets nyckel>` visar vad som finns kvar och skriver ut exakt de kommandon som tar bort det (den kör ingen av dem). Efter att de körts ska `bash hosting-leftovers.sh` ge **"Nothing is left"** och `bash verify-hosting.sh --after-start` passera.
    Ta också bort `realtest.cookie` och `ORQ_TEST_LINK`.
 9. **Commercial:** kör `status` i `Deploy cloud worker` igen och jämför: samma release, tjänsten kör, och `verify-hosting.sh` visar att Commercials portar och Caddyfile inte rörts.
