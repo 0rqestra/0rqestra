@@ -46,7 +46,7 @@ describe("where a deploy gets its files", () => {
     await expect(new StorageHostingSource(big, { maxBytes: 30 }).pull(OWNER, "padel", tmp)).rejects.toThrow(/too much to host/);
     await expect(new StorageHostingSource(big, { maxFileBytes: 10 }).pull(OWNER, "padel", tmp)).rejects.toThrow(/larger than/);
     await expect(new StorageHostingSource(big, { maxFiles: 1 }).pull(OWNER, "padel", tmp)).rejects.toThrow(/too many to host/);
-    await expect(new StorageHostingSource(store({})).pull(OWNER, "padel", tmp)).rejects.toThrow(/no files in the cloud/);
+    await expect(new StorageHostingSource(store({})).pull(OWNER, "padel", tmp)).rejects.toThrow(/on your computer only/);
     await expect(new StorageHostingSource(store({})).pull(OWNER, "padel", tmp)).rejects.toBeInstanceOf(HostingError);
   });
 
