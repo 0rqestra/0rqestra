@@ -13,6 +13,7 @@ import { instructionsFor, parseSkillRefs, skillsFor } from "../capabilities/regi
 import { agentWithModelsOff, parseModelsOff, toolModelsWithModelsOff, type ModelsOff } from "../model-switches";
 import type { ChatEvent, ChatHandle, TeamMember, Usage } from "../providers/types";
 import { extractPlan, plannerPromptParts } from "./planner";
+import { chooseOrchestrator, LEVEL_PROMPT, readLevel, type OrchestratorChoice, type PlanPhase } from "../orchestrator";
 import { joinPrompt } from "./prompts";
 import { listFiles } from "./workspace";
 import { adapterOf, isConnectionId, isToolId, PROVIDER_IDS, type AdapterSet, type ProviderId, type ToolId } from "../providers/types";
@@ -33,7 +34,7 @@ import { pruneHistory, RunSnapshot, undoRun } from "./history";
 import type { CheckpointStore, RunState } from "./checkpoint";
 import { accessService } from "../access/registry";
 import { cliGraph } from "./graph";
-import type { IntelligentRouter } from "../intelligent-routing";
+import type { ComplexityAdvice, IntelligentRouter, RoutingTask } from "../intelligent-routing";
 
 // Graphify for discovery tasks, when it is installed and the project has a graph (graph.ts).
 const CODE_GRAPH = cliGraph();
@@ -646,7 +647,10 @@ export class TeamService {
 
   // Asks the Planner for a plan from the Manager's brief. Resolves with a validated plan, or throws with a
   // message the window can show.
-  async plan(raw: unknown): Promise<{ plan: Plan; summary: string; usage: Usage | null; tool: string; model: string | null; effort: string | null; elapsedMs: number }> {
+  // Orchestrator to orchestrator (orchestrator.ts): with an Auto Planner and the tool's models, a strong orchestrator takes
+  // the brief and judges it, then plans itself or hands the planning to the top orchestrator. onPhase tells the window
+  // each step (routing, planning, dispatching) so the tree can show it.
+  async plan(raw: unknown, onPhase?: (phase: PlanPhase) => void): Promise<{ plan: Plan; summary: string; usage: Usage | null; tool: string; model: string | null; effort: string | null; elapsedMs: number; orchestration?: { first: string; planner: string; escalated: boolean; complexity: number; why: string } }> {
     const v = (raw ?? {}) as Record<string, unknown>;
     if (typeof v.requestId !== "string" || !ID.test(v.requestId)) throw new Error("Invalid request id.");
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
@@ -665,10 +669,14 @@ export class TeamService {
     const playbook = sharedBook(shared) ?? this.decisions.playbook(v.projectId);
     const protocol = [managerProtocol(playbook, this.decisions.decided(v.projectId), v.brief, agents.map(({ role }) => role)),
       sharedManagerDecisions(shared, v.brief)].filter(Boolean).join("\n");
-    const parts = plannerPromptParts(v.brief.trim(), planner!, team, listFiles(this.workspaceFor(v.projectId)), this.safeTeamNow(v.projectId), usageLeftText(sharedLimits.left()));
-    const text = [parts.text, protocol].filter(Boolean).join("\n\n");
     const startedAt = Date.now();
     const adapter = adapterOf(this.adapters, planner!.tool);
+    const phase = (p: PlanPhase) => { try { onPhase?.(p); } catch { /* the window's view never stops planning */ } };
+    const orchestration = await this.orchestrate(v, planner!, adapter, requestId, phase);
+    if (orchestration) Object.assign(planner!, { model: orchestration.planner.model, effort: orchestration.planner.effort });
+    phase({ phase: "planning", requestId, model: planner!.model ?? null, tool: planner!.tool });
+    const parts = plannerPromptParts(v.brief.trim(), planner!, team, listFiles(this.workspaceFor(v.projectId)), this.safeTeamNow(v.projectId), usageLeftText(sharedLimits.left()));
+    const text = [parts.text, protocol].filter(Boolean).join("\n\n");
     // The Planner's fixed rules and format apart when the adapter takes them so (its prompt cache), else first in the text.
     const handle = adapter.chat({ provider: planner!.tool, model: planner!.model, effort: planner!.effort, history: [], text: adapter.takesStable ? text : joinPrompt({ stable: parts.stable, text }), ...(adapter.takesStable ? { stable: parts.stable } : {}), cwd: this.cwd(), raw: true });
     this.planning.set(requestId, handle);
@@ -685,7 +693,40 @@ export class TeamService {
     // The Planner's usage, so the run can show what planning cost (Stage 3).
     // The Planner may choose the team for the work: its roles are allowed, the window creates those agents before the start.
     // Who planned, with what, and for how long: shown with the run's models (reply details).
-    return { plan: assignAgents(parsePlan(value, [...new Set([...agents.map((a) => a.role), ...TEAM_ROLES])]), agents), summary, usage: last.usage ?? null, tool: planner!.tool, model: planner!.model ?? null, effort: planner!.effort ?? null, elapsedMs: Date.now() - startedAt };
+    const plan = assignAgents(parsePlan(value, [...new Set([...agents.map((a) => a.role), ...TEAM_ROLES])]), agents);
+    phase({ phase: "dispatching", requestId, model: planner!.model ?? null, tool: planner!.tool, tasks: plan.tasks.map((t) => ({ id: t.id, role: t.role, agentId: t.agentId ?? null })) });
+    return { plan, summary, usage: last.usage ?? null, tool: planner!.tool, model: planner!.model ?? null, effort: planner!.effort ?? null, elapsedMs: Date.now() - startedAt,
+      ...(orchestration ? { orchestration: { first: orchestration.first.model, planner: orchestration.planner.model, escalated: orchestration.escalated, complexity: orchestration.complexity, why: orchestration.why } } : {}) };
+  }
+
+  // Step 1 and 2 of orchestrator to orchestrator, only for an Auto Planner whose tool's models the window sent. The first
+  // orchestrator rates the brief in one short request on the Planner's own tool (one line back), before the plan.
+  private async orchestrate(v: Record<string, unknown>, planner: TeamAgent, adapter: ReturnType<typeof adapterOf>, requestId: string, phase: (p: PlanPhase) => void): Promise<OrchestratorChoice | null> {
+    if (!this.router || (planner.model && planner.model !== "auto" && planner.model !== "default")) return null;
+    const models = parseToolModels(v.toolModels)[planner.tool] ?? [];
+    if (!models.length) return null;
+    const candidates = models.map((m) => ({ provider: planner.tool, model: m.id, efforts: m.efforts }));
+    const task: RoutingTask = { surface: "team", text: String(v.brief), discovery: true };
+    const top = Array.isArray(v.topOrchestrators) ? v.topOrchestrators.filter((m): m is string => typeof m === "string" && m.length <= 120).slice(0, 4) : [];
+    const firstOnly = chooseOrchestrator(this.router, task, candidates, { top });
+    if (!firstOnly) return null;
+    phase({ phase: "routing", requestId, from: "user", model: firstOnly.first.model, tool: planner.tool });
+    let advice: ComplexityAdvice | null;
+    {
+      const h = adapter.chat({ provider: planner.tool, model: firstOnly.first.model, effort: firstOnly.first.effort, history: [], text: `${LEVEL_PROMPT}\n\nThe work:\n${String(v.brief).slice(0, 4000)}`, cwd: this.cwd(), raw: true });
+      this.planning.set(requestId, h);
+      let answer: ChatEvent | null = null;
+      try {
+        for await (const event of h.events) answer = event;
+      } finally {
+        this.planning.delete(requestId);
+      }
+      if (answer?.type === "cancelled") throw new Error("Planning was stopped.");
+      advice = answer?.type === "completed" ? readLevel(answer.text) : null;
+    }
+    const choice = chooseOrchestrator(this.router, task, candidates, { top, advice });
+    if (choice?.escalated) phase({ phase: "routing", requestId, from: choice.first.model, model: choice.planner.model, tool: planner.tool, handover: true, why: choice.why });
+    return choice;
   }
 
   stopPlan(requestId: unknown): boolean {
