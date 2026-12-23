@@ -155,13 +155,22 @@ export function AgentsPage({ profiles, projects, statuses, modelsOff = null, Ico
   const current = draft || profiles.find((p) => p.id === selected) || null;
   const usedCount = (id) => new Set(placements(projects, id).map((u) => u.projectId)).size;
   const open = (id) => { setDraft(null); setSelected(id); };
+  const startNew = () => { setSelected(null); setDraft(blank(role || 'Builder')); };
+  // No agent yet: one clear place to start, as empty pages usually have, instead of a search, a filter and an empty list.
+  const empty = !profiles.length && !current;
   return <div className={`accounts-page agents-page ${current ? 'has-editor' : ''}`}>
     <div className="agents-heading">
       <div><div className="eyebrow">AGENTS</div><h1>Your agents</h1><p>Name and set up an agent once, then use it in any project. Changes reach every project that uses it from its next request.</p></div>
-      <div className="agents-heading-actions">{onBack && <button type="button" className="button" onClick={onBack}>Back</button>}<button type="button" className="button primary-button agents-new" disabled={!api} onClick={() => { setSelected(null); setDraft(blank(role || 'Builder')); }}><Icon name="plus" size={15}/> New agent</button></div>
+      <div className="agents-heading-actions">{onBack && <button type="button" className="button" onClick={onBack}>Back</button>}{!(empty && api) && <button type="button" className="button primary-button agents-new" disabled={!api} onClick={startNew}><Icon name="plus" size={15}/> New agent</button>}</div>
     </div>
     {!api && <p className="agents-muted">Saved agents work in the installed app.</p>}
-    <div className="agents-body">
+    {empty && api && <div className="agents-empty-state">
+      <span className="agents-empty-icon" aria-hidden="true"><Icon name="robot" size={26}/></span>
+      <h2>No agents yet</h2>
+      <p>An agent is an AI with a name, a role and instructions of its own. Make one here, or save one from a project’s tree (its settings → Save to Agents).</p>
+      <button type="button" className="button primary-button" onClick={startNew}><Icon name="plus" size={14}/> New agent</button>
+    </div>}
+    {!empty && <div className="agents-body">
       <aside className="agents-list-pane" aria-label="Saved agents">
         <div className="agents-filters">
           <input type="search" className="agents-search" aria-label="Search agents" placeholder="Search agents" value={query} onChange={(e) => setQuery(e.target.value)}/>
@@ -189,6 +198,6 @@ export function AgentsPage({ profiles, projects, statuses, modelsOff = null, Ico
           onOpenProject={onOpenProject} onBack={() => { setDraft(null); setSelected(null); }}/>
           : <div className="agents-placeholder"><Icon name="robot" size={40}/></div>}
       </div>
-    </div>
+    </div>}
   </div>;
 }

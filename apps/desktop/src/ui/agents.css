@@ -27,6 +27,11 @@
 .agents-empty{padding:10px 2px}
 .agents-detail{min-width:0}
 .agents-placeholder{display:flex;align-items:center;justify-content:center;min-height:240px;padding:40px 20px;color:var(--shell-muted);opacity:.45}
+.agents-empty-state{display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;max-width:420px;margin:72px auto 0;padding:0 20px}
+.agents-empty-icon{display:grid;place-items:center;width:52px;height:52px;border-radius:14px;background:var(--shell-hover);color:var(--shell-muted)}
+.agents-empty-state h2{margin:6px 0 0;font-size:17px;font-weight:600}
+.agents-empty-state p{margin:0 0 6px;font-size:13px;line-height:1.55;color:var(--shell-muted)}
+.agents-empty-state .button{display:inline-flex;align-items:center;gap:6px}
 .agents-editor{display:flex;flex-direction:column;gap:16px;padding:20px;border:1px solid var(--shell-line);border-radius:12px;background:var(--shell-card)}
 .agents-editor-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .agents-editor-head h2{margin:0;font-size:18px;font-weight:500;letter-spacing:-.4px;color:var(--shell-text);overflow-wrap:anywhere}
