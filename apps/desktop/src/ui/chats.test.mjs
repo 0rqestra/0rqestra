@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chatList, chatTitle, ensureGeneral, GENERAL_ID, isGeneral, removeChat, startChat, switchChat, withChats } from './chats.mjs';
+import { CHAT_WINDOW, chatList, chatTitle, earlierStart, ensureGeneral, firstShownMessage, GENERAL_ID, isGeneral, removeChat, startChat, switchChat, withChats } from './chats.mjs';
 
 const user = (text) => ({ id: text, kind: 'user', text });
 const base = { id: 'p1', name: 'P', graph: { nodes: [], edges: [] }, messages: [user('Bygg en träningslogg'), { id: 'a', kind: 'assistant', text: 'Ok' }] };
@@ -99,5 +99,27 @@ describe('Native visuals stay in the chat', () => {
   it('does not turn a native mathematical visual into a project', () => {
     expect(needsProject('Skapa en interaktiv 3D-yta för z = sin(x)*cos(y)', () => true)).toBe(false);
     expect(needsProject('Bygg en app med en 3D-graf')).toBe(true);
+  });
+});
+
+describe('the messages a long chat renders', () => {
+  it('opens a chat on its newest messages', () => {
+    expect(firstShownMessage(300, null, 'p:c')).toBe(300 - CHAT_WINDOW);
+    expect(firstShownMessage(12, null, 'p:c')).toBe(0);
+    // Saved for another chat: this one starts at its own newest messages.
+    expect(firstShownMessage(300, { key: 'p:other', from: 0 }, 'p:c')).toBe(240);
+  });
+
+  it('keeps earlier messages shown, and new messages add to the end', () => {
+    expect(firstShownMessage(300, { key: 'p:c', from: 120 }, 'p:c')).toBe(120);
+    expect(firstShownMessage(320, { key: 'p:c', from: 240 }, 'p:c')).toBe(240);
+    // A cleared or shorter chat never starts past its end.
+    expect(firstShownMessage(0, { key: 'p:c', from: 240 }, 'p:c')).toBe(0);
+  });
+
+  it('shows earlier messages a window at a time, down to the first', () => {
+    expect(earlierStart(240)).toBe(180);
+    expect(earlierStart(30)).toBe(0);
+    expect(earlierStart(0)).toBe(0);
   });
 });

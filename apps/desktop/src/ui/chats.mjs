@@ -6,6 +6,16 @@ import { inlineVisualRequest } from '../main/visual-format.ts';
 
 export const GENERAL_ID = 'general';
 
+// A long chat opens on its newest messages: App renders the last CHAT_WINDOW, and scrolling to the top (or the
+// button there) renders CHAT_WINDOW earlier ones at a time. Measured 2026-12-23 in the web app: opening a chat with
+// 300 messages took 150-170 ms, one with 60 took 64 ms. `saved` is {key, from} for the chat shown last.
+export const CHAT_WINDOW = 60;
+export function firstShownMessage(length, saved, key, size = CHAT_WINDOW) {
+  if (saved && saved.key === key) return Math.max(0, Math.min(saved.from, length));
+  return Math.max(0, length - size);
+}
+export const earlierStart = (from, size = CHAT_WINDOW) => Math.max(0, from - size);
+
 export function chatTitle(messages, fallback = 'New chat') {
   const first = (messages || []).find((m) => m.kind === 'user' && typeof m.text === 'string' && m.text.trim());
   if (!first) return fallback;

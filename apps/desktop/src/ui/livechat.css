@@ -640,6 +640,9 @@
 .welcome-general .suggestions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;max-width:640px;width:100%}
 /* Back to the newest message when you have scrolled up while a reply is written. */
 .chat-scroll{position:relative}
+/* The top of a long chat (App.jsx renders its newest messages): earlier ones load on reaching it, or with this. */
+.messages-earlier{display:block;margin:0 auto 20px;padding:6px 14px;border:1px solid var(--shell-line);border-radius:999px;background:transparent;color:var(--shell-muted);font-size:12.5px;font-weight:500;transition:color .15s,background-color .15s}
+.messages-earlier:hover{color:var(--shell-text);background:var(--shell-hover)}
 .jump-latest{position:sticky;bottom:14px;left:50%;transform:translateX(-50%);display:flex;align-items:center;justify-content:center;width:36px;height:36px;margin:-36px auto 0;border-radius:50%;border:1px solid var(--shell-line);background:var(--shell-card);color:var(--shell-text);font-size:17px;box-shadow:0 4px 14px #0000001f;z-index:3}
 
 /* An agent's Capabilities tab */
