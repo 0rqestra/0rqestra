@@ -7,6 +7,8 @@ import { highlight } from './highlight.mjs';
 import { GalleryImage } from './ImageGallery.jsx';
 import { mathFallback, renderMath } from './math.mjs';
 import { isVisualLang } from './visuals.mjs';
+import { watchFresh } from './fresh-text.mjs';
+import { decorationMoves } from './work-pulse.mjs';
 import { VisualBlock } from './Visual.jsx';
 
 // An equation as readable text, for when KaTeX cannot draw it: \cdot → ·, x_{a} → x with a lowered a.
@@ -177,5 +179,11 @@ export const Markdown = React.memo(function Markdown({ text, streaming = false }
   const blocks = useMemo(() => parseBlocks(streaming ? withoutOpenMath(text) : text), [text, streaming]);
   const atMount = useRef(null);
   if (atMount.current === null) atMount.current = blocks.length;
-  return <div className="md"><Blocks blocks={blocks} fresh={streaming ? atMount.current : Infinity} live={streaming} /></div>;
+  // And the words: new text fades in as it is written (fresh-text.mjs), unless motion is reduced or turned off.
+  const box = useRef(null);
+  useEffect(() => {
+    if (!streaming || !decorationMoves(document.documentElement.getAttribute('data-motion'), window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)) return undefined;
+    return watchFresh(box.current);
+  }, [streaming]);
+  return <div className="md" ref={box}><Blocks blocks={blocks} fresh={streaming ? atMount.current : Infinity} live={streaming} /></div>;
 });

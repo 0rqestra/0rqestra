@@ -1648,3 +1648,12 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .vis-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .vis-stat.is-new{animation:md-in .4s cubic-bezier(.2,.8,.2,1) both}
 @media (prefers-reduced-motion:reduce){.vis-stat.is-new{animation:none}}
+
+/* While a reply is written, its newest characters start faint and reach their full color in 0.32 s (fresh-text.mjs),
+   faintest first, easing out. */
+::highlight(md-fresh-0){color:rgb(from currentColor r g b / 15%)}
+::highlight(md-fresh-1){color:rgb(from currentColor r g b / 42%)}
+::highlight(md-fresh-2){color:rgb(from currentColor r g b / 63%)}
+::highlight(md-fresh-3){color:rgb(from currentColor r g b / 79%)}
+::highlight(md-fresh-4){color:rgb(from currentColor r g b / 90%)}
+::highlight(md-fresh-5){color:rgb(from currentColor r g b / 97%)}
