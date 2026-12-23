@@ -107,6 +107,20 @@ Cloud, the managed workspaces, needs no server at all: it lives in the Supabase 
   local PostgreSQL by `supabase/tests/local/project-workspaces.local.mjs`. Phase 4:
   `src/workspace/workspace-sync.e2e.test.mjs` and `supabase/tests/local/workspace-sync.local.mjs`.
 
+## Hosted projects (dev only)
+
+`wss://<host>/v1/hosting` lets the members of a project see it running **inside the app**, without a public address. The app and the
+hosting worker both connect out to this server and meet in `src/hosting-relay.ts` (the frames are described at its top), so the worker's
+machine opens no port to the internet.
+
+- **Who:** an app signs in with the person's session, the worker with its own (role `hosting_worker`, registered and not revoked). Supabase is
+  asked about both, again every minute, and a connection ends when its session does. An app can never say who it is by itself.
+- **What it does not do:** it does not read the traffic and does not decide who may open a project. The worker asks the database about that
+  for every request.
+- **Limits:** 40 apps at once, 4 per person, 5 GB a day, 4 MB waiting for an app that reads slowly. An app that sends faster than the worker
+  reads has to wait.
+- The commercial server does not have this path. `/healthz` on dev says whether the worker is connected (`hostingWorker`).
+
 ## Why no Redis (yet)
 
 Phase 1 runs as a single instance: channels and the short replay history fit in memory, and a
@@ -161,7 +175,9 @@ Supabase over HTTP), `src/live-sync.e2e.test.mjs` (the desktop client against th
 TCP proxy that simulates a network outage), `src/live-work.e2e.test.mjs` (phase 2: two desktop apps'
 publisher and store, wired as in the app, exchanging agent status, activity and checklist changes,
 with an outage, an outsider and a removed member), `src/protocol.test.ts`, `src/environments.test.ts`
-(dev and commercial servers side by side: configuration checks, and accounts of one refused by the other)
+(dev and commercial servers side by side: configuration checks, and accounts of one refused by the other),
+`src/hosting-relay.test.ts` (the relay alone), `src/hosting.e2e.test.mjs` (a hosted project seen by two members and refused to
+an outsider: the app's tunnel, this server and the worker's real gateway)
 and `src/deploy-tools.test.ts` (the droplet's deploy tool in a sandbox, Linux only).
 
 ## Roadmap and status

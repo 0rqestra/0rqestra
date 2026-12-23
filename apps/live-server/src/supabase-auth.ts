@@ -25,23 +25,27 @@ export interface VerifiedSession {
 export interface Verifier {
   // Throws AuthError.
   verify(token: string): Promise<VerifiedSession>;
+  // The hosting worker a token belongs to, when it is registered and not revoked. Throws AuthError.
+  verifyWorker(token: string): Promise<{ workerId: string; expiresAt: number }>;
   // The caller's role in the shared project, or null when they are not a member (or it does not
   // exist). Throws AuthError when the token no longer works or Supabase cannot answer.
   projectRole(token: string, userId: string, projectId: string): Promise<Role | null>;
 }
 
-export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; signal?: AbortSignal }) => Promise<{ status: number; text: () => Promise<string> }>;
+export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{ status: number; text: () => Promise<string> }>;
 
 const TIMEOUT_MS = 8_000;
+const NO_REQUEST = "00000000-0000-0000-0000-000000000000";
 
 // Reads a JWT's claims without trusting them. Only used to reject an expired token early and, after
 // Supabase has accepted the token, to learn when it expires.
-export function readClaims(token: string): { sub?: string; exp?: number; iss?: string } {
+export function readClaims(token: string): { sub?: string; exp?: number; iss?: string; role?: string; worker_id?: string } {
   const part = token.split(".")[1];
   if (!part) return {};
   try {
     const c = JSON.parse(Buffer.from(part, "base64url").toString("utf8")) as Record<string, unknown>;
-    return { ...(typeof c.sub === "string" ? { sub: c.sub } : {}), ...(typeof c.exp === "number" ? { exp: c.exp } : {}), ...(typeof c.iss === "string" ? { iss: c.iss } : {}) };
+    const text = Object.fromEntries(["sub", "iss", "role", "worker_id"].flatMap((k) => (typeof c[k] === "string" ? [[k, c[k]]] : [])));
+    return { ...text, ...(typeof c.exp === "number" ? { exp: c.exp } : {}) };
   } catch {
     return {};
   }
@@ -67,12 +71,13 @@ export function supabaseVerifier(opts: { url: string; publishableKey: string; fe
   const now = opts.now ?? Date.now;
   const fetchImpl: FetchLike = opts.fetch ?? ((url, init) => fetch(url, init));
 
-  async function get(path: string, token: string): Promise<{ status: number; body: Record<string, unknown> }> {
+  async function ask(path: string, token: string, post?: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }> {
     let response;
     try {
       response = await fetchImpl(`${base}${path}`, {
-        method: "GET",
-        headers: { apikey: opts.publishableKey, Authorization: `Bearer ${token}`, Accept: "application/json" },
+        method: post ? "POST" : "GET",
+        headers: { apikey: opts.publishableKey, Authorization: `Bearer ${token}`, Accept: "application/json", ...(post ? { "Content-Type": "application/json" } : {}) },
+        ...(post ? { body: JSON.stringify(post) } : {}),
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
     } catch {
@@ -80,17 +85,28 @@ export function supabaseVerifier(opts: { url: string; publishableKey: string; fe
     }
     const body = parse(await response.text());
     if (response.status === 401 || response.status === 403) throw refused(response.status, body);
-    if (response.status >= 400) throw new AuthError("auth_unavailable", `Supabase answered ${response.status}.`);
     return { status: response.status, body };
+  }
+
+  async function get(path: string, token: string): Promise<{ status: number; body: Record<string, unknown> }> {
+    const r = await ask(path, token);
+    if (r.status >= 400) throw new AuthError("auth_unavailable", `Supabase answered ${r.status}.`);
+    return r;
+  }
+
+  // What a token says about itself, when it has not run out and is from this Supabase project. Not trusted until Supabase has accepted it.
+  function claimsOf(token: string): ReturnType<typeof readClaims> {
+    const claims = readClaims(token);
+    if (typeof claims.exp === "number" && claims.exp * 1000 <= now()) throw new AuthError("session_expired", "The session has expired.");
+    // A token issued by another Supabase project (the other environment's app) is refused at once. Supabase Auth
+    // would refuse it too (it checks the signature); this only saves the call and says why.
+    if (claims.iss !== undefined && claims.iss.replace(/\/+$/, "") !== `${base}/auth/v1`) throw new AuthError("invalid_session", "The session belongs to another Orqestra environment.");
+    return claims;
   }
 
   return {
     async verify(token) {
-      const claims = readClaims(token);
-      if (typeof claims.exp === "number" && claims.exp * 1000 <= now()) throw new AuthError("session_expired", "The session has expired.");
-      // A token issued by another Supabase project (the other environment's app) is refused at once. Supabase Auth
-      // would refuse it too (it checks the signature); this only saves the call and says why.
-      if (claims.iss !== undefined && claims.iss.replace(/\/+$/, "") !== `${base}/auth/v1`) throw new AuthError("invalid_session", "The session belongs to another Orqestra environment.");
+      const claims = claimsOf(token);
       const { body } = await get("/auth/v1/user", token);
       const id = body.id;
       if (!isUuid(id)) throw new AuthError("invalid_session", "Supabase did not return a user.");
@@ -98,6 +114,16 @@ export function supabaseVerifier(opts: { url: string; publishableKey: string; fe
       if (claims.sub !== undefined && claims.sub !== id) throw new AuthError("invalid_session", "The token does not match its user.");
       const expiresAt = typeof claims.exp === "number" ? claims.exp * 1000 : now() + 60_000;
       return { userId: id, expiresAt };
+    },
+
+    async verifyWorker(token) {
+      const claims = claimsOf(token);
+      if (claims.role !== "hosting_worker" || !claims.worker_id || !claims.exp) throw new AuthError("invalid_session", "This is not a hosting worker's session.");
+      // Asks for the files of a deploy that does not exist. The database first checks that the token's worker is this one, registered and not
+      // revoked (private.cloud_worker_check), and only then says that there is no such deploy. Nothing is read or changed.
+      const { status, body } = await ask("/rest/v1/rpc/hosting_workspace_ticket", token, { p_request: NO_REQUEST, p_worker: claims.worker_id });
+      if (body.message !== "hosting_no_such_request") throw new AuthError("auth_unavailable", `Supabase answered ${status}.`);
+      return { workerId: claims.worker_id, expiresAt: claims.exp * 1000 };
     },
 
     async projectRole(token, userId, projectId) {

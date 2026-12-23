@@ -4,6 +4,7 @@ import { WebSocket, WebSocketServer, type RawData } from "ws";
 import { silentLogger, type Logger } from "./log.js";
 import type { LiveEnvironment } from "./config.js";
 import { CLOSE, FEATURES, LIVE_PATH, MAX_FRAME_BYTES, PROTOCOL_VERSION, canPublish, parseClientMessage, visibleTo, type ClientMessage, type LiveEvent, type Role } from "./protocol.js";
+import { HOSTING_PATH, startHostingRelay, type HostingRelay, type HostingRelayOptions } from "./hosting-relay.js";
 import { ReplayBuffer } from "./replay.js";
 import { AuthError, type Verifier } from "./supabase-auth.js";
 
@@ -48,6 +49,8 @@ export interface LiveServerOptions {
   rateLimit?: { events: number; windowMs: number };
   maxProjectsPerConnection?: number;
   maxConnections?: number;
+  // The hosting relay's limits (hosting-relay.ts). The relay itself is on for dev only.
+  hosting?: HostingRelayOptions;
 }
 
 export interface LiveServerStats {
@@ -57,6 +60,8 @@ export interface LiveServerStats {
   subscriptions: Record<string, number>;
   // Per connection: the user and the projects it is subscribed to.
   perConnection: { userId: string | null; projects: string[] }[];
+  // Null where hosting is not offered (commercial).
+  hosting: ReturnType<HostingRelay["stats"]> | null;
 }
 
 export interface LiveServer {
@@ -375,10 +380,13 @@ export async function startLiveServer(opts: LiveServerOptions): Promise<LiveServ
     }
   };
 
+  // Hosted projects are on trial in Dev: the commercial server has no such path.
+  const hosting = environment === "dev" ? startHostingRelay(opts.verifier, { now, ...opts.hosting }, log) : null;
+
   const httpServer = http.createServer((req, res) => {
     if (req.method === "GET" && (req.url === "/healthz" || req.url === "/")) {
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-      res.end(JSON.stringify({ ok: true, service: "0rqestra-live", environment, protocol: PROTOCOL_VERSION, features: [...FEATURES] }));
+      res.end(JSON.stringify({ ok: true, service: "0rqestra-live", environment, protocol: PROTOCOL_VERSION, features: [...FEATURES], ...(hosting ? { hostingWorker: hosting.stats().worker !== null } : {}) }));
       return;
     }
     res.writeHead(404, { "Content-Type": "application/json" });
@@ -388,6 +396,7 @@ export async function startLiveServer(opts: LiveServerOptions): Promise<LiveServ
 
   httpServer.on("upgrade", (req, socket, head) => {
     const path = (req.url ?? "").split("?")[0];
+    if (hosting && path === HOSTING_PATH) return hosting.upgrade(req, socket, head);
     if (path !== LIVE_PATH) {
       socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
       return;
@@ -503,11 +512,13 @@ export async function startLiveServer(opts: LiveServerOptions): Promise<LiveServ
         authenticated: [...conns].filter((c) => c.userId).length,
         subscriptions,
         perConnection: [...conns].map((c) => ({ userId: c.userId, projects: [...c.projects] })),
+        hosting: hosting?.stats() ?? null,
       };
     },
     async close() {
       clearInterval(heartbeat);
       clearInterval(revalidate);
+      hosting?.close();
       for (const conn of [...conns]) {
         cleanup(conn);
         conn.ws.close(1001, "server_shutdown");
