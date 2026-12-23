@@ -42,9 +42,10 @@ Auth-användaren och registreringen **kan** göras härifrån: jag har gjort exa
    - Den nya releasen läggs i `/opt/orqestra-worker-dev/releases/<version>/` med en egen `current`-länk. **Commercials `/opt/orqestra-worker/current` rörs aldrig**, och installationen startar, stoppar eller laddar om ingenting.
    - Installationen vägrar en fil vars sha256 inte stämmer, och en fil som inte har hosting-stöd (den startas en gång utan inställningar och måste svara att hosting-läget behöver `ORQ_HOSTING`; en build från före hosting gör det inte).
    - **Bygget måste innehålla rättningen i gatewayen** (commit `dde95d3`, grenen `claude/nice-newton-iv5wt8`). Med ett bygge från `main` före den frågar
-     gatewayen databasen med fel projekt-id och nekar varje besökare, och raderade projekt städas inte från maskinen. **Läst 2026-12-23 08:25 UTC:** workern som kör
-     anropar `hosting_claim` var tredje sekund men aldrig `hosting_purge_claim`, alltså saknar den rättningen. Bygget från grenen har sha256
-     `f51f2141103f1766d89b067a29ca687688c822b947f97d9f56e0516dfb3cf8e5` (byggt två gånger i rena kopior, samma resultat). Hostingbrytaren ska vara av tills den releasen kör.
+     gatewayen databasen med fel projekt-id och nekar varje besökare, och raderade projekt städas inte från maskinen. Bygget från grenen (commit `b4424f7`) har sha256
+     `f51f2141103f1766d89b067a29ca687688c822b947f97d9f56e0516dfb3cf8e5` (byggt två gånger i rena kopior, samma resultat).
+     **Läget 2026-12-23:** Codex rapporterar att releasen `dev-20261223-b4424f7` är installerad och startad om 08:35:30 UTC, med 29 godkända kontroller efter start. **Läst i Dev:s loggar:** den nya processen anropar
+     `hosting_purge_claim` var 15:e sekund, alltid med svaret 200, och den förra processens sista anrop kom 08:35:29. Ett raderat testprojekt togs om hand av workern 4,2 sekunder efter ägarens tredje steg (utan container på maskinen).
 3. **Någon med root på maskinen** (inget av detta startar något):
    ```bash
    # 1. På en dator med repot och gh inloggad: hämta CI:s build av committen och kontrollera den
@@ -144,3 +145,12 @@ misslyckat i stället för att lämnas vidare. Provat i Postgres (`dev-hosting-w
 **Det som delas, och därför inte är fullständig isolering:** maskinen, kärnan, Docker-daemonen, gVisor, minnet och disken. En flykt ur en projektcontainer kan nå
 bådas workers. Det är accepterat för utvärdering (beslut), men det är lägre än en egen maskin, och Dev-workern ska inte startas om Commercial riskerar att
 påverkas. **Att brandväggsreglerna inte krockar mellan de två processerna är inte verifierat.**
+
+## Hostingbrytaren: vad den styr
+
+`private.hosting_settings.enabled` prövas bara när en person begär något (`hosting_request`, `hosting_request_shared`). Därför gäller (läst 2026-12-23 i Dev:s funktioner och i workerns kod):
+
+- **Av nekar allt, också Stop.** Stoppa projektet först och slå av brytaren sedan.
+- **Av stoppar ingenting som redan kör**, och en begäran som redan ligger i kön körs ändå. Att stoppa tjänsten `orqestra-worker-dev` stoppar inte heller projekten: workern tar tillbaka dem när den startar igen.
+- **Radering av ett projekt fungerar även när brytaren är av**, och tar bort hostingen (provat med ett testprojekt utan container).
+- Brytaren gäller alla med ett Dev-konto. Hur många projekt som får köra bestäms av workern (`ORQ_HOSTING_MAX_PROJECTS=1`).

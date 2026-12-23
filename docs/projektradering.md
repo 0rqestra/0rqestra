@@ -75,7 +75,9 @@ Inget av detta stod uttryckligen i uppdraget. Säg till om något ska vara annor
 | Behörigheter, tre steg, Leave, Transfer, solo- och delat projekt | Tillfälliga testprojekt på Dev med databasens riktiga roller, varje steg i en egen transaktion. Allt är borttaget igen | **Ja, Supabase Dev 2026-12-23**, direkt i databasen |
 | Hosting, Vault, filrader, workerns städkö och Leave för den som driftsatte först | Samma, i en transaktion som backades | **Ja, Supabase Dev 2026-12-23**, utan riktig container |
 | Anrop utan inloggning nekas | REST över HTTPS | **Ja, Supabase Dev 2026-12-23** |
-| En inloggad persons radering över HTTPS, filer genom Storage API, och en riktig worker som städar | **Inte provat.** Kräver en inloggad testperson respektive en worker med den här koden | |
+| Den riktiga workern (`dev-hosting-1`) hämtar ett raderat projekt, städar och svarar, och raderingen blir klar | Tillfälligt testprojekt på Dev 2026-12-23 08:41 UTC: klart 4,2 sekunder efter tredje steget. Allt är borttaget igen | **Ja, Supabase Dev och Dev-workern**, men projektet hade ingen container |
+| Workern tar bort en riktig container, nätverk och filer på servern | **Inte provat.** Kräver ett projekt som har körts där | |
+| En inloggad persons radering över HTTPS, och filer genom Storage API | **Inte provat.** Kräver en inloggad testperson | |
 
 Den som laddat upp en fil får själv ta bort just den ur Storage när projektet är borta (regel från `20261203170605`). Andra före detta medlemmar,
 utomstående och workern får det inte. Granskningsloggen `hosting_audit` ligger kvar efter en radering, med hemligheters **namn** men aldrig deras värden.
