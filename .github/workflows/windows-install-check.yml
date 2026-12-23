@@ -54,6 +54,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          RELEASES_REPO: SEASTICK/0rqestra-realeases
         run: |
           New-Item -ItemType Directory -Force dl | Out-Null
           foreach ($pair in @(@("dev_old", "${{ inputs.dev_old }}"), @("dev_new", "${{ inputs.dev_new }}"), @("com_old", "${{ inputs.com_old }}"), @("com_new", "${{ inputs.com_new }}"))) {
@@ -72,8 +73,13 @@ jobs:
               Write-Host "$name = run $run ($($exe.Name))"
               continue
             }
-            $asset = gh api "repos/${{ github.repository }}/releases/tags/$tag" --jq '.assets[] | select(.name | endswith("-setup.exe")) | .browser_download_url'
-            if (-not $asset) { throw "No installer in $tag" }
+            # Releases from 0.2.25 on are in the releases repository, older ones in this repository (docs/release.md).
+            $asset = $null
+            foreach ($repo in @($env:RELEASES_REPO, "${{ github.repository }}")) {
+              $found = gh api "repos/$repo/releases/tags/$tag" --jq '.assets[] | select(.name | endswith("-setup.exe")) | .browser_download_url' 2>$null
+              if ($LASTEXITCODE -eq 0 -and $found) { $asset = $found; break }
+            }
+            if (-not $asset) { throw "No installer in $tag (looked in $env:RELEASES_REPO and ${{ github.repository }})" }
             Invoke-WebRequest -Uri $asset -OutFile "dl/$name.exe"
             Write-Host "$name = $tag ($asset)"
           }

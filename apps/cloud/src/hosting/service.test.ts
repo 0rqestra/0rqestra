@@ -481,6 +481,24 @@ describe("the hosting worker's loop", () => {
     await odd.runOnce();
     expect(backend.reports.at(-1)!.status).toMatchObject({ workspaceVersion: null });
   });
-});
 
+  it("knows a project by its own id for each of its own names, also after a restart, and knows nothing of a name it did not make", async () => {
+    const stateFile = path.join(tmp, "state.json");
+    const s1 = serviceFor(controllerFor(), { stateFile });
+    const a = s1.keyOf(OWNER_A, "padel");
+    const b = s1.keyOf(OWNER_B, "padel");
+    expect(a).not.toBe(b);
+    // The gateway is given the worker's name; the database is asked about the project's id.
+    expect(s1.projectOf(a)).toBe("padel");
+    expect(s1.projectOf(b)).toBe("padel");
+    expect(s1.projectOf("padel")).toBeNull();
+    expect(s1.projectOf(`padel_${"0".repeat(12)}`)).toBeNull();
+    backend.add(OWNER_A, "padel", "deploy");
+    await s1.runOnce();
+    const s2 = serviceFor(controllerFor(), { stateFile });
+    await s2.resume();
+    expect(s2.projectOf(a)).toBe("padel");
+    expect(s2.ownerOf(a)).toBe(OWNER_A);
+  });
+});
 

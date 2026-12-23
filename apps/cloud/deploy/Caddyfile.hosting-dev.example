@@ -1,0 +1,31 @@
+# The Dev hosting worker's reverse proxy, as a Caddy of its OWN (orqestra-caddy-dev.service), next to the Commercial worker's Caddy and never inside it.
+# PROPOSAL, not installed. Install as /etc/caddy-dev/Caddyfile (root:root, 0644) and check it with:  caddy validate --config /etc/caddy-dev/Caddyfile --adapter caddyfile
+#
+# What it is for: hosted projects are opened only through the gateway (127.0.0.1:8831), which decides who may open which project. This puts a real reverse proxy in front of
+# the gateway, on the loopback, so the path a browser would take (proxy, then gateway, then project, with WebSocket upgrades) can be tried and checked on the machine itself,
+# for example:  curl -H 'Host: <project name>' http://127.0.0.1:8832/
+# What it is NOT: a public address. It listens on 127.0.0.1 only and asks for no certificate, so it opens nothing to the internet and does not touch port 80 or 443.
+#
+# Written for the Caddy on the machine (2.6.2): no option newer than that (persist_config, for one, is not known there; the unit keeps Caddy's own config folder in memory instead).
+#
+# Why a second Caddy and not a block in /etc/caddy/Caddyfile: that file is the Commercial worker's previews (443 only for Cloudflare, an origin certificate, the preview backend).
+# Editing or reloading it would put the Commercial worker's protection at risk for a Dev feature, and verify-server.sh enforces that 443 stays Cloudflare-only. So nothing here
+# imports, includes or reloads it, and verify-hosting.sh checks that the Commercial Caddyfile names nothing of Dev.
+#
+#   admin off        no admin port: the Commercial Caddy already has 2019, and a second one would either clash or open another control port
+#   auto_https off   no certificate requests and no listener on 80 or 443
+#   bind             only the loopback, whatever the machine's addresses are
+{
+	admin off
+	auto_https off
+}
+
+:8832 {
+	bind 127.0.0.1
+	reverse_proxy 127.0.0.1:8831
+}
+
+# A PUBLIC address for hosted projects (https://<project>.<address>.sslip.io, or a domain) is NOT part of this file and is not set up. It needs a decision from the machine's owner:
+# Let's Encrypt must reach port 443 (or 80) from anywhere for an address name, and the host firewall opens 443 for Cloudflare's ranges only, which is what keeps the Commercial
+# previews closed to everyone else. With a domain behind Cloudflare, a block like the one in Caddyfile.hosting.example (written by caddyfile() in apps/cloud/src/hosting/routing.ts)
+# would go into THIS file, with its own certificate, and the checks in verify-hosting.sh would be changed in the same step.

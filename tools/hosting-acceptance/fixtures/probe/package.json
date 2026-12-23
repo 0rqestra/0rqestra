@@ -1,0 +1,9 @@
+{
+  "name": "orqestra-hosting-probe",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A probe for what a hosted project's container lets it do (docs/hosting-dev-realtest.md). Nothing to install.",
+  "scripts": {
+    "start": "node server.js"
+  }
+}

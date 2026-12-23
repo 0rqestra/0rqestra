@@ -35,6 +35,7 @@ Workern håller inga AI-nycklar. AI-anropen går via gatewayen, med en token per
 | `install-dev-release.sh` | På servern: lägger en kontrollsummeverifierad `worker.cjs` med hosting-stöd i `/opt/orqestra-worker-dev/releases/<version>/` och pekar Dev:s egen `current` på den. Rör aldrig Commercials `/opt/orqestra-worker`, och startar, stoppar eller laddar om ingenting |
 | `setup-dev-worker.sh` | På servern, en gång: skapar `/etc/orqestra/worker-dev.env` med ett lösenord som genereras där och aldrig lämnar maskinen, lägger enheten på plats utan att starta den och skriver bara ut lösenordets bcrypt-hash. Ändrar inte rättigheterna på `/etc/orqestra` |
 | `verify-hosting.sh` | På servern: kontrollerar Dev-hostingen och att Dev och Commercial hålls isär (id, projekt, portar, release, brandväggsregler, körnätverk). Skrivskyddad |
+| `Caddyfile.hosting-dev.example`, `orqestra-caddy-dev.service` | Dev-hostingens egen Caddy: bara loopbacken (`127.0.0.1:8832` till gatewayen), inga certifikat, ingen adminport, och ingen koppling till Commercials Caddy. Inte en publik adress |
 | `Caddyfile.example` | Förhandsvisningar på egna origins (`<token>.orqestra-sites.se`) med wildcard-certifikat. Inte provad mot en riktig domän |
 
 ## Steg

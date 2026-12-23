@@ -155,8 +155,12 @@ First-time download: `https://seastick.github.io/0rqestra-realeases/downloads.ht
 Until step 3 is done, `publicKey` is empty: the workflow stops in the `version` job, and a
 locally built app has updates switched off.
 
-If the releases repository gets another name, change `RELEASES_REPO` and `RELEASES_PAGES_URL` in
-`.github/workflows/desktop-release.yml`, and `feedUrl` and `downloadBase` in `apps/desktop/update-config.json`.
+**Do not change `feedUrl` or `downloadBase`** in `apps/desktop/update-config.json`, and do not rename the releases
+repository. Each installed app trusts only the addresses it was built with. After a change, every installed app
+refuses the new `latest.json` and has to be reinstalled by hand: this happened to 0.2.24 and older (see below).
+A move needs two steps. First, release a version whose apps trust both the old and the new address:
+`update-config.json` then needs a list of download addresses. Move the files only when most apps run that version.
+A test in `tools/releasing/release.test.mjs` fails when either address changes.
 
 ## How the app updates itself
 
@@ -177,6 +181,15 @@ If the releases repository gets another name, change `RELEASES_REPO` and `RELEAS
 - **Customer app 0.1.48 to 0.1.51 cannot update themselves.** The app did not accept the `commercial` channel
   then, so the updater never started ("Installed app only"). Install the newest customer app once by hand, over
   the old one: data and settings are kept. From 0.1.52 on it updates itself.
+- **Orqestra Dev and the customer app 0.2.24 and older cannot update themselves any more.** They only download
+  from releases in `SEASTICK/0rqestra`, and from 0.2.25 on the files are in `SEASTICK/0rqestra-realeases`. Their
+  check fails with "Could not check for updates. Check your internet connection." and
+  `latest.json platform windows-x86_64 points outside the release downloads`. Install the newest version once by
+  hand from the download page, over the old one: data and settings are kept. From 0.2.25 on they update themselves.
+- When an app cannot use what was published (the files moved, or `latest.json` is in a form it cannot read),
+  it says so and offers **Open download page** instead of **Try again**. The page is the channel's own
+  `downloads.html`. Only a page that is not JSON at all, such as a Wi-Fi login page, still counts as a network
+  problem. Versions before this change show the network message in both cases.
 - A strictly newer version is downloaded in the background right away and verified against the
   public key built into the app. Only then does the app ask: **Restart now** or **Later**.
   "Later" stays quiet about that version for a day, and asks again after that day; **Check for
@@ -206,7 +219,10 @@ If the releases repository gets another name, change `RELEASES_REPO` and `RELEAS
   version, clicks Restart now in the window, and checks the new version, the channel and feed, the data, theme
   and projects, and that the other app is untouched. It also checks Settings → Updates and a failed check with the
   feed host blocked. The feeds must already offer a newer version than the one installed first. Nothing is
-  published and no AI is used. Windows install check (`windows-install-check.yml`) instead runs the installers
+  published and no AI is used. The versions it installs first must be 0.2.25 or newer (by default `v0.2.26` and
+  `commercial-v0.2.26`): older ones trust the old download address and can no longer update, so the workflow stops
+  before installing them and says so. The first run that can pass is therefore after 0.2.27 is published. Both
+  Windows checks look for a tag's installer in the releases repository first, then in this repository. Windows install check (`windows-install-check.yml`) instead runs the installers
   directly.
 
 ## Good to know
