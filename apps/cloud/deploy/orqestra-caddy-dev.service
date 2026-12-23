@@ -1,0 +1,36 @@
+[Unit]
+Description=Orqestra Dev hosting proxy (Caddy, loopback only)
+# PROPOSAL, not installed. A Caddy of its own for the Dev hosting worker (Caddyfile.hosting-dev.example): it follows the Dev worker (stopped when it stops, never started
+# before it) and shares nothing with the Commercial worker's Caddy (caddy.service): another config, another state folder, no admin port, no port 80 or 443.
+After=orqestra-worker-dev.service
+BindsTo=orqestra-worker-dev.service
+ConditionPathExists=/etc/caddy-dev/Caddyfile
+
+[Service]
+# Not root, no capabilities (it only needs a port above 1024 on the loopback), and it may talk to the loopback and nothing else.
+DynamicUser=yes
+StateDirectory=orqestra-caddy-dev
+Environment=XDG_DATA_HOME=/var/lib/orqestra-caddy-dev XDG_CONFIG_HOME=/var/lib/orqestra-caddy-dev
+ExecStartPre=/usr/bin/caddy validate --config /etc/caddy-dev/Caddyfile --adapter caddyfile
+ExecStart=/usr/bin/caddy run --config /etc/caddy-dev/Caddyfile --adapter caddyfile
+Restart=on-failure
+RestartSec=5
+IPAddressDeny=any
+IPAddressAllow=localhost
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=128M
+TasksMax=128
+LimitNOFILE=4096
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

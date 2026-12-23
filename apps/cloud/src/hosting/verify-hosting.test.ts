@@ -13,11 +13,11 @@ const SECRET = "supersecretvalue-supersecretvalue-0123456789";
 const STUBS: Record<string, string> = {
   id: 'echo 0',
   hostname: 'echo 161.35.194.152',
-  ss: 'echo "${STUB_SS-LISTEN 0 511 127.0.0.1:8831 0.0.0.0:*}"',
-  curl: 'exit "${STUB_CURL:-7}"',
+  ss: 'if [ -n "${STUB_SS+x}" ]; then echo "$STUB_SS"; else echo "LISTEN 0 511 127.0.0.1:8831 0.0.0.0:*"; echo "LISTEN 0 511 127.0.0.1:8832 0.0.0.0:*"; fi',
+  curl: 'case "$*" in *127.0.0.1:8832*) echo "${STUB_PROXY_CODE-421}"; exit 0 ;; esac; exit "${STUB_CURL:-7}"',
   caddy: 'exit "${STUB_CADDY:-0}"',
   ufw: 'echo "${STUB_UFW-443/tcp ALLOW 173.245.48.0/20}"',
-  systemctl: 'case "$1" in cat) echo "ExecStart=/usr/local/bin/node $STUB_DEVBASE/current/worker.cjs"; echo "EnvironmentFile=$STUB_ENV" ;; is-active) echo inactive; exit 3 ;; esac',
+  systemctl: 'case "$1" in cat) echo "ExecStart=/usr/local/bin/node $STUB_DEVBASE/current/worker.cjs"; echo "EnvironmentFile=$STUB_ENV" ;; is-active) if [ -n "$STUB_ACTIVE" ]; then echo active; exit 0; fi; echo inactive; exit 3 ;; esac',
   iptables: 'exit 0',
   docker: `
 case "$1" in
@@ -47,11 +47,14 @@ esac`,
 
 describe.skipIf(process.platform === "win32")("the hosting check for a worker machine", () => {
   let dir = "";
-  const files = { env: "", caddy: "", bin: "" };
+  const files = { env: "", caddy: "", commCaddy: "", bin: "" };
   const GOOD_ENV = `ORQ_HOSTING=1\nORQ_HOSTING_SECRET=${SECRET}\nORQ_HOSTING_DOMAIN=orqestra-sites.se\nORQ_RUNTIME=runsc\nORQ_HOSTING_GATEWAY_PORT=8831\nORQ_WORKER_ID=dev-hosting-1\nORQ_SUPABASE_URL=https://dev.supabase.co\nORQ_WORKER_EMAIL=dev@workers.invalid\nORQ_WORK_ROOT=/var/lib/orqestra-dev/runs\nORQ_EGRESS_PORT=3138\nORQ_MIRROR_PORT=3139\n`;
   const COMMERCIAL_ENV = "ORQ_WORKER_ID=do-fra1-1\nORQ_SUPABASE_URL=https://commercial.supabase.co\nORQ_WORKER_EMAIL=c@workers.invalid\nORQ_WORK_ROOT=/var/lib/orqestra/runs\nORQ_EGRESS_PORT=3128\nORQ_MIRROR_PORT=3129\n";
   const ME = os.userInfo().username;
-  const GOOD_CADDY = "*.orqestra-sites.se {\n\ttls /etc/orqestra/sites.pem /etc/orqestra/sites.key\n\treverse_proxy 127.0.0.1:8831\n}\n\npreview.example.com {\n\treverse_proxy 127.0.0.1:8080\n}\n";
+  // The Dev worker's own Caddy (Caddyfile.hosting-dev.example): loopback only, no certificates, no admin port. The Commercial Caddyfile is a different file.
+  const dev = (proxy: string, extra = "") => `{\n\tadmin off\n\tauto_https off\n\tpersist_config off\n}\n\n:8832 {\n\tbind 127.0.0.1\n\treverse_proxy ${proxy}\n}\n${extra}`;
+  const GOOD_CADDY = dev("127.0.0.1:8831");
+  const COMMERCIAL_CADDY = "preview.example.com {\n\ttls /etc/orqestra/sites.pem /etc/orqestra/sites.key\n\treverse_proxy 127.0.0.1:8080\n}\n";
 
   beforeAll(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-verify-hosting-"));
@@ -72,14 +75,16 @@ describe.skipIf(process.platform === "win32")("the hosting check for a worker ma
     fs.symlinkSync(path.join(dir, "opt", "releases", "gh-1"), path.join(dir, "opt", "current"));
     files.env = path.join(dir, "etc", "worker-dev.env");
     files.caddy = path.join(dir, "Caddyfile");
+    files.commCaddy = path.join(dir, "Caddyfile.commercial");
   });
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  const run = (stub: Record<string, string> = {}, env = GOOD_ENV, caddy = GOOD_CADDY) => {
+  const run = (stub: Record<string, string> = {}, env = GOOD_ENV, caddy = GOOD_CADDY, args: string[] = [], commCaddy = COMMERCIAL_CADDY) => {
+    fs.writeFileSync(files.commCaddy, commCaddy);
     fs.writeFileSync(files.env, env, { mode: 0o600 });
     fs.chmodSync(files.env, 0o600);
     fs.writeFileSync(files.caddy, caddy);
-    const r = spawnSync("bash", [SCRIPT], { encoding: "utf8", env: { ...process.env, ...stub, PATH: `${files.bin}${path.delimiter}${process.env.PATH}`, ORQ_WORKER_ENV: files.env, ORQ_HOSTING_CADDYFILE: files.caddy, ORQ_ETC: path.join(dir, "etc"), ORQ_DEV_WORKER_BASE: path.join(dir, "opt-dev"), ORQ_COMMERCIAL_BASE: path.join(dir, "opt"), ORQ_EXPECT_OWNER: ME, STUB_DEVBASE: path.join(dir, "opt-dev"), STUB_ENV: files.env }, timeout: 30_000 });
+    const r = spawnSync("bash", [SCRIPT, ...args], { encoding: "utf8", env: { ...process.env, ...stub, PATH: `${files.bin}${path.delimiter}${process.env.PATH}`, ORQ_WORKER_ENV: files.env, ORQ_HOSTING_CADDYFILE: files.caddy, ORQ_COMMERCIAL_CADDYFILE: files.commCaddy, ORQ_ETC: path.join(dir, "etc"), ORQ_DEV_WORKER_BASE: path.join(dir, "opt-dev"), ORQ_COMMERCIAL_BASE: path.join(dir, "opt"), ORQ_EXPECT_OWNER: ME, STUB_DEVBASE: path.join(dir, "opt-dev"), STUB_ENV: files.env }, timeout: 30_000 });
     const lines = r.stdout.split("\n");
     return { code: r.status, out: r.stdout, fails: lines.filter((l) => l.startsWith("FAIL")).map((l) => l.slice(6)), passes: lines.filter((l) => l.startsWith("PASS")).length };
   };
@@ -94,12 +99,12 @@ describe.skipIf(process.platform === "win32")("the hosting check for a worker ma
   });
 
   const cases: [string, Record<string, string>, string, string?, string?][] = [
-    ["the gateway is open to every address", { STUB_SS: "LISTEN 0 511 0.0.0.0:8831 0.0.0.0:*" }, "the gateway listens on 127.0.0.1 only"],
-    ["the gateway is not running", { STUB_SS: "" }, "the gateway listens on port 8831"],
+    ["the gateway is open to every address", { STUB_SS: "LISTEN 0 511 0.0.0.0:8831 0.0.0.0:*\nLISTEN 0 511 127.0.0.1:8832 0.0.0.0:*" }, "the gateway listens on 127.0.0.1 only"],
+    ["the gateway is not running", { STUB_SS: "LISTEN 0 511 127.0.0.1:8832 0.0.0.0:*" }, "the gateway listens on port 8831"],
     ["the gateway answers on the machine's own address", { STUB_CURL: "0" }, "the gateway is not reachable on the machine's own address"],
-    ["Caddy does not accept its file", { STUB_CADDY: "1" }, "Caddy accepts its configuration"],
-    ["a name goes straight to a project", {}, "no name goes straight to a project or to a private address", GOOD_ENV, `${GOOD_CADDY}\nx.test {\n\treverse_proxy 172.30.0.2:3000\n}\n`],
-    ["no name goes to the gateway", {}, "hosted names go to the gateway on 127.0.0.1:8831", GOOD_ENV, "x.test {\n\treverse_proxy 127.0.0.1:8080\n}\n"],
+    ["Caddy does not accept its file", { STUB_CADDY: "1" }, "Caddy accepts the Dev configuration"],
+    ["a name goes straight to a project", {}, "no name goes straight to a project or to a private address", GOOD_ENV, dev("127.0.0.1:8831", "\n:8833 {\n\tbind 127.0.0.1\n\treverse_proxy 172.30.0.2:3000\n}\n")],
+    ["no name goes to the gateway", {}, "hosted names go to the gateway on 127.0.0.1:8831", GOOD_ENV, dev("127.0.0.1:8080")],
     ["a project is privileged", { STUB_PRIV: "true" }, "orq-host-padel-v1: not privileged"],
     ["a project can write its own system", { STUB_RO: "false" }, "orq-host-padel-v1: read-only system"],
     ["a project keeps its capabilities", { STUB_CAPDROP: "[]" }, "orq-host-padel-v1: every Linux capability dropped"],
@@ -142,6 +147,76 @@ describe.skipIf(process.platform === "win32")("the hosting check for a worker ma
     const noProbe = run({ STUB_PROBE: "125" });
     expect(noProbe.fails).toEqual([]);
     expect(noProbe.out).toMatch(/NOTE {2}the metadata probe could not run/);
+  });
+
+  describe("before and after the Dev worker is started", () => {
+    const NOTHING = { STUB_SS: "", STUB_PS: "" };
+    it("--before-start passes while nothing runs yet, and says nothing about the gateway or the projects, which cannot be there", () => {
+      const r = run(NOTHING, GOOD_ENV, GOOD_CADDY, ["--before-start"]);
+      expect(r.fails).toEqual([]);
+      expect(r.code).toBe(0);
+      expect(r.out).toMatch(/== Nothing runs yet/);
+      expect(r.out).not.toMatch(/== The gateway/);
+      expect(r.out).not.toMatch(/== Hosted projects/);
+      expect(r.out).toMatch(/PASS {2}Caddy accepts the Dev configuration/);
+    });
+
+    it("--before-start fails when the service was already started, or something already listens on the gateway's or the proxy's port", () => {
+      expect(run({ ...NOTHING, STUB_ACTIVE: "1" }, GOOD_ENV, GOOD_CADDY, ["--before-start"]).fails).toEqual(["the Dev service has not been started"]);
+      expect(run({ STUB_SS: "LISTEN 0 511 127.0.0.1:8831 0.0.0.0:*", STUB_PS: "" }, GOOD_ENV, GOOD_CADDY, ["--before-start"]).fails).toEqual(["nothing listens on the gateway's port 8831 or the Dev proxy's port 8832"]);
+    });
+
+    it("--before-start does not look at hosted projects, even ones that would fail, and does not need the gateway", () => {
+      const r = run({ STUB_SS: "", STUB_PRIV: "true" }, GOOD_ENV, GOOD_CADDY, ["--before-start"]);
+      expect(r.fails).toEqual([]);
+    });
+
+    it("--after-start passes when the service runs, the gateway and the Dev proxy listen on the loopback and the proxy reaches the gateway", () => {
+      const r = run({ STUB_ACTIVE: "1" }, GOOD_ENV, GOOD_CADDY, ["--after-start"]);
+      expect(r.fails).toEqual([]);
+      expect(r.code).toBe(0);
+      expect(r.out).toMatch(/PASS {2}the Dev service is running/);
+      expect(r.out).toMatch(/PASS {2}the Dev proxy listens on 127\.0\.0\.1 only/);
+      expect(r.out).toMatch(/PASS {2}a request through the Dev proxy reaches the gateway/);
+      expect(r.out).not.toMatch(/== Nothing runs yet/);
+    });
+
+    it("--after-start fails when the service is not running, the proxy is not up, it listens on every address, or the gateway cannot be reached through it", () => {
+      expect(run({}, GOOD_ENV, GOOD_CADDY, ["--after-start"]).fails).toEqual(["the Dev service is running"]);
+      expect(run({ STUB_ACTIVE: "1", STUB_SS: "LISTEN 0 511 127.0.0.1:8831 0.0.0.0:*" }, GOOD_ENV, GOOD_CADDY, ["--after-start"]).fails).toContain("the Dev proxy listens on port 8832");
+      expect(run({ STUB_ACTIVE: "1", STUB_SS: "LISTEN 0 511 127.0.0.1:8831 0.0.0.0:*\nLISTEN 0 511 0.0.0.0:8832 0.0.0.0:*" }, GOOD_ENV, GOOD_CADDY, ["--after-start"]).fails).toEqual(["the Dev proxy listens on 127.0.0.1 only"]);
+      expect(run({ STUB_ACTIVE: "1", STUB_PROXY_CODE: "000" }, GOOD_ENV, GOOD_CADDY, ["--after-start"]).fails).toEqual(["a request through the Dev proxy reaches the gateway (any HTTP answer)"]);
+      // The projects are checked after the start.
+      expect(run({ STUB_ACTIVE: "1", STUB_PRIV: "true" }, GOOD_ENV, GOOD_CADDY, ["--after-start"]).fails).toContain("orq-host-padel-v1: not privileged");
+    });
+
+    it("refuses anything but the two stages", () => {
+      const r = spawnSync("bash", [SCRIPT, "--now"], { encoding: "utf8", env: { ...process.env, PATH: `${files.bin}${path.delimiter}${process.env.PATH}` } });
+      expect(r.status).toBe(2);
+      expect(r.stderr).toMatch(/usage/);
+    });
+  });
+
+  describe("the Dev Caddy file and the Commercial one", () => {
+    it("fails for a public site, a tls line, a missing bind, or a missing admin/auto_https off, each by itself", () => {
+      const withTls = dev("127.0.0.1:8831").replace("\tbind 127.0.0.1\n", "\tbind 127.0.0.1\n\ttls /etc/orqestra/sites.pem /etc/orqestra/sites.key\n");
+      expect(run({}, GOOD_ENV, withTls).fails).toEqual(["the Dev Caddy file has no public site: no tls line, and only the port 8832"]);
+      const publicSite = `${GOOD_CADDY}\n*.orqestra-sites.se {\n\treverse_proxy 127.0.0.1:8831\n}\n`;
+      expect(run({}, GOOD_ENV, publicSite).fails).toEqual(["the Dev Caddy file has no public site: no tls line, and only the port 8832"]);
+      expect(run({}, GOOD_ENV, GOOD_CADDY.replace("\tbind 127.0.0.1\n", "")).fails).toEqual(["the Dev Caddy has no admin port, asks for no certificates and binds the loopback only"]);
+      expect(run({}, GOOD_ENV, GOOD_CADDY.replace("\tadmin off\n", "")).fails).toEqual(["the Dev Caddy has no admin port, asks for no certificates and binds the loopback only"]);
+      expect(run({}, GOOD_ENV, GOOD_CADDY.replace("\tauto_https off\n", "")).fails).toEqual(["the Dev Caddy has no admin port, asks for no certificates and binds the loopback only"]);
+    });
+
+    it("fails when the Commercial Caddyfile names the Dev gateway or the Dev proxy, and passes while it names neither", () => {
+      expect(run({}).fails).toEqual([]);
+      expect(run({}, GOOD_ENV, GOOD_CADDY, [], `${COMMERCIAL_CADDY}\nx.test {\n\treverse_proxy 127.0.0.1:8831\n}\n`).fails).toEqual(["the Commercial Caddyfile names nothing of Dev (not the gateway, not the Dev proxy)"]);
+      expect(run({}, GOOD_ENV, GOOD_CADDY, [], `${COMMERCIAL_CADDY}\nx.test {\n\treverse_proxy 127.0.0.1:8832\n}\n`).fails).toEqual(["the Commercial Caddyfile names nothing of Dev (not the gateway, not the Dev proxy)"]);
+    });
+
+    it("keeps the Dev proxy's port out of every Commercial port, and out of the firewall", () => {
+      expect(run({ STUB_UFW: "443/tcp ALLOW 173.245.48.0/20\n8832/tcp ALLOW Anywhere" }).fails).toEqual(["no Dev port is open to the internet in ufw"]);
+    });
   });
 
   it("refuses to run unless it is root", () => {

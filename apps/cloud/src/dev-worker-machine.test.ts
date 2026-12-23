@@ -178,6 +178,54 @@ describe("the Dev service unit", () => {
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+describe("the Dev worker's own Caddy (Caddyfile.hosting-dev.example, orqestra-caddy-dev.service)", () => {
+  const code = (f: string) => fs.readFileSync(path.join(deploy, f), "utf8").split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
+  const caddyfile = code("Caddyfile.hosting-dev.example");
+  const unit = code("orqestra-caddy-dev.service");
+  const devEnv = fs.readFileSync(path.join(deploy, "worker-dev.env.example"), "utf8");
+  const hasCaddy = spawnSync("caddy", ["version"], { encoding: "utf8" }).status === 0;
+
+  it("listens on the loopback only, asks for no certificate, has no admin port, and names no host: it opens nothing to the internet", () => {
+    expect(caddyfile).toMatch(/^\s*admin off$/m);
+    expect(caddyfile).toMatch(/^\s*auto_https off$/m);
+    expect(caddyfile).toMatch(/^\s*bind 127\.0\.0\.1$/m);
+    expect(caddyfile.match(/^:\d+ \{$/gm)).toEqual([":8832 {"]);
+    expect(caddyfile).not.toMatch(/^\s*tls\b/m);
+    expect(caddyfile).not.toMatch(/\bimport\b/);
+    expect(caddyfile).not.toMatch(/^[A-Za-z0-9*-]+(\.[A-Za-z0-9*-]+)+\s*(,.*)?\{$/m);
+    expect(caddyfile).not.toMatch(/0\.0\.0\.0|\[::\]/);
+    // It goes to the gateway the Dev worker listens on, and to nothing else.
+    expect(caddyfile.match(/reverse_proxy\s+\S+/g)).toEqual(["reverse_proxy 127.0.0.1:8831"]);
+    expect(devEnv).toMatch(/^ORQ_HOSTING_GATEWAY_PORT=8831$/m);
+  });
+
+  it("never names the Commercial worker's Caddy, its Caddyfile, its certificates or its ports", () => {
+    expect(caddyfile + unit).not.toMatch(/\/etc\/caddy\/|caddy\.service|sites\.(pem|key)|:(80|443|2019|8080)\b/);
+    expect(unit).not.toMatch(/^ExecReload|systemctl|reload/m);
+  });
+
+  it("runs as nobody in particular, with no capabilities, only able to talk to the loopback, and stops with the Dev worker", () => {
+    expect(unit).toMatch(/^DynamicUser=yes$/m);
+    expect(unit).toMatch(/^CapabilityBoundingSet=$/m);
+    expect(unit).toMatch(/^AmbientCapabilities=$/m);
+    expect(unit).toMatch(/^IPAddressDeny=any$/m);
+    expect(unit).toMatch(/^IPAddressAllow=localhost$/m);
+    expect(unit).toMatch(/^NoNewPrivileges=yes$/m);
+    expect(unit).toMatch(/^ProtectSystem=strict$/m);
+    expect(unit).toMatch(/^BindsTo=orqestra-worker-dev\.service$/m);
+    expect(unit).toMatch(/^After=orqestra-worker-dev\.service$/m);
+    expect(unit).toMatch(/^ExecStart=\/usr\/bin\/caddy run --config \/etc\/caddy-dev\/Caddyfile --adapter caddyfile$/m);
+    expect(unit).toMatch(/^ExecStartPre=\/usr\/bin\/caddy validate --config \/etc\/caddy-dev\/Caddyfile --adapter caddyfile$/m);
+    expect(unit).not.toMatch(/^User=root|^User=0/m);
+  });
+
+  it.skipIf(!hasCaddy)("is a configuration this machine's Caddy accepts (run where Caddy is installed)", () => {
+    const r = spawnSync("caddy", ["validate", "--config", path.join(deploy, "Caddyfile.hosting-dev.example"), "--adapter", "caddyfile"], { encoding: "utf8" });
+    expect(r.status, r.stderr).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 describe("verify-hosting.sh, against fake system tools", () => {
   const ME = os.userInfo().username;
   function machine() {
@@ -199,7 +247,9 @@ describe("verify-hosting.sh, against fake system tools", () => {
     fs.symlinkSync(path.join(devBase, "releases", "dev-1"), path.join(devBase, "current"));
     fs.symlinkSync(path.join(commBase, "releases", "gh-1"), path.join(commBase, "current"));
     const caddyfile = path.join(root, "Caddyfile");
-    fs.writeFileSync(caddyfile, "padel-1234.1-2-3-4.sslip.io {\n  reverse_proxy 127.0.0.1:8831\n}\n");
+    fs.writeFileSync(caddyfile, "{\n\tadmin off\n\tauto_https off\n\tpersist_config off\n}\n\n:8832 {\n\tbind 127.0.0.1\n\treverse_proxy 127.0.0.1:8831\n}\n");
+    const commCaddyfile = path.join(root, "Caddyfile.commercial");
+    fs.writeFileSync(commCaddyfile, "preview.example.com {\n\ttls /etc/orqestra/sites.pem /etc/orqestra/sites.key\n\treverse_proxy 127.0.0.1:8080\n}\n");
     const files = {
       ufw: path.join(state, "ufw"), iptables: path.join(state, "iptables"), unit: path.join(state, "unit"), devNets: path.join(state, "devnets"), commNets: path.join(state, "commnets"),
     };
@@ -212,9 +262,9 @@ describe("verify-hosting.sh, against fake system tools", () => {
     script("ufw", `#!/bin/bash\n[ "$1" = status ] && cat "${files.ufw}"\n`, bin);
     script("iptables", `#!/bin/bash\n[ "$1" = -S ] && cat "${files.iptables}"\n`, bin);
     script("systemctl", `#!/bin/bash\ncase "$1" in cat) cat "${files.unit}" ;; is-active) echo inactive; exit 3 ;; esac\n`, bin);
-    script("ss", `#!/bin/bash\necho "LISTEN 0 511 127.0.0.1:8831 0.0.0.0:*"\n`, bin);
+    script("ss", `#!/bin/bash\necho "LISTEN 0 511 127.0.0.1:8831 0.0.0.0:*"\necho "LISTEN 0 511 127.0.0.1:8832 0.0.0.0:*"\n`, bin);
     script("hostname", `#!/bin/bash\necho "10.9.8.7 "\n`, bin);
-    script("curl", `#!/bin/bash\nexit 7\n`, bin);
+    script("curl", `#!/bin/bash\ncase "$*" in *127.0.0.1:8832*) echo 421; exit 0 ;; esac\nexit 7\n`, bin);
     script("caddy", `#!/bin/bash\n[ "$1" = version ] && echo "v2.10.0"\nexit 0\n`, bin);
     script("docker", `#!/bin/bash
 case "$1 $2" in
@@ -225,7 +275,7 @@ esac
 `, bin);
     const run = (env: Record<string, string> = {}) => {
       const r = spawnSync("bash", [path.join(deploy, "verify-hosting.sh")], {
-        env: { PATH: `${bin}:${process.env.PATH ?? ""}`, ORQ_SETUP_TEST: "1", ORQ_ETC: etc, ORQ_DEV_WORKER_BASE: devBase, ORQ_COMMERCIAL_BASE: commBase, ORQ_HOSTING_CADDYFILE: caddyfile, ORQ_EXPECT_OWNER: ME, ...env },
+        env: { PATH: `${bin}:${process.env.PATH ?? ""}`, ORQ_SETUP_TEST: "1", ORQ_ETC: etc, ORQ_DEV_WORKER_BASE: devBase, ORQ_COMMERCIAL_BASE: commBase, ORQ_HOSTING_CADDYFILE: caddyfile, ORQ_COMMERCIAL_CADDYFILE: commCaddyfile, ORQ_EXPECT_OWNER: ME, ...env },
         encoding: "utf8",
       });
       return { code: r.status, out: r.stdout, err: r.stderr };
