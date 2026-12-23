@@ -1379,7 +1379,8 @@ describe("managing a team", () => {
     expect(left.teams).toEqual([]);
     expect(server.members.filter((m) => m.team_id === team.id).map((m) => m.user_id)).toEqual([ids.b]);
     expect(server.projects.map((p) => p.id)).toEqual([shared.id]);
-    expect(server.requests.some((r) => r.url.includes("project_deletion"))).toBe(false);
+    // Nothing that deletes was asked for. (The app looks at how far its own deletions have come, project_deletions, three seconds after sign-in: before this line on a slow machine.)
+    expect(server.requests.filter((r) => /\/rpc\/project_deletion_/.test(r.url))).toEqual([]);
 
     // A team with a project in it cannot be deleted around the project's own confirmations.
     await b.service.refresh();
