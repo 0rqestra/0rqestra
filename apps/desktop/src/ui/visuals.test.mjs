@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
-import { CHART_COLORS, HOVER_VALUE, barSpacing, chartColors, mathLabel, needsCompactTicks } from './visuals.mjs';
+import { CHART_COLORS, HOVER_VALUE, barSpacing, chartColors, enterDelays, mathLabel, needsCompactTicks } from './visuals.mjs';
 import { FIGURE_PURIFY, formula, isVisualLang, limitedMath, parseVisual, samplePlot, sampleSurface, svgImage } from './visuals.mjs';
 
 const require = createRequire(import.meta.url);
@@ -140,5 +140,29 @@ describe('chart colours and bars', () => {
 
   it('shows tooltip values with thousands separated and unrounded', () => {
     expect(HOVER_VALUE).toBe('%{y:,}');
+  });
+});
+
+describe('charts coming in', () => {
+  it('starts the marks one after another, and the last one no later than the spread', () => {
+    expect(enterDelays(0)).toEqual([]);
+    expect(enterDelays(1)).toEqual([0]);
+    expect(enterDelays(6)).toEqual([0, 30, 60, 90, 120, 150]);
+    const many = enterDelays(200);
+    expect(many).toHaveLength(200);
+    expect(many.at(-1)).toBeLessThanOrEqual(360);
+    expect(enterDelays(4, { step: 70 })).toEqual([0, 70, 140, 210]);
+  });
+
+  it('comes in only on the first drawing, only with motion on, and leaves nothing behind', () => {
+    const visual = fs.readFileSync(new URL('./Visual.jsx', import.meta.url), 'utf8');
+    const enter = visual.slice(visual.indexOf('function enterMarks('), visual.indexOf('function Notice('));
+    expect(enter).toContain("decorationMoves(document.documentElement.getAttribute('data-motion'), window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)");
+    // Web Animations with no lasting fill (only "backwards", for the wait before a mark starts).
+    expect(enter).not.toMatch(/fill: '(forwards|both)'/);
+    expect(visual).toContain('const first = !entered.current;');
+    expect(visual).toContain('if (live && first) enterMarks(node, made.enter);');
+    // Bars below zero fade in instead: their baseline is not their bottom.
+    expect(visual).toContain('enter: { grow: !values.some((v) => v < 0) }');
   });
 });

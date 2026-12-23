@@ -3,7 +3,8 @@
 // the formulas, Mermaid for flowcharts and DOMPurify for SVG figures. Figures and diagrams are shown as images, which
 // cannot run scripts or load anything. A block that cannot be drawn says so in one line, never as raw JSON or SVG.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FIGURE_PURIFY, HOVER_VALUE, SANS, barSpacing, chartColors, limitedMath, needsCompactTicks, parseVisual, samplePlot, sampleSurface, svgImage, visualNoun } from './visuals.mjs';
+import { FIGURE_PURIFY, HOVER_VALUE, SANS, barSpacing, chartColors, enterDelays, limitedMath, needsCompactTicks, parseVisual, samplePlot, sampleSurface, svgImage, visualNoun } from './visuals.mjs';
+import { decorationMoves } from './work-pulse.mjs';
 
 const LIBS = {
   plotly: ['plotly-strict.min.js', 'Plotly'],
@@ -76,6 +77,32 @@ const CHART_CONFIG = { displaylogo: false, responsive: true, displayModeBar: fal
 const cardColor = (node, fallback) => { const bg = node?.closest?.('.vis') && getComputedStyle(node.closest('.vis')).backgroundColor; return bg && !/^rgba\(\d+, \d+, \d+, 0\)$|^transparent$/.test(bg) ? bg : fallback; };
 const PLOT_CONFIG = { displaylogo: false, responsive: true, displayModeBar: 'hover', modeBarButtonsToRemove: ['toImage', 'select2d', 'lasso2d', 'sendDataToCloud', 'autoScale2d', 'hoverClosestCartesian', 'hoverCompareCartesian', 'toggleSpikelines'] };
 
+// The first time a chart is drawn its marks come in: bars grow from the baseline, lines draw from left to right, and
+// points and slices fade in. These are Web Animations without fill, so nothing is left behind for a later redraw (a
+// resize, the theme) to undo. Not when motion is off in Settings or the system asks for less motion.
+const EASE = 'cubic-bezier(.2,.8,.2,1)';
+function enterMarks(node, { grow = true } = {}) {
+  if (!node?.animate || !decorationMoves(document.documentElement.getAttribute('data-motion'), window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)) return;
+  // Left to right across the chart, not series after series.
+  const bars = [...node.querySelectorAll('.trace.bars .point path')].map((bar) => ({ bar, x: bar.getBBox?.().x || 0 })).sort((a, b) => a.x - b.x).map((b) => b.bar);
+  enterDelays(bars.length).forEach((delay, i) => {
+    const bar = bars[i];
+    if (grow) { bar.style.transformBox = 'fill-box'; bar.style.transformOrigin = '50% 100%'; }
+    bar.animate(grow ? [{ transform: 'scaleY(0)' }, { transform: 'scaleY(1)' }] : [{ opacity: 0 }, { opacity: 1 }], { duration: 520, delay, easing: EASE, fill: 'backwards' });
+  });
+  for (const line of node.querySelectorAll('.scatterlayer .js-line')) {
+    const length = line.getTotalLength?.() || 0;
+    if (length > 0) line.animate([{ strokeDasharray: `${length} ${length}`, strokeDashoffset: length }, { strokeDasharray: `${length} ${length}`, strokeDashoffset: 0 }], { duration: 760, easing: EASE });
+  }
+  // The shaded area under a graph fades in while its line draws.
+  for (const fill of node.querySelectorAll('.scatterlayer .js-fill')) fill.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 760, easing: 'ease-out' });
+  const points = [...node.querySelectorAll('.scatterlayer .points path')];
+  const lines = node.querySelector('.scatterlayer .js-line') !== null;
+  enterDelays(points.length, { spread: 480 }).forEach((delay, i) => points[i].animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, delay: (lines ? 260 : 0) + delay, easing: 'ease-out', fill: 'backwards' }));
+  const slices = [...node.querySelectorAll('.pielayer .slice')];
+  enterDelays(slices.length, { step: 70 }).forEach((delay, i) => slices[i].animate([{ opacity: 0 }, { opacity: 1 }], { duration: 320, delay, easing: 'ease-out', fill: 'backwards' }));
+}
+
 function Notice({ lang, title, why }) {
   return <div className="vis vis-failed" role="note"><strong>{title || `The ${visualNoun(lang)}`}</strong> could not be drawn. {why}</div>;
 }
@@ -100,6 +127,7 @@ function usePlotly(build, deps, resized = null) {
   const onResize = useRef(resized);
   onResize.current = resized;
   const [error, setError] = useState(null);
+  const entered = useRef(false);
   useEffect(() => {
     let live = true;
     Promise.all([loadLib('plotly'), mathLib()]).then(([Plotly, math]) => {
@@ -107,7 +135,11 @@ function usePlotly(build, deps, resized = null) {
       const made = build(math, ref.current);
       if (made.error) { setError(made.error); return; }
       setError(null);
-      Plotly.react(ref.current, made.data, made.layout, made.config || PLOT_CONFIG);
+      const node = ref.current;
+      // Only the first drawing comes in; a slider, the theme or new data redraws in place.
+      const first = !entered.current;
+      entered.current = true;
+      Promise.resolve(Plotly.react(node, made.data, made.layout, made.config || PLOT_CONFIG)).then(() => { if (live && first) enterMarks(node, made.enter); });
     }).catch((e) => live && setError(String(e?.message || e)));
     return () => { live = false; };
   }, deps); // eslint-disable-line react-hooks/exhaustive-deps
@@ -208,7 +240,7 @@ function ChartView({ spec }) {
         marker: { color: colors[i % colors.length], size: 10, line: { color: surface, width: 2 } },
       }),
     }));
-    return { data, layout, config: CHART_CONFIG };
+    return { data, layout, config: CHART_CONFIG, enter: { grow: !values.some((v) => v < 0) } };
   }, [spec, dark], bars);
   if (error) return <Notice lang="chart" title={spec.title} why={error}/>;
   const foot = <div className="vis-foot"><button type="button" className="vis-link" onClick={() => setTable(!table)}>{table ? 'Hide data' : 'Show data'}</button>
