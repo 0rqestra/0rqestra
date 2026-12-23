@@ -289,6 +289,14 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
     el.addEventListener('wheel', wheel, { passive: false });
     return () => el.removeEventListener('wheel', wheel);
   }, [zoomAt]);
+  // Escape closes a box's details, like a popover in established apps. From inside the details, focus goes back to the
+  // box they belong to, so the keyboard stays in the tree.
+  const escape = (e) => {
+    if (e.key !== 'Escape' || !picked || e.defaultPrevented) return;
+    e.preventDefault();
+    if (e.target instanceof Element && e.target.closest('.pt-details')) stage.current?.querySelector('.pt-world [aria-pressed="true"], .pt-world [aria-expanded="true"]')?.focus({ preventScroll: true });
+    setPicked(null);
+  };
   const drag = useRef(null);
   const down = (e) => {
     if (e.button !== 0 || e.target.closest('button, .pt-details')) return;
@@ -387,7 +395,7 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
   };
 
   return (
-    <div className={`project-tree ${compact ? 'is-compact' : ''} ${drag.current?.moved ? 'is-dragging' : ''}`} ref={stage} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; }}>
+    <div className={`project-tree ${compact ? 'is-compact' : ''} ${drag.current?.moved ? 'is-dragging' : ''}`} ref={stage} onKeyDown={escape} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; }}>
       <div className="pt-world" style={{ width: WORLD.width, transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.z})` }}>
         <svg className="pt-edges" width={WORLD.width} height="2000" aria-hidden="true">
           {layout.edges.map((e) => <path key={e.id} className={`pt-edge ${e.kind}`} d={e.d} pathLength="100"/>)}

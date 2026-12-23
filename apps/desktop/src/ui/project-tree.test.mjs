@@ -525,4 +525,11 @@ describe('what the boxes and their details say', () => {
     expect(src).toContain("{ label: 'Models', value: modelList(f.models) }");
     expect(src).toContain('{line && <span className="pt-line">{line}</span>}');
   });
+
+  it('closes a box\'s details with Escape, and sends focus from the details back to the box', () => {
+    const src = readFileSync(new URL('./ProjectTree.jsx', import.meta.url), 'utf8');
+    expect(src).toContain("if (e.key !== 'Escape' || !picked || e.defaultPrevented) return;");
+    expect(src).toContain("stage.current?.querySelector('.pt-world [aria-pressed=\"true\"], .pt-world [aria-expanded=\"true\"]')?.focus({ preventScroll: true });");
+    expect(src).toContain('ref={stage} onKeyDown={escape} onPointerDown={down}');
+  });
 });
