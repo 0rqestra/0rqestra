@@ -3,3 +3,10 @@
 
 /* A side drawer takes focus when it opens (Drawer.jsx); the drawer itself needs no ring, its controls have one. */
 .task-drawer:focus{outline:none}
+
+/* A drawer that closes slides back out to the right as it fades (App.jsx closeDrawer), the way it came in. */
+.drawer-moving .task-drawer{view-transition-name:orq-drawer}
+:root.drawer-moving::view-transition-old(orq-drawer){animation:orq-drawer-out .17s cubic-bezier(.4,0,1,1) both}
+/* The rest of the page does not change: it swaps at once, so only the drawer moves and the page answers again sooner. */
+:root.drawer-moving::view-transition-group(root),:root.drawer-moving::view-transition-old(root),:root.drawer-moving::view-transition-new(root){animation:none}
+@keyframes orq-drawer-out{to{opacity:0;transform:translateX(12px)}}

@@ -64,4 +64,18 @@ describe('the drawers', () => {
     expect(build).toContain("modules.drawerUI = compile('Drawer.jsx', jsx);");
     expect(build).toContain("'./drawer.mjs': 'drawer', './Drawer.jsx': 'drawerUI',");
   });
+
+  it('slides a closing drawer back out the way it came, and only the drawer moves', () => {
+    const app = read('./App.jsx');
+    expect(app).toContain("const closeDrawer=update=>slide('drawer-moving',update);");
+    expect(app).toContain('onClose={()=>closeDrawer(()=>setLibraryOpen(false))}');
+    expect(app).toContain('onClose={()=>closeDrawer(()=>setChecklistOpen(false))}');
+    expect(app).toContain('onClose={()=>closeDrawer(()=>{setBridgeOpen(false);');
+    expect(app).toContain('if(libraryOpen)closeDrawer(toggle);else toggle();');
+    expect(app).toContain('if(checklistOpen)closeDrawer(toggle);else toggle();');
+    const css = read('./tasks.css');
+    expect(css).toContain('.drawer-moving .task-drawer{view-transition-name:orq-drawer}');
+    expect(css).toContain(':root.drawer-moving::view-transition-old(orq-drawer){animation:orq-drawer-out .17s');
+    expect(css).toContain(':root.drawer-moving::view-transition-group(root),:root.drawer-moving::view-transition-old(root),:root.drawer-moving::view-transition-new(root){animation:none}');
+  });
 });
