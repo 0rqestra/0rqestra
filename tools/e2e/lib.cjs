@@ -126,12 +126,32 @@ exports.accessText = async (win) => {
   return t;
 };
 
-// Areas and Share. This computer's own working folder of the shared project (the app's project folder, not the Cloud
-// mirror that workspace() returns), from the link file: <user data>/projects/<local project id>/workspace.
-exports.ownFolder = (inst) => {
+// Areas and Share. Each instance gets its own writable folder under <HOME>/projects/own-work (listed by the app's
+// own FolderChoices under ~/projects), granted with write permission and made primary so Share reads and brings files
+// there instead of the Cloud mirror that workspace() returns.
+exports.localProjectId = (inst) => {
   const links = readJson(path.join(DIR, "ud", inst, "teams", "links.json"))?.links ?? [];
   const link = links.find((l) => l.sharedProjectId === exports.project()?.sharedProjectId && l.localProjectId);
-  return link ? path.join(DIR, "ud", inst, "projects", link.localProjectId, "workspace") : null;
+  return link ? link.localProjectId : null;
+};
+exports.ownFolder = (inst) => (exports.localProjectId(inst) ? path.join(DIR, `home-${inst}`, "projects", "own-work") : null);
+exports.grantOwnFolder = async (win, inst) => {
+  const localId = exports.localProjectId(inst);
+  const folder = exports.ownFolder(inst);
+  if (!localId || !folder) return null;
+  fs.mkdirSync(folder, { recursive: true });
+  await win.evaluate(async ({ id, target }) => {
+    /* global window */
+    const list = await window.orqestra.folders.list();
+    const choice = list.find((c) => c.path === target);
+    if (!choice) throw new Error(`own folder not listed by FolderChoices: ${target}`);
+    await window.orqestra.access.addFolder(id, choice.id, true);
+    const wv = await window.orqestra.workspace.view(id);
+    const loc = (wv?.locations || []).find((l) => l.path === target);
+    if (loc && !loc.primary) await window.orqestra.workspace.setPrimary(id, loc.id);
+    await window.orqestra.teams.status(true);
+  }, { id: localId, target: folder });
+  return folder;
 };
 // Opens the project and its Team Bridge (the box beside the Manager); the Areas section is in the panel.
 exports.openBridge = async (win, name) => {

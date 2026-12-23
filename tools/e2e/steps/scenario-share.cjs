@@ -10,10 +10,10 @@ const BODY_SPACE = "karta med mellanslag åäö\n";
 module.exports = async ({ inst, win, shot, log, check, signal, waitFor, until }) => {
   const { name } = L.project();
   const note = `Karta klar för test ${L.RUN}`;
-  const own = L.ownFolder(inst);
-  log("own folder found", Boolean(own));
-  if (!own) throw new Error("no local folder for the shared project");
   await win.waitForTimeout(5000);
+  const own = await L.grantOwnFolder(win, inst);
+  log("own folder granted", Boolean(own));
+  if (!own) throw new Error("no local folder for the shared project");
   const dialog = () => win.getByRole("dialog", { name: /^(Share|Bring) / });
   const shareButton = (d) => d.getByRole("button", { name: /^Share( the rest| anyway)?:? \d+ files?$/ });
 
@@ -97,7 +97,10 @@ module.exports = async ({ inst, win, shot, log, check, signal, waitFor, until })
     await waitFor("shared-2", 600000);
     const waiting = await until(async () => { const t = await pause.innerText(); return /1 change waiting/.test(t) ? t : null; }, 180000, 3000);
     check("B: the paused window counts the Share that is waiting", Boolean(waiting), waiting ? waiting.replace(/\n+/g, " | ") : await pause.innerText());
-    check("B: the waiting Share is not in What changed while paused", !/senare\.txt/.test(await feed.innerText().catch(() => "")), null);
+    const inFeed = /senare\.txt/.test(await feed.innerText().catch(() => ""));
+    const inOwn = L.read(dir, "senare.txt") !== null;
+    const inMirror = L.read(path.join(L.workspace("b") || "", MAP), "senare.txt") !== null;
+    check("B: the waiting Share is not in What changed while paused", !inFeed && !inOwn, { inFeed, inOwn, inMirror });
     await pause.getByRole("button", { name: "Catch up" }).click();
     const caught = await until(async () => /senare\.txt/.test(await feed.innerText().catch(() => "")), 90000, 2000);
     check("B: Catch up shows the Share that was held back", Boolean(caught), null);

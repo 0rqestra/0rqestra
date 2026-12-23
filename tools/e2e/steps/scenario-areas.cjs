@@ -9,12 +9,12 @@ module.exports = async ({ inst, win, shot, log, check, signal, waitFor, until })
   const help = `Hjälp med kartan ${L.RUN}`;
   await win.waitForTimeout(5000);
   if (inst === "a") {
-    // Two top-level folders are enough for the rules to see a split.
-    const own = L.ownFolder("a");
-    log("own folder found", Boolean(own));
-    if (!own) throw new Error("A has no local folder for the shared project");
-    L.write(path.join(own, "map"), "tiles.txt", "kartor\n");
-    L.write(path.join(own, "docs"), "readme.txt", "dokument\n");
+    // Two top-level folders in the linked Cloud mirror (link.path, which AreaProposer scans) are enough for the rules to see a split.
+    const ws = await until(async () => L.workspace("a"), 60000, 1000);
+    log("workspace mirror found", Boolean(ws));
+    if (!ws) throw new Error("A has no linked workspace mirror for the shared project");
+    L.write(path.join(ws, "map"), "tiles.txt", "kartor\n");
+    L.write(path.join(ws, "docs"), "readme.txt", "dokument\n");
     await L.openBridge(win, name);
     const section = win.locator("section[aria-label=Areas]");
     const suggest = section.getByRole("button", { name: /^Suggest (a new split|areas)$/ }).first();
