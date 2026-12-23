@@ -14,7 +14,7 @@ const srv = async (js) => { const r = await fetch(`${URLX}/test`, { method: 'POS
 async function start(name) {
   const home = path.join(DIR, `home-${name}`);
   fs.mkdirSync(home, { recursive: true });
-  const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), ORQESTRA_SUPABASE_URL: URLX, ORQESTRA_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test' };
+  const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: path.join(home, '.config'), ORQESTRA_SUPABASE_URL: URLX, ORQESTRA_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test', ORQESTRA_LIVE_URL: `ws://127.0.0.1:${Number(process.env.LW_PORT) + 1}` };
   delete env.NODE_OPTIONS; delete env.ELECTRON_RUN_AS_NODE;
   const app = await _electron.launch({ executablePath: process.env.LW_ELECTRON, args: [process.env.LW_APP, `--user-data-dir=${path.join(DIR, 'ud', name)}`], env, timeout: 90000, chromiumSandbox: true });
   const win = await app.firstWindow();
@@ -73,11 +73,12 @@ if (require.main === module) (async () => {
     // The sandbox: the window's process is really sandboxed, and nothing on the command line turned it off.
     for (const c of wins) check(`${c.name}: the window runs in Electron's sandbox`, await c.app.evaluate(({ app }) => !process.argv.includes('--no-sandbox') && !app.commandLine.hasSwitch('no-sandbox')), 'no-sandbox');
     // Linux says it too: the renderer runs under a seccomp filter (2) and cannot gain privileges.
-    for (const c of wins) {
-      const pid = await c.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getOSProcessId());
+    const sandboxed = async (c, page, what) => {
+      const pid = await (await c.app.browserWindow(page)).evaluate((w) => w.webContents.getOSProcessId());
       const st = fs.readFileSync(`/proc/${pid}/status`, 'utf8');
-      check(`${c.name}: the renderer has a seccomp filter and no new privileges`, /Seccomp:\s+2/.test(st) && /NoNewPrivs:\s+1/.test(st), st.match(/Seccomp:.*|NoNewPrivs:.*/g));
-    }
+      check(`${c.name}: ${what} has a seccomp filter and no new privileges`, /Seccomp:\s+2/.test(st) && /NoNewPrivs:\s+1/.test(st), st.match(/Seccomp:.*|NoNewPrivs:.*/g));
+    };
+    for (const c of wins) await sandboxed(c, c.win, 'the renderer');
     for (const c of wins) await signIn(c);
     await srv(`(() => { const [a, b] = ['ada', 'ben'].map((n) => s.users.get(n + '@example.test')); s.friendships.push({ id: 'f1', requester: a, addressee: b, status: 'accepted' }); return 1; })()`);
     for (const c of wins) await teams(c, 'status', true);
@@ -174,8 +175,39 @@ if (require.main === module) (async () => {
     await click(ben, 'Deploy');
     const seen = [];
     check('ben: building shows after Deploy', await until(async () => { const t = (await bar(ben).innerText()).split('\n')[0]; if (seen.at(-1) !== t) seen.push(t); return /Building/i.test(t); }), seen);
-    for (const c of wins) check(`${c.name}: the same deploy is running, with its address`, await until(async () => /Running/i.test(await bar(c).innerText()) && /padel-1234/.test(await bar(c).innerText()), 30000), await bar(c).innerText());
+    for (const c of wins) check(`${c.name}: the same deploy is running`, await until(async () => /Running/i.test(await bar(c).innerText()), 30000), await bar(c).innerText());
     check('one deploy, one hosting for both', await srv('s.host.builds === 1'));
+
+    // It is seen here and nowhere else: each opens the one running game in a window of their own app.
+    for (const c of wins) { const html = await bar(c).innerHTML(); check(`${c.name}: there is no address and no link to give anyone`, !/https?:|padel-1234|Share|Copy link/i.test(html) && /Open App/.test(html), html); }
+    const hosted = {};
+    const text = (c) => hosted[c.name].locator('body').innerText();
+    for (const c of wins) {
+      const opened = c.app.waitForEvent('window', { timeout: 20000 });
+      await click(c, 'Open App');
+      hosted[c.name] = await opened;
+      // The page asks "leave?" when it is left. The window does not (hosted-windows.ts), so Playwright finds no question to answer.
+      hosted[c.name].on('dialog', (d) => d.accept().catch(() => {}));
+      check(`${c.name}: Open App shows the running game in a window here`, await until(async () => /You are player/.test(await text(c))), await text(c).catch(String));
+      check(`${c.name}: the window is named after the project, not by the page`, await (await c.app.browserWindow(hosted[c.name])).evaluate((w) => w.getTitle()) === 'Padel game');
+      await sandboxed(c, hosted[c.name], 'the hosted window');
+    }
+    check('both are in the same game, on one server', await until(async () => /2 playing/.test(await text(ada)) && /2 playing/.test(await text(ben))) && await srv('s.players.clients.size === 2'), [await text(ada), await text(ben)]);
+    await hosted.ada.getByRole('button', { name: 'Serve' }).click();
+    check('ben: what Ada does in it shows for him', await until(async () => /Player 1 served/.test(await text(ben))), await text(ben));
+    await hosted.ada.screenshot({ path: path.join(DIR, '05-hosted-ada.png') });
+    await hosted.ben.screenshot({ path: path.join(DIR, '05-hosted-ben.png') });
+    const inside = await hosted.ben.evaluate(async (port) => ({
+      app: [typeof window.orqestra, typeof window.require, typeof window.process], cookie: document.cookie, popup: window.open('https://example.com/') === null,
+      computer: await fetch(`http://127.0.0.1:${port}/test`, { mode: 'no-cors' }).then(() => 'reached', () => 'blocked'),
+      allowed: (await Promise.all(['microphone', 'camera', 'geolocation', 'notifications', 'clipboard-read'].map((name) => navigator.permissions.query({ name })))).filter((p) => p.state !== 'denied').map((p) => p.name),
+    }), process.env.LW_PORT);
+    check('ben: the page has no way to the app, its key, the computer, the microphone or the like', JSON.stringify(inside) === JSON.stringify({ app: ['undefined', 'undefined', 'undefined'], cookie: '', popup: true, computer: 'blocked', allowed: [] }), inside);
+    const at = hosted.ben.url();
+    await hosted.ben.evaluate(() => { location.href = 'https://example.com/'; });
+    await hosted.ben.waitForTimeout(500);
+    check('ben: the page cannot take the window anywhere else', hosted.ben.url() === at && /2 playing/.test(await text(ben)), hosted.ben.url());
+    check('no other program on the computer gets in', (await fetch(at)).status === 403);
     await click(ada, 'Build log');
     check('ada: the build log', await until(async () => /built version 1/.test(await bar(ada).innerText())), await bar(ada).innerText());
     await srv('(s.host.failNext = true, 1)');
@@ -193,6 +225,14 @@ if (require.main === module) (async () => {
     await ben.shot('05c-secrets');
     await click(ben, 'Stop');
     check('ada: Ben’s Stop shows for her too', await until(async () => /Stopped/i.test(await bar(ada).innerText()), 20000), await bar(ada).innerText());
+    check('ada: her game ends with it', await until(async () => /Not connected/.test(await text(ada))), await text(ada));
+    await hosted.ada.reload();
+    check('ada: the window says that it is not running', /This project is not running right now/.test(await text(ada)), await text(ada));
+    await hosted.ada.screenshot({ path: path.join(DIR, '05-hosted-stopped.png') });
+    await click(ada, 'Run');
+    check('ada: it comes back by itself when the project runs again', await until(async () => /You are player/.test(await text(ada)), 20000), await text(ada));
+    await hosted.ben.reload();
+    check('ben: and for him', await until(async () => /2 playing/.test(await text(ben))), await text(ben));
     await click(ada, 'Open Files');
     check('ada: Open Files shows the project’s own files', await until(async () => (await ada.win.locator('[role=dialog]').count()) > 0));
     await ada.shot('05d-open-files');
@@ -200,7 +240,7 @@ if (require.main === module) (async () => {
     // A viewer sees it run and can start nothing.
     await srv(`(() => { s.members.find((m) => m.user_id === s.users.get('ben@example.test')).role = 'viewer'; return 1; })()`);
     await teams(ben, 'status', true);
-    check('ben: as a viewer the row has nothing that changes the hosting', await until(async () => { const t = await bar(ben).getByRole('button').allInnerTexts(); return t.includes('Open Files') && !t.some((x) => /Deploy|Redeploy|Run|Stop|Restart|Previous|log|Secrets|Share/.test(x)); }), await bar(ben).getByRole('button').allInnerTexts());
+    check('ben: as a viewer the row has nothing that changes the hosting', await until(async () => { const t = await bar(ben).getByRole('button').allInnerTexts(); return t.includes('Open Files') && t.includes('Open App') && !t.some((x) => /Deploy|Redeploy|Run|Stop|Restart|Previous|log|Secrets|Share/.test(x)); }), await bar(ben).getByRole('button').allInnerTexts());
     const refused = await ben.win.evaluate((p) => window.orqestra.hosting.request(p.p, 'deploy', null, { sharedProjectId: p.s, key: '0123456789abcdef' }).then(() => 'taken', (e) => String(e)), { p: `${shared}-0123456789abcdef`, s: shared });
     check('ben: as a viewer a deploy straight from the window is refused', /Only a member/.test(refused), refused);
     await srv(`(() => { s.members.find((m) => m.user_id === s.users.get('ben@example.test')).role = 'member'; return 1; })()`);
@@ -217,6 +257,9 @@ if (require.main === module) (async () => {
     check('ben: his files are still on his computer', Boolean(folder) && fs.existsSync(path.join(folder, 'mine.txt')), folder);
     check('the project is still there for the others', await srv('s.projects.length === 1 && s.members.length === 1'));
     check('ben: leaving deleted nothing', await srv('s.deletions.length === 0'));
+    check('ben: the game he had open ends, and Ada plays on', await until(async () => /Not connected/.test(await text(ben)) && /1 playing/.test(await text(ada))), [await text(ben), await text(ada)]);
+    await hosted.ben.reload();
+    check('ben: and it does not open for him again', /This project is not shared with you/.test(await text(ben)), await text(ben));
 
     // He comes back as a member and is offline for the deletion.
     await srv(`(() => { s.members.push({ team_id: s.teams[0].id, user_id: s.users.get('ben@example.test'), email: '', role: 'member' }); return 1; })()`);
@@ -288,6 +331,13 @@ if (require.main === module) (async () => {
     check('ben: the project is gone when he comes back', await until(async () => await listed(ben, 'Padel & Co') === 0));
     check('ben: his files are still on his computer afterwards', Boolean(folder) && fs.existsSync(path.join(folder, 'mine.txt')));
     await ben.shot('12-member-back');
+
+    // A project's window goes with the person who opened it, and with the app.
+    await teams(ada, 'signOut');
+    check('ada: her project’s window closes when she signs out', await until(async () => hosted.ada.isClosed()));
+    const ended = ben.app.waitForEvent('close', { timeout: 15000 }).then(() => true, () => false);
+    await ben.win.close();
+    check('ben: closing Orqestra closes the project’s window too', await ended);
   } catch (e) {
     failed += 1;
     console.log('STEP ERROR', String(e).slice(0, 900));
