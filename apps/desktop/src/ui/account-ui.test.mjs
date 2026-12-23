@@ -32,8 +32,8 @@ describe('first launch and staying signed in', () => {
   it('shows the cooldown, the account, and readable errors', () => {
     expect(secondsLeft(10_500, 1_000)).toBe(10);
     expect(secondsLeft(0, 1_000)).toBe(0);
-    expect(accountLabel(signedIn)).toEqual({ name: 'Ann', email: 'ann@x.se' });
-    expect(accountLabel({ ...signedIn, displayName: null })).toEqual({ name: 'ann', email: 'ann@x.se' });
+    expect(accountLabel(signedIn)).toEqual({ name: 'Ann', email: 'ann@x.se', handle: '' });
+    expect(accountLabel({ ...signedIn, displayName: null })).toEqual({ name: 'ann', email: 'ann@x.se', handle: '' });
     expect(accountLabel({ status: 'signed_out' })).toBeNull();
     expect(cleanError(new Error("Error invoking remote method 'teams:send-code': Error: No account"))).toBe('No account');
   });
@@ -43,7 +43,9 @@ describe('usernames', () => {
   it('asks a signed-in account without a username to choose one, and labels the account by username', () => {
     expect(gateState({ loaded: true, view: { status: 'signed_in', needsUsername: true }, choice: null })).toBe('username');
     expect(gateState({ loaded: true, view: { status: 'signed_in', needsUsername: false }, choice: null })).toBe('app');
-    expect(accountLabel({ status: 'signed_in', username: 'ann_p', email: 'a@x.se' })).toEqual({ name: '@ann_p', email: 'a@x.se' });
+    expect(accountLabel({ status: 'signed_in', username: 'ann_p', email: 'a@x.se' })).toEqual({ name: '@ann_p', email: 'a@x.se', handle: '' });
+    // The name people know you by first, as in Settings and the tree; the @handle under it, not the email.
+    expect(accountLabel({ status: 'signed_in', username: 'seastick', displayName: 'Philip', email: 'p@x.se' })).toEqual({ name: 'Philip', email: 'p@x.se', handle: '@seastick' });
     expect(USERNAME_RULE.test(cleanUsername(' @Ann_P '))).toBe(true);
     expect(USERNAME_RULE.test(cleanUsername('_ann'))).toBe(false);
     expect(USERNAME_RULE.test(cleanUsername('ab'))).toBe(false);

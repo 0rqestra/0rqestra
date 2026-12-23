@@ -244,7 +244,8 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
     thinking: planning || assessing,
     // Whether this person's own work runs (a teammate's work keeps Orqestra busy too, but runs no light from you).
     mine: active.some((w) => w.source !== 'partner') || replying || running || planning,
-    line: working > 1 ? `${working} models working` : working === 1 ? `${active[0].name} working` : planning ? 'Thinking' : assessing ? 'Assessing the task' : running ? 'Conducting the team' : replying ? 'Conducting' : 'Ready',
+    // "Ready" only when there is an AI to give work to; with none connected, it says so.
+    line: working > 1 ? `${working} models working` : working === 1 ? `${active[0].name} working` : planning ? 'Thinking' : assessing ? 'Assessing the task' : running ? 'Conducting the team' : replying ? 'Conducting' : families.some((f) => f.connected) ? 'Ready' : 'No AI connected',
   };
 
   const peopleBoxes = (people || []).map((p) => ({ ...p, id: `person:${p.id}`, personId: p.id, line: partnerLine[p.id] || p.line }));

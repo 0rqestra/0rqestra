@@ -77,9 +77,10 @@ export function UsagePanel({ statuses, onAccounts, onCheck, Icon }) {
   </div>;
 }
 
-// The sidebar's "Usage left" button: a gauge with a dot when an AI is low, and a small popup with what is
-// left in each window. Same rows as UsagePanel; it reads the statuses the app already keeps up to date.
-export function UsageButton({ statuses, Icon, onConnect }) {
+// The sidebar's "Usage left" button, in the account row: a gauge with a dot when an AI is low, and a small popup with
+// what is left in each window and the way to AI accounts. Same rows as UsagePanel; it reads the statuses the app
+// already keeps up to date.
+export function UsageButton({ statuses, Icon, onAccounts }) {
   const rows = usageView(statuses);
   const dot = usageDot(rows);
   const label = usageButtonLabel(dot);
@@ -102,7 +103,7 @@ export function UsageButton({ statuses, Icon, onConnect }) {
       <strong className="usage-popup-title">Usage left</strong>
       {rows.length === 0 && <div className="usage-popup-empty">
         <p>No AI is connected yet.</p>
-        <button type="button" className="usage-check" onClick={() => { close(false); onConnect(); }}>Connect an AI</button>
+        <button type="button" className="usage-check" onClick={() => { close(false); onAccounts(); }}>Connect an AI</button>
       </div>}
       {rows.map((row) => <div key={row.provider} className="usage-tool">
         <div className="usage-tool-name"><span>{row.name}</span></div>
@@ -114,6 +115,7 @@ export function UsageButton({ statuses, Icon, onConnect }) {
             <span className="usage-left">{w.left}% left</span>
           </div>)}
       </div>)}
+      {rows.length > 0 && <button type="button" className="usage-popup-link" onClick={() => { close(false); onAccounts(); }}>Manage AI accounts <Icon name="chevron" size={12} /></button>}
     </div>}
     <button ref={button} type="button" className={`icon-button usage-button ${open ? 'is-open' : ''}`} title={label} aria-label={label} aria-haspopup="dialog" aria-expanded={open} onClick={() => (open ? close(true) : setOpen(true))}>
       <Icon name="gauge" size={20} />

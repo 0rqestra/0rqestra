@@ -65,6 +65,10 @@ describe('work boxes come only from real work', () => {
     expect(tree.orq.line).toBe('Ready');
   });
 
+  it('says that no AI is connected instead of Ready when there is none to give work to', () => {
+    expect(projectTree({ tools: [] }).orq.line).toBe('No AI connected');
+  });
+
   it('shows one box per working model, two Claude models as two boxes, and a review in gold', () => {
     const tasks = [{ id: 't1', title: 'The report', status: 'working' }, { id: 't2', title: 'The summary', status: 'working' }, { id: 't3', title: 'The chart', status: 'reviewing' }];
     const outputs = [out('t1', 'work', 'claude-sonnet-5-5'), out('t2', 'work', 'claude-haiku-5-5'), out('t3', 'work', 'gpt-6.2-sol', { done: true }), out('t3', 'review', 'gemini-3.8-flash')];

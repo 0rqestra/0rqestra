@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+
+// The controls found in the button and tab review (2026-12-23): one way to each place, settings that show their
+// state, and no menu cut off. Read from the source, as the window is not rendered in these tests.
+const read = (name) => readFileSync(new URL(`./${name}`, import.meta.url), 'utf8');
+
+describe('the account row', () => {
+  it('holds the usage gauge at its right, and the gauge leads to AI accounts', () => {
+    const app = read('App.jsx');
+    const row = app.slice(app.indexOf('<div className="nav-bottom">'), app.indexOf('</aside>', app.indexOf('<div className="nav-bottom">')));
+    expect(row.indexOf('<ProfileMenu')).toBeLessThan(row.indexOf('<UsageButton'));
+    expect(row).toContain("onAccounts={()=>setPage('accounts')}");
+    const usage = read('Activity.jsx');
+    expect(usage).toContain('Manage AI accounts');
+    expect(usage).not.toContain('onConnect');
+  });
+});
+
+describe('connecting an AI', () => {
+  it('is offered once by the message box, not a second time under it', () => {
+    expect(read('App.jsx')).not.toContain('Connect an AI to start</button>');
+  });
+
+  it('can be reached from the Who answers menu', () => {
+    const picker = read('LiveChat.jsx');
+    expect(picker).toContain('Connect another AI');
+    expect(picker).toMatch(/className="picker-accounts" onClick=\{\(\) => \{ setOpen\(false\); setView\(null\); onAccounts\(\); \}\}/);
+  });
+
+  it('opens the Who answers menu inside a narrow message box instead of past the chat edge', () => {
+    expect(read('look.css')).toMatch(/@container \(max-width:480px\)\{\.composer-footer \.chat-target\{position:static\}/);
+  });
+});
+
+describe('the project menu', () => {
+  it('shows whether "Confirm plans before they start" is on, with a switch', () => {
+    const menu = read('ProjectMenu.jsx');
+    expect(menu).toMatch(/role="menuitemcheckbox" className="menu-setting" aria-checked=\{project\.autoStart === false\}/);
+    expect(menu).toContain("menu-switch ${project.autoStart === false ? 'is-on' : ''}");
+  });
+
+  it('gives Rename a pencil and each item its own icon', () => {
+    const menu = read('ProjectMenu.jsx');
+    expect(menu).toContain('<Icon name="edit" size={14}/> Rename');
+    const icons = [...menu.matchAll(/role="menuitem" onClick=\{pick\('([a-z-]+)'\)\}><Icon name="([a-z]+)"/g)].map((m) => m[2]);
+    expect(new Set(icons).size).toBe(icons.length);
+  });
+});
