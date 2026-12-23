@@ -109,7 +109,7 @@ function Who({ person, view = null }) {
 
 // "Add friend": one username field (paste it with or without @), the matching account before sending,
 // and the outcome in words. If they already asked me, Accept and Decline right here.
-function AddFriendDialog({ api, onView, onClose, onRespond }) {
+function AddFriendDialog({ api, me = '', onView, onClose, onRespond }) {
   const [name, setName] = useState('');
   const [found, setFound] = useState(null);
   const [message, setMessage] = useState(null);
@@ -143,9 +143,11 @@ function AddFriendDialog({ api, onView, onClose, onRespond }) {
           <label className="fr-field">Username
             <input autoFocus value={name} onChange={(e) => { setName(e.target.value); setFound(null); setMessage(null); }} placeholder="@username" maxLength={26} spellCheck={false} autoComplete="off"/>
           </label>
-          <button type="submit" className="fr-secondary" disabled={pending || !USERNAME_RULE.test(clean)}>Find</button>
+          <button type="submit" className="fr-primary" disabled={pending || !USERNAME_RULE.test(clean)}>Find</button>
         </form>
-        
+        {/* Where a username comes from, before anything is found: the step people get stuck on. */}
+        {!found && !message && <p className="fr-muted fr-add-hint">Ask your friend for their username: it is at the top of their Friends page.{me && <> Yours is <strong>@{me}</strong>.</>}</p>}
+
         {found && (
           <div className="fr-candidate">
             <Avatar person={found}/>
@@ -363,7 +365,7 @@ export function FriendsPage({ view, onView: setView, onBack, notify, projects = 
         )}
       </div>
 
-      {adding && <AddFriendDialog api={api} onView={onView} onClose={() => setAdding(false)} onRespond={respond}/>}
+      {adding && <AddFriendDialog api={api} me={view.username} onView={onView} onClose={() => setAdding(false)} onRespond={respond}/>}
     </section>
   );
 }

@@ -13,3 +13,12 @@ describe('the Friends page side by side', () => {
     expect(css).toContain('.fr-detail-empty{align-items:center;justify-content:center;color:var(--shell-muted);opacity:.45}');
   });
 });
+
+describe('the Add friend dialog', () => {
+  it('makes Find the main button and says where a username comes from', () => {
+    expect(page).toContain('<button type="submit" className="fr-primary" disabled={pending || !USERNAME_RULE.test(clean)}>Find</button>');
+    expect(page).toContain('Ask your friend for their username: it is at the top of their Friends page.{me && <> Yours is <strong>@{me}</strong>.</>}');
+    expect(page).toContain('<AddFriendDialog api={api} me={view.username}');
+    expect(css).toContain('.fr-add-form .fr-primary{height:34px}');
+  });
+});
