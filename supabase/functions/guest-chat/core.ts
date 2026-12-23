@@ -5,10 +5,13 @@
 
 export type Env = (name: string) => string | undefined;
 export type Turn = { role: "user" | "assistant"; content: string };
-export type Answer = { status: number; body: Record<string, unknown> };
+// timing: milliseconds per step of a start (Turnstile's siteverify, the database), sent back as a header so the first
+// answer's wait can be measured in parts. Durations only, nothing about the visitor.
+export type Answer = { status: number; body: Record<string, unknown>; timing?: Record<string, number> };
 export type Deps = {
   fetch: typeof fetch;
   rpc: (name: string, args: Record<string, unknown>) => Promise<Record<string, unknown> | null>;
+  now?: () => number;
 };
 
 // Only free Workers AI models, tried in order when one is busy. The gateway's allowlist (ai-gateway/core.ts) has the same ids.
@@ -100,10 +103,15 @@ export async function handleGuest(config: Config, input: unknown, deps: Deps): P
   const body = input && typeof input === "object" ? input as Record<string, unknown> : {};
 
   if (body.action === "start") {
-    if (!await verifyTurnstile(config, body.turnstile, deps)) return fail(403, "guest_check_failed");
+    const now = deps.now ?? Date.now;
+    const t0 = now();
+    const human = await verifyTurnstile(config, body.turnstile, deps);
+    const t1 = now();
+    if (!human) return { ...fail(403, "guest_check_failed"), timing: { verify: t1 - t0 } };
     const s = await deps.rpc("guest_chat_start", {});
-    if (!s?.ok) return fail(LIMIT_STATUS[String(s?.reason)] ?? 503, String(s?.reason ?? "guest_busy"));
-    return { status: 200, body: { guest: s.guest, messages_left: s.messages_left } };
+    const timing = { verify: t1 - t0, db: now() - t1 };
+    if (!s?.ok) return { ...fail(LIMIT_STATUS[String(s?.reason)] ?? 503, String(s?.reason ?? "guest_busy")), timing };
+    return { status: 200, body: { guest: s.guest, messages_left: s.messages_left }, timing };
   }
 
   if (body.action !== "chat") return fail(400, "invalid_request");

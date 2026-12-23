@@ -49,3 +49,22 @@ Riktiga anonyma AI-anrop kräver Philips godkännande av den färdiga lösningen
 - På webbservern: `ORQESTRA_GUEST_CHAT=1` och `ORQESTRA_TURNSTILE_SITE_KEY=<widgetens publika site key>` i
   webbserverns env-fil (`/etc/orqestra-web/*.env`, se `apps/web/deploy/install.sh`). Site key är publik och ingen hemlighet. Utan båda visar startsidan ingen gästchatt, och webbservern
   vägrar anrop till `guest-chat`.
+
+## Första svaret (22 december, kväll)
+
+**Uppmätt av Chrome i produktion** (gh-83eccc65a231): fråga 1 tog 10,5 s. Av det gick 6,3 s åt till att vänta på Turnstile, 1,9 s till `action=start` och 2,2 s till `action=chat`. Fråga 2 och 3 tog 1,0 s var.
+
+**Ändrat (beslut av Philip):**
+- Turnstile startar när sidan har laddats, och widgeten hämtar själv en ny token om den gamla går ut (`refresh-expired: auto`).
+- `action=start` körs i bakgrunden när besökaren börjar skriva, aldrig vid sidladdning, så att sidvisningar inte förbrukar gästplatser. Fliken skapar högst en gäst.
+- Trycker besökaren Enter innan starten är klar, väntar sidan på den start som redan pågår. Misslyckas starten görs den om vid Enter, utan någon felruta i förväg.
+- Robotkontrollen och alla gränser är oförändrade.
+
+**Mätning av `action=start`:** funktionen skickar headern `x-orqestra-timing`. Den innehåller:
+- `verify`: Turnstiles siteverify, i ms;
+- `db`: `guest_chat_start`, i ms;
+- `function`: hela funktionen, i ms;
+- `cold`: 1 om det var funktionskopians första anrop;
+- `age_s`: hur länge kopian har körts.
+
+Webbservern lägger till `server-timing: backend;dur=…`. Det är tiden från webbservern till Supabase och tillbaka. Kallstart och nätverk motsvarar ungefär `backend` minus `function`. Headrarna innehåller bara tider.
