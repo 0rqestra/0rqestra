@@ -1,23 +1,69 @@
 // The tests' stand-in for Supabase (fake-supabase.fixture.ts) on a local port, so two real app windows can share one account server.
 // Not a real Supabase: its rules are a copy of the database's, whose own tests are apps/cloud/src/project-{deletion,leave}.pg.test.ts.
+// A hosted project is reached the real way, though: the Live server with its relay (on the next port), and the hosting worker's end of it with its gateway.
 //   node server.mjs <port>      POST /test {"js": "..."} runs a line against the stand-in (only from this computer)
 import http from "node:http";
 import path from "node:path";
 import { createServer } from "vite";
+import { WebSocketServer } from "ws";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const vite = await createServer({ root, configFile: false, logLevel: "error", server: { middlewareMode: true, watch: null }, appType: "custom", optimizeDeps: { noDiscovery: true } });
 const { FakeSupabase } = await vite.ssrLoadModule("/apps/desktop/src/main/teams/fake-supabase.fixture.ts");
+const { startLiveServer } = await vite.ssrLoadModule("/apps/live-server/src/server.ts");
+const { supabaseVerifier } = await vite.ssrLoadModule("/apps/live-server/src/supabase-auth.ts");
+const { HostingGateway } = await vite.ssrLoadModule("/apps/cloud/src/hosting/gateway.ts");
+const { serveMembers } = await vite.ssrLoadModule("/apps/cloud/src/hosting/members.ts");
 const server = new FakeSupabase();
+const PORT = Number(process.argv[2]);
+const WORKER = ["{}", JSON.stringify({ role: "hosting_worker", worker_id: "window-test", exp: Math.floor(Date.now() / 1000) + 86_400 }), "x"].map((x) => Buffer.from(x).toString("base64url")).join(".");
 
-// Hosting, as far as the row in the window needs it: one shared app node and a made-up worker that builds for two seconds. No server runs anything here.
+// Hosting, as far as the row in the window needs it: one shared app node and a made-up build of two seconds.
 const host = { artifacts: [], status: null, requests: [], logs: [], secrets: new Map(), builds: 0 };
 server.host = host;
+const roleOf = (project, user) => { const p = server.projects.find((x) => String(project).startsWith(x.id)); return p ? server.members.find((m) => m.team_id === p.team_id && m.user_id === user)?.role ?? null : null; };
+
+// The hosted project itself: a page and one live connection for each player, and everyone sees what the others do.
+const PAGE = `<!doctype html><title>Orqestra</title><h1>Padel game</h1><p id="who"></p><p id="players"></p><button>Serve</button><ol></ol><script>
+const ws = new WebSocket(location.origin.replace("http", "ws") + "/live");
+const show = (id, text) => (document.getElementById(id).textContent = text);
+ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.you) show("who", "You are player " + m.you); show("players", m.players + " playing"); document.querySelector("ol").innerHTML = m.said.map((x) => "<li>" + x + "</li>").join(""); };
+ws.onclose = () => show("players", "Not connected");
+document.querySelector("button").onclick = () => ws.send("served");
+addEventListener("beforeunload", (e) => e.preventDefault());
+</script>`;
+const game = http.createServer((req, res) => res.writeHead(200, { "content-type": "text/html", "content-security-policy": "default-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss: http:; upgrade-insecure-requests" }).end(PAGE));
+const players = new WebSocketServer({ server: game });
+server.players = players;
+const said = [];
+let numbers = 0;
+players.on("connection", (ws) => {
+  const number = ++numbers;
+  const tell = () => { for (const c of players.clients) c.send(JSON.stringify({ players: players.clients.size, said: said.slice(-5) })); };
+  ws.send(JSON.stringify({ you: number, players: players.clients.size, said }));
+  ws.on("message", (d) => { said.push(`Player ${number} ${d}`); tell(); });
+  ws.on("close", tell);
+  tell();
+});
+await new Promise((r) => game.listen(0, "127.0.0.1", r));
+
+const gateway = new HostingGateway({
+  routes: () => new Map(host.status?.status.state === "running" ? [["padel.test", { project: host.project, kind: "container", upstream: { host: "127.0.0.1", port: game.address().port } }]] : []),
+  ownerOf: () => host.owner,
+  keyFor: (owner, project) => (owner === host.owner && project === host.project ? project : null),
+  secret: "w".repeat(40),
+  check: async ({ project, user }) => ({ allow: roleOf(project, user) !== null, epoch: 1, reason: "test" }),
+});
+gateway.supervise();
+
 function hosting(url, method, body, headers) {
   const u = new URL(url, "http://x");
   const what = u.pathname.replace("/rest/v1/", "").replace("rpc/", "");
   const me = server.tokens.get((headers.authorization ?? "").replace(/^Bearer /, ""))?.userId;
-  const role = (project) => { const p = server.projects.find((x) => String(project).startsWith(x.id)); return p ? server.members.find((m) => m.team_id === p.team_id && m.user_id === me)?.role ?? null : null; };
+  const role = (project) => roleOf(project, me);
+  // The Live server asks who a person is, and whether a worker is one.
+  if (method === "GET" && u.pathname === "/auth/v1/user") return me ? [200, { id: me }] : [401, { msg: "invalid JWT" }];
+  if (what === "hosting_workspace_ticket") return headers.authorization === `Bearer ${WORKER}` ? [400, { message: "hosting_no_such_request" }] : [403, { message: "cloud_worker_denied" }];
   const eq = (k) => (u.searchParams.get(k) ?? "").replace(/^eq\./, "");
   const no = (message) => [403, { code: "42501", message }];
   const set = (status) => { host.status = { ...host.status, project_id: host.project, owner_id: host.owner, status, url: status.state === "running" ? "https://padel-1234.example.test/" : null, updated_at: new Date().toISOString() }; };
@@ -78,4 +124,8 @@ http.createServer(async (req, res) => {
     res.writeHead(500, { "content-type": "application/json" });
     res.end(JSON.stringify({ message: String(e) }));
   }
-}).listen(Number(process.argv[2]), "127.0.0.1", () => console.log("ready"));
+}).listen(PORT, "127.0.0.1", async () => {
+  await startLiveServer({ verifier: supabaseVerifier({ url: `http://127.0.0.1:${PORT}`, publishableKey: "sb_publishable_test" }), port: PORT + 1, host: "127.0.0.1" });
+  serveMembers({ url: `ws://127.0.0.1:${PORT + 1}/v1/hosting`, getToken: async () => WORKER, gateway, log: console.log });
+  console.log("ready");
+});
