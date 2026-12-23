@@ -124,7 +124,11 @@ export async function startHosting(o: HostingStartOptions): Promise<{ stop: () =
   const gateway = new HostingGateway({
     routes: () => routeTable(service.statuses(), config.url),
     ownerOf: (key) => service.ownerOf(key),
-    check: (q) => backend.check(q),
+    // The gateway knows a project by this worker's name for it; the database by its own id.
+    check: (q) => {
+      const project = service.projectOf(q.project);
+      return project ? backend.check({ ...q, project }) : Promise.resolve({ allow: false, epoch: 0, reason: "unknown" });
+    },
     secret: config.secret,
     onUse: (key) => controller.touch(key),
     onEvent: (e) => log(`hosting gateway ${e.host}: ${e.type}: ${e.detail}`),

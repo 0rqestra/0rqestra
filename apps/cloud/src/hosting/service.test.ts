@@ -204,6 +204,83 @@ describe("the hosting worker's loop", () => {
     expect(backend.last().message).toBe("Version 2 is running.");
   });
 
+  describe("a deleted project", () => {
+    const PURGE = "20000000-0000-4000-8000-000000000001";
+    const purges = (list: { owner: string; project: string }[]) => {
+      const done: { ok: boolean; error: string | null }[] = [];
+      const queue = list.map((p) => ({ id: PURGE, ownerId: p.owner, projectId: p.project }));
+      Object.assign(backend, { claimPurge: () => Promise.resolve(queue.shift() ?? null), finishPurge: (_id: string, _w: string, ok: boolean, error: string | null) => (done.push({ ok, error }), Promise.resolve(true)) });
+      return done;
+    };
+
+    it("is taken off the machine and forgotten, in the saved state too, and the project beside it is not", async () => {
+      const stateFile = path.join(tmp, "state.json");
+      const c = controllerFor();
+      const s = serviceFor(c, { stateFile });
+      backend.add(OWNER_A, "padel", "deploy");
+      backend.add(OWNER_B, "padel", "deploy");
+      await s.runOnce();
+      await s.runOnce();
+      const a = s.keyOf(OWNER_A, "padel");
+      const b = s.keyOf(OWNER_B, "padel");
+      const done = purges([{ owner: OWNER_A, project: "padel" }]);
+      expect(await s.purgeOnce()).toBe(true);
+      expect(await s.purgeOnce()).toBe(false);
+      expect(done).toEqual([{ ok: true, error: null }]);
+      expect(fs.readdirSync(path.join(tmp, "hosting"))).toEqual([b]);
+      expect(s.ownerOf(a)).toBeNull();
+      expect(s.statuses().map((x) => x.project)).toEqual([b]);
+      expect(fs.readFileSync(stateFile, "utf8")).not.toContain(OWNER_A);
+      // Nothing more is said about it.
+      backend.reports.length = 0;
+      await s.sync();
+      expect(backend.reports.filter((r) => r.owner === OWNER_A)).toEqual([]);
+    });
+
+    it("does not start when it was deleted while its files were being copied", async () => {
+      let go!: () => void;
+      const gate = new Promise<void>((r) => (go = r));
+      const slow: HostingSource = { pull: async (o, p, into, q) => (await gate, source.pull(o, p, into, q)) };
+      const s = new HostingService({ controller: controllerFor(), backend, source: slow, worker: "w1", workdir: path.join(tmp, "work"), urlOf: () => null });
+      backend.add(OWNER_A, "padel", "deploy");
+      const deploying = s.runOnce();
+      const done = purges([{ owner: OWNER_A, project: "padel" }]);
+      const purging = s.purgeOnce();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(done).toEqual([]);
+      go();
+      await Promise.all([deploying, purging]);
+      expect(backend.last()).toMatchObject({ status: "failed", message: "The project was deleted." });
+      expect(done).toEqual([{ ok: true, error: null }]);
+      expect(calls.some((x) => x[0] === "run")).toBe(false);
+      expect(s.statuses()).toEqual([]);
+      expect(fs.readdirSync(path.join(tmp, "work"))).toEqual([]);
+    });
+
+    it("is not reported gone when Docker does not answer, and is tried again", async () => {
+      const c = controllerFor();
+      const s = serviceFor(c);
+      backend.add(OWNER_A, "padel", "deploy");
+      await s.runOnce();
+      const done = purges([{ owner: OWNER_A, project: "padel" }, { owner: OWNER_A, project: "padel" }]);
+      const run = docker.run.bind(docker);
+      docker.run = (args, o) => (args[0] === "ps" ? res(1, "", "no") : run(args, o));
+      await s.purgeOnce();
+      docker.run = run;
+      expect(done).toEqual([{ ok: false, error: "Docker did not answer." }]);
+      expect(s.statuses()).toHaveLength(1);
+      await s.purgeOnce();
+      expect(done.at(-1)).toEqual({ ok: true, error: null });
+      expect(s.statuses()).toEqual([]);
+    });
+  });
+
+  it("gives two hosted parts of one shared project different names, though they begin alike", () => {
+    const s = serviceFor();
+    const shared = "60000000-0000-4000-8000-000000000002";
+    expect(s.keyOf(OWNER_A, `${shared}-0123456789abcdef`)).not.toBe(s.keyOf(OWNER_A, `${shared}-012fffffffffffff`));
+  });
+
   it("does not trust a state file that has been tampered with", async () => {
     const stateFile = path.join(tmp, "state.json");
     const s1 = serviceFor(controllerFor(), { stateFile });

@@ -73,7 +73,8 @@ describe("hosting started on a worker", () => {
     else if (fn === "hosting_check") {
       db.checks++;
       const hash = typeof a.p_token_hash === "string" ? a.p_token_hash.replace(/^\\x/, "") : null;
-      out = { allow: hash !== null && db.links.has(hash), epoch: 1, reason: "link" };
+      // As the real function: a project is known by its own id, and an unknown one is refused.
+      out = { allow: a.p_owner === OWNER && a.p_project === "padel" && hash !== null && db.links.has(hash), epoch: 1, reason: "link" };
     }
     return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(out === null ? "" : JSON.stringify(out)) });
   }) as never;
