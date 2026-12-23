@@ -844,7 +844,7 @@ ul.reply-facts-plain{gap:4px}
 .picker-model-row.is-off .picker-text strong{color:var(--shell-muted)}
 .picker-switch{flex:0 0 auto;width:32px;height:20px;margin-right:8px;padding:0;border-radius:999px;background:light-dark(#d4d4d4,#4a4a4a);position:relative;transition:background .15s}
 .picker-switch i{position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0003;transition:transform .15s}
-.picker-switch[aria-checked=true]{background:var(--look-accent)}
+.picker-switch[aria-checked=true]{background:var(--orq-accent)}
 .picker-switch[aria-checked=true] i{transform:translateX(12px)}
 .picker-switch:hover{filter:brightness(.95)}
 .picker-heading{padding:8px 10px 4px;font-size:12px;font-weight:500;color:var(--shell-muted)}

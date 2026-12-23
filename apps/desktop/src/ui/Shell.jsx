@@ -213,10 +213,13 @@ function AIModelSettings({ statuses, aiSettings, onAISettings, onAccounts }) {
         <input type="checkbox" role="switch" aria-label={`Let the team use ${t.name || t.provider}`} checked={on} disabled={on && onCount <= 1} onChange={(e) => onAISettings?.(toggleAI(aiSettings, t.provider, e.target.checked))}/>
       </label>; })}
     </section>}
-    <section className="ai-model-group" aria-label="Team size">
-      <label className="settings-row ai-model-family"><span><strong>Team size for a run</strong><small>{(TEAM_SIZES.find((s) => s.id === (aiSettings.teamSize || 'auto')) || TEAM_SIZES[0]).text}</small></span>
-        <select aria-label="Team size for a run" value={aiSettings.teamSize || 'auto'} onChange={(e) => onAISettings?.({ ...aiSettings, teamSize: e.target.value })}>{TEAM_SIZES.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
-      </label>
+    {/* Three choices side by side, as Motion under Appearance, instead of a list that hides two of them. */}
+    <section className="ai-model-group ai-team-size" aria-label="Team size">
+      <h4>Team size for a run</h4>
+      <div className="theme-cards motion-options" role="radiogroup" aria-label="Team size for a run">
+        {TEAM_SIZES.map((s) => { const on = (aiSettings.teamSize || 'auto') === s.id; return <button key={s.id} type="button" role="radio" aria-checked={on} className={`shell-button motion-option ${on ? 'is-active primary' : ''}`} onClick={() => onAISettings?.({ ...aiSettings, teamSize: s.id })}>{s.name}</button>; })}
+      </div>
+      <p className="settings-note">{(TEAM_SIZES.find((s) => s.id === (aiSettings.teamSize || 'auto')) || TEAM_SIZES[0]).text}</p>
     </section>
     {rows.some((r) => r.retentionDays) && <section className="ai-model-group" aria-label="Data rules">
       <label className="settings-row ai-model-family">

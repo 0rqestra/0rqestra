@@ -72,3 +72,32 @@ describe('the Access dialog', () => {
     expect(read('livechat.css')).toContain('.fr-field select{height:34px;');
   });
 });
+
+describe('switches and choices in one style', () => {
+  it('gives every switch the app accent when on, as the other choices in Settings', () => {
+    expect(read('shell.css')).toContain('.settings-row input[type=checkbox][role=switch]:checked{background:var(--orq-accent)}');
+    expect(read('add-ai.css')).toContain('.billing-switch.is-on{background:var(--orq-accent)}');
+    expect(read('look.css')).toContain('.picker-switch[aria-checked=true]{background:var(--orq-accent)}');
+    expect(read('livechat.css')).toContain('.menu-switch.is-on{background:var(--orq-accent)}');
+  });
+
+  it('shows the team size as three choices side by side, as Motion, not a list that hides two', () => {
+    const shell = read('Shell.jsx');
+    expect(shell).toContain('<div className="theme-cards motion-options" role="radiogroup" aria-label="Team size for a run">');
+    expect(shell).not.toContain('<select aria-label="Team size for a run"');
+  });
+});
+
+describe('exporting a chat', () => {
+  const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+  const environment = readFileSync(new URL('./ComputerAccess.jsx', import.meta.url), 'utf8');
+  it('sits in the chat header for any chat with messages, not in Environment', () => {
+    expect(app).toContain('{project.messages.length>0&&<button className="icon-button" title="Export chat as Markdown" aria-label="Export chat" onClick={exportChat}>');
+    expect(app).not.toContain('onExport={exportChat}');
+    expect(environment).not.toContain('Export chat');
+  });
+  it('downloads in the web app, whose save dialog always answers cancelled', () => {
+    expect(app).toContain('if(!api||appInfo?.web){');
+    expect(app).toContain('downloadText(document,URL,exportFileName(title),text)');
+  });
+});
