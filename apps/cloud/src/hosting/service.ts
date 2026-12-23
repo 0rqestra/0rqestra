@@ -43,7 +43,17 @@ export function parseHostingRequest(raw: unknown): HostingRequest | null {
   return { id: r.id, ownerId: r.owner_id, projectId: r.project_id, action: r.action as HostingAction, manual: r.manual ?? undefined, limits: r.limits ?? {}, sharedProject: shared, requestedBy: by };
 }
 
+// A deleted project whose containers and files this worker still has (hosting_purge_claim).
+export interface HostingPurge {
+  id: string;
+  ownerId: string;
+  projectId: string;
+}
+
 export interface HostingBackend {
+  // Deleted projects to take off this machine, one at a time, and the answer when one is gone (or why not). Absent on a backend that has none.
+  claimPurge?(worker: string, leaseSeconds: number): Promise<HostingPurge | null>;
+  finishPurge?(purge: string, worker: string, ok: boolean, error: string | null): Promise<boolean>;
   // The project's secrets (name to value) for a project this worker has served; absent on a backend that has none.
   secrets?(worker: string, owner: string, project: string): Promise<Record<string, string>>;
   // Saves one log of a project (hosting_log_put): a build attempt's lines, or the running application's last lines. Absent on a backend that keeps none.
@@ -99,6 +109,14 @@ export class SupabaseHostingBackend implements HostingBackend {
   }
   async finish(request: string, worker: string, status: "done" | "failed", message: string) {
     return (await this.rpc("hosting_finish", { p_request: request, p_worker: worker, p_status: status, p_message: message })) === true;
+  }
+  async claimPurge(worker: string, leaseSeconds: number): Promise<HostingPurge | null> {
+    const r = (await this.rpc("hosting_purge_claim", { p_worker: worker, p_lease_seconds: leaseSeconds })) as Record<string, unknown> | null;
+    if (!r || typeof r.id !== "string" || !UUID.test(r.id) || typeof r.owner_id !== "string" || !UUID.test(r.owner_id) || typeof r.project_id !== "string" || !PROJECT_ID.test(r.project_id)) return null;
+    return { id: r.id, ownerId: r.owner_id, projectId: r.project_id };
+  }
+  async finishPurge(purge: string, worker: string, ok: boolean, error: string | null): Promise<boolean> {
+    return (await this.rpc("hosting_purge_finish", { p_purge: purge, p_worker: worker, p_ok: ok, p_error: error })) === true;
   }
   async report(owner: string, project: string, status: Record<string, unknown>, url: string | null) {
     await this.rpc("hosting_report", { p_owner: owner, p_project: project, p_status: status, p_url: url });
@@ -158,6 +176,17 @@ export function readProject(dir: string): { files: string[]; packageJson: unknow
   return { files, packageJson: json("package.json", 200_000) ?? null, manual: json("orqestra.json", 20_000) };
 }
 
+// The app's own folder, when the config names one ("root"): a project can hold several apps, and only the one that was asked for is then planned, built and put on
+// the server. `config` is what the request says, else the project's orqestra.json. null: the app is the whole project.
+function ownFolder(dir: string, config: unknown): { dir: string; rest: unknown } | null {
+  if (!config || typeof config !== "object" || !("root" in config)) return null;
+  const { root, ...rest } = config as Record<string, unknown>;
+  const inProject = typeof root === "string" && /^[^/\\\p{Cc}]+(?:\/[^/\\\p{Cc}]+)*$/u.test(root) && !root.split("/").some((p) => p === "." || p === "..");
+  const at = inProject ? path.join(dir, root) : null;
+  if (!at || !fs.lstatSync(at, { throwIfNoEntry: false })?.isDirectory()) throw new HostingError("The app's folder is not among the project's files.");
+  return { dir: at, rest: Object.keys(rest).length ? rest : undefined };
+}
+
 const limitsOf = (raw: unknown): Partial<HostLimits> => {
   const out: Partial<HostLimits> = {};
   if (raw && typeof raw === "object") for (const k of ["cpus", "memoryMb", "pids", "tmpMb", "diskMb"] as const) if (typeof (raw as Record<string, unknown>)[k] === "number") out[k] = (raw as Record<string, number>)[k]!;
@@ -172,12 +201,17 @@ export class HostingService {
   // is built from the files the members see now. Kept in the saved state, because it is what a restarted worker must still be able to say.
   private readonly built = new Map<string, Map<number, number>>();
   private readonly logged = new Map<string, { build: string; runtime: string; runtimeAt: number }>();
+  // The request being done now, and the deleted projects being removed: a deploy that is still copying files when its project is deleted never starts.
+  private active: { key: string; done: Promise<unknown> } | null = null;
+  private readonly purging = new Set<string>();
 
   constructor(private readonly o: HostingServiceOptions) {}
 
-  // One name per owner and project, valid for the controller, and never the same for two owners.
+  // One name per owner and project, valid for the controller, and never the same for two owners or two projects: the hash is of both, because the
+  // readable part is cut short (the hosted parts of one shared project begin alike). A project this worker already knows keeps the name it has.
   keyOf(owner: string, project: string): string {
-    const key = `${project.slice(0, 40)}_${createHash("sha256").update(owner).digest("hex").slice(0, 12)}`;
+    for (const [k, w] of this.keys) if (w.owner === owner && w.project === project) return k;
+    const key = `${project.slice(0, 40)}_${createHash("sha256").update(`${owner}/${project}`).digest("hex").slice(0, 12)}`;
     this.keys.set(key, { owner, project });
     return key;
   }
@@ -208,6 +242,17 @@ export class HostingService {
     const req = await this.o.backend.claim(this.o.worker, this.o.leaseSeconds ?? 1_800);
     if (!req) return false;
     const key = this.keyOf(req.ownerId, req.projectId);
+    const done = this.run(req, key);
+    this.active = { key, done };
+    try {
+      await done;
+    } finally {
+      this.active = null;
+    }
+    return true;
+  }
+
+  private async run(req: HostingRequest, key: string): Promise<void> {
     let ok = false;
     let message: string;
     try {
@@ -224,6 +269,34 @@ export class HostingService {
     await this.report(key, true);
     await this.logs(key, true);
     await this.o.backend.finish(req.id, this.o.worker, ok ? "done" : "failed", message);
+  }
+
+  // Takes one deleted project off this machine, if there is one. True when there was one. It runs beside the request loop, so a long build (of the deleted
+  // project or another) never holds it up. Only what the database says was deleted is removed; this worker decides nothing.
+  async purgeOnce(): Promise<boolean> {
+    const { backend, worker, controller } = this.o;
+    if (!backend.claimPurge || !backend.finishPurge) return false;
+    const p = await backend.claimPurge(worker, 600);
+    if (!p) return false;
+    const key = this.keyOf(p.ownerId, p.projectId);
+    let error: string | null = null;
+    this.purging.add(key);
+    try {
+      await controller.purge(key);
+      const now = this.active;
+      if (now?.key === key) {
+        await now.done.catch(() => undefined);
+        await controller.purge(key);
+      }
+      for (const m of [this.keys, this.reported, this.built, this.logged]) m.delete(key);
+      this.save();
+    } catch (e) {
+      error = e instanceof HostingError ? e.message : "Something went wrong on the hosting worker.";
+      this.o.onError?.(`purge ${key}`, e);
+    } finally {
+      this.purging.delete(key);
+    }
+    await backend.finishPurge(p.id, worker, error === null, error);
     return true;
   }
 
@@ -234,10 +307,13 @@ export class HostingService {
         const dir = fs.mkdtempSync(path.join(this.o.workdir, "src-"));
         try {
           const copied = await this.o.source.pull(req.ownerId, req.projectId, dir, req);
-          const p = readProject(dir);
+          if (this.purging.has(key)) throw new HostingError("The project was deleted.");
+          const top = readProject(dir);
+          const own = ownFolder(dir, req.manual ?? top.manual);
+          const p = own ? readProject(own.dir) : top;
           // What was set by hand in the request wins over the project's own orqestra.json, which wins over the guess.
-          const plan = detectHosting({ packageJson: p.packageJson, files: p.files, manual: req.manual ?? p.manual });
-          const s = await c.deploy(key, dir, plan, limitsOf(req.limits));
+          const plan = detectHosting({ packageJson: p.packageJson, files: p.files, manual: (own ? own.rest : req.manual) ?? p.manual });
+          const s = await c.deploy(key, own?.dir ?? dir, plan, limitsOf(req.limits));
           if (s.lastError) throw new HostingError(s.lastError);
           const head = workspaceVersionOf(copied);
           if (head !== null && s.current) this.remember(key, s.current.version, head);
@@ -392,8 +468,27 @@ export class HostingService {
       })();
     }, everyMs);
     t.unref();
+    // Deleted projects, asked for less often than requests: nobody waits for them, and every question is traffic. After an error it waits longer.
+    let cleaning = false;
+    let notBefore = 0;
+    const p = setInterval(() => {
+      if (cleaning || Date.now() < notBefore) return;
+      cleaning = true;
+      void (async () => {
+        try {
+          while (await this.purgeOnce());
+        } catch (e) {
+          notBefore = Date.now() + 60_000;
+          this.o.onError?.("purge loop", e);
+        } finally {
+          cleaning = false;
+        }
+      })();
+    }, everyMs * 5);
+    p.unref();
     return () => {
       clearInterval(t);
+      clearInterval(p);
       stopWatch();
     };
   }
