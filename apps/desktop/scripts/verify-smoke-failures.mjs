@@ -166,7 +166,7 @@ const cases = [
   {
     name: "navigation guard removed",
     expect: ["did-fail-load", "check"],
-    mutate: edit(MAIN, (s) => s.replace(/if \(!isRendererUrl\(url\)\)\s*event\.preventDefault\(\);/, "")),
+    mutate: edit(MAIN, (s) => s.replace(/contents\.on\("will-navigate", [^;]*;\s*\}\);/, "")),
   },
 ];
 
