@@ -32,7 +32,8 @@ const WHY: Record<string, string> = {
   broken: "The connection to the project was lost.",
 };
 
-function refuse(req: http.IncomingMessage, res: http.ServerResponse, status: number, text: string): void {
+// Says why instead of showing the project: a page that tries again by itself, or a line for what is no page. Also the gateway's words to a member.
+export function refuse(req: http.IncomingMessage, res: http.ServerResponse, status: number, text: string): void {
   if (res.headersSent || res.destroyed) return void res.destroy();
   const page = status !== 403 && req.headers["sec-fetch-dest"] === "document";
   res.writeHead(status, { "content-type": `text/${page ? "html" : "plain"}; charset=utf-8`, "cache-control": "no-store" });

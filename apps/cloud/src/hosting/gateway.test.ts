@@ -317,6 +317,24 @@ describe("the Hosting Gateway", () => {
     expect(hits).toBe(0);
   });
 
+  it("tells a member in plain words that the project is not running, and tries again by itself", async () => {
+    const document = { "sec-fetch-dest": "document" };
+    const gone = await member(MEMBER, "nothing")("/", document);
+    expect(gone).toMatchObject({ status: 404, headers: { "content-type": "text/html; charset=utf-8" } });
+    expect(gone.body).toContain("This project is not running right now.");
+    expect(gone.body).toContain('http-equiv="refresh"');
+    // It is running and does not answer: starting, or on its way down.
+    routes.set(HOST, { project: "padel", kind: "container", upstream: { host: "127.0.0.1", port: 1 } });
+    access.users.add(MEMBER);
+    const down = await member(MEMBER)("/", document);
+    expect(down).toMatchObject({ status: 502 });
+    expect(down.body).toMatch(/http-equiv="refresh"[^]*not answering/);
+    // To one it is not shared with, trying again says nothing new.
+    const refused = await member(OTHER)("/", document);
+    expect(refused).toMatchObject({ status: 403, headers: { "content-type": "text/plain; charset=utf-8" } });
+    expect(refused.body).toBe("This project is not shared with you.\n");
+  });
+
   it("carries a member's live connection, closes it when access ends, and slows only the member who asks too much", async () => {
     routes.set(HOST, { project: "padel", kind: "container", upstream: { host: "127.0.0.1", port: wsPort } });
     access.users.add(MEMBER);

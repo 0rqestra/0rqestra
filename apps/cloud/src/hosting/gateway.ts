@@ -18,6 +18,7 @@ import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import type { Duplex } from "node:stream";
+import { refuse as tellMember } from "../../../desktop/src/main/hosting/door";
 import { contentType, MAX_PREVIEW_BYTES } from "../../../desktop/src/main/preview/products";
 import { safeRelativePath } from "../../../desktop/src/main/team/plan";
 import { inside } from "../../../desktop/src/main/team/workspace";
@@ -249,7 +250,7 @@ export class HostingGateway {
   private async admit(req: http.IncomingMessage, refuse: (status: number, text: string) => void): Promise<{ host: string; route: Route; who: Who; d: AccessDecision } | null> {
     const { host, route, who, from, member } = this.asked(req);
     if (!route) {
-      refuse(404, "No project here.");
+      refuse(404, member ? "This project is not running right now." : "No project here.");
       return null;
     }
     if (!this.limiter.allow(`${host}|${from}`)) {
@@ -299,8 +300,13 @@ export class HostingGateway {
     res.end();
   }
 
+  private refuse(req: http.IncomingMessage, res: http.ServerResponse, status: number, text: string): void {
+    if (this.members.has(req.socket)) return tellMember(req, res, status, text);
+    res.writeHead(status, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }).end(`${text}\n`);
+  }
+
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    const refuse = (status: number, text: string): void => void res.writeHead(status, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }).end(`${text}\n`);
+    const refuse = (status: number, text: string): void => this.refuse(req, res, status, text);
     try {
       let url: URL;
       try {
@@ -374,7 +380,7 @@ export class HostingGateway {
     });
     up.on("timeout", () => up.destroy());
     up.on("error", () => {
-      if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain; charset=utf-8" }).end("The project is not answering. It may be starting, or it has stopped.\n");
+      if (!res.headersSent) this.refuse(req, res, 502, "The project is not answering. It may be starting, or it has stopped.");
       else res.destroy();
     });
     // One who has left is not waited for: a page that streams would go on for nobody.

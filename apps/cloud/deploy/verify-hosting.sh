@@ -51,6 +51,12 @@ case "$domain" in
   "") if [ -n "$sslip" ]; then note "sslip.io names (Dev and tests only)"; else fail "a domain or an address is set"; fi ;;
   *) pass "hosted projects are on their own domain" ;;
 esac
+relay=$(setting ORQ_HOSTING_RELAY)
+if [ -n "$relay" ]; then
+  check "members reach their projects through a Live server, over TLS (ORQ_HOSTING_RELAY)" 'echo "$relay" | grep -Eq "^wss://[a-z0-9.-]+(:[0-9]+)?/v1/hosting$"'
+else
+  note "no ORQ_HOSTING_RELAY: projects are reached by their address, not inside the app"
+fi
 port=$(setting ORQ_HOSTING_GATEWAY_PORT); port=${port:-8830}
 runtime=$(setting ORQ_RUNTIME)
 
@@ -86,6 +92,10 @@ case "$STAGE" in
   after)
     echo "== The service runs"
     check "the Dev service is running" 'systemctl is-active --quiet orqestra-worker-dev'
+    # The worker says when it is connected and when it no longer is, once each; the last word is how it is now.
+    if [ -n "$relay" ]; then
+      check "the worker is connected to the Live server, so members reach their projects" 'journalctl -u orqestra-worker-dev -n 5000 -o cat --no-pager 2>/dev/null | grep "hosting relay: " | tail -n 1 | grep -q "hosting relay: connected"'
+    fi
     ;;
   *) note "the Dev service is $(systemctl is-active orqestra-worker-dev 2>/dev/null || true); it must not have been started before the --before-start checks passed" ;;
 esac
