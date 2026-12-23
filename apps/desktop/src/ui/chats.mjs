@@ -137,6 +137,12 @@ export function promoteChat(general, chatId, project, now = Date.now()) {
 // conversation becomes a project first, decided by code. A question about code, an explanation or a chart stays here.
 const BUILD_VERBS = /(^|[^\p{L}])(bygg\p{L}*|build|skapa|create|make|gör|utveckla|develop|programmera|implement\p{L}*|koda)(?![\p{L}])/iu;
 const BUILD_THINGS = /(^|[^\p{L}])(app\p{L}*|webbapp\p{L}*|webbplats\p{L}*|hemsida\p{L}*|website|web ?site|site|sajt\p{L}*|program\p{L}*|spel\p{L}*|game|system\p{L}*|tjänst\p{L}*|service|backend|frontend|api|databas\p{L}*|database|plugin|tillägg|extension|bot)(?![\p{L}])/iu;
+// The window title counts the chats with an answer you have not read yet, as mail and chat apps do: "(2) Orqestra". It
+// shows on the taskbar and in the window switcher while you work in another app.
+export function windowTitle(name, unread = 0) {
+  return unread > 0 ? `(${unread > 99 ? '99+' : unread}) ${name}` : name;
+}
+
 export function needsProject(text, wantsTeam = () => false) {
   const t = String(text || '');
   return !inlineVisualRequest(t) && (wantsTeam(t) || (BUILD_VERBS.test(t) && BUILD_THINGS.test(t)));

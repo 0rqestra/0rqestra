@@ -39,7 +39,7 @@ import {readProjectsOpen,saveProjectsOpen,shownProjects} from './sidebar-ui.mjs'
 import {AgentPanel} from './AgentPanel.jsx';
 import {MemoryDialog} from './Memory.jsx';
 import {runFiles} from './calm-run.mjs';
-import {addChats,chatList,chatTitle,ensureGeneral,GENERAL_ID,isGeneral,needsProject,promoteChat,removeChat,switchChat,renameChat,withAutoChatName,CHAT_WINDOW,earlierStart,firstShownMessage,messagesEnter} from './chats.mjs';
+import {addChats,chatList,chatTitle,ensureGeneral,GENERAL_ID,isGeneral,needsProject,promoteChat,windowTitle,removeChat,switchChat,renameChat,withAutoChatName,CHAT_WINDOW,earlierStart,firstShownMessage,messagesEnter} from './chats.mjs';
 import {chatToMarkdown,downloadText,exportFileName,exportMessages,parseImport,toAppChats} from './chat-io.mjs';
 import {AttachMenu,PendingAttachments,SentAttachments,attachFiles,handlePaste,MAX_ATTACHMENTS} from './Attachments.jsx';
 import {VoiceInput} from './VoiceInput.jsx';
@@ -293,7 +293,6 @@ function App() {
   const [cloudDefaults,setCloudDefaults]=useState(null);
   useEffect(()=>{window.orqestra?.cloud?.defaults?.().then(d=>{if(d)setCloudDefaults(d);}).catch(()=>{});},[]);
   useEffect(()=>{if(flavor.commercial&&aiSettings.mode!=='automatic'){const next={...aiSettings,mode:'automatic'};setAISettings(next);saveAISettings(localStorage,next);}},[flavor.commercial,aiSettings]);
-  useEffect(()=>{document.title=flavor.name;},[flavor.name]);
   const [launch,setLaunch]=useState(null);
   const [bootDone,setBootDone]=useState(false);
   // The start screen in index.html leaves once it has played; "Updated to vX" follows when the version went up.
@@ -525,6 +524,8 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   const [replying,setReplying]=useState({});
   // A reply that finishes while you look elsewhere leaves a blue dot on its chat in the sidebar.
   const [unread,setUnread]=useState({});const viewing=useRef({page:'project',projectId:null});
+  const unreadChats=Object.keys(unread).length;
+  useEffect(()=>{document.title=windowTitle(flavor.name,unreadChats);},[flavor.name,unreadChats]);
   function endReply(requestId,projectId){replies.current.delete(requestId);setReplying(x=>{const n={...x};delete n[projectId];return n;});const p=projectsRef.current.find(x=>x.id===projectId);const v=viewing.current;if(p&&!(v.page==='project'&&v.projectId===projectId))setUnread(u=>({...u,[`${projectId}:${p.chatId}`]:true}));}
   function updateReply(projectId,messageId,event){setProjects(ps=>ps.map(p=>{if(p.id!==projectId)return p;const messages=p.messages.map(m=>m.id===messageId?applyChatEvent(m,event):m);const done=event.type==='completed'?messages.find(m=>m.id===messageId):null;return done?.route?.lead?withLead({...p,messages},{type:'route',route:done.route},Date.now()):{...p,messages};}));}
   // The words of a reply are shown together once a frame (stream-batch.mjs), so a long chat is not drawn again for each piece.
