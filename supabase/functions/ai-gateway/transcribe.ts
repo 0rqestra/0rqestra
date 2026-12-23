@@ -3,8 +3,9 @@
 // transcription API with its own key and returns the text. The person needs no key of their own, as in ChatGPT,
 // Claude and Gemini.
 //
-// Nothing is stored: the audio is held in memory for this one request and is not logged or written anywhere. (OpenAI's
-// own API data handling applies to what it receives.) Paid like any call: a hold before, sized for the longest
+// Audio is held in memory and is not logged or written anywhere. The endpoint's durable wrapper (transcribe-request.ts)
+// caches private transcript replies for recovery; see docs/diktering-idempotens.md. OpenAI's own handling applies.
+// Paid like any call: a hold before, sized for the longest
 // allowed recording, then the real cost from OpenAI's token counts, from the person's Orqestra credits.
 //
 // Off until the operator sets GATEWAY_TRANSCRIBE_ENABLED=true (and OPENAI_API_KEY). GATEWAY_TRANSCRIBE_MODEL picks

@@ -52,7 +52,7 @@ export const colorValue = (c) => `light-dark(${c.light}, ${c.dark})`;
 export const MOTION_KEY = 'orqestra-motion';
 export const MOTIONS = ['system', 'on', 'off'];
 export const DEFAULT_MOTION = 'system';
-export const MOTION_LABEL = { system: 'Follow Windows', on: 'Always on', off: 'Off' };
+export const MOTION_LABEL = { system: 'Follow system', on: 'Always on', off: 'Off' };
 export const MOTION_HELP = {
   system: 'Work animations follow your system setting for reduced motion.',
   on: 'Rings and pulses that show shared work always move, even when the system asks for less motion. Other decoration still follows the system.',
@@ -69,6 +69,10 @@ export function applyMotion(setting, root, storage, prefersReduced = false) {
   try { storage?.setItem(MOTION_KEY, value); } catch { /* The setting still applies for this session. */ }
   return value;
 }
+// Whether decoration moves: menus, dialogs and new messages easing in. Off stops it; "Always on" is for the work
+// animations only, so decoration follows the system then too. CSS animations stop by themselves (app.css); this is
+// for the ones started from code (Element.animate), which no style rule reaches.
+export const decorationMoves = (setting, prefersReduced) => setting !== 'off' && !prefersReduced;
 // Whether the work animations (ring and pulses) move. "Always on" is for them only: they show shared work, they
 // are not decoration.
 export function workAnimated(setting, prefersReduced) {

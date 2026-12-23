@@ -2,6 +2,7 @@
 // attachments shown in a sent message. The bytes go to the main process, which checks and keeps them
 // (main/attachments.ts); the window keeps only a small picture of each image.
 import React, { useEffect, useRef, useState } from 'react';
+import { shortcutLabel } from './shortcuts.mjs';
 import { GalleryImage } from './ImageGallery.jsx';
 
 export const MAX_ATTACHMENTS = 6;
@@ -111,7 +112,7 @@ export function AttachMenu({ disabled, onFiles, onProjectFile, projectId, onNewC
     <input ref={input} type="file" multiple hidden accept={ACCEPT} onChange={(e) => { const picked = [...(e.target.files || [])]; e.target.value = ''; if (picked.length) onFiles(picked); }} />
     {open && <div className="attach-menu" role="menu">
       {files === null ? <>
-        <button type="button" role="menuitem" onClick={() => choose(() => input.current?.click())}><Icon name="clip" size={16} /><span>Add files or photos</span><kbd>Ctrl+U</kbd></button>
+        <button type="button" role="menuitem" onClick={() => choose(() => input.current?.click())}><Icon name="clip" size={16} /><span>Add files or photos</span><kbd>{shortcutLabel('attach')}</kbd></button>
         {projectId && <button type="button" role="menuitem" onClick={showProjectFiles}><Icon name="folder" size={16} /><span>Add a file from this project</span><span className="attach-menu-more">›</span></button>}
         <div className="attach-menu-line" />
         {onNewChat && <button type="button" role="menuitem" onClick={() => choose(onNewChat)}><Icon name="chat" size={16} /><span>New chat</span></button>}

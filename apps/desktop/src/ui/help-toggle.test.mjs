@@ -20,4 +20,13 @@ describe('help toggle', () => {
     expect(page).toContain("useHelpToggle('agents-used-help'");
     expect(page).not.toContain('Choose an agent to change it');
   });
+
+  it('starts an empty Agents page from one place, without a search, a filter and an empty list', () => {
+    const page = readFileSync(new URL('./AgentsPage.jsx', import.meta.url), 'utf8');
+    expect(page).toContain('const empty = !profiles.length && !current;');
+    expect(page).toContain('{empty && api && <div className="agents-empty-state">');
+    expect(page).toContain('{!empty && <div className="agents-body">');
+    // One New agent button at a time: the empty page's own, or the heading's once there are agents.
+    expect(page).toContain("{!(empty && api) && <button type=\"button\" className=\"button primary-button agents-new\"");
+  });
 });

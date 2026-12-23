@@ -162,3 +162,24 @@ it("kan visa en rapport bredvid en app i samma mapp utan dubbla produkt-id:n", (
   expect(products).toContainEqual(expect.objectContaining({ id: "root", kind: "app" }));
   expect(products).toContainEqual(expect.objectContaining({ id: "root-document", entry: "rapport.pdf", kind: "document" }));
 });
+
+describe("which folder the preview shows", () => {
+  const p = (id: string, kind: "web" | "app" | "document", updatedAt: number) => ({ id, folder: "", entry: "index.html", name: id, kind, files: [], updatedAt });
+  it("shows the app's folder when Work directly uses it too", async () => {
+    const { choosePreviewSource } = await import("./products.js");
+    expect(choosePreviewSource("/a", "/a", () => [p("root", "web", 1)]).from).toBe("app");
+    expect(choosePreviewSource("/a", null, () => []).from).toBe("app");
+  });
+  it("shows the project's own folder when a page there changed more recently", async () => {
+    const { choosePreviewSource } = await import("./products.js");
+    const find = (root: string) => root === "/app" ? [p("root", "web", 100), p("api", "app", 500)] : [p("root", "web", 200), p("report", "document", 150)];
+    const s = choosePreviewSource("/app", "/mine", find);
+    expect(s).toMatchObject({ root: "/mine", from: "direct" });
+    expect(s.products.map((x) => `${x.id}:${x.kind}:${x.updatedAt}`)).toEqual(["api:app:500", "root:web:200", "report:document:150"]);
+  });
+  it("keeps the app's folder when the team's staged pages are newer, or the folder cannot be read", async () => {
+    const { choosePreviewSource } = await import("./products.js");
+    expect(choosePreviewSource("/app", "/mine", (r) => r === "/app" ? [p("root", "web", 300)] : [p("root", "web", 200)]).from).toBe("app");
+    expect(choosePreviewSource("/app", "/mine", (r) => { if (r === "/mine") throw new Error("gone"); return [p("root", "web", 1)]; }).from).toBe("app");
+  });
+});

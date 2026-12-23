@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { searchIndex, searchWorkspace } from './workspace-search.mjs';
+import { markWords, readableText, searchIndex, searchWorkspace } from './workspace-search.mjs';
 
 const project = {
   id: 'p1', name: 'Matloggen', chatId: 'live',
@@ -47,5 +47,30 @@ describe('sökning i hela arbetsytan', () => {
     expect(found[0].snippet).toContain('<script>needle</script>');
     expect(found[0].snippet.startsWith('…')).toBe(true);
     expect(found[0].snippet.length).toBeLessThan(183);
+  });
+});
+
+describe('läsbara utdrag och markerade träffar', () => {
+  it('tar bort Markdown-tecken, länkadresser och diagramdata men behåller kod', () => {
+    expect(readableText('Here is the plan:\n\n1. **Hero** with the *name*.\n2. `npm test` and [the docs](https://example.com).\n> Quote\n## Next')).toBe('Here is the plan:\n\n1. Hero with the name.\n2. npm test and the docs.\nQuote\nNext');
+    expect(readableText('Numbers:\n```chart\n{"kind":"bar","x":["A"],"y":[1]}\n```\nDone')).toBe('Numbers:\n \nDone');
+    expect(readableText('```js\nconst needle = 1;\n```')).toContain('const needle = 1;');
+    expect(readableText('2 * 3 * 4 and snake_case_name')).toBe('2 * 3 * 4 and snake_case_name');
+  });
+
+  it('visar utdraget utan ** när svaret innehöll fetstil', () => {
+    const p = { ...project, messages: [{ text: 'Here is the plan: 1. **Hero** with the name.' }] };
+    const found = searchWorkspace(searchIndex([p]), 'hero');
+    expect(found[0].snippet).toContain('1. Hero with the name.');
+    expect(found[0].snippet).not.toContain('**');
+  });
+
+  it('markerar de sökta orden oavsett skiftläge, längsta ordet först', () => {
+    expect(markWords('Build a small landing page for my Bakery.', 'bakery page')).toEqual([
+      { text: 'Build a small landing ', hit: false }, { text: 'page', hit: true }, { text: ' for my ', hit: false }, { text: 'Bakery', hit: true }, { text: '.', hit: false },
+    ]);
+    expect(markWords('Kanelbullar och kanel', 'kanel kanelbullar').filter(p => p.hit).map(p => p.text)).toEqual(['Kanelbullar', 'kanel']);
+    expect(markWords('Pris (1+1)', '(1+1)')).toEqual([{ text: 'Pris ', hit: false }, { text: '(1+1)', hit: true }]);
+    expect(markWords('Text', '')).toEqual([{ text: 'Text', hit: false }]);
   });
 });

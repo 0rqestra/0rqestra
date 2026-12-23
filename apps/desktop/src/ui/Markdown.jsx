@@ -1,8 +1,9 @@
 // Draws chat Markdown (markdown.mjs) as React elements, like Claude's chat: readable text, real lists and
 // tables, and code in its own block with a Copy button. Text is only ever text here: no HTML is parsed. The one
 // exception is math, which KaTeX draws (math.mjs): its HTML comes from KaTeX with trust off, never from the model.
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { parseBlocks, parseInline, safeLink, withoutOpenMath } from './markdown.mjs';
+import { highlight } from './highlight.mjs';
 import { GalleryImage } from './ImageGallery.jsx';
 import { mathFallback, renderMath } from './math.mjs';
 import { isVisualLang } from './visuals.mjs';
@@ -78,6 +79,12 @@ function Inline({ parts }) {
   });
 }
 
+// Code in its colors (highlight.mjs). Each token is text in a span; added and removed lines of a diff span the block.
+function Code({ text, lang }) {
+  const tokens = useMemo(() => highlight(text, lang), [text, lang]);
+  return tokens.map((tk, i) => tk.t === 'plain' ? <React.Fragment key={i}>{tk.v}</React.Fragment> : <span key={i} className={`hl-${tk.t}`}>{tk.v}</span>);
+}
+
 function CodeBlock({ lang, text, closed }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
@@ -88,9 +95,12 @@ function CodeBlock({ lang, text, closed }) {
   };
   return <div className="md-code">
     <div className="md-code-head"><span>{lang || 'code'}</span>{closed !== false && <button type="button" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>}</div>
-    <pre><code>{text}</code></pre>
+    <pre><code><Code text={text} lang={lang}/></code></pre>
   </div>;
 }
+
+// A table column's alignment: the one the table sets, or right for a column of numbers (markdown.mjs).
+const cellAlign = (b, k) => (b.align?.[k] ? { textAlign: b.align[k] } : undefined);
 
 function Blocks({ blocks }) {
   return blocks.map((b, i) => {
@@ -107,8 +117,8 @@ function Blocks({ blocks }) {
         return <Tag key={i} start={b.ordered && b.start !== 1 ? b.start : undefined}>{b.items.map((item, j) => <li key={j}><Blocks blocks={item} /></li>)}</Tag>;
       }
       case 'table': return <div key={i} className="md-table-wrap"><table>
-        <thead><tr>{b.head.map((c, j) => <th key={j}><Inline parts={c} /></th>)}</tr></thead>
-        <tbody>{b.rows.map((r, j) => <tr key={j}>{r.map((c, k) => <td key={k}><Inline parts={c} /></td>)}</tr>)}</tbody>
+        <thead><tr>{b.head.map((c, j) => <th key={j} style={cellAlign(b, j)} className={b.numeric?.[j] ? 'md-num' : undefined}><Inline parts={c} /></th>)}</tr></thead>
+        <tbody>{b.rows.map((r, j) => <tr key={j}>{r.map((c, k) => <td key={k} style={cellAlign(b, k)} className={b.numeric?.[k] ? 'md-num' : undefined}><Inline parts={c} /></td>)}</tr>)}</tbody>
       </table></div>;
       default: return null;
     }
@@ -116,6 +126,8 @@ function Blocks({ blocks }) {
 }
 
 // streaming: the text is still being written, so math that is not closed yet at its end is held back.
-export function Markdown({ text, streaming = false }) {
-  return <div className="md"><Blocks blocks={parseBlocks(streaming ? withoutOpenMath(text) : text)} /></div>;
-}
+// Drawn again only when its text changes: in a long chat, a new word in one reply no longer parses every other reply.
+export const Markdown = React.memo(function Markdown({ text, streaming = false }) {
+  const blocks = useMemo(() => parseBlocks(streaming ? withoutOpenMath(text) : text), [text, streaming]);
+  return <div className="md"><Blocks blocks={blocks} /></div>;
+});

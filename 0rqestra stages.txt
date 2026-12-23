@@ -688,7 +688,7 @@ Virtual Folder Structure – fas 1
   [x] Återanvänd dokumenterad historisk evidens med jämförbarhetsgränser.
   [x] Kör befintliga deterministiska tester och dokumentera utfallet.
   [x] Dokumentera minimalt fas 2-förslag och acceptanskriterier.
-  [ ] Verifiera länkskydd i en miljö som tillåter testfixturerna (fyra EPERM).
+  [x] Verifiera länkskydd i en miljö som tillåter testfixturerna (fyra EPERM). (22 dec: verifierat på main a5aefda i Linux, där symlänkar skapas: de fyra länktesterna i history, team och products passerade, och de riktade sviterna gav 184/184. Gäller main, inte acde333. Windows utan utvecklarläge är fortfarande otestat.)
   [ ] Godkänn fas 2 innan implementation påbörjas.
   Evidens: docs/virtual-folder-fas1-architecture-audit.md
 
@@ -708,7 +708,7 @@ Virtual Folder Structure – fas 1.1
   [x] Historiska mätningar, mätluckor och förslag för tillfällig instrumentering dokumenterade.
   [x] Riktade Windows-tester: 153 passerade, fyra EPERM. 25 tidigare överhoppade förklarade.
   [x] Lokal Live Sync och driftens hälsoroute kontrollerade; tvåkontoprotokoll dokumenterat.
-  [ ] Verifiera länkfixturer i kompatibel miljö.
+  [x] Verifiera länkfixturer i kompatibel miljö. (22 dec: verifierat på main a5aefda i Linux, där symlänkar skapas: de fyra länktesterna i history, team och products passerade, och de riktade sviterna gav 184/184. Gäller main, inte acde333. Windows utan utvecklarläge är fortfarande otestat.)
   [ ] Godkänn eventuell testinstrumentering och kör jämförbar baslinje före mätpåverkande ändringar.
   [ ] Verifiera två konton i samma delade Dev-projekt före delad exponering.
   [ ] Godkänn målrevision och lokal skrivskyddad fas 2; delade resurser är No-Go.
@@ -730,7 +730,7 @@ Virtual Folder Structure – fas 2
   [x] Återanvänd WorkspaceResolver, AccessService, planbehörighet och SHA-256-version.
   [x] Återkör A/B med samma verifiering; byteidentiska prompts, 15/51 filläsningar.
   [x] Sex resolverprov inklusive filbyte, scope, Windows-junction och hard link.
-  [ ] Verifiera kvarvarande symlänkassertions och macOS före produktionsgodkännande.
+  [x] Verifiera kvarvarande symlänkassertions och macOS före produktionsgodkännande. (22 dec: verifierat på main ed263ba i CI-körning 51159724254. På windows-latest, där GitHubs maskin kör som administratör och kan skapa länkar, och på macos-latest gick history, team, products, library, virtual-resources, workspace-sync, access, sandbox, tool-engine och broker igenom utan överhoppade länktester. Gäller main, inte acde333. En Windowsdator utan administratör eller utvecklarläge är inte provad.)
   [ ] Säkra verklig modellbaslinje före senare optimeringar.
   [ ] Verifiera tvåkontosynlighet före delad exponering.
   [ ] Invänta godkännande för fas 3.
@@ -742,7 +742,7 @@ Virtual Folder Structure – fas 2 slutverifiering
   [x] Kör full typecheck och lint. Riktade Manager-, Reviewer- och resursprov: 59/59.
   [x] Bekräfta byteidentiska prompts och oförändrade skriptade anrop för båda fixturerna.
   [x] Dokumentera återanvändbara byggstenar och rekommenderad första omfattning för fas 3.
-  [ ] Verifiera kvarvarande symlänkassertions och macOS/Windows innan produktionsgodkännande.
+  [x] Verifiera kvarvarande symlänkassertions och macOS/Windows innan produktionsgodkännande. (22 dec: verifierat på main ed263ba i CI-körning 51159724254. På windows-latest, där GitHubs maskin kör som administratör och kan skapa länkar, och på macos-latest gick history, team, products, library, virtual-resources, workspace-sync, access, sandbox, tool-engine och broker igenom utan överhoppade länktester. Gäller main, inte acde333. En Windowsdator utan administratör eller utvecklarläge är inte provad.)
   [ ] Invänta godkännande innan fas 3.
 
 Virtual Folder Structure – fas 3
@@ -783,7 +783,7 @@ Virtual Folder Structure – riktad förbättring av fas 4 och 5
   [x] Återkör fixturerna med 14/48 läsningar, 11/41 omläsningar, 3 979/19 864 prompttecken och 1/1 respektive 3/3 verifieringar.
   [x] Verifiera discovery på 200 desktop-main-filer. Fas 5-demon gick från 10 till 9 skriptade anrop och från 4 till 3 kontextförfrågningar.
   [x] Kör typkontroll och lint samt verifiera 154 riktade testfall.
-  [ ] Verifiera återstående länkassertions. Ett riktat Windows-fall blockerades av EPERM och räknas inte som godkänt.
+  [x] Verifiera återstående länkassertions. Ett riktat Windows-fall blockerades av EPERM och räknas inte som godkänt. (22 dec: verifierat på main ed263ba i CI-körning 51159724254. På windows-latest, där GitHubs maskin kör som administratör och kan skapa länkar, och på macos-latest gick history, team, products, library, virtual-resources, workspace-sync, access, sandbox, tool-engine och broker igenom utan överhoppade länktester. Gäller main, inte acde333. En Windowsdator utan administratör eller utvecklarläge är inte provad.)
   [ ] Verifiera leverantörsbunden MCP med Codex och Claude samt Supabase med en agent- och projektavgränsad OAuth-anslutning.
   [ ] Verifiera tvåkontosynlighet före delad exponering och mät faktiska modelltoken inom befintliga abonnemang.
   [ ] Invänta godkännande innan fas 6.

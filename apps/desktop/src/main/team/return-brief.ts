@@ -31,8 +31,8 @@ export interface ReturnBrief {
 
 // "computer" reads a file or lists a folder the user granted on this computer; "check" runs a command
 // the user approved; "search" searches the granted folders read-only. All are checked against the agent's
-// permission at the moment of use.
-export type NeedKind = "file" | "finding" | "decision" | "question" | "computer" | "check" | "search";
+// permission at the moment of use. "web" asks Orqestra to search the web, when the person allowed it for the project.
+export type NeedKind = "file" | "finding" | "decision" | "question" | "computer" | "check" | "search" | "web";
 
 export interface ContextNeed {
   kind: NeedKind;
@@ -149,7 +149,7 @@ export function parseNeeds(text: string): ContextNeed[] {
   // Up to 6 per answer (a search and a few line ranges), still within the task's request rounds.
   return list.slice(0, 6).map((v: unknown) => {
     const n = (v ?? {}) as Record<string, unknown>;
-    const kind = (["file", "finding", "decision", "question", "computer", "check", "search"] as const).find((k) => k === n.kind) ?? "question";
+    const kind = (["file", "finding", "decision", "question", "computer", "check", "search", "web"] as const).find((k) => k === n.kind) ?? "question";
     const options = Array.isArray(n.options) ? n.options.map((o) => oneLine(o, 120)).filter(Boolean).slice(0, 4) : [];
     return { kind, ref: oneLine(n.ref, 300), task: typeof n.task === "string" && TASK_ID.test(n.task) ? n.task : null, why: oneLine(n.why, 300), ...(options.length ? { options } : {}) };
   }).filter((n) => n.ref);

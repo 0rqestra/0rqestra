@@ -38,7 +38,7 @@ const TEAMS = { t1: "20000000-0000-4000-8000-000000000001", t2: "20000000-0000-4
 
 // The migrations in the order a database got them. "commercial": Commercial got the traffic guard
 // (20261217100000) right after 20261208220000, before the six migrations that are still waiting for approval
-// (docs/driftsattning-logg.md). Anything else: filename order, as a new database gets them.
+// (0rqestra-ops/docs/driftsattning-logg.md). Anything else: filename order, as a new database gets them.
 export function migrationOrder(order) {
   const files = fs.readdirSync(path.join(root, "supabase/migrations")).filter((f) => f.endsWith(".sql")).sort();
   if (order !== "commercial") return files;
@@ -47,8 +47,8 @@ export function migrationOrder(order) {
 }
 
 // Creates the database, the Supabase stand-in, every migration in order, and two teams.
-export async function createDatabase(db, beforeMigration) {
-  const psql = psqlRunner(db);
+export async function createDatabase(db, beforeMigration, runner = psqlRunner) {
+  const psql = runner(db);
   await psql(`drop database if exists ${db}`, "postgres");
   await psql(`create database ${db}`, "postgres");
   await psql(fs.readFileSync(path.join(here, "stub.sql"), "utf8"));
@@ -85,12 +85,16 @@ const literal = (v) => {
 };
 
 // The app's rpc(fn, args) for one signed-in user, as PostgREST would run it: role authenticated, the
-// user's id as auth.uid(), one transaction per call. Errors come back as the database message.
-export function rpcAs(psql, user) {
+// user's id as auth.uid(), one transaction per call. Errors come back as the database message. aal ("aal1" or
+// "aal2") puts the session's assurance level in the token's claims, as Supabase does: the admin_* functions need
+// "aal2" (20261218120000_admin_aal2.sql).
+export function rpcAs(psql, user, aal) {
+  if (aal !== undefined && !/^aal[12]$/.test(aal)) throw new Error("bad aal");
+  const claims = aal ? ` select set_config('request.jwt.claims', '${JSON.stringify({ sub: user, role: "authenticated", aal })}', true);` : "";
   return async (fn, args) => {
     if (!/^[a-z_]+$/.test(fn)) throw new Error("bad function");
     const named = Object.entries(args).map(([k, v]) => `${k} => ${literal(v)}`).join(", ");
-    const out = await psql(`begin; set local role authenticated; select set_config('request.jwt.claim.sub', '${user}', true); select (public.${fn}(${named}))::text; commit;`);
+    const out = await psql(`begin; set local role authenticated; select set_config('request.jwt.claim.sub', '${user}', true);${claims} select (public.${fn}(${named}))::text; commit;`);
     return JSON.parse(out.split(/\r?\n/).filter(Boolean).pop());
   };
 }

@@ -16,7 +16,7 @@ on:
       function:
         description: Which function
         type: choice
-        options: [ai-gateway, billing, cloud-preview, hosting-open]
+        options: [ai-gateway, billing, cloud-preview, hosting-open, guest-chat]
 
 permissions:
   contents: read
@@ -66,6 +66,8 @@ jobs:
           case "$FN" in
             # Stripe calls the webhook without a Supabase sign-in; checkout and portal check the sign-in in code.
             billing) extra=(--no-verify-jwt) ;;
+            # Guests on orqestra.se have no sign-in; the function is off until GUEST_CHAT_ENABLED=true (docs/gastlage-forslag.md).
+            guest-chat) extra=(--no-verify-jwt) ;;
             ai-gateway|cloud-preview|hosting-open) extra=() ;;
             *) echo "::error::unknown function"; exit 1 ;;
           esac
