@@ -138,6 +138,7 @@ describe.skipIf(!enabled)("who may open a hosted project, in PostgreSQL", () => 
     const sql = (f: string) => fs.readFileSync(path.resolve(f), "utf8");
     // The ticket function of 20261222100000 reads the request table, so it goes first and comes back last.
     // The logs and the secrets hang on the hosted projects too, and come off first.
+    await db.psql(sql("supabase/deploy/rollback-20261222150000_hosting_worker_heartbeat.sql"));
     await db.psql(sql("supabase/deploy/rollback-20261222140000_hosting_workspace_managed.sql"));
     await db.psql(sql("supabase/deploy/rollback-20261222130000_hosting_logs.sql"));
     await db.psql(sql("supabase/deploy/rollback-20261222120000_hosting_secrets.sql"));
@@ -158,6 +159,7 @@ describe.skipIf(!enabled)("who may open a hosted project, in PostgreSQL", () => 
     await db.psql(sql("supabase/migrations/20261222120000_hosting_secrets.sql"));
     await db.psql(sql("supabase/migrations/20261222130000_hosting_logs.sql"));
     await db.psql(sql("supabase/migrations/20261222140000_hosting_workspace_managed.sql"));
+    await db.psql(sql("supabase/migrations/20261222150000_hosting_worker_heartbeat.sql"));
     await asUser(A, "select public.hosting_set_access('padel', 'private')");
     expect(await check(A)).toMatchObject({ allow: true, reason: "owner" });
   });
