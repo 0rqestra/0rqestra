@@ -185,6 +185,13 @@ describe("the Dev worker's own Caddy (Caddyfile.hosting-dev.example, orqestra-ca
   const devEnv = fs.readFileSync(path.join(deploy, "worker-dev.env.example"), "utf8");
   const hasCaddy = spawnSync("caddy", ["version"], { encoding: "utf8" }).status === 0;
 
+  it("reaches out to the Live server that Orqestra Dev uses, so that a project's members see it inside the app and nobody needs an address", () => {
+    const live = (JSON.parse(fs.readFileSync(path.resolve(deploy, "../../desktop/teams-config.json"), "utf8")) as { liveUrl: string }).liveUrl;
+    expect(devEnv).toMatch(new RegExp(`^ORQ_HOSTING_RELAY=${live.replaceAll(".", "\\.")}/v1/hosting$`, "m"));
+    // The Commercial worker is not told about it.
+    expect(fs.readFileSync(path.join(deploy, "worker.env.example"), "utf8")).not.toContain("ORQ_HOSTING_RELAY");
+  });
+
   it("listens on the loopback only, asks for no certificate, has no admin port, and names no host: it opens nothing to the internet", () => {
     expect(caddyfile).toMatch(/^\s*admin off$/m);
     expect(caddyfile).toMatch(/^\s*auto_https off$/m);

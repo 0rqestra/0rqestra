@@ -204,4 +204,12 @@ describe("files of a shared project, from its workspace", () => {
     expect(await message(mk({ maxFileBytes: 4000 }).pull(ANN, "p", folder(), request()))).toMatch(/larger than/);
     expect(reads).toBe(0);
   });
+
+  it("says how the files get there when a project has none yet", async () => {
+    const { base, tickets } = await realServer({});
+    const said = await message(sourceFor(base, tickets).pull(ANN, "p", folder(), request()));
+    expect(said).toMatch(/no saved files yet.*Review changes.*Apply selected changes/);
+    // The window shows at most this much of it (hosting-ui.mjs).
+    expect(said.length).toBeLessThanOrEqual(240);
+  });
 });

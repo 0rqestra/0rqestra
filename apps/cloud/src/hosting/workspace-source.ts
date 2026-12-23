@@ -203,7 +203,7 @@ export class WorkspaceHostingSource implements HostingSource {
       if (parts.some((part) => NOT_COPIED.has(part)) || SECRET.some((r) => r.test(parts[parts.length - 1] ?? ""))) continue;
       wanted.push({ rel, sha256: sha, size });
     }
-    if (wanted.length === 0) throw new HostingError("The project has no files in the workspace yet.");
+    if (wanted.length === 0) throw new HostingError("The project has no saved files yet. When the agents are done, choose Review changes on their run and Apply selected changes, and deploy again.");
     if (wanted.length > maxFiles) throw new HostingError(`The project has more than ${maxFiles} files, which is too many to host.`);
     let total = 0;
     for (const f of wanted) {

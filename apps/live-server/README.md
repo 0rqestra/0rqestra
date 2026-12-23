@@ -176,7 +176,8 @@ TCP proxy that simulates a network outage), `src/live-work.e2e.test.mjs` (phase 
 publisher and store, wired as in the app, exchanging agent status, activity and checklist changes,
 with an outage, an outsider and a removed member), `src/protocol.test.ts`, `src/environments.test.ts`
 (dev and commercial servers side by side: configuration checks, and accounts of one refused by the other),
-`src/hosting-relay.test.ts` (the relay for hosted projects)
+`src/hosting-relay.test.ts` (the relay alone), `src/hosting.e2e.test.mjs` (a hosted project seen by two members and refused to
+an outsider: the app's tunnel, this server and the worker's real gateway)
 and `src/deploy-tools.test.ts` (the droplet's deploy tool in a sandbox, Linux only).
 
 ## Roadmap and status

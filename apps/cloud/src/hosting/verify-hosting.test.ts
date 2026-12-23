@@ -19,6 +19,7 @@ const STUBS: Record<string, string> = {
   ufw: 'echo "${STUB_UFW-443/tcp ALLOW 173.245.48.0/20}"',
   systemctl: 'case "$1" in cat) echo "ExecStart=/usr/local/bin/node $STUB_DEVBASE/current/worker.cjs"; echo "EnvironmentFile=$STUB_ENV" ;; is-active) if [ -n "$STUB_ACTIVE" ]; then echo active; exit 0; fi; echo inactive; exit 3 ;; esac',
   iptables: 'exit 0',
+  journalctl: 'case "$*" in *orqestra-worker-dev*) printf "%s\\n" "${STUB_JOURNAL-hosting relay: not reached (lost); trying again\nhosting relay: connected; members reach their projects through it}" ;; esac',
   docker: `
 case "$1" in
   ps) echo "\${STUB_PS-abc123}" ;;
@@ -129,6 +130,25 @@ describe.skipIf(process.platform === "win32")("the hosting check for a worker ma
     ["a project is on the app's own domain", {}, "hosted projects are never on the app's own domain", GOOD_ENV.replace("orqestra-sites.se", "x.orqestra.se")],
     ["no domain is set", {}, "a domain or an address is set", GOOD_ENV.replace("ORQ_HOSTING_DOMAIN=orqestra-sites.se\n", "")],
   ];
+
+  it("checks the way in for a project's members, where projects are seen inside the app", () => {
+    const relay = `${GOOD_ENV}ORQ_HOSTING_RELAY=wss://live.example.test/v1/hosting\n`;
+    const good = run({}, relay, GOOD_CADDY, ["--after-start"]);
+    expect(good.fails.filter((f) => /member/.test(f))).toEqual([]);
+    expect(good.out).toContain("PASS  the worker is connected to the Live server, so members reach their projects");
+    // The last word counts: it was connected, and is not any more.
+    const lost = run({ STUB_JOURNAL: "hosting relay: connected; members reach their projects through it\nhosting relay: not reached (lost); trying again" }, relay, GOOD_CADDY, ["--after-start"]);
+    expect(lost.fails).toContain("the worker is connected to the Live server, so members reach their projects");
+    expect(run({ STUB_JOURNAL: "" }, relay, GOOD_CADDY, ["--after-start"]).fails).toContain("the worker is connected to the Live server, so members reach their projects");
+    // Before the start there is nothing to be connected.
+    expect(run({}, relay, GOOD_CADDY, ["--before-start"]).out).not.toContain("connected to the Live server");
+    for (const bad of ["ws://live.example.test/v1/hosting", "wss://live.example.test/v1/live", "https://live.example.test/v1/hosting", "wss://live.example.test/v1/hosting?x=1"]) {
+      expect(run({}, `${GOOD_ENV}ORQ_HOSTING_RELAY=${bad}\n`).fails, bad).toContain("members reach their projects through a Live server, over TLS (ORQ_HOSTING_RELAY)");
+    }
+    // Without the setting, projects are reached by their address, as before.
+    expect(run({}, GOOD_ENV, GOOD_CADDY, ["--after-start"]).out).not.toContain("connected to the Live server");
+  });
+
   for (const [what, stub, failing, env, caddy] of cases) {
     it(`fails, and only for that, when ${what}`, () => {
       const r = run(stub, env ?? GOOD_ENV, caddy ?? GOOD_CADDY);

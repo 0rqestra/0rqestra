@@ -210,10 +210,17 @@ export class HostingService {
   // One name per owner and project, valid for the controller, and never the same for two owners or two projects: the hash is of both, because the
   // readable part is cut short (the hosted parts of one shared project begin alike). A project this worker already knows keeps the name it has.
   keyOf(owner: string, project: string): string {
-    for (const [k, w] of this.keys) if (w.owner === owner && w.project === project) return k;
+    const known = this.knownKey(owner, project);
+    if (known) return known;
     const key = `${project.slice(0, 40)}_${createHash("sha256").update(`${owner}/${project}`).digest("hex").slice(0, 12)}`;
     this.keys.set(key, { owner, project });
     return key;
+  }
+
+  // The name of a project this worker already knows, or null (nothing is made up for one that someone only asks about).
+  knownKey(owner: string, project: string): string | null {
+    for (const [k, w] of this.keys) if (w.owner === owner && w.project === project) return k;
+    return null;
   }
 
   // Every project this worker knows (for the route table).
