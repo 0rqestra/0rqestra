@@ -1749,6 +1749,11 @@ export const wantsTeam = (text) => wantsDocument(text) || TEAM_WORDS.test(String
 const NOTICE = /^(wait|connect|choose|pick|add|open|sign in|try|stop|could not|couldn't|cannot|can't|no |not |too |nothing|only|first)|nothing was|did not|didn't|not available|failed|error|is busy|is already|no longer|first[.,]/i;
 export const isNotice = (text) => NOTICE.test(String(text || '').trim());
 
+// How long a toast stays: a notice (something to do, or that did not happen) gets longer to be read than a
+// confirmation. It fades out over the last TOAST_FADE_MS, and stays while the pointer is on it (App.jsx).
+export const TOAST_FADE_MS = 200;
+export const toastMs = (text) => (isNotice(text) ? 7000 : 4500);
+
 // The agents of a run that are working right now (writing, waiting for context or in review), and on how many AIs:
 // the run card says when several AIs work at the same time.
 const ACTIVE_NOW = new Set(['working', 'waiting_context', 'reviewing']);

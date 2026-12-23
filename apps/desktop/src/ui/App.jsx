@@ -22,7 +22,7 @@ import {ChatAura} from './ChatAura.jsx';
 import {ProjectTree} from './ProjectTree.jsx';
 import {addressed,chatAddress,peopleFor,taskTitle} from './project-tree.mjs';
 import {
-parsePlan,keepRequirements,resolveDependencies,startChain,CHAIN_MICROS,requirementsFor,outstandingRequirements,autoRecovery,chainFor,withLead,isAutoManager,teamTools,readTarget,saveTarget,effectiveTarget,historyFor,newAssistant,applyChatEvent,settleInterrupted,parsePlanRequest,plannerOf,replanMessage,planningUsage,parseRemember,addMemory,directPlanFor,undoableRunId,placeProducts,mergeProducts,readProblem,addProblem,problemsFor,fixMessage,editMessage,isRealAgent,autoTeam,mixTeam,usesOneTool,onlyManager,starterTeam,teamNeedsSetup,teamForPlan,productProgress,readyProviders,runProblem,agentFieldsToSave,teamMembers,managerSkillRefs,teamAgents,planAssignments,newTeamRun,applyTeamEvent,nodeStates,agentTarget,nodeFieldsFor,agentBadge,TEST_PROMPT,isTerminal,greeting,teamRunText, wantsTeam, requestedAccess, isNotice, teamChangeText, nodeActivity, hasAgentTeam, coordinationFor, splitForCoordination, busyAgents, pendingDecisions, markDecisionsAsked, decisionMessage, autoDecisionAllowed, withQuestionCards, CAPABILITIES, CAPABILITY_LABEL, PERMISSIONS, PERMISSION_LABEL, roleCapabilities, rolePermissions}
+parsePlan,keepRequirements,resolveDependencies,startChain,CHAIN_MICROS,requirementsFor,outstandingRequirements,autoRecovery,chainFor,withLead,isAutoManager,teamTools,readTarget,saveTarget,effectiveTarget,historyFor,newAssistant,applyChatEvent,settleInterrupted,parsePlanRequest,plannerOf,replanMessage,planningUsage,parseRemember,addMemory,directPlanFor,undoableRunId,placeProducts,mergeProducts,readProblem,addProblem,problemsFor,fixMessage,editMessage,isRealAgent,autoTeam,mixTeam,usesOneTool,onlyManager,starterTeam,teamNeedsSetup,teamForPlan,productProgress,readyProviders,runProblem,agentFieldsToSave,teamMembers,managerSkillRefs,teamAgents,planAssignments,newTeamRun,applyTeamEvent,nodeStates,agentTarget,nodeFieldsFor,agentBadge,TEST_PROMPT,isTerminal,greeting,teamRunText, wantsTeam, requestedAccess, isNotice,toastMs,TOAST_FADE_MS, teamChangeText, nodeActivity, hasAgentTeam, coordinationFor, splitForCoordination, busyAgents, pendingDecisions, markDecisionsAsked, decisionMessage, autoDecisionAllowed, withQuestionCards, CAPABILITIES, CAPABILITY_LABEL, PERMISSIONS, PERMISSION_LABEL, roleCapabilities, rolePermissions}
  from './live-chat.mjs';
 import {AgentRunsOn,TryAgent} from './AgentRuntime.jsx';
 import {PlanCard,TeamRunCard,PlannerCard} from './TeamRun.jsx';
@@ -243,7 +243,7 @@ function App() {
   const [retrying,setRetrying]=useState(null);
   const [agentLibrary,setAgentLibrary]=useState(()=>{try{return readLibrary(localStorage);}catch{return [];}});
   useEffect(()=>{try{localStorage.setItem(AGENT_LIBRARY_KEY,JSON.stringify(agentLibrary));}catch{/* kept for this session */}},[agentLibrary]);
-  const [toast,setToast]=useState('');
+  const [toast,setToast]=useState('');const [toastHeld,setToastHeld]=useState(false);const [toastLeaving,setToastLeaving]=useState(false);
   const updates=useUpdates();
   // The message box's text (ComposerBox): setInput takes a value or a function of the current text, as useState did.
   const inputText=useRef('');
@@ -659,7 +659,8 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   const [saveNoticeHidden,setSaveNoticeHidden]=useState(false);
   const [unreadableNotice,setUnreadableNotice]=useState(()=>unreadableKeptAs);
   useEffect(()=>{if(saved)setSaveNoticeHidden(false);},[saved]);
-  useEffect(()=>{if(!toast)return;const timer=setTimeout(()=>setToast(''),4500);return()=>clearTimeout(timer);},[toast]);
+  /* A toast stays while the pointer is on it, fades out before it goes, and gives a notice (something to do, or that did not happen) longer to be read. */
+  useEffect(()=>{setToastLeaving(false);if(!toast||toastHeld)return;const ms=toastMs(toast);const leave=setTimeout(()=>setToastLeaving(true),ms-TOAST_FADE_MS);const timer=setTimeout(()=>setToast(''),ms);return()=>{clearTimeout(leave);clearTimeout(timer);};},[toast,toastHeld]);
   // The chat follows a reply as it is written only while you are at the bottom; scrolled up, it stays put
   // and "Jump to latest" brings you back. Sending a message always goes to the bottom.
   const chatScroll=useRef(null);const stick=useRef(true);const [atBottom,setAtBottom]=useState(true);
@@ -1231,7 +1232,7 @@ teamsView?.userId||'signed-out'} view={teamsView} onView={setTeamsView} projects
     {!saved&&!saveNoticeHidden&&<div className="save-alert" role="alert"><span><strong>Your latest changes are not saved.</strong> {saveBlocked?'Your earlier projects could not be read or copied, so Orqestra will not save over them. Restart the app; if this stays, free up disk space.':'Storage on this computer is full. Changes are kept until you close Orqestra; remove old chats or large images and they are saved again.'}</span><button type="button" aria-label="Hide this notice" onClick={()=>setSaveNoticeHidden(true)}><Icon name="close" size={13}/></button></div>}
     {unreadableNotice&&<div className="save-alert" role="alert"><span><strong>Your earlier projects could not be read.</strong> A copy was kept on this computer ({unreadableNotice}) and a fresh workspace was started.</span><button type="button" aria-label="Hide this notice" onClick={()=>setUnreadableNotice(null)}><Icon name="close" size={13}/></button></div>}
     {teamsView?.status&&<ProjectJoin view={teamsView} onView={setTeamsView} onSignIn={()=>setGateOpen(true)} notify={setToast} Icon={Icon}/>}
-    {toast&&<div className={`toast ${isNotice(toast)?'toast-notice':''}`} role="status"><Icon name={isNotice(toast)?'info':'check'} size={15}/>{toast}<button aria-label="Dismiss notification" onClick={()=>setToast('')}><Icon name="close" size={13}/></button></div>}
+    {toast&&<div key={toast} className={`toast ${isNotice(toast)?'toast-notice':''} ${toastLeaving?'is-leaving':''}`} role="status" onMouseEnter={()=>setToastHeld(true)} onMouseLeave={()=>setToastHeld(false)}><Icon name={isNotice(toast)?'info':'check'} size={15}/>{toast}<button aria-label="Dismiss notification" onClick={()=>setToast('')}><Icon name="close" size={13}/></button></div>}
   <ConfirmHost/></div></AvatarsContext.Provider></WorkMotion.Provider></ImageGalleryProvider>;
 }
 
