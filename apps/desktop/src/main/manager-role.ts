@@ -65,11 +65,11 @@ export function directSpecialists(team: TeamMember[], ready: (tool: ToolId) => b
 }
 
 // What of the Manager's reply is shown with a team: fenced code blocks and file markup are left out, so the chat can
-// never carry code the Manager wrote. Visual blocks (a chart, graph, 3D surface, figure or diagram) stay: they are data
+// never carry code the Manager wrote. Visual blocks (a chart, graph, 3D surface, figure, diagram or key numbers) stay: they are data
 // the window draws itself (ui/visuals.mjs VISUAL_LANGS), never run, and the Manager is asked to write them
 // (visual-format.ts). A streaming filter (deltas) and the same rule for the finished text.
 export const CODE_LEFT_OUT = "\n[Code left out: with an agent team the Manager does not write code. Ask for it, and the Manager hands it to the team.]\n";
-export const VISUAL_BLOCKS: ReadonlySet<string> = new Set(["plot", "plot3d", "chart", "figure", "mermaid"]);
+export const VISUAL_BLOCKS: ReadonlySet<string> = new Set(["plot", "plot3d", "chart", "figure", "mermaid", "stats"]);
 const visualFence = (info: string) => VISUAL_BLOCKS.has(info.trim().split(/\s+/)[0]!.toLowerCase());
 
 export function withoutSpecialistOutput(text: string): string {

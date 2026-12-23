@@ -153,7 +153,7 @@ function Blocks({ blocks, fresh = Infinity, live = false }) {
     switch (b.type) {
       case 'heading': { const Tag = `h${Math.min(b.level + 1, 6)}`; return <Tag key={i} className={cls(`md-h md-h${b.level}`)}><Inline parts={b.inline} /></Tag>; }
       case 'paragraph': return <p key={i} className={cls()}><Inline parts={b.inline} /></p>;
-      case 'code': return isVisualLang(b.lang) ? <VisualBlock key={i} lang={b.lang} text={b.text} closed={b.closed}/> : <CodeBlock key={i} {...b} />;
+      case 'code': return isVisualLang(b.lang) ? <VisualBlock key={i} lang={b.lang} text={b.text} closed={b.closed} live={live}/> : <CodeBlock key={i} {...b} />;
       case 'math': return <MathView key={i} src={b.text} display block open={Boolean(b.open)} />;
       case 'rule': return <hr key={i} className={cls()} />;
       case 'figure': return <Picture key={i} alt={b.alt} src={b.src} figure />;

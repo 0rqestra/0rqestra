@@ -161,6 +161,7 @@ describe("code the Manager writes anyway is never shown", () => {
     const cleaned = withoutSpecialistOutput(reply);
     expect(cleaned).toContain('```chart\n{"type":"line"');
     expect(cleaned).toContain('```plot3d\n{"z":"sin(x)*cos(y)"}\n```');
+    expect(withoutSpecialistOutput("Läget:\n```stats\nTester | 3 422 | +9 | good\n```\nKlart")).toContain("```stats\nTester | 3 422 | +9 | good\n```");
     expect(cleaned).not.toContain("secret");
     const f = new CoordinatorFilter();
     const deltas = ["Graf:\n``", "`ch", "art\n{\"type\":\"line\"", ",\"x\":[1,2]}\n`", "``\nKod:\n```", "js\nconst sec", "ret = 1;\n```\nSlut"];

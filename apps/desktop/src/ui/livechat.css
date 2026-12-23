@@ -1626,3 +1626,25 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .md .md-task-text{flex:1;min-width:0}
 .md .md-task-text>:last-child,.message-live .md .md-task-text>:last-child{margin-bottom:0}
 .md .md-task.is-done>.md-task-text{color:var(--shell-muted)}
+
+/* Key numbers in a reply (Visual.jsx): large values in a row of tiles, as on a dashboard. A change that the reply calls
+   better or worse is a green or red pill with an arrow (text and pill keep at least 5:1); any other change is gray. */
+.vis-stats-wrap{container-type:inline-size;margin:.35em 0 1.1em}
+.vis-stats{--cols:1;display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));gap:10px}
+.vis-stats[data-count="2"]{--cols:2}
+.vis-stats[data-count="3"],.vis-stats[data-count="5"],.vis-stats[data-count="6"]{--cols:3}
+.vis-stats[data-count="4"]{--cols:4}
+@container (max-width:589px){.vis-stats[data-count="4"]{--cols:2}}
+@container (max-width:439px){.vis-stats[data-count="3"]{--cols:1}.vis-stats[data-count="5"],.vis-stats[data-count="6"]{--cols:2}}
+@container (max-width:289px){.vis-stats[data-count]{--cols:1}}
+.vis-stat{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;padding:12px 15px 13px;border:1px solid var(--shell-line);border-radius:14px;background:var(--shell-card)}
+.vis-stat-label{max-width:100%;font-size:12.5px;line-height:1.35;color:var(--shell-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vis-stat-value{max-width:100%;font-size:1.75em;font-weight:650;line-height:1.15;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:var(--shell-text);overflow-wrap:anywhere}
+.vis-stat-change{display:inline-flex;align-items:center;gap:3px;margin-top:3px;font-size:12px;font-weight:560;line-height:1.55;font-variant-numeric:tabular-nums;color:var(--shell-muted)}
+.vis-stat-change svg{width:11px;height:11px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.vis-stat-change.is-good,.vis-stat-change.is-bad{padding:1px 8px 1px 6px;border-radius:999px}
+.vis-stat-change.is-good{color:light-dark(#1a7431,#56d364);background:light-dark(#1a743114,#56d3641a)}
+.vis-stat-change.is-bad{color:light-dark(#c51d29,#ffa198);background:light-dark(#c51d2914,#ffa1981a)}
+.vis-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.vis-stat.is-new{animation:md-in .4s cubic-bezier(.2,.8,.2,1) both}
+@media (prefers-reduced-motion:reduce){.vis-stat.is-new{animation:none}}

@@ -2,8 +2,8 @@
 // app's own files only when a reply needs them: Plotly (strict build) for graphs, charts and 3D surfaces, math.js for
 // the formulas, Mermaid for flowcharts and DOMPurify for SVG figures. Figures and diagrams are shown as images, which
 // cannot run scripts or load anything. A block that cannot be drawn says so in one line, never as raw JSON or SVG.
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FIGURE_PURIFY, HOVER_VALUE, SANS, barSpacing, chartColors, enterDelays, limitedMath, needsCompactTicks, parseVisual, samplePlot, sampleSurface, svgImage, visualNoun } from './visuals.mjs';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { FIGURE_PURIFY, HOVER_VALUE, SANS, barSpacing, chartColors, countText, countable, enterDelays, limitedMath, needsCompactTicks, parseVisual, samplePlot, sampleSurface, svgImage, visualNoun } from './visuals.mjs';
 import { decorationMoves } from './work-pulse.mjs';
 
 const LIBS = {
@@ -296,11 +296,52 @@ function MermaidView({ spec }) {
   return <Frame title={null}>{src ? <img className="vis-figure vis-diagram" src={src} alt="Diagram"/> : <VisualPending kind="mermaid"/>}</Frame>;
 }
 
-export function VisualBlock({ lang, text, closed }) {
+// One key number. When it appears while its reply is written (live), the tile fades in and the number counts up from
+// zero in 0.7 s, written the way the value is ("12 400 kr"); otherwise, and with reduced motion, it just shows.
+function Stat({ s, live }) {
+  const value = useRef(null);
+  const born = useRef(live && decorationMoves(document.documentElement.getAttribute('data-motion'), window.matchMedia?.('(prefers-reduced-motion: reduce)').matches));
+  const counting = useRef(born.current);
+  // Before the first paint, so the value never shows whole before it counts; a later value just shows.
+  useLayoutEffect(() => {
+    const el = value.current;
+    const c = counting.current ? countable(s.value) : null;
+    counting.current = false;
+    if (!c) { el.textContent = s.value; return undefined; }
+    el.textContent = countText(c, 0);
+    let frame = 0;
+    const start = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / 700);
+      el.textContent = t < 1 ? countText(c, 1 - (1 - t) ** 3) : s.value;
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => { cancelAnimationFrame(frame); el.textContent = s.value; };
+  }, [s.value]);
+  return <div className={`vis-stat${born.current ? ' is-new' : ''}`} role="listitem">
+    <span className="vis-stat-label">{s.label}</span>
+    <span className="vis-stat-value" ref={value} />
+    {s.change && <span className={`vis-stat-change${s.tone ? ` is-${s.tone}` : ''}`}>
+      {s.trend && <svg viewBox="0 0 12 12" aria-hidden="true"><path d={s.trend === 'up' ? 'M3 8.5 8.5 3M4.2 3h4.3v4.3' : 'M3 3.5 8.5 9M8.5 4.7V9H4.2'}/></svg>}
+      {s.change}{s.tone && <span className="vis-sr">{s.tone === 'good' ? ' (better)' : ' (worse)'}</span>}
+    </span>}
+  </div>;
+}
+
+// Key numbers as a row of tiles with large values, as on a dashboard. A narrow chat takes even rows (2 + 2, never
+// 3 + 1): the columns follow the space and the count (livechat.css).
+function StatsView({ spec, live }) {
+  return <div className="vis-stats-wrap"><div className="vis-stats" data-count={spec.items.length} role="list" aria-label="Key numbers">{spec.items.map((s, i) => <Stat key={i} s={s} live={live}/>)}</div></div>;
+}
+
+export function VisualBlock({ lang, text, closed, live = false }) {
   const kind = String(lang || '').trim().toLowerCase();
-  const parsed = useMemo(() => (closed === false ? null : parseVisual(kind, text)), [kind, text, closed]);
-  if (!parsed) return <VisualPending kind={kind}/>;
+  // Key numbers show line by line while they are written; the other kinds wait for their whole block.
+  const parsed = useMemo(() => (closed === false && kind !== 'stats' ? null : parseVisual(kind, text, closed)), [kind, text, closed]);
+  if (!parsed || (!parsed.ok && closed === false)) return <VisualPending kind={kind}/>;
   if (!parsed.ok) return <Notice lang={kind} title={parsed.title} why={parsed.why}/>;
+  if (kind === 'stats') return <StatsView spec={parsed.spec} live={live}/>;
   if (kind === 'plot') return <PlotView spec={parsed.spec}/>;
   if (kind === 'plot3d') return <SurfaceView spec={parsed.spec}/>;
   if (kind === 'chart') return <ChartView spec={parsed.spec}/>;
