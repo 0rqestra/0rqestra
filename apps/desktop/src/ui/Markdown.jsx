@@ -92,6 +92,9 @@ function CodeBlock({ lang, text, closed }) {
   </div>;
 }
 
+// A table column's alignment: the one the table sets, or right for a column of numbers (markdown.mjs).
+const cellAlign = (b, k) => (b.align?.[k] ? { textAlign: b.align[k] } : undefined);
+
 function Blocks({ blocks }) {
   return blocks.map((b, i) => {
     switch (b.type) {
@@ -107,8 +110,8 @@ function Blocks({ blocks }) {
         return <Tag key={i} start={b.ordered && b.start !== 1 ? b.start : undefined}>{b.items.map((item, j) => <li key={j}><Blocks blocks={item} /></li>)}</Tag>;
       }
       case 'table': return <div key={i} className="md-table-wrap"><table>
-        <thead><tr>{b.head.map((c, j) => <th key={j}><Inline parts={c} /></th>)}</tr></thead>
-        <tbody>{b.rows.map((r, j) => <tr key={j}>{r.map((c, k) => <td key={k}><Inline parts={c} /></td>)}</tr>)}</tbody>
+        <thead><tr>{b.head.map((c, j) => <th key={j} style={cellAlign(b, j)} className={b.numeric?.[j] ? 'md-num' : undefined}><Inline parts={c} /></th>)}</tr></thead>
+        <tbody>{b.rows.map((r, j) => <tr key={j}>{r.map((c, k) => <td key={k} style={cellAlign(b, k)} className={b.numeric?.[k] ? 'md-num' : undefined}><Inline parts={c} /></td>)}</tr>)}</tbody>
       </table></div>;
       default: return null;
     }
