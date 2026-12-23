@@ -1595,3 +1595,27 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 /* The shared mark in the sidebar lights with a green dot while someone else is in the project (teams-ui.mjs). */
 .shared-mark .shared-live{fill:light-dark(#2f9e5f,#5fd08f);stroke:var(--shared-mark-ring,#fff)}
 .shared-mark.is-live{color:light-dark(#6f6f6f,#bdbdbd)}
+
+/* Colored boxes for notes, tips and warnings in replies (Markdown.jsx), close to GitHub's colors. The title keeps at
+   least 4.5:1 against its box on every chat background, in light and dark. */
+.md .md-callout{--md-c:light-dark(#0860ca,#58a6ff);display:flex;gap:10px;align-items:flex-start;margin:.25em 0 1.05em;padding:11px 14px;border-radius:12px;background:color-mix(in srgb,var(--md-c) 7%,transparent);border:1px solid color-mix(in srgb,var(--md-c) 26%,transparent);color:var(--shell-text)}
+.md .md-callout.is-tip{--md-c:light-dark(#1a7431,#3fb950)}
+.md .md-callout.is-important{--md-c:light-dark(#7646d6,#bc8cff)}
+.md .md-callout.is-warning{--md-c:light-dark(#8a5c00,#d29922)}
+.md .md-callout.is-caution{--md-c:light-dark(#c51d29,#ff7b72)}
+/* A document preview is white paper in both themes. */
+.doc-page .md-callout,.doc-page .md-tasks{color-scheme:light}
+.md .md-callout-icon{flex-shrink:0;width:17px;height:17px;margin-top:.28em;fill:none;stroke:var(--md-c);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.md .md-callout-body{flex:1;min-width:0}
+.md .md-callout .md-callout-body>:last-child{margin-bottom:0}
+.md .md-callout .md-callout-title{margin:0 0 .2em;font-weight:600;color:var(--md-c)}
+.md .md-callout.is-labeled .md-callout-body>p:first-child>strong:first-child{color:var(--md-c)}
+/* Tasks ("- [ ]", "- [x]") as real, read-only checkboxes. */
+.md .md-tasks,.message-live .md .md-tasks{list-style:none;padding-left:.15em}
+.md .md-tasks .md-task{display:flex;gap:.6em;align-items:flex-start;padding-left:0}
+.md .md-task>.md-check{appearance:none;flex-shrink:0;display:grid;place-content:center;width:1.05em;height:1.05em;margin:.34em 0 0;border:1.5px solid color-mix(in srgb,var(--shell-text) 34%,transparent);border-radius:.3em;background:var(--shell-card);cursor:default;opacity:1}
+.md .md-task>.md-check:checked{background:var(--orq-accent);border-color:var(--orq-accent)}
+.md .md-task>.md-check:checked::before{content:"";width:.5em;height:.27em;border:2px solid #fff;border-top:0;border-right:0;transform:translateY(-.06em) rotate(-45deg)}
+.md .md-task-text{flex:1;min-width:0}
+.md .md-task-text>:last-child,.message-live .md .md-task-text>:last-child{margin-bottom:0}
+.md .md-task.is-done>.md-task-text{color:var(--shell-muted)}

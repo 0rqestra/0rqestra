@@ -103,3 +103,52 @@ describe('tables in replies', () => {
     expect(src).toContain("<td key={k} style={cellAlign(b, k)} className={b.numeric?.[k] ? 'md-num' : undefined}>");
   });
 });
+
+describe('checklists and colored boxes in replies', () => {
+  it('reads "- [ ]" and "- [x]" as tasks and takes the box off the text', () => {
+    const [list] = parseBlocks('- [x] Hero\n- [ ] Menu\n  with prices\n- plain');
+    expect(list.checks).toEqual([true, false, null]);
+    expect(list.items.map((it) => it[0].inline[0].v)).toEqual(['Hero', 'Menu\nwith prices', 'plain']);
+    expect(parseBlocks('1. [ ] first\n2. [X] second')[0]).toMatchObject({ ordered: true, checks: [false, true] });
+  });
+
+  it('keeps links, empty boxes and lists without tasks as they were', () => {
+    expect(parseBlocks('- [x](https://example.com) link')[0].checks).toBeUndefined();
+    expect(parseBlocks('- [ ]')[0].checks).toBeUndefined();
+    expect(parseBlocks('- a\n- b')[0]).not.toHaveProperty('checks');
+  });
+
+  it("reads GitHub's alerts as colored boxes, with a title when one follows", () => {
+    const [tip, warning] = parseBlocks('> [!TIP]\n> Put the hours in the footer.\n\n> [!warning] Big photos\n> Keep them small.');
+    expect(tip).toMatchObject({ type: 'callout', kind: 'tip', title: null });
+    expect(tip.blocks[0].inline[0].v).toBe('Put the hours in the footer.');
+    expect(warning).toMatchObject({ type: 'callout', kind: 'warning', title: 'Big photos' });
+    expect(types('> [!NOTE]\n> a\n\n> [!IMPORTANT]\n> b\n\n> [!CAUTION]\n> c')).toEqual(['callout', 'callout', 'callout']);
+    expect(types('> [!SOMETHING]\n> text')).toEqual(['quote']);
+    expect(types('> [!TI')).toEqual(['quote']);
+  });
+
+  it('reads a quote that starts with a bold label as a box, in English or Swedish, and keeps the label', () => {
+    const [note, warning] = parseBlocks('> **Note:** prices come from the sheet.\n\n> **Varning:** spara först.');
+    expect(note).toMatchObject({ type: 'callout', kind: 'note', labeled: true });
+    expect(note.blocks[0].inline[0]).toMatchObject({ t: 'bold' });
+    expect(warning.kind).toBe('warning');
+    expect(types('> **Note that** this is a quote.')).toEqual(['quote']);
+    expect(types('> Just a quote.')).toEqual(['quote']);
+  });
+
+  it('finds boxes and tasks inside lists too', () => {
+    const [list] = parseBlocks('- Step one\n  > [!TIP]\n  > Save first.\n- Step two');
+    expect(list.items[0].map((b) => b.type)).toEqual(['paragraph', 'callout']);
+  });
+
+  it('shows tasks as read-only checkboxes and boxes as notes with an icon and a title', () => {
+    const src = readFileSync(new URL('./Markdown.jsx', import.meta.url), 'utf8');
+    expect(src).toContain('<input type="checkbox" className="md-check" checked={done} disabled readOnly />');
+    expect(src).toContain("case 'callout': return <Callout key={i} b={b} />;");
+    expect(src).toContain('role="note"');
+    const css = readFileSync(new URL('./livechat.css', import.meta.url), 'utf8');
+    for (const kind of ['tip', 'important', 'warning', 'caution']) expect(css).toContain(`.md .md-callout.is-${kind}{--md-c:light-dark(`);
+    expect(css).toContain('.doc-page .md-callout,.doc-page .md-tasks{color-scheme:light}');
+  });
+});

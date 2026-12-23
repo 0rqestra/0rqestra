@@ -99,6 +99,36 @@ function CodeBlock({ lang, text, closed }) {
   </div>;
 }
 
+// A colored box for a note, tip or warning (markdown.mjs), with an icon and a title, as on GitHub and in Notion. A quote
+// that starts with a bold label ("**Note:**") keeps the label as its title, in the text.
+const CALLOUT_TITLE = { note: 'Note', tip: 'Tip', important: 'Important', warning: 'Warning', caution: 'Caution' };
+const CALLOUT_ICON = {
+  note: <><circle cx="8" cy="8" r="6.25"/><path d="M8 7.4v3.6M8 5.2v.01"/></>,
+  tip: <><path d="M6.1 12.4h3.8M6.6 14.3h2.8"/><path d="M8 1.8a4.3 4.3 0 0 0-2.6 7.7c.4.3.7.8.7 1.3v.2h3.8v-.2c0-.5.3-1 .7-1.3A4.3 4.3 0 0 0 8 1.8z"/></>,
+  important: <><path d="M2.6 3h10.8v7.6H8.6l-3.1 2.6v-2.6H2.6z"/><path d="M8 5.1v2.6M8 9.2v.01"/></>,
+  warning: <><path d="M8 2.2l6.3 11.1H1.7z"/><path d="M8 6.4v3.2M8 11.4v.01"/></>,
+  caution: <><path d="M5.4 1.7h5.2l3.7 3.7v5.2l-3.7 3.7H5.4l-3.7-3.7V5.4z"/><path d="M8 5v3.6M8 10.9v.01"/></>,
+};
+
+function Callout({ b }) {
+  const title = b.title ? <Inline parts={parseInline(b.title)} /> : CALLOUT_TITLE[b.kind];
+  return <div className={`md-callout is-${b.kind}${b.labeled ? ' is-labeled' : ''}`} role="note" aria-label={(b.title || CALLOUT_TITLE[b.kind]).replace(/[*_`~]/g, '')}>
+    <svg className="md-callout-icon" viewBox="0 0 16 16" aria-hidden="true">{CALLOUT_ICON[b.kind]}</svg>
+    <div className="md-callout-body">
+      {!b.labeled && <p className="md-callout-title">{title}</p>}
+      <Blocks blocks={b.blocks} />
+    </div>
+  </div>;
+}
+
+// A list item with a box: a task from "- [ ]" or "- [x]", shown as a real, read-only checkbox, as on GitHub and ChatGPT.
+function Task({ done, item }) {
+  return <li className={`md-task${done ? ' is-done' : ''}`}>
+    <input type="checkbox" className="md-check" checked={done} disabled readOnly />
+    <div className="md-task-text"><Blocks blocks={item} /></div>
+  </li>;
+}
+
 // A table column's alignment: the one the table sets, or right for a column of numbers (markdown.mjs).
 const cellAlign = (b, k) => (b.align?.[k] ? { textAlign: b.align[k] } : undefined);
 
@@ -112,9 +142,10 @@ function Blocks({ blocks }) {
       case 'rule': return <hr key={i} />;
       case 'figure': return <Picture key={i} alt={b.alt} src={b.src} figure />;
       case 'quote': return <blockquote key={i}><Blocks blocks={b.blocks} /></blockquote>;
+      case 'callout': return <Callout key={i} b={b} />;
       case 'list': {
         const Tag = b.ordered ? 'ol' : 'ul';
-        return <Tag key={i} start={b.ordered && b.start !== 1 ? b.start : undefined}>{b.items.map((item, j) => <li key={j}><Blocks blocks={item} /></li>)}</Tag>;
+        return <Tag key={i} className={b.checks ? 'md-tasks' : undefined} start={b.ordered && b.start !== 1 ? b.start : undefined}>{b.items.map((item, j) => (b.checks?.[j] == null ? <li key={j}><Blocks blocks={item} /></li> : <Task key={j} done={b.checks[j]} item={item} />))}</Tag>;
       }
       case 'table': return <div key={i} className="md-table-wrap"><table>
         <thead><tr>{b.head.map((c, j) => <th key={j} style={cellAlign(b, j)} className={b.numeric?.[j] ? 'md-num' : undefined}><Inline parts={c} /></th>)}</tr></thead>
