@@ -87,3 +87,5 @@
 .saved-agent-note{background:var(--orq-accent-soft);color:var(--orq-accent-soft-text);border-color:var(--orq-accent-line)}
 .saved-agent-note .provider-text-link{color:inherit;text-decoration:underline;font-size:inherit}
 .dialog-footer .save-to-agents{margin-right:auto;display:inline-flex;align-items:center;gap:6px}
+/* A field that cannot be changed right now (Effort for a model without levels) looks off, not like an empty choice. */
+.agents-fields select:disabled,.agents-fields input:disabled{background:var(--shell-hover);color:var(--shell-muted);cursor:not-allowed}

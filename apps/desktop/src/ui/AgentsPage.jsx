@@ -9,7 +9,7 @@ import { SkillPicker } from './Capabilities.jsx';
 import { useHelpToggle } from './HelpToggle.jsx';
 import { agentFieldsToSave, agentTarget, runProblem } from './live-chat.mjs';
 import { agentWarning } from './chat-agents.mjs';
-import { AGENT_ROLES, MAX_INSTRUCTIONS, defaultRun, placements, profileSkillRows, roleChangeImpact, runsOnText, searchProfiles } from './agents-ui.mjs';
+import { AGENT_ROLES, MAX_INSTRUCTIONS, agentEdited, defaultRun, placements, profileSkillRows, roleChangeImpact, runsOnText, searchProfiles } from './agents-ui.mjs';
 
 const errorText = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const ROLE_HINT = {
@@ -76,6 +76,7 @@ function Editor({ profile, profiles, projects, statuses, modelsOff = null, tools
   const used = isNew ? [] : placements(projects, profile.id);
   const projectsUsing = [...new Map(used.map((u) => [u.projectId, u])).values()];
   const toolStatus = tools.find((t) => t.provider === run.provider);
+  const edited = agentEdited(profile, { name, role, instructions, run });
   const nameClash = profiles.some((p) => p.id !== profile.id && p.name.trim().toLowerCase() === name.trim().toLowerCase());
   const act = async (fn) => { setBusy(true); try { return await fn(); } catch (e) { notify?.(errorText(e)); return undefined; } finally { setBusy(false); } };
 
@@ -122,7 +123,7 @@ function Editor({ profile, profiles, projects, statuses, modelsOff = null, tools
       </>}
     </div>}
     <div className="agents-actions">
-      <button type="submit" className="agents-primary" disabled={busy || !name.trim()}>{isNew ? 'Save agent' : 'Save changes'}</button>
+      <button type="submit" className="agents-primary" disabled={busy || !name.trim() || !edited}>{isNew ? 'Save agent' : 'Save changes'}</button>
       {!isNew && <button type="button" className="agents-secondary" disabled={busy} onClick={() => act(async () => { const copy = await api.duplicate(profile.id); onDuplicated(copy); notify?.(`${copy.name} is a separate copy with the same settings and skills.`); })}><Icon name="copy" size={14}/> Duplicate</button>}
       {!isNew && !confirmDelete && <button type="button" className="agents-link agents-danger" onClick={() => setConfirmDelete(true)}>Delete</button>}
     </div>
