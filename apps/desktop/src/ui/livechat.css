@@ -813,7 +813,13 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .chat-panel .panel-heading>div>span,.chat-panel .panel-heading>div>strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
 .tree-panel-title{min-width:0;overflow:hidden;white-space:nowrap}
 .canvas-toolbar{max-width:calc(100% - 32px);flex-wrap:wrap;row-gap:2px}
-.composer-footer{min-width:0;flex-wrap:wrap;row-gap:6px}
+/* The message box's bottom row stays one row in a narrow chat: the AI picker shrinks and its name ends in "…" (the full
+   name is in its tooltip), instead of the send button dropping to a row of its own. */
+.composer-footer{min-width:0;flex-wrap:nowrap}
+.composer-footer>:not(.chat-target){flex-shrink:0}
+.composer-footer>.chat-target{flex:0 1 auto;min-width:0}
+.composer-footer .picker-button{min-width:0;max-width:100%}
+.composer-footer .picker-button>span:not(.picker-chevron){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tree-footer>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
 @media (prefers-reduced-motion:reduce){.pane-divider>span{transition:none}}
 
