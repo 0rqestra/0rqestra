@@ -1,7 +1,7 @@
 // A hosted project in the window (the Run, Stop, Restart, Deploy, Share, Copy Link, Open in Browser and Local / Remote
 // controls): which state it is in, which buttons make sense right then, and what to show. Plain functions over the status the
 // hosting backend reports (apps/cloud/src/hosting/controller.ts), so the buttons can never offer something the project cannot do.
-// Not mounted anywhere yet: the desktop has no path to the hosting backend until that is built (docs/hosting-plan.md).
+// Shown by HostingBar.jsx, in the preview panel.
 
 export const HOST_STATES = ['not_deployed', 'queued', 'building', 'starting', 'running', 'updating', 'stopped', 'failed'];
 
@@ -56,6 +56,14 @@ export function hostControls(view, { where = 'remote', canEdit = true, hasFiles 
   };
 }
 
+// How a product of the project is hosted (the props of HostingBar): a shared one under its own name, the same for every member, and `root`, the folder it lies in, so
+// that a deploy puts that product on the server and not the rest of the project. null for what cannot be hosted, such as a report.
+export function hostedProduct(product) {
+  if (!product?.projectId || !['web', 'app'].includes(product.kind)) return null;
+  const { sharedProjectId, key } = product.shared ?? {};
+  return { projectId: product.shared ? `${sharedProjectId}-${key}` : product.projectId, shared: product.shared ? { sharedProjectId, key } : null, root: product.folder || null };
+}
+
 // The one line under the project's name: the state, and the reason when something went wrong.
 export function hostLine(status) {
   const s = state(status);
@@ -65,6 +73,17 @@ export function hostLine(status) {
   }
   if (s === 'running' && status?.version) return `${HOST_LABEL[s]} · version ${status.version}`;
   return HOST_LABEL[s];
+}
+
+// Why the latest command did not happen, when the state line does not already say so: a deploy that is turned away before anything is
+// built (no files yet, no room for another project) leaves the project's state as it was, and would otherwise end without a word.
+const COMMAND = { deploy: 'Deploy', start: 'Run', stop: 'Stop', restart: 'Restart', rollback: 'Previous version' };
+export function requestProblem(view) {
+  const p = view?.pending;
+  const cut = (t) => String(t || '').trim().slice(0, 240);
+  const why = p?.status === 'failed' ? cut(p.message) : '';
+  if (!why || why === cut(view.lastError)) return null;
+  return `${COMMAND[p.action] ?? 'The last command'} failed: ${why}`;
 }
 
 // Whether the running version is built from the files the members see now, and what a deploy would leave out. `status.workspaceVersion` is the workspace version

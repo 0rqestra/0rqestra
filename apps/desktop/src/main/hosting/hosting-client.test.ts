@@ -87,6 +87,10 @@ describe("hosted projects in the window", () => {
     expect(await s.hosting.request("padel", "stop")).toBe(RUN);
     expect(s.calls[0]).toEqual({ fn: "hosting_request", args: { p_project: "padel", p_action: "deploy", p_manual: { start: "node a.js", port: 4000 }, p_limits: {} } });
     expect(s.calls[1]!.args).toMatchObject({ p_action: "stop", p_manual: null });
+    // An app in a folder of its own says which, for a deploy only.
+    await s.hosting.request("padel", "deploy", { root: "site" });
+    expect(s.calls[2]!.args).toMatchObject({ p_action: "deploy", p_manual: { root: "site" } });
+    await expect(s.hosting.request("padel", "stop", { root: "site" })).rejects.toThrow(/not valid/);
   });
 
   const S = "30000000-0000-4000-8000-000000000002";
@@ -101,6 +105,17 @@ describe("hosted projects in the window", () => {
       await expect(s.hosting.request(project, "deploy", undefined, shared)).rejects.toThrow(/not a shared app|does not belong/);
     }
     expect(s.calls).toHaveLength(1);
+  });
+
+  it("shows every member the latest command of a shared app, whoever deployed it first", async () => {
+    const refused = { owner_id: OWNER, action: "deploy", status: "failed", message: "The project has no files in the workspace yet." };
+    const s = setup({ hosting_status: [{ owner_id: OWNER, status: { state: "not_deployed" }, url: null }], hosted_projects: [{ owner_id: OWNER, access: "shared" }], hosting_requests: [refused] });
+    const v = await s.hosting.view(`${S}-${KEY}`);
+    expect(v).toMatchObject({ owned: false, access: "shared", pending: { action: "deploy", status: "failed", message: refused.message } });
+    // The rows carry the id of whoever deployed first; which ones a person may read is the database's rule (hosting_requests_members), and only this app's are asked for.
+    const { query } = s.selects.find((x) => x.table === "hosting_requests")!;
+    expect(query).not.toContain("owner_id=eq.");
+    expect(query).toContain(`project_id=eq.${S}-${KEY}&`);
   });
 
   it("says in plain words when another command is running or the person may only look", async () => {

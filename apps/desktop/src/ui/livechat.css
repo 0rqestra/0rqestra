@@ -1432,6 +1432,9 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .api-bad{color:light-dark(#b3261e,#ff9b92)}
 .api-answer pre{margin:0;padding:10px 12px;max-height:260px;overflow:auto;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 .api-stage .app-log{width:auto}
+/* The panel's header floats over its first 44 pixels, so whatever comes first starts below it. */
+.preview-panel>.hosting-bar{margin-top:44px;border-top:1px solid var(--shell-line)}
+.preview-panel>.hosting-bar~.preview-address{margin-top:0;border-top:0}
 .preview-panel>.preview-address{margin-top:44px;border-top:1px solid var(--shell-line)}
 
 /* New project wizard (NewProject.jsx). */
@@ -1489,7 +1492,7 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
    API is allowed, so the frame (and the game in it) keeps running. Chat, sidebar and team tree are out of view. */
 .preview-panel.preview-fullscreen{position:fixed;inset:0;z-index:2147483000;width:auto;height:auto;max-width:none;margin:0;border:0;border-radius:0;background:#000}
 .preview-panel.preview-fullscreen:fullscreen{width:100vw;height:100vh}
-.preview-fullscreen>.panel-header,.preview-fullscreen>.preview-address,.preview-fullscreen>.tree-footer,.preview-fullscreen>.app-log,.preview-fullscreen>.preview-problems,.preview-fullscreen>.preview-edit{display:none}
+.preview-fullscreen>.panel-header,.preview-fullscreen>.hosting-bar,.preview-fullscreen>.preview-address,.preview-fullscreen>.tree-footer,.preview-fullscreen>.app-log,.preview-fullscreen>.preview-problems,.preview-fullscreen>.preview-edit{display:none}
 .preview-fullscreen>.preview-stage{flex:1;margin:0;padding:0;background:#000}
 .preview-fullscreen .preview-frame{width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;border:0!important;border-radius:0!important;box-shadow:none!important}
 .preview-game-bar{position:absolute;top:10px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:6px 8px 6px 14px;border-radius:999px;background:#000000b3;color:#fff;font-size:12px;opacity:.85;transition:opacity .4s}

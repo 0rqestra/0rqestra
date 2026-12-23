@@ -57,6 +57,9 @@ släpper in. Workern får därför en biljett i den begärandes namn, i stället
    versionen under tiden börjar kopian om (tre försök). Varje fil kontrolleras mot sin SHA-256 och serverns ETag, och skrivs bara i deployens
    egen mapp. Misslyckas något, deployas ingenting, och den version som redan körs fortsätter (controllerns rollback).
 5. Därefter som förut: installation i byggboxen, bygge, start, hälsokontroll, adress.
+   Ligger appen i en egen mapp i projektet planeras, byggs och läggs bara den mappen ut. Fönstret skickar mappens namn med begäran, och samma sak går att
+   skriva i projektets `orqestra.json`: `{"root": "shop"}`. Det kräver en worker som är byggd efter `b4424f7`; den som är installerad på Dev 2026-12-23
+   bortser från inställningen och läser projektets översta mapp.
 
 **Skydd som är provade:** sökvägar som lämnar mappen, absoluta, dubbla eller med `\`; fil som inte är det förteckningen sa; biljett för
 fel projekt; avslutad åtkomst; arbetsrumsadress som inte är HTTPS på port 443; adresser som pekar in i det privata nätet (provat även när ett

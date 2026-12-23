@@ -41,6 +41,11 @@ Auth-användaren och registreringen **kan** göras härifrån: jag har gjort exa
    - **Samma byggfil kan byggas om lokalt och ger samma sha256** (provat: lokalt bygge och CI-bygget av `06ce93bf` gav båda `5c98563ebd818111406e53a34b6fd094934fdfaa6c449704c177ba872d78d216`). Det är kontrollen att ingen har bytt filen.
    - Den nya releasen läggs i `/opt/orqestra-worker-dev/releases/<version>/` med en egen `current`-länk. **Commercials `/opt/orqestra-worker/current` rörs aldrig**, och installationen startar, stoppar eller laddar om ingenting.
    - Installationen vägrar en fil vars sha256 inte stämmer, och en fil som inte har hosting-stöd (den startas en gång utan inställningar och måste svara att hosting-läget behöver `ORQ_HOSTING`; en build från före hosting gör det inte).
+   - **Bygget måste innehålla rättningen i gatewayen** (commit `dde95d3`, grenen `claude/nice-newton-iv5wt8`). Med ett bygge från `main` före den frågar
+     gatewayen databasen med fel projekt-id och nekar varje besökare, och raderade projekt städas inte från maskinen. Bygget från grenen (commit `b4424f7`) har sha256
+     `f51f2141103f1766d89b067a29ca687688c822b947f97d9f56e0516dfb3cf8e5` (byggt två gånger i rena kopior, samma resultat).
+     **Läget 2026-12-23:** Codex rapporterar att releasen `dev-20261223-b4424f7` är installerad och startad om 08:35:30 UTC, med 29 godkända kontroller efter start. **Läst i Dev:s loggar:** den nya processen anropar
+     `hosting_purge_claim` var 15:e sekund, alltid med svaret 200, och den förra processens sista anrop kom 08:35:29. Ett raderat testprojekt togs om hand av workern 4,2 sekunder efter ägarens tredje steg (utan container på maskinen).
 3. **Någon med root på maskinen** (inget av detta startar något):
    ```bash
    # 1. På en dator med repot och gh inloggad: hämta CI:s build av committen och kontrollera den
@@ -128,6 +133,31 @@ Med hooken på och en registrerad identitet gav Auth en token med `role: hosting
 Supabase svarar på samma URL med samma token från sitt edge-cacheminne (`cf-cache-status: HIT`, `Vary: Authorization, apikey`) även efter att deployen avslutats. Cachen är per token, så en annan användare eller anon får den inte
 (provat), men workern kunde läsa om en fil den redan läst tills token går ut (högst en timme). Workerns läsningar av ett Cloud-arbetsrum använder därför en egen URL varje gång (`?fresh=…`, bara för den bucketen), och kontrollskriptet gör det också.
 
+## Läget på riktiga Dev, tredje provet (2026-12-23, hostingbrytaren är på)
+
+Edwin bad om att brytaren skulle slås på, och den är på sedan 09:37:45 UTC. Workern är `dev-20261223-b4424f7`. **Läst i Dev:s rader och API-loggar:**
+
+- Workern förnyade sin inloggning själv 09:30:31 UTC, utan något fel.
+- Ett tillfälligt projekt utan filer nekades på 2,8 sekunder med "The project has no files in the workspace yet.". Projektet raderades sedan med de tre stegen, och workern hade städat det efter 8,7 sekunder.
+- Vem som får begära (i en transaktion som rullades tillbaka): ägaren får, en läsare och en utomstående nekas, och ett andra kommando medan ett väntar nekas.
+- Den första deployen med filer (testprojektet i `docs/hosting-dev-realtest.md`) föll 09:45 på hemligheterna. Med `20261223130000` tillämpad 10:10 UTC körde projektet i en container 10:11:38. Tiden från begäran till klart, för samma projekt:
+
+| Kommando | Resultat | Sekunder |
+|---|---|---|
+| Deploy (första) | version 2 kör, filerna ur arbetsrummets version 2 | 12,5 |
+| Restart, Stop, Run | klara | 5,2, 1,1 och 4,7 |
+| Deploy efter en ändrad fil | version 3 kör | 10,2 |
+| Previous version | tillbaka till version 2 | 3,6 |
+| Deploy med en trasig `package.json` | nekad av `npm install`, version 2 fortsatte att köra | 6,7 |
+| Deploy, och Restart med en ny hemlighet | version 5 kör | 10,0 och 4,7 |
+
+**Inte provat ännu:** kontrollerna inifrån containern (isolering, gränser), en öppnad app genom gatewayen, något utifrån, och borttagning av en riktig container.
+
+**Samma fel i en funktion till, rättat på Dev 2026-12-23 12:54 UTC:** `hosting_secrets_list` var också märkt `STABLE` men skapar projektets hostingrad när den saknas. Hemligheterna gick därför inte att öppna innan
+projektet hade deployats en gång. `20261223140000_hosting_secrets_list_volatile.sql` ändrar bara den märkningen. Edwin gav ja till att tillämpa den på Dev, på frågan om Philip har godkänt den. **Kontrollerat på Dev, i transaktioner som rullades
+tillbaka:** före gav anropet felkod 25006, efter svarar det med noll namn för ett projekt som aldrig har hostats, och både en utomstående och ett anrop utan inloggning nekas. Funktionens innehåll, ägare och behörigheter är oförändrade.
+**Inte provat genom API:et** med ett inloggat konto, för ett projekt som aldrig har hostats. Commercial är inte ändrat.
+
 ## Hur det går att kontrollera utan att något läcker
 
 Det här är skrivskyddade frågor som Edwin eller jag kan köra mot Dev när stegen är gjorda (de returnerar antal och sant eller falskt, aldrig ett värde):
@@ -140,7 +170,7 @@ select (select count(*) from private.hosting_workers where revoked_at is null an
 
 Efter att workern har gått att logga in (och `150000` är tillämpad): att `last_seen_at` på workerns rad flyttar sig var några sekunder visar heartbeat, och att den
 flyttar sig igen efter `systemctl restart orqestra-worker-dev` visar återanslutning. Provat i Postgres (`dev-hosting-worker.pg.test.ts`: bara den egna raden, bara med
-workerns egen token, inte för en återkallad worker, och att den kan tas bort igen). **Inte verifierat mot en riktig worker**, eftersom ingen finns.
+workerns egen token, inte för en återkallad worker, och att den kan tas bort igen), och sedan 2026-12-23 sett på Dev: tiden flyttar sig var tredje sekund, också efter omstarten 08:35:30 UTC.
 
 ## Återkalla
 
@@ -164,6 +194,15 @@ misslyckat i stället för att lämnas vidare. Provat i Postgres (`dev-hosting-w
 bådas workers. Det är accepterat för utvärdering (beslut), men det är lägre än en egen maskin, och Dev-workern ska inte startas om Commercial riskerar att
 påverkas. **Att brandväggsreglerna inte krockar mellan de två processerna är inte verifierat.**
 
+## Hostingbrytaren: vad den styr
+
+`private.hosting_settings.enabled` prövas bara när en person begär något (`hosting_request`, `hosting_request_shared`). Därför gäller (läst 2026-12-23 i Dev:s funktioner och i workerns kod):
+
+- **Av nekar allt, också Stop.** Stoppa projektet först och slå av brytaren sedan.
+- **Av stoppar ingenting som redan kör**, och en begäran som redan ligger i kön körs ändå. Att stoppa tjänsten `orqestra-worker-dev` stoppar inte heller projekten: workern tar tillbaka dem när den startar igen.
+- **Radering av ett projekt fungerar även när brytaren är av**, och tar bort hostingen (provat med ett testprojekt utan container).
+- Brytaren gäller alla med ett Dev-konto. Hur många projekt som får köra bestäms av workern (`ORQ_HOSTING_MAX_PROJECTS=1`).
+
 ## Dev-releaser: vilken som kör, och vilken som inte ska installeras
 
 Läst och återbyggt 2026-12-23. Det som är återbyggt av mig är återbyggt från commiten; att en release är installerad och körs på maskinen är **rapporterat** (Codex, via sessionen på `claude/nice-newton-iv5wt8`) och inte kontrollerat av mig.
@@ -177,5 +216,5 @@ Läst och återbyggt 2026-12-23. Det som är återbyggt av mig är återbyggt fr
 - Bygget av `b4424f71` ger exakt `f51f2141…`: det är återbyggt av mig, 360696 byte, och innehåller `projectOf`, `hosting_purge_claim` och `hosting_purge_finish`. Bygget av `91abf4b2` har `projectOf` men ingen städning (`hosting_purge_claim` finns inte i `apps/cloud/src` på #405, #407 eller #408).
 - Migrationen `20261223110000` (raderade projekt) är tillämpad på Dev. En release utan städningen skulle lämna containrar, nätverk och filer av ett raderat projekt kvar på maskinen.
 - Byte åt något håll sker med `install-dev-release.sh switch <version>` (bara en release som redan är installerad och vars fil fortfarande stämmer med sin kontrollsumma), följt av en omstart av **Dev-tjänsten**. Skriptet startar inte om något.
-- **Hosting aktiveras inte** förrän en release med rättningen körs och `verify-hosting.sh --after-start` har passerat. Brytaren i databasen är av.
+- **Hosting aktiveras inte** förrän en release med rättningen körs och `verify-hosting.sh --after-start` har passerat. Det är uppfyllt enligt Codex (29 godkända kontroller), och brytaren är på sedan 2026-12-23 09:37:45 UTC, för ett testprojekt. Den slås av när testet är städat.
 

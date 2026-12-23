@@ -218,12 +218,13 @@ registerCloudIpc(isFromMainWindow, {
 // The shared app nodes of a project, merged into the tree's products (Commercial and Dev alike: they live in the shared project's own tables).
 const sharedArtifacts = new SharedArtifacts({ rpc: (fn, args) => teams.service.artifactRpc(fn, args), select: (table, query) => teams.service.artifactSelect(table, query) });
 teams.service.onArtifactsChanged((id) => sharedArtifacts.forget(id));
-// Hosted projects (main/hosting): Commercial only, like cloud runs. The worker that runs them is not part of this app.
+// Hosted projects (main/hosting), in Dev and Commercial alike: each app asks its own backend, whose hosting switch decides whether anything runs.
+// The worker that runs them is not part of this app.
 registerHostingIpc(isFromMainWindow, {
   rpc: (fn, args) => teams.service.hostingRpc(fn, args),
   select: (table, query) => teams.service.hostingSelect(table, query),
   open: (owner, project) => teams.service.hostingOpen(owner, project),
-  userId: () => (FLAVOR.flavor === "commercial" ? teams.service.currentUserId() : null),
+  userId: () => teams.service.currentUserId(),
 }, (url) => shell.openExternal(url), sharedArtifacts);
 registerSpeechIpc(isFromMainWindow, orqestraAI);
 registerOrqestraAIIpc(isFromMainWindow, orqestraAI, () => chatService.invalidate(), (url) => shell.openExternal(url));
