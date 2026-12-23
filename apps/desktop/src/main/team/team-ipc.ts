@@ -283,7 +283,12 @@ export function registerTeamIpc(
   });
   ipcMain.handle("team:plan", (event, payload: unknown) => {
     guard(event);
-    return service.plan(payload);
+    // The plan's phases go to the window on the run channel, under the plan's request id (the tree shows them).
+    const sender = event.sender;
+    return service.plan(payload, (phase) => {
+      const window = getWindow();
+      if (window && !window.isDestroyed() && window.webContents === sender && !sender.isDestroyed()) sender.send("team:event", { runId: phase.requestId, event: { type: "plan-phase", ...phase } });
+    });
   });
   ipcMain.handle("team:plan-stop", (event, requestId: unknown) => {
     guard(event);
