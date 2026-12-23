@@ -50,3 +50,23 @@ describe('settings', () => {
     expect(accountSummary({ status: 'signed_out' })).toBe(null);
   });
 });
+
+describe('settings rows', () => {
+  const shell = readFileSync(new URL('./Shell.jsx', import.meta.url), 'utf8');
+  const permissions = shell.slice(shell.indexOf('function PermissionSettings'), shell.indexOf('function AIModelSettings'));
+
+  it('shows each permission as a row with what it is and where it is allowed, like the other settings', () => {
+    expect(permissions).toContain('<div className="settings-row"><span><strong>Web search</strong>');
+    expect(permissions).toContain('<div className="settings-row"><span><strong>Commands and Chrome</strong><small>Asked for each request, and never kept after the app closes.</small>');
+    expect(permissions).toContain('No project always allows it, so Orqestra asks each time.');
+    expect(permissions).toContain('className="settings-row permission-project"');
+    expect(permissions).not.toContain('<h4>');
+    expect(permissions).not.toContain('agents of its team runs search the web');
+  });
+
+  it('shows presence as a row with the button that changes it', () => {
+    expect(shell).toContain('<div className="settings-row"><span><strong>Presence</strong>');
+    expect(shell).toContain("'Automatic: friends see you online while you use Orqestra.'");
+    expect(shell).not.toContain('<h4>Presence</h4>');
+  });
+});
