@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PLACEHOLDER, issuesSession, readCookie, refreshBody, withdrawRefresh } from "./session-cookie.mjs";
 
+import { waitForWebPort } from './test-startup.mjs';
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 describe("session cookie rules", () => {
@@ -69,18 +71,12 @@ beforeAll(async () => {
     });
   });
   authPort = await listen(auth);
-  // A free port for the web server: listen on 0, close, and use it.
-  const probe = http.createServer();
-  webPort = await listen(probe);
-  await new Promise((r) => probe.close(r));
+  // Let the server reserve its own port atomically; no probe-close/spawn race.
   web = spawn(process.execPath, [path.resolve(here, "../../server.mjs")], {
-    env: { ...process.env, PORT: String(webPort), ORQESTRA_SUPABASE_URL: `http://127.0.0.1:${authPort}`, ORQESTRA_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test", ORQESTRA_TRUST_PROXY: "1", ORQESTRA_WEB_SIGNUPS_PER_HOUR: "3" },
+    env: { ...process.env, PORT: "0", ORQESTRA_SUPABASE_URL: `http://127.0.0.1:${authPort}`, ORQESTRA_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test", ORQESTRA_TRUST_PROXY: "1", ORQESTRA_WEB_SIGNUPS_PER_HOUR: "3" },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  await new Promise((resolve, reject) => {
-    web.stdout.on("data", (d) => String(d).includes("Orqestra web") && resolve());
-    web.on("exit", (code) => reject(new Error(`server exited ${code}`)));
-  });
+  webPort = await waitForWebPort(web);
 }, 20_000);
 
 afterAll(async () => {
@@ -100,6 +96,18 @@ const call = (p, { body, cookie, headers = {} } = {}) =>
   });
 
 describe("server.mjs keeps the refresh token in an HttpOnly cookie", () => {
+  it("serves the public start alias and assets with unchanged COOP and no cookies", async () => {
+    for (const p of ["/start/", "/start/config.js", "/start/start.mjs", "/start/site.css"]) {
+      const r = await fetch(`http://127.0.0.1:${webPort}${p}`);
+      expect(r.status).toBe(200);
+      expect(r.headers.get("cross-origin-opener-policy")).toBe("same-origin");
+      expect(r.headers.get("set-cookie")).toBeNull();
+      if (p === "/start/") expect(await r.text()).toContain("data-start");
+    }
+    expect(seen).toHaveLength(0);
+    const redirect = await fetch(`http://127.0.0.1:${webPort}/start`, { redirect: "manual" });
+    expect(redirect.headers.get("location")).toBe("/start/");
+  });
   it("signs in: the page gets the placeholder, the cookie gets the token", async () => {
     const res = await call("/auth/v1/token?grant_type=password", { body: { email: "ann@example.test", password: "x" } });
     expect(res.status).toBe(200);

@@ -18,7 +18,13 @@ export function isDictateShortcut(e) {
   return Boolean((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && String(e.key || '').toLowerCase() === 'm');
 }
 
-const KEYS = { search: ['K'], newChat: ['Shift', 'O'], sidebar: ['B'], dictate: ['Shift', 'M'] };
-export function shortcutLabel(name, mac = isMac()) {
-  return [mac ? '⌘' : 'Ctrl', ...(KEYS[name] || [])].join(mac ? '' : '+');
+const KEYS = { search: ['K'], newChat: ['Shift', 'O'], sidebar: ['B'], dictate: ['Shift', 'M'], attach: ['U'] };
+export function shortcutKeys(name, mac = isMac()) {
+  return [mac ? '⌘' : 'Ctrl', ...(KEYS[name] || [])];
 }
+export function shortcutLabel(name, mac = isMac()) {
+  return shortcutKeys(name, mac).join(mac ? '' : '+');
+}
+
+// The shortcuts Help lists, in the order people need them.
+export const HELP_SHORTCUTS = [['search', 'Search chats and projects'], ['newChat', 'New chat'], ['attach', 'Add files or photos'], ['sidebar', 'Show or hide the sidebar']];

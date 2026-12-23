@@ -349,7 +349,7 @@ export class GitHubTransport implements ShareTransport {
     if (f.code !== 0) {
       const t = text(f);
       if (/couldn't find remote ref/i.test(t)) throw new ShareFetchError("gone", `This share is no longer on GitHub. Ask ${sharerOf(ref)} to share again. Nothing was changed.`);
-      if (/rejected|non-fast-forward|would clobber|\(forced update\)/i.test(t) && !/403|401|denied|authentication/i.test(t)) throw new ShareFetchError("blocked", `${sharerOf(ref)} rewrote this share on GitHub, so it cannot be compared with the one you fetched before. Ask ${sharerOf(ref)} to share again. Nothing was changed.`);
+      if (/rejected|non-fast-forward|would clobber|\(forced update\)/i.test(t) && !/\b40[13]\b|denied|authentication/i.test(t)) throw new ShareFetchError("blocked", `${sharerOf(ref)} rewrote this share on GitHub, so it cannot be compared with the one you fetched before. Ask ${sharerOf(ref)} to share again. Nothing was changed.`);
       const why = this.failure(f, link, "fetch");
       throw new ShareFetchError(why.kind, why.message);
     }
@@ -402,8 +402,8 @@ export class GitHubTransport implements ShareTransport {
   private failure(r: { stdout: string; stderr: string; error: string | null }, link: RepoLink, action: "push" | "fetch"): { kind: NonNullable<ShareOutcome["failed"]>["kind"]; message: string } {
     const t = text(r);
     const repo = `${link.owner}/${link.name}`;
-    if (/could not resolve host|network is unreachable|timed out|connection (refused|reset|timed)|unable to access|early eof/i.test(t) && !/403|401|denied/i.test(t)) return { kind: "offline", message: `Could not reach GitHub, so nothing was ${action === "push" ? "shared" : "changed"}. Check the connection and try again.` };
-    if (/authentication|permission denied|could not read username|terminal prompts disabled|403|401/i.test(t)) return { kind: "auth", message: `GitHub did not accept your sign-in, or you cannot write to ${repo}. ${action === "push" ? "Push" : "Fetch"} once in a terminal to sign in, then try again. Nothing was ${action === "push" ? "shared" : "changed"}.` };
+    if (/could not resolve host|network is unreachable|timed out|connection (refused|reset|timed)|unable to access|early eof/i.test(t) && !/\b40[13]\b|denied/i.test(t)) return { kind: "offline", message: `Could not reach GitHub, so nothing was ${action === "push" ? "shared" : "changed"}. Check the connection and try again.` };
+    if (/authentication|permission denied|could not read username|terminal prompts disabled|\b40[13]\b/i.test(t)) return { kind: "auth", message: `GitHub did not accept your sign-in, or you cannot write to ${repo}. ${action === "push" ? "Push" : "Fetch"} once in a terminal to sign in, then try again. Nothing was ${action === "push" ? "shared" : "changed"}.` };
     if (/repository not found|does not appear to be a git repository/i.test(t)) return { kind: "no_repo", message: `GitHub cannot find ${repo}. Nothing was ${action === "push" ? "shared" : "changed"}.` };
     if (/rejected|non-fast-forward|fetch first|protected branch|declined|failed to push some refs/i.test(t)) return { kind: "rejected", message: `GitHub refused the share branch (it has newer commits, or a rule blocks branches named 0rqestra/*). Nothing was changed, and nothing is forced. ${t.split("\n").find((l) => /rejected|declined|protected/i.test(l))?.trim().slice(0, 160) ?? ""}`.trim() };
     return { kind: "rejected", message: `GitHub did not take the share: ${t.slice(0, 200)}` };

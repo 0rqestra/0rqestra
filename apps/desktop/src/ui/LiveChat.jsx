@@ -1,19 +1,20 @@
 import { routeLabel } from './live-chat.mjs';
 // The parts of the real chat that are shown: the choice of tool, model and effort under the
 // message box, and a reply from a real model while it is written and after.
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { GalleryImage } from './ImageGallery.jsx';
 import { Markdown, MarkdownImages } from './Markdown.jsx';
 import { OpenAs, looksLikeDocument } from './OpenAs.jsx';
 import { stripNotes } from './markdown.mjs';
-import { changesLabel, liveLabel, liveTeam, splitSteps, stepImages, stepsLabel } from './work-steps.mjs';
-import { failureView, parseRemember, quotaNotice, withoutQuotaError } from './live-chat.mjs';
-import { chatFacts, liveStatus, modelLabel, vendorOf } from './reply-facts.mjs';
+import { changesLabel, liveLabel, liveTeam, stepImages, stepsLabel } from './work-steps.mjs';
+import { failureView } from './live-chat.mjs';
+import { replyView } from './reply-view.mjs';
+import { liveStatus, modelLabel, vendorOf } from './reply-facts.mjs';
 import { LiveStatus, ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 import { AILogo } from './AddAI.jsx';
 import { pickerGroups } from './live-chat.mjs';
 import { isModelOff, pickerAgents } from './chat-agents.mjs';
-import { answersFor, parsePlan, parsePlanRequest, parseQuestion, readyProviders, usageLine, visibleText } from './live-chat.mjs';
+import { answersFor, readyProviders } from './live-chat.mjs';
 
 // Who answers, as a menu like the model menus of Claude and ChatGPT: Auto or one tool, then the level
 // (Auto or one model) and, where the model has it, the effort. Opens upward from the message box.
@@ -95,6 +96,8 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
       </button>
       {open && !inGroup && <div className="picker-menu" role="menu" aria-label="Who answers" ref={menu} onKeyDown={arrows}>
         <button type="button" role="menuitemradio" aria-checked={plainAuto} onClick={() => choose({ provider: 'auto', model: 'auto', effort: null })}>
+          {/* Auto has its own mark, so its words line up with the AIs and agents under it. */}
+          {Icon ? <Icon name="spark" size={16} className="picker-logo picker-auto"/> : <span className="picker-logo-blank"/>}
           <span className="picker-text" title={TOOL_INFO.auto}><strong>Auto</strong><small>Picks the best AI for each message</small></span><Check on={plainAuto} />
         </button>
         {unavailable.map(t => <button key={t.provider} disabled type="button" role="menuitem"><span className="picker-text"><strong>{t.name}</strong><small>{routeLabel(t)}</small></span></button>)}
@@ -108,6 +111,13 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
           <span className="picker-text" title={TOOL_INFO[g.provider] || ''}><strong>{g.name}</strong><small>{routeLabel(ready.find(t=>t.provider===g.provider))}</small></span>
           {!onAgent && chosenGroup?.key === g.key && <Check on />}<span className="picker-more" aria-hidden="true">›</span>
         </button>)}
+        {onAccounts && <>
+          <div className="picker-line" />
+          <button type="button" role="menuitem" className="picker-accounts" onClick={() => { setOpen(false); setView(null); onAccounts(); }}>
+            {Icon ? <Icon name="plus" size={16} className="picker-logo"/> : <span className="picker-logo-blank"/>}
+            <span className="picker-text"><strong>Connect another AI</strong><small>Opens AI accounts</small></span>
+          </button>
+        </>}
       </div>}
       {open && inGroup && <div className="picker-menu" role="menu" aria-label={inGroup.name} ref={menu} onKeyDown={arrows}>
         <button type="button" className="picker-back" onClick={() => setView(null)}><span aria-hidden="true">‹</span>{inGroup.name}</button>
@@ -248,49 +258,26 @@ function QuotaCard({ notice, Icon, onRetry, onUsage, busy }) {
 }
 
 export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy, renderPlan, renderPlanRequest, onRetry, onShare, onContinueTeam, projectId, notify, who: whoGiven = 'Manager' }) {
-  // Work directly: Claude Code (or Codex) worked in the folder itself, not the Manager.
-  const direct = /works directly/.test(m.routedReason || '');
+  // Parsed once per version of the message (reply-view.mjs): drawing the chat again for a new word of another reply
+  // does not read this one again.
+  const { direct, label, usage, remembered, quota, body, question, questions, plan, brief, segments, facts, hasFacts } = replyView(m);
   const who = direct ? 'Work directly' : whoGiven;
-  // "Auto" shows which model it chose once the tool says so.
-  const modelName = m.model && m.model !== 'default' && m.model !== 'auto' ? m.model : null;
-  const label = direct
-    ? [m.providerName, modelName].filter(Boolean).join(' · ')
-    : m.routed
-    ? `Auto → ${[m.providerName, modelName].filter(Boolean).join(' · ')}`
-    : [m.providerName, m.auto ? `Auto${modelName ? ` → ${modelName}` : ''}` : modelName, m.effort].filter(Boolean).join(' · ');
-  const usage = m.status === 'done' ? usageLine(m) : '';
-  // Facts saved to project memory are not part of the reply's text.
-  const remembered = m.status === 'done' ? parseRemember(m.text) : { text: m.text, facts: [] };
-  const source = remembered.text;
-  const asked = m.status === 'done' ? parseQuestion(source) : { body: visibleText(source), question: null, questions: [] };
-  const planned = m.status === 'done' && !asked.question ? parsePlan(source) : { body: asked.body, plan: null };
-  const requested = m.status === 'done' && !asked.question && !planned.plan ? parsePlanRequest(source) : { body: planned.body, brief: null };
-  const quota = quotaNotice(m);
-  const rawBody = requested.brief ? requested.body : planned.plan ? planned.body : asked.body;
-  const body = quota ? withoutQuotaError(rawBody, m.error) : rawBody;
-  // Teams answers (m.readOnly) are informational: no plan, plan request or question in them is offered.
-  const question = m.readOnly ? null : asked.question;
-  const questions = question ? asked.questions : [];
-  const plan = m.readOnly ? null : planned.plan;
-  const brief = m.readOnly ? null : requested.brief;
   // The model and level under the reply (or "Orqestra AI · 2 models") opens who made it, from its real calls.
   const [showRoute, setShowRoute] = useState(false);
-  const facts = m.status !== 'streaming' && !direct ? chatFacts(m) : null;
-  const hasFacts = Boolean(facts && (facts.sections.length || facts.about.length));
+  // The same value while the project is the same, so the pictures in the text are not drawn again for nothing.
+  const pictures = useMemo(() => (projectId ? { projectId, base: '' } : null), [projectId]);
   return (
-    <MarkdownImages.Provider value={projectId ? { projectId, base: '' } : null}>
+    <MarkdownImages.Provider value={pictures}>
     <div className={`message message-manager message-live message-${m.status}`}>
       {m.agent?.name && <div className="message-agent"><Icon name="robot" size={14}/><span>{m.agent.name}</span></div>}
       <div className="message-body md-body">{(/^(Answering in chat:|The previous AI reached)/.test(m.routedReason || '')) && <p className="live-note" role="status">{m.routedReason}</p>}
         {(() => {
-          // Work directly: steps fold into one line each, like Claude Code ("Ran 3 commands ›").
-          const segments = splitSteps(body);
           if (!segments.some((s) => s.kind !== 'text')) return <Markdown text={body} streaming={m.status === 'streaming'} />;
           return segments.map((s, i) => (s.kind === 'text' ? <Markdown key={i} text={s.text} streaming={m.status === 'streaming' && i === segments.length - 1} /> : s.kind === 'changes' ? <WorkChanges key={i} changes={s} projectId={projectId} /> : s.kind === 'agent' ? <AgentLine key={i} agent={s} /> : <WorkSteps key={i} steps={s.steps} projectId={projectId} />));
         })()}
       </div>
-      {m.status === 'streaming' && <LiveTeam team={liveTeam(m.agents, splitSteps(body))} />}
-      {m.status === 'streaming' && <LiveStatus status={liveStatus(m, (() => { const last = splitSteps(body).at(-1); return last?.kind === 'steps' ? liveLabel(last.steps.at(-1)) : null; })())} since={m.startedAt} />}
+      {m.status === 'streaming' && <LiveTeam team={liveTeam(m.agents, segments)} />}
+      {m.status === 'streaming' && <LiveStatus status={liveStatus(m, (() => { const last = segments.at(-1); return last?.kind === 'steps' ? liveLabel(last.steps.at(-1)) : null; })())} since={m.startedAt} />}
       {m.status === 'stopped' && <div className="live-note">Stopped.</div>}
       {quota && <QuotaCard notice={quota} Icon={Icon} onRetry={onRetry} onUsage={onUsage || onAccounts} busy={busy}/>}
       {m.status === 'failed' && !quota && (
@@ -409,7 +396,7 @@ export function WebSearchCard({ ask, onAnswer }) {
       {ask.sends.length > 0 && <p className="web-search-sends">Sent to {ask.to}:{ask.sends.map((q, i) => <q key={i}>{q}</q>)}</p>}
       <div className="chat-access-actions">
         <button type="button" className="button" onClick={() => onAnswer('deny')} title="Answer without searching. Nothing is sent.">Deny</button>
-        <button type="button" className="button" onClick={() => onAnswer('standing')} title="Always allow web search in this project. You can turn it off in Settings → Permissions.">Always allow</button>
+        <button type="button" className="button" onClick={() => onAnswer('standing')} title="Always allow web search in this project, also for the agents of its team runs. You can turn it off in Settings → Permissions.">Always allow</button>
         <button type="button" className="button primary-button" onClick={() => onAnswer('once')} title="Allow web search for this message only.">Allow</button>
       </div>
     </section>

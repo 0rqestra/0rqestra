@@ -2,7 +2,7 @@
 // team's activity, step by step, and how much of each subscription is left.
 import React, { useEffect, useRef, useState } from 'react';
 import { elapsed, logLine, usageRows } from './live-chat.mjs';
-import { usageButtonLabel, usageDot, usageView } from './sidebar-ui.mjs';
+import { resetsIn, usageButtonLabel, usageDot, usageView } from './sidebar-ui.mjs';
 
 export function useNow(active, every = 1000) {
   const [now, setNow] = useState(Date.now());
@@ -60,7 +60,7 @@ export function UsagePanel({ statuses, onAccounts, onCheck, Icon }) {
   const [checking, setChecking] = useState(false);
   const check = () => { if (checking) return; setChecking(true); onCheck(() => setChecking(false)); };
   return <div className="connection-card usage-card">
-    <div className="usage-head"><span className="connection-icon"><Icon name="link" size={15} /></span><strong>Usage left</strong></div>
+    <div className="usage-head"><span className="connection-icon"><Icon name="gauge" size={15} /></span><strong>Usage left</strong></div>
     {rows.length === 0 && <p>Connect Claude Code, Codex, Gemini, Copilot or Kimi to see how much of your subscription is left.</p>}
     {rows.map((row) => <div key={row.provider} className="usage-tool">
       <div className="usage-tool-name"><span>{row.name}</span>{row.at && <small title="Claude Code reports this during a reply">as of {new Date(row.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small>}</div>
@@ -70,6 +70,7 @@ export function UsagePanel({ statuses, onAccounts, onCheck, Icon }) {
           <span className="usage-window-name">{w.name}</span>
           <i className="usage-bar"><b style={{ width: `${w.left}%` }} /></i>
           <span className="usage-left">{w.left}%</span>
+          {w.resets && <small className="usage-resets">{resetsIn(w.resets)}</small>}
         </div>)}
       {row.provider === 'claude' && onCheck && <button type="button" className="usage-check" disabled={checking} onClick={check} title="Sends one tiny message to Claude to read how much is left. It uses a very small part of your plan.">{checking ? 'Checking…' : 'Check now'}</button>}
     </div>)}
@@ -77,16 +78,20 @@ export function UsagePanel({ statuses, onAccounts, onCheck, Icon }) {
   </div>;
 }
 
-// The sidebar's "Usage left" button: a gauge with a dot when an AI is low, and a small popup with what is
-// left in each window. Same rows as UsagePanel; it reads the statuses the app already keeps up to date.
-export function UsageButton({ statuses, Icon, onConnect }) {
+// The sidebar's "Usage left" button, in the account row: a gauge with a dot when an AI is low, and a small popup with
+// what is left in each window and the way to AI accounts. Same rows as UsagePanel; it reads the statuses the app
+// already keeps up to date.
+export function UsageButton({ statuses, Icon, onAccounts }) {
   const rows = usageView(statuses);
   const dot = usageDot(rows);
   const label = usageButtonLabel(dot);
   const [open, setOpen] = useState(false);
+  const [, tick] = useState(0);
   const wrap = useRef(null);
   const button = useRef(null);
   const popup = useRef(null);
+  // "Resets in 2 h 14 min" stays right while the popup is open.
+  useEffect(() => { if (!open) return undefined; const t = setInterval(() => tick((n) => n + 1), 30_000); return () => clearInterval(t); }, [open]);
   const close = (refocus) => { setOpen(false); if (refocus) button.current?.focus(); };
   useEffect(() => {
     if (!open) return undefined;
@@ -102,7 +107,7 @@ export function UsageButton({ statuses, Icon, onConnect }) {
       <strong className="usage-popup-title">Usage left</strong>
       {rows.length === 0 && <div className="usage-popup-empty">
         <p>No AI is connected yet.</p>
-        <button type="button" className="usage-check" onClick={() => { close(false); onConnect(); }}>Connect an AI</button>
+        <button type="button" className="usage-check" onClick={() => { close(false); onAccounts(); }}>Connect an AI</button>
       </div>}
       {rows.map((row) => <div key={row.provider} className="usage-tool">
         <div className="usage-tool-name"><span>{row.name}</span></div>
@@ -112,8 +117,10 @@ export function UsageButton({ statuses, Icon, onConnect }) {
             <span className="usage-window-name">{w.name}</span>
             <i className="usage-bar" aria-hidden="true"><b style={{ width: `${w.left}%` }} /></i>
             <span className="usage-left">{w.left}% left</span>
+            {w.resets && <small className="usage-resets">{resetsIn(w.resets)}</small>}
           </div>)}
       </div>)}
+      {rows.length > 0 && <button type="button" className="usage-popup-link" onClick={() => { close(false); onAccounts(); }}>Manage AI accounts <Icon name="chevron" size={12} /></button>}
     </div>}
     <button ref={button} type="button" className={`icon-button usage-button ${open ? 'is-open' : ''}`} title={label} aria-label={label} aria-haspopup="dialog" aria-expanded={open} onClick={() => (open ? close(true) : setOpen(true))}>
       <Icon name="gauge" size={20} />

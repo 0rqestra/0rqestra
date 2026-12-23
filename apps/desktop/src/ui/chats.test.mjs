@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chatList, chatTitle, ensureGeneral, GENERAL_ID, isGeneral, removeChat, startChat, switchChat, withChats } from './chats.mjs';
+import { CHAT_WINDOW, chatList, chatTitle, earlierStart, ensureGeneral, firstShownMessage, GENERAL_ID, isGeneral, messagesEnter, removeChat, startChat, switchChat, withChats } from './chats.mjs';
 
 const user = (text) => ({ id: text, kind: 'user', text });
 const base = { id: 'p1', name: 'P', graph: { nodes: [], edges: [] }, messages: [user('Bygg en träningslogg'), { id: 'a', kind: 'assistant', text: 'Ok' }] };
@@ -99,5 +99,62 @@ describe('Native visuals stay in the chat', () => {
   it('does not turn a native mathematical visual into a project', () => {
     expect(needsProject('Skapa en interaktiv 3D-yta för z = sin(x)*cos(y)', () => true)).toBe(false);
     expect(needsProject('Bygg en app med en 3D-graf')).toBe(true);
+  });
+});
+
+describe('the messages a long chat renders', () => {
+  it('opens a chat on its newest messages', () => {
+    expect(firstShownMessage(300, null, 'p:c')).toBe(300 - CHAT_WINDOW);
+    expect(firstShownMessage(12, null, 'p:c')).toBe(0);
+    // Saved for another chat: this one starts at its own newest messages.
+    expect(firstShownMessage(300, { key: 'p:other', from: 0 }, 'p:c')).toBe(240);
+  });
+
+  it('keeps earlier messages shown, and new messages add to the end', () => {
+    expect(firstShownMessage(300, { key: 'p:c', from: 120 }, 'p:c')).toBe(120);
+    expect(firstShownMessage(320, { key: 'p:c', from: 240 }, 'p:c')).toBe(240);
+    // A cleared or shorter chat never starts past its end.
+    expect(firstShownMessage(0, { key: 'p:c', from: 240 }, 'p:c')).toBe(0);
+  });
+
+  it('shows earlier messages a window at a time, down to the first', () => {
+    expect(earlierStart(240)).toBe(180);
+    expect(earlierStart(30)).toBe(0);
+    expect(earlierStart(0)).toBe(0);
+  });
+});
+
+describe('new messages easing in', () => {
+  it('eases in what a new last message brings in the same chat', () => {
+    expect(messagesEnter({ sameChat: true, lastChanged: true, fresh: 2 })).toBe(true);
+    expect(messagesEnter({ sameChat: true, lastChanged: true, fresh: 1 })).toBe(true);
+  });
+
+  it('keeps still a chat that opens, earlier messages, a reply that changes shape, and a list drawn again', () => {
+    expect(messagesEnter({ sameChat: false, lastChanged: true, fresh: 60 })).toBe(false);
+    expect(messagesEnter({ sameChat: true, lastChanged: false, fresh: 60 })).toBe(false);
+    expect(messagesEnter({ sameChat: true, lastChanged: false, fresh: 1 })).toBe(false);
+    expect(messagesEnter({ sameChat: true, lastChanged: true, fresh: 61 })).toBe(false);
+    expect(messagesEnter({ sameChat: true, lastChanged: true, fresh: 0 })).toBe(false);
+  });
+});
+
+import { windowTitle } from './chats.mjs';
+import { readFileSync } from 'node:fs';
+
+describe('the window title', () => {
+  it('counts the chats with an answer you have not read yet', () => {
+    expect(windowTitle('Orqestra', 0)).toBe('Orqestra');
+    expect(windowTitle('Orqestra')).toBe('Orqestra');
+    expect(windowTitle('Orqestra', 2)).toBe('(2) Orqestra');
+    expect(windowTitle('Orqestra Dev', 1)).toBe('(1) Orqestra Dev');
+    expect(windowTitle('Orqestra', 140)).toBe('(99+) Orqestra');
+  });
+
+  it('follows the unread answers in the app', () => {
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain('const unreadChats=Object.keys(unread).length;');
+    expect(app).toContain('useEffect(()=>{document.title=windowTitle(flavor.name,unreadChats);},[flavor.name,unreadChats]);');
+    expect(app).not.toContain('document.title=flavor.name;');
   });
 });

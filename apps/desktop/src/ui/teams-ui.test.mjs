@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ago, briefsNotice, workLogLostNotice, unsyncedBriefs, bridgeLayout, bridgeSummary, displayName, errorText, inviteLine, linkedTeamProject, memberStatus, linkLine, localName, projectChoices, repoName, selectionMatches, signInTitle, friendGroups, incomingTeamInvites, invitableFriends, outgoingTeamInvites, waitingCount, friendLabel, candidateState, sendOutcomeText, togetherChoices, projectInvitesWith, incomingProjectInvites, projectsTogether, togetherStatus, bridgeBackend, checklistProgress, checklistItems, checklistRunState, planPrompt, claimText, initialsOf, friendsTabCounts, friendsLayout, friendStatus, shareOptions, visibleFriends, togglePin, lastActiveText, unreadItems, notesWith, unreadNotesFrom } from './teams-ui.mjs';
+import { copyInviteNow, inviteCopyStatus, inviteCopyTarget, inviteLinkLine, linkOptions, LINK_USES, ago, briefsNotice, workLogLostNotice, unsyncedBriefs, bridgeLayout, bridgeSummary, displayName, errorText, inviteLine, linkedTeamProject, memberStatus, linkLine, localName, projectChoices, repoName, selectionMatches, signInTitle, friendGroups, onlineCount, incomingTeamInvites, invitableFriends, outgoingTeamInvites, waitingCount, friendLabel, candidateState, sendOutcomeText, togetherChoices, projectInvitesWith, incomingProjectInvites, projectsTogether, togetherStatus, bridgeBackend, checklistProgress, checklistItems, checklistRunState, planPrompt, claimText, initialsOf, friendsTabCounts, friendsLayout, friendStatus, shareOptions, visibleFriends, togglePin, lastActiveText, unreadItems, notesWith, unreadNotesFrom } from './teams-ui.mjs';
 
 describe('Teams page text', () => {
   it('says whether this computer has a linked checkout', () => {
@@ -121,10 +121,28 @@ describe('friends and team invitations', () => {
 });
 
 describe('adding friends', () => {
-  it('shows display names with usernames, never emails, and only when they add something', () => {
+  it('shows display names first and usernames only when they add something, never emails', () => {
     expect(friendLabel({ username: 'bob_user', displayName: 'Bob Builder' })).toEqual({ name: 'Bob Builder', handle: '@bob_user' });
-    expect(friendLabel({ username: 'bob_user', displayName: 'BOB_USER' })).toEqual({ name: '@bob_user', handle: '' });
+    // A display name that only changes the case is still the name people chose: "Edwin", not "@edwin" beside "Kevin".
+    expect(friendLabel({ username: 'edwin', displayName: 'Edwin' })).toEqual({ name: 'Edwin', handle: '' });
+    expect(friendLabel({ username: 'bob_user', displayName: '  ' })).toEqual({ name: '@bob_user', handle: '' });
     expect(friendLabel({ username: 'bob_user', displayName: null })).toEqual({ name: '@bob_user', handle: '' });
+  });
+
+  it('lists friends who are here first, then idle or away, then offline, each by name, and counts who is online', () => {
+    const friends = [
+      { requestId: 'a', userId: 'u-zed', username: 'zed', state: 'friend' },
+      { requestId: 'b', userId: 'u-amy', username: 'amy', state: 'friend' },
+      { requestId: 'c', userId: 'u-kim', username: 'kim', displayName: 'Kim', state: 'friend' },
+      { requestId: 'd', userId: 'u-bo', username: 'bo', state: 'friend' },
+    ];
+    const live = { status: 'signed_in', friends, friendsPresence: { connection: 'live', online: ['u-zed', 'u-kim'], statuses: { 'u-bo': 'away' } } };
+    expect(friendGroups(live).friends.map((f) => f.username)).toEqual(['kim', 'zed', 'bo', 'amy']);
+    expect(onlineCount(live)).toBe(2);
+    // While presence loads nobody is ranked: the list is by name and nobody counts as online.
+    const loading = { ...live, friendsPresence: { connection: 'reconnecting' } };
+    expect(friendGroups(loading).friends.map((f) => f.username)).toEqual(['amy', 'bo', 'kim', 'zed']);
+    expect(onlineCount(loading)).toBe(0);
   });
 
   it('offers the right action for a found person and words every send outcome', () => {
@@ -470,5 +488,148 @@ describe('workLogLostNotice', () => {
     expect(workLogLostNotice({ workLogLost: { p: 0 } }, 'p')).toBeNull();
     expect(workLogLostNotice({ workLogLost: { p: 1 } }, 'p')).toMatch(/^1 update .* was not shared/);
     expect(workLogLostNotice({ workLogLost: { p: 5 } }, 'p')).toMatch(/^5 updates .* were not shared/);
+  });
+});
+
+describe('invite links in Add a teammate', () => {
+  const team = (over = {}) => ({ id: 't1', name: 'Padel', isOwner: true, projects: [{ id: 'p1', link: { localProjectId: 'local-1' } }], invites: [], ...over });
+  const view = (t) => ({ status: 'signed_in', teams: [t] });
+
+  it('lets the owner make a link, also for a project that is not shared yet', () => {
+    expect(linkOptions(view(team()), 'local-1')).toEqual({ canMake: true, reason: null, active: [] });
+    expect(linkOptions({ status: 'signed_in', teams: [] }, 'local-1')).toEqual({ canMake: true, reason: null, active: [] });
+    expect(linkOptions({ status: 'signed_out' }, 'local-1')).toBeNull();
+  });
+
+  it('explains why not: not the owner, or a team with other projects', () => {
+    expect(linkOptions(view(team({ isOwner: false })), 'local-1').reason).toMatch(/Only the owner of Padel/);
+    expect(linkOptions(view(team({ projects: [{ id: 'p1', link: { localProjectId: 'local-1' } }, { id: 'p2' }] })), 'local-1').reason).toMatch(/other projects too/);
+  });
+
+  it('lists only the links that still work for this project', () => {
+    const invites = [
+      { id: 'a', kind: 'link', projectId: 'p1', state: 'pending', uses: 1, maxUses: 3, expiresAt: '2026-12-22T12:00:00Z' },
+      { id: 'b', kind: 'link', projectId: 'p1', state: 'revoked', uses: 0, maxUses: 1, expiresAt: '2026-12-22T12:00:00Z' },
+      { id: 'c', kind: 'email', projectId: null, state: 'pending', uses: 0, maxUses: 1, expiresAt: '2026-12-22T12:00:00Z' },
+      { id: 'd', kind: 'link', projectId: 'other', state: 'pending', uses: 0, maxUses: 1, expiresAt: '2026-12-22T12:00:00Z' },
+    ];
+    expect(linkOptions(view(team({ invites })), 'local-1').active.map((i) => i.id)).toEqual(['a']);
+    expect(inviteLinkLine(invites[0], 'en-GB')).toMatch(/^1 of 3 used, until /);
+    expect(LINK_USES).toEqual([1, 2, 3, 5, 10]);
+  });
+
+  it('shows the created link or code and confirms copying only when clipboard access succeeded', async () => {
+    const linkInvite = { id: 'inv-1', link: 'https://web.example.org/app/#join=SYNTHETIC', code: null, maxUses: 3 };
+    const codeInvite = { id: 'inv-2', link: null, code: 'ABCDEF-123456-ABCDEF-123456', maxUses: 1 };
+    expect(inviteCopyTarget(linkInvite)).toEqual({ id: 'inv-1', kind: 'link', label: 'Invite link', value: linkInvite.link, maxUses: 3 });
+    expect(inviteCopyTarget(codeInvite)).toEqual({ id: 'inv-2', kind: 'code', label: 'Invite code', value: codeInvite.code, maxUses: 1 });
+    expect(inviteCopyTarget(null)).toBeNull();
+
+    const calls = [];
+    expect(await copyInviteNow({ copyInvite: async (id) => { calls.push(id); return false; } }, 'inv-1')).toBe(false);
+    expect(await copyInviteNow({ copyInvite: async (id) => { calls.push(id); throw new Error('NotAllowedError'); } }, 'inv-1')).toBe(false);
+    expect(await copyInviteNow({ copyInvite: async (id) => { calls.push(id); return true; } }, 'inv-1')).toBe(true);
+    expect(calls).toEqual(['inv-1', 'inv-1', 'inv-1']);
+
+    const deniedOnCreate = inviteCopyStatus(linkInvite, false);
+    expect(deniedOnCreate.tone).toBe('info');
+    expect(deniedOnCreate.text).not.toMatch(/copied/i);
+    expect(deniedOnCreate.text).not.toContain('SYNTHETIC');
+    expect(deniedOnCreate.text).toMatch(/automatic copy was blocked.*3 people/);
+
+    const deniedOnRetry = inviteCopyStatus(linkInvite, false, { retry: true });
+    expect(deniedOnRetry.tone).toBe('error');
+    expect(deniedOnRetry.text).not.toMatch(/copied/i);
+    expect(deniedOnRetry.text).not.toContain('SYNTHETIC');
+
+    const okLink = inviteCopyStatus(linkInvite, true, { retry: true });
+    expect(okLink).toEqual({ tone: 'ok', text: 'Invite link copied. It works for 3 people for 72 hours.' });
+
+    const okCode = inviteCopyStatus(codeInvite, true);
+    expect(okCode).toEqual({ tone: 'ok', text: 'Invite code copied. It works for one person for 72 hours. Send them the code: they choose “Join with an invite link” and enter it.' });
+  });
+});
+
+describe('the window says when a server cannot be reached', () => {
+  it('says offline first, then the Orqestra server, then a long live reconnect', async () => {
+    const { connectionNotice } = await import('./teams-ui.mjs');
+    const signedIn = (extra) => ({ status: 'signed_in', serverProblem: null, friendsPresence: { connection: 'live' }, ...extra });
+    expect(connectionNotice({ online: true, view: signedIn() })).toBeNull();
+    expect(connectionNotice({ online: false, view: signedIn({ serverProblem: 'x' }) }).level).toBe('offline');
+    expect(connectionNotice({ view: signedIn({ serverProblem: 'fetch failed' }) })).toMatchObject({ level: 'warn', title: 'The Orqestra server cannot be reached' });
+    expect(connectionNotice({ view: signedIn({ serverProblem: 'x' }), online: true }).text).toMatch(/\(x\)$/);
+    // Signed out: a server problem shows on the sign-in page instead.
+    expect(connectionNotice({ view: { status: 'signed_out', serverProblem: 'x' } })).toBeNull();
+  });
+  it('waits before showing a live reconnect, so a short drop is not an alarm', async () => {
+    const { connectionNotice } = await import('./teams-ui.mjs');
+    const view = { status: 'signed_in', friendsPresence: { connection: 'reconnecting' } };
+    expect(connectionNotice({ view, liveSince: 1000, now: 5000 })).toBeNull();
+    expect(connectionNotice({ view, liveSince: 1000, now: 30_000 }).title).toBe('Live updates are reconnecting');
+    expect(connectionNotice({ view, liveSince: null, now: 30_000 })).toBeNull();
+  });
+});
+
+import nodeFs from 'node:fs';
+import { projectPeople } from './teams-ui.mjs';
+
+describe('the faces in a shared project header', () => {
+  const member = (userId, name, displayName) => ({ userId, name, displayName });
+  const team = { members: [{ userId: 'me', name: 'seastick', isYou: true }, member('u-kevin', 'kchengus', 'Kevin'), member('u-edwin', 'edwin', 'Edwin'), member('u-sara', 'sara', 'Sara'), member('u-ali', 'ali', null)] };
+  const view = (presence) => ({ status: 'signed_in', userId: 'me', presence: { sp1: presence } });
+
+  it('puts the people who are here first, then away, then offline, each by name, and leaves you out', () => {
+    const people = projectPeople(view({ connection: 'live', online: ['me', 'u-kevin', 'u-sara'], away: ['u-sara'] }), team, 'sp1', 5);
+    expect(people.shown.map((p) => [p.name, p.status])).toEqual([['Kevin', 'online'], ['Sara', 'away'], ['@ali', 'offline'], ['Edwin', 'offline']]);
+    expect(people.shown.map((p) => p.initials)).toEqual(['KE', 'SA', 'AL', 'ED']);
+    expect(people.label).toBe('Kevin is here');
+  });
+
+  it('shows at most three faces and counts the rest', () => {
+    const people = projectPeople(view({ connection: 'live', online: ['u-edwin', 'u-kevin'], away: [] }), team, 'sp1');
+    expect(people.shown.map((p) => p.name)).toEqual(['Edwin', 'Kevin', '@ali']);
+    expect(people.more).toBe(1);
+    expect(people.label).toBe('Edwin and Kevin are here');
+  });
+
+  it('says who it is shared with when nobody else is here, and waits while presence connects', () => {
+    expect(projectPeople(view({ connection: 'live', online: ['me'], away: [] }), team, 'sp1').label).toBe('Shared with @ali, Edwin and 2 others');
+    const connecting = projectPeople(view({ connection: 'connecting', online: [], away: [] }), team, 'sp1');
+    expect(new Set(connecting.shown.map((p) => p.status))).toEqual(new Set(['checking']));
+    expect(projectPeople(view(undefined), { members: [{ userId: 'me', isYou: true }] }, 'sp1')).toEqual({ shown: [], more: 0, label: '' });
+  });
+
+  it('is a button in the header that opens Access', () => {
+    const app = nodeFs.readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain("{linkedTeam&&<ProjectPeople people={projectPeople(teamsView,linkedTeam.team,linkedTeam.project.id)} onOpen={()=>projectAction('share',project)}/>}");
+    const avatars = nodeFs.readFileSync(new URL('./Avatars.jsx', import.meta.url), 'utf8');
+    expect(avatars).toContain('aria-label={`${people.label}. Manage access`}');
+    // The first face lies on top, so every presence dot shows over the next face.
+    expect(avatars).toContain('style={{ zIndex: people.shown.length - i }}');
+  });
+});
+
+import { sharedMark } from './teams-ui.mjs';
+
+describe('the shared mark in the sidebar', () => {
+  const team = { members: [{ userId: 'me', name: 'seastick', isYou: true }, { userId: 'u-edwin', name: 'edwin', displayName: 'Edwin' }, { userId: 'u-kevin', name: 'kchengus', displayName: 'Kevin' }] };
+  const view = (presence) => ({ status: 'signed_in', userId: 'me', presence: { sp1: presence } });
+
+  it('lights while someone else is in the project, and says who is there', () => {
+    expect(sharedMark(view({ connection: 'live', online: ['me', 'u-edwin'], away: [] }), team, 'sp1')).toEqual({ live: true, label: 'Edwin is here' });
+  });
+
+  it('stays gray when only you, or only someone away, is there, and says who it is shared with', () => {
+    expect(sharedMark(view({ connection: 'live', online: ['me'], away: [] }), team, 'sp1')).toEqual({ live: false, label: 'Shared with Edwin and Kevin' });
+    expect(sharedMark(view({ connection: 'live', online: ['u-kevin'], away: ['u-kevin'] }), team, 'sp1').live).toBe(false);
+    expect(sharedMark(view({ connection: 'connecting', online: [], away: [] }), team, 'sp1').live).toBe(false);
+    expect(sharedMark(view(undefined), { members: [{ userId: 'me', isYou: true }] }, 'sp1')).toEqual({ live: false, label: 'Shared with friends' });
+  });
+
+  it('is drawn after the project name with a green dot and the label as its title', () => {
+    const app = nodeFs.readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain('{isShared(p)&&<SharedMark {...sharedMarkFor(p)}/>}');
+    expect(app).toContain("aria-label={label}><title>{label}</title>");
+    expect(app).toContain('{live && <circle className="shared-live"');
   });
 });

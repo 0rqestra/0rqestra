@@ -105,6 +105,11 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .picker-button:hover,.picker-button.is-open{background:var(--shell-hover);filter:none}
 .picker-chevron{font-size:13px;color:var(--shell-muted);transform:translateY(-3px)}
 .picker-menu{position:absolute;right:0;bottom:calc(100% + 8px);width:320px;max-height:60vh;overflow:auto;background:var(--shell-card);border:1px solid var(--shell-line);border-radius:14px;box-shadow:var(--shell-pop);padding:6px;z-index:40;animation:look-pop .12s ease-out}
+/* In a narrow message box (the tree open beside the chat) the menu, opened from the button's right edge, would reach
+   past the chat's left edge, which cuts it off: there it opens from the message box's right edge instead. */
+.composer-footer{container-type:inline-size}
+@container (max-width:480px){.composer-footer .chat-target{position:static}.composer-footer .picker-menu{right:0;max-width:100%}}
+.picker-accounts .picker-text small{color:var(--shell-muted)}
 .picker-menu>button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:8px 10px;border-radius:9px;color:var(--shell-text)}
 .picker-menu>button:hover{background:var(--shell-hover);filter:none}
 .picker-text{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
@@ -163,6 +168,8 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .team-setup-banner{background:var(--shell-card);border-color:var(--shell-line);border-radius:14px}
 .jump-latest{background:var(--shell-card);border:1px solid var(--shell-line);box-shadow:var(--shell-pop)}
 .usage-check{background:transparent;border-color:var(--shell-line);color:var(--shell-text)}
+/* The card's link-style buttons have no padding; "Check now" is a real button. */
+.connection-card .usage-check{padding:4px 11px;color:var(--shell-text)}
 .usage-check:hover{background:var(--shell-hover)}
 button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid light-dark(#7c3aed99,#a78bfa99);outline-offset:2px}
 
@@ -456,8 +463,9 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .fr-header-discord .fr-tab:hover{background:light-dark(#ececec,#3a3a3a);color:inherit}
 .fr-header-discord .fr-tab.is-on{background:light-dark(#e2e2e2,#444);color:light-dark(#111,#f2f2f2)}
 .fr-header-discord .fr-tab::after{display:none}
-.fr-add-tab{border:0;border-radius:7px;padding:5px 12px;font:inherit;font-size:14px;font-weight:600;background:#5865f2;color:#fff;cursor:pointer}
-.fr-add-tab:hover{background:#4752c4}
+.fr-add-tab{border:0;border-radius:7px;padding:5px 12px;font:inherit;font-size:14px;font-weight:600;background:var(--orq-accent);color:var(--orq-on-accent,#fff);cursor:pointer;transition:filter .15s ease,transform .15s ease}
+.fr-add-tab:hover{filter:brightness(1.08)}
+.fr-add-tab:active{transform:translateY(1px)}
 .fr-header-discord .fr-header-actions{margin-left:auto;display:flex;align-items:center;gap:8px}
 .fr-search{display:flex;align-items:center;gap:8px;margin:4px 0 14px;padding:9px 12px;border:1px solid light-dark(#dcdcdc,#454545);border-radius:9px;background:light-dark(#fff,#2b2b2b);color:light-dark(#777,#999)}
 .fr-search input{flex:1;min-width:0;border:0;background:none;font:inherit;font-size:14px;color:light-dark(#111,#eee);outline:none}
@@ -472,7 +480,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .fr-list-discord .fr-who small{font-size:12.5px;color:light-dark(#6b6b6b,#a0a0a0)}
 .fr-avatar{position:relative}
 .fr-dot{position:absolute;right:-2px;bottom:-2px;width:12px;height:12px;border-radius:50%;border:3px solid light-dark(#fefefe,#2f2f2f);background:#80848e}
-.fr-dot-online{background:#23a55a}
+.fr-dot-online{background:light-dark(#2f9e5f,#5fd08f)}
 .fr-round{width:36px;height:36px;border-radius:50%;border:0;display:inline-flex;align-items:center;justify-content:center;background:light-dark(#ececec,#2b2b2b);color:light-dark(#555,#b5b5b5);cursor:pointer}
 .fr-round:hover{color:light-dark(#111,#fff);background:light-dark(#e2e2e2,#252525)}
 .fr-list-discord .fr-row-actions{gap:10px}
@@ -539,7 +547,6 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .connect-card span{font-size:13px;line-height:1.45;color:var(--shell-text);opacity:.8}
 .connect-card .button{flex:none;white-space:nowrap}
 /* A notice (something to do, or something that did not happen) instead of a confirmation. */
-.toast.toast-notice{font-size:12px}
 .toast.toast-notice>svg{color:light-dark(#d8c8ff,#5b21b6)}
 
 /* Pointing at a project in the sidebar: a light gray row, like Claude and Codex. The project you are in stays darker. */
@@ -575,6 +582,9 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .workspace-search-result strong{font-size:14px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .workspace-search-result small{font-size:12px;color:var(--shell-muted)}
 .workspace-search-snippet{font-size:12px;line-height:1.5;color:var(--shell-muted);overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+/* The searched words, marked in titles and excerpts. */
+.workspace-search-result mark{background:color-mix(in srgb,var(--orq-accent) 16%,transparent);color:inherit;border-radius:3px;padding:0 1px}
+.workspace-search-snippet mark{color:var(--shell-text)}
 .workspace-search-enter{align-self:center;color:var(--shell-muted);opacity:0}
 .workspace-search-result[aria-selected=true] .workspace-search-enter{opacity:1}
 .workspace-search-empty{padding:24px;margin:0;color:var(--shell-muted)}
@@ -789,11 +799,11 @@ ul.reply-facts-plain{gap:4px}
 .vis-param-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:12.5px;color:var(--shell-muted)}
 .vis-param-head output{font-size:13px;font-weight:600;color:var(--shell-text);font-variant-numeric:tabular-nums}
 .vis-params input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:18px;margin:0;background:transparent;cursor:pointer;--fill:50%}
-.vis-params input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:linear-gradient(90deg,#7c6cf0 0 var(--fill),light-dark(#e6e6ea,#3a3a3e) var(--fill) 100%)}
+.vis-params input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:linear-gradient(90deg,var(--orq-accent) 0 var(--fill),light-dark(#e6e6ea,#3a3a3e) var(--fill) 100%)}
 .vis-params input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:16px;height:16px;margin-top:-6px;border-radius:50%;background:light-dark(#fff,#f2f2f2);border:1px solid light-dark(#d4d4da,#55555a);box-shadow:0 1px 3px rgba(0,0,0,.18);transition:transform .12s ease}
 .vis-params input[type=range]:hover::-webkit-slider-thumb,.vis-params input[type=range]:focus-visible::-webkit-slider-thumb{transform:scale(1.12)}
 .vis-params input[type=range]:focus-visible{outline:none}
-.vis-params input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px rgba(124,108,240,.25)}
+.vis-params input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px color-mix(in srgb,var(--orq-accent) 25%,transparent)}
 .vis-hint{font-size:11.5px;margin-top:8px}
 .vis .modebar{background:transparent!important}
 /* Plot tools: clearly visible on a white page, calm until hovered. */
@@ -806,7 +816,11 @@ ul.reply-facts-plain{gap:4px}
 .nav-projects-heading .nav-section-toggle{width:auto;flex:1;min-width:0;min-height:26px;border-radius:6px}
 .nav-projects-heading .nav-section-toggle:hover{filter:none}
 .nav-projects-heading .icon-button{color:var(--shell-muted)}
-.nav-tools{display:flex;align-items:center;padding:0 4px}
+.nav-bottom{display:flex;align-items:center;gap:2px;position:relative}
+.nav-bottom .profile{flex:1;min-width:0;margin-top:0}
+.nav-bottom .usage-button-wrap{position:static;flex:none}
+.usage-popup-link{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;border:0;background:none;padding:0;color:var(--orq-accent);font-size:12.5px;font-weight:500}
+.usage-popup-link:hover{text-decoration:underline}
 .usage-button-wrap{position:relative}
 .usage-button{position:relative;width:32px;height:32px;border-radius:8px;color:var(--shell-muted)}
 .usage-button:hover,.usage-button.is-open{background:var(--shell-hover);color:var(--shell-text);filter:none}
@@ -834,7 +848,7 @@ ul.reply-facts-plain{gap:4px}
 .picker-model-row.is-off .picker-text strong{color:var(--shell-muted)}
 .picker-switch{flex:0 0 auto;width:32px;height:20px;margin-right:8px;padding:0;border-radius:999px;background:light-dark(#d4d4d4,#4a4a4a);position:relative;transition:background .15s}
 .picker-switch i{position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0003;transition:transform .15s}
-.picker-switch[aria-checked=true]{background:var(--look-accent)}
+.picker-switch[aria-checked=true]{background:var(--orq-accent)}
 .picker-switch[aria-checked=true] i{transform:translateX(12px)}
 .picker-switch:hover{filter:brightness(.95)}
 .picker-heading{padding:8px 10px 4px;font-size:12px;font-weight:500;color:var(--shell-muted)}
@@ -847,3 +861,25 @@ ul.reply-facts-plain{gap:4px}
 .message-agent svg{color:var(--shell-muted)}
 .agent-model-off{display:block;color:light-dark(#b45309,#f59e0b)!important;font-size:12px;margin:4px 0 0}
 @media (prefers-reduced-motion:reduce){.picker-switch,.picker-switch i{transition:none}}
+
+/* Friends: the app's own colours (no other product's), a heading with how many friends and how many are online, and
+   room between the sections. The dot on a picture says the same as the status text: online green, idle and away amber,
+   offline grey, still loading an empty ring. */
+.fr-list-col>*+*{margin-top:18px}
+.fr-list-col>.fr-section-head+*{margin-top:6px}
+.fr-section-head{display:flex;align-items:baseline;gap:10px}
+.fr-section-head h3{margin:0;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--shell-muted)}
+.fr-section-count{margin-left:4px;font-variant-numeric:tabular-nums;color:light-dark(#8a8a8a,#8f8f8f)}
+.fr-online-count{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:550;color:light-dark(#1d5c3e,#9fd3b2)}
+.fr-online-count i{width:7px;height:7px;border-radius:50%;background:light-dark(#2f9e5f,#5fd08f)}
+.fr-dot-idle,.fr-dot-away{background:light-dark(#d98a00,#f2b544)}
+.fr-dot-offline{background:light-dark(#9a9a9a,#77777d)}
+.fr-dot-checking,.fr-dot-unavailable{background:light-dark(#fefefe,#2f2f2f);box-shadow:inset 0 0 0 1.5px light-dark(#9a9a9a,#77777d)}
+
+
+/* Settings → Permissions: whether any project always allows web search, and those projects under its row. */
+.settings-row .permission-state{color:var(--shell-text)}
+.settings-row.permission-project{padding-left:14px}
+
+/* Who answers: Auto's mark is Orqestra's violet spark, like the star that turns while it thinks. */
+.picker-menu .picker-auto{color:var(--orq-accent)}

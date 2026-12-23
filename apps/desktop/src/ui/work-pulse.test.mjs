@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import {
   DEFAULT_MOTION, DONE_FLASH_MS, ERROR_FLASH_MS, FAILED_KEEP_MS, MOTION_KEY, PALETTE,
   activeLinks, announcement, applyMotion, hashId, linkId, lingering, markFor, personColor, personPhase,
-  phaseText, readMotion, teamColors, waitingFor, workAnimated,
+  phaseText, readMotion, teamColors, waitingFor, workAnimated, decorationMoves,
 } from './work-pulse.mjs';
 
 const memory = (entries = {}) => ({
@@ -132,6 +132,13 @@ describe('motion setting', () => {
     expect(s.getItem(MOTION_KEY)).toBe('off');
     // Animated or still, the marks are all there.
     expect(markFor('working', workAnimated('off', false)).dot).toBe(true);
+  });
+  it('moves decoration unless Motion is off or the system asks for less motion, even with Always on', () => {
+    expect(decorationMoves('system', false)).toBe(true);
+    expect(decorationMoves('system', true)).toBe(false);
+    expect(decorationMoves('on', true)).toBe(false);
+    expect(decorationMoves('on', false)).toBe(true);
+    expect(decorationMoves('off', false)).toBe(false);
   });
 });
 

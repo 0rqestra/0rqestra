@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Puts the web app on its own domain behind Cloudflare (docs/driftsattning-chrome.md, part C and G). Run as root on the
+# Puts the web app on its own domain behind Cloudflare (0rqestra-ops/docs/driftsattning-chrome.md, part C and G). Run as root on the
 # droplet after deploy/install.sh (and, for staging, deploy/install.sh --staging):
 #
 #   bash deploy/domain.sh <domain>            writes Caddy's settings for the domain and starts the admin panel
 #   bash deploy/domain.sh <domain> --check    only checks what is needed (changes nothing)
 #
 # Serves, all with Cloudflare's origin certificate (/etc/orqestra-web/origin.pem and .key, root, mode 600):
-#   <domain>, www.<domain>   the website (www goes to <domain>)
+#   <domain>, www.<domain>   redirect to the website on app.<domain>/start/ before a draft is typed
 #   app.<domain>             the web app (/app/), with the private beta's passwords from the private test
 #   admin.<domain>           the admin panel (port 8811), behind Cloudflare Access and the same passwords
 #   staging.<domain>         private staging (port 8812), behind Cloudflare Access and the same passwords
@@ -68,7 +68,8 @@ cat > "$tmp" <<CADDY
 (orq_site) {
 	tls /etc/caddy/orqestra-web/origin.pem /etc/caddy/orqestra-web/origin.key
 	@direct not remote_ip $cf
-	@guarded not path /supabase/*
+	# Exact public files only; never let a /start/* wildcard exempt a path into the protected app.
+	@guarded not path /supabase/* /start /start/ /start/config.js /start/start.mjs /start/pricing.mjs /start/site.css /start/favicon.png /start/logo.png
 	log {
 		output file /var/log/caddy/orqestra-domain.log {
 			roll_size 10MiB
@@ -94,16 +95,14 @@ $domain {
 		abort @direct
 		redir /app* https://app.$domain{uri} permanent
 		redir /admin* https://admin.$domain/ permanent
-		reverse_proxy 127.0.0.1:8810 {
-			header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
-		}
+		redir https://app.$domain/start{uri} 302
 	}
 }
 app.$domain {
 	import orq_site
 	route {
 		abort @direct
-		redir / /app/ 302
+		redir / /start/ 302
 		import orq_passwords
 		reverse_proxy 127.0.0.1:8810 {
 			header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}

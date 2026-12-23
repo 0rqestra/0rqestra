@@ -137,6 +137,34 @@ export function memberLabel(view, member) {
   return name ? String(name).slice(0, 40) : `@${displayName(member.name)}`;
 }
 
+// Names in a sentence: "Edwin", "Edwin and Kevin", "Edwin, Kevin and Sara", "Edwin, Kevin and 2 others".
+function nameList(names) {
+  if (names.length <= 1) return names[0] || '';
+  if (names.length <= 3) return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  return `${names.slice(0, 2).join(', ')} and ${names.length - 2} others`;
+}
+
+// The other people in a shared project, for its header: online first, then away, then offline, each group by name.
+// At most `max` faces and a count of the rest, and a sentence that says who is here now.
+export function projectPeople(view, team, projectId, max = 3) {
+  const rank = { online: 0, away: 1 };
+  const people = (team?.members || []).filter((m) => !m.isYou && m.userId !== view?.userId).map((m) => {
+    const status = memberStatus(view, projectId, m.userId);
+    const name = memberLabel(view, m);
+    return { userId: m.userId, name, initials: initialsOf({ displayName: name.startsWith('@') ? '' : name, username: m.name }), status: ['online', 'away', 'offline'].includes(status) ? status : 'checking' };
+  }).sort((a, b) => (rank[a.status] ?? 2) - (rank[b.status] ?? 2) || a.name.localeCompare(b.name));
+  const here = people.filter((p) => p.status === 'online').map((p) => p.name);
+  const label = !people.length ? '' : here.length ? `${nameList(here)} ${here.length === 1 ? 'is' : 'are'} here` : `Shared with ${nameList(people.map((p) => p.name))}`;
+  return { shown: people.slice(0, max), more: Math.max(0, people.length - max), label };
+}
+
+// The shared mark after a project's name in the sidebar: lit with a green dot while someone else is in the project,
+// and who is there (or who it is shared with) as its title.
+export function sharedMark(view, team, projectId) {
+  const people = projectPeople(view, team, projectId);
+  return { live: people.shown[0]?.status === 'online', label: people.label || 'Shared with friends' };
+}
+
 export const STATUS_TEXT = {
   online: 'Online',
   offline: 'Offline',
@@ -320,11 +348,21 @@ export function unsyncedBriefs(view, projectId) {
 export function friendGroups(view) {
   const all = view?.status === 'signed_in' ? view.friends || [] : [];
   const byName = (a, b) => a.username.localeCompare(b.username);
+  // Friends who are here come first (online, then idle or away), each group by name, like a chat app's member list.
+  const rank = (f) => PRESENCE_RANK[friendStatus(view, f.userId).state] ?? 2;
+  const sortName = (f) => friendLabel(f).name.replace(/^@/, '');
+  const byPresence = (a, b) => rank(a) - rank(b) || sortName(a).localeCompare(sortName(b), undefined, { sensitivity: 'base' }) || byName(a, b);
   return {
     incoming: all.filter((f) => f.state === 'incoming').sort(byName),
     outgoing: all.filter((f) => f.state === 'outgoing').sort(byName),
-    friends: all.filter((f) => f.state === 'friend').sort(byName),
+    friends: all.filter((f) => f.state === 'friend').sort(byPresence),
   };
+}
+const PRESENCE_RANK = { online: 0, idle: 1, away: 1, offline: 2 };
+
+// How many friends are online now (0 while presence is loading or unavailable).
+export function onlineCount(view) {
+  return friendGroups(view).friends.filter((f) => friendStatus(view, f.userId).state === 'online').length;
 }
 
 // A person's name in friends lists: the display name with the username, or the username alone
@@ -332,7 +370,10 @@ export function friendGroups(view) {
 export function friendLabel(person) {
   const username = String(person?.username || 'unknown');
   const shown = String(person?.displayName || '').trim();
-  return shown && shown.toLowerCase() !== username.toLowerCase() ? { name: shown, handle: `@${username}` } : { name: `@${username}`, handle: '' };
+  // A display name always wins, so names read alike in every list ("Edwin", "Kevin", never "@edwin" beside "Kevin").
+  // The username is added only when it says something the name does not.
+  if (!shown) return { name: `@${username}`, handle: '' };
+  return { name: shown, handle: shown.toLowerCase() === username.toLowerCase() ? '' : `@${username}` };
 }
 
 // What a found person's card says, and which action it offers: "send", "accept" (they asked you
@@ -556,6 +597,63 @@ export function shareOptions(view, localProjectId) {
   return { linked, pending, friends, teams };
 }
 
+// The invite-link part of "Add a teammate" for one project: who may make a link, why not, and the links that still work.
+// Nobody but the owner makes one, and not for a project that shares its team with others (a link would open them too).
+export function linkOptions(view, localProjectId) {
+  if (view?.status !== 'signed_in') return null;
+  let linked = null;
+  for (const team of view.teams || []) for (const project of team.projects || []) if (project.link?.localProjectId === localProjectId) linked = { team, project };
+  const reason = !linked ? null
+    : !linked.team.isOwner ? `Only the owner of ${linked.team.name} can make an invite link.`
+    : linked.team.projects.length > 1 ? `${linked.team.name} has other projects too, so a link would open them. Share this project with a team of its own instead.`
+    : null;
+  const active = linked && !reason ? (linked.team.invites || []).filter((i) => i.kind === 'link' && i.projectId === linked.project.id && i.state === 'pending') : [];
+  return { canMake: !reason, reason, active };
+}
+
+export const LINK_USES = [1, 2, 3, 5, 10];
+
+// "2 of 5 used, until Mon 22 Dec 12:00", for the list of links that still work.
+export function inviteLinkLine(invite, locale = 'en-GB') {
+  const until = new Date(invite.expiresAt).toLocaleString(locale, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return `${invite.uses} of ${invite.maxUses} used, until ${until}`;
+}
+
+// The link or fallback 24-character code shown in a read-only field so the owner can always copy it by hand or retry Copy.
+export function inviteCopyTarget(invite) {
+  if (!invite || typeof invite !== 'object') return null;
+  const maxUses = Number.isInteger(invite.maxUses) && invite.maxUses > 0 ? invite.maxUses : 1;
+  if (typeof invite.link === 'string' && invite.link) return { id: invite.id, kind: 'link', label: 'Invite link', value: invite.link, maxUses };
+  if (typeof invite.code === 'string' && invite.code) return { id: invite.id, kind: 'code', label: 'Invite code', value: invite.code, maxUses };
+  return null;
+}
+
+// Attempts to copy an existing invite without creating a new one; returns true only when clipboard write was confirmed.
+export async function copyInviteNow(api, inviteId) {
+  if (!api?.copyInvite || typeof inviteId !== 'string' || !inviteId) return false;
+  try {
+    return (await api.copyInvite(inviteId)) === true;
+  } catch {
+    return false;
+  }
+}
+
+// Status banner for invite link/code creation and retry copy: never claims "copied" unless clipboard write succeeded,
+// and never includes the secret link or code in status or error messages.
+export function inviteCopyStatus(invite, copied, { retry = false } = {}) {
+  const target = inviteCopyTarget(invite);
+  const noun = target?.kind === 'code' ? 'Invite code' : 'Invite link';
+  const people = (target?.maxUses || 1) === 1 ? 'one person' : `${target.maxUses} people`;
+  const hint = target?.kind === 'code' ? ' Send them the code: they choose “Join with an invite link” and enter it.' : '';
+  if (copied) {
+    return { tone: 'ok', text: `${noun} copied. It works for ${people} for 72 hours.${hint}` };
+  }
+  if (retry) {
+    return { tone: 'error', text: `Clipboard access was blocked. Select and copy the ${noun.toLowerCase()} from the field above.${hint}` };
+  }
+  return { tone: 'info', text: `${noun} ready — automatic copy was blocked. Press Copy or copy it from the field above. It works for ${people} for 72 hours.${hint}` };
+}
+
 // ---- Friends list: search, Online filter, pins, unread, notes ----------------------------------
 
 // Friends matching the search (username or display name), optionally only those with a live session,
@@ -644,4 +742,19 @@ export function logbookEntries(items, now = Date.now()) {
     day.entries.push({ ...r, time: new Date(r.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) });
   }
   return days;
+}
+
+// One notice for the whole window when something the app depends on cannot be reached, or null.
+//   online:    navigator.onLine
+//   view:      the Teams view (serverProblem, friendsPresence.connection), or null
+//   liveSince: when the live connection started reconnecting (ms), or null
+// A live connection that drops for a moment is normal; it is shown only after `graceMs`.
+export function connectionNotice({ online = true, view = null, liveSince = null, now = Date.now(), graceMs = 20_000 } = {}) {
+  if (!online) return { level: 'offline', title: 'You are offline', text: 'Chats with an AI need the internet. Your files and projects stay on this computer, and shared projects send your changes when you are back.' };
+  if (view?.status === 'signed_in' && view.serverProblem) return { level: 'warn', title: 'The Orqestra server cannot be reached', text: `Shared projects, friends and sign-in wait until it answers; it is tried again automatically. Your own projects keep working. (${view.serverProblem})` };
+  const live = view?.status === 'signed_in' ? view.friendsPresence?.connection : null;
+  if ((live === 'reconnecting' || live === 'unavailable') && liveSince != null && now - liveSince >= graceMs) {
+    return { level: 'warn', title: 'Live updates are reconnecting', text: 'Teammates’ changes and presence arrive when the connection is back; it reconnects by itself. Nothing you did is lost.' };
+  }
+  return null;
 }

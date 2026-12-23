@@ -1,4 +1,10 @@
 /* Areas list in the Team Bridge. Every mark has a shape and words, never only a colour. */
+/* The secondary buttons of Areas, sharing a reply and applying a teammate's work. Without these rules the global
+   button reset left them as plain text that did not look clickable. Same shape as the app's other bordered buttons. */
+.secondary-button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:28px;padding:0 10px;border:1px solid var(--shell-line);border-radius:8px;background:var(--shell-card);color:var(--shell-text);font:inherit;font-size:12.5px;font-weight:500;line-height:1.2;white-space:nowrap;transition:background-color .15s,border-color .15s}
+.secondary-button:hover:not(:disabled){background:var(--shell-hover);border-color:var(--orq-accent-line,var(--shell-line))}
+.secondary-button:focus-visible{outline:2px solid var(--orq-accent);outline-offset:2px}
+.secondary-button:disabled{opacity:.5;cursor:default}
 .areas-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
 .area-row{border:1px solid var(--line,rgba(127,127,127,.3));border-radius:8px;padding:8px 10px}
 .area-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -14,7 +20,8 @@
 .area-mark.is-ownerless i{background:light-dark(#d29a2a,#e6b955);clip-path:polygon(50% 0,100% 100%,0 100%)}
 .area-actions{margin-left:auto;display:flex;gap:6px}
 .area-editor{display:grid;gap:6px;margin-top:8px}
-.area-editor textarea,.area-editor input[type=text]{width:100%;box-sizing:border-box}
+.area-editor textarea,.area-editor input[type=text]{width:100%;box-sizing:border-box;padding:7px 10px;border:1px solid var(--shell-line);border-radius:8px;background:var(--shell-card);color:var(--shell-text);font:inherit;font-size:13px;line-height:1.4}
+.area-editor textarea:focus,.area-editor input[type=text]:focus{outline:none;border-color:var(--orq-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--orq-accent) 18%,transparent)}
 .area-decisions{list-style:none;margin:0;padding:0;display:grid;gap:4px}
 .apply-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.45);display:grid;place-items:center;z-index:50}
 .apply-dialog{background:var(--pt-card,Canvas);color:CanvasText;border-radius:10px;padding:16px;width:min(720px,92vw);max-height:86vh;overflow:auto;display:grid;gap:10px}
@@ -27,3 +34,5 @@
 .share-items{position:absolute;z-index:5;top:100%;left:0;display:grid;gap:4px;padding:6px;background:var(--pt-card,Canvas);border:1px solid rgba(127,127,127,.4);border-radius:8px;min-width:200px}
 .share-files,.share-held ul{margin:0;padding-left:18px;max-height:180px;overflow:auto}
 .share-feed{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+/* A teammate's username beside their name in the Team Bridge. */
+.team-handle{color:var(--shell-muted);font-size:.92em}

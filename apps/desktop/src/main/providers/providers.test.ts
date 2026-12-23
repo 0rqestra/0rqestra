@@ -185,6 +185,21 @@ describe("Claude Code adapter", () => {
     expect(log.args).toContain("sonnet");
   });
 
+  it("puts a chat reply's fixed rules in Claude Code's cached system prompt and sends only the rest with the message", async () => {
+    await collect(claude({}).chat(request({ history: [{ role: "user", text: "earlier" }], text: "Hej igen", memory: ["Answers in Swedish"] })));
+    const log = readLog();
+    const at = (log.args as string[]).indexOf("--append-system-prompt-file");
+    expect(at).toBeGreaterThan(-1);
+    expect(log.args).toContain("--exclude-dynamic-system-prompt-sections");
+    const stable = fs.readFileSync((log.args as string[])[at + 1]!, "utf8");
+    expect(stable).toContain("You are the Manager in Orqestra");
+    // The message carries what changes: the conversation, the memory and the new message, not the rules again.
+    expect(log.prompt).not.toContain("You are the Manager in Orqestra");
+    expect(log.prompt).toContain("User: earlier");
+    expect(log.prompt).toContain("Answers in Swedish");
+    expect(log.prompt).toContain("User: Hej igen");
+  });
+
   it("uses the final message when the tool sends no partial text", async () => {
     const events = await collect(claude({ FAKE_MODE: "no-deltas" }).chat(request()));
     expect(events.at(-1)).toMatchObject({ type: "completed", text: "Full answer" });

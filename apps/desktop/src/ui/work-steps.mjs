@@ -10,7 +10,8 @@ const INLINE = new RegExp(`\\s*› (?=(?:${VERBS.join('|')})\\b)`, 'g');
 // "**Tester 1** starts on claude-sonnet-5-5." / "**Tester 1** is done." / "**Tester 1** stopped (failed).": an agent of
 // several (the Tool Engine) starting or ending. Shown as a quiet line, not as bold prose.
 const AGENT = /^\*\*(.+?)\*\* (?:starts on (.+?)|(is done)|stopped \((.+?)\))\.$/;
-const CHANGED = /^Changed in (.+?) \(not committed\):$/;
+// "Changed in app by this reply:" (what the reply changed), or the older "Changed in app (not committed):" from git.
+const CHANGED = /^Changed in (.+?) (?:\(not committed\)|by this reply):$/;
 const CHANGED_FILE = /^- (.+) \((new|changed|removed)\)$/;
 const IMAGE = /(?:^|[\s`'"(=])((?:[\w.@~-]+\/)*[\w.@~-]+\.(?:png|jpe?g|gif|webp))(?=$|[\s`'",)])/gi;
 

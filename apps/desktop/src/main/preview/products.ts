@@ -248,3 +248,20 @@ export function resolvePreview(url: string, workspaceForHost: (host: string) => 
     return { status: 404, reason: "Not a project file." };
   }
 }
+
+// Where the preview shows pages and documents from. Team runs write to the project's folder in the app
+// (staging); Work directly writes to the project's own folder on this computer when one allows changes.
+// The preview showed only the app's folder, so pages the Manager changed directly never appeared there.
+// Now the folder with the most recently changed page or document wins. Apps (kind "app") always come from
+// the app's folder: they run in the sandbox from there.
+export interface PreviewSource { root: string; products: Product[]; from: "app" | "direct" }
+export function choosePreviewSource(appDir: string, directDir: string | null, find: (root: string) => Product[] = findProducts): PreviewSource {
+  const app = find(appDir);
+  if (!directDir || path.resolve(directDir) === path.resolve(appDir)) return { root: appDir, products: app, from: "app" };
+  const shown = (list: Product[]) => list.filter((p) => p.kind !== "app");
+  const newest = (list: Product[]) => Math.max(0, ...shown(list).map((p) => p.updatedAt));
+  let direct: Product[];
+  try { direct = find(directDir); } catch { return { root: appDir, products: app, from: "app" }; }
+  if (newest(direct) <= newest(app)) return { root: appDir, products: app, from: "app" };
+  return { root: directDir, products: [...app.filter((p) => p.kind === "app"), ...shown(direct).filter((p) => !app.some((a) => a.kind === "app" && a.id === p.id))].slice(0, MAX_PRODUCTS), from: "direct" };
+}
