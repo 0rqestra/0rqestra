@@ -54,7 +54,7 @@ tillämpade, `ORQ_HOSTING=1` och de andra inställningarna i `worker.env`, Caddy
 
 | Steg | Vad | Täckt av |
 |---|---|---|
-| 1 | Edwin skapar ett multiplayer-spel i ett gemensamt projekt | Appnoden skapas av vilken medlems filskanning som helst (`artifacts.ts`, `shared-artifacts.pg.test.ts`). **Inte provat i ett riktigt fönster.** |
+| 1 | Edwin skapar ett multiplayer-spel i ett gemensamt projekt | Appnoden skapas av vilken medlems filskanning som helst (`artifacts.ts`, `shared-artifacts.pg.test.ts`). Noden och hostingraden är provade i två riktiga Electron-fönster mot en lokal ersättare för backend (`tools/lifecycle-window`), **inte mot en riktig server.** |
 | 2 | Appnoden visas hos Kevin och Philip | Delad lista i databasen, händelsen `artifact_changed` till projektets medlemmar (`shared-artifacts.pg.test.ts`, `presence.test.ts`). **Realtid över Supabase är inte provad**, bara att databasen skickar händelsen och att fönstret reagerar på den. |
 | 3 | Alla tre kan öppna filvyn | Befintliga Live-vyn och arbetsrummet (roller, versionskontroll): **inte ändrade och inte provade här.** |
 | 4 | Alla tre öppnar samma hostade spel | `hosting-open` (`supabase/functions/hosting-open`) och gatewayen: lokalt provat. Kräver att funktionen driftsätts. |

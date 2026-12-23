@@ -1,18 +1,19 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { HOST_ACCESS_LABEL, HOST_BUSY, buildLogPanel, hostAddress, hostControls, hostLine, runtimeLogPanel, shareChoices, sourceNote } from './hosting-ui.mjs';
+import { HOST_ACCESS_LABEL, HOST_BUSY, buildLogPanel, hostAddress, hostControls, hostLine, requestProblem, runtimeLogPanel, shareChoices, sourceNote } from './hosting-ui.mjs';
 import { askConfirm } from './Confirm.jsx';
 
 // A project that Orqestra hosts (main/hosting): one row under the preview's header with its state, its address and the controls
 // that make sense right now. The window only asks; the hosting worker does the work and reports back. Hidden when nobody is signed in
-// or the app has no hosting (the web app, Dev). Local / Remote switches the row off when the project is shown from this computer.
+// or the app has no hosting (the web app). Local / Remote switches the row off when the project is shown from this computer.
 
 const message = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const LINK_TIMES = [[60, '1 hour'], [1440, '24 hours'], [10080, '7 days']];
 const where_key = (projectId) => `orqestra.hosting.where.${projectId}`;
 
 // `shared`: for a shared app node, the project and the node's key; its hosting then belongs to the project, and any editor may control it.
+// `root`: the folder the product lies in, when it is not the whole project (hosting-ui.mjs, hostedProduct).
 // `onOpenFiles`: opens the shared project's own file view (the same one as the project's header), for a shared app; the row never shows a folder of its own.
-export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = true, onOpenFiles = null }) {
+export function HostingBar({ projectId, Icon, notify, shared = null, root = null, canEdit = true, onOpenFiles = null }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.hosting : null;
   const [ok, setOk] = useState(false);
   const [view, setView] = useState(null);
@@ -100,7 +101,7 @@ export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = t
   const run = async (action, text) => {
     setWorking(true);
     try {
-      await api.request(projectId, action, null, shared);
+      await api.request(projectId, action, action === 'deploy' && root ? { root } : null, shared);
       say(text);
       await load();
     } catch (e) { setError(message(e)); } finally { setWorking(false); }
@@ -145,6 +146,7 @@ export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = t
     try { await api.deleteSecret(projectId, name, shared); await loadSecrets(); } catch (e) { setError(message(e)); } finally { setWorking(false); }
   };
   const waiting = view?.pending && (view.pending.status === 'queued' || view.pending.status === 'running');
+  const refused = requestProblem(view);
   const logPanel = (kind) => {
     const p = kind === 'build' ? buildLogPanel(logs.build, attempt, view) : runtimeLogPanel(logs.runtime, view);
     const first = logLoading && !logs[kind];
@@ -186,6 +188,7 @@ export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = t
       </>}
     </div>
     {error && <div className="hosting-error" role="alert">{error}</div>}
+    {refused && where === 'remote' && <div className="hosting-error" role="status">{refused}</div>}
     {where === 'remote' && panel === 'share' && controls.share && <div className="hosting-share">
       <div className="preview-devices" role="group" aria-label="Who can open it">
         {shareChoices(view?.access).filter((c) => c.id !== 'shared').map((c) => <button key={c.id} type="button" className={`preview-select ${c.current ? 'is-active' : ''}`} aria-pressed={c.current} disabled={working} onClick={() => setAccess(c)}>{c.label}</button>)}
