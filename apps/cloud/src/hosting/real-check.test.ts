@@ -105,7 +105,8 @@ describe("the checks of a real deploy of the probe project", () => {
     // The open phase keeps the cookie the link made, in a file only its owner can read; the revoked phase reads it, and neither prints it.
     const first = await open(host, ["--save-cookie", file]);
     expect(first.code).toBe(0);
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    // Windows has no owner-only file mode; the check runs on the Linux machine.
+    if (process.platform !== "win32") expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     const cookie = fs.readFileSync(file, "utf8");
     expect(first.out + first.err).not.toContain(cookie.split("=")[1]);
     const base = ["--base", `http://127.0.0.1:${gatewayPort}`, "--host", host, "--phase", "revoked", "--cookie-file", file, "--wait", "3"];

@@ -40,12 +40,14 @@ function ws(port: number, p = "/ws"): Promise<{ socket: net.Socket; frames: () =
   return new Promise((resolve, reject) => {
     const key = crypto.randomBytes(16).toString("base64");
     const req = http.request({ host: "127.0.0.1", port, path: p, headers: { Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": key } });
-    req.on("upgrade", (res, socket) => {
+    req.on("upgrade", (res, socket, head) => {
       const accept = crypto.createHash("sha1").update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
       if (res.headers["sec-websocket-accept"] !== accept) return reject(new Error("wrong accept"));
       const got: string[] = [];
       let buf = Buffer.alloc(0);
       const closed = new Promise<void>((r) => socket.on("close", () => r()));
+      // The greeting can arrive together with the handshake: Node then hands it over here, not as data.
+      if (head.length) socket.unshift(head);
       socket.on("data", (c: Buffer) => {
         buf = Buffer.concat([buf, c]);
         while (buf.length >= 2) {
@@ -154,9 +156,12 @@ describe("the probe project", () => {
     expect(JSON.parse((await get(port, "/memory")).body)).toEqual({ heldMb: 2 });
     const pids = JSON.parse((await get(port, "/pids?n=3")).body) as { asked: number; started: number };
     expect(pids).toMatchObject({ asked: 3, started: 3 });
-    const disk = JSON.parse((await get(port, "/disk?mb=2")).body) as { askedMb: number; writtenMb: number; error: string | null };
-    expect(disk).toMatchObject({ askedMb: 2, writtenMb: 2, error: null });
-    expect(fs.existsSync("/tmp/probe-fill")).toBe(false);
+    // The probe fills the container's /tmp, which Windows does not have.
+    if (process.platform !== "win32") {
+      const disk = JSON.parse((await get(port, "/disk?mb=2")).body) as { askedMb: number; writtenMb: number; error: string | null };
+      expect(disk).toMatchObject({ askedMb: 2, writtenMb: 2, error: null });
+      expect(fs.existsSync("/tmp/probe-fill")).toBe(false);
+    }
     const cpu = JSON.parse((await get(port, "/cpu?ms=30")).body) as { ms: number; loops: number };
     expect(cpu.ms).toBe(30);
     expect(cpu.loops).toBeGreaterThan(0);

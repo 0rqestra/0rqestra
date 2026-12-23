@@ -6,6 +6,8 @@ import { afterAll, describe, expect, it } from "vitest";
 
 // apps/cloud/deploy/hosting-leftovers.sh: what is left of the Dev hosting worker's projects on the machine, read-only, run here against fake docker and iptables commands.
 const script = path.resolve(__dirname, "../deploy/hosting-leftovers.sh");
+// The script runs on the Linux machine, and the fake docker and iptables are bash scripts found through PATH: not on Windows.
+const itPosix = it.skipIf(process.platform === "win32");
 const roots: string[] = [];
 afterAll(() => {
   for (const r of roots) fs.rmSync(r, { recursive: true, force: true });
@@ -51,14 +53,14 @@ esac
 }
 
 describe("what is left of the Dev hosting worker's projects", () => {
-  it("says nothing is left, and exits 0, when nothing of the Dev worker's remains", () => {
+  itPosix("says nothing is left, and exits 0, when nothing of the Dev worker's remains", () => {
     const m = machine({ dev: false });
     const r = m.run();
     expect(r.code).toBe(0);
     expect(r.out).toMatch(/Nothing is left\./);
   });
 
-  it("lists the Dev worker's containers, build boxes, networks, firewall rules and project folders, exits 1, and prints the commands that would remove exactly those", () => {
+  itPosix("lists the Dev worker's containers, build boxes, networks, firewall rules and project folders, exits 1, and prints the commands that would remove exactly those", () => {
     const m = machine();
     const r = m.run();
     expect(r.code).toBe(1);
@@ -69,14 +71,14 @@ describe("what is left of the Dev hosting worker's projects", () => {
     expect(r.out).toContain(`rm -r -- '${m.work}/hosting/padel_aaaaaaaaaaaa'`);
   });
 
-  it("never lists or names anything of the Commercial worker's, and never asks for it", () => {
+  itPosix("never lists or names anything of the Commercial worker's, and never asks for it", () => {
     const m = machine();
     const r = m.run();
     expect(r.out).not.toMatch(/commercial_|net9|orqb-com0000001|do-fra1-1/);
     expect(m.calls()).not.toMatch(/label=dev\.orqestra\.(worker|owner)=do-fra1-1/);
   });
 
-  it("changes nothing: it only asks docker and iptables to list, and runs none of the commands it prints", () => {
+  itPosix("changes nothing: it only asks docker and iptables to list, and runs none of the commands it prints", () => {
     const m = machine();
     m.run();
     const calls = m.calls();
@@ -85,7 +87,7 @@ describe("what is left of the Dev hosting worker's projects", () => {
     expect(fs.existsSync(path.join(m.work, "hosting", "padel_aaaaaaaaaaaa", "v1", "server.js"))).toBe(true);
   });
 
-  it("looks at one project only with --project, and refuses a name that is not a plain key", () => {
+  itPosix("looks at one project only with --project, and refuses a name that is not a plain key", () => {
     const m = machine();
     const r = m.run(["--project", "padel_aaaaaaaaaaaa"]);
     expect(r.code).toBe(1);
@@ -96,7 +98,7 @@ describe("what is left of the Dev hosting worker's projects", () => {
     expect(m.run(["--now"]).code).toBe(2);
   });
 
-  it("refuses to run as the Commercial worker", () => {
+  itPosix("refuses to run as the Commercial worker", () => {
     const m = machine();
     const r = m.run([], { ORQ_WORKER_ID: "do-fra1-1" });
     expect(r.code).toBe(2);
