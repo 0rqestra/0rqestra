@@ -5,6 +5,7 @@
 //   ORQ_HOSTING_SECRET          at least 32 characters; shared with the backend that signs entry grants (never in git)
 //   ORQ_HOSTING_DOMAIN          projects are <name>.<domain> (never orqestra.se or under it), or
 //   ORQ_HOSTING_SSLIP_IP        projects are <name>.<ip-with-dashes>.sslip.io (Dev and tests)
+//   ORQ_HOSTING_RELAY           wss://<live server>/v1/hosting: projects are seen inside the app by their members only, and get no address of their own
 //   ORQ_HOSTING_GATEWAY_PORT    the gateway's port on 127.0.0.1 (default 8830); the reverse proxy sends every hosted name to it
 //   ORQ_HOSTING_MAX_PROJECTS    projects running at once (default 3, at most 10)
 //   ORQ_HOSTING_IDLE_MINUTES    stop a project nobody opened for this long (default 0: never)
@@ -14,11 +15,12 @@ import path from "node:path";
 import type { Docker } from "../docker";
 import type { EgressProxy } from "../egress-proxy";
 import type { IptablesRun } from "../firewall";
-import type { SupabaseAuth } from "../queue";
+import { supabaseHeaders, type SupabaseAuth } from "../queue";
 import type { RegistryMirror } from "../registry-mirror";
 import { boxBuilder } from "./builder";
 import { HostingController } from "./controller";
 import { HostingGateway } from "./gateway";
+import { serveMembers } from "./members";
 import { checkUrlConfig, routeTable, urlFor, type UrlConfig } from "./routing";
 import { HostingService, SupabaseHostingBackend } from "./service";
 import { StorageClient } from "../production";
@@ -29,6 +31,8 @@ export interface HostingConfig {
   gatewayPort: number;
   secret: string;
   url: UrlConfig;
+  // The relay in the Live server that the members' apps come through.
+  relay?: string;
   maxProjects: number;
   idleMinutes: number;
 }
@@ -57,10 +61,13 @@ export function readHostingConfig(env: NodeJS.ProcessEnv): { config: HostingConf
     url = { mode: "sslip", ip };
     if (checkUrlConfig(url)) problems.push("ORQ_HOSTING_SSLIP_IP");
   } else problems.push("ORQ_HOSTING_DOMAIN or ORQ_HOSTING_SSLIP_IP");
+  const relay = (env.ORQ_HOSTING_RELAY ?? "").trim();
+  // Encrypted, or on this machine (tests).
+  if (relay && !/^(?:wss:\/\/[a-z0-9.-]+|ws:\/\/127\.0\.0\.1)(?::\d{1,5})?\/v1\/hosting$/.test(relay)) problems.push("ORQ_HOSTING_RELAY");
   const gatewayPort = int("ORQ_HOSTING_GATEWAY_PORT", 8830, 1024, 65535);
   const maxProjects = int("ORQ_HOSTING_MAX_PROJECTS", 3, 1, 10);
   const idleMinutes = int("ORQ_HOSTING_IDLE_MINUTES", 0, 0, 1440);
-  return problems.length ? { problems } : { config: { gatewayPort, secret, url, maxProjects, idleMinutes } };
+  return problems.length ? { problems } : { config: { gatewayPort, secret, url, ...(relay ? { relay } : {}), maxProjects, idleMinutes } };
 }
 
 export interface HostingStartOptions {
@@ -116,7 +123,8 @@ export async function startHosting(o: HostingStartOptions): Promise<{ stop: () =
       fallback: new StorageHostingSource(o.store),
     }),
     worker: o.worker,
-    urlOf: (key) => urlFor(key, config.url),
+    // Seen through the relay only: there is no address to give anyone.
+    urlOf: (key) => (config.relay ? null : urlFor(key, config.url)),
     workdir,
     stateFile: path.join(o.workRoot, "hosting-state.json"),
     onError: (what, e) => log(`hosting error (${what}): ${e instanceof Error ? e.message.slice(0, 200) : "unknown"}`),
@@ -124,6 +132,7 @@ export async function startHosting(o: HostingStartOptions): Promise<{ stop: () =
   const gateway = new HostingGateway({
     routes: () => routeTable(service.statuses(), config.url),
     ownerOf: (key) => service.ownerOf(key),
+    keyFor: (owner, project) => service.knownKey(owner, project),
     // The gateway knows a project by this worker's name for it; the database by its own id.
     check: (q) => {
       const project = service.projectOf(q.project);
@@ -138,6 +147,8 @@ export async function startHosting(o: HostingStartOptions): Promise<{ stop: () =
   const gatewayPort = await gateway.listen("127.0.0.1", config.gatewayPort);
   const stopLoop = service.start(o.pollMs ?? 3_000);
   const stopGateway = gateway.supervise();
+  // The worker's own session, as it is now (it is renewed all the time).
+  const stopMembers = config.relay ? serveMembers({ url: config.relay, getToken: async () => supabaseHeaders(o.auth).authorization!.replace("Bearer ", ""), gateway, log }) : null;
   log(`hosting ready: gateway on 127.0.0.1:${gatewayPort}, ${config.url.mode === "domain" ? `*.${config.url.domain}` : `sslip.io names under ${config.url.ip}`}`);
   return {
     gatewayPort,
@@ -146,6 +157,7 @@ export async function startHosting(o: HostingStartOptions): Promise<{ stop: () =
     // The projects keep running: stopping the worker does not stop what it hosts, and the next start takes them back.
     stop: async () => {
       stopLoop();
+      stopMembers?.();
       stopGateway();
       await gateway.close();
     },
