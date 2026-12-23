@@ -28,6 +28,7 @@ import type { LiveContext } from "../live/live-service";
 import { WorkspaceSync, WorkspaceSyncController, type CycleReport, type SyncStatus } from "../workspace/workspace-sync";
 import { WorkLogReader, WorkNotStored, type WorkKind, type WorkLogView } from "./work-log";
 import { cleanupOrphans, ManagedWorkspaceClient, type ManagedCalls, type ManagedUsage } from "../workspace/managed-workspace";
+import { LIFECYCLE_MESSAGES, ownershipOffers, ProjectLifecycle, type DeletionStart, type DeletionView, type OwnershipOffer } from "./project-lifecycle";
 import { JoinStore, joinView, needsGithub, type JoinRecord, type JoinView } from "./project-join";
 import { prepareCheckout, updateFromOrigin, type CloneProgress, type GitSpawner, type SyncResult } from "./shared-checkout";
 
@@ -177,6 +178,10 @@ export interface TeamsView {
   friends: FriendView[];
   teamInvites: TeamInviteView[];
   projectInvites: ProjectInviteView[];
+  // Offers to take over a project, to me and from me.
+  ownershipOffers: OwnershipOffer[];
+  // Projects I deleted: those still being cleaned up, and those finished in the last day.
+  deletions: DeletionView[];
   // Notes with friends in shared projects, newest first.
   notes: NoteView[];
   // Whether I share when I was last active with my friends (opt-in).
@@ -523,6 +528,11 @@ export class TeamsService {
   private teamInvites: TeamInviteView[] = [];
   private projectInvites: ProjectInviteView[] = [];
   private notes: NoteView[] = [];
+  private offers: OwnershipOffer[] = [];
+  private offersMissing = false;
+  // Whose unfinished deletions have been looked for since they signed in.
+  private deletionsFor: string | null = null;
+  private readonly lifecycle: ProjectLifecycle;
   private shareLastActive = false;
   private touchedAt = 0;
   private serverProblem: string | null = null;
@@ -561,6 +571,12 @@ export class TeamsService {
   constructor(private readonly deps: TeamsDeps) {
     this.joinStore = deps.joins ?? new JoinStore(null);
     this.now = deps.now ?? Date.now;
+    this.lifecycle = new ProjectLifecycle({
+      rpc: (fn, args) => this.call((api, token) => api.rpc(token, fn, args)),
+      removeObjects: (bucket, names) => this.call((api, token) => api.removeObjects(token, bucket, names)),
+      friendly: friendlyError,
+      changed: () => void this.changed(),
+    });
   }
 
   private configured() {
@@ -605,6 +621,8 @@ export class TeamsService {
       friends: status === "signed_in" ? this.friends : [],
       teamInvites: status === "signed_in" ? this.teamInvites : [],
       projectInvites: status === "signed_in" ? this.projectInvites : [],
+      ownershipOffers: status === "signed_in" ? this.offers : [],
+      deletions: status === "signed_in" ? this.lifecycle.deletions : [],
       notes: status === "signed_in" ? this.notes : [],
       shareLastActive: status === "signed_in" ? this.shareLastActive : false,
       serverProblem: config ? this.serverProblem : null,
@@ -1631,6 +1649,9 @@ export class TeamsService {
     this.restored = true;
     this.stopSyncs();
     this.workLog?.forget();
+    this.lifecycle.forget();
+    this.deletionsFor = null;
+    this.offers = [];
     this.session = null;
     this.teams = [];
     this.loadProblem = null;
@@ -1786,7 +1807,7 @@ export class TeamsService {
   // often, so requests and invitations show up without a restart.
   private async loadSocial(): Promise<void> {
     const me = this.userId();
-    const [profile, friends, invites, projectInvites, notes, share] = await Promise.all([
+    const [profile, friends, invites, projectInvites, notes, share, offers] = await Promise.all([
       this.call((api, token) => api.select<{ username: string }>(token, "profiles", `select=username&user_id=eq.${me}`)),
       this.call((api, token) => api.rpc<FriendRow[]>(token, "list_friends", {})),
       this.call((api, token) => api.rpc<TeamInviteRow[]>(token, "list_team_invites", {})),
@@ -1797,6 +1818,11 @@ export class TeamsService {
       // Notes and the last-active choice come from a newer server; an older one has neither.
       this.call((api, token) => api.select<NoteRow>(token, "project_notes", "select=id,project_id,sender_id,recipient_id,body,created_at,read_at&order=created_at.desc&limit=200")).catch(() => [] as NoteRow[]),
       this.call((api, token) => api.select<{ share_last_active?: boolean }>(token, "profiles", `select=share_last_active&user_id=eq.${me}`)).catch(() => [] as { share_last_active?: boolean }[]),
+      // Asked for once more only of a server that has it.
+      this.offersMissing ? [] : this.call((api, token) => api.rpc<unknown>(token, "list_ownership_offers", {})).catch((error: unknown) => {
+        if (missingFunction(error)) this.offersMissing = true;
+        return [];
+      }),
     ]);
     if (this.session?.user.id !== me) return;
     this.username = profile[0]?.username ?? null;
@@ -1806,6 +1832,7 @@ export class TeamsService {
       .map((f) => ({ requestId: f.request_id, userId: f.user_id, username: f.username, displayName: cleanDisplayName(f.display_name), state: f.state as FriendView["state"], lastActive: f.state === "friend" && typeof f.last_active === "string" ? f.last_active : null }));
     this.notes = (Array.isArray(notes) ? notes : []).map((n) => ({ id: n.id, projectId: n.project_id, senderId: n.sender_id, recipientId: n.recipient_id, body: n.body, createdAt: n.created_at, readAt: n.read_at ?? null }));
     this.shareLastActive = Array.isArray(share) && share[0]?.share_last_active === true;
+    this.offers = ownershipOffers(offers);
     void this.refreshAvatars();
     this.teamInvites = (Array.isArray(invites) ? invites : [])
       .filter((i) => i.direction === "incoming" || i.direction === "outgoing")
@@ -1822,17 +1849,18 @@ export class TeamsService {
   // Re-reads friends and invitations only, and tells the window only when something changed.
   async refreshSocial(): Promise<void> {
     if (!this.session || !this.configured()) return;
-    const before = JSON.stringify([this.username, this.friends, this.teamInvites, this.projectInvites, this.notes, this.shareLastActive]);
+    const before = JSON.stringify([this.username, this.friends, this.teamInvites, this.projectInvites, this.notes, this.shareLastActive, this.offers]);
     const invitesBefore = JSON.stringify(this.projectInvites.map((i) => i.id));
+    const offersBefore = JSON.stringify(this.offers);
     try {
       await this.loadSocial();
       this.serverProblem = null;
     } catch (error) {
       this.noteNetwork(error);
     }
-    // An invitation that was answered may have added someone to a project: read the teams again.
-    if (JSON.stringify(this.projectInvites.map((i) => i.id)) !== invitesBefore) await this.load();
-    if (JSON.stringify([this.username, this.friends, this.teamInvites, this.projectInvites, this.notes, this.shareLastActive]) !== before) this.changed();
+    // An invitation that was answered may have added someone to a project, and an answered offer moved one: read the teams again.
+    if (JSON.stringify(this.projectInvites.map((i) => i.id)) !== invitesBefore || JSON.stringify(this.offers) !== offersBefore) await this.load();
+    if (JSON.stringify([this.username, this.friends, this.teamInvites, this.projectInvites, this.notes, this.shareLastActive, this.offers]) !== before) this.changed();
   }
 
   private async load(): Promise<void> {
@@ -1893,6 +1921,11 @@ export class TeamsService {
       await this.refreshTrees();
       void this.refreshAvatars();
       this.ensureSyncs();
+      // A deletion this app was closed in the middle of goes on: looked for once per sign-in, then followed until it is finished.
+      if (this.deletionsFor !== me) {
+        this.deletionsFor = me;
+        this.lifecycle.schedule(3_000);
+      }
     } catch (error) {
       if (!this.session) return;
       this.noteNetwork(error);
@@ -3450,7 +3483,7 @@ export class TeamsService {
   async leaveTeam(teamId: unknown): Promise<TeamsView> {
     const team = this.team(teamId);
     if (team.isOwner) {
-      throw new Error(team.members.length > 1 ? "Make another member the owner before you leave." : "You are the only member: delete the team instead.");
+      throw new Error(team.members.length > 1 ? "Make another member the owner before you leave." : "You are the only member: delete the project instead.");
     }
     const me = this.userId();
     await this.teamChange(async (api, token) => {
@@ -3461,14 +3494,29 @@ export class TeamsService {
     return this.changed();
   }
 
-  async transferOwnership(teamId: unknown, userId: unknown): Promise<TeamsView> {
+  // Owner: offers the project to an editor. Nothing changes until they accept (answerOwnership), and the offer can be taken back until then.
+  async offerOwnership(teamId: unknown, userId: unknown): Promise<TeamsView> {
     const team = this.team(teamId);
     if (!team.isOwner) throw new Error(MESSAGES.not_team_owner);
     const member = team.members.find((m) => m.userId === userId && !m.isYou);
     if (!member) throw new Error("Choose a member of the team.");
-    return this.teamChange((api, token) => api.rpc(token, "transfer_team_ownership", { p_team_id: team.id, p_new_owner: member.userId }), {
-      not_a_member: "That person is no longer in the team.", invalid_new_owner: "Choose another member.",
-    });
+    await this.lifecycle.offer(team.id, member.userId);
+    await this.loadSocial();
+    return this.changed();
+  }
+
+  async cancelOwnershipOffer(teamId: unknown): Promise<TeamsView> {
+    await this.lifecycle.cancelOffer(this.team(teamId).id);
+    await this.loadSocial();
+    return this.changed();
+  }
+
+  // The one it was offered to answers. Accepting moves the ownership in one step: the former owner becomes an editor.
+  async answerOwnership(teamId: unknown, accept: unknown): Promise<TeamsView> {
+    if (typeof accept !== "boolean") throw new Error("Choose to accept or decline.");
+    await this.lifecycle.answerOffer(this.team(teamId).id, accept);
+    await this.load();
+    return this.changed();
   }
 
   // Owner: sets a member's access to editor ("member") or viewer. The database checks it again.
@@ -3483,34 +3531,52 @@ export class TeamsService {
     });
   }
 
-  // Owner, alone in the team: deletes it with its shared projects (checkouts stay on each computer).
+  // Owner, alone in a team that has no project (left): removes it. A project is only ever deleted by its three confirmations below.
   async deleteTeam(teamId: unknown): Promise<TeamsView> {
     const team = this.team(teamId);
     if (!team.isOwner) throw new Error(MESSAGES.not_team_owner);
     if (team.members.length > 1) throw new Error("Remove the other members, or make one of them the owner, first.");
-    const me = this.userId();
-    await this.teamChange(async (api, token) => {
-      const gone = await api.remove(token, "teams", `id=eq.${team.id}`);
-      if (!gone.length) throw new SupabaseError("not_removed", 403, "42501");
-    }, { not_removed: "The team could not be deleted." });
-    this.deps.links.remove((l) => l.teamId === team.id && l.userId === me);
+    return this.teamChange((api, token) => api.rpc(token, "delete_empty_team", { p_team_id: team.id }), LIFECYCLE_MESSAGES);
+  }
+
+  // ---- Deleting a project for good (project-lifecycle.ts) ----------------------------------------
+  // Only a person at the window gets here (teams-ipc.ts): no agent, Manager or tool has a way to call these, and the database checks the owner each time.
+
+  async beginDeletion(kind: unknown, project: unknown, name: unknown): Promise<DeletionStart> {
+    this.userId();
+    if (kind === "shared" && this.sharedProject(String(project))?.team.isOwner === false) throw new Error(LIFECYCLE_MESSAGES.not_project_owner);
+    return this.lifecycle.begin(kind, project, name);
+  }
+
+  acknowledgeDeletion(session: unknown): Promise<void> {
+    return this.lifecycle.acknowledge(session);
+  }
+
+  cancelDeletion(session: unknown): Promise<void> {
+    return this.lifecycle.cancel(session);
+  }
+
+  // The last step. This computer's link to the project goes; every file here stays.
+  async confirmDeletion(session: unknown, typed: unknown): Promise<{ deletion: DeletionView; view: TeamsView }> {
+    const deletion = await this.lifecycle.confirm(session, typed);
+    if (deletion.kind === "shared") {
+      const me = this.userId();
+      this.deps.links.remove((l) => l.sharedProjectId === deletion.project && l.userId === me);
+      await this.load();
+    }
+    return { deletion, view: this.changed() };
+  }
+
+  async retryDeletion(id: unknown): Promise<TeamsView> {
+    await this.lifecycle.retry(id);
     return this.changed();
   }
 
-  // Owner: removes a shared project from the team, for everyone. Each member's checkout stays on
-  // their computer; their link to it goes.
-  async removeSharedProject(sharedProjectId: unknown): Promise<TeamsView> {
-    if (typeof sharedProjectId !== "string" || !UUID.test(sharedProjectId)) throw new Error("Unknown shared project.");
-    const team = this.teams.find((t) => t.projects.some((p) => p.id === sharedProjectId));
-    if (!team) throw new Error("Unknown shared project.");
-    if (!team.isOwner) throw new Error(MESSAGES.not_team_owner);
-    const me = this.userId();
-    await this.teamChange(async (api, token) => {
-      const gone = await api.remove(token, "shared_projects", `id=eq.${sharedProjectId}`);
-      if (!gone.length) throw new SupabaseError("not_removed", 403, "42501");
-    }, { not_removed: "Only the team owner can remove a shared project." });
-    this.deps.links.remove((l) => l.sharedProjectId === sharedProjectId && l.userId === me);
-    return this.changed();
+  // Which of the projects this computer still lists were deleted while it was away. Their links go, so nothing here tries to reach them again.
+  async deletedProjects(ids: unknown): Promise<string[]> {
+    const gone = await this.lifecycle.deletedOf(ids);
+    if (gone.length) this.deps.links.remove((l) => gone.includes(l.sharedProjectId));
+    return gone;
   }
 
   // The local folder linked to a shared project, for "Open folder". Null when there is none.
