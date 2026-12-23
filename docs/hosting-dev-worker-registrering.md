@@ -21,26 +21,58 @@ process på `orqestra-worker-1`, inte en ny maskin. Commercial rörs inte.
 Det sista om arbetsrummen är det som avgör ordningen: utan `20261222140000` kan en deploy av ett delat projekt inte läsa några filer på Dev, eftersom
 biljetten från `20261222100000` bara gäller en arbetsrumsserver. Det finns ett test som visar det (`hosting-workspace-managed.pg.test.ts`).
 
-## Vem gör vad
+## Varför det inte går att göra helt från den här sessionen
 
-Inget lösenord och ingen långlivad token passerar chatten, git eller en fil i repot. Det som är hemligt skapas av Philip och ligger bara i Supabase och
-i `/etc/orqestra/worker-dev.env` på maskinen (chmod 600).
+Auth-användaren och registreringen **kan** göras härifrån: jag har gjort exakt det med tillfälliga identiteter (en rad i `auth.users` med ett bcrypt-hash, plus `admin_hosting_worker_register`), och hooken på Dev är nu på. Det som saknas är det sista ledet:
+**att lösenordet hamnar i `/etc/orqestra/worker-dev.env` på maskinen utan att passera chatten, git eller GitHub.** Det kräver att något körs på `orqestra-worker-1`, och sessionen har ingen väg dit:
 
-1. ~~Tillämpa `20261222140000`~~ **Gjort på Dev** (se tabellen). Commercial får den bara efter ett eget beslut; den är deklarerad för båda och är **inte** tillämpad där.
-2. **Philip** skapar workerns Auth-användare: Dashboard, Authentication, Users, *Add user*. Egen e-postadress som inte är en persons, ett långt
-   slumpat lösenord som bara skrivs in på maskinen. Aldrig ett konto som är medlem i ett team (`admin_hosting_worker_register` vägrar det).
-3. **Philip** registrerar den i SQL-editorn med service-rollen (aldrig som en person eller workern själv):
-   `select public.admin_hosting_worker_register('dev-hosting-1', '<användarens id>', 30);`
-   Tre skillnader mot Commercial: id:t är `dev-hosting-1` (samma som `ORQ_WORKER_ID` i `worker-dev.env.example`), giltigheten 30 dagar (förnyas med ett nytt anrop, gammalt gäller tills det går ut), och Dev har en egen
-   tabell (`private.hosting_workers`), inte Commercials `cloud_workers`.
-4. ~~Heartbeat~~ **Gjort på Dev** (`20261222150000`): utan den satte inget `last_seen_at`. Commercials egen kontroll gör det redan, Dev:s gjorde det inte.
-5. **Philip** slår på åtkomsthooken: Authentication, Hooks, *Customize Access Token (JWT) Claims*, Postgres-funktionen `public.hosting_access_token_hook`.
-   Ett projekt har en sådan hook och Dev har ingen i dag, så den ersätter ingenting. Utan hooken får workerns token aldrig rollen `hosting_worker`.
-6. **Philip** lägger `/etc/orqestra/worker-dev.env` på maskinen utifrån `worker-dev.env.example` (inställningarnas namn, aldrig värden, finns i exemplet).
-7. **Ingen startar något** förrän serverkontrollerna har passerat, i den här ordningen:
-   `orqestra-verify` (`verify-server.sh`, inklusive `--check-auth` mot Dev), `verify-hosting.sh` och att `status`-körningen från `worker-status.yml` visar
-   att Commercial-workern är oförändrad. Alla tre är skrivna men **inte körda**.
-8. **Först därefter** `systemctl enable --now orqestra-worker-dev` och `update private.hosting_settings set enabled = true` (Philip).
+- Maskinen nås bara genom CI-nyckeln i miljön `worker-production`, och den nyckeln kan **bara fyra saker** (sshd:s forced command `orqestra-worker-ssh`): `deploy`, `rollback`, `status` och `verify`. Inget av dem skriver en settings-fil eller installerar en tjänst. Det är med flit (minsta möjliga behörighet), och att ändra det är att ändra maskinens säkerhetsmodell.
+- DigitalOcean-verktygen kan lista, skapa och stänga av droplets, men inte köra ett kommando på en befintlig. Det som körs som kommando är DigitalOcean:s sandlådor och MicroVM:ar, som är nya betalda resurser och inte maskinen.
+- Det finns ingen SSH-nyckel, ingen dator ansluten till sessionen och inget Management-API-token. Att lägga lösenordet som en GitHub-hemlighet vore att låta det passera GitHub (och det finns ändå inget kommando på maskinen som läser det).
+- Att generera lösenordet *här* och flytta det dit är samma sak: det måste passera något. Därför genereras det på maskinen.
+
+**Lösningen är att vända på flödet:** lösenordet skapas på maskinen och lämnar den aldrig; det enda som kommer ut är dess bcrypt-hash, som inte går att logga in med. Hashen räcker för att jag ska kunna skapa och registrera kontot. Därför behövs **en enda åtgärd av någon med root på maskinen** (en SSH-nyckel eller DigitalOcean:s webbkonsol), inte Dashboard.
+
+## Körordning
+
+1. ~~Tillämpa `20261222140000` och `150000` på Dev~~ **Gjort** (på Edwins uppdrag). ~~Hooken~~ **Påslagen och verifierad** (en token fick `role: hosting_worker` och `worker_id`).
+2. **En Dev-release av workern** (maskinens `gh-20261218-180250-5402c2017397` är från före hosting och kan inte köra Dev-läget). Den byggs av CI från exakt den här committen och går att kontrollera:
+   - Bygget är `worker.cjs` från `apps/cloud` (`npm --prefix apps/cloud run build`). Arbetsflödet `Deploy cloud worker` bygger det på varje PR-körning och sparar det som artefakten `worker`; loggen skriver dess `sha256`.
+   - **Samma byggfil kan byggas om lokalt och ger samma sha256** (provat: lokalt bygge och CI-bygget av `06ce93bf` gav båda `5c98563ebd818111406e53a34b6fd094934fdfaa6c449704c177ba872d78d216`). Det är kontrollen att ingen har bytt filen.
+   - Den nya releasen läggs i `/opt/orqestra-worker-dev/releases/<version>/` med en egen `current`-länk. **Commercials `/opt/orqestra-worker/current` rörs aldrig**, och installationen startar, stoppar eller laddar om ingenting.
+   - Installationen vägrar en fil vars sha256 inte stämmer, och en fil som inte har hosting-stöd (den startas en gång utan inställningar och måste svara att hosting-läget behöver `ORQ_HOSTING`; en build från före hosting gör det inte).
+3. **Någon med root på maskinen** (inget av detta startar något):
+   ```bash
+   # 1. På en dator med repot och gh inloggad: hämta CI:s build av committen och kontrollera den
+   gh run download <körningens id> -R SEASTICK/0rqestra -n worker -D dev-worker-artifact
+   sha256sum dev-worker-artifact/worker.cjs      # ska vara samma som i bygglogen och som `npm --prefix apps/cloud run build` ger lokalt
+   # 2. Kopiera filerna till maskinen
+   scp dev-worker-artifact/worker.cjs apps/cloud/deploy/{install-dev-release.sh,setup-dev-worker.sh,verify-hosting.sh,orqestra-worker-dev.service,worker-dev.env.example} root@161.35.194.152:/root/dev-worker/
+   # 3. På maskinen, som root
+   cd /root/dev-worker
+   bash install-dev-release.sh install worker.cjs <sha256 från steg 1> dev-<datum>-<commit7>
+   ORQ_SUPABASE_PUBLISHABLE_KEY=<Dev-projektets publishable key, den offentliga i apps/desktop/teams-config.json> bash setup-dev-worker.sh
+   ```
+   `install-dev-release.sh` skriver var releasen hamnade. `setup-dev-worker.sh` skapar `/etc/orqestra/worker-dev.env` (root:root, 0600) med ett genererat lösenord och en gateway-hemlighet, lägger enheten på plats **utan att aktivera eller starta den**, rör inte `worker.env`
+   och **ändrar inte rättigheterna på `/etc/orqestra`** (root-only, 0700; finns mappen lämnas den som den är), och skriver **en enda rad** till standard ut:
+   `{"worker":"dev-hosting-1","email":"dev-hosting-1@workers.invalid","bcrypt":"$2b$10$…"}`. Den raden innehåller ingen hemlighet och klistras in i chatten. Saknas ett bcrypt-verktyg säger skriptet vilket paket som behövs
+   (`python3-bcrypt`, `whois` eller `apache2-utils`); att installera ett paket är ert beslut, inte skriptets.
+4. **Jag** skapar Auth-kontot med den hashen i Dev (en rad i `auth.users` och `auth.identities`) och registrerar workern med `admin_hosting_worker_register('dev-hosting-1', <id>, 30)`. Kontot är aldrig en person och ingen annan kan logga in som det, eftersom ingen känner lösenordet utom maskinen.
+5. **Serverkontrollerna** på maskinen. `orqestra-verify` (åtgärden `verify` i `Deploy cloud worker`) är **körd och godkänd 2026-12-23** (körning 51210219442, alla kontroller). Nu: `bash verify-hosting.sh` (läser Dev-inställningarna som standard, ändrar ingenting, och kontrollerar att de två workers hålls isär, se nedan) och
+   `set -a; . /etc/orqestra/worker-dev.env; set +a; node /opt/orqestra-worker-dev/current/worker.cjs --check-auth`, som visar att kontot loggar in och bara är en worker.
+   `tools/hosting-worker-token.mjs` och `tools/hosting-storage-check.mjs` körs på samma sätt som tidigare mot riktiga Dev.
+6. **Först därefter** `systemctl enable --now orqestra-worker-dev` och `update private.hosting_settings set enabled = true` (Dev). Ingen startar något tidigare.
+
+Passerar inte en kontroll: stoppa, och `systemctl` rörs inte. `--rotate` byter lösenordet (då upprepas steg 3 med en ny hash).
+
+## Brandväggen och de två workers: vad som är kontrollerat och vad som kolliderar
+
+`verify-hosting.sh` kontrollerar (och `apps/cloud/src/dev-worker-machine.test.ts` visar mot falska systemverktyg att varje kontroll slår till vid fel): att `/etc/orqestra` är root-only, att Dev-filen är 0600, att Dev och Commercial har olika id, Supabase-projekt, konto, arbetsmapp och portar,
+att Dev-tjänsten kör Dev-releasen och Dev-filen, att ingen Dev-port är öppen i ufw eller i en INPUT-regel utan bro, och att varje workers körnätverk (hittade på etiketten `dev.orqestra.owner`) bara får nå sin egen workers proxy och spegel. Det som en worker städar vid start rör bara det som har dess egen etikett,
+och en bros brandväggsregler heter efter en hash av körningen, så Dev:s byggboxar och Commercials körningar delar aldrig en bro. Ingenting av detta är **körts på maskinen** ännu.
+
+**En kollision som inte går att lösa med en inställning:** hosting på `sslip.io` behöver ett certifikat per namn, och Let's Encrypt måste nå port 443 (eller 80) från vem som helst. Maskinens ufw öppnar 443 bara för Cloudflare, och `verify-server.sh` kräver det ("443 is open only to Cloudflare"); det är det som håller Commercials förhandsvisningar stängda för alla andra.
+`verify-hosting.sh` öppnar därför **inte** 443 och skriver varför. Dev-workern kan köra, bygga och hosta med gatewayen på 127.0.0.1 utan det; det som kräver beslut av maskinens ägare är en publik adress med giltigt certifikat (öppna 443 för alla och ändra Commercials kontroll, eller en domän, vilket är ett köp som ni gör).
 
 ## Läget på riktiga Dev, första provet (2026-12-22, hooken var då av)
 
