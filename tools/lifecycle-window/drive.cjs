@@ -53,6 +53,8 @@ async function newProject(c, name) {
   const w = c.win.locator('form.new-project-wizard');
   await w.waitFor({ timeout: 15000 });
   await w.getByLabel('Project name').fill(name);
+  // The dialog is one step by default; a Cloud workspace is chosen in the full steps.
+  await w.getByRole('button', { name: 'Advanced options' }).click();
   const next = () => w.getByRole('button', { name: 'Next', exact: true }).click();
   await next();
   await w.locator('[data-choice="cloud"]').click();
@@ -86,8 +88,8 @@ if (require.main === module) (async () => {
     check('ada: the project is shared, with a Cloud workspace', Boolean(shared), shared);
 
     // Ben is invited in the window's own Access dialog and joins from the card.
-    await menu(ada, 'Padel & Co', /^Access/);
-    await dialog(ada).getByText('@ben').first().click();
+    await menu(ada, 'Padel & Co', /^Add a teammate/);
+    await dialog(ada).getByRole('radio').first().click();
     await press(ada, 'Send invitation');
     await ada.win.waitForTimeout(800);
     await ada.win.keyboard.press('Escape');
