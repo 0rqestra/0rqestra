@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AGREED_ROLES } from './tree-rules.mjs';
 import { managerSkillRefs, teamAgents, teamMembers } from './live-chat.mjs';
 import { migrateProject } from './migrate-demo.mjs';
-import { AGENT_ROLES, applyRoleChange, detachNode, linkManager, linkProfile, nodeFromProfile, placements, profileEdits, profileFromNode, profileSkillRows, roleChangeImpact, runsOnText, savedManagers, savedSpecialists, searchProfiles, unlinkProfile, withProfiles } from './agents-ui.mjs';
+import { AGENT_ROLES, applyRoleChange, defaultRun, detachNode, linkManager, linkProfile, nodeFromProfile, placements, profileEdits, profileFromNode, profileSkillRows, roleChangeImpact, runsOnText, savedManagers, savedSpecialists, searchProfiles, unlinkProfile, withProfiles } from './agents-ui.mjs';
 
 const claude = { tool: 'claude', model: 'opus', effort: null };
 const codex = { tool: 'codex', model: 'gpt-5', effort: null };
@@ -153,5 +153,17 @@ describe('pickers, search and edits', () => {
     expect(runsOnText({ agent: null })).toBe('No AI chosen yet');
     const lib = [{ id: 's1', name: 'A11y', description: 'Accessibility' }, { id: 's2', name: 'Graphify', description: '' }];
     expect(profileSkillRows(lib, ['s1'], ['s2', 'gone']).map((r) => [r.name, r.on])).toEqual([['A11y', true], ['Graphify', false]]);
+  });
+});
+
+describe('a new agent', () => {
+  it('starts on the first AI included in a plan, never on one billed per use', () => {
+    const claude = { provider: 'claude', billing: 'subscription', models: [{ id: 'claude-opus-5-5' }, { id: 'claude-sonnet-5-5', isDefault: true }] };
+    const api = { provider: 'conn_x', billing: 'api', models: [{ id: 'm1', isDefault: true }] };
+    expect(defaultRun([claude])).toEqual({ provider: 'claude', model: 'claude-sonnet-5-5', effort: null });
+    expect(defaultRun([api, claude])).toEqual({ provider: 'claude', model: 'claude-sonnet-5-5', effort: null });
+    expect(defaultRun([api])).toEqual({ provider: 'none', model: null, effort: null });
+    expect(defaultRun([{ ...claude, exhausted: true }])).toEqual({ provider: 'none', model: null, effort: null });
+    expect(defaultRun([])).toEqual({ provider: 'none', model: null, effort: null });
   });
 });

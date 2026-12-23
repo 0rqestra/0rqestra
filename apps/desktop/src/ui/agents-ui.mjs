@@ -206,3 +206,12 @@ export function detachNode(graph, nodeId, profiles) {
     return rest;
   }) };
 }
+
+// What a new agent runs on at first: the first connected AI that is included in a plan (never one billed per use,
+// so nothing costs money until the person chooses it), with its default model. None while nothing is connected.
+export function defaultRun(tools = []) {
+  const t = (tools || []).find((x) => x && !x.exhausted && !x.meteredDisabled && x.billing !== 'api');
+  if (!t) return { provider: 'none', model: null, effort: null };
+  const first = (t.models || []).find((m) => m.isDefault && !m.exhausted) || (t.models || []).find((m) => !m.exhausted);
+  return { provider: t.provider, model: first ? first.id : null, effort: null };
+}
