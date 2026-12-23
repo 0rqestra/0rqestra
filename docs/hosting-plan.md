@@ -222,7 +222,7 @@ tar begäranden, kör dem på controllern, rapporterar status och adress, sparar
 **Beslut (Edwin, 2026-12-23):** ett hostat projekt ska inte ligga på nätet. Det hostas för att projektets medlemmar ska se det inne i 0rqestra, tills vidare bara i Dev.
 Därmed faller domänen, Cloudflare och öppningen av port 443 (avsnitt 3 och 6) bort för Dev. Inget köps.
 
-**Förslag (byggt som kod, inte driftsatt):**
+**Lösning (byggd som kod, inte driftsatt):**
 
 ```
 appens fönster -> dörr på 127.0.0.1 -> tunnel -> Live-servern (/v1/hosting) <- tunnel <- hostingworkern -> gatewayen -> projektets container
@@ -234,13 +234,26 @@ appens fönster -> dörr på 127.0.0.1 -> tunnel -> Live-servern (/v1/hosting) <
   Electron 44:s version skickar fel byte när ett svar skrivs i flera delar (100 av 100 svar i prov, 0 av 100 i Node 24).
 - **Vem som får öppna** avgör databasen (`hosting_check`) för varje begäran, precis som förut. Reläet säger vem personen är, appen säger bara vilket projekt. Den som tas bort ur projektet nekas inom några sekunder,
   även på en öppen WebSocket.
-- **Workern** slår på det med en rad i sin inställningsfil: `ORQ_HOSTING_RELAY=wss://<Dev:s Live-server>/v1/hosting`. Då rapporterar den ingen adress, så det finns ingen länk att dela. Utan raden är allt som förut.
-- **Appen** (bara Orqestra Dev) öppnar projektet i ett eget fönster utan tillgång till appen. Share och Copy link visas inte.
+- **Workern** slår på det med en rad i sin inställningsfil: `ORQ_HOSTING_RELAY=wss://<Dev:s Live-server>/v1/hosting` (finns i `worker-dev.env.example`). Då rapporterar den ingen adress, så det finns ingen länk att
+  dela. Utan raden är allt som förut. `verify-hosting.sh --after-start` kontrollerar att workern är ansluten.
+- **Appen** (bara Orqestra Dev) öppnar projektet i ett eget fönster (`apps/desktop/src/main/hosting/hosted-windows.ts`). Fönstret når projektet genom en dörr på 127.0.0.1 (`door.ts`) som bara det fönstret har nyckeln
+  till. Share och Copy link visas inte, för det finns ingen adress att ge bort.
+- **Sidan är projektets egen kod**, ofta skriven av en annan medlems agenter. Därför är fönstret en webbläsare och inget mer: sandlåda, ingen koppling till appen, inga behörigheter till mikrofon, kamera, plats eller
+  urklippets innehåll. Det kan läsa https-adresser på nätet men inget på datorn eller i dess nätverk, och det kan inte gå vidare till en annan sida. Fönstret stängs när personen loggar ut.
 
 **Gränser i reläet:** 40 appar samtidigt, 4 per person, 5 GB per dygn. Trafiken ryms i det som redan ingår i dropletarna.
 
 **För Philip att känna till:** workerns inloggning (en token som gäller en kort tid) visas nu även för Dev:s Live-server, över TLS, eftersom servern måste fråga Supabase om den är giltig. Den loggas inte.
 
-**Uppdelning:** (1) reläet, (2) tunneln, (3) gatewayen och workern, (4) dörren och fönstret, (5) gränssnittet.
+**Uppdelning:** (1) Live-serverns kontroll av workern, (2) reläet, (3) tunneln, (4) dörren, (5) gatewayen och workern, (6) fönstret och gränssnittet, (7) hela vägen i test.
 
 **Ordning vid driftsättning:** PR:erna till `main` (Dev:s Live-server uppdateras då av sig själv), sedan en ny workerrelease med raden ovan, sedan en ny Dev-release av appen.
+
+**Provat lokalt (2026-12-23, Linux):**
+
+- `tools/lifecycle-window`: två riktiga appfönster med Electrons sandlåda på, den riktiga Live-serverns kod och workerns riktiga gateway. Kontot och bygget är påhittade. Två medlemmar öppnar samma körande spel och ser
+  varandras drag. Sidan når varken appen, datorn, mikrofonen eller en annan sida, och inget annat program på datorn kommer in. Den som lämnar projektet kopplas ner. Ett stoppat projekt säger det och kommer tillbaka av sig självt.
+- `apps/live-server/src/hosting.e2e.test.mjs`: hela vägen från dörren till ett spel, med HTTP och WebSocket. En utomstående nekas och en borttagen medlem kopplas ner.
+- `apps/cloud/src/dev-hosting-worker.pg.test.ts`: Live-serverns fråga om workern, mot en riktig PostgreSQL.
+
+**Inte provat ännu:** den riktiga Dev-servern med reläet, den riktiga workern med raden ovan, och två personer på olika nätverk.
