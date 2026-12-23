@@ -6,6 +6,8 @@
 // project):
 //   - a grant from Orqestra's backend (it checked the signed-in person), as /__orq/enter?g=<expires>.<user>.<mac>
 //   - a link the owner made, as /__orq/link?k=<secret>; only the secret's hash is ever looked up
+// A project's members need neither: their app comes through the relay in the Live server, which has checked who they are (members.ts, `member`
+// below). The same decision is asked for them.
 // The decision itself comes from the database (`check`: hosting_check). It is asked again every few seconds, so a revoked link or
 // a removed member is shut out within that time, and their open live connections (WebSocket) are closed.
 // The project's own cookies, sign-in and sessions pass through untouched; ours is taken out, and a project can never set a cookie
@@ -16,6 +18,7 @@ import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import type { Duplex } from "node:stream";
+import { refuse as tellMember } from "../../../desktop/src/main/hosting/door";
 import { contentType, MAX_PREVIEW_BYTES } from "../../../desktop/src/main/preview/products";
 import { safeRelativePath } from "../../../desktop/src/main/team/plan";
 import { inside } from "../../../desktop/src/main/team/workspace";
@@ -40,6 +43,8 @@ export interface GatewayOptions {
   // Where each hosted name goes now (routing.ts routeTable); asked on every request, so it follows the controller.
   routes: () => Map<string, Route>;
   ownerOf: (project: string) => string | null;
+  // The route's name for a project, from its owner and its own id; null for one this worker does not have. Needed for `member`.
+  keyFor?: (owner: string, project: string) => string | null;
   check: AccessCheck;
   // The key the backend signs grants with, and cookies are signed with here. Never in git.
   secret: string;
@@ -85,6 +90,14 @@ interface Who {
   user: string | null;
   linkHash: string | null;
 }
+// Which project a request is for (`route` undefined: none here), who asks, and what their rate is counted on.
+interface Asked {
+  host: string;
+  route: Route | undefined;
+  who: Who;
+  from: string;
+  member: boolean;
+}
 
 export class HostingGateway {
   private server: http.Server | null = null;
@@ -92,15 +105,37 @@ export class HostingGateway {
   private readonly sockets = new Map<Duplex, { host: string; who: Who; epoch: number }>();
   private readonly limiter: RateLimiter;
   private readonly noted = new Map<string, number>();
+  // The members' streams, answered by a server that listens nowhere.
+  private readonly members = new WeakMap<Duplex, { user: string; owner: string; project: string }>();
+  private readonly inner: http.Server;
 
   constructor(private readonly o: GatewayOptions) {
     if (o.secret.length < 32) throw new Error("The gateway secret must be at least 32 characters.");
     this.limiter = new RateLimiter(o.maxRequests ?? 300, o.windowMs ?? 10_000, () => this.now());
+    this.inner = this.serve();
+  }
+
+  private serve(): http.Server {
+    const server = http.createServer((req, res) => void this.handle(req, res));
+    return server.on("upgrade", (req, socket, head) => void this.upgrade(req, socket, head));
+  }
+
+  // One request or live connection from a signed-in person's app. The relay says who it is; the app says which project, as {"owner","project"}.
+  member(stream: Duplex, user: string, header: string): void {
+    let ask: { owner?: unknown; project?: unknown } = {};
+    try {
+      ask = (JSON.parse(header) ?? {}) as typeof ask;
+    } catch {
+      /* refused below */
+    }
+    const { owner, project } = ask;
+    if (!USER.test(user) || typeof owner !== "string" || typeof project !== "string") return void stream.destroy();
+    this.members.set(stream, { user, owner, project });
+    this.inner.emit("connection", stream);
   }
 
   async listen(host = "127.0.0.1", port = 0): Promise<number> {
-    this.server = http.createServer((req, res) => void this.handle(req, res));
-    this.server.on("upgrade", (req, socket, head) => void this.upgrade(req, socket, head));
+    this.server = this.serve();
     await new Promise<void>((r) => this.server!.listen(port, host, r));
     return (this.server.address() as net.AddressInfo).port;
   }
@@ -154,6 +189,17 @@ export class HostingGateway {
     this.o.onEvent?.({ at: this.now(), host, type, detail });
   }
 
+  private asked(req: http.IncomingMessage): Asked {
+    const m = this.members.get(req.socket);
+    if (m) {
+      const key = this.o.keyFor?.(m.owner, m.project) ?? null;
+      const [host, route] = [...this.o.routes()].find(([, r]) => r.project === key) ?? ["", undefined];
+      return { host, route, who: { user: m.user, linkHash: null }, from: m.user, member: true };
+    }
+    const host = this.hostOf(req);
+    return { host, route: this.o.routes().get(host), who: this.whoFrom(req, host) ?? { user: null, linkHash: null }, from: this.clientIp(req), member: false };
+  }
+
   private hostOf(req: http.IncomingMessage): string {
     return String(req.headers.host ?? "").toLowerCase().replace(/:\d+$/, "");
   }
@@ -202,22 +248,20 @@ export class HostingGateway {
 
   // The first look at a request: the route, the rate limit, and who is asking. Null means the answer was already sent.
   private async admit(req: http.IncomingMessage, refuse: (status: number, text: string) => void): Promise<{ host: string; route: Route; who: Who; d: AccessDecision } | null> {
-    const host = this.hostOf(req);
-    const route = this.o.routes().get(host);
+    const { host, route, who, from, member } = this.asked(req);
     if (!route) {
-      refuse(404, "No project here.");
+      refuse(404, member ? "This project is not running right now." : "No project here.");
       return null;
     }
-    if (!this.limiter.allow(`${host}|${this.clientIp(req)}`)) {
+    if (!this.limiter.allow(`${host}|${from}`)) {
       this.note(host, "rate_limited", "Too many requests from one address.", true);
       refuse(429, "Too many requests. Wait a moment.");
       return null;
     }
-    const who = this.whoFrom(req, host) ?? { user: null, linkHash: null };
     const d = await this.decide(host, route, who);
     if (!d.allow) {
       this.note(host, "denied", `Not let in (${d.reason}).`, true);
-      refuse(403, "Open this project from Orqestra, or use a link its owner gave you.");
+      refuse(403, member ? "This project is not shared with you." : "Open this project from Orqestra, or use a link its owner gave you.");
       return null;
     }
     this.o.onUse?.(route.project);
@@ -256,8 +300,13 @@ export class HostingGateway {
     res.end();
   }
 
+  private refuse(req: http.IncomingMessage, res: http.ServerResponse, status: number, text: string): void {
+    if (this.members.has(req.socket)) return tellMember(req, res, status, text);
+    res.writeHead(status, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }).end(`${text}\n`);
+  }
+
   private async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    const refuse = (status: number, text: string): void => void res.writeHead(status, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }).end(`${text}\n`);
+    const refuse = (status: number, text: string): void => this.refuse(req, res, status, text);
     try {
       let url: URL;
       try {
@@ -265,10 +314,11 @@ export class HostingGateway {
       } catch {
         return refuse(400, "Bad request.");
       }
-      const host = this.hostOf(req);
-      const route = this.o.routes().get(host);
+      const { host, route, from, member } = this.asked(req);
       if (route && (url.pathname === "/__orq/enter" || url.pathname === "/__orq/link")) {
-        if (!this.limiter.allow(`${host}|${this.clientIp(req)}`)) return refuse(429, "Too many requests. Wait a moment.");
+        // A member is let in as who they are, never with a grant or a link.
+        if (member) return refuse(404, "Not found.");
+        if (!this.limiter.allow(`${host}|${from}`)) return refuse(429, "Too many requests. Wait a moment.");
         return await this.enter(res, host, route, url);
       }
       const ok = await this.admit(req, refuse);
@@ -310,8 +360,10 @@ export class HostingGateway {
     const cookie = withoutOurCookie(req.headers.cookie);
     if (cookie) out.cookie = cookie;
     else delete out.cookie;
-    out["x-forwarded-for"] = this.clientIp(req);
-    out["x-forwarded-host"] = host;
+    // A member's page is at an address of their own app, and where they sit is not known here.
+    const member = this.members.has(req.socket);
+    if (!member) out["x-forwarded-for"] = this.clientIp(req);
+    out["x-forwarded-host"] = member ? (req.headers.host ?? host) : host;
     out["x-forwarded-proto"] = "https";
     out.host = `${target.host}:${target.port}`;
     return out;
@@ -328,9 +380,11 @@ export class HostingGateway {
     });
     up.on("timeout", () => up.destroy());
     up.on("error", () => {
-      if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain; charset=utf-8" }).end("The project is not answering. It may be starting, or it has stopped.\n");
+      if (!res.headersSent) this.refuse(req, res, 502, "The project is not answering. It may be starting, or it has stopped.");
       else res.destroy();
     });
+    // One who has left is not waited for: a page that streams would go on for nobody.
+    res.on("close", () => up.destroy());
     req.pipe(up);
   }
 
@@ -349,7 +403,7 @@ export class HostingGateway {
       if (String(req.headers.upgrade ?? "").toLowerCase() !== "websocket") return refuse(400, "Only a WebSocket connection is supported.");
       const target = ok.route.upstream;
       const url = new URL(req.url ?? "/", "http://gateway");
-      const upstream = net.connect({ host: target.host, port: target.port });
+      const upstream = net.connect({ host: target.host, port: target.port, noDelay: true });
       upstream.setTimeout(30_000);
       upstream.once("timeout", () => upstream.destroy());
       upstream.once("connect", () => {
