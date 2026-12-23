@@ -27,4 +27,4 @@ export function shortcutLabel(name, mac = isMac()) {
 }
 
 // The shortcuts Help lists, in the order people need them.
-export const HELP_SHORTCUTS = [['search', 'Search chats and projects'], ['newChat', 'New chat'], ['attach', 'Add files or photos'], ['sidebar', 'Show or hide the sidebar']];
+export const HELP_SHORTCUTS = [['search', 'Search chats, projects and actions'], ['newChat', 'New chat'], ['attach', 'Add files or photos'], ['sidebar', 'Show or hide the sidebar']];

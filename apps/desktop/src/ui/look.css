@@ -883,3 +883,6 @@ ul.reply-facts-plain{gap:4px}
 
 /* Who answers: Auto's mark is Orqestra's violet spark, like the star that turns while it thinks. */
 .picker-menu .picker-auto{color:var(--orq-accent)}
+
+/* An action in Ctrl+K shows its own shortcut where a result shows the Enter mark. */
+.workspace-search-keys{align-self:center;flex-shrink:0;font:inherit;font-size:11.5px;line-height:1;color:var(--shell-muted);border:1px solid var(--shell-line);border-radius:6px;padding:4px 6px;background:var(--shell-card)}
