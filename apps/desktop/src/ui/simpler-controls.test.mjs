@@ -57,3 +57,18 @@ describe('AI accounts', () => {
     expect(page).not.toContain('<input type="checkbox" checked={metered === true}');
   });
 });
+
+describe('switches and choices in one style', () => {
+  it('gives every switch the app accent when on, as the other choices in Settings', () => {
+    expect(read('shell.css')).toContain('.settings-row input[type=checkbox][role=switch]:checked{background:var(--orq-accent)}');
+    expect(read('add-ai.css')).toContain('.billing-switch.is-on{background:var(--orq-accent)}');
+    expect(read('look.css')).toContain('.picker-switch[aria-checked=true]{background:var(--orq-accent)}');
+    expect(read('livechat.css')).toContain('.menu-switch.is-on{background:var(--orq-accent)}');
+  });
+
+  it('shows the team size as three choices side by side, as Motion, not a list that hides two', () => {
+    const shell = read('Shell.jsx');
+    expect(shell).toContain('<div className="theme-cards motion-options" role="radiogroup" aria-label="Team size for a run">');
+    expect(shell).not.toContain('<select aria-label="Team size for a run"');
+  });
+});
