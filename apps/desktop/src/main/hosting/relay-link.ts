@@ -77,7 +77,13 @@ export class RelayLink {
 
   private heard(text: string): void {
     if (this.over) return;
-    const f = JSON.parse(text) as Record<string, unknown>;
+    let f: Record<string, unknown> | null = null;
+    try {
+      f = JSON.parse(text) as Record<string, unknown> | null;
+    } catch {
+      /* ended below */
+    }
+    if (typeof f?.type !== "string") return this.finish("bad_message");
     if (f.type === "pong") return clearTimeout(this.deadline);
     if (f.type !== "ready") return this.o.onFrame?.(f);
     if (this.isReady) return;
