@@ -1557,6 +1557,24 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .people-pile .people-face .fr-dot{width:10px;height:10px;border:2px solid var(--shell-bg);right:-2px;bottom:-2px}
 .people-more{margin-left:6px;font-size:12px;font-weight:600;color:var(--shell-muted);font-variant-numeric:tabular-nums}
 
+/* Tables in replies: as wide as their content, in one frame with rounded corners, rows divided by lines, a quiet
+   header, and numbers right-aligned in even digits (markdown.mjs finds the columns of numbers). A cell breaks between
+   words, never inside one, and a table too wide for the chat scrolls sideways. The document view keeps its own style. */
+.message .md-table-wrap{margin:.3em 0 1em;container-type:inline-size}
+.message .md-table-wrap table{border:1px solid var(--shell-line);border-radius:10px;border-collapse:separate;border-spacing:0;min-width:min(100%,280px)}
+.message .md-table-wrap th,.message .md-table-wrap td{border:0;border-bottom:1px solid var(--shell-line);padding:8px 12px;overflow-wrap:break-word}
+.message .md-table-wrap tbody tr:last-child td{border-bottom:0}
+.message .md-table-wrap th{background:light-dark(#f7f7f8,#242423);color:var(--shell-muted);font-weight:600;font-size:.94em;white-space:nowrap}
+.message .md-table-wrap thead th:first-child{border-top-left-radius:9px}
+.message .md-table-wrap thead th:last-child{border-top-right-radius:9px}
+.message .md-table-wrap tbody tr:last-child td:first-child{border-bottom-left-radius:9px}
+.message .md-table-wrap tbody tr:last-child td:last-child{border-bottom-right-radius:9px}
+.message .md-table-wrap td{transition:background-color .12s}
+.message .md-table-wrap tbody tr:hover td{background:var(--shell-hover)}
+.message .md-num{font-variant-numeric:tabular-nums;white-space:nowrap}
+/* In a narrow chat (beside the team tree) the cells come closer together, so a table of five columns still fits. */
+@container (max-width:520px){.message .md-table-wrap th,.message .md-table-wrap td{padding:7px 8px}.message .md-table-wrap :is(th,td):first-child{padding-left:12px}}
+
 /* Code colors in replies (highlight.mjs). Every color has at least 4.5:1 contrast on the code block in its theme. */
 .md-code .hl-keyword,.md-code .hl-meta{color:light-dark(#7c3aed,#c4a7ff)}
 .md-code .hl-string{color:light-dark(#0f7b45,#7ee2a8)}
