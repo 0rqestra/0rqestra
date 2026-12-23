@@ -36,6 +36,6 @@ describe('a reply is read once per version', () => {
     expect(chat).toMatch(/= replyView\(m\);/);
     const markdown = readFileSync(new URL('./Markdown.jsx', import.meta.url), 'utf8');
     expect(markdown).toMatch(/export const Markdown = React\.memo\(function Markdown/);
-    expect(markdown).toMatch(/useMemo\(\(\) => parseBlocks\(/);
+    expect(markdown).toContain('const blocks = useMemo(() => (shown.current = shareBlocks(shown.current, parseBlocks(');
   });
 });

@@ -45,7 +45,7 @@ function cells(line) {
   let s = line.trim();
   if (s.startsWith('|')) s = s.slice(1);
   if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
-  return s.split(/(?<!\\)\|/).map((c) => parseInline(c.trim().replace(/\\\|/g, '|')));
+  return s.split(/(?<!\\)\|/).map((c) => inlineOf(c.trim().replace(/\\\|/g, '|')));
 }
 
 // Notes for the writers, not the reader: HTML comments (the values they wrap stay) and blocks marked for the
@@ -65,7 +65,7 @@ export function parseBlocks(text, nested = false) {
   let i = 0;
   const paragraph = [];
   const flush = () => {
-    if (paragraph.length) blocks.push({ type: 'paragraph', inline: parseInline(paragraph.join('\n')) });
+    if (paragraph.length) blocks.push({ type: 'paragraph', inline: inlineOf(paragraph.join('\n')) });
     paragraph.length = 0;
   };
   while (i < lines.length) {
@@ -92,7 +92,7 @@ export function parseBlocks(text, nested = false) {
     }
     if (!line.trim()) { flush(); i += 1; continue; }
     const heading = HEADING.exec(line);
-    if (heading) { flush(); blocks.push({ type: 'heading', level: heading[1].length, inline: parseInline(heading[2]) }); i += 1; continue; }
+    if (heading) { flush(); blocks.push({ type: 'heading', level: heading[1].length, inline: inlineOf(heading[2]) }); i += 1; continue; }
     if (RULE.test(line) && !paragraph.length) { blocks.push({ type: 'rule' }); i += 1; continue; }
     if (line.includes('|') && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1])) {
       flush();
@@ -225,14 +225,57 @@ export function withoutOpenMath(text) {
   return s;
 }
 
-// Inline parts: text, **bold**, *italic*, ~~struck~~, `code`, math ($…$, \(…\), $$…$$) and [links](url).
-export function parseInline(text) {
+// The inline parts of a paragraph, heading or table cell, kept for text seen before: a reply that is being written is
+// parsed again each frame, and all of it but the end is the same. The parts are shared, so they are only read.
+const inlineSeen = new Map();
+function inlineOf(text) {
+  let parts = inlineSeen.get(text);
+  if (!parts) {
+    parts = parseInline(text);
+    if (inlineSeen.size >= 2000) inlineSeen.clear();
+    inlineSeen.set(text, parts);
+  }
+  return parts;
+}
+
+// The blocks that did not change keep the objects they had, so a reply that is being written only draws again the block
+// that grows (Markdown.jsx draws each block with React.memo).
+export function shareBlocks(prev, next) {
+  if (!prev?.length) return next;
+  return next.map((b, i) => (i < prev.length && sameValue(prev[i], b) ? prev[i] : b));
+}
+function sameValue(a, b) {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((k) => Object.hasOwn(b, k) && sameValue(a[k], b[k]));
+}
+
+// The characters an inline rule can start at: escapes and math (\\), math ($), code (`), bold and italic (* _), struck (~),
+// images (!), links ([) and bare web addresses (http).
+const INLINE_START = /[\\`$*_~![h]/;
+const INLINE_NEXT = /[\\`$*_~![]|http/g;
+
+// Inline parts: text, **bold**, *italic*, ~~struck~~, `code`, math ($…$, \(…\), $$…$$) and [links](url). skipPlain false
+// tries every rule at every character (the tests compare the two).
+export function parseInline(text, skipPlain = true) {
   const out = [];
   const s = String(text ?? '');
   let buf = '';
   const push = (part) => { if (buf) { out.push({ t: 'text', v: buf }); buf = ''; } out.push(part); };
   let i = 0;
   while (i < s.length) {
+    // Every rule below starts with one of a few characters. Plain text up to the next of them is taken in one step, so
+    // a long reply is not tried against every rule at every character (it is parsed again each frame while written).
+    if (skipPlain && (!INLINE_START.test(s[i]) || (s[i] === 'h' && !s.startsWith('http', i)))) {
+      INLINE_NEXT.lastIndex = i + 1;
+      const next = INLINE_NEXT.exec(s);
+      const end = next ? next.index : s.length;
+      buf += s.slice(i, end);
+      i = end;
+      continue;
+    }
     const rest = s.slice(i);
     let m;
     // Math first: \( and \[ would otherwise read as escaped brackets.

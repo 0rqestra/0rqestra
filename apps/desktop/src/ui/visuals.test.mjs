@@ -207,7 +207,7 @@ describe('key numbers in replies', () => {
     expect(src).toContain("const parsed = useMemo(() => (closed === false && kind !== 'stats' ? null : parseVisual(kind, text, closed)), [kind, text, closed]);");
     expect(src).toContain("if (kind === 'stats') return <StatsView spec={parsed.spec} live={live}/>;");
     const md = fs.readFileSync(new URL('./Markdown.jsx', import.meta.url), 'utf8');
-    expect(md).toContain('<VisualBlock key={i} lang={b.lang} text={b.text} closed={b.closed} live={live}/>');
+    expect(md).toContain('<VisualBlock lang={b.lang} text={b.text} closed={b.closed} live={live}/>');
   });
 
   it('keeps the rows of tiles even in a narrow chat: four as two by two, never three and one', () => {
