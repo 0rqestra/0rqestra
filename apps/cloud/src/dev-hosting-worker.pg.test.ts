@@ -220,4 +220,82 @@ describe.skipIf(!enabled)("the Dev hosting worker's role, in PostgreSQL", () => 
       await db.psql(fs.readFileSync(MIGRATION, "utf8"));
     });
   });
+
+  describe("a call the way PostgREST makes it (20261223130000)", () => {
+    const VOLATILE = path.resolve("supabase/migrations/20261223130000_hosting_secrets_volatile.sql");
+    const VOLATILE_BACK = path.resolve("supabase/deploy/rollback-20261223130000_hosting_secrets_volatile.sql");
+    const VAULT_ID = "f0000000-0000-4000-8000-0000000000e1";
+    // PostgREST runs a function that is STABLE or IMMUTABLE in a READ ONLY transaction and a VOLATILE one in a read-write transaction. psql does neither, so a STABLE function that
+    // reached the heartbeat's UPDATE passed every test in this file and then failed on the first real deploy on Dev (the one that reads a project's secrets). These calls are
+    // made in the mode PostgREST picks for the function as it is declared.
+    const modeOf = async (fn: string) => lastLine(await db.psql(`select case p.provolatile when 'v' then 'read write' else 'read only' end from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = '${fn}'`));
+    const asPostgrest = async (fn: string, call: string) => lastLine(await db.psql(`begin transaction ${await modeOf(fn)}; set local role hosting_worker; select set_config('request.jwt.claims', '${claims(W, "dev-1")}', true); select ${call}; commit;`));
+    const secretsCall = () => `public.hosting_secrets_for_project('dev-1', '${B}', '${HOSTED}')::text`;
+    const seen = async () => lastLine(await db.psql("select coalesce(extract(epoch from (now() - last_seen_at))::int::text, 'never') from private.hosting_workers where id = 'dev-1'"));
+    // The functions a worker can run that PostgREST would run read only, and that call the worker check (which writes) or write themselves.
+    const readOnlyWriters = async () => (await db.psql(`select coalesce(string_agg(p.proname, ',' order by p.proname), '') from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.prokind = 'f' and p.provolatile <> 'v' and has_function_privilege('hosting_worker', p.oid, 'execute') and not has_function_privilege('anon', p.oid, 'execute')
+        and (case when p.prokind = 'f' then pg_get_functiondef(p.oid) end) ~* '(cloud_worker_check|(^|[[:space:]])(update|insert into|delete from)[[:space:]])'`)).split(/\r?\n/).filter(Boolean).pop() ?? "";
+
+    beforeAll(async () => {
+      // Supabase Vault is not in this database: the two names the read goes through.
+      await db.psql(`create schema if not exists vault;
+        create table if not exists vault.secrets (id uuid primary key default gen_random_uuid(), name text unique, description text, secret text not null);
+        create or replace view vault.decrypted_secrets as select id, name, secret as decrypted_secret from vault.secrets;`);
+    });
+    beforeEach(async () => {
+      await db.psql(fs.readFileSync(HEARTBEAT, "utf8"));
+      await db.psql(fs.readFileSync(VOLATILE, "utf8"));
+      await db.psql("delete from public.hosting_secrets; delete from vault.secrets");
+    });
+
+    it("gives the worker a project's values, and marks it as seen by the same call, in the mode PostgREST picks", async () => {
+      await ask();
+      const row = JSON.parse(await asPostgrest("hosting_claim", "public.hosting_claim('dev-1', 60)::text")) as Record<string, string>;
+      expect(row.project_id).toBe(HOSTED);
+      await db.psql(`insert into vault.secrets (id, name, secret) values ('${VAULT_ID}', 't', 'the-value-123');
+        insert into public.hosting_secrets (owner_id, project_id, name, vault_id) values ('${B}', '${HOSTED}', 'STRIPE_KEY', '${VAULT_ID}');
+        update private.hosting_workers set last_seen_at = null where id = 'dev-1'`);
+      expect(await modeOf("hosting_secrets_for_project")).toBe("read write");
+      expect(JSON.parse(await asPostgrest("hosting_secrets_for_project", secretsCall()))).toEqual({ runtime: { STRIPE_KEY: "the-value-123" } });
+      expect(Number(await seen())).toBeLessThan(5);
+    });
+
+    it("is what the STABLE declaration could not do: read only, the heartbeat's UPDATE is refused", async () => {
+      await ask();
+      await asPostgrest("hosting_claim", "public.hosting_claim('dev-1', 60)::text");
+      await db.psql(fs.readFileSync(VOLATILE_BACK, "utf8"));
+      expect(await modeOf("hosting_secrets_for_project")).toBe("read only");
+      expect(await readOnlyWriters()).toBe("hosting_secrets_for_project");
+      expect(await fails(asPostgrest("hosting_secrets_for_project", secretsCall()))).toMatch(/cannot execute UPDATE in a read-only transaction/);
+      await db.psql(fs.readFileSync(VOLATILE, "utf8"));
+      expect(await modeOf("hosting_secrets_for_project")).toBe("read write");
+      expect(await readOnlyWriters()).toBe("");
+      expect(JSON.parse(await asPostgrest("hosting_secrets_for_project", secretsCall()))).toEqual({ runtime: {} });
+    });
+
+    it("does the worker's whole job, each call in the mode PostgREST picks for it", async () => {
+      await ask();
+      const row = JSON.parse(await asPostgrest("hosting_claim", "public.hosting_claim('dev-1', 60)::text")) as Record<string, string>;
+      const steps: [string, string][] = [
+        ["hosting_workspace_ticket", `public.hosting_workspace_ticket('${row.id}', 'dev-1')::text`],
+        ["hosting_secrets_for_project", secretsCall()],
+        ["hosting_log_put", `public.hosting_log_put('dev-1', '${B}', '${HOSTED}', 'build', 1, true, '["npm install"]'::jsonb)`],
+        ["hosting_report", `public.hosting_report('${B}', '${HOSTED}', '{"state":"running"}'::jsonb, 'https://x.example/')`],
+        ["hosting_check", `public.hosting_check('${B}', '${HOSTED}', '${B}', null)::text`],
+        ["hosting_finish", `public.hosting_finish('${row.id}', 'dev-1', 'done', 'ok')`],
+      ];
+      // None of them may be refused for writing: a call that fails here throws.
+      for (const [fn, call] of steps) await asPostgrest(fn, call);
+      expect(await readOnlyWriters()).toBe("");
+    });
+
+    it("keeps who may run it, declared either way", async () => {
+      const may = async (role: string) => lastLine(await db.psql(`select has_function_privilege('${role}', 'public.hosting_secrets_for_project(text, uuid, text)', 'execute')`));
+      for (const file of [VOLATILE_BACK, VOLATILE]) {
+        await db.psql(fs.readFileSync(file, "utf8"));
+        expect([await may("hosting_worker"), await may("service_role"), await may("anon"), await may("authenticated")]).toEqual(["t", "t", "f", "f"]);
+      }
+    });
+  });
 });

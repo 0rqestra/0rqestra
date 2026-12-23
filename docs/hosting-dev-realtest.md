@@ -38,20 +38,21 @@ Allt som rör databasen görs av Claude (Dev, syntetiska data); allt på maskine
 3. **Be om en deploy** (Claude, som byggaren): `hosting_request_shared(<delat projekt>, '<delat projekt>-<16 hex>', 'deploy')`. Följ `hosting_status` och loggarna (`hosting_logs`): Queued, Building, Starting, Running, och `Files from workspace version N` där N är arbetsrummets version.
 4. **Skapa ägarens länk.** På maskinen (hemligheten lämnar den inte):
    ```bash
-   export ORQ_TEST_LINK=$(head -c 24 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')
-   printf '%s' "$ORQ_TEST_LINK" | sha256sum | cut -d' ' -f1     # det här (hashen) skickas till Claude
+   cd /root/dev-worker && umask 077 && head -c 24 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n' > realtest.link
+   sha256sum < realtest.link | cut -d' ' -f1     # det här (hashen) skickas till Claude
    ```
-   Claude anropar `hosting_create_link('<projektet>', 60, '\x<hashen>')` som byggaren. Länken gäller en timme.
+   Hemligheten ligger i en fil som bara root kan läsa (inte i en variabel: kommandona kan köras i olika skal, och en variabel försvinner då). Claude anropar `hosting_create_link('<projektet>', 60, '\x<hashen>')` som byggaren. Länken gäller en timme.
 5. **Åtkomst, realtid, cookies, isolering** (på maskinen, projektets namn står i `hosting_status`/raden i appen):
    ```bash
-   node real-check.mjs --host <projektets namn> --phase open --save-cookie /root/dev-worker/realtest.cookie
+   ORQ_TEST_LINK=$(cat /root/dev-worker/realtest.link) node real-check.mjs --host <projektets namn> --phase open --save-cookie /root/dev-worker/realtest.cookie
    ```
    Allt ska passera, också isoleringen i containern (varje rad "blocked: …") och att inga grannar och inga inställningar finns.
-6. **Gränser:** `node real-check.mjs --host <namn> --phase limits`. Containern stoppar processerna, disken och minnet; projektet kommer tillbaka av workerns omstart. Bara på testprojektet.
-7. **Återkalla:** Claude anropar `hosting_revoke_link(<länkens id, den uuid som `hosting_create_link` svarade med>)`. Sedan: `node real-check.mjs --host <namn> --phase revoked --cookie-file /root/dev-worker/realtest.cookie`: cookien och länken ska sluta fungera inom ungefär en halv minut.
+   **Hemligheten ska ha nått containern.** Claude har satt `PROBE_SECRET` (ett slumpat värde som aldrig skrivits ut; bara dess SHA-256 är sparad) och startat om projektet. På maskinen: `docker exec <containern> sh -c 'printf %s "$PROBE_SECRET" | sha256sum'` ska ge den SHA-256 som Claude anger (containern hittas med `docker ps --filter label=dev.orqestra.owner`). Värdet själv skrivs inte ut någonstans.
+6. **Gränser:** `ORQ_TEST_LINK=$(cat /root/dev-worker/realtest.link) node real-check.mjs --host <namn> --phase limits`. Containern stoppar processerna, disken och minnet; projektet kommer tillbaka av workerns omstart. Bara på testprojektet.
+7. **Återkalla:** Claude anropar `hosting_revoke_link(<länkens id, den uuid som `hosting_create_link` svarade med>)`. Sedan: `ORQ_TEST_LINK=$(cat /root/dev-worker/realtest.link) node real-check.mjs --host <namn> --phase revoked --cookie-file /root/dev-worker/realtest.cookie`: cookien och länken ska sluta fungera inom ungefär en halv minut.
 8. **Städa.** Claude: `hosting_request_shared(..., 'stop')` **först** (när brytaren är av nekar databasen också `stop`), sedan tar bort projektets rad i `hosted_projects`: en trigger (`20261223110000`) köar då en städning (`private.hosting_purges`) som workern tar med `hosting_purge_claim` var 15:e sekund och svarar `done` på först när Docker och disken visar att inget är kvar. Claude väntar tills raden är `done`, tar bort resten av det syntetiska underlaget i Dev, **slår av brytaren igen** (`enabled = false`) och kontrollerar att inget annat ändrats (0 testanvändare, workern fortfarande registrerad, ingen länk kvar).
    På maskinen: `bash hosting-leftovers.sh --project <projektets nyckel>` visar vad som finns kvar och skriver ut exakt de kommandon som tar bort det (den kör ingen av dem). Efter att de körts ska `bash hosting-leftovers.sh` ge **"Nothing is left"** och `bash verify-hosting.sh --after-start` passera.
-   Ta också bort `realtest.cookie` och `ORQ_TEST_LINK`.
+   Ta också bort `realtest.cookie` och `realtest.link` (`shred -u`).
 9. **Commercial:** kör `status` i `Deploy cloud worker` igen och jämför: samma release, tjänsten kör, och `verify-hosting.sh` visar att Commercials portar och Caddyfile inte rörts.
 
 ## Vad som gör att testet inte skadar något
@@ -67,3 +68,32 @@ Allt som rör databasen görs av Claude (Dev, syntetiska data); allt på maskine
 - Hela `real-check.mjs` mot den **riktiga gatewayen** och den riktiga proben som process: `apps/cloud/src/hosting/real-check.test.ts`. Det visade ett fel i mina antaganden: projektet ser *gatewayens* adress i `Host`, och det publika namnet kommer i `X-Forwarded-Host`; kontrollen och proben är rättade.
 - `hosting-leftovers.sh` mot falska docker- och iptables-kommandon: `apps/cloud/src/hosting-leftovers.test.ts` (rör inget, nämner aldrig Commercials saker).
 - **Inget av detta är körts i en container på maskinen.**
+
+## Fynd under den första riktiga körningen (2026-12-23)
+
+**Verifierat** nedan betyder: gjort mot riktiga Dev (databasen, Storage och API:et) och med den riktiga Dev-workern på `orqestra-worker-1`, som den syntetiska byggaren (steg 1) och genom samma API:er som appen använder. **Inte** verifierat betyder att det kräver maskinen, riktiga andra användare eller andra nätverk.
+
+### Det första försöket misslyckades, och orsaken var ett fel i databasen
+- **Deployen begärdes 09:45:02 UTC** (steg 3). Dev-workern tog begäran, hämtade filerna och körde `npm install` (4 s), men startade inte projektet. Den skrev: *"The project's secrets could not be read, so it was not started. Try again."*
+- **Orsak:** `public.hosting_secrets_for_project` (20261222120000) var deklarerad `STABLE`, och PostgREST kör en `STABLE`-funktion i en skrivskyddad transaktion. Funktionen börjar med workerns kontroll (`private.cloud_worker_check`), som sedan 20261222150000 skriver att workern är sedd (en `UPDATE`). Postgres-loggen 09:45:12: *"cannot execute UPDATE in a read-only transaction"*. Samma anrop i en skrivskyddad transaktion på Dev gav samma fel, med funktionen som anropare. **Varje deploy på Dev slutade här**, för projektets hemligheter läses vid varje start, även när projektet inte har några.
+- **Varför inget test såg det:** alla pg-tester anropade funktionen från `psql`, som är skrivande. De visade vad rollen får göra, inte vilket transaktionsläge API:et väljer.
+- **Rättning:** `20261223130000_hosting_secrets_volatile.sql` (bara deklarationen blir `VOLATILE`; funktionens kropp är byte för byte densamma, och vem som får köra den är oförändrat; kontrollerat på Dev). Nya tester i `dev-hosting-worker.pg.test.ts` anropar varje workerfunktion i det läge PostgREST väljer för dess deklaration; med den gamla deklarationen faller tre av dem med exakt felet från Dev. **Tillämpad på Dev 2026-12-23** på Edwins uppdrag (hans uppgift att Philip godkänt databasarbetet för hosting); Philip har inte granskat just den här ändringen.
+- **Min egen miss, inget systemfel:** mitt första uppföljningsskript läste kolumnerna `id` och `worker` ur `hosting_requests`, som en person inte har SELECT på (appen läser bara `action`, `status` och `message`). Det gav cirka 140 felrader i Dev-loggen under åtta minuter ("permission denied for table hosting_requests"). Rättat i skriptet; databasen berördes inte.
+
+### Efter rättningen: verifierat på riktiga Dev och den riktiga workern (10:11–10:20 UTC)
+| Vad | Resultat |
+|---|---|
+| **Deploy** (test D) | `queued` → `running` → `done` på 15 s. *"Version 2 is running. Files from workspace version 2 (2 files, 12 KB, checked)."* Byggloggen: `npm install`. Körloggen: `probe listening 3000`. Appnoden fick ett offentligt namn av formen `<projektet>.161-35-194-152.sslip.io` (inte nåbart utifrån: 443 är inte öppnat, med flit). |
+| **Restart, Stop, Start** | Vardera klar på cirka 7 s: *Restarted.*, *Stopped.* (status `stopped`, ingen länk), *Started.* (tillbaka på `running`). |
+| **Kodändring når hostingen** (test E) | En ändrad `server.js` blev arbetsrumsversion 3, och en ny deploy gav *"Version 3 is running. Files from workspace version 3"* utan att något pushats till GitHub. `rollback` gav *"Back to version 2."* |
+| **Misslyckad build behåller senaste fungerande version** (test H) | Ett beroende som inte finns gav `npm install failed (exit 1).` med registrets 404 i byggloggen (genom paketspegeln). Projektet fortsatte köra version 2, och `lastError` visar felet. |
+| **Hemligheter** (test G) | Ett värde sattes; personen ser bara namn och version. Värdet finns i **0** av loggraderna, statusraderna, begärandemeddelandena och granskningsraderna (kontrollerat i Dev mot det dekrypterade värdet utan att skriva ut det). Genom det riktiga API:et: byggaren och anon nekas `hosting_secrets_for_project` (403/401) och `hosting_claim` (403), ingen kan läsa tabellen `hosting_secrets` (403/401), och schemana `vault` och `private` är inte exponerade (406). |
+| **Obehöriga** (delvis) | Utan inloggning nekas `hosting_status`, `hosting_logs` och `hosting_request_shared` (401). |
+| **Samtidiga kommandon** | Tre kommandon samtidigt för samma projekt: ett togs emot, två nekades med `hosting_project_busy`. |
+| **Hjärtslag** | Workern är sedd inom några sekunder hela tiden. |
+
+### Inte verifierat (kräver maskinen eller riktiga andra användare)
+- Länken, cookien och att en förfalskad cookie nekas; WebSocket och SSE genom proxy och gateway; projektets cookie; isoleringssvaren inne i containern; gränserna för minne, processer och disk; återkallad länk; att hemligheten faktiskt når containern (`/env-names` ska visa `PROBE_SECRET`); städningen med `hosting-leftovers.sh`; att Commercial är oförändrat. Det är steg 4–9 ovan, och körs av den som har root på maskinen.
+- Att Kevin och Philip ser samma appnod och kan öppna filvyn: kräver deras konton. Medlemsåtkomst är bara provad i lokal PostgreSQL.
+- Från ett annat nätverk, utifrån, med en webbläsare: inget av det har gjorts.
+- Notering: byggloggen visar paketspegelns interna adress (`http://172.19.0.1:3139/npm/…`, docker-bryggans gateway). Det är ingen hemlighet och loggen syns bara för projektets medlemmar, men den säger mer om maskinen än en person behöver.
