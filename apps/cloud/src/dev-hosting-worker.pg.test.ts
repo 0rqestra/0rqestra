@@ -132,6 +132,18 @@ describe.skipIf(!enabled)("the Dev hosting worker's role, in PostgreSQL", () => 
     expect(hook.claims.role).toBe("anon");
   });
 
+  it("can be told from anyone else by the Live server, which asks for a deploy that does not exist (apps/live-server/src/supabase-auth.ts)", async () => {
+    const answer = (sub = W, worker = "dev-1") => fails(asWorker("select public.hosting_workspace_ticket('00000000-0000-0000-0000-000000000000', 'dev-1')", sub, worker));
+    expect(await answer()).toMatch(/hosting_no_such_request/);
+    // Asking leaves no trace: the Live server cannot make a worker that has stopped look alive.
+    expect(lastLine(await db.psql("select coalesce(last_seen_at::text, 'never') from private.hosting_workers where id = 'dev-1'"))).toBe("never");
+    expect(await answer(W2)).toMatch(/worker_not_allowed/);
+    expect(await answer(W, "dev-2")).toMatch(/worker_not_allowed/);
+    expect(await fails(db.psql(`begin; set local role authenticated; select set_config('request.jwt.claim.sub', '${B}', true); select public.hosting_workspace_ticket('00000000-0000-0000-0000-000000000000', 'dev-1'); commit;`))).toMatch(/permission denied/);
+    await asService("select public.admin_hosting_worker_revoke('dev-1', 'test')");
+    expect(await answer()).toMatch(/worker_not_allowed/);
+  });
+
   it("gives its role through the hook only to a registered, valid worker, and leaves every other person's token as it was", async () => {
     const hook = async (user: string) => JSON.parse(lastLine(await db.psql(`select public.hosting_access_token_hook('{"user_id":"${user}","claims":{"role":"authenticated","sub":"${user}","aal":"aal1"}}'::jsonb)::text`))) as { claims?: Record<string, unknown>; user_id?: string };
     expect((await hook(W)).claims).toMatchObject({ role: "hosting_worker", worker_id: "dev-1", sub: W });
