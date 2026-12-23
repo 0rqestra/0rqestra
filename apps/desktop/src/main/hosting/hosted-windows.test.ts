@@ -1,0 +1,142 @@
+import { EventEmitter } from "node:events";
+import http from "node:http";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { WebContents } from "electron";
+import { HostedWindows } from "./hosted-windows";
+
+// What the window is made of and when it goes; the page inside it is run in a real Electron window by tools/lifecycle-window.
+type Handler = (...a: never[]) => unknown;
+interface FakeSession { partition: string; cookies: { set: (c: { name: string; value: string }) => Promise<void> }; set: Record<string, unknown>[]; handlers: Record<string, Handler> }
+interface FakeWindow extends EventEmitter { options: { webPreferences: Record<string, unknown> }; webContents: EventEmitter & { loaded: string[]; opens: Handler }; destroyed: boolean; focused: number; destroy(): void }
+const made = vi.hoisted(() => ({ windows: [] as unknown[], sessions: [] as unknown[] }));
+const windows = made.windows as FakeWindow[];
+const sessions = made.sessions as FakeSession[];
+
+vi.mock("electron", async () => {
+  const { EventEmitter: Emitter } = await import("node:events");
+  class BrowserWindow extends Emitter {
+    destroyed = false;
+    focused = 0;
+    webContents = Object.assign(new Emitter(), {
+      loaded: [] as string[],
+      opens: null as unknown,
+      loadURL(url: string) { this.loaded.push(url); return Promise.resolve(); },
+      setWindowOpenHandler(h: unknown) { this.opens = h; },
+    });
+    constructor(readonly options: unknown) { super(); made.windows.push(this); }
+    isDestroyed() { return this.destroyed; }
+    isMinimized() { return false; }
+    focus() { this.focused++; }
+    destroy() { if (!this.destroyed) { this.destroyed = true; this.emit("closed"); } }
+  }
+  const session = {
+    fromPartition(partition: string) {
+      const s = {
+        partition, set: [] as unknown[], handlers: {} as Record<string, unknown>,
+        cookies: { set: (c: unknown) => (s.set.push(c), Promise.resolve()) },
+        webRequest: { onBeforeRequest: (h: unknown) => (s.handlers.request = h) },
+        setPermissionRequestHandler: (h: unknown) => (s.handlers.ask = h),
+        setPermissionCheckHandler: (h: unknown) => (s.handlers.check = h),
+      };
+      made.sessions.push(s);
+      return s;
+    },
+  };
+  return { BrowserWindow, session };
+});
+
+const OWNER = "00000000-0000-4000-8000-0000000000aa";
+let user: string | null;
+let hosted: HostedWindows;
+beforeEach(() => {
+  windows.length = sessions.length = 0;
+  user = "me";
+  hosted = new HostedWindows({ url: "ws://127.0.0.1:9/v1/hosting", getToken: async () => null, userId: () => user, watchMs: 10 });
+});
+afterEach(() => hosted.closeAll());
+
+describe("the window of a hosted project", () => {
+  it("is a browser's window and nothing more, let in through its own door", async () => {
+    await hosted.show(OWNER, "game", "Flight game");
+    const [w, s] = [windows[0]!, sessions[0]!];
+    const prefs = w.options.webPreferences;
+    expect(prefs).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, session: s });
+    expect(prefs).not.toHaveProperty("preload");
+    expect(w.options).toMatchObject({ title: "Flight game" });
+    const [origin] = w.webContents.loaded;
+    expect(origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
+    expect(s.set).toEqual([{ url: origin!.slice(0, -1), name: "orq_door", value: expect.any(String) as string, httpOnly: true, sameSite: "strict" }]);
+    // The door is real, and closed to everyone without the key.
+    expect(await new Promise((r) => http.get(origin!, (res) => (res.resume(), r(res.statusCode))))).toBe(403);
+    const cancel = (url: string, resourceType: string) => new Promise((r) => void s.handlers.request!({ url, resourceType } as never, ((x: { cancel: boolean }) => r(x.cancel)) as never));
+    expect(await Promise.all([cancel(origin!, "mainFrame"), cancel("https://example.com/", "mainFrame"), cancel("https://example.com/", "script"), cancel("http://192.168.1.1/", "image")])).toEqual([false, true, false, true]);
+    expect(s.handlers.check!(null as never, "pointerLock" as never, origin as never)).toBe(true);
+    expect(await new Promise((r) => void s.handlers.ask!(null as never, "media" as never, r as never, { requestingUrl: origin } as never))).toBe(false);
+    // Where it may go, for the app's own rule that no page goes anywhere.
+    const page = w.webContents as unknown as WebContents;
+    expect([hosted.mayGo(page, `${origin}lobby`, true), hosted.mayGo(page, "https://example.com/", true), hosted.mayGo({} as WebContents, origin!, true)]).toEqual([true, false, null]);
+    expect(w.webContents.opens({ url: `${origin}room/2` } as never)).toEqual({ action: "deny" });
+    expect(w.webContents.opens({ url: "https://example.com/" } as never)).toEqual({ action: "deny" });
+    expect(w.webContents.loaded).toEqual([origin, `${origin}room/2`]);
+    // The page can neither hold the window open nor name it.
+    for (const [on, event] of [[w.webContents, "will-prevent-unload"], [w, "page-title-updated"]] as const) {
+      const e = { preventDefault: vi.fn() };
+      on.emit(event, e, "Orqestra");
+      expect(e.preventDefault, event).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("is one for each project, however often it is opened, with what it saved kept apart", async () => {
+    await Promise.all([hosted.show(OWNER, "game", "Game"), hosted.show(OWNER, "game", "Game"), hosted.show(OWNER, "shop", "Shop")]);
+    expect(windows).toHaveLength(2);
+    expect(windows[0]!.focused).toBe(2);
+    windows[0]!.destroy();
+    await hosted.show(OWNER, "game", "Game");
+    expect(windows).toHaveLength(3);
+    const [game, shop, again] = sessions.map((s) => s.partition);
+    expect(again).toBe(game);
+    expect(shop).not.toBe(game);
+    expect(game).toMatch(/^persist:hosted-[0-9a-f]{32}$/);
+    // Another person on this computer has a browser session of their own.
+    user = "someone else";
+    await hosted.show(OWNER, "game", "Game");
+    expect(sessions.at(-1)!.partition).not.toBe(game);
+  });
+
+  it("closes when the person signs out or another one signs in, and with the app", async () => {
+    await hosted.show(OWNER, "game", "Game");
+    const door = windows[0]!.webContents.loaded[0]!;
+    user = null;
+    await expect.poll(() => windows[0]!.destroyed).toBe(true);
+    await expect(new Promise((r, no) => http.get(door, r).on("error", no))).rejects.toThrow(/ECONNREFUSED/);
+    await expect(hosted.show(OWNER, "game", "Game")).rejects.toThrow("Sign in");
+    user = "me";
+    await hosted.show(OWNER, "game", "Game");
+    hosted.closeAll();
+    await expect.poll(() => windows[1]!.destroyed).toBe(true);
+  });
+
+  it("never lets one person's window use another's connection, however quickly they change", async () => {
+    const sockets: { url: string; closed: boolean }[] = [];
+    const createSocket = (url: string) => {
+      const socket = { url, closed: false, readyState: 0, addEventListener: () => undefined, send: () => undefined, close: () => (socket.closed = true) };
+      sockets.push(socket);
+      return socket as never;
+    };
+    hosted = new HostedWindows({ url: "ws://127.0.0.1:9/v1/hosting", getToken: async () => user, userId: () => user, watchMs: 60_000, createSocket });
+    const ask = (n: number) => new Promise<string>((resolve) => {
+      const headers = { cookie: `orq_door=${sessions[n]!.set[0]!.value as string}` };
+      http.get(windows[n]!.webContents.loaded[0]!, { headers }, (res) => { let body = ""; res.on("data", (d: Buffer) => (body += d.toString())).on("end", () => resolve(body)); }).on("error", (e) => resolve(e.message));
+    });
+    await hosted.show(OWNER, "game", "Game");
+    void ask(0);
+    await expect.poll(() => sockets.length).toBe(1);
+    // Another one signs in, and the first one's window has not been closed yet.
+    user = "someone else";
+    await hosted.show(OWNER, "game", "Game");
+    void ask(1);
+    await expect.poll(() => sockets.map((s) => s.closed)).toEqual([true, false]);
+    expect(await ask(0)).toContain("Sign in");
+    expect(sockets).toHaveLength(2);
+  });
+});

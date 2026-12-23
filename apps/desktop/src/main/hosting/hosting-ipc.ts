@@ -2,10 +2,10 @@
 
 import { ipcMain, type IpcMainInvokeEvent } from "electron";
 import { hostingProjectFor, type SharedArtifacts } from "./artifacts";
-import { Hosting, type HostingBackend } from "./hosting-client";
+import { Hosting, type HostingBackend, type HostingOptions } from "./hosting-client";
 
-export function registerHostingIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, backend: HostingBackend, openExternal: (url: string) => Promise<void> | void, artifacts?: Pick<SharedArtifacts, "link">): Hosting {
-  const hosting = new Hosting(backend, { openExternal });
+export function registerHostingIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, backend: HostingBackend, options: HostingOptions, artifacts?: Pick<SharedArtifacts, "link">): Hosting {
+  const hosting = new Hosting(backend, options);
   const guard = (event: IpcMainInvokeEvent) => {
     if (!isTrusted(event)) throw new Error("Rejected IPC from an untrusted sender.");
   };
@@ -33,9 +33,9 @@ export function registerHostingIpc(isTrusted: (event: IpcMainInvokeEvent) => boo
     guard(event);
     return hosting.link(projectId, minutes);
   });
-  ipcMain.handle("hosting:open", (event, projectId: unknown) => {
+  ipcMain.handle("hosting:open", (event, projectId: unknown, name: unknown) => {
     guard(event);
-    return hosting.open(projectId);
+    return hosting.open(projectId, name);
   });
   // Logs: the last lines of a build or of the running application, for the owner and the project's editors.
   ipcMain.handle("hosting:logs", (event, projectId: unknown, kind: unknown, shared: unknown) => {

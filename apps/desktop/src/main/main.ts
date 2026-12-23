@@ -19,6 +19,7 @@ import { registerAccountsIpc } from "./accounts/accounts-ipc";
 import { registerSyncIpc } from "./sync/sync-ipc";
 import { registerCloudIpc } from "./cloud/cloud-ipc";
 import { SharedArtifacts } from "./hosting/artifacts";
+import { HostedWindows } from "./hosting/hosted-windows";
 import { registerHostingIpc } from "./hosting/hosting-ipc";
 import { sharedProductsFor } from "./hosting/shared-products";
 import { openLoopback } from "./teams/oauth-loopback";
@@ -30,6 +31,7 @@ import { setCommandSandbox } from "./tool-engine/command-sandbox";
 import { IntelligentRouter, RoutingTelemetry } from "./intelligent-routing";
 import { findDocker } from "./sandbox/docker-cli";
 import type { ApprovalRequest } from "./tool-engine/permissions";
+import { HOSTING_PATH, LIVE_PATH } from "./teams/live-config";
 import { DEV_BACKEND_HOSTS } from "./teams/teams-config";
 import { registerCanvasIpc } from "./canvas/canvas-ipc";
 import { Workspaces, useWorkspaces } from "./workspace";
@@ -95,6 +97,8 @@ const caseInsensitivePaths = process.platform === "win32";
 const isRendererUrl = (url: string | undefined) => isSameFileUrl(url, rendererUrl, caseInsensitivePaths);
 
 let mainWindow: BrowserWindow | null = null;
+// The windows of hosted projects, where they are seen inside the app (set below).
+let hostedWindows: HostedWindows | null = null;
 
 function senderInfo(event: IpcMainEvent | IpcMainInvokeEvent): SenderInfo {
   const frame = event.senderFrame;
@@ -138,12 +142,12 @@ registerPreviewScheme();
 app.on("web-contents-created", (_event, contents) => {
   contents.setWindowOpenHandler(() => ({ action: "deny" }));
   contents.on("will-navigate", (event, url) => {
-    if (!isRendererUrl(url)) event.preventDefault();
+    if (!(hostedWindows?.mayGo(contents, url, true) ?? isRendererUrl(url))) event.preventDefault();
   });
   contents.on("will-attach-webview", (event) => event.preventDefault());
-  // A frame inside the window may only show a project's preview (see preview/products.ts).
+  // A frame inside the window may only show a project's preview (see preview/products.ts). A hosted project's window has its own rule.
   contents.on("will-frame-navigate", (event) => {
-    if (!event.isMainFrame && !isPreviewUrl(event.url)) event.preventDefault();
+    if (!event.isMainFrame && !(hostedWindows?.mayGo(contents, event.url, false) ?? isPreviewUrl(event.url))) event.preventDefault();
   });
 });
 
@@ -220,12 +224,17 @@ const sharedArtifacts = new SharedArtifacts({ rpc: (fn, args) => teams.service.a
 teams.service.onArtifactsChanged((id) => sharedArtifacts.forget(id));
 // Hosted projects (main/hosting), in Dev and Commercial alike: each app asks its own backend, whose hosting switch decides whether anything runs.
 // The worker that runs them is not part of this app.
+// In Orqestra Dev they have no address on the internet: a project's members see it in a window here, through the relay in the Live server.
+if (FLAVOR.flavor !== "commercial" && teams.liveUrl) {
+  hostedWindows = new HostedWindows({ url: teams.liveUrl.replace(LIVE_PATH, HOSTING_PATH), getToken: () => teams.service.accessToken(), userId: () => teams.service.currentUserId(), icon: iconFile });
+}
+const showHosted = hostedWindows?.show.bind(hostedWindows);
 registerHostingIpc(isFromMainWindow, {
   rpc: (fn, args) => teams.service.hostingRpc(fn, args),
   select: (table, query) => teams.service.hostingSelect(table, query),
   open: (owner, project) => teams.service.hostingOpen(owner, project),
   userId: () => teams.service.currentUserId(),
-}, (url) => shell.openExternal(url), sharedArtifacts);
+}, { openExternal: (url) => shell.openExternal(url), ...(showHosted ? { show: showHosted } : {}) }, sharedArtifacts);
 registerSpeechIpc(isFromMainWindow, orqestraAI);
 registerOrqestraAIIpc(isFromMainWindow, orqestraAI, () => chatService.invalidate(), (url) => shell.openExternal(url));
 
@@ -308,6 +317,8 @@ function createMainWindow(): void {
   }
   const window = new BrowserWindow(mainWindowOptions(preloadFile, smoke !== null, iconFile, FLAVOR.name));
   mainWindow = window;
+  // The hosted projects' windows go with the app.
+  window.on("closed", () => hostedWindows?.closeAll());
   watchPreviewProblems(window);
   // Ctrl + / Ctrl - / Ctrl 0 zoom the whole app (the removed menu took Chromium's own zoom keys with it).
   window.webContents.on("before-input-event", (event, input) => {
