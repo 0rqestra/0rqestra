@@ -190,6 +190,16 @@ describe("the hosting relay", () => {
     expect(await quiet.ended()).toBe("auth_timeout");
   });
 
+  it("asks Supabase once about a connection that sent many bad sign-ins", async () => {
+    await start();
+    const p = await Peer.open(server.port);
+    peers.push(p);
+    for (let i = 0; i < 50; i += 1) p.send({ type: "auth", token: `not-a-token-${i}`, as: "app" });
+    expect(await p.ended()).toBe("invalid_session");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(supa.requests.length).toBe(1);
+  });
+
   it("has a limit for each person, for all, and for a day's traffic", async () => {
     await start({ maxPerUser: 2, maxApps: 3, dailyBytes: 1_000 });
     const w = await worker();
