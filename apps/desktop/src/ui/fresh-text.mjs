@@ -33,7 +33,8 @@ export function locate(tail, offset) {
   return null;
 }
 
-const supported = () => typeof globalThis.CSS?.highlights?.set === 'function' && typeof globalThis.Highlight === 'function';
+const g = globalThis;
+const supported = () => typeof g.CSS?.highlights?.set === 'function' && typeof g.Highlight === 'function';
 const watched = new Map();
 let marks = null;
 let frame = 0;
@@ -41,7 +42,7 @@ let frame = 0;
 function paint(el, steps) {
   if (!steps.length) return;
   const earliest = Math.min(...steps.map((s) => s.from));
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const walker = g.document.createTreeWalker(el, g.NodeFilter.SHOW_TEXT);
   const nodes = [];
   const tail = [];
   let end = el.textContent.length;
@@ -56,7 +57,7 @@ function paint(el, steps) {
     const a = locate(tail, s.from);
     const b = locate(tail, s.to);
     if (!a || !b) continue;
-    const range = new Range();
+    const range = new g.Range();
     range.setStart(nodes[a.index], a.offset);
     range.setEnd(nodes[b.index], b.offset);
     marks[s.step].add(range);
@@ -70,15 +71,15 @@ function tick(now) {
     if (!w.ending) w.tracker.see(el.textContent.length, now);
     paint(el, w.tracker.steps(now));
   }
-  frame = watched.size ? requestAnimationFrame(tick) : 0;
+  frame = watched.size ? g.requestAnimationFrame(tick) : 0;
 }
 
 // Fades in what is added to el's text until the returned function is called; what is still fading then finishes.
 export function watchFresh(el) {
   if (!supported() || !el) return () => {};
-  if (!marks) marks = Array.from({ length: FADE_STEPS }, (_, i) => { const h = new Highlight(); CSS.highlights.set(`md-fresh-${i}`, h); return h; });
+  if (!marks) marks = Array.from({ length: FADE_STEPS }, (_, i) => { const h = new g.Highlight(); g.CSS.highlights.set(`md-fresh-${i}`, h); return h; });
   const w = { tracker: freshTracker(), ending: false };
   watched.set(el, w);
-  if (!frame) frame = requestAnimationFrame(tick);
+  if (!frame) frame = g.requestAnimationFrame(tick);
   return () => { w.ending = true; };
 }
