@@ -89,7 +89,7 @@ class Fake implements ProviderAdapter {
     const files = /Deliver exactly these files: ([^\n]+)/.exec(request.text)?.[1]?.split(", ").map((x) => x.trim()) ?? [];
     const fixed = request.text.includes("did not approve it");
     const text = review ? this.reviewAnswer(this.calls.filter((c) => c.review).length, request.text)
-      : `Done.\n${files.map((f) => `<orqestra-file path="${f}">\nexport const x = ${fixed ? 2 : 1};\n</orqestra-file>`).join("\n")}`;
+      : `Done.\n${files.map((f) => `<orqestra-file path="${f}">\n${f === "src/server.js" ? 'import "./db.js";\nimport "./format.js";\n' : ""}export const x = ${fixed ? 2 : 1};\n</orqestra-file>`).join("\n")}`;
     const queue = new EventQueue<ChatEvent>();
     setTimeout(() => { queue.push({ type: "completed", text, usage: { inputTokens: 10, outputTokens: 5 }, limits: [] }); queue.end(); }, 5);
     return { events: queue, stop: () => { queue.push({ type: "cancelled", text: "" }); queue.end(); } };

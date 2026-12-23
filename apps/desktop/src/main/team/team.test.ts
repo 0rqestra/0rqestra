@@ -153,7 +153,8 @@ const reviewer: TeamAgent = { id: "r1", name: "Fresh eyes", role: "Code Reviewer
 const file = (p: string, c = "content") => `Done.\n<orqestra-file path="${p}">\n${c}\n</orqestra-file>`;
 const approve = '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>';
 const reject = '<orqestra-review>{"approved": false, "problems": ["Add a heading"]}</orqestra-review>';
-const deliverOwned = (prompt: string) => (prompt.includes("Deliver exactly these files: index.html") ? file("index.html", "<h1>Log</h1>") : file("css/style.css", "h1{}"));
+const PAGE = '<link rel="stylesheet" href="css/style.css"><h1>Log</h1>';
+const deliverOwned = (prompt: string) => (prompt.includes("Deliver exactly these files: index.html") ? file("index.html", PAGE) : file("css/style.css", "h1{}"));
 
 async function run(plan: Plan, agents: TeamAgent[], codex: ScriptedTool, claude: ScriptedTool, limits = {}) {
   const events: TeamEvent[] = [];
@@ -171,8 +172,8 @@ describe("team run", () => {
     const { events, finished } = await run(plan, [builder, reviewer], codex, claude);
     expect(finished).toMatchObject({ status: "done", calls: 4, usage: { inputTokens: 40, outputTokens: 20 } });
     expect(finished.files.map((f) => f.path).sort()).toEqual(["css/style.css", "index.html"]);
-    expect(fs.readFileSync(path.join(dir, "index.html"), "utf8")).toBe("<h1>Log</h1>");
-    expect(codex.prompts[1]).toContain("--- index.html (from task t1) ---\n<h1>Log</h1>");
+    expect(fs.readFileSync(path.join(dir, "index.html"), "utf8")).toBe(PAGE);
+    expect(codex.prompts[1]).toContain(`--- index.html (from task t1) ---\n${PAGE}`);
     expect(claude.prompts[0]).toContain("Review another agent's work");
     const order = events.filter((e) => e.type === "task" && e.status === "working").map((e) => (e as { taskId: string }).taskId);
     expect(order).toEqual(["t1", "t2"]);
@@ -186,7 +187,7 @@ describe("team run", () => {
     // Each request starts with an empty "thinking" output, then the answer.
     expect(all[0]).toMatchObject({ taskId: "t1", agentId: "b1", done: false, text: "" });
     const outputs = all.filter((o) => o.done);
-    expect(outputs[0]).toMatchObject({ taskId: "t1", agentId: "b1", kind: "work", attempt: 1, done: true, text: file("index.html", "<h1>Log</h1>") });
+    expect(outputs[0]).toMatchObject({ taskId: "t1", agentId: "b1", kind: "work", attempt: 1, done: true, text: file("index.html", PAGE) });
     expect(outputs[1]).toMatchObject({ taskId: "t1", agentId: "r1", kind: "review", attempt: 1, done: true, failed: "Overloaded" });
     expect(outputs.find((o) => o.kind === "review" && !o.failed)).toMatchObject({ agentId: "r1", text: approve });
   });
@@ -296,7 +297,7 @@ describe("coordinated writes (Teams phase 5)", () => {
     expect(writesBeforeRedo).toHaveLength(2);
     expect(codex.prompts[1] ?? "").toContain("Teammate's newer version");
     expect(codex.prompts[1] ?? "").toMatch(/changed after .* Redo the task on the current version of index\.html/);
-    expect(fs.readFileSync(path.join(dir, "index.html"), "utf8")).toBe("<h1>Log</h1>");
+    expect(fs.readFileSync(path.join(dir, "index.html"), "utf8")).toBe(PAGE);
     expect(events.some((e) => e.type === "task" && e.taskId === "t1" && e.status === "blocked")).toBe(false);
     expect(events.some((e) => e.type === "decision")).toBe(false);
     // The lease and the claim were checked first, for this task, before its agent was asked.

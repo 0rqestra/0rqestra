@@ -37,7 +37,8 @@ import { SKIP } from "../access/folder-info";
 import { DecisionLog, decisionFor, failureAction, mayAttempt, teamSignature, type DecisionRequest } from "./orchestration";
 import { admitShare, fromShares, INTERFACE_TOPICS, optionsFromText, parseShares, withoutOptions, questionKey, routeQuestion, shareFormat, sharesText, type ProjectDecisions, type Share, type ShareProposal, type UserQuestion } from "./communication";
 import { readableFiles } from "./context-request";
-import { accessFingerprint, clashWith, CONCURRENCY_ERROR, ContextMemo, FileClaims, integrationCheck, isCode, ProviderGate, readSet, sectionSizes, writeSet, type IntegrationResult, type PromptSection } from "./execution";
+import { unusedFiles, type UnusedFile } from "./unused";
+import { accessFingerprint, clashWith, CONCURRENCY_ERROR, ContextMemo, exportsOf, FileClaims, integrationCheck, isCode, ProviderGate, readSet, sectionSizes, writeSet, type IntegrationResult, type PromptSection } from "./execution";
 import { applyEdits } from "./edits";
 import { changesText, neededSkills, skillsText } from "./prompts";
 import { answerReviewerNeed, bottlenecks, reviewLevel, SLOW_FIRST_OUTPUT_MS, type Bottleneck, type ReviewLevel, type ReviewStats } from "./review";
@@ -346,6 +347,9 @@ export const MAX_SELF_FIXES = 2;
 const WAIT_FOR_OWNER = "orqestra:wait-for-owner";
 // Requests left at which a pending integration-check fix starts before any other task (a fix and its review).
 export const FIX_FIRST_RESERVE = 6;
+// Requests that must be left before finished work is sent back to be connected (its fix, a review and a second round):
+// with fewer the run says what is not connected instead, so the limit never turns finished work into failed work.
+export const CONNECT_RESERVE = 4;
 
 export class TeamRun {
   // One task per agent at a time (phase 3): a task whose qualified agents are all busy waits in line.
@@ -472,6 +476,14 @@ export class TeamRun {
   private readonly testsRedone = new Set<string>();
   private integration: IntegrationResult | null = null;
   private readonly integrationRedone = new Set<string>();
+  // The files this run made (not changed), whether the check for unused ones (connect) must run, its one round, and what
+  // is still not connected when the run ends.
+  private readonly created = new Set<string>();
+  private connectDirty = false;
+  private connectTried = false;
+  private unconnected: UnusedFile[] = [];
+  // The task being sent back to connect them, as it was: kept if the attempt does not pass (keepApproved).
+  private connecting: { taskId: string; status: TaskStatus; files: { path: string; content: string }[]; restore: () => void } | null = null;
   private readonly clashNote = new Map<string, string>();
   // Step 4: the run's mode (solo or team) and, in solo mode, its builder and the one review of the whole job.
   private mode: ModeDecision | null = null;
@@ -1725,6 +1737,8 @@ The user answered: ${q.answer}`);
       });
       for (const f of saved) {
         this.written.set(f.path.toLowerCase(), f);
+        if (!this.writerOf.has(f.path.toLowerCase()) && !previous.has(f.path.toLowerCase())) this.created.add(f.path.toLowerCase());
+        this.connectDirty = true;
         this.writerOf.set(f.path.toLowerCase(), task.id);
         this.testsDirty = true;
         if (isCode(f.path)) { this.codeWriters.set(f.path.toLowerCase(), task.id); this.integrationDirty = true; }
@@ -2359,6 +2373,110 @@ The user answered: ${q.answer}`);
       this.set(t, "failed", null, 0, mine[0], { kind: "review_rejected", title: "The app's integration check found that this task's files do not fit the project's other files.", detail: mine.join(" "), findings: mine, reviewer: "The app's integration check" });
     }
     return reopened;
+  }
+
+  // New files that nothing in the product uses (unused.ts): a feature built, approved and never connected. Once per run
+  // one task is sent back to connect them all: the one that made a file the product starts from, else the last one that
+  // made an unused file, which may then change those start files too. Nothing here fails a task: what is still not
+  // connected is said in the run's result. Returns true when a task was sent back.
+  private connect(): boolean {
+    this.connectDirty = false;
+    this.unconnected = [];
+    const { workspace, plan } = this.o;
+    for (const [id, checks] of this.blockedChecks) this.blockedChecks.set(id, checks.filter((c) => !c.startsWith("Not connected")));
+    const settled = (t: PlanTask) => ["done", "unverified"].includes(this.status.get(t.id) ?? "") || (this.soloPending.has(t.id) && this.status.get(t.id) === "reviewing");
+    // A task that did not pass may be the one that connects the rest; a direct request to one agent is the person's own.
+    if (!plan.tasks.every((t) => !t.open && settled(t))) return false;
+    const files = listFiles(workspace, 5000, { skip: SKIP, depth: 12 });
+    if (files.length >= 5000) return false;
+    const read = (p: string) => readFiles(workspace, [p], 400_000)[0]?.content ?? null;
+    const { unused, entries } = unusedFiles({ files, read, created: this.created });
+    if (!unused.length) return false;
+    const makerOf = (p: string) => plan.tasks.find((t) => t.id === this.writerOf.get(p.toLowerCase()));
+    const makers = unused.map((u) => makerOf(u.path)).filter((t): t is PlanTask => Boolean(t));
+    const from = entries.find((e) => makerOf(e));
+    const task = from ? makerOf(from) : [...plan.tasks].reverse().find((t) => makers.includes(t));
+    // In a shared project a file outside the plan may be a teammate's: it is not taken here.
+    const mayAsk = task && (from || !this.o.writeGuard) && !this.connectTried && this.active_ && !this.stopped && !this.outOfBudget() && this.callLimit - this.calls >= CONNECT_RESERVE;
+    if (task && mayAsk) {
+      this.connectTried = true;
+      if (!from) {
+        const own = new Set(writeSet(task));
+        task.extra = [...(task.extra ?? []), ...entries.filter((e) => !own.has(e.toLowerCase())).slice(0, 3)];
+        // The versions it works from now include those files.
+        this.seen.delete(task.id);
+        this.notices.push(`Task ${task.id} may also change ${task.extra.join(", ")}, to connect what this run built.`);
+      }
+      const mine = from ? entries.filter((e) => makerOf(e) === task) : task.extra!;
+      const list = unused.slice(0, 8).map((u) => {
+        const content = read(u.path) ?? "";
+        const names = isCode(u.path) ? [...exportsOf(content).names].slice(0, 12) : [];
+        return `- ${u.path}${u.onlyTests ? " (only a test uses it)" : ""}${names.length ? `, which exports ${names.join(", ")}` : ""}${makerOf(u.path) === task ? "" : `:\n${content.slice(0, 3000)}`}`;
+      });
+      const problems = [
+        `The app's check of the whole result: this run made files that nothing in the product uses, so what they do cannot be reached by the person who uses it:\n${list.join("\n")}`,
+        `Connect them from ${mine.slice(0, 4).join(", ")}: import, link or call them where the product should use them, so the feature works for the person. Keep the rest as it is. If the plan says that one of them is to be connected later or used on its own, leave it and say so.`,
+      ];
+      const delivered = readFiles(workspace, [...new Set([...(this.outputs.get(task.id)?.files ?? []), ...(task.extra ?? [])])], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
+      // With one builder nothing has been reviewed yet, so the change does not count as a small one to reviewed work.
+      if (!this.soloPending.has(task.id)) {
+        this.followUpRedo.add(task.id);
+        if (!this.reviewedFiles.has(task.id)) this.reviewedFiles.set(task.id, delivered);
+      }
+      const kept = [this.outputs, this.passedChecks, this.blockedChecks, this.approvedBy, this.reviewBasis, this.missingReviews].map((m) => ({ m: m as Map<string, unknown>, v: m.get(task.id) }));
+      this.connecting = { taskId: task.id, status: this.status.get(task.id)!, files: delivered, restore: () => { for (const { m, v } of kept) if (v === undefined) m.delete(task.id); else m.set(task.id, v); } };
+      this.soloPending.delete(task.id);
+      this.stats.integrationRedos += 1;
+      this.carry.set(task.id, { problems, files: delivered });
+      this.set(task, "waiting", null, 0, `Connecting ${unused.map((u) => u.path).join(", ")}: nothing in the product uses ${unused.length === 1 ? "it" : "them"} yet`.slice(0, 300));
+      return true;
+    }
+    this.unconnected = unused;
+    const text = (u: UnusedFile) => `${u.path} is not connected: ${u.onlyTests ? "only a test uses it" : "nothing in the product uses it"}.`;
+    const was = this.integration;
+    this.integration = {
+      state: was?.state === "failed" ? "failed" : "blocked", checked: was?.checked ?? 0,
+      problems: [...(was?.problems ?? []), ...unused.map((u) => ({ file: u.path, target: null, text: text(u), owner: makerOf(u.path)?.id ?? null }))],
+      note: [was?.state === "failed" ? was.note : "", `${unused.length} new file${unused.length === 1 ? " is" : "s are"} not connected to the product.`].filter(Boolean).join(" "),
+    };
+    this.o.emit({ type: "integration", result: this.integration });
+    for (const t of new Set(makers)) {
+      this.blockedChecks.set(t.id, [...(this.blockedChecks.get(t.id) ?? []), `Not connected: ${unused.filter((u) => makerOf(u.path) === t).map((u) => u.path).join(", ")}`.slice(0, 200)]);
+      const status = this.status.get(t.id) ?? "";
+      if (["done", "unverified"].includes(status)) this.publishResult(t, status);
+    }
+    return false;
+  }
+
+  // The attempt to connect a feature ended. If it did not pass, the task's earlier version, which had passed, is put back
+  // and the task keeps the status it had; a file somebody else changed meanwhile is left as it is.
+  private keepApproved(task: PlanTask): void {
+    const was = this.connecting;
+    const status = this.status.get(task.id) ?? "";
+    if (was?.taskId !== task.id || ["waiting", "queued", "waiting_context", "working"].includes(status)) return;
+    this.connecting = null;
+    if (!["failed", "blocked"].includes(status)) return;
+    const { workspace } = this.o;
+    const paths = was.files.map((f) => f.path);
+    const seen = this.seen.get(task.id);
+    const now = fileVersions(workspace, paths);
+    const current = new Map(readFiles(workspace, paths, Number.MAX_SAFE_INTEGER).map((f) => [f.path.toLowerCase(), f.content]));
+    const back = was.files.filter((f) => { const k = f.path.toLowerCase(); return current.get(k) !== f.content && now.get(k) === seen?.get(k); });
+    if (back.length) {
+      this.o.snapshot?.before(back.map((f) => f.path));
+      const saved = writeFiles(workspace, back);
+      for (const f of saved) this.written.set(f.path.toLowerCase(), f);
+      for (const [p, v] of fileVersions(workspace, back.map((f) => f.path))) seen?.set(p, v);
+      this.versions.set(task.id, (this.versions.get(task.id) ?? 0) + 1);
+      this.o.emit({ type: "files", taskId: task.id, files: saved });
+      this.integrationDirty = true;
+      this.testsDirty = true;
+    }
+    was.restore();
+    this.failedChecks.delete(task.id);
+    this.connectDirty = true;
+    if (was.status === "reviewing") { this.soloPending.add(task.id); this.provisional.add(task.id); this.finalDirty = true; }
+    this.set(task, was.status, this.holderOf.get(task.id) ?? null, 0, "Connecting the new files did not pass, so the version from before was kept.");
   }
 
   // Phase 7.1: a file a reviewer may read on request (compact context): the task's own files and the files its handoff
@@ -3513,12 +3631,13 @@ The user answered: ${q.answer}`);
                 const limit = /limit of \d+ agent requests|cost budget .* is used up/.test(message);
                 // Only the run's limits stop the whole run. Any other error fails this task alone: the tasks that do not
                 // depend on it go on (a dependent task waits for it as for any failed task).
-                if (limit) failure = message;
+                // Nor does the extra work of connecting finished parts: they are kept as they were (keepApproved).
+                if (limit && this.connecting?.taskId !== t.id) failure = message;
                 this.set(t, "failed", null, 0, message, limit
                   ? { kind: "limit", title: /cost budget/.test(message) ? "The work reached its cost budget before this task passed." : "The run reached its limit of agent requests before this task passed.", detail: message }
                   : { kind: "unknown", title: "The task stopped with an error the app did not expect.", detail: message });
               }
-            }).finally(() => { running.delete(t.id); this.workingOn.delete(t.id); this.release(t); this.locks.releaseAll(`${t.id}:review`); this.claims.release(t.id); });
+            }).then(() => this.keepApproved(t)).finally(() => { running.delete(t.id); this.workingOn.delete(t.id); this.release(t); this.locks.releaseAll(`${t.id}:review`); this.claims.release(t.id); });
             this.claims.claim(t.id, writeSet(t));
             if (t.dependsOn.some((d) => this.provisional.has(d))) this.startedOnProvisional.add(t.id);
             running.set(t.id, job);
@@ -3528,6 +3647,7 @@ The user answered: ${q.answer}`);
         if (running.size === 0) {
           // Phase 7: the combined result of the run's code changes, checked in code before the run ends.
           if (!this.stopped && !failure && this.integrationDirty && this.integrate()) continue;
+          if (!this.stopped && !failure && this.connectDirty && this.connect()) continue;
           if (!this.stopped && !failure && this.testsDirty && await this.checkTests()) continue;
           if (!this.stopped && !failure && this.finalDirty && await this.finalReview()) continue;
           break;
@@ -3551,6 +3671,7 @@ The user answered: ${q.answer}`);
     const unverified = all.filter((s) => s === "unverified").length;
     const parts = [`${done + unverified} of ${plan.tasks.length} tasks finished`];
     if (unverified) parts.push(`${unverified} not reviewed`);
+    if (this.unconnected.length) parts.push(`Not connected to the product yet: ${this.unconnected.slice(0, 5).map((u) => u.path).join(", ")}${this.unconnected.length > 5 ? ` and ${this.unconnected.length - 5} more` : ""}`);
     if (failure) parts.push(String(failure).replace(/[.\s]+$/, ""));
     if (this.escalations.length) parts.push(`Needs the Manager or you: ${this.escalations.join("; ").replace(/[.\s]+$/, "")}`);
     if (this.notices.length) parts.push(this.notices.join(" ").replace(/[.\s]+$/, ""));
