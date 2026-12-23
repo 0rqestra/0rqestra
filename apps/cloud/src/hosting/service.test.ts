@@ -129,6 +129,51 @@ describe("the hosting worker's loop", () => {
     expect(serves.at(-1)).toContain("PORT=4200");
   });
 
+  describe("an app in a folder of its own", () => {
+    const start = () => calls.find((a) => a[0] === "run" && !a.includes("--rm"));
+    const onServer = (s: HostingService) => fs.readdirSync(path.join(tmp, "hosting", s.keyOf(OWNER_A, "club"), "v1")).sort();
+    const deploy = async (manual?: unknown) => {
+      const s = serviceFor();
+      backend.add(OWNER_A, "club", "deploy", { manual });
+      await s.runOnce();
+      return s;
+    };
+
+    it("is what runs when the request names the folder, and nothing else of the project goes to the server", async () => {
+      files[`${OWNER_A}/club`] = { "index.html": "home", "notes/plan.md": "x", "padel/package.json": NODE["package.json"], "padel/server.js": "x" };
+      const s = await deploy({ root: "padel" });
+      expect(backend.last()).toMatchObject({ status: "done", message: "Version 1 is running." });
+      expect(start()!.slice(-3)).toEqual(["npm", "run", "start"]);
+      expect(onServer(s)).toEqual(["package.json", "server.js"]);
+    });
+
+    it("can be a page beside an app, which is then served and the app not started", async () => {
+      files[`${OWNER_A}/club`] = { ...NODE, "site/index.html": "home" };
+      const s = await deploy({ root: "site" });
+      expect(backend.last().status).toBe("done");
+      expect(start()).toBeUndefined();
+      expect(onServer(s)).toEqual(["index.html"]);
+    });
+
+    it("takes its other settings from the request, else from its own config; the project's config can name the folder too", async () => {
+      files[`${OWNER_A}/club`] = { "orqestra.json": JSON.stringify({ root: "padel" }), "padel/package.json": NODE["package.json"], "padel/server.js": "x", "padel/orqestra.json": JSON.stringify({ start: "node own.js" }) };
+      await deploy();
+      expect(start()!.slice(-2)).toEqual(["node", "own.js"]);
+      calls = [];
+      await deploy({ root: "padel", start: "node request.js" });
+      expect(start()!.slice(-2)).toEqual(["node", "request.js"]);
+    });
+
+    it("is refused when there is no such folder, instead of putting something else on the server", async () => {
+      files[`${OWNER_A}/club`] = { ...NODE };
+      for (const root of ["gone", "server.js", "../club", "/etc", "a/../..", "", 5, null]) {
+        await deploy({ root });
+        expect(backend.last(), String(root)).toMatchObject({ status: "failed", message: "The app's folder is not among the project's files." });
+      }
+      expect(start()).toBeUndefined();
+    });
+  });
+
   it("says why when something is refused or fails, without internals, and keeps working", async () => {
     const s = serviceFor();
     backend.add(OWNER_A, "gone", "deploy");

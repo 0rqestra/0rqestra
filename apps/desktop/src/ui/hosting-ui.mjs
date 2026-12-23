@@ -56,6 +56,14 @@ export function hostControls(view, { where = 'remote', canEdit = true, hasFiles 
   };
 }
 
+// How a product of the project is hosted (the props of HostingBar): a shared one under its own name, the same for every member, and `root`, the folder it lies in, so
+// that a deploy puts that product on the server and not the rest of the project. null for what cannot be hosted, such as a report.
+export function hostedProduct(product) {
+  if (!product?.projectId || !['web', 'app'].includes(product.kind)) return null;
+  const { sharedProjectId, key } = product.shared ?? {};
+  return { projectId: product.shared ? `${sharedProjectId}-${key}` : product.projectId, shared: product.shared ? { sharedProjectId, key } : null, root: product.folder || null };
+}
+
 // The one line under the project's name: the state, and the reason when something went wrong.
 export function hostLine(status) {
   const s = state(status);

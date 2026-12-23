@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { HOST_LABEL, HOST_STATES, buildLogPanel, hostAddress, hostControls, hostLine, hostLogLines, requestProblem, runtimeLogPanel, shareChoices, sourceNote } from './hosting-ui.mjs';
+import { HOST_LABEL, HOST_STATES, buildLogPanel, hostAddress, hostControls, hostLine, hostLogLines, hostedProduct, requestProblem, runtimeLogPanel, shareChoices, sourceNote } from './hosting-ui.mjs';
 
 const status = (state, extra = {}) => ({ state, version: null, url: null, owned: true, pending: null, lastError: null, versions: [], ...extra });
 const URL = 'https://padel-12345678.sites.test/';
@@ -52,6 +52,34 @@ describe('hosted project controls', () => {
     expect(on(hostControls(status('running', { version: 1, url: URL, versions: [1], pending: { action: 'deploy', status: 'queued' } })))).toEqual(['copyLink', 'open', 'share']);
     expect(on(hostControls(status('stopped', { versions: [1], owned: false, access: 'shared' })))).toEqual(['deploy', 'run']);
     expect(on(hostControls(status('running', { version: 1, url: null, versions: [1] })))).toEqual(['deploy', 'restart', 'stop']);
+  });
+});
+
+describe('which of a project’s products can be hosted', () => {
+  const S = '30000000-0000-4000-8000-000000000002';
+  const node = { sharedProjectId: S, key: '0123456789abcdef', artifactId: 'a', hosting: null, remoteOnly: false };
+
+  it('hosts a plain website as well as an app, a shared one under its own name', () => {
+    expect(hostedProduct({ projectId: 'padel', kind: 'app', folder: '' })).toEqual({ projectId: 'padel', shared: null, root: null });
+    expect(hostedProduct({ projectId: 'padel', kind: 'web', folder: '', shared: node })).toEqual({ projectId: `${S}-0123456789abcdef`, shared: { sharedProjectId: S, key: '0123456789abcdef' }, root: null });
+  });
+
+  it('says which folder one lies in, so a deploy does not put the rest of the project on the server', () => {
+    for (const kind of ['web', 'app']) expect(hostedProduct({ projectId: 'padel', kind, folder: 'apps/site' }).root).toBe('apps/site');
+  });
+
+  it('has no hosting for a report, or for something that belongs to no project', () => {
+    expect(hostedProduct({ projectId: 'padel', kind: 'document', folder: 'rapport' })).toBeNull();
+    expect(hostedProduct({ kind: 'web', folder: '' })).toBeNull();
+    expect(hostedProduct(null)).toBeNull();
+  });
+
+  it('is what the preview shows, for every product of the project', () => {
+    const read = (f) => readFileSync(new global.URL(f, import.meta.url), 'utf8');
+    expect(read('./Preview.jsx')).toMatch(/const hosted = hostedProduct\(product\);/);
+    expect(read('./Preview.jsx')).toMatch(/\{hosted && <HostingBar \{\.\.\.hosted\} /);
+    expect(read('./HostingBar.jsx')).toMatch(/api\.request\(projectId, action, action === 'deploy' && root \? \{ root \} : null, shared\)/);
+    expect(read('./App.jsx')).toMatch(/mergeProducts\(productInfo\.products,project\.messages\)\.map\(p=>\(\{\.\.\.p,projectId:project\.id,/);
   });
 });
 

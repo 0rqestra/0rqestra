@@ -176,6 +176,17 @@ export function readProject(dir: string): { files: string[]; packageJson: unknow
   return { files, packageJson: json("package.json", 200_000) ?? null, manual: json("orqestra.json", 20_000) };
 }
 
+// The app's own folder, when the config names one ("root"): a project can hold several apps, and only the one that was asked for is then planned, built and put on
+// the server. `config` is what the request says, else the project's orqestra.json. null: the app is the whole project.
+function ownFolder(dir: string, config: unknown): { dir: string; rest: unknown } | null {
+  if (!config || typeof config !== "object" || !("root" in config)) return null;
+  const { root, ...rest } = config as Record<string, unknown>;
+  const inProject = typeof root === "string" && /^[^/\\\p{Cc}]+(?:\/[^/\\\p{Cc}]+)*$/u.test(root) && !root.split("/").some((p) => p === "." || p === "..");
+  const at = inProject ? path.join(dir, root) : null;
+  if (!at || !fs.lstatSync(at, { throwIfNoEntry: false })?.isDirectory()) throw new HostingError("The app's folder is not among the project's files.");
+  return { dir: at, rest: Object.keys(rest).length ? rest : undefined };
+}
+
 const limitsOf = (raw: unknown): Partial<HostLimits> => {
   const out: Partial<HostLimits> = {};
   if (raw && typeof raw === "object") for (const k of ["cpus", "memoryMb", "pids", "tmpMb", "diskMb"] as const) if (typeof (raw as Record<string, unknown>)[k] === "number") out[k] = (raw as Record<string, number>)[k]!;
@@ -297,10 +308,12 @@ export class HostingService {
         try {
           const copied = await this.o.source.pull(req.ownerId, req.projectId, dir, req);
           if (this.purging.has(key)) throw new HostingError("The project was deleted.");
-          const p = readProject(dir);
+          const top = readProject(dir);
+          const own = ownFolder(dir, req.manual ?? top.manual);
+          const p = own ? readProject(own.dir) : top;
           // What was set by hand in the request wins over the project's own orqestra.json, which wins over the guess.
-          const plan = detectHosting({ packageJson: p.packageJson, files: p.files, manual: req.manual ?? p.manual });
-          const s = await c.deploy(key, dir, plan, limitsOf(req.limits));
+          const plan = detectHosting({ packageJson: p.packageJson, files: p.files, manual: (own ? own.rest : req.manual) ?? p.manual });
+          const s = await c.deploy(key, own?.dir ?? dir, plan, limitsOf(req.limits));
           if (s.lastError) throw new HostingError(s.lastError);
           const head = workspaceVersionOf(copied);
           if (head !== null && s.current) this.remember(key, s.current.version, head);

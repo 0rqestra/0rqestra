@@ -144,7 +144,7 @@ export class Hosting {
     let m: Record<string, unknown> | null = null;
     if (manual !== undefined && manual !== null) {
       const o = obj(manual);
-      const bad = Object.keys(o).some((k) => !["install", "build", "start", "port", "dir"].includes(k)) || Object.entries(o).some(([k, v]) => (k === "port" ? !Number.isInteger(v) : v !== null && (typeof v !== "string" || v.length > 200)));
+      const bad = Object.keys(o).some((k) => !["install", "build", "start", "port", "dir", "root"].includes(k)) || Object.entries(o).some(([k, v]) => (k === "port" ? !Number.isInteger(v) : v !== null && (typeof v !== "string" || v.length > 200)));
       if (action !== "deploy" || bad || Object.keys(o).length === 0) throw new Error("Those settings are not valid.");
       m = o;
     }

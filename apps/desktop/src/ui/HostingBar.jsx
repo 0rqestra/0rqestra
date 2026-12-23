@@ -11,8 +11,9 @@ const LINK_TIMES = [[60, '1 hour'], [1440, '24 hours'], [10080, '7 days']];
 const where_key = (projectId) => `orqestra.hosting.where.${projectId}`;
 
 // `shared`: for a shared app node, the project and the node's key; its hosting then belongs to the project, and any editor may control it.
+// `root`: the folder the product lies in, when it is not the whole project (hosting-ui.mjs, hostedProduct).
 // `onOpenFiles`: opens the shared project's own file view (the same one as the project's header), for a shared app; the row never shows a folder of its own.
-export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = true, onOpenFiles = null }) {
+export function HostingBar({ projectId, Icon, notify, shared = null, root = null, canEdit = true, onOpenFiles = null }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.hosting : null;
   const [ok, setOk] = useState(false);
   const [view, setView] = useState(null);
@@ -100,7 +101,7 @@ export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = t
   const run = async (action, text) => {
     setWorking(true);
     try {
-      await api.request(projectId, action, null, shared);
+      await api.request(projectId, action, action === 'deploy' && root ? { root } : null, shared);
       say(text);
       await load();
     } catch (e) { setError(message(e)); } finally { setWorking(false); }

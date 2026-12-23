@@ -5,6 +5,7 @@ import { OpenAs } from './OpenAs.jsx';
 import { askConfirm } from './Confirm.jsx';
 import { DockerCard, useDocker } from './DockerSetup.jsx';
 import { HostingBar } from './HostingBar.jsx';
+import { hostedProduct } from './hosting-ui.mjs';
 import { KINDS, KIND_LABEL, METHODS, frameSize, gameEscape, readGameMessage, inContainer, inFrame, nativeHelp, requestProblem, saveKind, savedKind, showBody, syncNativeFullscreen } from './app-run-ui.mjs';
 
 // A document product's text, read again when its files change, and every few seconds while the team
@@ -265,6 +266,7 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
       <div className="preview-empty"><Icon name="globe" size={22} /><strong>This product is gone.</strong><p>Its files are no longer in the project folder.</p><button className="shell-button" onClick={onTree}>Back to the team tree</button></div></section>;
   }
   const isApp = product.kind === 'app';
+  const hosted = hostedProduct(product);
   const appState = isApp ? product.app?.status?.state || 'stopped' : null;
   const frameKind = isApp ? inFrame(kind) : true;
   const url = isApp && !frameKind ? null : productUrl(product, host, `${version}-${reloads}`);
@@ -306,7 +308,7 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
         <button className="icon-button" title="Close preview" aria-label="Close preview" onClick={onClose}><Icon name="close" size={16} /></button>
       </div>
     </div>
-    {product.projectId && <HostingBar projectId={product.shared ? `${product.shared.sharedProjectId}-${product.shared.key}` : product.projectId} shared={product.shared ? { sharedProjectId: product.shared.sharedProjectId, key: product.shared.key } : null} Icon={Icon} notify={notify} canEdit={canHost} onOpenFiles={onOpenFiles} />}
+    {hosted && <HostingBar {...hosted} Icon={Icon} notify={notify} canEdit={canHost} onOpenFiles={onOpenFiles} />}
     {isApp && appState === 'running' && inContainer(kind) && <div className="preview-address" aria-label="Address"><span className="status-dot status-dot-live" /><code>localhost:{product.app.status.port ?? ''}</code>{product.appKindReason && <span>{product.appKindReason}</span>}</div>}
     <div className={`preview-stage ${stageClass}`}>
       {product.shared?.remoteOnly ? <div className="preview-empty"><Icon name="globe" size={22} /><strong>A shared app</strong><p>Its files are not on this computer. Open it from the hosting row above: it runs on Orqestra’s servers, the same one for everyone in the project.</p></div>
