@@ -52,7 +52,7 @@ export const colorValue = (c) => `light-dark(${c.light}, ${c.dark})`;
 export const MOTION_KEY = 'orqestra-motion';
 export const MOTIONS = ['system', 'on', 'off'];
 export const DEFAULT_MOTION = 'system';
-export const MOTION_LABEL = { system: 'Follow Windows', on: 'Always on', off: 'Off' };
+export const MOTION_LABEL = { system: 'Follow system', on: 'Always on', off: 'Off' };
 export const MOTION_HELP = {
   system: 'Work animations follow your system setting for reduced motion.',
   on: 'Rings and pulses that show shared work always move, even when the system asks for less motion. Other decoration still follows the system.',

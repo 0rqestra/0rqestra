@@ -1133,7 +1133,7 @@ describe('the project keeps its Lead (Orqestra owns it, not a model)', () => {
 import { quotaNotice } from './live-chat.mjs';
 describe('the card for a refused reply', () => {
   it('says a budget is the limit, in Orqestra AI’s own words, not that the AI reached its usage limit', () => {
-    const error = 'What is left of your own monthly AI budget is not enough for this request. Raise the budget in Alerts & Billing, or ask something shorter.';
+    const error = 'What is left of your own monthly AI budget is not enough for this request. Raise the budget in Settings → Usage, or ask something shorter.';
     expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error, providerName: 'Orqestra AI' })).toEqual({ title: 'Budget limit reached', detail: error, resetsAt: null, service: false });
   });
   it('keeps the usage limit card for an AI’s own limit', () => {
