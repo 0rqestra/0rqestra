@@ -86,3 +86,22 @@ describe('exporting a chat', () => {
     expect(app).toContain('downloadText(document,URL,exportFileName(title),text)');
   });
 });
+
+describe('small things in Settings', () => {
+  it('makes Releases a link that opens in the browser, not an address to copy by hand', () => {
+    const shell = read('Shell.jsx');
+    expect(shell).toContain("const RELEASES_URL = 'https://github.com/SEASTICK/0rqestra-realeases/releases';");
+    expect(shell).toContain('<a className="shell-button" href={RELEASES_URL} onClick={(e) => { e.preventDefault(); window.orqestra?.chat?.openLink?.(RELEASES_URL); }}>Release notes</a>');
+    expect(shell).not.toContain('<small>github.com/SEASTICK/0rqestra-realeases/releases</small>');
+  });
+  it('marks Usage left with the gauge, as the button by the profile, not a chain link', () => {
+    expect(read('Activity.jsx')).toContain('<span className="connection-icon"><Icon name="gauge" size={15} /></span><strong>Usage left</strong>');
+  });
+});
+
+describe('the Check now button on the usage card', () => {
+  it('keeps its padding against the card rule that strips it from link-style buttons', () => {
+    const css = ['shell.css', 'livechat.css', 'look.css', 'connections.css', 'app.css'].map((f) => { try { return read(f); } catch { return ''; } }).join('\n');
+    expect(css).toContain('.connection-card .usage-check{padding:4px 11px;color:var(--shell-text)}');
+  });
+});

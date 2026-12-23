@@ -168,6 +168,8 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .team-setup-banner{background:var(--shell-card);border-color:var(--shell-line);border-radius:14px}
 .jump-latest{background:var(--shell-card);border:1px solid var(--shell-line);box-shadow:var(--shell-pop)}
 .usage-check{background:transparent;border-color:var(--shell-line);color:var(--shell-text)}
+/* The card's link-style buttons have no padding; "Check now" is a real button. */
+.connection-card .usage-check{padding:4px 11px;color:var(--shell-text)}
 .usage-check:hover{background:var(--shell-hover)}
 button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid light-dark(#7c3aed99,#a78bfa99);outline-offset:2px}
 

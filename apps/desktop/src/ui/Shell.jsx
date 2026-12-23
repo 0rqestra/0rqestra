@@ -13,6 +13,7 @@ import { isWebApp, platformLabel, settingsTabs, shownTab, storageNote } from './
 import { HELP_SHORTCUTS, shortcutKeys } from './shortcuts.mjs';
 
 const ISSUES_URL = 'https://github.com/SEASTICK/0rqestra/issues';
+const RELEASES_URL = 'https://github.com/SEASTICK/0rqestra-realeases/releases';
 
 const PATHS = {
   bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></>,
@@ -292,7 +293,8 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
               <h3>About</h3>
               <div className="about-head"><img src="logo.png" alt="" width="48" height="48"/><div><strong>{appInfo?.flavorName || 'Orqestra Dev'}</strong><small>{version ? `Version ${version}` : 'Interface preview'}</small></div></div>
               <div className="settings-row"><span><strong>Platform</strong><small>{platformLabel(appInfo)}</small></span></div>
-              <div className="settings-row"><span><strong>Releases</strong><small>github.com/SEASTICK/0rqestra-realeases/releases</small></span></div>
+              {/* A link you can click, not an address to copy by hand. */}
+              <div className="settings-row"><span><strong>Releases</strong><small>What is new in each version, and every download.</small></span><a className="shell-button" href={RELEASES_URL} onClick={(e) => { e.preventDefault(); window.orqestra?.chat?.openLink?.(RELEASES_URL); }}>Release notes</a></div>
             </>}
           </section>
         </div>
