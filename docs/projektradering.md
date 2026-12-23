@@ -53,7 +53,7 @@ Inget av detta stod uttryckligen i uppdraget. Säg till om något ska vara annor
 
 - Workern får **ingen** rätt att radera i Storage. Därför väntar filstädningen om ägarens app är stängd.
 - Teamet försvinner med sitt sista projekt. Har samma team flera projekt gäller Leave och Transfer alla, och fönstret säger det.
-- "Stop sharing" är borta. Det raderade molndatan utan att säga det.
+- "Stop sharing" är borta. Det raderade det delade projektet direkt, efter en enda bekräftelse.
 - "Remove from Orqestra" och "Disconnect" finns kvar och gäller bara den egna datorn.
 
 ## Kända begränsningar
