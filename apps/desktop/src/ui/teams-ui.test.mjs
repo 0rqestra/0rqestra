@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { copyInviteNow, inviteCopyStatus, inviteCopyTarget, inviteLinkLine, linkOptions, LINK_USES, ago, briefsNotice, workLogLostNotice, unsyncedBriefs, bridgeLayout, bridgeSummary, displayName, errorText, inviteLine, linkedTeamProject, memberStatus, linkLine, localName, projectChoices, repoName, selectionMatches, signInTitle, friendGroups, incomingTeamInvites, invitableFriends, outgoingTeamInvites, waitingCount, friendLabel, candidateState, sendOutcomeText, togetherChoices, projectInvitesWith, incomingProjectInvites, projectsTogether, togetherStatus, bridgeBackend, checklistProgress, checklistItems, checklistRunState, planPrompt, claimText, initialsOf, friendsTabCounts, friendsLayout, friendStatus, shareOptions, visibleFriends, togglePin, lastActiveText, unreadItems, notesWith, unreadNotesFrom } from './teams-ui.mjs';
+import { copyInviteNow, inviteCopyStatus, inviteCopyTarget, inviteLinkLine, linkOptions, LINK_USES, ago, briefsNotice, workLogLostNotice, unsyncedBriefs, bridgeLayout, bridgeSummary, displayName, errorText, inviteLine, linkedTeamProject, memberStatus, linkLine, localName, projectChoices, repoName, selectionMatches, signInTitle, friendGroups, onlineCount, incomingTeamInvites, invitableFriends, outgoingTeamInvites, waitingCount, friendLabel, candidateState, sendOutcomeText, togetherChoices, projectInvitesWith, incomingProjectInvites, projectsTogether, togetherStatus, bridgeBackend, checklistProgress, checklistItems, checklistRunState, planPrompt, claimText, initialsOf, friendsTabCounts, friendsLayout, friendStatus, shareOptions, visibleFriends, togglePin, lastActiveText, unreadItems, notesWith, unreadNotesFrom } from './teams-ui.mjs';
 
 describe('Teams page text', () => {
   it('says whether this computer has a linked checkout', () => {
@@ -121,10 +121,28 @@ describe('friends and team invitations', () => {
 });
 
 describe('adding friends', () => {
-  it('shows display names with usernames, never emails, and only when they add something', () => {
+  it('shows display names first and usernames only when they add something, never emails', () => {
     expect(friendLabel({ username: 'bob_user', displayName: 'Bob Builder' })).toEqual({ name: 'Bob Builder', handle: '@bob_user' });
-    expect(friendLabel({ username: 'bob_user', displayName: 'BOB_USER' })).toEqual({ name: '@bob_user', handle: '' });
+    // A display name that only changes the case is still the name people chose: "Edwin", not "@edwin" beside "Kevin".
+    expect(friendLabel({ username: 'edwin', displayName: 'Edwin' })).toEqual({ name: 'Edwin', handle: '' });
+    expect(friendLabel({ username: 'bob_user', displayName: '  ' })).toEqual({ name: '@bob_user', handle: '' });
     expect(friendLabel({ username: 'bob_user', displayName: null })).toEqual({ name: '@bob_user', handle: '' });
+  });
+
+  it('lists friends who are here first, then idle or away, then offline, each by name, and counts who is online', () => {
+    const friends = [
+      { requestId: 'a', userId: 'u-zed', username: 'zed', state: 'friend' },
+      { requestId: 'b', userId: 'u-amy', username: 'amy', state: 'friend' },
+      { requestId: 'c', userId: 'u-kim', username: 'kim', displayName: 'Kim', state: 'friend' },
+      { requestId: 'd', userId: 'u-bo', username: 'bo', state: 'friend' },
+    ];
+    const live = { status: 'signed_in', friends, friendsPresence: { connection: 'live', online: ['u-zed', 'u-kim'], statuses: { 'u-bo': 'away' } } };
+    expect(friendGroups(live).friends.map((f) => f.username)).toEqual(['kim', 'zed', 'bo', 'amy']);
+    expect(onlineCount(live)).toBe(2);
+    // While presence loads nobody is ranked: the list is by name and nobody counts as online.
+    const loading = { ...live, friendsPresence: { connection: 'reconnecting' } };
+    expect(friendGroups(loading).friends.map((f) => f.username)).toEqual(['amy', 'bo', 'kim', 'zed']);
+    expect(onlineCount(loading)).toBe(0);
   });
 
   it('offers the right action for a found person and words every send outcome', () => {
