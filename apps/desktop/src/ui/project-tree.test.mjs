@@ -500,6 +500,16 @@ describe('what the boxes and their details say', () => {
     expect(peopleFor({ busy: true })[0]).toMatchObject({ name: 'You', line: 'Working' });
   });
 
+  it('gives your box the presence your friends see, and no dot when you are not signed in', () => {
+    expect(peopleFor({ selfName: 'Philip', selfPresence: 'online' })[0].presence).toBe('online');
+    expect(peopleFor({ selfName: 'Philip', selfPresence: 'away' })[0].presence).toBe('away');
+    expect(peopleFor({ selfPresence: 'none' })[0].presence).toBe('none');
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain("selfPresence:teamsView?.status!=='signed_in'?'none':teamsView.myStatus?.state==='away'?'away':'online'");
+    const css = readFileSync(new URL('./tree.css', import.meta.url), 'utf8');
+    expect(css).toContain('.pt-person.is-none .pt-presence{display:none}');
+  });
+
   it('names the models each AI offers here, instead of explaining boxes', () => {
     const tree = projectTree({ tools: [{ provider: 'claude', models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-opus-5-5' }, { id: 'claude-opus-5-5' }] }, { provider: 'codex', models: [{ id: 'gpt-5.5' }] }] });
     expect(tree.families.find((f) => f.id === 'claude').models).toEqual(['Sonnet 5.5', 'Opus 5.5']);

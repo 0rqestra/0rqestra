@@ -282,12 +282,13 @@ export function modelList(models = []) {
 }
 
 // The people in the project: the members of the shared project it is linked to (with presence), or only you.
-// status(userId) and label(member) come from teams-ui.mjs, so this stays a pure function.
-export function peopleFor({ linked = null, selfName = 'You', selfId = null, status = () => 'online', label = (m) => m.name, busy = false } = {}) {
+// status(userId) and label(member) come from teams-ui.mjs, so this stays a pure function. selfPresence is what your
+// friends see of you in a project that is not shared: online or away, or none when you are not signed in (no dot).
+export function peopleFor({ linked = null, selfName = 'You', selfId = null, selfPresence = 'online', status = () => 'online', label = (m) => m.name, busy = false } = {}) {
   const STATUS = { online: 'Online', away: 'Away', offline: 'Offline', connecting: 'Connecting…', reconnecting: 'Reconnecting…', unavailable: 'Status unavailable' };
   // Without a name of your own the box says "You" once, not "You" over "You".
   const named = Boolean(selfName) && selfName !== 'You';
-  if (!linked?.team?.members?.length) return [{ id: selfId || 'you', name: named ? selfName : 'You', you: true, presence: 'online', line: busy ? 'Working' : named ? 'You' : '', avatarId: selfId }];
+  if (!linked?.team?.members?.length) return [{ id: selfId || 'you', name: named ? selfName : 'You', you: true, presence: selfPresence, line: busy ? 'Working' : named ? 'You' : '', avatarId: selfId }];
   const members = [...linked.team.members].sort((a, b) => (b.isYou ? 1 : 0) - (a.isYou ? 1 : 0));
   return members.map((m) => {
     const presence = status(m.userId);

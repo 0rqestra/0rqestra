@@ -47,6 +47,8 @@
 .pt-presence{position:absolute;right:-2px;bottom:-2px;width:10px;height:10px;border-radius:50%;background:#9ca3af;border:2px solid var(--pt-card)}
 .pt-person.is-online .pt-presence{background:#22a06b}
 .pt-person.is-away .pt-presence{background:#d4a72c}
+/* Not signed in: nobody sees you, so your box has no presence dot. */
+.pt-person.is-none .pt-presence{display:none}
 
 .pt-orq{width:216px;padding:10px 14px;border-color:color-mix(in srgb,var(--pt-violet) 35%,var(--pt-line))}
 .pt-mark{width:34px;height:34px;background:none}
