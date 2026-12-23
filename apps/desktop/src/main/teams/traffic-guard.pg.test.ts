@@ -32,7 +32,15 @@ const version = (rpc: Rpc, v: number) => rpc("append_work_event", { p_project_id
 const progress = (rpc: Rpc, n: number, status = "working") => rpc("append_work_event", { p_project_id: P, p_op_id: id(), p_kind: "task.progress", p_info: { runId: "run1", taskId: `t${n}`, status, done: 0, total: 3, title: "A task" } }) as Promise<Answer>;
 const activity = (rpc: Rpc, n: number) => rpc("append_work_event", { p_project_id: P, p_op_id: id(), p_kind: "agent.activity", p_info: { action: "task_started", runId: "run1", taskId: `t${n}`, title: "A task" } }) as Promise<{ ok: boolean; seq?: number; throttled?: boolean }>;
 
-describe.skipIf(!enabled)("server-side traffic guard (real PostgreSQL)", () => {
+// The caps are counted for each minute of the database's clock, so what a test sends has to fall within one: with too little left of this minute it
+// waits for the next. Nothing is counted yet when it is done.
+async function freshMinute(): Promise<void> {
+  const left = Number(await db.psql(`select 60 - extract(second from clock_timestamp())`));
+  if (left < 15) await new Promise((r) => setTimeout(r, left * 1000 + 50));
+  await db.psql(`delete from private.traffic_counts`);
+}
+
+describe.skipIf(!enabled)("server-side traffic guard (real PostgreSQL)", { timeout: 60_000 }, () => {
   beforeAll(async () => {
     h = (await import(pathToFileURL(path.resolve(__dirname, "../../../../../supabase/tests/local/pg-harness.mjs")).href)) as Harness;
     db = await h.createDatabase(DB);
@@ -74,12 +82,13 @@ describe.skipIf(!enabled)("server-side traffic guard (real PostgreSQL)", () => {
   });
 
   it("running progress: at most 120 per member and minute; the rest say they were not stored", async () => {
+    await freshMinute();
     const start = await rows("task.progress", h.USERS.b);
     const answers = [];
     for (let i = 0; i < 130; i++) answers.push(await progress(b, i));
-    expect(await rows("task.progress", h.USERS.b)).toBe(start + 119); // the version entry above already used one
+    expect(await rows("task.progress", h.USERS.b)).toBe(start + 120);
     const throttled = answers.filter((r) => r.throttled);
-    expect(throttled.length).toBe(11);
+    expect(throttled.length).toBe(10);
     expect(throttled.every((r) => r.ok === false && r.stored === false && r.seq === undefined && (r.retry_after_ms ?? 0) >= 1000)).toBe(true);
     // Another member is not affected.
     expect((await progress(a, 1)).throttled).toBeUndefined();
@@ -98,7 +107,7 @@ describe.skipIf(!enabled)("server-side traffic guard (real PostgreSQL)", () => {
   });
 
   it("critical entries are never dropped silently: over their own cap they fail with rate_limited and are stored on retry", async () => {
-    await db.psql(`delete from private.traffic_counts`);
+    await freshMinute();
     // 600 critical entries this minute already (set directly: sending 600 here would be slow).
     await db.psql(`insert into private.traffic_counts (minute, project_id, actor, kind, allowed, dropped) values (date_trunc('minute', now()), '${P}', '${h.USERS.a}', 'work:critical', 600, 0)`);
     const op = id();
@@ -117,7 +126,7 @@ describe.skipIf(!enabled)("server-side traffic guard (real PostgreSQL)", () => {
   });
 
   it("many members with many agents: each member has their own caps, so one busy member never slows another", async () => {
-    await db.psql(`delete from private.traffic_counts`);
+    await freshMinute();
     for (let i = 0; i < 120; i++) await progress(a, 2000 + i);
     expect((await progress(a, 3000)).stored).toBe(false);
     expect((await progress(b, 3000)).stored).toBe(true);
@@ -125,7 +134,7 @@ describe.skipIf(!enabled)("server-side traffic guard (real PostgreSQL)", () => {
   });
 
   it("broadcasts for the workspace are capped per project and minute; the log keeps every change", async () => {
-    await db.psql(`delete from private.traffic_counts`);
+    await freshMinute();
     const before = await sent("workspace_changed");
     const seqBefore = await head();
     // Work entries from several members, to pass the per-member cap: activity broadcasts count to the project cap.
@@ -137,7 +146,7 @@ describe.skipIf(!enabled)("server-side traffic guard (real PostgreSQL)", () => {
   });
 
   it("member tree broadcasts are capped the same way", async () => {
-    await db.psql(`delete from private.traffic_counts`);
+    await freshMinute();
     const before = await sent("member_tree_changed");
     for (let i = 0; i < 125; i++) await db.psql(`update public.member_trees set version = version + 1 where project_id = '${P}'; insert into public.member_trees (project_id, user_id, tree, version) select '${P}', '${h.USERS.a}', '{"nodes":[],"edges":[]}', 1 where not exists (select 1 from public.member_trees where project_id = '${P}' and user_id = '${h.USERS.a}')`);
     expect(await sent("member_tree_changed")).toBe(before + 120);
