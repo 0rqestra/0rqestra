@@ -74,3 +74,51 @@ describe('läsbara utdrag och markerade träffar', () => {
     expect(markWords('Text', '')).toEqual([{ text: 'Text', hit: false }]);
   });
 });
+
+import { searchActions } from './workspace-search.mjs';
+import { readFileSync } from 'node:fs';
+
+describe('actions in Ctrl+K', () => {
+  const actions = [
+    { id: 'new-chat', label: 'New chat' },
+    { id: 'new-project', label: 'New project', words: 'create start' },
+    { id: 'settings', label: 'Settings', words: 'preferences options account' },
+    { id: 'theme', label: 'Switch to dark theme', words: 'appearance mode theme' },
+    { id: 'sidebar', label: 'Hide sidebar' },
+    { id: 'help', label: 'Help and keyboard shortcuts', words: 'keys' },
+  ];
+  const ids = (q) => searchActions(actions, q).map((a) => a.id);
+
+  it('offers an action when every typed word starts a word of it', () => {
+    expect(ids('set')).toEqual(['settings']);
+    expect(ids('dark')).toEqual(['theme']);
+    expect(ids('NEW')).toEqual(['new-chat', 'new-project']);
+    expect(ids('new pro')).toEqual(['new-project']);
+    expect(ids('prefer')).toEqual(['settings']);
+    expect(ids('shortcuts')).toEqual(['help']);
+  });
+
+  it('offers nothing for an empty box or words that match no action', () => {
+    expect(ids('')).toEqual([]);
+    expect(ids('   ')).toEqual([]);
+    expect(ids('bakery')).toEqual([]);
+    expect(ids('ark')).toEqual([]);
+    expect(searchActions(undefined, 'new')).toEqual([]);
+  });
+
+  it('shows at most four, so chats and projects stay in view', () => {
+    const many = Array.from({ length: 9 }, (_, i) => ({ id: `a${i}`, label: `Open thing ${i}` }));
+    expect(searchActions(many, 'open')).toHaveLength(4);
+  });
+
+  it('runs an action after the box closes, and only the All filter shows actions', () => {
+    const dialog = readFileSync(new URL('./SearchDialog.jsx', import.meta.url), 'utf8');
+    expect(dialog).toContain("const acts = useMemo(() => (kind === 'all' ? searchActions(actions, query) : []), [actions, query, kind]);");
+    expect(dialog).toContain('const run = action => { onClose(); requestAnimationFrame(() => onAction?.(action.id)); };');
+    expect(dialog).toContain("if (e.key === 'Enter') { e.preventDefault(); pick(items[selected]); }");
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain('actions={paletteActions()}');
+    expect(app).toContain('onAction={runAction}');
+    for (const id of ['new-chat', 'new-project', 'friends', 'agents', 'settings', 'theme', 'sidebar', 'help']) expect(app).toContain(`if(id==='${id}')`);
+  });
+});

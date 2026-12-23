@@ -61,3 +61,14 @@ export function searchWorkspace(index, query, kind = 'all') {
         snippet: entry.text ? `${start ? '…' : ''}${entry.text.slice(start, start + 180)}${entry.text.length > start + 180 ? '…' : ''}` : '' };
     }).sort((a, b) => b.score - a.score);
 }
+
+// Actions in the same box, as in Linear and VS Code: typing "settings", "dark" or "new" offers to run them. Every typed
+// word must start a word of the action's label or its extra words. At most four, so chats and projects stay in view.
+export function searchActions(actions, query) {
+  const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  return (actions || []).filter((a) => {
+    const hay = `${a.label} ${a.words || ''}`.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    return words.every((w) => hay.some((h) => h.startsWith(w)));
+  }).slice(0, 4);
+}
