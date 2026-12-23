@@ -13,8 +13,23 @@ const MARK = /^<!-- orqestra:(user|assistant)(?: (.*?))? -->$/;
 
 const clean = (text) => String(text ?? '').replace(/\r\n?/g, '\n').split(String.fromCharCode(0)).join('').trim();
 
+// In a browser, which has no save dialog for the app: the chat downloads as a Markdown file. `doc` and `url` are the
+// page's document and URL (passed in, so a test can watch).
+export function downloadText(doc, url, name, text, timer = setTimeout) {
+  const href = url.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+  const link = doc.createElement('a');
+  link.href = href;
+  link.download = name;
+  link.rel = 'noopener';
+  doc.body.appendChild(link);
+  link.click();
+  link.remove();
+  timer(() => url.revokeObjectURL(href), 1000);
+}
+
 export function exportFileName(title) {
-  const base = [...clean(title)].map((c) => (c < ' ' || '\\/:*?"<>|'.includes(c) ? ' ' : c)).join('').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Chat';
+  // A title that ends a sentence ("…my bakery.") would give "bakery..md"; Windows also drops trailing dots itself.
+  const base = [...clean(title)].map((c) => (c < ' ' || '\\/:*?"<>|'.includes(c) ? ' ' : c)).join('').replace(/\s+/g, ' ').trim().slice(0, 60).replace(/[.\s]+$/, '') || 'Chat';
   return `${base}.md`;
 }
 

@@ -24,10 +24,108 @@ export function secondsLeft(resendAt, now = Date.now()) {
   return resendAt && resendAt > now ? Math.ceil((resendAt - now) / 1000) : 0;
 }
 
+// A request refused for volume says "… We will retry in N seconds." (busyNotice in main/teams/teams-service.ts);
+// nothing was sent, so the form may retry it by itself.
+export const MAX_AUTO_RETRIES = 3;
+export const GIVE_UP = 'The service is still busy. Your details are kept: wait a few minutes, then press the button again.';
+const RETRY_SENTENCE = /\s*We will retry in (\d{1,4}) seconds?\.\s*$/;
+
+// What the form does with an error message. `attempt` is how many automatic retries have been made.
+// Returns { retryInMs, text } to count down and retry, { giveUp, text } after the last try, or null for any other error.
+// The wait grows with each try and has up to 10 s of jitter, so a class that was refused together does not come back together.
+export function retryPlan(message, attempt = 0, rand = Math.random) {
+  const m = RETRY_SENTENCE.exec(String(message ?? ''));
+  if (!m) return null;
+  const text = String(message).replace(RETRY_SENTENCE, '');
+  if (attempt >= MAX_AUTO_RETRIES) return { giveUp: true, text: `${text} ${GIVE_UP}` };
+  const seconds = Number(m[1]);
+  return { retryInMs: (seconds * 2 ** attempt + 1) * 1000 + Math.floor(rand() * 10_000), text };
+}
+
+// Coordinates automatic retries for an account form so editing any field, pressing Cancel, changing step or
+// submitting manually clears any waiting retry timer and blocks stale closures from retrying old field values.
+export function createAutoRetry({
+  now = () => Date.now(),
+  rand = Math.random,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+  onRetry = () => {},
+  onPending = () => {},
+} = {}) {
+  let token = 0;
+  let active = 0;
+  let timer = null;
+  let current = null;
+
+  const set = (next, silent = false) => {
+    current = next;
+    if (!silent) onRetry(next);
+  };
+
+  const stopTimer = () => {
+    if (timer !== null) {
+      clearTimer(timer);
+      timer = null;
+    }
+  };
+
+  const cancel = ({ silent = false } = {}) => {
+    token += 1;
+    stopTimer();
+    if (current !== null) set(null, silent);
+  };
+
+  const execute = async (fn, hooks, attempt, runToken) => {
+    stopTimer();
+    if (current !== null) set(null);
+    active += 1;
+    onPending(true);
+    hooks?.onStart?.();
+    try {
+      const value = await fn();
+      await hooks?.onSuccess?.(value);
+      return value;
+    } catch (e) {
+      if (runToken !== token) return undefined;
+      const message = cleanError(e);
+      const plan = retryPlan(message, attempt, rand);
+      if (plan?.retryInMs) {
+        const at = now() + plan.retryInMs;
+        const nextAttempt = attempt + 1;
+        set({ at, attempt: nextAttempt, text: plan.text });
+        timer = setTimer(() => {
+          timer = null;
+          if (runToken !== token) return;
+          void execute(fn, hooks, nextAttempt, runToken);
+        }, Math.max(0, at - now()));
+      } else {
+        hooks?.onFailure?.(message, plan);
+      }
+      return undefined;
+    } finally {
+      active -= 1;
+      onPending(active > 0);
+    }
+  };
+
+  return {
+    submit(fn, hooks) {
+      stopTimer();
+      return execute(fn, hooks, 0, ++token);
+    },
+    cancel,
+    state: () => current,
+  };
+}
+
+// The sidebar's account row: the name people know you by first (as in Settings and the tree), and the @handle under it
+// when it says something new. The email only shows where nothing else names the account.
 export function accountLabel(view) {
   if (!view || view.status !== 'signed_in') return null;
-  const name = view.username ? `@${view.username}` : view.displayName || String(view.email || '').split('@')[0] || 'Your account';
-  return { name, email: view.email || '' };
+  const handle = view.username ? `@${view.username}` : '';
+  const shown = String(view.displayName || '').trim();
+  const name = shown || handle || String(view.email || '').split('@')[0] || 'Your account';
+  return { name, email: view.email || '', handle: shown && handle ? handle : '' };
 }
 
 export const cleanError = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');

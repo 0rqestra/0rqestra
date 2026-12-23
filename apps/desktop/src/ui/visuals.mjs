@@ -45,6 +45,40 @@ export function needsCompactTicks(values) {
   return max >= 10_000;
 }
 
+// Chart colours: one hue per series in a fixed order (never cycled, so a series keeps its colour), stepped for each
+// theme and checked on the chart card (#ffffff light, #1c1c1e dark): colour-blind separation between neighbours, a
+// lightness band, a chroma floor and contrast. Slot 1 is the app's accent. Light slot 5 (yellow) is under 3:1 on
+// white, which is why every chart keeps its data table ("Show data").
+export const CHART_COLORS = {
+  light: ['#6d28d9', '#e8590c', '#0ca678', '#1c7ed6', '#f59f00', '#e64980', '#5c940d', '#a61e4d'],
+  dark: ['#8b5cf6', '#f06a26', '#1bb88a', '#3d8fe0', '#c98a0b', '#e2568a', '#72a81c', '#d0527f'],
+};
+export const chartColors = (dark) => CHART_COLORS[dark ? 'dark' : 'light'];
+
+// Bars stay thin, at most 24 px at any chart width, bars side by side keep a 2 px gap (no wider than the bars in a very
+// crowded chart), and bars never take more than 70% of a band: the rest is air. In Plotly's terms: bargap between
+// bands, bargroupgap between bars in a band, both as fractions. plotWidth may be a little too wide (it then only makes
+// the bars thinner).
+export function barSpacing(plotWidth, groups, series, { max = 24, gap = 2 } = {}) {
+  const n = Math.max(1, series);
+  const band = Math.max(1, plotWidth) / Math.max(1, groups);
+  const g = n > 1 ? gap : 0;
+  const bar = Math.max(1, Math.min(max, (band * 0.7) / n - g));
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  return { bargap: clamp(1 - (n * (bar + g)) / band, 0.1, 0.95), bargroupgap: g ? clamp(g / (bar + g), 0, 0.5) : 0 };
+}
+
+// When the marks of a chart come in, one after another: each starts `step` ms after the one before, but the last one
+// starts no later than `spread` ms, however many there are (a chart of 200 bars comes in as fast as one of 6).
+export function enterDelays(count, { step = 30, spread = 360 } = {}) {
+  const n = Math.max(0, Math.floor(count));
+  const each = n > 1 ? Math.min(step, spread / (n - 1)) : 0;
+  return Array.from({ length: n }, (_, i) => Math.round(i * each));
+}
+
+// A value in a tooltip: thousands separated, no rounding of the data ("," is d3's ~g with 12 significant digits).
+export const HOVER_VALUE = '%{y:,}';
+
 // A slider named like a maths symbol shows the symbol: "rho" → ρ, "sx" or "sigma_x" → σx, "mu2" → μ₂. A label the
 // model wrote in words is kept as it is.
 const GREEK = { alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', zeta: 'ζ', eta: 'η', theta: 'θ', kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν', xi: 'ξ', pi: 'π', rho: 'ρ', sigma: 'σ', tau: 'τ', phi: 'φ', chi: 'χ', psi: 'ψ', omega: 'ω' };

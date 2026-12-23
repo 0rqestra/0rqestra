@@ -8,11 +8,12 @@ import http from "node:http";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { RateLimit, SENSITIVE, allowedPath, clientAddress, createsAccount } from "./src/server/proxy-rules.mjs";
+import { GUEST_PATH, RateLimit, SENSITIVE, allowedPath, clientAddress, createsAccount, guestLimits, guestSettings, startsGuest } from "./src/server/proxy-rules.mjs";
 import { NO_SESSION, clearCookie, isLogout, isRefresh, issuesSession, refreshBody, secureRequest, setCookie, withdrawRefresh } from "./src/server/session-cookie.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-// The app is served at /app/, the website (apps/web/site) at /.
+// The app is served at /app/, the website at / and /start/. Production opens /start/ on the app's origin before a
+// draft is typed, so COOP never discards it during the transition to /app/.
 const dist = path.join(here, "dist");
 const site = path.join(here, "site");
 // The admin panel (apps/web/admin), only where it is switched on: Philip's own computer, or the private test.
@@ -21,6 +22,10 @@ const adminOn = process.env.ORQESTRA_WEB_ADMIN === "1";
 // "Continue with Google" on the account screen. Off by default: turn it on only once Google is set up in the
 // Supabase project (provider, client and redirect allowlist; docs/google-inloggning.md).
 const googleSignIn = process.env.ORQESTRA_GOOGLE_SIGN_IN === "1";
+// Guest chat on the start page (docs/gastlage-forslag.md). Off unless ORQESTRA_GUEST_CHAT=1 and the Turnstile widget's public
+// site key are set; the Edge Function has its own switch as well.
+const guestChat = guestSettings(process.env);
+const turnstile = guestChat ? " https://challenges.cloudflare.com" : "";
 const port = Number(process.env.PORT || 8787);
 const supabaseUrl = (process.env.ORQESTRA_SUPABASE_URL || "").replace(/\/+$/, "");
 const publishableKey = process.env.ORQESTRA_SUPABASE_PUBLISHABLE_KEY || "";
@@ -51,7 +56,7 @@ const realtime = supabaseUrl.replace(/^http/, "ws");
 
 const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".txt": "text/plain; charset=utf-8", ".map": "application/json" };
 const security = {
-  "content-security-policy": `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; base-uri 'none'; form-action 'none'; connect-src 'self' ${realtime}; object-src 'none'; frame-ancestors 'none'`,
+  "content-security-policy": `default-src 'none'; script-src 'self'${turnstile}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; base-uri 'none'; form-action 'none'; connect-src 'self' ${realtime}; object-src 'none'; frame-ancestors 'none'${guestChat ? `; frame-src${turnstile}` : ""}`,
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
   "cross-origin-opener-policy": "same-origin",
@@ -60,9 +65,16 @@ const security = {
   "permissions-policy": "camera=(), microphone=(self), geolocation=(), payment=()",
 };
 const trustProxy = process.env.ORQESTRA_TRUST_PROXY === "1";
-const authLimit = new RateLimit({ limit: 20, windowMs: 60_000 });
+// Sign-in, sign-up, email and code requests per visitor a minute. A class behind one network address shares it: raise it for the event
+// (docs/klassrumsinloggning.md), then set it back.
+const authLimit = new RateLimit({ limit: Number(process.env.ORQESTRA_WEB_AUTH_PER_MINUTE) || 20, windowMs: 60_000 });
 // New accounts per visitor: a few an hour is plenty for a person, and slows down mass registration.
 const signupLimit = new RateLimit({ limit: Number(process.env.ORQESTRA_WEB_SIGNUPS_PER_HOUR || 5), windowMs: 3_600_000 });
+// Guest chat per network address: 5 messages a minute and 20 new guests a day by default (guestLimits). Each has its
+// own error, so a visitor who has asked nothing is not told the free questions are used up.
+const guestLimit = guestLimits(process.env);
+const guestMinute = new RateLimit({ limit: guestLimit.perMinute, windowMs: 60_000 });
+const guestDay = new RateLimit({ limit: guestLimit.newPerDay, windowMs: 86_400_000 });
 // Only what a browser request to the backend needs goes on; cookies and the site's own headers do not.
 const FORWARD = ["authorization", "apikey", "content-type", "accept", "x-client-info", "prefer", "range", "accept-profile", "content-profile"];
 
@@ -92,6 +104,17 @@ async function forward(req, res) {
     return;
   }
   const visitor = clientAddress(req, trustProxy);
+  const guest = GUEST_PATH.test(rest);
+  if (guest && (!guestChat || req.method !== "POST")) {
+    res.writeHead(404, { "content-type": "application/json", "x-content-type-options": "nosniff" });
+    res.end(JSON.stringify({ error: "guest_off" }));
+    return;
+  }
+  if (guest && !guestMinute.allow(visitor)) {
+    res.writeHead(429, { "content-type": "application/json", "x-content-type-options": "nosniff", "retry-after": "60" });
+    res.end(JSON.stringify({ error: "guest_slow_down" }));
+    return;
+  }
   if (SENSITIVE.test(rest) && !authLimit.allow(visitor)) {
     res.writeHead(429, { "content-type": "application/json", "x-content-type-options": "nosniff", "retry-after": "60" });
     res.end(JSON.stringify({ error: "too_many_requests", message: "Too many attempts. Wait a minute and try again." }));
@@ -108,6 +131,11 @@ async function forward(req, res) {
   const started = Date.now();
   try {
     let body = req.method === "GET" || req.method === "HEAD" ? undefined : await readBody(req);
+    if (guest && startsGuest(body) && !guestDay.allow(visitor)) {
+      res.writeHead(429, { "content-type": "application/json", "x-content-type-options": "nosniff", "retry-after": "3600" });
+      res.end(JSON.stringify({ error: "guest_network" }));
+      return;
+    }
     if (req.method === "POST" && createsAccount(rest, body) && !signupLimit.allow(visitor)) {
       res.writeHead(429, { "content-type": "application/json", "x-content-type-options": "nosniff", "retry-after": "3600" });
       res.end(JSON.stringify({ error: "too_many_requests", message: "Too many new accounts from this network. Try again later." }));
@@ -134,6 +162,8 @@ async function forward(req, res) {
       return;
     }
     if (cookieSession && isLogout(rest)) out["set-cookie"] = clearCookie(secure);
+    // Guest chat: how long the backend took as seen from this server (the function's own steps are in x-orqestra-timing).
+    if (guest) out["server-timing"] = `backend;dur=${Date.now() - started}`;
     res.writeHead(upstream.status, out);
     if (process.env.ORQESTRA_WEB_LOG) {
       console.log(`${req.method} ${req.url.split("?")[0]} ${upstream.status} ${Date.now() - started}ms`);
@@ -150,18 +180,19 @@ async function forward(req, res) {
 
 function serveFile(req, res) {
   const url = new URL(req.url, "http://site");
-  if (url.pathname === "/app" || (adminOn && url.pathname === "/admin")) {
+  if (url.pathname === "/app" || url.pathname === "/start" || (adminOn && url.pathname === "/admin")) {
     res.writeHead(301, { ...security, location: `${url.pathname}/` });
     res.end();
     return;
   }
   const inApp = url.pathname.startsWith("/app/");
+  const inStart = url.pathname.startsWith("/start/");
   const inAdmin = adminOn && url.pathname.startsWith("/admin/");
   const base = inApp ? dist : inAdmin ? admin : site;
-  const pathname = inApp ? url.pathname.slice("/app".length) : inAdmin ? url.pathname.slice("/admin".length) : url.pathname;
-  if (inApp && pathname === "/config.js") {
+  const pathname = inApp ? url.pathname.slice("/app".length) : inStart ? url.pathname.slice("/start".length) : inAdmin ? url.pathname.slice("/admin".length) : url.pathname;
+  if ((inApp || inStart) && pathname === "/config.js") {
     res.writeHead(200, { ...security, "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
-    res.end(`window.__ORQESTRA_WEB__=${JSON.stringify({ supabaseUrl, publishableKey, version, ...(googleSignIn ? { googleSignIn: true } : {}) })};`);
+    res.end(`window.__ORQESTRA_WEB__=${JSON.stringify({ supabaseUrl, publishableKey, version, ...(googleSignIn ? { googleSignIn: true } : {}), ...(guestChat ? { guestChat } : {}) })};`);
     return;
   }
   let rel;
@@ -180,7 +211,7 @@ function serveFile(req, res) {
   fs.createReadStream(file).pipe(res);
 }
 
-http
+const webServer = http
   .createServer((req, res) => {
     if (req.url.startsWith("/supabase/")) void forward(req, res);
     else if (req.method === "GET" || req.method === "HEAD") serveFile(req, res);
@@ -189,4 +220,15 @@ http
       res.end();
     }
   })
-  .listen(port, () => console.log(`Orqestra web: http://localhost:${port}`));
+  .listen(port, () => console.log(`Orqestra web: http://localhost:${webServer.address().port}`));
+
+// In the container the server is process 1, and Linux gives process 1 no default action for SIGTERM: without this,
+// `docker stop` waited its full 10 seconds and then killed the server, so every restart took that long. Open requests
+// get a moment to finish; then the process ends.
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.once(signal, () => {
+    webServer.close(() => process.exit(0));
+    webServer.closeIdleConnections?.();
+    setTimeout(() => process.exit(0), 3000).unref();
+  });
+}

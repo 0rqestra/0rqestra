@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The SSH-free way to bootstrap CI deploys (docs/demo-installation.md, "Konsolvägen"): run as root in DigitalOcean's
+# The SSH-free way to bootstrap CI deploys (0rqestra-ops/docs/demo-installation.md, "Konsolvägen"): run as root in DigitalOcean's
 # web console (Droplet → Access → Launch Droplet Console), on each machine once. It replaces bootstrap-ci.sh steps
 # 3–5 for when no computer has working SSH; existing SSH keys and users are left as they are.
 #
@@ -79,7 +79,7 @@ if [ "$role" = worker ]; then
   say "Deploy user orqworker-deploy"
   WORKER_DEPLOY_PUBKEY="$3" bash "$work/apps/cloud/deploy/setup-ci.sh"
   known_hosts worker
-  say "Done. Next: worker.env (docs/demo-installation.md, section 4, step 7) after the six migrations."
+  say "Done. Next: worker.env (0rqestra-ops/docs/demo-installation.md, section 4, step 7) after the six migrations."
   exit 0
 fi
 
@@ -103,5 +103,5 @@ docker run --rm --memory=2g -e ELECTRON_SKIP_BINARY_DOWNLOAD=1 -e PLAYWRIGHT_SKI
   -v "$work:/src" -w /src node:24-bookworm bash -c 'npm ci --no-audit --no-fund && bash apps/web/deploy/bundle.sh'
 rm -rf /root/orqestra-web && mkdir -p /root/orqestra-web
 tar -xzf "$work/orqestra-web.tar.gz" -C /root/orqestra-web
-say "Ready in /root/orqestra-web. Next, in this console (docs/demo-installation.md, section 2):"
+say "Ready in /root/orqestra-web. Next, in this console (0rqestra-ops/docs/demo-installation.md, section 2):"
 echo "  bash /root/orqestra-web/deploy/install.sh --check && bash /root/orqestra-web/deploy/install.sh && bash /root/orqestra-web/deploy/install.sh --staging"
