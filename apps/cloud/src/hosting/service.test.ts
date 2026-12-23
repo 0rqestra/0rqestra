@@ -23,6 +23,8 @@ class MemoryBackend implements HostingBackend {
   claim = () => Promise.resolve(this.queue.shift() ?? null);
   finish = (id: string, _w: string, status: "done" | "failed", message: string) => (this.finished.push({ id, status, message }), Promise.resolve(true));
   report = (owner: string, project: string, status: Record<string, unknown>, url: string | null) => (this.reports.push({ owner, project, status, url }), Promise.resolve());
+  logsPut: { kind: string; attempt: number; ok: boolean | null; lines: string[] }[] = [];
+  putLog = (_w: string, _o: string, _p: string, kind: "build" | "runtime", attempt: number, ok: boolean | null, lines: string[]) => (this.logsPut.push({ kind, attempt, ok, lines }), Promise.resolve());
   last = () => this.finished.at(-1)!;
 }
 
@@ -288,4 +290,42 @@ describe("the hosting worker's loop", () => {
     expect(await service.secretsFor(key)).toEqual({ OK_KEY: "value-1234" });
     expect(await service.secretsFor("nobody_000000000000")).toBeNull();
   });
+
+  it("saves each build's log under its own attempt, and the running application's last lines apart from it, and not again when nothing changed", async () => {
+    const s = serviceFor();
+    backend.add(OWNER_A, "padel", "deploy");
+    script.logs = "listening on 3000\nGET / 200\n";
+    await s.runOnce();
+    const build1 = backend.logsPut.filter((l) => l.kind === "build");
+    const runtime = backend.logsPut.filter((l) => l.kind === "runtime");
+    expect(build1).toHaveLength(1);
+    expect(build1[0]).toMatchObject({ attempt: 1, ok: true });
+    expect(build1[0]!.lines.join("\n")).toMatch(/built/);
+    expect(runtime).toHaveLength(1);
+    expect(runtime[0]).toMatchObject({ attempt: 0, ok: null, lines: ["listening on 3000", "GET / 200"] });
+    // Nothing changed: nothing is saved again, however often it looks.
+    await s.sync();
+    await s.sync();
+    expect(backend.logsPut).toHaveLength(2);
+    // A build that fails is the next attempt, with its own log, and the running version's runtime stays as it was.
+    script.buildCode = 1;
+    backend.add(OWNER_A, "padel", "deploy");
+    await s.runOnce();
+    const failed = backend.logsPut.filter((l) => l.kind === "build").at(-1)!;
+    expect(failed).toMatchObject({ attempt: 2, ok: false });
+    expect(failed.lines.join("\n")).toMatch(/boom|failed/);
+    expect(backend.logsPut.filter((l) => l.kind === "build")).toHaveLength(2);
+  });
+
+  it("does not let a log that cannot be saved fail the deploy", async () => {
+    const failing = new MemoryBackend();
+    failing.putLog = () => Promise.reject(new Error("db down"));
+    const errors: string[] = [];
+    const s = new HostingService({ controller: controllerFor(), backend: failing, source, worker: "w1", workdir: path.join(tmp, "work"), urlOf: (k) => `https://${k}.sites.test/`, onError: (w) => errors.push(w) });
+    failing.add(OWNER_A, "padel", "deploy");
+    expect(await s.runOnce()).toBe(true);
+    expect(failing.last()).toMatchObject({ status: "done" });
+    expect(errors.some((e) => e.startsWith("logs "))).toBe(true);
+  });
 });
+

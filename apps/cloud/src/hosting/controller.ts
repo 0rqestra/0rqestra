@@ -47,6 +47,8 @@ export interface HostStatus {
   lastError: string | null;
   versions: number[];
   buildLog: string[];
+  // Which attempt the build log is of, and whether that build worked (null: no build has been made).
+  build?: { attempt: number; ok: boolean } | null;
 }
 
 interface Version {
@@ -64,6 +66,8 @@ interface Entry {
   lastGood: number | null;
   lastError: string | null;
   buildLog: string[];
+  // Which attempt (its version number) the build log is of, and whether it worked.
+  lastBuild?: { attempt: number; ok: boolean } | null;
   next: number;
   // When the project's container stopped on its own, newest last; and when it is due to start again.
   crashes: number[];
@@ -154,7 +158,7 @@ export class HostingController {
 
   status(project: string): HostStatus {
     const e = this.entries.get(project);
-    return { project, state: e?.state ?? "not_deployed", current: e?.current ?? null, lastError: e?.lastError == null ? null : this.redact(project, e.lastError), versions: (e?.versions ?? []).map((v) => v.version), buildLog: this.redactAll(project, e?.buildLog ?? []) };
+    return { project, state: e?.state ?? "not_deployed", current: e?.current ?? null, lastError: e?.lastError == null ? null : this.redact(project, e.lastError), versions: (e?.versions ?? []).map((v) => v.version), buildLog: this.redactAll(project, e?.buildLog ?? []), build: e?.lastBuild ?? null };
   }
 
   async deploy(project: string, source: string, plan: HostingPlan, asked?: Partial<HostLimits>): Promise<HostStatus> {
@@ -450,6 +454,7 @@ export class HostingController {
       e.lastGood = version;
       e.lastError = null;
       e.buildLog = log;
+      e.lastBuild = { attempt: version, ok: true };
       e.state = "running";
       await this.retire(project, was);
       this.prune(e);
@@ -528,6 +533,7 @@ export class HostingController {
     if (v) fs.rmSync(v.dir, { recursive: true, force: true });
     e.lastError = error;
     e.buildLog = log;
+    if (v) e.lastBuild = { attempt: v.version, ok: false };
     e.state = e.current ? "running" : "failed";
     this.emit(project, "deploy_failed", v?.version ?? null, error);
     return this.status(project);

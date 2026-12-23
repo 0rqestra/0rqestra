@@ -45,6 +45,8 @@ export function parseHostingRequest(raw: unknown): HostingRequest | null {
 export interface HostingBackend {
   // The project's secrets (name to value) for a project this worker has served; absent on a backend that has none.
   secrets?(worker: string, owner: string, project: string): Promise<Record<string, string>>;
+  // Saves one log of a project (hosting_log_put): a build attempt's lines, or the running application's last lines. Absent on a backend that keeps none.
+  putLog?(worker: string, owner: string, project: string, kind: "build" | "runtime", attempt: number, ok: boolean | null, lines: string[]): Promise<void>;
   claim(worker: string, leaseSeconds: number): Promise<HostingRequest | null>;
   finish(request: string, worker: string, status: "done" | "failed", message: string): Promise<boolean>;
   report(owner: string, project: string, status: Record<string, unknown>, url: string | null): Promise<void>;
@@ -73,6 +75,9 @@ export class SupabaseHostingBackend implements HostingBackend {
     const out: Record<string, string> = {};
     if (r?.runtime && typeof r.runtime === "object") for (const [k, v] of Object.entries(r.runtime as Record<string, unknown>)) if (secretNameOk(k) && typeof v === "string" && v.length > 0 && v.length <= 8192) out[k] = v;
     return out;
+  }
+  async putLog(worker: string, owner: string, project: string, kind: "build" | "runtime", attempt: number, ok: boolean | null, lines: string[]): Promise<void> {
+    await this.rpc("hosting_log_put", { p_worker: worker, p_owner: owner, p_project: project, p_kind: kind, p_attempt: attempt, p_ok: ok, p_lines: lines.slice(-200).map((l) => l.slice(0, 400)) });
   }
   // A ticket for the project's workspace server, for a deploy this worker holds (hosting_workspace_ticket).
   async workspaceTicket(request: string, worker: string): Promise<{ ticket: string; endpoint: string; project: string }> {
@@ -150,6 +155,8 @@ const limitsOf = (raw: unknown): Partial<HostLimits> => {
 export class HostingService {
   private readonly keys = new Map<string, { owner: string; project: string }>();
   private readonly reported = new Map<string, string>();
+  // What of each project's logs was last saved, and when, so a log is saved when it changed and a running application's no more often than every ten seconds.
+  private readonly logged = new Map<string, { build: string; runtime: string; runtimeAt: number }>();
 
   constructor(private readonly o: HostingServiceOptions) {}
 
@@ -195,6 +202,7 @@ export class HostingService {
     }
     this.save();
     await this.report(key, true);
+    await this.logs(key, true);
     await this.o.backend.finish(req.id, this.o.worker, ok ? "done" : "failed", message);
     return true;
   }
@@ -261,6 +269,38 @@ export class HostingService {
       } catch (e) {
         this.o.onError?.(`report ${key}`, e);
       }
+      await this.logs(key);
+    }
+  }
+
+  // Saves a project's build log (once per attempt and result) and the last lines of what it prints now (when they changed, at most every ten seconds). The
+  // controller has already taken the project's secrets out of both. A failure here is told to nobody but the log: it never fails a deploy.
+  private async logs(key: string, force = false): Promise<void> {
+    const who = this.keys.get(key);
+    if (!who || !this.o.backend.putLog) return;
+    const seen = this.logged.get(key) ?? { build: "", runtime: "", runtimeAt: 0 };
+    this.logged.set(key, seen);
+    const s = this.o.controller.status(key);
+    try {
+      if (s.build) {
+        const sig = `${s.build.attempt}:${s.build.ok}:${s.buildLog.join("\n")}`;
+        if (sig !== seen.build) {
+          await this.o.backend.putLog(this.o.worker, who.owner, who.project, "build", s.build.attempt, s.build.ok, s.buildLog);
+          seen.build = sig;
+        }
+      }
+      const hasRuntime = s.current?.kind === "container" || s.state === "failed" || s.state === "stopped";
+      if (hasRuntime && (force || Date.now() - seen.runtimeAt >= 10_000)) {
+        seen.runtimeAt = Date.now();
+        const lines = await this.o.controller.logs(key, 200);
+        const sig = lines.join("\n");
+        if (sig !== seen.runtime && lines.length) {
+          await this.o.backend.putLog(this.o.worker, who.owner, who.project, "runtime", 0, null, lines);
+          seen.runtime = sig;
+        }
+      }
+    } catch (e) {
+      this.o.onError?.(`logs ${key}`, e);
     }
   }
 

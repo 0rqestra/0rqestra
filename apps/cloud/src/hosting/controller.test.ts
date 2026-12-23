@@ -444,4 +444,21 @@ describe("the Hosting Controller", () => {
       expect(started.args.filter((a, i) => started.args[i - 1] === "-e" && !a.includes("="))).toEqual(["OK_NAME"]);
     });
   });
+
+  it("says which attempt its build log is of and whether that build worked, so each build's log can be kept under its own number", async () => {
+    const c = make();
+    expect(c.status("padel").build ?? null).toBeNull();
+    await c.deploy("padel", project("padel", { "package.json": "{}", "server.js": "x" }), nodePlan);
+    expect(c.status("padel").build).toEqual({ attempt: 1, ok: true });
+    script.buildCode = 1;
+    await c.deploy("padel", project("padel", { "package.json": "{}", "server.js": "y" }), nodePlan);
+    expect(c.status("padel").build).toEqual({ attempt: 2, ok: false });
+    expect(c.status("padel").buildLog.join("\n")).toMatch(/boom|failed/);
+    // The version that worked still runs, and the next attempt is the next number.
+    expect(c.status("padel").current?.version).toBe(1);
+    script.buildCode = 0;
+    await c.deploy("padel", project("padel", { "package.json": "{}", "server.js": "z" }), nodePlan);
+    expect(c.status("padel").build).toEqual({ attempt: 3, ok: true });
+  });
 });
+

@@ -37,6 +37,11 @@ export function registerHostingIpc(isTrusted: (event: IpcMainInvokeEvent) => boo
     guard(event);
     return hosting.open(projectId);
   });
+  // Logs: the last lines of a build or of the running application, for the owner and the project's editors.
+  ipcMain.handle("hosting:logs", (event, projectId: unknown, kind: unknown, shared: unknown) => {
+    guard(event);
+    return hosting.logs(projectId, kind, shared);
+  });
   // Secrets: names come back, values never. A value is sent once, from the window to Supabase through here, and is not kept or logged.
   ipcMain.handle("hosting:secrets", (event, projectId: unknown, shared: unknown) => {
     guard(event);

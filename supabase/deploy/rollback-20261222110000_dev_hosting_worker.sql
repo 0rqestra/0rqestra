@@ -11,6 +11,7 @@ revoke all on all functions in schema public from hosting_worker;
 do $$ begin
   if exists (select 1 from pg_roles where rolname = 'hosting_worker') then
     if exists (select 1 from pg_roles where rolname = 'authenticator') then execute 'revoke hosting_worker from authenticator'; end if;
-    drop role hosting_worker;
+    -- A role belongs to the whole cluster: if another database there still has something of it, it stays, with nothing granted (it cannot log in).
+    begin drop role hosting_worker; exception when dependent_objects_still_exist then raise notice 'hosting_worker is still used in another database and was kept, with nothing granted'; end;
   end if;
 end $$;

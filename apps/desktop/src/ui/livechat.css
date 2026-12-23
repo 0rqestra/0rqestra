@@ -1516,6 +1516,8 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .voice-error-close{display:inline-flex;color:var(--shell-muted);padding:1px}
 @keyframes voice-pulse{50%{opacity:.45}}
 @keyframes voice-spin{to{transform:rotate(360deg)}}
+.hosting-logs{align-items:flex-start;flex-direction:column}
+.hosting-logs .hosting-log{max-height:260px;overflow:auto;width:100%;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 /* Workspace Library (LibraryPanel.jsx) */
 .checklist-tab+.checklist-tab{margin-left:6px}
 .library-panel.is-over{outline:2px dashed var(--shell-accent);outline-offset:-6px;background:var(--orq-accent-soft)}

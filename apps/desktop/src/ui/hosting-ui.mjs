@@ -26,7 +26,7 @@ const state = (status) => (HOST_STATES.includes(status?.state) ? status.state : 
 // Which controls are enabled. Share, Copy Link and Open need an address that works (running, or updating while the old version
 // still serves) and a project the person owns: links and access are the owner's. Others it is shared with can open it and, as editors, control it. Deploy is possible whenever nothing is in
 // progress; Restart and Stop only for a project that exists.
-export function hostControls(view, { where = 'remote', canEdit = true } = {}) {
+export function hostControls(view, { where = 'remote', canEdit = true, hasFiles = false } = {}) {
   const s = state(view);
   const busy = HOST_BUSY.includes(s) || ['queued', 'running'].includes(view?.pending?.status);
   const owned = view?.owned !== false;
@@ -44,6 +44,15 @@ export function hostControls(view, { where = 'remote', canEdit = true } = {}) {
     // Opening asks the database whether this person may; it is offered to everyone who sees the project.
     open: remote && live,
     rollback: remote && control && !busy && (view?.versions?.length ?? 0) > 1,
+    // The project's files are the shared project's, not the hosting's: they open whatever the hosting is doing, also when nothing is deployed or it
+    // failed, and for every member (the file view itself decides what each may do). Only a shared app has them.
+    openFiles: hasFiles,
+    // Logs and secrets are for the people who run the project: the owner, and the editors of the project it is shared with.
+    buildLog: remote && control,
+    runtimeLog: remote && control,
+    secrets: remote && control,
+    // After a first deploy the same button puts the project's current files on the server again.
+    deployLabel: (view?.versions?.length ?? 0) > 0 || view?.version != null ? 'Redeploy' : 'Deploy',
   };
 }
 
@@ -79,4 +88,41 @@ export function shareChoices(access) {
 export function hostLogLines(lines, max = 200) {
   // eslint-disable-next-line no-control-regex
   return (Array.isArray(lines) ? lines : []).slice(-max).map((l) => String(l).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').slice(0, 400));
+}
+
+// What the build log panel and the runtime log panel show. `result` is what the window got from hosting:logs ({ entries }); `picked` is the build
+// attempt chosen (default the newest). Build and runtime are two panels with two sources and are never mixed.
+export function buildLogPanel(result, picked = null, view = null) {
+  const entries = Array.isArray(result?.entries) ? result.entries : [];
+  if (entries.length === 0) {
+    const why = state(view) === 'not_deployed' ? 'Nothing has been built yet. Deploy the project to build it.' : 'No build log has arrived yet. It appears when the build has finished a step.';
+    return { title: 'Build log', picks: [], lines: [], empty: why, status: null };
+  }
+  const newest = Math.max(...entries.map((e) => e.attempt));
+  const chosen = entries.find((e) => e.attempt === picked) ?? entries.find((e) => e.attempt === newest);
+  const outcome = (e) => (e.ok === true ? 'succeeded' : e.ok === false ? 'failed' : 'running');
+  return {
+    title: 'Build log',
+    picks: entries.map((e) => ({ attempt: e.attempt, selected: e.attempt === chosen.attempt, label: `Build ${e.attempt} · ${outcome(e)}${e.attempt === newest ? ' · latest' : ''}` })),
+    lines: hostLogLines(chosen.lines),
+    empty: chosen.lines.length === 0 ? 'This build printed nothing.' : null,
+    status: `Build ${chosen.attempt} ${outcome(chosen)}`,
+  };
+}
+
+export function runtimeLogPanel(result, view = null) {
+  const lines = hostLogLines(result?.entries?.[0]?.lines);
+  const s = state(view);
+  if (lines.length) return { title: 'Runtime log', lines, empty: null, status: s === 'running' ? 'Live' : s === 'stopped' ? 'Stopped: the last lines it printed' : s === 'failed' ? 'Failed: the last lines it printed' : HOST_LABEL[s] };
+  const empty = {
+    not_deployed: 'Nothing runs yet. Deploy the project first.',
+    queued: 'Nothing runs yet: the deploy is waiting for the hosting worker.',
+    building: 'Nothing runs yet: it is still being built.',
+    starting: 'It is starting. What it prints appears here.',
+    updating: 'The new version is starting. What it prints appears here.',
+    running: 'It has not printed anything yet.',
+    stopped: 'It is stopped, and it printed nothing.',
+    failed: 'It failed before it printed anything. The build log may say why.',
+  }[s];
+  return { title: 'Runtime log', lines: [], empty, status: HOST_LABEL[s] };
 }
