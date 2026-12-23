@@ -1379,7 +1379,8 @@ describe("managing a team", () => {
     expect(left.teams).toEqual([]);
     expect(server.members.filter((m) => m.team_id === team.id).map((m) => m.user_id)).toEqual([ids.b]);
     expect(server.projects.map((p) => p.id)).toEqual([shared.id]);
-    expect(server.requests.some((r) => r.url.includes("project_deletion"))).toBe(false);
+    // Background refresh may list deletions. Leaving must never initiate or mutate a deletion.
+    expect(server.requests.filter((r) => new URL(r.url).pathname.includes("/rpc/project_deletion_"))).toEqual([]);
 
     // A team with a project in it cannot be deleted around the project's own confirmations.
     await b.service.refresh();
