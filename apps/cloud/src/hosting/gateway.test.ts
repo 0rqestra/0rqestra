@@ -4,6 +4,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { Tunnel } from "../../../desktop/src/main/hosting/tunnel";
 import { HostingGateway, hostingGrant, safeSetCookie, withoutOurCookie, type AccessDecision, type GatewayEvent } from "./gateway";
 import type { Route } from "./routing";
 
@@ -60,6 +61,7 @@ describe("the Hosting Gateway", () => {
   const gateway = new HostingGateway({
     routes: () => routes,
     ownerOf: (p) => (p === "padel" || p === "site" ? OWNER : null),
+    keyFor: (owner, project) => (owner === OWNER && (project === "padel-id" || project === "site-id") ? project.slice(0, -3) : null),
     secret: SECRET,
     now: () => now,
     cacheMs: 5_000,
@@ -261,6 +263,99 @@ describe("the Hosting Gateway", () => {
     await closed;
     expect(events.at(-1)).toMatchObject({ type: "closed" });
     expect(await gateway.sweep()).toBe(0);
+  });
+
+  // A signed-in person's app, as the relay hands it over: who it is comes from the relay, the project from the app.
+  const DOOR = "127.0.0.1:23456";
+  const member = (user: string, project = "padel-id", owner = OWNER) => {
+    const app: Tunnel = new Tunnel({ send: (b) => setImmediate(() => worker.receive(b)), onEnd: () => undefined });
+    const worker: Tunnel = new Tunnel({ send: (b) => setImmediate(() => app.receive(b)), onStream: (s, header) => gateway.member(s, user, header), onEnd: () => undefined });
+    return (p: string, headers: Record<string, string> = {}) =>
+      new Promise<{ status: number; body: string; headers: http.IncomingHttpHeaders; socket?: NodeJS.ReadWriteStream & { destroy(): void } }>((resolve, reject) => {
+        const r = http.request({ createConnection: () => app.open(JSON.stringify({ owner, project })), path: p, headers: { host: DOOR, ...headers } }, (res) => {
+          let body = "";
+          res.on("data", (c: Buffer) => { body += c.toString(); });
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, body, headers: res.headers }));
+        });
+        r.on("upgrade", (res, socket) => resolve({ status: 101, body: "", headers: res.headers, socket }));
+        r.on("error", reject);
+        r.end();
+      });
+  };
+
+  it("opens a project for a member's app, with no address and no cookie, and only for those the database lets in", async () => {
+    const ask = member(MEMBER);
+    expect(await ask("/")).toMatchObject({ status: 403 });
+    expect(hits).toBe(0);
+    now += 6_000;
+    access.users.add(MEMBER);
+    const r = await ask("/play?room=1", { cookie: "sid=mine; orq_host=x", origin: `https://${DOOR}`, "x-orq-user": OWNER, "x-forwarded-for": "203.0.113.9" });
+    expect(r).toMatchObject({ status: 200, body: "hello from the project" });
+    expect(seenPath).toBe("/play?room=1");
+    expect(seen).toMatchObject({ cookie: "sid=mine", origin: `https://${DOOR}`, "x-forwarded-host": DOOR, "x-forwarded-proto": "https", host: `127.0.0.1:${appPort}` });
+    // Where the person sits is not the project's to know, and nothing of the app's own can be passed on.
+    expect([seen["x-forwarded-for"], seen["x-orq-user"]]).toEqual([undefined, undefined]);
+    expect([r.headers["set-cookie"]].flat().join("|")).not.toContain("orq_host=evil");
+    expect(await member(MEMBER, "site-id")("/")).toMatchObject({ status: 200, body: "<h1>Site</h1>" });
+    expect(await member(OTHER)("/")).toMatchObject({ status: 403 });
+    // The name of a project says nothing about someone else's, and a way in for visitors is no way in here.
+    for (const [project, owner] of [["padel-id", OTHER], ["nothing", OWNER], ["padel", OWNER], ["", ""]] as const) expect((await member(MEMBER, project, owner)("/")).status).toBe(404);
+    expect((await ask(`/__orq/enter?g=${hostingGrant(SECRET, HOST, OWNER, now + 60_000)}`)).status).toBe(404);
+    expect((await ask("/__orq/link?k=short")).status).toBe(404);
+    // The gateway's own port still asks for a grant or a link.
+    expect((await request(HOST, "/", { headers: { "x-orq-user": MEMBER } })).status).toBe(403);
+  });
+
+  it("refuses a stream that does not say what it wants, or whose person is no person", async () => {
+    access.pub = true;
+    for (const [user, header] of [[MEMBER, "not json"], [MEMBER, "null"], ["everyone", JSON.stringify({ owner: OWNER, project: "padel-id" })]] as const) {
+      const app: Tunnel = new Tunnel({ send: (b) => setImmediate(() => worker.receive(b)), onEnd: () => undefined });
+      const worker: Tunnel = new Tunnel({ send: (b) => setImmediate(() => app.receive(b)), onStream: (s) => gateway.member(s, user, header), onEnd: () => undefined });
+      const closed = new Promise<string>((r) => http.get({ createConnection: () => app.open("x"), path: "/", headers: { host: DOOR } }, (res) => r(String(res.statusCode))).on("error", () => r("closed")));
+      expect(await closed).toBe("closed");
+    }
+    expect(hits).toBe(0);
+  });
+
+  it("tells a member in plain words that the project is not running, and tries again by itself", async () => {
+    const document = { "sec-fetch-dest": "document" };
+    const gone = await member(MEMBER, "nothing")("/", document);
+    expect(gone).toMatchObject({ status: 404, headers: { "content-type": "text/html; charset=utf-8" } });
+    expect(gone.body).toContain("This project is not running right now.");
+    expect(gone.body).toContain('http-equiv="refresh"');
+    // It is running and does not answer: starting, or on its way down.
+    routes.set(HOST, { project: "padel", kind: "container", upstream: { host: "127.0.0.1", port: 1 } });
+    access.users.add(MEMBER);
+    const down = await member(MEMBER)("/", document);
+    expect(down).toMatchObject({ status: 502 });
+    expect(down.body).toMatch(/http-equiv="refresh"[^]*not answering/);
+    // To one it is not shared with, trying again says nothing new.
+    const refused = await member(OTHER)("/", document);
+    expect(refused).toMatchObject({ status: 403, headers: { "content-type": "text/plain; charset=utf-8" } });
+    expect(refused.body).toBe("This project is not shared with you.\n");
+  });
+
+  it("carries a member's live connection, closes it when access ends, and slows only the member who asks too much", async () => {
+    routes.set(HOST, { project: "padel", kind: "container", upstream: { host: "127.0.0.1", port: wsPort } });
+    access.users.add(MEMBER);
+    const { status, socket } = await member(MEMBER)("/live", { connection: "Upgrade", upgrade: "websocket" });
+    expect(status).toBe(101);
+    const echoed = new Promise<string>((r) => socket!.once("data", (d: Buffer) => r(d.toString())));
+    socket!.write("hello");
+    expect(await echoed).toBe("HELLO");
+    const closed = new Promise<void>((r) => socket!.once("close", () => r()));
+    access.users.delete(MEMBER);
+    expect(await gateway.sweep()).toBe(1);
+    await closed;
+
+    routes.set(HOST, { project: "padel", kind: "container", upstream: { host: "127.0.0.1", port: appPort } });
+    now += 11_000;
+    access.users.add(MEMBER).add(OTHER);
+    const ask = member(MEMBER);
+    const got: number[] = [];
+    for (let i = 0; i < 52; i++) got.push((await ask("/")).status);
+    expect([got.filter((x) => x === 200).length, got.filter((x) => x === 429).length]).toEqual([50, 2]);
+    expect((await member(OTHER)("/")).status).toBe(200);
   });
 
   it("slows a client that asks too much, per address and name, and writes it down once", async () => {
