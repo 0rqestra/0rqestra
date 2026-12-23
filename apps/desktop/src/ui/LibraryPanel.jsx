@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { askConfirm } from './Confirm.jsx';
+import { useDrawer } from './Drawer.jsx';
 import { addedText, crumbs, parentOf, readDropped, sizeText } from './library-ui.mjs';
 
 // Workspace Library: the project's files in the folder Work directly and the Manager use. Add files
@@ -20,6 +21,8 @@ export function LibraryPanel({ project, Icon, onClose }) {
   const [naming, setNaming] = useState(null); // { kind: 'folder' } or { kind: 'rename', entry }
   const [name, setName] = useState('');
   const input = useRef(null);
+  // Escape closes an open preview first, then the panel.
+  const drawer = useDrawer(() => (preview ? setPreview(null) : onClose()));
 
   const load = async (to = folder) => {
     if (!api) return;
@@ -56,7 +59,7 @@ export function LibraryPanel({ project, Icon, onClose }) {
   };
 
   return (
-    <aside className={`task-drawer library-panel${over ? ' is-over' : ''}`} aria-label={`Files in ${project.name}`}
+    <aside {...drawer} className={`task-drawer library-panel${over ? ' is-over' : ''}`} aria-label={`Files in ${project.name}`}
       onDragOver={(e) => { if (api && e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); e.stopPropagation(); setOver(true); } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOver(false); }}
       onDrop={(e) => { if (!api || !e.dataTransfer?.files?.length) return; e.preventDefault(); e.stopPropagation(); setOver(false); void addFiles(e.dataTransfer.files); }}>
@@ -74,7 +77,7 @@ export function LibraryPanel({ project, Icon, onClose }) {
             <input ref={input} type="file" multiple hidden onChange={(e) => { const f = e.target.files; if (f?.length) void addFiles(f); e.target.value = ''; }}/>
           </div>
           {naming && <form className="library-name" onSubmit={submitName}>
-            <input autoFocus value={name} maxLength={200} onChange={(e) => setName(e.target.value)} placeholder={naming.kind === 'folder' ? 'Folder name' : naming.entry.name} aria-label={naming.kind === 'folder' ? 'New folder name' : `New name for ${naming.entry.name}`}/>
+            <input autoFocus value={name} maxLength={200} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setNaming(null); }} placeholder={naming.kind === 'folder' ? 'Folder name' : naming.entry.name} aria-label={naming.kind === 'folder' ? 'New folder name' : `New name for ${naming.entry.name}`}/>
             <button type="submit" className="button primary-button" disabled={busy || !name.trim()}>{naming.kind === 'folder' ? 'Make folder' : 'Rename'}</button>
             <button type="button" className="button" onClick={() => setNaming(null)}>Cancel</button>
           </form>}

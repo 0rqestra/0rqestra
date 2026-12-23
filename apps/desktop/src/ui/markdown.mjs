@@ -8,7 +8,38 @@ const BULLET = /^(\s*)[-*+]\s+(.*)$/;
 const ORDERED = /^(\s*)(\d{1,9})[.)]\s+(.*)$/;
 const QUOTE = /^\s{0,3}>\s?(.*)$/;
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
+// A task in a list, as on GitHub: "- [ ] to do" or "- [x] done".
+const TASK = /^\[([ xX])\]\s+/;
+// A colored box for a note, tip or warning: GitHub's "> [!TIP]" (a title may follow, as in Obsidian), or a quote that
+// starts with a bold label such as "> **Note:**" (English or Swedish).
+const ALERT = /^\[!(note|tip|important|warning|caution)\]\s*(.*)$/i;
+const LABEL = /^\*\*(note|tip|tips|important|warning|caution|obs|observera|viktigt|varning)[.:!]?\*\*/i;
+const LABEL_KIND = { note: 'note', obs: 'note', observera: 'note', tip: 'tip', tips: 'tip', important: 'important', viktigt: 'important', warning: 'warning', varning: 'warning', caution: 'caution' };
 const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+
+// Each column's alignment from the separator row: :--- left, :---: center, ---: right, --- not set.
+function alignments(line) {
+  let s = line.trim();
+  if (s.startsWith('|')) s = s.slice(1);
+  if (s.endsWith('|')) s = s.slice(0, -1);
+  return s.split('|').map((c) => {
+    const t = c.trim();
+    return t.startsWith(':') && t.endsWith(':') ? 'center' : t.endsWith(':') ? 'right' : t.startsWith(':') ? 'left' : null;
+  });
+}
+
+// A cell's text without its formatting, and whether it is a number (1,200 · 42% · $3.50 · −7 · 12 kr · 3.4×). A
+// column of numbers is right-aligned with even digits, as in a spreadsheet, unless the table says otherwise. The first
+// column names the rows (years, ids), so it stays on the left.
+const textOf = (parts) => (parts || []).map((p) => (typeof p.v === 'string' ? p.v : p.c ? textOf(p.c) : '')).join('');
+const NUMERIC = /^[-+−]?[$€£]?\s?\d[\d\s,.'’]*(?:\.\d+)?\s?(?:%|‰|kr|sek|usd|eur|ms|s|min|h|kb|mb|gb|tb|x|×|k|m|bn)?$/i;
+const EMPTY_CELL = /^(?:|-|–|—|n\/a)$/i;
+export function numericColumns(rows, count) {
+  return Array.from({ length: count }, (_, k) => {
+    const values = rows.map((r) => textOf(r[k]).trim()).filter((t) => !EMPTY_CELL.test(t));
+    return values.length > 0 && values.every((t) => NUMERIC.test(t));
+  });
+}
 
 function cells(line) {
   let s = line.trim();
@@ -66,17 +97,23 @@ export function parseBlocks(text, nested = false) {
     if (line.includes('|') && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1])) {
       flush();
       const head = cells(line);
+      const set = alignments(lines[i + 1]);
       i += 2;
       const rows = [];
       while (i < lines.length && lines[i].includes('|') && lines[i].trim()) rows.push(cells(lines[i++]));
-      blocks.push({ type: 'table', head, rows });
+      const numeric = numericColumns(rows, head.length);
+      blocks.push({ type: 'table', head, rows, align: head.map((_, k) => set[k] || (numeric[k] && k > 0 ? 'right' : null)), numeric });
       continue;
     }
     if (QUOTE.test(line)) {
       flush();
       const body = [];
       while (i < lines.length && QUOTE.test(lines[i])) body.push(QUOTE.exec(lines[i++])[1]);
-      blocks.push({ type: 'quote', blocks: parseBlocks(body.join('\n'), true) });
+      const alert = ALERT.exec(body[0] || '');
+      const label = !alert && LABEL.exec(body[0] || '');
+      if (alert) blocks.push({ type: 'callout', kind: alert[1].toLowerCase(), title: alert[2].trim() || null, blocks: parseBlocks(body.slice(1).join('\n'), true) });
+      else if (label) blocks.push({ type: 'callout', kind: LABEL_KIND[label[1].toLowerCase()], title: null, labeled: true, blocks: parseBlocks(body.join('\n'), true) });
+      else blocks.push({ type: 'quote', blocks: parseBlocks(body.join('\n'), true) });
       continue;
     }
     const bullet = BULLET.exec(line);
@@ -100,7 +137,10 @@ export function parseBlocks(text, nested = false) {
         if (items.length && !lines[i].trim() && i + 1 < lines.length && /^\s{2,}\S/.test(lines[i + 1])) { items[items.length - 1].lines.push(''); i += 1; continue; }
         break;
       }
-      blocks.push({ type: 'list', ordered: isOrdered, start: items[0]?.start ?? 1, items: items.map((it) => parseBlocks(it.lines.join('\n'), true)) });
+      // Tasks: the box is taken off the item's text and kept as done (true) or not (false); other items get null.
+      const checks = items.map((it) => { const t = TASK.exec(it.lines[0]); if (!t) return null; it.lines[0] = it.lines[0].slice(t[0].length); return t[1] !== ' '; });
+      const list = { type: 'list', ordered: isOrdered, start: items[0]?.start ?? 1, items: items.map((it) => parseBlocks(it.lines.join('\n'), true)) };
+      blocks.push(checks.some((c) => c !== null) ? { ...list, checks } : list);
       continue;
     }
     paragraph.push(line);

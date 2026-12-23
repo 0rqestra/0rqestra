@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
-import { mathLabel, needsCompactTicks } from './visuals.mjs';
+import { CHART_COLORS, HOVER_VALUE, barSpacing, chartColors, countText, countable, enterDelays, mathLabel, needsCompactTicks } from './visuals.mjs';
 import { FIGURE_PURIFY, formula, isVisualLang, limitedMath, parseVisual, samplePlot, sampleSurface, svgImage } from './visuals.mjs';
 
 const require = createRequire(import.meta.url);
@@ -98,5 +98,122 @@ describe('y-axis ticks', () => {
     expect(needsCompactTicks([0, 0.05, 0.167])).toBe(false);
     expect(needsCompactTicks([100000, 3823367])).toBe(true);
     expect(needsCompactTicks([NaN, -25000])).toBe(true);
+  });
+});
+
+describe('chart colours and bars', () => {
+  // Plotly's grouped bars: each band leaves bargap empty, splits the rest per series, and each bar leaves bargroupgap.
+  const drawn = (plotWidth, groups, series, s) => {
+    const sub = ((plotWidth / groups) * (1 - s.bargap)) / series;
+    return { bar: sub * (1 - s.bargroupgap), gap: sub * s.bargroupgap };
+  };
+
+  it('has eight colours per theme in one fixed order, the first being the app accent', () => {
+    for (const mode of ['light', 'dark']) {
+      expect(CHART_COLORS[mode]).toHaveLength(8);
+      for (const c of CHART_COLORS[mode]) expect(c).toMatch(/^#[0-9a-f]{6}$/);
+      expect(new Set(CHART_COLORS[mode]).size).toBe(8);
+    }
+    expect(CHART_COLORS.light[0]).toBe('#6d28d9');
+    expect(CHART_COLORS.dark[0]).toBe('#8b5cf6');
+    expect(chartColors(false)).toBe(CHART_COLORS.light);
+    expect(chartColors(true)).toBe(CHART_COLORS.dark);
+  });
+
+  it('keeps bars at most 24 px wide, 2 px apart, and no more than 70% of a band', () => {
+    for (const [width, groups, series] of [[330, 6, 2], [660, 6, 2], [660, 3, 1], [330, 24, 3], [1200, 2, 8], [200, 40, 1]]) {
+      const s = barSpacing(width, groups, series);
+      const { bar, gap } = drawn(width, groups, series, s);
+      expect(bar).toBeLessThanOrEqual(24.001);
+      expect(bar).toBeGreaterThan(0);
+      // 2 px apart; in a crowded chart where bars get thinner than that, the gap shrinks with them.
+      if (series > 1) expect(gap).toBeCloseTo(Math.min(2, bar), 5);
+      expect((series * bar) / (width / groups)).toBeLessThanOrEqual(0.7001);
+    }
+  });
+
+  it('gives the bars the full 24 px when the band has room', () => {
+    const s = barSpacing(660, 3, 1);
+    expect(drawn(660, 3, 1, s).bar).toBeCloseTo(24, 5);
+    expect(s.bargroupgap).toBe(0);
+  });
+
+  it('shows tooltip values with thousands separated and unrounded', () => {
+    expect(HOVER_VALUE).toBe('%{y:,}');
+  });
+});
+
+describe('charts coming in', () => {
+  it('starts the marks one after another, and the last one no later than the spread', () => {
+    expect(enterDelays(0)).toEqual([]);
+    expect(enterDelays(1)).toEqual([0]);
+    expect(enterDelays(6)).toEqual([0, 30, 60, 90, 120, 150]);
+    const many = enterDelays(200);
+    expect(many).toHaveLength(200);
+    expect(many.at(-1)).toBeLessThanOrEqual(360);
+    expect(enterDelays(4, { step: 70 })).toEqual([0, 70, 140, 210]);
+  });
+
+  it('comes in only on the first drawing, only with motion on, and leaves nothing behind', () => {
+    const visual = fs.readFileSync(new URL('./Visual.jsx', import.meta.url), 'utf8');
+    const enter = visual.slice(visual.indexOf('function enterMarks('), visual.indexOf('function Notice('));
+    expect(enter).toContain("decorationMoves(document.documentElement.getAttribute('data-motion'), window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)");
+    // Web Animations with no lasting fill (only "backwards", for the wait before a mark starts).
+    expect(enter).not.toMatch(/fill: '(forwards|both)'/);
+    expect(visual).toContain('const first = !entered.current;');
+    expect(visual).toContain('if (live && first) enterMarks(node, made.enter);');
+    // Bars below zero fade in instead: their baseline is not their bottom.
+    expect(visual).toContain('enter: { grow: !values.some((v) => v < 0) }');
+  });
+});
+
+describe('key numbers in replies', () => {
+  it('reads one "Label | Value | Change | good or bad" line per number, the last two optional', () => {
+    const r = parseVisual('stats', '| Visitors | 12 400 | +18 % | good |\n|---|---|---|---|\nConversion | 3.2 % | −0.4 pp | bad\n**Revenue** | 84 000 kr\nNo value here\nTime | 9 min | 40 s faster');
+    expect(r).toMatchObject({ ok: true, lang: 'stats' });
+    expect(r.spec.items).toEqual([
+      { label: 'Visitors', value: '12 400', change: '+18 %', trend: 'up', tone: 'good' },
+      { label: 'Conversion', value: '3.2 %', change: '−0.4 pp', trend: 'down', tone: 'bad' },
+      { label: 'Revenue', value: '84 000 kr', change: null, trend: null, tone: null },
+      { label: 'Time', value: '9 min', change: '40 s faster', trend: null, tone: null },
+    ]);
+    expect(isVisualLang('stats')).toBe(true);
+  });
+
+  it('shows at most six numbers, waits for a line still being written and says when nothing can be read', () => {
+    const many = Array.from({ length: 9 }, (_, i) => `N${i} | ${i + 1}`).join('\n');
+    expect(parseVisual('stats', many).spec.items).toHaveLength(6);
+    expect(parseVisual('stats', 'A | 1\nB | 2', false).spec.items.map((s) => s.label)).toEqual(['A']);
+    expect(parseVisual('stats', 'Just words\n---')).toMatchObject({ ok: false, why: 'No line had both a label and a value.' });
+  });
+
+  it('counts up to the one plain number in a value, written the way the value is', () => {
+    const at = (v, t) => countText(countable(v), t);
+    expect(at('12 400 kr', 0.5)).toBe('6 200 kr');
+    expect(at('1,234.56', 0.5)).toBe('617.28');
+    expect(at('1.234,56 €', 0.5)).toBe('617,28 €');
+    expect(at('3,2 %', 0.5)).toBe('1,6 %');
+    expect(at('−40 s', 0.5)).toBe('−20 s');
+    for (const v of ['12 400 kr', '1,234,567', '$1.2M', '87 %', '12 400,5 kr']) expect(at(v, 1)).toBe(v);
+  });
+
+  it('does not count what is not one plain number', () => {
+    for (const v of ['9 min 12 s', '2026-12-23', 'v1.2.0', '1.234', '3,422', '12 4', '0', 'none']) expect(countable(v), v).toBeNull();
+  });
+
+  it('draws the numbers as tiles that fade in and count up only while their reply is written', () => {
+    const src = fs.readFileSync(new URL('./Visual.jsx', import.meta.url), 'utf8');
+    expect(src).toContain("const born = useRef(live && decorationMoves(document.documentElement.getAttribute('data-motion'), window.matchMedia?.('(prefers-reduced-motion: reduce)').matches));");
+    expect(src).toContain("const parsed = useMemo(() => (closed === false && kind !== 'stats' ? null : parseVisual(kind, text, closed)), [kind, text, closed]);");
+    expect(src).toContain("if (kind === 'stats') return <StatsView spec={parsed.spec} live={live}/>;");
+    const md = fs.readFileSync(new URL('./Markdown.jsx', import.meta.url), 'utf8');
+    expect(md).toContain('<VisualBlock key={i} lang={b.lang} text={b.text} closed={b.closed} live={live}/>');
+  });
+
+  it('keeps the rows of tiles even in a narrow chat: four as two by two, never three and one', () => {
+    const css = fs.readFileSync(new URL('./livechat.css', import.meta.url), 'utf8');
+    expect(css).toContain('.vis-stats-wrap{container-type:inline-size;');
+    expect(css).toContain('@container (max-width:589px){.vis-stats[data-count="4"]{--cols:2}}');
+    expect(css).toContain('@container (max-width:439px){.vis-stats[data-count="3"]{--cols:1}');
   });
 });

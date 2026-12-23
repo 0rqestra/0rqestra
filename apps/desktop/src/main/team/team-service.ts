@@ -658,7 +658,7 @@ export class TeamService {
     const [planner] = this.agentsIn(v, [v.planner]);
     if (v.codexOnly === true && planner!.tool !== "codex") throw new Error("This continuation needs a Codex Planner.");
     if (isConnectionId(planner!.tool) && this.adapters.connections?.billing?.(planner!.tool) === "api" && !sharedLimits.allowMetered)
-      throw new Error("Metered API is off. Enable it in AI & Billing.");
+      throw new Error("Metered API is off. Turn it on in AI accounts.");
     if (sharedLimits.limit(planner!.tool, planner!.model)) throw new Error("The Planner is out of usage. Choose another available Planner.");
     if (planner!.role !== "Planner") throw new Error("The plan can only be made by a Planner.");
     const agents = this.agentsIn(v);

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, peopleFor, projectTree, thumbSource, spread, treeLayout, treeLights, relayout, between, WRAP } from './project-tree.mjs';
+import { FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, modelList, peopleFor, projectTree, thumbSource, spread, treeLayout, treeLights, relayout, between, WRAP } from './project-tree.mjs';
 
 const tools = [{ provider: 'conn_orqestraai', name: 'Orqestra AI', models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-haiku-5-5' }, { id: 'gpt-6.2-sol' }] }];
 const catalog = [
@@ -63,6 +63,10 @@ describe('work boxes come only from real work', () => {
     const tree = projectTree({ tools });
     expect(tree.work).toEqual([]);
     expect(tree.orq.line).toBe('Ready');
+  });
+
+  it('says that no AI is connected instead of Ready when there is none to give work to', () => {
+    expect(projectTree({ tools: [] }).orq.line).toBe('No AI connected');
   });
 
   it('shows one box per working model, two Claude models as two boxes, and a review in gold', () => {
@@ -485,5 +489,47 @@ describe('the product picture', () => {
     expect(thumbSource({ kind: 'app', app: { host: 'h1', status: { state: 'running' } } })).toMatchObject({ type: 'app', host: 'h1' });
     expect(thumbSource({ kind: 'app', app: { status: { state: 'stopped' } } })).toEqual({ type: 'none', app: 'stopped' });
     expect(thumbSource({ kind: 'web', entry: 'x/index.html', files: [] })).toEqual({ type: 'none' });
+  });
+});
+
+describe('what the boxes and their details say', () => {
+  it('says "You" once when you have no name, and your name over "You" when you do', () => {
+    expect(peopleFor({})[0]).toMatchObject({ name: 'You', line: '' });
+    expect(peopleFor({ selfName: 'You' })[0]).toMatchObject({ name: 'You', line: '' });
+    expect(peopleFor({ selfName: 'Philip' })[0]).toMatchObject({ name: 'Philip', line: 'You' });
+    expect(peopleFor({ busy: true })[0]).toMatchObject({ name: 'You', line: 'Working' });
+  });
+
+  it('gives your box the presence your friends see, and no dot when you are not signed in', () => {
+    expect(peopleFor({ selfName: 'Philip', selfPresence: 'online' })[0].presence).toBe('online');
+    expect(peopleFor({ selfName: 'Philip', selfPresence: 'away' })[0].presence).toBe('away');
+    expect(peopleFor({ selfPresence: 'none' })[0].presence).toBe('none');
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain("selfPresence:teamsView?.status!=='signed_in'?'none':teamsView.myStatus?.state==='away'?'away':'online'");
+    const css = readFileSync(new URL('./tree.css', import.meta.url), 'utf8');
+    expect(css).toContain('.pt-person.is-none .pt-presence{display:none}');
+  });
+
+  it('names the models each AI offers here, instead of explaining boxes', () => {
+    const tree = projectTree({ tools: [{ provider: 'claude', models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-opus-5-5' }, { id: 'claude-opus-5-5' }] }, { provider: 'codex', models: [{ id: 'gpt-5.5' }] }] });
+    expect(tree.families.find((f) => f.id === 'claude').models).toEqual(['Sonnet 5.5', 'Opus 5.5']);
+    expect(tree.families.find((f) => f.id === 'openai').models).toEqual(['GPT-5.5']);
+    expect(modelList(['A', 'B'])).toBe('A, B');
+    expect(modelList(['A', 'B', 'C', 'D', 'E', 'F'])).toBe('A, B, C, D and 2 more');
+    expect(modelList([])).toBe('Shown as its own box while it works.');
+  });
+
+  it('gives a person a status and a role, never "Who: You"', () => {
+    const src = readFileSync(new URL('./ProjectTree.jsx', import.meta.url), 'utf8');
+    expect(src).not.toContain("{ label: 'Who', value: 'You' }");
+    expect(src).toContain("{ label: 'Models', value: modelList(f.models) }");
+    expect(src).toContain('{line && <span className="pt-line">{line}</span>}');
+  });
+
+  it('closes a box\'s details with Escape, and sends focus from the details back to the box', () => {
+    const src = readFileSync(new URL('./ProjectTree.jsx', import.meta.url), 'utf8');
+    expect(src).toContain("if (e.key !== 'Escape' || !picked || e.defaultPrevented) return;");
+    expect(src).toContain("stage.current?.querySelector('.pt-world [aria-pressed=\"true\"], .pt-world [aria-expanded=\"true\"]')?.focus({ preventScroll: true });");
+    expect(src).toContain('ref={stage} onKeyDown={escape} onPointerDown={down}');
   });
 });

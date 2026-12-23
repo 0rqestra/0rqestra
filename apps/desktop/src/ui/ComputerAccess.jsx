@@ -391,7 +391,7 @@ const lastPart = (p) => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).po
 
 // A strip under the project title, like Claude's Environment: the folder or repository this project
 // works in on this computer, so it is clear at a glance what the agents can see.
-export function ProjectEnvironment({ project, Icon, onOpen, onShare, onClose, onAddAgent, onConfigureAgent, onRemoveAgent, onExport, onGithub, onNetwork, notify, runsOn = null, localAvailable = true, onRunsOn }) {
+export function ProjectEnvironment({ project, Icon, onOpen, onShare, onClose, onAddAgent, onConfigureAgent, onRemoveAgent, onGithub, onNetwork, notify, runsOn = null, localAvailable = true, onRunsOn }) {
   const { api, view, busy, run } = useAccess(project.id, notify);
   // Publish release: the repository's own release workflow, started on GitHub from the checkout's branch.
   const [release, setRelease] = useState(null);
@@ -445,7 +445,6 @@ export function ProjectEnvironment({ project, Icon, onOpen, onShare, onClose, on
             {onGithub && <button type="button" className="button" onClick={onGithub}>Connect GitHub</button>}
             {onNetwork && <button type="button" className="button" onClick={onNetwork}>Network storage</button>}
           </>}
-          {onExport && <button type="button" className="button" onClick={onExport}>Export chat</button>}
         </div>
         {localAvailable && <p className="agent-muted">{folders.length?level+'. ':''}Direct work, commands and Chrome access are requested for individual messages rather than enabled for the whole project.</p>}
       </section>
@@ -453,7 +452,7 @@ export function ProjectEnvironment({ project, Icon, onOpen, onShare, onClose, on
         {api.updateProject && <button type="button" className="button" disabled={updating} onClick={update}><Icon name="refresh" size={14}/> {updating ? 'Updating…' : 'Update'}</button>}
         {(release?.workflows || []).slice(0, 1).map(wf=><button key={wf.file} type="button" className="button" disabled={publishing} onClick={()=>void publish(wf)}><Icon name="upload" size={14}/> {publishing?'Starting…':'Publish release'}</button>)}
       </div></section>}
-      <section className="access-section"><h3>Agents</h3><ul className="cap-list">{(project.graph?.nodes||[]).map(n=><li key={n.id}><span><strong>{n.name}</strong><small>{n.role}</small></span><div className="setup-actions"><button type="button" className="button" onClick={()=>onConfigureAgent?.(n.id)}>Configure</button>{n.role!=='Manager'&&onRemoveAgent&&<button type="button" className="provider-text-link" onClick={async()=>{if(await askConfirm(`Remove ${n.name} from this project?`,{confirm:'Remove',danger:true}))onRemoveAgent(n.id);}}>Remove</button>}</div></li>)}</ul>{onAddAgent&&<button type="button" className="button" onClick={onAddAgent}><Icon name="plus" size={14}/> Add agent</button>}</section>
+      <section className="access-section"><h3>Agents</h3><ul className="cap-list">{(project.graph?.nodes||[]).map(n=><li key={n.id}><span><strong>{n.name}</strong>{n.role && n.role !== n.name && <small>{n.role}</small>}</span><div className="setup-actions"><button type="button" className="button" onClick={()=>onConfigureAgent?.(n.id)}>Configure</button>{n.role!=='Manager'&&onRemoveAgent&&<button type="button" className="provider-text-link" onClick={async()=>{if(await askConfirm(`Remove ${n.name} from this project?`,{confirm:'Remove',danger:true}))onRemoveAgent(n.id);}}>Remove</button>}</div></li>)}</ul>{onAddAgent&&<button type="button" className="button" onClick={onAddAgent}><Icon name="plus" size={14}/> Add agent</button>}</section>
     </div>
   );
 }

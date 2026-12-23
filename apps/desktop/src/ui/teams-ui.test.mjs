@@ -569,3 +569,67 @@ describe('the window says when a server cannot be reached', () => {
     expect(connectionNotice({ view, liveSince: null, now: 30_000 })).toBeNull();
   });
 });
+
+import nodeFs from 'node:fs';
+import { projectPeople } from './teams-ui.mjs';
+
+describe('the faces in a shared project header', () => {
+  const member = (userId, name, displayName) => ({ userId, name, displayName });
+  const team = { members: [{ userId: 'me', name: 'seastick', isYou: true }, member('u-kevin', 'kchengus', 'Kevin'), member('u-edwin', 'edwin', 'Edwin'), member('u-sara', 'sara', 'Sara'), member('u-ali', 'ali', null)] };
+  const view = (presence) => ({ status: 'signed_in', userId: 'me', presence: { sp1: presence } });
+
+  it('puts the people who are here first, then away, then offline, each by name, and leaves you out', () => {
+    const people = projectPeople(view({ connection: 'live', online: ['me', 'u-kevin', 'u-sara'], away: ['u-sara'] }), team, 'sp1', 5);
+    expect(people.shown.map((p) => [p.name, p.status])).toEqual([['Kevin', 'online'], ['Sara', 'away'], ['@ali', 'offline'], ['Edwin', 'offline']]);
+    expect(people.shown.map((p) => p.initials)).toEqual(['KE', 'SA', 'AL', 'ED']);
+    expect(people.label).toBe('Kevin is here');
+  });
+
+  it('shows at most three faces and counts the rest', () => {
+    const people = projectPeople(view({ connection: 'live', online: ['u-edwin', 'u-kevin'], away: [] }), team, 'sp1');
+    expect(people.shown.map((p) => p.name)).toEqual(['Edwin', 'Kevin', '@ali']);
+    expect(people.more).toBe(1);
+    expect(people.label).toBe('Edwin and Kevin are here');
+  });
+
+  it('says who it is shared with when nobody else is here, and waits while presence connects', () => {
+    expect(projectPeople(view({ connection: 'live', online: ['me'], away: [] }), team, 'sp1').label).toBe('Shared with @ali, Edwin and 2 others');
+    const connecting = projectPeople(view({ connection: 'connecting', online: [], away: [] }), team, 'sp1');
+    expect(new Set(connecting.shown.map((p) => p.status))).toEqual(new Set(['checking']));
+    expect(projectPeople(view(undefined), { members: [{ userId: 'me', isYou: true }] }, 'sp1')).toEqual({ shown: [], more: 0, label: '' });
+  });
+
+  it('is a button in the header that opens Access', () => {
+    const app = nodeFs.readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain("{linkedTeam&&<ProjectPeople people={projectPeople(teamsView,linkedTeam.team,linkedTeam.project.id)} onOpen={()=>projectAction('share',project)}/>}");
+    const avatars = nodeFs.readFileSync(new URL('./Avatars.jsx', import.meta.url), 'utf8');
+    expect(avatars).toContain('aria-label={`${people.label}. Manage access`}');
+    // The first face lies on top, so every presence dot shows over the next face.
+    expect(avatars).toContain('style={{ zIndex: people.shown.length - i }}');
+  });
+});
+
+import { sharedMark } from './teams-ui.mjs';
+
+describe('the shared mark in the sidebar', () => {
+  const team = { members: [{ userId: 'me', name: 'seastick', isYou: true }, { userId: 'u-edwin', name: 'edwin', displayName: 'Edwin' }, { userId: 'u-kevin', name: 'kchengus', displayName: 'Kevin' }] };
+  const view = (presence) => ({ status: 'signed_in', userId: 'me', presence: { sp1: presence } });
+
+  it('lights while someone else is in the project, and says who is there', () => {
+    expect(sharedMark(view({ connection: 'live', online: ['me', 'u-edwin'], away: [] }), team, 'sp1')).toEqual({ live: true, label: 'Edwin is here' });
+  });
+
+  it('stays gray when only you, or only someone away, is there, and says who it is shared with', () => {
+    expect(sharedMark(view({ connection: 'live', online: ['me'], away: [] }), team, 'sp1')).toEqual({ live: false, label: 'Shared with Edwin and Kevin' });
+    expect(sharedMark(view({ connection: 'live', online: ['u-kevin'], away: ['u-kevin'] }), team, 'sp1').live).toBe(false);
+    expect(sharedMark(view({ connection: 'connecting', online: [], away: [] }), team, 'sp1').live).toBe(false);
+    expect(sharedMark(view(undefined), { members: [{ userId: 'me', isYou: true }] }, 'sp1')).toEqual({ live: false, label: 'Shared with friends' });
+  });
+
+  it('is drawn after the project name with a green dot and the label as its title', () => {
+    const app = nodeFs.readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain('{isShared(p)&&<SharedMark {...sharedMarkFor(p)}/>}');
+    expect(app).toContain("aria-label={label}><title>{label}</title>");
+    expect(app).toContain('{live && <circle className="shared-live"');
+  });
+});

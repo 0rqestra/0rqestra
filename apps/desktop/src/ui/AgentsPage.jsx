@@ -9,7 +9,7 @@ import { SkillPicker } from './Capabilities.jsx';
 import { useHelpToggle } from './HelpToggle.jsx';
 import { agentFieldsToSave, agentTarget, runProblem } from './live-chat.mjs';
 import { agentWarning } from './chat-agents.mjs';
-import { AGENT_ROLES, MAX_INSTRUCTIONS, placements, profileSkillRows, roleChangeImpact, runsOnText, searchProfiles } from './agents-ui.mjs';
+import { AGENT_ROLES, MAX_INSTRUCTIONS, agentEdited, defaultRun, placements, profileSkillRows, roleChangeImpact, runsOnText, searchProfiles } from './agents-ui.mjs';
 
 const errorText = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const ROLE_HINT = {
@@ -69,13 +69,14 @@ function Editor({ profile, profiles, projects, statuses, modelsOff = null, tools
   const [name, setName] = useState(profile.name);
   const [role, setRole] = useState(profile.role);
   const [instructions, setInstructions] = useState(profile.instructions || '');
-  const [run, setRun] = useState(() => agentTarget(profile) || { provider: 'none', model: null, effort: null });
+  const [run, setRun] = useState(() => agentTarget(profile) || (isNew ? defaultRun(tools) : { provider: 'none', model: null, effort: null }));
   const [impact, setImpact] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const used = isNew ? [] : placements(projects, profile.id);
   const projectsUsing = [...new Map(used.map((u) => [u.projectId, u])).values()];
   const toolStatus = tools.find((t) => t.provider === run.provider);
+  const edited = agentEdited(profile, { name, role, instructions, run });
   const nameClash = profiles.some((p) => p.id !== profile.id && p.name.trim().toLowerCase() === name.trim().toLowerCase());
   const act = async (fn) => { setBusy(true); try { return await fn(); } catch (e) { notify?.(errorText(e)); return undefined; } finally { setBusy(false); } };
 
@@ -122,7 +123,7 @@ function Editor({ profile, profiles, projects, statuses, modelsOff = null, tools
       </>}
     </div>}
     <div className="agents-actions">
-      <button type="submit" className="agents-primary" disabled={busy || !name.trim()}>{isNew ? 'Save agent' : 'Save changes'}</button>
+      <button type="submit" className="agents-primary" disabled={busy || !name.trim() || !edited}>{isNew ? 'Save agent' : 'Save changes'}</button>
       {!isNew && <button type="button" className="agents-secondary" disabled={busy} onClick={() => act(async () => { const copy = await api.duplicate(profile.id); onDuplicated(copy); notify?.(`${copy.name} is a separate copy with the same settings and skills.`); })}><Icon name="copy" size={14}/> Duplicate</button>}
       {!isNew && !confirmDelete && <button type="button" className="agents-link agents-danger" onClick={() => setConfirmDelete(true)}>Delete</button>}
     </div>
@@ -155,13 +156,22 @@ export function AgentsPage({ profiles, projects, statuses, modelsOff = null, Ico
   const current = draft || profiles.find((p) => p.id === selected) || null;
   const usedCount = (id) => new Set(placements(projects, id).map((u) => u.projectId)).size;
   const open = (id) => { setDraft(null); setSelected(id); };
+  const startNew = () => { setSelected(null); setDraft(blank(role || 'Builder')); };
+  // No agent yet: one clear place to start, as empty pages usually have, instead of a search, a filter and an empty list.
+  const empty = !profiles.length && !current;
   return <div className={`accounts-page agents-page ${current ? 'has-editor' : ''}`}>
     <div className="agents-heading">
       <div><div className="eyebrow">AGENTS</div><h1>Your agents</h1><p>Name and set up an agent once, then use it in any project. Changes reach every project that uses it from its next request.</p></div>
-      <div className="agents-heading-actions">{onBack && <button type="button" className="button" onClick={onBack}>Back</button>}<button type="button" className="button primary-button agents-new" disabled={!api} onClick={() => { setSelected(null); setDraft(blank(role || 'Builder')); }}><Icon name="plus" size={15}/> New agent</button></div>
+      <div className="agents-heading-actions">{onBack && <button type="button" className="button" onClick={onBack}>Back</button>}{!(empty && api) && <button type="button" className="button primary-button agents-new" disabled={!api} onClick={startNew}><Icon name="plus" size={15}/> New agent</button>}</div>
     </div>
     {!api && <p className="agents-muted">Saved agents work in the installed app.</p>}
-    <div className="agents-body">
+    {empty && api && <div className="agents-empty-state">
+      <span className="agents-empty-icon" aria-hidden="true"><Icon name="robot" size={26}/></span>
+      <h2>No agents yet</h2>
+      <p>An agent is an AI with a name, a role and instructions of its own. Make one here, or save one from a project’s tree (its settings → Save to Agents).</p>
+      <button type="button" className="button primary-button" onClick={startNew}><Icon name="plus" size={14}/> New agent</button>
+    </div>}
+    {!empty && <div className="agents-body">
       <aside className="agents-list-pane" aria-label="Saved agents">
         <div className="agents-filters">
           <input type="search" className="agents-search" aria-label="Search agents" placeholder="Search agents" value={query} onChange={(e) => setQuery(e.target.value)}/>
@@ -189,6 +199,6 @@ export function AgentsPage({ profiles, projects, statuses, modelsOff = null, Ico
           onOpenProject={onOpenProject} onBack={() => { setDraft(null); setSelected(null); }}/>
           : <div className="agents-placeholder"><Icon name="robot" size={40}/></div>}
       </div>
-    </div>
+    </div>}
   </div>;
 }

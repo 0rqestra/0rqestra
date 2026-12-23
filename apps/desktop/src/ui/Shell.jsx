@@ -9,6 +9,11 @@ import { modelChoices, TEAM_SIZES, toggleAI, toggleModel } from './ai-settings.m
 import { FAMILIES, familyOf } from './project-tree.mjs';
 import { modelLabel } from './reply-facts.mjs';
 import { MOTIONS, MOTION_LABEL, MOTION_HELP } from './work-pulse.mjs';
+import { isWebApp, platformLabel, settingsTabs, shownTab, storageNote } from './settings-ui.mjs';
+import { HELP_SHORTCUTS, shortcutKeys } from './shortcuts.mjs';
+
+const ISSUES_URL = 'https://github.com/SEASTICK/0rqestra/issues';
+const RELEASES_URL = 'https://github.com/SEASTICK/0rqestra-realeases/releases';
 
 const PATHS = {
   bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></>,
@@ -76,14 +81,14 @@ export function ProfileMenu({ name, updates, onSettings, onHelp, account = null,
   const run = action => () => { close(); action(); };
   return <div className="profile" ref={ref}>
     {open && <div className="profile-menu" role="menu" aria-label="Profile">
-      <div className="profile-menu-head"><strong>{account?.name || name}</strong><span>{account?.email || 'Personal · on this device'}</span></div>
+      <div className="profile-menu-head"><strong>{account?.name || name}</strong><span>{[account?.handle, account?.email].filter(Boolean).join(' · ') || 'Personal · on this device'}</span></div>
       <button role="menuitem" className="profile-item" onClick={run(() => onSettings('general'))}><ShellIcon name="settings"/> Settings{ready && <span className="profile-value is-ready">Update ready</span>}</button>
       <button role="menuitem" className="profile-item" onClick={run(onHelp)}><ShellIcon name="help"/> Help</button>
       {accountAvailable && <><div className="profile-separator"/><button role="menuitem" className="profile-item" onClick={run(account ? onSignOut : onSignIn)}><ShellIcon name="user"/>{account ? 'Sign out' : 'Sign in or create account'}</button></>}
     </div>}
     <button className={`profile-button ${open ? 'is-open' : ''}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
       <span className={`profile-avatar ${avatar ? 'has-picture' : ''}`}>{avatar ? <img src={avatar} alt=""/> : ((account?.name || name).trim().replace(/^@/, '')[0] || '0').toUpperCase()}{ready && <i className="profile-dot" title="Update ready"/>}{!ready && friendsWaiting > 0 && <i className="profile-dot" title="A friend waits for your answer"/>}</span>
-      <span className="profile-text"><strong>{account?.name || name}</strong><span>{ready ? 'Update ready' : account?.email || 'Personal'}</span></span>
+      <span className="profile-text"><strong>{account?.name || name}</strong><span>{ready ? 'Update ready' : account?.handle || account?.email || 'Personal'}</span></span>
     </button>
   </div>;
 }
@@ -93,19 +98,22 @@ function AccountSettings({ profile = {} }) {
   const [error, setError] = useState('');
   return <>
     <h3>Account</h3>
-    <p>{profile.account ? `${profile.account.name} · ${profile.account.email}` : 'Local workspace'}</p>
-    <h4>Profile picture</h4>
-    <div className="settings-actions">
-      <button type="button" className="shell-button" onClick={() => file.current?.click()}>{profile.avatar ? 'Change profile picture' : 'Add profile picture'}</button>
-      {profile.avatar && <button type="button" className="shell-button" onClick={() => profile.onAvatar?.(null)}>Remove profile picture</button>}
+    {/* Who you are, with the picture and its buttons beside it, as account pages usually show it. */}
+    <div className="about-head account-head">
+      <span className={`profile-avatar account-avatar ${profile.avatar ? 'has-picture' : ''}`}>{profile.avatar ? <img src={profile.avatar} alt=""/> : (profile.summary?.initial || '?')}</span>
+      <div><strong>{profile.summary?.name || 'Local workspace'}</strong><small>{profile.summary ? profile.summary.details || 'Signed in' : 'Not signed in. Sign in from the menu at the bottom left to add friends and share projects.'}</small></div>
+      <span className="account-actions">
+        <button type="button" className="shell-button" onClick={() => file.current?.click()}>{profile.avatar ? 'Change picture' : 'Add picture'}</button>
+        {profile.avatar && <button type="button" className="shell-button" onClick={() => profile.onAvatar?.(null)}>Remove</button>}
+      </span>
     </div>
     <input ref={file} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={async e => { const selected = e.target.files?.[0]; e.target.value = ''; if (!selected) return; setError(''); try { profile.onAvatar?.(await squareAvatar(selected)); } catch (e) { setError(e?.message || 'Could not load this picture.'); } }}/>
     {error && <p role="alert">{error}</p>}
-    {profile.account && profile.onSetAway && <><h4>Presence</h4><p>{profile.myStatus?.manual ? 'Away (set by you)' : 'Automatic: Online while you use Orqestra'}</p><button type="button" className="shell-button" onClick={() => profile.onSetAway(!profile.myStatus?.manual)}>{profile.myStatus?.manual ? 'Back to automatic' : 'Set me away'}</button></>}
+    {/* Presence is a row like the other settings: what friends see now, and the one button that changes it. */}
+    {profile.account && profile.onSetAway && <div className="settings-row"><span><strong>Presence</strong><small>{profile.myStatus?.manual ? 'Away, set by you. Friends see you as away until you go back to automatic.' : 'Automatic: friends see you online while you use Orqestra.'}</small></span><button type="button" className="shell-button" onClick={() => profile.onSetAway(!profile.myStatus?.manual)}>{profile.myStatus?.manual ? 'Back to automatic' : 'Set me away'}</button></div>}
   </>;
 }
 
-const TABS = [['general', 'General', 'user'], ['account', 'Account', 'user'], ['ai', 'AI', 'spark'], ['billing', 'Alerts & Billing', 'card'], ['permissions', 'Permissions', 'shield'], ['appearance', 'Appearance', 'sun'], ['notifications', 'Notifications', 'bell'], ['docker', 'Docker', 'monitor'], ['updates', 'Updates', 'refresh'], ['about', 'About', 'info']];
 
 // Settings → Docker: the same status and buttons as the first-time setup step (DockerSetup.jsx).
 function DockerSettings() {
@@ -153,13 +161,12 @@ function PermissionSettings({ projects = [] }) {
   };
   return <>
     <h3>Permissions</h3>
-    <h4>Web search</h4>
-    <p className="settings-note">When a question needs current facts, Orqestra asks before it searches the web, because the search sends words from your message to a web search service. "Always allow" skips the question in that project only, and also lets the agents of its team runs search the web (at most 3 searches per task, which use Orqestra AI credits).</p>
-    {!api?.standingAccess && <p className="settings-note">Permissions are available in the installed app.</p>}
-    {web && web.length === 0 && <p className="settings-note">Web search is not always allowed anywhere. Orqestra asks each time.</p>}
-    {web && web.map(id => <div className="settings-row" key={id}><span><strong>{nameOf(id)}</strong><small>Web search always allowed</small></span><button type="button" className="shell-button" onClick={() => revoke(id)}>Turn off</button></div>)}
-    <h4>Commands and Chrome</h4>
-    <p className="settings-note">Running commands and using your Chrome are asked for each request and never kept after the app closes.</p>
+    {/* Each permission is a row, like the other settings: what it is, how Orqestra asks, and where it is allowed. */}
+    <div className="settings-row"><span><strong>Web search</strong><small>Orqestra asks before it searches the web, because a search sends words from your message to a search service. "Always allow" skips the question in one project, also for the agents of its team runs (at most 3 searches per task, which use Orqestra AI credits).</small>
+      {!api?.standingAccess && <small>Permissions are available in the installed app.</small>}
+      {web && web.length === 0 && <small className="permission-state">No project always allows it, so Orqestra asks each time.</small>}</span></div>
+    {web && web.map(id => <div className="settings-row permission-project" key={id}><span><strong>{nameOf(id)}</strong><small>Web search always allowed</small></span><button type="button" className="shell-button" onClick={() => revoke(id)}>Turn off</button></div>)}
+    <div className="settings-row"><span><strong>Commands and Chrome</strong><small>Asked for each request, and never kept after the app closes.</small></span></div>
     {error && <p className="settings-note" role="alert">{error}</p>}
   </>;
 }
@@ -207,10 +214,13 @@ function AIModelSettings({ statuses, aiSettings, onAISettings, onAccounts }) {
         <input type="checkbox" role="switch" aria-label={`Let the team use ${t.name || t.provider}`} checked={on} disabled={on && onCount <= 1} onChange={(e) => onAISettings?.(toggleAI(aiSettings, t.provider, e.target.checked))}/>
       </label>; })}
     </section>}
-    <section className="ai-model-group" aria-label="Team size">
-      <label className="settings-row ai-model-family"><span><strong>Team size for a run</strong><small>{(TEAM_SIZES.find((s) => s.id === (aiSettings.teamSize || 'auto')) || TEAM_SIZES[0]).text}</small></span>
-        <select aria-label="Team size for a run" value={aiSettings.teamSize || 'auto'} onChange={(e) => onAISettings?.({ ...aiSettings, teamSize: e.target.value })}>{TEAM_SIZES.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
-      </label>
+    {/* Three choices side by side, as Motion under Appearance, instead of a list that hides two of them. */}
+    <section className="ai-model-group ai-team-size" aria-label="Team size">
+      <h4>Team size for a run</h4>
+      <div className="theme-cards motion-options" role="radiogroup" aria-label="Team size for a run">
+        {TEAM_SIZES.map((s) => { const on = (aiSettings.teamSize || 'auto') === s.id; return <button key={s.id} type="button" role="radio" aria-checked={on} className={`shell-button motion-option ${on ? 'is-active primary' : ''}`} onClick={() => onAISettings?.({ ...aiSettings, teamSize: s.id })}>{s.name}</button>; })}
+      </div>
+      <p className="settings-note">{(TEAM_SIZES.find((s) => s.id === (aiSettings.teamSize || 'auto')) || TEAM_SIZES[0]).text}</p>
     </section>
     {rows.some((r) => r.retentionDays) && <section className="ai-model-group" aria-label="Data rules">
       <label className="settings-row ai-model-family">
@@ -222,7 +232,7 @@ function AIModelSettings({ statuses, aiSettings, onAISettings, onAccounts }) {
   </>;
 }
 
-export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, motion = 'system', onMotion, name, onName, updates, appInfo, profile, usage, onAccounts, statuses = [], aiSettings = { off: [], offModels: [], mode: 'balanced' }, onAISettings, projects = [] }) {
+export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, theme, onTheme, motion = 'system', onMotion, name, onName, updates, appInfo, profile, usage, onAccounts, statuses = [], aiSettings = { off: [], offModels: [], mode: 'balanced' }, onAISettings, projects = [] }) {
   const ref = useRef(null);
   useEffect(() => {
     // Escape closes only the top window: while the update dialog is open over Settings, it closes that.
@@ -232,24 +242,26 @@ export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, motion = '
   }, [onClose, updates.open]);
   const version = appInfo?.appVersion || updates.snapshot?.currentVersion;
   const status = updateLabel(updates);
+  const tabs = settingsTabs(appInfo);
+  const tab = shownTab(asked, appInfo);
   return (
     <div className="shell-scrim" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title" ref={ref}>
         <header className="settings-head"><h2 id="settings-title">Settings</h2><button className="shell-close" aria-label="Close settings" onClick={onClose}><ShellIcon name="close"/></button></header>
         <div className="settings-body">
           <nav className="settings-tabs" aria-label="Settings sections">
-            {TABS.map(([id, label, icon]) => <button key={id} className={`settings-tab ${tab === id ? 'is-active' : ''}`} aria-current={tab === id ? 'page' : undefined} onClick={() => onTab(id)}><ShellIcon name={icon}/> {label}</button>)}
+            {tabs.map(([id, label, icon]) => <button key={id} className={`settings-tab ${tab === id ? 'is-active' : ''}`} aria-current={tab === id ? 'page' : undefined} onClick={() => onTab(id)}><ShellIcon name={icon}/> {label}</button>)}
           </nav>
           <section className="settings-pane">
             {tab === 'general' && <>
               <h3>General</h3>
               <label className="settings-row"><span><strong>Workspace name</strong><small>Shown at the bottom left.</small></span><input className="settings-input" value={name} maxLength={40} onChange={(e) => onName(e.target.value)} onBlur={(e) => { if (!e.target.value.trim()) onName('My workspace'); }}/></label>
-              <div className="settings-row"><span><strong>Where your work is kept</strong></span></div>
+              <div className="settings-row"><span><strong>Where your work is kept</strong><small>{storageNote({ web: isWebApp(appInfo), synced })}</small></span></div>
             </>}
             {tab === 'account' && <AccountSettings profile={profile}/>}
             {tab === 'ai' && <AIModelSettings statuses={statuses} aiSettings={aiSettings} onAISettings={onAISettings} onAccounts={() => { onClose(); onAccounts?.(); }}/>}
             {tab === 'permissions' && <PermissionSettings projects={projects}/>}
-            {tab === 'billing' && <><h3>Alerts & Billing</h3><h4>Usage left</h4>{usage}<h4>Budgets and alerts</h4><p className="settings-note">Monthly budgets, project budgets and what each AI has used are on the AI accounts page. Orqestra stops a run when a budget is reached.</p><div className="settings-actions"><button type="button" className="shell-button primary" onClick={() => { onClose(); onAccounts?.(); }}>Open budgets and usage</button></div></>}
+            {tab === 'billing' && <><h3>Usage</h3>{usage}<h4>Budgets and alerts</h4><p className="settings-note">Monthly budgets, project budgets and what each AI has used are on the AI accounts page. Orqestra stops a run when a budget is reached.</p><div className="settings-actions"><button type="button" className="shell-button primary" onClick={() => { onClose(); onAccounts?.(); }}>Open budgets and usage</button></div></>}
             {tab === 'appearance' && <>
               <h3>Appearance</h3>
               <div className="theme-cards" role="radiogroup" aria-label="Theme">
@@ -280,8 +292,9 @@ export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, motion = '
             {tab === 'about' && <>
               <h3>About</h3>
               <div className="about-head"><img src="logo.png" alt="" width="48" height="48"/><div><strong>{appInfo?.flavorName || 'Orqestra Dev'}</strong><small>{version ? `Version ${version}` : 'Interface preview'}</small></div></div>
-              <div className="settings-row"><span><strong>Platform</strong><small>{appInfo ? `${appInfo.platform} · Electron ${appInfo.electronVersion}` : 'Browser preview'}</small></span></div>
-              <div className="settings-row"><span><strong>Releases</strong><small>github.com/SEASTICK/0rqestra-realeases/releases</small></span></div>
+              <div className="settings-row"><span><strong>Platform</strong><small>{platformLabel(appInfo)}</small></span></div>
+              {/* A link you can click, not an address to copy by hand. */}
+              <div className="settings-row"><span><strong>Releases</strong><small>What is new in each version, and every download.</small></span><a className="shell-button" href={RELEASES_URL} onClick={(e) => { e.preventDefault(); window.orqestra?.chat?.openLink?.(RELEASES_URL); }}>Release notes</a></div>
             </>}
           </section>
         </div>
@@ -290,7 +303,7 @@ export function SettingsDialog({ tab, onTab, onClose, theme, onTheme, motion = '
   );
 }
 
-export function HelpDialog({ onClose }) {
+export function HelpDialog({ onClose, web = false }) {
   useEffect(() => {
     const onKey = (event) => { if (event.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -312,12 +325,13 @@ export function HelpDialog({ onClose }) {
           <dl className="help-keys">
             <dt><kbd>Enter</kbd></dt><dd>Send a message</dd>
             <dt><kbd>Shift</kbd> + <kbd>Enter</kbd></dt><dd>New line</dd>
-            <dt><kbd>Esc</kbd></dt><dd>Close a dialog or menu</dd>
+            {HELP_SHORTCUTS.map(([name, what]) => <React.Fragment key={name}><dt>{shortcutKeys(name).map((k, i) => <React.Fragment key={k}>{i > 0 && ' + '}<kbd>{k}</kbd></React.Fragment>)}</dt><dd>{what}</dd></React.Fragment>)}
+            <dt><kbd>Esc</kbd></dt><dd>Close a dialog, menu or panel</dd>
           </dl>
-          <h3>Updates</h3>
-          <p>New versions arrive by themselves. When one is ready you are asked to restart; nothing is lost. You can also choose <strong>Check for updates</strong> in the profile menu at the bottom left.</p>
+          {web ? <><h3>Updates</h3><p>The web app is always the latest version: reload the page to get a new one.</p></>
+            : <><h3>Updates</h3><p>New versions arrive by themselves. When one is ready you are asked to restart; nothing is lost. You can also check in <strong>Settings → Updates</strong>.</p></>}
           <h3>Report a problem</h3>
-          <p>github.com/SEASTICK/0rqestra/issues</p>
+          <p><a href={ISSUES_URL} onClick={(e) => { e.preventDefault(); window.orqestra?.chat?.openLink?.(ISSUES_URL); }}>Open an issue on GitHub</a>: say what you did, what you expected and what happened.</p>
         </div>
       </div>
     </div>

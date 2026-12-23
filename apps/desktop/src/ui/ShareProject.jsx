@@ -97,9 +97,12 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose, onF
   });
 
   return <div className="share-dialog" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }}>
+    {/* Opened from another dialog: the way back sits above the title, where a way back is looked for, not beside
+        "Send invitation". The cross goes back there too. */}
+    {backLabel && <button type="button" className="share-back" onClick={onClose}><span aria-hidden="true">‹</span> {backLabel}</button>}
     <div className="share-head">
       <h2 id="dialog-title">Access to “{project.name}”</h2>
-      <button type="button" className="fr-icon" aria-label="Close" onClick={onClose}>×</button>
+      <button type="button" className="fr-icon" aria-label={backLabel ? `Back to ${backLabel}` : 'Close'} onClick={onClose}>×</button>
     </div>
 
     <section className="share-access" aria-label="Who has access">
@@ -146,7 +149,6 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose, onF
         
         <div className="share-actions">
           <button type="button" className="fr-primary" disabled={pending || !friend || Boolean(friend.reason)} onClick={sendInvite}>Send invitation</button>
-          <button type="button" className="fr-secondary" onClick={onClose}>{backLabel?'Back to '+backLabel:'Close'}</button>
         </div>
       </section>
     )}

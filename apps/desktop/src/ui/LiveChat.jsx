@@ -96,6 +96,8 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
       </button>
       {open && !inGroup && <div className="picker-menu" role="menu" aria-label="Who answers" ref={menu} onKeyDown={arrows}>
         <button type="button" role="menuitemradio" aria-checked={plainAuto} onClick={() => choose({ provider: 'auto', model: 'auto', effort: null })}>
+          {/* Auto has its own mark, so its words line up with the AIs and agents under it. */}
+          {Icon ? <Icon name="spark" size={16} className="picker-logo picker-auto"/> : <span className="picker-logo-blank"/>}
           <span className="picker-text" title={TOOL_INFO.auto}><strong>Auto</strong><small>Picks the best AI for each message</small></span><Check on={plainAuto} />
         </button>
         {unavailable.map(t => <button key={t.provider} disabled type="button" role="menuitem"><span className="picker-text"><strong>{t.name}</strong><small>{routeLabel(t)}</small></span></button>)}
@@ -109,6 +111,13 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
           <span className="picker-text" title={TOOL_INFO[g.provider] || ''}><strong>{g.name}</strong><small>{routeLabel(ready.find(t=>t.provider===g.provider))}</small></span>
           {!onAgent && chosenGroup?.key === g.key && <Check on />}<span className="picker-more" aria-hidden="true">›</span>
         </button>)}
+        {onAccounts && <>
+          <div className="picker-line" />
+          <button type="button" role="menuitem" className="picker-accounts" onClick={() => { setOpen(false); setView(null); onAccounts(); }}>
+            {Icon ? <Icon name="plus" size={16} className="picker-logo"/> : <span className="picker-logo-blank"/>}
+            <span className="picker-text"><strong>Connect another AI</strong><small>Opens AI accounts</small></span>
+          </button>
+        </>}
       </div>}
       {open && inGroup && <div className="picker-menu" role="menu" aria-label={inGroup.name} ref={menu} onKeyDown={arrows}>
         <button type="button" className="picker-back" onClick={() => setView(null)}><span aria-hidden="true">‹</span>{inGroup.name}</button>

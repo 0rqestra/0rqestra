@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { parseBlocks, parseInline, safeLink } from './markdown.mjs';
+import { numericColumns, parseBlocks, parseInline, safeLink } from './markdown.mjs';
 
 const types = (text) => parseBlocks(text).map((b) => b.type);
 
@@ -73,5 +74,103 @@ describe('notes for writers and pictures', () => {
     const blocks = parseBlocks('![Figur 1. Kraft över tid.](figurer/f1.png)\n\nFigur 1. Kraft över tid.\n\nText.');
     expect(blocks[0]).toEqual({ type: 'figure', alt: 'Figur 1. Kraft över tid.', src: 'figurer/f1.png' });
     expect(blocks).toHaveLength(2);
+  });
+});
+
+describe('tables in replies', () => {
+  const table = (md) => parseBlocks(md).find((b) => b.type === 'table');
+
+  it('right-aligns columns of numbers, but not the first column, which names the rows', () => {
+    const t = table('| Year | Sold | Price | Share | Note |\n|---|---|---|---|---|\n| 2024 | 1,240 | 42 kr | 38% | **Best** |\n| 2025 | 860 | $3.50 | – | New |\n| 2026 | −7 | 1 200 | 12.5% | n/a |');
+    expect(t.numeric).toEqual([true, true, true, true, false]);
+    expect(t.align).toEqual([null, 'right', 'right', 'right', null]);
+  });
+
+  it('follows the alignment the table sets in its separator row', () => {
+    const t = table('| Item | Price | Share | Note |\n|:--|--:|:--:|---|\n| Bread | 42 kr | 30% | fresh |\n| Bun | 1,200 | 2% | new |');
+    expect(t.align).toEqual(['left', 'right', 'center', null]);
+  });
+
+  it('does not take words, versions or dates for numbers', () => {
+    const t = table('| Name | Version | Date | Mixed |\n|---|---|---|---|\n| a | v1.2.0 | 2026-12-23 | 12 apples |\n| b | 2.0.1-beta | 2026-12-24 | 3 |');
+    expect(t.numeric).toEqual([false, false, false, false]);
+    expect(numericColumns([[], []], 1)).toEqual([false]);
+  });
+
+  it('gives each cell its alignment and the even digits of numbers', () => {
+    const src = readFileSync(new URL('./Markdown.jsx', import.meta.url), 'utf8');
+    expect(src).toContain("const cellAlign = (b, k) => (b.align?.[k] ? { textAlign: b.align[k] } : undefined);");
+    expect(src).toContain("<td key={k} style={cellAlign(b, k)} className={b.numeric?.[k] ? 'md-num' : undefined}>");
+  });
+});
+
+describe('checklists and colored boxes in replies', () => {
+  it('reads "- [ ]" and "- [x]" as tasks and takes the box off the text', () => {
+    const [list] = parseBlocks('- [x] Hero\n- [ ] Menu\n  with prices\n- plain');
+    expect(list.checks).toEqual([true, false, null]);
+    expect(list.items.map((it) => it[0].inline[0].v)).toEqual(['Hero', 'Menu\nwith prices', 'plain']);
+    expect(parseBlocks('1. [ ] first\n2. [X] second')[0]).toMatchObject({ ordered: true, checks: [false, true] });
+  });
+
+  it('keeps links, empty boxes and lists without tasks as they were', () => {
+    expect(parseBlocks('- [x](https://example.com) link')[0].checks).toBeUndefined();
+    expect(parseBlocks('- [ ]')[0].checks).toBeUndefined();
+    expect(parseBlocks('- a\n- b')[0]).not.toHaveProperty('checks');
+  });
+
+  it("reads GitHub's alerts as colored boxes, with a title when one follows", () => {
+    const [tip, warning] = parseBlocks('> [!TIP]\n> Put the hours in the footer.\n\n> [!warning] Big photos\n> Keep them small.');
+    expect(tip).toMatchObject({ type: 'callout', kind: 'tip', title: null });
+    expect(tip.blocks[0].inline[0].v).toBe('Put the hours in the footer.');
+    expect(warning).toMatchObject({ type: 'callout', kind: 'warning', title: 'Big photos' });
+    expect(types('> [!NOTE]\n> a\n\n> [!IMPORTANT]\n> b\n\n> [!CAUTION]\n> c')).toEqual(['callout', 'callout', 'callout']);
+    expect(types('> [!SOMETHING]\n> text')).toEqual(['quote']);
+    expect(types('> [!TI')).toEqual(['quote']);
+  });
+
+  it('reads a quote that starts with a bold label as a box, in English or Swedish, and keeps the label', () => {
+    const [note, warning] = parseBlocks('> **Note:** prices come from the sheet.\n\n> **Varning:** spara först.');
+    expect(note).toMatchObject({ type: 'callout', kind: 'note', labeled: true });
+    expect(note.blocks[0].inline[0]).toMatchObject({ t: 'bold' });
+    expect(warning.kind).toBe('warning');
+    expect(types('> **Note that** this is a quote.')).toEqual(['quote']);
+    expect(types('> Just a quote.')).toEqual(['quote']);
+  });
+
+  it('finds boxes and tasks inside lists too', () => {
+    const [list] = parseBlocks('- Step one\n  > [!TIP]\n  > Save first.\n- Step two');
+    expect(list.items[0].map((b) => b.type)).toEqual(['paragraph', 'callout']);
+  });
+
+  it('shows tasks as read-only checkboxes and boxes as notes with an icon and a title', () => {
+    const src = readFileSync(new URL('./Markdown.jsx', import.meta.url), 'utf8');
+    expect(src).toContain('<input type="checkbox" className="md-check" checked={done} disabled readOnly />');
+    expect(src).toContain("case 'callout': return <Callout key={i} b={b} isNew={isNew} live={live} />;");
+    expect(src).toContain('role="note"');
+    const css = readFileSync(new URL('./livechat.css', import.meta.url), 'utf8');
+    for (const kind of ['tip', 'important', 'warning', 'caution']) expect(css).toContain(`.md .md-callout.is-${kind}{--md-c:light-dark(`);
+    expect(css).toContain('.doc-page .md-callout,.doc-page .md-tasks{color-scheme:light}');
+  });
+});
+
+describe('replies that read like a well-made page', () => {
+  const src = readFileSync(new URL('./Markdown.jsx', import.meta.url), 'utf8');
+  const look = readFileSync(new URL('./look.css', import.meta.url), 'utf8');
+
+  it('fades in only what comes while a reply is written, never what was there when it was drawn', () => {
+    expect(src).toContain('if (atMount.current === null) atMount.current = blocks.length;');
+    expect(src).toContain('<Blocks blocks={blocks} fresh={streaming ? atMount.current : Infinity} live={streaming} />');
+    expect(src).toContain('const atMount = useRef(b.items.length);');
+    expect(src).toContain('const fresh = live && j >= atMount.current;');
+    expect(look).toContain('.md .md-new{animation:md-in .36s cubic-bezier(.2,.8,.2,1) both}');
+    expect(look).toContain('@media (prefers-reduced-motion:reduce){.md .md-new{animation:none}}');
+  });
+
+  it('gives headings a clear scale and keeps the items of a list together', () => {
+    expect(look).toContain('.message-live .md .md-h1{font-size:1.6em;');
+    expect(look).toContain('.message-live .md .md-h2{font-size:1.38em;');
+    expect(look).toContain('.message-live .md .md-h3{font-size:1.18em}');
+    expect(look).toContain('.message-live .md>.md-h:first-child{margin-top:0}');
+    expect(look).toContain('.message-live .md li>p:last-child{margin-bottom:0}');
   });
 });

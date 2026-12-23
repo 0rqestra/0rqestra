@@ -23,13 +23,17 @@ die() { printf 'refused: %s\n' "$*" >&2; exit 2; }
 # The Commercial worker's folder is not ours: not as the base, not inside it.
 case "$BASE" in "$COMMERCIAL" | "$COMMERCIAL"/* | "") die "the base must not be the Commercial worker's folder" ;; esac
 
-current() { readlink "$BASE/current" 2>/dev/null | xargs -r basename; }
+current() {
+  local target
+  target=$(readlink "$BASE/current" 2>/dev/null) || return 1
+  [ -n "$target" ] && basename "$target"
+}
 switch_to() {
   ln -sfn "$BASE/releases/$1" "$BASE/current.new"
-  mv -T "$BASE/current.new" "$BASE/current"
+  mv -Tf "$BASE/current.new" "$BASE/current" 2>/dev/null || mv -fh "$BASE/current.new" "$BASE/current"
 }
 valid_version() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]; }
-sha_of() { sha256sum "$1" | cut -d' ' -f1; }
+sha_of() { (sha256sum "$1" 2>/dev/null || shasum -a 256 "$1") | awk '{ print $1 }'; }
 
 # The file is a worker with hosting. Nothing from the file is trusted before its checksum has matched; it is then started once, with NO settings and
 # an empty environment, and must stop at once with the list of what is missing (exit 2), the way the build in CI is checked.

@@ -1052,3 +1052,13 @@ describe("planning model for work the rules do not recognise", () => {
     expect(planner!.model).not.toMatch(/haiku|luna/);
   });
 });
+
+describe("replies that are easy to scan", () => {
+  it("asks for checklists as boxes and for at most one tip or warning box, which the chat draws", async () => {
+    const { buildPrompt } = await import("./providers/history.js");
+    const prompt = buildPrompt([], "Vad är kvar på landningssidan?");
+    expect(prompt).toContain("Write a checklist or to-do list as - [ ] items (- [x] when done).");
+    expect(prompt).toContain("put it in a > [!TIP] or > [!WARNING] block, at most one per reply.");
+    expect(prompt).toContain("write a ```stats block, one line each: Label | Value | Change | good or bad");
+  });
+});

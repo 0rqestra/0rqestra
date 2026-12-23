@@ -147,7 +147,7 @@ export function recordLimits<T extends ProviderAdapter>(adapter: T, store: Limit
     if (limit || (metered() && !store.allowMetered)) {
       async function* denied(): AsyncGenerator<ChatEvent> {
         yield { type: "failed", reason: limit ? "usage_limit" : "not_subscription", text: "",
-          message: limit ? "Out of usage" : "Allow metered API usage in AI & Billing first.",
+          message: limit ? "Out of usage" : "Allow metered API usage in AI accounts first.",
           ...(limit ? { resetsAt: limit.reset, ...(request.model && !store.limit(adapter.id) ? {limitModel: request.model} : {}) } : {}) };
       }
       return { events: denied(), stop() {} };
