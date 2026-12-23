@@ -134,6 +134,8 @@ await psql(await import("node:fs").then((fs) => fs.readFileSync(new URL("../../r
 const gone = await psql(`select count(*) from information_schema.columns where table_name = 'team_invitations' and column_name in ('project_id', 'max_uses', 'uses')`);
 check("the rollback removes the link columns and function, and links", gone === "0" && (await psql(`select count(*) from pg_proc where proname = 'create_invite_link'`)) === "0");
 check("the rollback makes the email required again", (await psql(`select is_nullable from information_schema.columns where table_name = 'team_invitations' and column_name = 'email'`)) === "NO");
+// Either of the two above may have won the link; the one invited here must not be a member already.
+await psql(`delete from public.team_members where team_id = '${TEAM2}' and user_id = '${VIEWER}'`);
 const after = await call(OWNER, `select code from public.create_invitation('${TEAM2}', 'viewer@example.test')`);
 check("email invitations still work after the rollback", after.ok && (await call(VIEWER, `select public.redeem_invitation('${after.out}')`)).ok, after.error);
 
