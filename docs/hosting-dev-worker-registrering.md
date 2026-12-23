@@ -42,7 +42,7 @@ i `/etc/orqestra/worker-dev.env` på maskinen (chmod 600).
    att Commercial-workern är oförändrad. Alla tre är skrivna men **inte körda**.
 8. **Först därefter** `systemctl enable --now orqestra-worker-dev` och `update private.hosting_settings set enabled = true` (Philip).
 
-## Läget på riktiga Dev (provat 2026-12-22 med en tillfällig identitet som sedan togs bort)
+## Läget på riktiga Dev, första provet (2026-12-22, hooken var då av)
 
 En tillfällig, registrerad worker-identitet (utgång efter ett dygn, skapad utan att lösenordet passerade chatten: slumpat lokalt, bara hashen gick till databasen) loggade in genom Auth-API:t och fick en
 token med livslängd 3600 s. **Dess roll var `authenticated`, inget `worker_id`: åtkomsthooken `public.hosting_access_token_hook` är inte påslagen på Dev.** Utan hooken blir workerns token aldrig
@@ -61,6 +61,17 @@ ORQ_WORKER_JWT=$(set -a; . /etc/orqestra/worker-dev.env; set +a; node tools/host
 
 `hosting-worker-token.mjs` vägrar skriva ut en token som saknar worker-rollen och säger då att hooken är av. Kontrollen kräver att en deploy av det första projektet pågår (workern håller den)
 och att båda projekten har ett lagrat innehåll; den prövar läsning av eget och andras innehåll, skrivning och borttagning.
+
+## Läget på riktiga Dev, andra provet (2026-12-23, hooken är på)
+
+Hooken tog **inte** effekt vid de första fyra inloggningarna (sista 00:12 UTC) och tog det vid nästa (00:22 UTC). Orsaken syns inte i något jag kan läsa: Auth-konfigurationen kan inte läsas härifrån (ingen Management-API-token),
+funktionen och dess behörigheter var hela tiden korrekta (anropad direkt gav den rätt claims, `supabase_auth_admin` har `EXECUTE`, funktionen körs som ägaren), Auth-loggarna visar ingen hook-aktivitet och inget fel,
+och tokens `iss` bekräftade att det är Dev-projektets Auth. Det mest troliga är att inställningen slogs på eller sparades efter det fjärde provet. **Det är en slutsats, inte något jag har sett.**
+Jag installerade tillfälligt en probe-version av funktionen som loggade varje anrop (som `postgres`, med händelsens nycklar `claims, user_id, metadata, authentication_method`, utan något dolt fel), och återställde sedan originalet.
+
+Med hooken på och en registrerad identitet gav Auth en token med `role: hosting_worker` och `worker_id` och körde hela Storage-provet över HTTPS: se `docs/hosting-verifieringsrapport.md`. **Edge-cachen:**
+Supabase svarar på samma URL med samma token från sitt edge-cacheminne (`cf-cache-status: HIT`, `Vary: Authorization, apikey`) även efter att deployen avslutats. Cachen är per token, så en annan användare eller anon får den inte
+(provat), men workern kunde läsa om en fil den redan läst tills token går ut (högst en timme). Workerns läsningar av ett Cloud-arbetsrum använder därför en egen URL varje gång (`?fresh=…`, bara för den bucketen), och kontrollskriptet gör det också.
 
 ## Hur det går att kontrollera utan att något läcker
 

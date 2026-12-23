@@ -47,11 +47,31 @@ faktor som testerna inte skickar med). De fallerar likadant på `main` utan någ
 | Ett befintligt Cloud-arbetsrum fungerar för en medlem (`workspace_usage`, `workspace_changes`); policyerna för medlemmar är oförändrade | ja |
 | Dev-rollens rättigheter efter: 8 hostingfunktioner, ingen tabellrättighet utom `SELECT` på `storage.objects`, use på `public` och `storage` men inte `private` eller `auth` | ja |
 
-**Storage-API:t över HTTP, bara delvis.** Nätverket mot Dev-värden är nu öppet (en enda värd, `wlwspolislzdkdqukdfd.supabase.co`, i den personliga miljön `0rqestra`). En tillfällig registrerad identitet loggade in
-genom det riktiga Auth-API:t, men dess token fick rollen `authenticated`, inte `hosting_worker`: **åtkomsthooken är inte påslagen på Dev.** Därför är det positiva provet (workern läser rätt innehåll, nekas andra projekt och
-buckets, nekas efter avslutad eller återkallad deploy) **inte gjort över HTTP**, och `tools/hosting-storage-check.mjs` är **inte körd**. Det som provades över HTTP är att en registrerad identitet utan roll inte får något: se
-`docs/hosting-dev-worker-registrering.md`. Identiteten och dess registrering är borttagna och token- och lösenordsfilerna raderade.
+**Storage-API:t över HTTPS, 2026-12-23, med hooken på och en registrerad worker-token (`role: hosting_worker`, `worker_id`, livslängd 3600 s):** 32 kontroller gick igenom, i transaktioner och mot de riktiga API:erna (Auth, PostgREST, Storage). Nätverket mot
+Dev-värden är öppet för en enda värd i den personliga miljön `0rqestra`. Allt provades med syntetiska data (ett team, två projekt, en byggare och en worker) som sedan togs bort.
 
+| Kontroll över HTTPS | Utfall |
+|---|---|
+| Token kommer från Dev:s Auth (`iss`) och har `role: hosting_worker` + `worker_id`; byggarens token är en vanlig användare | ja |
+| Byggaren lagrar tre filer genom de riktiga API:erna (`begin_workspace_upload`, Storage-uppladdning, `commit_workspace_file`) | ja |
+| Workern öppnar projektet (`hosting_workspace_open`) och får exakt projektets två filer med rätt hash | ja |
+| Workern läser båda filerna genom Storage; **hash och storlek stämmer med listan** | ja |
+| Workern nekas det andra projektets fil, samma nyckel i en annan bucket, listning av den andras mapp och listning av andra buckets | ja (`NoSuchKey`, 0 poster, `400`) |
+| Workern nekas att skriva, skriva över och ta bort (och filen finns kvar) | ja (`AccessDenied`) |
+| Workern nekas att namnge en annan worker i parametern, och att läsa registertabellen | `403 42501` / nekad |
+| `tools/hosting-storage-check.mjs` mot riktiga Dev | 4 av 4 |
+| Efter avslutad deploy (via `hosting_finish`): läsning och öppning nekas | ja, på en ny URL; **inte** på samma URL (se nedan) |
+| Med utgången lease: läsning och öppning nekas | ja |
+| Med återkallad worker och en token som fortfarande gäller: läsning, öppning och att hämta arbete nekas | ja (`AccessDenied`, `403 42501`) |
+| Anon och en användare utan roll får inte det cachade svaret | ja (`400`, `Vary: Authorization, apikey`) |
+
+**Fynd:** Supabase edge-cachar ett autentiserat svar per URL och token. Efter att deployen avslutats gav **samma URL med samma token fortfarande 200** (`cf-cache-status: HIT`), medan en ny URL nekades. Det är inget fel i policyn (den nekade i databasen och på en ny URL) och
+ingen läcka mellan användare (nyckeln innehåller token), men en återkallelse eller ett avslut gäller inte omedelbart för en fil som redan lästs med samma token. Åtgärd: workerns läsningar av Cloud-arbetsrummet och kontrollskriptet använder en egen URL varje gång (`?fresh=`),
+och token går ut efter högst en timme. **Åtgärden är provad i enhetstester, inte mot riktiga Dev efter att den lades till.**
+
+**Hooken:** den tog inte effekt vid de första fyra inloggningarna och gjorde det vid nästa. Orsaken kunde inte läsas ut (se `docs/hosting-dev-worker-registrering.md`); funktion och behörigheter var hela tiden rätt.
+
+**Städat:** användare, identiteter, sessioner, registrering, team, projekt, begäran, filer, Storage-innehåll, testbucketen (borttagen genom Storage-API:t) och alla tillfälliga policyer; inga lösen- eller tokenfiler kvar. Dev har bara bucketen `workspaces`, 0 workers och hostingbrytaren av.
 
 ## Verifierat i Electron
 
@@ -62,8 +82,8 @@ buckets, nekas efter avslutad eller återkallad deploy) **inte gjort över HTTP*
 
 ## Verifierat mot riktig worker
 
-**Inget.** Det finns ingen Dev-worker. Ingenting av detta har körts på en server: deploy från början till slut, att workern läser Storage med sin token, Caddy, gVisor, brandvägg,
-paketspegel, `verify-server.sh`, `verify-hosting.sh`, heartbeat och återanslutning, en url som en annan dator kan öppna, WebSocket över nätverk.
+**Ingen workerprocess.** Det finns ingen Dev-worker, och ingenting har körts på en server: deploy från början till slut, Caddy, gVisor, brandvägg, paketspegel, `verify-server.sh`, `verify-hosting.sh`, heartbeat och återanslutning
+mot en riktig process, en url som en annan dator kan öppna, WebSocket över nätverk. (Det en worker får göra mot Auth, PostgREST och Storage är provat med en tillfällig identitet, ovan.)
 
 ## Blockerat
 
@@ -71,7 +91,7 @@ paketspegel, `verify-server.sh`, `verify-hosting.sh`, heartbeat och återanslutn
 |---|---|---|
 | Tillämpa `20261222140000` på Dev (och beslut om Commercial) | Philip | utan den kan en deploy av ett delat projekt inte läsa några filer på Dev; ger Dev-rollen en tabellrättighet (`SELECT` på `storage.objects`, begränsad av en policy) |
 | Tillämpa `20261222150000` (heartbeat, bara Dev) | Philip | |
-| Slå på åtkomsthooken på Dev (Dashboard, Authentication, Hooks, eller en Management-API-token som sessionen inte har) och skapa den riktiga identiteten | Philip eller den med Dashboard-åtkomst | `docs/hosting-dev-worker-registrering.md`; inget lösenord får passera chatten. **Utan hooken går Storage-kontrollen över HTTP inte att göra** |
+| Skapa den riktiga Dev-worker-identiteten och registrera den | Philip eller den med Dashboard-åtkomst | `docs/hosting-dev-worker-registrering.md`; inget lösenord får passera chatten. Hooken på Dev är på och fungerar |
 | Serverkontrollerna och att starta `orqestra-worker-dev` | Philip, med serveråtkomst | status-flödet i `worker-status.yml` väntar på godkännande i miljön `worker-production` (körning 51044990329) |
 | TLS utan egen domän | beslut | `sslip.io`-kvoten hos Let's Encrypt är inte verifierad (`docs/hosting-dev-worker-och-arbetsrum.md`, avsnitt 9) |
 | Paketspegeln för `npm ci` i bygget | Philip/Edwin | bygget har inget nätverk tills spegeln är kopplad |

@@ -13,7 +13,8 @@ if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(base) || !jwt || !UUID.test(hel
 }
 const headers = { authorization: `Bearer ${jwt}`, apikey: jwt };
 const status = async (url, init = {}) => (await fetch(url, { ...init, headers: { ...headers, ...(init.headers || {}) } })).status;
-const object = (project, sha) => `${base}/storage/v1/object/workspaces/${project}/blobs/${sha}`;
+// A URL of its own every time: Supabase's edge cache keeps an answer for the same URL and token, so a repeat would show the cache and not the policy.
+const object = (project, sha) => `${base}/storage/v1/object/workspaces/${project}/blobs/${sha}?fresh=${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 const results = {
   'reads the held project\'s content': [await status(object(held, heldSha)), (s) => s === 200],
   'cannot read another project\'s content': [await status(object(other, otherSha)), (s) => s >= 400],

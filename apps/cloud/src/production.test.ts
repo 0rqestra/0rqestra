@@ -123,3 +123,19 @@ describe("the AI gateway with the run's token", () => {
     expect(seen[2]!["x-orqestra-run-token"]).toBe(`orqrun_${"2".padStart(64, "0")}`);
   });
 });
+
+describe("reads that the edge cache cannot answer", () => {
+  it("asks for a URL of its own every time when it is told to, and for the plain one otherwise", async () => {
+    const seen: string[] = [];
+    const fetcher = ((url: string) => { seen.push(url); return Promise.resolve(new Response("x", { status: 200 })); }) as unknown as typeof fetch;
+    const fresh = new StorageClient({ url: "https://x.supabase.co", apiKey: "anon", workerToken: "t", bucket: "workspaces", fresh: true, fetch: fetcher });
+    await fresh.get("p/blobs/a");
+    await fresh.get("p/blobs/a");
+    expect(seen[0]).toMatch(/^https:\/\/x\.supabase\.co\/storage\/v1\/object\/workspaces\/p\/blobs\/a\?fresh=[0-9a-z]+$/);
+    expect(seen[1]).not.toBe(seen[0]);
+    const plain = new StorageClient({ url: "https://x.supabase.co", apiKey: "anon", workerToken: "t", bucket: "workspaces", fetch: fetcher });
+    await plain.get("p/blobs/a");
+    expect(seen[2]).toBe("https://x.supabase.co/storage/v1/object/workspaces/p/blobs/a");
+  });
+});
+

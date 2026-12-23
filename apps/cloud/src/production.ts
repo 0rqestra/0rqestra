@@ -59,7 +59,9 @@ export interface StoredObject {
 export class StorageClient {
   private readonly base: string;
 
-  constructor(private readonly o: SupabaseAuth & { bucket?: string }) {
+  // `fresh`: every read asks for a URL of its own, so that Supabase's edge cache (it keeps an answer for the same URL and token) cannot answer for the database: a worker whose deploy ended or
+  // whose account was revoked then cannot read a file again with a token it already used. Only the hosting worker's reads of a Cloud workspace ask for it.
+  constructor(private readonly o: SupabaseAuth & { bucket?: string; fresh?: boolean }) {
     this.base = `${o.url.replace(/\/+$/, "")}/storage/v1`;
   }
 
@@ -76,7 +78,8 @@ export class StorageClient {
   }
 
   async get(key: string): Promise<Buffer | null> {
-    const res = await (this.o.fetch ?? fetch)(this.objectUrl(key), { headers: this.headers() });
+    const url = this.objectUrl(key) + (this.o.fresh ? `?fresh=${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}` : "");
+    const res = await (this.o.fetch ?? fetch)(url, { headers: this.headers() });
     if (res.status === 404 || res.status === 400) return null;
     if (!res.ok) throw new Error(`Storage read failed (${res.status}).`);
     return Buffer.from(await res.arrayBuffer());
