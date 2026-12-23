@@ -13,7 +13,8 @@ export const useWorkAnimated = () => useContext(WorkMotion);
 // Applies the Motion setting to the page, and keeps it in step with the system's reduced-motion and with
 // the window being hidden (the animations pause then). Returns whether the work animations move.
 export function useMotionSetting(setting) {
-  const query = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  // Asked once: App renders this on every word of a reply, and a new query each time also moved the listener each time.
+  const [query] = useState(() => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null));
   const [reduced, setReduced] = useState(Boolean(query?.matches));
   useEffect(() => {
     if (!query) return undefined;
