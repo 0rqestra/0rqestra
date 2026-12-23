@@ -101,7 +101,7 @@ describe.skipIf(!enabled)("hosting secrets, in PostgreSQL", () => {
     expect(lastLine(await db.psql("select count(*) from vault.secrets"))).toBe("2");
   });
 
-  // As the API runs it, not as plain SQL does: both kinds of call failed on Dev until 20261223120000 (supabase/tests/local/pg-harness.mjs, apiMode).
+  // As the API runs it, not as plain SQL does: it failed before 20261223140000 (supabase/tests/local/pg-harness.mjs, apiMode).
   it("shows the names through the API before the project was ever hosted, shared or a person's own", async () => {
     const mode = await h.apiMode(db.psql, "public.hosting_secrets_list(text, uuid)");
     const viaApi = async (user: string, sql: string) => lastLine(await db.psql(`begin transaction ${mode}; set local role authenticated; select set_config('request.jwt.claim.sub', '${user}', true); ${sql}; commit;`));
@@ -168,19 +168,21 @@ describe.skipIf(!enabled)("hosting secrets, in PostgreSQL", () => {
     await db.psql(fs.readFileSync(path.resolve("supabase/migrations/20261222120000_hosting_secrets.sql"), "utf8"));
     expect(JSON.parse(await set(B))).toMatchObject({ version: 1 });
     expect(W).toBeTruthy();
-    // What 20261223120000 changes on top of it: how the two functions are marked, nothing else, and back again.
+    // What 20261223130000 and 20261223140000 change on top of it: how one function each is marked, nothing else, and back again.
     const run = (f: string) => db.psql(fs.readFileSync(path.resolve(f), "utf8"));
     const marked = async () => (await db.psql("select string_agg(provolatile::text, '' order by proname) from pg_proc where proname in ('hosting_secrets_for_project', 'hosting_secrets_list')")).trim();
     const rest = () => db.psql(`select md5(string_agg(replace(replace(pg_get_functiondef(oid), ' STABLE SECURITY', ' SECURITY'), ' VOLATILE SECURITY', ' SECURITY') || proowner || proacl::text, '|' order by oid::regprocedure::text))
       from pg_proc where pronamespace in ('public'::regnamespace, 'private'::regnamespace) and prokind = 'f'`);
     const before = await rest();
     expect(await marked()).toBe("ss");
-    await run("supabase/migrations/20261223120000_hosting_secrets_access_mode.sql");
+    await run("supabase/migrations/20261223130000_hosting_secrets_volatile.sql");
+    expect(await marked()).toBe("vs");
+    await run("supabase/migrations/20261223140000_hosting_secrets_list_volatile.sql");
     expect(await marked()).toBe("vv");
     expect(await rest()).toBe(before);
-    await run("supabase/deploy/rollback-20261223120000_hosting_secrets_access_mode.sql");
-    expect(await marked()).toBe("ss");
+    await run("supabase/deploy/rollback-20261223140000_hosting_secrets_list_volatile.sql");
+    expect(await marked()).toBe("vs");
     expect(await rest()).toBe(before);
-    await run("supabase/migrations/20261223120000_hosting_secrets_access_mode.sql");
+    await run("supabase/migrations/20261223140000_hosting_secrets_list_volatile.sql");
   });
 });
