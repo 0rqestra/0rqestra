@@ -1029,6 +1029,13 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .fr-add-form{display:flex;align-items:flex-end;gap:8px}
 .fr-field{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--shell-muted)}
 .fr-field input{height:34px;padding:0 10px;border-radius:8px;border:1px solid var(--shell-line);background:transparent;color:var(--shell-text);font:inherit;font-size:14px}
+/* A list in a form (Access: "Works for") looks like the fields beside it, not the browser's own. */
+.fr-field select{height:34px;padding:0 30px 0 10px;border-radius:8px;border:1px solid var(--shell-line);background:transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center;color:var(--shell-text);font:inherit;font-size:14px;appearance:none;-webkit-appearance:none;cursor:pointer}
+.fr-field select option{background:var(--shell-card);color:var(--shell-text)}
+.share-link .share-actions{align-items:flex-end;margin-top:6px}
+.share-back{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;margin:-4px 0 -6px -4px;padding:2px 6px;border:0;border-radius:6px;background:none;color:var(--shell-muted);font:inherit;font-size:12.5px;cursor:pointer}
+.share-back span{font-size:16px;line-height:1}
+.share-back:hover{color:var(--shell-text);background:var(--shell-hover)}
 .fr-candidate{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:10px;border-radius:10px;background:var(--orq-accent-soft);color:var(--orq-accent-soft-text)}
 .fr-candidate .fr-who small{color:inherit;opacity:.85}
 .fr-candidate-state{flex-basis:100%;color:inherit}

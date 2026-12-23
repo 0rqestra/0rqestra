@@ -58,6 +58,21 @@ describe('AI accounts', () => {
   });
 });
 
+describe('the Access dialog', () => {
+  it('puts the way back above the title, not beside "Send invitation"', () => {
+    const share = read('ShareProject.jsx');
+    expect(share).toContain('{backLabel && <button type="button" className="share-back" onClick={onClose}>');
+    expect(share).toContain("aria-label={backLabel ? `Back to ${backLabel}` : 'Close'}");
+    // The invite row holds only the invitation. (A sign-in message without the cross keeps its one way out.)
+    const row = share.slice(share.indexOf('onClick={sendInvite}>Send invitation</button>'));
+    expect(row.slice(0, row.indexOf('</div>'))).not.toContain('onClick={onClose}');
+  });
+
+  it('draws the "Works for" list like the fields beside it', () => {
+    expect(read('livechat.css')).toContain('.fr-field select{height:34px;');
+  });
+});
+
 describe('switches and choices in one style', () => {
   it('gives every switch the app accent when on, as the other choices in Settings', () => {
     expect(read('shell.css')).toContain('.settings-row input[type=checkbox][role=switch]:checked{background:var(--orq-accent)}');
