@@ -42,7 +42,7 @@ async function hmac(secret: string, text: string): Promise<string> {
 
 // The worker's name for a hosted project: one per owner and project, valid as a project id (HostingService.keyOf).
 export async function projectKey(owner: string, project: string): Promise<string> {
-  return `${project.slice(0, 40)}_${(await sha256Hex(`${owner}/${project}`)).slice(0, 12)}`;
+  return `${project.slice(0, 40)}_${(await sha256Hex(owner)).slice(0, 12)}`;
 }
 
 // The DNS label for a project key (labelFor in routing.ts): its name in lower case plus eight characters of a hash of the exact key.
