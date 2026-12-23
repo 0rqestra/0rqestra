@@ -159,3 +159,34 @@ export function workspaceProviders({ teams = null, github = null } = {}) {
     { id: 'network', label: 'Network storage', detail: 'A mounted network share (SMB, NFS or WebDAV).', icon: 'folder', available: true, reason: null },
   ];
 }
+
+// ---- Partial answers never crash the settings (an older main process, a failed load, a project half set up) ----
+const list = (v) => (Array.isArray(v) ? v : []);
+
+// The Workspace view from main, with every list and object the settings read.
+export function safeLocationsView(view) {
+  if (!view || typeof view !== 'object') return null;
+  const direct = view.direct && typeof view.direct === 'object' ? view.direct : { dir: '', source: 'app', fallbackReason: null };
+  return { ...view, direct, locations: list(view.locations).filter((l) => l && typeof l === 'object' && l.id) };
+}
+
+// A shared project's workspace, with its lists filled in.
+export function safeSharedWorkspace(ws) {
+  if (!ws || typeof ws !== 'object') return null;
+  return { ...ws, revoked: list(ws.revoked), quotaBytes: Number(ws.quotaBytes) || 0 };
+}
+
+// "3 fetched, 1 uploaded" for a sync report, or null; fields a report leaves out count as none.
+export function syncReportSummary(r) {
+  if (!r || typeof r !== 'object') return null;
+  const n = (k) => list(r[k]).length;
+  return [n('downloaded') && `${n('downloaded')} fetched`, n('uploaded') && `${n('uploaded')} uploaded`, n('removed') && `${n('removed')} removed`, n('conflicts') && `${n('conflicts')} need your attention`].filter(Boolean).join(', ') || 'Everything is up to date.';
+}
+
+// The shared project for a local project in the Teams view, or null; teams, projects and members may be missing.
+export function findSharedProject(view, project) {
+  for (const t of list(view?.teams)) for (const p of list(t?.projects)) {
+    if (p && (p.id === project?.sharedProjectId || p.link?.localProjectId === project?.id)) return { team: { ...t, members: list(t.members) }, sp: p };
+  }
+  return null;
+}

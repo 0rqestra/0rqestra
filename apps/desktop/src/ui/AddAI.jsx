@@ -483,12 +483,17 @@ export function AddAIPage({ projects = [], sharedProjects = [], nodes = [], chat
           <button className={`button${backLabel ? ' primary-button' : ''}`} onClick={onBack}>{backLabel || 'Back'}</button>
         </div>
       </div>
-      <section className="billing-card">
-        <label><input type="checkbox" checked={metered === true} disabled={metered === null}
-          onChange={async e => { setMetered(await billingApi(e.target.checked)); await onChanged?.(); }}/> Allow metered API usage</label>
-        <p>Metered API calls are billed per use by the provider.</p>
-        {connections.map(c => <div key={c.id}>{c.name} · {c.billing === 'api' ? 'Metered API' : 'Local'}</div>)}
-        {subs.filter(t => t.tone === 'is-ready').map(t => <div key={t.id}>{t.name || t.tool} · Included subscription</div>)}
+      {/* Paying per use is a choice: a switch with what it means, and each connected AI with how it is paid for. */}
+      <section className="billing-card billing-metered" aria-label="Metered API usage">
+        <div className="billing-metered-row">
+          <span className="billing-metered-text"><strong>Allow metered API usage</strong><small>Requests through your own API keys are billed per use by the AI company. Subscriptions are not affected.</small></span>
+          <button type="button" role="switch" aria-checked={metered === true} disabled={metered === null} aria-label="Allow metered API usage" className={`billing-switch${metered === true ? ' is-on' : ''}`}
+            onClick={async () => { setMetered(await billingApi(metered !== true)); await onChanged?.(); }}><i/></button>
+        </div>
+        {(connections.length > 0 || subs.some(t => t.tone === 'is-ready')) && <ul className="billing-metered-list">
+          {connections.map(c => <li key={c.id}><span>{c.name}</span><span className={`ai-pill ${c.billing === 'api' && metered !== true ? 'is-off' : 'is-ready'}`}>{c.billing === 'api' ? (metered === true ? 'Metered API' : 'Metered API · Off') : 'Local'}</span></li>)}
+          {subs.filter(t => t.tone === 'is-ready').map(t => <li key={t.id}><span>{t.name || t.tool}</span><span className="ai-pill is-ready">Included subscription</span></li>)}
+        </ul>}
       </section>
       {!commercial && <section className="billing-card" aria-label="How Orqestra chooses a model">
         <div className="billing-card-head"><h2>How Orqestra chooses a model</h2><span>For team work</span></div>

@@ -713,9 +713,20 @@ export class WorkspaceSync {
 
   // ---- one cycle ----
 
+  private queue: Promise<unknown> = Promise.resolve();
+
   // settleMs: 0 for a cycle a person asked for (everything is sent now); automatic cycles leave files
   // written in the last second for the next one.
-  async sync(opts: { push?: boolean; settleMs?: number } = {}): Promise<CycleReport> {
+  // Cycles never overlap: one asked for while another runs (an automatic cycle still retrying an
+  // unreachable server, say) starts when that one ends. Each cycle loads and saves the whole state, so two
+  // at once would each work from their own copy and the last to save would undo the other's progress.
+  sync(opts: { push?: boolean; settleMs?: number } = {}): Promise<CycleReport> {
+    const run = this.queue.then(() => this.cycle(opts));
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async cycle(opts: { push?: boolean; settleMs?: number }): Promise<CycleReport> {
     const settle = opts.settleMs ?? this.o.settleMs ?? 1000;
     const report: CycleReport = { downloaded: [], uploaded: [], removed: [], renamed: [], conflicts: [], refused: [], resynced: false, version: null };
     fs.mkdirSync(this.filesDir, { recursive: true });

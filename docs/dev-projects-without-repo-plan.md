@@ -33,7 +33,7 @@ The migration contains no tables or functions, so the API cannot see it and the 
 does not show it. Two checks do:
 
 1. **Fingerprint** (`supabase/tests/schema-fingerprint.sql`, section E of
-   [live-server-handover.md](live-server-handover.md)). Locally, a Dev-shaped database without this
+   [live-server-handover.md](https://github.com/SEASTICK/0rqestra-ops/blob/main/docs/live-server-handover.md)). Locally, a Dev-shaped database without this
    migration differs from one with it in exactly two rows:
    - `constraint | shared_projects.shared_projects_repo_both` is missing;
    - `table | shared_projects` has a different hash, because `repo_owner` and `repo_name` are NOT NULL.

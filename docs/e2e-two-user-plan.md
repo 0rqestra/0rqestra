@@ -50,6 +50,15 @@ never pass through the chat. No AI calls in this track. Also checks separation: 
 Sync server and is refused by the commercial Live Sync server and the commercial backend. Setup:
 [e2e-dev-setup.md](e2e-dev-setup.md).
 
+**Areas and Share (phases `areas` and `share`, added 2026-12-21; written, not yet run).** After the `scenario` phase, A (the owner) lets
+the app suggest areas from two folders (rules only, no model), approves them, uses "Focus here" and asks for help in one area; B sees
+the areas and the "Needs help" mark without acting. Then A shares the area with a note, a file with a space in its name and a
+secret-looking `.env`; B sees "What changed" without acting, brings the files into the folder (a file B changed too is a conflict and
+keeps B's version by default), pauses incoming, and A's next Share waits until B presses Catch up. Notes: "Focus here" is local to A's
+computer (it only changes what A's Manager is told), so B cannot see a dot from it; what B sees is the "Needs help" mark. A "working"
+dot needs a run or a claim with paths, which needs an AI run or a checklist item with files, and neither exists in this track. The
+steps are written from the app's source, not recorded from a run: the first run on the runner may need selector fixes.
+
 ## Track C: the AI engine on a real, larger project (Philip and Edwin, Dev)
 
 The only part that needs people, because the Dev engine uses their own Claude Code and Codex subscriptions.

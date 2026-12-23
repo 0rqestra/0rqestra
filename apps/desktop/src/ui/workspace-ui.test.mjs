@@ -83,3 +83,34 @@ describe('workspace selector (phase 6)', () => {
     expect(workspaceProviders().map((p) => p.id)).toEqual(['new', 'folder', 'github', 'remote', 'cloud', 'network']);
   });
 });
+
+describe('partial answers never crash the workspace settings', () => {
+  it('fills in a Workspace view without direct or locations', async () => {
+    const { safeLocationsView, directSummary } = await import('./workspace-ui.mjs');
+    expect(safeLocationsView(null)).toBeNull();
+    const v = safeLocationsView({ projectId: 'p' });
+    expect(v.locations).toEqual([]);
+    expect(v.direct.fallbackReason).toBeNull();
+    expect(directSummary(v)).toBe('Work directly uses the project folder inside Orqestra.');
+    expect(safeLocationsView({ locations: [null, { id: 'a', label: 'A' }, 'x'] }).locations).toEqual([{ id: 'a', label: 'A' }]);
+  });
+  it('fills in a shared workspace without revoked members or quota', async () => {
+    const { safeSharedWorkspace } = await import('./workspace-ui.mjs');
+    expect(safeSharedWorkspace(undefined)).toBeNull();
+    expect(safeSharedWorkspace({ kind: 'managed', status: 'ready' })).toMatchObject({ revoked: [], quotaBytes: 0 });
+  });
+  it('summarizes a sync report with fields left out', async () => {
+    const { syncReportSummary } = await import('./workspace-ui.mjs');
+    expect(syncReportSummary(null)).toBeNull();
+    expect(syncReportSummary({})).toBe('Everything is up to date.');
+    expect(syncReportSummary({ downloaded: ['a', 'b'], conflicts: [{}] })).toBe('2 fetched, 1 need your attention');
+  });
+  it('finds the shared project when teams, projects or members are missing', async () => {
+    const { findSharedProject } = await import('./workspace-ui.mjs');
+    expect(findSharedProject({}, { id: 'p' })).toBeNull();
+    expect(findSharedProject({ teams: [{ projects: null }, null] }, { id: 'p' })).toBeNull();
+    const found = findSharedProject({ teams: [{ id: 't', projects: [{ id: 's', link: { localProjectId: 'p' } }] }] }, { id: 'p' });
+    expect(found.sp.id).toBe('s');
+    expect(found.team.members).toEqual([]);
+  });
+});

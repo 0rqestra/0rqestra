@@ -12,3 +12,14 @@ export function placeMenu(button, menu, view) {
   const top = up ? Math.max(m, button.top - 4 - height) : Math.min(button.bottom + 4, view.height - m - height);
   return { left: Math.round(left), top: Math.round(top), width: Math.round(width), maxHeight: Math.round(maxHeight) };
 }
+
+// A right-click opens the menu at the pointer: a point treated as a button whose right edge is one menu width
+// further on, so placeMenu puts the menu's left edge at the pointer (and still keeps it inside the window).
+export function pointerAnchor(x, y, width) {
+  return { left: x, right: x + width, top: y, bottom: y };
+}
+
+// Local folder, computer access, GitHub checkout and direct Canvas download run in the installed desktop app.
+export function showLocalProjectActions(web = false) {
+  return !web;
+}

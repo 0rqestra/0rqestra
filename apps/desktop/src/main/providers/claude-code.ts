@@ -5,7 +5,7 @@ import { MATH_FORMAT } from "./math-format";
 import { claudeUsage } from "./usage";
 import os from "node:os";
 import path from "node:path";
-import { buildPrompt } from "./history";
+import { buildPromptParts } from "./history";
 import { findBinary, killTree, MODEL_NAME, onJsonLines, providerEnv, runShort, spawnTool, type ToolBinary } from "./process";
 import { toolEnvironment } from "./tool-env";
 import { withTextFiles, type Attachment } from "../attachments";
@@ -82,7 +82,7 @@ export const WORK_DENIED_COMMANDS = [
 // The Claude in Chrome extension's tools (Claude Code's --chrome): the only MCP tools allowed, and only when asked.
 export const CHROME_TOOLS = "mcp__claude-in-chrome";
 
-// stableFile: a team request's fixed part (ChatRequest.stable), added to Claude Code's system prompt. Claude Code caches
+// stableFile: a request's fixed part (a team request's ChatRequest.stable, a chat reply's rules), added to Claude Code's system prompt. Claude Code caches
 // its system prompt, so requests with the same fixed part reuse it; without the per-machine sections (cwd, memory path)
 // that system prompt is identical from one request to the next (claude --help: --exclude-dynamic-system-prompt-sections).
 // session (step 2): Claude Code's own conversation (claude -p --session-id <uuid>, then --resume <uuid>; Claude Code
@@ -257,7 +257,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     return file;
   }
 
-  // A team request's fixed part, in a file named by its content (the same text is written once and reused).
+  // A request's fixed part, in a file named by its content (the same text is written once and reused).
   private stableFile(text: string): string {
     const dir = path.join(this.options.settingsDir ?? path.join(os.tmpdir(), "orqestra"), "stable-prompts");
     fs.mkdirSync(dir, { recursive: true });
@@ -357,8 +357,12 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
       return;
     }
 
+    // A chat reply's fixed rules go in Claude Code's system prompt, which it caches, so a conversation does not send
+    // them again with every message (buildPromptParts). A team request brings its own fixed part (request.stable).
+    const chat = !request.workFolder && !request.raw ? buildPromptParts(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? [], request.manager, Boolean(request.coordinatorOnly), request) : null;
+    const stable = chat ? chat.stable : request.raw && request.stable && !request.workFolder ? request.stable : "";
     const child = spawnTool({
-      bin, prefixArgs: this.options.prefixArgs, args: claudeArgs(this.settingsFile(), request.model, Boolean(request.workFolder), Boolean(request.workFolder && request.workCommands), Boolean(request.workFolder && request.workBrowser), request.raw && request.stable && !request.workFolder ? this.stableFile(request.stable) : null, request.raw && !request.workFolder && request.session && UUID.test(request.session.id) ? request.session : null), cwd: request.workFolder ?? request.cwd, env: request.workFolder && request.workCommands ? withoutGithubSignIn(this.env()) : this.env(),
+      bin, prefixArgs: this.options.prefixArgs, args: claudeArgs(this.settingsFile(), request.model, Boolean(request.workFolder), Boolean(request.workFolder && request.workCommands), Boolean(request.workFolder && request.workBrowser), stable ? this.stableFile(stable) : null, request.raw && !request.workFolder && request.session && UUID.test(request.session.id) ? request.session : null), cwd: request.workFolder ?? request.cwd, env: request.workFolder && request.workCommands ? withoutGithubSignIn(this.env()) : this.env(),
     });
     let finished = false;
     let sawDelta = false;
@@ -480,7 +484,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
       }
     });
 
-    const prompt = request.workFolder ? workPrompt(request.history, request.text, request.memory ?? [], Boolean(request.workCommands), true, Boolean(request.workBrowser)) : request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? [], request.manager, Boolean(request.coordinatorOnly), request);
+    const prompt = request.workFolder ? workPrompt(request.history, request.text, request.memory ?? [], Boolean(request.workCommands), true, Boolean(request.workBrowser)) : request.raw ? request.text : chat ? chat.text : "";
     child.stdin?.on("error", () => {});
     child.stdin?.write(`${JSON.stringify({ type: "user", message: { role: "user", content: claudeContent(prompt, request.attachments ?? []) } })}\n`);
   }
