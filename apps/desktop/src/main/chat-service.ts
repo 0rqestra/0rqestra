@@ -392,7 +392,7 @@ export class ChatService {
     // talks, whatever tool and model the person chose for it. Busy or unavailable agents do not change that.
     if (isConnectionId(payload.provider) && !sharedLimits.allowMetered &&
       (this.adapters.connections?.billing?.(payload.provider) === "api" || this.statusCache?.value.some(s => s.provider === payload.provider && s.billing === "api"))) {
-      return this.block(payload, emit, "Metered API is off. Enable it under AI & Billing to use this connection.");
+      return this.block(payload, emit, "Metered API is off. Turn it on in AI accounts to use this connection.");
     }
     const strict = !payload.agent && isTeamConfigured(payload.team, payload.teamConfigured === true);
     const ready = statuses().filter((s) => s.installed && s.subscription).map((s) => s.provider).filter(isProviderId).filter((p) => !strict || canCoordinateOnly(p));

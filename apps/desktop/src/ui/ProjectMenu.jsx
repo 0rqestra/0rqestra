@@ -49,7 +49,7 @@ export function ProjectMenu({ project, link, Icon, onAction, web = false }) {
           <button type="button" role="menuitem" onClick={pick('add-repo')}><Icon name="code" size={14}/> Connect GitHub…</button>
           <button type="button" role="menuitem" onClick={pick('canvas')}><Icon name="download" size={14}/> Add from Canvas…</button>
           </>}
-          <button type="button" role="menuitem" onClick={pick('memory')}><Icon name="spark" size={14}/> Memory{project.memory?.length ? ` (${project.memory.length})` : ''}</button>
+          <button type="button" role="menuitem" onClick={pick('memory')}><Icon name="spark" size={14}/> Project memory{project.memory?.length ? ` (${project.memory.length})` : ''}</button>
           <button type="button" role="menuitem" onClick={pick('share')}><Icon name="user" size={14}/> Add a teammate…</button>
           {link?.project?.workspace?.kind === 'managed' && <button type="button" role="menuitem" onClick={pick('live')}><Icon name="spark" size={14}/> Live view…</button>}
           <div className="project-menu-line" role="separator"/>

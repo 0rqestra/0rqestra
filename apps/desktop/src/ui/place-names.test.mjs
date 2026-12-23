@@ -1,0 +1,27 @@
+import { describe, expect, it } from 'vitest';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+
+// Text that sends people somewhere must use a name they can find: the page is called "AI accounts", and Settings has
+// "Usage". Old names ("AI & Billing", "Alerts & Billing") may stay in code comments, never in what is shown.
+const root = new URL('..', import.meta.url).pathname;
+function files(dir) {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return name === 'node_modules' ? [] : files(path);
+    return /\.(jsx|mjs|ts)$/.test(name) && !/\.test\./.test(name) ? [path] : [];
+  });
+}
+
+describe('names of places in the app', () => {
+  it('never sends people to a page by a name it no longer has', () => {
+    const found = [];
+    for (const path of [...files(join(root, 'ui')), ...files(join(root, 'main'))]) {
+      readFileSync(path, 'utf8').split('\n').forEach((line, i) => {
+        const code = line.replace(/^\s*(\/\/|\*|\/\*).*$/, '').replace(/\{\/\*.*?\*\/\}/g, '');
+        if (/AI & Billing|Alerts & Billing/.test(code)) found.push(`${path.slice(root.length)}:${i + 1}`);
+      });
+    }
+    expect(found).toEqual([]);
+  });
+});
