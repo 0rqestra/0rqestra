@@ -39,6 +39,8 @@ export interface HostingView {
   lastError: string | null;
   log: string[];
   url: string | null;
+  // It is seen in a window of the app and nowhere else: `url` is null, and there is nothing to share or to copy.
+  inApp: boolean;
   access: HostingAccess | null;
   // True for the person who made the project's hosting; others in a shared project only look.
   owned: boolean;
@@ -70,12 +72,20 @@ function friendly(error: unknown): Error {
     [/hosting_secret_bad_value/, "A secret needs a value, up to 8 KB."],
     [/hosting_secret_too_many/, "A project can have 50 secrets. Remove one first."],
     [/not_signed_in|JWT|401/, "Sign in to use hosting."],
+    [/hosting_in_app/, "Hosted projects are seen inside Orqestra only, by the project's members. There is no link to share."],
   ];
   return new Error(pairs.find(([re]) => re.test(m))?.[1] ?? "Hosting could not do that. Try again in a moment.");
 }
 
+export interface HostingOptions {
+  openExternal: (url: string) => Promise<void> | void;
+  // Shows a project in a window of the app (hosted-windows.ts). With it, a hosted project has no address on the internet.
+  show?: (owner: string, project: string, name: string) => Promise<void>;
+  random?: (n: number) => Buffer;
+}
+
 export class Hosting {
-  constructor(private readonly backend: HostingBackend, private readonly o: { openExternal: (url: string) => Promise<void> | void; random?: (n: number) => Buffer } ) {}
+  constructor(private readonly backend: HostingBackend, private readonly o: HostingOptions) {}
 
   available(): boolean {
     return this.backend.userId() !== null;
@@ -124,7 +134,8 @@ export class Hosting {
       lastError: text(s.lastError, 300) || null,
       // eslint-disable-next-line no-control-regex
       log: (Array.isArray(s.log) ? s.log : []).slice(-100).map((l) => text(l, 400).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "")),
-      url: typeof row?.url === "string" && ADDRESS.test(row.url) ? row.url : null,
+      url: !this.o.show && typeof row?.url === "string" && ADDRESS.test(row.url) ? row.url : null,
+      inApp: Boolean(this.o.show),
       access: a === "private" || a === "shared" || a === "public" ? a : null,
       owned: owner === me,
       ownerId: owner,
@@ -163,6 +174,7 @@ export class Hosting {
   async setAccess(projectId: unknown, access: unknown, sharedProject?: unknown): Promise<number> {
     const project = this.project(projectId);
     if (access !== "private" && access !== "shared" && access !== "public") throw new Error("That is not a way to share a project.");
+    if (this.o.show && access === "public") throw friendly(new Error("hosting_in_app"));
     if (access === "shared" ? typeof sharedProject !== "string" || !UUID.test(sharedProject) : sharedProject != null) throw new Error("Choose the shared project to open it for.");
     try {
       const epoch = await this.backend.rpc("hosting_set_access", { p_project: project, p_access: access, p_shared: access === "shared" ? sharedProject : null });
@@ -175,6 +187,7 @@ export class Hosting {
   // A link anyone can open until it runs out or is revoked. The secret is made here and shown once; the database keeps only its hash.
   async link(projectId: unknown, minutes: unknown): Promise<{ url: string; minutes: number }> {
     const project = this.project(projectId);
+    if (this.o.show) throw friendly(new Error("hosting_in_app"));
     if (typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < 5 || minutes > 43_200) throw friendly(new Error("hosting_bad_ttl"));
     const view = await this.view(project);
     if (!view.owned) throw new Error("Only the owner of the project can make a link.");
@@ -192,9 +205,12 @@ export class Hosting {
   // Opens the project in the person's browser, as the person: through the hosting-open function, which asks the database whether this
   // person may open it (the owner, a member of the project it is shared with, or anyone if it is public). Only the owner has a fallback,
   // a link that lasts five minutes, for when that function is not switched on.
-  async open(projectId: unknown): Promise<void> {
+  // Where projects are seen inside the app, it opens in a window here instead (`name` is what the window is called), and the hosting worker asks the same question.
+  async open(projectId: unknown, name?: unknown): Promise<void> {
     const project = this.project(projectId);
     const view = await this.view(project);
+    // eslint-disable-next-line no-control-regex
+    if (this.o.show) return this.o.show(view.ownerId, project, text(name, 120).replace(/[\u0000-\u001f\u007f]/g, "").trim() || "Hosted project");
     let url: string | null;
     try {
       const r = (await this.backend.open(view.ownerId, project)) as { url?: unknown } | null;

@@ -55,6 +55,24 @@ describe('hosted project controls', () => {
   });
 });
 
+describe('a hosted project that is only seen inside the app', () => {
+  const inApp = (extra = {}) => status('running', { version: 1, versions: [1], inApp: true, ...extra });
+
+  it('is opened here, with no address, no link and nothing to share, by the owner and by every member', () => {
+    expect(on(hostControls(inApp()))).toEqual(['deploy', 'open', 'restart', 'stop']);
+    // A worker that has not been told yet still reports an address: it is not offered.
+    expect(on(hostControls(inApp({ url: URL })))).toEqual(['deploy', 'open', 'restart', 'stop']);
+    expect(hostAddress(inApp({ url: URL }), URL)).toBeNull();
+    expect(on(hostControls(inApp({ owned: false, access: 'shared' }), { canEdit: false }))).toEqual(['open']);
+  });
+
+  it('cannot be opened before it runs', () => {
+    for (const s of ['not_deployed', 'queued', 'building', 'starting', 'stopped', 'failed']) expect(hostControls(status(s, { versions: [1], inApp: true })).open).toBe(false);
+    expect(hostControls(status('updating', { version: 1, versions: [1], inApp: true })).open).toBe(true);
+    expect(hostControls(inApp(), { where: 'local' }).open).toBe(false);
+  });
+});
+
 describe('which of a project’s products can be hosted', () => {
   const S = '30000000-0000-4000-8000-000000000002';
   const node = { sharedProjectId: S, key: '0123456789abcdef', artifactId: 'a', hosting: null, remoteOnly: false };

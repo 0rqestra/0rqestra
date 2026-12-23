@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  hostedPageMayLoad,
+  hostedPermission,
   isDevToolsShortcut,
   previewPermission,
   microphonePermission,
@@ -199,5 +201,32 @@ describe("microphonePermission", () => {
       expect(microphonePermission(p, { isMainFrame: true, requestingUrl: renderer, mediaTypes: ["audio"] }, isRenderer)).toBe(false);
     }
     expect(microphonePermission("media", undefined, isRenderer)).toBe(false);
+  });
+});
+
+describe("a hosted project's page", () => {
+  const own = "http://127.0.0.1:23456";
+  const may = (url: string, main = false) => hostedPageMayLoad(url, own, main);
+
+  it("reaches itself, and https addresses on the internet as any page does", () => {
+    for (const url of [`${own}/`, `${own}/play?room=1`, "ws://127.0.0.1:23456/live", "https://cdn.example.com/x.js", "wss://api.example.com/", "data:image/png;base64,AA", "blob:http://127.0.0.1:23456/x", "about:blank"]) expect(may(url), url).toBe(true);
+  });
+
+  it("does not reach this computer, the network it is on, or a file", () => {
+    for (const url of ["http://127.0.0.1:3000/", "ws://127.0.0.1:3000/", "https://127.0.0.1/", "http://localhost:23456/", "https://localhost/", "https://192.168.1.1/", "https://[::1]/", "https://0x7f.1/", "https://2130706433/", "https://router/", "https://nas.local/", "https://printer.lan/", "https://db.internal/", "https://me.home.arpa/", "https://localhost./", "http://example.com/", "ftp://example.com/", "file:///etc/passwd", "orqestra-preview://x/", "https://203.0.113.7/", "nonsense"]) expect(may(url), url).toBe(false);
+  });
+
+  it("stays on its own address: the window itself goes nowhere else", () => {
+    expect(may(`${own}/next`, true)).toBe(true);
+    for (const url of ["https://example.com/", "about:blank", "data:text/html,x", "http://127.0.0.1:3000/", "http://127.0.0.1:23456.example.com/"]) expect(may(url, true), url).toBe(false);
+  });
+
+  it("may be played in: the mouse, the whole screen and copying a text, for itself only", () => {
+    for (const p of ["pointerLock", "fullscreen", "clipboard-sanitized-write"]) {
+      expect(hostedPermission(p, `${own}/play`, own)).toBe(true);
+      expect(hostedPermission(p, "https://ads.example.com/", own)).toBe(false);
+      expect(hostedPermission(p, undefined, own)).toBe(false);
+    }
+    for (const p of ["media", "geolocation", "notifications", "clipboard-read", "openExternal", "usb", "local-network-access"]) expect(hostedPermission(p, `${own}/`, own), p).toBe(false);
   });
 });

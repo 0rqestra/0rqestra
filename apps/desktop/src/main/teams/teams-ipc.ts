@@ -59,6 +59,8 @@ export interface TeamsWiring {
   orchestration: SharedOrchestration;
   // The live view of shared projects (main/live).
   live: LiveService;
+  // The Live Event Server's address, or null without one.
+  liveUrl: string | null;
   // The Supabase project this app uses, or null when none is set up (or it was refused).
   backend: () => { url: string; publishableKey: string } | null;
   // Team run events from main/team, for work briefs (phase 3) and releasing reservations (phase 5).
@@ -1126,6 +1128,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     service,
     orchestration,
     live: liveView,
+    liveUrl,
     onChatEvent: (localProjectId, requestId, event) => workPublisher.onChatEvent(localProjectId, requestId, event),
     backend: () => {
       const c = config();

@@ -135,3 +135,21 @@ export function microphonePermission(permission: string, details: MediaPermissio
   const types = details.mediaTypes ?? (details.mediaType === undefined ? [] : [details.mediaType]);
   return types.length > 0 && types.every((type) => type === "audio");
 }
+
+// A hosted project's own window (hosting/hosted-windows.ts). The page is code from the project, so it gets what a page on https has on the internet
+// (itself and other https addresses) but not this computer, the network it is on, or files. Its main frame stays on the project's address.
+const LOCAL_NAME = /(?:^|\.)(?:localhost|local|localdomain|internal|intranet|lan|home|corp|private|home\.arpa)$/;
+export function hostedPageMayLoad(url: string, origin: string, mainFrame: boolean): boolean {
+  if (!URL.canParse(url)) return false;
+  const { protocol, host, hostname } = new URL(url);
+  if (host === new URL(origin).host && (protocol === "http:" || (protocol === "ws:" && !mainFrame))) return true;
+  if (mainFrame) return false;
+  if (protocol === "data:" || protocol === "blob:" || protocol === "about:") return true;
+  // Only names: a number is an address on this computer or its network as easily as one on the internet.
+  const name = hostname.replace(/\.$/, "");
+  return (protocol === "https:" || protocol === "wss:") && /\.[a-z][a-z0-9-]*$/.test(name) && !LOCAL_NAME.test(name);
+}
+// What a game or an app needs after a click in it; everything else is refused.
+export function hostedPermission(permission: string, requestingUrl: string | undefined, origin: string): boolean {
+  return ["pointerLock", "fullscreen", "clipboard-sanitized-write"].includes(permission) && requestingUrl !== undefined && hostedPageMayLoad(requestingUrl, origin, true);
+}
