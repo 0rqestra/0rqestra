@@ -306,7 +306,7 @@ export function TeamRunCard({ run, nameOf, onStop, onPause, onGithubApprove, onO
           {onUndo && !running && !run.undone ? <button type="button" className="shell-button" title="Put the files back as they were before this run" onClick={onUndo}>Undo</button> : null}
           {onReview && !running && changes?.pending > 0 ? <button type="button" className="shell-button" onClick={onReview}>Review changes</button> : null}
           {onPreview ? <button type="button" className="shell-button" onClick={onPreview}>Open preview</button> : null}
-          {!onPreview && (run.files.length > 0 || run.tasks.some((t) => t.files.length)) ? <button type="button" className="shell-button" onClick={onOpenFolder}>Open folder</button> : null}
+          {!onPreview && onOpenFolder && (run.files.length > 0 || run.tasks.some((t) => t.files.length)) ? <button type="button" className="shell-button" onClick={onOpenFolder}>Open folder</button> : null}
         </span>
       </div>
       <details className="chat-work-disclosure">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { placeMenu } from './menu-placement.mjs';
+import { placeMenu, showLocalProjectActions } from './menu-placement.mjs';
 
 const rect = (left, top, w = 24, h = 24) => ({ left, top, right: left + w, bottom: top + h });
 
@@ -19,5 +19,10 @@ describe('the project menu stays inside the window', () => {
     const p = placeMenu(rect(300, 100), { width: 248, height: 300 }, { width: 360, height: 640 });
     expect(p.left).toBeGreaterThanOrEqual(8);
     expect(p.left + p.width).toBeLessThanOrEqual(352);
+  });
+  it('hides local folder, checkout and Canvas actions in the web app', () => {
+    expect(showLocalProjectActions(false)).toBe(true);
+    expect(showLocalProjectActions()).toBe(true);
+    expect(showLocalProjectActions(true)).toBe(false);
   });
 });
