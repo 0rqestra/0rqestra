@@ -31,6 +31,10 @@ Workern håller inga AI-nycklar. AI-anropen går via gatewayen, med en token per
 | `orqestra-health.sh`, `.service`, `.timer` | Hälsokontroll var femte minut. Skriver till journalen och kan larma via en webhook. Stoppar workern vid full disk |
 | `preview-cloudflare.sh` | På servern: Caddy på 443 med Cloudflares origin-certifikat för förhandsvisningarna, och 443 öppen bara för Cloudflares adresser |
 | `verify-costs.sql` | Efter riktiga körningar: skrivskyddade kontroller av att rätt person debiterades, en gång, inom budget |
+| `orqestra-worker-dev.service`, `worker-dev.env.example` | Dev-hosting-workern på samma maskin, med egen release, egna inställningar (`/etc/orqestra/worker-dev.env`), eget id, egna portar och ett eget Supabase-projekt. Startas inte förrän kontrollerna har passerat (`docs/hosting-dev-worker-registrering.md`) |
+| `install-dev-release.sh` | På servern: lägger en kontrollsummeverifierad `worker.cjs` med hosting-stöd i `/opt/orqestra-worker-dev/releases/<version>/` och pekar Dev:s egen `current` på den. Rör aldrig Commercials `/opt/orqestra-worker`, och startar, stoppar eller laddar om ingenting |
+| `setup-dev-worker.sh` | På servern, en gång: skapar `/etc/orqestra/worker-dev.env` med ett lösenord som genereras där och aldrig lämnar maskinen, lägger enheten på plats utan att starta den och skriver bara ut lösenordets bcrypt-hash. Ändrar inte rättigheterna på `/etc/orqestra` |
+| `verify-hosting.sh` | På servern: kontrollerar Dev-hostingen och att Dev och Commercial hålls isär (id, projekt, portar, release, brandväggsregler, körnätverk). Skrivskyddad |
 | `Caddyfile.example` | Förhandsvisningar på egna origins (`<token>.orqestra-sites.se`) med wildcard-certifikat. Inte provad mot en riktig domän |
 
 ## Steg

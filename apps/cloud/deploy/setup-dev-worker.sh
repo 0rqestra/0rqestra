@@ -56,7 +56,8 @@ if [ "$create" -eq 1 ]; then
     while [ $(( ${#part} % 4 )) -ne 0 ]; do part="$part="; done
     printf '%s' "$part" | base64 -d 2>/dev/null | grep -q '"role" *: *"anon"' || die "that key is not an anon key: never put a service key on this machine"
   fi
-  install -d -m 755 -o root -g root "$ETC" 2>/dev/null || install -d -m 755 "$ETC"
+  # /etc/orqestra is root-only (0700) on the machine. An existing folder is NEVER changed (no chmod, no chown); a missing one is made 0700.
+  [ -d "$ETC" ] || install -d -m 700 "$ETC"
   tmp=$(mktemp "$ETC/.worker-dev.env.XXXXXX")
   trap 'rm -f "$tmp"' EXIT
   password=$(random_token 43)

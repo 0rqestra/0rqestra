@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 # Checks hosting on a cloud worker machine: that the gateway can be reached only through the reverse proxy, that no project is reachable
 # or reachable-from except as designed, and that every hosted project's container is locked down the way the code says it is.
-# Run as root on the droplet, with a project hosted (without one, only the machine's settings and proxy are checked):
+# Run as root on the droplet, with a project hosted (without one, only the machine's settings and proxy are checked). It checks the DEV hosting worker
+# (/etc/orqestra/worker-dev.env), and that it and the Commercial worker on the same machine stay apart; it only reads the Commercial worker's settings, for ids and port numbers:
 #   bash verify-hosting.sh
 # It reads the worker's settings and asks docker about the running containers; the only thing it starts is one throwaway probe, which it
 # removes. It prints no secret (a setting is only measured, never shown) and exits non-zero when anything is wrong.
 set -u
-ENV_FILE=${ORQ_WORKER_ENV:-/etc/orqestra/worker.env}
+ETC=${ORQ_ETC:-/etc/orqestra}
+ENV_FILE=${ORQ_WORKER_ENV:-$ETC/worker-dev.env}
+COMM_ENV=${ORQ_COMMERCIAL_ENV:-$ETC/worker.env}
+OWNER=${ORQ_EXPECT_OWNER:-root}
+DEV_BASE=${ORQ_DEV_WORKER_BASE:-/opt/orqestra-worker-dev}
+COMM_BASE=${ORQ_COMMERCIAL_BASE:-/opt/orqestra-worker}
 CADDYFILE=${ORQ_HOSTING_CADDYFILE:-/etc/caddy/Caddyfile}
 IMAGE=${ORQ_VERIFY_IMAGE:-node:22-bookworm}
 fails=0
@@ -16,9 +22,10 @@ note() { printf 'NOTE  %s\n' "$1"; }
 check() { if eval "$2" >/dev/null 2>&1; then pass "$1"; else fail "$1"; fi; }
 # The value of a setting, for measuring; never printed.
 setting() { grep -E "^$1=" "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2-; }
+csetting() { grep -E "^$1=" "$COMM_ENV" 2>/dev/null | tail -1 | cut -d= -f2-; }
 inspect() { docker inspect --format "$2" "$1" 2>/dev/null; }
 
-[ "$(id -u)" = 0 ] || { echo "Run as root."; exit 2; }
+[ "${ORQ_SETUP_TEST:-}" = 1 ] || [ "$(id -u)" = 0 ] || { echo "Run as root."; exit 2; }
 
 echo "== The settings"
 check "hosting is switched on (ORQ_HOSTING=1)" '[ "$(setting ORQ_HOSTING)" = 1 ]'
@@ -32,6 +39,31 @@ case "$domain" in
 esac
 port=$(setting ORQ_HOSTING_GATEWAY_PORT); port=${port:-8830}
 runtime=$(setting ORQ_RUNTIME)
+
+echo "== The two workers stay apart"
+check "/etc/orqestra is root-only (no access for group or others)" '[ $(( 8#$(stat -c %a "$ETC") & 077 )) -eq 0 ]'
+check "the Dev settings file is root's and mode 600" '[ "$(stat -c "%U %a" "$ENV_FILE")" = "$OWNER 600" ]'
+dev_egress=$(setting ORQ_EGRESS_PORT); dev_mirror=$(setting ORQ_MIRROR_PORT)
+if [ -r "$COMM_ENV" ]; then
+  check "the Dev worker has an id of its own" '[ -n "$(setting ORQ_WORKER_ID)" ] && [ "$(setting ORQ_WORKER_ID)" != "$(csetting ORQ_WORKER_ID)" ]'
+  check "the Dev worker uses its own Supabase project and account, not the Commercial worker's" '[ -n "$(setting ORQ_SUPABASE_URL)" ] && [ "$(setting ORQ_SUPABASE_URL)" != "$(csetting ORQ_SUPABASE_URL)" ] && [ "$(setting ORQ_WORKER_EMAIL)" != "$(csetting ORQ_WORKER_EMAIL)" ]'
+  check "the Dev worker has a work folder of its own" '[ -n "$(setting ORQ_WORK_ROOT)" ] && [ "$(setting ORQ_WORK_ROOT)" != "$(csetting ORQ_WORK_ROOT)" ]'
+  comm_ports="$(csetting ORQ_EGRESS_PORT) $(csetting ORQ_MIRROR_PORT) $(csetting ORQ_PREVIEW_PORT) $(csetting ORQ_HOSTING_GATEWAY_PORT) 3128 3129 8080 8830"
+  clash=""
+  for p in "$dev_egress" "$dev_mirror" "$port"; do for c in $comm_ports; do [ "$p" = "$c" ] && clash="$clash $p"; done; done
+  [ -z "$clash" ] && pass "no Dev port (egress $dev_egress, mirror $dev_mirror, gateway $port) is one the Commercial worker uses" || fail "Dev and Commercial share a port:$clash"
+else
+  note "the Commercial worker's settings are not readable here: ids, project, folder and ports were not compared"
+fi
+dev_unit=$(systemctl cat orqestra-worker-dev 2>/dev/null | grep -E '^ExecStart=' | head -n 1)
+check "the Dev service runs a release of its own, not the Commercial worker's" 'case "$dev_unit" in *"$DEV_BASE/current/worker.cjs"*) true ;; *) false ;; esac'
+check "the Dev service reads the Dev settings file only" 'systemctl cat orqestra-worker-dev 2>/dev/null | grep -E "^EnvironmentFile=" | grep -qx "EnvironmentFile=$ENV_FILE"'
+dev_rel=$(readlink "$DEV_BASE/current" 2>/dev/null)
+check "a Dev release is installed, under the Dev folder" 'case "$dev_rel" in "$DEV_BASE"/releases/*) [ -f "$dev_rel/worker.cjs" ] ;; *) false ;; esac'
+check "the Dev release's file matches the checksum it was installed with" '[ "$(sha256sum "$dev_rel/worker.cjs" | cut -d" " -f1)" = "$(cat "$dev_rel/SHA256")" ]'
+check "the Dev release has hosting support" 'out=$(env -i PATH="$PATH" ORQ_MODE=hosting node "$dev_rel/worker.cjs" 2>&1); echo "$out" | grep -q "the hosting mode needs hosting switched on"'
+note "the Commercial worker's release is $(basename "$(readlink "$COMM_BASE/current" 2>/dev/null)" 2>/dev/null) (this script does not touch it)"
+note "the Dev service is $(systemctl is-active orqestra-worker-dev 2>/dev/null || true); it must not have been started before these checks passed"
 
 echo "== The gateway"
 listen=$(ss -ltnH 2>/dev/null | awk -v p=":$port" '$4 ~ p "$" { print $4 }')
@@ -90,13 +122,34 @@ else
   esac
 fi
 
-echo "== The firewall"
+echo "== The firewall (the two workers must not collide)"
 if command -v ufw >/dev/null 2>&1; then
-  check "port 443 is open" 'ufw status | grep -Eq "(^|[^0-9])443([^0-9]|$)"'
-  check "the gateway's port is not open from outside" '! ufw status | grep -Eq "(^|[^0-9])$port([^0-9]|$)"'
+  check "no Dev port is open to the internet in ufw" '! ufw status | grep -E "^($dev_egress|$dev_mirror|$port)(/tcp)? " | grep -q ALLOW'
+  check "443 is not open to everyone (the Commercial worker's previews are reachable through Cloudflare only)" '! ufw status | grep -qE "^443(/tcp)? +ALLOW( IN)? +Anywhere"'
 else
-  note "ufw is not installed: check the host firewall by hand (443 open, $port closed)"
+  note "ufw is not installed: check the host firewall by hand"
 fi
+# A rule that opens a Dev port on the machine's own INPUT chain must say which bridge it is for (-i); one without opens it to anyone who can reach the machine.
+leaks=$(iptables -S INPUT 2>/dev/null | grep -E -- "--dport ($dev_egress|$dev_mirror|$port)( |\$)" | grep -v -- ' -i ' || true)
+[ -z "$leaks" ] && pass "no INPUT rule opens a Dev port to the machine at large" || fail "an INPUT rule opens a Dev port without naming a bridge"
+# Each worker's run networks may reach that worker's own proxy and mirror, and nothing of the other's. Networks are found by the label the worker puts on them.
+ports_on() { iptables -S INPUT 2>/dev/null | awk -v b="$1" '$0 ~ (" -i " b " ") && /-j ACCEPT/ { for (i = 1; i <= NF; i++) if ($i == "--dport") print $(i + 1) }'; }
+check_owner() { # owner id, the ports that owner may open, the other worker's ports
+  local owner=$1 mine=$2 theirs=$3 net br p seen=0
+  for net in $(docker network ls -q --filter "label=dev.orqestra.owner=$owner" 2>/dev/null); do
+    br=$(docker network inspect --format '{{index .Options "com.docker.network.bridge.name"}}' "$net" 2>/dev/null)
+    [ -n "$br" ] || continue
+    seen=1
+    for p in $(ports_on "$br"); do
+      case " $theirs " in *" $p "*) fail "the network of $owner ($br) is allowed to reach the other worker's port $p"; return ;; esac
+      case " $mine " in *" $p "*) ;; *) fail "the network of $owner ($br) is allowed to reach port $p, which is not its own worker's"; return ;; esac
+    done
+  done
+  [ "$seen" = 1 ] && pass "the run networks of $owner reach only their own worker's ports" || note "no run network of $owner exists now: run this again during a build"
+}
+check_owner "$(setting ORQ_WORKER_ID)" "$dev_egress $dev_mirror" "$(csetting ORQ_EGRESS_PORT) $(csetting ORQ_MIRROR_PORT)"
+[ -z "$(csetting ORQ_WORKER_ID)" ] || check_owner "$(csetting ORQ_WORKER_ID)" "$(csetting ORQ_EGRESS_PORT) $(csetting ORQ_MIRROR_PORT)" "$dev_egress $dev_mirror"
+note "TLS for an sslip.io name needs Let's Encrypt to reach port 443 (or 80) from anywhere. The line above (443 Cloudflare-only) is what keeps the Commercial worker's previews closed to everyone else, and verify-server.sh enforces it, so this script does NOT open 443: an address certificate for hosted projects is a decision for the machine's owner, not a setting."
 
 echo
 if [ "$fails" -eq 0 ]; then echo "All checks passed."; else echo "$fails check(s) failed."; exit 1; fi

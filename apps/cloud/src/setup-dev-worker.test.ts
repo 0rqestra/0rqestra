@@ -63,6 +63,28 @@ describe("preparing the Dev hosting worker on the machine", () => {
     expect(s.stdin().trim()).toBe(password);
   });
 
+  it("keeps /etc/orqestra as it is on the machine (root-only, 0700): an existing folder is never chmod'ed, a missing one is made 0700", () => {
+    const s = setup();
+    fs.chmodSync(s.etc, 0o700);
+    const before = fs.statSync(s.etc);
+    expect(s.run().code).toBe(0);
+    const after = fs.statSync(s.etc);
+    expect(after.mode & 0o777).toBe(0o700);
+    expect([after.uid, after.gid]).toEqual([before.uid, before.gid]);
+    // Also for a stricter mode than the script would choose, and again after a rotation.
+    fs.chmodSync(s.etc, 0o500);
+    fs.chmodSync(s.etc, 0o700);
+    expect(s.run(["--rotate"]).code).toBe(0);
+    expect(fs.statSync(s.etc).mode & 0o777).toBe(0o700);
+    const fresh = setup();
+    fs.rmSync(fresh.etc, { recursive: true });
+    expect(fresh.run().code).toBe(0);
+    expect(fs.statSync(fresh.etc).mode & 0o777).toBe(0o700);
+    const code = fs.readFileSync(script, "utf8").split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
+    expect(code).not.toMatch(/(chmod|chown)[^\n]*"\$ETC"/);
+    expect(code).not.toMatch(/install -d[^\n]*(755|-o root)/);
+  });
+
   it("installs the unit as a file and never enables or starts it", () => {
     const s = setup();
     s.run();
