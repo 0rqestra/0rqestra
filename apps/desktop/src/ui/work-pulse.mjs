@@ -69,6 +69,10 @@ export function applyMotion(setting, root, storage, prefersReduced = false) {
   try { storage?.setItem(MOTION_KEY, value); } catch { /* The setting still applies for this session. */ }
   return value;
 }
+// Whether decoration moves: menus, dialogs and new messages easing in. Off stops it; "Always on" is for the work
+// animations only, so decoration follows the system then too. CSS animations stop by themselves (app.css); this is
+// for the ones started from code (Element.animate), which no style rule reaches.
+export const decorationMoves = (setting, prefersReduced) => setting !== 'off' && !prefersReduced;
 // Whether the work animations (ring and pulses) move. "Always on" is for them only: they show shared work, they
 // are not decoration.
 export function workAnimated(setting, prefersReduced) {

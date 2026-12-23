@@ -85,6 +85,14 @@
 .help-keys dd{margin:0;color:var(--shell-muted)}
 kbd{font:inherit;font-size:11px;padding:1px 6px;border-radius:5px;border:1px solid var(--shell-line);background:var(--shell-bg)}
 @keyframes shell-fade{from{opacity:0}}
+/* One way in for every menu, dialog and backdrop, as the profile menu and Settings already had: menus that open
+   downwards drop from their button (shell-drop), the others rise (shell-pop), dialogs take 0.18 s and backdrops fade.
+   Motion off or reduced motion stops them all (app.css). */
+@keyframes shell-drop{from{opacity:0;transform:translateY(-4px) scale(.98)}}
+.chats-menu-list,.fr-menu-list{animation:shell-drop .16s ease-out;transform-origin:top right}
+.open-as-menu,.share-items{animation:shell-drop .16s ease-out;transform-origin:top left}
+.fr-dialog,.apply-dialog,.workspace-search[open]{animation:shell-pop .18s ease-out}
+.modal-scrim,.fr-scrim,.apply-backdrop,.workspace-search::backdrop{animation:shell-fade .16s ease-out both}
 
 /* "Updated to vX": shown once after an update, cross-fading in as the start screen leaves. */
 .update-intro{position:fixed;inset:0;z-index:900;display:grid;place-items:center;background:var(--shell-bg);cursor:pointer;transition:opacity .38s ease,transform .38s ease;animation:shell-fade .3s ease-out both}

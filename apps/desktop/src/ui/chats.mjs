@@ -15,6 +15,13 @@ export function firstShownMessage(length, saved, key, size = CHAT_WINDOW) {
   return Math.max(0, length - size);
 }
 export const earlierStart = (from, size = CHAT_WINDOW) => Math.max(0, from - size);
+// Which new elements in the message list ease in (App.jsx): the ones a new last message brought, in the same chat, and
+// only a few (a message sent and the reply under it). Opening a chat, loading earlier messages or coming back from
+// another page draws many at once, and those stay still.
+export const ENTER_MAX = 3;
+export function messagesEnter({ sameChat, lastChanged, fresh }) {
+  return Boolean(sameChat && lastChanged && fresh > 0 && fresh <= ENTER_MAX);
+}
 
 export function chatTitle(messages, fallback = 'New chat') {
   const first = (messages || []).find((m) => m.kind === 'user' && typeof m.text === 'string' && m.text.trim());
