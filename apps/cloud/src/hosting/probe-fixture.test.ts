@@ -15,16 +15,27 @@ afterAll(() => {
   for (const c of children) c.kill("SIGKILL");
 });
 
-async function start(env: Record<string, string> = {}): Promise<{ port: number; child: ChildProcess }> {
-  const port = 20_000 + Math.floor(Math.random() * 30_000);
+// Now and then the port picked here is taken: Linux hands out the same numbers to the connections other tests make, and keeps each for a minute after it is closed.
+const anyPort = () => 20_000 + Math.floor(Math.random() * 30_000);
+
+// So a taken port is changed for another one. The probe cannot be asked to find a free one itself: to server.js, PORT=0 means 3000. Any other reason not to start fails
+// the test at once, with what the server printed.
+async function start(env: Record<string, string> = {}, port = anyPort(), tries = 5): Promise<{ port: number; child: ChildProcess }> {
   const child = spawn(process.execPath, ["server.js"], { cwd: DIR, env: { PATH: process.env.PATH ?? "", PORT: String(port), HOST: "127.0.0.1", ...env }, stdio: ["ignore", "pipe", "pipe"] });
   children.push(child);
-  await new Promise<void>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error("the probe did not start")), 5_000);
-    child.stdout!.on("data", (d: Buffer) => { if (d.toString().includes("probe listening")) { clearTimeout(t); resolve(); } });
-    child.on("exit", () => { clearTimeout(t); reject(new Error("the probe exited")); });
+  let printed = "";
+  child.stderr!.on("data", (d: Buffer) => { printed += d.toString(); });
+  const up = await new Promise<boolean>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`the probe did not start:\n${printed}`)), 5_000);
+    child.stdout!.on("data", (d: Buffer) => { if (d.toString().includes("probe listening")) { clearTimeout(t); resolve(true); } });
+    // Not "exit": that can come before the last of what the server printed.
+    child.on("close", (code, signal) => {
+      clearTimeout(t);
+      if (tries > 1 && printed.includes("EADDRINUSE")) resolve(false);
+      else reject(new Error(`the probe exited (${code ?? signal}):\n${printed}`));
+    });
   });
-  return { port, child };
+  return up ? { port, child } : start(env, anyPort(), tries - 1);
 }
 const get = (port: number, p: string, headers: Record<string, string> = {}) =>
   new Promise<{ status: number; body: string; headers: http.IncomingHttpHeaders }>((resolve, reject) => {
@@ -79,6 +90,24 @@ const until = async (test: () => boolean, ms = 3_000) => {
     await new Promise((r) => setTimeout(r, 20));
   }
 };
+
+describe("starting the probe", () => {
+  it("starts it on another port when the first one turns out to be taken", async () => {
+    const first = await start();
+    const before = children.length;
+    const second = await start({}, first.port);
+    // It did try the taken port: that server gave up.
+    expect(children[before]!.exitCode).toBe(1);
+    expect(second.port).not.toBe(first.port);
+    expect((await get(second.port, "/")).body).toBe("probe ok\n");
+  });
+
+  it("fails at once when it cannot start for any other reason, and says what the server printed", async () => {
+    const before = children.length;
+    await expect(start({ PORT: "99999" })).rejects.toThrow("ERR_SOCKET_BAD_PORT");
+    expect(children.length).toBe(before + 1);
+  });
+});
 
 describe("the probe project", () => {
   it("answers over HTTP, says who and where it is, and sets a cookie of its own and one that tries to cover a whole domain", async () => {
