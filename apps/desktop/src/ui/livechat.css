@@ -1556,3 +1556,14 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .people-pile .people-face.is-offline,.people-pile .people-face.is-checking{filter:grayscale(.7)}
 .people-pile .people-face .fr-dot{width:10px;height:10px;border:2px solid var(--shell-bg);right:-2px;bottom:-2px}
 .people-more{margin-left:6px;font-size:12px;font-weight:600;color:var(--shell-muted);font-variant-numeric:tabular-nums}
+
+/* Code colors in replies (highlight.mjs). Every color has at least 4.5:1 contrast on the code block in its theme. */
+.md-code .hl-keyword,.md-code .hl-meta{color:light-dark(#7c3aed,#c4a7ff)}
+.md-code .hl-string{color:light-dark(#0f7b45,#7ee2a8)}
+.md-code .hl-number,.md-code .hl-literal,.md-code .hl-attr{color:light-dark(#0550ae,#79c0ff)}
+.md-code .hl-comment{color:light-dark(#6b7079,#949ba4);font-style:italic}
+.md-code .hl-tag{color:light-dark(#b4232c,#ff8f7e)}
+/* Added and removed lines of a diff are colored across the block, to the edges of its padding. */
+.md-code .hl-add,.md-code .hl-del{display:inline-block;box-sizing:border-box;min-width:calc(100% + 28px);margin:0 -14px;padding:0 14px}
+.md-code .hl-add{color:light-dark(#116329,#7ee787);background:light-dark(#e6f6ea,rgba(46,160,67,.16))}
+.md-code .hl-del{color:light-dark(#a40e26,#ffa198);background:light-dark(#fdecec,rgba(248,81,73,.16))}
