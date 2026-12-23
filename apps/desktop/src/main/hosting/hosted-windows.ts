@@ -1,9 +1,11 @@
 // Hosted projects seen inside Orqestra: each in a window of its own, for the project's members only (docs/hosting-plan.md, section 10).
 //
 // The page is the project's own code, often made by another member's agents, so its window is a browser's and nothing more: it has no preload
-// and no way to the app, and it cannot reach this computer or the network it is on (hostedPageMayLoad). What it saves is kept for each person and project.
+// and no way to the app, and it loads nothing from this computer or the network it is on (hostedPageMayLoad). What it saves is kept for each person and
+// project.
 
 import { createHash } from "node:crypto";
+import type { Duplex } from "node:stream";
 import { BrowserWindow, session, type WebContents } from "electron";
 import { hostedPageMayLoad, hostedPermission, isDevToolsShortcut, SECURE_WEB_PREFERENCES } from "../security";
 import { openDoor } from "./door";
@@ -17,13 +19,11 @@ export interface HostedWindowsOptions extends HostedConnectionOptions {
 }
 
 export class HostedWindows {
-  private readonly connection: HostedConnection;
+  private connection: { user: string; to: HostedConnection } | null = null;
   private readonly windows = new Map<string, Promise<BrowserWindow>>();
   private readonly origins = new WeakMap<WebContents, string>();
 
-  constructor(private readonly o: HostedWindowsOptions) {
-    this.connection = new HostedConnection(o);
-  }
+  constructor(private readonly o: HostedWindowsOptions) {}
 
   // Shows a project (`owner`: whose hosting it is), in the window it already has or in a new one.
   async show(owner: string, project: string, name: string): Promise<void> {
@@ -53,11 +53,21 @@ export class HostedWindows {
 
   private forget(id: string): void {
     this.windows.delete(id);
-    if (this.windows.size === 0) this.connection.close();
+    if (this.windows.size === 0) this.connection?.to.close();
+  }
+
+  // All windows share the connection of the person who is signed in. Another person gets a new one, and the first one's windows get none.
+  private async reach(user: string, owner: string, project: string): Promise<Duplex> {
+    if (this.o.userId() !== user) throw new Error("not_signed_in");
+    if (this.connection?.user !== user) {
+      this.connection?.to.close();
+      this.connection = { user, to: new HostedConnection(this.o) };
+    }
+    return this.connection.to.open(owner, project);
   }
 
   private async make(id: string, user: string, name: string, owner: string, project: string): Promise<BrowserWindow> {
-    const door = await openDoor(id, () => this.connection.open(owner, project));
+    const door = await openDoor(id, () => this.reach(user, owner, project));
     try {
       const { origin, key } = door;
       const ses = session.fromPartition(`persist:hosted-${createHash("sha256").update(id).digest("hex").slice(0, 32)}`);

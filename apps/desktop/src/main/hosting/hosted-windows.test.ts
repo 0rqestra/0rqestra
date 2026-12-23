@@ -115,4 +115,28 @@ describe("the window of a hosted project", () => {
     hosted.closeAll();
     await expect.poll(() => windows[1]!.destroyed).toBe(true);
   });
+
+  it("never lets one person's window use another's connection, however quickly they change", async () => {
+    const sockets: { url: string; closed: boolean }[] = [];
+    const createSocket = (url: string) => {
+      const socket = { url, closed: false, readyState: 0, addEventListener: () => undefined, send: () => undefined, close: () => (socket.closed = true) };
+      sockets.push(socket);
+      return socket as never;
+    };
+    hosted = new HostedWindows({ url: "ws://127.0.0.1:9/v1/hosting", getToken: async () => user, userId: () => user, watchMs: 60_000, createSocket });
+    const ask = (n: number) => new Promise<string>((resolve) => {
+      const headers = { cookie: `orq_door=${sessions[n]!.set[0]!.value as string}` };
+      http.get(windows[n]!.webContents.loaded[0]!, { headers }, (res) => { let body = ""; res.on("data", (d: Buffer) => (body += d.toString())).on("end", () => resolve(body)); }).on("error", (e) => resolve(e.message));
+    });
+    await hosted.show(OWNER, "game", "Game");
+    void ask(0);
+    await expect.poll(() => sockets.length).toBe(1);
+    // Another one signs in, and the first one's window has not been closed yet.
+    user = "someone else";
+    await hosted.show(OWNER, "game", "Game");
+    void ask(1);
+    await expect.poll(() => sockets.map((s) => s.closed)).toEqual([true, false]);
+    expect(await ask(0)).toContain("Sign in");
+    expect(sockets).toHaveLength(2);
+  });
 });
