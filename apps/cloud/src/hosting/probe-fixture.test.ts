@@ -15,11 +15,12 @@ afterAll(() => {
   for (const c of children) c.kill("SIGKILL");
 });
 
-// Now and then the port picked here is taken: Linux hands out the same numbers to the connections other tests make, and keeps each for a minute after it is closed.
-const anyPort = () => 20_000 + Math.floor(Math.random() * 30_000);
+// Below the numbers the systems hand out themselves (Linux from 32768, Windows and macOS from 49152): connections other tests make have those, and Windows
+// keeps some of them for itself.
+const anyPort = () => 20_000 + Math.floor(Math.random() * 12_000);
 
-// So a taken port is changed for another one. The probe cannot be asked to find a free one itself: to server.js, PORT=0 means 3000. Any other reason not to start fails
-// the test at once, with what the server printed.
+// A port can still be taken (EADDRINUSE; EACCES when Windows does not give it out), and is changed for another one. The probe cannot be asked to find a free one
+// itself: to server.js, PORT=0 means 3000. Any other reason not to start fails the test at once, with what the server printed.
 async function start(env: Record<string, string> = {}, port = anyPort(), tries = 5): Promise<{ port: number; child: ChildProcess }> {
   const child = spawn(process.execPath, ["server.js"], { cwd: DIR, env: { PATH: process.env.PATH ?? "", PORT: String(port), HOST: "127.0.0.1", ...env }, stdio: ["ignore", "pipe", "pipe"] });
   children.push(child);
@@ -31,7 +32,7 @@ async function start(env: Record<string, string> = {}, port = anyPort(), tries =
     // Not "exit": that can come before the last of what the server printed.
     child.on("close", (code, signal) => {
       clearTimeout(t);
-      if (tries > 1 && printed.includes("EADDRINUSE")) resolve(false);
+      if (tries > 1 && /EADDRINUSE|EACCES/.test(printed)) resolve(false);
       else reject(new Error(`the probe exited (${code ?? signal}):\n${printed}`));
     });
   });
