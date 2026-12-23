@@ -333,10 +333,10 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
       name = d.name;
       line = d.line;
     } else if (item.kind === 'orq') {
-      cls += d.busy ? ' is-busy' : '';
+      cls += `${d.busy ? ' is-busy' : ''}${d.thinking ? ' is-thinking' : ''}`;
       icon = <span className="pt-ic pt-mark">{Mark ? <Mark size={30}/> : 'O'}</span>;
       name = 'Orqestra';
-      line = d.line;
+      line = d.thinking ? <>{d.line}<span className="pt-think" aria-hidden="true"><i/><i/><i/></span></> : d.line;
     } else if (item.kind === 'fam') {
       cls += `${d.connected ? '' : ' is-off'}${d.working ? ' is-used' : ''}`;
       icon = <span className="pt-ic"><AILogo id={d.vendor} size={17}/></span>;
@@ -365,7 +365,7 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
     const off = item.kind === 'fam' && !d.connected;
     return (
       <div key={item.id} className="pt-node" style={{ left: at.x, top: at.y }} data-id={item.id}>
-        <button type="button" className={cls} aria-pressed={picked === item.id} title={`${name} · ${line}`} tabIndex={gone ? -1 : 0} onClick={(e) => { e.stopPropagation(); setPicked(picked === item.id ? null : item.id); if (item.kind === 'prod' && picked !== item.id && onOpenProduct) onOpenProduct(d.productId); }} aria-disabled={off || undefined}>
+        <button type="button" className={cls} aria-pressed={picked === item.id} title={`${name} · ${typeof line === 'string' ? line : d.line}`} tabIndex={gone ? -1 : 0} onClick={(e) => { e.stopPropagation(); setPicked(picked === item.id ? null : item.id); if (item.kind === 'prod' && picked !== item.id && onOpenProduct) onOpenProduct(d.productId); }} aria-disabled={off || undefined}>
           {icon}
           <span className="pt-text"><span className="pt-name">{name}</span><span className="pt-line">{line}</span></span>
           {extra}

@@ -499,19 +499,22 @@ export class OrqestraAI {
 
   // Speech to text for voice input (POST …/ai-gateway/audio/transcriptions, supabase/functions/ai-gateway/transcribe.ts).
   // The recording goes to the gateway and the text comes back; nothing is kept here.
-  async transcribe(audio: Uint8Array, mimeType: string, opts: { language?: string; signal?: AbortSignal } = {}): Promise<{ text: string } | { error: string; code: string }> {
+  async transcribe(audio: Uint8Array, mimeType: string, opts: { language?: string; signal?: AbortSignal; requestId?: string } = {}): Promise<{ text: string } | { error: string; code: string }> {
     if (!this.transcriptionReady()) return { error: "Voice input is not switched on in Orqestra AI yet.", code: "not_ready" };
+    if (opts.signal?.aborted) return { error: "The recording was cancelled before it was sent.", code: "transcribe_cancelled" };
     const backend = this.deps.backend();
     const token = await this.deps.token().catch(() => null);
     if (!backend || !token) return { error: "Sign in to Orqestra first.", code: "not_signed_in" };
+    if (opts.signal?.aborted) return { error: "The recording was cancelled before it was sent.", code: "transcribe_cancelled" };
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), 60_000);
-    opts.signal?.addEventListener("abort", () => abort.abort(), { once: true });
+    const forwardAbort = () => abort.abort();
+    opts.signal?.addEventListener("abort", forwardAbort, { once: true });
     try {
       const res = await this.fetchImpl(`${gatewayUrl(backend)}/audio/transcriptions`, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${token}`, apikey: backend.publishableKey },
-        body: JSON.stringify({ audio: base64Of(audio), mime_type: mimeType, ...(opts.language ? { language: opts.language } : {}) }),
+        body: JSON.stringify({ audio: base64Of(audio), mime_type: mimeType, request_id: opts.requestId ?? globalThis.crypto.randomUUID(), ...(opts.language ? { language: opts.language } : {}) }),
         signal: abort.signal,
       });
       const json = JSON.parse(await res.text()) as Record<string, unknown>;
@@ -524,6 +527,7 @@ export class OrqestraAI {
       return { error: "Orqestra AI could not be reached. Check your connection.", code: "transcribe_failed" };
     } finally {
       clearTimeout(timer);
+      opts.signal?.removeEventListener("abort", forwardAbort);
     }
   }
 

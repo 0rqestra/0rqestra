@@ -112,11 +112,17 @@ jobs:
       - name: Working together (chat, checklist, files, network cut)
         run: sudo -E env "PATH=$PATH" tools/e2e/run.sh scenario
 
+      - name: Areas (suggest, approve, focus, ask for help)
+        run: sudo -E env "PATH=$PATH" tools/e2e/run.sh areas
+
+      - name: Share (note, held-back file, bring into folder, pause and catch up)
+        run: sudo -E env "PATH=$PATH" tools/e2e/run.sh share
+
       - name: Result
         if: always()
         run: |
           [ -d "$E2E_DIR/out" ] || { echo "::error::The test did not start."; exit 1; }
-          node tools/e2e/report.mjs "$E2E_DIR" launch separation seed pair scenario
+          node tools/e2e/report.mjs "$E2E_DIR" launch separation seed pair scenario areas share
 
       # Logs only (they contain no email addresses or passwords); screenshots stay on the runner because this
       # repository is public.

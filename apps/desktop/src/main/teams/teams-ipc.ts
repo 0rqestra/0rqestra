@@ -23,6 +23,7 @@ import { LiveSyncClient, type LiveSocket } from "./live-sync";
 import { LiveWorkPublisher, LiveWorkStore, type ChatWorkEvent } from "./live-work";
 import { WorkLogPublisher } from "./work-log";
 import type { FetchLike } from "./supabase-api";
+import { inviteLinkBase, writeInviteToClipboard } from "./invite-link";
 import { loadTeamsConfig } from "./teams-config";
 import { TeamsService } from "./teams-service";
 import { gitSpawner } from "./shared-checkout";
@@ -416,6 +417,8 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     joins: new JoinStore(path.join(dir(), "joins.json")),
     git: gitRunner(() => toolEnvironment.env()),
     caseInsensitivePaths: process.platform === "win32" || process.platform === "darwin",
+    // The web app runs this code inside the page, so its own address is the one the link should point to.
+    inviteBase: () => inviteLinkBase(process.env.ORQESTRA_WEB_URL) ?? inviteLinkBase((globalThis as { location?: { origin?: string } }).location?.origin),
     reposFolder: () => reposFolder(app.getPath("userData")),
     spawnGit: gitSpawner(() => toolEnvironment.env(), process.env.ORQESTRA_GIT_URL_BASE || null),
     grantCheckout: (localProjectId, folder) => grantCheckout(localProjectId, folder),
@@ -565,10 +568,20 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     guard(event);
     return service.createInvite(teamId, email);
   });
-  ipcMain.handle("teams:copy-invite", (event, inviteId: unknown) => {
+  ipcMain.handle("teams:create-invite-link", (event, options: unknown) => {
     guard(event);
-    clipboard.writeText(service.inviteText(inviteId));
-    return true;
+    return service.createInviteLink(options).then((r) => ({ invite: { id: r.invite.id, link: r.invite.link ?? null, code: r.invite.link ? null : r.invite.code, expiresAt: r.invite.expiresAt, maxUses: r.invite.maxUses ?? 1 }, view: r.view }));
+  });
+  ipcMain.handle("teams:copy-invite", async (event, inviteId: unknown) => {
+    guard(event);
+    const text = service.inviteText(inviteId);
+    const web = globalThis as { location?: { origin?: string }; navigator?: { clipboard?: { writeText?: (value: string) => Promise<void> } } };
+    const browserClip = web.navigator?.clipboard;
+    return writeInviteToClipboard(text, {
+      webOrigin: web.location?.origin ?? null,
+      browserWriteText: browserClip && typeof browserClip.writeText === "function" ? (v) => browserClip.writeText!(v) : null,
+      osWriteText: (v) => clipboard.writeText(v),
+    });
   });
   ipcMain.handle("teams:revoke-invite", (event, inviteId: unknown) => {
     guard(event);

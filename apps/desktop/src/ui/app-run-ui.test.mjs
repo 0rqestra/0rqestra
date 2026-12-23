@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DOCKER_STEP_KEY, dockerCard, gameEscape, readGameMessage, frameSize, inContainer, requestProblem, saveKind, savedKind, showBody, showDockerStep } from './app-run-ui.mjs';
+import { DOCKER_STEP_KEY, dockerCard, gameEscape, readGameMessage, frameSize, inContainer, requestProblem, saveKind, savedKind, showBody, showDockerStep, syncNativeFullscreen } from './app-run-ui.mjs';
 
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }; };
 
@@ -57,5 +57,11 @@ describe('games in the preview', () => {
     expect(gameEscape({ full: true, locked: false })).toBe('leave');
     expect(gameEscape({ full: false, locked: true })).toBe('release');
     expect(gameEscape({ full: false, locked: false })).toBe(null);
+  });
+  it('leaves preview fullscreen when native browser fullscreen exits on Escape', () => {
+    expect(syncNativeFullscreen({ full: true, nativeActive: false, hasElement: false })).toEqual({ leave: false, nativeActive: false });
+    expect(syncNativeFullscreen({ full: true, nativeActive: false, hasElement: true })).toEqual({ leave: false, nativeActive: true });
+    expect(syncNativeFullscreen({ full: true, nativeActive: true, hasElement: false })).toEqual({ leave: true, nativeActive: false });
+    expect(syncNativeFullscreen({ full: false, nativeActive: false, hasElement: false })).toEqual({ leave: false, nativeActive: false });
   });
 });

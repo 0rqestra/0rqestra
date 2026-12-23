@@ -22,7 +22,9 @@ export class FakeSupabase {
   loggedOut: string[] = [];
   teams: { id: string; name: string; owner_id: string; created_at: number }[] = [];
   members: { team_id: string; user_id: string; email: string; role: "owner" | "member" | "viewer" }[] = [];
-  invites: { id: string; team_id: string; email: string; code: string; expires_at: number; redeemed_at: string | null; revoked_at: string | null; created_at: number }[] = [];
+  invites: { id: string; team_id: string; email: string | null; code: string; expires_at: number; redeemed_at: string | null; revoked_at: string | null; created_at: number; project_id?: string; max_uses?: number; uses?: number }[] = [];
+  // A server without 20261219120000_invite_links.sql: no links, and no link columns.
+  linksMissing = false;
   avatars = new Map<string, string>();
   projects: { id: string; team_id: string; name: string; repo_owner: string | null; repo_name: string | null; repo_key: string | null }[] = [];
   briefs: { id: string; project_id: string; run_id: string; title: string; status: string; author_id: string; author_name: string; branch: string | null; paths: string[]; updated_at: string; seq: number; outcome: string | null; finished_at: string | null }[] = [];
@@ -631,7 +633,9 @@ export class FakeSupabase {
       })));
     }
     if (init.method === "GET" && u.pathname === "/rest/v1/team_invitations") {
-      return reply(200, this.invites.filter((i) => isOwner(i.team_id)).map((i) => ({ id: i.id, team_id: i.team_id, email: i.email, expires_at: new Date(i.expires_at).toISOString(), redeemed_at: i.redeemed_at, revoked_at: i.revoked_at })));
+      const wide = /project_id/.test(u.search);
+      if (wide && this.linksMissing) return pgError(400, "42703", "column team_invitations.project_id does not exist");
+      return reply(200, this.invites.filter((i) => isOwner(i.team_id)).map((i) => ({ id: i.id, team_id: i.team_id, email: i.email, expires_at: new Date(i.expires_at).toISOString(), redeemed_at: i.redeemed_at, revoked_at: i.revoked_at, ...(wide ? { project_id: i.project_id ?? null, max_uses: i.max_uses ?? 1, uses: i.uses ?? 0 } : {}) })));
     }
     if (u.pathname === "/rest/v1/rpc/team_catch_up") {
       const projectId = String(body.p_project_id);
@@ -748,6 +752,21 @@ export class FakeSupabase {
       this.invites.push(inv);
       return reply(200, [{ invitation_id: inv.id, code, email, expires_at: new Date(inv.expires_at).toISOString() }]);
     }
+    if (u.pathname === "/rest/v1/rpc/create_invite_link") {
+      if (this.linksMissing) return pgError(404, "PGRST202", "Could not find the function public.create_invite_link in the schema cache");
+      const project = this.projects.find((p) => p.id === body.p_project_id);
+      if (!project || !isOwner(project.team_id)) return pgError(404, "P0002", "project_not_found");
+      if (this.projects.filter((p) => p.team_id === project.team_id).length > 1) return pgError(403, "42501", "project_team_has_other_projects");
+      const hours = Number(body.p_valid_hours ?? 72);
+      const uses = Number(body.p_max_uses ?? 1);
+      if (!(hours >= 1 && hours <= 168)) return pgError(400, "22023", "invalid_validity");
+      if (!(uses >= 1 && uses <= 10)) return pgError(400, "22023", "invalid_uses");
+      if (this.invites.filter((i) => i.team_id === project.team_id && i.project_id && !i.revoked_at && !i.redeemed_at && i.expires_at > this.now).length >= 20) return pgError(400, "54000", "too_many_links");
+      const raw = crypto.randomBytes(12).toString("hex").toUpperCase();
+      const inv = { id: crypto.randomUUID(), team_id: project.team_id, email: null, code: raw, expires_at: this.now + hours * 3600_000, redeemed_at: null, revoked_at: null, created_at: this.now, project_id: project.id, max_uses: uses, uses: 0 };
+      this.invites.push(inv);
+      return reply(200, [{ invitation_id: inv.id, code: raw.match(/.{6}/g)!.join("-"), project_id: project.id, expires_at: new Date(inv.expires_at).toISOString(), max_uses: uses }]);
+    }
     if (u.pathname === "/rest/v1/rpc/revoke_invitation") {
       const inv = this.invites.find((i) => i.id === body.p_invitation_id && isOwner(i.team_id));
       if (!inv) return pgError(404, "P0002", "invite_not_found");
@@ -761,9 +780,11 @@ export class FakeSupabase {
       if (inv.revoked_at) return pgError(400, "P0001", "invite_revoked");
       if (inv.redeemed_at) return pgError(400, "P0001", "invite_used");
       if (inv.expires_at <= this.now) return pgError(400, "P0001", "invite_expired");
-      if (inv.email !== myEmail) return pgError(403, "42501", "invite_wrong_email");
+      if (!inv.project_id && inv.email !== myEmail) return pgError(403, "42501", "invite_wrong_email");
+      if (this.members.some((m) => m.team_id === inv.team_id && m.user_id === me)) return pgError(409, "23505", "already_member");
       this.members.push({ team_id: inv.team_id, user_id: me, email: myEmail, role: "member" });
-      inv.redeemed_at = new Date(this.now).toISOString();
+      inv.uses = (inv.uses ?? 0) + 1;
+      if (!inv.project_id || inv.uses >= (inv.max_uses ?? 1)) inv.redeemed_at = new Date(this.now).toISOString();
       return reply(200, inv.team_id);
     }
     // ---- usernames, friends and team invitations to friends (same rules as the migration)

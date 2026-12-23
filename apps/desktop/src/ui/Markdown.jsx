@@ -1,7 +1,7 @@
 // Draws chat Markdown (markdown.mjs) as React elements, like Claude's chat: readable text, real lists and
 // tables, and code in its own block with a Copy button. Text is only ever text here: no HTML is parsed. The one
 // exception is math, which KaTeX draws (math.mjs): its HTML comes from KaTeX with trust off, never from the model.
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { parseBlocks, parseInline, safeLink, withoutOpenMath } from './markdown.mjs';
 import { GalleryImage } from './ImageGallery.jsx';
 import { mathFallback, renderMath } from './math.mjs';
@@ -116,6 +116,8 @@ function Blocks({ blocks }) {
 }
 
 // streaming: the text is still being written, so math that is not closed yet at its end is held back.
-export function Markdown({ text, streaming = false }) {
-  return <div className="md"><Blocks blocks={parseBlocks(streaming ? withoutOpenMath(text) : text)} /></div>;
-}
+// Drawn again only when its text changes: in a long chat, a new word in one reply no longer parses every other reply.
+export const Markdown = React.memo(function Markdown({ text, streaming = false }) {
+  const blocks = useMemo(() => parseBlocks(streaming ? withoutOpenMath(text) : text), [text, streaming]);
+  return <div className="md"><Blocks blocks={blocks} /></div>;
+});

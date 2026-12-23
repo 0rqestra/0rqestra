@@ -57,3 +57,30 @@ export function clientAddress(req, trustProxy) {
   }
   return req.socket?.remoteAddress ?? "unknown";
 }
+
+// Guest chat on the start page (supabase/functions/guest-chat, docs/gastlage-forslag.md). The Edge Function sees this
+// server, not the visitor, so the limits per network address are kept here: messages a minute and new guests a day.
+// The limits per guest and for all guests together are kept by the database.
+export const GUEST_PATH = /^\/functions\/v1\/guest-chat(\/|$|\?)/;
+
+// Whether a guest-chat request starts a new guest (the body's action), as opposed to sending a message.
+export function startsGuest(body) {
+  try {
+    return JSON.parse(Buffer.from(body ?? []).toString("utf8"))?.action === "start";
+  } catch {
+    return false;
+  }
+}
+
+// The page's guest-chat settings: only when the server has it switched on and has the widget's public site key.
+// Guest chat limits per network address (the server's own, before the database's 3 messages a guest and 500 a day).
+// A school, office or café shares one address, so new guests a day is set by ORQESTRA_GUEST_NEW_PER_DAY (1-1000).
+export function guestLimits(env) {
+  const n = Math.floor(Number(env.ORQESTRA_GUEST_NEW_PER_DAY));
+  return { perMinute: 5, newPerDay: Number.isFinite(n) && n >= 1 ? Math.min(n, 1000) : 20 };
+}
+
+export function guestSettings(env) {
+  const siteKey = String(env.ORQESTRA_TURNSTILE_SITE_KEY ?? "").trim();
+  return env.ORQESTRA_GUEST_CHAT === "1" && /^[0-9A-Za-z_-]{10,100}$/.test(siteKey) ? { siteKey } : null;
+}

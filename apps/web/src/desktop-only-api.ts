@@ -3,7 +3,9 @@
 // The interface checks for each of them before it offers it, so the web app removes them instead of letting a
 // screen wait for an answer that never comes: without `docker` the first-time "Run and preview apps" step is not
 // shown, and Settings and the preview say that Docker setup is in the installed app. Work runs in the cloud here.
-export const DESKTOP_ONLY_API = ["docker"] as const;
+// `library` (Workspace Library) reads and writes the project folder on this computer: the browser has none, so its
+// panel says to add files to a chat message instead.
+export const DESKTOP_ONLY_API = ["docker", "library"] as const;
 
 export function withoutDesktopOnly(api: Record<string, unknown> | undefined): void {
   if (!api) return;

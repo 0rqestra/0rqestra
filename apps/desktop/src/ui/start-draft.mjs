@@ -1,6 +1,6 @@
-// A first message typed on the website (orqestra.se) before signing in, carried to the app (app.orqestra.se) and put in
+// A first message typed on the website (/start/ on app.orqestra.se) before signing in, carried to /app/ and put in
 // the message box. It never goes into a URL, a cookie or a request: the site puts it in window.name, which a browser
-// keeps on a same-site navigation (and clears on a cross-site one), and the app moves it into its own sessionStorage
+// keeps on a same-origin navigation (COOP clears it across origins), and the app moves it into its own sessionStorage
 // at once, so it survives the beta password and signing in or registering in that tab. Nothing is sent: the person
 // reads it in the message box and presses Send.
 export const DRAFT_MARK = 'orqestra-start-draft';

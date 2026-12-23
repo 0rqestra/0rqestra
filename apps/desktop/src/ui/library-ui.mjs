@@ -1,0 +1,38 @@
+// Workspace Library in the window: the breadcrumb, sizes, dropped files and the line that says
+// what an action did. The main process checks every name and path again (main/workspace/library.ts).
+
+export function crumbs(folder) {
+  const parts = String(folder || '').split('/').filter(Boolean);
+  return [{ name: 'Project folder', path: '' }, ...parts.map((name, i) => ({ name, path: parts.slice(0, i + 1).join('/') }))];
+}
+
+export function parentOf(folder) {
+  return String(folder || '').split('/').filter(Boolean).slice(0, -1).join('/');
+}
+
+export function sizeText(n) {
+  const v = Math.max(0, Number(n) || 0);
+  if (v < 1024) return `${v} B`;
+  if (v < 1024 ** 2) return `${Math.round(v / 1024)} kB`;
+  if (v < 1024 ** 3) return `${(v / 1024 ** 2).toFixed(v < 10 * 1024 ** 2 ? 1 : 0)} MB`;
+  return `${(v / 1024 ** 3).toFixed(1)} GB`;
+}
+
+// Says exactly what happened, with the names, so nobody has to guess what was done.
+export function addedText(added, folder) {
+  const where = folder ? `“${folder}”` : 'the project folder';
+  if (!added?.length) return `Nothing was added to ${where}.`;
+  const names = added.map((p) => p.split('/').pop());
+  const renamed = names.filter((n) => /\s\(\d+\)(\.[^.]*)?$/.test(n));
+  const list = names.length <= 3 ? names.join(', ') : `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`;
+  return `Added ${names.length === 1 ? '1 file' : `${names.length} files`} to ${where}: ${list}.${renamed.length ? ` ${renamed.length === 1 ? 'One name was' : `${renamed.length} names were`} already taken, so a number was added; nothing was overwritten.` : ''}`;
+}
+
+// Files from a drop or a file input; folders dropped from the desktop have no bytes and are left out.
+export async function readDropped(fileList, limit = 50) {
+  const files = [...(fileList || [])].filter((f) => f && typeof f.arrayBuffer === 'function' && (f.size > 0 || f.type));
+  const skipped = (fileList?.length || 0) - files.length;
+  const out = [];
+  for (const f of files.slice(0, limit)) out.push({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
+  return { files: out, skipped: skipped + Math.max(0, files.length - limit) };
+}

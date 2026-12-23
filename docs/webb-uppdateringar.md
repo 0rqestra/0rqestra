@@ -2,7 +2,7 @@
 
 Hemsidan, webbappen och adminpanelen uppdateras med GitHub Actions ([web-deploy.yml](../.github/workflows/web-deploy.yml)).
 Arbetsflödet går via staging, kör acceptanstester och rullar tillbaka av sig självt. Den första installationen görs
-fortfarande för hand med `apps/web/deploy/install.sh` och `domain.sh` (se [driftsattning-chrome.md](driftsattning-chrome.md), del G).
+fortfarande för hand med `apps/web/deploy/install.sh` och `domain.sh` (se [driftsattning-chrome.md](https://github.com/SEASTICK/0rqestra-ops/blob/main/docs/driftsattning-chrome.md), del G).
 
 ## Flödet
 
