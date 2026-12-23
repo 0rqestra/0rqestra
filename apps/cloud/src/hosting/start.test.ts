@@ -177,6 +177,6 @@ describe("hosting started on a worker", () => {
     const h = await begin();
     stop = h.stop;
     await until(() => db.finished.length === 1);
-    expect(db.finished[0]).toMatchObject({ status: "failed", message: "The project has no files in the cloud yet. Save it to the cloud first." });
+    expect(db.finished[0]).toMatchObject({ status: "failed", message: expect.stringMatching(/^(?=.{1,240}$).*on your computer only.*Add a teammate.*Keep files in Orqestra Cloud/) as string });
   });
 });
