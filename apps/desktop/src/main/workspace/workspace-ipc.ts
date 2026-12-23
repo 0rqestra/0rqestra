@@ -1,7 +1,8 @@
-import { ipcMain, type IpcMainInvokeEvent } from "electron";
+import { ipcMain, shell, type IpcMainInvokeEvent } from "electron";
 import { folderChoices } from "../folders/folders-ipc";
 import { PROJECT_ID, type LocationInput } from "./registry";
 import type { Workspaces } from "./index";
+import { ProjectLibrary } from "./library";
 
 // Electron wiring for Universal Workspace. Requests come only from the app's window, and the window
 // never sends a local path: a folder (or a mounted server folder) is named by its id from the app's
@@ -72,6 +73,34 @@ export function registerWorkspaceIpc(isTrusted: (event: IpcMainInvokeEvent) => b
     w.resolver.config(id);
     w.registry.upsert(id, input, { primary: v.primary === true });
     return w.resolver.view(id);
+  });
+  // Workspace Library (library.ts): the files in the folder Work directly uses. Paths are relative to it.
+  const library = new ProjectLibrary((id) => w.resolver.resolve(id, "direct").dir);
+  ipcMain.handle("library:list", (event, projectId: unknown, folder: unknown) => {
+    guard(event);
+    return library.list(project(projectId), folder);
+  });
+  ipcMain.handle("library:add", (event, projectId: unknown, folder: unknown, files: unknown) => {
+    guard(event);
+    return library.add(project(projectId), folder, files);
+  });
+  ipcMain.handle("library:make-folder", (event, projectId: unknown, folder: unknown, name: unknown) => {
+    guard(event);
+    return library.makeFolder(project(projectId), folder, name);
+  });
+  ipcMain.handle("library:rename", (event, projectId: unknown, file: unknown, name: unknown) => {
+    guard(event);
+    return library.rename(project(projectId), file, name);
+  });
+  // To the computer's trash, so a mistake can be undone there.
+  ipcMain.handle("library:remove", async (event, projectId: unknown, file: unknown) => {
+    guard(event);
+    await shell.trashItem(library.pathToRemove(project(projectId), file));
+    return true;
+  });
+  ipcMain.handle("library:preview", (event, projectId: unknown, file: unknown) => {
+    guard(event);
+    return library.preview(project(projectId), file);
   });
   ipcMain.handle("workspace:forget", (event, projectId: unknown) => {
     guard(event);

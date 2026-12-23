@@ -232,10 +232,14 @@ describe("Live Sync phase 2: agent status, activity and checklist between two ap
     bob.c.setProjects([P1]);
     await until(() => alice.live() && bob.live(), 5000, "both live");
 
+    // A change made while an app is briefly offline (a missed pong on a slow runner) is not published:
+    // the other app only re-reads it after reconnecting. Each change waits until its app is live again.
+    await until(() => alice.c.isLive(P1), 5000, "Alice live");
     alice.setChecklist(ITEM, "in_progress");
     await until(() => bob.checklist[ITEM]?.status === "in_progress", 3000, "Bob shows in_progress");
     expect(bob.checklist[ITEM]).toEqual(alice.checklist[ITEM]);
 
+    await until(() => bob.c.isLive(P1), 5000, "Bob live");
     bob.setChecklist(ITEM, "done");
     await until(() => alice.checklist[ITEM]?.status === "done", 3000, "Alice shows done");
     expect(alice.checklist[ITEM]).toEqual({ status: "done", version: 3 });

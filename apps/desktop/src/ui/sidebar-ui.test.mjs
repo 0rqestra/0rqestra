@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PROJECTS_OPEN_KEY, readProjectsOpen, saveProjectsOpen, shownProjects, usageButtonLabel, usageDot, usageLevel, usageView } from './sidebar-ui.mjs';
+import { PROJECTS_OPEN_KEY, readProjectsOpen, resetsIn, saveProjectsOpen, shownProjects, usageButtonLabel, usageDot, usageLevel, usageView } from './sidebar-ui.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (f) => fs.readFileSync(path.join(here, f), 'utf8');
@@ -96,5 +96,28 @@ describe('Projects heading', () => {
     const plus = heading.slice(heading.indexOf(toggle) + toggle.length);
     expect(plus).toMatch(/<button[^>]*title="New project" aria-label="New project" onClick=\{\(\)=>setDialog\(\{kind:'new-project'\}\)\}/);
     expect(plus).not.toMatch(/setProjectsOpen/);
+  });
+});
+
+describe('when a usage window resets', () => {
+  const now = Date.UTC(2026, 11, 23, 10, 0, 0);
+  it('says it in minutes and hours while it is less than a day away', () => {
+    expect(resetsIn(now + 14 * 60_000, now)).toBe('Resets in 14 min');
+    expect(resetsIn(now + 30_000, now)).toBe('Resets in 1 min');
+    expect(resetsIn(now + (2 * 60 + 14) * 60_000, now)).toBe('Resets in 2 h 14 min');
+    expect(resetsIn(now + 3 * 3_600_000, now)).toBe('Resets in 3 h');
+  });
+  it('gives the day and time when it is a day or more away', () => {
+    const at = now + 3 * 86_400_000 + 5 * 3_600_000;
+    const d = new Date(at);
+    expect(resetsIn(at, now, 'en-GB')).toBe(`Resets ${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`);
+  });
+  it('says nothing when the AI has not said or the time has passed', () => {
+    expect(resetsIn(null, now)).toBe(null);
+    expect(resetsIn(now - 1000, now)).toBe(null);
+  });
+  it('is shown under each window, in the popup and on the card', () => {
+    const activity = read('Activity.jsx');
+    expect(activity.split('{w.resets && <small className="usage-resets">{resetsIn(w.resets)}</small>}').length - 1).toBe(2);
   });
 });

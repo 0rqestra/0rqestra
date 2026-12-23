@@ -97,6 +97,23 @@ describe('recording', () => {
 describe('transcribing', () => {
   const recording = (text = 'audio', durationMs = 3000) => ({ blob: new Blob([text], { type: 'audio/webm' }), mimeType: 'audio/webm', durationMs });
 
+  it('keeps one request identity through a lost response and concurrent retries, with a new one for a new recording', async () => {
+    const clip = recording();
+    const transcribe = vi.fn().mockRejectedValueOnce(new Error('lost response')).mockResolvedValue({ text: 'hello' });
+    await expect(transcribeRecording(transcribe, clip)).rejects.toMatchObject({ retry: true });
+    await Promise.all([transcribeRecording(transcribe, clip), transcribeRecording(transcribe, clip)]);
+    const ids = transcribe.mock.calls.map(([r]) => r.requestId);
+    expect(new Set(ids).size).toBe(1);
+    expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/i);
+    await transcribeRecording(transcribe, recording());
+    expect(transcribe.mock.calls[3][0].requestId).not.toBe(ids[0]);
+  });
+
+  it('does not offer retry after terminal server recovery or expiry', async () => {
+    await expect(transcribeRecording(async () => ({ error: { message: 'Record it again.', retry: false } }), recording()))
+      .rejects.toMatchObject({ code: 'transcribe', retry: false, message: expect.stringContaining('Record it again.') });
+  });
+
   it('sends the audio bytes and returns the trimmed text', async () => {
     const transcribe = vi.fn(async () => ({ text: '  hello there \n' }));
     expect(await transcribeRecording(transcribe, recording())).toBe('hello there');

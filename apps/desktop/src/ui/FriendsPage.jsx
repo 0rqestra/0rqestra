@@ -5,7 +5,7 @@ import { askConfirm } from './Confirm.jsx';
 // private. The main process does every step (main/teams); this page never handles a token.
 import React, { useEffect, useRef, useState } from 'react';
 import { AccountForms, UsernameForm } from './AccountWelcome.jsx';
-import { candidateState, errorText, friendGroups, friendLabel, friendStatus, friendsLayout, incomingProjectInvites, initialsOf, projectInvitesWith, projectsTogether, sendOutcomeText } from './teams-ui.mjs';
+import { candidateState, errorText, friendGroups, friendLabel, friendStatus, friendsLayout, incomingProjectInvites, initialsOf, onlineCount, projectInvitesWith, projectsTogether, sendOutcomeText } from './teams-ui.mjs';
 import { USERNAME_RULE, cleanUsername } from './account-ui.mjs';
 import { Pic } from './Avatars.jsx';
 
@@ -109,7 +109,7 @@ function Who({ person, view = null }) {
 
 // "Add friend": one username field (paste it with or without @), the matching account before sending,
 // and the outcome in words. If they already asked me, Accept and Decline right here.
-function AddFriendDialog({ api, onView, onClose, onRespond }) {
+function AddFriendDialog({ api, me = '', onView, onClose, onRespond }) {
   const [name, setName] = useState('');
   const [found, setFound] = useState(null);
   const [message, setMessage] = useState(null);
@@ -143,9 +143,11 @@ function AddFriendDialog({ api, onView, onClose, onRespond }) {
           <label className="fr-field">Username
             <input autoFocus value={name} onChange={(e) => { setName(e.target.value); setFound(null); setMessage(null); }} placeholder="@username" maxLength={26} spellCheck={false} autoComplete="off"/>
           </label>
-          <button type="submit" className="fr-secondary" disabled={pending || !USERNAME_RULE.test(clean)}>Find</button>
+          <button type="submit" className="fr-primary" disabled={pending || !USERNAME_RULE.test(clean)}>Find</button>
         </form>
-        
+        {/* Where a username comes from, before anything is found: the step people get stuck on. */}
+        {!found && !message && <p className="fr-muted fr-add-hint">Ask your friend for their username: it is at the top of their Friends page.{me && <> Yours is <strong>@{me}</strong>.</>}</p>}
+
         {found && (
           <div className="fr-candidate">
             <Avatar person={found}/>
@@ -312,13 +314,17 @@ export function FriendsPage({ view, onView: setView, onBack, notify, projects = 
             </div>}
             {groups.friends.length === 0 && !waitingForYou ? <div className="fr-empty"><p>No friends yet. Add one with their username.</p><button type="button" className="fr-primary" onClick={() => setAdding(true)}>Add friend</button></div> : <>
               {groups.friends.length > 6 && <label className="fr-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" aria-label="Search friends"/></label>}
+              {groups.friends.length > 0 && <div className="fr-section-head">
+                <h3>Friends <span className="fr-section-count">{groups.friends.length}</span></h3>
+                {onlineCount(view) > 0 && <span className="fr-online-count"><i aria-hidden="true"/>{onlineCount(view)} online</span>}
+              </div>}
               {list.length === 0 ? (q ? <p className="fr-muted">No friend matches.</p> : null) : (
                 <ul className="fr-list fr-list-discord" aria-label="Your friends">
                   {list.map((f) => {
                     const st = friendStatus(view, f.userId);
                     const shared = projectsTogether(view, f.userId).length;
                     const waiting = projectInvitesWith(view, f.userId, 'outgoing').length;
-                    const line = [st.text || 'Offline', shared ? `${shared} shared` : null, waiting ? 'invited' : null].filter(Boolean).join(' · ');
+                    const line = [friendLabel(f).handle || null, st.text || 'Offline', shared ? `${shared} shared` : null, waiting ? 'invited' : null].filter(Boolean).join(' · ');
                     return (
                       <li key={f.requestId} className={`fr-row ${showDetail && selected?.userId === f.userId ? 'is-selected' : ''}`}>
                         <button type="button" className="fr-row-main" aria-current={showDetail && selected?.userId === f.userId ? 'true' : undefined} onClick={() => select(f)}>
@@ -350,13 +356,16 @@ export function FriendsPage({ view, onView: setView, onBack, notify, projects = 
             </>}
           </div>
         )}
+        {/* Side by side with no friend chosen: the empty half keeps its place (only the muted mark, as the Agents page),
+            so choosing a friend does not squeeze the list. */}
+        {layout === 'two' && !selected && groups.friends.length > 0 && <div className="fr-detail fr-detail-empty" aria-hidden="true"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-5.5 6.5-5.5s6.5 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14.6c2.2.5 3.5 2.2 3.5 5.4"/></svg></div>}
         {showDetail && (
           <FriendDetail key={selected.userId} api={api} friend={selected} view={view} projects={projects} onCreateProject={onCreateProject} onOpenProject={onOpenProject} notify={notify} onView={onView}
             inviting={inviting} setInviting={setInviting} onRemove={() => remove(selected)} onBack={layout === 'one' ? () => setDetailOpen(false) : null}/>
         )}
       </div>
 
-      {adding && <AddFriendDialog api={api} onView={onView} onClose={() => setAdding(false)} onRespond={respond}/>}
+      {adding && <AddFriendDialog api={api} me={view.username} onView={onView} onClose={() => setAdding(false)} onRespond={respond}/>}
     </section>
   );
 }

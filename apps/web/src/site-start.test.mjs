@@ -52,4 +52,15 @@ describe("the start page", () => {
     // The landing and pricing parts stay.
     for (const id of ["how", "features", "desktop", "pricing"]) expect(html).toContain(`id="${id}"`);
   });
+
+  it("puts the production website on the app origin before a draft is typed, keeping the beta gate scoped", () => {
+    const domain = fs.readFileSync(path.join(__dirname, "..", "deploy", "domain.sh"), "utf8");
+    expect(domain).toContain("redir https://app.$domain/start{uri} 302");
+    expect(domain).toContain("redir / /start/ 302");
+    const publicPaths = domain.split("\n").find(l => l.includes("@guarded not path"));
+    expect(publicPaths).toBe("\t@guarded not path /supabase/* /start /start/ /start/config.js /start/start.mjs /start/pricing.mjs /start/site.css /start/favicon.png /start/logo.png");
+    expect(domain).toContain("basicauth @guarded");
+    const html = fs.readFileSync(path.join(__dirname, "..", "site", "index.html"), "utf8");
+    expect(html).toContain('src="/start/config.js"');
+  });
 });

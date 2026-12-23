@@ -10,6 +10,30 @@ const QUOTE = /^\s{0,3}>\s?(.*)$/;
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 
+// Each column's alignment from the separator row: :--- left, :---: center, ---: right, --- not set.
+function alignments(line) {
+  let s = line.trim();
+  if (s.startsWith('|')) s = s.slice(1);
+  if (s.endsWith('|')) s = s.slice(0, -1);
+  return s.split('|').map((c) => {
+    const t = c.trim();
+    return t.startsWith(':') && t.endsWith(':') ? 'center' : t.endsWith(':') ? 'right' : t.startsWith(':') ? 'left' : null;
+  });
+}
+
+// A cell's text without its formatting, and whether it is a number (1,200 · 42% · $3.50 · −7 · 12 kr · 3.4×). A
+// column of numbers is right-aligned with even digits, as in a spreadsheet, unless the table says otherwise. The first
+// column names the rows (years, ids), so it stays on the left.
+const textOf = (parts) => (parts || []).map((p) => (typeof p.v === 'string' ? p.v : p.c ? textOf(p.c) : '')).join('');
+const NUMERIC = /^[-+−]?[$€£]?\s?\d[\d\s,.'’]*(?:\.\d+)?\s?(?:%|‰|kr|sek|usd|eur|ms|s|min|h|kb|mb|gb|tb|x|×|k|m|bn)?$/i;
+const EMPTY_CELL = /^(?:|-|–|—|n\/a)$/i;
+export function numericColumns(rows, count) {
+  return Array.from({ length: count }, (_, k) => {
+    const values = rows.map((r) => textOf(r[k]).trim()).filter((t) => !EMPTY_CELL.test(t));
+    return values.length > 0 && values.every((t) => NUMERIC.test(t));
+  });
+}
+
 function cells(line) {
   let s = line.trim();
   if (s.startsWith('|')) s = s.slice(1);
@@ -66,10 +90,12 @@ export function parseBlocks(text, nested = false) {
     if (line.includes('|') && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1])) {
       flush();
       const head = cells(line);
+      const set = alignments(lines[i + 1]);
       i += 2;
       const rows = [];
       while (i < lines.length && lines[i].includes('|') && lines[i].trim()) rows.push(cells(lines[i++]));
-      blocks.push({ type: 'table', head, rows });
+      const numeric = numericColumns(rows, head.length);
+      blocks.push({ type: 'table', head, rows, align: head.map((_, k) => set[k] || (numeric[k] && k > 0 ? 'right' : null)), numeric });
       continue;
     }
     if (QUOTE.test(line)) {

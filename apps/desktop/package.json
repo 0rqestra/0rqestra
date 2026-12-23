@@ -9,7 +9,7 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "build": "tsc -p tsconfig.build.json && node scripts/build-ui.mjs",
-    "start": "npm run build && electron .",
+    "start": "npm run build && node scripts/mac-dev-bundle.mjs && electron .",
     "smoke": "npm run build && electron . --smoke",
     "smoke:failures": "npm run build && node scripts/verify-smoke-failures.mjs",
     "package": "npm run build && electron-builder --dir"

@@ -312,7 +312,6 @@
 /* No tool connected (Demo mode removed) */
 .node-no-tool-label{color:var(--shell-muted);font-size:10.5px;line-height:1.35}
 .node-no-tool{border-style:dashed}
-.composer-setup{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 
 /* Shown above the message box while no agent has a tool yet. */
 .team-setup-banner{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:0 0 10px;padding:11px 14px;border:1px solid light-dark(#d9e3f7,#2b3a55);background:light-dark(#f3f7ff,#1b2433);border-radius:12px;font-size:13px;color:var(--shell-text)}
@@ -482,6 +481,9 @@
 .usage-tool-name small{font-weight:400;font-size:11px;color:var(--shell-muted)}
 .usage-unknown{font-size:11.5px;color:var(--shell-muted)}
 .usage-window{display:grid;grid-template-columns:52px 1fr 36px;align-items:center;gap:8px;font-size:11.5px;color:var(--shell-muted)}
+/* When the window starts over, under its bar: what you need to know when a limit is hit. */
+.usage-resets{grid-column:2/-1;margin-top:-4px;font-size:11px;color:var(--shell-muted);font-variant-numeric:tabular-nums}
+.usage-window.is-low .usage-resets{color:var(--shell-text)}
 .usage-bar{height:6px;border-radius:3px;background:light-dark(#e7e7e7, #3d3d3d);overflow:hidden;display:block}
 .usage-bar b{display:block;height:100%;border-radius:3px;background:light-dark(#3c3c3c, #d0d0d0)}
 .usage-left{text-align:right;font-variant-numeric:tabular-nums;color:var(--shell-text);font-weight:550}
@@ -641,6 +643,9 @@
 .welcome-general .suggestions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;max-width:640px;width:100%}
 /* Back to the newest message when you have scrolled up while a reply is written. */
 .chat-scroll{position:relative}
+/* The top of a long chat (App.jsx renders its newest messages): earlier ones load on reaching it, or with this. */
+.messages-earlier{display:block;margin:0 auto 20px;padding:6px 14px;border:1px solid var(--shell-line);border-radius:999px;background:transparent;color:var(--shell-muted);font-size:12.5px;font-weight:500;transition:color .15s,background-color .15s}
+.messages-earlier:hover{color:var(--shell-text);background:var(--shell-hover)}
 .jump-latest{position:sticky;bottom:14px;left:50%;transform:translateX(-50%);display:flex;align-items:center;justify-content:center;width:36px;height:36px;margin:-36px auto 0;border-radius:50%;border:1px solid var(--shell-line);background:var(--shell-card);color:var(--shell-text);font-size:17px;box-shadow:0 4px 14px #0000001f;z-index:3}
 
 /* An agent's Capabilities tab */
@@ -808,7 +813,13 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .chat-panel .panel-heading>div>span,.chat-panel .panel-heading>div>strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
 .tree-panel-title{min-width:0;overflow:hidden;white-space:nowrap}
 .canvas-toolbar{max-width:calc(100% - 32px);flex-wrap:wrap;row-gap:2px}
-.composer-footer{min-width:0;flex-wrap:wrap;row-gap:6px}
+/* The message box's bottom row stays one row in a narrow chat: the AI picker shrinks and its name ends in "…" (the full
+   name is in its tooltip), instead of the send button dropping to a row of its own. */
+.composer-footer{min-width:0;flex-wrap:nowrap}
+.composer-footer>:not(.chat-target){flex-shrink:0}
+.composer-footer>.chat-target{flex:0 1 auto;min-width:0}
+.composer-footer .picker-button{min-width:0;max-width:100%}
+.composer-footer .picker-button>span:not(.picker-chevron){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tree-footer>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
 @media (prefers-reduced-motion:reduce){.pane-divider>span{transition:none}}
 
@@ -964,6 +975,7 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .fr-two .fr-detail{flex:2 1 0;border-left:1px solid var(--shell-line)}
 .fr-one .fr-detail{flex:1 1 0}
 .fr-detail{min-width:0;overflow-y:auto;padding:16px 24px 24px;display:flex;flex-direction:column;gap:14px}
+.fr-detail-empty{align-items:center;justify-content:center;color:var(--shell-muted);opacity:.45}
 .fr-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
 .fr-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:6px 8px;border-radius:10px;border:1px solid transparent}
 .fr-row:hover{background:var(--shell-hover)}
@@ -1024,8 +1036,18 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .fr-dialog-head{display:flex;align-items:center;justify-content:space-between}
 .fr-dialog-head h2{margin:0;font-size:16px}
 .fr-add-form{display:flex;align-items:flex-end;gap:8px}
+.fr-add-form .fr-primary{height:34px}
+.fr-add-hint{margin:8px 0 0;font-size:12.5px;line-height:1.5}
+.fr-add-hint strong{color:var(--shell-text);font-weight:600}
 .fr-field{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--shell-muted)}
 .fr-field input{height:34px;padding:0 10px;border-radius:8px;border:1px solid var(--shell-line);background:transparent;color:var(--shell-text);font:inherit;font-size:14px}
+/* A list in a form (Access: "Works for") looks like the fields beside it, not the browser's own. */
+.fr-field select{height:34px;padding:0 30px 0 10px;border-radius:8px;border:1px solid var(--shell-line);background:transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center;color:var(--shell-text);font:inherit;font-size:14px;appearance:none;-webkit-appearance:none;cursor:pointer}
+.fr-field select option{background:var(--shell-card);color:var(--shell-text)}
+.share-link .share-actions{align-items:flex-end;margin-top:6px}
+.share-back{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;margin:-4px 0 -6px -4px;padding:2px 6px;border:0;border-radius:6px;background:none;color:var(--shell-muted);font:inherit;font-size:12.5px;cursor:pointer}
+.share-back span{font-size:16px;line-height:1}
+.share-back:hover{color:var(--shell-text);background:var(--shell-hover)}
 .fr-candidate{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:10px;border-radius:10px;background:var(--orq-accent-soft);color:var(--orq-accent-soft-text)}
 .fr-candidate .fr-who small{color:inherit;opacity:.85}
 .fr-candidate-state{flex-basis:100%;color:inherit}
@@ -1194,7 +1216,7 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .vis-failed strong{color:var(--shell-text);font-weight:600}
 .vis-params{display:grid;gap:6px;margin-top:8px;padding-top:8px;border-top:1px solid var(--shell-line)}
 .vis-params label{display:grid;grid-template-columns:minmax(70px,auto) 1fr 52px;align-items:center;gap:10px;font-size:12px;color:var(--shell-muted)}
-.vis-params input[type=range]{width:100%;accent-color:#6d5efc}
+.vis-params input[type=range]{width:100%;accent-color:var(--orq-accent)}
 .vis-params output{font-variant-numeric:tabular-nums;color:var(--shell-text);text-align:right}
 .vis-hint{margin:6px 0 0;font-size:11px;color:var(--shell-muted)}
 .vis-foot{margin-top:6px}
@@ -1313,7 +1335,12 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .run-github .run-line-link,.run-github .run-github-yes{margin-left:8px}
 .run-line-link{background:none;border:0;padding:2px 0;color:var(--shell-muted);font:inherit;font-size:12.5px;cursor:pointer;text-decoration:underline;text-decoration-color:transparent;text-underline-offset:3px}
 .run-line-link:hover,.run-line-link:focus-visible{color:var(--shell-text);text-decoration-color:currentColor}
-.menu-check{display:inline-block;width:14px;text-align:center}
+.menu-setting .menu-setting-label{flex:1;min-width:0}
+.menu-switch{flex:none;position:relative;width:26px;height:16px;border-radius:999px;background:light-dark(#d4d4d4,#4a4a4a);transition:background .15s ease}
+.menu-switch::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0003;transition:transform .15s ease}
+.menu-switch.is-on{background:var(--orq-accent)}
+.menu-switch.is-on::after{transform:translateX(10px)}
+@media (prefers-reduced-motion:reduce){.menu-switch,.menu-switch::after{transition:none}}
 .autonomy-levels{display:grid;gap:6px;margin-top:8px}
 .autonomy-levels label{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border:1px solid var(--shell-border,#e3e5ea);border-radius:8px;cursor:pointer}
 .autonomy-levels label.is-on{border-color:var(--shell-text)}
@@ -1486,3 +1513,85 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .voice-error-close{display:inline-flex;color:var(--shell-muted);padding:1px}
 @keyframes voice-pulse{50%{opacity:.45}}
 @keyframes voice-spin{to{transform:rotate(360deg)}}
+/* Workspace Library (LibraryPanel.jsx) */
+.checklist-tab+.checklist-tab{margin-left:6px}
+.library-panel.is-over{outline:2px dashed var(--shell-accent);outline-offset:-6px;background:var(--orq-accent-soft)}
+.library-body{display:flex;flex-direction:column;gap:12px}
+.library-crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;color:var(--shell-muted)}
+.library-crumbs strong{color:var(--shell-text);font-weight:550}
+.library-toolbar,.library-name{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.library-name input{flex:1;min-width:140px;height:30px;border:1px solid var(--shell-line);border-radius:6px;padding:0 8px;background:transparent;color:var(--shell-text)}
+.library-done{font-size:12px;line-height:1.6;color:var(--shell-text);background:var(--shell-hover);border-radius:8px;padding:8px 10px;margin:0}
+.library-preview{margin:0;border:1px solid var(--shell-line);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px}
+.library-preview img{max-width:100%;max-height:260px;object-fit:contain;border-radius:6px;align-self:center}
+.library-preview figcaption{font-size:11px;color:var(--shell-muted);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.library-list li{align-items:center}
+.library-entry{display:flex;align-items:center;gap:9px;flex:1;min-width:0;text-align:left;background:transparent;border:0;padding:0;color:inherit;cursor:pointer}
+.library-entry span{min-width:0;display:flex;flex-direction:column}
+.library-entry strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.library-empty{border:1px dashed var(--shell-line);border-radius:10px;padding:22px 12px;text-align:center}
+.library-foot{font-size:11px}
+/* A specialist's question (AgentQuestion.jsx): the chosen option stands out */
+.agent-question-result{display:flex;flex-direction:column;gap:6px}
+.agent-question-options.is-answered{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:2px;color:var(--shell-muted)}
+.agent-question-options .is-chosen{color:var(--shell-text);font-weight:600}
+.agent-question-options .is-chosen::after{content:" ✓"}
+.agent-question-key{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;margin-right:6px;border-radius:4px;border:1px solid var(--shell-line);font-size:10px;color:var(--shell-muted)}
+/* When the internet, the Orqestra server or live updates cannot be reached (App.jsx, teams-ui.mjs connectionNotice) */
+.connection-notice{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:40;max-width:min(640px,calc(100% - 32px));display:flex;align-items:flex-start;gap:8px;padding:9px 12px;border-radius:10px;font-size:12px;line-height:1.5;background:light-dark(#fcf7ec,#443922);color:light-dark(#7a6334,#e6d3a8);border:1px solid light-dark(#eee3c9,#3f3827);box-shadow:0 6px 20px #00000014}
+.connection-notice.is-offline{background:light-dark(#f2f2f2,#2c2c2c);color:var(--shell-text);border-color:var(--shell-line)}
+.connection-notice svg{flex-shrink:0;margin-top:2px}
+
+/* Environment: room between a section's note, its buttons and the footnote under them. */
+.environment-page .access-section>.agent-muted{margin:2px 0 10px}
+.environment-page .access-section>.setup-actions{margin:0 0 4px}
+.environment-page .access-section>.setup-actions+.agent-muted{margin:10px 0 0;font-size:12.5px;line-height:1.45}
+
+/* The chat menu has no button: its anchor takes no room in the row. Three short items need less width than a project's menu. */
+.nav-chat>.chat-menu{display:contents}
+.project-menu-list.project-menu-fixed.chat-menu-list{width:220px!important}
+/* The row keeps its highlight while its menu is open, as a project's row does (look.css). */
+.navigation .nav-chat:has(.chat-menu-list){background:var(--nav-hover)}
+
+/* The faces of the other people in a shared project, in its header (Avatars.jsx). */
+.people-pile{display:inline-flex;align-items:center;gap:0;margin-right:4px;padding:3px 6px 3px 9px;border:0;border-radius:999px;background:transparent;color:var(--shell-text);font:inherit;cursor:pointer;transition:background-color .15s}
+.people-pile:hover{background:var(--shell-hover)}
+.people-pile:focus-visible{outline:2px solid var(--orq-accent);outline-offset:2px}
+.people-pile .people-face{margin-left:-4px;box-shadow:0 0 0 2px var(--shell-bg)}
+.people-pile .people-face:first-child{margin-left:0}
+.people-pile .people-face.is-offline,.people-pile .people-face.is-checking{filter:grayscale(.7)}
+.people-pile .people-face .fr-dot{width:10px;height:10px;border:2px solid var(--shell-bg);right:-2px;bottom:-2px}
+.people-more{margin-left:6px;font-size:12px;font-weight:600;color:var(--shell-muted);font-variant-numeric:tabular-nums}
+
+/* Tables in replies: as wide as their content, in one frame with rounded corners, rows divided by lines, a quiet
+   header, and numbers right-aligned in even digits (markdown.mjs finds the columns of numbers). A cell breaks between
+   words, never inside one, and a table too wide for the chat scrolls sideways. The document view keeps its own style. */
+.message .md-table-wrap{margin:.3em 0 1em;container-type:inline-size}
+.message .md-table-wrap table{border:1px solid var(--shell-line);border-radius:10px;border-collapse:separate;border-spacing:0;min-width:min(100%,280px)}
+.message .md-table-wrap th,.message .md-table-wrap td{border:0;border-bottom:1px solid var(--shell-line);padding:8px 12px;overflow-wrap:break-word}
+.message .md-table-wrap tbody tr:last-child td{border-bottom:0}
+.message .md-table-wrap th{background:light-dark(#f7f7f8,#242423);color:var(--shell-muted);font-weight:600;font-size:.94em;white-space:nowrap}
+.message .md-table-wrap thead th:first-child{border-top-left-radius:9px}
+.message .md-table-wrap thead th:last-child{border-top-right-radius:9px}
+.message .md-table-wrap tbody tr:last-child td:first-child{border-bottom-left-radius:9px}
+.message .md-table-wrap tbody tr:last-child td:last-child{border-bottom-right-radius:9px}
+.message .md-table-wrap td{transition:background-color .12s}
+.message .md-table-wrap tbody tr:hover td{background:var(--shell-hover)}
+.message .md-num{font-variant-numeric:tabular-nums;white-space:nowrap}
+/* In a narrow chat (beside the team tree) the cells come closer together, so a table of five columns still fits. */
+@container (max-width:520px){.message .md-table-wrap th,.message .md-table-wrap td{padding:7px 8px}.message .md-table-wrap :is(th,td):first-child{padding-left:12px}}
+
+/* Code colors in replies (highlight.mjs). Every color has at least 4.5:1 contrast on the code block in its theme. */
+.md-code .hl-keyword,.md-code .hl-meta{color:light-dark(#7c3aed,#c4a7ff)}
+.md-code .hl-string{color:light-dark(#0f7b45,#7ee2a8)}
+.md-code .hl-number,.md-code .hl-literal,.md-code .hl-attr{color:light-dark(#0550ae,#79c0ff)}
+.md-code .hl-comment{color:light-dark(#6b7079,#949ba4);font-style:italic}
+.md-code .hl-tag{color:light-dark(#b4232c,#ff8f7e)}
+/* Added and removed lines of a diff are colored across the block, to the edges of its padding. */
+.md-code .hl-add,.md-code .hl-del{display:inline-block;box-sizing:border-box;min-width:calc(100% + 28px);margin:0 -14px;padding:0 14px}
+.md-code .hl-add{color:light-dark(#116329,#7ee787);background:light-dark(#e6f6ea,rgba(46,160,67,.16))}
+.md-code .hl-del{color:light-dark(#a40e26,#ffa198);background:light-dark(#fdecec,rgba(248,81,73,.16))}
+
+/* The shared mark in the sidebar lights with a green dot while someone else is in the project (teams-ui.mjs). */
+.shared-mark .shared-live{fill:light-dark(#2f9e5f,#5fd08f);stroke:var(--shared-mark-ring,#fff)}
+.shared-mark.is-live{color:light-dark(#6f6f6f,#bdbdbd)}

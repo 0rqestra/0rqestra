@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AGREED_ROLES } from './tree-rules.mjs';
 import { managerSkillRefs, teamAgents, teamMembers } from './live-chat.mjs';
 import { migrateProject } from './migrate-demo.mjs';
-import { AGENT_ROLES, applyRoleChange, detachNode, linkManager, linkProfile, nodeFromProfile, placements, profileEdits, profileFromNode, profileSkillRows, roleChangeImpact, runsOnText, savedManagers, savedSpecialists, searchProfiles, unlinkProfile, withProfiles } from './agents-ui.mjs';
+import { AGENT_ROLES, applyRoleChange, defaultRun, detachNode, linkManager, linkProfile, nodeFromProfile, placements, profileEdits, profileFromNode, profileSkillRows, roleChangeImpact, runsOnText, savedManagers, savedSpecialists, searchProfiles, unlinkProfile, withProfiles } from './agents-ui.mjs';
 
 const claude = { tool: 'claude', model: 'opus', effort: null };
 const codex = { tool: 'codex', model: 'gpt-5', effort: null };
@@ -153,5 +153,53 @@ describe('pickers, search and edits', () => {
     expect(runsOnText({ agent: null })).toBe('No AI chosen yet');
     const lib = [{ id: 's1', name: 'A11y', description: 'Accessibility' }, { id: 's2', name: 'Graphify', description: '' }];
     expect(profileSkillRows(lib, ['s1'], ['s2', 'gone']).map((r) => [r.name, r.on])).toEqual([['A11y', true], ['Graphify', false]]);
+  });
+});
+
+describe('a new agent', () => {
+  it('starts on the first AI included in a plan, never on one billed per use', () => {
+    const claude = { provider: 'claude', billing: 'subscription', models: [{ id: 'claude-opus-5-5' }, { id: 'claude-sonnet-5-5', isDefault: true }] };
+    const api = { provider: 'conn_x', billing: 'api', models: [{ id: 'm1', isDefault: true }] };
+    expect(defaultRun([claude])).toEqual({ provider: 'claude', model: 'claude-sonnet-5-5', effort: null });
+    expect(defaultRun([api, claude])).toEqual({ provider: 'claude', model: 'claude-sonnet-5-5', effort: null });
+    expect(defaultRun([api])).toEqual({ provider: 'none', model: null, effort: null });
+    expect(defaultRun([{ ...claude, exhausted: true }])).toEqual({ provider: 'none', model: null, effort: null });
+    expect(defaultRun([])).toEqual({ provider: 'none', model: null, effort: null });
+  });
+});
+
+import { agentEdited } from './agents-ui.mjs';
+import { readFileSync } from 'node:fs';
+
+describe('Save changes on a saved agent', () => {
+  const profile = { id: 'p1', name: 'Frontend Builder', role: 'Builder', instructions: '', agent: { tool: 'claude', model: 'claude-sonnet-5-5', effort: null } };
+  const same = { name: 'Frontend Builder', role: 'Builder', instructions: '', run: { provider: 'claude', model: 'claude-sonnet-5-5', effort: null } };
+
+  it('is off until something differs from the saved agent', () => {
+    expect(agentEdited(profile, same)).toBe(false);
+    expect(agentEdited(profile, { ...same, name: '  Frontend Builder ' })).toBe(false);
+    expect(agentEdited({ ...profile, instructions: undefined }, same)).toBe(false);
+  });
+
+  it('turns on for a new name, role, instructions, AI, model or level', () => {
+    expect(agentEdited(profile, { ...same, name: 'Builder 2' })).toBe(true);
+    expect(agentEdited(profile, { ...same, role: 'Reviewer' })).toBe(true);
+    expect(agentEdited(profile, { ...same, instructions: 'Use plain CSS.' })).toBe(true);
+    expect(agentEdited(profile, { ...same, run: { provider: 'codex', model: null, effort: null } })).toBe(true);
+    expect(agentEdited(profile, { ...same, run: { ...same.run, model: 'claude-opus-5-5' } })).toBe(true);
+    expect(agentEdited(profile, { ...same, run: { ...same.run, effort: 'high' } })).toBe(true);
+  });
+
+  it('is always on for a new agent, and compares an agent without an AI with no AI', () => {
+    expect(agentEdited({ name: '', role: 'Builder' }, same)).toBe(true);
+    const bare = { id: 'p2', name: 'Notes', role: 'Builder', instructions: '' };
+    expect(agentEdited(bare, { name: 'Notes', role: 'Builder', instructions: '', run: { provider: 'none', model: null, effort: null } })).toBe(false);
+  });
+
+  it('gates the Save button, and a field that cannot be changed looks off', () => {
+    const page = readFileSync(new URL('./AgentsPage.jsx', import.meta.url), 'utf8');
+    expect(page).toContain('const edited = agentEdited(profile, { name, role, instructions, run });');
+    expect(page).toContain('disabled={busy || !name.trim() || !edited}');
+    expect(readFileSync(new URL('./agents.css', import.meta.url), 'utf8')).toContain('.agents-fields select:disabled,.agents-fields input:disabled{background:var(--shell-hover);color:var(--shell-muted);cursor:not-allowed}');
   });
 });

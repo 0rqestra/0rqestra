@@ -25,3 +25,16 @@ describe('theme', () => {
     expect(applyTheme('neon', root, storage)).toBe('light');
   });
 });
+
+import { readFileSync } from 'node:fs';
+
+describe('changing the theme', () => {
+  it('crossfades with a view transition only when motion is on, and changes the colors inside it', () => {
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain("const changeTheme=next=>{if(next===theme)return;const go=()=>{applyTheme(next,document.documentElement,localStorage);setTheme(next);};if(typeof document.startViewTransition==='function'&&decorationMoves(document.documentElement.getAttribute('data-motion'),window.matchMedia?.('(prefers-reduced-motion: reduce)').matches))document.startViewTransition(go);else go();};");
+    expect(app).toContain('onTheme={changeTheme}');
+    expect(app).not.toContain('onTheme={setTheme}');
+    const css = readFileSync(new URL('./app.css', import.meta.url), 'utf8');
+    expect(css).toContain('::view-transition-old(root),::view-transition-new(root){animation-duration:.32s;');
+  });
+});

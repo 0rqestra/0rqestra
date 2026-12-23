@@ -12,7 +12,7 @@ const SHIM = [
 ].join("\r\n");
 
 const dirs: string[] = [];
-afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
+afterEach(() => { for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
 
 function install(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-shim-"));

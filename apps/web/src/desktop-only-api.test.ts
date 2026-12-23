@@ -28,6 +28,7 @@ describe("the web app's window.orqestra", () => {
     const before = Object.keys(g.orqestra ?? {});
     withoutDesktopOnly(g.orqestra);
     expect(g.orqestra?.docker).toBeUndefined();
+    expect(g.orqestra?.library).toBeUndefined();
     expect(showDockerStep(storage, Boolean(g.orqestra?.docker))).toBe(false);
     expect(Object.keys(g.orqestra ?? {})).toEqual(before.filter((k) => !(DESKTOP_ONLY_API as readonly string[]).includes(k)));
     expect(g.orqestra?.teams).toBeTruthy();

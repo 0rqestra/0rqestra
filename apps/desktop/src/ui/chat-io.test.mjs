@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chatToMarkdown, exportFileName, exportMessages, MAX_IMPORT_CHATS, parseImport, toAppChats } from './chat-io.mjs';
+import { chatToMarkdown, downloadText, exportFileName, exportMessages, MAX_IMPORT_CHATS, parseImport, toAppChats } from './chat-io.mjs';
 
 const claudeExport = JSON.stringify([
   { uuid: 'a', name: 'Fotosyntes', created_at: '2026-10-01T10:00:00Z', updated_at: '2026-10-01T10:05:00Z', chat_messages: [
@@ -37,6 +37,8 @@ describe('Exporting a chat', () => {
     expect(back.chats[0].messages[0].text).toContain('_Attached: bild.png_');
     expect(exportFileName('Vad är 2/3 * x? <test>')).toBe('Vad är 2 3 x test.md');
     expect(exportFileName('')).toBe('Chat.md');
+    expect(exportFileName('Build a small landing page for my bakery.')).toBe('Build a small landing page for my bakery.md');
+    expect(exportFileName('...')).toBe('Chat.md');
   });
 });
 
@@ -75,5 +77,25 @@ describe('Importing chats', () => {
     const chats = toAppChats(parseImport(claudeExport, 'conversations.json'), () => `id${n++}`, 1000);
     expect(chats[0]).toMatchObject({ title: 'Fotosyntes', messages: [{ kind: 'user', text: 'Vad är fotosyntes?' }, { kind: 'assistant', status: 'done', readOnly: true, providerName: 'Claude (imported)' }] });
     expect(chats[0].id).toMatch(/^c[A-Za-z0-9_-]+$/);
+  });
+});
+
+describe('downloading a chat in the browser', () => {
+  it('downloads the Markdown under the file name and lets the link go afterwards', async () => {
+    const made = [];
+    const link = { clicked: 0, removed: 0, click() { this.clicked += 1; }, remove() { this.removed += 1; } };
+    const doc = { createElement: (tag) => { made.push(tag); return link; }, body: { appendChild: (el) => { el.added = true; } } };
+    let blob = null;
+    const revoked = [];
+    const url = { createObjectURL: (b) => { blob = b; return 'blob:chat'; }, revokeObjectURL: (h) => revoked.push(h) };
+    const later = [];
+    downloadText(doc, url, 'Bakery page.md', '# Bakery page\n', (fn) => later.push(fn));
+    expect(made).toEqual(['a']);
+    expect(link).toMatchObject({ href: 'blob:chat', download: 'Bakery page.md', added: true, clicked: 1, removed: 1 });
+    expect(blob.type).toBe('text/markdown;charset=utf-8');
+    expect(await blob.text()).toBe('# Bakery page\n');
+    expect(revoked).toEqual([]);
+    later.forEach((fn) => fn());
+    expect(revoked).toEqual(['blob:chat']);
   });
 });

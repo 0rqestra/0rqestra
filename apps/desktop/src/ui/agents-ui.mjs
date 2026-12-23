@@ -8,6 +8,7 @@
 // its place, connections, priority, backups and project skill settings. Runs take the agents as they
 // are when they start, so a run in progress keeps its configuration.
 import { AGREED_ROLES, nextPriority } from './tree-rules.mjs';
+import { agentTarget } from './live-chat.mjs';
 
 // Every role the app offers: the Manager and each agreed specialist role (tree-rules.mjs).
 export const AGENT_ROLES = ['Manager', ...AGREED_ROLES];
@@ -205,4 +206,26 @@ export function detachNode(graph, nodeId, profiles) {
     delete rest.profileId;
     return rest;
   }) };
+}
+
+// What a new agent runs on at first: the first connected AI that is included in a plan (never one billed per use,
+// so nothing costs money until the person chooses it), with its default model. None while nothing is connected.
+export function defaultRun(tools = []) {
+  const t = (tools || []).find((x) => x && !x.exhausted && !x.meteredDisabled && x.billing !== 'api');
+  if (!t) return { provider: 'none', model: null, effort: null };
+  const first = (t.models || []).find((m) => m.isDefault && !m.exhausted) || (t.models || []).find((m) => !m.exhausted);
+  return { provider: t.provider, model: first ? first.id : null, effort: null };
+}
+
+// Whether the agent editor holds something to save. Save changes stays off until a field differs from the saved agent,
+// so a saved agent never looks as if it still needs saving; a new agent can always be saved once it has a name.
+export function agentEdited(profile, { name, role, instructions, run }) {
+  if (!profile?.id) return true;
+  const saved = agentTarget(profile) || { provider: 'none', model: null, effort: null };
+  return String(name ?? '').trim() !== String(profile.name ?? '').trim()
+    || role !== profile.role
+    || String(instructions ?? '') !== String(profile.instructions ?? '')
+    || (run?.provider ?? 'none') !== saved.provider
+    || (run?.model ?? null) !== saved.model
+    || (run?.effort ?? null) !== saved.effort;
 }

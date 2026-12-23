@@ -5,6 +5,7 @@
 // Solo projects do not show any of this.
 import React, { useEffect, useRef, useState } from 'react';
 import { Pic } from './Avatars.jsx';
+import { useDrawer } from './Drawer.jsx';
 import { AreasSection } from './Areas.jsx';
 import { LiveAgentBadge, useLiveWork } from './LiveWork.jsx';
 import { WorkRing, WorkIcon, WorkTrail, useLinger } from './WorkPulse.jsx';
@@ -229,14 +230,15 @@ export function BridgePanel({ linked, view, onClose, Icon, onSend, onSort, onVie
   const { team, project } = linked;
   const presence = view.presence?.[project.id];
   const rows = memberRows(view, team, project);
+  const drawer = useDrawer(onClose);
   return (
-    <aside className="task-drawer team-bridge-panel" aria-label={`Team Bridge for ${team.name}`}>
+    <aside {...drawer} className="task-drawer team-bridge-panel" aria-label={`Team Bridge for ${team.name}`}>
       <div className="task-drawer-top"><div><span className="eyebrow">TEAM BRIDGE</span><h2>{team.name}</h2></div><button className="icon-button" title="Close Team Bridge" aria-label="Close Team Bridge" onClick={onClose}><Icon name="close"/></button></div>
       <div className="task-drawer-scroll team-bridge-body">
         <section aria-label="People">
           {presence && presence.connection !== 'live' && <p className="team-muted" role="status">{presence.connection === 'unavailable' ? (presence.problem || 'Status unavailable.') : STATUS_TEXT[presence.connection]}</p>}
           <ul className="team-people team-people-compact">
-            {rows.map((r) => <li key={r.userId}><span className={`status-dot team-dot-${r.status}`} aria-hidden="true"/><span>@{r.name}{r.you ? ' (you)' : ''}</span><small>{r.statusText}</small></li>)}
+            {rows.map((r) => <li key={r.userId}><span className={`status-dot team-dot-${r.status}`} aria-hidden="true"/><span>{r.label}{r.you ? ' (you)' : ''}{r.handle && <span className="team-handle"> {r.handle}</span>}</span><small>{r.statusText}</small></li>)}
           </ul>
         </section>
         <AreasSection team={team} project={project} focus={view.areaFocus?.[project.link?.localProjectId]} manager={manager} onView={onView} notify={notify}/>
