@@ -1,4 +1,6 @@
 -- Hosting secrets: the worker's read of a project's values is VOLATILE (found on the first real deploy on Dev, 2026-12-23).
+-- APPLIED TO DEV (wlwspolislzdkdqukdfd) on 2026-12-23 at Edwin's instruction (his word that Philip has approved the database work for hosting; Philip has not reviewed this change). Not applied to Commercial.
+--
 --
 -- public.hosting_secrets_for_project (20261222120000) was declared STABLE. PostgREST runs a STABLE or IMMUTABLE function in a READ ONLY transaction and a VOLATILE one
 -- in a read-write transaction, and this function begins with the worker check (private.cloud_worker_check), which marks the worker as seen with an UPDATE: Dev's own
