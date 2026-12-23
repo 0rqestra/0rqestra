@@ -1567,3 +1567,7 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .md-code .hl-add,.md-code .hl-del{display:inline-block;box-sizing:border-box;min-width:calc(100% + 28px);margin:0 -14px;padding:0 14px}
 .md-code .hl-add{color:light-dark(#116329,#7ee787);background:light-dark(#e6f6ea,rgba(46,160,67,.16))}
 .md-code .hl-del{color:light-dark(#a40e26,#ffa198);background:light-dark(#fdecec,rgba(248,81,73,.16))}
+
+/* The shared mark in the sidebar lights with a green dot while someone else is in the project (teams-ui.mjs). */
+.shared-mark .shared-live{fill:light-dark(#2f9e5f,#5fd08f);stroke:var(--shared-mark-ring,#fff)}
+.shared-mark.is-live{color:light-dark(#6f6f6f,#bdbdbd)}
