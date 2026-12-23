@@ -27,6 +27,7 @@ import { hasInlineVisual, inlineVisualRequest, presentationNeed, presentationLab
 import { chooseLead, readLead, type Lead, type LeadDecision } from "./lead";
 import type { Advisor } from "./orqestra-ai/complexity-advisor";
 import { DETAIL_OPEN, detailFor, detailRequest, parseCoordination, type Coordination } from "./manager-context";
+import { withChangeNote } from "./change-claims";
 import { ASK_ANYTHING_BLOCKER, canCoordinateOnly, CoordinatorFilter, directSpecialists, isSpecialistWork, isTeamConfigured, KIMI_BLOCKER, NO_SPECIALIST_BLOCKER, withoutSpecialistOutput, type DirectSpecialist } from "./manager-role";
 import { gitSettingsProblemSync, SAFE_GIT_ARGS, safeGitEnv } from "./git-safety";
 
@@ -478,10 +479,13 @@ export class ChatService {
     };
     // With a team, code in the Manager's reply is left out as it streams and in the finished text.
     let filter = strict ? new CoordinatorFilter() : null;
+    // In a project, a finished reply that says it changed files gets the app's note: this path never writes any.
+    const honest = (event: ChatEvent): ChatEvent => (event.type === "completed" && payload.team
+      ? { ...event, text: withChangeNote(event.text, { coordination: payload.coordination, history: payload.history, shared: Boolean(payload.sharedProjectId) }) } : event);
     const shown = (event: ChatEvent): ChatEvent | null => {
-      if (!filter) return event;
+      if (!filter) return honest(event);
       if (event.type === "delta") { const text = filter.push(event.text); return text ? { ...event, text } : null; }
-      if (event.type === "completed" || event.type === "cancelled" || event.type === "failed") return { ...event, text: withoutSpecialistOutput(event.text) };
+      if (event.type === "completed" || event.type === "cancelled" || event.type === "failed") return honest({ ...event, text: withoutSpecialistOutput(event.text) });
       return event;
     };
     let stopped = false;

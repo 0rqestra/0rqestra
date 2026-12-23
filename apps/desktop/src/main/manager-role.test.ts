@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { NOT_THIS_REPLY, NOTHING_BUILT } from "./change-claims.js";
 import { ChatService } from "./chat-service.js";
 import { sharedLimits } from "./providers/limits-store.js";
 import { CODE_LEFT_OUT, CoordinatorFilter, directSpecialists, isSpecialistWork, isTeamConfigured, withoutSpecialistOutput } from "./manager-role.js";
@@ -182,6 +183,19 @@ describe("ChatService with a team", () => {
     const text = events.filter((e) => e.type === "delta").map((e) => (e as { text: string }).text).join("");
     expect(text).not.toContain("const x");
     expect((events.at(-1) as { text: string }).text).not.toContain("const x");
+  });
+
+  it("corrects a reply that says files were changed when no agent ran, in a project only", async () => {
+    const said = "Klart! Jag har uppdaterat index.html.";
+    const claiming = () => new Fake("claude", () => [{ type: "completed", text: said, usage: null, limits: [] }]);
+    const last = async (extra: Record<string, unknown>) => ((await send({ claude: claiming(), codex: new Fake("codex") }, { text: "Hur går det?", ...extra })).at(-1) as { text: string }).text;
+    expect(await last({ team: TEAM })).toBe(`${said}\n\n${NOTHING_BUILT}`);
+    // A project without agents yet has the same chat; Ask anything has no project files to be wrong about.
+    expect(await last({ team: [] })).toContain(NOTHING_BUILT);
+    expect(await last({})).toBe(said);
+    // With earlier work by the team the note does not say that nothing was ever built.
+    const coordination = { runs: [{ status: "done", tasks: [{ id: "t1", title: "Page", role: "Developer", status: "done", files: ["index.html"] }] }] };
+    expect(await last({ team: TEAM, coordination })).toContain(NOT_THIS_REPLY);
   });
 
   it("works directly through a Builder with the Builder's own tool and model, never the Manager's (direct mode)", async () => {
