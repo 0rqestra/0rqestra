@@ -38,20 +38,21 @@ Allt som rör databasen görs av Claude (Dev, syntetiska data); allt på maskine
 3. **Be om en deploy** (Claude, som byggaren): `hosting_request_shared(<delat projekt>, '<delat projekt>-<16 hex>', 'deploy')`. Följ `hosting_status` och loggarna (`hosting_logs`): Queued, Building, Starting, Running, och `Files from workspace version N` där N är arbetsrummets version.
 4. **Skapa ägarens länk.** På maskinen (hemligheten lämnar den inte):
    ```bash
-   export ORQ_TEST_LINK=$(head -c 24 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')
-   printf '%s' "$ORQ_TEST_LINK" | sha256sum | cut -d' ' -f1     # det här (hashen) skickas till Claude
+   cd /root/dev-worker && umask 077 && head -c 24 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n' > realtest.link
+   sha256sum < realtest.link | cut -d' ' -f1     # det här (hashen) skickas till Claude
    ```
-   Claude anropar `hosting_create_link('<projektet>', 60, '\x<hashen>')` som byggaren. Länken gäller en timme.
+   Hemligheten ligger i en fil som bara root kan läsa (inte i en variabel: kommandona kan köras i olika skal, och en variabel försvinner då). Claude anropar `hosting_create_link('<projektet>', 60, '\x<hashen>')` som byggaren. Länken gäller en timme.
 5. **Åtkomst, realtid, cookies, isolering** (på maskinen, projektets namn står i `hosting_status`/raden i appen):
    ```bash
-   node real-check.mjs --host <projektets namn> --phase open --save-cookie /root/dev-worker/realtest.cookie
+   ORQ_TEST_LINK=$(cat /root/dev-worker/realtest.link) node real-check.mjs --host <projektets namn> --phase open --save-cookie /root/dev-worker/realtest.cookie
    ```
    Allt ska passera, också isoleringen i containern (varje rad "blocked: …") och att inga grannar och inga inställningar finns.
-6. **Gränser:** `node real-check.mjs --host <namn> --phase limits`. Containern stoppar processerna, disken och minnet; projektet kommer tillbaka av workerns omstart. Bara på testprojektet.
-7. **Återkalla:** Claude anropar `hosting_revoke_link(<länkens id, den uuid som `hosting_create_link` svarade med>)`. Sedan: `node real-check.mjs --host <namn> --phase revoked --cookie-file /root/dev-worker/realtest.cookie`: cookien och länken ska sluta fungera inom ungefär en halv minut.
+   **Hemligheten ska ha nått containern.** Claude har satt `PROBE_SECRET` (ett slumpat värde som aldrig skrivits ut; bara dess SHA-256 är sparad) och startat om projektet. På maskinen: `docker exec <containern> sh -c 'printf %s "$PROBE_SECRET" | sha256sum'` ska ge den SHA-256 som Claude anger (containern hittas med `docker ps --filter label=dev.orqestra.owner`). Värdet själv skrivs inte ut någonstans.
+6. **Gränser:** `ORQ_TEST_LINK=$(cat /root/dev-worker/realtest.link) node real-check.mjs --host <namn> --phase limits`. Containern stoppar processerna, disken och minnet; projektet kommer tillbaka av workerns omstart. Bara på testprojektet.
+7. **Återkalla:** Claude anropar `hosting_revoke_link(<länkens id, den uuid som `hosting_create_link` svarade med>)`. Sedan: `ORQ_TEST_LINK=$(cat /root/dev-worker/realtest.link) node real-check.mjs --host <namn> --phase revoked --cookie-file /root/dev-worker/realtest.cookie`: cookien och länken ska sluta fungera inom ungefär en halv minut.
 8. **Städa.** Claude: `hosting_request_shared(..., 'stop')` **först** (när brytaren är av nekar databasen också `stop`), sedan tar bort projektets rad i `hosted_projects`: en trigger (`20261223110000`) köar då en städning (`private.hosting_purges`) som workern tar med `hosting_purge_claim` var 15:e sekund och svarar `done` på först när Docker och disken visar att inget är kvar. Claude väntar tills raden är `done`, tar bort resten av det syntetiska underlaget i Dev, **slår av brytaren igen** (`enabled = false`) och kontrollerar att inget annat ändrats (0 testanvändare, workern fortfarande registrerad, ingen länk kvar).
    På maskinen: `bash hosting-leftovers.sh --project <projektets nyckel>` visar vad som finns kvar och skriver ut exakt de kommandon som tar bort det (den kör ingen av dem). Efter att de körts ska `bash hosting-leftovers.sh` ge **"Nothing is left"** och `bash verify-hosting.sh --after-start` passera.
-   Ta också bort `realtest.cookie` och `ORQ_TEST_LINK`.
+   Ta också bort `realtest.cookie` och `realtest.link` (`shred -u`).
 9. **Commercial:** kör `status` i `Deploy cloud worker` igen och jämför: samma release, tjänsten kör, och `verify-hosting.sh` visar att Commercials portar och Caddyfile inte rörts.
 
 ## Vad som gör att testet inte skadar något
