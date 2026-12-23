@@ -1,0 +1,147 @@
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { dockerCli, type Docker } from "../docker";
+import { HostingController } from "./controller";
+import { detectHosting } from "./detect";
+import { HOST_DEFAULTS } from "./host-box";
+
+// The hosting engine against REAL Docker (not a script of one): real containers, a real internal network, the real limits, and the fixtures of
+// tools/hosting-acceptance. What this proves is Docker's behaviour for the arguments the worker builds; what it cannot prove (gVisor, the box
+// firewall, Caddy, DNS and TLS, another machine) stays in docs/hosting-acceptance.md as the part to run on the worker.
+//   ORQ_CLOUD_DOCKER=1 npx vitest run apps/cloud/src/hosting/docker.real.test.ts      (needs a running Docker and the image node:22-bookworm)
+const enabled = process.platform === "linux" && process.env.ORQ_CLOUD_DOCKER === "1" && spawnSync("docker", ["info"], { stdio: "ignore" }).status === 0;
+const FIXTURES = path.resolve(__dirname, "../../../../tools/hosting-acceptance/fixtures");
+const WORKER = `real-test-${process.pid}`;
+const SECRET = "sk_live_THE-SECRET-VALUE-1234567890";
+
+const sh = (...args: string[]) => spawnSync("docker", args, { encoding: "utf8" });
+const get = (host: string, port: number, p: string) =>
+  new Promise<{ status: number; body: string }>((resolve, reject) => {
+    const r = http.get({ host, port, path: p, timeout: 8_000 }, (res) => {
+      let b = "";
+      res.on("data", (c: Buffer) => { b += c.toString(); });
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, body: b }));
+    });
+    r.on("timeout", () => r.destroy(new Error("timed out")));
+    r.on("error", reject);
+  });
+const planOf = (name: string) => {
+  const dir = path.join(FIXTURES, name);
+  const pkg = fs.existsSync(path.join(dir, "package.json")) ? (JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as unknown) : null;
+  return { dir, plan: detectHosting({ packageJson: pkg, files: fs.readdirSync(dir) }) };
+};
+
+describe.skipIf(!enabled)("the Hosting Controller against real Docker", () => {
+  let tmp = "";
+  const argv: string[][] = [];
+  let controller: HostingController;
+  const secrets: Record<string, Record<string, string>> = { secrets_1: { STRIPE_KEY: SECRET } };
+
+  beforeAll(() => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), "orq-realdocker-"));
+    const real = dockerCli();
+    // Every argument the worker gives docker is kept, to show that no secret was ever on a command line.
+    const docker: Docker = { run: (args, o) => (argv.push(args), real.run(args, o)), start: (args) => (argv.push(args), real.start(args)) };
+    controller = new HostingController({ docker, root: path.join(tmp, "hosting"), worker: WORKER, healthAttempts: 30, healthEveryMs: 500, secretsFor: (key) => Promise.resolve(secrets[key] ?? null) });
+  }, 60_000);
+  afterAll(() => {
+    const ids = sh("ps", "-aq", "--filter", `label=dev.orqestra.worker=${WORKER}`).stdout.split("\n").filter(Boolean);
+    if (ids.length) sh("rm", "-f", ...ids);
+    for (const n of sh("network", "ls", "-q", "--filter", `label=dev.orqestra.worker=${WORKER}`).stdout.split("\n").filter(Boolean)) sh("network", "rm", n);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("runs a project in a locked box: not root, not privileged, a read-only system, no capabilities, no published port, limits, on a network with no way out", async () => {
+    const { dir, plan } = planOf("secrets");
+    const s = await controller.deploy("secrets_1", dir, plan);
+    expect(s.lastError).toBeNull();
+    expect(s.state).toBe("running");
+    const name = `orq-host-secrets_1-v${s.current!.version}`;
+    const inspect = JSON.parse(sh("inspect", name).stdout)[0] as { HostConfig: Record<string, unknown>; Config: { User: string; Labels: Record<string, string> }; Mounts: { Destination: string; RW: boolean; Source: string }[] };
+    const h = inspect.HostConfig as { Privileged: boolean; ReadonlyRootfs: boolean; CapDrop: string[]; SecurityOpt: string[]; PortBindings: Record<string, unknown>; Memory: number; PidsLimit: number; NanoCpus: number; NetworkMode: string };
+    expect(h.Privileged).toBe(false);
+    expect(h.ReadonlyRootfs).toBe(true);
+    expect(h.CapDrop).toContain("ALL");
+    expect(h.SecurityOpt).toContain("no-new-privileges");
+    expect(Object.keys(h.PortBindings ?? {})).toEqual([]);
+    expect(h.Memory).toBe(HOST_DEFAULTS.memoryMb * 1024 * 1024);
+    expect(h.PidsLimit).toBe(HOST_DEFAULTS.pids);
+    expect(h.NanoCpus).toBe(HOST_DEFAULTS.cpus * 1e9);
+    expect(inspect.Config.User).toMatch(/^[1-9]\d*:\d+$/);
+    expect(inspect.Config.Labels["dev.orqestra.worker"]).toBe(WORKER);
+    expect(inspect.Mounts.find((m) => m.Destination === "/app")!.RW).toBe(false);
+    expect(inspect.Mounts.some((m) => /docker\.sock/.test(m.Source))).toBe(false);
+    expect(h.NetworkMode).toBe("orq-hnet-secrets_1");
+    expect(JSON.parse(sh("network", "inspect", "orq-hnet-secrets_1").stdout)[0].Internal).toBe(true);
+  }, 120_000);
+
+  it("is reached from this machine on its own network, but cannot reach out and cannot change its own files", async () => {
+    const live = controller.status("secrets_1").current!;
+    const env = JSON.parse((await get(live.address!, live.port, "/env")).body) as { has: boolean; uid: number };
+    expect(env.has).toBe(true);
+    expect(env.uid).not.toBe(0);
+    expect(JSON.parse((await get(live.address!, live.port, "/egress")).body)).toEqual({ reached: false });
+    expect(JSON.parse((await get(live.address!, live.port, "/write")).body)).toEqual({ wrote: false });
+  }, 60_000);
+
+  it("gives the project its secret as environment, and the value is in no argument anywhere, nor in what docker inspect shows of the command", async () => {
+    const live = controller.status("secrets_1").current!;
+    const env = JSON.parse((await get(live.address!, live.port, "/env")).body) as { sha: string };
+    const { createHash } = await import("node:crypto");
+    expect(env.sha).toBe(createHash("sha256").update(SECRET).digest("hex").slice(0, 12));
+    expect(JSON.stringify(argv)).not.toContain("THE-SECRET-VALUE");
+    const inspect = JSON.parse(sh("inspect", `orq-host-secrets_1-v${live.version}`).stdout)[0] as { Path: string; Args: string[]; Config: { Cmd: string[] } };
+    expect(JSON.stringify([inspect.Path, inspect.Args, inspect.Config.Cmd])).not.toContain("THE-SECRET-VALUE");
+    expect(JSON.stringify(controller.snapshot())).not.toContain("THE-SECRET-VALUE");
+  });
+
+  it("takes the secret out of the project's logs, though the project printed it", async () => {
+    const raw = sh("logs", `orq-host-secrets_1-v${controller.status("secrets_1").current!.version}`);
+    expect(raw.stdout + raw.stderr).toContain("THE-SECRET-VALUE");
+    const lines = (await controller.logs("secrets_1")).join("\n");
+    expect(lines).toContain("started with key ***");
+    expect(lines).not.toContain("THE-SECRET-VALUE");
+  });
+
+  it("keeps the version that runs when the next one's build fails, and says why", async () => {
+    const before = controller.status("secrets_1").current!;
+    const broken = planOf("broken");
+    const s = await controller.deploy("secrets_1", broken.dir, broken.plan);
+    expect(s.lastError).toMatch(/failed/);
+    expect(s.current?.version).toBe(before.version);
+    expect(s.state).toBe("running");
+    expect(s.buildLog.join("\n")).toMatch(/broken on purpose/);
+    // The old version still answers, and the half-built one is not left behind.
+    expect((await get(before.address!, before.port, "/env")).status).toBe(200);
+    expect(sh("ps", "-a", "--filter", `label=dev.orqestra.worker=${WORKER}`, "--format", "{{.Names}}").stdout.trim().split("\n")).toEqual([`orq-host-secrets_1-v${before.version}`]);
+  }, 120_000);
+
+  it("notices when the memory limit kills the project, and starts it again", async () => {
+    const live = controller.status("secrets_1").current!;
+    await get(live.address!, live.port, "/hog").catch(() => undefined);
+    for (let i = 0; i < 40 && sh("inspect", "-f", "{{.State.Running}}", `orq-host-secrets_1-v${live.version}`).stdout.trim() === "true"; i += 1) await new Promise((r) => setTimeout(r, 500));
+    const state = sh("inspect", "-f", "{{.State.OOMKilled}} {{.State.ExitCode}}", `orq-host-secrets_1-v${live.version}`).stdout.trim();
+    expect(state).toMatch(/^true 137$/);
+    // It looks, notes the crash and starts it again after the policy's short wait, with the secrets asked for again.
+    let answer: { has: boolean } | null = null;
+    for (let i = 0; i < 60 && !answer; i += 1) {
+      await controller.tick();
+      const now = controller.status("secrets_1");
+      if (now.state === "running" && now.current?.address) answer = await get(now.current.address, now.current.port, "/env").then((r) => JSON.parse(r.body) as { has: boolean }, () => null);
+      if (!answer) await new Promise((r) => setTimeout(r, 500));
+    }
+    expect(controller.status("secrets_1").state).toBe("running");
+    expect(answer).not.toBeNull();
+    expect(answer!.has).toBe(true);
+  }, 120_000);
+
+  it("stops cleanly: the container goes and the network stays only until the project does", async () => {
+    await controller.stop("secrets_1");
+    expect(sh("ps", "-a", "--filter", `label=dev.orqestra.worker=${WORKER}`, "-q").stdout.trim()).toBe("");
+    expect(controller.status("secrets_1").state).toBe("stopped");
+  }, 60_000);
+});

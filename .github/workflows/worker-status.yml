@@ -1,0 +1,57 @@
+name: Worker status (read-only)
+
+# Shows how the worker machine is doing: what runs, and how loaded it is (CPU, memory, disk, Docker, network counters). READ-ONLY, and a different
+# door than the deploy workflow:
+# - Its own key, its own GitHub environment (worker-status), its own user on the machine (orqworker-status). The deploy key and the environment
+#   worker-production are not used here and cannot be reached from here.
+# - The key can run exactly two commands, `status` and `metrics` (apps/cloud/deploy/orqestra-worker-status-ssh, a forced command), and they only
+#   read: no deploy, no rollback, no container started or stopped, no setting changed, no settings file or container environment read, no shell.
+# - Started by hand only (Actions, this workflow, Run workflow). It has no repository write access and uses no third-party action.
+# Installing the key on the machine is Philip's (apps/cloud/deploy/setup-status.sh); until the secrets exist the job only prints a notice.
+
+on:
+  workflow_dispatch:
+    inputs:
+      what:
+        description: What to read
+        type: choice
+        options: [status, metrics]
+        default: metrics
+
+permissions:
+  contents: read
+
+concurrency:
+  group: worker-status
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: worker-status
+    env:
+      HAS_KEY: ${{ secrets.WORKER_STATUS_KEY != '' && secrets.WORKER_STATUS_KNOWN_HOSTS != '' }}
+    steps:
+      - name: Not set up yet
+        if: env.HAS_KEY != 'true'
+        run: echo "::notice::The environment worker-status has no WORKER_STATUS_KEY / WORKER_STATUS_KNOWN_HOSTS yet; nothing was read."
+      - name: Read
+        if: env.HAS_KEY == 'true'
+        env:
+          KEY: ${{ secrets.WORKER_STATUS_KEY }}
+          KNOWN_HOSTS: ${{ secrets.WORKER_STATUS_KNOWN_HOSTS }}
+          HOST: ${{ vars.WORKER_DEPLOY_HOST || '161.35.194.152' }}
+          WHAT: ${{ inputs.what }}
+        run: |
+          set -euo pipefail
+          [[ "$WHAT" == "status" || "$WHAT" == "metrics" ]] || { echo "refused"; exit 2; }
+          umask 077
+          dir=$(mktemp -d)
+          printf '%s\n' "$KEY" > "$dir/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
+          ssh -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" \
+            -o ConnectTimeout=15 -o ServerAliveInterval=10 "orqworker-status@$HOST" "$WHAT" | tee "$dir/out.txt" | head -c 60000 > "$GITHUB_STEP_SUMMARY.tmp" || true
+          { echo '```'; cat "$GITHUB_STEP_SUMMARY.tmp"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          rm -rf "$dir" "$GITHUB_STEP_SUMMARY.tmp"

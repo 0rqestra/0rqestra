@@ -49,6 +49,7 @@ else
 fi
 
 echo "== The reverse proxy"
+note "Caddy: $(caddy version 2>/dev/null | head -n 1 | cut -c1-60) (an address certificate needs a Caddy that asks for Let's Encrypt's short-lived profile; see docs/hosting-dev-worker-och-arbetsrum.md, TLS)"
 check "Caddy accepts its configuration" 'caddy validate --config "$CADDYFILE" --adapter caddyfile'
 check "hosted names go to the gateway on 127.0.0.1:$port" 'grep -Eq "reverse_proxy +127\.0\.0\.1:$port" "$CADDYFILE"'
 # Nothing may go straight to a project: they live on the docker bridges and in private ranges, never on the loopback.

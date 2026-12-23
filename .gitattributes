@@ -6,6 +6,9 @@
 Dockerfile text eol=lf
 *.service text eol=lf
 Caddyfile text eol=lf
+# The status key's forced command, its collector and its sudo and sshd rules run on the Linux droplet (and so does the existing deploy command).
+apps/cloud/deploy/orqestra-worker-status-* text eol=lf
+apps/cloud/deploy/orqestra-worker-status.sudoers text eol=lf
 
 # Keep reviewed Phase 7 activation and rollback checksums stable across platforms.
 supabase/migrations/20261206171811_shared_orchestration_resources.sql text eol=lf

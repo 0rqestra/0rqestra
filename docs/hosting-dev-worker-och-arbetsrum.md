@@ -126,22 +126,68 @@ höjs inte förrän belastningsprov på maskinen visar att det är säkert.
 
 ## 7. Hemligheter per projekt
 
-**Inte byggt.** Befintlig infrastruktur finns: **Supabase Vault (`supabase_vault` 0.3.2) är installerad på Dev** (verifierat 2026-12-22), så
-hemligheter kan krypteras vid lagring utan någon ny tjänst. Förslaget (inte byggt): en tabell med bara namn och Vault-id per projekt och miljö, utan
-läsrättighet för någon person eller app; en funktion som en redaktör ändrar och återkallar värden med (värdet visas aldrig igen); en funktion som
-workern anropar för en deploy den håller just nu och som ger värdena till bygget och körningen i minnet, aldrig till loggar, appnoder, ögonblicksbild
-eller statusrad; `.env` synkas aldrig (arbetsrummet vägrar redan). Dev och Commercial har egna Vault. Varken Vault-delen eller injektionen i
-containern är provad.
+**Byggt och verifierat** (migrationen `20261222120000_hosting_secrets.sql`, **tillämpad på Dev** 2026-12-22, inte på Commercial). Supabase Vault
+(`supabase_vault` 0.3.2) finns på Dev och återanvänds, så värden krypteras vid lagring utan någon ny tjänst, och Dev och Commercial har varsitt Vault.
 
-## 8. Det som återstår, och varför
+- **Lagring:** värdet ligger bara i Vault. Tabellen `hosting_secrets` har namn, version och vem som ändrade, och *ingen roll har läsrätt på den*. Ett
+  värde kan sättas, bytas och tas bort av ägaren eller en redaktör av det delade projektet, men kan aldrig läsas tillbaka av någon person.
+- **Workern** får värdena för ett projekt den själv har kört (`hosting_secrets_for_project`) och frågar på nytt vid varje start, så ett ändrat eller
+  borttaget värde gäller vid nästa start. De hålls i minnet, skrivs aldrig till disk eller tillståndsfil, och går till containern som `-e NAMN` med
+  värdet i dockers egen miljö, **aldrig i en kommandorad**. Bygget får aldrig hemligheter (det kör tredjepartsskript).
+- **Läckor:** allt projektet skriver ut, status, händelser, kraschlogg och fel scrubbas på värdena. `.env` följer aldrig med arbetsrummet (det vägrar redan).
+  Namn som ändrar hur workern eller lådan beter sig (`PATH`, `NODE_OPTIONS`, `LD_*`, `*_PROXY`, `NPM_CONFIG_*`, `ORQ_*`, `DOCKER_*`) vägras både av
+  databasen och av workern.
+- **Gränssnittet:** en Secrets-panel under hostingraden (namn, lösenordsruta som töms direkt, lista med namn, ta bort). Värdet passerar fönstret en gång.
+- **Verifierat mot riktiga Dev (Vault 0.3.2), i en återrullad transaktion:** värdet lagras krypterat och inte i klartext; ingen person, läsare eller
+  worker-roll kan läsa Vaults tabell eller vy, eller tabellen; workern får värdet först efter att ha tagit en begäran, inte som en annan worker; revisionen
+  har namn men aldrig värden; Vault-raden försvinner när hemligheten tas bort.
+- **Verifierat mot riktiga Docker lokalt:** värdet når projektet som miljö, finns i inget argument till docker och inte i `docker inspect` av kommandot,
+  loggen scrubbas, och efter att minnesgränsen dödat projektet startar det om med hemligheterna hämtade på nytt.
+- **Inte provat:** en riktig worker som läser hemligheter från Dev, och Commercial.
+- **Kvar att veta:** en container-ägare med root på maskinen kan läsa miljön med `docker inspect`. Det är den som redan äger maskinen.
+
+## 8. Status-flöde för serveråtkomst (skrivskyddat)
+
+**Förberett, inte installerat.** `.github/workflows/worker-status.yml` startas bara för hand och kan bara köra `status` och `metrics`. Det har en egen nyckel,
+en egen GitHub-miljö (`worker-status`) och en egen användare på maskinen (`orqworker-status`); deploy-nyckeln och `worker-production` kan inte nås därifrån.
+Nyckeln har ett tvingat kommando (`orqestra-worker-status-ssh`) som godtar exakt de två orden och inget annat, och en insamlare (`orqestra-worker-status-run`)
+som bara läser: startar, stoppar, tar bort och ändrar ingenting, läser ingen inställningsfil i `/etc/orqestra` och ingen containers miljö, och skriver ut
+inga hemligheter. Installationen (`setup-status.sh`, en nyckel Philip gör) rör inte deploy-nyckeln, workern eller Docker.
+**Provat lokalt** (6 tester, fem medvetna fel fångade): att kommandot nekar allt annat (även radbrytningar och skalknep), att insamlaren bara anropar
+läskommandon, att sudo-regeln och sshd-regeln är så smala som de ska, och att arbetsflödet inte kan deployas, inte når produktionsmiljön eller deploy-nyckeln
+och inte använder någon tredjepartsåtgärd. **Inte körd mot en maskin.** Det kräver Philips installation och att miljön `worker-status` får sina hemligheter.
+
+## 9. TLS utan egen domän
+
+**Slutsatser av sökningen (källor längst ned), inte provat på servern:**
+- Let's Encrypt gav **certifikat för IP-adresser** och **6-dagarscertifikat** allmän tillgänglighet i januari 2026. IP-certifikat måste använda profilen
+  `shortlived` (cirka 160 timmar), så klienten måste be om den, och förnyelsen är automatisk. Caddy stöder profilvalet och IP-identiteter i nyare
+  versioner, men jag har inte kunnat bekräfta från vilken version, och ett tidigt ärende rapporterade ett fel som troligen är rättat. **Vilken Caddy-version
+  som körs på worker-1 vet jag inte**; `verify-hosting.sh` skriver nu ut den.
+- **Ett IP-certifikat räcker inte för isolerade webbursprung.** Det gäller adressen, inte namn under den. Alla projekt på `https://<ip>:<port>` har olika
+  ursprung (port ingår), men *kakor delas mellan portar*, så ett projekt skulle få ett annat projekts kakor. Det bryter isoleringen mellan projekt och är
+  därför **inte** lösningen.
+- **Det som isolerar är ett eget värdnamn per projekt** (`<namn>.<ip-med-bindestreck>.sslip.io`, redan stött av koden). Det kräver ett certifikat per namn
+  (inget jokertecken utan DNS-utmaning). Let's Encrypt tillåter 50 certifikat per registrerad domän och sju dagar. **Om `sslip.io` räknas som en delad
+  registrerad domän är jag inte säker på** (jag fann inget som visar att den står i Public Suffix List), och då delar alla sslip.io-användare den kvoten.
+  Det avgör om lösningen duger för fler än ett fåtal projekt.
+- **Så avgörs det utan kostnad och utan att bryta något:** på maskinen, ett Caddy-block mot Let's Encrypts *staging* (`acme_ca https://acme-staging-v02.api.letsencrypt.org/directory`)
+  för ett sslip.io-namn: det visar om Caddy-versionen duger, om TLS-ALPN på 443 når fram och om förnyelsen går, utan att röra de riktiga kvoterna.
+- **Ingen TLS- eller inloggningskontroll kringgås.** Utan fungerande TLS startar hosting inte på `https`, och grants och kakor kräver `https`. HTTP-bara är inte ett alternativ.
+- **WSS:** går över samma certifikat; gatewayen har WebSocket-stöd provat lokalt, inte genom Caddy.
+
+Källor: [Let's Encrypt: 6day and IP general availability (2026-01-15)](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability.html),
+[Caddy: Automatic HTTPS](https://caddyserver.com/docs/automatic-https), [Let's Encrypt: Rate Limits](https://letsencrypt.org/docs/rate-limits/).
+
+## 10. Det som återstår, och varför
 
 | Del | Läge |
 |---|---|
 | Tillämpa Dev-rollen, skapa worker-användare, slå på hook | Väntar på Philip |
 | Starta Dev-workern och köra `--check-auth`, `verify-server.sh`, `verify-hosting.sh` | Blockerat av ovan, och av att `status`-körningen väntar på godkännande |
-| Caddy, brandvägg, riktig gVisor, paketspegel, dependency-installation | Ej testat (ingen serverkoppling) |
+| Caddy, brandvägg, riktig gVisor, paketspegel, dependency-installation | Ej testat (ingen serverkoppling). Status-flödet i 8 är förberett för att kunna mäta, inte för att åtgärda. |
 | TLS utan egen domän | **Öppet beslut.** `sslip.io` ger namn men inget eget certifikat, och Let's Encrypt begränsar certifikat för `sslip.io` gemensamt. Jag kringgår inte TLS eller inloggning för att få det att fungera. |
 | `hosting-open` i Dev | Funktionen är byggd; den kräver hemligheter och att Philip driftsätter den |
-| Hemligheter per projekt | Designat, inte byggt |
-| Riktiga Docker-tester i CI | Inte tillagda (jag kunde hämta bilden först efter flera försök, Docker Hub begränsar) |
+| Hemligheter per projekt | Byggt, tillämpad på Dev, verifierad mot riktiga Dev och riktiga Docker (se 7). Inte provat med en riktig worker. |
+| Riktiga Docker-tester | **Tillagda och körda lokalt** (7 tester, `docker.real.test.ts`; körs också i CI-jobbet Docker). Gäller Docker, inte gVisor eller servern. |
 | Test A–H på riktig infrastruktur, Flygspelet, flera nätverk | Ej verifierat. Jag har inte sett något projekt som heter Flygspelet. |

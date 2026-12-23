@@ -72,3 +72,34 @@ tillämpade, `ORQ_HOSTING=1` och de andra inställningarna i `worker.env`, Caddy
   behöver alltså antingen att arbetsrummet speglas till lagringen, eller att Live-servern släpper in workern med en läsbehörighet för just
   den deployen. Det är ett beslut för dig och Philip, och en ändring i Live-servern.
 - Allt under "Det som måste köras på worker-1" ovan.
+
+## Testprojekt och tre slags prov (uppdaterat 2026-12-22)
+
+| Slag | Vad | Körd |
+|---|---|---|
+| **Simulerat** | Controller, tjänst och gateway mot en skriptad docker (`controller.test.ts`, `service.test.ts`, `gateway.test.ts`, `acceptance.test.ts`) | Ja, i CI |
+| **Lokal integration, riktiga processer** | De riktiga projekten genom den riktiga gatewayen och riktiga sockets (`acceptance.test.ts`), och mot den riktiga workspace-serverkoden (`workspace-source.test.ts`) | Ja, i CI |
+| **Lokal integration, riktig Docker** | Samma controller mot riktig Docker: riktiga containrar, riktigt internt nät, riktiga gränser (`docker.real.test.ts`, 7 tester, körs när `ORQ_CLOUD_DOCKER=1`, alltså i CI-jobbet Docker). Visar Dockers beteende, **inte** gVisor, lådans brandvägg, Caddy, DNS, TLS eller en annan maskin | Ja, lokalt (7 av 7) |
+| **Riktig server** | Allt i listan "Det som måste köras på worker-1" här ovan | **Nej** |
+
+Projekten i `tools/hosting-acceptance/fixtures/` (inga beroenden, så de bygger utan nätverk): `static` (statisk sida), `fullstack` (sida, API, kakor),
+`game` (WebSocket-spel för flera spelare), `secrets` (har en hemlighet och berättar, utan att visa den, om den finns, vem den kör som, om den når internet och
+om den kan skriva till sina filer; skriver ut hemligheten vid start med flit, för att scrubbningen ska synas), `broken` (bygget misslyckas med flit, för
+återställning). **Saknas:** ett React-projekt (det kräver `npm ci` genom paketspegeln, som inte går att provet förrän workern finns) och ett som mäter
+CPU- och diskgränser på riktigt (minnesgränsen provas i `docker.real.test.ts`).
+
+### A–H som körs direkt när en Dev-worker finns
+
+Förutsättning: Dev-rollen och workern är installerade och godkända (docs/hosting-dev-worker-och-arbetsrum.md, avsnitt 5), `verify-server.sh`,
+`verify-hosting.sh` och `--check-auth` är gröna, hostingbrytaren är på i Dev, och projekten ligger i ett delat Dev-projekt med arbetsrum.
+
+| Test | Steg på riktig server | Förväntat |
+|---|---|---|
+| A | Deploy `static`; öppna dess adress i en extern webbläsare med en delningslänk | Sidan visas; utan länk eller medlemskap nekas det |
+| B | Deploy `fullstack`; kör `/api` och inloggningen från förhandsvisningen och den externa adressen | Samma svar, kakor hålls per projekt |
+| C | Deploy `game`; öppna från två datorer i olika nätverk (konsolen i avsnitt "Det som måste köras") | Båda ser varandras rörelser; `/players` visar antalet |
+| D | Tryck Deploy utan terminal | Status Queued, Building, Starting, Running |
+| E | Ändra en fil, Deploy igen | Nya versionen når alla, och Previous version går tillbaka |
+| F | Stäng av ägarens dator | Övriga öppnar fortfarande, och når filerna |
+| G | Obehörig, återkallad länk, projekt mot projekt; `secrets`: `/env` ger `has:true`, `/egress` ger `false`, `/write` ger `false`; hemligheten syns i inget fönster eller någon logg | Allt nekas utom det som ska gå |
+| H | Deploy `broken` ovanpå en körande version; starta om worker-1; döda ett projekt | Gamla versionen fortsätter; projekten tas tillbaka; kraschen och orsaken syns |
