@@ -41,7 +41,8 @@ describe('the project menu', () => {
   });
 
   it('gives Rename a pencil and each item its own icon', () => {
-    const menu = read('ProjectMenu.jsx');
+    const file = read('ProjectMenu.jsx');
+    const menu = file.slice(file.indexOf('export function ProjectMenu('), file.indexOf('export function ChatMenu('));
     expect(menu).toContain('<Icon name="edit" size={14}/> Rename');
     const icons = [...menu.matchAll(/role="menuitem" onClick=\{pick\('([a-z-]+)'\)\}><Icon name="([a-z]+)"/g)].map((m) => m[2]);
     expect(new Set(icons).size).toBe(icons.length);
