@@ -24,6 +24,9 @@ check() { if eval "$2" >/dev/null 2>&1; then pass "$1"; else fail "$1"; fi; }
 setting() { grep -E "^$1=" "$ENV_FILE" 2>/dev/null | tail -1 | cut -d= -f2-; }
 csetting() { grep -E "^$1=" "$COMM_ENV" 2>/dev/null | tail -1 | cut -d= -f2-; }
 inspect() { docker inspect --format "$2" "$1" 2>/dev/null; }
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1" 2>/dev/null; }
+owner_of() { stat -c %U "$1" 2>/dev/null || stat -f %Su "$1" 2>/dev/null; }
+sha_of() { (sha256sum "$1" 2>/dev/null || shasum -a 256 "$1") | awk '{ print $1 }'; }
 
 [ "${ORQ_SETUP_TEST:-}" = 1 ] || [ "$(id -u)" = 0 ] || { echo "Run as root."; exit 2; }
 
@@ -41,8 +44,8 @@ port=$(setting ORQ_HOSTING_GATEWAY_PORT); port=${port:-8830}
 runtime=$(setting ORQ_RUNTIME)
 
 echo "== The two workers stay apart"
-check "/etc/orqestra is root-only (no access for group or others)" '[ $(( 8#$(stat -c %a "$ETC") & 077 )) -eq 0 ]'
-check "the Dev settings file is root's and mode 600" '[ "$(stat -c "%U %a" "$ENV_FILE")" = "$OWNER 600" ]'
+check "/etc/orqestra is root-only (no access for group or others)" 'm=$(mode_of "$ETC"); [ -n "$m" ] && [ $(( 8#$m & 077 )) -eq 0 ]'
+check "the Dev settings file is root's and mode 600" '[ "$(owner_of "$ENV_FILE") $(mode_of "$ENV_FILE")" = "$OWNER 600" ]'
 dev_egress=$(setting ORQ_EGRESS_PORT); dev_mirror=$(setting ORQ_MIRROR_PORT)
 if [ -r "$COMM_ENV" ]; then
   check "the Dev worker has an id of its own" '[ -n "$(setting ORQ_WORKER_ID)" ] && [ "$(setting ORQ_WORKER_ID)" != "$(csetting ORQ_WORKER_ID)" ]'
@@ -60,7 +63,7 @@ check "the Dev service runs a release of its own, not the Commercial worker's" '
 check "the Dev service reads the Dev settings file only" 'systemctl cat orqestra-worker-dev 2>/dev/null | grep -E "^EnvironmentFile=" | grep -qx "EnvironmentFile=$ENV_FILE"'
 dev_rel=$(readlink "$DEV_BASE/current" 2>/dev/null)
 check "a Dev release is installed, under the Dev folder" 'case "$dev_rel" in "$DEV_BASE"/releases/*) [ -f "$dev_rel/worker.cjs" ] ;; *) false ;; esac'
-check "the Dev release's file matches the checksum it was installed with" '[ "$(sha256sum "$dev_rel/worker.cjs" | cut -d" " -f1)" = "$(cat "$dev_rel/SHA256")" ]'
+check "the Dev release's file matches the checksum it was installed with" '[ "$(sha_of "$dev_rel/worker.cjs")" = "$(cat "$dev_rel/SHA256")" ]'
 check "the Dev release has hosting support" 'out=$(env -i PATH="$PATH" ORQ_MODE=hosting node "$dev_rel/worker.cjs" 2>&1); echo "$out" | grep -q "the hosting mode needs hosting switched on"'
 note "the Commercial worker's release is $(basename "$(readlink "$COMM_BASE/current" 2>/dev/null)" 2>/dev/null) (this script does not touch it)"
 note "the Dev service is $(systemctl is-active orqestra-worker-dev 2>/dev/null || true); it must not have been started before these checks passed"

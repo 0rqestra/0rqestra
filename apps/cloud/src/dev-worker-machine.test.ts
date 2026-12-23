@@ -25,6 +25,7 @@ const sha = (b: string | Buffer) => createHash("sha256").update(b).digest("hex")
 const script = (name: string, body: string, dir: string) => {
   fs.writeFileSync(path.join(dir, name), body, { mode: 0o755 });
 };
+const itPosix = it.skipIf(process.platform === "win32");
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 describe("the Dev release (install-dev-release.sh)", () => {
@@ -59,7 +60,7 @@ describe("the Dev release (install-dev-release.sh)", () => {
     return { root, base, commercial, build, run, calls, commercialState };
   }
 
-  it("installs a build that has hosting support next to the Commercial worker's releases, points its own current link at it, and touches nothing else", () => {
+  itPosix("installs a build that has hosting support next to the Commercial worker's releases, points its own current link at it, and touches nothing else", () => {
     const w = world();
     const before = w.commercialState();
     const b = w.build(WITH_HOSTING);
@@ -74,7 +75,7 @@ describe("the Dev release (install-dev-release.sh)", () => {
     expect(w.calls()).toBe("");
   });
 
-  it("refuses a build from before hosting, a build that does not match its checksum, a file that is not a plain file and bad names, and installs nothing", () => {
+  itPosix("refuses a build from before hosting, a build that does not match its checksum, a file that is not a plain file and bad names, and installs nothing", () => {
     const w = world();
     const old = w.build(BEFORE_HOSTING, "old.cjs");
     expect(w.run(["install", old.file, old.sum, "dev-1"]).err).toMatch(/does not have hosting support/);
@@ -89,7 +90,7 @@ describe("the Dev release (install-dev-release.sh)", () => {
     expect(fs.existsSync(path.join(w.base, "releases")) ? fs.readdirSync(path.join(w.base, "releases")) : []).toEqual([]);
   });
 
-  it("never uses the Commercial worker's folder as its base", () => {
+  itPosix("never uses the Commercial worker's folder as its base", () => {
     const w = world();
     const b = w.build(WITH_HOSTING);
     // The protected folder is a throwaway one here (the script takes it from ORQ_COMMERCIAL_BASE), so a broken guard writes in a temp folder and never in a real /opt.
@@ -100,7 +101,7 @@ describe("the Dev release (install-dev-release.sh)", () => {
     }
   });
 
-  it("keeps the earlier releases, can switch back to one, and refuses a switch to one whose file was changed", () => {
+  itPosix("keeps the earlier releases, can switch back to one, and refuses a switch to one whose file was changed", () => {
     const w = world();
     const one = w.build(WITH_HOSTING + "// one\n", "one.cjs");
     const two = w.build(WITH_HOSTING + "// two\n", "two.cjs");
@@ -120,7 +121,7 @@ describe("the Dev release (install-dev-release.sh)", () => {
     expect(w.calls()).toBe("");
   });
 
-  it("keeps only the last five releases and never removes the current one", () => {
+  itPosix("keeps only the last five releases and never removes the current one", () => {
     const w = world();
     for (let i = 1; i <= 7; i += 1) {
       const b = w.build(WITH_HOSTING + `// ${i}\n`, `b${i}.cjs`);
@@ -166,7 +167,7 @@ describe("the Dev service unit", () => {
   });
 
   it("uses ports, id, folders and a Supabase project that differ from the Commercial worker's example", () => {
-    const parse = (f: string) => Object.fromEntries(fs.readFileSync(path.join(deploy, f), "utf8").split("\n").map((l) => /^#?([A-Z_]+)=(.*)$/.exec(l)).filter((m): m is RegExpExecArray => m !== null).map((m) => [m[1], m[2]]));
+    const parse = (f: string) => Object.fromEntries(fs.readFileSync(path.join(deploy, f), "utf8").split(/\r?\n/).map((l) => /^#?([A-Z_]+)=(.*)$/.exec(l)).filter((m): m is RegExpExecArray => m !== null).map((m) => [m[1], m[2]]));
     const dev = parse("worker-dev.env.example");
     const comm = parse("worker.env.example");
     for (const key of ["ORQ_EGRESS_PORT", "ORQ_MIRROR_PORT", "ORQ_WORKER_ID", "ORQ_WORK_ROOT", "ORQ_SUPABASE_URL"]) expect(dev[key], key).not.toBe(comm[key]);
@@ -234,7 +235,7 @@ esac
   }
   const failed = (out: string) => out.split("\n").filter((l) => l.startsWith("FAIL"));
 
-  it("passes on a machine where the two workers are apart, and prints no setting's value, only measures", () => {
+  itPosix("passes on a machine where the two workers are apart, and prints no setting's value, only measures", () => {
     const m = machine();
     const r = m.run();
     expect(failed(r.out), r.out).toEqual([]);
@@ -249,19 +250,19 @@ esac
     expect(r.out).toMatch(/does NOT open 443/);
   });
 
-  it("fails when /etc/orqestra was opened up (a mode that gives group or others access)", () => {
+  itPosix("fails when /etc/orqestra was opened up (a mode that gives group or others access)", () => {
     const m = machine();
     fs.chmodSync(m.etc, 0o755);
     expect(failed(m.run().out)).toEqual(["FAIL  /etc/orqestra is root-only (no access for group or others)"]);
   });
 
-  it("fails when the Dev settings file is not mode 600", () => {
+  itPosix("fails when the Dev settings file is not mode 600", () => {
     const m = machine();
     fs.chmodSync(m.devEnv, 0o644);
     expect(failed(m.run().out)).toEqual(["FAIL  the Dev settings file is root's and mode 600"]);
   });
 
-  it("fails when the two workers share an id, a Supabase project, an account, a work folder or a port", () => {
+  itPosix("fails when the two workers share an id, a Supabase project, an account, a work folder or a port", () => {
     const sameId = machine();
     sameId.set(sameId.devEnv, (t) => t.replace("ORQ_WORKER_ID=dev-hosting-1", "ORQ_WORKER_ID=do-fra1-1"));
     expect(failed(sameId.run().out)).toContain("FAIL  the Dev worker has an id of its own");
@@ -278,7 +279,7 @@ esac
     }
   });
 
-  it("fails when the Dev service would run the Commercial worker's release or settings, or when no Dev release is installed, or when its file changed", () => {
+  itPosix("fails when the Dev service would run the Commercial worker's release or settings, or when no Dev release is installed, or when its file changed", () => {
     const wrongRelease = machine();
     wrongRelease.set(wrongRelease.files.unit, (t) => t.replace(`${wrongRelease.devBase}/current`, "/opt/orqestra-worker/current"));
     expect(failed(wrongRelease.run().out)).toContain("FAIL  the Dev service runs a release of its own, not the Commercial worker's");
@@ -297,7 +298,7 @@ esac
     expect(failed(old.run().out)).toContain("FAIL  the Dev release has hosting support");
   });
 
-  it("fails when a Dev port is open in ufw or in an INPUT rule that names no bridge, and when 443 is opened to everyone", () => {
+  itPosix("fails when a Dev port is open in ufw or in an INPUT rule that names no bridge, and when 443 is opened to everyone", () => {
     for (const port of ["3138", "3139", "8831"]) {
       const m = machine();
       m.set(m.files.ufw, (t) => `${t}${port}/tcp                    ALLOW       Anywhere\n`);
@@ -311,7 +312,7 @@ esac
     expect(failed(open443.run().out)).toContain("FAIL  443 is not open to everyone (the Commercial worker's previews are reachable through Cloudflare only)");
   });
 
-  it("fails when a run network of one worker may reach the other worker's ports, or a port that is nobody's", () => {
+  itPosix("fails when a run network of one worker may reach the other worker's ports, or a port that is nobody's", () => {
     const devToComm = machine();
     devToComm.set(devToComm.files.iptables, (t) => `${t}-A INPUT -i orqb-dev0000001 -p tcp -m tcp --dport 3128 -j ACCEPT\n`);
     expect(failed(devToComm.run().out).join("\n")).toMatch(/the network of dev-hosting-1 \(orqb-dev0000001\) is allowed to reach the other worker's port 3128/);

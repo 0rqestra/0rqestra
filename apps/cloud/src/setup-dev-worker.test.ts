@@ -40,7 +40,7 @@ function setup() {
   return { root, bin, etc, units, run, envFile, value, stdin: () => fs.readFileSync(path.join(root, "hasher-stdin"), "utf8") };
 }
 
-describe("preparing the Dev hosting worker on the machine", () => {
+describe.skipIf(process.platform === "win32")("preparing the Dev hosting worker on the machine", () => {
   it("makes the settings file with a generated password and secret, root-only, and prints nothing but the registration line", () => {
     const s = setup();
     const r = s.run();
@@ -143,7 +143,9 @@ describe("preparing the Dev hosting worker on the machine", () => {
     s.run(["--rotate"]);
     expect(fs.readFileSync(path.join(s.etc, "worker.env"), "utf8")).toBe("ORQ_WORKER_PASSWORD=commercial-secret\n");
   });
+});
 
+describe("setup-dev-worker.sh format", () => {
   it("has Unix line endings and a bash shebang", () => {
     const text = fs.readFileSync(script, "utf8");
     expect(text).not.toContain("\r");
