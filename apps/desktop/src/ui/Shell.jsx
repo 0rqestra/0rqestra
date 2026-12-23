@@ -326,7 +326,7 @@ export function HelpDialog({ onClose, web = false }) {
             <dt><kbd>Enter</kbd></dt><dd>Send a message</dd>
             <dt><kbd>Shift</kbd> + <kbd>Enter</kbd></dt><dd>New line</dd>
             {HELP_SHORTCUTS.map(([name, what]) => <React.Fragment key={name}><dt>{shortcutKeys(name).map((k, i) => <React.Fragment key={k}>{i > 0 && ' + '}<kbd>{k}</kbd></React.Fragment>)}</dt><dd>{what}</dd></React.Fragment>)}
-            <dt><kbd>Esc</kbd></dt><dd>Close a dialog or menu</dd>
+            <dt><kbd>Esc</kbd></dt><dd>Close a dialog, menu or panel</dd>
           </dl>
           {web ? <><h3>Updates</h3><p>The web app is always the latest version: reload the page to get a new one.</p></>
             : <><h3>Updates</h3><p>New versions arrive by themselves. When one is ready you are asked to restart; nothing is lost. You can also check in <strong>Settings → Updates</strong>.</p></>}
