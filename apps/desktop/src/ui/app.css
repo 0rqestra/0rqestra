@@ -9,3 +9,5 @@
 :root[data-motion=off] *:not(.work-anim):not(.work-anim *),:root[data-motion=off] *:not(.work-anim)::before,:root[data-motion=off] *:not(.work-anim)::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 /* Saving failed or an unreadable save was set aside (App.jsx): stays until dismissed, unlike a toast. */
 .save-alert{position:fixed;top:78px;left:50%;transform:translateX(-50%);z-index:210;display:flex;align-items:flex-start;gap:10px;max-width:min(560px,90vw);padding:12px 14px;border-radius:9px;background:light-dark(#fbf3e4, #3d3424);border:1px solid light-dark(#e8d3a8, #5c4b2c);color:light-dark(#4a3a1c, #e6d6b6);font-size:11px;line-height:1.6;box-shadow:0 9px 35px #00000020}.save-alert strong{font-weight:600}.save-alert button{display:flex;padding:2px;color:inherit;margin-left:auto}
+/* The theme crossfade (App.jsx changeTheme): a little slower than the browser's default, with the app's easing. */
+::view-transition-old(root),::view-transition-new(root){animation-duration:.32s;animation-timing-function:cubic-bezier(.2,.8,.2,1)}
