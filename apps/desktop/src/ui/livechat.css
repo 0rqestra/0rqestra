@@ -338,6 +338,24 @@
 .preview-devices{display:flex;gap:2px;padding:2px;margin-right:4px;border:1px solid light-dark(#e6e6e6, #404040);border-radius:9px}
 .preview-devices .icon-button{width:28px;height:26px}
 .preview-devices .is-active{background:light-dark(#eeeeee, #3c3c3c);color:light-dark(#222222, #eeeeee)}
+/* The preview's own header bar: its name on the left and its few buttons on the right, above the page instead of
+   floating over it as the tree's buttons do over the tree. Its status is readable (the count label is 8px). */
+.tree-panel.preview-panel>.panel-header{position:relative;flex:none;border-bottom:1px solid var(--shell-line)}
+.preview-panel .tree-panel-title .count-label{font-size:11.5px;line-height:20px;padding:0 9px;border-radius:999px;margin-left:4px}
+.preview-panel .tree-panel-title .preview-live{color:light-dark(#2f7a45, #86d49d);background:light-dark(#e9f5ec, #23382a)}
+.preview-panel .tree-panel-title .preview-live::before{content:'';display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;background:currentColor;vertical-align:1px}
+/* More in the preview's header: the width, the project folder and a running app's log, browser and restart. */
+.preview-more{position:relative;display:inline-flex}
+.preview-more>.icon-button[aria-expanded=true]{background:var(--shell-hover);color:var(--shell-text)}
+.preview-more-menu{position:absolute;z-index:40;top:calc(100% + 6px);right:0;min-width:208px;display:flex;flex-direction:column;padding:4px;background:var(--shell-card);border:1px solid var(--shell-line);border-radius:10px;box-shadow:0 10px 28px #0000001f;animation:shell-drop .16s ease-out;transform-origin:top right}
+.preview-more-menu button{display:flex;align-items:center;gap:9px;border:0;background:none;padding:7px 10px;border-radius:7px;font-size:13px;text-align:left;color:var(--shell-text)}
+.preview-more-menu button>span{flex:1}
+.preview-more-menu button svg{flex:none;color:var(--shell-muted)}
+.preview-more-menu button:hover,.preview-more-menu button:focus-visible{background:var(--shell-hover)}
+.preview-more-menu button[aria-checked=true]{font-weight:600}
+.preview-more-menu button[aria-checked=true] svg:last-child{color:var(--shell-text)}
+.preview-more-heading{padding:6px 10px 3px;font-size:11.5px;font-weight:600;color:var(--shell-muted)}
+.preview-more-line{height:1px;margin:4px 6px;background:var(--shell-line)}
 .preview-stage{flex:1;min-height:0;display:flex;justify-content:center;align-items:stretch;background:light-dark(#f3f3f3, #262626)}
 .preview-frame{width:100%;height:100%;border:0;background:#ffffff}
 .preview-phone{padding:18px 0}
