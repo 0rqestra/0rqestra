@@ -385,6 +385,12 @@
       ],
       "reason": "Guest chat on orqestra.se is served by the commercial project only; Dev has no guest chat (docs/gastlage-forslag.md)."
     },
+    "20261223100000_project_leave_and_transfer.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
     "20261223130000_hosting_secrets_volatile.sql": {
       "environments": [
         "dev",
