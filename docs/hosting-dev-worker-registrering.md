@@ -21,26 +21,39 @@ process på `orqestra-worker-1`, inte en ny maskin. Commercial rörs inte.
 Det sista om arbetsrummen är det som avgör ordningen: utan `20261222140000` kan en deploy av ett delat projekt inte läsa några filer på Dev, eftersom
 biljetten från `20261222100000` bara gäller en arbetsrumsserver. Det finns ett test som visar det (`hosting-workspace-managed.pg.test.ts`).
 
-## Vem gör vad
+## Varför det inte går att göra helt från den här sessionen
 
-Inget lösenord och ingen långlivad token passerar chatten, git eller en fil i repot. Det som är hemligt skapas av Philip och ligger bara i Supabase och
-i `/etc/orqestra/worker-dev.env` på maskinen (chmod 600).
+Auth-användaren och registreringen **kan** göras härifrån: jag har gjort exakt det med tillfälliga identiteter (en rad i `auth.users` med ett bcrypt-hash, plus `admin_hosting_worker_register`), och hooken på Dev är nu på. Det som saknas är det sista ledet:
+**att lösenordet hamnar i `/etc/orqestra/worker-dev.env` på maskinen utan att passera chatten, git eller GitHub.** Det kräver att något körs på `orqestra-worker-1`, och sessionen har ingen väg dit:
 
-1. ~~Tillämpa `20261222140000`~~ **Gjort på Dev** (se tabellen). Commercial får den bara efter ett eget beslut; den är deklarerad för båda och är **inte** tillämpad där.
-2. **Philip** skapar workerns Auth-användare: Dashboard, Authentication, Users, *Add user*. Egen e-postadress som inte är en persons, ett långt
-   slumpat lösenord som bara skrivs in på maskinen. Aldrig ett konto som är medlem i ett team (`admin_hosting_worker_register` vägrar det).
-3. **Philip** registrerar den i SQL-editorn med service-rollen (aldrig som en person eller workern själv):
-   `select public.admin_hosting_worker_register('dev-hosting-1', '<användarens id>', 30);`
-   Tre skillnader mot Commercial: id:t är `dev-hosting-1` (samma som `ORQ_WORKER_ID` i `worker-dev.env.example`), giltigheten 30 dagar (förnyas med ett nytt anrop, gammalt gäller tills det går ut), och Dev har en egen
-   tabell (`private.hosting_workers`), inte Commercials `cloud_workers`.
-4. ~~Heartbeat~~ **Gjort på Dev** (`20261222150000`): utan den satte inget `last_seen_at`. Commercials egen kontroll gör det redan, Dev:s gjorde det inte.
-5. **Philip** slår på åtkomsthooken: Authentication, Hooks, *Customize Access Token (JWT) Claims*, Postgres-funktionen `public.hosting_access_token_hook`.
-   Ett projekt har en sådan hook och Dev har ingen i dag, så den ersätter ingenting. Utan hooken får workerns token aldrig rollen `hosting_worker`.
-6. **Philip** lägger `/etc/orqestra/worker-dev.env` på maskinen utifrån `worker-dev.env.example` (inställningarnas namn, aldrig värden, finns i exemplet).
-7. **Ingen startar något** förrän serverkontrollerna har passerat, i den här ordningen:
-   `orqestra-verify` (`verify-server.sh`, inklusive `--check-auth` mot Dev), `verify-hosting.sh` och att `status`-körningen från `worker-status.yml` visar
-   att Commercial-workern är oförändrad. Alla tre är skrivna men **inte körda**.
-8. **Först därefter** `systemctl enable --now orqestra-worker-dev` och `update private.hosting_settings set enabled = true` (Philip).
+- Maskinen nås bara genom CI-nyckeln i miljön `worker-production`, och den nyckeln kan **bara fyra saker** (sshd:s forced command `orqestra-worker-ssh`): `deploy`, `rollback`, `status` och `verify`. Inget av dem skriver en settings-fil eller installerar en tjänst. Det är med flit (minsta möjliga behörighet), och att ändra det är att ändra maskinens säkerhetsmodell.
+- DigitalOcean-verktygen kan lista, skapa och stänga av droplets, men inte köra ett kommando på en befintlig. Det som körs som kommando är DigitalOcean:s sandlådor och MicroVM:ar, som är nya betalda resurser och inte maskinen.
+- Det finns ingen SSH-nyckel, ingen dator ansluten till sessionen och inget Management-API-token. Att lägga lösenordet som en GitHub-hemlighet vore att låta det passera GitHub (och det finns ändå inget kommando på maskinen som läser det).
+- Att generera lösenordet *här* och flytta det dit är samma sak: det måste passera något. Därför genereras det på maskinen.
+
+**Lösningen är att vända på flödet:** lösenordet skapas på maskinen och lämnar den aldrig; det enda som kommer ut är dess bcrypt-hash, som inte går att logga in med. Hashen räcker för att jag ska kunna skapa och registrera kontot. Därför behövs **en enda åtgärd av någon med root på maskinen** (en SSH-nyckel eller DigitalOcean:s webbkonsol), inte Dashboard.
+
+## Körordning
+
+1. ~~Tillämpa `20261222140000` och `150000` på Dev~~ **Gjort** (på Edwins uppdrag). ~~Hooken~~ **Påslagen och verifierad** (en token fick `role: hosting_worker` och `worker_id`).
+2. **Någon med root på maskinen** (inget av detta startar något):
+   ```bash
+   # filerna: apps/cloud/deploy/{setup-dev-worker.sh,orqestra-worker-dev.service,worker-dev.env.example} från den här grenen
+   scp apps/cloud/deploy/{setup-dev-worker.sh,orqestra-worker-dev.service,worker-dev.env.example} root@161.35.194.152:/root/dev-worker/
+   ssh root@161.35.194.152
+   cd /root/dev-worker
+   ORQ_SUPABASE_PUBLISHABLE_KEY=<Dev-projektets publishable key, den offentliga i apps/desktop/teams-config.json> bash setup-dev-worker.sh
+   ```
+   Skriptet skapar `/etc/orqestra/worker-dev.env` (root:root, 0600) med ett genererat lösenord och en gateway-hemlighet, lägger enheten på plats **utan att aktivera eller starta den**, rör inte `worker.env`, och skriver **en enda rad** till standard ut:
+   `{"worker":"dev-hosting-1","email":"dev-hosting-1@workers.invalid","bcrypt":"$2b$10$…"}`. Den raden innehåller ingen hemlighet och klistras in i chatten. Saknas ett bcrypt-verktyg säger skriptet vilket paket som behövs
+   (`python3-bcrypt`, `whois` eller `apache2-utils`); att installera ett paket är ert beslut, inte skriptets.
+3. **Jag** skapar Auth-kontot med den hashen i Dev (en rad i `auth.users` och `auth.identities`) och registrerar workern med `admin_hosting_worker_register('dev-hosting-1', <id>, 30)`. Kontot är aldrig en person och ingen annan kan logga in som det, eftersom ingen känner lösenordet utom maskinen.
+4. **Serverkontrollerna** på maskinen: `orqestra-verify` (finns som `verify`-åtgärden i `Deploy cloud worker`, kräver godkännande av `worker-production`), sedan `verify-hosting.sh`, och
+   `set -a; . /etc/orqestra/worker-dev.env; set +a; node /opt/orqestra-worker/current/worker.cjs --check-auth` som visar att kontot loggar in och bara är en worker.
+   `tools/hosting-worker-token.mjs` och `tools/hosting-storage-check.mjs` körs på samma sätt som tidigare mot riktiga Dev.
+5. **Först därefter** `systemctl enable --now orqestra-worker-dev` och `update private.hosting_settings set enabled = true` (Dev). Ingen startar något tidigare.
+
+Passerar inte en kontroll: stoppa, och `systemctl` rörs inte. `--rotate` byter lösenordet (då upprepas steg 3 med en ny hash).
 
 ## Läget på riktiga Dev, första provet (2026-12-22, hooken var då av)
 
