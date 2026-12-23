@@ -3,6 +3,7 @@
 // exception is math, which KaTeX draws (math.mjs): its HTML comes from KaTeX with trust off, never from the model.
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { parseBlocks, parseInline, safeLink, withoutOpenMath } from './markdown.mjs';
+import { highlight } from './highlight.mjs';
 import { GalleryImage } from './ImageGallery.jsx';
 import { mathFallback, renderMath } from './math.mjs';
 import { isVisualLang } from './visuals.mjs';
@@ -78,6 +79,12 @@ function Inline({ parts }) {
   });
 }
 
+// Code in its colors (highlight.mjs). Each token is text in a span; added and removed lines of a diff span the block.
+function Code({ text, lang }) {
+  const tokens = useMemo(() => highlight(text, lang), [text, lang]);
+  return tokens.map((tk, i) => tk.t === 'plain' ? <React.Fragment key={i}>{tk.v}</React.Fragment> : <span key={i} className={`hl-${tk.t}`}>{tk.v}</span>);
+}
+
 function CodeBlock({ lang, text, closed }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
@@ -88,7 +95,7 @@ function CodeBlock({ lang, text, closed }) {
   };
   return <div className="md-code">
     <div className="md-code-head"><span>{lang || 'code'}</span>{closed !== false && <button type="button" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>}</div>
-    <pre><code>{text}</code></pre>
+    <pre><code><Code text={text} lang={lang}/></code></pre>
   </div>;
 }
 
