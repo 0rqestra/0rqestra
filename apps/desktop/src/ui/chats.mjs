@@ -6,6 +6,23 @@ import { inlineVisualRequest } from '../main/visual-format.ts';
 
 export const GENERAL_ID = 'general';
 
+// A long chat opens on its newest messages: App renders the last CHAT_WINDOW, and scrolling to the top (or the
+// button there) renders CHAT_WINDOW earlier ones at a time. Measured 2026-12-23 in the web app: opening a chat with
+// 300 messages took 150-170 ms, one with 60 took 64 ms. `saved` is {key, from} for the chat shown last.
+export const CHAT_WINDOW = 60;
+export function firstShownMessage(length, saved, key, size = CHAT_WINDOW) {
+  if (saved && saved.key === key) return Math.max(0, Math.min(saved.from, length));
+  return Math.max(0, length - size);
+}
+export const earlierStart = (from, size = CHAT_WINDOW) => Math.max(0, from - size);
+// Which new elements in the message list ease in (App.jsx): the ones a new last message brought, in the same chat, and
+// only a few (a message sent and the reply under it). Opening a chat, loading earlier messages or coming back from
+// another page draws many at once, and those stay still.
+export const ENTER_MAX = 3;
+export function messagesEnter({ sameChat, lastChanged, fresh }) {
+  return Boolean(sameChat && lastChanged && fresh > 0 && fresh <= ENTER_MAX);
+}
+
 export function chatTitle(messages, fallback = 'New chat') {
   const first = (messages || []).find((m) => m.kind === 'user' && typeof m.text === 'string' && m.text.trim());
   if (!first) return fallback;
@@ -120,6 +137,12 @@ export function promoteChat(general, chatId, project, now = Date.now()) {
 // conversation becomes a project first, decided by code. A question about code, an explanation or a chart stays here.
 const BUILD_VERBS = /(^|[^\p{L}])(bygg\p{L}*|build|skapa|create|make|gör|utveckla|develop|programmera|implement\p{L}*|koda)(?![\p{L}])/iu;
 const BUILD_THINGS = /(^|[^\p{L}])(app\p{L}*|webbapp\p{L}*|webbplats\p{L}*|hemsida\p{L}*|website|web ?site|site|sajt\p{L}*|program\p{L}*|spel\p{L}*|game|system\p{L}*|tjänst\p{L}*|service|backend|frontend|api|databas\p{L}*|database|plugin|tillägg|extension|bot)(?![\p{L}])/iu;
+// The window title counts the chats with an answer you have not read yet, as mail and chat apps do: "(2) Orqestra". It
+// shows on the taskbar and in the window switcher while you work in another app.
+export function windowTitle(name, unread = 0) {
+  return unread > 0 ? `(${unread > 99 ? '99+' : unread}) ${name}` : name;
+}
+
 export function needsProject(text, wantsTeam = () => false) {
   const t = String(text || '');
   return !inlineVisualRequest(t) && (wantsTeam(t) || (BUILD_VERBS.test(t) && BUILD_THINGS.test(t)));

@@ -42,6 +42,7 @@ Those four jobs are required for a merge to `main`.
 | `supabase/` | Migrations, edge functions, SQL tests, rollback scripts. Read `supabase/README.md` first. |
 | `tools/` | Deploy, release, billing, e2e (not a workspace) and probe scripts |
 | `docs/` | Plans, decisions and logs. Start with `README.md`'s table. |
+| `SEASTICK/0rqestra-ops` | Private repository: deploy runbooks and deploy logs (`docs/driftsattning*.md`, `demo-installation.md`, `live-server-handover.md`). Write new runbooks there, not here: this repository is public. No workflows there (private Actions minutes cost money). |
 | `0rqestra stages.txt` | The product brief and stage checklist (the source of truth for stage status) |
 
 Do not edit `apps/desktop/vendor/` (vendored libraries) or `benchmarks/*/results/` (generated benchmark

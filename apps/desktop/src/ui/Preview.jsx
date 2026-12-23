@@ -5,7 +5,7 @@ import { OpenAs } from './OpenAs.jsx';
 import { askConfirm } from './Confirm.jsx';
 import { DockerCard, useDocker } from './DockerSetup.jsx';
 import { HostingBar } from './HostingBar.jsx';
-import { KINDS, KIND_LABEL, METHODS, frameSize, gameEscape, readGameMessage, inContainer, inFrame, nativeHelp, requestProblem, saveKind, savedKind, showBody } from './app-run-ui.mjs';
+import { KINDS, KIND_LABEL, METHODS, frameSize, gameEscape, readGameMessage, inContainer, inFrame, nativeHelp, requestProblem, saveKind, savedKind, showBody, syncNativeFullscreen } from './app-run-ui.mjs';
 
 // A document product's text, read again when its files change, and every few seconds while the team
 // writes it, so the page fills in live.
@@ -207,9 +207,11 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
   const panel = useRef(null);
   const [full, setFull] = useState(false);
   const [locked, setLocked] = useState(false);
+  const nativeFull = useRef(false);
   const game = useRef({ full: false, locked: false });
   game.current = { full, locked };
   const leaveFull = () => {
+    nativeFull.current = false;
     setFull(false);
     setLocked(false);
     try { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); } catch { /* not supported */ }
@@ -220,12 +222,22 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
     setTimeout(() => frame.current?.focus(), 50);
   };
   useEffect(() => {
-    if (!full) return undefined;
+    if (!full) { nativeFull.current = false; return undefined; }
     // Escape while the app itself has the keyboard (a click on the fullscreen bar): leave, before the app's own
-    // Escape (which closes dialogs) sees it.
+    // Escape (which closes dialogs) sees it. Also follow native fullscreen when the browser handles Escape itself.
     const onKey = (e) => { if (e.key === 'Escape' && gameEscape(game.current) === 'leave') { e.preventDefault(); e.stopPropagation(); leaveFull(); } };
+    const onFullChange = () => {
+      const next = syncNativeFullscreen({ full: game.current.full, nativeActive: nativeFull.current, hasElement: Boolean(document.fullscreenElement) });
+      nativeFull.current = next.nativeActive;
+      if (next.leave) { setFull(false); setLocked(false); }
+    };
+    onFullChange();
     window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+    document.addEventListener('fullscreenchange', onFullChange);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('fullscreenchange', onFullChange);
+    };
   }, [full]);
   const frameHost = product?.kind === 'app' ? product.app?.host : host;
   const tell = (on) => { try { frame.current?.contentWindow?.postMessage({ type: 'orqestra-pick', on }, `orqestra-preview://${frameHost}`); } catch { /* the page is gone */ } };
@@ -289,7 +301,7 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
         {frameKind && <button className="icon-button" title="Fullscreen: the preview fills the screen. Click a game to capture the mouse; Esc releases it, Esc again leaves" aria-label="Fullscreen preview" disabled={!showFrame} onClick={enterFull}><Icon name="expand" size={15} /></button>}
         {frameKind && <button className={`preview-select ${picking ? 'is-active' : ''}`} title="Click a part of the page to change it" aria-pressed={picking} disabled={!showFrame} onClick={() => { setPicked(null); setPicking(!picking); }}><Icon name="cursor" size={14} />{picking ? 'Click a part…' : 'Select'}</button>}
         {frameKind && <button className="icon-button" title="Reload" aria-label="Reload the preview" onClick={reload}><Icon name="refresh" size={15} /></button>}
-        <button className="icon-button" title="Open project folder" aria-label="Open project folder" onClick={onOpenFolder}><Icon name="folder" size={15} /></button>
+        {onOpenFolder && <button className="icon-button" title="Open project folder" aria-label="Open project folder" onClick={onOpenFolder}><Icon name="folder" size={15} /></button>}
         <button className="icon-button" title="Back to the team tree" aria-label="Back to the team tree" onClick={onTree}><Icon name="tree" size={15} /></button>
         <button className="icon-button" title="Close preview" aria-label="Close preview" onClick={onClose}><Icon name="close" size={16} /></button>
       </div>
@@ -327,7 +339,7 @@ function DocumentPreview({ product, doc, nameOf, Icon, onTree, onClose, onOpenFo
       <div className="inline-actions">
         {original ? <button type="button" className="button" onClick={() => window.orqestra?.team?.openDocument?.(product.projectId, product.entry).catch(e => setSaved(String(e?.message || e)))}>Open original {product.entry.toLowerCase().endsWith('.pdf') ? 'PDF' : 'Word file'}</button> : doc?.text && <OpenAs source={{ projectId: product.projectId, document: product.entry }} notify={setSaved} />}
         <button className="icon-button" title="Reload" aria-label="Reload the document" onClick={onReload}><Icon name="refresh" size={15} /></button>
-        <button className="icon-button" title="Open project folder" aria-label="Open project folder" onClick={onOpenFolder}><Icon name="folder" size={15} /></button>
+        {onOpenFolder && <button className="icon-button" title="Open project folder" aria-label="Open project folder" onClick={onOpenFolder}><Icon name="folder" size={15} /></button>}
         <button className="icon-button" title="Back to the team tree" aria-label="Back to the team tree" onClick={onTree}><Icon name="tree" size={15} /></button>
         <button className="icon-button" title="Close preview" aria-label="Close preview" onClick={onClose}><Icon name="close" size={16} /></button>
       </div>

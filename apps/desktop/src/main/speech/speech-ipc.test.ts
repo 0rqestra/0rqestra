@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { MAX_SPEECH_BYTES, speechStatus, transcribeSpeech, type Transcriber } from "./speech-ipc.js";
 
 vi.mock("electron", () => ({ ipcMain: { handle: vi.fn() } }));
+const requestId = "11111111-2222-4333-8444-555555555555";
 
 // A fake transcriber in place of Orqestra AI: no network, no real audio.
 function fake(over: Partial<Transcriber> = {}) {
@@ -27,8 +28,8 @@ describe("speech status", () => {
 describe("transcribeSpeech", () => {
   it("passes the recording on and returns the text", async () => {
     const f = fake();
-    expect(await transcribeSpeech(f.ai, { audio: new Uint8Array([1, 2, 3]), mimeType: "audio/webm;codecs=opus", language: "sv" })).toEqual({ text: "hello" });
-    expect(f.calls).toEqual([{ bytes: 3, mimeType: "audio/webm;codecs=opus", opts: { language: "sv" } }]);
+    expect(await transcribeSpeech(f.ai, { audio: new Uint8Array([1, 2, 3]), mimeType: "audio/webm;codecs=opus", language: "sv", requestId })).toEqual({ text: "hello" });
+    expect(f.calls).toEqual([{ bytes: 3, mimeType: "audio/webm;codecs=opus", opts: { language: "sv", requestId } }]);
   });
 
   it("refuses what is not a recording, before anything is sent", async () => {
@@ -40,9 +41,22 @@ describe("transcribeSpeech", () => {
     expect(f.calls).toHaveLength(0);
   });
 
+  it("rejects a missing or invalid request identity before sending audio", async () => {
+    const f = fake();
+    for (const id of [undefined, "", "not-a-uuid"]) {
+      await expect(transcribeSpeech(f.ai, { audio: new Uint8Array([1]), mimeType: "audio/wav", requestId: id })).rejects.toThrow("valid request identity");
+    }
+    expect(f.calls).toEqual([]);
+  });
+
+  it("preserves a terminal recovery result across IPC without offering another retry", async () => {
+    const f = fake({ transcribe: async () => ({ error: "Record it again.", code: "transcribe_recovered" }) });
+    expect(await transcribeSpeech(f.ai, { audio: new Uint8Array([1]), mimeType: "audio/wav", requestId })).toEqual({ error: { message: "Record it again.", retry: false } });
+  });
+
   it("passes on the gateway's own message when it refuses", async () => {
     const f = fake({ transcribe: async () => ({ error: "Not enough Orqestra AI left to turn speech into text.", code: "no_credits" }) });
-    await expect(transcribeSpeech(f.ai, { audio: new Uint8Array([1]), mimeType: "audio/webm" })).rejects.toThrow("Not enough Orqestra AI left");
+    await expect(transcribeSpeech(f.ai, { audio: new Uint8Array([1]), mimeType: "audio/webm", requestId })).rejects.toThrow("Not enough Orqestra AI left");
     await expect(transcribeSpeech(null, { audio: new Uint8Array([1]), mimeType: "audio/webm" })).rejects.toThrow("needs Orqestra AI");
   });
 });

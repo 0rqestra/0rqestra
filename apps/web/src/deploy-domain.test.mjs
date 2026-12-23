@@ -37,7 +37,7 @@ describe('the domain settings for Caddy', () => {
     expect(caddy).toMatch(/@direct not remote_ip \$cf/);
     expect(caddy).toMatch(/@guarded not path \/supabase\/\*/);
     const proxies = [...caddy.matchAll(/reverse_proxy [^\n]+\{\n([^\n]*)\n/g)];
-    expect(proxies.length).toBe(4);
+    expect(proxies.length).toBe(3); // The main domain redirects before the person writes; only app/admin/staging proxy.
     for (const m of proxies) expect(m[1]).toMatch(/header_up X-Forwarded-For \{http\.request\.header\.CF-Connecting-IP\}/);
   });
   it('sends each private site to its own instance', () => {

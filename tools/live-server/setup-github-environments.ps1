@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Section A of docs/live-server-handover.md on Philip's Windows computer: GitHub environments, the droplet's
+  Section A of 0rqestra-ops/docs/live-server-handover.md on Philip's Windows computer: GitHub environments, the droplet's
   host key and the deploy keys for the Live Event Server.
 
 .DESCRIPTION

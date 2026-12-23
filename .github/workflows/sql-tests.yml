@@ -1,0 +1,61 @@
+name: SQL tests
+
+# The tests that run against a real PostgreSQL: every *.pg.test.ts and the scripts in supabase/tests/local/. The
+# ordinary CI skips them (no database there), so without this job they stopped passing without anyone noticing.
+# A throwaway PostgreSQL 16 with pg_cron on the runner itself: no Supabase project, no secrets, no deploys.
+# Not a required check.
+on:
+  push:
+    branches: [main]
+    paths: ['supabase/**', '**/*.pg.test.ts', 'tools/deploy-blocks/**', '.github/workflows/sql-tests.yml']
+  pull_request:
+    paths: ['supabase/**', '**/*.pg.test.ts', 'tools/deploy-blocks/**', '.github/workflows/sql-tests.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sql-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sql:
+    name: SQL tests (PostgreSQL 16)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PG_BIN: /usr/lib/postgresql/16/bin
+      PG_HOST: localhost
+      PG_PORT: '55432'
+      ORQESTRA_PG_CRON_DB: voicecron
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: PostgreSQL 16 with pg_cron, on this runner only
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q postgresql-16 postgresql-16-cron
+          sudo install -d -o postgres -g postgres /tmp/pg
+          sudo -u postgres "$PG_BIN/initdb" -D /tmp/pg/data --auth=trust -U postgres >/dev/null
+          printf "port = %s\nlisten_addresses = 'localhost'\nshared_preload_libraries = 'pg_cron'\ncron.database_name = '%s'\n" "$PG_PORT" "$ORQESTRA_PG_CRON_DB" | sudo -u postgres tee -a /tmp/pg/data/postgresql.conf >/dev/null
+          sudo -u postgres "$PG_BIN/pg_ctl" -D /tmp/pg/data -l /tmp/pg/log -w start
+          "$PG_BIN/psql" -h "$PG_HOST" -p "$PG_PORT" -U postgres -Atc "select version()"
+      - run: npm ci
+      - name: Every *.pg.test.ts
+        run: npx vitest run $(git ls-files '*.pg.test.ts')
+      - name: The scripts in supabase/tests/local
+        run: |
+          failed=0
+          for f in supabase/tests/local/*.local.mjs; do
+            echo "::group::$f"
+            node "$f" || failed=1
+            echo "::endgroup::"
+          done
+          exit $failed
+      - name: PostgreSQL log, when something failed
+        if: failure()
+        run: sudo tail -n 80 /tmp/pg/log
