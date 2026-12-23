@@ -608,3 +608,28 @@ describe('the faces in a shared project header', () => {
     expect(avatars).toContain('style={{ zIndex: people.shown.length - i }}');
   });
 });
+
+import { sharedMark } from './teams-ui.mjs';
+
+describe('the shared mark in the sidebar', () => {
+  const team = { members: [{ userId: 'me', name: 'seastick', isYou: true }, { userId: 'u-edwin', name: 'edwin', displayName: 'Edwin' }, { userId: 'u-kevin', name: 'kchengus', displayName: 'Kevin' }] };
+  const view = (presence) => ({ status: 'signed_in', userId: 'me', presence: { sp1: presence } });
+
+  it('lights while someone else is in the project, and says who is there', () => {
+    expect(sharedMark(view({ connection: 'live', online: ['me', 'u-edwin'], away: [] }), team, 'sp1')).toEqual({ live: true, label: 'Edwin is here' });
+  });
+
+  it('stays gray when only you, or only someone away, is there, and says who it is shared with', () => {
+    expect(sharedMark(view({ connection: 'live', online: ['me'], away: [] }), team, 'sp1')).toEqual({ live: false, label: 'Shared with Edwin and Kevin' });
+    expect(sharedMark(view({ connection: 'live', online: ['u-kevin'], away: ['u-kevin'] }), team, 'sp1').live).toBe(false);
+    expect(sharedMark(view({ connection: 'connecting', online: [], away: [] }), team, 'sp1').live).toBe(false);
+    expect(sharedMark(view(undefined), { members: [{ userId: 'me', isYou: true }] }, 'sp1')).toEqual({ live: false, label: 'Shared with friends' });
+  });
+
+  it('is drawn after the project name with a green dot and the label as its title', () => {
+    const app = nodeFs.readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain('{isShared(p)&&<SharedMark {...sharedMarkFor(p)}/>}');
+    expect(app).toContain("aria-label={label}><title>{label}</title>");
+    expect(app).toContain('{live && <circle className="shared-live"');
+  });
+});
