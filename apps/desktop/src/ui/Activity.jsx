@@ -2,7 +2,7 @@
 // team's activity, step by step, and how much of each subscription is left.
 import React, { useEffect, useRef, useState } from 'react';
 import { elapsed, logLine, usageRows } from './live-chat.mjs';
-import { usageButtonLabel, usageDot, usageView } from './sidebar-ui.mjs';
+import { resetsIn, usageButtonLabel, usageDot, usageView } from './sidebar-ui.mjs';
 
 export function useNow(active, every = 1000) {
   const [now, setNow] = useState(Date.now());
@@ -70,6 +70,7 @@ export function UsagePanel({ statuses, onAccounts, onCheck, Icon }) {
           <span className="usage-window-name">{w.name}</span>
           <i className="usage-bar"><b style={{ width: `${w.left}%` }} /></i>
           <span className="usage-left">{w.left}%</span>
+          {w.resets && <small className="usage-resets">{resetsIn(w.resets)}</small>}
         </div>)}
       {row.provider === 'claude' && onCheck && <button type="button" className="usage-check" disabled={checking} onClick={check} title="Sends one tiny message to Claude to read how much is left. It uses a very small part of your plan.">{checking ? 'Checking…' : 'Check now'}</button>}
     </div>)}
@@ -85,9 +86,12 @@ export function UsageButton({ statuses, Icon, onAccounts }) {
   const dot = usageDot(rows);
   const label = usageButtonLabel(dot);
   const [open, setOpen] = useState(false);
+  const [, tick] = useState(0);
   const wrap = useRef(null);
   const button = useRef(null);
   const popup = useRef(null);
+  // "Resets in 2 h 14 min" stays right while the popup is open.
+  useEffect(() => { if (!open) return undefined; const t = setInterval(() => tick((n) => n + 1), 30_000); return () => clearInterval(t); }, [open]);
   const close = (refocus) => { setOpen(false); if (refocus) button.current?.focus(); };
   useEffect(() => {
     if (!open) return undefined;
@@ -113,6 +117,7 @@ export function UsageButton({ statuses, Icon, onAccounts }) {
             <span className="usage-window-name">{w.name}</span>
             <i className="usage-bar" aria-hidden="true"><b style={{ width: `${w.left}%` }} /></i>
             <span className="usage-left">{w.left}% left</span>
+            {w.resets && <small className="usage-resets">{resetsIn(w.resets)}</small>}
           </div>)}
       </div>)}
       {rows.length > 0 && <button type="button" className="usage-popup-link" onClick={() => { close(false); onAccounts(); }}>Manage AI accounts <Icon name="chevron" size={12} /></button>}
