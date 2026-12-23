@@ -1,8 +1,8 @@
 # Radera, lämna och överlåta ett projekt
 
-Status 2026-12-23: **byggt och testat lokalt, inte tillämpat på någon databas och inte igång på någon server.** Vad som är provat, och
-hur, står sist. Migrationerna `20261223100000_project_leave_and_transfer.sql` och `20261223110000_project_deletion.sql` väntar på
-godkännande för Dev. Commercial är ett eget beslut.
+Status 2026-12-23: **databasdelen är tillämpad på Supabase Dev, appen och workern med samma ändringar är inte släppta.** Philip och Edwin har
+godkänt migrationerna `20261223100000_project_leave_and_transfer.sql` och `20261223110000_project_deletion.sql` för Dev. Commercial är ett eget
+beslut och är orört. Vad som är provat, och hur, står sist.
 
 ## Vem får göra vad
 
@@ -70,4 +70,12 @@ Inget av detta stod uttryckligen i uppdraget. Säg till om något ska vara annor
 | Behörigheter, tre steg, Leave, Transfer, kö, återförsök, återställning | `project-deletion.pg.test.ts`, `project-leave.pg.test.ts` mot en riktig PostgreSQL | Nej, lokal databas |
 | Städning av containrar, nätverk och filer, också under ett pågående bygge och efter en död worker | `docker.real.test.ts` mot riktig Docker | Nej, lokal Docker utan gVisor |
 | Fönstren: Project Settings, Danger Zone, tre steg, Leave, Transfer, hostingraden | `tools/lifecycle-window`: två riktiga Electron-fönster med sandlåda | Nej, backend är en lokal ersättare |
-| Radering mot riktiga Supabase Dev, dess Storage och en riktig worker | **Inte provat** | |
+| Återställningsskripten: schemat före och efter jämfört objekt för objekt (1 140 stycken, identiskt) | Riktig PostgreSQL med alla migrationer | Nej, lokal databas |
+| Dev har exakt det migrationsfilerna säger, och inget annat ändrades | Funktioner, behörigheter, policyer, triggers, villkor och index jämförda med en lokal databas | **Ja, Supabase Dev 2026-12-23** |
+| Behörigheter, tre steg, Leave, Transfer, solo- och delat projekt | Tillfälliga testprojekt på Dev med databasens riktiga roller, varje steg i en egen transaktion. Allt är borttaget igen | **Ja, Supabase Dev 2026-12-23**, direkt i databasen |
+| Hosting, Vault, filrader, workerns städkö och Leave för den som driftsatte först | Samma, i en transaktion som backades | **Ja, Supabase Dev 2026-12-23**, utan riktig container |
+| Anrop utan inloggning nekas | REST över HTTPS | **Ja, Supabase Dev 2026-12-23** |
+| En inloggad persons radering över HTTPS, filer genom Storage API, och en riktig worker som städar | **Inte provat.** Kräver en inloggad testperson respektive en worker med den här koden | |
+
+Den som laddat upp en fil får själv ta bort just den ur Storage när projektet är borta (regel från `20261203170605`). Andra före detta medlemmar,
+utomstående och workern får det inte. Granskningsloggen `hosting_audit` ligger kvar efter en radering, med hemligheters **namn** men aldrig deras värden.

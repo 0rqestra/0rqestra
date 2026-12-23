@@ -1,4 +1,4 @@
--- Permanent project deletion (docs/projektradering.md). For both projects. Applied nowhere yet.
+-- Permanent project deletion (docs/projektradering.md). For both projects. Applied to Dev 2026-12-23, not to Commercial.
 --
 -- Only the project's owner deletes it, and only after three separate steps that the database itself keeps count of:
 --   1. project_deletion_begin        opens a confirmation for one project, one person, ten minutes

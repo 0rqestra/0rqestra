@@ -1,4 +1,4 @@
--- Leaving a project, and handing it over (docs/projektradering.md). For both projects. Applied nowhere yet.
+-- Leaving a project, and handing it over (docs/projektradering.md). For both projects. Applied to Dev 2026-12-23, not to Commercial.
 --
 -- Leaving. A membership row that goes (the member left, the owner removed them, whatever client did it) takes the person's own things in
 -- the team's projects with it, in the same transaction, by a trigger, so no app has to remember to do it:

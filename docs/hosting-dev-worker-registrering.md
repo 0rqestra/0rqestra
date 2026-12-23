@@ -42,7 +42,9 @@ Auth-användaren och registreringen **kan** göras härifrån: jag har gjort exa
    - Den nya releasen läggs i `/opt/orqestra-worker-dev/releases/<version>/` med en egen `current`-länk. **Commercials `/opt/orqestra-worker/current` rörs aldrig**, och installationen startar, stoppar eller laddar om ingenting.
    - Installationen vägrar en fil vars sha256 inte stämmer, och en fil som inte har hosting-stöd (den startas en gång utan inställningar och måste svara att hosting-läget behöver `ORQ_HOSTING`; en build från före hosting gör det inte).
    - **Bygget måste innehålla rättningen i gatewayen** (commit `dde95d3`, grenen `claude/nice-newton-iv5wt8`). Med ett bygge från `main` före den frågar
-     gatewayen databasen med fel projekt-id och nekar varje besökare.
+     gatewayen databasen med fel projekt-id och nekar varje besökare, och raderade projekt städas inte från maskinen. **Läst 2026-12-23 08:25 UTC:** workern som kör
+     anropar `hosting_claim` var tredje sekund men aldrig `hosting_purge_claim`, alltså saknar den rättningen. Bygget från grenen har sha256
+     `f51f2141103f1766d89b067a29ca687688c822b947f97d9f56e0516dfb3cf8e5` (byggt två gånger i rena kopior, samma resultat). Hostingbrytaren ska vara av tills den releasen kör.
 3. **Någon med root på maskinen** (inget av detta startar något):
    ```bash
    # 1. På en dator med repot och gh inloggad: hämta CI:s build av committen och kontrollera den
