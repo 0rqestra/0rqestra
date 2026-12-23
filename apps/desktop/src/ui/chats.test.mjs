@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHAT_WINDOW, chatList, chatTitle, earlierStart, ensureGeneral, firstShownMessage, GENERAL_ID, isGeneral, removeChat, startChat, switchChat, withChats } from './chats.mjs';
+import { CHAT_WINDOW, chatList, chatTitle, earlierStart, ensureGeneral, firstShownMessage, GENERAL_ID, isGeneral, messagesEnter, removeChat, startChat, switchChat, withChats } from './chats.mjs';
 
 const user = (text) => ({ id: text, kind: 'user', text });
 const base = { id: 'p1', name: 'P', graph: { nodes: [], edges: [] }, messages: [user('Bygg en träningslogg'), { id: 'a', kind: 'assistant', text: 'Ok' }] };
@@ -121,5 +121,20 @@ describe('the messages a long chat renders', () => {
     expect(earlierStart(240)).toBe(180);
     expect(earlierStart(30)).toBe(0);
     expect(earlierStart(0)).toBe(0);
+  });
+});
+
+describe('new messages easing in', () => {
+  it('eases in what a new last message brings in the same chat', () => {
+    expect(messagesEnter({ sameChat: true, lastChanged: true, fresh: 2 })).toBe(true);
+    expect(messagesEnter({ sameChat: true, lastChanged: true, fresh: 1 })).toBe(true);
+  });
+
+  it('keeps still a chat that opens, earlier messages, a reply that changes shape, and a list drawn again', () => {
+    expect(messagesEnter({ sameChat: false, lastChanged: true, fresh: 60 })).toBe(false);
+    expect(messagesEnter({ sameChat: true, lastChanged: false, fresh: 60 })).toBe(false);
+    expect(messagesEnter({ sameChat: true, lastChanged: false, fresh: 1 })).toBe(false);
+    expect(messagesEnter({ sameChat: true, lastChanged: true, fresh: 61 })).toBe(false);
+    expect(messagesEnter({ sameChat: true, lastChanged: true, fresh: 0 })).toBe(false);
   });
 });
