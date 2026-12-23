@@ -236,7 +236,7 @@ export function BridgePanel({ linked, view, onClose, Icon, onSend, onSort, onVie
         <section aria-label="People">
           {presence && presence.connection !== 'live' && <p className="team-muted" role="status">{presence.connection === 'unavailable' ? (presence.problem || 'Status unavailable.') : STATUS_TEXT[presence.connection]}</p>}
           <ul className="team-people team-people-compact">
-            {rows.map((r) => <li key={r.userId}><span className={`status-dot team-dot-${r.status}`} aria-hidden="true"/><span>@{r.name}{r.you ? ' (you)' : ''}</span><small>{r.statusText}</small></li>)}
+            {rows.map((r) => <li key={r.userId}><span className={`status-dot team-dot-${r.status}`} aria-hidden="true"/><span>{r.label}{r.you ? ' (you)' : ''}{r.handle && <span className="team-handle"> {r.handle}</span>}</span><small>{r.statusText}</small></li>)}
           </ul>
         </section>
         <AreasSection team={team} project={project} focus={view.areaFocus?.[project.link?.localProjectId]} manager={manager} onView={onView} notify={notify}/>
