@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appShortcut, isDictateShortcut, shortcutLabel } from './shortcuts.mjs';
+import { HELP_SHORTCUTS, appShortcut, isDictateShortcut, shortcutKeys, shortcutLabel } from './shortcuts.mjs';
 
 const key = (k, mods = {}) => ({ key: k, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...mods });
 
@@ -27,5 +27,14 @@ describe('keyboard shortcuts', () => {
     expect(isDictateShortcut(key('m', { ctrlKey: true }))).toBe(false);
     expect(isDictateShortcut(key('m', { ctrlKey: true, shiftKey: true, altKey: true }))).toBe(false);
     expect(appShortcut(key('M', { ctrlKey: true, shiftKey: true }))).toBeNull();
+  });
+});
+
+describe('shortcuts in Help and menus', () => {
+  it('names every shortcut Help lists, with the right key for the platform', () => {
+    for (const [name] of HELP_SHORTCUTS) expect(shortcutKeys(name, false).length).toBeGreaterThan(1);
+    expect(shortcutKeys('attach', false)).toEqual(['Ctrl', 'U']);
+    expect(shortcutLabel('attach', true)).toBe('⌘U');
+    expect(shortcutLabel('newChat', false)).toBe('Ctrl+Shift+O');
   });
 });

@@ -295,6 +295,12 @@
         "commercial"
       ]
     },
+    "20261219120000_invite_links.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
+    },
     "20261220180824_project_areas.sql": {
       "environments": [
         "dev",
@@ -342,6 +348,18 @@
         "dev"
       ],
       "reason": "A limited database role for the Dev hosting worker (docs/hosting-dev-worker-och-arbetsrum.md). Commercial already has its own worker role (cloud_worker, 20261215100000 and 20261216100000) and must not get this one. Proposal: not applied until Philip approves."
+    },
+    "20261222210000_voice_request_idempotency.sql": {
+      "environments": [
+        "commercial"
+      ],
+      "reason": "Voice input idempotency builds on the AI gateway's holds and billing, which are commercial only (docs/diktering-idempotens.md)."
+    },
+    "20261222220000_guest_chat.sql": {
+      "environments": [
+        "commercial"
+      ],
+      "reason": "Guest chat on orqestra.se is served by the commercial project only; Dev has no guest chat (docs/gastlage-forslag.md)."
     }
   }
 }

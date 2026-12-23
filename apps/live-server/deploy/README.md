@@ -75,7 +75,7 @@ the Docker daemon, which is root; the build steps themselves are fixed by the tr
 
 ## One-time setup (droplet owner)
 
-The step-by-step handover for Philip and Claude in Chrome, with the exact commands, is [docs/live-server-handover.md](../../../docs/live-server-handover.md).
+The step-by-step handover for Philip and Claude in Chrome, with the exact commands, is [0rqestra-ops/docs/live-server-handover.md](https://github.com/SEASTICK/0rqestra-ops/blob/main/docs/live-server-handover.md).
 
 All on the droplet as root, from a clone or bundle of **reviewed main** (never from a CI upload).
 

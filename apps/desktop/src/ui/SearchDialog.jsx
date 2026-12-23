@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { searchIndex, searchWorkspace } from './workspace-search.mjs';
+import { markWords, searchIndex, searchWorkspace } from './workspace-search.mjs';
+
+// The searched words marked, the way Slack and Linear show why a result matched.
+const Marked = ({ text, query }) => markWords(text, query).map((part, i) => part.hit ? <mark key={i}>{part.text}</mark> : part.text);
 
 export function SearchDialog({ projects, Icon, onOpen, onClose }) {
   const dialog = useRef(null);
@@ -41,7 +44,7 @@ export function SearchDialog({ projects, Icon, onOpen, onClose }) {
       <div className="workspace-search-results" id="workspace-search-results" role="listbox" aria-label="Search results">
         {shown.map((result, i) => <button key={result.key} id={`workspace-result-${i}`} data-result={i} type="button" role="option" tabIndex={-1} aria-selected={selected === i} className="workspace-search-result" onClick={() => choose(result)}>
           <Icon name={result.kind === 'project' ? 'folder' : 'chat'} size={19}/>
-          <span><strong>{result.title}</strong><small>{result.kind === 'project' ? 'Project' : result.projectName}</small>{query.trim() && result.snippet && <span className="workspace-search-snippet">{result.snippet}</span>}</span>
+          <span><strong><Marked text={result.title} query={query}/></strong><small>{result.kind === 'project' ? 'Project' : result.projectName}</small>{query.trim() && result.snippet && <span className="workspace-search-snippet"><Marked text={result.snippet} query={query}/></span>}</span>
           <span className="workspace-search-enter" aria-hidden="true">↵</span>
         </button>)}
       </div>

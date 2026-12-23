@@ -386,12 +386,19 @@ export interface PromptPart { name: "system" | "agents" | "skills" | "memory" | 
 
 // The strict Manager's prompt as named parts (also used to measure each part, phase 4).
 export function managerPromptParts(history: ChatTurn[], text: string, team: TeamMember[], teamNow: string | null | undefined, mode: "auto" | "plan", memory: string[], manager: ManagerSkills | undefined, extra: ManagerExtra = {}): PromptPart[] {
+  return managerPrompt(history, text, team, teamNow, mode, memory, manager, extra).parts;
+}
+
+// fixed: the system part's rules, the same from one message to the next (buildPromptParts); the system part is
+// fixed and varying joined in their order.
+function managerPrompt(history: ChatTurn[], text: string, team: TeamMember[], teamNow: string | null | undefined, mode: "auto" | "plan", memory: string[], manager: ManagerSkills | undefined, extra: ManagerExtra): { parts: PromptPart[]; fixed: string; varying: string } {
   const folders = managerFolderView(team, extra.coordination);
   const status = folders["/tasks"];
   const plan = !inlineVisualRequest(text) && (mode === "plan" || wantsTeamWork(text, history) || isSpecialistWork(text));
   const planner = hasWorkingPlanner(team);
   const visual = extra.visual?.length ? visualFormat(extra.visual) : "";
-  const system = [STRICT_CORE, ...(visual ? [visual] : []), ...(extra.webContext ? [extra.webContext] : []), STRICT_QUESTIONS, plan ? (planner ? HANDOFF : STRICT_PLAN) : STRICT_LIGHT, ...(!plan && status && !extra.detail ? [STRICT_DETAIL] : [])].join("\n\n");
+  const blocks: Block[] = [{ text: STRICT_CORE, stable: true }, ...(visual ? [{ text: visual, stable: false }] : []), ...(extra.webContext ? [{ text: extra.webContext, stable: false }] : []), { text: STRICT_QUESTIONS, stable: true }, { text: plan ? (planner ? HANDOFF : STRICT_PLAN) : STRICT_LIGHT, stable: true }, ...(!plan && status && !extra.detail ? [{ text: STRICT_DETAIL, stable: true }] : [])];
+  const system = blocks.map((b) => b.text).join("\n\n");
   const extras = plan ? planningTeamExtras(team) : null;
   const ownSkills = manager && (manager.skills.length || manager.instructions || manager.invoked?.length || manager.name) ? managerSkillsSection({ ...manager, invoked: [], skills: manager.skills.slice(0, 6).map((skill) => ({ ...skill, description: "" })) }, true) : null;
   const { recent, earlier } = compactHistory(history, Boolean(status));
@@ -409,11 +416,29 @@ export function managerPromptParts(history: ChatTurn[], text: string, team: Team
     ...(extra.detail ? [{ name: "results" as const, text: extra.detail }] : []),
     { name: "user", text: `User: ${text.trim()}` },
   ];
-  return parts;
+  return { parts, fixed: blocks.filter((b) => b.stable).map((b) => b.text).join("\n\n"), varying: blocks.filter((b) => !b.stable).map((b) => b.text).join("\n\n") };
 }
 
 export function buildPrompt(history: ChatTurn[], text: string, team?: TeamMember[], teamNow?: string | null, mode: "auto" | "plan" = "auto", memory: string[] = [], manager?: ManagerSkills, strict = false, extra: ManagerExtra = {}): string {
   if (strict && team && team.some((m) => m.role !== "Manager")) return managerPromptParts(history, text, team, teamNow, mode, memory, manager, extra).map((p) => p.text).join("\n\n");
+  return promptBlocks(history, text, team, mode, memory, manager, strict, teamNow, extra).map((b) => b.text).join("\n\n");
+}
+
+// The same prompt in two parts for the provider's prompt cache: the fixed rules (the same from one message to the next
+// in a conversation) and the rest (memory, the conversation, the message). Nothing is left out: stable and text hold
+// every block of buildPrompt. Claude Code puts stable in its system prompt, which it caches (claude-code.ts), so a
+// conversation's rules are read from the cache instead of being sent again with every message.
+export function buildPromptParts(history: ChatTurn[], text: string, team?: TeamMember[], teamNow?: string | null, mode: "auto" | "plan" = "auto", memory: string[] = [], manager?: ManagerSkills, strict = false, extra: ManagerExtra = {}): { stable: string; text: string } {
+  if (strict && team && team.some((m) => m.role !== "Manager")) {
+    const { parts, fixed, varying } = managerPrompt(history, text, team, teamNow, mode, memory, manager, extra);
+    return { stable: fixed, text: [varying, ...parts.filter((p) => p.name !== "system").map((p) => p.text)].filter(Boolean).join("\n\n") };
+  }
+  const blocks = promptBlocks(history, text, team, mode, memory, manager, strict, teamNow, extra);
+  return { stable: blocks.filter((b) => b.stable).map((b) => b.text).join("\n\n"), text: blocks.filter((b) => !b.stable).map((b) => b.text).join("\n\n") };
+}
+
+interface Block { text: string; stable: boolean }
+function promptBlocks(history: ChatTurn[], text: string, team: TeamMember[] | undefined, mode: "auto" | "plan", memory: string[], manager: ManagerSkills | undefined, strict: boolean, teamNow: string | null | undefined, extra: ManagerExtra): Block[] {
   const kept: string[] = [];
   let used = 0;
   for (const turn of history.slice(-MAX_HISTORY_TURNS).reverse()) {
@@ -422,27 +447,30 @@ export function buildPrompt(history: ChatTurn[], text: string, team?: TeamMember
     kept.unshift(line);
     used += line.length;
   }
+  // stable: the same from one message to the next in a conversation (the rules); the rest changes (buildPromptParts).
+  const fixed = (t: string): Block => ({ text: t, stable: true });
+  const varies = (t: string): Block => ({ text: t, stable: false });
   // A saved agent chosen in "Who answers" (chat-service chatAgentPrompt): it is who answers, not the Manager.
-  const parts = extra.agent ? [extra.agent, PREAMBLE.replace(/^You are the Manager in Orqestra[^\n]*\n/, "")] : [PREAMBLE];
+  const parts: Block[] = extra.agent ? [fixed(extra.agent), fixed(PREAMBLE.replace(/^You are the Manager in Orqestra[^\n]*\n/, ""))] : [fixed(PREAMBLE)];
   // Visual blocks only when the person asked to see something (visual-format.ts).
-  if (extra.visual?.length) parts.push(visualFormat(extra.visual));
+  if (extra.visual?.length) parts.push(varies(visualFormat(extra.visual)));
   // The Manager knows how the app reaches websites and the person's folder, so it points there instead of refusing.
-  if (team) parts.push(strict ? DIRECT_HELP.replace("(Claude Code works in the project's folder)", "(a Builder in your team works in the project's folder)") : DIRECT_HELP);
+  if (team) parts.push(fixed(strict ? DIRECT_HELP.replace("(Claude Code works in the project's folder)", "(a Builder in your team works in the project's folder)") : DIRECT_HELP));
   // A project (team given, even an empty one) builds with its team; Ask anything (no team) only answers.
   // With an agent team (strict), the Manager's role is held to coordination (manager-role.ts).
-  parts.push(team ? (strict ? STRICT_RULE : BUILD_RULE) : GENERAL_RULE);
+  parts.push(fixed(team ? (strict ? STRICT_RULE : BUILD_RULE) : GENERAL_RULE));
   if (team) {
     // An empty team is fine: the plan names the team and the app creates it. With a team, specialist work (code, a
     // review, an analysis, research) is planned for the team too, decided from the words in code (no model call).
     const plan = !inlineVisualRequest(text) && (mode === "plan" || wantsTeamWork(text, history) || (strict && isSpecialistWork(text)));
-    parts.push(plan ? (hasWorkingPlanner(team) ? HANDOFF : PLANNING) : strict ? STRICT_LIGHT : LIGHT, teamSection(team));
-    if (plan && strict && !hasWorkingPlanner(team)) parts.push(STRICT_PLANNING);
+    parts.push(fixed(plan ? (hasWorkingPlanner(team) ? HANDOFF : PLANNING) : strict ? STRICT_LIGHT : LIGHT), varies(teamSection(team)));
+    if (plan && strict && !hasWorkingPlanner(team)) parts.push(fixed(STRICT_PLANNING));
   }
-  if (team) parts.push(managerSkillsSection(manager));
-  if (teamNow) parts.push(teamNow);
-  if (extra.webContext) parts.push(extra.webContext);
-  parts.push(memorySection(memory));
-  if (kept.length) parts.push(`Conversation so far:\n${kept.join("\n\n")}`);
-  parts.push(`User: ${text.trim()}`);
-  return parts.join("\n\n");
+  if (team) parts.push(varies(managerSkillsSection(manager)));
+  if (teamNow) parts.push(varies(teamNow));
+  if (extra.webContext) parts.push(varies(extra.webContext));
+  parts.push(varies(memorySection(memory)));
+  if (kept.length) parts.push(varies(`Conversation so far:\n${kept.join("\n\n")}`));
+  parts.push(varies(`User: ${text.trim()}`));
+  return parts;
 }

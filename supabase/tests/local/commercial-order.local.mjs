@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { migrationOrder, psqlRunner } from "./pg-harness.mjs";
+import { block } from "../../../tools/deploy-blocks/build.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const read = (...p) => fs.readFileSync(path.join(root, ...p), "utf8");
@@ -59,10 +60,14 @@ for (const f of migrationOrder("commercial")) {
 const guardBefore = await guardPrint(com);
 check("the traffic guard is in place before the six", guardBefore.includes("work:critical") && guardBefore.includes("send_limited"));
 
-// The six deploy blocks, in their own order, as they would be pasted.
+// The six deploy blocks, in their own order, as they would be pasted. A later migration without a committed block
+// gets the block the generator would write for it (the migration and its history row in one transaction).
+const pasted = (f) => fs.existsSync(path.join(root, "supabase/deploy", `commercial-${f}`))
+  ? read("supabase/deploy", `commercial-${f}`)
+  : block({ migration: f, project: "Commercial", ref: "pcvfhmoedimxzpvsybkh" });
 for (const f of SIX) {
   try {
-    await com(read("supabase/deploy", `commercial-${f}`));
+    await com(pasted(f));
     check(`${f} applies on top of the traffic guard`, true);
   } catch (e) {
     check(`${f} applies on top of the traffic guard`, false, String(e.message).slice(0, 400));

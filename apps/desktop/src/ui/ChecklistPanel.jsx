@@ -3,6 +3,7 @@
 // member sees the same list whatever folder or branch they use. Every change goes through the main
 // process (main/teams); the server checks membership and records who changed what, and when.
 import React, { useState } from 'react';
+import { useDrawer } from './Drawer.jsx';
 import { CHECKLIST_STATUS_TEXT, ago, checklistItems, checklistProgress, checklistRunState, claimText, displayName, errorText } from './teams-ui.mjs';
 
 function ItemForm({ members, initial, onSave, onCancel, saveLabel }) {
@@ -102,6 +103,7 @@ function ChecklistItem({ item, me, members, nameOf, runs, act, onPlan }) {
 }
 
 export function ChecklistPanel({ linked, view, runs = [], onView, onClose, onPlan, notify, Icon }) {
+  const drawer = useDrawer(onClose);
   const { team, project } = linked;
   const [mine, setMine] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
@@ -124,7 +126,7 @@ export function ChecklistPanel({ linked, view, runs = [], onView, onClose, onPla
     }
   };
   return (
-    <aside className="task-drawer checklist-panel" aria-label={`Checklist for ${project.name}`}>
+    <aside {...drawer} className="task-drawer checklist-panel" aria-label={`Checklist for ${project.name}`}>
       <div className="task-drawer-top">
         <div><span className="eyebrow">CHECKLIST</span><h2>{project.name}</h2><span className="team-muted">{progress.done} of {progress.total} done · shared with {team.name}</span></div>
         <button className="icon-button" title="Close checklist" aria-label="Close checklist" onClick={onClose}><Icon name="close"/></button>

@@ -184,7 +184,11 @@ export function chatFacts(m) {
     if (route.presentation) about.push({ label: 'Presentation', value: String(route.presentation) });
   }
   const all = [...(check ? [{ provider: 'conn_orqestraai', inputTokens: check.inputTokens ?? null, outputTokens: check.outputTokens ?? null, costMicros: check.costMicros ?? null }] : []), ...calls.filter((c) => c.outcome !== 'cancelled' || c.inputTokens != null)];
-  const total = [...totals(all), ...(Number.isFinite(m.elapsedMs) ? [{ label: 'Response time', value: secs(m.elapsedMs) }] : [])];
+  const sums = [...totals(all), ...(Number.isFinite(m.elapsedMs) ? [{ label: 'Response time', value: secs(m.elapsedMs) }] : [])];
+  // With one call, its own row already says the tokens, the cost and the time: totals would only repeat them. The
+  // response time stays when it says something more (the reply took longer than the call, for example in a queue).
+  const only = all.length === 1 && sections.reduce((k, s) => k + s.calls.length, 0) === 1 ? sections[0].calls[0] : null;
+  const total = only ? sums.filter((r) => r.label === 'Response time' && !only.facts.includes(r.value)) : sums;
   const label = labelFor(written.length ? written : calls.slice(-1), 1, m.providerName || null);
   return { label, about, sections, changes, review: null, total };
 }
