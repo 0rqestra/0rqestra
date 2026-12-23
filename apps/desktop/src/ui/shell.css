@@ -230,3 +230,9 @@ html,body,.application>.titlebar,.workspace,.main-area{background:var(--shell-bg
 .help-toggle:hover,.help-toggle[aria-expanded="true"]{background:var(--shell-hover);color:var(--shell-text)}
 .help-text{display:flex;flex-direction:column;gap:6px}
 .help-text[hidden]{display:none}
+
+/* Settings → Account: who is signed in, with the picture, as an account page shows it. */
+.account-head{margin-bottom:6px}
+.account-avatar{width:48px;height:48px;font-size:18px}
+.account-head>div{flex:1;min-width:0}
+.account-actions{display:inline-flex;flex-wrap:wrap;gap:8px;margin-left:auto}

@@ -1,5 +1,5 @@
 // Sidebar helpers: the "Usage left" button with its low-usage dot and popup, and the collapsible
-// Projects heading. The rows come from usageRows (live-chat.mjs), the same rows Settings → Alerts & Billing
+// Projects heading. The rows come from usageRows (live-chat.mjs), the same rows Settings → Usage
 // (UsagePanel in Activity.jsx) shows, so both places agree.
 import { usageRows } from './live-chat.mjs';
 
