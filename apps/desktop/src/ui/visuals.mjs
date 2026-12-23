@@ -3,7 +3,7 @@
 // charts and 3D surfaces, math.js for the formulas, Mermaid for flowcharts, DOMPurify for SVG figures. This file only
 // reads and checks the blocks; nothing a model writes is ever run as code.
 
-export const VISUAL_LANGS = new Set(['plot', 'plot3d', 'chart', 'figure', 'mermaid']);
+export const VISUAL_LANGS = new Set(['plot', 'plot3d', 'chart', 'figure', 'mermaid', 'stats']);
 export const isVisualLang = (lang) => VISUAL_LANGS.has(String(lang || '').trim().toLowerCase());
 
 const MAX_JSON = 20000;
@@ -112,10 +112,80 @@ function readParams(list, reserved) {
   return { params };
 }
 
+// Key numbers ("stats"): one line per number, "Label | Value | Change | good or bad", the last two optional, as a
+// short reply can carry them at little cost. While the block is still being written (closed false), its last line may
+// not be complete and waits. At most six numbers; a separator row or a table's outer pipes are allowed.
+const MAX_STATS = 6;
+const plainCell = (v, max) => text(String(v ?? '').replace(/^[*_`\s]+|[*_`\s]+$/g, ''), max);
+export function readStats(source, closed = true) {
+  const lines = String(source || '').split('\n');
+  if (closed === false) lines.pop();
+  const items = [];
+  for (const raw of lines) {
+    const line = raw.trim().replace(/^\|/, '').replace(/\|$/, '');
+    if (!line || /^[\s:|-]+$/.test(line)) continue;
+    const [label, value, change, tone] = line.split('|').map((c) => plainCell(c, 60));
+    if (!label || !value) continue;
+    const delta = plainCell(change, 24) || null;
+    items.push({
+      label: plainCell(label, 40),
+      value: plainCell(value, 24),
+      change: delta,
+      trend: !delta ? null : /^[+↑▲]/.test(delta) ? 'up' : /^[-−–↓▼]/.test(delta) ? 'down' : null,
+      tone: /^(good|better|bra|bättre)$/i.test(tone || '') ? 'good' : /^(bad|worse|dålig|dåligt|sämre)$/i.test(tone || '') ? 'bad' : null,
+    });
+    if (items.length === MAX_STATS) break;
+  }
+  return items;
+}
+
+// The one number in a key value, to count up to when it first appears: "12 400 kr" counts 0 → 12 400 with the same
+// spaces and unit. null when there is no plain number to count: none, more than one ("9 min 12 s", a date), or one
+// that could be read two ways ("1.234").
+const DIGITS = /\d(?:[\d \u00a0\u202f,.]*\d)?/g;
+export function countable(value) {
+  const s = String(value || '');
+  const found = s.match(DIGITS) || [];
+  if (found.length !== 1) return null;
+  const token = found[0];
+  const marks = [',', '.'].filter((m) => token.includes(m));
+  let group = token.match(/[ \u00a0\u202f]/)?.[0] ?? null;
+  let point = null;
+  if (marks.length === 2) {
+    // "1,234.56" or "1.234,56": the last mark is the decimal point, and the other one groups the thousands.
+    if (group) return null;
+    point = token.lastIndexOf(',') > token.lastIndexOf('.') ? ',' : '.';
+    group = point === ',' ? '.' : ',';
+  } else if (marks.length === 1) {
+    const parts = token.split(marks[0]);
+    if (parts.length > 2) { if (group) return null; group = marks[0]; } // "1,234,567"
+    else if (parts[1].length === 3 && !group) return null; // "1.234": a decimal or a thousand?
+    else point = marks[0]; // "3.2", "12 400,5"
+  }
+  const [int, dec = '', extra] = point ? token.split(point) : [token];
+  const groups = group ? int.split(group) : [int];
+  const plain = groups.every((g, i) => /^\d+$/.test(g) && (i === 0 ? g.length <= (groups.length > 1 ? 3 : 15) : g.length === 3));
+  if (extra !== undefined || !plain || !/^\d*$/.test(dec)) return null;
+  const n = Number(`${groups.join('')}.${dec || '0'}`);
+  if (!(n > 0) || groups.join('').length > 15) return null;
+  const at = s.indexOf(token);
+  return { before: s.slice(0, at), after: s.slice(at + token.length), n, decimals: dec.length, group, point };
+}
+
+// The value at a point of the count (t from 0 to 1), written the way the value itself is.
+export function countText(c, t) {
+  const [int, dec] = (c.n * Math.min(1, Math.max(0, t))).toFixed(c.decimals).split('.');
+  return c.before + (c.group ? int.replace(/\B(?=(\d{3})+(?!\d))/g, c.group) : int) + (dec ? c.point + dec : '') + c.after;
+}
+
 // Reads one block. { ok: true, lang, spec } to draw, or { ok: false, lang, title, why } for a short notice.
-export function parseVisual(lang, body) {
+export function parseVisual(lang, body, closed = true) {
   const kind = String(lang || '').trim().toLowerCase();
   const source = String(body || '').trim();
+  if (kind === 'stats') {
+    const items = readStats(source, closed);
+    return items.length ? { ok: true, lang: kind, spec: { items } } : failed(kind, null, 'No line had both a label and a value.');
+  }
   if (kind === 'figure') {
     if (source.length > MAX_SVG) return failed(kind, null, 'The figure is too large.');
     if (!/^<svg[\s>]/i.test(source) || !/<\/svg>\s*$/i.test(source)) return failed(kind, null, 'The figure is not an SVG drawing.');
@@ -270,5 +340,5 @@ export function svgImage(cleanSvg) {
 
 // What a block says while it is still being written, and its kind in words.
 export function visualNoun(lang) {
-  return { plot: 'graph', plot3d: '3D surface', chart: 'chart', figure: 'figure', mermaid: 'diagram' }[lang] || 'visual';
+  return { plot: 'graph', plot3d: '3D surface', chart: 'chart', figure: 'figure', mermaid: 'diagram', stats: 'key numbers' }[lang] || 'visual';
 }
