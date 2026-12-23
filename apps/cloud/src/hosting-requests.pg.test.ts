@@ -128,6 +128,7 @@ describe.skipIf(!enabled)("asking the hosting worker for something, in PostgreSQ
   });
 
   it("refuses a status that is too big, not an object, or has an address that is not a plain https name", async () => {
+    await ask(A);
     expect(await fails(asWorker(`select public.hosting_report('${A}', 'padel', '[]'::jsonb, null)`))).toMatch(/hosting_bad_status/);
     expect(await fails(asWorker(`select public.hosting_report('${A}', 'padel', jsonb_build_object('log', repeat('x', 30000)), null)`))).toMatch(/hosting_bad_status/);
     for (const url of ["http://x.test/", "javascript:alert(1)", "https://user:pw@x.test/", "https://x.test/a b"]) {
@@ -159,6 +160,9 @@ describe.skipIf(!enabled)("asking the hosting worker for something, in PostgreSQ
     const sql = (f: string) => fs.readFileSync(path.resolve(f), "utf8");
     // The storage policy of 20261221120000 and the shared nodes of 20261221130000 read the request table, so they go first and come back last.
     // The ticket function of 20261222100000 reads the request table, so it goes first and comes back last.
+    // The two of 2026-12-23 change what these made, so they come off before everything else and go on last.
+    await db.psql(sql("supabase/deploy/rollback-20261223110000_project_deletion.sql"));
+    await db.psql(sql("supabase/deploy/rollback-20261223100000_project_leave_and_transfer.sql"));
     await db.psql(sql("supabase/deploy/rollback-20261222100000_hosting_workspace.sql"));
     await db.psql(sql("supabase/deploy/rollback-20261221130000_shared_artifacts.sql"));
     await db.psql(sql("supabase/deploy/rollback-20261221120000_hosting_files.sql"));
@@ -168,6 +172,8 @@ describe.skipIf(!enabled)("asking the hosting worker for something, in PostgreSQ
     await db.psql(sql("supabase/migrations/20261221120000_hosting_files.sql"));
     await db.psql(sql("supabase/migrations/20261221130000_shared_artifacts.sql"));
     await db.psql(sql("supabase/migrations/20261222100000_hosting_workspace.sql"));
+    await db.psql(sql("supabase/migrations/20261223100000_project_leave_and_transfer.sql"));
+    await db.psql(sql("supabase/migrations/20261223110000_project_deletion.sql"));
     await db.psql("update private.hosting_settings set enabled = true");
     expect(await ask(A)).toMatch(/^[0-9a-f-]{36}$/);
   });
