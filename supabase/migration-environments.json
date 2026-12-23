@@ -390,6 +390,12 @@
         "dev",
         "commercial"
       ]
+    },
+    "20261223140000_hosting_secrets_list_volatile.sql": {
+      "environments": [
+        "dev",
+        "commercial"
+      ]
     }
   }
 }
