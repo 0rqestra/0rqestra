@@ -16,3 +16,16 @@
 .save-alert{position:fixed;top:78px;left:50%;transform:translateX(-50%);z-index:210;display:flex;align-items:flex-start;gap:10px;max-width:min(560px,90vw);padding:12px 14px;border-radius:9px;background:light-dark(#fbf3e4, #3d3424);border:1px solid light-dark(#e8d3a8, #5c4b2c);color:light-dark(#4a3a1c, #e6d6b6);font-size:11px;line-height:1.6;box-shadow:0 9px 35px #00000020}.save-alert strong{font-weight:600}.save-alert button{display:flex;padding:2px;color:inherit;margin-left:auto}
 /* The theme crossfade (App.jsx changeTheme): a little slower than the browser's default, with the app's easing. */
 ::view-transition-old(root),::view-transition-new(root){animation-duration:.32s;animation-timing-function:cubic-bezier(.2,.8,.2,1)}
+
+/* The sidebar slides in and out (App.jsx moveNav). While it moves, the sidebar and the rest of the window are their own
+   pictures: the sidebar slides from the left edge and the rest slides aside, drawn once in its new layout. */
+.nav-moving .navigation{view-transition-name:orq-nav}
+.nav-moving .workspace{view-transition-name:orq-work}
+:root.nav-moving::view-transition-group(orq-nav),:root.nav-moving::view-transition-group(orq-work){animation-duration:.24s;animation-timing-function:cubic-bezier(.2,.8,.2,1)}
+:root.nav-moving::view-transition-new(orq-nav):only-child{animation:orq-nav-in .24s cubic-bezier(.2,.8,.2,1) both}
+:root.nav-moving::view-transition-old(orq-nav):only-child{animation:orq-nav-out .2s cubic-bezier(.4,0,1,1) both}
+:root.nav-moving::view-transition-old(orq-work),:root.nav-moving::view-transition-new(orq-work){height:100%;width:auto;object-fit:none;object-position:left top}
+:root.nav-moving::view-transition-old(orq-work){animation:none;opacity:0}
+:root.nav-moving::view-transition-new(orq-work){animation:none}
+@keyframes orq-nav-in{from{transform:translateX(-100%)}}
+@keyframes orq-nav-out{to{transform:translateX(-100%)}}
