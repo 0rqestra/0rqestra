@@ -1,7 +1,8 @@
 // The project tree (docs/project-view-plan.md): the Row view as the project's living tree. Everything is a box:
 //
 //   people          every member of the project, with presence or what they do now
-//   Orqestra        the conductor; no AI model is a permanent Manager
+//   Orqestra        the conductor; no AI model is a permanent Manager. It thinks and plans in its own box (no model
+//                   box) until it hands out the work
 //   AI families     twelve fixed boxes in a fixed order, connected or not
 //   work            one box per model or agent that really works now; a sub-agent hangs from the agent that started it
 //   products        one box per product, under the box that made it
@@ -56,6 +57,11 @@ export const familyOf = (model, provider) => BY_VENDOR[vendorFor(model, provider
 export const HISTORY_SHOWN = 8;
 const BUSY_TASK = new Set(['working', 'reviewing', 'waiting_context']);
 const ACTIVE_AGENT = new Set(['working', 'reviewing']);
+// What Orqestra's box says while it thinks, weakest phase first: the strongest one going on names it.
+const PHASES = ['think', 'search', 'check', 'plan'];
+const PHASE_LINE = { think: 'Thinking', search: 'Searching the web', check: 'Checking the details', plan: 'Planning the work' };
+// The title Live Sync gives a teammate's reply while it writes a plan (PLAN_TITLE, main/teams/live-work.ts).
+export const LIVE_PLAN_TITLE = 'Writing a plan';
 
 // The model's name on its box, without the family's name (the logo says it): "Sonnet 5.5", "GPT-6.2 Sol".
 export const shortName = (model, fallback) => (modelLabel(model) || fallback || 'AI').replace(/^(Claude|Gemini)\s+(?=\S)/, '').replace(/^(\d[\d.]*)\s+(\D.*)$/, '$2 $1');
@@ -112,12 +118,17 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
     }
   });
 
-  // A plan being made now. Orqestra itself thinks it through (main/orchestrator.ts chooses the model): the plan gets
-  // no box of its own and names no model, and the work it hands out shows as usual once the run starts.
-  const planning = (messages || []).some((m) => m.planning?.status === 'running');
+  // Orqestra thinks: everything before it hands out work is its own, with no box and no model named (which model it
+  // thinks with is its own choice, main/orchestrator.ts): its reply to you (judging the request, searching, answering,
+  // writing the plan), a plan the Planner makes, and the check of a new plan against the team's work in a shared
+  // project. The work it hands out shows as usual once the run starts. The strongest phase going on names it.
+  let ownPhase = null;
+  const think = (p) => { if (PHASES.indexOf(p) > PHASES.indexOf(ownPhase)) ownPhase = p; };
+  for (const m of messages || []) if (m.planning?.status === 'running' || (m.kind === 'assistant' && m.coordination?.checking && !m.planStarted)) think('plan');
 
-  // Chat replies: who answers now (the `working` event), and who answered before (the reply's calls). When a reply
-  // records the Tool Engine's agents (m.agents), each agent is its own box, under the agent that started it.
+  // Chat replies: Orqestra's own reply now (it thinks, above), and the models that answered before (the reply's calls,
+  // in the families' history). When a reply records the Tool Engine's agents (m.agents), each agent is its own box,
+  // under the agent that started it.
   for (const m of messages || []) {
     if (m.kind !== 'assistant') continue;
     const streaming = m.status === 'streaming';
@@ -138,12 +149,8 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
       continue;
     }
     if (streaming) {
-      const w = m.working;
-      if ((w?.activity === 'assessing' || w?.activity === 'searching') && !m.text) continue;
-      const model = w?.model || m.route?.model || m.model;
-      const provider = w?.provider || m.route?.provider || m.provider;
-      const planningNow = w?.activity === 'planning';
-      add({ id: `chat:${m.id}`, family: familyOf(model, provider), model: usable(model) ? model : null, provider, name: shortName(model, provider), task: planningNow ? 'The plan' : 'The reply', state: 'work', since: m.startedAt || 0, at: m.startedAt || 0, line: planningNow ? 'Planning' : m.text ? 'Writing' : 'Thinking', parent: null, lead: isLead(model, provider), source: 'chat' });
+      const a = m.working?.activity;
+      think(a === 'planning' ? 'plan' : a === 'searching' ? 'search' : a === 'details' ? 'check' : 'think');
       continue;
     }
     (m.calls || []).forEach((c, i) => {
@@ -152,10 +159,18 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
   }
 
   // Teammates' agents: a box when Live Sync says which model works (and so which family); otherwise only the
-  // person's line says what they do.
+  // person's line says what they do. A teammate's own talk with Orqestra (Live Sync's Manager reply,
+  // main/teams/live-work.ts) is Orqestra thinking for them, as for you: no box, and their light runs to Orqestra.
   const partnerLine = {};
+  const theirPhase = new Map();
   for (const a of partners || []) {
     if (!a || !ACTIVE_AGENT.has(a.status) && a.status !== 'waiting_context') continue;
+    if (a.agentId === 'manager') {
+      const planningNow = a.title === LIVE_PLAN_TITLE;
+      if (planningNow || !theirPhase.has(a.userId)) theirPhase.set(a.userId, planningNow ? 'plan' : 'think');
+      partnerLine[a.userId] ||= planningNow ? 'Planning with Orqestra' : 'Working with Orqestra';
+      continue;
+    }
     const family = familyOf(a.model, a.provider) || (FAMILIES.some((f) => f.id === a.family) ? a.family : null);
     partnerLine[a.userId] ||= `Working · ${a.title || a.agentName || 'a task'}`;
     if (!family) continue;
@@ -234,18 +249,22 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
 
   const working = active.length;
   const replying = (messages || []).some((m) => m.kind === 'assistant' && m.status === 'streaming');
-  const assessing = (messages || []).some((m) => m.kind === 'assistant' && m.status === 'streaming' && m.working?.activity === 'assessing' && !m.text);
   const running = runs.some((m) => m.run.status === 'running');
+  // A run that has started and given no task to a model yet: the moment between the plan and the work.
+  const handing = runs.some((m) => m.run.status === 'running' && !(m.run.outputs || []).length && (m.run.tasks || []).every((t) => t.status === 'waiting' || t.status === 'queued'));
+  const teamPhase = [...theirPhase.values()].reduce((best, p) => (PHASES.indexOf(p) > PHASES.indexOf(best) ? p : best), null);
   // When the newest reply started: the person's message reached Orqestra then (a light runs from person to Orqestra).
   const askedAt = Math.max(0, ...(messages || []).filter((m) => m.kind === 'assistant' && m.status === 'streaming').map((m) => m.startedAt || 0));
   const orq = {
-    busy: working > 0 || replying || running || planning, askedAt,
-    // Orqestra thinks: it makes the plan, or judges what the request needs.
-    thinking: planning || assessing,
+    busy: working > 0 || replying || running || Boolean(ownPhase || teamPhase), askedAt,
+    // Orqestra thinks, for you or for a teammate (thinkingFor: their user ids, whose light runs to Orqestra).
+    thinking: Boolean(ownPhase || teamPhase), thinkingFor: [...theirPhase.keys()],
     // Whether this person's own work runs (a teammate's work keeps Orqestra busy too, but runs no light from you).
-    mine: active.some((w) => w.source !== 'partner') || replying || running || planning,
-    // "Ready" only when there is an AI to give work to; with none connected, it says so.
-    line: working > 1 ? `${working} models working` : working === 1 ? `${active[0].name} working` : planning ? 'Thinking' : assessing ? 'Assessing the task' : running ? 'Conducting the team' : replying ? 'Conducting' : families.some((f) => f.connected) ? 'Ready' : 'No AI connected',
+    mine: active.some((w) => w.source !== 'partner') || replying || running || Boolean(ownPhase),
+    // What it thinks about for you comes first; "Ready" only when there is an AI to give work to (with none connected,
+    // it says so).
+    line: ownPhase ? PHASE_LINE[ownPhase] : working > 1 ? `${working} models working` : working === 1 ? `${active[0].name} working` : teamPhase ? PHASE_LINE[teamPhase]
+      : handing ? 'Handing out the work' : running ? 'Conducting the team' : replying ? 'Conducting' : families.some((f) => f.connected) ? 'Ready' : 'No AI connected',
   };
 
   const peopleBoxes = (people || []).map((p) => ({ ...p, id: `person:${p.id}`, personId: p.id, line: partnerLine[p.id] || p.line }));
@@ -584,10 +603,11 @@ function pathBetween(a, b, pos, kinds, fam, row2, rail, via = null) {
 export const LIGHT_MS = 3200;
 
 // The lights that run now, each along a line the layout drew, only for real work. Two kinds:
-//   stream  a steady flow of pulses for as long as the work goes on: from the person who asked to Orqestra, from
-//           Orqestra to the family and on to each box that works (or from the agent that started it), from a maker to
-//           the product it writes, from a reviewer to what it reviews. It stops when the work is done, blocked or
-//           stopped. Drawn by CSS, so the view does not re-render for it.
+//   stream  a steady flow of pulses for as long as the work goes on: from the person who asked to Orqestra (also while
+//           Orqestra only thinks, so the flow stops there until it hands out work), from Orqestra to the family and on
+//           to each box that works (or from the agent that started it), from a maker to the product it writes, from a
+//           reviewer to what it reviews. It stops when the work is done, blocked or stopped. Drawn by CSS, so the view
+//           does not re-render for it.
 //   burst   one quick light when something starts (a message reaches Orqestra, work is handed to a model).
 // Teammates' work (Live Sync) runs the same lights from their box, so both people see the same thing.
 // [{ id, d, tone: 'v' | 'g', kind: 'stream' | 'burst' }]
@@ -609,6 +629,7 @@ export function treeLights(tree, layout, now = Date.now()) {
   const asking = new Set();
   for (const w of active) { const p = personOf(w); if (p) asking.add(p.id); }
   if (tree.orq.mine && you) asking.add(you.id);
+  for (const uid of tree.orq.thinkingFor || []) { const p = tree.people.find((x) => x.personId === uid); if (p) asking.add(p.id); }
   for (const id of asking) light(id, 'orq', 'g', 'stream');
   if (fresh(tree.orq.askedAt) && you) light(you.id, 'orq', 'g', 'burst');
   for (const w of active) {
@@ -622,6 +643,19 @@ export function treeLights(tree, layout, now = Date.now()) {
     for (const r of p.reviewedBy) if (active.some((w) => w.id === r && w.state === 'review')) light(r, p.id, 'g', 'stream');
   }
   return out;
+}
+
+// How long Orqestra's thinking stays on its box after it ends with nothing busy after it. A plan that starts by itself
+// takes over within that moment (handing out the work), so the box does not flash "Ready", and the light from you does
+// not start again, between the plan and the run. Anything busy takes over at once.
+export const THINK_HOLD_MS = 900;
+// held: the thinking Orqestra last shown ({ orq, until }, until 0 while it still thinks) or null. Returns the Orqestra
+// to show now and the hold to keep for the next call.
+export function heldThinking(orq, held, now = Date.now()) {
+  if (orq.thinking) return { orq, held: { orq, until: 0 } };
+  if (orq.busy || !held) return { orq, held: null };
+  const until = held.until || now + THINK_HOLD_MS;
+  return now < until ? { orq: held.orq, held: { orq: held.orq, until } } : { orq, held: null };
 }
 
 // Whether a light depends on the clock now (a burst), so the view only ticks while one runs. Streams are CSS.
