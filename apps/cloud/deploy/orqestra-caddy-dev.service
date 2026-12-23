@@ -9,8 +9,9 @@ ConditionPathExists=/etc/caddy-dev/Caddyfile
 [Service]
 # Not root, no capabilities (it only needs a port above 1024 on the loopback), and it may talk to the loopback and nothing else.
 DynamicUser=yes
-StateDirectory=orqestra-caddy-dev
-Environment=XDG_DATA_HOME=/var/lib/orqestra-caddy-dev XDG_CONFIG_HOME=/var/lib/orqestra-caddy-dev
+# Caddy 2.6.2 wants a config folder it can write to. It is /run/orqestra-caddy-dev (memory, made for the service and removed with it), so nothing of this Caddy is kept on disk.
+RuntimeDirectory=orqestra-caddy-dev
+Environment=XDG_CONFIG_HOME=/run/orqestra-caddy-dev
 ExecStartPre=/usr/bin/caddy validate --config /etc/caddy-dev/Caddyfile --adapter caddyfile
 ExecStart=/usr/bin/caddy run --config /etc/caddy-dev/Caddyfile --adapter caddyfile
 Restart=on-failure

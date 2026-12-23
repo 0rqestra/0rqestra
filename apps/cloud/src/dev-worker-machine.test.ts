@@ -199,6 +199,15 @@ describe("the Dev worker's own Caddy (Caddyfile.hosting-dev.example, orqestra-ca
     expect(devEnv).toMatch(/^ORQ_HOSTING_GATEWAY_PORT=8831$/m);
   });
 
+  it("only uses what Caddy 2.6.2 (the machine's) knows: no persist_config, and a config folder in memory that the service owns", () => {
+    // persist_config came after 2.6.2: there, "unrecognized global option" stops Caddy from starting.
+    expect(caddyfile).not.toMatch(/persist_config/);
+    expect(unit).toMatch(/^RuntimeDirectory=orqestra-caddy-dev$/m);
+    expect(unit).toMatch(/^Environment=XDG_CONFIG_HOME=\/run\/orqestra-caddy-dev$/m);
+    expect(unit).not.toMatch(/^StateDirectory=/m);
+    expect(unit).not.toMatch(/\/var\/lib\//);
+  });
+
   it("never names the Commercial worker's Caddy, its Caddyfile, its certificates or its ports", () => {
     expect(caddyfile + unit).not.toMatch(/\/etc\/caddy\/|caddy\.service|sites\.(pem|key)|:(80|443|2019|8080)\b/);
     expect(unit).not.toMatch(/^ExecReload|systemctl|reload/m);
@@ -247,7 +256,7 @@ describe("verify-hosting.sh, against fake system tools", () => {
     fs.symlinkSync(path.join(devBase, "releases", "dev-1"), path.join(devBase, "current"));
     fs.symlinkSync(path.join(commBase, "releases", "gh-1"), path.join(commBase, "current"));
     const caddyfile = path.join(root, "Caddyfile");
-    fs.writeFileSync(caddyfile, "{\n\tadmin off\n\tauto_https off\n\tpersist_config off\n}\n\n:8832 {\n\tbind 127.0.0.1\n\treverse_proxy 127.0.0.1:8831\n}\n");
+    fs.writeFileSync(caddyfile, "{\n\tadmin off\n\tauto_https off\n}\n\n:8832 {\n\tbind 127.0.0.1\n\treverse_proxy 127.0.0.1:8831\n}\n");
     const commCaddyfile = path.join(root, "Caddyfile.commercial");
     fs.writeFileSync(commCaddyfile, "preview.example.com {\n\ttls /etc/orqestra/sites.pem /etc/orqestra/sites.key\n\treverse_proxy 127.0.0.1:8080\n}\n");
     const files = {

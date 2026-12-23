@@ -52,7 +52,7 @@ describe.skipIf(process.platform === "win32")("the hosting check for a worker ma
   const COMMERCIAL_ENV = "ORQ_WORKER_ID=do-fra1-1\nORQ_SUPABASE_URL=https://commercial.supabase.co\nORQ_WORKER_EMAIL=c@workers.invalid\nORQ_WORK_ROOT=/var/lib/orqestra/runs\nORQ_EGRESS_PORT=3128\nORQ_MIRROR_PORT=3129\n";
   const ME = os.userInfo().username;
   // The Dev worker's own Caddy (Caddyfile.hosting-dev.example): loopback only, no certificates, no admin port. The Commercial Caddyfile is a different file.
-  const dev = (proxy: string, extra = "") => `{\n\tadmin off\n\tauto_https off\n\tpersist_config off\n}\n\n:8832 {\n\tbind 127.0.0.1\n\treverse_proxy ${proxy}\n}\n${extra}`;
+  const dev = (proxy: string, extra = "") => `{\n\tadmin off\n\tauto_https off\n}\n\n:8832 {\n\tbind 127.0.0.1\n\treverse_proxy ${proxy}\n}\n${extra}`;
   const GOOD_CADDY = dev("127.0.0.1:8831");
   const COMMERCIAL_CADDY = "preview.example.com {\n\ttls /etc/orqestra/sites.pem /etc/orqestra/sites.key\n\treverse_proxy 127.0.0.1:8080\n}\n";
 

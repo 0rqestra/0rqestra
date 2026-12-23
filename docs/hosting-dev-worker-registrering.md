@@ -84,7 +84,8 @@ för en Dev-funktion. Därför importerar, inkluderar och laddar Dev:s Caddy ald
 | Mål | `reverse_proxy 127.0.0.1:8831` (gatewayen) | allt går genom gatewayen, som avgör vem som får öppna vilket projekt; aldrig direkt till ett projekt |
 | Tjänsten | egen systemd-enhet, `DynamicUser`, inga capabilities, `IPAddressDeny=any` utom loopbacken, `BindsTo` Dev-workern | kan inte nå något annat än gatewayen, och stannar med workern |
 
-Provat med en riktig Caddy 2.10.0 (utan tjänsten): konfigurationen är giltig, den lyssnar bara på `127.0.0.1:8832` (ingen 80, 443 eller 2019), vidarebefordrar med `Host` intakt, och en WebSocket-uppgradering (`101`) går igenom. **Inte provat:** tjänsten som systemd-enhet på maskinen, och mot den riktiga gatewayen.
+Maskinens Caddy är **2.6.2**: `persist_config` finns inte där ("unrecognized global option"), så den raden är borta, och Caddy får en skrivbar konfigurationsmapp i minnet (`RuntimeDirectory=orqestra-caddy-dev`, `XDG_CONFIG_HOME=/run/orqestra-caddy-dev`) i stället för en på disk. Codex körde den justerade enheten på maskinen.
+Provat med en riktig Caddy **2.6.2** och **2.10.0** (utan tjänsten): konfigurationen är giltig, den lyssnar bara på `127.0.0.1:8832` (ingen 80, 443 eller 2019), vidarebefordrar med `Host` intakt, och en WebSocket-uppgradering (`101`) går igenom. **Inte provat av mig:** tjänsten som systemd-enhet, och mot den riktiga gatewayen (Codex rapporterar att den körs på maskinen, 24/24 före start och 29/29 efter).
 **Det här är inte en publik adress.** En publik `https://<projekt>.<adress>.sslip.io` finns inte med och är ett beslut (se nästa avsnitt).
 
 ## Brandväggen och de två workers: vad som är kontrollerat och vad som kolliderar

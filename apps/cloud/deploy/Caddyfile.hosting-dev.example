@@ -6,18 +6,18 @@
 # for example:  curl -H 'Host: <project name>' http://127.0.0.1:8832/
 # What it is NOT: a public address. It listens on 127.0.0.1 only and asks for no certificate, so it opens nothing to the internet and does not touch port 80 or 443.
 #
+# Written for the Caddy on the machine (2.6.2): no option newer than that (persist_config, for one, is not known there; the unit keeps Caddy's own config folder in memory instead).
+#
 # Why a second Caddy and not a block in /etc/caddy/Caddyfile: that file is the Commercial worker's previews (443 only for Cloudflare, an origin certificate, the preview backend).
 # Editing or reloading it would put the Commercial worker's protection at risk for a Dev feature, and verify-server.sh enforces that 443 stays Cloudflare-only. So nothing here
 # imports, includes or reloads it, and verify-hosting.sh checks that the Commercial Caddyfile names nothing of Dev.
 #
 #   admin off        no admin port: the Commercial Caddy already has 2019, and a second one would either clash or open another control port
 #   auto_https off   no certificate requests and no listener on 80 or 443
-#   persist_config   nothing is written back to disk
 #   bind             only the loopback, whatever the machine's addresses are
 {
 	admin off
 	auto_https off
-	persist_config off
 }
 
 :8832 {
