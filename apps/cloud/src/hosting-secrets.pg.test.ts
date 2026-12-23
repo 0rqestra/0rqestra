@@ -10,9 +10,13 @@ type Psql = (sql: string) => Promise<string>;
 interface Harness {
   createDatabase(db: string): Promise<{ psql: Psql; drop: () => Promise<string> }>;
   USERS: Record<"a" | "b" | "v" | "x", string>;
+  standInVault(psql: Psql): Promise<string>;
+  apiMode(psql: Psql, fn: string): Promise<"read write" | "read only">;
+  readOnlyWriters(psql: Psql): Promise<string[]>;
 }
 
 const enabled = Boolean(process.env.PG_BIN);
+let h: Harness;
 let db: Awaited<ReturnType<Harness["createDatabase"]>>;
 let A: string;
 let B: string;
@@ -41,14 +45,10 @@ const list = (user: string, project = HOSTED, shared: string | null = S) => asUs
 
 describe.skipIf(!enabled)("hosting secrets, in PostgreSQL", () => {
   beforeAll(async () => {
-    const h = (await import(pathToFileURL(path.resolve("supabase/tests/local/pg-harness.mjs")).href)) as Harness;
+    h = (await import(pathToFileURL(path.resolve("supabase/tests/local/pg-harness.mjs")).href)) as Harness;
     db = await h.createDatabase("orqestra_hosting_secrets_test");
     ({ a: A, b: B, v: V, x: X } = h.USERS);
-    await db.psql(`create schema if not exists vault;
-      create table vault.secrets (id uuid primary key default gen_random_uuid(), name text unique, description text, secret text not null);
-      create function vault.create_secret(new_secret text, new_name text default null, new_description text default '', new_key_id uuid default null) returns uuid language sql as $$ insert into vault.secrets (name, description, secret) values (new_name, new_description, new_secret) returning id $$;
-      create function vault.update_secret(secret_id uuid, new_secret text default null, new_name text default null, new_description text default null, new_key_id uuid default null) returns void language sql as $$ update vault.secrets set secret = coalesce(new_secret, secret) where id = secret_id $$;
-      create view vault.decrypted_secrets as select id, name, secret as decrypted_secret from vault.secrets;`);
+    await h.standInVault(db.psql);
   }, 180_000);
   afterAll(async () => {
     await db?.drop();
@@ -99,6 +99,21 @@ describe.skipIf(!enabled)("hosting secrets, in PostgreSQL", () => {
     await set(B, "API_KEY", "b-value-1234", "padel", null);
     expect(await list(B, "padel", null)).toBe("API_KEY:1");
     expect(lastLine(await db.psql("select count(*) from vault.secrets"))).toBe("2");
+  });
+
+  // As the API runs it, not as plain SQL does: it failed before 20261223140000 (supabase/tests/local/pg-harness.mjs, apiMode).
+  it("shows the names through the API before the project was ever hosted, shared or a person's own", async () => {
+    const mode = await h.apiMode(db.psql, "public.hosting_secrets_list(text, uuid)");
+    const viaApi = async (user: string, sql: string) => lastLine(await db.psql(`begin transaction ${mode}; set local role authenticated; select set_config('request.jwt.claim.sub', '${user}', true); ${sql}; commit;`));
+    expect(await viaApi(B, `select count(*) from public.hosting_secrets_list('${HOSTED}', '${S}')`)).toBe("0");
+    expect(await viaApi(A, "select count(*) from public.hosting_secrets_list('padel')")).toBe("0");
+    await set(B);
+    expect(await viaApi(A, `select name from public.hosting_secrets_list('${HOSTED}', '${S}')`)).toBe("STRIPE_KEY");
+    expect(await fails(viaApi(V, `select * from public.hosting_secrets_list('${HOSTED}', '${S}')`))).toMatch(/You can view this project but not change it/);
+  });
+
+  it("leaves no function that the API runs read-only and that writes", async () => {
+    expect(await h.readOnlyWriters(db.psql)).toEqual([]);
   });
 
   it("refuses names that would change how the worker or the box behaves, and values that are empty or too large", async () => {
@@ -153,5 +168,21 @@ describe.skipIf(!enabled)("hosting secrets, in PostgreSQL", () => {
     await db.psql(fs.readFileSync(path.resolve("supabase/migrations/20261222120000_hosting_secrets.sql"), "utf8"));
     expect(JSON.parse(await set(B))).toMatchObject({ version: 1 });
     expect(W).toBeTruthy();
+    // What 20261223130000 and 20261223140000 change on top of it: how one function each is marked, nothing else, and back again.
+    const run = (f: string) => db.psql(fs.readFileSync(path.resolve(f), "utf8"));
+    const marked = async () => (await db.psql("select string_agg(provolatile::text, '' order by proname) from pg_proc where proname in ('hosting_secrets_for_project', 'hosting_secrets_list')")).trim();
+    const rest = () => db.psql(`select md5(string_agg(replace(replace(pg_get_functiondef(oid), ' STABLE SECURITY', ' SECURITY'), ' VOLATILE SECURITY', ' SECURITY') || proowner || proacl::text, '|' order by oid::regprocedure::text))
+      from pg_proc where pronamespace in ('public'::regnamespace, 'private'::regnamespace) and prokind = 'f'`);
+    const before = await rest();
+    expect(await marked()).toBe("ss");
+    await run("supabase/migrations/20261223130000_hosting_secrets_volatile.sql");
+    expect(await marked()).toBe("vs");
+    await run("supabase/migrations/20261223140000_hosting_secrets_list_volatile.sql");
+    expect(await marked()).toBe("vv");
+    expect(await rest()).toBe(before);
+    await run("supabase/deploy/rollback-20261223140000_hosting_secrets_list_volatile.sql");
+    expect(await marked()).toBe("vs");
+    expect(await rest()).toBe(before);
+    await run("supabase/migrations/20261223140000_hosting_secrets_list_volatile.sql");
   });
 });
