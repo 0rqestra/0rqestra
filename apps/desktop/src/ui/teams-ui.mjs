@@ -320,11 +320,21 @@ export function unsyncedBriefs(view, projectId) {
 export function friendGroups(view) {
   const all = view?.status === 'signed_in' ? view.friends || [] : [];
   const byName = (a, b) => a.username.localeCompare(b.username);
+  // Friends who are here come first (online, then idle or away), each group by name, like a chat app's member list.
+  const rank = (f) => PRESENCE_RANK[friendStatus(view, f.userId).state] ?? 2;
+  const sortName = (f) => friendLabel(f).name.replace(/^@/, '');
+  const byPresence = (a, b) => rank(a) - rank(b) || sortName(a).localeCompare(sortName(b), undefined, { sensitivity: 'base' }) || byName(a, b);
   return {
     incoming: all.filter((f) => f.state === 'incoming').sort(byName),
     outgoing: all.filter((f) => f.state === 'outgoing').sort(byName),
-    friends: all.filter((f) => f.state === 'friend').sort(byName),
+    friends: all.filter((f) => f.state === 'friend').sort(byPresence),
   };
+}
+const PRESENCE_RANK = { online: 0, idle: 1, away: 1, offline: 2 };
+
+// How many friends are online now (0 while presence is loading or unavailable).
+export function onlineCount(view) {
+  return friendGroups(view).friends.filter((f) => friendStatus(view, f.userId).state === 'online').length;
 }
 
 // A person's name in friends lists: the display name with the username, or the username alone
@@ -332,7 +342,10 @@ export function friendGroups(view) {
 export function friendLabel(person) {
   const username = String(person?.username || 'unknown');
   const shown = String(person?.displayName || '').trim();
-  return shown && shown.toLowerCase() !== username.toLowerCase() ? { name: shown, handle: `@${username}` } : { name: `@${username}`, handle: '' };
+  // A display name always wins, so names read alike in every list ("Edwin", "Kevin", never "@edwin" beside "Kevin").
+  // The username is added only when it says something the name does not.
+  if (!shown) return { name: `@${username}`, handle: '' };
+  return { name: shown, handle: shown.toLowerCase() === username.toLowerCase() ? '' : `@${username}` };
 }
 
 // What a found person's card says, and which action it offers: "send", "accept" (they asked you
