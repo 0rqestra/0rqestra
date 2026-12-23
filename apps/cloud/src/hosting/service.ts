@@ -191,6 +191,11 @@ export class HostingService {
     return this.keys.get(key)?.owner ?? null;
   }
 
+  // The project's own id, as the database knows it, for one of this worker's names.
+  projectOf(key: string): string | null {
+    return this.keys.get(key)?.project ?? null;
+  }
+
   // The secrets of a project, for the controller when it starts a version. None for a project this worker does not know, or a backend without them.
   async secretsFor(key: string): Promise<Record<string, string> | null> {
     const k = this.keys.get(key);
