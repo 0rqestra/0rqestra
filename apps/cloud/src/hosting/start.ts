@@ -103,7 +103,7 @@ export async function startHosting(o: HostingStartOptions): Promise<{ stop: () =
   });
   const backend = new SupabaseHostingBackend(o.auth);
   // The Cloud workspaces' own bucket: this worker may read a stored content there only while it holds a deploy of that project (20261222140000).
-  const workspaceBlobs = new StorageClient({ ...o.auth, bucket: "workspaces" });
+  const workspaceBlobs = new StorageClient({ ...o.auth, bucket: "workspaces", fresh: true });
   service = new HostingService({
     controller,
     backend,

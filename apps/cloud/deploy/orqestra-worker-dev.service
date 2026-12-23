@@ -7,10 +7,13 @@ Description=Orqestra hosting worker (Dev)
 After=network-online.target docker.service orqestra-net.service
 Wants=network-online.target
 Requires=docker.service orqestra-net.service
+# Without a Dev release installed there is nothing to start: the unit is skipped, not failed, and never falls back on the Commercial worker's release.
+ConditionPathExists=/opt/orqestra-worker-dev/current/worker.cjs
 
 [Service]
 # Root, like the Commercial worker: the box firewall (iptables) and Docker need it. What a project runs as is never root (host-box.ts).
-ExecStart=/usr/local/bin/node /opt/orqestra-worker/current/worker.cjs
+# A release of its own (install-dev-release.sh): the Commercial worker's /opt/orqestra-worker/current is never used, never switched and never needed.
+ExecStart=/usr/local/bin/node /opt/orqestra-worker-dev/current/worker.cjs
 EnvironmentFile=/etc/orqestra/worker-dev.env
 Restart=on-failure
 RestartSec=10

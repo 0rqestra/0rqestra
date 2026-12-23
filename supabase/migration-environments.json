@@ -371,7 +371,7 @@
       "environments": [
         "dev"
       ],
-      "reason": "Marks a Dev hosting worker as seen on every call, so a heartbeat and a reconnect can be seen (docs/hosting-dev-worker-registrering.md). Commercial's own worker check already does it. Proposal: not applied until Philip approves."
+      "reason": "Marks a Dev hosting worker as seen on every call, so a heartbeat and a reconnect can be seen (docs/hosting-dev-worker-registrering.md). Commercial's own worker check already does it. Applied to Dev 2026-12-22."
     },
     "20261222210000_voice_request_idempotency.sql": {
       "environments": [

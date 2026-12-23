@@ -208,8 +208,8 @@ Källor: [Let's Encrypt: 6day and IP general availability (2026-01-15)](https://
 
 ## 12. Open Files och Deploy: samma filer, samma version (kartläggning och åtgärd)
 
-Status: **kartlagt i koden och mot Dev (skrivskyddat)**. Åtgärden är **förslag**: migrationen `20261222140000` är **inte tillämpad**, ingen worker finns, och inget är
-provat mot en riktig worker. Det som är läst är läst i koden (filer angivna); det som är provat är provat i lokal PostgreSQL 16 och i testerna, inte i Supabase.
+Status: **kartlagt i koden och mot Dev (skrivskyddat)**. Åtgärden är **tillämpad på Dev** (`20261222140000` och `20261222150000`, 2026-12-22, på Edwins uppdrag; inte på Commercial) och provad där som de riktiga rollerna i återrullade
+transaktioner (`docs/hosting-verifieringsrapport.md`). Ingen worker finns, och inget är provat mot en riktig worker eller genom Storage-API:t. Det som är läst är läst i koden (filer angivna); det som är provat är provat i lokal PostgreSQL 16 och i testerna, inte i Supabase.
 
 **Var filerna finns.** I ett Cloud-arbetsrum (`project_workspaces.kind = 'managed'`) är filerna rader i `workspace_files` (sökväg, SHA-256, storlek) och innehållen ligger i Storage,
 bucketen `workspaces`, under `<projekt>/blobs/<sha256>` och ändras aldrig. Varje ändring får ett löpnummer (`workspace_heads.seq`, händelserna i `workspace_events`). På Dev är
