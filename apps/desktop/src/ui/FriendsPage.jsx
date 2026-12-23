@@ -354,6 +354,9 @@ export function FriendsPage({ view, onView: setView, onBack, notify, projects = 
             </>}
           </div>
         )}
+        {/* Side by side with no friend chosen: the empty half keeps its place (only the muted mark, as the Agents page),
+            so choosing a friend does not squeeze the list. */}
+        {layout === 'two' && !selected && groups.friends.length > 0 && <div className="fr-detail fr-detail-empty" aria-hidden="true"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-5.5 6.5-5.5s6.5 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14.6c2.2.5 3.5 2.2 3.5 5.4"/></svg></div>}
         {showDetail && (
           <FriendDetail key={selected.userId} api={api} friend={selected} view={view} projects={projects} onCreateProject={onCreateProject} onOpenProject={onOpenProject} notify={notify} onView={onView}
             inviting={inviting} setInviting={setInviting} onRemove={() => remove(selected)} onBack={layout === 'one' ? () => setDetailOpen(false) : null}/>
