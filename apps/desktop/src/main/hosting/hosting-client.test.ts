@@ -103,6 +103,17 @@ describe("hosted projects in the window", () => {
     expect(s.calls).toHaveLength(1);
   });
 
+  it("shows every member the latest command of a shared app, whoever deployed it first", async () => {
+    const refused = { owner_id: OWNER, action: "deploy", status: "failed", message: "The project has no files in the workspace yet." };
+    const s = setup({ hosting_status: [{ owner_id: OWNER, status: { state: "not_deployed" }, url: null }], hosted_projects: [{ owner_id: OWNER, access: "shared" }], hosting_requests: [refused] });
+    const v = await s.hosting.view(`${S}-${KEY}`);
+    expect(v).toMatchObject({ owned: false, access: "shared", pending: { action: "deploy", status: "failed", message: refused.message } });
+    // The rows carry the id of whoever deployed first; which ones a person may read is the database's rule (hosting_requests_members), and only this app's are asked for.
+    const { query } = s.selects.find((x) => x.table === "hosting_requests")!;
+    expect(query).not.toContain("owner_id=eq.");
+    expect(query).toContain(`project_id=eq.${S}-${KEY}&`);
+  });
+
   it("says in plain words when another command is running or the person may only look", async () => {
     await expect(setup({}, { fail: "hosting_project_busy" }).hosting.request(`${S}-${KEY}`, "stop", undefined, { sharedProjectId: S, key: KEY })).rejects.toThrow(/Another command/);
     await expect(setup({}, { fail: "You can view this project but not change it. Ask the owner for editor access." }).hosting.request(`${S}-${KEY}`, "stop", undefined, { sharedProjectId: S, key: KEY })).rejects.toThrow(/Ask the owner for editor access/);

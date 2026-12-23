@@ -67,6 +67,17 @@ export function hostLine(status) {
   return HOST_LABEL[s];
 }
 
+// Why the latest command did not happen, when the state line does not already say so: a deploy that is turned away before anything is
+// built (no files yet, no room for another project) leaves the project's state as it was, and would otherwise end without a word.
+const COMMAND = { deploy: 'Deploy', start: 'Run', stop: 'Stop', restart: 'Restart', rollback: 'Previous version' };
+export function requestProblem(view) {
+  const p = view?.pending;
+  const cut = (t) => String(t || '').trim().slice(0, 240);
+  const why = p?.status === 'failed' ? cut(p.message) : '';
+  if (!why || why === cut(view.lastError)) return null;
+  return `${COMMAND[p.action] ?? 'The last command'} failed: ${why}`;
+}
+
 // Whether the running version is built from the files the members see now, and what a deploy would leave out. `status.workspaceVersion` is the workspace version
 // the running version was built from (the worker says it); `live` is this computer's live view of the project (head: the workspace version it has read; sync:
 // changes made here that are not in the workspace yet, and files changed on both sides). A deploy reads the workspace, never this computer's folder.

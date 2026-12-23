@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { HOST_ACCESS_LABEL, HOST_BUSY, buildLogPanel, hostAddress, hostControls, hostLine, runtimeLogPanel, shareChoices, sourceNote } from './hosting-ui.mjs';
+import { HOST_ACCESS_LABEL, HOST_BUSY, buildLogPanel, hostAddress, hostControls, hostLine, requestProblem, runtimeLogPanel, shareChoices, sourceNote } from './hosting-ui.mjs';
 import { askConfirm } from './Confirm.jsx';
 
 // A project that Orqestra hosts (main/hosting): one row under the preview's header with its state, its address and the controls
@@ -145,6 +145,7 @@ export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = t
     try { await api.deleteSecret(projectId, name, shared); await loadSecrets(); } catch (e) { setError(message(e)); } finally { setWorking(false); }
   };
   const waiting = view?.pending && (view.pending.status === 'queued' || view.pending.status === 'running');
+  const refused = requestProblem(view);
   const logPanel = (kind) => {
     const p = kind === 'build' ? buildLogPanel(logs.build, attempt, view) : runtimeLogPanel(logs.runtime, view);
     const first = logLoading && !logs[kind];
@@ -186,6 +187,7 @@ export function HostingBar({ projectId, Icon, notify, shared = null, canEdit = t
       </>}
     </div>
     {error && <div className="hosting-error" role="alert">{error}</div>}
+    {refused && where === 'remote' && <div className="hosting-error" role="status">{refused}</div>}
     {where === 'remote' && panel === 'share' && controls.share && <div className="hosting-share">
       <div className="preview-devices" role="group" aria-label="Who can open it">
         {shareChoices(view?.access).filter((c) => c.id !== 'shared').map((c) => <button key={c.id} type="button" className={`preview-select ${c.current ? 'is-active' : ''}`} aria-pressed={c.current} disabled={working} onClick={() => setAccess(c)}>{c.label}</button>)}

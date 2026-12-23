@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { HOST_LABEL, HOST_STATES, buildLogPanel, hostAddress, hostControls, hostLine, hostLogLines, runtimeLogPanel, shareChoices, sourceNote } from './hosting-ui.mjs';
+import { readFileSync } from 'node:fs';
+import { HOST_LABEL, HOST_STATES, buildLogPanel, hostAddress, hostControls, hostLine, hostLogLines, requestProblem, runtimeLogPanel, shareChoices, sourceNote } from './hosting-ui.mjs';
 
 const status = (state, extra = {}) => ({ state, version: null, url: null, owned: true, pending: null, lastError: null, versions: [], ...extra });
 const URL = 'https://padel-12345678.sites.test/';
@@ -60,6 +61,37 @@ describe('what is shown', () => {
     expect(hostLine(status('running', { version: 3 }))).toBe('Running · version 3');
     expect(hostLine(status('running', { version: 3, lastError: 'The new version did not answer.' }))).toBe('Running: The new version did not answer.');
     expect(hostLine(status('failed', { lastError: 'x'.repeat(1000) })).length).toBeLessThan(260);
+  });
+
+  // A deploy that is turned away before anything is built leaves the project's state as it was, so the state line alone says nothing.
+  const asked = (action, status, message) => ({ pending: { action, status, message } });
+  const NO_FILES = 'The project has no files in the workspace yet.';
+
+  it('says why a deploy was turned away before anything was built', () => {
+    const v = status('not_deployed', asked('deploy', 'failed', NO_FILES));
+    expect(hostLine(v)).toBe('Not deployed');
+    expect(requestProblem(v)).toBe(`Deploy failed: ${NO_FILES}`);
+    expect(requestProblem(status('running', { version: 1, ...asked('deploy', 'failed', 'Only 1 projects can run at once. Stop one first.') }))).toMatch(/^Deploy failed: Only 1 projects/);
+  });
+
+  it('names a refused command as its button does', () => {
+    expect(['start', 'stop', 'restart', 'rollback', 'made-up'].map((a) => requestProblem(status('stopped', asked(a, 'failed', 'No.'))))).toEqual(['Run failed: No.', 'Stop failed: No.', 'Restart failed: No.', 'Previous version failed: No.', 'The last command failed: No.']);
+  });
+
+  it('does not say the same reason twice, and says nothing about a command that waits, runs or went well', () => {
+    const why = 'npm run build failed (exit 1).';
+    expect(requestProblem(status('failed', { lastError: why, ...asked('deploy', 'failed', why) }))).toBeNull();
+    // The state's reason is cut shorter than the command's.
+    expect(requestProblem(status('failed', { lastError: 'x'.repeat(300), ...asked('deploy', 'failed', 'x'.repeat(500)) }))).toBeNull();
+    for (const s of ['queued', 'running', 'done']) expect(requestProblem(status('not_deployed', asked('deploy', s, NO_FILES)))).toBeNull();
+    for (const v of [null, {}, status('not_deployed'), status('not_deployed', asked('deploy', 'failed', null)), status('not_deployed', asked('deploy', 'failed', '  '))]) expect(requestProblem(v)).toBeNull();
+    expect(requestProblem(status('not_deployed', asked('deploy', 'failed', 'x'.repeat(500)))).length).toBeLessThan(260);
+  });
+
+  it('shows the reason in the hosting row', () => {
+    const bar = readFileSync(new globalThis.URL('./HostingBar.jsx', import.meta.url), 'utf8');
+    expect(bar).toMatch(/const refused = requestProblem\(view\);/);
+    expect(bar).toMatch(/\{refused && [^\n]*className="hosting-error" role="status">\{refused\}</);
   });
 
   it('shows an address only while it works and only a plain https one', () => {

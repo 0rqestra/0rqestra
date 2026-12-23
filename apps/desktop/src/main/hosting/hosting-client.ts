@@ -21,6 +21,8 @@ export type HostingAction = (typeof HOSTING_ACTIONS)[number];
 export type HostingAccess = "private" | "shared" | "public";
 const STATES = ["not_deployed", "queued", "building", "starting", "running", "updating", "stopped", "failed"];
 const PROJECT = /^[A-Za-z0-9_-]{1,64}$/;
+// The name of a shared app's hosting (artifacts.ts, hostingProjectFor): the shared project's id and the node's key.
+const SHARED_APP = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-[0-9a-f]{16}$/;
 const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // The same shape the database accepts for a project's address.
@@ -100,7 +102,8 @@ export class Hosting {
     try {
       [status, requests, access] = await Promise.all([
         this.backend.select("hosting_status", `select=owner_id,status,url,updated_at&project_id=eq.${project}&order=updated_at.desc&limit=5`),
-        this.backend.select("hosting_requests", `select=action,status,message&owner_id=eq.${me}&project_id=eq.${project}&order=created_at.desc&limit=1`),
+        // A shared app's commands carry the id of whoever deployed it first, so everyone finds the latest by the app's own name; a private project's are the person's own.
+        this.backend.select("hosting_requests", `select=action,status,message${SHARED_APP.test(project) ? "" : `&owner_id=eq.${me}`}&project_id=eq.${project}&order=created_at.desc&limit=1`),
         this.backend.select("hosted_projects", `select=owner_id,access&project_id=eq.${project}&limit=5`),
       ]);
     } catch (e) {
