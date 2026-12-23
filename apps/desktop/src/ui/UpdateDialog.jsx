@@ -4,6 +4,7 @@
 // the user's answer back. Background network errors are never shown here: the main process only
 // sends a notice when the user asked (check, restart) or when installing was refused.
 import React, { useEffect, useRef, useState } from 'react';
+import { noticeView } from './update-notice.mjs';
 
 const api = () => window.orqestra?.updates;
 
@@ -51,7 +52,12 @@ export function useUpdates() {
     if (state.prompt) respond('later');
     else setOpen(false);
   };
-  return { ...state, open, check, respond, close, setAutomatic };
+  // The main process opens this app's own download page; the page never passes an address.
+  const openDownloadPage = () => {
+    api()?.openDownloadPage?.().catch(() => undefined);
+    setOpen(false);
+  };
+  return { ...state, open, check, respond, close, setAutomatic, openDownloadPage };
 }
 
 export function UpdateDialog({ updates, Icon }) {
@@ -78,11 +84,11 @@ export function UpdateDialog({ updates, Icon }) {
 
   const percent = typeof snapshot?.progress === 'number' ? Math.round(snapshot.progress * 100) : null;
   const version = snapshot?.version;
+  const view = noticeView(notice, version);
   let title = 'Updates';
   let body = '';
-  if (notice) {
-    // A check that failed before any new version was found is not an update that failed to install.
-    title = notice.kind !== 'error' ? 'Updates' : version ? 'Update not installed' : 'Update check failed';
+  if (view) {
+    title = view.title;
     body = notice.message;
   } else if (installing) {
     title = `Installing v${version}`;
@@ -102,7 +108,7 @@ export function UpdateDialog({ updates, Icon }) {
     <div className="modal-scrim update-scrim" role="presentation">
       <div className="modal update-dialog" role="dialog" aria-modal="true" aria-labelledby="update-title">
         <div className="dialog-heading">
-          <span className="dialog-icon"><Icon name={notice?.kind === 'error' ? 'close' : 'arrow'} size={21} /></span>
+          <span className="dialog-icon"><Icon name={view?.icon ?? 'arrow'} size={21} /></span>
           {!installing && <button className="icon-button" aria-label="Close updates" onClick={updates.close}><Icon name="close" /></button>}
         </div>
         <h2 id="update-title">{title}</h2>
@@ -119,9 +125,14 @@ export function UpdateDialog({ updates, Icon }) {
           <div className="update-notes">{snapshot.notes ? <pre>{snapshot.notes}</pre> : <p>No notes for this version.</p>}</div>
         )}
         <div className="dialog-footer">
-          {notice ? (
+          {view?.download ? (
             <>
-              {notice.kind === 'error' && <button className="button" onClick={updates.check}>Try again</button>}
+              <button className="button" onClick={updates.close}>Close</button>
+              <button className="button primary-button" ref={safe} onClick={updates.openDownloadPage}>Open download page</button>
+            </>
+          ) : view ? (
+            <>
+              {view.retry && <button className="button" onClick={updates.check}>Try again</button>}
               <button className="button primary-button" ref={safe} onClick={updates.close}>Close</button>
             </>
           ) : ready && version ? (

@@ -10,12 +10,13 @@ import {
   ipcMain,
   Menu,
   session,
+  shell,
   type BrowserWindow,
   type IpcMainInvokeEvent,
 } from "electron";
 import { macAppMenuTemplate } from "../app-menu";
 import { extractWithDitto, macBundlePath, startWindowsInstaller, swapMacBundle } from "./install";
-import { parseUpdateConfig, platformKey } from "./manifest";
+import { downloadPageUrl, parseUpdateConfig, platformKey } from "./manifest";
 import { text, Updater, type UpdateSnapshot, type UpdaterUi } from "./updater";
 import { parseUpdateSettings, serializeUpdateSettings } from "./settings";
 import { CHECK_INTERVAL_MS } from "./version";
@@ -81,7 +82,8 @@ interface UpdateMessage {
   reason?: "development" | "unavailable";
   open?: boolean;
   prompt?: boolean;
-  notice?: { kind: "info" | "error"; message: string; detail: string };
+  // manual: this version cannot install the newest one by itself, so the dialog offers the download page.
+  notice?: { kind: "info" | "error"; message: string; detail: string; manual?: boolean };
 }
 
 class RendererBridge {
@@ -147,7 +149,7 @@ async function prepareInstall(getWindow: () => BrowserWindow | null): Promise<st
   return null;
 }
 
-function createUi(getWindow: () => BrowserWindow | null, bridge?: RendererBridge): UpdaterUi {
+function createUi(getWindow: () => BrowserWindow | null, openDownloadPage: () => void, bridge?: RendererBridge): UpdaterUi {
   const show = (options: Electron.MessageBoxOptions) => {
     const window = getWindow();
     return window && !window.isDestroyed() ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options);
@@ -170,8 +172,15 @@ function createUi(getWindow: () => BrowserWindow | null, bridge?: RendererBridge
     info(message) {
       void show({ type: "info", title: "Update", message, buttons: ["OK"] });
     },
-    error(message, detail) {
-      void show({ type: "warning", title: "Update", message, detail, buttons: ["Close"] });
+    error(message, detail, manual) {
+      if (!manual) {
+        void show({ type: "warning", title: "Update", message, detail, buttons: ["Close"] });
+        return;
+      }
+      void show({ type: "warning", title: "Update", message, detail, buttons: ["Open download page", "Close"], defaultId: 0, cancelId: 1, noLink: true })
+        .then(({ response }) => {
+          if (response === 0) openDownloadPage();
+        });
     },
   };
   if (!bridge) return native;
@@ -186,14 +195,14 @@ function createUi(getWindow: () => BrowserWindow | null, bridge?: RendererBridge
       if (bridge.active) bridge.send({ enabled: true, snapshot: null, open: true, notice: { kind: "info", message, detail: "" } });
       else native.info(message);
     },
-    error(message, detail) {
-      if (bridge.active) bridge.send({ enabled: true, snapshot: null, open: true, notice: { kind: "error", message, detail } });
-      else native.error(message, detail);
+    error(message, detail, manual) {
+      if (bridge.active) bridge.send({ enabled: true, snapshot: null, open: true, notice: { kind: "error", message, detail, ...(manual ? { manual: true } : {}) } });
+      else native.error(message, detail, manual);
     },
   };
 }
 
-let active: { updater: Updater; bridge: RendererBridge; setAutomatic: (on: boolean) => boolean } | null = null;
+let active: { updater: Updater; bridge: RendererBridge; setAutomatic: (on: boolean) => boolean; openDownloadPage: () => void } | null = null;
 const offReason = (): "development" | "unavailable" => (app.isPackaged ? "unavailable" : "development");
 
 // Registers the update IPC channels. Called once from main.ts for every app start, so the page
@@ -219,6 +228,13 @@ export function registerUpdateIpc(isTrusted: (event: IpcMainInvokeEvent) => bool
     guard(event);
     if (!active || typeof on !== "boolean") return false;
     return active.setAutomatic(on);
+  });
+  // The page only asks; the address is this app's own download page (update-config.json), never one from the page.
+  ipcMain.handle("update:open-download-page", (event) => {
+    guard(event);
+    if (!active) return false;
+    active.openDownloadPage();
+    return true;
   });
   ipcMain.handle("update:respond", (event, choice: unknown) => {
     guard(event);
@@ -253,6 +269,10 @@ export function startUpdater(getWindow: () => BrowserWindow | null, appName: str
   const snoozeFile = path.join(app.getPath("userData"), "update-snooze.json");
   const settingsFile = path.join(app.getPath("userData"), "update-settings.json");
   const bridge = new RendererBridge(getWindow);
+  const downloadPage = downloadPageUrl(config);
+  const openDownloadPage = () => {
+    void shell.openExternal(downloadPage).catch((error: unknown) => console.error("Could not open the download page:", error));
+  };
   try {
     bridge.automatic = parseUpdateSettings(fs.readFileSync(settingsFile, "utf8")).automatic;
   } catch {
@@ -290,7 +310,7 @@ export function startUpdater(getWindow: () => BrowserWindow | null, appName: str
       }
     },
     now: () => Date.now(),
-    ui: createUi(getWindow, bridge),
+    ui: createUi(getWindow, openDownloadPage, bridge),
     onState(snapshot) {
       bridge.progress(snapshot);
       bridge.send({ enabled: true, snapshot });
@@ -313,7 +333,7 @@ export function startUpdater(getWindow: () => BrowserWindow | null, appName: str
     if (on) silentCheck();
     return true;
   };
-  active = { updater, bridge, setAutomatic };
+  active = { updater, bridge, setAutomatic, openDownloadPage };
   // A reload or a new page has to subscribe again before the in-window dialog is used.
   app.on("browser-window-created", (_event, window) => {
     window.webContents.on("did-start-navigation", (details) => {

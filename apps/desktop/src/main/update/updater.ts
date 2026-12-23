@@ -1,4 +1,4 @@
-import { type PlatformKey, type UpdateConfig, parseManifest } from "./manifest";
+import { ManifestError, type PlatformKey, type UpdateConfig, parseManifest } from "./manifest";
 import { verifyUpdateSignature } from "./signature";
 import { isNewerVersion, parseSnooze, shouldCheckOnFocus, shouldPrompt, SNOOZE_MS } from "./version";
 
@@ -15,6 +15,9 @@ export const text = {
   ready: "The update is downloaded and verified. The app restarts when you install it.",
   signature: "The update could not be verified and was not installed.",
   networkCheck: "Could not check for updates. Check your internet connection.",
+  // Shown with a button to the download page (index.ts): checking again cannot help.
+  manual:
+    "This version can't install the newest update by itself. Download the newest version and install it over this one: your projects and settings are kept.",
   networkDownload: "The download was interrupted. Check your internet connection and try again.",
   platform: "The latest version is not available for this computer yet.",
   install: "The update could not be installed.",
@@ -45,12 +48,15 @@ export interface UpdateDiagnostics {
   version?: string;
   message?: string;
   detail?: string;
+  // The newest version has to be installed by hand, from the download page.
+  manual?: true;
 }
 
 export interface UpdaterUi {
   promptReady(update: { version: string; currentVersion: string; notes: string }): Promise<"restart" | "later">;
   info(message: string): void;
-  error(message: string, detail: string): void;
+  // manual: offer the download page, because checking again cannot help.
+  error(message: string, detail: string, manual?: boolean): void;
 }
 
 export interface UpdaterDeps {
@@ -133,7 +139,7 @@ export class Updater {
     return shouldPrompt(version, parseSnooze(this.deps.readSnooze()), this.deps.now());
   }
 
-  private fail(silent: boolean, message: string, detail: string, version?: string): void {
+  private fail(silent: boolean, message: string, detail: string, version?: string, manual = false): void {
     // A failed background check never hides an update that is already downloaded and verified.
     this.setStatus(this.ready ? "ready" : "error");
     this.diagnostics = {
@@ -142,8 +148,9 @@ export class Updater {
       message,
       detail,
       ...(version === undefined ? {} : { version }),
+      ...(manual ? { manual: true as const } : {}),
     };
-    if (!silent) this.deps.ui.error(message, detail);
+    if (!silent) this.deps.ui.error(message, detail, manual);
   }
 
   private async checkAndDownload(silent: boolean): Promise<void> {
@@ -153,11 +160,22 @@ export class Updater {
     // A version already downloaded is the baseline: only something newer than it is fetched.
     const baseline = this.ready?.version ?? currentVersion;
 
-    let manifest;
+    let raw;
     try {
-      manifest = parseManifest(await this.deps.fetchText(`${config.feedUrl}/latest.json`), config.downloadBase);
+      raw = await this.deps.fetchText(`${config.feedUrl}/latest.json`);
     } catch (error) {
       this.fail(silent, text.networkCheck, detailOf(error));
+      return;
+    }
+    let manifest;
+    try {
+      manifest = parseManifest(raw, config.downloadBase);
+    } catch (error) {
+      // The connection worked. A page that is not JSON still points at the network (a Wi-Fi login page, a proxy);
+      // anything else is a release this version cannot use, so the person is sent to the download page instead
+      // of being told to check a connection that works.
+      const manual = error instanceof ManifestError && error.reason !== "unreadable";
+      this.fail(silent, manual ? text.manual : text.networkCheck, detailOf(error), undefined, manual);
       return;
     }
     if (!isNewerVersion(manifest.version, baseline)) {
