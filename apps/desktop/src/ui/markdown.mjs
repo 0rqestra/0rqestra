@@ -8,6 +8,13 @@ const BULLET = /^(\s*)[-*+]\s+(.*)$/;
 const ORDERED = /^(\s*)(\d{1,9})[.)]\s+(.*)$/;
 const QUOTE = /^\s{0,3}>\s?(.*)$/;
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
+// A task in a list, as on GitHub: "- [ ] to do" or "- [x] done".
+const TASK = /^\[([ xX])\]\s+/;
+// A colored box for a note, tip or warning: GitHub's "> [!TIP]" (a title may follow, as in Obsidian), or a quote that
+// starts with a bold label such as "> **Note:**" (English or Swedish).
+const ALERT = /^\[!(note|tip|important|warning|caution)\]\s*(.*)$/i;
+const LABEL = /^\*\*(note|tip|tips|important|warning|caution|obs|observera|viktigt|varning)[.:!]?\*\*/i;
+const LABEL_KIND = { note: 'note', obs: 'note', observera: 'note', tip: 'tip', tips: 'tip', important: 'important', viktigt: 'important', warning: 'warning', varning: 'warning', caution: 'caution' };
 const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 
 // Each column's alignment from the separator row: :--- left, :---: center, ---: right, --- not set.
@@ -102,7 +109,11 @@ export function parseBlocks(text, nested = false) {
       flush();
       const body = [];
       while (i < lines.length && QUOTE.test(lines[i])) body.push(QUOTE.exec(lines[i++])[1]);
-      blocks.push({ type: 'quote', blocks: parseBlocks(body.join('\n'), true) });
+      const alert = ALERT.exec(body[0] || '');
+      const label = !alert && LABEL.exec(body[0] || '');
+      if (alert) blocks.push({ type: 'callout', kind: alert[1].toLowerCase(), title: alert[2].trim() || null, blocks: parseBlocks(body.slice(1).join('\n'), true) });
+      else if (label) blocks.push({ type: 'callout', kind: LABEL_KIND[label[1].toLowerCase()], title: null, labeled: true, blocks: parseBlocks(body.join('\n'), true) });
+      else blocks.push({ type: 'quote', blocks: parseBlocks(body.join('\n'), true) });
       continue;
     }
     const bullet = BULLET.exec(line);
@@ -126,7 +137,10 @@ export function parseBlocks(text, nested = false) {
         if (items.length && !lines[i].trim() && i + 1 < lines.length && /^\s{2,}\S/.test(lines[i + 1])) { items[items.length - 1].lines.push(''); i += 1; continue; }
         break;
       }
-      blocks.push({ type: 'list', ordered: isOrdered, start: items[0]?.start ?? 1, items: items.map((it) => parseBlocks(it.lines.join('\n'), true)) });
+      // Tasks: the box is taken off the item's text and kept as done (true) or not (false); other items get null.
+      const checks = items.map((it) => { const t = TASK.exec(it.lines[0]); if (!t) return null; it.lines[0] = it.lines[0].slice(t[0].length); return t[1] !== ' '; });
+      const list = { type: 'list', ordered: isOrdered, start: items[0]?.start ?? 1, items: items.map((it) => parseBlocks(it.lines.join('\n'), true)) };
+      blocks.push(checks.some((c) => c !== null) ? { ...list, checks } : list);
       continue;
     }
     paragraph.push(line);
