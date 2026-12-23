@@ -26,6 +26,12 @@ describe("hosting settings", () => {
       .toEqual({ config: { gatewayPort: 9000, secret: SECRET, url: { mode: "sslip", ip: "161.35.194.152" }, maxProjects: 5, idleMinutes: 30 } });
   });
 
+  it("reads the relay its projects' members come through, and takes only an address that is encrypted", () => {
+    const relay = "wss://live.example.test/v1/hosting";
+    expect(readHostingConfig({ ...ON, ORQ_HOSTING_RELAY: relay })).toMatchObject({ config: { relay } });
+    for (const bad of ["ws://live.example.test/v1/hosting", "https://live.example.test/v1/hosting", "wss://live.example.test/", "wss://a:b@live.example.test/v1/hosting", "nonsense"]) expect(readHostingConfig({ ...ON, ORQ_HOSTING_RELAY: bad })).toEqual({ problems: ["ORQ_HOSTING_RELAY"] });
+  });
+
   it("names what is wrong and never says a value", () => {
     const problems = (env: Record<string, string>) => (readHostingConfig({ ORQ_HOSTING: "1", ...env }) as { problems: string[] }).problems;
     expect(problems({})).toEqual(["ORQ_HOSTING_SECRET", "ORQ_HOSTING_DOMAIN or ORQ_HOSTING_SSLIP_IP"]);
@@ -171,6 +177,6 @@ describe("hosting started on a worker", () => {
     const h = await begin();
     stop = h.stop;
     await until(() => db.finished.length === 1);
-    expect(db.finished[0]).toMatchObject({ status: "failed", message: "The project has no files in the cloud yet. Save it to the cloud first." });
+    expect(db.finished[0]).toMatchObject({ status: "failed", message: expect.stringMatching(/^(?=.{1,240}$).*on your computer only.*Add a teammate.*Keep files in Orqestra Cloud/) as string });
   });
 });

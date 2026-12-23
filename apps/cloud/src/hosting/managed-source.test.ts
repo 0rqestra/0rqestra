@@ -112,7 +112,7 @@ describe("files of a shared project in 0rqestra Cloud, for a deploy", () => {
   it("applies the same limits as a workspace server: too many files, too large, none at all", async () => {
     expect(await message(workspace({ "a": "x", "b": "y" }).source({ maxFiles: 1 }).pull(ANN, "p", folder(), request({ sharedProject: P })))).toMatch(/too many/);
     expect(await message(workspace({ "a": "x".repeat(100) }).source({ maxFileBytes: 10 }).pull(ANN, "p", folder(), request({ sharedProject: P })))).toMatch(/larger than/);
-    expect(await message(workspace({ ".env": "x" }).source().pull(ANN, "p", folder(), request({ sharedProject: P })))).toMatch(/no files/);
+    expect(await message(workspace({ ".env": "x" }).source().pull(ANN, "p", folder(), request({ sharedProject: P })))).toMatch(/no saved files/);
   });
 
   it("uses the person's own cloud copy for a project that is not shared, and asks the workspace for nothing", async () => {

@@ -39,6 +39,6 @@ export class StorageHostingSource implements HostingSource {
       if (bytes > maxBytes) throw new HostingError(`The project is larger than ${Math.round(maxBytes / 1024 / 1024)} MB, which is too much to host.`);
       writeInside(into, rel, body);
     }
-    if (files === 0) throw new HostingError("The project has no files in the cloud yet. Save it to the cloud first.");
+    if (files === 0) throw new HostingError("This project is saved on your computer only. Choose Add a teammate in its ⋯ menu, then Keep files in Orqestra Cloud under Computer access, and deploy again.");
   }
 }
