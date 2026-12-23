@@ -50,7 +50,7 @@ const plan = parsePlan({
 const file = (p: string, c = "content") => `Done.\n<orqestra-file path="${p}">\n${c}\n</orqestra-file>`;
 const approve = '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>';
 const reject = (why: string) => `<orqestra-review>{"approved": false, "problems": ["${why}"]}</orqestra-review>`;
-const deliver = (prompt: string) => (prompt.includes("Deliver exactly these files: index.html") ? file("index.html", "<h1>x</h1>") : prompt.includes("Deliver exactly these files: style.css") ? file("style.css", "h1{}") : file("notes.md", "notes"));
+const deliver = (prompt: string) => (prompt.includes("Deliver exactly these files: index.html") ? file("index.html", '<link rel="stylesheet" href="style.css"><h1>x</h1>') : prompt.includes("Deliver exactly these files: style.css") ? file("style.css", "h1{}") : file("notes.md", "notes"));
 const lastTask = (events: TeamEvent[], id: string) => events.filter((e): e is Extract<TeamEvent, { type: "task" }> => e.type === "task" && e.taskId === id).at(-1)!;
 
 function team(codex: Tool, claude: Tool, events: TeamEvent[], extra: Partial<ConstructorParameters<typeof TeamRun>[0]> = {}) {

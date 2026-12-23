@@ -371,7 +371,7 @@ describe("architecture checks (final verification)", () => {
   });
 
   it("a routine change of a shared interface is handled in code while the run works: the finished task is redone once, without the Manager", async () => {
-    const tools = { claude: new Tool("claude"), codex: new Tool("codex", (p) => (isReview(p) ? APPROVE : fileOf(p) === "api.js" ? deliver(p, share({ to: ["t1"], topic: "api", title: "GET /items", content: "Now returns {items, total}.", files: ["api.js"] })) : deliver(p))) };
+    const tools = { claude: new Tool("claude"), codex: new Tool("codex", (p) => (isReview(p) ? APPROVE : fileOf(p) === "api.js" ? deliver(p, share({ to: ["t1"], topic: "api", title: "GET /items", content: "Now returns {items, total}.", files: ["api.js"] })) : `Done.\n<orqestra-file path="app.js">\nrequire("./api.js");\n</orqestra-file>`)) };
     const h = harness(planOf([task("t1", "app.js"), task("t2", "api.js")]), [devs[0]!, devs[1]!, rev], tools, { limits: { maxParallel: 1 } });
     await h.run.start();
     const app = tools.codex.work().filter((c) => fileOf(c.prompt) === "app.js");

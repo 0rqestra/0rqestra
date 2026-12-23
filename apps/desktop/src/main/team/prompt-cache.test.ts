@@ -24,7 +24,7 @@ class Recorder implements ProviderAdapter {
     const all = `${request.stable ?? ""}\n${request.text}`;
     const queue = new EventQueue<ChatEvent>();
     const deliverable = /Deliver exactly these files: ([^\s,]+)/.exec(request.text)?.[1] ?? "x.js";
-    const text = all.includes("Review another agent's work") ? '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>' : `Done.\n<orqestra-file path="${deliverable}">\nexport const x = 1;\n</orqestra-file>`;
+    const text = all.includes("Review another agent's work") ? '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>' : `Done.\n<orqestra-file path="${deliverable}">\n${deliverable === "index.html" ? '<script src="rules.js"></script>' : "export const x = 1;"}\n</orqestra-file>`;
     setTimeout(() => { queue.push({ type: "completed", text, usage: { inputTokens: 10, outputTokens: 5 }, limits: [] }); queue.end(); }, 5);
     return { events: queue, stop: () => { queue.push({ type: "cancelled", text: "" }); queue.end(); } };
   }
