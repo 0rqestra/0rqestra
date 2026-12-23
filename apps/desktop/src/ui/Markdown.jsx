@@ -110,44 +110,57 @@ const CALLOUT_ICON = {
   caution: <><path d="M5.4 1.7h5.2l3.7 3.7v5.2l-3.7 3.7H5.4l-3.7-3.7V5.4z"/><path d="M8 5v3.6M8 10.9v.01"/></>,
 };
 
-function Callout({ b }) {
+function Callout({ b, isNew, live }) {
   const title = b.title ? <Inline parts={parseInline(b.title)} /> : CALLOUT_TITLE[b.kind];
-  return <div className={`md-callout is-${b.kind}${b.labeled ? ' is-labeled' : ''}`} role="note" aria-label={(b.title || CALLOUT_TITLE[b.kind]).replace(/[*_`~]/g, '')}>
+  return <div className={`md-callout is-${b.kind}${b.labeled ? ' is-labeled' : ''}${isNew ? ' md-new' : ''}`} role="note" aria-label={(b.title || CALLOUT_TITLE[b.kind]).replace(/[*_`~]/g, '')}>
     <svg className="md-callout-icon" viewBox="0 0 16 16" aria-hidden="true">{CALLOUT_ICON[b.kind]}</svg>
     <div className="md-callout-body">
       {!b.labeled && <p className="md-callout-title">{title}</p>}
-      <Blocks blocks={b.blocks} />
+      <Blocks blocks={b.blocks} live={live} />
     </div>
   </div>;
 }
 
 // A list item with a box: a task from "- [ ]" or "- [x]", shown as a real, read-only checkbox, as on GitHub and ChatGPT.
-function Task({ done, item }) {
-  return <li className={`md-task${done ? ' is-done' : ''}`}>
+function Task({ done, item, isNew, live }) {
+  return <li className={`md-task${done ? ' is-done' : ''}${isNew ? ' md-new' : ''}`}>
     <input type="checkbox" className="md-check" checked={done} disabled readOnly />
-    <div className="md-task-text"><Blocks blocks={item} /></div>
+    <div className="md-task-text"><Blocks blocks={item} live={live} /></div>
   </li>;
 }
 
 // A table column's alignment: the one the table sets, or right for a column of numbers (markdown.mjs).
 const cellAlign = (b, k) => (b.align?.[k] ? { textAlign: b.align[k] } : undefined);
 
-function Blocks({ blocks }) {
+// A list. While its reply is still being written (live), the items that come after the list first appeared fade in
+// (md-new), one by one as they are written.
+function List({ b, isNew, live }) {
+  const Tag = b.ordered ? 'ol' : 'ul';
+  const atMount = useRef(b.items.length);
+  const cls = [b.checks && 'md-tasks', isNew && 'md-new'].filter(Boolean).join(' ') || undefined;
+  return <Tag className={cls} start={b.ordered && b.start !== 1 ? b.start : undefined}>{b.items.map((item, j) => {
+    const fresh = live && j >= atMount.current;
+    return b.checks?.[j] == null ? <li key={j} className={fresh ? 'md-new' : undefined}><Blocks blocks={item} live={live} /></li> : <Task key={j} done={b.checks[j]} item={item} isNew={fresh} live={live} />;
+  })}</Tag>;
+}
+
+// fresh: the first block that came after the text was first drawn. Those blocks fade in (md-new) while the reply is
+// written; code, math, pictures and charts have their own way of appearing.
+function Blocks({ blocks, fresh = Infinity, live = false }) {
   return blocks.map((b, i) => {
+    const isNew = i >= fresh;
+    const cls = (base) => (isNew ? (base ? `${base} md-new` : 'md-new') : base);
     switch (b.type) {
-      case 'heading': { const Tag = `h${Math.min(b.level + 1, 6)}`; return <Tag key={i} className={`md-h md-h${b.level}`}><Inline parts={b.inline} /></Tag>; }
-      case 'paragraph': return <p key={i}><Inline parts={b.inline} /></p>;
+      case 'heading': { const Tag = `h${Math.min(b.level + 1, 6)}`; return <Tag key={i} className={cls(`md-h md-h${b.level}`)}><Inline parts={b.inline} /></Tag>; }
+      case 'paragraph': return <p key={i} className={cls()}><Inline parts={b.inline} /></p>;
       case 'code': return isVisualLang(b.lang) ? <VisualBlock key={i} lang={b.lang} text={b.text} closed={b.closed}/> : <CodeBlock key={i} {...b} />;
       case 'math': return <MathView key={i} src={b.text} display block open={Boolean(b.open)} />;
-      case 'rule': return <hr key={i} />;
+      case 'rule': return <hr key={i} className={cls()} />;
       case 'figure': return <Picture key={i} alt={b.alt} src={b.src} figure />;
-      case 'quote': return <blockquote key={i}><Blocks blocks={b.blocks} /></blockquote>;
-      case 'callout': return <Callout key={i} b={b} />;
-      case 'list': {
-        const Tag = b.ordered ? 'ol' : 'ul';
-        return <Tag key={i} className={b.checks ? 'md-tasks' : undefined} start={b.ordered && b.start !== 1 ? b.start : undefined}>{b.items.map((item, j) => (b.checks?.[j] == null ? <li key={j}><Blocks blocks={item} /></li> : <Task key={j} done={b.checks[j]} item={item} />))}</Tag>;
-      }
-      case 'table': return <div key={i} className="md-table-wrap"><table>
+      case 'quote': return <blockquote key={i} className={cls()}><Blocks blocks={b.blocks} live={live} /></blockquote>;
+      case 'callout': return <Callout key={i} b={b} isNew={isNew} live={live} />;
+      case 'list': return <List key={i} b={b} isNew={isNew} live={live} />;
+      case 'table': return <div key={i} className={cls('md-table-wrap')}><table>
         <thead><tr>{b.head.map((c, j) => <th key={j} style={cellAlign(b, j)} className={b.numeric?.[j] ? 'md-num' : undefined}><Inline parts={c} /></th>)}</tr></thead>
         <tbody>{b.rows.map((r, j) => <tr key={j}>{r.map((c, k) => <td key={k} style={cellAlign(b, k)} className={b.numeric?.[k] ? 'md-num' : undefined}><Inline parts={c} /></td>)}</tr>)}</tbody>
       </table></div>;
@@ -158,7 +171,11 @@ function Blocks({ blocks }) {
 
 // streaming: the text is still being written, so math that is not closed yet at its end is held back.
 // Drawn again only when its text changes: in a long chat, a new word in one reply no longer parses every other reply.
+// While a reply is written, each new paragraph, heading, list item or table fades in. What was there when the text was
+// first drawn, and all of a finished reply, appears at once: a chat that opens or redraws does not flash.
 export const Markdown = React.memo(function Markdown({ text, streaming = false }) {
   const blocks = useMemo(() => parseBlocks(streaming ? withoutOpenMath(text) : text), [text, streaming]);
-  return <div className="md"><Blocks blocks={blocks} /></div>;
+  const atMount = useRef(null);
+  if (atMount.current === null) atMount.current = blocks.length;
+  return <div className="md"><Blocks blocks={blocks} fresh={streaming ? atMount.current : Infinity} live={streaming} /></div>;
 });

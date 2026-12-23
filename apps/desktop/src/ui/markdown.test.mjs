@@ -145,10 +145,32 @@ describe('checklists and colored boxes in replies', () => {
   it('shows tasks as read-only checkboxes and boxes as notes with an icon and a title', () => {
     const src = readFileSync(new URL('./Markdown.jsx', import.meta.url), 'utf8');
     expect(src).toContain('<input type="checkbox" className="md-check" checked={done} disabled readOnly />');
-    expect(src).toContain("case 'callout': return <Callout key={i} b={b} />;");
+    expect(src).toContain("case 'callout': return <Callout key={i} b={b} isNew={isNew} live={live} />;");
     expect(src).toContain('role="note"');
     const css = readFileSync(new URL('./livechat.css', import.meta.url), 'utf8');
     for (const kind of ['tip', 'important', 'warning', 'caution']) expect(css).toContain(`.md .md-callout.is-${kind}{--md-c:light-dark(`);
     expect(css).toContain('.doc-page .md-callout,.doc-page .md-tasks{color-scheme:light}');
+  });
+});
+
+describe('replies that read like a well-made page', () => {
+  const src = readFileSync(new URL('./Markdown.jsx', import.meta.url), 'utf8');
+  const look = readFileSync(new URL('./look.css', import.meta.url), 'utf8');
+
+  it('fades in only what comes while a reply is written, never what was there when it was drawn', () => {
+    expect(src).toContain('if (atMount.current === null) atMount.current = blocks.length;');
+    expect(src).toContain('<Blocks blocks={blocks} fresh={streaming ? atMount.current : Infinity} live={streaming} />');
+    expect(src).toContain('const atMount = useRef(b.items.length);');
+    expect(src).toContain('const fresh = live && j >= atMount.current;');
+    expect(look).toContain('.md .md-new{animation:md-in .36s cubic-bezier(.2,.8,.2,1) both}');
+    expect(look).toContain('@media (prefers-reduced-motion:reduce){.md .md-new{animation:none}}');
+  });
+
+  it('gives headings a clear scale and keeps the items of a list together', () => {
+    expect(look).toContain('.message-live .md .md-h1{font-size:1.6em;');
+    expect(look).toContain('.message-live .md .md-h2{font-size:1.38em;');
+    expect(look).toContain('.message-live .md .md-h3{font-size:1.18em}');
+    expect(look).toContain('.message-live .md>.md-h:first-child{margin-top:0}');
+    expect(look).toContain('.message-live .md li>p:last-child{margin-bottom:0}');
   });
 });

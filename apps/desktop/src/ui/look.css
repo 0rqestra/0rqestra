@@ -783,9 +783,16 @@ ul.reply-facts-plain{gap:4px}
 /* Airy answers, like ChatGPT and Claude: space between paragraphs, room above each section heading, lists that breathe. */
 .message-live .md{line-height:1.75}
 .message-live .md p{margin:0 0 1.05em}
-.message-live .md .md-h{margin:1.6em 0 .6em;font-weight:650}
+.message-live .md .md-h{margin:1.5em 0 .5em;font-weight:650;line-height:1.3;letter-spacing:-.01em}
+/* Headings that stand out from the text, on a scale close to ChatGPT's: the parts of an answer are easy to find. */
+.message-live .md .md-h1{font-size:1.6em;font-weight:700;letter-spacing:-.02em}
+.message-live .md .md-h2{font-size:1.38em;letter-spacing:-.015em}
+.message-live .md .md-h3{font-size:1.18em}
+.message-live .md>.md-h:first-child{margin-top:0}
 .message-live .md ul,.message-live .md ol{margin:.2em 0 1.1em;padding-left:1.6em}
-.message-live .md li{margin:.35em 0;padding-left:.2em}
+.message-live .md li{margin:.45em 0;padding-left:.2em}
+/* An item's text ends without a paragraph's space, so the items of a list stay together. */
+.message-live .md li>p:last-child{margin-bottom:0}
 .message-live .md hr{margin:1.6em 0}
 
 /* Interactive visuals: tight frame, size that follows the chat column, quiet modern sliders, both themes. */
@@ -883,3 +890,8 @@ ul.reply-facts-plain{gap:4px}
 
 /* Who answers: Auto's mark is Orqestra's violet spark, like the star that turns while it thinks. */
 .picker-menu .picker-auto{color:var(--orq-accent)}
+
+/* While a reply is written, each new paragraph, heading, list item, box or table fades in (Markdown.jsx). */
+@keyframes md-in{from{opacity:0;translate:0 4px}}
+.md .md-new{animation:md-in .36s cubic-bezier(.2,.8,.2,1) both}
+@media (prefers-reduced-motion:reduce){.md .md-new{animation:none}}
