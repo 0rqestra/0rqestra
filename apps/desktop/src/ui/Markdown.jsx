@@ -6,7 +6,7 @@ import { parseBlocks, parseInline, safeLink, shareBlocks, withoutOpenMath } from
 import { highlight } from './highlight.mjs';
 import { GalleryImage } from './ImageGallery.jsx';
 import { mathFallback, renderMath } from './math.mjs';
-import { isVisualLang } from './visuals.mjs';
+import { isVisualLang, minusSign } from './visuals.mjs';
 import { watchFresh } from './fresh-text.mjs';
 import { decorationMoves } from './work-pulse.mjs';
 import { VisualBlock } from './Visual.jsx';
@@ -152,6 +152,9 @@ function Blocks({ blocks, fresh = Infinity, live = false }) {
   return blocks.map((b, i) => <Block key={i} b={b} isNew={i >= fresh} live={live} />);
 }
 
+// A negative number in a column of numbers shows the minus sign (−), as the key numbers do (visuals.mjs minusSign).
+const signed = (parts) => parts.map((p) => (p.t === 'text' ? { ...p, v: minusSign(p.v) } : p));
+
 // One block. A block that did not change keeps its object (shareBlocks), so it is not drawn again while the reply grows.
 const Block = React.memo(function Block({ b, isNew, live }) {
   const cls = (base) => (isNew ? (base ? `${base} md-new` : 'md-new') : base);
@@ -167,7 +170,7 @@ const Block = React.memo(function Block({ b, isNew, live }) {
     case 'list': return <List b={b} isNew={isNew} live={live} />;
     case 'table': return <div className={cls('md-table-wrap')}><table>
       <thead><tr>{b.head.map((c, j) => <th key={j} style={cellAlign(b, j)} className={b.numeric?.[j] ? 'md-num' : undefined}><Inline parts={c} /></th>)}</tr></thead>
-      <tbody>{b.rows.map((r, j) => <tr key={j}>{r.map((c, k) => <td key={k} style={cellAlign(b, k)} className={b.numeric?.[k] ? 'md-num' : undefined}><Inline parts={c} /></td>)}</tr>)}</tbody>
+      <tbody>{b.rows.map((r, j) => <tr key={j}>{r.map((c, k) => <td key={k} style={cellAlign(b, k)} className={b.numeric?.[k] ? 'md-num' : undefined}><Inline parts={b.numeric?.[k] ? signed(c) : c} /></td>)}</tr>)}</tbody>
     </table></div>;
     default: return null;
   }
