@@ -308,7 +308,7 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
         <button className="icon-button" title="Close preview" aria-label="Close preview" onClick={onClose}><Icon name="close" size={16} /></button>
       </div>
     </div>
-    {hosted && <HostingBar {...hosted} Icon={Icon} notify={notify} canEdit={canHost} onOpenFiles={onOpenFiles} />}
+    {hosted && <HostingBar {...hosted} name={product.name} Icon={Icon} notify={notify} canEdit={canHost} onOpenFiles={onOpenFiles} />}
     {isApp && appState === 'running' && inContainer(kind) && <div className="preview-address" aria-label="Address"><span className="status-dot status-dot-live" /><code>localhost:{product.app.status.port ?? ''}</code>{product.appKindReason && <span>{product.appKindReason}</span>}</div>}
     <div className={`preview-stage ${stageClass}`}>
       {product.shared?.remoteOnly ? <div className="preview-empty"><Icon name="globe" size={22} /><strong>A shared app</strong><p>Its files are not on this computer. Open it from the hosting row above: it runs on Orqestra’s servers, the same one for everyone in the project.</p></div>

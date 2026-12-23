@@ -13,6 +13,8 @@
 // protocol path /v1/live is added when it is missing.
 
 export const LIVE_PATH = "/v1/live";
+// On the same server: the relay that hosted projects are seen through (Dev only; main/hosting/hosted-windows.ts).
+export const HOSTING_PATH = "/v1/hosting";
 
 export function checkLiveUrl(raw: unknown): string | null {
   const text = typeof raw === "string" ? raw.trim() : "";

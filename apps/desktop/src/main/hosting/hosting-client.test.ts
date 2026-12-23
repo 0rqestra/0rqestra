@@ -7,7 +7,7 @@ const OWNER = "00000000-0000-4000-8000-0000000000bb";
 const RUN = "10000000-0000-4000-8000-000000000001";
 const URL_OK = "https://padel-12345678.sites.test/";
 
-function setup(rows: Partial<Record<HostingTable, unknown[]>> = {}, over: { userId?: string | null; fail?: string; failSelect?: string; open?: unknown } = {}) {
+function setup(rows: Partial<Record<HostingTable, unknown[]>> = {}, over: { userId?: string | null; fail?: string; failSelect?: string; open?: unknown; inApp?: boolean } = {}) {
   const calls: { fn: HostingRpc; args: Record<string, unknown> }[] = [];
   const selects: { table: HostingTable; query: string }[] = [];
   const opened: string[] = [];
@@ -29,8 +29,9 @@ function setup(rows: Partial<Record<HostingTable, unknown[]>> = {}, over: { user
     },
     userId: () => (over.userId === undefined ? ME : over.userId),
   };
-  const hosting = new Hosting(backend, { openExternal: (u) => void opened.push(u) });
-  return { hosting, calls, selects, opened, opens };
+  const shown: unknown[][] = [];
+  const hosting = new Hosting(backend, { openExternal: (u) => void opened.push(u), ...(over.inApp ? { show: async (...a: string[]) => void shown.push(a) } : {}) });
+  return { hosting, calls, selects, opened, opens, shown };
 }
 const running = (owner = ME) => ({
   hosting_status: [{ owner_id: owner, status: { state: "running", version: 2, versions: [1, 2], lastError: null, log: ["ok"] }, url: URL_OK, updated_at: "2026-12-21T20:00:00Z" }],
@@ -306,6 +307,20 @@ describe("hosted projects in the window", () => {
       expect(r).toEqual({ kind: "runtime", entries: [] });
     });
   });
+
+  it("shows a project in a window of the app, when it is only seen there, and gives no link and no address to anyone", async () => {
+    const own = setup(running(), { inApp: true });
+    expect(await own.hosting.view("padel")).toMatchObject({ inApp: true, url: null, state: "running" });
+    await own.hosting.open("padel", "Padel\u0007 booking");
+    // A member's window is asked for with the owner's id, which is whose hosting it is.
+    const member = setup(running(OWNER), { inApp: true });
+    await member.hosting.open("padel", "");
+    expect([own.shown, member.shown]).toEqual([[[ME, "padel", "Padel booking"]], [[OWNER, "padel", "Hosted project"]]]);
+    expect([own.opened, own.opens]).toEqual([[], []]);
+    await expect(own.hosting.link("padel", 60)).rejects.toThrow(/inside Orqestra/);
+    await expect(own.hosting.setAccess("padel", "public")).rejects.toThrow(/inside Orqestra/);
+    expect(own.calls).toEqual([]);
+    // Everywhere else it is as before.
+    expect((await setup(running()).hosting.view("padel")).inApp).toBe(false);
+  });
 });
-
-

@@ -55,9 +55,9 @@ describe("preload hosting API", () => {
     await hosting.view!({ toString: () => "padel" });
     await hosting.link!("padel", "60");
     await hosting.access!("padel", "shared", undefined);
-    await hosting.open!("padel");
+    await hosting.open!("padel", "Padel");
     await hosting.request!("padel", "deploy", undefined, { sharedProjectId: "s", key: "k", extra: "ignored" });
-    expect(invoke.mock.calls).toEqual([["hosting:view", "padel"], ["hosting:link", "padel", 60], ["hosting:access", "padel", "shared", null], ["hosting:open", "padel"], ["hosting:request", "padel", "deploy", undefined, { sharedProjectId: "s", key: "k" }]]);
+    expect(invoke.mock.calls).toEqual([["hosting:view", "padel"], ["hosting:link", "padel", 60], ["hosting:access", "padel", "shared", null], ["hosting:open", "padel", "Padel"], ["hosting:request", "padel", "deploy", undefined, { sharedProjectId: "s", key: "k" }]]);
     // The window hears of changes, and stops listening when asked.
     const seen: unknown[] = [];
     const stop = (hosting.onChanged as unknown as (cb: (m: unknown) => void) => () => void)((m) => seen.push(m));
@@ -65,8 +65,8 @@ describe("preload hosting API", () => {
     stop();
     ipc.emit("hosting:changed", {}, { sharedProjectId: "t" });
     expect(seen).toEqual([{ sharedProjectId: "s" }]);
-    // open takes a project, not an address.
-    expect(hosting.open!.length).toBe(1);
+    // open takes a project and its name, not an address.
+    expect(hosting.open!.length).toBe(2);
   });
 });
 
