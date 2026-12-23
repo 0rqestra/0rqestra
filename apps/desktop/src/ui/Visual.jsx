@@ -3,7 +3,7 @@
 // the formulas, Mermaid for flowcharts and DOMPurify for SVG figures. Figures and diagrams are shown as images, which
 // cannot run scripts or load anything. A block that cannot be drawn says so in one line, never as raw JSON or SVG.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FIGURE_PURIFY, SANS, limitedMath, needsCompactTicks, parseVisual, samplePlot, sampleSurface, svgImage, visualNoun } from './visuals.mjs';
+import { FIGURE_PURIFY, HOVER_VALUE, SANS, barSpacing, chartColors, limitedMath, needsCompactTicks, parseVisual, samplePlot, sampleSurface, svgImage, visualNoun } from './visuals.mjs';
 
 const LIBS = {
   plotly: ['plotly-strict.min.js', 'Plotly'],
@@ -43,12 +43,11 @@ function useDark() {
   return dark;
 }
 
-const PALETTE = ['#6d5efc', '#e8590c', '#0ca678', '#1c7ed6', '#d6336c', '#f59f00', '#5c940d', '#862e9c'];
 // The theme's colours for every kind of plot: ink for values, a quieter tone for axes, a faint grid.
 export function plotColors(dark) {
   return dark
-    ? { ink: '#ececec', muted: '#a3a3a3', ticks: '#c4c4c4', grid: 'rgba(255,255,255,0.08)', axis: 'rgba(255,255,255,0.28)', zero: 'rgba(255,255,255,0.35)', hover: '#262626', pane: '#232326', grid3d: '#3a3a3e', ink3d: '#b8b8bc' }
-    : { ink: '#1f1f1f', muted: '#6b6b6b', ticks: '#4a4a4f', grid: 'rgba(0,0,0,0.07)', axis: 'rgba(0,0,0,0.25)', zero: 'rgba(0,0,0,0.3)', hover: '#ffffff', pane: '#f7f7f9', grid3d: '#e2e2e6', ink3d: '#55555a' };
+    ? { ink: '#ececec', muted: '#a3a3a3', ticks: '#c4c4c4', grid: 'rgba(255,255,255,0.08)', axis: 'rgba(255,255,255,0.28)', zero: 'rgba(255,255,255,0.35)', hover: '#262626', pane: '#232326', grid3d: '#3a3a3e', ink3d: '#b8b8bc', surface: '#1c1c1e' }
+    : { ink: '#1f1f1f', muted: '#6b6b6b', ticks: '#4a4a4f', grid: 'rgba(0,0,0,0.07)', axis: 'rgba(0,0,0,0.25)', zero: 'rgba(0,0,0,0.3)', hover: '#ffffff', pane: '#f7f7f9', grid3d: '#e2e2e6', ink3d: '#55555a', surface: '#ffffff' };
 }
 // One axis: readable ticks (12 400 → 12.4k, 3 823 367 → 3.82M), a line along the plot, its unit as the title.
 export function plotAxis(dark, title, { compact = false } = {}) {
@@ -65,12 +64,16 @@ function plotLayout(dark, extra = {}) {
   return {
     // Only the room the axes need (automargin adds it): no empty band around the plot.
     margin: { l: 6, r: 10, t: 6, b: 6, pad: 0 }, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)', autosize: true,
-    font: { color: c.ink, family: 'inherit', size: 12 }, colorway: PALETTE,
+    font: { color: c.ink, family: 'inherit', size: 12 }, colorway: chartColors(dark),
     xaxis: plotAxis(dark, extra.xLabel), yaxis: plotAxis(dark, extra.yLabel, { compact: true }),
     legend: { orientation: 'h', x: 0, xanchor: 'left', y: 1.02, yanchor: 'bottom', font: { size: 11, color: c.muted }, bgcolor: 'rgba(0,0,0,0)' },
     hoverlabel: { bgcolor: c.hover, bordercolor: c.axis, font: { color: c.ink, size: 12 } },
   };
 }
+// Simple charts (bars, lines, points, pies) have no zoom or tool bar: a drag or a scroll in the chat never moves them.
+const CHART_CONFIG = { displaylogo: false, responsive: true, displayModeBar: false, scrollZoom: false };
+// The card's own colour, for the gaps between slices and the rings around points.
+const cardColor = (node, fallback) => { const bg = node?.closest?.('.vis') && getComputedStyle(node.closest('.vis')).backgroundColor; return bg && !/^rgba\(\d+, \d+, \d+, 0\)$|^transparent$/.test(bg) ? bg : fallback; };
 const PLOT_CONFIG = { displaylogo: false, responsive: true, displayModeBar: 'hover', modeBarButtonsToRemove: ['toImage', 'select2d', 'lasso2d', 'sendDataToCloud', 'autoScale2d', 'hoverClosestCartesian', 'hoverCompareCartesian', 'toggleSpikelines'] };
 
 function Notice({ lang, title, why }) {
@@ -92,24 +95,31 @@ function Sliders({ params, values, onChange }) {
 }
 
 // Draws with Plotly once the libraries are there, and again whenever the data or the theme changes.
-function usePlotly(build, deps) {
+function usePlotly(build, deps, resized = null) {
   const ref = useRef(null);
+  const onResize = useRef(resized);
+  onResize.current = resized;
   const [error, setError] = useState(null);
   useEffect(() => {
     let live = true;
     Promise.all([loadLib('plotly'), mathLib()]).then(([Plotly, math]) => {
       if (!live || !ref.current) return;
-      const made = build(math);
+      const made = build(math, ref.current);
       if (made.error) { setError(made.error); return; }
       setError(null);
-      Plotly.react(ref.current, made.data, made.layout, PLOT_CONFIG);
+      Plotly.react(ref.current, made.data, made.layout, made.config || PLOT_CONFIG);
     }).catch((e) => live && setError(String(e?.message || e)));
     return () => { live = false; };
   }, deps); // eslint-disable-line react-hooks/exhaustive-deps
   // The plot follows the chat's width (the window, a side panel opening, a narrower column), not only the window's.
   useEffect(() => {
     const node = ref.current;
-    const seen = typeof ResizeObserver === 'function' && node ? new ResizeObserver(() => { if (node.data && window.Plotly) window.Plotly.Plots.resize(node); }) : null;
+    const seen = typeof ResizeObserver === 'function' && node ? new ResizeObserver(() => {
+      if (!node.data || !window.Plotly) return;
+      window.Plotly.Plots.resize(node);
+      const patch = onResize.current?.(node);
+      if (patch) window.Plotly.relayout(node, patch);
+    }) : null;
     if (seen) seen.observe(node);
     return () => { seen?.disconnect(); if (node && window.Plotly) window.Plotly.purge(node); };
   }, []);
@@ -160,15 +170,46 @@ function SurfaceView({ spec }) {
 function ChartView({ spec }) {
   const dark = useDark();
   const [table, setTable] = useState(false);
-  const { ref, error } = usePlotly(() => {
+  // Bars keep their width when the chat gets wider or narrower (the plot is about 40 px narrower than its box).
+  const bars = (node) => spec.kind === 'bar' ? barSpacing(node.clientWidth - 40, spec.x.length, spec.series.length) : null;
+  const { ref, error } = usePlotly((math, node) => {
+    const c = plotColors(dark);
+    const colors = chartColors(dark);
+    const surface = cardColor(node, c.surface);
     const layout = plotLayout(dark, spec);
+    const values = spec.series.flatMap((x) => x.y);
     layout.showlegend = spec.kind === 'pie' || spec.series.length > 1;
-    if (!needsCompactTicks(spec.series.flatMap((x) => x.y))) delete layout.yaxis.tickformat;
-    const data = spec.kind === 'pie'
-      ? [{ type: 'pie', labels: spec.x, values: spec.series[0].y, hole: 0.35, sort: false, marker: { colors: PALETTE } }]
-      : spec.series.map((s) => ({ type: spec.kind === 'bar' ? 'bar' : 'scatter', mode: spec.kind === 'line' ? 'lines+markers' : spec.kind === 'scatter' ? 'markers' : undefined, x: spec.x, y: s.y, name: s.name || spec.yLabel || 'Value' }));
-    return { data, layout };
-  }, [spec, dark]);
+    if (!needsCompactTicks(values)) delete layout.yaxis.tickformat;
+    // A zero line only where the values cross zero (otherwise it doubles the axis line).
+    layout.yaxis.zeroline = values.some((v) => v < 0);
+    layout.dragmode = false;
+    layout.xaxis.fixedrange = true;
+    layout.yaxis.fixedrange = true;
+    if (spec.kind === 'pie') {
+      const data = [{ type: 'pie', labels: spec.x, values: spec.series[0].y, hole: 0.55, sort: false, direction: 'clockwise', marker: { colors, line: { color: surface, width: 2 } },
+        textinfo: 'percent', textposition: 'inside', insidetextorientation: 'horizontal', textfont: { size: 12 }, hovertemplate: '%{label}<br><b>%{value:,}</b> · %{percent}<extra></extra>' }];
+      return { data, layout, config: CHART_CONFIG };
+    }
+    // One tooltip for every series at the pointer's position, the value first; lines get a hairline across the plot.
+    layout.hovermode = spec.kind === 'scatter' ? 'closest' : 'x unified';
+    Object.assign(layout.xaxis, spec.kind === 'line' ? { showspikes: true, spikemode: 'across', spikesnap: 'data', spikethickness: 1, spikedash: 'solid', spikecolor: c.axis } : { showspikes: false });
+    // Up to 12 named categories each keep their label (Plotly turns them when they would overlap).
+    if (spec.x.length <= 12 && spec.x.some((x) => typeof x === 'string')) layout.xaxis.nticks = spec.x.length + 1;
+    if (spec.kind === 'bar') Object.assign(layout, bars(node), { barcornerradius: 4 });
+    const dots = spec.kind === 'scatter' || spec.x.length <= 24;
+    const data = spec.series.map((s, i) => ({
+      type: spec.kind === 'bar' ? 'bar' : 'scatter', x: spec.x, y: s.y, name: s.name || spec.yLabel || 'Value', marker: { color: colors[i % colors.length] },
+      // The name in plain text (Plotly's side box would print it in the series colour); an unnamed lone series shows only its value.
+      hovertemplate: spec.kind === 'scatter' ? `%{fullData.name}<br>%{x} · <b>${HOVER_VALUE}</b><extra></extra>` : `<b>${HOVER_VALUE}</b>${spec.series.length > 1 || s.name ? '  %{fullData.name}' : ''}<extra></extra>`,
+      ...(spec.kind === 'bar' ? {} : {
+        mode: spec.kind === 'scatter' ? 'markers' : dots ? 'lines+markers' : 'lines', cliponaxis: false,
+        line: { width: 2, color: colors[i % colors.length] },
+        // Points of at least 8 px with a 2 px ring in the card's colour, so they stay apart where lines cross.
+        marker: { color: colors[i % colors.length], size: 10, line: { color: surface, width: 2 } },
+      }),
+    }));
+    return { data, layout, config: CHART_CONFIG };
+  }, [spec, dark], bars);
   if (error) return <Notice lang="chart" title={spec.title} why={error}/>;
   const foot = <div className="vis-foot"><button type="button" className="vis-link" onClick={() => setTable(!table)}>{table ? 'Hide data' : 'Show data'}</button>
     {table && <table className="vis-table"><thead><tr><th>{spec.xLabel || ''}</th>{spec.series.map((s, i) => <th key={i}>{s.name || spec.yLabel || 'Value'}</th>)}</tr></thead>

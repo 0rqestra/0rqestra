@@ -795,11 +795,11 @@ ul.reply-facts-plain{gap:4px}
 .vis-param-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:12.5px;color:var(--shell-muted)}
 .vis-param-head output{font-size:13px;font-weight:600;color:var(--shell-text);font-variant-numeric:tabular-nums}
 .vis-params input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:18px;margin:0;background:transparent;cursor:pointer;--fill:50%}
-.vis-params input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:linear-gradient(90deg,#7c6cf0 0 var(--fill),light-dark(#e6e6ea,#3a3a3e) var(--fill) 100%)}
+.vis-params input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:4px;background:linear-gradient(90deg,var(--orq-accent) 0 var(--fill),light-dark(#e6e6ea,#3a3a3e) var(--fill) 100%)}
 .vis-params input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:16px;height:16px;margin-top:-6px;border-radius:50%;background:light-dark(#fff,#f2f2f2);border:1px solid light-dark(#d4d4da,#55555a);box-shadow:0 1px 3px rgba(0,0,0,.18);transition:transform .12s ease}
 .vis-params input[type=range]:hover::-webkit-slider-thumb,.vis-params input[type=range]:focus-visible::-webkit-slider-thumb{transform:scale(1.12)}
 .vis-params input[type=range]:focus-visible{outline:none}
-.vis-params input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px rgba(124,108,240,.25)}
+.vis-params input[type=range]:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px color-mix(in srgb,var(--orq-accent) 25%,transparent)}
 .vis-hint{font-size:11.5px;margin-top:8px}
 .vis .modebar{background:transparent!important}
 /* Plot tools: clearly visible on a white page, calm until hovered. */
