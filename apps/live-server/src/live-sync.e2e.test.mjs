@@ -226,6 +226,31 @@ describe("desktop Live Sync client with the Live Event Server", () => {
     expect(bobConnections()).toEqual([{ userId: BOB, projects: [P1] }]);
   });
 
+  it("accepts and delivers what is published while a renewed session token is handed over", async () => {
+    // Bob publishes once a renewal's join has been sent, before the server can have answered it. The second join on
+    // one socket is a renewal's: every heartbeat hands over a new token here.
+    let published = null;
+    const createSocket = (u) => {
+      const ws = new WebSocket(u);
+      const send = ws.send.bind(ws);
+      let joins = 0;
+      ws.send = (data) => {
+        send(data);
+        if (JSON.parse(data).type === "join" && ++joins === 2) queueMicrotask(() => (published ??= bob.c.publishTest(P1, "during the renewal").catch((e) => e.message)));
+      };
+      return ws;
+    };
+    const alice = client(ALICE, server.port);
+    const bob = client(BOB, server.port, { client: { createSocket } });
+    alice.c.setProjects([P1]);
+    await until(() => live(alice), 5000, "Alice live");
+    bob.c.setProjects([P1]);
+    await until(() => published, 5000, "a renewal");
+    expect(await published).toEqual({ seq: 1 });
+    await until(() => alice.events.length === 1, 3000, "Alice receives");
+    expect(alice.events[0]).toMatchObject({ message: "during the renewal", senderId: BOB });
+  });
+
   it("verifies the session again: an expired session is closed and refused until a fresh one reconnects", async () => {
     // The app cannot renew for 1.8 s (for example offline from Supabase): it keeps handing over the
     // same token, which expires after one second. Then renewal works again.

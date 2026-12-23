@@ -146,6 +146,53 @@ describe("LiveSyncClient", () => {
     expect(s.sent.filter((m) => m.type === "auth")).toEqual([{ type: "auth", token: "a.b.c" }, { type: "auth", token: "d.e.f" }]);
   });
 
+  describe("when the server has accepted a renewed token", () => {
+    // P1 is live; the heartbeat then hands over a new token, which the server answers with "ready" again.
+    const renewed = async () => {
+      let token = "a.b.c";
+      const h = harness({ token: () => token });
+      h.client.setProjects([P1]);
+      const s = await h.connectReady();
+      s.server({ type: "joined", projectId: P1, role: "member", epoch: "e1", seq: 4, replayed: 0 });
+      token = "d.e.f";
+      await h.fire();
+      s.server({ type: "ready", userId: "u", epoch: "e1", expiresAt: 0 });
+      return { h, s };
+    };
+
+    it("a live project stays live, and events are accepted before the server answers the join", async () => {
+      const { h, s } = await renewed();
+      expect(h.client.state()).toEqual({ connection: "live", projects: { [P1]: "live" } });
+      const p = h.client.publishTest(P1, "hello");
+      const sent = s.sent.at(-1) as { event: { id: string } };
+      expect(sent).toMatchObject({ type: "publish", projectId: P1, event: { payload: { message: "hello" } } });
+      s.server({ type: "ack", ref: sent.event.id, projectId: P1, seq: 5 });
+      await expect(p).resolves.toEqual({ seq: 5 });
+    });
+
+    it("the project is still joined again, so a lost membership still ends access", async () => {
+      const { h, s } = await renewed();
+      expect(s.sent.filter((m) => m.type === "join")).toEqual([{ type: "join", projectId: P1 }, { type: "join", projectId: P1, since: { epoch: "e1", seq: 4 } }]);
+      expect(h.client.isLive(P1)).toBe(true);
+      s.server({ type: "error", code: "forbidden", projectId: P1, message: "no" });
+      expect(h.client.state().projects).toEqual({ [P1]: "forbidden" });
+      await expect(h.client.publishTest(P1, "hello")).rejects.toThrow("not_connected");
+    });
+
+    it("a new connection after it still waits for the server's answer before the project is live", async () => {
+      const { h, s } = await renewed();
+      expect(h.client.isLive(P1)).toBe(true);
+      s.onclose?.({ code: 1006 });
+      await h.fire();
+      const s2 = await h.connectReady();
+      expect(s2).not.toBe(s);
+      expect(h.client.state()).toEqual({ connection: "live", projects: { [P1]: "joining" } });
+      await expect(h.client.publishTest(P1, "hello")).rejects.toThrow("not_connected");
+      s2.server({ type: "joined", projectId: P1, role: "member", epoch: "e1", seq: 4, replayed: 0 });
+      expect(h.client.isLive(P1)).toBe(true);
+    });
+  });
+
   it("marks revoked and refused projects and stops publishing to them; resync is passed to the app", async () => {
     const h = harness();
     h.client.setProjects([P1, P2]);
