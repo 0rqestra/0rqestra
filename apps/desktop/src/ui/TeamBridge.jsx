@@ -5,6 +5,7 @@
 // Solo projects do not show any of this.
 import React, { useEffect, useRef, useState } from 'react';
 import { Pic } from './Avatars.jsx';
+import { useDrawer } from './Drawer.jsx';
 import { AreasSection } from './Areas.jsx';
 import { LiveAgentBadge, useLiveWork } from './LiveWork.jsx';
 import { WorkRing, WorkIcon, WorkTrail, useLinger } from './WorkPulse.jsx';
@@ -229,8 +230,9 @@ export function BridgePanel({ linked, view, onClose, Icon, onSend, onSort, onVie
   const { team, project } = linked;
   const presence = view.presence?.[project.id];
   const rows = memberRows(view, team, project);
+  const drawer = useDrawer(onClose);
   return (
-    <aside className="task-drawer team-bridge-panel" aria-label={`Team Bridge for ${team.name}`}>
+    <aside {...drawer} className="task-drawer team-bridge-panel" aria-label={`Team Bridge for ${team.name}`}>
       <div className="task-drawer-top"><div><span className="eyebrow">TEAM BRIDGE</span><h2>{team.name}</h2></div><button className="icon-button" title="Close Team Bridge" aria-label="Close Team Bridge" onClick={onClose}><Icon name="close"/></button></div>
       <div className="task-drawer-scroll team-bridge-body">
         <section aria-label="People">
