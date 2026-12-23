@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
 import { CHART_COLORS, HOVER_VALUE, barSpacing, chartColors, countText, countable, enterDelays, mathLabel, needsCompactTicks } from './visuals.mjs';
-import { FIGURE_PURIFY, formula, isVisualLang, limitedMath, parseVisual, samplePlot, sampleSurface, svgImage } from './visuals.mjs';
+import { FIGURE_PURIFY, formula, isVisualLang, limitedMath, minusSign, parseVisual, samplePlot, sampleSurface, svgImage } from './visuals.mjs';
 
 const require = createRequire(import.meta.url);
 const math = limitedMath(require('../../vendor/mathjs/math.min.js'));
@@ -217,3 +217,23 @@ describe('key numbers in replies', () => {
     expect(css).toContain('@container (max-width:439px){.vis-stats[data-count="3"]{--cols:1}');
   });
 });
+
+describe('minus signs in key numbers', () => {
+  it('shows a minus before a number as the minus sign, and keeps hyphens in ranges and words', () => {
+    expect(minusSign('-0,6 s')).toBe('\u22120,6 s');
+    expect(minusSign('-12 %')).toBe('\u221212 %');
+    expect(minusSign('from -3 to -1')).toBe('from \u22123 to \u22121');
+    expect(minusSign('(-4)')).toBe('(\u22124)');
+    expect(minusSign('1-2 days')).toBe('1-2 days');
+    expect(minusSign('e-mail')).toBe('e-mail');
+    expect(minusSign('+2')).toBe('+2');
+    expect(minusSign(null)).toBe('');
+  });
+
+  it('is used for the value, while it counts, and for the change', () => {
+    const src = fs.readFileSync(new URL('./Visual.jsx', import.meta.url), 'utf8');
+    expect(src).toContain('el.textContent = minusSign(t < 1 ? countText(c, 1 - (1 - t) ** 3) : s.value);');
+    expect(src).toContain('{minusSign(s.change)}');
+  });
+});
+
