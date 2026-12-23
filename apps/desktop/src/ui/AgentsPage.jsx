@@ -9,7 +9,7 @@ import { SkillPicker } from './Capabilities.jsx';
 import { useHelpToggle } from './HelpToggle.jsx';
 import { agentFieldsToSave, agentTarget, runProblem } from './live-chat.mjs';
 import { agentWarning } from './chat-agents.mjs';
-import { AGENT_ROLES, MAX_INSTRUCTIONS, placements, profileSkillRows, roleChangeImpact, runsOnText, searchProfiles } from './agents-ui.mjs';
+import { AGENT_ROLES, MAX_INSTRUCTIONS, defaultRun, placements, profileSkillRows, roleChangeImpact, runsOnText, searchProfiles } from './agents-ui.mjs';
 
 const errorText = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const ROLE_HINT = {
@@ -69,7 +69,7 @@ function Editor({ profile, profiles, projects, statuses, modelsOff = null, tools
   const [name, setName] = useState(profile.name);
   const [role, setRole] = useState(profile.role);
   const [instructions, setInstructions] = useState(profile.instructions || '');
-  const [run, setRun] = useState(() => agentTarget(profile) || { provider: 'none', model: null, effort: null });
+  const [run, setRun] = useState(() => agentTarget(profile) || (isNew ? defaultRun(tools) : { provider: 'none', model: null, effort: null }));
   const [impact, setImpact] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);

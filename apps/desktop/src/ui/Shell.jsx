@@ -10,6 +10,9 @@ import { FAMILIES, familyOf } from './project-tree.mjs';
 import { modelLabel } from './reply-facts.mjs';
 import { MOTIONS, MOTION_LABEL, MOTION_HELP } from './work-pulse.mjs';
 import { isWebApp, platformLabel, settingsTabs, shownTab, storageNote } from './settings-ui.mjs';
+import { HELP_SHORTCUTS, shortcutKeys } from './shortcuts.mjs';
+
+const ISSUES_URL = 'https://github.com/SEASTICK/0rqestra/issues';
 
 const PATHS = {
   bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></>,
@@ -295,7 +298,7 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
   );
 }
 
-export function HelpDialog({ onClose }) {
+export function HelpDialog({ onClose, web = false }) {
   useEffect(() => {
     const onKey = (event) => { if (event.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -317,12 +320,13 @@ export function HelpDialog({ onClose }) {
           <dl className="help-keys">
             <dt><kbd>Enter</kbd></dt><dd>Send a message</dd>
             <dt><kbd>Shift</kbd> + <kbd>Enter</kbd></dt><dd>New line</dd>
+            {HELP_SHORTCUTS.map(([name, what]) => <React.Fragment key={name}><dt>{shortcutKeys(name).map((k, i) => <React.Fragment key={k}>{i > 0 && ' + '}<kbd>{k}</kbd></React.Fragment>)}</dt><dd>{what}</dd></React.Fragment>)}
             <dt><kbd>Esc</kbd></dt><dd>Close a dialog or menu</dd>
           </dl>
-          <h3>Updates</h3>
-          <p>New versions arrive by themselves. When one is ready you are asked to restart; nothing is lost. You can also choose <strong>Check for updates</strong> in the profile menu at the bottom left.</p>
+          {web ? <><h3>Updates</h3><p>The web app is always the latest version: reload the page to get a new one.</p></>
+            : <><h3>Updates</h3><p>New versions arrive by themselves. When one is ready you are asked to restart; nothing is lost. You can also check in <strong>Settings → Updates</strong>.</p></>}
           <h3>Report a problem</h3>
-          <p>github.com/SEASTICK/0rqestra/issues</p>
+          <p><a href={ISSUES_URL} onClick={(e) => { e.preventDefault(); window.orqestra?.chat?.openLink?.(ISSUES_URL); }}>Open an issue on GitHub</a>: say what you did, what you expected and what happened.</p>
         </div>
       </div>
     </div>
