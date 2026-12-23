@@ -41,12 +41,6 @@ Auth-användaren och registreringen **kan** göras härifrån: jag har gjort exa
    - **Samma byggfil kan byggas om lokalt och ger samma sha256** (provat: lokalt bygge och CI-bygget av `06ce93bf` gav båda `5c98563ebd818111406e53a34b6fd094934fdfaa6c449704c177ba872d78d216`). Det är kontrollen att ingen har bytt filen.
    - Den nya releasen läggs i `/opt/orqestra-worker-dev/releases/<version>/` med en egen `current`-länk. **Commercials `/opt/orqestra-worker/current` rörs aldrig**, och installationen startar, stoppar eller laddar om ingenting.
    - Installationen vägrar en fil vars sha256 inte stämmer, och en fil som inte har hosting-stöd (den startas en gång utan inställningar och måste svara att hosting-läget behöver `ORQ_HOSTING`; en build från före hosting gör det inte).
-   **Den rättade releasen (gatewayrättningen, #407)** ersätter `dev-20261223-81db0a3`, som skickar workerns interna namn till databasen (varje besökare nekas, bevisat av ett regressionstest: 403 i stället för 303). Ingenting annat i worker.cjs ändras:
-   - **CI-körning:** [51288939421](https://github.com/SEASTICK/0rqestra/actions/runs/51288939421), arbetsflödet `Deploy cloud worker` (pull_request, bara bygget; ingen driftsättning), artefakten `worker` (id 17644316303, zip-sha256 `496ff916b29516376ea3612d28a7849ff977732256c1604d3f7e38ca4ba9b9a9`, sparas till 2027-01-22).
-   - **Commit:** `91abf4b27000c52594c1c7ed042736f8e031860e` (grenen `claude/hosting-dev-verify-split`, #405, som innehåller rättningen `e17a1558` från `claude/hosting-gateway-check-fix`, #407).
-   - **`worker.cjs` sha256: `c075d4f92c96580fa03c4dc4e4ccf63b13af81e9867a8c3a312b5122f3ff89c0`** (354586 byte). CI-loggen skriver samma värde, och ett lokalt bygge av den committen ger samma. Filen innehåller `projectOf` och svarar `unknown` för ett namn workern inte har gjort.
-   - **Byte på maskinen** (inget lösenord roteras, ingen identitet skapas om): `bash install-dev-release.sh install worker.cjs c075d4f92c96580fa03c4dc4e4ccf63b13af81e9867a8c3a312b5122f3ff89c0 dev-20261223-91abf4b`, sedan en omstart av **Dev-tjänsten** (`systemctl restart orqestra-worker-dev`; skriptet startar om ingenting) och `bash verify-hosting.sh --after-start`. Tillbaka: `bash install-dev-release.sh switch dev-20261223-81db0a3` och en ny omstart.
-   - **Hosting aktiveras inte** förrän den här releasen är installerad och `--after-start` har passerat (brytaren i databasen är av).
 3. **Någon med root på maskinen** (inget av detta startar något):
    ```bash
    # 1. På en dator med repot och gh inloggad: hämta CI:s build av committen och kontrollera den
@@ -169,3 +163,19 @@ misslyckat i stället för att lämnas vidare. Provat i Postgres (`dev-hosting-w
 **Det som delas, och därför inte är fullständig isolering:** maskinen, kärnan, Docker-daemonen, gVisor, minnet och disken. En flykt ur en projektcontainer kan nå
 bådas workers. Det är accepterat för utvärdering (beslut), men det är lägre än en egen maskin, och Dev-workern ska inte startas om Commercial riskerar att
 påverkas. **Att brandväggsreglerna inte krockar mellan de två processerna är inte verifierat.**
+
+## Dev-releaser: vilken som kör, och vilken som inte ska installeras
+
+Läst och återbyggt 2026-12-23. Det som är återbyggt av mig är återbyggt från commiten; att en release är installerad och körs på maskinen är **rapporterat** (Codex, via sessionen på `claude/nice-newton-iv5wt8`) och inte kontrollerat av mig.
+
+| Release | Commit | `worker.cjs` sha256 | Gatewayrättningen | Städning av raderade projekt | Status |
+|---|---|---|---|---|---|
+| `dev-20261223-81db0a3` | `81db0a36` (#303) | `5c98563ebd818111406e53a34b6fd094934fdfaa6c449704c177ba872d78d216` | nej (varje besökare nekas) | nej | ersatt |
+| (bara ett CI-bygge, aldrig installerat) | `91abf4b2` (#405), CI-körning [51288939421](https://github.com/SEASTICK/0rqestra/actions/runs/51288939421), artefakt 17644316303 | `c075d4f92c96580fa03c4dc4e4ccf63b13af81e9867a8c3a312b5122f3ff89c0` | ja (#407) | **nej** | **installeras inte**: den skulle ta bort städningen ur releasen som kör |
+| `dev-20261223-b4424f7` | `b4424f71` (grenen `claude/nice-newton-iv5wt8`) | `f51f2141103f1766d89b067a29ca687688c822b947f97d9f56e0516dfb3cf8e5` | ja | ja (`hosting_purge_claim`, `hosting_purge_finish`) | **den som körs** (installerad och Dev-tjänsten omstartad 08:35:30 UTC, enligt Codex) |
+
+- Bygget av `b4424f71` ger exakt `f51f2141…`: det är återbyggt av mig, 360696 byte, och innehåller `projectOf`, `hosting_purge_claim` och `hosting_purge_finish`. Bygget av `91abf4b2` har `projectOf` men ingen städning (`hosting_purge_claim` finns inte i `apps/cloud/src` på #405, #407 eller #408).
+- Migrationen `20261223110000` (raderade projekt) är tillämpad på Dev. En release utan städningen skulle lämna containrar, nätverk och filer av ett raderat projekt kvar på maskinen.
+- Byte åt något håll sker med `install-dev-release.sh switch <version>` (bara en release som redan är installerad och vars fil fortfarande stämmer med sin kontrollsumma), följt av en omstart av **Dev-tjänsten**. Skriptet startar inte om något.
+- **Hosting aktiveras inte** förrän en release med rättningen körs och `verify-hosting.sh --after-start` har passerat. Brytaren i databasen är av.
+
