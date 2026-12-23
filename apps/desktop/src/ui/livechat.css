@@ -1450,6 +1450,18 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .wizard-card-wrap{display:flex;flex-direction:column;gap:6px}
 .wizard-card-wrap>button{width:100%}
 .wizard-fix{display:flex;gap:10px;align-items:center;padding-left:4px}
+/* The one-step dialog's Advanced options: a row that says what the project gets and opens the full steps. */
+.quick-options{width:100%;margin-top:18px;display:flex;align-items:center;gap:12px;padding:11px 12px 11px 11px;border:1px solid var(--shell-line);border-radius:12px;background:var(--shell-bg);color:var(--shell-text);text-align:left;transition:background-color .15s,border-color .15s}
+.new-project-wizard .quick-options:hover{background:light-dark(#f6f6f7,#2e2e2b);border-color:light-dark(#d4d4d8,#4a4a46)}
+.new-project-wizard .quick-options:hover .quick-options-icon{background:light-dark(#ffffff,#3f3f3b)}
+.quick-options:focus-visible{outline:2px solid var(--look-accent);outline-offset:2px}
+.quick-options-icon{flex:0 0 auto;width:32px;height:32px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;background:light-dark(#eeeeee,#393939);color:light-dark(#545454,#b5b2a9)}
+.quick-options-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.quick-options-text strong{font-size:12.5px;font-weight:600}
+.quick-options-text small{font-size:11px;color:var(--shell-muted);line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.quick-options-chevron{flex:0 0 auto;color:var(--shell-muted);transition:transform .15s,color .15s}
+.quick-options:hover .quick-options-chevron{transform:translateX(2px);color:var(--shell-text)}
+@media (prefers-reduced-motion:reduce){.quick-options,.quick-options-chevron{transition:none}.quick-options:hover .quick-options-chevron{transform:none}}
 .wizard-folder{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--shell-line);border-radius:10px;font-size:12px}
 .wizard-folder>span{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
 .wizard-folder small{color:var(--shell-muted);font-size:11px}

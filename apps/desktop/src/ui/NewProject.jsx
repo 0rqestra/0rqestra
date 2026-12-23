@@ -6,7 +6,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FolderMenu } from './FolderMenu.jsx';
 import { filterRepos } from './github-repos.mjs';
-import { NEW_STATE, REPO_ONLY_STEPS, STEPS, canGoNext, createPlan, drive, moveChoice, quickNote, quickProblem, quickState, repoChoices, repoNameFrom, repoNameProblem, retryFailed, runOutcome, skipFailed, startRun, stepProblem, storageChoices, summary, syncNote } from './new-project.mjs';
+import { NEW_STATE, REPO_ONLY_STEPS, STEPS, canGoNext, createPlan, drive, moveChoice, quickChoices, quickProblem, quickState, repoChoices, repoNameFrom, repoNameProblem, retryFailed, runOutcome, skipFailed, startRun, stepProblem, storageChoices, summary, syncNote } from './new-project.mjs';
 
 const errorText = (e) => String(e?.message || e || 'That did not work.').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -147,9 +147,12 @@ export function NewProjectWizard({ mode = 'new', project = null, web = false, te
         <label>Project name<input value={s.name} onChange={(e) => set({ name: e.target.value })} placeholder="e.g. Padel booking" maxLength={50} required autoFocus/></label>
         <label>Short description <span className="optional">Optional</span><input value={s.description} onChange={(e) => set({ description: e.target.value })} placeholder="What it is, in a sentence" maxLength={200}/></label>
       </div>
-      <p className="agent-muted">{quickNote(web)}</p>
+      <button type="button" className="quick-options" onClick={openAdvanced} title="Change where the files are saved, connect GitHub or add teammates. You can also do it later from the project’s ⋯ menu.">
+        <span className="quick-options-icon"><Icon name="settings" size={16}/></span>
+        <span className="quick-options-text"><strong>Advanced options</strong><small>{quickChoices(web)}</small></span>
+        <Icon name="chevron" size={15} className="quick-options-chevron"/>
+      </button>
       <div className="dialog-footer">
-        <button className="provider-text-link" type="button" onClick={openAdvanced}>Advanced options</button>
         <button className="button" type="button" onClick={onClose}>Cancel</button>
         <button className="button primary-button" type="submit" disabled={Boolean(bad)}>Create project</button>
       </div>
