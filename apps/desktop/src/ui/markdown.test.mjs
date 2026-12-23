@@ -203,4 +203,13 @@ describe('replies that read like a well-made page', () => {
     expect(src).toContain('return blocks.map((b, i) => <Block key={i} b={b} isNew={i >= fresh} live={live} />);');
     expect(src).toContain('const Block = React.memo(function Block({ b, isNew, live }) {');
   });
+
+  it('shows the minus sign for negative numbers in a column of numbers, and leaves other cells as written', () => {
+    const [table] = parseBlocks('| Month | Change |\n|---|---|\n| Jan-Feb | -12 % |\n| Mar | +4 % |');
+    expect(table.numeric).toEqual([false, true]);
+    const src = readFileSync(new URL('./Markdown.jsx', import.meta.url), 'utf8');
+    expect(src).toContain('<Inline parts={b.numeric?.[k] ? signed(c) : c} />');
+    expect(src).toContain("const signed = (parts) => parts.map((p) => (p.t === 'text' ? { ...p, v: minusSign(p.v) } : p));");
+  });
 });
+
