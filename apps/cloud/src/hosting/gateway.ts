@@ -247,7 +247,7 @@ export class HostingGateway {
 
   // The first look at a request: the route, the rate limit, and who is asking. Null means the answer was already sent.
   private async admit(req: http.IncomingMessage, refuse: (status: number, text: string) => void): Promise<{ host: string; route: Route; who: Who; d: AccessDecision } | null> {
-    const { host, route, who, from } = this.asked(req);
+    const { host, route, who, from, member } = this.asked(req);
     if (!route) {
       refuse(404, "No project here.");
       return null;
@@ -260,7 +260,7 @@ export class HostingGateway {
     const d = await this.decide(host, route, who);
     if (!d.allow) {
       this.note(host, "denied", `Not let in (${d.reason}).`, true);
-      refuse(403, "Open this project from Orqestra, or use a link its owner gave you.");
+      refuse(403, member ? "This project is not shared with you." : "Open this project from Orqestra, or use a link its owner gave you.");
       return null;
     }
     this.o.onUse?.(route.project);
@@ -377,6 +377,8 @@ export class HostingGateway {
       if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain; charset=utf-8" }).end("The project is not answering. It may be starting, or it has stopped.\n");
       else res.destroy();
     });
+    // One who has left is not waited for: a page that streams would go on for nobody.
+    res.on("close", () => up.destroy());
     req.pipe(up);
   }
 
@@ -395,7 +397,7 @@ export class HostingGateway {
       if (String(req.headers.upgrade ?? "").toLowerCase() !== "websocket") return refuse(400, "Only a WebSocket connection is supported.");
       const target = ok.route.upstream;
       const url = new URL(req.url ?? "/", "http://gateway");
-      const upstream = net.connect({ host: target.host, port: target.port });
+      const upstream = net.connect({ host: target.host, port: target.port, noDelay: true });
       upstream.setTimeout(30_000);
       upstream.once("timeout", () => upstream.destroy());
       upstream.once("connect", () => {
