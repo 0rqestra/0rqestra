@@ -138,3 +138,23 @@ describe('new messages easing in', () => {
     expect(messagesEnter({ sameChat: true, lastChanged: true, fresh: 0 })).toBe(false);
   });
 });
+
+import { windowTitle } from './chats.mjs';
+import { readFileSync } from 'node:fs';
+
+describe('the window title', () => {
+  it('counts the chats with an answer you have not read yet', () => {
+    expect(windowTitle('Orqestra', 0)).toBe('Orqestra');
+    expect(windowTitle('Orqestra')).toBe('Orqestra');
+    expect(windowTitle('Orqestra', 2)).toBe('(2) Orqestra');
+    expect(windowTitle('Orqestra Dev', 1)).toBe('(1) Orqestra Dev');
+    expect(windowTitle('Orqestra', 140)).toBe('(99+) Orqestra');
+  });
+
+  it('follows the unread answers in the app', () => {
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain('const unreadChats=Object.keys(unread).length;');
+    expect(app).toContain('useEffect(()=>{document.title=windowTitle(flavor.name,unreadChats);},[flavor.name,unreadChats]);');
+    expect(app).not.toContain('document.title=flavor.name;');
+  });
+});
