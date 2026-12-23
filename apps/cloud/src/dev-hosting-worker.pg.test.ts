@@ -11,9 +11,11 @@ type Psql = (sql: string) => Promise<string>;
 interface Harness {
   createDatabase(db: string): Promise<{ psql: Psql; drop: () => Promise<string> }>;
   USERS: Record<"a" | "b" | "v" | "x", string>;
+  standInVault(psql: Psql): Promise<string>;
 }
 
 const enabled = Boolean(process.env.PG_BIN);
+let h: Harness;
 let db: Awaited<ReturnType<Harness["createDatabase"]>>;
 let A: string;
 let B: string;
@@ -25,8 +27,8 @@ const HOSTED = `${S}-0123456789abcdef`;
 const MIGRATION = path.resolve("supabase/migrations/20261222110000_dev_hosting_worker.sql");
 const HEARTBEAT = path.resolve("supabase/migrations/20261222150000_hosting_worker_heartbeat.sql");
 const HEARTBEAT_BACK = path.resolve("supabase/deploy/rollback-20261222150000_hosting_worker_heartbeat.sql");
-// The five of the hosting worker, the one that gives it a project's secrets (20261222120000), the one it saves logs with (20261222130000) and the one that opens a Cloud workspace (20261222140000).
-const HOSTING_FUNCTIONS = ["hosting_check", "hosting_claim", "hosting_finish", "hosting_log_put", "hosting_report", "hosting_secrets_for_project", "hosting_workspace_open", "hosting_workspace_ticket"];
+// The five of the hosting worker, the one that gives it a project's secrets (20261222120000), the one it saves logs with (20261222130000) the one that opens a Cloud workspace (20261222140000), and the two it removes a deleted project with (20261223110000).
+const HOSTING_FUNCTIONS = ["hosting_check", "hosting_claim", "hosting_finish", "hosting_log_put", "hosting_purge_claim", "hosting_purge_finish", "hosting_report", "hosting_secrets_for_project", "hosting_workspace_open", "hosting_workspace_ticket"];
 
 const lastLine = (out: string) => out.split(/\r?\n/).filter(Boolean).pop() ?? "null";
 const claims = (sub: string, worker: string) => JSON.stringify({ sub, role: "hosting_worker", worker_id: worker });
@@ -45,9 +47,10 @@ const ask = () => db.psql(`begin; set local role authenticated; select set_confi
 
 describe.skipIf(!enabled)("the Dev hosting worker's role, in PostgreSQL", () => {
   beforeAll(async () => {
-    const h = (await import(pathToFileURL(path.resolve("supabase/tests/local/pg-harness.mjs")).href)) as Harness;
+    h = (await import(pathToFileURL(path.resolve("supabase/tests/local/pg-harness.mjs")).href)) as Harness;
     db = await h.createDatabase("orqestra_dev_hosting_worker_test");
     ({ a: A, b: B } = h.USERS);
+    await h.standInVault(db.psql);
     // Dev has no Commercial worker check: take the harness's away and let this migration install Dev's own.
     await db.psql("drop function if exists private.cloud_worker_check(text)");
     await db.psql(fs.readFileSync(MIGRATION, "utf8"));
@@ -152,6 +155,8 @@ describe.skipIf(!enabled)("the Dev hosting worker's role, in PostgreSQL", () => 
   it("can be taken out again, leaving the hosting tables alone", async () => {
     await ask();
     // The secrets migration grants the role one more function, so it goes first and comes back last.
+    // The two of 2026-12-23 change what these made, so they come off before everything else and go on last.
+    for (const f of ["20261223110000_project_deletion", "20261223100000_project_leave_and_transfer"]) await db.psql(fs.readFileSync(path.resolve(`supabase/deploy/rollback-${f}.sql`), "utf8"));
     await db.psql(fs.readFileSync(path.resolve("supabase/deploy/rollback-20261222130000_hosting_logs.sql"), "utf8"));
     await db.psql(fs.readFileSync(path.resolve("supabase/deploy/rollback-20261222120000_hosting_secrets.sql"), "utf8"));
     await db.psql(fs.readFileSync(path.resolve("supabase/deploy/rollback-20261222110000_dev_hosting_worker.sql"), "utf8"));
@@ -162,6 +167,7 @@ describe.skipIf(!enabled)("the Dev hosting worker's role, in PostgreSQL", () => 
     await db.psql(fs.readFileSync(MIGRATION, "utf8"));
     await db.psql(fs.readFileSync(path.resolve("supabase/migrations/20261222120000_hosting_secrets.sql"), "utf8"));
     await db.psql(fs.readFileSync(path.resolve("supabase/migrations/20261222130000_hosting_logs.sql"), "utf8"));
+    for (const f of ["20261223100000_project_leave_and_transfer", "20261223110000_project_deletion", "20261223130000_hosting_secrets_volatile", "20261223140000_hosting_secrets_list_volatile"]) await db.psql(fs.readFileSync(path.resolve(`supabase/migrations/${f}.sql`), "utf8"));
     expect(lastLine(await db.psql("select count(*) from pg_roles where rolname = 'hosting_worker'"))).toBe("1");
   });
 
