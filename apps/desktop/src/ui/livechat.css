@@ -1405,6 +1405,9 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .api-bad{color:light-dark(#b3261e,#ff9b92)}
 .api-answer pre{margin:0;padding:10px 12px;max-height:260px;overflow:auto;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 .api-stage .app-log{width:auto}
+/* The panel's header floats over its first 44 pixels, so whatever comes first starts below it. */
+.preview-panel>.hosting-bar{margin-top:44px;border-top:1px solid var(--shell-line)}
+.preview-panel>.hosting-bar~.preview-address{margin-top:0;border-top:0}
 .preview-panel>.preview-address{margin-top:44px;border-top:1px solid var(--shell-line)}
 
 /* New project wizard (NewProject.jsx). */
@@ -1462,7 +1465,7 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
    API is allowed, so the frame (and the game in it) keeps running. Chat, sidebar and team tree are out of view. */
 .preview-panel.preview-fullscreen{position:fixed;inset:0;z-index:2147483000;width:auto;height:auto;max-width:none;margin:0;border:0;border-radius:0;background:#000}
 .preview-panel.preview-fullscreen:fullscreen{width:100vw;height:100vh}
-.preview-fullscreen>.panel-header,.preview-fullscreen>.preview-address,.preview-fullscreen>.tree-footer,.preview-fullscreen>.app-log,.preview-fullscreen>.preview-problems,.preview-fullscreen>.preview-edit{display:none}
+.preview-fullscreen>.panel-header,.preview-fullscreen>.hosting-bar,.preview-fullscreen>.preview-address,.preview-fullscreen>.tree-footer,.preview-fullscreen>.app-log,.preview-fullscreen>.preview-problems,.preview-fullscreen>.preview-edit{display:none}
 .preview-fullscreen>.preview-stage{flex:1;margin:0;padding:0;background:#000}
 .preview-fullscreen .preview-frame{width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;border:0!important;border-radius:0!important;box-shadow:none!important}
 .preview-game-bar{position:absolute;top:10px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:6px 8px 6px 14px;border-radius:999px;background:#000000b3;color:#fff;font-size:12px;opacity:.85;transition:opacity .4s}
@@ -1493,3 +1496,24 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 @keyframes voice-spin{to{transform:rotate(360deg)}}
 .hosting-logs{align-items:flex-start;flex-direction:column}
 .hosting-logs .hosting-log{max-height:260px;overflow:auto;width:100%;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* Project settings, leaving and deleting (ProjectSettings.jsx) */
+.project-notices{bottom:auto;top:78px}
+.settings-block{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0;border-top:1px solid var(--shell-line)}
+.settings-block h3{margin:0 0 3px;font-size:13px;font-weight:600}
+.settings-block p{margin:0;font-size:12px;line-height:1.55;color:light-dark(#545454,#a5a5a5)}
+.settings-block .button{flex-shrink:0}
+.settings-choice{display:flex;gap:8px;flex-shrink:0}
+.settings-danger{margin-top:8px;padding:14px;border:1px solid light-dark(#dcb3a6,#6b4537);border-radius:10px}
+.settings-danger h3{color:light-dark(#9a4a32,#e0a088)}
+.delete-step{margin-left:auto;margin-right:10px;font-size:11px;color:light-dark(#545454,#a5a5a5)}
+.delete-list{margin:6px 0 12px;font-size:12px;line-height:1.5}
+.delete-list>div{display:grid;grid-template-columns:132px 1fr;gap:12px;padding:6px 0;border-top:1px solid var(--shell-line)}
+.delete-list dt{font-weight:600}
+.delete-list dd{margin:0}
+.delete-kept{font-size:12px;margin-bottom:12px}
+.delete-kept ul{margin:4px 0 0;padding-left:18px;line-height:1.6}
+.delete-check{display:flex;align-items:flex-start;gap:9px;font-size:12.5px;line-height:1.5}
+.delete-check input{width:auto;margin-top:3px;flex-shrink:0}
+.delete-name{user-select:text;overflow-wrap:anywhere}
+@media(max-width:560px){.settings-block{flex-direction:column;align-items:flex-start}.delete-list>div{grid-template-columns:1fr;gap:2px}}

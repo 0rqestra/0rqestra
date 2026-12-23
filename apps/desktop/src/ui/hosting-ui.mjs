@@ -1,7 +1,7 @@
 // A hosted project in the window (the Run, Stop, Restart, Deploy, Share, Copy Link, Open in Browser and Local / Remote
 // controls): which state it is in, which buttons make sense right then, and what to show. Plain functions over the status the
 // hosting backend reports (apps/cloud/src/hosting/controller.ts), so the buttons can never offer something the project cannot do.
-// Not mounted anywhere yet: the desktop has no path to the hosting backend until that is built (docs/hosting-plan.md).
+// Shown by HostingBar.jsx, in the preview panel.
 
 export const HOST_STATES = ['not_deployed', 'queued', 'building', 'starting', 'running', 'updating', 'stopped', 'failed'];
 

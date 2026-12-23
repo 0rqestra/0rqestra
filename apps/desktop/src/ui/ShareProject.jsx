@@ -60,15 +60,15 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose, onF
   const changeRole = (m, role) => run(async () => {
     const who = displayName(m.name);
     if (role === 'owner') {
-      if (!await askConfirm(`Make ${who} the owner of this project?\n\nYou become an editor.`, { confirm: 'Make owner' })) return;
-      onView(await api.transferOwnership(linked.team.id, m.userId));
+      if (!await askConfirm(`Offer this project to ${who}?\n\nNothing changes until ${who} accepts. Then they own it and you become an editor, who can no longer delete it.`, { confirm: 'Send offer' })) return;
+      onView(await api.offerOwnership(linked.team.id, m.userId));
     } else if (role === 'remove') {
       if (!await askConfirm(`Remove ${who} from this project?\n\nThey lose access to it. Their own copy stays on their computer.`, { confirm: 'Remove', danger: true })) return;
       onView(await api.removeMember(linked.team.id, m.userId));
     } else {
       onView(await api.setMemberRole(linked.team.id, m.userId, role));
     }
-    setMessage({ tone: 'ok', text: role === 'viewer' ? `${who} can now view, not change.` : role === 'member' ? `${who} can now edit.` : role === 'owner' ? `${who} is now the owner.` : `${who} no longer has access.` });
+    setMessage({ tone: 'ok', text: role === 'viewer' ? `${who} can now view, not change.` : role === 'member' ? `${who} can now edit.` : role === 'owner' ? `${who} has been asked to take over the project. You own it until they accept.` : `${who} no longer has access.` });
   });
 
   return <div className="share-dialog" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }}>
@@ -85,7 +85,7 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose, onF
             ? <select className="share-role" aria-label={`Access for ${displayName(m.name)}`} value={m.role} disabled={pending} onChange={(e) => changeRole(m, e.target.value)}>
               <option value="member">Editor</option>
               <option value="viewer">Viewer</option>
-              <option value="owner">Make owner…</option>
+              {m.role === 'member' && <option value="owner">Make owner…</option>}
               <option value="remove">Remove access…</option>
             </select>
             : <small>{ROLE_LABEL[m.role] || m.role}</small>}{!m.isYou && <Status view={view} userId={m.userId}/>}</li>)}

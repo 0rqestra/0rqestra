@@ -4,7 +4,7 @@ import { askConfirm } from './Confirm.jsx';
 
 // A project that Orqestra hosts (main/hosting): one row under the preview's header with its state, its address and the controls
 // that make sense right now. The window only asks; the hosting worker does the work and reports back. Hidden when nobody is signed in
-// or the app has no hosting (the web app, Dev). Local / Remote switches the row off when the project is shown from this computer.
+// or the app has no hosting (the web app). Local / Remote switches the row off when the project is shown from this computer.
 
 const message = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const LINK_TIMES = [[60, '1 hour'], [1440, '24 hours'], [10080, '7 days']];

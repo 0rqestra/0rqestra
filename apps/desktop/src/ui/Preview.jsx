@@ -191,7 +191,7 @@ function DesktopRunning({ product, Icon }) {
     <pre className="app-log" aria-label="App log">{(status.log || []).slice(-60).join('\n') || 'No output yet.'}</pre></div>;
 }
 
-export function ProductPreview({ product, host, version, nameOf, Icon, onTree, onClose, onOpenFolder, onFix, onClearProblems, onEdit, busy, onStartApp, onStopApp, onOpenFiles }) {
+export function ProductPreview({ product, host, version, nameOf, Icon, onTree, onClose, onOpenFolder, onFix, onClearProblems, onEdit, busy, onStartApp, onStopApp, onOpenFiles, canHost = true, notify }) {
   const [showLog, setShowLog] = useState(false);
   const [device, setDevice] = useState('desktop');
   const [landscape, setLandscape] = useState(false);
@@ -294,7 +294,7 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
         <button className="icon-button" title="Close preview" aria-label="Close preview" onClick={onClose}><Icon name="close" size={16} /></button>
       </div>
     </div>
-    {product.projectId && <HostingBar projectId={product.shared ? `${product.shared.sharedProjectId}-${product.shared.key}` : product.projectId} shared={product.shared ? { sharedProjectId: product.shared.sharedProjectId, key: product.shared.key } : null} Icon={Icon} onOpenFiles={onOpenFiles} />}
+    {product.projectId && <HostingBar projectId={product.shared ? `${product.shared.sharedProjectId}-${product.shared.key}` : product.projectId} shared={product.shared ? { sharedProjectId: product.shared.sharedProjectId, key: product.shared.key } : null} Icon={Icon} notify={notify} canEdit={canHost} onOpenFiles={onOpenFiles} />}
     {isApp && appState === 'running' && inContainer(kind) && <div className="preview-address" aria-label="Address"><span className="status-dot status-dot-live" /><code>localhost:{product.app.status.port ?? ''}</code>{product.appKindReason && <span>{product.appKindReason}</span>}</div>}
     <div className={`preview-stage ${stageClass}`}>
       {product.shared?.remoteOnly ? <div className="preview-empty"><Icon name="globe" size={22} /><strong>A shared app</strong><p>Its files are not on this computer. Open it from the hosting row above: it runs on Orqestra’s servers, the same one for everyone in the project.</p></div>
