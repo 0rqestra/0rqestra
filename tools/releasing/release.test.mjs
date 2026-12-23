@@ -286,6 +286,18 @@ describe("where installed apps download updates from", () => {
     expect(config.feedUrl).toBe(env("RELEASES_PAGES_URL"));
   });
 
+  // Every installed app trusts only the downloadBase it was built with (apps/desktop/src/main/update/manifest.ts).
+  // A change strands all of them: they refuse the new latest.json and must be reinstalled by hand, as 0.2.24 and
+  // older were when the files moved to the releases repository. See docs/release.md before changing this.
+  it("stays where the installed apps expect it", () => {
+    expect(config.downloadBase).toBe("https://github.com/SEASTICK/0rqestra-realeases/releases/download");
+    expect(config.feedUrl).toBe("https://seastick.github.io/0rqestra-realeases");
+  });
+
+  it("publishes the download page next to latest.json, where an app that cannot update itself sends people", () => {
+    expect(workflow).toContain('cp latest.json downloads.html "$destination/"');
+  });
+
   it("is where every release step publishes, with the releases token", () => {
     const steps = workflow.split(/\n {6}- /).filter((step) => step.includes("softprops/action-gh-release"));
     expect(steps).toHaveLength(3);

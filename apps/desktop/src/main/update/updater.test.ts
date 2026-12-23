@@ -73,7 +73,7 @@ function setup(options: Options = {}) {
         return state.choice;
       },
       info: (message) => void log.push(`info ${message}`),
-      error: (message) => void log.push(`error ${message}`),
+      error: (message, _detail, manual) => void log.push(manual ? `error ${message} [download page]` : `error ${message}`),
     },
   };
   return { updater: new Updater(deps), log, state };
@@ -291,13 +291,41 @@ describe("Updater: snooze expiry, newer releases, progress, and the install gate
 });
 
 describe("Updater and the download address", () => {
-  it("refuses a manifest whose file is not among the release downloads", async () => {
-    const { updater, log } = setup();
-    const deps = (updater as unknown as { deps: UpdaterDeps }).deps;
-    deps.fetchText = async () =>
-      JSON.stringify({ version: "0.2.0", platforms: { "windows-x86_64": { url: `${FEED}/App.exe`, signature: "c2ln" } } });
+  const withManifest = (raw: string) => {
+    const result = setup();
+    (result.updater as unknown as { deps: UpdaterDeps }).deps.fetchText = async () => raw;
+    return result;
+  };
+  const moved = JSON.stringify({ version: "0.2.0", platforms: { "windows-x86_64": { url: `${FEED}/App.exe`, signature: "c2ln" } } });
+
+  // An app only trusts the address it was built with. When the release downloads move, checking again
+  // cannot help: the person is sent to the download page, not told to check a connection that works.
+  it("refuses a manifest whose file is not among the release downloads, and offers the download page", async () => {
+    const { updater, log } = withManifest(moved);
+    await updater.check(false);
+    expect(log).toEqual([`error ${text.manual} [download page]`]);
+    expect(text.manual).not.toMatch(/internet connection/);
+    expect(updater.diagnostics).toMatchObject({ result: "error", manual: true, detail: expect.stringMatching(/outside the release downloads/) });
+    expect(updater.status).toBe("error");
+  });
+
+  it("records it without showing anything when the check is the app's own", async () => {
+    const { updater, log } = withManifest(moved);
+    await updater.check(true);
+    expect(log).toEqual([]);
+    expect(updater.diagnostics).toMatchObject({ result: "error", manual: true });
+  });
+
+  it("treats a page that is not JSON as a network problem (a Wi-Fi login page, a proxy)", async () => {
+    const { updater, log } = withManifest("<html>Sign in to continue</html>");
     await updater.check(false);
     expect(log).toEqual([`error ${text.networkCheck}`]);
-    expect(updater.diagnostics?.detail).toMatch(/outside the release downloads/);
+    expect(updater.diagnostics?.manual).toBeUndefined();
+  });
+
+  it("offers the download page for a release this version cannot read", async () => {
+    const { updater, log } = withManifest(JSON.stringify({ version: "2", platforms: {} }));
+    await updater.check(false);
+    expect(log).toEqual([`error ${text.manual} [download page]`]);
   });
 });

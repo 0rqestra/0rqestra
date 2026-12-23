@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isUnderBase, parseManifest, parseUpdateConfig, platformKey } from "./manifest.js";
+import { downloadPageUrl, isUnderBase, ManifestError, parseManifest, parseUpdateConfig, platformKey } from "./manifest.js";
 
 const FEED = "https://updates.example/app";
 const entry = (url: string) => ({ url, signature: "c2ln" });
@@ -91,5 +91,31 @@ describe("latest.json", () => {
 
   it("rejects a manifest that points outside the update site", () => {
     expect(() => parseManifest(manifest({ "windows-x86_64": entry("https://evil.example/a.exe") }), FEED)).toThrow(/outside the release downloads/);
+  });
+
+  // The updater tells the person to check the connection only for "unreadable"; the others need a new version by hand.
+  it("says why a manifest cannot be used", () => {
+    const reason = (raw: string, base = FEED) => {
+      try {
+        parseManifest(raw, base);
+      } catch (error) {
+        return error instanceof ManifestError ? error.reason : "other";
+      }
+      return "parsed";
+    };
+    expect(reason("<html>Sign in to the Wi-Fi</html>")).toBe("unreadable");
+    expect(reason("[]")).toBe("invalid");
+    expect(reason(manifest({}, "1.2"))).toBe("invalid");
+    expect(reason(manifest({ "windows-x86_64": { url: `${FEED}/a.exe` } }))).toBe("invalid");
+    // The release downloads moved: an app built with the old address refuses the new one.
+    expect(reason(manifest({ "windows-x86_64": entry("https://github.com/o/new-releases/releases/download/v2/a.exe") }), "https://github.com/o/app/releases/download")).toBe("untrusted");
+  });
+});
+
+describe("download page", () => {
+  it("is published next to each channel's latest.json", () => {
+    for (const feedUrl of ["https://updates.example/app", "https://updates.example/app/test", "https://updates.example/app/commercial"]) {
+      expect(downloadPageUrl({ channel: "stable", feedUrl, downloadBase: FEED, publicKey: "k" })).toBe(`${feedUrl}/downloads.html`);
+    }
   });
 });

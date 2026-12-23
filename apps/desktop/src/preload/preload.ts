@@ -80,6 +80,8 @@ contextBridge.exposeInMainWorld("orqestra", {
     check: () => ipcRenderer.invoke("update:check"),
     setAutomatic: (on: boolean) => ipcRenderer.invoke("update:set-automatic", on === true),
     respond: (choice: string) => ipcRenderer.invoke("update:respond", choice === "restart" ? "restart" : "later"),
+    // Opens this app's own download page in the browser (when it cannot install the newest version by itself).
+    openDownloadPage: () => ipcRenderer.invoke("update:open-download-page"),
   },
   // The chat (main/chat-ipc.ts). The page can ask which tools are ready, send one message with its
   // history, and stop a reply. It never chooses a program, a path, or an argument.

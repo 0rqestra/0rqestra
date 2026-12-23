@@ -21,7 +21,8 @@ export interface UpdateConfig {
   channel: "stable" | "test" | "commercial";
   // Where latest.json is read from.
   feedUrl: string;
-  // Update files must be below this address (the repository's release downloads).
+  // Update files must be below this address (the repository's release downloads). It is built into each app and
+  // cannot be changed afterwards: an app only ever trusts the address it was built with (docs/release.md).
   downloadBase: string;
   publicKey: string;
 }
@@ -45,6 +46,9 @@ export function parseUpdateConfig(raw: string): UpdateConfig | null {
   if ((channel === "commercial") !== /\/commercial$/.test(trim(feedUrl))) return null;
   return { channel, feedUrl: trim(feedUrl), downloadBase: trim(downloadBase), publicKey: publicKey.trim() };
 }
+
+// The first-time download page that the release workflow publishes next to each channel's latest.json.
+export const downloadPageUrl = (config: UpdateConfig): string => `${config.feedUrl}/downloads.html`;
 
 export function platformKey(platform: string, arch: string): PlatformKey | null {
   if (platform === "win32" && arch === "x64") return "windows-x86_64";
@@ -76,26 +80,42 @@ function decodeURIComponentSafe(text: string): string {
   }
 }
 
+// Why latest.json could not be used. "unreadable" is a page that is not JSON at all, which is what a login page on
+// public Wi-Fi or a proxy's error page gives: a network problem. "invalid" and "untrusted" mean that this version
+// cannot use what was published, for example after the release downloads moved to an address it was not built to
+// trust. Trying again does not help then: a newer version has to be installed by hand.
+export class ManifestError extends Error {
+  constructor(
+    readonly reason: "unreadable" | "invalid" | "untrusted",
+    message: string,
+  ) {
+    super(message);
+    this.name = "ManifestError";
+  }
+}
+
 export function parseManifest(raw: string, downloadBase: string): UpdateManifest {
   let value: unknown;
   try {
     value = JSON.parse(raw);
   } catch {
-    throw new Error("latest.json is not valid JSON");
+    throw new ManifestError("unreadable", "latest.json is not valid JSON");
   }
-  if (typeof value !== "object" || value === null) throw new Error("latest.json is not an object");
+  if (typeof value !== "object" || value === null) throw new ManifestError("invalid", "latest.json is not an object");
   const { version, notes, pub_date: pubDate, platforms } = value as Record<string, unknown>;
-  if (typeof version !== "string" || !parseVersion(version)) throw new Error("latest.json has no valid version");
-  if (typeof platforms !== "object" || platforms === null) throw new Error("latest.json has no platforms");
+  if (typeof version !== "string" || !parseVersion(version)) throw new ManifestError("invalid", "latest.json has no valid version");
+  if (typeof platforms !== "object" || platforms === null) throw new ManifestError("invalid", "latest.json has no platforms");
 
   const entries: Record<string, PlatformEntry> = {};
   for (const [key, entry] of Object.entries(platforms as Record<string, unknown>)) {
-    if (typeof entry !== "object" || entry === null) throw new Error(`latest.json platform ${key} is invalid`);
+    if (typeof entry !== "object" || entry === null) throw new ManifestError("invalid", `latest.json platform ${key} is invalid`);
     const { url, signature } = entry as Record<string, unknown>;
     if (typeof url !== "string" || typeof signature !== "string" || signature === "") {
-      throw new Error(`latest.json platform ${key} is invalid`);
+      throw new ManifestError("invalid", `latest.json platform ${key} is invalid`);
     }
-    if (!isUnderBase(url, downloadBase)) throw new Error(`latest.json platform ${key} points outside the release downloads`);
+    if (!isUnderBase(url, downloadBase)) {
+      throw new ManifestError("untrusted", `latest.json platform ${key} points outside the release downloads`);
+    }
     entries[key] = { url, signature };
   }
   return {
