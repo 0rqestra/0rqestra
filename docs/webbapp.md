@@ -28,6 +28,20 @@ sin egen server under `/supabase/`, och servern skickar vidare till det enda Sup
 Servern lägger inte till några egna nycklar och sparar ingenting. Den skickar bara vidare de rubriker som ett anrop till
 Supabase behöver.
 
+## Chattutkast från startsidan (19 december 2026)
+
+Förberedd rättning, inte driftsatt: `domain.sh` omdirigerar huvuddomänen till `app.<domän>/start/` innan besökaren
+skriver. Startsidan och `/app/` har då samma origin. `COOP: same-origin` behålls; mellan två origins tömmer Chromium
+annars `window.name`. Bara en exakt lista med startsidans publika filer undantas från betans Basic Auth. Appen och
+admin behåller sina skydd. Utkastet går enbart via `window.name` till appens egen `sessionStorage` i samma flik och
+tas en gång när meddelanderutan visas. Det skickas aldrig automatiskt och hamnar inte i URL, cookie eller serveranrop.
+
+Lokalt verifierat: Chromium med två origins och syntetiskt utkast reproducerar felet och klarar den nya topologin,
+inklusive en simulerad extern inloggningsövergång. Det är ingen verifiering av riktig Google-inloggning eller drift.
+Kör `npm ci --prefix tools/e2e`, ange `CHROME_PATH` vid behov och kör `node apps/web/tests/start-draft.browser.mjs`.
+CI kör dessutom server-/utkaststester. Rättningen kräver både den nya webbutgåvan och uppdaterad domänkonfiguration;
+vanlig bundle-deploy uppdaterar inte `domain.sh` på servern. Ägarens separata driftgodkännande krävs för båda stegen.
+
 ## Köra lokalt
 
 ```bash

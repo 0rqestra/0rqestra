@@ -125,3 +125,43 @@ exports.accessText = async (win) => {
   await win.keyboard.press("Escape");
   return t;
 };
+
+// Areas and Share. Each instance gets its own writable folder under <HOME>/projects/own-work (listed by the app's
+// own FolderChoices under ~/projects), granted with write permission and made primary so Share reads and brings files
+// there instead of the Cloud mirror that workspace() returns.
+exports.localProjectId = (inst) => {
+  const links = readJson(path.join(DIR, "ud", inst, "teams", "links.json"))?.links ?? [];
+  const link = links.find((l) => l.sharedProjectId === exports.project()?.sharedProjectId && l.localProjectId);
+  return link ? link.localProjectId : null;
+};
+exports.ownFolder = (inst) => (exports.localProjectId(inst) ? path.join(DIR, `home-${inst}`, "projects", "own-work") : null);
+exports.grantOwnFolder = async (win, inst) => {
+  const localId = exports.localProjectId(inst);
+  const folder = exports.ownFolder(inst);
+  if (!localId || !folder) return null;
+  fs.mkdirSync(folder, { recursive: true });
+  await win.evaluate(async ({ id, target }) => {
+    /* global window */
+    const list = await window.orqestra.folders.list();
+    const choice = list.find((c) => c.path === target);
+    if (!choice) throw new Error(`own folder not listed by FolderChoices: ${target}`);
+    await window.orqestra.access.addFolder(id, choice.id, true);
+    const wv = await window.orqestra.workspace.view(id);
+    const loc = (wv?.locations || []).find((l) => l.path === target);
+    if (loc && !loc.primary) await window.orqestra.workspace.setPrimary(id, loc.id);
+    await window.orqestra.teams.status(true);
+  }, { id: localId, target: folder });
+  return folder;
+};
+// Opens the project and its Team Bridge (the box beside the Manager); the Areas section is in the panel.
+exports.openBridge = async (win, name) => {
+  await exports.dismissFirstRun(win);
+  for (let i = 0; i < 2; i++) await win.keyboard.press("Escape");
+  await exports.openProject(win, name);
+  if (!(await win.locator("aside.team-bridge-panel").count())) {
+    await win.locator(".team-bridge-node").first().click({ timeout: 120000 });
+  }
+  await win.locator("aside.team-bridge-panel").waitFor({ timeout: 30000 });
+};
+// One area's row in the Areas list, by part of its name (the folders give the names: "map", "docs").
+exports.areaRow = (win, part) => win.locator("section[aria-label=Areas] li.area-row").filter({ has: win.locator(".area-name", { hasText: new RegExp(part, "i") }) }).first();

@@ -151,6 +151,10 @@ export const DEFAULT_LIMITS: Limits = { maxCalls: 25, maxAttempts: 3, maxParalle
 // A panel task: more rounds, and room for every reviewer's request in each of them.
 export const PANEL_ROUNDS = 4;
 
+export type TeamWebSearch = (query: string, ask: { taskId: string; agentName: string; why: string }) => Promise<{ ok: true; text: string } | { ok: false; message: string }>;
+// Web searches one task may make: each sends words outside this computer and costs Orqestra AI credits.
+export const WEB_SEARCHES_PER_TASK = 3;
+
 export interface RunOptions {
   plan: Plan;
   agents: TeamAgent[];
@@ -185,6 +189,9 @@ export interface RunOptions {
   loadSkill?: (id: string) => { name: string; instructions: string } | null;
   // Computer access (main/access): reading granted folders and running approved checks, per agent.
   computer?: ComputerGate;
+  // Web search for agents (a need of kind "web"): Orqestra searches and hands back the sources. The service decides
+  // whether the person allowed it for this project; without it agents are not told they can search.
+  webSearch?: TeamWebSearch;
   virtualResources?: VirtualResources;
   indexSources?: (agent: TeamAgent, metadataOnly?: boolean) => IndexSource[];
   // Checkpoints (checkpoint.ts): saved after each step and before an agent switch, on this computer.
@@ -324,6 +331,8 @@ export function needsOf(task: PlanTask): TaskNeeds {
 
 class Stopped extends Error {}
 // answerNeeds: the task waits for the person's answer (phase 6), not for the Manager.
+// Provider errors or crashes of one AI tool in a run after which its tasks go to other AIs first (noteToolFailure).
+const UNRELIABLE_AFTER = 2;
 const USER_INPUT = "orqestra:user-input";
 // Solo mode: rounds of the one review of the whole job before its tasks fail.
 export const MAX_FINAL_ROUNDS = 2;
@@ -389,6 +398,11 @@ export class TeamRun {
   private readonly load = new Map<string, number>();
   private readonly used = new Map<string, number>();
   private readonly out = new Set<string>();
+  // Provider errors and crashes per AI tool in this run (a connection's models are counted per model in brokenModels).
+  // An AI that failed twice is tried last for the rest of the run, so one broken AI does not keep failing every task.
+  private readonly toolFailures = new Map<string, number>();
+  // Web searches made per task (WEB_SEARCHES_PER_TASK).
+  private readonly webSearches = new Map<string, number>();
   private readonly toolNow = new Map<string, ToolId>();
   // Phase 5: why each blocked task waits (its reason's kind), so a change in the team re-opens exactly the tasks it can
   // help; the decision points raised in this run (saved with its checkpoint); tasks inside runTask now, and counters.
@@ -761,7 +775,18 @@ The user answered: ${q.answer}`);
     const back = this.o.plan.tasks.filter((t) => (this.asksOf.get(t.id) ?? []).includes(key) && this.status.get(t.id) === "blocked" && this.reasonOf.get(t.id) === "user_input");
     if (!this.active_) return back.map((t) => t.id);
     for (const t of back) this.set(t, "waiting", null, 0, "The user answered: trying again.");
-    for (const t of this.o.plan.tasks) if (this.status.get(t.id) === "blocked" && this.cause.get(t.id) === "dependency" && t.dependsOn.some((d) => back.some((b) => b.id === d))) this.set(t, "waiting", null, 0);
+    // Every task that waited for them, directly or through others, waits again (not only the next one): the chain goes
+    // on by itself, without a Retry.
+    const reopened = new Set(back.map((t) => t.id));
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const t of this.o.plan.tasks) {
+        if (reopened.has(t.id) || this.status.get(t.id) !== "blocked" || this.cause.get(t.id) !== "dependency" || !t.dependsOn.some((d) => reopened.has(d))) continue;
+        reopened.add(t.id);
+        this.set(t, "waiting", null, 0);
+        grew = true;
+      }
+    }
     const w = this.wakeUp; this.wakeUp = null; w?.();
     return back.map((t) => t.id);
   }
@@ -1084,7 +1109,7 @@ The user answered: ${q.answer}`);
       };
       let problem = "";
       if (!worker) {
-        const qualifiedAgents = qualified(withoutManager(this.o.agents), needsOf(task));
+        const qualifiedAgents = qualified(this.members(), needsOf(task));
         const reasons = qualifiedAgents.map(a => {
           const limit = sharedLimits.limit(a.tool, a.model);
           const why = this.o.plan.codexOnly && a.tool !== "codex" ? "Codex only" :
@@ -1106,7 +1131,7 @@ The user answered: ${q.answer}`);
           for (const alt of review.options.get(r.id) ?? []) if (alt.id !== r.id) describe("Alternate " + label, alt);
         }
         if (!review.reviewers.length && !task.review?.length) routes.push("No independent reviewer · work will be unverified");
-        if (review.missing.length && (task.review?.length || withoutManager(this.o.agents).some(a => a.id !== worker.id && capabilitiesOf(a).includes("review")))) problem = task.title + " needs an independent agent for " + review.missing.join(", ");
+        if (review.missing.length && (task.review?.length || this.members().some(a => a.id !== worker.id && capabilitiesOf(a).includes("review")))) problem = task.title + " needs an independent agent for " + review.missing.join(", ");
       }
       return { id: task.id, assigned: worker?.name, routes, problem };
     });
@@ -1138,6 +1163,11 @@ The user answered: ${q.answer}`);
     return Boolean(current && permissionsOf(current).includes("read"));
   }
 
+  // Everyone in the tree now (the person may add or remove agents during a run), allowed or not.
+  private members(): TeamAgent[] {
+    return withoutManager(this.o.agentsNow?.() ?? this.o.agents);
+  }
+
   private team(): TeamAgent[] {
     return withoutManager(this.o.agentsNow?.() ?? this.o.agents).filter(a => this.allowed(a.tool, a.model));
   }
@@ -1159,7 +1189,24 @@ The user answered: ${q.answer}`);
     const ordered = named ? [named, ...list.filter((a) => a !== named)] : list;
     const balanced = balanceWorkers(ordered, this.o.usageLeft?.() ?? {});
     if (balanced.note) this.notices.push(`Task ${task.id}: ${balanced.note}`);
-    return balanced.workers;
+    return [...balanced.workers.filter((a) => !this.unreliable(a.tool)), ...balanced.workers.filter((a) => this.unreliable(a.tool))];
+  }
+
+  private unreliable(tool: string): boolean {
+    return !isConnectionId(tool) && (this.toolFailures.get(tool) ?? 0) >= UNRELIABLE_AFTER;
+  }
+
+  // A provider error or crash of an AI tool (not a sign-in, usage limit or "too many at once"): counted, and after the
+  // second one in the run the AI is tried last, and taken out of the AI pool while others are left in it.
+  private noteToolFailure(error: unknown, worker: TeamAgent): void {
+    if (!(error instanceof ProviderFailure) || isConnectionId(worker.tool) || !["provider_error", "crashed"].includes(error.reason) || CONCURRENCY_ERROR.test(error.message)) return;
+    const count = (this.toolFailures.get(worker.tool) ?? 0) + 1;
+    this.toolFailures.set(worker.tool, count);
+    if (count !== UNRELIABLE_AFTER) return;
+    const pooled = this.pooled(worker);
+    if (pooled) this.out.add(worker.tool);
+    if (pooled && !this.poolLeft()) this.out.delete(worker.tool);
+    this.notices.push(`${toolLabel(worker)} failed ${count} times in this run, so Orqestra gives its tasks to the other AIs first.`);
   }
 
   // Assignment, checked when a task may start (also after it waited in the queue): a free qualified agent; or the
@@ -1413,7 +1460,7 @@ The user answered: ${q.answer}`);
       try {
         if (attempt > 1) this.ledger.retries += 1;
         // Phase 6: only what this mission needs beyond its handoff (nothing for a plain mission; see missionHeader).
-        const extra = [missionHeader(missionOf(plan, task, this.o.runId ?? "run"), resolved.earlier.length > 0 || resolved.provided.length > 0), followUpFormat(task, plan, this.team()), shareFormat(plan, task), this.checksHint()].filter(Boolean).join("\n");
+        const extra = [missionHeader(missionOf(plan, task, this.o.runId ?? "run"), resolved.earlier.length > 0 || resolved.provided.length > 0), followUpFormat(task, plan, this.team()), shareFormat(plan, task), this.checksHint(), this.webHint()].filter(Boolean).join("\n");
         const workSkills = this.skills(task, worker, "work");
         const sent = problems.length || resumeNote ? current : [];
         const workerContext = this.indexHandoff(worker, resolved, workSkills);
@@ -1431,6 +1478,7 @@ The user answered: ${q.answer}`);
         text = await this.ask(worker, { stable: workParts.stable, text: indexed ? `${full}\n\n${indexed}` : full }, { taskId: task.id, kind: "worker", attempt, model: task.model, sections: workSections(fixed + full.length + (indexed ? indexed.length + 2 : 0), plan, task, workerContext, { skills: workSkills, problems, current: sent, open: openContext, resume: resumeNote, extra }) });
       } catch (error) {
         if (error instanceof Stopped) throw error;
+        this.noteToolFailure(error, worker);
         // Phase 7: the provider refused the request for having too many at once. One fewer at once with that provider
         // for the rest of the run, and the same attempt again (twice at most per task); not a failed attempt.
         if (error instanceof ProviderFailure && error.reason === "provider_error" && CONCURRENCY_ERROR.test(error.message) && concurrencyRetries < 2) {
@@ -2502,6 +2550,10 @@ The user answered: ${q.answer}`);
         this.giveIndexResult(task, worker, need, resolved);
         continue;
       }
+      if (need.kind === "web") {
+        resolved.provided.push(await this.webNeed(task, worker, need));
+        continue;
+      }
       if (need.kind === "computer" || need.kind === "check" || need.kind === "search") {
         if (need.kind !== "check") resolved.externalEvidence = true;
         resolved.provided.push(await this.computerNeed(task, worker, need));
@@ -2655,6 +2707,25 @@ The user answered: ${q.answer}`);
     return { state, suites: [{ kind: "node", root: "", files, state, ...counts, output: r.output, note: r.note }], note: `the project: ${r.note} (run on this computer)` };
   }
 
+  // What a worker is told about web search (only when the person allowed it for the project).
+  private webHint(): string {
+    if (!this.o.webSearch) return "";
+    return `You may search the web for current or specific facts (versions, documentation, prices, news) when the task needs them, at most ${WEB_SEARCHES_PER_TASK} times: <orqestra-need>[{"kind": "web", "ref": "what to find, with exact names", "why": "..."}]</orqestra-need>. Cite the sources you use; never invent facts the search did not give.`;
+  }
+
+  // A web search an agent asked for: Orqestra searches (the service checks the person's approval), at most a few per task.
+  private async webNeed(task: PlanTask, agent: TeamAgent, need: ContextNeed): Promise<string> {
+    if (!this.o.webSearch) return "Not given: web search is not allowed in this project. Work from what you have and list what you could not check as unresolved.";
+    const used = this.webSearches.get(task.id) ?? 0;
+    if (used >= WEB_SEARCHES_PER_TASK) return `Not given: this task has used its ${WEB_SEARCHES_PER_TASK} web searches. Work from what you found.`;
+    this.webSearches.set(task.id, used + 1);
+    const r = await this.o.webSearch(need.ref, { taskId: task.id, agentName: agent.name, why: need.why }).catch((e: unknown) => ({ ok: false as const, message: e instanceof Error ? e.message : String(e) }));
+    if (this.stopped) throw new Stopped();
+    if (r.ok) return `You searched the web for ${need.ref}${need.why ? ` (${need.why})` : ""}:\n${r.text}`;
+    this.notices.push(`Task ${task.id}: web search not made (${r.message.replace(/[.\s]+$/, "")})`);
+    return `Not given: ${r.message}`;
+  }
+
   // What a worker is told about the checks it may ask for (only when they can run).
   private checksHint(): string {
     if (!this.o.checks) return "";
@@ -2725,7 +2796,9 @@ The user answered: ${q.answer}`);
     const waiting = plan.tasks.filter((t) => this.soloPending.has(t.id) && this.status.get(t.id) === "reviewing");
     if (!waiting.length) return false;
     const last = waiting[waiting.length - 1]!;
-    const builder = this.o.agents.find((a) => a.id === this.soloAgent) ?? this.o.agents.find((a) => a.id === this.holderOf.get(last.id)) ?? this.o.agents[0]!;
+    // The agents in the tree now: one removed during the run is never asked to fix the whole job.
+    const now = this.team();
+    const builder = now.find((a) => a.id === this.soloAgent) ?? now.find((a) => a.id === this.holderOf.get(last.id)) ?? now.find((a) => a.role === last.role) ?? now[0] ?? this.o.agents[0]!;
     const paths = [...new Set(waiting.flatMap((t) => this.outputs.get(t.id)?.files ?? []))];
     const files = readFiles(workspace, paths, Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
     const whole: PlanTask = { id: "whole-job", title: "The whole job", role: last.role, goal: plan.goal, dependsOn: [], deliverables: files.map((f) => f.path),
@@ -3405,11 +3478,14 @@ The user answered: ${q.answer}`);
             const job = this.runTask(t, pick).catch((error: unknown) => {
               if (error instanceof Stopped) this.set(t, "stopped", null, 0);
               else {
-                failure = (error as Error).message;
-                const limit = /limit of \d+ agent requests|cost budget .* is used up/.test(failure);
-                this.set(t, "failed", null, 0, failure, limit
-                  ? { kind: "limit", title: /cost budget/.test(failure) ? "The work reached its cost budget before this task passed." : "The run reached its limit of agent requests before this task passed.", detail: failure }
-                  : { kind: "unknown", title: "The task stopped with an error the app did not expect.", detail: failure });
+                const message = (error as Error).message;
+                const limit = /limit of \d+ agent requests|cost budget .* is used up/.test(message);
+                // Only the run's limits stop the whole run. Any other error fails this task alone: the tasks that do not
+                // depend on it go on (a dependent task waits for it as for any failed task).
+                if (limit) failure = message;
+                this.set(t, "failed", null, 0, message, limit
+                  ? { kind: "limit", title: /cost budget/.test(message) ? "The work reached its cost budget before this task passed." : "The run reached its limit of agent requests before this task passed.", detail: message }
+                  : { kind: "unknown", title: "The task stopped with an error the app did not expect.", detail: message });
               }
             }).finally(() => { running.delete(t.id); this.workingOn.delete(t.id); this.release(t); this.locks.releaseAll(`${t.id}:review`); this.claims.release(t.id); });
             this.claims.claim(t.id, writeSet(t));

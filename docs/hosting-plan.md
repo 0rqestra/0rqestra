@@ -17,7 +17,7 @@ Bygger på `docs/delbar-forhandsvisning.md` (nivåer och grant) och `docs/molnko
 | Realtid för utvecklare | Live Event Server med WebSocket, Caddy framför | `apps/live-server`, `apps/live-server/deploy/Caddyfile` |
 | Typ- och startkommando | `detectKind` (web, api, mobile-web …), `appSpec` väljer `dev` eller `start`, lokal Docker-körning med portar på loopback | `apps/desktop/src/main/sandbox/app-kind.ts`, `plan.ts`, `sandbox.ts` |
 | Deploymönster | Begränsad SSH-väg, installera-skript, återställning, hälsokontroll | `apps/live-server/deploy`, `apps/web/deploy`, `apps/cloud/deploy` |
-| HTTPS utan egen domän | `*.sslip.io`-namn med Let's Encrypt via Caddy används redan för Live och webben | `docs/live-server-handover.md`, `docs/driftsattning.md` |
+| HTTPS utan egen domän | `*.sslip.io`-namn med Let's Encrypt via Caddy används redan för Live och webben | `0rqestra-ops/docs/live-server-handover.md`, `0rqestra-ops/docs/driftsattning.md` |
 
 ## 2. Vad som saknas
 
@@ -31,7 +31,7 @@ Bygger på `docs/delbar-forhandsvisning.md` (nivåer och grant) och `docs/molnko
 ## 3. Fynd som ändrar uppdraget
 
 1. **Användarkod ska inte köras på Live-dropleten (201.79.3.175).** Den kör Live-servrar (dev och commercial), webben och begränsade
-   deploynycklar. Beslutet den 15 december (`docs/driftsattning.md`) är att workern kör på en egen droplet, eftersom den kräver root och kör
+   deploynycklar. Beslutet den 15 december (`0rqestra-ops/docs/driftsattning.md`) är att workern kör på en egen droplet, eftersom den kräver root och kör
    kod som modeller skrivit. **Den dropleten finns redan:** `orqestra-worker-1` (FRA1, 2 vCPU, 4 GB, 80 GB, 24 USD i månaden, skapad
    2026-12-17, publik IP 161.35.194.152, status `active`; läst via DigitalOcean API 2026-12-21, bara läsning). Driftloggen (19 dec) säger att den är
    driftsatt och serververifierad. Dev-hosting behöver alltså **ingen ny droplet**. Se avsnitt 8 för jämförelsen och mätvärden.

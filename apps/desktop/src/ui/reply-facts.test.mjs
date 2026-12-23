@@ -54,7 +54,19 @@ describe('a chat reply', () => {
     expect(f.label.text).toBe('Claude Sonnet 5.5 · High');
     expect(f.about).toEqual([{ label: 'Model choice', value: 'You chose this model.' }]);
     expect(f.sections[0].calls[0].facts).toContain('Included in your plan');
-    expect(f.total).toContainEqual({ label: 'Cost', value: 'Included in your plan' });
+    // One call: its row says the cost already, so the totals do not repeat it.
+    expect(f.total).toEqual([]);
+  });
+
+  it('one call: the totals never repeat its row, but a longer response time is still said', () => {
+    const one = (elapsedMs) => chatFacts({ kind: 'assistant', status: 'done', calls: [call({ elapsedMs: 9_200 })], elapsedMs });
+    expect(one(undefined).total).toEqual([]);
+    expect(one(9_200).total).toEqual([]);
+    expect(one(14_000).total).toEqual([{ label: 'Response time', value: '14.0 s' }]);
+    // A reply from before calls were reported: one row with tokens, cost and time, and nothing repeated under it.
+    const old = chatFacts({ kind: 'assistant', status: 'done', provider: 'claude', model: 'claude-sonnet-5-5', elapsedMs: 41_000 });
+    expect(old.sections[0].calls[0].facts).toEqual(['Tokens not reported', 'Included in your plan', '41.0 s']);
+    expect(old.total).toEqual([]);
   });
 
   it('a model with levels and no level sent ran at its default level; a model without levels shows none', () => {
@@ -85,7 +97,8 @@ describe('a chat reply', () => {
   it('an older reply without calls uses what the message says, and never invents a cost', () => {
     const f = chatFacts({ kind: 'assistant', status: 'done', provider: 'conn_x', providerName: 'My API', model: 'mistral-large', usage: { inputTokens: 10, outputTokens: 5 } });
     expect(f.label).toEqual({ text: 'Mistral Large', vendor: 'mistral', multi: false });
-    expect(f.total).toContainEqual({ label: 'Cost', value: 'Not reported' });
+    expect(f.sections[0].calls[0].facts).toEqual(['15 tokens (10 in, 5 out)', 'Cost not reported']);
+    expect(f.total).toEqual([]);
   });
 });
 

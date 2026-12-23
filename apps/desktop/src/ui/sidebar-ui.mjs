@@ -1,5 +1,5 @@
 // Sidebar helpers: the "Usage left" button with its low-usage dot and popup, and the collapsible
-// Projects heading. The rows come from usageRows (live-chat.mjs), the same rows Settings → Alerts & Billing
+// Projects heading. The rows come from usageRows (live-chat.mjs), the same rows Settings → Usage
 // (UsagePanel in Activity.jsx) shows, so both places agree.
 import { usageRows } from './live-chat.mjs';
 
@@ -21,6 +21,17 @@ export function usageUnknownText(provider) {
   if (provider === 'claude') return 'Not known yet. Claude reports it when it answers.';
   if (provider === 'gemini') return 'Not reported yet. Gemini shows it after you sign in with your Google account.';
   return 'Not reported yet';
+}
+
+// When a window starts over, in words: "Resets in 14 min", "Resets in 2 h 14 min", or its day and time when that is a
+// day or more away ("Resets Sat 09:00"). Null when the AI has not said.
+export function resetsIn(resets, now = Date.now(), locale = undefined) {
+  if (!resets || resets <= now) return null;
+  const min = Math.max(1, Math.ceil((resets - now) / 60000));
+  if (min < 60) return `Resets in ${min} min`;
+  if (min < 24 * 60) return `Resets in ${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`;
+  const d = new Date(resets);
+  return `Resets ${d.toLocaleDateString(locale, { weekday: 'short' })} ${d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' })}`;
 }
 
 // One row per connected AI, each window with its level, or the "not known yet" line.
