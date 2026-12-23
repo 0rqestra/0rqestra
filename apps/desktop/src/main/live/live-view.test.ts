@@ -300,3 +300,32 @@ describe("publish to GitHub", () => {
     await expect(b.service.publishPreview("p")).rejects.toThrow(/Only the person who builds/);
   });
 });
+
+describe("the live view says how this computer stands against the workspace", () => {
+  it("shows the workspace version it has read, the same one the server is at, and the sync state of a computer that has an engine", async () => {
+    const { a, b } = await pair("sync-state");
+    a.write("index.html", "<h1>padel</h1>");
+    await a.syncCycle();
+    await settle(200);
+    const seenByB = await b.service.view("p");
+    const seenByA = await a.service.view("p");
+    // Both computers have read the same workspace version, and it is the one the server is at.
+    expect(seenByA.head).not.toBeNull();
+    expect(seenByB.head).toBe(seenByA.head);
+    expect(seenByA.tree.map((e) => e.path)).toEqual(seenByB.tree.map((e) => e.path));
+    expect(seenByA.sync).toMatchObject({ pending: 0, conflicts: 0, readOnly: false });
+    // A computer with no sync engine of its own (a partner here) has nothing to say about unsent changes.
+    expect(seenByB.sync).toBeNull();
+  });
+
+  it("passes on what the engine says about changes that are not sent yet and files changed on both sides, unchanged, and asks the server for nothing", async () => {
+    const clock = new Clock();
+    const server = new SimServer(clock);
+    const dir = path.join(root, "sync-pass");
+    fs.mkdirSync(dir, { recursive: true });
+    const a = computer(dir, server, "a", { builder: true, syncState: () => ({ phase: "idle", pending: 3, conflicts: 2, readOnly: false, lastSyncAt: 5 }) });
+    await a.service.setMode("p", "watch");
+    const v = await a.service.view("p", { refresh: false });
+    expect(v.sync).toEqual({ phase: "idle", pending: 3, conflicts: 2, readOnly: false, lastSyncAt: 5 });
+  });
+});

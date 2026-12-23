@@ -67,6 +67,29 @@ export function hostLine(status) {
   return HOST_LABEL[s];
 }
 
+// Whether the running version is built from the files the members see now, and what a deploy would leave out. `status.workspaceVersion` is the workspace version
+// the running version was built from (the worker says it); `live` is this computer's live view of the project (head: the workspace version it has read; sync:
+// changes made here that are not in the workspace yet, and files changed on both sides). A deploy reads the workspace, never this computer's folder.
+// Returns lines {level: 'ok' | 'info' | 'warn', text}; none when there is nothing to say.
+export function sourceNote(status, live) {
+  if (!live) return [];
+  const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const notes = [];
+  const conflicts = Number.isSafeInteger(live.sync?.conflicts) ? live.sync.conflicts : 0;
+  const pending = Number.isSafeInteger(live.sync?.pending) ? live.sync.pending : 0;
+  if (conflicts > 0) notes.push({ level: 'warn', text: `${count(conflicts, 'file was', 'files were')} changed on both sides and ${conflicts === 1 ? 'is' : 'are'} waiting for a choice. A deploy uses the workspace's version.` });
+  if (pending > 0) notes.push({ level: 'warn', text: `${count(pending, 'change', 'changes')} on this computer ${pending === 1 ? 'is' : 'are'} not in the workspace yet. A deploy will not include ${pending === 1 ? 'it' : 'them'}.` });
+  const built = Number.isSafeInteger(status?.workspaceVersion) && status.workspaceVersion >= 0 ? status.workspaceVersion : null;
+  const head = Number.isSafeInteger(live.head) && live.head >= 0 ? live.head : null;
+  if (built !== null && ['running', 'updating', 'stopped'].includes(status?.state)) {
+    if (head === null) notes.push({ level: 'info', text: `Built from workspace version ${built}.` });
+    else if (head > built) notes.push({ level: 'warn', text: `Built from workspace version ${built}; the files are at ${head} now. Redeploy to update.` });
+    else if (head === built) notes.push({ level: 'ok', text: `Built from the current files (workspace version ${built}).` });
+    else notes.push({ level: 'info', text: `Built from workspace version ${built}; this computer has read up to ${head}.` });
+  }
+  return notes;
+}
+
 // The address to show and copy, only while it works and only when it is a https address we recognise.
 export function hostAddress(status, url) {
   const live = HOST_STATES.includes(status?.state) && (status.state === 'running' || (status.state === 'updating' && status.version != null));
