@@ -327,5 +327,38 @@ describe("the hosting worker's loop", () => {
     expect(failing.last()).toMatchObject({ status: "done" });
     expect(errors.some((e) => e.startsWith("logs "))).toBe(true);
   });
+
+  it("says which workspace version the running version was built from, keeps it through a restart and a rollback, and says nothing for a project not built from a workspace", async () => {
+    let head = 41;
+    const withHead: HostingSource = { pull: (o, p, into, r) => source.pull(o, p, into, r).then(() => `Files from workspace version ${head} (2 files, 1 KB, checked).`) };
+    const stateFile = path.join(tmp, "state.json");
+    const mk = (src: HostingSource, c = controllerFor()) => new HostingService({ controller: c, backend, source: src, worker: "w1", workdir: path.join(tmp, "work"), urlOf: () => "https://x.test/", stateFile });
+    const s1 = mk(withHead);
+    backend.add(OWNER_A, "padel", "deploy");
+    await s1.runOnce();
+    expect(backend.reports.at(-1)!.status).toMatchObject({ version: 1, workspaceVersion: 41 });
+    head = 55;
+    backend.add(OWNER_A, "padel", "deploy");
+    await s1.runOnce();
+    expect(backend.reports.at(-1)!.status).toMatchObject({ version: 2, workspaceVersion: 55 });
+    // Back to version 1: it was built from workspace version 41, not 55.
+    backend.add(OWNER_A, "padel", "rollback");
+    await s1.runOnce();
+    expect(backend.reports.at(-1)!.status).toMatchObject({ version: 1, workspaceVersion: 41 });
+    // A new worker process knows it too.
+    const s2 = mk(withHead, controllerFor());
+    await s2.resume();
+    await (s2 as unknown as { report(k: string, f: boolean): Promise<void> }).report(s2.keyOf(OWNER_A, "padel"), true);
+    expect(backend.reports.at(-1)!.status).toMatchObject({ version: 1, workspaceVersion: 41 });
+    // A project built from its own cloud copy (no workspace) says null, and a line that merely looks like it does not count.
+    backend.add(OWNER_B, "padel", "deploy");
+    await mk(source).runOnce();
+    expect(backend.reports.at(-1)!.status).toMatchObject({ workspaceVersion: null });
+    const odd = mk({ pull: (o, p, into, r) => source.pull(o, p, into, r).then(() => "Notes: Files from workspace version 9 (x)") });
+    backend.add(OWNER_B, "padel", "deploy");
+    await odd.runOnce();
+    expect(backend.reports.at(-1)!.status).toMatchObject({ workspaceVersion: null });
+  });
 });
+
 

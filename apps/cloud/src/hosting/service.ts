@@ -13,6 +13,7 @@ import { HostingController, HostingError, type HostStatus } from "./controller";
 import type { AccessDecision } from "./gateway";
 import { detectHosting } from "./detect";
 import { PROJECT_ID, secretNameOk, type HostLimits } from "./host-box";
+import { workspaceVersionOf, type WorkspaceOpen } from "./workspace-source";
 
 export const ACTIONS = ["deploy", "stop", "start", "restart", "rollback"] as const;
 export type HostingAction = (typeof ACTIONS)[number];
@@ -85,6 +86,17 @@ export class SupabaseHostingBackend implements HostingBackend {
     if (!r || typeof r.ticket !== "string" || typeof r.endpoint !== "string" || typeof r.project !== "string") throw new Error("hosting_workspace_ticket answered nothing usable");
     return { ticket: r.ticket, endpoint: r.endpoint, project: r.project };
   }
+  // Either kind of workspace, for a deploy this worker holds (hosting_workspace_open): a ticket for a workspace server, or the file list of a Cloud workspace with its version.
+  async workspaceOpen(request: string, worker: string): Promise<WorkspaceOpen> {
+    const r = (await this.rpc("hosting_workspace_open", { p_request: request, p_worker: worker })) as Record<string, unknown> | null;
+    if (!r || typeof r.project !== "string") throw new Error("hosting_workspace_open answered nothing usable");
+    if (r.kind === "managed") {
+      if (!Array.isArray(r.files) || typeof r.head !== "number") throw new Error("hosting_workspace_open answered nothing usable");
+      return { kind: "managed", project: r.project, head: r.head, files: r.files as { path: string; sha256: string; size: number }[] };
+    }
+    if (typeof r.ticket !== "string" || typeof r.endpoint !== "string") throw new Error("hosting_workspace_open answered nothing usable");
+    return { kind: "remote", ticket: r.ticket, endpoint: r.endpoint, project: r.project };
+  }
   async finish(request: string, worker: string, status: "done" | "failed", message: string) {
     return (await this.rpc("hosting_finish", { p_request: request, p_worker: worker, p_status: status, p_message: message })) === true;
   }
@@ -156,6 +168,9 @@ export class HostingService {
   private readonly keys = new Map<string, { owner: string; project: string }>();
   private readonly reported = new Map<string, string>();
   // What of each project's logs was last saved, and when, so a log is saved when it changed and a running application's no more often than every ten seconds.
+  // Which workspace version each deployed version of a project was built from (the newest few), so the app can say whether the running version
+  // is built from the files the members see now. Kept in the saved state, because it is what a restarted worker must still be able to say.
+  private readonly built = new Map<string, Map<number, number>>();
   private readonly logged = new Map<string, { build: string; runtime: string; runtimeAt: number }>();
 
   constructor(private readonly o: HostingServiceOptions) {}
@@ -219,6 +234,8 @@ export class HostingService {
           const plan = detectHosting({ packageJson: p.packageJson, files: p.files, manual: req.manual ?? p.manual });
           const s = await c.deploy(key, dir, plan, limitsOf(req.limits));
           if (s.lastError) throw new HostingError(s.lastError);
+          const head = workspaceVersionOf(copied);
+          if (head !== null && s.current) this.remember(key, s.current.version, head);
           return `Version ${s.current?.version ?? "?"} is running.${copied ? ` ${copied}` : ""}`;
         } finally {
           fs.rmSync(dir, { recursive: true, force: true });
@@ -246,9 +263,20 @@ export class HostingService {
   private view(s: HostStatus): { status: Record<string, unknown>; url: string | null } {
     const live = s.current && (s.state === "running" || s.state === "updating");
     return {
-      status: { state: s.state, version: s.current?.version ?? null, versions: s.versions, lastError: s.lastError, log: s.buildLog.slice(-100), kind: s.current?.kind ?? null },
+      status: {
+        state: s.state, version: s.current?.version ?? null, versions: s.versions, lastError: s.lastError, log: s.buildLog.slice(-100), kind: s.current?.kind ?? null,
+        // The workspace version the running version was built from (null: it was not built from a shared workspace, or this is not known).
+        workspaceVersion: s.current ? this.built.get(s.project)?.get(s.current.version) ?? null : null,
+      },
       url: live ? this.o.urlOf(s.project) : null,
     };
+  }
+
+  private remember(key: string, version: number, head: number): void {
+    const m = this.built.get(key) ?? new Map<number, number>();
+    m.set(version, head);
+    for (const old of [...m.keys()].sort((a, b) => a - b).slice(0, -10)) m.delete(old);
+    this.built.set(key, m);
   }
 
   private async report(key: string, force = false): Promise<void> {
@@ -306,7 +334,7 @@ export class HostingService {
 
   private save(): void {
     if (!this.o.stateFile) return;
-    const text = JSON.stringify({ v: 1, keys: [...this.keys].map(([key, w]) => [key, w.owner, w.project]), controller: this.o.controller.snapshot() });
+    const text = JSON.stringify({ v: 1, keys: [...this.keys].map(([key, w]) => [key, w.owner, w.project]), controller: this.o.controller.snapshot(), built: [...this.built].map(([k, m]) => [k, [...m]]) });
     const tmp = `${this.o.stateFile}.tmp`;
     fs.writeFileSync(tmp, text, { mode: 0o600 });
     fs.renameSync(tmp, this.o.stateFile);
@@ -323,6 +351,13 @@ export class HostingService {
             if (Array.isArray(k) && typeof k[0] === "string" && PROJECT_ID.test(k[0]) && typeof k[1] === "string" && UUID.test(k[1]) && typeof k[2] === "string" && PROJECT_ID.test(k[2])) this.keys.set(k[0], { owner: k[1], project: k[2] });
           }
           restored = this.o.controller.restore(data.controller);
+          const built = (data as { built?: unknown }).built;
+          if (Array.isArray(built)) {
+            for (const b of built.slice(0, 1_000)) {
+              if (!Array.isArray(b) || typeof b[0] !== "string" || !PROJECT_ID.test(b[0]) || !Array.isArray(b[1])) continue;
+              for (const pair of b[1].slice(0, 20)) if (Array.isArray(pair) && Number.isSafeInteger(pair[0]) && Number.isSafeInteger(pair[1]) && pair[0] >= 0 && pair[1] >= 0) this.remember(b[0], pair[0], pair[1]);
+            }
+          }
         }
       } catch (e) {
         this.o.onError?.("state file", e);

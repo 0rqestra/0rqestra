@@ -8,6 +8,12 @@
 //      version did not move while they were read, otherwise the copy starts over (three tries)
 //   3. every file is read, checked against its listed SHA-256 and the server's ETag, and written only inside the deploy's own folder
 //
+// A project in 0rqestra Cloud (a "managed" workspace, which is what every workspace on Dev is) has no workspace server: its files are rows in the
+// database with their contents in Storage under their own SHA-256. The database then answers with the file list AND the workspace version they
+// are at, made in one statement (hosting_workspace_open, 20261222140000), and the worker reads each content by its SHA-256, which can only be
+// that exact content or nothing, and checks it again. It is the same list the members' file view is built from, so a deploy and the file view
+// are the same files at the same workspace version, and the version a deploy used is said in its build log.
+//
 // The workspace server never stores credentials, dependencies, caches or the app's own folders (its sync rules), and this refuses them
 // as well, so a deploy never carries a secret or a node_modules folder from someone's disk.
 
@@ -27,9 +33,24 @@ export interface WorkspaceTicket {
   project: string;
 }
 
+// What the database answers when a worker asks to read a project's workspace for a deploy it holds.
+export type WorkspaceOpen =
+  | ({ kind: "remote" } & WorkspaceTicket)
+  | { kind: "managed"; project: string; head: number; files: { path: string; sha256: string; size: number }[] };
+
+// The line a deploy says about its files, and the workspace version read back out of it (the same module makes and reads it, so they cannot drift).
+export const copiedNote = (head: number, files: number, bytes: number): string => `Files from workspace version ${head} (${files} files, ${Math.max(1, Math.round(bytes / 1024))} KB, checked).`;
+export function workspaceVersionOf(note: unknown): number | null {
+  const m = typeof note === "string" ? /^Files from workspace version (\d{1,15}) \(/.exec(note) : null;
+  return m ? Number(m[1]) : null;
+}
+
 export interface WorkspaceSourceOptions {
-  // Asks the database for a ticket for a request this worker holds (hosting_workspace_ticket).
+  // Asks the database for a ticket for a request this worker holds (hosting_workspace_ticket). Not used when `open` is given.
   ticketFor(request: string): Promise<WorkspaceTicket>;
+  // Asks for either kind of workspace (hosting_workspace_open), and reads a stored content of a Cloud workspace by its SHA-256 (null: it is gone).
+  open?(request: string): Promise<WorkspaceOpen>;
+  readBlob?(project: string, sha256: string): Promise<Buffer | null>;
   // What is used for a project that is not shared (the person's own project in the cloud bucket).
   fallback: HostingSource;
   maxBytes?: number;
@@ -73,17 +94,25 @@ export class WorkspaceHostingSource implements HostingSource {
     if (!request?.sharedProject) return this.o.fallback.pull(owner, project, into, request);
     if (!UUID.test(request.sharedProject)) throw new HostingError("This project cannot be hosted.");
     let t: WorkspaceTicket;
+    let managed: Extract<WorkspaceOpen, { kind: "managed" }> | null = null;
     try {
-      t = await this.o.ticketFor(request.id);
+      const opened: WorkspaceOpen = this.o.open ? await this.o.open(request.id) : { kind: "remote", ...(await this.o.ticketFor(request.id)) };
+      if (opened.kind === "managed") {
+        managed = opened;
+        t = { ticket: "", endpoint: "", project: opened.project };
+      } else {
+        t = opened;
+      }
     } catch {
       // The database says why (the person who asked is no longer an editor, the workspace is off); the worker does not repeat it.
       throw new HostingError("The project's files cannot be read for this deploy. Ask again, and check that you can still edit the project.");
     }
-    if (t.project !== request.sharedProject || !/^[0-9a-f]{64}$/.test(t.ticket)) throw new HostingError("The workspace did not give access to this project.");
+    if (t.project !== request.sharedProject || (!managed && !/^[0-9a-f]{64}$/.test(t.ticket))) throw new HostingError("The workspace did not give access to this project.");
+    if (managed) return this.pullManaged(request, managed, into);
     const base = await this.checkedEndpoint(t.endpoint);
     for (let attempt = 1; attempt <= 3; attempt += 1) {
       const snapshot = await this.snapshot(base, t, into);
-      if (snapshot) return `Files from workspace version ${snapshot.head} (${snapshot.files} files, ${Math.max(1, Math.round(snapshot.bytes / 1024))} KB, checked).`;
+      if (snapshot) return copiedNote(snapshot.head, snapshot.files, snapshot.bytes);
     }
     throw new HostingError("The project kept changing while its files were copied. Try again in a moment.");
   }
@@ -157,20 +186,11 @@ export class WorkspaceHostingSource implements HostingSource {
   }
 
   // The whole project as it was at one version, or null if it changed while it was read.
-  private async snapshot(base: URL, t: WorkspaceTicket, into: string): Promise<{ head: number; files: number; bytes: number } | null> {
+  // The files of a list that are to be copied: every entry checked, what a deploy never carries left out, and the size limits applied.
+  private plan(entries: unknown[]): { rel: string; sha256: string; size: number }[] {
     const maxBytes = this.o.maxBytes ?? 500 * 1024 * 1024;
     const maxFiles = this.o.maxFiles ?? 10_000;
     const maxFileBytes = this.o.maxFileBytes ?? 100 * 1024 * 1024;
-    const before = await this.head(base, t.project, t.ticket);
-    const listed = await this.get(base, `/v1/workspaces/${t.project}/files`, t.ticket, 20_000_000);
-    if (listed.status !== 200) throw new HostingError("The workspace could not be read.");
-    let entries: unknown;
-    try {
-      entries = (JSON.parse(listed.body.toString("utf8")) as { files?: unknown }).files;
-    } catch {
-      throw new HostingError("The workspace gave an unreadable file list.");
-    }
-    if (!Array.isArray(entries)) throw new HostingError("The workspace gave an unreadable file list.");
     const wanted: { rel: string; sha256: string; size: number }[] = [];
     const seen = new Set<string>();
     for (const e of entries as Record<string, unknown>[]) {
@@ -191,6 +211,22 @@ export class WorkspaceHostingSource implements HostingSource {
       total += f.size;
     }
     if (total > maxBytes) throw new HostingError(`The project is larger than ${Math.round(maxBytes / 1024 / 1024)} MB, which is too much to host.`);
+    return wanted;
+  }
+
+  private async snapshot(base: URL, t: WorkspaceTicket, into: string): Promise<{ head: number; files: number; bytes: number } | null> {
+    const maxFileBytes = this.o.maxFileBytes ?? 100 * 1024 * 1024;
+    const before = await this.head(base, t.project, t.ticket);
+    const listed = await this.get(base, `/v1/workspaces/${t.project}/files`, t.ticket, 20_000_000);
+    if (listed.status !== 200) throw new HostingError("The workspace could not be read.");
+    let entries: unknown;
+    try {
+      entries = (JSON.parse(listed.body.toString("utf8")) as { files?: unknown }).files;
+    } catch {
+      throw new HostingError("The workspace gave an unreadable file list.");
+    }
+    if (!Array.isArray(entries)) throw new HostingError("The workspace gave an unreadable file list.");
+    const wanted = this.plan(entries as unknown[]);
 
     // A few files at a time. Each is checked against what the list said it was, and against the server's own tag for it.
     const queue = [...wanted];
@@ -220,6 +256,40 @@ export class WorkspaceHostingSource implements HostingSource {
     const after = await this.head(base, t.project, t.ticket);
     if (after !== before) return this.restart(into);
     return { head: after, files: wanted.length, bytes };
+  }
+
+  // A Cloud workspace: the list and its version came from one statement, so the copy is that snapshot whatever happens to the workspace meanwhile.
+  // A content that is gone (a later change replaced it and the cleanup removed it) means the list is stale: ask again, three times at most.
+  private async pullManaged(request: HostingRequest, first: Extract<WorkspaceOpen, { kind: "managed" }>, into: string): Promise<string> {
+    const readBlob = this.o.readBlob;
+    if (!readBlob || !this.o.open) throw new HostingError("This worker cannot read a Cloud workspace.");
+    let opened = first;
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      if (attempt > 1) {
+        const again = await this.o.open(request.id).catch(() => null);
+        if (!again || again.kind !== "managed" || again.project !== request.sharedProject) throw new HostingError("The project's files cannot be read for this deploy. Ask again, and check that you can still edit the project.");
+        opened = again;
+      }
+      if (!Number.isSafeInteger(opened.head) || opened.head < 0 || !Array.isArray(opened.files)) throw new HostingError("The workspace gave an unreadable file list.");
+      const wanted = this.plan(opened.files);
+      const maxFileBytes = this.o.maxFileBytes ?? 100 * 1024 * 1024;
+      const queue = [...wanted];
+      let bytes = 0;
+      let gone = false;
+      const worker = async () => {
+        for (let f = queue.shift(); f && !gone; f = queue.shift()) {
+          const body = await readBlob(opened.project, f.sha256);
+          if (body === null) { gone = true; return; }
+          if (body.length > maxFileBytes || body.length !== f.size || createHash("sha256").update(body).digest("hex") !== f.sha256) throw new HostingError(`${f.rel} did not match its checksum, so nothing was deployed.`);
+          writeInside(into, f.rel, body);
+          bytes += body.length;
+        }
+      };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+      if (!gone) return copiedNote(opened.head, wanted.length, bytes);
+      this.restart(into);
+    }
+    throw new HostingError("The project kept changing while its files were copied. Try again in a moment.");
   }
 
   // Empties what was copied so far, so the next try starts clean.
