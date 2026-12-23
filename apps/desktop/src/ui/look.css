@@ -880,3 +880,6 @@ ul.reply-facts-plain{gap:4px}
 /* Settings → Permissions: whether any project always allows web search, and those projects under its row. */
 .settings-row .permission-state{color:var(--shell-text)}
 .settings-row.permission-project{padding-left:14px}
+
+/* Who answers: Auto's mark is Orqestra's violet spark, like the star that turns while it thinks. */
+.picker-menu .picker-auto{color:var(--orq-accent)}
