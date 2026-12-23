@@ -133,6 +133,29 @@ Med hooken på och en registrerad identitet gav Auth en token med `role: hosting
 Supabase svarar på samma URL med samma token från sitt edge-cacheminne (`cf-cache-status: HIT`, `Vary: Authorization, apikey`) även efter att deployen avslutats. Cachen är per token, så en annan användare eller anon får den inte
 (provat), men workern kunde läsa om en fil den redan läst tills token går ut (högst en timme). Workerns läsningar av ett Cloud-arbetsrum använder därför en egen URL varje gång (`?fresh=…`, bara för den bucketen), och kontrollskriptet gör det också.
 
+## Läget på riktiga Dev, tredje provet (2026-12-23, hostingbrytaren är på)
+
+Edwin bad om att brytaren skulle slås på, och den är på sedan 09:37:45 UTC. Workern är `dev-20261223-b4424f7`. **Läst i Dev:s rader och API-loggar:**
+
+- Workern förnyade sin inloggning själv 09:30:31 UTC, utan något fel.
+- Ett tillfälligt projekt utan filer nekades på 2,8 sekunder med "The project has no files in the workspace yet.". Projektet raderades sedan med de tre stegen, och workern hade städat det efter 8,7 sekunder.
+- Vem som får begära (i en transaktion som rullades tillbaka): ägaren får, en läsare och en utomstående nekas, och ett andra kommando medan ett väntar nekas.
+- Den första deployen med filer (testprojektet i `docs/hosting-dev-realtest.md`) föll 09:45 på hemligheterna. Med `20261223130000` tillämpad 10:10 UTC körde projektet i en container 10:11:38. Tiden från begäran till klart, för samma projekt:
+
+| Kommando | Resultat | Sekunder |
+|---|---|---|
+| Deploy (första) | version 2 kör, filerna ur arbetsrummets version 2 | 12,5 |
+| Restart, Stop, Run | klara | 5,2, 1,1 och 4,7 |
+| Deploy efter en ändrad fil | version 3 kör | 10,2 |
+| Previous version | tillbaka till version 2 | 3,6 |
+| Deploy med en trasig `package.json` | nekad av `npm install`, version 2 fortsatte att köra | 6,7 |
+| Deploy, och Restart med en ny hemlighet | version 5 kör | 10,0 och 4,7 |
+
+**Inte provat ännu:** kontrollerna inifrån containern (isolering, gränser), en öppnad app genom gatewayen, något utifrån, och borttagning av en riktig container.
+
+**Kvar av samma fel, förslag som inte är tillämpat:** `hosting_secrets_list` är också märkt `STABLE` men skapar projektets hostingrad när den saknas. Hemligheterna går därför inte att öppna innan projektet har deployats en gång
+(återskapat på Dev i en skrivskyddad transaktion, felkod 25006). `20261223140000_hosting_secrets_list_volatile.sql` ändrar bara den märkningen.
+
 ## Hur det går att kontrollera utan att något läcker
 
 Det här är skrivskyddade frågor som Edwin eller jag kan köra mot Dev när stegen är gjorda (de returnerar antal och sant eller falskt, aldrig ett värde):
@@ -145,7 +168,7 @@ select (select count(*) from private.hosting_workers where revoked_at is null an
 
 Efter att workern har gått att logga in (och `150000` är tillämpad): att `last_seen_at` på workerns rad flyttar sig var några sekunder visar heartbeat, och att den
 flyttar sig igen efter `systemctl restart orqestra-worker-dev` visar återanslutning. Provat i Postgres (`dev-hosting-worker.pg.test.ts`: bara den egna raden, bara med
-workerns egen token, inte för en återkallad worker, och att den kan tas bort igen). **Inte verifierat mot en riktig worker**, eftersom ingen finns.
+workerns egen token, inte för en återkallad worker, och att den kan tas bort igen), och sedan 2026-12-23 sett på Dev: tiden flyttar sig var tredje sekund, också efter omstarten 08:35:30 UTC.
 
 ## Återkalla
 
@@ -191,5 +214,5 @@ Läst och återbyggt 2026-12-23. Det som är återbyggt av mig är återbyggt fr
 - Bygget av `b4424f71` ger exakt `f51f2141…`: det är återbyggt av mig, 360696 byte, och innehåller `projectOf`, `hosting_purge_claim` och `hosting_purge_finish`. Bygget av `91abf4b2` har `projectOf` men ingen städning (`hosting_purge_claim` finns inte i `apps/cloud/src` på #405, #407 eller #408).
 - Migrationen `20261223110000` (raderade projekt) är tillämpad på Dev. En release utan städningen skulle lämna containrar, nätverk och filer av ett raderat projekt kvar på maskinen.
 - Byte åt något håll sker med `install-dev-release.sh switch <version>` (bara en release som redan är installerad och vars fil fortfarande stämmer med sin kontrollsumma), följt av en omstart av **Dev-tjänsten**. Skriptet startar inte om något.
-- **Hosting aktiveras inte** förrän en release med rättningen körs och `verify-hosting.sh --after-start` har passerat. Brytaren i databasen är av.
+- **Hosting aktiveras inte** förrän en release med rättningen körs och `verify-hosting.sh --after-start` har passerat. Det är uppfyllt enligt Codex (29 godkända kontroller), och brytaren är på sedan 2026-12-23 09:37:45 UTC, för ett testprojekt. Den slås av när testet är städat.
 

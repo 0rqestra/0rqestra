@@ -75,7 +75,7 @@ Inget av detta stod uttryckligen i uppdraget. Säg till om något ska vara annor
 | Behörigheter, tre steg, Leave, Transfer, solo- och delat projekt | Tillfälliga testprojekt på Dev med databasens riktiga roller, varje steg i en egen transaktion. Allt är borttaget igen | **Ja, Supabase Dev 2026-12-23**, direkt i databasen |
 | Hosting, Vault, filrader, workerns städkö och Leave för den som driftsatte först | Samma, i en transaktion som backades | **Ja, Supabase Dev 2026-12-23**, utan riktig container |
 | Anrop utan inloggning nekas | REST över HTTPS | **Ja, Supabase Dev 2026-12-23** |
-| Den riktiga workern (`dev-hosting-1`) hämtar ett raderat projekt, städar och svarar, och raderingen blir klar | Tillfälligt testprojekt på Dev 2026-12-23 08:41 UTC: klart 4,2 sekunder efter tredje steget. Allt är borttaget igen | **Ja, Supabase Dev och Dev-workern**, men projektet hade ingen container |
+| Den riktiga workern (`dev-hosting-1`) hämtar ett raderat projekt, städar och svarar, och raderingen blir klar | Tillfälliga testprojekt på Dev 2026-12-23: klart 4,2 sekunder efter tredje steget, och 8,7 sekunder för ett projekt vars deploy hade nekats. Allt är borttaget igen | **Ja, Supabase Dev och Dev-workern**, men projektet hade ingen container |
 | Workern tar bort en riktig container, nätverk och filer på servern | **Inte provat.** Kräver ett projekt som har körts där | |
 | En inloggad persons radering över HTTPS, och filer genom Storage API | **Inte provat.** Kräver en inloggad testperson | |
 
