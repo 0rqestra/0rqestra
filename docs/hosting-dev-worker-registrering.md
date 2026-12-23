@@ -57,13 +57,36 @@ Auth-användaren och registreringen **kan** göras härifrån: jag har gjort exa
    och **ändrar inte rättigheterna på `/etc/orqestra`** (root-only, 0700; finns mappen lämnas den som den är), och skriver **en enda rad** till standard ut:
    `{"worker":"dev-hosting-1","email":"dev-hosting-1@workers.invalid","bcrypt":"$2b$10$…"}`. Den raden innehåller ingen hemlighet och klistras in i chatten. Saknas ett bcrypt-verktyg säger skriptet vilket paket som behövs
    (`python3-bcrypt`, `whois` eller `apache2-utils`); att installera ett paket är ert beslut, inte skriptets.
-4. **Jag** skapar Auth-kontot med den hashen i Dev (en rad i `auth.users` och `auth.identities`) och registrerar workern med `admin_hosting_worker_register('dev-hosting-1', <id>, 30)`. Kontot är aldrig en person och ingen annan kan logga in som det, eftersom ingen känner lösenordet utom maskinen.
-5. **Serverkontrollerna** på maskinen. `orqestra-verify` (åtgärden `verify` i `Deploy cloud worker`) är **körd och godkänd 2026-12-23** (körning 51210219442, alla kontroller). Nu: `bash verify-hosting.sh` (läser Dev-inställningarna som standard, ändrar ingenting, och kontrollerar att de två workers hålls isär, se nedan) och
-   `set -a; . /etc/orqestra/worker-dev.env; set +a; node /opt/orqestra-worker-dev/current/worker.cjs --check-auth`, som visar att kontot loggar in och bara är en worker.
-   `tools/hosting-worker-token.mjs` och `tools/hosting-storage-check.mjs` körs på samma sätt som tidigare mot riktiga Dev.
-6. **Först därefter** `systemctl enable --now orqestra-worker-dev` och `update private.hosting_settings set enabled = true` (Dev). Ingen startar något tidigare.
+4. ~~**Jag** skapar Auth-kontot och registrerar workern~~ **Gjort 2026-12-23** på Dev med raden som `setup-dev-worker.sh` skrev ut (bcrypt-hashen; lösenordet har jag aldrig sett): en rad i `auth.users` och `auth.identities` för `dev-hosting-1@workers.invalid`
+   och `admin_hosting_worker_register('dev-hosting-1', <id>, 30)`. Kontrollerat mot Dev: registrerad, giltig i cirka 30 dagar (förnyas med ett nytt anrop), inte återkallad, **medlem i inget team** (kontot är aldrig en person), åtkomsthooken ger `role: hosting_worker` och `worker_id: dev-hosting-1`,
+   och hostingbrytaren (`private.hosting_settings.enabled`) är **fortfarande av**. Det här är inte samma sak som `ORQ_HOSTING=1` i `worker-dev.env`: den inställningen gör bara att processen körs i hosting-läge; det är databasbrytaren som släpper in begäranden, och den är inte slagen på.
+   Att kontot faktiskt loggar in med lösenordet på maskinen visar bara `--check-auth` nedan; det kan jag inte se härifrån.
+5. **Serverkontrollerna**, i två steg som inte blandas ihop. `orqestra-verify` (åtgärden `verify` i `Deploy cloud worker`) är **körd och godkänd 2026-12-23** (körning 51210219442, alla kontroller).
+   - **Före start** (inget körs än): `bash verify-hosting.sh --before-start`. Det kontrollerar inställningar, release, att Dev och Commercial hålls isär, brandväggen och Dev:s Caddy-fil, och att tjänsten inte är startad och att inget lyssnar på gatewayens eller proxyns port. Den tittar inte på gatewayen eller på hostade projekt, som inte kan finnas än.
+     Dessutom: `set -a; . /etc/orqestra/worker-dev.env; set +a; node /opt/orqestra-worker-dev/current/worker.cjs --check-auth`, som visar att kontot loggar in och bara är en worker.
+   - **Efter start**: `bash verify-hosting.sh --after-start`: tjänsten kör, gatewayen (`127.0.0.1:8831`) och Dev:s proxy (`127.0.0.1:8832`) lyssnar bara på loopbacken, en förfrågan genom proxyn når gatewayen, och varje hostat projekts container är låst. Utan argument körs båda stegen på en gång (det gamla beteendet).
+   Att "gatewayen lyssnar inte" och "Caddy saknar `reverse_proxy`" inte är fel före start (tjänsten kör inte, filen finns inte) var skälet till uppdelningen.
+6. **Dev:s Caddy** (se nedan), som root, **före** start så att `--before-start` kan kontrollera filen: `install -d -m 755 /etc/caddy-dev && install -m 644 Caddyfile.hosting-dev.example /etc/caddy-dev/Caddyfile && caddy validate --config /etc/caddy-dev/Caddyfile --adapter caddyfile` och `install -m 644 orqestra-caddy-dev.service /etc/systemd/system/ && systemctl daemon-reload` (laddar bara om systemd, startar och aktiverar inget).
+7. **Först därefter, och bara när `--before-start` och `--check-auth` har passerat**: `systemctl start orqestra-worker-dev`, sedan `systemctl start orqestra-caddy-dev`, sedan `bash verify-hosting.sh --after-start`. Att slå på databasbrytaren (`update private.hosting_settings set enabled = true`, Dev) är ett eget steg efter det, och inget som görs här. `enable` (start vid omstart av maskinen) väntar tills allt har gått rent.
 
 Passerar inte en kontroll: stoppa, och `systemctl` rörs inte. `--rotate` byter lösenordet (då upprepas steg 3 med en ny hash).
+
+## Dev:s Caddy: en egen, bara på loopbacken
+
+Förslaget (`Caddyfile.hosting-dev.example` och `orqestra-caddy-dev.service`, **inte installerade**) är en **andra Caddy-process** bredvid Commercials, inte ett block i `/etc/caddy/Caddyfile`. Den filen är Commercials förhandsvisningar (443 bara för Cloudflare, ett origin-certifikat, förhandsbackenden), och en ändring eller omladdning av den vore en risk för Commercial
+för en Dev-funktion. Därför importerar, inkluderar och laddar Dev:s Caddy aldrig om något av Commercials, och `verify-hosting.sh` kontrollerar att Commercials Caddyfile inte nämner Dev:s portar.
+
+| Egenskap | Värde | Varför |
+|---|---|---|
+| Adress | `:8832`, med `bind 127.0.0.1` | bara loopbacken: inget nytt öppet mot internet, och inget i ufw |
+| Certifikat | `auto_https off` | ingen certifikatbegäran, ingen port 80 eller 443 |
+| Adminport | `admin off` | Commercials Caddy har redan 2019; en andra skulle krocka eller öppna en styrport till |
+| Mål | `reverse_proxy 127.0.0.1:8831` (gatewayen) | allt går genom gatewayen, som avgör vem som får öppna vilket projekt; aldrig direkt till ett projekt |
+| Tjänsten | egen systemd-enhet, `DynamicUser`, inga capabilities, `IPAddressDeny=any` utom loopbacken, `BindsTo` Dev-workern | kan inte nå något annat än gatewayen, och stannar med workern |
+
+Maskinens Caddy är **2.6.2**: `persist_config` finns inte där ("unrecognized global option"), så den raden är borta, och Caddy får en skrivbar konfigurationsmapp i minnet (`RuntimeDirectory=orqestra-caddy-dev`, `XDG_CONFIG_HOME=/run/orqestra-caddy-dev`) i stället för en på disk. Codex körde den justerade enheten på maskinen.
+Provat med en riktig Caddy **2.6.2** och **2.10.0** (utan tjänsten): konfigurationen är giltig, den lyssnar bara på `127.0.0.1:8832` (ingen 80, 443 eller 2019), vidarebefordrar med `Host` intakt, och en WebSocket-uppgradering (`101`) går igenom. **Inte provat av mig:** tjänsten som systemd-enhet, och mot den riktiga gatewayen (Codex rapporterar att den körs på maskinen, 24/24 före start och 29/29 efter).
+**Det här är inte en publik adress.** En publik `https://<projekt>.<adress>.sslip.io` finns inte med och är ett beslut (se nästa avsnitt).
 
 ## Brandväggen och de två workers: vad som är kontrollerat och vad som kolliderar
 
@@ -140,3 +163,19 @@ misslyckat i stället för att lämnas vidare. Provat i Postgres (`dev-hosting-w
 **Det som delas, och därför inte är fullständig isolering:** maskinen, kärnan, Docker-daemonen, gVisor, minnet och disken. En flykt ur en projektcontainer kan nå
 bådas workers. Det är accepterat för utvärdering (beslut), men det är lägre än en egen maskin, och Dev-workern ska inte startas om Commercial riskerar att
 påverkas. **Att brandväggsreglerna inte krockar mellan de två processerna är inte verifierat.**
+
+## Dev-releaser: vilken som kör, och vilken som inte ska installeras
+
+Läst och återbyggt 2026-12-23. Det som är återbyggt av mig är återbyggt från commiten; att en release är installerad och körs på maskinen är **rapporterat** (Codex, via sessionen på `claude/nice-newton-iv5wt8`) och inte kontrollerat av mig.
+
+| Release | Commit | `worker.cjs` sha256 | Gatewayrättningen | Städning av raderade projekt | Status |
+|---|---|---|---|---|---|
+| `dev-20261223-81db0a3` | `81db0a36` (#303) | `5c98563ebd818111406e53a34b6fd094934fdfaa6c449704c177ba872d78d216` | nej (varje besökare nekas) | nej | ersatt |
+| (bara ett CI-bygge, aldrig installerat) | `91abf4b2` (#405), CI-körning [51288939421](https://github.com/SEASTICK/0rqestra/actions/runs/51288939421), artefakt 17644316303 | `c075d4f92c96580fa03c4dc4e4ccf63b13af81e9867a8c3a312b5122f3ff89c0` | ja (#407) | **nej** | **installeras inte**: den skulle ta bort städningen ur releasen som kör |
+| `dev-20261223-b4424f7` | `b4424f71` (grenen `claude/nice-newton-iv5wt8`) | `f51f2141103f1766d89b067a29ca687688c822b947f97d9f56e0516dfb3cf8e5` | ja | ja (`hosting_purge_claim`, `hosting_purge_finish`) | **den som körs** (installerad och Dev-tjänsten omstartad 08:35:30 UTC, enligt Codex) |
+
+- Bygget av `b4424f71` ger exakt `f51f2141…`: det är återbyggt av mig, 360696 byte, och innehåller `projectOf`, `hosting_purge_claim` och `hosting_purge_finish`. Bygget av `91abf4b2` har `projectOf` men ingen städning (`hosting_purge_claim` finns inte i `apps/cloud/src` på #405, #407 eller #408).
+- Migrationen `20261223110000` (raderade projekt) är tillämpad på Dev. En release utan städningen skulle lämna containrar, nätverk och filer av ett raderat projekt kvar på maskinen.
+- Byte åt något håll sker med `install-dev-release.sh switch <version>` (bara en release som redan är installerad och vars fil fortfarande stämmer med sin kontrollsumma), följt av en omstart av **Dev-tjänsten**. Skriptet startar inte om något.
+- **Hosting aktiveras inte** förrän en release med rättningen körs och `verify-hosting.sh --after-start` har passerat. Brytaren i databasen är av.
+
