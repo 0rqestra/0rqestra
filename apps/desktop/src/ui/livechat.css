@@ -1514,3 +1514,8 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .connection-notice{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:40;max-width:min(640px,calc(100% - 32px));display:flex;align-items:flex-start;gap:8px;padding:9px 12px;border-radius:10px;font-size:12px;line-height:1.5;background:light-dark(#fcf7ec,#443922);color:light-dark(#7a6334,#e6d3a8);border:1px solid light-dark(#eee3c9,#3f3827);box-shadow:0 6px 20px #00000014}
 .connection-notice.is-offline{background:light-dark(#f2f2f2,#2c2c2c);color:var(--shell-text);border-color:var(--shell-line)}
 .connection-notice svg{flex-shrink:0;margin-top:2px}
+
+/* Environment: room between a section's note, its buttons and the footnote under them. */
+.environment-page .access-section>.agent-muted{margin:2px 0 10px}
+.environment-page .access-section>.setup-actions{margin:0 0 4px}
+.environment-page .access-section>.setup-actions+.agent-muted{margin:10px 0 0;font-size:12.5px;line-height:1.45}

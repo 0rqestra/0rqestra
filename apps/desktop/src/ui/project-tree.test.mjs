@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, peopleFor, projectTree, thumbSource, spread, treeLayout, treeLights, relayout, between, WRAP } from './project-tree.mjs';
+import { FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, modelList, peopleFor, projectTree, thumbSource, spread, treeLayout, treeLights, relayout, between, WRAP } from './project-tree.mjs';
 
 const tools = [{ provider: 'conn_orqestraai', name: 'Orqestra AI', models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-haiku-5-5' }, { id: 'gpt-6.2-sol' }] }];
 const catalog = [
@@ -485,5 +485,30 @@ describe('the product picture', () => {
     expect(thumbSource({ kind: 'app', app: { host: 'h1', status: { state: 'running' } } })).toMatchObject({ type: 'app', host: 'h1' });
     expect(thumbSource({ kind: 'app', app: { status: { state: 'stopped' } } })).toEqual({ type: 'none', app: 'stopped' });
     expect(thumbSource({ kind: 'web', entry: 'x/index.html', files: [] })).toEqual({ type: 'none' });
+  });
+});
+
+describe('what the boxes and their details say', () => {
+  it('says "You" once when you have no name, and your name over "You" when you do', () => {
+    expect(peopleFor({})[0]).toMatchObject({ name: 'You', line: '' });
+    expect(peopleFor({ selfName: 'You' })[0]).toMatchObject({ name: 'You', line: '' });
+    expect(peopleFor({ selfName: 'Philip' })[0]).toMatchObject({ name: 'Philip', line: 'You' });
+    expect(peopleFor({ busy: true })[0]).toMatchObject({ name: 'You', line: 'Working' });
+  });
+
+  it('names the models each AI offers here, instead of explaining boxes', () => {
+    const tree = projectTree({ tools: [{ provider: 'claude', models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-opus-5-5' }, { id: 'claude-opus-5-5' }] }, { provider: 'codex', models: [{ id: 'gpt-5.5' }] }] });
+    expect(tree.families.find((f) => f.id === 'claude').models).toEqual(['Sonnet 5.5', 'Opus 5.5']);
+    expect(tree.families.find((f) => f.id === 'openai').models).toEqual(['GPT-5.5']);
+    expect(modelList(['A', 'B'])).toBe('A, B');
+    expect(modelList(['A', 'B', 'C', 'D', 'E', 'F'])).toBe('A, B, C, D and 2 more');
+    expect(modelList([])).toBe('Shown as its own box while it works.');
+  });
+
+  it('gives a person a status and a role, never "Who: You"', () => {
+    const src = readFileSync(new URL('./ProjectTree.jsx', import.meta.url), 'utf8');
+    expect(src).not.toContain("{ label: 'Who', value: 'You' }");
+    expect(src).toContain("{ label: 'Models', value: modelList(f.models) }");
+    expect(src).toContain('{line && <span className="pt-line">{line}</span>}');
   });
 });

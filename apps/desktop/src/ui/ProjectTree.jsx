@@ -7,7 +7,7 @@ import { Pic } from './Avatars.jsx';
 import { useNow } from './Activity.jsx';
 import { elapsed, previewUrl } from './live-chat.mjs';
 import { useLiveWork } from './LiveWork.jsx';
-import { actionsFor, between, FAMILIES, lightsPending, MOVE_MS, projectTree, relayout, treeLayout, treeLights, WORLD } from './project-tree.mjs';
+import { actionsFor, between, FAMILIES, lightsPending, modelList, MOVE_MS, projectTree, relayout, treeLayout, treeLights, WORLD } from './project-tree.mjs';
 
 const LEAVE_MS = 650;
 
@@ -130,11 +130,18 @@ const ProductIcon = ({ kind }) => (
 );
 
 const initial = (name) => String(name || '?').trim().charAt(0).toUpperCase() || '?';
+const PRESENCE_TEXT = { online: 'Online', away: 'Away', offline: 'Offline', connecting: 'Connecting…', reconnecting: 'Reconnecting…', unavailable: 'Status unavailable' };
 
 // The facts shown when a box is clicked.
 function factsFor(item, tree, now) {
   if (!item) return [];
-  if (item.kind === 'person') return [{ label: 'Status', value: item.data.line }, ...(item.data.you ? [{ label: 'Who', value: 'You' }] : [])];
+  if (item.kind === 'person') {
+    const p = item.data;
+    return [
+      { label: 'Status', value: p.line === 'Working' ? 'Working' : PRESENCE_TEXT[p.presence] || 'Online' },
+      { label: 'Role', value: p.you ? 'Your messages start the work. Orqestra plans it and gives it to the AIs.' : 'Works with you in this shared project.' },
+    ];
+  }
   if (item.kind === 'orq') {
     const lead = tree.families.find((f) => f.line.startsWith('Lead · '));
     return [
@@ -148,7 +155,7 @@ function factsFor(item, tree, now) {
     if (!f.connected) return [{ label: 'Status', value: 'Not connected' }, { label: 'To use it', value: f.available ? 'Connect it in AI accounts, and Orqestra can give it work.' : 'Not available in Orqestra yet.' }];
     return [
       { label: 'Status', value: f.working ? `${f.working} working now` : 'Connected' },
-      { label: 'Models', value: 'Each model shows as its own box while it works.' },
+      { label: 'Models', value: modelList(f.models) },
       { label: 'Earlier', value: f.earlier ? `${f.earlier} finished in this chat` : 'Nothing yet in this chat' },
     ];
   }
@@ -365,9 +372,9 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
     const off = item.kind === 'fam' && !d.connected;
     return (
       <div key={item.id} className="pt-node" style={{ left: at.x, top: at.y }} data-id={item.id}>
-        <button type="button" className={cls} aria-pressed={picked === item.id} title={`${name} · ${typeof line === 'string' ? line : d.line}`} tabIndex={gone ? -1 : 0} onClick={(e) => { e.stopPropagation(); setPicked(picked === item.id ? null : item.id); if (item.kind === 'prod' && picked !== item.id && onOpenProduct) onOpenProduct(d.productId); }} aria-disabled={off || undefined}>
+        <button type="button" className={cls} aria-pressed={picked === item.id} title={[name, typeof line === 'string' ? line : d.line].filter(Boolean).join(' · ')} tabIndex={gone ? -1 : 0} onClick={(e) => { e.stopPropagation(); setPicked(picked === item.id ? null : item.id); if (item.kind === 'prod' && picked !== item.id && onOpenProduct) onOpenProduct(d.productId); }} aria-disabled={off || undefined}>
           {icon}
-          <span className="pt-text"><span className="pt-name">{name}</span><span className="pt-line">{line}</span></span>
+          <span className="pt-text"><span className="pt-name">{name}</span>{line && <span className="pt-line">{line}</span>}</span>
           {extra}
         </button>
         {item.kind === 'fam' && d.earlier > 0 && !gone && (

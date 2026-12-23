@@ -68,9 +68,18 @@ const inProduct = (file, p) => (p.files || []).includes(file) || (p.folder && p.
 export function projectTree({ tools = [], catalog = [], messages = [], graph = null, lead = null, people = [], products = [], partners = [], now = Date.now() } = {}) {
   // Which families are connected: any tool, or any model a tool offers, from that company.
   const connected = new Set();
+  // The models each family offers here, by short name, for its details ("Sonnet 5.5, Opus 5.5").
+  const offered = new Map();
   for (const t of tools || []) {
     const models = (t.models || []).filter((m) => usable(m?.id));
-    if (models.length) for (const m of models) { const f = familyOf(m.id, t.provider); if (f) connected.add(f); }
+    if (models.length) for (const m of models) {
+      const f = familyOf(m.id, t.provider);
+      if (!f) continue;
+      connected.add(f);
+      const names = offered.get(f) || [];
+      const name = shortName(m.id);
+      if (!names.includes(name)) offered.set(f, [...names, name]);
+    }
     else { const f = familyOf(null, t.provider); if (f) connected.add(f); }
   }
   const available = new Set();
@@ -174,7 +183,7 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
     const leadHere = lead?.model && familyOf(lead.model, lead.provider) === f.id;
     const on = connected.has(f.id) || mine.length > 0;
     return {
-      ...f, connected: on, available: available.has(f.id), working: mine.length, earlier: earlier.length,
+      ...f, connected: on, available: available.has(f.id), working: mine.length, earlier: earlier.length, models: offered.get(f.id) || [],
       // Finished work never takes a place in the tree (it would crowd and cover the active boxes): it is a list in the
       // family's details, newest first.
       history: earlier.slice(0, HISTORY_SHOWN).map((w) => ({ id: w.id, name: w.name, task: w.task, line: w.line, at: w.at || 0, failed: Boolean(w.failed), agentName: w.agentName || null })),
@@ -265,11 +274,19 @@ export function githubBoxes(messages = [], runs = (messages || []).filter((m) =>
   return [...byRepo.values()].map((b) => ({ ...b, history: b.history.slice(0, 8) }));
 }
 
+// The models a family offers, named: the first four, then how many more.
+export function modelList(models = []) {
+  if (!models.length) return 'Shown as its own box while it works.';
+  return models.length > 4 ? `${models.slice(0, 4).join(', ')} and ${models.length - 4} more` : models.join(', ');
+}
+
 // The people in the project: the members of the shared project it is linked to (with presence), or only you.
 // status(userId) and label(member) come from teams-ui.mjs, so this stays a pure function.
 export function peopleFor({ linked = null, selfName = 'You', selfId = null, status = () => 'online', label = (m) => m.name, busy = false } = {}) {
   const STATUS = { online: 'Online', away: 'Away', offline: 'Offline', connecting: 'Connecting…', reconnecting: 'Reconnecting…', unavailable: 'Status unavailable' };
-  if (!linked?.team?.members?.length) return [{ id: selfId || 'you', name: selfName || 'You', you: true, presence: 'online', line: busy ? 'Working' : 'You', avatarId: selfId }];
+  // Without a name of your own the box says "You" once, not "You" over "You".
+  const named = Boolean(selfName) && selfName !== 'You';
+  if (!linked?.team?.members?.length) return [{ id: selfId || 'you', name: named ? selfName : 'You', you: true, presence: 'online', line: busy ? 'Working' : named ? 'You' : '', avatarId: selfId }];
   const members = [...linked.team.members].sort((a, b) => (b.isYou ? 1 : 0) - (a.isYou ? 1 : 0));
   return members.map((m) => {
     const presence = status(m.userId);
