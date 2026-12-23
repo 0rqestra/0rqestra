@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GitRun } from "../github/broker";
 import { gitRunner, readCheckout } from "./git-checkout";
 import { LinkStore, SessionStore, type SecretBox } from "./local-store";
@@ -1347,9 +1347,9 @@ describe("managing a team", () => {
 
     // An ordinary member cannot remove, hand over, delete the team or remove a shared project.
     await expect(b.service.removeMember(team.id, ids.c)).rejects.toThrow();
-    await expect(b.service.transferOwnership(team.id, ids.c)).rejects.toThrow();
+    await expect(b.service.offerOwnership(team.id, ids.c)).rejects.toThrow(/Only the team owner/);
     await expect(b.service.deleteTeam(team.id)).rejects.toThrow();
-    await expect(b.service.removeSharedProject(shared.id)).rejects.toThrow();
+    await expect(b.service.beginDeletion("shared", shared.id, null)).rejects.toThrow(/Only the project's owner/);
     expect(server.members.filter((m) => m.team_id === team.id)).toHaveLength(3);
     expect(server.projects).toHaveLength(1);
 
@@ -1359,19 +1359,142 @@ describe("managing a team", () => {
     expect(afterRemove.teams[0]!.members.map((m) => m.userId)).not.toContain(ids.c);
     expect((await c.service.refresh()).teams).toEqual([]);
 
-    // Hand over to Ben: Ben is the owner, Ada a member who can now leave.
-    const handed = await a.service.transferOwnership(team.id, ids.b);
-    expect(handed.teams[0]!.isOwner).toBe(false);
-    expect((await b.service.refresh()).teams[0]!.isOwner).toBe(true);
+    // Handing over to Ben is an offer: nothing changes until he accepts, and Ada can take it back.
+    const offered = await a.service.offerOwnership(team.id, ids.b);
+    expect(offered.teams[0]!.isOwner).toBe(true);
+    expect(offered.ownershipOffers).toMatchObject([{ teamId: team.id, direction: "outgoing", userId: ids.b }]);
+    expect((await a.service.cancelOwnershipOffer(team.id)).ownershipOffers).toEqual([]);
+    await expect(b.service.answerOwnership(team.id, true)).rejects.toThrow(/no longer there/);
+    await a.service.offerOwnership(team.id, ids.b);
+    expect((await b.service.refresh()).ownershipOffers).toMatchObject([{ direction: "incoming", userId: server.users.get("ada@example.test") }]);
+    expect((await b.service.answerOwnership(team.id, false)).teams[0]!.isOwner).toBe(false);
+    await a.service.offerOwnership(team.id, ids.b);
+    expect((await b.service.answerOwnership(team.id, true)).teams[0]!.isOwner).toBe(true);
+    expect((await a.service.refresh()).teams[0]!.isOwner).toBe(false);
+
+    // Ada is an editor now: she can neither remove Ben nor delete the project, and can leave. Her folder's files stay.
     await expect(a.service.removeMember(team.id, ids.b)).rejects.toThrow();
+    await expect(a.service.beginDeletion("shared", shared.id, null)).rejects.toThrow(/Only the project's owner/);
     const left = await a.service.leaveTeam(team.id);
     expect(left.teams).toEqual([]);
     expect(server.members.filter((m) => m.team_id === team.id).map((m) => m.user_id)).toEqual([ids.b]);
+    expect(server.projects.map((p) => p.id)).toEqual([shared.id]);
+    // Background refresh may list deletions. Leaving must never initiate or mutate a deletion.
+    expect(server.requests.filter((r) => new URL(r.url).pathname.includes("/rpc/project_deletion_"))).toEqual([]);
 
-    // Alone, Ben can remove the shared project for everyone and delete the team.
-    expect((await b.service.removeSharedProject(shared.id)).teams[0]!.projects).toEqual([]);
-    expect((await b.service.deleteTeam(team.id)).teams).toEqual([]);
-    expect(server.teams).toEqual([]);
+    // A team with a project in it cannot be deleted around the project's own confirmations.
+    await b.service.refresh();
+    await expect(b.service.deleteTeam(team.id)).rejects.toThrow(/Delete the project first/);
+  });
+});
+
+describe("deleting a project for good", () => {
+  async function owned() {
+    const server = new FakeSupabase();
+    const a = computer("da", server);
+    const b = computer("db", server);
+    await signIn(a.service, "ada@example.test");
+    await signIn(b.service, "ben@example.test");
+    const team = (await a.service.createTeam("Crew")).teams[0]!;
+    const folder = checkout(`d-${crypto.randomUUID().slice(0, 6)}`, { origin: "https://github.com/seastick/gone.git" });
+    fs.writeFileSync(path.join(folder, "mine.txt"), "local work");
+    const pick = await a.service.inspectFolder(folder);
+    const project = (await a.service.registerProject({ teamId: team.id, selectionId: pick.id, localProjectId: "la", name: "Shared" })).teams[0]!.projects[0]!;
+    server.members.push({ team_id: team.id, user_id: server.users.get("ben@example.test")!, email: "", role: "member" });
+    // Two stored files, one of them uploaded by the other member.
+    for (const [i, who] of ["ada@example.test", "ben@example.test"].entries()) {
+      const sha256 = String(i).repeat(64);
+      server.workspaceBlobs.push({ project_id: project.id, sha256, size: 5, state: "stored", uploaded_by: server.users.get(who)!, created_at: 0, released_at: null });
+      server.storageObjects.set(`${project.id}/blobs/${sha256}`, Buffer.from("12345"));
+    }
+    server.storageObjects.set(`${crypto.randomUUID()}/blobs/${"9".repeat(64)}`, Buffer.from("other"));
+    await a.service.refresh();
+    await b.service.refresh();
+    return { server, a, b, project, folder };
+  }
+
+  it("takes three steps in order, and deletes nothing before the last one with the exact name", async () => {
+    const { server, a, project, folder } = await owned();
+    const start = await a.service.beginDeletion("shared", project.id, null);
+    expect(start).toMatchObject({ name: "Shared", has: { members: 2, files: 2, bytes: 10 } });
+    await expect(a.service.confirmDeletion(start.session, "Shared")).rejects.toThrow(/Nothing was deleted/);
+    await a.service.acknowledgeDeletion(start.session);
+    for (const wrong of ["shared", "Shared ", "", undefined]) await expect(a.service.confirmDeletion(start.session, wrong)).rejects.toThrow(/Nothing was deleted/);
+    expect(server.projects).toHaveLength(1);
+    expect(server.storageObjects.size).toBe(3);
+
+    const { deletion, view } = await a.service.confirmDeletion(start.session, "Shared");
+    expect(deletion).toMatchObject({ project: project.id, state: "deleting", stage: "files", filesLeft: 2 });
+    expect(view.teams).toEqual([]);
+    expect(view.deletions).toHaveLength(1);
+    // The confirmation is used up.
+    await expect(a.service.confirmDeletion(start.session, "Shared")).rejects.toThrow(/run out/);
+    // The owner's app deletes the stored files, whoever uploaded them, and no other project's.
+    await vi.waitFor(() => expect(a.service.view().deletions[0]).toMatchObject({ state: "deleted", name: null }));
+    expect(server.storageObjects.size).toBe(1);
+    // The folder is as it was.
+    expect(fs.readFileSync(path.join(folder, "mine.txt"), "utf8")).toBe("local work");
+  });
+
+  it("leaves everything as it was when it is cancelled", async () => {
+    const { server, a, project } = await owned();
+    const start = await a.service.beginDeletion("shared", project.id, null);
+    await a.service.acknowledgeDeletion(start.session);
+    await a.service.cancelDeletion(start.session);
+    await expect(a.service.confirmDeletion(start.session, "Shared")).rejects.toThrow(/run out/);
+    expect((await a.service.refresh()).teams[0]!.projects).toHaveLength(1);
+    expect(server.storageObjects.size).toBe(3);
+  });
+
+  it("goes on after the app was closed in the middle, and says when a server still has to clean up", async () => {
+    const { server, a, project } = await owned();
+    server.hostingLeft = 1;
+    const start = await a.service.beginDeletion("shared", project.id, null);
+    await a.service.acknowledgeDeletion(start.session);
+    const { deletion } = await a.service.confirmDeletion(start.session, "Shared");
+    expect(deletion).toMatchObject({ stage: "hosting", hostingLeft: 1 });
+    // Closed before a single file was deleted; the app that is started next finds the rest by itself.
+    expect(server.storageObjects.size).toBe(3);
+    server.offline = true;
+    await new Promise((r) => setTimeout(r, 30));
+    server.offline = false;
+    expect(server.storageObjects.size).toBe(3);
+    const again = a.restart();
+    await again.service.refresh();
+    await vi.waitFor(() => expect(again.service.view().deletions[0]).toMatchObject({ state: "deleting", stage: "hosting", filesLeft: 0 }), 8_000);
+    expect(server.storageObjects.size).toBe(1);
+    server.deletions[0]!.hosting = 0;
+    await again.service.retryDeletion(deletion.id);
+    expect(again.service.view().deletions[0]).toMatchObject({ state: "deleted" });
+  }, 15_000);
+
+  it("is gone for a member who was away, whose files stay", async () => {
+    const { server, a, b, project } = await owned();
+    const start = await a.service.beginDeletion("shared", project.id, null);
+    await a.service.acknowledgeDeletion(start.session);
+    await a.service.confirmDeletion(start.session, "Shared");
+    expect(await b.service.deletedProjects([project.id, "local-1", crypto.randomUUID()])).toEqual([project.id]);
+    expect((await b.service.refresh()).teams).toEqual([]);
+    await expect(b.service.retryDeletion(server.deletions[0]!.id)).rejects.toThrow(/not there any more/);
+  });
+
+  it("deletes a solo project's cloud part under its own name", async () => {
+    const { a } = await owned();
+    const start = await a.service.beginDeletion("solo", "local-1", "My game");
+    await a.service.acknowledgeDeletion(start.session);
+    expect((await a.service.confirmDeletion(start.session, "My game")).deletion).toMatchObject({ kind: "solo", project: "local-1", state: "deleted" });
+  });
+
+  it("refuses what is not a project or a confirmation before asking the server, and says when the server cannot do it yet", async () => {
+    const { server, a, project } = await owned();
+    const before = server.requests.length;
+    await expect(a.service.beginDeletion("team", project.id, null)).rejects.toThrow();
+    await expect(a.service.beginDeletion("shared", "x", null)).rejects.toThrow();
+    await expect(a.service.beginDeletion("solo", "ok", " ")).rejects.toThrow();
+    await expect(a.service.acknowledgeDeletion("x")).rejects.toThrow();
+    expect(server.requests).toHaveLength(before);
+    server.lifecycleMissing = true;
+    await expect(a.service.beginDeletion("shared", project.id, null)).rejects.toThrow(/cannot do this yet/);
   });
 });
 
