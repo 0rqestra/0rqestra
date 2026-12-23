@@ -1,0 +1,21 @@
+# Hosted projects (docs/hosting-plan.md). Every hosted name goes to ONE local gateway, never straight to a project: the gateway decides
+# who may open which project, and a project nobody was let into is not reachable just because it runs. Port 443 on the worker should
+# be open only for what the host firewall allows (as for previews), and never the gateway's own port.
+#
+# Domain mode (ORQ_HOSTING_DOMAIN=orqestra-sites.se): one wildcard block with the wildcard certificate that is on the machine (for
+# example Cloudflare's origin certificate, as for previews). Names: <project>-<hash>.orqestra-sites.se.
+#
+#   *.orqestra-sites.se {
+#       tls /etc/orqestra/sites.pem /etc/orqestra/sites.key
+#       reverse_proxy 127.0.0.1:8830
+#   }
+#
+# sslip.io mode (ORQ_HOSTING_SSLIP_IP=<the machine's address>, Dev and tests only): one certificate per name, so each name is listed.
+# Let's Encrypt allows 50 certificates per registered domain per week, and sslip.io is shared with everyone who uses it, so this is not
+# for external users. Names: <project>-<hash>.<ip-with-dashes>.sslip.io.
+#
+#   padel-0123456789ab-12345678.161-35-194-152.sslip.io {
+#       reverse_proxy 127.0.0.1:8830
+#   }
+#
+# The exact text for either mode, with every value checked, comes from caddyfile() in apps/cloud/src/hosting/routing.ts.

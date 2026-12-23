@@ -1301,3 +1301,22 @@ describe('splitForCoordination', () => {
     expect(r).toEqual({ now: null, later: plan, waitingFor: ['E'] });
   });
 });
+
+describe('a specialist question once answered', () => {
+  it('names the chosen option, who got it and what happened', async () => {
+    const { agentAnswerView } = await import('./live-chat.mjs');
+    const askers = [{ agentName: 'Builder', taskId: 't1' }, { agentName: 'Builder', taskId: 't2' }, { agentId: 'tester', taskId: 't3' }];
+    expect(agentAnswerView({ options: ['A', 'B'] })).toBeNull();
+    expect(agentAnswerView({ options: ['Postgres', 'SQLite'], askers, answered: { text: 'SQLite', note: 'The tasks continue.' } }))
+      .toEqual({ chosen: 1, headline: 'You chose “SQLite” (option 2 of 2).', detail: 'Sent to Builder, tester. The tasks continue.' });
+    expect(agentAnswerView({ options: ['A'], answered: { text: 'Something else' } })).toMatchObject({ chosen: -1, headline: 'You answered: “Something else”.', detail: 'Sent to the specialist.' });
+    expect(agentAnswerView({ answered: { text: 'x' }, revoked: true }).headline).toBe('You took this decision back.');
+  });
+  it('picks an option with the number keys', async () => {
+    const { optionForKey } = await import('./live-chat.mjs');
+    expect(optionForKey('2', ['a', 'b'])).toBe('b');
+    expect(optionForKey('3', ['a', 'b'])).toBeNull();
+    expect(optionForKey('0', ['a'])).toBeNull();
+    expect(optionForKey('Enter', ['a'])).toBeNull();
+  });
+});

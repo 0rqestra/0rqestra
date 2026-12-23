@@ -191,6 +191,48 @@ describe("workspace sync between two independent clients", () => {
     expect([quiet.downloaded, quiet.uploaded, quiet.removed, quiet.conflicts].flat()).toEqual([]);
   });
 
+  it("a cycle asked for while another is still running waits for it, so neither undoes the other's state", async () => {
+    const ws = new MemoryWorkspace();
+    const ann = client(ws, "ann");
+    ann.write("plan.md", "plan\n");
+    await ann.sync.sync();
+    // Bob's backend can hold one call to the change log, as a server that is restarting does while the
+    // client retries.
+    let hold: Promise<void> | null = null;
+    let release = () => undefined as void;
+    const calls: string[] = [];
+    const base = ws.client("bob");
+    const backend: SyncBackend = {
+      ...base,
+      async changes(since, limit) {
+        calls.push(`changes ${since}`);
+        if (hold) await hold;
+        return base.changes(since, limit);
+      },
+    };
+    const bob = new WorkspaceSync({ dir: path.join(tmp, `bob-${crypto.randomUUID()}`), backend, settleMs: 0 });
+    expect((await bob.sync()).downloaded).toEqual(["plan.md"]);
+    calls.length = 0;
+
+    hold = new Promise<void>((r) => (release = r));
+    const automatic = bob.sync();
+    await new Promise((r) => setTimeout(r, 0));
+    ann.write("plan.md", "plan v2\n");
+    await ann.sync.sync();
+    const manual = bob.sync({ push: false, settleMs: 0 });
+    await new Promise((r) => setTimeout(r, 10));
+    // The manual cycle has not started: only the held call of the automatic one was made.
+    expect(calls).toEqual(["changes 1"]);
+    hold = null;
+    release();
+    expect((await automatic).downloaded).toEqual(["plan.md"]);
+    const second = await manual;
+    expect(second.downloaded).toEqual([]);
+    expect(calls).toEqual(["changes 1", "changes 2"]);
+    expect(fs.readFileSync(path.join(bob.filesDir, "plan.md"), "utf8")).toBe("plan v2\n");
+    expect(bob.current().version).toBe(ws.seq);
+  });
+
   it("a file another person has reserved is refused by the server and kept here, while other files go out (phase 8)", async () => {
     const ws = new MemoryWorkspace();
     const ann = client(ws, "ann");
@@ -657,6 +699,41 @@ describe("workspace sync between two independent clients", () => {
     await c.run();
     expect(statuses.at(-1)).toBe("idle");
     expect(ws.files.get("x.txt")!.data.toString()).toBe("2");
+    c.stop();
+  });
+
+  it("recovers by itself after an outage: the scheduled retries fire (5 s, then 10 s) and nobody calls run()", async () => {
+    const ws = new MemoryWorkspace();
+    const ann = client(ws, "ann");
+    const timers: { fn: () => void; ms: number }[] = [];
+    const statuses: string[] = [];
+    const c = new WorkspaceSyncController(ann.sync, { watch: false, setTimer: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; }, clearTimer: (t) => { const i = timers.indexOf(t as never); if (i >= 0) timers.splice(i, 1); }, onStatus: (s) => statuses.push(s.phase) });
+    // The clock is the test's: a timer runs only when it is fired here, so what runs is exactly what the controller scheduled for itself.
+    const fire = async (ms: number) => {
+      const i = timers.findIndex((t) => t.ms === ms);
+      expect(i, `a ${ms} ms timer is scheduled (have ${timers.map((t) => t.ms).join(", ")})`).toBeGreaterThanOrEqual(0);
+      timers.splice(i, 1)[0]!.fn();
+      await new Promise((r) => setTimeout(r, 20));
+    };
+    ws.down = true;
+    ann.write("x.txt", "1");
+    c.start();
+    await fire(0);
+    expect(statuses.at(-1)).toBe("host_unavailable");
+    expect(ws.files.has("x.txt")).toBe(false);
+    // Still down at the first retry (5 s): it fails again and the next pause doubles.
+    await fire(5_000);
+    await fire(0);
+    expect(statuses.at(-1)).toBe("host_unavailable");
+    expect(timers.some((t) => t.ms === 10_000)).toBe(true);
+    // The workspace comes back. Only the scheduled retry runs; the file is sent and the regular 30 s check returns.
+    ws.down = false;
+    await fire(10_000);
+    await fire(0);
+    expect(statuses.at(-1)).toBe("idle");
+    expect(ws.files.get("x.txt")!.data.toString()).toBe("1");
+    expect(timers.some((t) => t.ms === 30_000)).toBe(true);
+    expect(timers.some((t) => t.ms === 5_000 || t.ms === 10_000)).toBe(false);
     c.stop();
   });
 });

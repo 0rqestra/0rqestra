@@ -115,8 +115,9 @@ function ShareFeed({ project, rows, onBring }) {
               <strong>{e.headline}</strong> <small>{e.when}</small>
               {e.note && <div>“{e.note}”</div>}
               {e.counts && <div className="area-purpose">{e.counts}</div>}
+              {e.via && <div className="area-purpose">{e.via}</div>}
               {e.files.length > 0 && <div className="area-purpose">{e.files.slice(0, 8).join(', ')}{e.files.length > 8 ? ` and ${e.files.length - 8} more` : ''}</div>}
-              {record && s.transport === 'cloud' && canBringIn(project, record) && <button className="secondary-button" onClick={() => onBring(record)}>Bring into my folder</button>}
+              {record && (s.transport === 'cloud' || (s.transport === 'github' && s.ref)) && canBringIn(project, record) && <button className="secondary-button" onClick={() => onBring(s.transport === 'github' ? { ...record, shareId: s.id } : record)}>Bring into my folder</button>}
             </li>
           );
         })}

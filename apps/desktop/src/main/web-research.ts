@@ -70,3 +70,17 @@ export const NO_SEARCH_RULE = [
   "sources and that your knowledge may be out of date. Never claim a company, person or product does not exist because",
   "you do not know it, and never suggest a different one with a similar name. Give what you reliably know, dated.",
 ].join("\n");
+
+// Web search for a team run's agents (team/runner.ts TeamRun option webSearch): given only when the person chose
+// "Always allow" web search for the project, and checked again before each search, so revoking it in Settings stops
+// searches in a run that is already working. Agents get the same sources and rules as the chat.
+export function teamWebSearch(search: WebSearch, allowed: () => boolean, opts: { projectId?: string } = {}): ((query: string, ask: { why: string }) => Promise<{ ok: true; text: string } | { ok: false; message: string }>) | null {
+  if (!allowed()) return null;
+  return async (query, ask) => {
+    if (!allowed()) return { ok: false, message: "Web search is no longer allowed in this project." };
+    const r = await search(query.slice(0, 300), (ask.why || query).slice(0, 2000), opts).catch(() => null);
+    if (!r) return { ok: false, message: "The web search did not answer." };
+    if ("error" in r) return { ok: false, message: r.error };
+    return { ok: true, text: webContext(r) };
+  };
+}

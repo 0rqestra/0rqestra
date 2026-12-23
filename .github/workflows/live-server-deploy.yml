@@ -3,7 +3,7 @@ name: Deploy Live Event Server
 # Tests apps/live-server on pull requests and on main, and deploys it to the droplet, which runs two
 # separate servers: dev (Orqestra Dev) and commercial (Orqestra). See apps/live-server/deploy/README.md.
 #
-# - A push to main that changes the server deploys DEV only.
+# - A push to main that changes the server deploys DEV only. A change to its tests only deploys nothing.
 # - COMMERCIAL is deployed, rolled back or checked only by hand: Actions -> this workflow -> Run workflow
 #   (target: commercial). The live-commercial environment should require a reviewer (repository settings).
 # - Each target uses its own GitHub environment (live-dev, live-commercial) with its own secrets:
@@ -17,7 +17,12 @@ name: Deploy Live Event Server
 on:
   push:
     branches: [main]
-    paths: ['apps/live-server/**', '.github/workflows/live-server-deploy.yml']
+    # A change to tests only is tested on its pull request but deploys nothing to dev.
+    paths:
+      - 'apps/live-server/**'
+      - '!apps/live-server/**/*.test.ts'
+      - '!apps/live-server/**/*.test.mjs'
+      - '.github/workflows/live-server-deploy.yml'
   pull_request:
     paths: ['apps/live-server/**', '.github/workflows/live-server-deploy.yml']
   workflow_dispatch:

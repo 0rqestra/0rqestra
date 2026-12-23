@@ -11,7 +11,7 @@ import { markdownToDocx } from "../docs/docx";
 import type { AdapterSet } from "../providers/types";
 import type { Plan } from "./plan";
 import type { IntelligentRouter } from "../intelligent-routing";
-import type { TeamEvent } from "./runner";
+import type { RunOptions, TeamEvent } from "./runner";
 import { TeamService } from "./team-service";
 import { createDockerCli } from "../sandbox/docker-cli";
 import { extraInstallArgs } from "../sandbox/plan";
@@ -23,13 +23,14 @@ export type StartGate =
 import { inside } from "./workspace";
 import { workspaceDir } from "../workspace";
 import { safeRelativePath } from "./plan";
-import { findProducts } from "../preview/products";
+import { choosePreviewSource, type Product } from "../preview/products";
 import { rememberPreviewHost } from "../preview/preview-protocol";
 import { CheckpointStore } from "./checkpoint";
 import { ProjectDecisions } from "./communication";
 import { AutonomyStore, GithubBroker, realGitRun } from "../github/broker";
 import { GithubPublisher, linkedRepo } from "../github/publish";
-import { realGhRun } from "../github/github";
+import { GithubClient, realGhRun } from "../github/github";
+import { setGithubShare } from "../teams/teams-ipc";
 import { workspaces } from "../workspace";
 import { commandSandbox } from "../tool-engine/command-sandbox";
 
@@ -51,6 +52,10 @@ export function registerTeamIpc(
   router?: IntelligentRouter,
   projectDecisions?: ProjectDecisions,
   orchestration?: SharedOrchestration,
+  // The shared app nodes of a project: this computer's products merged with the project's shared list (hosting/shared-products.ts).
+  sharedProducts?: (localProjectId: string, local: Product[]) => Promise<Product[]>,
+  // Web search for agents (web-research.ts teamWebSearch), only in projects where the person allowed it.
+  webSearch?: (projectId: string) => RunOptions["webSearch"] | null,
 ): void {
   const base = () => app.getPath("userData");
   const cwd = () => {
@@ -65,6 +70,7 @@ export function registerTeamIpc(
   service.useTests({ docker: testDocker, extraInstall: extraInstallArgs(process.env) });
   // Step 1: agents check their own work: in Docker, else on this computer only when the project turned it on.
   const accessStore = new AccessStore(base());
+  if (webSearch) service.useWebSearch(webSearch);
   service.useChecks((projectId) => chooseCheckRunner({ docker: testDocker, localEnabled: () => accessStore.localChecks(projectId), sandbox: commandSandbox }));
   // GitHub (github/broker.ts): a finished run in a project linked to a repository is committed on a work branch and,
   // by the project's level (1 by default: ask first), pushed with a pull request. Nothing is merged.
@@ -79,6 +85,25 @@ export function registerTeamIpc(
       return null;
     }
   };
+  // Share through GitHub (share/github-transport.ts): a button a person presses, with their own git sign-in. Level 0 closes it; it needs neither level 1 nor 2.
+  const githubClient = new GithubClient(realGhRun());
+  // Not known yet counts as signed in: the real answer is fetched in the background and again whenever Share is opened, and a sign-in problem is said in words then.
+  let signedIn = true;
+  let checkedAt = 0;
+  const check = async () => { if (Date.now() - checkedAt > 60_000) { checkedAt = Date.now(); signedIn = (await githubClient.status().catch(() => null))?.signedIn !== false; } };
+  setGithubShare((projectId) => {
+    const link = linkFor(projectId);
+    if (link) void check();
+    return {
+      link,
+      level: () => autonomy.effective(projectId, link ? `${link.owner}/${link.name}` : ""),
+      signedIn: () => signedIn,
+      refresh: check,
+      git: realGitRun(),
+      worktrees: path.join(base(), "github-share-trees"),
+      stateDir: path.join(base(), "github-share", projectId.replace(/[^A-Za-z0-9_-]/g, "_")),
+    };
+  });
   const publisher = new GithubPublisher(broker, linkFor, (projectId) => workspaceDir(base(), projectId, "team-run"));
   // The window's events for a run; a finished run is then offered to GitHub.
   const forward = (sender: Electron.WebContents, projectId: string, goal: string) => (id: string, teamEvent: TeamEvent | import("../github/publish").GithubEvent) => {
@@ -278,18 +303,25 @@ export function registerTeamIpc(
     guard(event);
     return service.stopProject(projectId);
   });
-  ipcMain.handle("team:products", (event, projectId: unknown) => {
+  // The staged folder in the app, or the project's own folder when Work directly changed a page there last.
+  const previewSource = (projectId: string) => {
+    let direct: string | null = null;
+    try { direct = workspaceDir(base(), projectId, "direct"); } catch { /* the app's folder only */ }
+    return choosePreviewSource(workspaceDir(base(), projectId, "preview"), direct);
+  };
+  ipcMain.handle("team:products", async (event, projectId: unknown) => {
     guard(event);
     if (typeof projectId !== "string") throw new Error("Invalid project id.");
-    const workspace = workspaceDir(base(), projectId, "preview");
-    return { host: rememberPreviewHost(projectId, workspace), products: findProducts(workspace) };
+    const source = previewSource(projectId);
+    const local = source.products;
+    return { host: rememberPreviewHost(projectId, source.root), from: source.from, products: sharedProducts ? await sharedProducts(projectId, local).catch(() => local) : local };
   });
   // A document product (a Markdown report): its text for the preview, and the same as a Word file.
   const documentFile = (projectId: unknown, rel: unknown) => {
     if (typeof projectId !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(projectId)) throw new Error("Unknown project.");
     const file = safeRelativePath(rel);
     if (!file || !/\.(md|pdf|docx)$/i.test(file)) throw new Error("Not a document in the project.");
-    const root = workspaceDir(base(), projectId, "preview");
+    const root = previewSource(projectId).root;
     const full = inside(root, file);
     const st = fs.statSync(full);
     if (st.size > (/\.md$/i.test(file) ? 3_000_000 : 20_000_000)) throw new Error("The document is too large to show.");

@@ -407,6 +407,8 @@ export function createRecorder({ mediaDevices, MediaRecorderImpl, AudioContextIm
 export async function transcribeRecording(transcribe, recording, { timeoutMs = TRANSCRIBE_TIMEOUT_MS, setTimer = setTimeout, clearTimer = clearTimeout, decodeAudio = null } = {}) {
   if (recording.durationMs < MIN_RECORDING_MS) throw voiceError('short');
   if (!recording.blob.size) throw voiceError('empty');
+  // One identity per recording, including a retry after the previous response was lost.
+  recording.requestId ||= globalThis.crypto.randomUUID();
   let audio;
   let mimeType = recording.mimeType;
   if (mimeType !== 'audio/wav' && typeof decodeAudio === 'function') {
@@ -427,7 +429,8 @@ export async function transcribeRecording(transcribe, recording, { timeoutMs = T
   let timer = null;
   const timeout = new Promise((_, reject) => { timer = setTimer(() => reject(voiceError('timeout')), timeoutMs); });
   try {
-    const result = await Promise.race([transcribe({ audio, mimeType, durationMs: recording.durationMs }), timeout]);
+    const result = await Promise.race([transcribe({ audio, mimeType, durationMs: recording.durationMs, requestId: recording.requestId }), timeout]);
+    if (result?.error?.retry === false) throw Object.assign(voiceError('transcribe', result.error.message), { retry: false });
     const text = String((typeof result === 'string' ? result : result?.text) ?? '').trim();
     if (!text) throw voiceError('empty');
     return text;

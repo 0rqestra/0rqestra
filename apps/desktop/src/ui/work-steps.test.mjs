@@ -72,3 +72,11 @@ describe('agents and live work in a reply', () => {
     expect(liveTeam(parts, []).map((a) => [a.name, a.task])).toEqual([['Explainer', 'Deriving'], ['Visualizer', 'Visualizing']]);
   });
 });
+
+describe('the list of what a reply changed', () => {
+  it('folds "Changed in … by this reply:" like the git list', async () => {
+    const { splitSteps } = await import('./work-steps.mjs');
+    const segs = splitSteps('Done.\n\nChanged in app by this reply:\n- src/a.js (changed)\n- b.png (new)');
+    expect(segs[1]).toMatchObject({ kind: 'changes', folder: 'app', files: [{ path: 'src/a.js', change: 'changed' }, { path: 'b.png', change: 'new' }] });
+  });
+});

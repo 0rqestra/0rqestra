@@ -1,6 +1,15 @@
 // Text and structure for Share (ShareArea.jsx and the "what changed" list): plain functions, tested without a window. Share is a button a person presses; it
 // shows what would be shared first and sends only that plan. Nothing here is a lock: it never stops anyone from working, it only says what happens.
 
+// What the dialog says first. Cloud: the files arrive by themselves. GitHub ("manual"): they arrive when shared, on a branch that is never main.
+export const GITHUB_LIMITS_TEXT = "Up to 50 files and 100 MB per Share. A file over 5 MB is shared but stays in the repository's history even if the branch is deleted; a file over 25 MB is never shared.";
+export const BRANCH_RULE = 'The branch stays on GitHub until someone deletes it; Orqestra never deletes branches. It is safe to delete once your teammates have brought the files in.';
+export function introText(receives) {
+  return receives === 'manual'
+    ? `Your teammates get the files that changed in this area through a branch on GitHub named 0rqestra/share/…, never main and never a pull request. It arrives when shared: they see it in “What changed” and bring it into their folder when they choose. Files you remove are removed from the branch, but not from your teammates' folders: removals are not brought in through GitHub. Nothing is sent until you click the button below, and it uses your own GitHub sign-in. ${GITHUB_LIMITS_TEXT}`
+    : `Your teammates get the files that changed in this area, through the project's Cloud copy. Nothing goes to GitHub, and nothing is sent until you click the button below. ${LIMITS_TEXT}`;
+}
+
 export const LIMITS_TEXT = 'Up to 50 files and 100 MB per Share. A file over 25 MB is never shared.';
 export const NOTE_MAX = 200;
 // The same words as the main process (main/live/live-filter.ts WITHHELD_TEXT); a test keeps the two in step.
@@ -14,8 +23,18 @@ export const shown = (p) => String(p ?? '').replace(/\\/g, '/');
 const mb = (n) => `${(n / 1024 / 1024).toFixed(n >= 10 * 1024 * 1024 ? 0 : 1)} MB`;
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
+export const GITHUB_OR_CLOUD = "Share needs the project's files in Orqestra Cloud, or a GitHub repository linked to this project.";
+
 // Why the Share button is off, in one line, or null when it can be used. running: a Share is already on its way.
 export function disabledReason({ project, team, record, running }) {
+  // The main process says how Share works here (project.share): Cloud, GitHub, or off with a reason. Without it (an older view) the Cloud rule below applies.
+  if (project?.share && !project.share.via) return project.share.reason || GITHUB_OR_CLOUD;
+  if (project?.share?.via === 'github') {
+    if (!project.link?.localProjectId) return 'This project has no folder on this computer to share from.';
+    if (!team?.members?.find((m) => m.isYou && m.role !== 'viewer')) return 'You can view this project but not share changes.';
+    if (!record?.folders?.length) return 'This area has no folders yet, so there is nothing to share.';
+    return running ? 'A Share is already running.' : null;
+  }
   if (!project?.workspace || project.workspace.kind !== 'managed' || project.workspace.status !== 'ready') return "Share needs the project's files in Orqestra Cloud.";
   if (!project.link?.localProjectId) return 'This project has no folder on this computer to share from.';
   if (!team?.members?.find((m) => m.isYou && m.role !== 'viewer')) return 'You can view this project but not share changes.';
@@ -25,12 +44,13 @@ export function disabledReason({ project, team, record, running }) {
 }
 
 // What the person sees before anything is sent: counts, the files, what is held back and why.
-export function planSummary(plan) {
+export function planSummary(plan, receives = 'auto') {
+  const where = receives === 'manual' ? 'the share branch' : 'the live copy';
   const send = plan.toSend || [];
   const lines = [];
   if (send.length) lines.push(`${count(send.length, 'file', 'files')} to share (${mb(plan.bytes || 0)}).`);
-  if (plan.toRemove?.length) lines.push(`${count(plan.toRemove.length, 'file', 'files')} you removed will be removed from the live copy.`);
-  if (!send.length && !plan.toRemove?.length) lines.push('Nothing to share: the live copy already has everything in this area.');
+  if (plan.toRemove?.length) lines.push(`${count(plan.toRemove.length, 'file', 'files')} you removed will be removed from ${where}.${receives === 'manual' ? " Teammates do not get removals through GitHub: the files stay in their folders." : ''}`);
+  if (!send.length && !plan.toRemove?.length) lines.push(`Nothing to share: ${where} already has everything in this area.`);
   return {
     lines,
     files: send.map((f) => shown(f.path)),
@@ -38,6 +58,7 @@ export function planSummary(plan) {
     tooLarge: (plan.tooLarge || []).map((f) => ({ path: shown(f.path), why: `${mb(f.size)}: files over 25 MB are never shared.` })),
     clashes: (plan.clashes || []).map(shown),
     blocked: plan.blocked || null,
+    warnings: plan.warnings || [],
   };
 }
 
@@ -70,13 +91,14 @@ export function sendState({ plan, note, busy, gate }) {
 export function outcomeLines(o) {
   const out = [];
   if (o.failed?.kind === 'blocked') return [o.failed.message];
-  if (o.sent.length) out.push(`Shared ${count(o.sent.length, 'file', 'files')}.`);
-  if (o.removed.length) out.push(`Removed ${count(o.removed.length, 'file', 'files')} from the live copy.`);
+  if (o.sent.length) out.push(o.ref ? `Shared ${count(o.sent.length, 'file', 'files')} to the branch ${o.ref}${o.commit ? ` (commit ${String(o.commit).slice(0, 7)})` : ''}. Your teammates bring them in from “What changed”.` : `Shared ${count(o.sent.length, 'file', 'files')}.`);
+  if (o.removed.length) out.push(`Removed ${count(o.removed.length, 'file', 'files')} from ${o.ref ? 'the share branch' : 'the live copy'}.`);
   if (o.failed?.kind === 'offline') out.push(o.failed.message);
   else if (o.failed) out.push(o.failed.message);
   else if (o.pending) out.push('Some files are not confirmed as uploaded yet. They upload by themselves.');
   if (o.clashes.length) out.push(`${count(o.clashes.length, 'file', 'files')} changed by someone else in the live copy were left as they are: ${o.clashes.map(shown).join(', ')}.`);
   if (o.announced === false) out.push(o.announceProblem || 'Shared, but the announcement is unavailable.');
+  if (o.ref && (o.sent.length || o.removed.length)) out.push(BRANCH_RULE);
   if (!out.length) out.push('Nothing was shared.');
   return out;
 }
@@ -89,7 +111,7 @@ export function entryLine(entry, areaName, when = (at) => new Date(at).toLocaleS
   if (entry.removed) parts.push(`${entry.removed} removed`);
   if (entry.unnamed) parts.push(`${entry.unnamed} more not named`);
   if (entry.held) parts.push(`${entry.held} held back`);
-  return { who: entry.name, area: areaName || entry.areaKey, when: entry.at ? when(entry.at) : '', note: entry.note, files: names, counts: parts.join(', '), headline: `${entry.name} shared ${areaName || entry.areaKey}` };
+  return { who: entry.name, area: areaName || entry.areaKey, when: entry.at ? when(entry.at) : '', note: entry.note, files: names, counts: parts.join(', '), headline: `${entry.name} shared ${areaName || entry.areaKey}`, via: entry.transport === 'github' && entry.ref ? `On GitHub, branch ${entry.ref}. It arrives when you bring it in, as the branch is then: that can be newer than this entry. Files the sharer removed are not removed for you.` : '' };
 }
 
 // The newest first. The list the main process sends is already newest first; this keeps it so whatever order it arrives in.

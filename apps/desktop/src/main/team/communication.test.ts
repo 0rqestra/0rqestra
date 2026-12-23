@@ -167,6 +167,25 @@ describe("centralized user communication", () => {
     expect(routeQuestion("Ska knappen vara blå eller grön?", ["Blå", "Grön"])).toBe("simple");
   });
 
+  it("an answer while the run works reopens the whole chain that waited for it, not only the next task", async () => {
+    const decisions = new ProjectDecisions(null);
+    const question = "Ska datum visas som ÅÅÅÅ-MM-DD?";
+    const key = questionKey(question, ["Ja", "Nej"]);
+    let run: TeamRun | null = null;
+    const tools = { claude: new Tool("claude"), codex: new Tool("codex", (p) => {
+      if (isReview(p)) return APPROVE;
+      // The person answers while independent work still runs (when its last task starts).
+      if (fileOf(p) === "z.js" && run) { decisions.answer("p1", key, "Ja", {}); run.answered(key); }
+      if (fileOf(p) === "date.js" && !p.includes("The user answered")) return ask(question, ["Ja", "Nej"]);
+      return deliver(p);
+    }) };
+    const h = harness(planOf([task("t1", "date.js"), task("t2", "list.js", { dependsOn: ["t1"] }), task("t3", "page.js", { dependsOn: ["t2"] }),
+      task("t4", "x.js"), task("t5", "y.js", { dependsOn: ["t4"] }), task("t6", "z.js", { dependsOn: ["t5"] })]), [devs[0]!, devs[1]!, rev], tools, { decisions });
+    run = h.run;
+    await h.run.start();
+    for (const id of ["t1", "t2", "t3", "t4", "t5", "t6"]) expect([id, h.last(id).status]).toEqual([id, "done"]);
+  });
+
   it("several specialists who need the same decision get one card; the answer reaches each of them by code", async () => {
     const decisions = new ProjectDecisions(null);
     const question = "Ska priser visas med moms?";
