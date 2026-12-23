@@ -1,0 +1,156 @@
+// The Dev hosting worker's database role (supabase/migrations/20261222110000_dev_hosting_worker.sql) against a real PostgreSQL: what it can run
+// (six functions), what it cannot touch (everything else), who it is (a registered, valid, unrevoked worker, by token), and how it is stopped.
+// The harness database has every migration, Commercial's worker check included, so the Dev check is installed the way Dev would get it.
+//   PG_BIN=/usr/lib/postgresql/16/bin PG_PORT=55433 npx vitest run apps/cloud/src/dev-hosting-worker.pg.test.ts
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+type Psql = (sql: string) => Promise<string>;
+interface Harness {
+  createDatabase(db: string): Promise<{ psql: Psql; drop: () => Promise<string> }>;
+  USERS: Record<"a" | "b" | "v" | "x", string>;
+}
+
+const enabled = Boolean(process.env.PG_BIN);
+let db: Awaited<ReturnType<Harness["createDatabase"]>>;
+let A: string;
+let B: string;
+const W = "f0000000-0000-4000-8000-000000000001"; // the worker's Auth user
+const W2 = "f0000000-0000-4000-8000-000000000002";
+const TEAM = "50000000-0000-4000-8000-000000000001";
+const S = "50000000-0000-4000-8000-000000000002";
+const HOSTED = `${S}-0123456789abcdef`;
+const MIGRATION = path.resolve("supabase/migrations/20261222110000_dev_hosting_worker.sql");
+const HOSTING_FUNCTIONS = ["hosting_check", "hosting_claim", "hosting_finish", "hosting_report", "hosting_workspace_ticket"];
+
+const lastLine = (out: string) => out.split(/\r?\n/).filter(Boolean).pop() ?? "null";
+const claims = (sub: string, worker: string) => JSON.stringify({ sub, role: "hosting_worker", worker_id: worker });
+// As the worker's role with a token: claims set the way PostgREST sets them.
+const asWorker = async (sql: string, sub = W, worker = "dev-1") => lastLine(await db.psql(`begin; set local role hosting_worker; select set_config('request.jwt.claims', '${claims(sub, worker)}', true); ${sql}; commit;`));
+const asService = async (sql: string) => lastLine(await db.psql(`begin; set local role service_role; ${sql}; commit;`));
+const fails = async (p: Promise<unknown>) => {
+  try {
+    await p;
+    return "no error";
+  } catch (e) {
+    return String((e as Error).message);
+  }
+};
+const ask = () => db.psql(`begin; set local role authenticated; select set_config('request.jwt.claim.sub', '${B}', true); select public.hosting_request_shared('${S}', '${HOSTED}', 'deploy'); commit;`);
+
+describe.skipIf(!enabled)("the Dev hosting worker's role, in PostgreSQL", () => {
+  beforeAll(async () => {
+    const h = (await import(pathToFileURL(path.resolve("supabase/tests/local/pg-harness.mjs")).href)) as Harness;
+    db = await h.createDatabase("orqestra_dev_hosting_worker_test");
+    ({ a: A, b: B } = h.USERS);
+    // Dev has no Commercial worker check: take the harness's away and let this migration install Dev's own.
+    await db.psql("drop function if exists private.cloud_worker_check(text)");
+    await db.psql(fs.readFileSync(MIGRATION, "utf8"));
+    await db.psql(`insert into auth.users (id, email) values ('${W}', 'hosting-worker@workers.test'), ('${W2}', 'other-worker@workers.test') on conflict do nothing`);
+  }, 180_000);
+  afterAll(async () => {
+    await db?.drop();
+  });
+  beforeEach(async () => {
+    await db.psql(`delete from private.hosting_workers; delete from public.hosting_requests; delete from public.hosting_status; delete from public.hosting_audit; delete from public.hosted_projects;
+      delete from public.workspace_tickets; delete from public.project_workspaces; delete from public.shared_projects; delete from public.teams where id = '${TEAM}';
+      update private.hosting_settings set enabled = true, max_pending = 5;
+      insert into public.teams (id, name, owner_id) values ('${TEAM}', 'Team', '${A}');
+      insert into public.team_members (team_id, user_id, role, email) values ('${TEAM}', '${A}', 'owner', 'a@x.test'), ('${TEAM}', '${B}', 'member', 'b@x.test') on conflict do nothing;
+      insert into public.shared_projects (id, team_id, name, repo_owner, repo_name, created_by) values ('${S}', '${TEAM}', 'Padel', 'acme', 'padel', '${A}');
+      insert into public.project_workspaces (project_id, kind, endpoint, status, created_by) values ('${S}', 'remote', 'https://workspace.test', 'ready', '${A}');`);
+    await asService(`select public.admin_hosting_worker_register('dev-1', '${W}', 30)`);
+  });
+
+  it("runs exactly the hosting functions, and as no more than the public could run besides", async () => {
+    const asAll = async (role: string) => (await db.psql(`select string_agg(p.proname, ',' order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and has_function_privilege('${role}', p.oid, 'execute')`)).split(/\r?\n/).filter(Boolean).pop()!.trim().split(",");
+    const worker = new Set(await asAll("hosting_worker"));
+    const anon = new Set(await asAll("anon"));
+    const extra = [...worker].filter((f) => !anon.has(f)).sort();
+    expect(extra).toEqual(HOSTING_FUNCTIONS);
+    // Nothing of what the people's functions or the admin functions are.
+    for (const f of ["hosting_request", "hosting_request_shared", "hosting_set_access", "hosting_create_link", "issue_workspace_ticket", "artifact_upsert", "admin_hosting_worker_register", "admin_hosting_worker_revoke"]) expect(worker.has(f), f).toBe(false);
+    expect(extra).not.toContain("hosting_access_token_hook");
+  });
+
+  it("cannot read or change any table, in public, private or auth", async () => {
+    for (const table of ["public.teams", "public.team_members", "public.hosting_requests", "public.hosted_projects", "public.hosting_links", "public.workspace_tickets", "public.project_workspaces", "private.hosting_workers", "private.hosting_settings", "auth.users"]) {
+      expect(await fails(asWorker(`select count(*) from ${table}`)), table).toMatch(/permission denied/);
+    }
+    // The wall is the schemas as well as the tables: no use of private or auth, and no table grant of its own anywhere.
+    expect(lastLine(await db.psql("select has_schema_privilege('hosting_worker', 'private', 'usage') or has_schema_privilege('hosting_worker', 'auth', 'usage')"))).toBe("f");
+    expect(lastLine(await db.psql("select count(*) from information_schema.role_table_grants where grantee = 'hosting_worker'"))).toBe("0");
+    expect(await fails(asWorker("insert into public.hosting_requests (owner_id, project_id, action) values (gen_random_uuid(), 'x', 'deploy')"))).toMatch(/permission denied/);
+    expect(await fails(asWorker("update private.hosting_settings set enabled = false"))).toMatch(/permission denied/);
+    expect(await fails(asWorker("delete from private.hosting_workers"))).toMatch(/permission denied/);
+    expect(await fails(asWorker("create table public.mine (x int)"))).toMatch(/permission denied/);
+  });
+
+  it("can do the worker's whole job as itself: claim, ticket, report, finish", async () => {
+    await ask();
+    const row = JSON.parse(await asWorker("select public.hosting_claim('dev-1', 60)::text")) as Record<string, string>;
+    expect(row).toMatchObject({ project_id: HOSTED, shared_project_id: S, requested_by: B });
+    expect(JSON.parse(await asWorker(`select public.hosting_workspace_ticket('${row.id}', 'dev-1')::text`)).endpoint).toBe("https://workspace.test");
+    await asWorker(`select public.hosting_report('${B}', '${HOSTED}', '{"state":"running"}'::jsonb, 'https://x.example/')`);
+    expect(await asWorker(`select public.hosting_finish('${row.id}', 'dev-1', 'done', 'ok')`)).toBe("t");
+    expect(await asWorker(`select public.hosting_check('${B}', '${HOSTED}', '${B}', null)::text`)).toMatch(/"allow": true/);
+  });
+
+  it("cannot act as another worker, with a token that is not registered, or after it ended", async () => {
+    await ask();
+    expect(await fails(asWorker("select public.hosting_claim('someone-else', 60)"))).toMatch(/worker_not_allowed/);
+    // A valid signature for an Auth user that is not registered, and a registered user with another worker's name in the token.
+    expect(await fails(asWorker("select public.hosting_claim('dev-1', 60)", W2))).toMatch(/worker_not_allowed/);
+    expect(await fails(asWorker("select public.hosting_claim('dev-1', 60)", W, "dev-2"))).toMatch(/worker_not_allowed/);
+    expect(await fails(asWorker("select public.hosting_claim('dev-1', 60)", "not-a-uuid"))).toMatch(/worker_not_allowed|invalid input/);
+    await db.psql("update private.hosting_workers set expires_at = now() - interval '1 second'");
+    expect(await fails(asWorker("select public.hosting_claim('dev-1', 60)"))).toMatch(/worker_not_allowed/);
+    // No claims at all with this role: nothing.
+    expect(await fails(db.psql("begin; set local role hosting_worker; select public.hosting_claim('dev-1', 60); commit;"))).toMatch(/worker_not_allowed/);
+  });
+
+  it("is stopped at once by a revocation, which also closes what it held and keeps it out of the hook", async () => {
+    await ask();
+    const row = JSON.parse(await asWorker("select public.hosting_claim('dev-1', 60)::text")) as Record<string, string>;
+    const out = JSON.parse(await asService("select public.admin_hosting_worker_revoke('dev-1', 'test')::text")) as Record<string, number>;
+    expect(out).toMatchObject({ revoked: 1, failed_requests: 1 });
+    expect(await fails(asWorker(`select public.hosting_workspace_ticket('${row.id}', 'dev-1')`))).toMatch(/worker_not_allowed/);
+    expect(await fails(asWorker("select public.hosting_claim('dev-1', 60)"))).toMatch(/worker_not_allowed/);
+    expect(lastLine(await db.psql(`select status from public.hosting_requests where id = '${row.id}'`))).toBe("failed");
+    const hook = JSON.parse(lastLine(await db.psql(`select public.hosting_access_token_hook('{"user_id":"${W}","claims":{"role":"authenticated","sub":"${W}"}}'::jsonb)::text`))) as { claims: Record<string, unknown> };
+    expect(hook.claims.role).toBe("anon");
+  });
+
+  it("gives its role through the hook only to a registered, valid worker, and leaves every other person's token as it was", async () => {
+    const hook = async (user: string) => JSON.parse(lastLine(await db.psql(`select public.hosting_access_token_hook('{"user_id":"${user}","claims":{"role":"authenticated","sub":"${user}","aal":"aal1"}}'::jsonb)::text`))) as { claims?: Record<string, unknown>; user_id?: string };
+    expect((await hook(W)).claims).toMatchObject({ role: "hosting_worker", worker_id: "dev-1", sub: W });
+    expect((await hook(B)).claims).toMatchObject({ role: "authenticated", sub: B, aal: "aal1" });
+    expect((await hook(W2)).claims).toMatchObject({ role: "authenticated" });
+    // A fault returns the token unchanged: it can never stop a person signing in.
+    expect(lastLine(await db.psql(`select public.hosting_access_token_hook('{"user_id":"not-a-uuid","claims":{"role":"authenticated"}}'::jsonb)::text`))).toMatch(/"role": "authenticated"/);
+  });
+
+  it("is registered and revoked only by the service role, never for a person, and never twice with one name", async () => {
+    for (const role of ["anon", "authenticated", "hosting_worker"]) {
+      expect(await fails(db.psql(`begin; set local role ${role}; select public.admin_hosting_worker_register('x', '${W2}', 1); commit;`)), role).toMatch(/permission denied/);
+      expect(await fails(db.psql(`begin; set local role ${role}; select public.admin_hosting_worker_revoke('dev-1', 'x'); commit;`)), role).toMatch(/permission denied/);
+    }
+    expect(await fails(asService(`select public.admin_hosting_worker_register('person', '${B}', 1)`))).toMatch(/hosting_user_is_a_person/);
+    expect(await fails(asService(`select public.admin_hosting_worker_register('dev-1', '${W2}', 1)`))).toMatch(/duplicate key/);
+    expect(await fails(asService(`select public.admin_hosting_worker_register('ghost', 'f0000000-0000-4000-8000-0000000000ff', 1)`))).toMatch(/hosting_no_such_user/);
+    expect(await fails(asService(`select public.admin_hosting_worker_register('far', '${W2}', 4000)`))).toMatch(/hosting_bad_worker/);
+  });
+
+  it("can be taken out again, leaving the hosting tables alone", async () => {
+    await ask();
+    await db.psql(fs.readFileSync(path.resolve("supabase/deploy/rollback-20261222110000_dev_hosting_worker.sql"), "utf8"));
+    expect(lastLine(await db.psql("select count(*) from pg_roles where rolname = 'hosting_worker'"))).toBe("0");
+    expect(lastLine(await db.psql("select to_regclass('private.hosting_workers') is null"))).toBe("t");
+    expect(lastLine(await db.psql("select count(*) from public.hosting_requests"))).toBe("1");
+    await db.psql(fs.readFileSync(MIGRATION, "utf8"));
+    expect(lastLine(await db.psql("select count(*) from pg_roles where rolname = 'hosting_worker'"))).toBe("1");
+  });
+});

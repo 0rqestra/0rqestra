@@ -91,6 +91,7 @@ export async function startHosting(o: HostingStartOptions): Promise<{ stop: () =
     docker: o.docker,
     root,
     maxProjects: config.maxProjects,
+    worker: o.worker,
     ...(o.runtime ? { runtime: o.runtime } : {}),
     ...(o.build ? { builder: boxBuilder({ docker: o.docker, ...o.build, ...(o.runtime ? { runtime: o.runtime } : {}), owner: o.worker }) } : {}),
     ...(config.idleMinutes > 0 ? { idleStopMs: config.idleMinutes * 60_000 } : {}),

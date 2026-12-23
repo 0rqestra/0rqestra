@@ -96,6 +96,8 @@ export interface HostingOptions {
   builder?: Builder;
   // Projects that may run at once, and versions kept for rollback.
   maxProjects?: number;
+  // This worker's id: it labels what it makes, and cleans up only what carries its own label (Dev and Commercial may share one machine).
+  worker?: string;
   keepVersions?: number;
   // When and how often a project that stops on its own is started again (restart-policy.ts).
   restart?: RestartPolicy;
@@ -258,7 +260,7 @@ export class HostingController {
   async cleanup(): Promise<number> {
     const known = new Set<string>();
     for (const [project, e] of this.entries) if (e.current?.kind === "container") known.add(containerName(project, e.current.version));
-    const r = await this.o.docker.run(["ps", "-a", "--filter", "label=dev.orqestra.host=1", "--format", "{{.Names}}"]);
+    const r = await this.o.docker.run(["ps", "-a", "--filter", "label=dev.orqestra.host=1", ...(this.o.worker ? ["--filter", `label=dev.orqestra.worker=${this.o.worker}`] : []), "--format", "{{.Names}}"]);
     if (r.code !== 0) return 0;
     let removed = 0;
     for (const name of r.stdout.split("\n").map((n) => n.trim()).filter((n) => /^orq-host-[A-Za-z0-9_-]+-v\d+$/.test(n) && !known.has(n))) {
@@ -400,7 +402,7 @@ export class HostingController {
   }
 
   private box(project: string, v: Version): BoxInput {
-    return { project, version: v.version, folder: v.dir, limits: v.limits, user: this.user, runtime: this.o.runtime, image: this.o.image };
+    return { project, version: v.version, folder: v.dir, limits: v.limits, user: this.user, runtime: this.o.runtime, image: this.o.image, worker: this.o.worker };
   }
 
   private async runDeploy(project: string, source: string, plan: HostingPlan, limits: HostLimits): Promise<HostStatus> {
@@ -470,7 +472,7 @@ export class HostingController {
       return { ok: true, live: { version: v.version, kind: "files", address: null, port: v.plan.port, root, since } };
     }
     if ((await docker.run(["network", "inspect", networkName(project)])).code !== 0) {
-      const net = await docker.run(networkArgs(project));
+      const net = await docker.run(networkArgs(project, this.o.worker));
       if (net.code !== 0) return { ok: false, error: `Could not create the project's network: ${net.stderr.trim()}` };
     }
     const name = containerName(project, v.version);

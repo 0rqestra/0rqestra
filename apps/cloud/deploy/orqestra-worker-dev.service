@@ -1,0 +1,38 @@
+[Unit]
+Description=Orqestra hosting worker (Dev)
+# A second worker process on the machine that already has the Commercial worker (orqestra-worker.service). It shares the machine, its Docker and its
+# gVisor with that worker and NOTHING else: its own settings and credentials, its own id, folders, ports, containers and networks (labelled with its
+# id), log and limits. It does hosting only (ORQ_MODE=hosting) and signs in with its own limited role (hosting_worker), never the Commercial one.
+# PROPOSAL, not installed. Do not start it before the checks in docs/hosting-dev-worker-och-arbetsrum.md have passed on the machine.
+After=network-online.target docker.service orqestra-net.service
+Wants=network-online.target
+Requires=docker.service orqestra-net.service
+
+[Service]
+# Root, like the Commercial worker: the box firewall (iptables) and Docker need it. What a project runs as is never root (host-box.ts).
+ExecStart=/usr/local/bin/node /opt/orqestra-worker/current/worker.cjs
+EnvironmentFile=/etc/orqestra/worker-dev.env
+Restart=on-failure
+RestartSec=10
+KillSignal=SIGTERM
+TimeoutStopSec=5min
+# Its own folder for state and projects, and its own log name, so nothing is mixed with the Commercial worker's.
+StateDirectory=orqestra-dev
+StateDirectoryMode=0700
+SyslogIdentifier=orqestra-worker-dev
+# What the worker PROCESS may use. (The projects' containers are limited by Docker, one by one: host-box.ts, and ORQ_HOSTING_MAX_PROJECTS.)
+MemoryMax=512M
+MemoryHigh=384M
+CPUQuota=50%
+TasksMax=256
+LimitNOFILE=4096
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectControlGroups=no
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

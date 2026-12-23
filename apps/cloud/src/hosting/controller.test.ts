@@ -339,4 +339,29 @@ describe("the Hosting Controller", () => {
     docker.run = real;
     expect(calls.filter((a) => a[0] === "rm").map((a) => a.at(-1))).toEqual(["orq-host-ghost-v4"]);
   });
+
+  it("labels everything with its own worker, and cleans up only what carries that label, so two workers on one machine leave each other alone", async () => {
+    const dev = make({ worker: "dev-hosting-1" });
+    await dev.deploy("padel", project("padel", { "package.json": "{}", "server.js": "x" }), nodePlan);
+    const made = calls.filter((a) => a[0] === "network" && a[1] === "create" || a[0] === "run");
+    expect(made.length).toBeGreaterThan(1);
+    for (const args of made) {
+      expect(args).toContain("dev.orqestra.worker=dev-hosting-1");
+      expect(args).toContain("dev.orqestra.host=1");
+    }
+    calls.length = 0;
+    await dev.cleanup();
+    const listing = calls.find((a) => a[0] === "ps")!;
+    expect(listing).toContain("label=dev.orqestra.host=1");
+    expect(listing).toContain("label=dev.orqestra.worker=dev-hosting-1");
+    // A worker without an id (the way it was) still lists by the host label only, and never claims another worker's label.
+    calls.length = 0;
+    await make().cleanup();
+    expect(calls.find((a) => a[0] === "ps")!.some((x) => x.startsWith("label=dev.orqestra.worker="))).toBe(false);
+    // An id that is not a plain name is not put on a label.
+    calls.length = 0;
+    const odd = make({ worker: "a b;c" });
+    await odd.deploy("odd", project("odd", { "package.json": "{}", "server.js": "x" }), nodePlan);
+    expect(calls.flat().some((x) => x.startsWith("dev.orqestra.worker="))).toBe(false);
+  });
 });

@@ -21,13 +21,17 @@ export function claimsOf(token: string): WorkerClaims | null {
 }
 
 // Why a token is not one this worker may work with, or null when it is.
-export function tokenProblem(token: string, workerId: string): string | null {
+// A worker has one of two roles: cloud_worker (Commercial: cloud runs) or hosting_worker (Dev: hosting only, 20261222110000_dev_hosting_worker.sql).
+export type WorkerRole = "cloud_worker" | "hosting_worker";
+export function tokenProblem(token: string, workerId: string, role: WorkerRole = "cloud_worker"): string | null {
   const c = claimsOf(token);
+  const hook = role === "cloud_worker" ? "public.cloud_access_token_hook" : "public.hosting_access_token_hook";
+  const register = role === "cloud_worker" ? "admin_cloud_worker_register" : "admin_hosting_worker_register";
   if (!c) return "Supabase Auth gave a token the worker cannot read.";
-  if (c.role !== "cloud_worker") {
+  if (c.role !== role) {
     return c.role === "anon"
-      ? "This worker is revoked or its registration has run out (admin_cloud_worker_register)."
-      : `Signed in, but the token's role is "${c.role}", not "cloud_worker": turn on the access token hook (public.cloud_access_token_hook) and register the worker.`;
+      ? `This worker is revoked or its registration has run out (${register}).`
+      : `Signed in, but the token's role is "${c.role}", not "${role}": turn on the access token hook (${hook}) and register the worker.`;
   }
   if (c.worker_id !== workerId) return `The account is registered as worker "${String(c.worker_id)}", not "${workerId}".`;
   return null;
@@ -52,6 +56,8 @@ export class WorkerSession {
     email: string;
     password: string;
     workerId: string;
+    // The role the token must carry. Default: cloud_worker.
+    role?: WorkerRole;
     fetch?: typeof fetch;
     now?: () => number;
     log?: (line: string) => void;
@@ -78,7 +84,7 @@ export class WorkerSession {
   // Signs in, and throws unless the token is this worker's cloud_worker token. Then keeps it fresh.
   async start(): Promise<void> {
     await this.grant("password", { email: this.o.email, password: this.o.password });
-    const problem = tokenProblem(this.access, this.o.workerId);
+    const problem = tokenProblem(this.access, this.o.workerId, this.o.role);
     if (problem) {
       this.access = "";
       throw new Error(problem);
@@ -99,7 +105,7 @@ export class WorkerSession {
     } catch {
       await this.grant("password", { email: this.o.email, password: this.o.password });
     }
-    const problem = tokenProblem(this.access, this.o.workerId);
+    const problem = tokenProblem(this.access, this.o.workerId, this.o.role);
     if (problem) throw new Error(problem);
   }
 

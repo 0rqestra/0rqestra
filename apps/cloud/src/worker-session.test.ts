@@ -49,6 +49,15 @@ describe("the worker's session", () => {
     await expect(refused).rejects.not.toThrow(/leak/);
   });
 
+  it("wants the role the worker is meant to have: a hosting worker's token is not a cloud worker's, and the other way round", () => {
+    const hosting = (over: object = {}) => token({ role: "hosting_worker", worker_id: "w1", ...over });
+    expect(tokenProblem(hosting(), "w1", "hosting_worker")).toBeNull();
+    expect(tokenProblem(hosting(), "w1")).toMatch(/not "cloud_worker"/);
+    expect(tokenProblem(token(WORKER), "w1", "hosting_worker")).toMatch(/not "hosting_worker".*hosting_access_token_hook/);
+    expect(tokenProblem(token({ role: "anon" }), "w1", "hosting_worker")).toMatch(/admin_hosting_worker_register/);
+    expect(tokenProblem(hosting({ worker_id: "w2" }), "w1", "hosting_worker")).toMatch(/"w2"/);
+  });
+
   it("names what is wrong with a token", () => {
     expect(tokenProblem("x", "w1")).toMatch(/cannot read/);
     expect(tokenProblem(token(WORKER), "w1")).toBeNull();

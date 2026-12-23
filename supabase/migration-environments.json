@@ -343,6 +343,12 @@
         "commercial"
       ]
     },
+    "20261222110000_dev_hosting_worker.sql": {
+      "environments": [
+        "dev"
+      ],
+      "reason": "A limited database role for the Dev hosting worker (docs/hosting-dev-worker-och-arbetsrum.md). Commercial already has its own worker role (cloud_worker, 20261215100000 and 20261216100000) and must not get this one. Proposal: not applied until Philip approves."
+    },
     "20261222210000_voice_request_idempotency.sql": {
       "environments": [
         "commercial"
