@@ -68,6 +68,14 @@ export function barSpacing(plotWidth, groups, series, { max = 24, gap = 2 } = {}
   return { bargap: clamp(1 - (n * (bar + g)) / band, 0.1, 0.95), bargroupgap: g ? clamp(g / (bar + g), 0, 0.5) : 0 };
 }
 
+// When the marks of a chart come in, one after another: each starts `step` ms after the one before, but the last one
+// starts no later than `spread` ms, however many there are (a chart of 200 bars comes in as fast as one of 6).
+export function enterDelays(count, { step = 30, spread = 360 } = {}) {
+  const n = Math.max(0, Math.floor(count));
+  const each = n > 1 ? Math.min(step, spread / (n - 1)) : 0;
+  return Array.from({ length: n }, (_, i) => Math.round(i * each));
+}
+
 // A value in a tooltip: thousands separated, no rounding of the data ("," is d3's ~g with 12 significant digits).
 export const HOVER_VALUE = '%{y:,}';
 
