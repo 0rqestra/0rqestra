@@ -328,8 +328,8 @@ export class LiveSyncClient {
     }
   }
 
-  private join(projectId: string): void {
-    this.projects.set(projectId, "joining");
+  private join(projectId: string, stayLive = false): void {
+    if (!stayLive) this.projects.set(projectId, "joining");
     const since = this.cursors.get(projectId);
     this.send({ type: "join", projectId, ...(since ? { since } : {}) });
   }
@@ -388,12 +388,15 @@ export class LiveSyncClient {
           this.opts.onRefused?.(`The Live Sync server is for ${said ?? "an unknown environment"}, not ${expected}.`);
           break;
         }
+        // A renewed token is answered with "ready" too, and the server keeps the subscriptions over it. A live project
+        // therefore stays live while it is joined again; the join is still sent, because it checks the membership.
+        const renewed = this.ready;
         this.ready = true;
         this.features = new Set(Array.isArray(frame.features) ? frame.features.filter((f): f is string => typeof f === "string").slice(0, 50) : []);
         this.attempt = 0;
         this.setConnection("live");
         this.startHeartbeat();
-        for (const id of this.wanted) this.join(id);
+        for (const id of this.wanted) this.join(id, renewed && this.projects.get(id) === "live");
         break;
       }
       case "joined": {
