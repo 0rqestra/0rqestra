@@ -875,3 +875,8 @@ ul.reply-facts-plain{gap:4px}
 .fr-dot-idle,.fr-dot-away{background:light-dark(#d98a00,#f2b544)}
 .fr-dot-offline{background:light-dark(#9a9a9a,#77777d)}
 .fr-dot-checking,.fr-dot-unavailable{background:light-dark(#fefefe,#2f2f2f);box-shadow:inset 0 0 0 1.5px light-dark(#9a9a9a,#77777d)}
+
+
+/* Settings → Permissions: whether any project always allows web search, and those projects under its row. */
+.settings-row .permission-state{color:var(--shell-text)}
+.settings-row.permission-project{padding-left:14px}

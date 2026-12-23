@@ -158,6 +158,13 @@ export function projectPeople(view, team, projectId, max = 3) {
   return { shown: people.slice(0, max), more: Math.max(0, people.length - max), label };
 }
 
+// The shared mark after a project's name in the sidebar: lit with a green dot while someone else is in the project,
+// and who is there (or who it is shared with) as its title.
+export function sharedMark(view, team, projectId) {
+  const people = projectPeople(view, team, projectId);
+  return { live: people.shown[0]?.status === 'online', label: people.label || 'Shared with friends' };
+}
+
 export const STATUS_TEXT = {
   online: 'Online',
   offline: 'Offline',

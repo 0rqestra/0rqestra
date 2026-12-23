@@ -109,7 +109,8 @@ function AccountSettings({ profile = {} }) {
     </div>
     <input ref={file} type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden onChange={async e => { const selected = e.target.files?.[0]; e.target.value = ''; if (!selected) return; setError(''); try { profile.onAvatar?.(await squareAvatar(selected)); } catch (e) { setError(e?.message || 'Could not load this picture.'); } }}/>
     {error && <p role="alert">{error}</p>}
-    {profile.account && profile.onSetAway && <><h4>Presence</h4><p>{profile.myStatus?.manual ? 'Away (set by you)' : 'Automatic: Online while you use Orqestra'}</p><button type="button" className="shell-button" onClick={() => profile.onSetAway(!profile.myStatus?.manual)}>{profile.myStatus?.manual ? 'Back to automatic' : 'Set me away'}</button></>}
+    {/* Presence is a row like the other settings: what friends see now, and the one button that changes it. */}
+    {profile.account && profile.onSetAway && <div className="settings-row"><span><strong>Presence</strong><small>{profile.myStatus?.manual ? 'Away, set by you. Friends see you as away until you go back to automatic.' : 'Automatic: friends see you online while you use Orqestra.'}</small></span><button type="button" className="shell-button" onClick={() => profile.onSetAway(!profile.myStatus?.manual)}>{profile.myStatus?.manual ? 'Back to automatic' : 'Set me away'}</button></div>}
   </>;
 }
 
@@ -160,13 +161,12 @@ function PermissionSettings({ projects = [] }) {
   };
   return <>
     <h3>Permissions</h3>
-    <h4>Web search</h4>
-    <p className="settings-note">When a question needs current facts, Orqestra asks before it searches the web, because the search sends words from your message to a web search service. "Always allow" skips the question in that project only, and also lets the agents of its team runs search the web (at most 3 searches per task, which use Orqestra AI credits).</p>
-    {!api?.standingAccess && <p className="settings-note">Permissions are available in the installed app.</p>}
-    {web && web.length === 0 && <p className="settings-note">No project has web search always allowed, so Orqestra asks each time.</p>}
-    {web && web.map(id => <div className="settings-row" key={id}><span><strong>{nameOf(id)}</strong><small>Web search always allowed</small></span><button type="button" className="shell-button" onClick={() => revoke(id)}>Turn off</button></div>)}
-    <h4>Commands and Chrome</h4>
-    <p className="settings-note">Running commands and using your Chrome are asked for each request and never kept after the app closes.</p>
+    {/* Each permission is a row, like the other settings: what it is, how Orqestra asks, and where it is allowed. */}
+    <div className="settings-row"><span><strong>Web search</strong><small>Orqestra asks before it searches the web, because a search sends words from your message to a search service. "Always allow" skips the question in one project, also for the agents of its team runs (at most 3 searches per task, which use Orqestra AI credits).</small>
+      {!api?.standingAccess && <small>Permissions are available in the installed app.</small>}
+      {web && web.length === 0 && <small className="permission-state">No project always allows it, so Orqestra asks each time.</small>}</span></div>
+    {web && web.map(id => <div className="settings-row permission-project" key={id}><span><strong>{nameOf(id)}</strong><small>Web search always allowed</small></span><button type="button" className="shell-button" onClick={() => revoke(id)}>Turn off</button></div>)}
+    <div className="settings-row"><span><strong>Commands and Chrome</strong><small>Asked for each request, and never kept after the app closes.</small></span></div>
     {error && <p className="settings-note" role="alert">{error}</p>}
   </>;
 }
