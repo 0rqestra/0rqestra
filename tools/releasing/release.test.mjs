@@ -294,6 +294,21 @@ describe("where installed apps download updates from", () => {
     expect(config.feedUrl).toBe("https://seastick.github.io/0rqestra-realeases");
   });
 
+  // The Windows checks install released versions. From 0.2.25 on those are in the releases repository, and only
+  // they can still update themselves.
+  it("is where the Windows checks find installers, and the update check starts from a version that can update", () => {
+    for (const file of ["windows-update-check.yml", "windows-install-check.yml"]) {
+      const check = fs.readFileSync(path.join(root, ".github/workflows", file), "utf8");
+      expect(check, file).toContain(`RELEASES_REPO: ${env("RELEASES_REPO")}`);
+      expect(check, file).toContain('foreach ($repo in @($env:RELEASES_REPO, "${{ github.repository }}"))');
+    }
+    const update = fs.readFileSync(path.join(root, ".github/workflows/windows-update-check.yml"), "utf8");
+    const defaults = [...update.matchAll(/^ {8}default: "(?:commercial-)?v(\d+)\.(\d+)\.(\d+)"$/gm)].map((m) => m.slice(1).map(Number));
+    expect(defaults).toHaveLength(2);
+    for (const [major, minor, patch] of defaults) expect(major * 1e6 + minor * 1e3 + patch).toBeGreaterThanOrEqual(2025);
+    expect(update).toContain('[version]$version -lt [version]"0.2.25"');
+  });
+
   it("publishes the download page next to latest.json, where an app that cannot update itself sends people", () => {
     expect(workflow).toContain('cp latest.json downloads.html "$destination/"');
   });
