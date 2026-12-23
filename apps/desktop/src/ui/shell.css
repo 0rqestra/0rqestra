@@ -64,6 +64,7 @@
 .shell-button{display:inline-flex;align-items:center;gap:7px;padding:9px 15px;border-radius:9px;border:1px solid var(--shell-line);background:var(--shell-card);color:var(--shell-text);font-size:12.5px;font-weight:550}
 .shell-button.primary{background:var(--shell-accent);border-color:var(--shell-accent);color:var(--shell-on-accent)}
 .shell-button:disabled{opacity:.45;cursor:default}
+a.shell-button{text-decoration:none;white-space:nowrap}
 .theme-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
 .theme-card{padding:8px;border-radius:12px;border:1px solid var(--shell-line);background:none;color:var(--shell-text);display:flex;flex-direction:column;gap:8px}
 .theme-card.is-active{border-color:var(--shell-accent);box-shadow:0 0 0 1px var(--shell-accent)}
