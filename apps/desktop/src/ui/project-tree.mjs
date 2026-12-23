@@ -252,6 +252,33 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
   return { people: peopleBoxes, orq, families, work: shown, products: productBoxes, github: githubBoxes(messages, runs), counts: { working, earlier: past.length }, now };
 }
 
+// Whether two inputs of the tree hold the same data. The app works the tools, people and products out again on every
+// render (also for every word of a reply), so they arrive as new lists with the same content.
+export function sameData(a, b) {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((k) => Object.hasOwn(b, k) && sameData(a[k], b[k]));
+}
+
+// Whether the tree reads the same from both lists of messages. A reply that is being written changes only its text, and
+// the tree only asks whether a reply has text yet: a new word keeps the earlier list, so the tree, its layout and its
+// lights are not worked out again for every word.
+export function sameForTree(prev, next) {
+  if (prev === next) return true;
+  if (!Array.isArray(prev) || !Array.isArray(next) || prev.length !== next.length) return false;
+  for (let i = 0; i < next.length; i++) {
+    const a = prev[i], b = next[i];
+    if (a === b) continue;
+    if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+    const keys = Object.keys(b);
+    if (keys.length !== Object.keys(a).length) return false;
+    for (const k of keys) if (a[k] !== b[k] && !(k === 'text' && Object.hasOwn(a, k) && Boolean(a.text) === Boolean(b.text))) return false;
+  }
+  return true;
+}
+
 // GitHub, from what really happened (the chat's repository card, and each run's github event from the broker): one box
 // per repository with its newest state, its history, and the run it came from (the line is drawn from that run's work).
 const GITHUB_LINE = { created: 'Private repository created', committed: 'Committed on a work branch', ask: 'Waiting for your yes', pr: 'Pull request open', refused: 'Not sent · see the chat' };
