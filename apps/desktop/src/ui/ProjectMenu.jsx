@@ -1,32 +1,35 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { placeMenu, showLocalProjectActions } from './menu-placement.mjs';
+import { placeMenu, pointerAnchor, showLocalProjectActions } from './menu-placement.mjs';
 
 // The ⋯ menu on a project in the sidebar: rename, open its folder, computer access, and removing it
 // from 0rqestra. Each removal is explained in a dialog first (ProjectActionDialog), because the words
 // "remove" and "unlink" alone do not say what stays.
 
-export function ProjectMenu({ project, link, Icon, onAction, web = false }) {
+// Open state, placement and closing for a sidebar menu. It opens beside its ⋯ button, or where the pointer is
+// when its row is right-clicked (as in Finder, Slack and Linear). From the keyboard's menu key it opens under the row.
+function useRowMenu(rowSelector, width) {
   const [open, setOpen] = useState(false);
+  const [at, setAt] = useState(null);
   const [place, setPlace] = useState(null);
   const ref = useRef(null);
   const button = useRef(null);
   const list = useRef(null);
   // Measured after it renders, so the menu is placed with its real height.
   useLayoutEffect(() => {
-    if (!open || !button.current || !list.current) { setPlace(null); return undefined; }
+    if (!open || !list.current || (!at && !button.current)) { setPlace(null); return undefined; }
     const measure = () => {
-      const b = button.current.getBoundingClientRect();
+      const b = at ? pointerAnchor(at.x, at.y, width) : button.current.getBoundingClientRect();
       const h = list.current.scrollHeight;
-      setPlace(placeMenu(b, { width: 300, height: h }, { width: window.innerWidth, height: window.innerHeight }));
+      setPlace(placeMenu(b, { width, height: h }, { width: window.innerWidth, height: window.innerHeight }));
     };
     measure();
     const close = () => setOpen(false);
     window.addEventListener('resize', measure);
-    // The sidebar scrolling would leave the menu behind its button: close it instead.
-    const scroller = button.current.closest('.nav-scroll');
+    // The sidebar scrolling would leave the menu behind its row: close it instead.
+    const scroller = ref.current?.closest('.nav-scroll');
     scroller?.addEventListener('scroll', close, { passive: true });
     return () => { window.removeEventListener('resize', measure); scroller?.removeEventListener('scroll', close); };
-  }, [open]);
+  }, [open, at]);
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
@@ -35,10 +38,30 @@ export function ProjectMenu({ project, link, Icon, onAction, web = false }) {
     window.addEventListener('mousedown', onDown);
     return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('mousedown', onDown); };
   }, [open]);
+  useEffect(() => {
+    const row = ref.current?.closest(rowSelector);
+    if (!row) return undefined;
+    const onContext = (e) => {
+      if (e.target.closest?.('input, textarea, [role=menu]')) return;
+      e.preventDefault();
+      const r = row.getBoundingClientRect();
+      const fromKeyboard = !e.clientX && !e.clientY;
+      setAt(fromKeyboard ? { x: r.left + 12, y: r.bottom } : { x: e.clientX, y: e.clientY });
+      setOpen(true);
+    };
+    row.addEventListener('contextmenu', onContext);
+    return () => row.removeEventListener('contextmenu', onContext);
+  }, [rowSelector]);
+  const toggle = () => { setAt(null); setOpen((v) => !v); };
+  return { open, setOpen, toggle, place, ref, button, list };
+}
+
+export function ProjectMenu({ project, link, Icon, onAction, web = false }) {
+  const { open, setOpen, toggle, place, ref, button, list } = useRowMenu('.nav-project', 300);
   const pick = (kind) => () => { setOpen(false); onAction(kind); };
   return (
     <div className="project-menu" ref={ref}>
-      <button ref={button} type="button" className="icon-button project-menu-button" aria-label={`More for ${project.name}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>⋯</button>
+      <button ref={button} type="button" className="icon-button project-menu-button" aria-label={`More for ${project.name}`} aria-haspopup="menu" aria-expanded={open} onClick={toggle}>⋯</button>
       {open && (
         <div ref={list} className="profile-menu project-menu-list project-menu-fixed" role="menu" aria-label={`${project.name} menu`} style={place ? { position: 'fixed', left: place.left, top: place.top, width: place.width, maxHeight: place.maxHeight, right: 'auto', bottom: 'auto' } : { position: 'fixed', visibility: 'hidden', left: 0, top: 0, width: 248 }}>
           <button type="button" role="menuitem" onClick={pick('pin')}><Icon name="pin" size={14}/> {project.pinned ? 'Unpin' : 'Pin'}</button>
@@ -62,6 +85,25 @@ export function ProjectMenu({ project, link, Icon, onAction, web = false }) {
         </div>
       )}
     </div>
+  );
+}
+
+// Right-clicking a chat in the sidebar: the same actions as its hover buttons, where the pointer is. It has no
+// button of its own (the row already shows pin, rename and delete on hover), so it renders nothing until opened.
+export function ChatMenu({ title, pinned, Icon, onAction }) {
+  const { open, setOpen, place, ref, list } = useRowMenu('.nav-chat', 220);
+  const pick = (kind) => () => { setOpen(false); onAction(kind); };
+  return (
+    <span className="chat-menu" ref={ref}>
+      {open && (
+        <div ref={list} className="profile-menu project-menu-list project-menu-fixed chat-menu-list" role="menu" aria-label={`${title} menu`} style={place ? { position: 'fixed', left: place.left, top: place.top, width: place.width, maxHeight: place.maxHeight, right: 'auto', bottom: 'auto' } : { position: 'fixed', visibility: 'hidden', left: 0, top: 0, width: 220 }}>
+          <button type="button" role="menuitem" onClick={pick('pin')}><Icon name="pin" size={14}/> {pinned ? 'Unpin' : 'Pin'}</button>
+          <button type="button" role="menuitem" onClick={pick('rename')}><Icon name="edit" size={14}/> Rename</button>
+          <div className="project-menu-line" role="separator"/>
+          <button type="button" role="menuitem" className="danger-button" onClick={pick('delete')}><Icon name="trash" size={14}/> Delete chat</button>
+        </div>
+      )}
+    </span>
   );
 }
 

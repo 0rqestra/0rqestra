@@ -1537,3 +1537,9 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .environment-page .access-section>.agent-muted{margin:2px 0 10px}
 .environment-page .access-section>.setup-actions{margin:0 0 4px}
 .environment-page .access-section>.setup-actions+.agent-muted{margin:10px 0 0;font-size:12.5px;line-height:1.45}
+
+/* The chat menu has no button: its anchor takes no room in the row. Three short items need less width than a project's menu. */
+.nav-chat>.chat-menu{display:contents}
+.project-menu-list.project-menu-fixed.chat-menu-list{width:220px!important}
+/* The row keeps its highlight while its menu is open, as a project's row does (look.css). */
+.navigation .nav-chat:has(.chat-menu-list){background:var(--nav-hover)}
