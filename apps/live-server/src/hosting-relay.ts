@@ -115,6 +115,8 @@ export function startHostingRelay(verifier: Verifier, o: HostingRelayOptions = {
   };
 
   const signIn = async (c: Conn, as: "app" | "worker", token: string): Promise<void> => {
+    // One that has ended is not asked about, however many sign-ins it had sent.
+    if (!conns.has(c)) return;
     let who: string;
     let expiresAt: number;
     try {
