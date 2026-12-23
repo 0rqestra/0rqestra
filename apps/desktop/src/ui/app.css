@@ -29,3 +29,20 @@
 :root.nav-moving::view-transition-new(orq-work){animation:none}
 @keyframes orq-nav-in{from{transform:translateX(-100%)}}
 @keyframes orq-nav-out{to{transform:translateX(-100%)}}
+
+/* The chat and tree panels slide the same way when their buttons show or hide them (App.jsx movePanes). A panel that
+   stays is drawn once in its new size and slides to its place; the tree slides in and out at the right edge, and the
+   chat fades, so it never passes over the sidebar. */
+.panes-moving .chat-panel{view-transition-name:orq-chat}
+.panes-moving .tree-panel{view-transition-name:orq-tree}
+:root.panes-moving::view-transition-group(orq-chat),:root.panes-moving::view-transition-group(orq-tree){animation-duration:.24s;animation-timing-function:cubic-bezier(.2,.8,.2,1)}
+:root.panes-moving::view-transition-old(orq-chat),:root.panes-moving::view-transition-new(orq-chat),:root.panes-moving::view-transition-old(orq-tree),:root.panes-moving::view-transition-new(orq-tree){height:100%;width:auto;object-fit:none;object-position:left top}
+:root.panes-moving::view-transition-old(orq-chat),:root.panes-moving::view-transition-old(orq-tree){animation:none;opacity:0}
+:root.panes-moving::view-transition-new(orq-chat),:root.panes-moving::view-transition-new(orq-tree){animation:none}
+:root.panes-moving::view-transition-new(orq-tree):only-child{animation:orq-pane-in .24s cubic-bezier(.2,.8,.2,1) both}
+:root.panes-moving::view-transition-old(orq-tree):only-child{opacity:1;animation:orq-pane-out .2s cubic-bezier(.4,0,1,1) both}
+:root.panes-moving::view-transition-new(orq-chat):only-child{animation:orq-pane-fade .24s ease-out both}
+:root.panes-moving::view-transition-old(orq-chat):only-child{opacity:1;animation:orq-pane-fade .16s ease-in reverse both}
+@keyframes orq-pane-in{from{transform:translateX(100%)}}
+@keyframes orq-pane-out{to{transform:translateX(100%)}}
+@keyframes orq-pane-fade{from{opacity:0}}
