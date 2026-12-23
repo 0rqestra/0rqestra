@@ -425,7 +425,11 @@ export class TeamRun {
   private readonly rejected = new Map<string, string[]>();
   // Reviews don't block the next task: a task whose files are written and pass the app's checks counts as ready for its
   // dependents while its review runs. It is only done when the review approves; the run waits for every review.
+  // Once a review has rejected it, that ends: its dependents wait until a review approves it (rejectedUnder), so they are
+  // not built, reviewed and re-checked on every version that may be rejected again.
   private readonly provisional = new Set<string>();
+  // The note a held task shows (one event per reason, not one per pass of the scheduler).
+  private readonly heldNote = new Map<string, string>();
   // A dependent that finished on a version that later changed (a rejected review was fixed): it checks its own work
   // against the change, once it is no longer running. taskId -> what changed and why.
   private readonly recheck = new Map<string, string[]>();
@@ -2186,6 +2190,25 @@ The user answered: ${q.answer}`);
     return clashWith(me, others.filter((o) => !this.provisional.has(o.id)));
   }
 
+  // The task a review rejected and none has approved since: this one, or one it builds on (directly or through others);
+  // null when there is none. A task that failed, is blocked or was stopped is left to the dependency rule in schedule.
+  private rejectedUnder(id: string, seen = new Set<string>()): PlanTask | null {
+    if (seen.has(id)) return null;
+    seen.add(id);
+    const task = this.o.plan.tasks.find((t) => t.id === id);
+    if (!task) return null;
+    if (this.rejected.has(id) && ["waiting", "queued", "working", "waiting_context", "reviewing"].includes(this.status.get(id) ?? "")) return task;
+    for (const d of task.dependsOn) { const found = this.rejectedUnder(d, seen); if (found) return found; }
+    return null;
+  }
+
+  // Ready for a dependent: finished, or delivered and under its first review (the review runs alongside; see provisional),
+  // and not resting on work a review rejected.
+  private readyForDependents(id: string): boolean {
+    const status = this.status.get(id) ?? "";
+    return (["done", "unverified"].includes(status) || (status === "reviewing" && this.provisional.has(id))) && !this.rejectedUnder(id);
+  }
+
   // After a task wrote a new version: every dependent that already finished on an older version of a file it read is
   // told what changed and why, and checks its own work against it (recheck). A dependent still working sees the change
   // in the version check before it writes, and redoes its answer then.
@@ -2635,7 +2658,7 @@ The user answered: ${q.answer}`);
   private waitForOwners(task: PlanTask, needs: ContextNeed[], asked: Set<string>): { wait: { owner: PlanTask; file: string }[]; adopt: { owner: PlanTask; file: string }[] } {
     const { plan } = this.o;
     const before = new Set(ancestors(plan, task).map((t) => t.id));
-    const finished = (id: string) => ["done", "unverified"].includes(this.status.get(id) ?? "") || (this.status.get(id) === "reviewing" && this.provisional.has(id));
+    const finished = (id: string) => this.readyForDependents(id);
     const out: { owner: PlanTask; file: string }[] = [];
     const adopt: { owner: PlanTask; file: string }[] = [];
     for (const need of needs) {
@@ -3413,8 +3436,7 @@ The user answered: ${q.answer}`);
       while (true) {
         if (this.teamDirty && !this.stopped) this.reopenForTeam();
         if (!this.stopped && !failure) this.reopenRechecks(running);
-        // Ready for a dependent: finished, or delivered and under review (the review runs alongside; see provisional).
-        const finished = (id: string) => ["done", "unverified"].includes(this.status.get(id) ?? "") || (this.status.get(id) === "reviewing" && this.provisional.has(id));
+        const finished = (id: string) => this.readyForDependents(id);
         for (const t of plan.tasks) {
           const failedDeps = t.dependsOn.filter((d) => ["failed", "blocked", "stopped"].includes(this.status.get(d) ?? ""));
           if (!this.stopped && ["waiting", "queued"].includes(this.status.get(t.id) ?? "") && failedDeps.length) {
@@ -3433,7 +3455,16 @@ The user answered: ${q.answer}`);
           for (const t of plan.tasks) {
             if (running.size >= this.limits.maxParallel) break;
             const state = this.status.get(t.id);
-            if ((state !== "waiting" && state !== "queued") || running.has(t.id) || !t.dependsOn.every(finished)) continue;
+            if ((state !== "waiting" && state !== "queued") || running.has(t.id)) continue;
+            // Built on work a review rejected: it waits for the approval, and the card says for which task.
+            const rejected = t.dependsOn.map((d) => this.rejectedUnder(d)).find((x) => x) ?? null;
+            if (rejected) {
+              const note = `Queued: a review rejected "${rejected.title}", so this waits until it is approved.`;
+              if (state !== "queued" || this.heldNote.get(t.id) !== note) { this.heldNote.set(t.id, note); this.set(t, "queued", null, 0, note); }
+              continue;
+            }
+            this.heldNote.delete(t.id);
+            if (!t.dependsOn.every(finished)) continue;
             // Near the request limit a pending integration-check fix comes first: no other task starts until it has.
             if (this.integrationPending.size && !this.integrationPending.has(t.id) && this.callLimit - this.calls <= FIX_FIRST_RESERVE) continue;
             // Assignment, checked again right before the start (phase 3): a free qualified agent, else the queue, else
