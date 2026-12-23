@@ -103,17 +103,9 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
     }
   });
 
-  // A plan being written now, by the planner agent's model.
-  for (const m of messages || []) {
-    const p = m.planning;
-    if (!p || !['running', 'done'].includes(p.status)) continue;
-    const planner = (graph?.nodes || []).find((n) => n.id === p.plannerId)?.agent || null;
-    const tool = p.tool || planner?.tool || null;
-    const model = p.model || planner?.model || null;
-    if (!tool && !model) continue;
-    const writing = p.status === 'running';
-    add({ id: `plan:${m.id}`, family: familyOf(model, tool), model: usable(model) ? model : null, provider: tool, name: shortName(model, tool), task: 'The plan', state: writing ? 'work' : 'past', since: p.startedAt || 0, at: p.startedAt || 0, line: writing ? 'Writing the plan' : 'Wrote the plan', parent: null, lead: false, source: 'plan' });
-  }
+  // A plan being made now. Orqestra itself thinks it through (main/orchestrator.ts chooses the model): the plan gets
+  // no box of its own and names no model, and the work it hands out shows as usual once the run starts.
+  const planning = (messages || []).some((m) => m.planning?.status === 'running');
 
   // Chat replies: who answers now (the `working` event), and who answered before (the reply's calls). When a reply
   // records the Tool Engine's agents (m.agents), each agent is its own box, under the agent that started it.
@@ -238,10 +230,12 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
   // When the newest reply started: the person's message reached Orqestra then (a light runs from person to Orqestra).
   const askedAt = Math.max(0, ...(messages || []).filter((m) => m.kind === 'assistant' && m.status === 'streaming').map((m) => m.startedAt || 0));
   const orq = {
-    busy: working > 0 || replying || running, askedAt,
+    busy: working > 0 || replying || running || planning, askedAt,
+    // Orqestra thinks: it makes the plan, or judges what the request needs.
+    thinking: planning || assessing,
     // Whether this person's own work runs (a teammate's work keeps Orqestra busy too, but runs no light from you).
-    mine: active.some((w) => w.source !== 'partner') || replying || running,
-    line: working > 1 ? `${working} models working` : working === 1 ? `${active[0].name} working` : assessing ? 'Assessing the task' : running ? 'Conducting the team' : replying ? 'Conducting' : 'Ready',
+    mine: active.some((w) => w.source !== 'partner') || replying || running || planning,
+    line: working > 1 ? `${working} models working` : working === 1 ? `${active[0].name} working` : planning ? 'Thinking' : assessing ? 'Assessing the task' : running ? 'Conducting the team' : replying ? 'Conducting' : 'Ready',
   };
 
   const peopleBoxes = (people || []).map((p) => ({ ...p, id: `person:${p.id}`, personId: p.id, line: partnerLine[p.id] || p.line }));

@@ -811,7 +811,9 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
     if(!planner){patchMessage(projectId,messageId,m=>({...m,planning:{status:'failed',error:'No Planner runs on Claude Code, Codex, Gemini, Copilot or Kimi any more. Set one in the tree, or ask the Manager to plan.'}}));return;}
     const requestId=id();
     patchMessage(projectId,messageId,m=>({...m,planning:{status:'running',startedAt:Date.now(),requestId,plannerId:planner.id,plannerName:planner.name}}));
-    team.plan({codexOnly,requestId,projectId,brief,planner,agents:teamAgents(proj.graph,providersRef.current),modelsOff:modelsOffFor(projectId),team:teamMembers(proj.graph,providersRef.current)})
+    // The models each ready AI offers: with an Auto Planner, Orqestra chooses its orchestrator among them (main/orchestrator.ts).
+    const toolModels=Object.fromEntries(readyProviders(providersRef.current||[]).map(s=>[s.provider,(s.models||[]).map(m=>({id:m.id,efforts:m.efforts||[]}))]));
+    team.plan({codexOnly,requestId,projectId,brief,planner,agents:teamAgents(proj.graph,providersRef.current),modelsOff:modelsOffFor(projectId),team:teamMembers(proj.graph,providersRef.current),toolModels})
       .then(result=>patchMessage(projectId,messageId,m=>({...m,planning:{status:'done',plannerId:planner.id,plannerName:planner.name,plan:result.plan,summary:result.summary,usage:result.usage||null,tool:result.tool||planner.tool,model:result.model||null,effort:result.effort||null,elapsedMs:Number.isFinite(result.elapsedMs)?result.elapsedMs:null}})))
       .catch(error=>patchMessage(projectId,messageId,m=>({...m,planning:{status:'failed',plannerName:planner.name,error:String(error?.message||error).replace(/^Error invoking remote method '[^']+': (Error: )?/,'')}})))
       .finally(()=>void refreshProviders(false));
