@@ -407,8 +407,7 @@
       "environments": [
         "dev",
         "commercial"
-      ],
-      "reason": "Belongs with 20261222120000: apply it to every project that has the hosting secrets. Proposal: not applied until Philip approves."
+      ]
     }
   }
 }

@@ -153,8 +153,10 @@ Edwin bad om att brytaren skulle slås på, och den är på sedan 09:37:45 UTC. 
 
 **Inte provat ännu:** kontrollerna inifrån containern (isolering, gränser), en öppnad app genom gatewayen, något utifrån, och borttagning av en riktig container.
 
-**Kvar av samma fel, förslag som inte är tillämpat:** `hosting_secrets_list` är också märkt `STABLE` men skapar projektets hostingrad när den saknas. Hemligheterna går därför inte att öppna innan projektet har deployats en gång
-(återskapat på Dev i en skrivskyddad transaktion, felkod 25006). `20261223140000_hosting_secrets_list_volatile.sql` ändrar bara den märkningen.
+**Samma fel i en funktion till, rättat på Dev 2026-12-23 12:54 UTC:** `hosting_secrets_list` var också märkt `STABLE` men skapar projektets hostingrad när den saknas. Hemligheterna gick därför inte att öppna innan
+projektet hade deployats en gång. `20261223140000_hosting_secrets_list_volatile.sql` ändrar bara den märkningen. Edwin gav ja till att tillämpa den på Dev, på frågan om Philip har godkänt den. **Kontrollerat på Dev, i transaktioner som rullades
+tillbaka:** före gav anropet felkod 25006, efter svarar det med noll namn för ett projekt som aldrig har hostats, och både en utomstående och ett anrop utan inloggning nekas. Funktionens innehåll, ägare och behörigheter är oförändrade.
+**Inte provat genom API:et** med ett inloggat konto, för ett projekt som aldrig har hostats. Commercial är inte ändrat.
 
 ## Hur det går att kontrollera utan att något läcker
 
