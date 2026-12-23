@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, peopleFor, projectTree, thumbSource, spread, treeLayout, treeLights, relayout, between, WRAP } from './project-tree.mjs';
 
@@ -256,6 +257,30 @@ describe('the layout', () => {
 
 describe('lights run only for real events', () => {
   const people = [{ id: 'u1', name: 'Philip', you: true, presence: 'online', line: 'Online' }];
+
+  it('lets Orqestra itself think while it makes the plan, with no model named, then hands out the work as usual', () => {
+    const graph = { nodes: [{ id: 'planner', agent: { tool: 'conn_orqestraai', model: 'gpt-6.2-astra' } }] };
+    const planning = { id: 'p1', kind: 'assistant', status: 'done', planning: { status: 'running', plannerId: 'planner', tool: 'conn_orqestraai', model: 'gpt-6.2-astra', startedAt: 1000 } };
+    const tree = projectTree({ tools, people, graph, messages: [planning] });
+    expect(tree.orq).toMatchObject({ thinking: true, busy: true, line: 'Thinking' });
+    expect(tree.work).toEqual([]);
+    expect(JSON.stringify(tree)).not.toMatch(/astra/i);
+    // The request runs to Orqestra and stops there: no model lights up while it thinks.
+    expect(treeLights(tree, treeLayout(tree), 1500).map((l) => l.id)).toEqual(['person:u1>orq']);
+    // The plan is made: Orqestra stops thinking, the plan leaves no model box, and the run's work shows as usual.
+    const run = runMessage('running', [out('a', 'work', 'claude-sonnet-5-5')], [{ id: 'a', title: 'Build the page', status: 'working' }]);
+    const after = projectTree({ tools, people, graph, messages: [{ ...planning, planning: { ...planning.planning, status: 'done' } }, run] });
+    expect(after.orq.thinking).toBe(false);
+    expect(after.work.map((w) => w.family)).toEqual(['claude']);
+    expect(treeLights(after, treeLayout(after), 1500).map((l) => l.id)).toContain('orq>fam:claude');
+  });
+
+  it('keeps the thinking still when the work animations do not move', () => {
+    const css = readFileSync(new URL('./tree.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/:root\[data-work-motion=static\] \.pt-orq\.is-thinking \.pt-mark:after/);
+    const reduced = css.slice(css.indexOf('@media (prefers-reduced-motion:reduce)'));
+    expect(reduced.slice(0, reduced.indexOf('\n}'))).toContain('.pt-orq.is-thinking .pt-mark:after');
+  });
 
   it('runs no light when nothing happens', () => {
     const tree = projectTree({ tools, people });
