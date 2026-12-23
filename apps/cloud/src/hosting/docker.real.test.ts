@@ -144,4 +144,59 @@ describe.skipIf(!enabled)("the Hosting Controller against real Docker", () => {
     expect(sh("ps", "-a", "--filter", `label=dev.orqestra.worker=${WORKER}`, "-q").stdout.trim()).toBe("");
     expect(controller.status("secrets_1").state).toBe("stopped");
   }, 60_000);
+
+  describe("a deleted project (purge)", () => {
+    const names = (key: string) => sh("ps", "-a", "--filter", `label=dev.orqestra.project=${key}`, "--format", "{{.Names}}").stdout.trim();
+    const nets = (key: string) => sh("network", "ls", "--filter", `label=dev.orqestra.project=${key}`, "--format", "{{.Name}}").stdout.trim();
+    const folder = (key: string) => path.join(tmp, "hosting", key);
+
+    it("leaves nothing behind: container, network and files; and touches neither another project, another worker's containers nor the image", async () => {
+      const { dir, plan } = planOf("secrets");
+      await controller.deploy("gone_1", dir, plan);
+      await controller.deploy("stays_1", dir, plan);
+      // The same project name in another worker's hands on this machine (Commercial's, say).
+      const other = `orq-host-gone_1-v99`;
+      sh("run", "-d", "--name", other, "--label", "dev.orqestra.host=1", "--label", "dev.orqestra.project=gone_1", "--label", "dev.orqestra.worker=someone-else", "node:22-bookworm", "sleep", "300");
+      try {
+        expect(names("gone_1").split("\n")).toHaveLength(2);
+        const freed = await controller.purge("gone_1");
+        expect(freed).toMatchObject({ containers: 1, networks: 1 });
+        expect(freed.bytes).toBeGreaterThan(0);
+        expect(names("gone_1")).toBe(other);
+        expect(nets("gone_1")).toBe("");
+        expect(fs.existsSync(folder("gone_1"))).toBe(false);
+        expect(controller.status("gone_1")).toMatchObject({ state: "not_deployed", versions: [] });
+        expect(names("stays_1")).toBe("orq-host-stays_1-v1");
+        expect(controller.status("stays_1").state).toBe("running");
+        expect(sh("image", "inspect", "node:22-bookworm").status).toBe(0);
+        // Once more is the same as once.
+        expect(await controller.purge("gone_1")).toEqual({ containers: 0, networks: 0, bytes: 0 });
+      } finally {
+        sh("rm", "-f", other);
+        await controller.purge("stays_1");
+      }
+    }, 120_000);
+
+    it("ends a build that is running, at once, and nothing of it starts afterwards", async () => {
+      const { dir, plan } = planOf("secrets");
+      const deploying = controller.deploy("building_1", dir, { ...plan, build: ["sleep", "120"] });
+      for (let i = 0; i < 100 && names("building_1") === ""; i++) await new Promise((r) => setTimeout(r, 100));
+      expect(names("building_1")).toBe("orq-build-building_1-v1");
+      const t = Date.now();
+      await controller.purge("building_1");
+      expect(Date.now() - t).toBeLessThan(20_000);
+      expect((await deploying).lastError).toMatch(/failed|deleted/);
+      expect(names("building_1") + nets("building_1")).toBe("");
+      expect(fs.existsSync(folder("building_1"))).toBe(false);
+    }, 120_000);
+
+    it("removes what a worker that died left behind, though the new one does not know the project", async () => {
+      const { dir, plan } = planOf("secrets");
+      await controller.deploy("orphan_1", dir, plan);
+      const next = new HostingController({ docker: dockerCli(), root: path.join(tmp, "hosting"), worker: WORKER });
+      expect(await next.purge("orphan_1")).toMatchObject({ containers: 1, networks: 1 });
+      expect(names("orphan_1") + nets("orphan_1")).toBe("");
+      expect(fs.existsSync(folder("orphan_1"))).toBe(false);
+    }, 120_000);
+  });
 });

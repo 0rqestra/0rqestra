@@ -13,7 +13,7 @@ import type { Docker } from "../docker";
 import { folderBytes, openToContainer } from "../run-box";
 import { isHostingPlan, type HostingPlan } from "./detect";
 import { DEFAULT_RESTART, nextRestart, type RestartPolicy } from "./restart-policy";
-import type { Builder, BuildResult } from "./builder";
+import { boxId, type Builder, type BuildResult } from "./builder";
 import { secretNameOk, buildArgs, buildName, clampLimits, containerName, networkArgs, networkName, PROJECT_ID, serveArgs, type BoxInput, type HostLimits } from "./host-box";
 
 export type HostState = "not_deployed" | "queued" | "building" | "starting" | "running" | "updating" | "stopped" | "failed";
@@ -21,7 +21,7 @@ export type HostState = "not_deployed" | "queued" | "building" | "starting" | "r
 export interface HostEvent {
   at: number;
   project: string;
-  type: "deploy_started" | "deploy_ok" | "deploy_failed" | "stopped" | "started" | "rolled_back" | "refused" | "crashed" | "restarting" | "restarted" | "gave_up";
+  type: "deploy_started" | "deploy_ok" | "deploy_failed" | "stopped" | "started" | "rolled_back" | "refused" | "crashed" | "restarting" | "restarted" | "gave_up" | "purged";
   version: number | null;
   detail: string;
 }
@@ -114,6 +114,7 @@ export interface HostingOptions {
 
 const BUSY: HostState[] = ["queued", "building", "starting", "running", "updating"];
 const LOG_LINES = 200;
+const DELETED = "The project was deleted.";
 
 // The last `n` lines of some output, without control characters (a project's own log is text from outside).
 const tail = (n: number, ...parts: string[]): string[] =>
@@ -148,6 +149,8 @@ export class HostingController {
     return lines.map((l) => this.redact(project, l));
   }
   private readonly busy = new Set<string>();
+  // Projects being removed for good: nothing new starts for them, and what is under way stops at its next step.
+  private readonly leaving = new Set<string>();
   private readonly user: string;
 
   constructor(private readonly o: HostingOptions) {
@@ -163,6 +166,7 @@ export class HostingController {
 
   async deploy(project: string, source: string, plan: HostingPlan, asked?: Partial<HostLimits>): Promise<HostStatus> {
     this.assertProject(project);
+    this.assertStays(project);
     if (this.busy.has(project)) this.refuse(project, "A deploy is already running for this project.");
     if (plan.framework === "unknown" || (!plan.start && plan.staticDir === null)) this.refuse(project, "Nothing here says how to run it. Set the start command first.");
     const limits = clampLimits(asked);
@@ -179,6 +183,7 @@ export class HostingController {
   // Back to the version before the current one (or the newest older one that is still kept).
   async rollback(project: string): Promise<HostStatus> {
     this.assertProject(project);
+    this.assertStays(project);
     const e = this.entry(project);
     if (this.busy.has(project)) this.refuse(project, "A deploy is already running for this project.");
     const from = e.current?.version ?? e.lastGood ?? Number.POSITIVE_INFINITY;
@@ -217,6 +222,7 @@ export class HostingController {
   // Starts the last version that ran, after a stop.
   async start(project: string): Promise<HostStatus> {
     this.assertProject(project);
+    this.assertStays(project);
     const e = this.entry(project);
     if (e.current) return this.status(project);
     const v = e.versions.find((x) => x.version === e.lastGood);
@@ -235,6 +241,65 @@ export class HostingController {
     } finally {
       this.busy.delete(project);
     }
+  }
+
+  // Takes a project off this machine for good: its containers (a build or a start under way included), its networks, every version's files, and what
+  // is held about it in memory. It only ever touches what carries this project's name and this worker's label, never the shared images, and it
+  // throws when anything is left, so the caller asks again: running it twice, or after a worker died half-way, is the same as running it once.
+  async purge(project: string): Promise<{ containers: number; networks: number; bytes: number }> {
+    this.assertProject(project);
+    const sleep = this.o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    const folder = path.join(this.o.root, project);
+    const freed = { containers: 0, networks: 0, bytes: fs.existsSync(folder) ? folderBytes(folder, Number.MAX_SAFE_INTEGER) : 0 };
+    this.leaving.add(project);
+    try {
+      freed.containers += await this.removeContainers(project);
+      // A build or a start ends by itself now that its container is gone; one that was just being made is caught by looking again.
+      for (let i = 0; this.busy.has(project); i++) {
+        if (i >= 120) throw new HostingError("The project is still stopping.");
+        await sleep(500);
+        freed.containers += await this.removeContainers(project);
+      }
+      freed.containers += await this.removeContainers(project);
+      freed.networks = await this.removeNetworks(project);
+      fs.rmSync(folder, { recursive: true, force: true });
+      const left = [...(await this.ownContainers(project)), ...(await this.ownNetworks(project)), ...(fs.existsSync(folder) ? ["its files"] : [])];
+      if (left.length) throw new HostingError(`Still here: ${left.join(", ")}.`);
+      this.entries.delete(project);
+      this.secrets.delete(project);
+      this.emit(project, "purged", null, `Removed ${freed.containers} container(s), ${freed.networks} network(s) and ${Math.round(freed.bytes / 1_048_576)} MB.`);
+      return freed;
+    } finally {
+      this.leaving.delete(project);
+    }
+  }
+
+  // The names of what docker has for a project: what runs it and builds it (labelled with the project), and the box its packages are installed in
+  // (builder.ts, labelled with the worker and named after the project and version). An answer docker could not give is an error, never "nothing".
+  private async named(args: string[], own: RegExp): Promise<string[]> {
+    const r = await this.o.docker.run(args);
+    if (r.code !== 0) throw new HostingError("Docker did not answer.");
+    return r.stdout.split("\n").map((n) => n.trim()).filter((n) => own.test(n));
+  }
+  private async ownContainers(project: string): Promise<string[]> {
+    const mine = this.o.worker ? ["--filter", `label=dev.orqestra.worker=${this.o.worker}`] : [];
+    const boxes = this.o.worker ? await this.named(["ps", "-a", "--filter", `label=dev.orqestra.owner=${this.o.worker}`, "--format", "{{.Names}}"], new RegExp(`^orq-run-${boxId(project)}-v\\d+$`)) : [];
+    return [...(await this.named(["ps", "-a", "--filter", `label=dev.orqestra.project=${project}`, ...mine, "--format", "{{.Names}}"], new RegExp(`^orq-(host|build)-${project}-v\\d+$`))), ...boxes];
+  }
+  private async ownNetworks(project: string): Promise<string[]> {
+    const mine = this.o.worker ? ["--filter", `label=dev.orqestra.worker=${this.o.worker}`] : [];
+    const boxes = this.o.worker ? await this.named(["network", "ls", "--filter", `label=dev.orqestra.owner=${this.o.worker}`, "--format", "{{.Name}}"], new RegExp(`^orq-net-${boxId(project)}-v\\d+$`)) : [];
+    return [...(await this.named(["network", "ls", "--filter", `label=dev.orqestra.project=${project}`, ...mine, "--format", "{{.Name}}"], new RegExp(`^${networkName(project)}$`))), ...boxes];
+  }
+  private async removeContainers(project: string): Promise<number> {
+    let n = 0;
+    for (const name of await this.ownContainers(project)) if ((await this.o.docker.run(["rm", "-f", name])).code === 0) n++;
+    return n;
+  }
+  private async removeNetworks(project: string): Promise<number> {
+    let n = 0;
+    for (const name of await this.ownNetworks(project)) if ((await this.o.docker.run(["network", "rm", name])).code === 0) n++;
+    return n;
   }
 
   // What must survive a restart of the worker: which versions exist, which one runs, and where. The files are on disk already.
@@ -305,7 +370,7 @@ export class HostingController {
   // when it keeps stopping. Run it every few seconds (supervise); the clock is passed in, so tests need no waiting.
   async tick(): Promise<void> {
     for (const [project, e] of [...this.entries]) {
-      if (this.busy.has(project)) continue;
+      if (this.busy.has(project) || this.leaving.has(project)) continue;
       if (e.restartAt !== null) {
         if (this.now() >= e.restartAt) await this.restartNow(project, e);
         continue;
@@ -392,6 +457,10 @@ export class HostingController {
     if (!PROJECT_ID.test(project)) throw new HostingError("Invalid project id.");
   }
 
+  private assertStays(project: string): void {
+    if (this.leaving.has(project)) this.refuse(project, DELETED);
+  }
+
   private entry(project: string): Entry {
     let e = this.entries.get(project);
     if (!e) {
@@ -438,6 +507,7 @@ export class HostingController {
       fs.cpSync(source, dir, { recursive: true, filter: (s) => !["node_modules", ".git"].includes(path.basename(s)) });
       // A worker that runs as root hands the files to the container's user for the build, never root itself.
       if (process.getuid?.() === 0) openToContainer(dir);
+      if (this.leaving.has(project)) throw new HostingError(DELETED);
       this.phase(e, "building");
       const steps = [plan.install, plan.build].filter((x): x is string[] => x !== null);
       if (steps.length) {
@@ -445,6 +515,7 @@ export class HostingController {
         log.push(...built.log);
         if (!built.ok) return this.failed(project, e, v, built.error ?? "The build failed.", log);
       }
+      if (this.leaving.has(project)) throw new HostingError(DELETED);
       this.phase(e, "starting");
       const r = await this.launch(project, e, v);
       if (!r.ok) return this.failed(project, e, v, r.error, log);
@@ -507,6 +578,7 @@ export class HostingController {
       return { ok: false, error: "The project's secrets could not be read, so it was not started. Try again." };
     }
     this.secrets.set(project, own);
+    if (this.leaving.has(project)) return { ok: false, error: DELETED };
     const run = await docker.run(serveArgs(this.box(project, v), v.plan), { timeoutMs: 120_000, ...(Object.keys(own).length ? { env: own } : {}) });
     if (run.code !== 0) return { ok: false, error: `Could not start the project: ${run.stderr.trim()}` };
     const ip = (await docker.run(["inspect", name, "--format", `{{(index .NetworkSettings.Networks "${networkName(project)}").IPAddress}}`])).stdout.trim();
@@ -518,6 +590,7 @@ export class HostingController {
     const probe = this.o.probe ?? probeHttp;
     const sleep = this.o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
     for (let i = 0; i < (this.o.healthAttempts ?? 30); i++) {
+      if (this.leaving.has(project)) return fail(DELETED);
       if (await probe(`http://${ip}:${v.plan.port}/`)) return { ok: true, live: { version: v.version, kind: "container", address: ip, port: v.plan.port, root: null, since } };
       await sleep(this.o.healthEveryMs ?? 1_000);
     }
