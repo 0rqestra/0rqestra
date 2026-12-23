@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, modelList, peopleFor, projectTree, thumbSource, spread, treeLayout, treeLights, relayout, between, WRAP } from './project-tree.mjs';
+import { FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, sameData, sameForTree, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, modelList, peopleFor, projectTree, thumbSource, spread, treeLayout, treeLights, relayout, between, WRAP } from './project-tree.mjs';
 
 const tools = [{ provider: 'conn_orqestraai', name: 'Orqestra AI', models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-haiku-5-5' }, { id: 'gpt-6.2-sol' }] }];
 const catalog = [
@@ -533,3 +533,38 @@ describe('what the boxes and their details say', () => {
     expect(src).toContain('ref={stage} onKeyDown={escape} onPointerDown={down}');
   });
 });
+
+describe('the tree is worked out again only when what it shows changes', () => {
+  const user = { id: 'u1', kind: 'user', text: 'Hi' };
+  const reply = { id: 'a1', kind: 'assistant', status: 'streaming', text: 'Hel', working: { model: 'claude-sonnet-5-6' } };
+
+  it('keeps the messages while a reply only grows by a word', () => {
+    const before = [user, reply];
+    expect(sameForTree(before, [user, { ...reply, text: 'Hello there' }])).toBe(true);
+    expect(sameForTree(before, before)).toBe(true);
+  });
+
+  it('works it out again when the reply gets its first text, changes state or the list changes', () => {
+    const quiet = [user, { ...reply, text: '' }];
+    expect(sameForTree(quiet, [user, { ...reply, text: 'H' }])).toBe(false);
+    expect(sameForTree([user, reply], [user, { ...reply, status: 'done' }])).toBe(false);
+    expect(sameForTree([user, reply], [user, { ...reply, working: { model: 'claude-sonnet-5-6' } }])).toBe(false);
+    expect(sameForTree([user, reply], [user, reply, { id: 'u2', kind: 'user', text: 'More' }])).toBe(false);
+    expect(sameForTree([user, reply], [user, { ...reply, agents: [] }])).toBe(false);
+    expect(sameForTree(null, [user])).toBe(false);
+  });
+
+  it('treats new lists with the same content as the same', () => {
+    expect(sameData([{ id: 't', models: [{ id: 'm' }] }], [{ id: 't', models: [{ id: 'm' }] }])).toBe(true);
+    expect(sameData([{ id: 't', models: [{ id: 'm' }] }], [{ id: 't', models: [{ id: 'n' }] }])).toBe(false);
+    expect(sameData({ a: 1 }, { a: 1, b: undefined })).toBe(false);
+    expect(sameData([1], { 0: 1 })).toBe(false);
+  });
+
+  it('is used by the tree view for its messages, tools, people and products', () => {
+    const src = readFileSync(new URL('./ProjectTree.jsx', import.meta.url), 'utf8');
+    expect(src).toContain('const shown = useKept(messages, sameForTree);');
+    expect(src).toContain('projectTree({ tools: keptTools, catalog, messages: shown, graph, lead, people: keptPeople, products: keptProducts, partners })');
+  });
+});
+

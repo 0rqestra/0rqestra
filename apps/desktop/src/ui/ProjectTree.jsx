@@ -7,7 +7,7 @@ import { Pic } from './Avatars.jsx';
 import { useNow } from './Activity.jsx';
 import { elapsed, previewUrl } from './live-chat.mjs';
 import { useLiveWork } from './LiveWork.jsx';
-import { actionsFor, between, FAMILIES, lightsPending, modelList, MOVE_MS, projectTree, relayout, treeLayout, treeLights, WORLD } from './project-tree.mjs';
+import { actionsFor, between, FAMILIES, lightsPending, modelList, MOVE_MS, projectTree, relayout, sameData, sameForTree, treeLayout, treeLights, WORLD } from './project-tree.mjs';
 
 const LEAVE_MS = 650;
 
@@ -220,13 +220,27 @@ function useMoving(target) {
   return useMemo(() => relayout(target, shown === target.pos ? target.pos : between(shown, target.pos, 0)), [target, shown]);
 }
 
+// The value from the last render while same() says nothing in it changed.
+function useKept(value, same) {
+  const kept = useRef(value);
+  if (!same(kept.current, value)) kept.current = value;
+  return kept.current;
+}
+
 export function ProjectTree({ tools, messages, graph, lead, people, products, liveProjectId = null, selfId = null, Mark, onOpenProduct, onOpenLink = null, collab = null, host = null }) {
   const catalog = useCatalog();
   // Teammates' agents from Live Sync (only in a shared project with a Live Event Server; otherwise none).
   const { work: liveWork, connection } = useLiveWork(liveProjectId);
   const partners = useMemo(() => (liveProjectId && connection !== 'off' ? (liveWork?.agents || []).filter((a) => a.userId !== selfId) : []), [liveProjectId, connection, liveWork, selfId]);
   const [picked, setPicked] = useState(null);
-  const tree = useMemo(() => projectTree({ tools, catalog, messages, graph, lead, people, products, partners }), [tools, catalog, messages, graph, lead, people, products, partners]);
+  // The tree, its layout and its lights are worked out again only when what they show changes: a reply that grows by a
+  // word keeps the messages they came from (sameForTree), and tools, people and products that arrive as new lists with
+  // the same content keep the lists they had (sameData).
+  const shown = useKept(messages, sameForTree);
+  const keptTools = useKept(tools, sameData);
+  const keptPeople = useKept(people, sameData);
+  const keptProducts = useKept(products, sameData);
+  const tree = useMemo(() => projectTree({ tools: keptTools, catalog, messages: shown, graph, lead, people: keptPeople, products: keptProducts, partners }), [keptTools, catalog, shown, graph, lead, keptPeople, keptProducts, partners]);
   // Compact families when the panel is narrow; decided by the panel's width only, never by the work shown.
   const [compact, setCompact] = useState(false);
   const target = useMemo(() => treeLayout(tree, { compact }), [tree, compact]);

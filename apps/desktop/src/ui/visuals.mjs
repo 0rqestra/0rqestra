@@ -139,6 +139,12 @@ export function readStats(source, closed = true) {
   return items;
 }
 
+// A minus before a number is shown as the minus sign (−), as in a typeset table: the hyphen models write is shorter and
+// sits lower. Only at the start or after a space or bracket, so ranges such as 1-2 keep their hyphen.
+export function minusSign(text) {
+  return String(text ?? '').replace(/(^|[\s(])-(?=\d)/g, '$1\u2212');
+}
+
 // The one number in a key value, to count up to when it first appears: "12 400 kr" counts 0 → 12 400 with the same
 // spaces and unit. null when there is no plain number to count: none, more than one ("9 min 12 s", a date), or one
 // that could be read two ways ("1.234").

@@ -2,7 +2,7 @@
 // tables, and code in its own block with a Copy button. Text is only ever text here: no HTML is parsed. The one
 // exception is math, which KaTeX draws (math.mjs): its HTML comes from KaTeX with trust off, never from the model.
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { parseBlocks, parseInline, safeLink, withoutOpenMath } from './markdown.mjs';
+import { parseBlocks, parseInline, safeLink, shareBlocks, withoutOpenMath } from './markdown.mjs';
 import { highlight } from './highlight.mjs';
 import { GalleryImage } from './ImageGallery.jsx';
 import { mathFallback, renderMath } from './math.mjs';
@@ -149,34 +149,37 @@ function List({ b, isNew, live }) {
 // fresh: the first block that came after the text was first drawn. Those blocks fade in (md-new) while the reply is
 // written; code, math, pictures and charts have their own way of appearing.
 function Blocks({ blocks, fresh = Infinity, live = false }) {
-  return blocks.map((b, i) => {
-    const isNew = i >= fresh;
-    const cls = (base) => (isNew ? (base ? `${base} md-new` : 'md-new') : base);
-    switch (b.type) {
-      case 'heading': { const Tag = `h${Math.min(b.level + 1, 6)}`; return <Tag key={i} className={cls(`md-h md-h${b.level}`)}><Inline parts={b.inline} /></Tag>; }
-      case 'paragraph': return <p key={i} className={cls()}><Inline parts={b.inline} /></p>;
-      case 'code': return isVisualLang(b.lang) ? <VisualBlock key={i} lang={b.lang} text={b.text} closed={b.closed} live={live}/> : <CodeBlock key={i} {...b} />;
-      case 'math': return <MathView key={i} src={b.text} display block open={Boolean(b.open)} />;
-      case 'rule': return <hr key={i} className={cls()} />;
-      case 'figure': return <Picture key={i} alt={b.alt} src={b.src} figure />;
-      case 'quote': return <blockquote key={i} className={cls()}><Blocks blocks={b.blocks} live={live} /></blockquote>;
-      case 'callout': return <Callout key={i} b={b} isNew={isNew} live={live} />;
-      case 'list': return <List key={i} b={b} isNew={isNew} live={live} />;
-      case 'table': return <div key={i} className={cls('md-table-wrap')}><table>
-        <thead><tr>{b.head.map((c, j) => <th key={j} style={cellAlign(b, j)} className={b.numeric?.[j] ? 'md-num' : undefined}><Inline parts={c} /></th>)}</tr></thead>
-        <tbody>{b.rows.map((r, j) => <tr key={j}>{r.map((c, k) => <td key={k} style={cellAlign(b, k)} className={b.numeric?.[k] ? 'md-num' : undefined}><Inline parts={c} /></td>)}</tr>)}</tbody>
-      </table></div>;
-      default: return null;
-    }
-  });
+  return blocks.map((b, i) => <Block key={i} b={b} isNew={i >= fresh} live={live} />);
 }
+
+// One block. A block that did not change keeps its object (shareBlocks), so it is not drawn again while the reply grows.
+const Block = React.memo(function Block({ b, isNew, live }) {
+  const cls = (base) => (isNew ? (base ? `${base} md-new` : 'md-new') : base);
+  switch (b.type) {
+    case 'heading': { const Tag = `h${Math.min(b.level + 1, 6)}`; return <Tag className={cls(`md-h md-h${b.level}`)}><Inline parts={b.inline} /></Tag>; }
+    case 'paragraph': return <p className={cls()}><Inline parts={b.inline} /></p>;
+    case 'code': return isVisualLang(b.lang) ? <VisualBlock lang={b.lang} text={b.text} closed={b.closed} live={live}/> : <CodeBlock {...b} />;
+    case 'math': return <MathView src={b.text} display block open={Boolean(b.open)} />;
+    case 'rule': return <hr className={cls()} />;
+    case 'figure': return <Picture alt={b.alt} src={b.src} figure />;
+    case 'quote': return <blockquote className={cls()}><Blocks blocks={b.blocks} live={live} /></blockquote>;
+    case 'callout': return <Callout b={b} isNew={isNew} live={live} />;
+    case 'list': return <List b={b} isNew={isNew} live={live} />;
+    case 'table': return <div className={cls('md-table-wrap')}><table>
+      <thead><tr>{b.head.map((c, j) => <th key={j} style={cellAlign(b, j)} className={b.numeric?.[j] ? 'md-num' : undefined}><Inline parts={c} /></th>)}</tr></thead>
+      <tbody>{b.rows.map((r, j) => <tr key={j}>{r.map((c, k) => <td key={k} style={cellAlign(b, k)} className={b.numeric?.[k] ? 'md-num' : undefined}><Inline parts={c} /></td>)}</tr>)}</tbody>
+    </table></div>;
+    default: return null;
+  }
+});
 
 // streaming: the text is still being written, so math that is not closed yet at its end is held back.
 // Drawn again only when its text changes: in a long chat, a new word in one reply no longer parses every other reply.
 // While a reply is written, each new paragraph, heading, list item or table fades in. What was there when the text was
 // first drawn, and all of a finished reply, appears at once: a chat that opens or redraws does not flash.
 export const Markdown = React.memo(function Markdown({ text, streaming = false }) {
-  const blocks = useMemo(() => parseBlocks(streaming ? withoutOpenMath(text) : text), [text, streaming]);
+  const shown = useRef(null);
+  const blocks = useMemo(() => (shown.current = shareBlocks(shown.current, parseBlocks(streaming ? withoutOpenMath(text) : text))), [text, streaming]);
   const atMount = useRef(null);
   if (atMount.current === null) atMount.current = blocks.length;
   // And the words: new text fades in as it is written (fresh-text.mjs), unless motion is reduced or turned off.
