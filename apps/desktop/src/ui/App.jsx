@@ -6,6 +6,7 @@ import { AGREED_ROLES, isAgreedRole, canConnect, nextPriority, priorityConflict 
 import {useUpdates,UpdateDialog} from './UpdateDialog.jsx';
 import {prepareForUpdate} from './update-gate.mjs';
 import {PROJECTS_KEY,keepUnreadable,readStored} from './storage-keys.mjs';
+import {deltaBatcher,saveBatcher,workIsLive} from './stream-batch.mjs';
 import {DEMO_REMOVED_KEY,cleanDemoStorage,migrateProject,withAgentKey} from './migrate-demo.mjs';
 import {ProfileMenu,SettingsDialog,HelpDialog,UpdateIntro} from './Shell.jsx';
 import {readTheme,applyTheme} from './theme.mjs';
@@ -495,7 +496,8 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   const [unread,setUnread]=useState({});const viewing=useRef({page:'project',projectId:null});
   function endReply(requestId,projectId){replies.current.delete(requestId);setReplying(x=>{const n={...x};delete n[projectId];return n;});const p=projectsRef.current.find(x=>x.id===projectId);const v=viewing.current;if(p&&!(v.page==='project'&&v.projectId===projectId))setUnread(u=>({...u,[`${projectId}:${p.chatId}`]:true}));}
   function updateReply(projectId,messageId,event){setProjects(ps=>ps.map(p=>{if(p.id!==projectId)return p;const messages=p.messages.map(m=>m.id===messageId?applyChatEvent(m,event):m);const done=event.type==='completed'?messages.find(m=>m.id===messageId):null;return done?.route?.lead?withLead({...p,messages},{type:'route',route:done.route},Date.now()):{...p,messages};}));}
-  useEffect(()=>{const chat=window.orqestra?.chat;if(!chat)return;chat.subscribe(message=>{const r=replies.current.get(message?.requestId);if(!r)return;if(r.onEvent){r.onEvent(message.event);if(isTerminal(message.event)){replies.current.delete(message.requestId);void refreshProviders(false);}return;}updateReply(r.projectId,r.messageId,message.event);if(isTerminal(message.event)){endReply(message.requestId,r.projectId);void refreshProviders(false);if(message.event.type==='completed'){const remembered=parseRemember(message.event.text);if(remembered.facts.length)setProjects(ps=>ps.map(p=>p.id===r.projectId?{...p,memory:addMemory(p.memory,remembered.facts)}:p));const brief=parsePlanRequest(remembered.text).brief;if(brief)requestPlan(r.projectId,r.messageId,brief);}}});},[]);
+  // The words of a reply are shown together once a frame (stream-batch.mjs), so a long chat is not drawn again for each piece.
+  useEffect(()=>{const chat=window.orqestra?.chat;if(!chat)return;const words=deltaBatcher((requestId,event)=>{const r=replies.current.get(requestId);if(r)updateReply(r.projectId,r.messageId,event);});chat.subscribe(message=>{const r=replies.current.get(message?.requestId);if(!r)return;if(r.onEvent){r.onEvent(message.event);if(isTerminal(message.event)){replies.current.delete(message.requestId);void refreshProviders(false);}return;}words.push(message.requestId,message.event);if(isTerminal(message.event)){endReply(message.requestId,r.projectId);void refreshProviders(false);if(message.event.type==='completed'){const remembered=parseRemember(message.event.text);if(remembered.facts.length)setProjects(ps=>ps.map(p=>p.id===r.projectId?{...p,memory:addMemory(p.memory,remembered.facts)}:p));const brief=parsePlanRequest(remembered.text).brief;if(brief)requestPlan(r.projectId,r.messageId,brief);}}});},[]);
   // AI accounts reads the tools itself and hands the result back (onProvidersChanged).
   function createLinkedProject(name,sharedProjectId){const shared=typeof sharedProjectId==='string'?sharedProjectId:null;const existing=shared&&projects.find(p=>p.sharedProjectId===shared);if(existing)return existing.id;const next={...makeProject(String(name).slice(0,50)||'Shared project'),...(shared?{sharedProjectId:shared}:{})};setProjects(ps=>[...ps,next]);return next.id;}
   // Friends: opens a shared project on this computer. Main clones its repository into the folder for
@@ -629,8 +631,12 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   // "What is [name] working on?": read-only. With a connected tool the Manager explains it from the
   // brief fields; otherwise (or if that fails) a summary of the same fields is shown.
   const chatEnd=useRef(null);
-  useEffect(()=>{if(saveBlocked){setSaved(false);return;}try {localStorage.setItem(PROJECTS_KEY,JSON.stringify(storedProjects));setSaved(true);}catch {setSaved(false);}}
-,[storedProjects]);
+  // At rest each change is saved at once. While a reply is written or a team works, changes are saved together about once
+  // a second (stream-batch.mjs), and whatever waits is saved when the window closes or is hidden.
+  const saver=useRef(null);
+  if(!saver.current)saver.current=saveBatcher(value=>{try {localStorage.setItem(PROJECTS_KEY,JSON.stringify(value));setSaved(true);}catch {setSaved(false);}});
+  useEffect(()=>{if(saveBlocked){setSaved(false);return;}saver.current.save(storedProjects,workIsLive(storedProjects));},[storedProjects]);
+  useEffect(()=>{const flush=()=>saver.current.flush();const hidden=()=>{if(document.visibilityState==='hidden')flush();};window.addEventListener('pagehide',flush);window.addEventListener('beforeunload',flush);document.addEventListener('visibilitychange',hidden);return()=>{window.removeEventListener('pagehide',flush);window.removeEventListener('beforeunload',flush);document.removeEventListener('visibilitychange',hidden);flush();};},[]);
   // Report the saved projects to account sync, at most about once a second.
   useEffect(()=>{const s=sync.current;const api=window.orqestra?.sync;if(!api||!s.user||saveBlocked)return;s.pending={user:s.user,gen:s.gen,projects:storedProjects};if(s.timer)return;
     s.timer=setTimeout(()=>{s.timer=null;const p=s.pending;s.pending=null;if(p&&p.user===s.user)void Promise.resolve(api.local(p.user,p.gen,p.projects)).catch(()=>{});},1000);
