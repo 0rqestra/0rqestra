@@ -11,9 +11,13 @@ type Psql = (sql: string) => Promise<string>;
 interface Harness {
   createDatabase(db: string): Promise<{ psql: Psql; drop: () => Promise<string> }>;
   USERS: Record<"a" | "b" | "v" | "x", string>;
+  standInVault(psql: Psql): Promise<string>;
+  apiMode(psql: Psql, fn: string): Promise<"read write" | "read only">;
+  readOnlyWriters(psql: Psql): Promise<string[]>;
 }
 
 const enabled = Boolean(process.env.PG_BIN);
+let h: Harness;
 let db: Awaited<ReturnType<Harness["createDatabase"]>>;
 let A: string;
 let B: string;
@@ -45,9 +49,10 @@ const ask = () => db.psql(`begin; set local role authenticated; select set_confi
 
 describe.skipIf(!enabled)("the Dev hosting worker's role, in PostgreSQL", () => {
   beforeAll(async () => {
-    const h = (await import(pathToFileURL(path.resolve("supabase/tests/local/pg-harness.mjs")).href)) as Harness;
+    h = (await import(pathToFileURL(path.resolve("supabase/tests/local/pg-harness.mjs")).href)) as Harness;
     db = await h.createDatabase("orqestra_dev_hosting_worker_test");
     ({ a: A, b: B } = h.USERS);
+    await h.standInVault(db.psql);
     // Dev has no Commercial worker check: take the harness's away and let this migration install Dev's own.
     await db.psql("drop function if exists private.cloud_worker_check(text)");
     await db.psql(fs.readFileSync(MIGRATION, "utf8"));
@@ -164,7 +169,7 @@ describe.skipIf(!enabled)("the Dev hosting worker's role, in PostgreSQL", () => 
     await db.psql(fs.readFileSync(MIGRATION, "utf8"));
     await db.psql(fs.readFileSync(path.resolve("supabase/migrations/20261222120000_hosting_secrets.sql"), "utf8"));
     await db.psql(fs.readFileSync(path.resolve("supabase/migrations/20261222130000_hosting_logs.sql"), "utf8"));
-    for (const f of ["20261223100000_project_leave_and_transfer", "20261223110000_project_deletion"]) await db.psql(fs.readFileSync(path.resolve(`supabase/migrations/${f}.sql`), "utf8"));
+    for (const f of ["20261223100000_project_leave_and_transfer", "20261223110000_project_deletion", "20261223120000_hosting_secrets_access_mode"]) await db.psql(fs.readFileSync(path.resolve(`supabase/migrations/${f}.sql`), "utf8"));
     expect(lastLine(await db.psql("select count(*) from pg_roles where rolname = 'hosting_worker'"))).toBe("1");
   });
 
@@ -186,6 +191,19 @@ describe.skipIf(!enabled)("the Dev hosting worker's role, in PostgreSQL", () => 
       await asWorker("select public.hosting_claim('dev-2', 60)", W2, "dev-2");
       expect(Number(await seen("dev-2"))).toBeLessThan(5);
       expect(await seen()).toBe("never");
+    });
+
+    // Found with the first real deploy on Dev (2026-12-23): the project was built and then not started, because the API ran the read of its secrets
+    // read-only while being seen is a write. As the API runs it, not as plain SQL does.
+    it("gives the worker a project's secrets when it asks through the API, and leaves no function that the API runs read-only and that writes", async () => {
+      await ask();
+      const { owner_id: owner } = JSON.parse(await asWorker("select to_jsonb(c) from public.hosting_claim('dev-1', 60) c")) as { owner_id: string };
+      await db.psql("update private.hosting_workers set last_seen_at = null");
+      const mode = await h.apiMode(db.psql, "public.hosting_secrets_for_project(text, uuid, text)");
+      const got = await db.psql(`begin transaction ${mode}; set local role hosting_worker; select set_config('request.jwt.claims', '${claims(W, "dev-1")}', true); select public.hosting_secrets_for_project('dev-1', '${owner}', '${HOSTED}'); commit;`);
+      expect(JSON.parse(lastLine(got))).toEqual({ runtime: {} });
+      expect(Number(await seen())).toBeLessThan(5);
+      expect(await h.readOnlyWriters(db.psql)).toEqual([]);
     });
 
     it("shows a worker coming back: the time moves again after it was away", async () => {

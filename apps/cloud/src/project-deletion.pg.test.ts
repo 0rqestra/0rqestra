@@ -10,6 +10,7 @@ type Psql = (sql: string) => Promise<string>;
 interface Harness {
   createDatabase(db: string): Promise<{ psql: Psql; drop: () => Promise<string> }>;
   USERS: Record<"a" | "b" | "v" | "x", string>;
+  standInVault(psql: Psql): Promise<string>;
 }
 interface Deletion {
   id: string;
@@ -100,11 +101,7 @@ describe.skipIf(!enabled)("deleting a project for good, in PostgreSQL", () => {
     const h = (await import(pathToFileURL(path.resolve("supabase/tests/local/pg-harness.mjs")).href)) as Harness;
     db = await h.createDatabase("orqestra_project_deletion_test");
     ({ a: A, b: B, v: V, x: X } = h.USERS);
-    await db.psql(`create schema if not exists vault;
-      create table vault.secrets (id uuid primary key default gen_random_uuid(), name text unique, description text, secret text not null);
-      create function vault.create_secret(new_secret text, new_name text default null, new_description text default '', new_key_id uuid default null) returns uuid language sql as $$ insert into vault.secrets (name, description, secret) values (new_name, new_description, new_secret) returning id $$;
-      create function vault.update_secret(secret_id uuid, new_secret text default null, new_name text default null, new_description text default null, new_key_id uuid default null) returns void language sql as $$ update vault.secrets set secret = coalesce(new_secret, secret) where id = secret_id $$;
-      create view vault.decrypted_secrets as select id, name, secret as decrypted_secret from vault.secrets;`);
+    await h.standInVault(db.psql);
   }, 180_000);
   afterAll(async () => {
     await db?.drop();

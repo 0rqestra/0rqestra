@@ -165,6 +165,7 @@ describe.skipIf(!enabled)("who may open a hosted project, in PostgreSQL", () => 
     await db.psql(sql("supabase/migrations/20261222150000_hosting_worker_heartbeat.sql"));
     await db.psql(sql("supabase/migrations/20261223100000_project_leave_and_transfer.sql"));
     await db.psql(sql("supabase/migrations/20261223110000_project_deletion.sql"));
+    await db.psql(sql("supabase/migrations/20261223120000_hosting_secrets_access_mode.sql"));
     await asUser(A, "select public.hosting_set_access('padel', 'private')");
     expect(await check(A)).toMatchObject({ allow: true, reason: "owner" });
   });

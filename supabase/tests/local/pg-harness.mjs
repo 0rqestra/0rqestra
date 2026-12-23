@@ -75,6 +75,35 @@ export async function createDatabase(db, beforeMigration, runner = psqlRunner) {
   return { psql, migrations: files.length, drop: () => psql(`drop database if exists ${db}`, "postgres") };
 }
 
+// Supabase Vault is not in this database: a stand-in with the same functions and view, for the tests that store a secret. It does not encrypt.
+export const standInVault = (psql) =>
+  psql(`create schema if not exists vault;
+    create table vault.secrets (id uuid primary key default gen_random_uuid(), name text unique, description text, secret text not null);
+    create function vault.create_secret(new_secret text, new_name text default null, new_description text default '', new_key_id uuid default null) returns uuid language sql as $$ insert into vault.secrets (name, description, secret) values (new_name, new_description, new_secret) returning id $$;
+    create function vault.update_secret(secret_id uuid, new_secret text default null, new_name text default null, new_description text default null, new_key_id uuid default null) returns void language sql as $$ update vault.secrets set secret = coalesce(new_secret, secret) where id = secret_id $$;
+    create view vault.decrypted_secrets as select id, name, secret as decrypted_secret from vault.secrets;`);
+
+// How the API runs a function ("public.name(type, ...)"): PostgREST opens a read-only transaction for one that is marked stable or immutable, also for a
+// POST, and a read-write one only for a volatile one (https://docs.postgrest.org/en/v14/references/transactions.html). Plain SQL does not tell the difference.
+export async function apiMode(psql, fn) {
+  return (await psql(`select provolatile from pg_proc where oid = '${fn}'::regprocedure`)).trim() === "v" ? "read write" : "read only";
+}
+
+// The public functions that the API would run read-only although they write, themselves or through a function they call: every call that reaches the write
+// fails there. None is allowed.
+export async function readOnlyWriters(psql) {
+  const out = await psql(String.raw`with recursive f as (
+      select p.oid, n.nspname ns, p.proname nm, p.provolatile vol, regexp_replace(p.prosrc, '--[^\n]*', '', 'g') src
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'private') and p.prokind = 'f'),
+    writes as (select oid from f where src ~* '\m(insert\s+into|update\s+(public|private|storage|vault|auth)\.|delete\s+from|for\s+update)' or src ~* 'vault\.(create|update)_secret'),
+    calls as (select a.oid caller, b.oid callee from f a join f b on a.oid <> b.oid and a.src ~ ('\m' || b.ns || '\.' || b.nm || '\M')),
+    reach(root, at, path) as (
+      select oid, oid, array[oid] from f where vol <> 'v' and ns = 'public'
+      union all select r.root, c.callee, r.path || c.callee from reach r join calls c on c.caller = r.at where not c.callee = any(r.path))
+    select distinct root::regprocedure::text from reach where at in (select oid from writes) order by 1`);
+  return out.split(/\r?\n/).filter(Boolean);
+}
+
 const literal = (v) => {
   if (v === null || v === undefined) return "null";
   if (typeof v === "number") return String(v);
