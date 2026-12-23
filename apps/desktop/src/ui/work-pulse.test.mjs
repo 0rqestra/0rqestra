@@ -163,3 +163,12 @@ describe('the pulse never stops by itself', () => {
     expect(app).toMatch(/data-motion=off/);
   });
 });
+
+describe('the motion setting', () => {
+  it('asks for reduced motion once, not on every render of the app', () => {
+    const src = readFileSync(new URL('./WorkPulse.jsx', import.meta.url), 'utf8');
+    const hook = src.slice(src.indexOf('export function useMotionSetting('), src.indexOf('\n}\n', src.indexOf('export function useMotionSetting(')));
+    expect(hook).toContain("const [query] = useState(() => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null));");
+    expect(hook.match(/matchMedia\(/g)).toHaveLength(1);
+  });
+});

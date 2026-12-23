@@ -1,6 +1,8 @@
 // Keyboard shortcuts like Claude's: Ctrl+K searches, Ctrl+Shift+O starts a new chat, Ctrl+B shows or hides the
 // sidebar (Cmd on a Mac). They work everywhere, also while typing, since none of them types a character.
-const isMac = () => typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
+// Read once, when it is first needed: the app shows these labels on every render (also for every word of a reply).
+let mac = null;
+const isMac = () => (mac ??= typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || ''));
 
 export function appShortcut(e) {
   const mod = e.ctrlKey || e.metaKey;

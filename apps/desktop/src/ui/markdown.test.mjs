@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { numericColumns, parseBlocks, parseInline, safeLink } from './markdown.mjs';
+import { numericColumns, parseBlocks, parseInline, safeLink, shareBlocks } from './markdown.mjs';
 
 const types = (text) => parseBlocks(text).map((b) => b.type);
 
@@ -145,7 +145,7 @@ describe('checklists and colored boxes in replies', () => {
   it('shows tasks as read-only checkboxes and boxes as notes with an icon and a title', () => {
     const src = readFileSync(new URL('./Markdown.jsx', import.meta.url), 'utf8');
     expect(src).toContain('<input type="checkbox" className="md-check" checked={done} disabled readOnly />');
-    expect(src).toContain("case 'callout': return <Callout key={i} b={b} isNew={isNew} live={live} />;");
+    expect(src).toContain("case 'callout': return <Callout b={b} isNew={isNew} live={live} />;");
     expect(src).toContain('role="note"');
     const css = readFileSync(new URL('./livechat.css', import.meta.url), 'utf8');
     for (const kind of ['tip', 'important', 'warning', 'caution']) expect(css).toContain(`.md .md-callout.is-${kind}{--md-c:light-dark(`);
@@ -172,5 +172,35 @@ describe('replies that read like a well-made page', () => {
     expect(look).toContain('.message-live .md .md-h3{font-size:1.18em}');
     expect(look).toContain('.message-live .md>.md-h:first-child{margin-top:0}');
     expect(look).toContain('.message-live .md li>p:last-child{margin-bottom:0}');
+  });
+
+  it('takes plain text in one step and gives the same parts as trying every rule at every character', () => {
+    let seed = 7;
+    const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    const atoms = ['\\', '`', '``', '$', '$$', '*', '**', '_', '__', '~', '~~', '!', '[', ']', '(', ')', 'h', 'http', 'https://a.se/x', 'ttp', ':', '/', 'a', 'word', ' ', '\n', '.', '\\(', '\\)', '\\[', '\\]', 'é', '1', '|'];
+    for (let n = 0; n < 4000; n++) {
+      let text = '';
+      for (let k = 1 + Math.floor(next() * 24); k > 0; k--) text += atoms[Math.floor(next() * atoms.length)];
+      expect(parseInline(text)).toEqual(parseInline(text, false));
+    }
+    expect(parseInline('plain words, with no marks at all')).toEqual([{ t: 'text', v: 'plain words, with no marks at all' }]);
+    expect(parseInline('see https://a.se and xhttps://b.se, the hhttp')).toEqual([
+      { t: 'text', v: 'see ' }, { t: 'link', c: [{ t: 'text', v: 'https://a.se' }], href: 'https://a.se' }, { t: 'text', v: ' and xhttps://b.se, the hhttp' },
+    ]);
+  });
+
+  it('keeps the blocks that did not change, so only the block that grows is drawn again', () => {
+    const before = parseBlocks('# Plan\n\nFirst **part**.\n\n- one\n- tw');
+    const after = shareBlocks(before, parseBlocks('# Plan\n\nFirst **part**.\n\n- one\n- two\n\nMore'));
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).toBe(before[1]);
+    expect(after[2]).not.toBe(before[2]);
+    expect(after[2].items.map((it) => it.blocks?.[0]?.inline?.[0]?.v ?? it)).toBeTruthy();
+    expect(after).toHaveLength(4);
+    expect(shareBlocks(null, before)).toBe(before);
+    expect(shareBlocks(before, parseBlocks('Other'))[0]).not.toBe(before[0]);
+    const src = readFileSync(new URL('./Markdown.jsx', import.meta.url), 'utf8');
+    expect(src).toContain('return blocks.map((b, i) => <Block key={i} b={b} isNew={i >= fresh} live={live} />);');
+    expect(src).toContain('const Block = React.memo(function Block({ b, isNew, live }) {');
   });
 });

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { HELP_SHORTCUTS, appShortcut, isDictateShortcut, shortcutKeys, shortcutLabel } from './shortcuts.mjs';
 
@@ -36,5 +37,12 @@ describe('shortcuts in Help and menus', () => {
     expect(shortcutKeys('attach', false)).toEqual(['Ctrl', 'U']);
     expect(shortcutLabel('attach', true)).toBe('⌘U');
     expect(shortcutLabel('newChat', false)).toBe('Ctrl+Shift+O');
+  });
+});
+
+describe('the platform', () => {
+  it('is read once, not every time the app draws a label', () => {
+    const src = readFileSync(new URL('./shortcuts.mjs', import.meta.url), 'utf8');
+    expect(src).toContain("const isMac = () => (mac ??= typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || ''));");
   });
 });
