@@ -118,10 +118,14 @@ export function createAutoRetry({
   };
 }
 
+// The sidebar's account row: the name people know you by first (as in Settings and the tree), and the @handle under it
+// when it says something new. The email only shows where nothing else names the account.
 export function accountLabel(view) {
   if (!view || view.status !== 'signed_in') return null;
-  const name = view.username ? `@${view.username}` : view.displayName || String(view.email || '').split('@')[0] || 'Your account';
-  return { name, email: view.email || '' };
+  const handle = view.username ? `@${view.username}` : '';
+  const shown = String(view.displayName || '').trim();
+  const name = shown || handle || String(view.email || '').split('@')[0] || 'Your account';
+  return { name, email: view.email || '', handle: shown && handle ? handle : '' };
 }
 
 export const cleanError = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');

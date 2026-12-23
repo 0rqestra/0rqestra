@@ -80,14 +80,14 @@ export function ProfileMenu({ name, updates, onSettings, onHelp, account = null,
   const run = action => () => { close(); action(); };
   return <div className="profile" ref={ref}>
     {open && <div className="profile-menu" role="menu" aria-label="Profile">
-      <div className="profile-menu-head"><strong>{account?.name || name}</strong><span>{account?.email || 'Personal · on this device'}</span></div>
+      <div className="profile-menu-head"><strong>{account?.name || name}</strong><span>{[account?.handle, account?.email].filter(Boolean).join(' · ') || 'Personal · on this device'}</span></div>
       <button role="menuitem" className="profile-item" onClick={run(() => onSettings('general'))}><ShellIcon name="settings"/> Settings{ready && <span className="profile-value is-ready">Update ready</span>}</button>
       <button role="menuitem" className="profile-item" onClick={run(onHelp)}><ShellIcon name="help"/> Help</button>
       {accountAvailable && <><div className="profile-separator"/><button role="menuitem" className="profile-item" onClick={run(account ? onSignOut : onSignIn)}><ShellIcon name="user"/>{account ? 'Sign out' : 'Sign in or create account'}</button></>}
     </div>}
     <button className={`profile-button ${open ? 'is-open' : ''}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
       <span className={`profile-avatar ${avatar ? 'has-picture' : ''}`}>{avatar ? <img src={avatar} alt=""/> : ((account?.name || name).trim().replace(/^@/, '')[0] || '0').toUpperCase()}{ready && <i className="profile-dot" title="Update ready"/>}{!ready && friendsWaiting > 0 && <i className="profile-dot" title="A friend waits for your answer"/>}</span>
-      <span className="profile-text"><strong>{account?.name || name}</strong><span>{ready ? 'Update ready' : account?.email || 'Personal'}</span></span>
+      <span className="profile-text"><strong>{account?.name || name}</strong><span>{ready ? 'Update ready' : account?.handle || account?.email || 'Personal'}</span></span>
     </button>
   </div>;
 }

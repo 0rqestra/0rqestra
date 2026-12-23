@@ -105,6 +105,11 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .picker-button:hover,.picker-button.is-open{background:var(--shell-hover);filter:none}
 .picker-chevron{font-size:13px;color:var(--shell-muted);transform:translateY(-3px)}
 .picker-menu{position:absolute;right:0;bottom:calc(100% + 8px);width:320px;max-height:60vh;overflow:auto;background:var(--shell-card);border:1px solid var(--shell-line);border-radius:14px;box-shadow:var(--shell-pop);padding:6px;z-index:40;animation:look-pop .12s ease-out}
+/* In a narrow message box (the tree open beside the chat) the menu, opened from the button's right edge, would reach
+   past the chat's left edge, which cuts it off: there it opens from the message box's right edge instead. */
+.composer-footer{container-type:inline-size}
+@container (max-width:480px){.composer-footer .chat-target{position:static}.composer-footer .picker-menu{right:0;max-width:100%}}
+.picker-accounts .picker-text small{color:var(--shell-muted)}
 .picker-menu>button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:8px 10px;border-radius:9px;color:var(--shell-text)}
 .picker-menu>button:hover{background:var(--shell-hover);filter:none}
 .picker-text{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
@@ -807,7 +812,11 @@ ul.reply-facts-plain{gap:4px}
 .nav-projects-heading .nav-section-toggle{width:auto;flex:1;min-width:0;min-height:26px;border-radius:6px}
 .nav-projects-heading .nav-section-toggle:hover{filter:none}
 .nav-projects-heading .icon-button{color:var(--shell-muted)}
-.nav-tools{display:flex;align-items:center;padding:0 4px}
+.nav-bottom{display:flex;align-items:center;gap:2px;position:relative}
+.nav-bottom .profile{flex:1;min-width:0;margin-top:0}
+.nav-bottom .usage-button-wrap{position:static;flex:none}
+.usage-popup-link{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;border:0;background:none;padding:0;color:var(--orq-accent);font-size:12.5px;font-weight:500}
+.usage-popup-link:hover{text-decoration:underline}
 .usage-button-wrap{position:relative}
 .usage-button{position:relative;width:32px;height:32px;border-radius:8px;color:var(--shell-muted)}
 .usage-button:hover,.usage-button.is-open{background:var(--shell-hover);color:var(--shell-text);filter:none}

@@ -312,7 +312,6 @@
 /* No tool connected (Demo mode removed) */
 .node-no-tool-label{color:var(--shell-muted);font-size:10.5px;line-height:1.35}
 .node-no-tool{border-style:dashed}
-.composer-setup{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 
 /* Shown above the message box while no agent has a tool yet. */
 .team-setup-banner{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:0 0 10px;padding:11px 14px;border:1px solid light-dark(#d9e3f7,#2b3a55);background:light-dark(#f3f7ff,#1b2433);border-radius:12px;font-size:13px;color:var(--shell-text)}
@@ -1313,7 +1312,12 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .run-github .run-line-link,.run-github .run-github-yes{margin-left:8px}
 .run-line-link{background:none;border:0;padding:2px 0;color:var(--shell-muted);font:inherit;font-size:12.5px;cursor:pointer;text-decoration:underline;text-decoration-color:transparent;text-underline-offset:3px}
 .run-line-link:hover,.run-line-link:focus-visible{color:var(--shell-text);text-decoration-color:currentColor}
-.menu-check{display:inline-block;width:14px;text-align:center}
+.menu-setting .menu-setting-label{flex:1;min-width:0}
+.menu-switch{flex:none;position:relative;width:26px;height:16px;border-radius:999px;background:light-dark(#d6d6dc,#4a4a52);transition:background .15s ease}
+.menu-switch::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0003;transition:transform .15s ease}
+.menu-switch.is-on{background:var(--orq-accent)}
+.menu-switch.is-on::after{transform:translateX(10px)}
+@media (prefers-reduced-motion:reduce){.menu-switch,.menu-switch::after{transition:none}}
 .autonomy-levels{display:grid;gap:6px;margin-top:8px}
 .autonomy-levels label{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border:1px solid var(--shell-border,#e3e5ea);border-radius:8px;cursor:pointer}
 .autonomy-levels label.is-on{border-color:var(--shell-text)}
