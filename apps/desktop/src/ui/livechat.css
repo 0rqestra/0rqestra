@@ -1546,3 +1546,13 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .project-menu-list.project-menu-fixed.chat-menu-list{width:220px!important}
 /* The row keeps its highlight while its menu is open, as a project's row does (look.css). */
 .navigation .nav-chat:has(.chat-menu-list){background:var(--nav-hover)}
+
+/* The faces of the other people in a shared project, in its header (Avatars.jsx). */
+.people-pile{display:inline-flex;align-items:center;gap:0;margin-right:4px;padding:3px 6px 3px 9px;border:0;border-radius:999px;background:transparent;color:var(--shell-text);font:inherit;cursor:pointer;transition:background-color .15s}
+.people-pile:hover{background:var(--shell-hover)}
+.people-pile:focus-visible{outline:2px solid var(--orq-accent);outline-offset:2px}
+.people-pile .people-face{margin-left:-4px;box-shadow:0 0 0 2px var(--shell-bg)}
+.people-pile .people-face:first-child{margin-left:0}
+.people-pile .people-face.is-offline,.people-pile .people-face.is-checking{filter:grayscale(.7)}
+.people-pile .people-face .fr-dot{width:10px;height:10px;border:2px solid var(--shell-bg);right:-2px;bottom:-2px}
+.people-more{margin-left:6px;font-size:12px;font-weight:600;color:var(--shell-muted);font-variant-numeric:tabular-nums}

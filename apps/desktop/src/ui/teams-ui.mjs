@@ -137,6 +137,27 @@ export function memberLabel(view, member) {
   return name ? String(name).slice(0, 40) : `@${displayName(member.name)}`;
 }
 
+// Names in a sentence: "Edwin", "Edwin and Kevin", "Edwin, Kevin and Sara", "Edwin, Kevin and 2 others".
+function nameList(names) {
+  if (names.length <= 1) return names[0] || '';
+  if (names.length <= 3) return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  return `${names.slice(0, 2).join(', ')} and ${names.length - 2} others`;
+}
+
+// The other people in a shared project, for its header: online first, then away, then offline, each group by name.
+// At most `max` faces and a count of the rest, and a sentence that says who is here now.
+export function projectPeople(view, team, projectId, max = 3) {
+  const rank = { online: 0, away: 1 };
+  const people = (team?.members || []).filter((m) => !m.isYou && m.userId !== view?.userId).map((m) => {
+    const status = memberStatus(view, projectId, m.userId);
+    const name = memberLabel(view, m);
+    return { userId: m.userId, name, initials: initialsOf({ displayName: name.startsWith('@') ? '' : name, username: m.name }), status: ['online', 'away', 'offline'].includes(status) ? status : 'checking' };
+  }).sort((a, b) => (rank[a.status] ?? 2) - (rank[b.status] ?? 2) || a.name.localeCompare(b.name));
+  const here = people.filter((p) => p.status === 'online').map((p) => p.name);
+  const label = !people.length ? '' : here.length ? `${nameList(here)} ${here.length === 1 ? 'is' : 'are'} here` : `Shared with ${nameList(people.map((p) => p.name))}`;
+  return { shown: people.slice(0, max), more: Math.max(0, people.length - max), label };
+}
+
 export const STATUS_TEXT = {
   online: 'Online',
   offline: 'Offline',
