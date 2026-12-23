@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { pickedLabel, previewUrl, problemLine, progressText, readPicked } from './live-chat.mjs';
+import { pickedLabel, previewUrl, problemLine, progressPercent, progressText, readPicked } from './live-chat.mjs';
 import { Markdown, MarkdownImages } from './Markdown.jsx';
 import { OpenAs } from './OpenAs.jsx';
 import { askConfirm } from './Confirm.jsx';
@@ -54,10 +54,10 @@ export function ProductNode({ product, host, version, selected, dragging, Icon, 
     <div className="node-heading"><span className="node-avatar product-avatar"><Icon name={isDoc ? 'edit' : 'globe'} size={18} /></span><div><span className="node-role">Product · {product.kind === 'app' ? 'App' : isDoc ? 'Document' : 'Web'}{product.shared ? ' · Shared' : ''}</span><strong>{product.name}</strong></div></div>
     {isDoc ? <div className={`product-thumb product-doc-thumb ${doc?.text ? '' : 'product-thumb-empty'}`} aria-hidden="true">{doc?.text ? <div className="doc-thumb-page"><Markdown text={doc.text.slice(0, 2500)} streaming={doc.text.length > 2500 || Boolean(product.building)} /></div> : <span>{product.building ? 'The team is writing it' : 'Not written yet'}</span>}</div>
     : <div className={`product-thumb ${empty || (appState && !url) ? 'product-thumb-empty' : ''}`} aria-hidden="true">{empty ? <span>{product.building ? 'The team is writing the first files' : product.shared?.remoteOnly ? 'Shared app · opens from the project' : 'No files yet'}</span> : appState && !url ? <span>App · {APP_LABEL[appState]}{appState === 'stopped' ? ' — open to start' : '…'}</span> : url && <iframe src={url} title="" tabIndex={-1} sandbox={SANDBOX} referrerPolicy="no-referrer" loading="lazy" />}</div>}
-    {product.progress?.total > 0 && !product.progress.finished && <div className="product-progress" title={progressText(product.progress)}><i style={{ width: `${Math.round((product.progress.done / product.progress.total) * 100)}%` }} /></div>}
+    {product.progress?.total > 0 && !product.progress.finished && <div className="product-progress" title={progressText(product.progress)}><i style={{ width: `${progressPercent(product.progress)}%` }} /></div>}
     <div className="node-bottom">{problems > 0 && !product.building
       ? <span className="product-problems"><span className="status-dot" />{problemCount(problems)}</span>
-      : <span><span className={`status-dot ${product.building || appState === 'running' ? 'status-dot-live' : ''}`} />{product.building ? (progressText(product.progress) || 'Building') : empty ? 'Planned' : appState && appState !== 'stopped' ? APP_LABEL[appState] : `${product.files.length} ${product.files.length === 1 ? 'file' : 'files'}`}</span>}
+      : <span><span className={`status-dot ${product.building || appState === 'running' ? 'status-dot-live' : ''}`} />{product.building ? ([progressPercent(product.progress) === null ? null : `${progressPercent(product.progress)}%`, progressText(product.progress)].filter(Boolean).join(' · ') || 'Building') : empty ? 'Planned' : appState && appState !== 'stopped' ? APP_LABEL[appState] : `${product.files.length} ${product.files.length === 1 ? 'file' : 'files'}`}</span>}
       <span>{product.building ? 'Live' : timeOf(product.updatedAt) && `Updated ${timeOf(product.updatedAt)}`}</span></div>
   </div>;
 }

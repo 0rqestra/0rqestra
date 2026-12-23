@@ -147,9 +147,32 @@ describe('products', () => {
     const tree = projectTree({ tools, products, messages: [runMessage('running', outputs, tasks)] });
     const [p] = tree.products;
     expect(p.facts).toMatchObject({ madeBy: ['Sonnet 5.5'], builtBy: ['GPT-6.2 Sol'], reviewedBy: ['Flash 3.8'] });
-    expect(p.line).toBe('2 of 5 tasks done · 1 in review');
+    expect(p.line).toBe('2 of 5 tasks done');
+    expect(p.state).toBe('2 of 5 tasks done · 1 in review');
     const kinds = treeLayout(tree).edges.filter((e) => e.to === p.id).map((e) => e.kind).sort();
     expect(kinds).toEqual(['quiet', 'rev']);
+  });
+
+  it('shows how many percent of a product being built are done, and nothing when it is not built or not counted', () => {
+    const tree = projectTree({ tools, products, messages: [runMessage('running', outputs, tasks)] });
+    expect(tree.products[0]).toMatchObject({ percent: 40, line: '2 of 5 tasks done', state: '2 of 5 tasks done · 1 in review' });
+    const ready = projectTree({ tools, products: [{ ...products[0], building: false }] });
+    expect(ready.products[0].percent).toBeNull();
+    const uncounted = projectTree({ tools, products: [{ ...products[0], progress: null }] });
+    expect(uncounted.products[0]).toMatchObject({ percent: null, line: 'Building' });
+    // Drawn as a number in the corner of its picture and a bar along the bottom, and in its details; still with less motion.
+    const src = readFileSync(new URL('./ProjectTree.jsx', import.meta.url), 'utf8');
+    expect(src).toContain('<span className="pt-pct">{percent}%</span><span className="pt-bar"><i style={{ width: `${percent}%` }}/></span>');
+    expect(src).toContain('percent={d.percent ?? null}');
+    expect(src).toContain("`${p.percent}% done · ${p.state}`");
+    // The product card in the graph view says it too: "67% · 2 of 3 tasks done", with its bar from the same number.
+    const preview = readFileSync(new URL('./Preview.jsx', import.meta.url), 'utf8');
+    expect(preview).toContain("[progressPercent(product.progress) === null ? null : `${progressPercent(product.progress)}%`, progressText(product.progress)].filter(Boolean).join(' · ')");
+    expect(preview).toContain('<i style={{ width: `${progressPercent(product.progress)}%` }} />');
+    const css = readFileSync(new URL('./tree.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/:root\[data-work-motion=static\] \.pt-bar i\{transition:none\}/);
+    const reduced = css.slice(css.indexOf('@media (prefers-reduced-motion:reduce)'));
+    expect(reduced.slice(0, reduced.indexOf('\n}'))).toContain('.pt-bar i{transition:none}');
   });
 
   it('hangs a product from its maker’s family by a quiet line once the maker folds away', () => {

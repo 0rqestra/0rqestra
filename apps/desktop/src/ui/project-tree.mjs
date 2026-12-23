@@ -14,7 +14,7 @@
 // This module is pure: projectTree() builds the model, treeLayout() places it. Positions depend only on what is
 // shown, in a stable order, so nothing jumps while work changes.
 import { modelLabel, vendorOf } from './reply-facts.mjs';
-import { progressText } from './live-chat.mjs';
+import { progressPercent, progressText } from './live-chat.mjs';
 
 // The twelve families, in their fixed order: id, name, and the company (vendor) behind each.
 export const FAMILIES = [
@@ -215,6 +215,8 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
     const kind = p.kind === 'document' ? 'Document' : p.kind === 'app' ? 'App' : 'Website';
     const appStopped = p.kind === 'app' && p.app?.status?.state !== 'running';
     const state = p.building ? progressText(p.progress) || 'Building' : p.planned ? 'Planned' : appStopped ? 'Not running' : 'Ready';
+    // How far it has come while it is built: the share of its tasks that are done (productProgress), shown on its picture.
+    const percent = p.building ? progressPercent(p.progress) : null;
     const contributors = [maker, ...builders].filter(Boolean);
     // The product's history, newest first: who made it, built on it and reviewed it, from the runs (nothing invented).
     const who = (w) => (w.agentName && w.agentName !== w.name ? `${w.name} (${w.agentName})` : w.name);
@@ -224,8 +226,8 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
       .map(({ w, what }) => ({ at: w.at || 0, who: who(w), what, id: w.id }));
     const madeIn = contributors.map((w) => w.name).filter((n, i, all) => all.indexOf(n) === i);
     return {
-      id: `prod:${p.id}`, productId: p.id, name: p.name || p.entry || 'Product', kind, state, line: p.building ? state : `${kind} · ${state}`, building: Boolean(p.building),
-      thumb: thumbSource(p),
+      id: `prod:${p.id}`, productId: p.id, name: p.name || p.entry || 'Product', kind, state, line: p.building ? progressText(p.progress, { short: true }) || state : `${kind} · ${state}`, building: Boolean(p.building),
+      thumb: thumbSource(p), percent,
       maker: maker?.id || null, makerShown: visible(maker), family: maker?.family || null,
       builtBy: builders.filter(visible).map((w) => w.id), reviewedBy: reviewers.filter(visible).map((w) => w.id),
       facts: { madeBy: maker ? [maker.name] : [], builtBy: madeIn.filter((n) => n !== maker?.name), reviewedBy: reviewers.map((w) => w.name).filter((n, i, all) => all.indexOf(n) === i), updatedAt: p.updatedAt || 0, history, changes: makers.length + reviewers.length },
