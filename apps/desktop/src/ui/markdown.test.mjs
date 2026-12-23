@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { parseBlocks, parseInline, safeLink } from './markdown.mjs';
+import { numericColumns, parseBlocks, parseInline, safeLink } from './markdown.mjs';
 
 const types = (text) => parseBlocks(text).map((b) => b.type);
 
@@ -73,5 +74,32 @@ describe('notes for writers and pictures', () => {
     const blocks = parseBlocks('![Figur 1. Kraft över tid.](figurer/f1.png)\n\nFigur 1. Kraft över tid.\n\nText.');
     expect(blocks[0]).toEqual({ type: 'figure', alt: 'Figur 1. Kraft över tid.', src: 'figurer/f1.png' });
     expect(blocks).toHaveLength(2);
+  });
+});
+
+describe('tables in replies', () => {
+  const table = (md) => parseBlocks(md).find((b) => b.type === 'table');
+
+  it('right-aligns columns of numbers, but not the first column, which names the rows', () => {
+    const t = table('| Year | Sold | Price | Share | Note |\n|---|---|---|---|---|\n| 2024 | 1,240 | 42 kr | 38% | **Best** |\n| 2025 | 860 | $3.50 | – | New |\n| 2026 | −7 | 1 200 | 12.5% | n/a |');
+    expect(t.numeric).toEqual([true, true, true, true, false]);
+    expect(t.align).toEqual([null, 'right', 'right', 'right', null]);
+  });
+
+  it('follows the alignment the table sets in its separator row', () => {
+    const t = table('| Item | Price | Share | Note |\n|:--|--:|:--:|---|\n| Bread | 42 kr | 30% | fresh |\n| Bun | 1,200 | 2% | new |');
+    expect(t.align).toEqual(['left', 'right', 'center', null]);
+  });
+
+  it('does not take words, versions or dates for numbers', () => {
+    const t = table('| Name | Version | Date | Mixed |\n|---|---|---|---|\n| a | v1.2.0 | 2026-12-23 | 12 apples |\n| b | 2.0.1-beta | 2026-12-24 | 3 |');
+    expect(t.numeric).toEqual([false, false, false, false]);
+    expect(numericColumns([[], []], 1)).toEqual([false]);
+  });
+
+  it('gives each cell its alignment and the even digits of numbers', () => {
+    const src = readFileSync(new URL('./Markdown.jsx', import.meta.url), 'utf8');
+    expect(src).toContain("const cellAlign = (b, k) => (b.align?.[k] ? { textAlign: b.align[k] } : undefined);");
+    expect(src).toContain("<td key={k} style={cellAlign(b, k)} className={b.numeric?.[k] ? 'md-num' : undefined}>");
   });
 });

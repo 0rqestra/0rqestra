@@ -97,3 +97,11 @@ describe('models turned off in a project', () => {
     expect(sw).not.toMatch(/choose\(/);
   });
 });
+
+describe('Auto in the picker', () => {
+  it('has its own mark, so its words line up with the AIs and agents under it', () => {
+    const live = fs.readFileSync(new URL('./LiveChat.jsx', import.meta.url), 'utf8');
+    const auto = live.slice(live.indexOf("onClick={() => choose({ provider: 'auto', model: 'auto', effort: null })}"), live.indexOf('Picks the best AI for each message'));
+    expect(auto).toContain('{Icon ? <Icon name="spark" size={16} className="picker-logo picker-auto"/> : <span className="picker-logo-blank"/>}');
+  });
+});

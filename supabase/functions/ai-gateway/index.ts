@@ -17,7 +17,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 import { cloudRunOf, configFrom, handle, modelList, type Database, type Fetch } from "./core.ts";
 import { handleSearch, searchConfig } from "./search.ts";
-import { handleTranscribe, transcribeConfig, type TranscribeFetch } from "./transcribe.ts";
+import { transcribeConfig, type TranscribeFetch } from "./transcribe.ts";
+import { handleTranscribeRequest } from "./transcribe-request.ts";
 
 declare const Deno: { env: { get(name: string): string | undefined }; serve(handler: (req: Request) => Promise<Response>): void };
 
@@ -80,7 +81,8 @@ Deno.serve(async (req) => {
       return json(found.status, "body" in found ? found.body : {});
     }
     if (transcription) {
-      const heard = await handleTranscribe(userId, body, { config, db, run, transcribe, fetch: fetch as unknown as TranscribeFetch, signal: req.signal });
+      const heard = await handleTranscribeRequest(userId, body, { config, db, run, transcribe, fetch: fetch as unknown as TranscribeFetch, signal: req.signal,
+        voiceRpc: (name, args) => rpc(name, args) });
       return json(heard.status, "body" in heard ? heard.body : {});
     }
     const reply = await handle(userId, body, { config, db, run, fetch: fetch as unknown as Fetch, signal: req.signal });

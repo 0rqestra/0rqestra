@@ -191,6 +191,48 @@ describe("workspace sync between two independent clients", () => {
     expect([quiet.downloaded, quiet.uploaded, quiet.removed, quiet.conflicts].flat()).toEqual([]);
   });
 
+  it("a cycle asked for while another is still running waits for it, so neither undoes the other's state", async () => {
+    const ws = new MemoryWorkspace();
+    const ann = client(ws, "ann");
+    ann.write("plan.md", "plan\n");
+    await ann.sync.sync();
+    // Bob's backend can hold one call to the change log, as a server that is restarting does while the
+    // client retries.
+    let hold: Promise<void> | null = null;
+    let release = () => undefined as void;
+    const calls: string[] = [];
+    const base = ws.client("bob");
+    const backend: SyncBackend = {
+      ...base,
+      async changes(since, limit) {
+        calls.push(`changes ${since}`);
+        if (hold) await hold;
+        return base.changes(since, limit);
+      },
+    };
+    const bob = new WorkspaceSync({ dir: path.join(tmp, `bob-${crypto.randomUUID()}`), backend, settleMs: 0 });
+    expect((await bob.sync()).downloaded).toEqual(["plan.md"]);
+    calls.length = 0;
+
+    hold = new Promise<void>((r) => (release = r));
+    const automatic = bob.sync();
+    await new Promise((r) => setTimeout(r, 0));
+    ann.write("plan.md", "plan v2\n");
+    await ann.sync.sync();
+    const manual = bob.sync({ push: false, settleMs: 0 });
+    await new Promise((r) => setTimeout(r, 10));
+    // The manual cycle has not started: only the held call of the automatic one was made.
+    expect(calls).toEqual(["changes 1"]);
+    hold = null;
+    release();
+    expect((await automatic).downloaded).toEqual(["plan.md"]);
+    const second = await manual;
+    expect(second.downloaded).toEqual([]);
+    expect(calls).toEqual(["changes 1", "changes 2"]);
+    expect(fs.readFileSync(path.join(bob.filesDir, "plan.md"), "utf8")).toBe("plan v2\n");
+    expect(bob.current().version).toBe(ws.seq);
+  });
+
   it("a file another person has reserved is refused by the server and kept here, while other files go out (phase 8)", async () => {
     const ws = new MemoryWorkspace();
     const ann = client(ws, "ann");

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run.sh <prepare|launch|seed|pair|scenario|soak>: runs one phase of the two-user test with both app instances.
+# run.sh <prepare|launch|seed|pair|scenario|areas|share|soak>: runs one phase of the two-user test with both app instances.
 # Must run as root (it switches to the two test users and cuts user B's network with iptables).
 # Settings come from the environment (see tools/e2e/README.md):
 #   E2E_DIR       work folder (user-data folders, logs, hand-off files)       required
@@ -11,7 +11,7 @@
 #   E2E_NODE, E2E_PROXY, E2E_CA, STEP_TIMEOUT, MAINLOG                         optional
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-phase="${1:?usage: run.sh <prepare|launch|seed|pair|scenario>}"
+phase="${1:?usage: run.sh <prepare|launch|seed|pair|scenario|areas|share>}"
 : "${E2E_DIR:?}" "${E2E_APP:?}" "${E2E_ELECTRON:?}" "${E2E_USER_A:?}" "${E2E_USER_B:?}"
 # Behind E2E_PROXY the app talks only to the proxy, so cutting port 443 would cut nothing: cut the proxy's port instead.
 proxy_port="${E2E_PROXY:-}"; proxy_port="${proxy_port##*:}"; proxy_port="${proxy_port%%/*}"
@@ -63,6 +63,8 @@ case "$phase" in
   seed) steps_a=steps/seed.cjs; steps_b=steps/seed.cjs ;;
   pair) steps_a=steps/pair-a.cjs; steps_b=steps/pair-b.cjs ;;
   scenario) steps_a=steps/scenario-a.cjs; steps_b=steps/scenario-b.cjs ;;
+  areas) steps_a=steps/scenario-areas.cjs; steps_b=steps/scenario-areas.cjs ;;
+  share) steps_a=steps/scenario-share.cjs; steps_b=steps/scenario-share.cjs ;;
   soak) steps_a=steps/soak.cjs; steps_b=steps/soak.cjs ;;
   *) echo "unknown phase $phase"; exit 2 ;;
 esac

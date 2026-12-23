@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const [dir, ...phasesArg] = process.argv.slice(2);
-const phases = phasesArg.length ? phasesArg : ["separation", "seed", "pair", "scenario"];
+const phases = phasesArg.length ? phasesArg : ["separation", "seed", "pair", "scenario", "areas", "share"];
 
 // Every check a complete run reports; one that is missing counts as failed ("did not run").
 const EXPECTED = {
@@ -38,6 +38,20 @@ const EXPECTED = {
     "B shows that Live Sync is reconnecting during the cut", "A sees B offline during the network cut",
     "B is connected again after the cut", "A sees B online again after the cut",
     "B gets the team chat message it missed, once", "B gets the file A wrote during the cut",
+  ],
+  areas: [
+    "A: the owner is offered Suggest areas", "A: areas are suggested from the folders, by rules and without a model", "A: the approved areas are listed",
+    "A: Focus here marks the area as focused on this computer", "A: Needs help with a reason shows on the area",
+    "B sees the areas A approved", "B: the area is Free and not focused (Focus here is only on A's computer)", "B: only the owner can change the split",
+    "B sees A's Needs help mark on the area without doing anything",
+  ],
+  share: [
+    "A: the areas from the areas phase are there", "A: the Share button is on for the area",
+    "A: the plan names the file with a space and holds back the secret-looking file", "A: the files are shared", "A: a second Share goes out while B has paused",
+    "B sees what changed, with A's note, without doing anything", "B: the list does not name the held-back secret-looking file",
+    "B: a file B changed too is shown as a conflict", "B: the conflict keeps B's version by default",
+    "B: the file with a space came into B's folder", "B: B's own version of the conflicting file is kept", "B: the held-back secret-looking file never arrived",
+    "B: the paused window counts the Share that is waiting", "B: the waiting Share is not in What changed while paused", "B: Catch up shows the Share that was held back",
   ],
 };
 

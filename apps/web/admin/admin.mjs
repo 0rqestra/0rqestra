@@ -4,7 +4,7 @@
 // is not in private.admins and, from 20261218120000_admin_aal2.sql, an admin whose session has no second factor (AAL2).
 // The database decides; this page only leads the admin through the steps. Refunds, prices and products are changed in
 // Stripe's Dashboard, not here.
-import { HOLD_TEXT, alerts, dailyRows, errorText, kpis, planRows, secondFactor, userRow } from './admin-view.mjs';
+import { HOLD_TEXT, alerts, dailyRows, errorText, factorName, kpis, planRows, qrSource, secondFactor, userRow } from './admin-view.mjs';
 
 const config = window.__ORQESTRA_WEB__ ?? {};
 // Tells the web server to leave this page's session out of the app's HttpOnly cookie (another account may be signed in
@@ -37,7 +37,7 @@ async function auth(path, body, access) {
 
 async function token() {
   if (!session) throw new Error('Sign in first.');
-  if (session.expires - 60_000 < Date.now()) session = { ...(await auth('token?grant_type=refresh_token', { refresh_token: session.refresh })), email: session.email };
+  if (session.expires - 60_000 < Date.now()) session = { ...(await auth('token?grant_type=refresh_token', { refresh_token: session.refresh })), email: session.email, twoStep: session.twoStep };
   return session.access;
 }
 
@@ -75,30 +75,30 @@ function signInView(message) {
   return form;
 }
 
-// Step two: the code from an authenticator app. An admin without one adds it here first (scan the QR code or type the
-// key). The session from the password alone is never used for the admin functions.
+// Step two, only for an admin who has turned on an authenticator app: its code. Without a verified app the password
+// session is used (two-step sign-in is optional for now, decision by Philip 22 Dec). Nothing is created at sign-in.
 async function factorStep(first) {
   const user = await authCall('user', null, first.access, 'GET');
   const next = secondFactor(user);
-  let factorId = next.factorId;
-  let setup = null;
-  if (next.step === 'enroll') {
-    const enrolled = await authCall('factors', { factor_type: 'totp', friendly_name: `Orqestra admin ${new Date().toISOString().slice(0, 10)}` }, first.access);
-    factorId = enrolled.id;
-    setup = el('div', { class: 'enroll' }, [
-      el('p', {}, 'Add Orqestra to your authenticator app (for example 1Password, Google Authenticator or Authy): scan the code, or type the key.'),
-      enrolled.totp?.qr_code ? el('img', { src: enrolled.totp.qr_code, alt: 'QR code for your authenticator app', width: 180, height: 180 }) : null,
-      el('code', { class: 'secret' }, enrolled.totp?.secret ?? ''),
-    ]);
+  if (next.step === 'none') {
+    session = { ...first, twoStep: false };
+    await overview(30);
+    return;
   }
+  codeForm(first, next.factorId, null, 'Cancel', () => show(signInView()));
+}
+
+// The code form, for signing in with an app and for confirming a newly added one. A good code gives a session with
+// both factors (AAL2), which replaces the password session.
+function codeForm(from, factorId, setup, cancelText, onCancel) {
   const code = el('input', { type: 'text', name: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', pattern: '[0-9]{6}', maxlength: 6, required: true, placeholder: '6-digit code' });
   const form = el('form', {
     class: 'signin',
     onsubmit: async (event) => {
       event.preventDefault();
       try {
-        const challenge = await authCall(`factors/${factorId}/challenge`, {}, first.access);
-        session = { ...(await auth(`factors/${factorId}/verify`, { challenge_id: challenge.id, code: code.value.trim() }, first.access)), email: first.email };
+        const challenge = await authCall(`factors/${factorId}/challenge`, {}, from.access);
+        session = { ...(await auth(`factors/${factorId}/verify`, { challenge_id: challenge.id, code: code.value.trim() }, from.access)), email: from.email, twoStep: true };
         await overview(30);
       } catch (error) {
         code.value = '';
@@ -106,10 +106,28 @@ async function factorStep(first) {
         form.append(problem(error));
       }
     },
-  }, [el('h1', {}, 'Orqestra admin'), el('p', { class: 'muted' }, first.email), setup, code, el('button', { type: 'submit' }, 'Verify'),
-    el('button', { type: 'button', class: 'link', onclick: () => show(signInView()) }, 'Cancel')]);
+  }, [el('h1', {}, 'Orqestra admin'), el('p', { class: 'muted' }, from.email), setup, code, el('button', { type: 'submit' }, 'Verify'),
+    el('button', { type: 'button', class: 'link', onclick: onCancel }, cancelText)]);
   show(form);
   code.focus();
+}
+
+// Optional: an admin signed in with the password adds an authenticator app. Only when they click the button, and the
+// app counts only once a code from it is verified. Cancelling leaves the panel as it was.
+async function turnOnTwoStep() {
+  try {
+    const from = { ...session, access: await token() };
+    const enrolled = await authCall('factors', { factor_type: 'totp', friendly_name: factorName() }, from.access);
+    const qr = qrSource(enrolled.totp?.qr_code);
+    const setup = el('div', { class: 'enroll' }, [
+      el('p', {}, 'Add Orqestra to your authenticator app (for example 1Password, Google Authenticator or Authy): scan the code, or type the key. Then enter the 6-digit code it shows.'),
+      qr ? el('img', { src: qr, alt: 'QR code for your authenticator app', width: 180, height: 180 }) : null,
+      el('code', { class: 'secret' }, enrolled.totp?.secret ?? ''),
+    ]);
+    codeForm(from, enrolled.id, setup, 'Not now', () => overview(30));
+  } catch (error) {
+    show(nav('overview'), problem(error));
+  }
 }
 
 function nav(active) {
@@ -120,6 +138,7 @@ function nav(active) {
       el('button', { class: active === 'users' ? 'on' : '', onclick: () => users('') }, 'People'),
     ]),
     el('span', { class: 'muted' }, session?.email ?? ''),
+    session && !session.twoStep ? el('button', { class: 'link', onclick: () => turnOnTwoStep() }, 'Turn on two-step sign-in') : null,
     el('button', { onclick: () => { session = null; show(signInView()); } }, 'Sign out'),
   ]);
 }

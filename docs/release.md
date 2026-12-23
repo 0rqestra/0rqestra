@@ -119,29 +119,34 @@ different numbers until then. Orqestra Dev 0.1.54 was built from the same commit
    Only `SEASTICK` and `edwinfighter42-star` count. The first decision applies. The job waits at
    most 300 minutes and closes the issue if the run is cancelled.
 6. **Check.** `https://seastick.github.io/0rqestra-realeases/latest.json` and `/commercial/latest.json` show the new
-   version, and the releases `vX.Y.Z` and `commercial-vX.Y.Z` exist. Then run **Windows in-app update check** with the
+   version, and the releases `vX.Y.Z` and `commercial-vX.Y.Z` exist in `SEASTICK/0rqestra-realeases`. Then run **Windows in-app update check** with the
    previous versions as `dev_old` and `com_old`: each app must update itself to the new version.
 
 Tags that start the workflow must be `v*` only; a pushed tag builds both apps. The version calculation reads tags of
-the form `vX.Y.Z`, `test-vX.Y.Z` and `commercial-vX.Y.Z`.
+the form `vX.Y.Z`, `test-vX.Y.Z` and `commercial-vX.Y.Z`. The releases themselves, with the installers, are published in the
+public releases repository, so this repository can be private; the workflow also sets the same tag on the released
+commit here.
 
 First-time download: `https://seastick.github.io/0rqestra-realeases/downloads.html`, or the
-"Latest" release on the repository page.
+"Latest" release on the releases repository's page.
 
 ## One-time setup (done by a person, never by Claude)
 
 1. **Public repository** `SEASTICK/0rqestra-realeases` (created, spelling as created). The branch
    `gh-pages` exists. Still to do by hand: Settings → Pages → *Deploy from a branch* → `gh-pages`
-   → `/ (root)`. The repository holds only `latest.json` and the download page, never the source code or the installers.
-2. **Deploy key:** create a key pair
-   (`ssh-keygen -t ed25519 -f 0rqestra-deploy-key -N ""`). Add the **public** key as a deploy
-   key with **write access** in `0rqestra-realeases`.
+   → `/ (root)`. Its `gh-pages` branch holds only `latest.json` and the download page, and its Releases hold the
+   installers. Never the source code.
+2. *(Removed.)* The update site used to be pushed with a deploy key; `RELEASES_TOKEN` (step 4) does it now. The old
+   deploy key and the `RELEASES_DEPLOY_KEY` secret can be deleted once a release has run with the token.
 3. **Update signing key:** `node tools/releasing/generate-update-key.mjs 0rqestra-updater.key`
    (set `UPDATE_SIGNING_PRIVATE_KEY_PASSWORD` first to protect it with a password). Do not reuse
    the Trader_go or Vinstly key. Put the **public** key it prints in
    `apps/desktop/update-config.json` as `publicKey`, and commit that.
 4. **Secrets** in this repository (Settings → Secrets and variables → Actions):
-   - `RELEASES_DEPLOY_KEY`: the contents of the **private** deploy key.
+   - `RELEASES_TOKEN`: a fine-grained personal access token with access to **only** `SEASTICK/0rqestra-realeases`
+     and the permission *Contents: Read and write* (nothing else). The workflow creates the releases there with it
+     and pushes `latest.json` and the download page to its `gh-pages` branch.
+     Give it an expiry date and renew it before then: when it has expired, the workflow stops before anything is built.
    - `UPDATE_SIGNING_PRIVATE_KEY`: the contents of `0rqestra-updater.key`.
    - `UPDATE_SIGNING_PRIVATE_KEY_PASSWORD`: the password, if you set one.
 5. Keep private keys outside Git. If the signing key is lost, existing installations cannot be
@@ -151,7 +156,7 @@ Until step 3 is done, `publicKey` is empty: the workflow stops in the `version` 
 locally built app has updates switched off.
 
 If the releases repository gets another name, change `RELEASES_REPO` and `RELEASES_PAGES_URL` in
-`.github/workflows/desktop-release.yml` and `feedUrl` in `apps/desktop/update-config.json`.
+`.github/workflows/desktop-release.yml`, and `feedUrl` and `downloadBase` in `apps/desktop/update-config.json`.
 
 ## How the app updates itself
 
@@ -187,7 +192,7 @@ If the releases repository gets another name, change `RELEASES_REPO` and `RELEAS
   and the message says which project and what has to finish or stop first. If saving cannot be
   confirmed, nothing is installed.
 - `latest.json` is read only from the app's own update address, and update files are fetched only
-  over HTTPS from this repository's release downloads (`downloadBase` in
+  over HTTPS from the releases repository's release downloads (`downloadBase` in
   `apps/desktop/update-config.json`). Anything else in a manifest is refused.
 - The signature covers the version number and the file's SHA-512 (Ed25519). An older signed file
   cannot be republished as a newer version.

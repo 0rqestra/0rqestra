@@ -100,3 +100,12 @@ export function gameEscape({ full, locked }) {
   if (locked) return 'release';
   return full ? 'leave' : null;
 }
+
+// Native OS fullscreen can end without a window Escape event (browsers and Electron intercept Escape to leave
+// fullscreen). When native fullscreen actually opened and then closed, the preview leaves fullscreen too; when
+// requestFullscreen was not supported, the window-filling fallback stays until the user leaves it.
+export function syncNativeFullscreen({ full, nativeActive, hasElement }) {
+  if (hasElement) return { leave: false, nativeActive: true };
+  if (full && nativeActive) return { leave: true, nativeActive: false };
+  return { leave: false, nativeActive: false };
+}
