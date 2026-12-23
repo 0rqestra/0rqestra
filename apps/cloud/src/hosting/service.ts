@@ -12,7 +12,7 @@ import { supabaseHeaders, type SupabaseAuth } from "../queue";
 import { HostingController, HostingError, type HostStatus } from "./controller";
 import type { AccessDecision } from "./gateway";
 import { detectHosting } from "./detect";
-import { PROJECT_ID, type HostLimits } from "./host-box";
+import { PROJECT_ID, secretNameOk, type HostLimits } from "./host-box";
 
 export const ACTIONS = ["deploy", "stop", "start", "restart", "rollback"] as const;
 export type HostingAction = (typeof ACTIONS)[number];
@@ -43,6 +43,8 @@ export function parseHostingRequest(raw: unknown): HostingRequest | null {
 }
 
 export interface HostingBackend {
+  // The project's secrets (name to value) for a project this worker has served; absent on a backend that has none.
+  secrets?(worker: string, owner: string, project: string): Promise<Record<string, string>>;
   claim(worker: string, leaseSeconds: number): Promise<HostingRequest | null>;
   finish(request: string, worker: string, status: "done" | "failed", message: string): Promise<boolean>;
   report(owner: string, project: string, status: Record<string, unknown>, url: string | null): Promise<void>;
@@ -64,6 +66,13 @@ export class SupabaseHostingBackend implements HostingBackend {
   }
   async claim(worker: string, leaseSeconds: number) {
     return parseHostingRequest(await this.rpc("hosting_claim", { p_worker: worker, p_lease_seconds: leaseSeconds }));
+  }
+  // The secret values of a project this worker has served (hosting_secrets_for_project): names and values as strings, anything else dropped.
+  async secrets(worker: string, owner: string, project: string): Promise<Record<string, string>> {
+    const r = (await this.rpc("hosting_secrets_for_project", { p_worker: worker, p_owner: owner, p_project: project })) as { runtime?: unknown } | null;
+    const out: Record<string, string> = {};
+    if (r?.runtime && typeof r.runtime === "object") for (const [k, v] of Object.entries(r.runtime as Record<string, unknown>)) if (secretNameOk(k) && typeof v === "string" && v.length > 0 && v.length <= 8192) out[k] = v;
+    return out;
   }
   // A ticket for the project's workspace server, for a deploy this worker holds (hosting_workspace_ticket).
   async workspaceTicket(request: string, worker: string): Promise<{ ticket: string; endpoint: string; project: string }> {
@@ -158,6 +167,13 @@ export class HostingService {
 
   ownerOf(key: string): string | null {
     return this.keys.get(key)?.owner ?? null;
+  }
+
+  // The secrets of a project, for the controller when it starts a version. None for a project this worker does not know, or a backend without them.
+  async secretsFor(key: string): Promise<Record<string, string> | null> {
+    const k = this.keys.get(key);
+    if (!k || !this.o.backend.secrets) return null;
+    return this.o.backend.secrets(this.o.worker, k.owner, k.project);
   }
 
   // Takes one request, if there is one, and does it. True when there was one.

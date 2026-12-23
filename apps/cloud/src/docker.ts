@@ -10,7 +10,9 @@ export interface DockerResult {
 
 export interface Docker {
   // Runs docker with these arguments and waits for it.
-  run(args: string[], opts?: { timeoutMs?: number }): Promise<DockerResult>;
+  // `env` is added to docker's own environment: a value passed with `-e NAME` (no value in the arguments) reaches the container without ever being
+  // on a command line, where any process on the machine could read it.
+  run(args: string[], opts?: { timeoutMs?: number; env?: Record<string, string> }): Promise<DockerResult>;
   // Starts docker with these arguments (a command in a container) and hands back the process.
   start(args: string[]): ChildProcess;
 }
@@ -19,7 +21,7 @@ export function dockerCli(file = "docker"): Docker {
   return {
     run(args, opts = {}) {
       return new Promise((resolve) => {
-        const child = spawn(file, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+        const child = spawn(file, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}) });
         let stdout = "";
         let stderr = "";
         child.stdout.on("data", (b: Buffer) => { if (stdout.length < 1_000_000) stdout += b.toString("utf8"); });

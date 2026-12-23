@@ -5,7 +5,7 @@ import { hostingProjectFor } from "./artifacts";
 // person's own session, under the tables' row-level security. Nothing here reaches the hosting worker directly: a request is a
 // row the worker takes, and what the project is now is a row the worker writes.
 
-export type HostingRpc = "hosting_request" | "hosting_request_shared" | "hosting_set_access" | "hosting_create_link" | "hosting_revoke_all";
+export type HostingRpc = "hosting_request" | "hosting_request_shared" | "hosting_set_access" | "hosting_create_link" | "hosting_revoke_all" | "hosting_secret_set" | "hosting_secret_delete" | "hosting_secrets_list";
 export type HostingTable = "hosting_status" | "hosted_projects" | "hosting_requests";
 
 export interface HostingBackend {
@@ -21,6 +21,7 @@ export type HostingAction = (typeof HOSTING_ACTIONS)[number];
 export type HostingAccess = "private" | "shared" | "public";
 const STATES = ["not_deployed", "queued", "building", "starting", "running", "updating", "stopped", "failed"];
 const PROJECT = /^[A-Za-z0-9_-]{1,64}$/;
+const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // The same shape the database accepts for a project's address.
 const ADDRESS = /^https:\/\/[a-z0-9.-]{3,200}\/$/;
@@ -62,6 +63,9 @@ function friendly(error: unknown): Error {
     [/hosting_not_a_member/, "Only a member of that shared project can do that."],
     [/hosting_too_many_links/, "This project already has 20 open links. Revoke some first."],
     [/hosting_bad_ttl/, "A link can last from 5 minutes to 30 days."],
+    [/hosting_secret_bad_name/, "That name cannot be used. Use capital letters, digits and _, and not a name that changes how the server runs (PATH, NODE_OPTIONS, *_PROXY and the like)."],
+    [/hosting_secret_bad_value/, "A secret needs a value, up to 8 KB."],
+    [/hosting_secret_too_many/, "A project can have 50 secrets. Remove one first."],
     [/not_signed_in|JWT|401/, "Sign in to use hosting."],
   ];
   return new Error(pairs.find(([re]) => re.test(m))?.[1] ?? "Hosting could not do that. Try again in a moment.");
@@ -200,6 +204,53 @@ export class Hosting {
       if (!LINK.test(url)) throw new Error("The project's address looks wrong.");
     }
     await this.o.openExternal(url);
+  }
+
+  // A project's secrets: the names only. A value goes in with setSecret and is never read back: nothing here can return one.
+  private sharedNode(project: string, shared: unknown): string | null {
+    if (shared == null) return null;
+    const node = shared as { sharedProjectId?: unknown; key?: unknown };
+    if (typeof node.sharedProjectId !== "string" || !UUID.test(node.sharedProjectId) || typeof node.key !== "string" || !/^[0-9a-f]{16}$/.test(node.key) || hostingProjectFor(node.sharedProjectId, node.key) !== project) throw new Error("That hosting does not belong to this app.");
+    return node.sharedProjectId;
+  }
+
+  async secrets(projectId: unknown, shared?: unknown): Promise<{ name: string; version: number; updatedAt: string | null }[]> {
+    const project = this.project(projectId);
+    const s = this.sharedNode(project, shared);
+    try {
+      const rows = await this.backend.rpc("hosting_secrets_list", { p_project: project, p_shared: s });
+      return (Array.isArray(rows) ? rows : []).slice(0, 50).flatMap((r) => {
+        const o = obj(r);
+        return typeof o.name === "string" && SECRET_NAME.test(o.name) ? [{ name: o.name, version: typeof o.version === "number" ? o.version : 1, updatedAt: typeof o.updated_at === "string" ? o.updated_at.slice(0, 40) : null }] : [];
+      });
+    } catch (e) {
+      throw friendly(e);
+    }
+  }
+
+  async setSecret(projectId: unknown, name: unknown, value: unknown, shared?: unknown): Promise<{ name: string; version: number }> {
+    const project = this.project(projectId);
+    const s = this.sharedNode(project, shared);
+    if (typeof name !== "string" || !SECRET_NAME.test(name)) throw friendly(new Error("hosting_secret_bad_name"));
+    if (typeof value !== "string" || value === "" || Buffer.byteLength(value) > 8192) throw friendly(new Error("hosting_secret_bad_value"));
+    try {
+      const r = obj(await this.backend.rpc("hosting_secret_set", { p_project: project, p_name: name, p_value: value, p_shared: s }));
+      return { name, version: typeof r.version === "number" ? r.version : 1 };
+    } catch (e) {
+      // Whatever went wrong is said without the value: friendly() never repeats the database's own message.
+      throw friendly(e);
+    }
+  }
+
+  async deleteSecret(projectId: unknown, name: unknown, shared?: unknown): Promise<boolean> {
+    const project = this.project(projectId);
+    const s = this.sharedNode(project, shared);
+    if (typeof name !== "string" || !SECRET_NAME.test(name)) throw friendly(new Error("hosting_secret_bad_name"));
+    try {
+      return (await this.backend.rpc("hosting_secret_delete", { p_project: project, p_name: name, p_shared: s })) === true;
+    } catch (e) {
+      throw friendly(e);
+    }
   }
 
   async revoke(projectId: unknown): Promise<number> {

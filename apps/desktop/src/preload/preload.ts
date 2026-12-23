@@ -52,6 +52,10 @@ contextBridge.exposeInMainWorld("orqestra", {
     access: (projectId: string, access: string, shared?: string) => ipcRenderer.invoke("hosting:access", String(projectId), String(access), shared === undefined ? null : String(shared)),
     link: (projectId: string, minutes: number) => ipcRenderer.invoke("hosting:link", String(projectId), Number(minutes)),
     open: (projectId: string) => ipcRenderer.invoke("hosting:open", String(projectId)),
+    // A project's secrets: the names only. A value is sent once and never comes back.
+    secrets: (projectId: string, shared?: { sharedProjectId: string; key: string } | null) => ipcRenderer.invoke("hosting:secrets", String(projectId), shared ?? null),
+    setSecret: (projectId: string, name: string, value: string, shared?: { sharedProjectId: string; key: string } | null) => ipcRenderer.invoke("hosting:secret-set", String(projectId), String(name), String(value), shared ?? null),
+    deleteSecret: (projectId: string, name: string, shared?: { sharedProjectId: string; key: string } | null) => ipcRenderer.invoke("hosting:secret-delete", String(projectId), String(name), shared ?? null),
     revoke: (projectId: string) => ipcRenderer.invoke("hosting:revoke", String(projectId)),
   },
   // Cloud runs (main/cloud/cloud-ipc.ts): started, followed and stopped with the person's session.

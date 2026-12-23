@@ -37,6 +37,19 @@ export function registerHostingIpc(isTrusted: (event: IpcMainInvokeEvent) => boo
     guard(event);
     return hosting.open(projectId);
   });
+  // Secrets: names come back, values never. A value is sent once, from the window to Supabase through here, and is not kept or logged.
+  ipcMain.handle("hosting:secrets", (event, projectId: unknown, shared: unknown) => {
+    guard(event);
+    return hosting.secrets(projectId, shared);
+  });
+  ipcMain.handle("hosting:secret-set", (event, projectId: unknown, name: unknown, value: unknown, shared: unknown) => {
+    guard(event);
+    return hosting.setSecret(projectId, name, value, shared);
+  });
+  ipcMain.handle("hosting:secret-delete", (event, projectId: unknown, name: unknown, shared: unknown) => {
+    guard(event);
+    return hosting.deleteSecret(projectId, name, shared);
+  });
   ipcMain.handle("hosting:revoke", (event, projectId: unknown) => {
     guard(event);
     return hosting.revoke(projectId);

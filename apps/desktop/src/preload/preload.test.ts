@@ -42,7 +42,13 @@ describe("preload hosting API", () => {
     const invoke = (ipc as unknown as { invoke: ReturnType<typeof vi.fn> }).invoke;
     await import("./preload.js");
     const hosting = (exposed.orqestra as { hosting: Record<string, (...a: unknown[]) => unknown> }).hosting;
-    expect(Object.keys(hosting).sort()).toEqual(["access", "available", "link", "onChanged", "open", "request", "revoke", "view"]);
+    expect(Object.keys(hosting).sort()).toEqual(["access", "available", "deleteSecret", "link", "onChanged", "open", "request", "revoke", "secrets", "setSecret", "view"]);
+    await hosting.setSecret!("padel", "STRIPE_KEY", 12345, { sharedProjectId: "s", key: "k" });
+    expect(invoke).toHaveBeenLastCalledWith("hosting:secret-set", "padel", "STRIPE_KEY", "12345", { sharedProjectId: "s", key: "k" });
+    await hosting.secrets!("padel");
+    expect(invoke).toHaveBeenLastCalledWith("hosting:secrets", "padel", null);
+    await hosting.deleteSecret!("padel", "STRIPE_KEY");
+    expect(invoke).toHaveBeenLastCalledWith("hosting:secret-delete", "padel", "STRIPE_KEY", null);
     invoke.mockClear();
     await hosting.view!({ toString: () => "padel" });
     await hosting.link!("padel", "60");

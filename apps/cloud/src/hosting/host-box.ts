@@ -42,6 +42,11 @@ export const networkName = (project: string): string => `orq-hnet-${project}`;
 // Every container and network is labelled with the worker that made it, so two workers on one machine (Dev and Commercial) never clean up,
 // list or touch each other's. A worker id is letters, digits, dot, dash and underscore only (the same rule the database has).
 const WORKER = /^[A-Za-z0-9_.-]{1,64}$/;
+const ENV_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
+const RESERVED = /^(PATH|HOME|USER|SHELL|PWD|TMPDIR|TEMP|TMP|PORT|HOST|HOSTNAME|IFS|LANG|TZ|NODE_OPTIONS|NODE_PATH|NODE_EXTRA_CA_CERTS|NODE_TLS_REJECT_UNAUTHORIZED|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|SSL_CERT_FILE|SSL_CERT_DIR|REQUESTS_CA_BUNDLE|PYTHONPATH|PYTHONHOME|PYTHONSTARTUP|RUBYOPT|RUBYLIB|PERL5LIB|PERL5OPT|JAVA_TOOL_OPTIONS|BASH_ENV|ENV|GCONV_PATH)$|^(ORQ_|LD_|DOCKER_|NPM_CONFIG_|YARN_|PNPM_|BASH_FUNC_|DYLD_)/;
+// A variable name a project may be given: a plain name, and not one that changes how the worker or the box behaves. The same rule as the
+// database's (hosting_secret_name_ok): checked again here, so a value the database should have refused still never reaches a container.
+export const secretNameOk = (name: string): boolean => ENV_NAME.test(name) && !RESERVED.test(name);
 const LABELS = (project: string, worker?: string): string[] => [
   "--label", "dev.orqestra.host=1", "--label", `dev.orqestra.project=${project}`,
   ...(worker !== undefined && WORKER.test(worker) ? ["--label", `dev.orqestra.worker=${worker}`] : []),
@@ -77,6 +82,8 @@ export interface BoxInput {
   image?: string | undefined;
   // The worker that runs it (its id), for the labels.
   worker?: string | undefined;
+  // Names of environment variables to hand to the container (`-e NAME`: the value comes from docker's own environment, never from an argument).
+  env?: string[] | undefined;
 }
 
 // The container that serves the project: its start command, the files read-only, on the project's own internal network.
@@ -87,6 +94,8 @@ export function serveArgs(i: BoxInput, plan: HostingPlan): string[] {
     "--network", networkName(i.project),
     ...locked(i.limits, i.user, i.runtime),
     "-e", `PORT=${plan.port}`, "-e", "HOST=0.0.0.0", "-e", "NODE_ENV=production",
+    // The project's own variables, by name only: the values reach the container from docker's environment (controller.launch).
+    ...(i.env ?? []).filter((n) => secretNameOk(n)).flatMap((n) => ["-e", n]),
     "-v", `${i.folder}:${APP_DIR}:ro`,
     i.image ?? HOST_IMAGE, ...plan.start,
   ];
