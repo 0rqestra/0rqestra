@@ -228,6 +228,54 @@ describe("reviews don't block the next task (fakes)", () => {
     expect(finished.status).toBe("done");
   });
 
+  // logic -> docs -> guide, every review slow enough that a dependent could start next to it.
+  const deep = parsePlan({ goal: "En bokningssida för padelbanor", tasks: [
+    { id: "logic", title: "Bokningslogik", role: "Builder", goal: "Boka och avboka en tid", dependsOn: [], deliverables: ["booking.js"] },
+    { id: "docs", title: "Instruktioner", role: "Builder", goal: "Hur man bokar", dependsOn: ["logic"], deliverables: ["README.md"] },
+    { id: "guide", title: "Guide", role: "Builder", goal: "En längre guide", dependsOn: ["docs"], deliverables: ["GUIDE.md"] },
+  ] }, roles);
+  const builds = (p: string, name: string) => !isReview(p) && p.includes(`Deliver exactly these files: ${name}`);
+  async function runDeep(logicApprovedAt: number) {
+    const events: TeamEvent[] = [];
+    let version = 0, reviews = 0;
+    const answer = (p: string) => {
+      if (isReview(p)) return p.includes("HANDOFF for task logic") ? (++reviews >= logicApprovedAt ? approve : reject("Avbokning saknas")) : approve;
+      if (builds(p, "booking.js")) return file("booking.js", `export const version = ${++version};`);
+      return file(builds(p, "GUIDE.md") ? "GUIDE.md" : "README.md", "# Boka en bana");
+    };
+    const codex = new Timed("codex", answer, slowReview), claude = new Timed("claude", answer, slowReview);
+    const team = new TeamRun({ plan: structuredClone(deep), agents: [codexBuilder, claudeBuilder, reviewer, { ...reviewer, id: "r2", name: "Reviewer 2" }], adapters: { codex, claude }, workspace: dir, cwd: dir, emit: (e) => void events.push(e) });
+    await team.start();
+    const at = (id: string, status: string) => events.flatMap((e, i) => (e.type === "task" && e.taskId === id && e.status === status ? [i] : []));
+    const rejectedAt = events.findIndex((e) => e.type === "review" && e.taskId === "logic");
+    return { events, at, rejectedAt, prompts: [...codex.prompts, ...claude.prompts].map((p) => p.text), finished: events.at(-1) as Extract<TeamEvent, { type: "run-finished" }> };
+  }
+
+  it("after a rejection, starts nothing that builds on the work, directly or through others, until a review approves it", async () => {
+    const r = await runDeep(3);
+    expect(r.finished.status).toBe("done");
+    const approvedAt = r.at("logic", "done")[0]!;
+    expect(r.rejectedAt).toBeGreaterThan(-1);
+    // The early start on the version under its first review is kept.
+    expect(r.at("docs", "working")[0]!).toBeLessThan(r.rejectedAt);
+    // Two more versions of logic were written and reviewed; no dependent started in between.
+    for (const id of ["docs", "guide"]) expect(r.at(id, "working").filter((i) => i > r.rejectedAt && i < approvedAt)).toEqual([]);
+    // docs checks its work against the approved version, once, and says while it waits which task it waits for.
+    expect(r.prompts.filter((p) => builds(p, "README.md"))).toHaveLength(2);
+    expect(r.events.filter((e) => e.type === "task" && e.taskId === "docs" && /rejected "Bokningslogik"/.test(e.note ?? ""))).toHaveLength(1);
+  });
+
+  it("spends no more requests on dependents when the work they need never passes review, and blocks them", async () => {
+    const r = await runDeep(Number.POSITIVE_INFINITY);
+    expect(r.finished.status).toBe("failed");
+    expect(r.at("logic", "failed")).toHaveLength(1);
+    for (const id of ["docs", "guide"]) {
+      expect(r.at(id, "working").filter((i) => i > r.rejectedAt)).toEqual([]);
+      const last = r.events.filter((e) => e.type === "task" && e.taskId === id).at(-1);
+      expect(last).toMatchObject({ status: "blocked", reason: { kind: "dependency" } });
+    }
+  });
+
   it("starts no dependent while paused, even when its dependency is delivered and under review", async () => {
     const answer = (p: string) => (isReview(p) ? approve : deliver(p));
     const codex = new Timed("codex", answer, slowReview), claude = new Timed("claude", answer, slowReview);
