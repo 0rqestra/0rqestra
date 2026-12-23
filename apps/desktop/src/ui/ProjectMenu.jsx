@@ -79,8 +79,9 @@ export function ProjectMenu({ project, link, Icon, onAction, web = false }) {
           {/* A setting, not an action: its switch shows whether it is on, as settings in menus usually do. */}
           <button type="button" role="menuitemcheckbox" className="menu-setting" aria-checked={project.autoStart === false} onClick={pick('confirm-plans')}><Icon name="check" size={14}/> <span className="menu-setting-label">Confirm plans before they start</span><span className={`menu-switch ${project.autoStart === false ? 'is-on' : ''}`} aria-hidden="true"/></button>
           <div className="project-menu-line" role="separator"/>
+          <button type="button" role="menuitem" onClick={pick('settings')}><Icon name="settings" size={14}/> Project Settings…</button>
           {link && <button type="button" role="menuitem" onClick={pick('unlink')}>Disconnect from the shared project</button>}
-          {link?.team.isOwner && <button type="button" role="menuitem" className="danger-button" onClick={pick('remove-team')}>Stop sharing…</button>}
+          {link && !link.team.isOwner && <button type="button" role="menuitem" className="danger-button" onClick={pick('leave')}>Leave Project…</button>}
           <button type="button" role="menuitem" className="danger-button" onClick={pick('remove')}>Remove from Orqestra…</button>
         </div>
       )}
@@ -120,11 +121,11 @@ const TEXT = {
     kept: ['Your files and folders', 'The shared project: your friends still see it, and you are still in it', 'This project in your sidebar, as a project of your own'],
     button: 'Disconnect',
   },
-  'remove-team': {
-    title: (p, link) => `Stop sharing “${link?.project.name || p.name}”?`,
-    gone: ['The shared project, for everyone you shared it with', 'Its group chat, checklist, briefs and file reservations'],
-    kept: ['Everyone’s own files and folders', 'Any GitHub repository', 'This project in your sidebar, as a project of your own'],
-    button: 'Stop sharing',
+  leave: {
+    title: (p, link) => `Leave “${link?.project.name || p.name}”?`,
+    gone: (link) => ['Your access to the project, and the project in your sidebar', 'Your file reservations; tasks you were working on go back to the others', ...((link?.team.projects || []).length > 1 ? [`Your access to the other projects these people share: ${link.team.projects.filter((x) => x.id !== link.project.id).map((x) => x.name).join(', ')}`] : [])],
+    kept: ['The files and folders on this computer', 'The project for everyone else, with its files, hosting and history', 'The GitHub repository'],
+    button: 'Leave Project',
   },
 };
 
@@ -134,6 +135,7 @@ export function ProjectActionDialog({ kind, project, link, running, Icon, onStop
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState('');
   const t = TEXT[kind];
+  const gone = typeof t.gone === 'function' ? t.gone(link) : t.gone;
   const act = async (fn) => {
     setBusy(true);
     setError('');
@@ -144,10 +146,10 @@ export function ProjectActionDialog({ kind, project, link, running, Icon, onStop
       <div className="dialog-heading"><span className="dialog-icon"><Icon name="folder" size={21}/></span><button className="icon-button" type="button" aria-label="Close" onClick={onClose}><Icon name="close"/></button></div>
       <h2 id="dialog-title">{t.title(project, link)}</h2>
       <div className="removal-lists">
-        <div><strong>Removed</strong><ul>{t.gone.map((x) => <li key={x}>{x}</li>)}</ul></div>
+        <div><strong>Removed</strong><ul>{gone.map((x) => <li key={x}>{x}</li>)}</ul></div>
         <div><strong>Kept</strong><ul>{t.kept.map((x) => <li key={x}>{x}</li>)}</ul></div>
       </div>
-      {link?.project.link?.path && kind !== 'remove-team' && <p className="dialog-description">Checkout on this computer: <span className="setup-path">{link.project.link.path}</span></p>}
+      {link?.project.link?.path && <p className="dialog-description">Checkout on this computer: <span className="setup-path">{link.project.link.path}</span></p>}
       {running && (
         <div className="team-setup-banner" role="alert">
           <span><strong>The team is working in this project.</strong> Stop the run first. Its file reservations are released when it stops.</span>
