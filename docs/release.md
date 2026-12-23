@@ -219,9 +219,10 @@ A test in `tools/releasing/release.test.mjs` fails when either address changes.
   version, clicks Restart now in the window, and checks the new version, the channel and feed, the data, theme
   and projects, and that the other app is untouched. It also checks Settings → Updates and a failed check with the
   feed host blocked. The feeds must already offer a newer version than the one installed first. Nothing is
-  published and no AI is used. **Its default versions to install first (`v0.1.49`, `commercial-v0.1.52`) trust
-  the old download address, so they can no longer update.** It needs `v0.2.26` and `commercial-v0.2.26` or newer as
-  the first versions, and it does not yet download them from the releases repository. Windows install check (`windows-install-check.yml`) instead runs the installers
+  published and no AI is used. The versions it installs first must be 0.2.25 or newer (by default `v0.2.26` and
+  `commercial-v0.2.26`): older ones trust the old download address and can no longer update, so the workflow stops
+  before installing them and says so. The first run that can pass is therefore after 0.2.27 is published. Both
+  Windows checks look for a tag's installer in the releases repository first, then in this repository. Windows install check (`windows-install-check.yml`) instead runs the installers
   directly.
 
 ## Good to know
