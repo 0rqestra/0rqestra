@@ -925,7 +925,10 @@ ul.reply-facts-plain{gap:4px}
   .application>.navigation{position:fixed;top:0;bottom:0;left:0;z-index:80;width:min(300px,86vw);min-width:0;box-shadow:0 24px 60px rgba(0,0,0,.28)}
   .nav-scrim{position:fixed;inset:0;z-index:79;background:rgba(0,0,0,.38)}
   .application.nav-open>.titlebar{height:54px;min-height:54px}
-  .pane-reveal{display:none}
+  .pane-reveal,.pane-expand{display:none}
+  .project-header{padding:8px 16px}
+  .project-header>div:first-child{min-width:0}
+  .project-header h1{display:block;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .content-panels{padding:0 0 6px}
   .messages{padding:18px 16px 10px}
   .composer-wrap{padding:8px 12px 10px}

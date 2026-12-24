@@ -38,7 +38,15 @@ describe('the app on a phone', () => {
     expect(app).toContain("aria-label={shown==='tree'?'Show Chat':'Show Tree'}");
     expect(app).toContain('const splitFits=!narrow&&(!panelsWidth||fitsSplit(panelsWidth));');
     expect(app).toContain('const shown=shownView(view,{hasTree:true,containerWidth:panelsWidth||Infinity,narrow});');
-    expect(phoneRules).toContain('.pane-reveal{display:none}');
+    // The chat header's own button for the other pane does the same as the title bar's, so a phone shows only one.
+    expect(phoneRules).toContain('.pane-reveal,.pane-expand{display:none}');
+    expect(app).toContain('className="icon-button pane-expand" title="Show workspace"');
+    expect(app).toContain('className="icon-button pane-expand" title="Expand chat"');
+  });
+
+  it("keeps the chat's name on one line", () => {
+    expect(phoneRules).toContain('.project-header>div:first-child{min-width:0}');
+    expect(phoneRules).toContain('.project-header h1{display:block;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}');
   });
 });
 
