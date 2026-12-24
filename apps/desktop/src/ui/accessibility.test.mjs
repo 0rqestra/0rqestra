@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 // What axe-core (WCAG 2.2 AA and best practice) found in the web app, kept fixed. Each check reads the source, as the
@@ -52,5 +52,64 @@ describe('accessibility', () => {
     expect(css).toContain('.chat-panel .messages .message-live>.message-actions{margin-top:5px;gap:4px}');
     expect(css).toContain('.chat-panel .messages .message-live>.message-actions>:not(.message-who){opacity:.68}');
     expect(css).not.toMatch(/\.message-live>\.message-actions\{[^}]*opacity/);
+  });
+});
+
+// WCAG contrast of two #rrggbb colours.
+const channel = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+const luminance = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => channel(parseInt(hex.slice(i, i + 2), 16))); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+// A colour variable's [light, dark] from shell.css.
+const token = (css, name) => css.match(new RegExp(`--${name}:light-dark\\((#[0-9a-f]{6}),(#[0-9a-f]{6})\\)`)).slice(1);
+// The dark theme's surfaces as the web app draws them: the page and a dialog.
+const DARK_PAGE = '#262624';
+const DARK_DIALOG = '#30302e';
+
+describe('the accent in the dark theme', () => {
+  const shell = read('shell.css');
+
+  it('fills buttons, badges and avatars with a violet that white text reads on (4.5:1)', () => {
+    for (const name of ['shell-accent', 'orq-accent']) {
+      for (const fill of token(shell, name)) expect(contrast('#ffffff', fill), `${name} ${fill}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('writes accent text and draws focus rings in a lighter violet that reads on the page and in dialogs', () => {
+    for (const name of ['shell-accent-text', 'orq-accent-text']) {
+      const [light, dark] = token(shell, name);
+      expect(contrast(light, '#ffffff')).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(dark, DARK_PAGE)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(dark, DARK_DIALOG)).toBeGreaterThanOrEqual(4.5);
+    }
+    // The light theme looks as before: there the text accent is the accent itself.
+    expect(token(shell, 'shell-accent-text')[0]).toBe(token(shell, 'shell-accent')[0]);
+    expect(token(shell, 'orq-accent-text')[0]).toBe(token(shell, 'orq-accent')[0]);
+  });
+
+  it('uses the text accent wherever the accent is text or a focus ring', () => {
+    const sheets = readdirSync(new URL('.', import.meta.url)).filter((name) => name.endsWith('.css'));
+    expect(sheets.length).toBeGreaterThan(5);
+    for (const name of sheets) {
+      const css = read(name);
+      expect(css, name).not.toMatch(/(?<=[;{])color:var\(--(orq|shell)-accent[,)]/);
+      expect(css, name).not.toMatch(/outline:2px (solid|dashed) var\(--(orq|shell)-accent\)/);
+    }
+  });
+
+  it('writes a refused GitHub step in red, as the other errors are (it fell back to violet)', () => {
+    expect(read('livechat.css')).toContain('.github-repo-error{margin:0;color:light-dark(#9b2c2c,#f2a8a8);');
+    expect(read('tree.css')).toContain('.pt-gh.is-refused .pt-line{color:light-dark(#9b2c2c,#f2a8a8)');
+  });
+
+  it("gives the tree's Lead badge a fill that white text reads on, in both themes", () => {
+    expect(read('look.css')).toMatch(/\.orch-lead-badge\{[^}]*background:var\(--shell-accent\);color:var\(--shell-on-accent\)\}/);
+  });
+
+  it('writes "Optional" beside a field large and light enough to read', () => {
+    const rule = read('app.css').match(/\.optional\{[^}]*\}/)[0];
+    expect(Number(rule.match(/font-size:([\d.]+)px/)[1])).toBeGreaterThanOrEqual(10);
+    const [, light, dark] = rule.match(/color:light-dark\((#[0-9a-f]{6}), (#[0-9a-f]{6})\)/);
+    expect(contrast(light, '#ffffff')).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(dark, DARK_DIALOG)).toBeGreaterThanOrEqual(4.5);
   });
 });
