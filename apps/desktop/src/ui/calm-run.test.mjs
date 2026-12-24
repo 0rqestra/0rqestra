@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { creditsStopped, runEndMessage, runFiles } from './calm-run.mjs';
+import { creditsStopped, hasChangeFolder, runEndMessage, runFiles } from './calm-run.mjs';
 import { readFileSync } from 'node:fs';
 
 const task = (id, status, more = {}) => ({ id, title: `Part ${id}`, role: 'Developer', status, agentId: 'dev', files: [], ...more });
@@ -64,6 +64,19 @@ describe('runEndMessage', () => {
     const card = readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8');
     expect(card).toContain('{!running && onUsage && creditsStopped(run) && <button type="button" className="shell-button" onClick={onUsage}>Plan and usage</button>}');
     expect(readFileSync(new URL('./App.jsx', import.meta.url), 'utf8')).toContain("onUsage={flavor.commercial?()=>setPage('accounts'):null} onDetails=");
+  });
+  it('offers Review changes in the customer app only when the changes have a folder to land in', () => {
+    // access:view (main/access/access-ipc.ts): the project's shared folders and its linked checkout.
+    expect(hasChangeFolder({ folders: [], checkout: null })).toBe(false);
+    expect(hasChangeFolder({ folders: [{ id: 'f1', path: '/home/a/site', write: false }], checkout: null })).toBe(true);
+    expect(hasChangeFolder({ folders: [], checkout: '/home/a/repo' })).toBe(true);
+    expect(hasChangeFolder(null)).toBe(false);
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain('const changeFolder=useChangeFolder(project.id,Boolean(flavor.commercial));');
+    expect(app).toContain('const reviewable=!flavor.commercial||changeFolder;');
+    expect(app).toContain("changes={reviewable?runChanges[m.run.id]:undefined} recovery={recoveryFor(m)} onReview={reviewable?()=>setDialog({kind:'run-review',projectId:project.id,runId:m.run.id}):null}");
+    // Read again when the project's folders change (a folder shared in Computer access shows the button at once).
+    expect(readFileSync(new URL('./RunReview.jsx', import.meta.url), 'utf8')).toContain('const load = () => a.view(projectId).then((v) => { if (live) setHas(hasChangeFolder(v)); }).catch(() => {});');
   });
   it('reports a stop with what was finished', () => {
     expect(runEndMessage(run('stopped', [task('a', 'done'), task('b', 'stopped')])).text).toBe('Stopped. 1 of 2 parts were finished before the stop. Files already written stay in the project folder.');
