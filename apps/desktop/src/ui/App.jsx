@@ -14,7 +14,7 @@ import {ProfileMenu,SettingsDialog,HelpDialog,UpdateIntro} from './Shell.jsx';
 import {readTheme,applyTheme} from './theme.mjs';
 import {readMotion,decorationMoves} from './work-pulse.mjs';
 import {WorkMotion,WorkTrail,useWork,useMotionSetting,WorkAnnouncer,useLinger} from './WorkPulse.jsx';
-import {appShortcut,sendsOnEnter,shortcutLabel,touchOnly} from './shortcuts.mjs';
+import {appShortcut,focusesMessageOnOpen,sendsOnEnter,shortcutLabel,touchOnly,typesIntoMessage} from './shortcuts.mjs';
 import {watchVersion} from './web-version.mjs';
 import {readLaunch,dismissBoot} from './launch.mjs';
 import {ChatTargetPicker,MessageActions,AssistantMessage,WebSearchCard} from './LiveChat.jsx';
@@ -267,6 +267,10 @@ function App() {
   const waiting=queued[queueKey(project)]||[];
   const setInput=useCallback(v=>{const next=typeof v==='function'?v(inputText.current):v;inputText.current=next;setInputEmpty(!String(next).trim());composerSetter.current?.(next);},[]);
   const composerRef=useRef(null);
+  // The message box takes focus once for each person signed in (and once signed out), when it first shows with no
+  // dialog over it, so typing starts a message as in ChatGPT and Claude (shortcuts.mjs).
+  const openFocus=useRef(null);
+  useEffect(()=>{const who=teamsView?.userId||'signed-out';if(openFocus.current===who||!composerRef.current||dialog||modalShown())return;openFocus.current=who;if(focusesMessageOnOpen({active:document.activeElement}))composerRef.current.focus();});
   // Spoken text (VoiceInput) goes in at the cursor, ready to be edited before sending.
   function insertSpoken(text){const box=composerRef.current;const start=box?.selectionStart,end=box?.selectionEnd;let caret=0;setInput(prev=>{const next=insertAtCursor(prev,start,end,text);caret=next.caret;return next.value;});requestAnimationFrame(()=>{const b=composerRef.current;if(b){b.focus();b.setSelectionRange(caret,caret);}});}
   const [history,setHistory]=useState([]);
@@ -857,7 +861,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   function switchProject(pid){setBridgeOpen(false);setChecklistOpen(false);setPage('project');setActiveId(pid);setSelected(null);setSelectedEdge(null);setConnecting(null);setHistory([]);}
   function undo(){if(runningTeam){setToast('Stop the team run before editing this tree.');return;}if(!history.length)return;patchProject({graph:history.at(-1)});setHistory(h=>h.slice(0,-1));setSelected(null);setSelectedEdge(null);setToast('Last tree change undone.');}
   function removeNode(nid){const n=graph.nodes.find(n=>n.id===nid);if(!n||n.role==='Manager')return;updateGraph({nodes:graph.nodes.filter(n=>n.id!==nid),edges:graph.edges.filter(e=>e.from!==nid&&e.to!==nid)});setSelected(null);setToast(`${n.name} removed. Its other agents are kept.`);}
-  useEffect(()=>{const listener=e=>{if(searchOpen)return;if(e.key==='Escape'){setDialog(null);setConnecting(null);setSelectedEdge(null);} if((e.ctrlKey||e.metaKey)&&e.key==='z'&&!['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)){e.preventDefault();undo();}const shortcut=appShortcut(e);if(shortcut){e.preventDefault();if(shortcut==='search'){setSearchOpen(true);}else if(shortcut==='newChat')newGeneralChat();else if(shortcut==='sidebar')moveNav(o=>!o);}};window.addEventListener('keydown',listener);return()=>window.removeEventListener('keydown',listener);});
+  useEffect(()=>{const listener=e=>{if(searchOpen)return;if(e.key==='Escape'){setDialog(null);setConnecting(null);setSelectedEdge(null);} if((e.ctrlKey||e.metaKey)&&e.key==='z'&&!['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)){e.preventDefault();undo();}const shortcut=appShortcut(e);if(shortcut){e.preventDefault();if(shortcut==='search'){setSearchOpen(true);}else if(shortcut==='newChat')newGeneralChat();else if(shortcut==='sidebar')moveNav(o=>!o);}else if(typesIntoMessage(e,document.activeElement,Boolean(dialog)||modalShown()))composerRef.current?.focus();};window.addEventListener('keydown',listener);return()=>window.removeEventListener('keydown',listener);});
   function selectNode(nid) {if(connecting){const error=canConnect(graph,connecting,nid);if(error){setToast(error);return;}updateGraph({...graph,edges:[...graph.edges,{id:id(),from:connecting,to:nid}]});setConnecting(null);setToast('Agents connected.');}setSelected(nid);setSelectedEdge(null);}
   async function saveAgent(data) {
     // The Manager's setup: this project's Manager becomes a saved Manager (still one Manager per project).
@@ -1450,6 +1454,9 @@ function TreeCanvas({work=null,lead=null,savedCamera=null,onCamera,onInspect,gra
 
 // Codex-style: a turning circle while a chat answers, a blue dot when an answer is waiting unread.
 function ChatState({busy,unread}){if(busy)return <span className="chat-state chat-busy" role="img" aria-label="Answering"/>;if(unread)return <span className="chat-state chat-unread" role="img" aria-label="New answer"/>;return null;}
+// A dialog that keeps keys to itself is open (Settings, Help, search, a confirmation).
+const modalShown=()=>Boolean(document.querySelector('[aria-modal="true"],dialog[open]'));
+
 function Modal({children,onClose}) {const ref=useRef(null);useEffect(()=>{const previous=document.activeElement;const el=ref.current;el.querySelector('input,select,button')?.focus();const trap=e=>{if(e.key!=='Tab')return;const items=[...el.querySelectorAll('button:not([disabled]),input,select,textarea')];if(e.shiftKey&&document.activeElement===items[0]){e.preventDefault();items.at(-1)?.focus();}else if(!e.shiftKey&&document.activeElement===items.at(-1)){e.preventDefault();items[0]?.focus();}};el.addEventListener('keydown',trap);return()=>{el.removeEventListener('keydown',trap);previous?.focus();};},[]);return <div className="modal-scrim" onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}><div className="modal" role="dialog" aria-modal="true" aria-labelledby="dialog-title" ref={ref}>{children}</div></div>;}
 // Agents in other projects that can be added here with their skills (not ones already in this tree).
 // Agents of removed projects stay in the agent library, so they can still be added (with their skills).

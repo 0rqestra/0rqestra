@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { HELP_SHORTCUTS, TOUCH_ONLY, appShortcut, isDictateShortcut, sendsOnEnter, shortcutKeys, shortcutLabel, touchOnly } from './shortcuts.mjs';
+import { HELP_SHORTCUTS, TOUCH_ONLY, appShortcut, focusesMessageOnOpen, isDictateShortcut, sendsOnEnter, shortcutKeys, shortcutLabel, touchOnly, typesIntoMessage } from './shortcuts.mjs';
 
 const key = (k, mods = {}) => ({ key: k, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...mods });
 
@@ -94,5 +94,48 @@ describe('Enter in a message box', () => {
     }
     expect(read('./Shell.jsx')).toContain('<h3 className="help-keys-title">Keyboard</h3>');
     expect(read('./shell.css')).toContain('@media (hover:none) and (pointer:coarse){.help-keys-title,.help-keys{display:none}}');
+  });
+});
+
+describe('typing starts a message, as in ChatGPT and Claude', () => {
+  const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const page = { tagName: 'BODY' };
+  const conversation = { tagName: 'DIV', classList: { contains: (name) => name === 'chat-scroll' } };
+  const button = { tagName: 'BUTTON', classList: { contains: () => false } };
+
+  it('sends a character typed on the page or in the conversation to the message box', () => {
+    for (const k of ['h', 'H', 'å', '?', '1', '😀']) {
+      expect(typesIntoMessage(key(k), page), k).toBe(true);
+      expect(typesIntoMessage(key(k), conversation), k).toBe(true);
+    }
+    expect(typesIntoMessage(key('H', { shiftKey: true }), page)).toBe(true);
+  });
+
+  it('leaves alone keys that do something else, keys in a field or a button, and keys while a dialog is open', () => {
+    for (const k of [' ', 'Enter', 'Tab', 'Escape', 'ArrowDown', 'PageUp', 'Backspace', 'Dead', 'Process', 'F5']) expect(typesIntoMessage(key(k), page), k).toBe(false);
+    expect(typesIntoMessage(key('k', { ctrlKey: true }), page)).toBe(false);
+    expect(typesIntoMessage(key('k', { metaKey: true }), page)).toBe(false);
+    expect(typesIntoMessage(key('k', { altKey: true }), page)).toBe(false);
+    expect(typesIntoMessage({ ...key('k'), isComposing: true }, page)).toBe(false);
+    expect(typesIntoMessage({ ...key('k'), keyCode: 229 }, page)).toBe(false);
+    expect(typesIntoMessage({ ...key('k'), defaultPrevented: true }, page)).toBe(false);
+    expect(typesIntoMessage(key('k'), button)).toBe(false);
+    expect(typesIntoMessage(key('k'), { tagName: 'TEXTAREA' })).toBe(false);
+    expect(typesIntoMessage(key('k'), null)).toBe(false);
+    expect(typesIntoMessage(key('k'), page, true)).toBe(false);
+  });
+
+  it('focuses the message box when the app opens, except on a touch screen or away from something with focus', () => {
+    expect(focusesMessageOnOpen({ touch: false, active: page })).toBe(true);
+    expect(focusesMessageOnOpen({ touch: false, active: null })).toBe(true);
+    expect(focusesMessageOnOpen({ touch: true, active: page })).toBe(false);
+    expect(focusesMessageOnOpen({ touch: false, active: button })).toBe(false);
+  });
+
+  it('is wired into the app: once for each person signed in, when the box shows with no dialog over it, and on every key', () => {
+    const app = read('./App.jsx');
+    expect(app).toContain("useEffect(()=>{const who=teamsView?.userId||'signed-out';if(openFocus.current===who||!composerRef.current||dialog||modalShown())return;openFocus.current=who;if(focusesMessageOnOpen({active:document.activeElement}))composerRef.current.focus();});");
+    expect(app).toContain("else if(typesIntoMessage(e,document.activeElement,Boolean(dialog)||modalShown()))composerRef.current?.focus();");
+    expect(app).toContain("const modalShown=()=>Boolean(document.querySelector('[aria-modal=\"true\"],dialog[open]'));");
   });
 });
