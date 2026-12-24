@@ -1901,7 +1901,13 @@ export function requestedAccess(text) {
   const has=(words)=>words.some(w=>tokens.includes(w));
   const action=has(['open','read','use','visit','browse','download','check','fetch','run','execute','install','push','commit','edit','modify','change','update','write','fix','work','test','build','öppna','läs','använd','besök','hämta','ladda','kolla','kontrollera','kör','installera','pusha','committa','ändra','uppdatera','skriv','fixa','jobba','arbeta','testa','bygg']);
   if(!action || /^(how|what|why|when|can you explain|hur|vad|varför|när|förklara)\b/u.test(value)) return null;
-  const browser=has(['chrome','browser','webbläsare','canvas']);
+  // A browser that a browsing word points at, within four words ("Open Canvas in Chrome", "use the browser to log in"),
+  // or the person's own ("in my browser"). A browser word that only says what to build asks for nothing: "a game that
+  // runs in the browser" (the Snake idea in an empty chat asked for the person's Chrome session) or "an HTML canvas".
+  const BROWSER=['chrome','browser','webbläsare','webbläsaren','canvas'];
+  const BROWSE=['open','use','visit','browse','check','test','öppna','använd','besök','surfa','kolla','testa'];
+  const OWN=['my','min','mitt','mina'];
+  const browser=tokens.some((t,i)=>BROWSER.includes(t)&&(OWN.includes(tokens[i-1])||tokens.slice(Math.max(0,i-4),i).some(w=>BROWSE.includes(w))));
   const commands=(has(['run','execute','install','push','commit','kör','installera','pusha','committa'])&&has(['command','commands','kommando','kommandon','test','tests','tester','npm','pnpm','yarn','git','build','bygge','terminal','script','scripts','main','repo']))||/\b(npm|pnpm|yarn|git)\s+(?:run|test|install|ci|push|commit|pull|build)\b/u.test(value);
   const direct=has(['repo','repository','repot','kodbasen'])||['work directly','edit directly','direct access','directly in','jobba direkt','arbeta direkt','ändra direkt','direkt i','local folder','lokal mapp','local files','lokala filer','working tree'].some(p=>value.includes(p));
   return browser||commands||direct?{browser,commands}:null;

@@ -905,7 +905,8 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   async function addProjectFile(rel){const projectId=project.id;try{const meta=await window.orqestra.chat.attachProjectFile(projectId,rel);setPendingFiles(all=>({...all,[projectId]:[...(all[projectId]||[]),{...meta,thumb:null}].slice(0,MAX_ATTACHMENTS)}));}catch(error){setToast(String(error?.message||error).replace(/^Error invoking remote method '[^']+': (Error: )?/,''));}}
   function sendLive(text,messages=project.messages,attachments=[],opts={}){
     if(!opts.permissionChecked&&pendingPermission.current){setToast('Answer the pending access request first.');return;}
-    if(!opts.permissionChecked&&!general&&!opts.team&&!wantsTeam(text)){
+    // The web app has no folder, no commands and no Chrome to give a request, so it never asks for them.
+    if(!opts.permissionChecked&&!general&&!opts.team&&!wantsTeam(text)&&!appInfo?.web){
       const needs=requestedAccess(text);
       if(needs){
         const request={projectId:project.id,chatId:project.chatId,text,messages,useCurrent:messages===project.messages,attachments,opts,needs};
