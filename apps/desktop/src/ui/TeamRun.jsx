@@ -4,9 +4,11 @@ import { ActivityLog, Working } from './Activity.jsx';
 import { runFacts } from './reply-facts.mjs';
 import { ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 // The notice under a run that did not fully finish: what is done, unverified or open, written by code (never the model's claim).
-import { githubLine, runChecklist, runEndMessage } from './calm-run.mjs';
+import { githubLine, runEndMessage } from './calm-run.mjs';
 import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
+// The plan as a live checklist while the team works.
+import { runChecklist } from './calm-run.mjs';
 import { Markdown } from './Markdown.jsx';
 
 const STATUS_LABEL = {
@@ -285,8 +287,6 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
   );
 }
 
-// `changes` is { pending, current } for this run (main/access): files it delivered that wait to be
-// applied, and how many of them this run's review could still apply.
 // The plan as a live checklist while the team works (calm-run.mjs): done, in progress (and by whom), waiting.
 const CHECK_WORD = { done: 'Done', active: 'In progress', waiting: 'Waiting', failed: 'Did not pass', blocked: 'Blocked' };
 function RunChecklist({ run, nameOf }) {
@@ -316,6 +316,8 @@ function RunDone({ run }) {
   return <p className="chat-work-notice run-done" role="status"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>{end.text}</p>;
 }
 
+// `changes` is { pending, current } for this run (main/access): files it delivered that wait to be
+// applied, and how many of them this run's review could still apply.
 export function TeamRunCard({ run, nameOf, onStop, onPause, onGithubApprove, onOpenLink, onOpenFolder, onReplan, onPreview, onUndo, onReview, onDetails, changes, recovery, toolOf = () => null }) {
   const running = run.status === 'running';
   const attention = runNeedsAttention(run);
