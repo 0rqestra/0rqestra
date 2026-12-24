@@ -290,6 +290,9 @@ export interface ProviderStatus {
   billing?: "subscription" | "api" | "local" | "orqestra";
   // Set for connections added under Add AI.
   connection?: ConnectionSummary;
+  // Orqestra AI only: its own state (main/orqestra-ai AIState), so the window can say why it is not ready and offer
+  // the right next step (try again, or add an API key) instead of matching the problem's words.
+  aiState?: "ready" | "no_backend" | "signed_out" | "not_enabled" | "unreachable" | "checking";
 }
 
 export type ConnectionRole = "chat" | "planning" | "research" | "tools" | "files" | "commands";
