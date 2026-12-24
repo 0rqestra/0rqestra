@@ -165,7 +165,7 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 
 /* Buttons and cards elsewhere follow the same palette */
 .shell-button.primary,.button.primary-button{background:var(--shell-accent);border-color:var(--shell-accent);color:var(--shell-on-accent)}
-.team-setup-banner{background:var(--shell-card);border-color:var(--shell-line);border-radius:14px}
+.team-setup-banner{background:var(--shell-card);border-color:var(--shell-line);border-radius:14px;flex-wrap:wrap}.team-setup-banner>span{flex:1 1 260px}
 .jump-latest{background:var(--shell-card);border:1px solid var(--shell-line);box-shadow:var(--shell-pop)}
 .usage-check{background:transparent;border-color:var(--shell-line);color:var(--shell-text)}
 /* The card's link-style buttons have no padding; "Check now" is a real button. */
