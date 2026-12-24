@@ -109,7 +109,7 @@
 .ai-step.is-current{background:var(--orq-accent-soft)}
 .ai-step.is-current .ai-step-mark{background:var(--orq-accent);border-color:var(--orq-accent);color:#fff}
 .ai-step-links{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:2px}
-.ai-step-links .link-button{padding:0;border:0;background:none;font:inherit;font-size:12.5px;font-weight:500;color:var(--orq-accent);cursor:pointer}
+.ai-step-links .link-button{padding:0;border:0;background:none;font:inherit;font-size:12.5px;font-weight:500;color:var(--orq-accent-text);cursor:pointer}
 .ai-step-links .link-button:hover{text-decoration:underline}
 .ai-key-choice>summary{cursor:pointer;font-size:13px;font-weight:500;color:var(--shell-muted);list-style-position:inside}
 .ai-key-choice[open]>summary{color:var(--shell-text)}

@@ -142,7 +142,7 @@
 .pt-gh{width:196px}
 .pt-gh-ic{background:color-mix(in srgb,var(--pt-ink,#111) 8%,transparent)}
 .pt-gh.is-ask{border-color:color-mix(in srgb,var(--pt-gold) 55%,var(--pt-line))}
-.pt-gh.is-refused .pt-line{color:var(--orq-accent,#b42318)}
+.pt-gh.is-refused .pt-line{color:light-dark(#9b2c2c,#f2a8a8)}
 
 /* The product's picture (ProductThumb): its own page, app, image or document, above its name. */
 .pt-prod{flex-wrap:wrap;align-content:flex-start;padding:6px 10px 8px;gap:6px 10px}
