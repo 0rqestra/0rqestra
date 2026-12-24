@@ -5,6 +5,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DockerCard, useDocker } from './DockerSetup.jsx';
 import { AILogo } from './AddAI.jsx';
+import { isCustomerApp } from './flavor-ui.mjs';
 import { modelChoices, TEAM_SIZES, toggleAI, toggleModel } from './ai-settings.mjs';
 import { FAMILIES, familyOf } from './project-tree.mjs';
 import { modelLabel } from './reply-facts.mjs';
@@ -228,7 +229,9 @@ function AIModelSettings({ statuses, aiSettings, onAISettings, onAccounts }) {
         <input type="checkbox" role="switch" aria-label="No mandatory data retention" checked={aiSettings.noRetention === true} onChange={(e) => onAISettings?.({ ...aiSettings, noRetention: e.target.checked })}/>
       </label>
     </section>}
-    {(groups.length > 0 || tools.length > 0) && <p className="settings-note">Only models that are connected and available to you are listed. To add more, open <button type="button" className="settings-link" onClick={onAccounts}>AI accounts</button>.</p>}
+    {(groups.length > 0 || tools.length > 0) && (isCustomerApp(statuses)
+      ? <p className="settings-note">These are the models Orqestra AI offers you. To add your own API keys, open <button type="button" className="settings-link" onClick={onAccounts}>Plan and usage</button>.</p>
+      : <p className="settings-note">Only models that are connected and available to you are listed. To add more, open <button type="button" className="settings-link" onClick={onAccounts}>AI accounts</button>.</p>)}
   </>;
 }
 

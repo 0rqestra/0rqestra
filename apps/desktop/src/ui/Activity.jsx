@@ -2,7 +2,9 @@
 // team's activity, step by step, and how much of each subscription is left.
 import React, { useEffect, useRef, useState } from 'react';
 import { elapsed, logLine, usageRows } from './live-chat.mjs';
-import { resetsIn, usageButtonLabel, usageDot, usageView } from './sidebar-ui.mjs';
+import { resetsIn, usageButtonLabel, usageDot, usageLevel, usageView } from './sidebar-ui.mjs';
+import { ORQESTRA_AI, isCustomerApp } from './flavor-ui.mjs';
+import { creditsLine } from './ai-settings.mjs';
 
 export function useNow(active, every = 1000) {
   const [now, setNow] = useState(Date.now());
@@ -54,9 +56,39 @@ const resetText = (ms) => {
 // True when a window of a tool has 10 % or less left (a dot on the profile button says so).
 export const lowUsage = (statuses) => usageRows(statuses).some((r) => r.windows.some((w) => w.left <= 10));
 
+// The customer app: Orqestra AI is paid from credits, not from an AI company's time windows. What is left is read from
+// Orqestra's server while a usage view is shown (the same answer as Plan and usage), never guessed.
+function useCredits(customer, shown) {
+  const api = typeof window !== 'undefined' ? window.orqestra?.capabilities?.orqestraAI : null;
+  const [answer, setAnswer] = useState(null);
+  useEffect(() => {
+    if (!customer || !shown || typeof api?.billing !== 'function') return undefined;
+    let live = true;
+    api.billing(false).then((a) => { if (live) setAnswer(a); }).catch(() => { if (live) setAnswer({ state: 'unreachable' }); });
+    return () => { live = false; };
+  }, [customer, shown, api]);
+  return customer ? creditsLine(answer) : null;
+}
+
+function CreditsLine({ credits, onPlans }) {
+  if (!credits || credits.unknown) return <small className="usage-unknown">{credits?.unknown || 'Checking your credits…'}</small>;
+  const level = usageLevel(credits.left);
+  return <>
+    <div className={`usage-window ${level ? `is-${level}` : ''}`}>
+      <span className="usage-window-name">{credits.plan}</span>
+      <i className="usage-bar" aria-hidden="true"><b style={{ width: `${credits.left}%` }} /></i>
+      <span className="usage-left">{credits.left}%</span>
+    </div>
+    <small className="usage-credits">{credits.text}</small>
+    {(credits.usedUp || level) && onPlans && <button type="button" className="usage-check" onClick={onPlans}>Upgrade plan</button>}
+  </>;
+}
+
 // The sidebar card: what is left of the 5-hour and weekly windows of Claude and ChatGPT.
 export function UsagePanel({ statuses, onAccounts, onCheck, Icon }) {
   const rows = usageView(statuses);
+  const customer = isCustomerApp(statuses);
+  const credits = useCredits(customer, true);
   const [checking, setChecking] = useState(false);
   const check = () => { if (checking) return; setChecking(true); onCheck(() => setChecking(false)); };
   return <div className="connection-card usage-card">
@@ -64,7 +96,8 @@ export function UsagePanel({ statuses, onAccounts, onCheck, Icon }) {
     {rows.length === 0 && <p>Connect Claude Code, Codex, Gemini, Copilot or Kimi to see how much of your subscription is left.</p>}
     {rows.map((row) => <div key={row.provider} className="usage-tool">
       <div className="usage-tool-name"><span>{row.name}</span>{row.at && <small title="Claude Code reports this during a reply">as of {new Date(row.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small>}</div>
-      {row.unknown
+      {row.provider === ORQESTRA_AI ? <CreditsLine credits={credits} onPlans={onAccounts}/>
+        : row.unknown
         ? <small className="usage-unknown">{row.unknown}</small>
         : row.windows.map((w) => <div key={w.name} className={`usage-window ${w.level ? `is-${w.level}` : ''}`} title={w.resets ? resetText(w.resets) : undefined}>
           <span className="usage-window-name">{w.name}</span>
@@ -74,7 +107,7 @@ export function UsagePanel({ statuses, onAccounts, onCheck, Icon }) {
         </div>)}
       {row.provider === 'claude' && onCheck && <button type="button" className="usage-check" disabled={checking} onClick={check} title="Sends one tiny message to Claude to read how much is left. It uses a very small part of your plan.">{checking ? 'Checking…' : 'Check now'}</button>}
     </div>)}
-    <button onClick={onAccounts}>Manage accounts <Icon name="chevron" size={12} /></button>
+    <button onClick={onAccounts}>{customer ? 'Plan and usage' : 'Manage accounts'} <Icon name="chevron" size={12} /></button>
   </div>;
 }
 
@@ -83,9 +116,11 @@ export function UsagePanel({ statuses, onAccounts, onCheck, Icon }) {
 // already keeps up to date.
 export function UsageButton({ statuses, Icon, onAccounts }) {
   const rows = usageView(statuses);
+  const customer = isCustomerApp(statuses);
+  const [open, setOpen] = useState(false);
+  const credits = useCredits(customer, open);
   const dot = usageDot(rows);
   const label = usageButtonLabel(dot);
-  const [open, setOpen] = useState(false);
   const [, tick] = useState(0);
   const wrap = useRef(null);
   const button = useRef(null);
@@ -111,7 +146,8 @@ export function UsageButton({ statuses, Icon, onAccounts }) {
       </div>}
       {rows.map((row) => <div key={row.provider} className="usage-tool">
         <div className="usage-tool-name"><span>{row.name}</span></div>
-        {row.unknown
+        {row.provider === ORQESTRA_AI ? <CreditsLine credits={credits} onPlans={() => { close(false); onAccounts(); }}/>
+          : row.unknown
           ? <small className="usage-unknown">{row.unknown}</small>
           : row.windows.map((w) => <div key={w.name} className={`usage-window ${w.level ? `is-${w.level}` : ''}`}>
             <span className="usage-window-name">{w.name}</span>
@@ -120,7 +156,7 @@ export function UsageButton({ statuses, Icon, onAccounts }) {
             {w.resets && <small className="usage-resets">{resetsIn(w.resets)}</small>}
           </div>)}
       </div>)}
-      {rows.length > 0 && <button type="button" className="usage-popup-link" onClick={() => { close(false); onAccounts(); }}>Manage AI accounts <Icon name="chevron" size={12} /></button>}
+      {rows.length > 0 && <button type="button" className="usage-popup-link" onClick={() => { close(false); onAccounts(); }}>{customer ? 'Plan and usage' : 'Manage AI accounts'} <Icon name="chevron" size={12} /></button>}
     </div>}
     <button ref={button} type="button" className={`icon-button usage-button ${open ? 'is-open' : ''}`} title={label} aria-label={label} aria-haspopup="dialog" aria-expanded={open} onClick={() => (open ? close(true) : setOpen(true))}>
       <Icon name="gauge" size={20} />

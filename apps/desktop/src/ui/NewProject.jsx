@@ -4,6 +4,7 @@
 // through gh in main/github), plus creating a repository. The rules are in new-project.mjs.
 // "Add repository" on an existing project opens the same repository step (mode "repo").
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { connectFirst } from './flavor-ui.mjs';
 import { FolderMenu } from './FolderMenu.jsx';
 import { filterRepos } from './github-repos.mjs';
 import { NEW_STATE, REPO_ONLY_STEPS, STEPS, canGoNext, createPlan, drive, moveChoice, quickNote, quickProblem, quickState, repoChoices, repoNameFrom, repoNameProblem, retryFailed, runOutcome, skipFailed, startRun, stepProblem, storageChoices, summary, syncNote } from './new-project.mjs';
@@ -39,7 +40,7 @@ function useGithub(enabled) {
   return { api, status, waiting, fix, load };
 }
 
-export function NewProjectWizard({ mode = 'new', project = null, web = false, teamsStatus = null, teamReady = false, Icon, onSignIn, onBegin, onStorage, onTeam, onFinish, onClose }) {
+export function NewProjectWizard({ mode = 'new', project = null, web = false, commercial = false, teamsStatus = null, teamReady = false, Icon, onSignIn, onBegin, onStorage, onTeam, onFinish, onClose }) {
   const repoOnly = mode === 'repo';
   const steps = repoOnly ? REPO_ONLY_STEPS : STEPS;
   const [index, setIndex] = useState(0);
@@ -204,7 +205,7 @@ export function NewProjectWizard({ mode = 'new', project = null, web = false, te
       <label className="folder-option"><input type="checkbox" checked={s.invite} disabled={teamsStatus !== 'signed_in'} onChange={(e) => set({ invite: e.target.checked })}/><span><strong>Add a teammate</strong><small>{teamsStatus === 'signed_in' ? 'The invite dialog opens when the project is ready: choose friends and what they may do.' : 'Sign in to your Orqestra account to add a teammate. You can do it later from the project’s ⋯ menu → Add a teammate.'}</small></span></label>
       <div className="wizard-visibility" role="radiogroup" aria-label="Starting team">
         <label className={`folder-option ${s.team === 'none' ? 'is-on' : ''}`}><input type="radio" name="team" checked={s.team === 'none'} onChange={() => set({ team: 'none' })}/><span><strong>Just the Manager</strong><small>Chat with the Manager; add a team any time.</small></span></label>
-        <label className={`folder-option ${s.team === 'starter' ? 'is-on' : ''} ${teamReady ? '' : 'is-off'}`}><input type="radio" name="team" disabled={!teamReady} checked={s.team === 'starter'} onChange={() => set({ team: 'starter' })}/><span><strong>A starting team</strong><small>{teamReady ? 'A Planner, two Builders and a Reviewer on your connected AIs.' : 'Connect Claude Code, Codex, Gemini, Copilot or Kimi first, in AI accounts.'}</small></span></label>
+        <label className={`folder-option ${s.team === 'starter' ? 'is-on' : ''} ${teamReady ? '' : 'is-off'}`}><input type="radio" name="team" disabled={!teamReady} checked={s.team === 'starter'} onChange={() => set({ team: 'starter' })}/><span><strong>A starting team</strong><small>{teamReady ? `A Planner, two Builders and a Reviewer on ${commercial ? 'Orqestra AI' : 'your connected AIs'}.` : connectFirst(commercial)}</small></span></label>
       </div>
       <p className="agent-muted">Optional: press Next to skip.</p>
     </div>}

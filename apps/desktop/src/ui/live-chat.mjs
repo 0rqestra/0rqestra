@@ -276,10 +276,14 @@ export function quotaNotice(message) {
     : gateway && /too many requests/i.test(error) ? 'Request limit reached'
     : gateway && /not your plan|spending safeguard/i.test(error) ? 'Service temporarily paused'
     : gateway && /free (orqestra ai|use)/i.test(error) ? 'Free use used up'
+    : gateway && /for this month is used up/i.test(error) ? 'Monthly credits used up'
     : title;
   // Orqestra's own safeguard is not the person's limit or setting: no button to their usage settings.
   const service = gateway && /not your plan|spending safeguard/i.test(error);
-  return { title: actualTitle, detail, resetsAt, service };
+  // The person's own Orqestra AI credits are used up (the gateway's no_credits or free_cap): a bigger plan helps, so the
+  // card offers it. Not for a budget: the person's own cap is raised in usage settings, a project's by its owner.
+  const upgrade = gateway && !budget && /\bis used up\b/i.test(error);
+  return { title: actualTitle, detail, resetsAt, service, upgrade };
 }
 
 export function withoutQuotaError(text, error) {

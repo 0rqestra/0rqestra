@@ -1,4 +1,5 @@
 import { routeLabel } from './live-chat.mjs';
+import { isCustomerApp } from './flavor-ui.mjs';
 // The parts of the real chat that are shown: the choice of tool, model and effort under the
 // message box, and a reply from a real model while it is written and after.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -115,7 +116,9 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
           <div className="picker-line" />
           <button type="button" role="menuitem" className="picker-accounts" onClick={() => { setOpen(false); setView(null); onAccounts(); }}>
             {Icon ? <Icon name="plus" size={16} className="picker-logo"/> : <span className="picker-logo-blank"/>}
-            <span className="picker-text"><strong>Connect another AI</strong><small>Opens AI accounts</small></span>
+            {isCustomerApp(statuses)
+              ? <span className="picker-text"><strong>Use your own API key</strong><small>Opens Plan and usage</small></span>
+              : <span className="picker-text"><strong>Connect another AI</strong><small>Opens AI accounts</small></span>}
           </button>
         </>}
       </div>}
@@ -252,7 +255,8 @@ function QuotaCard({ notice, Icon, onRetry, onUsage, busy }) {
     {resume && <p className="quota-auto-hint">Keep this chat open to continue automatically.</p>}
     <div className="quota-card-actions">
       {onRetry && <button type="button" className="quota-button" disabled={!canRetry} onClick={() => { setResume(false); onRetry(); }}>Try again</button>}
-      {onUsage && !notice.service && <button type="button" className="quota-button quota-button-primary" onClick={onUsage}><Icon name="clock" size={16}/>Open usage settings</button>}
+      {onUsage && notice.upgrade && <button type="button" className="quota-button quota-button-primary" onClick={onUsage}><Icon name="spark" size={16}/>Upgrade plan</button>}
+      {onUsage && !notice.upgrade && !notice.service && <button type="button" className="quota-button quota-button-primary" onClick={onUsage}><Icon name="clock" size={16}/>Open usage settings</button>}
     </div>
   </section>;
 }
