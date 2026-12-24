@@ -127,7 +127,7 @@
 .pt-box.is-picked{border-color:var(--pt-violet);border-style:solid}
 
 @media (prefers-reduced-motion:reduce){
-  .pt-box,.pt-edge{transition:none}
+  .pt-box,.pt-edge,.pt-bar i{transition:none}
   .pt-box,.pt-agent.is-work,.pt-edge.link,.pt-edge.make,.pt-orq.is-thinking .pt-mark:after,.pt-orq.is-thinking .pt-mark>*,.pt-think i{animation:none}
   .pt-edge.link,.pt-edge.make{stroke-dasharray:none}
   .pt-light,.pt-light.is-stream{animation:none;stroke-dasharray:none;stroke-width:2;opacity:.8}
@@ -150,6 +150,11 @@
 .pt-thumb.is-doc span{font-size:7.5px;line-height:1.35;padding:4px 7px;color:var(--shell-muted);text-align:left;overflow:hidden;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical}
 .pt-thumb.is-empty svg{width:22px;height:22px;color:var(--pt-gold);opacity:.55}
 .pt-prod.is-building .pt-thumb{border-color:color-mix(in srgb,var(--pt-gold) 55%,var(--pt-line))}
+/* How far a product being built has come (its tasks done): the number in the corner, a bar along the bottom. */
+.pt-pct{position:absolute;top:4px;right:4px;z-index:1;padding:0 6px;border-radius:999px;font-size:10.5px;font-weight:600;line-height:17px;font-variant-numeric:tabular-nums;color:var(--shell-text);background:color-mix(in srgb,var(--pt-card) 90%,transparent);border:1px solid color-mix(in srgb,var(--pt-gold) 45%,var(--pt-line))}
+.pt-bar{position:absolute;left:0;right:0;bottom:0;z-index:1;height:3px;background:color-mix(in srgb,var(--pt-gold) 16%,transparent)}
+.pt-bar i{display:block;height:100%;background:var(--pt-gold);border-radius:0 2px 2px 0;transition:width .6s cubic-bezier(.2,.8,.2,1)}
+:root[data-work-motion=static] .pt-bar i{transition:none}
 
 /* In the project's tree panel the panel's own buttons float over the top right corner: the details card opens under
    them instead of behind them. */

@@ -883,7 +883,7 @@ describe('Live Sync phase 3: a start waiting for coordination', () => {
   });
 });
 
-import { planTeam, productProgress, progressText, splitForCoordination, teamForPlan } from './live-chat.mjs';
+import { planTeam, productProgress, progressPercent, progressText, splitForCoordination, teamForPlan } from './live-chat.mjs';
 
 describe('the team fits the task', () => {
   const manager = { id: 'm', name: 'Manager', role: 'Manager' };
@@ -937,9 +937,20 @@ describe('how far a product has come', () => {
     const tasks = [{ product: 'p1', status: 'done' }, { product: 'p1', status: 'working' }, { product: 'p1', status: 'waiting' }, { product: 'p1', status: 'reviewing' }];
     expect(productProgress(product, [run('working', tasks)])).toEqual({ done: 1, review: 1, working: 1, total: 4, finished: false });
     expect(progressText(productProgress(product, [run('working', tasks)]))).toBe('1 of 4 tasks done · 1 in review');
+    expect(progressText(productProgress(product, [run('working', tasks)]), { short: true })).toBe('1 of 4 tasks done');
     expect(productProgress(product, [run('done', tasks.map((t) => ({ ...t, status: 'done' })))])).toMatchObject({ done: 4, total: 4, finished: true });
     expect(progressText(null)).toBeNull();
-  });});
+  });
+
+  it('says how many percent of its tasks are done, rounded, and nothing before a run', () => {
+    expect(progressPercent({ done: 2, total: 4 })).toBe(50);
+    expect(progressPercent({ done: 1, total: 3 })).toBe(33);
+    expect(progressPercent({ done: 0, total: 5 })).toBe(0);
+    expect(progressPercent({ done: 4, total: 4 })).toBe(100);
+    expect(progressPercent({ done: 6, total: 4 })).toBe(100);
+    expect([null, undefined, { done: 0, total: 0 }].map(progressPercent)).toEqual([null, null, null]);
+  });
+});
 
 import { wantsDocument } from './live-chat.mjs';
 describe('wantsDocument', () => {

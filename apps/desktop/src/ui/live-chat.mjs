@@ -1725,12 +1725,20 @@ export function productProgress(product, messages) {
   return null;
 }
 
-// The product's status in words, from productProgress: "2 of 5 tasks done · 1 in review".
-export function progressText(progress) {
+// The product's status in words, from productProgress: "2 of 5 tasks done · 1 in review" ("2 of 5 tasks done" short, for
+// a small box whose reviewer shows beside it).
+export function progressText(progress, { short = false } = {}) {
   if (!progress || !progress.total) return null;
   const parts = [`${progress.done} of ${progress.total} ${progress.total === 1 ? 'task' : 'tasks'} done`];
-  if (progress.review) parts.push(`${progress.review} in review`);
+  if (progress.review && !short) parts.push(`${progress.review} in review`);
   return parts.join(' · ');
+}
+
+// How many percent of a product's tasks are done, from productProgress (2 of 5 tasks: 40). A count, not an estimate of
+// the time left. null when no run has worked on it.
+export function progressPercent(progress) {
+  if (!progress || !(progress.total > 0)) return null;
+  return Math.round((Math.min(progress.done, progress.total) / progress.total) * 100);
 }
 
 // A request for a written document (a report, an essay, a thesis): the whole team writes it, also when the project

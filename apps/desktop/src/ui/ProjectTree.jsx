@@ -104,7 +104,9 @@ function useSettled(value, ms) {
   }, [value, shown, ms]);
   return shown;
 }
-function ProductThumb({ thumb, host, kind }) {
+// percent: how far the product has come while it is built (its tasks done), as a number in the corner and a bar along
+// the bottom of its picture; null when it is not being built.
+function ProductThumb({ thumb, host, kind, percent = null }) {
   const at = useSettled(thumb.at || 0, THUMB_MS);
   const [text, setText] = useState(null);
   const read = typeof window !== 'undefined' ? window.orqestra?.team?.readDocument : null;
@@ -115,10 +117,11 @@ function ProductThumb({ thumb, host, kind }) {
     return () => { alive = false; };
   }, [thumb.type, thumb.projectId, thumb.entry, at]);
   const url = thumb.type === 'app' ? `orqestra-preview://${thumb.host}/?v=${at}` : (thumb.type === 'page' || thumb.type === 'image') && host ? previewUrl(host, { entry: thumb.entry }, at) : null;
-  if (thumb.type === 'image' && url) return <span className="pt-thumb"><img src={url} alt="" draggable={false}/></span>;
-  if ((thumb.type === 'page' || thumb.type === 'app') && url) return <span className="pt-thumb is-page"><iframe src={url} title="" tabIndex={-1} aria-hidden="true" sandbox="allow-scripts allow-same-origin" loading="lazy"/></span>;
-  if (thumb.type === 'doc' && text) return <span className="pt-thumb is-doc"><span>{text}</span></span>;
-  return <span className="pt-thumb is-empty"><ProductIcon kind={kind}/></span>;
+  const done = percent === null ? null : <><span className="pt-pct">{percent}%</span><span className="pt-bar"><i style={{ width: `${percent}%` }}/></span></>;
+  if (thumb.type === 'image' && url) return <span className="pt-thumb"><img src={url} alt="" draggable={false}/>{done}</span>;
+  if ((thumb.type === 'page' || thumb.type === 'app') && url) return <span className="pt-thumb is-page"><iframe src={url} title="" tabIndex={-1} aria-hidden="true" sandbox="allow-scripts allow-same-origin" loading="lazy"/>{done}</span>;
+  if (thumb.type === 'doc' && text) return <span className="pt-thumb is-doc"><span>{text}</span>{done}</span>;
+  return <span className="pt-thumb is-empty"><ProductIcon kind={kind}/>{done}</span>;
 }
 
 const ProductIcon = ({ kind }) => (
@@ -185,7 +188,7 @@ function factsFor(item, tree, now) {
   const p = item.data;
   return [
     { label: 'Type', value: p.kind },
-    { label: 'Status', value: p.state },
+    { label: 'Status', value: p.percent !== null && p.percent !== undefined ? `${p.percent}% done · ${p.state}` : p.state },
     { label: 'Made by', value: p.facts.madeBy.length ? p.facts.madeBy.join(', ') : 'Not recorded' },
     ...(p.facts.builtBy.length ? [{ label: 'Built on by', value: p.facts.builtBy.join(', ') }] : []),
     ...(p.facts.reviewedBy.length ? [{ label: 'Reviewed by', value: p.facts.reviewedBy.join(', ') }] : []),
@@ -404,7 +407,7 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
       icon = <span className="pt-ic pt-prod-ic"><ProductIcon kind={d.kind}/></span>;
       name = d.name;
       line = d.line;
-      extra = d.thumb ? <ProductThumb thumb={d.thumb} host={host} kind={d.kind}/> : null;
+      extra = d.thumb ? <ProductThumb thumb={d.thumb} host={host} kind={d.kind} percent={d.percent ?? null}/> : null;
     }
     if (gone) cls += ' is-leaving';
     if (picked === item.id) cls += ' is-picked';
