@@ -37,6 +37,8 @@ describe('the families', () => {
     expect(tree.families.map((f) => f.id)).toEqual(nine.map((f) => f.id));
     expect(tree.families.filter((f) => f.connected).map((f) => f.id)).toEqual(['claude', 'openai']);
     expect(tree.families.find((f) => f.id === 'grok').line).toBe('Not connected');
+    // The box's details then say how a customer adds it (ProjectTree.jsx): with an API key of their own.
+    expect([tree.customer, projectTree({ tools, catalog }).customer]).toEqual([true, false]);
     const layout = treeLayout(tree);
     const rows = [nine.slice(0, 5), nine.slice(5)].map((row) => row.map((f) => layout.pos[`fam:${f.id}`]));
     expect(rows.map((row) => new Set(row.map((p) => p.y)).size)).toEqual([1, 1]);

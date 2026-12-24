@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { quotaNotice } from './live-chat.mjs';
 import { creditsLine } from './ai-settings.mjs';
-import { AI_STARTING, ORQESTRA_AI, accountsPageName, agentBillingNote, connectFirst, isCustomerApp, notReady, usageEmpty } from './flavor-ui.mjs';
+import { AI_STARTING, ORQESTRA_AI, accountsPageName, agentBillingNote, connectFirst, isCustomerApp, noAIYet, notReady } from './flavor-ui.mjs';
 
 // Windows checks the files out with CRLF line endings; the checks below are written with LF.
 const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -51,14 +51,14 @@ describe('credits in Usage left', () => {
     expect(activity).toContain("api.billing(false).then((a) => { if (live) setAnswer(a); })");
   });
 
-  it('never tells a customer to connect an AI of their own in the usage card or popup, also before Orqestra AI has answered', () => {
+  it('never tells a customer to connect an AI of their own where no AI can work yet, also before Orqestra AI has answered', () => {
     const notOn = { provider: ORQESTRA_AI, installed: true, signedIn: false, subscription: false, aiState: 'not_enabled' };
-    expect(usageEmpty([notOn], true)).toEqual({ text: 'Orqestra AI is not ready yet. Check it under Plan and usage.', button: 'Plan and usage' });
-    expect(usageEmpty([], true)).toEqual({ text: AI_STARTING, button: 'Plan and usage' });
-    expect(usageEmpty([], false)).toBeNull();
+    expect(noAIYet([notOn], true)).toEqual({ text: 'Orqestra AI is not ready yet. Check it under Plan and usage.', button: 'Plan and usage' });
+    expect(noAIYet([], true)).toEqual({ text: AI_STARTING, button: 'Plan and usage' });
+    expect(noAIYet([], false)).toBeNull();
     const activity = read('Activity.jsx');
     expect(activity.match(/const customer = commercial \|\| isCustomerApp\(statuses\);/g)).toHaveLength(2);
-    expect(activity).toContain("{rows.length === 0 && <p>{usageEmpty(statuses, customer)?.text ?? 'Connect Claude Code,");
+    expect(activity).toContain("{rows.length === 0 && <p>{noAIYet(statuses, customer)?.text ?? 'Connect Claude Code,");
     expect(activity).toContain("<p>{empty?.text ?? 'No AI is connected yet.'}</p>");
     expect(activity).toContain("{empty?.button ?? 'Connect an AI'}</button>");
     const app = read('App.jsx');
@@ -69,6 +69,20 @@ describe('credits in Usage left', () => {
     expect(shell).toContain('const customer = flavorOf(appInfo).commercial || isCustomerApp(statuses);');
     expect(shell).toContain('are on the ${accountsPageName(customer)} page.');
     expect(shell).not.toContain('are on the AI accounts page');
+    // Settings → AI with no models yet, the button below the message box, the picker's last row and the agent form.
+    expect(shell).toContain("<p>{noAIYet(statuses, customer)?.text ?? 'No AI is connected yet. Connect one, and its models appear here.'}</p>");
+    expect(shell).toContain('onClick={onAccounts}>Open {accountsPageName(customer)}</button>');
+    expect(shell).toContain('<AIModelSettings commercial={customer}');
+    const chat = read('LiveChat.jsx');
+    expect(chat).toContain('const customer = commercial || isCustomerApp(statuses);');
+    expect(chat).toContain("{customer ? 'Plan and usage' : 'Connect an AI'}</button>");
+    expect(app).toContain('<ChatTargetPicker target={target} statuses={chatProviders} commercial={Boolean(flavor.commercial)}');
+    const runtime = read('AgentRuntime.jsx');
+    expect(runtime).toContain("{customer ? 'No AI yet (cannot work)' : 'No tool yet (cannot work)'}");
+    expect(runtime).toContain("{tools.length === 0 && <small>{customer ? connectFirst(true) : 'Connect an AI first.'}</small>}");
+    expect(app).toContain('<AgentRunsOn run={run} onChange={setRun} tools={tools} customer={isCustomerApp(statuses)}');
+    expect(read('AgentsPage.jsx')).toContain('<AgentRunsOn run={run} onChange={setRun} tools={tools} customer={isCustomerApp(statuses)}');
+    expect(read('ProjectTree.jsx')).toContain("tree.customer ? 'Add your own API key under Plan and usage, and Orqestra can give it work.'");
   });
 });
 

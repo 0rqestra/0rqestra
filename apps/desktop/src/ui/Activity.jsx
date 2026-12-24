@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { elapsed, logLine, usageRows } from './live-chat.mjs';
 import { resetsIn, usageButtonLabel, usageDot, usageLevel, usageView } from './sidebar-ui.mjs';
-import { ORQESTRA_AI, isCustomerApp, usageEmpty } from './flavor-ui.mjs';
+import { ORQESTRA_AI, isCustomerApp, noAIYet } from './flavor-ui.mjs';
 import { creditsLine } from './ai-settings.mjs';
 
 export function useNow(active, every = 1000) {
@@ -93,7 +93,7 @@ export function UsagePanel({ statuses, onAccounts, onCheck, Icon, commercial = f
   const check = () => { if (checking) return; setChecking(true); onCheck(() => setChecking(false)); };
   return <div className="connection-card usage-card">
     <div className="usage-head"><span className="connection-icon"><Icon name="gauge" size={15} /></span><strong>Usage left</strong></div>
-    {rows.length === 0 && <p>{usageEmpty(statuses, customer)?.text ?? 'Connect Claude Code, Codex, Gemini, Copilot or Kimi to see how much of your subscription is left.'}</p>}
+    {rows.length === 0 && <p>{noAIYet(statuses, customer)?.text ?? 'Connect Claude Code, Codex, Gemini, Copilot or Kimi to see how much of your subscription is left.'}</p>}
     {rows.map((row) => <div key={row.provider} className="usage-tool">
       <div className="usage-tool-name"><span>{row.name}</span>{row.at && <small title="Claude Code reports this during a reply">as of {new Date(row.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small>}</div>
       {row.provider === ORQESTRA_AI ? <CreditsLine credits={credits} onPlans={onAccounts}/>
@@ -117,7 +117,7 @@ export function UsagePanel({ statuses, onAccounts, onCheck, Icon, commercial = f
 export function UsageButton({ statuses, Icon, onAccounts, commercial = false }) {
   const rows = usageView(statuses);
   const customer = commercial || isCustomerApp(statuses);
-  const empty = usageEmpty(statuses, customer);
+  const empty = noAIYet(statuses, customer);
   const [open, setOpen] = useState(false);
   const credits = useCredits(customer, open);
   const dot = usageDot(rows);
