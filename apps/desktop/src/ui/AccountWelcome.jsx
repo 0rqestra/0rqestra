@@ -27,7 +27,8 @@ function Field({ label, error, children }) {
 // Register / sign in / forgot password / code. `step` starts at 'register' or 'sign_in'; when a code
 // has been sent (view.status 'code_sent') it shows the code step. The email stays filled in after
 // errors. Passwords live only in this form's state and go straight to the main process.
-export function AccountForms({ api, view, onView, initialStep = 'sign_in', onBack }) {
+// `customer`: the customer app (Orqestra), where an account is required and Claude Code and Codex are not part of signing up.
+export function AccountForms({ api, view, onView, initialStep = 'sign_in', onBack, customer = false }) {
   const [step, setStep] = useState(initialStep);
   const [email, setEmail] = useState(view?.pendingEmail || '');
   const [username, setUsername] = useState('');
@@ -100,7 +101,7 @@ export function AccountForms({ api, view, onView, initialStep = 'sign_in', onBac
         void run(() => api.register(email.trim(), cleanUsername(username), password, confirm));
       }}>
         <h2>Create your Orqestra account</h2>
-        <p className="account-lead">We email you a code to confirm your address. Your account is separate from Claude Code and Codex.</p>
+        <p className="account-lead">{customer ? 'We email you a code to confirm your address.' : 'We email you a code to confirm your address. Your account is separate from Claude Code and Codex.'}</p>
         <Field label="Email" error={errs.email}><input autoFocus type="email" autoComplete="email" value={email} onChange={(e) => edit(setEmail, e.target.value)} placeholder="you@example.com" maxLength={254} aria-invalid={Boolean(errs.email)} required/></Field>
         <Field label="Username" error={errs.username}><input autoComplete="username" value={username} onChange={(e) => edit(setUsername, e.target.value)} placeholder="e.g. alex_k" maxLength={25} spellCheck={false} aria-invalid={Boolean(errs.username)} required/></Field>
         {!errs.username && <p className="account-hint">Friends find you by this exact name. 3 to 24 lower-case letters, digits or _. Your email stays private.</p>}
@@ -279,7 +280,7 @@ function WelcomeCard({ api, view, onView, onContinueLocal, onDismissEnded }) {
         {!showForms ? (
           <>
             <h1>One conversation. A whole team.</h1>
-            <p className="account-lead">Create an account to add friends and work on projects together, or sign in if you already have one.</p>
+            <p className="account-lead">{onContinueLocal ? 'Create an account to add friends and work on projects together, or sign in if you already have one.' : 'Create a free account to put a team of AI models to work, or sign in if you already have one.'}</p>
             <div className="account-choices">
               <button className="button primary-button" type="button" onClick={() => setStep('register')}>Create account</button>
               <button className="button" type="button" onClick={() => setStep('sign_in')}>Sign in</button>
@@ -287,12 +288,12 @@ function WelcomeCard({ api, view, onView, onContinueLocal, onDismissEnded }) {
             {view?.signInWith?.includes('google') && <GoogleButton api={api} onView={onView}/>}
           </>
         ) : (
-          <AccountForms api={api} view={view} onView={onView} initialStep={step === 'register' ? 'register' : 'sign_in'} onBack={view?.status === 'code_sent' ? null : () => setStep('welcome')}/>
+          <AccountForms api={api} view={view} onView={onView} customer={!onContinueLocal} initialStep={step === 'register' ? 'register' : 'sign_in'} onBack={view?.status === 'code_sent' ? null : () => setStep('welcome')}/>
         )}
         {onContinueLocal ? <>
           <button className="account-local" type="button" onClick={() => { if (view?.sessionEnded) onDismissEnded(); onContinueLocal(); }}>Continue without an account</button>
           <p className="account-footnote">Local projects work without an account. Friends and shared projects need one. Claude Code and Codex keep their own sign-in in AI accounts.</p>
-        </> : <p className="account-footnote">{typeof window !== 'undefined' && window.__ORQESTRA_WEB__ ? 'Orqestra needs an account. In the browser, your chats stay in this browser for now; the account is for your plan, your friends and shared projects.' : 'Orqestra needs an account. Your projects and files stay on this computer; the account is for your plan, your friends and shared projects.'}</p>}
+        </> : <p className="account-footnote">{typeof window !== 'undefined' && window.__ORQESTRA_WEB__ ? 'Orqestra needs an account. Your projects and chats follow it to every device you sign in on, with your plan, your friends and shared projects.' : 'Orqestra needs an account. Your projects and chats follow it to the web and your other devices. Files in your folders stay on this computer.'}</p>}
       </div>
     </div>
   );
