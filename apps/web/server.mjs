@@ -10,6 +10,7 @@ import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { GUEST_PATH, RateLimit, SENSITIVE, allowedPath, clientAddress, createsAccount, guestLimits, guestSettings, startsGuest } from "./src/server/proxy-rules.mjs";
 import { NO_SESSION, clearCookie, isLogout, isRefresh, issuesSession, refreshBody, secureRequest, setCookie, withdrawRefresh } from "./src/server/session-cookie.mjs";
+import { notModified, validators } from "./src/server/not-modified.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // The app is served at /app/, the website at / and /start/. Production opens /start/ on the app's origin before a
@@ -202,13 +203,29 @@ function serveFile(req, res) {
     rel = "/missing";
   }
   const file = path.resolve(base, "." + rel);
-  if (!file.startsWith(base + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+  const stat = file.startsWith(base + path.sep) && fs.existsSync(file) ? fs.statSync(file) : null;
+  if (!stat?.isFile()) {
     res.writeHead(404, { ...security, "content-type": "text/plain" });
     res.end("Not found");
     return;
   }
-  res.writeHead(200, { ...security, "content-type": types[path.extname(file)] || "application/octet-stream", "cache-control": rel === "/index.html" ? "no-store" : "public, max-age=300" });
-  fs.createReadStream(file).pipe(res);
+  const page = rel === "/index.html";
+  const headers = { ...security, "content-type": types[path.extname(file)] || "application/octet-stream", "cache-control": page ? "no-store" : "public, max-age=300" };
+  if (!page) {
+    // A validator, so a browser (or Cloudflare) that already has the file gets 304 Not Modified after the five minutes
+    // instead of the whole script again: app.js and bridge.js are about 1.3 MB compressed. A deploy writes new files,
+    // which changes both values.
+    const { etag, modified } = validators(stat);
+    Object.assign(headers, { etag, "last-modified": modified.toUTCString() });
+    if (notModified(req.headers, etag, modified)) {
+      res.writeHead(304, headers);
+      res.end();
+      return;
+    }
+  }
+  res.writeHead(200, headers);
+  if (req.method === "HEAD") res.end();
+  else fs.createReadStream(file).pipe(res);
 }
 
 const webServer = http
