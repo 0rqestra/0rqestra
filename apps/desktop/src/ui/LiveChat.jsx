@@ -30,7 +30,8 @@ const TOOL_INFO = {
 const MODEL_INFO = { default: 'What your plan uses by default', opus: 'Most capable, for hard problems', sonnet: 'Smart and fast, for everyday work', haiku: 'Fastest, for quick answers' };
 const modelInfo = (m) => MODEL_INFO[m.id] || (/mini|nano|lite|fast/i.test(m.id) ? 'Fast and light' : m.isDefault ? 'Default for your plan' : '');
 
-export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profiles = [], modelsOff = null, onToggleModel = null, note = null, Icon = null }) {
+export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profiles = [], modelsOff = null, onToggleModel = null, note = null, Icon = null, commercial = false }) {
+  const customer = commercial || isCustomerApp(statuses);
   const ready = readyProviders(statuses);
   const groups = pickerGroups(ready);
   const current = ready.find((s) => s.provider === target.provider);
@@ -66,7 +67,7 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
   };
   const choose = (next, close = true) => { onChange(next); if (close) { setOpen(false); setView(null); } };
   const unavailable = (statuses || []).filter(t => t.exhausted || t.meteredDisabled);
-  if (!unavailable.length && ready.length === 0) return <span className="chat-target"><button type="button" className="chat-connect" onClick={onAccounts}>Connect an AI</button></span>;
+  if (!unavailable.length && ready.length === 0) return <span className="chat-target"><button type="button" className="chat-connect" onClick={onAccounts}>{customer ? 'Plan and usage' : 'Connect an AI'}</button></span>;
   const auto = target.provider === 'auto' && !onAgent;
   // The button says what answers: "Auto", "Claude · Auto" or the model's own name ("Claude Sonnet 5.5"), or a saved agent.
   // Orqestra AI on Auto without a company is plain Auto: the person never has to think about "Orqestra AI".
@@ -116,7 +117,7 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
           <div className="picker-line" />
           <button type="button" role="menuitem" className="picker-accounts" onClick={() => { setOpen(false); setView(null); onAccounts(); }}>
             {Icon ? <Icon name="plus" size={16} className="picker-logo"/> : <span className="picker-logo-blank"/>}
-            {isCustomerApp(statuses)
+            {customer
               ? <span className="picker-text"><strong>Use your own API key</strong><small>Opens Plan and usage</small></span>
               : <span className="picker-text"><strong>Connect another AI</strong><small>Opens AI accounts</small></span>}
           </button>

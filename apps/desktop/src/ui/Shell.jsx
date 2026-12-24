@@ -5,7 +5,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DockerCard, useDocker } from './DockerSetup.jsx';
 import { AILogo } from './AddAI.jsx';
-import { isCustomerApp } from './flavor-ui.mjs';
+import { accountsPageName, flavorOf, isCustomerApp, noAIYet } from './flavor-ui.mjs';
 import { modelChoices, TEAM_SIZES, toggleAI, toggleModel } from './ai-settings.mjs';
 import { familiesFor, familyFor } from './project-tree.mjs';
 import { modelLabel } from './reply-facts.mjs';
@@ -175,7 +175,7 @@ function PermissionSettings({ projects = [] }) {
 // Settings → AI: every model the person can use, grouped by company, with a switch for each. A model switched off is
 // not used by the Manager, the team or Auto, and leaves the tree. Orqestra AI's list comes from its server (in
 // Orqestra), the tools' lists from the tools that are signed in. The last model on cannot be switched off.
-function AIModelSettings({ statuses, aiSettings, onAISettings, onAccounts }) {
+function AIModelSettings({ statuses, aiSettings, onAISettings, onAccounts, commercial = false }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.capabilities?.orqestraAI : null;
   const [listed, setListed] = useState([]);
   useEffect(() => {
@@ -184,7 +184,7 @@ function AIModelSettings({ statuses, aiSettings, onAISettings, onAccounts }) {
     return () => { live = false; };
   }, [api]);
   // The customer app groups by its own families (project-tree.mjs), Orqestra Dev by its twelve.
-  const customer = isCustomerApp(statuses);
+  const customer = commercial || isCustomerApp(statuses);
   const families = familiesFor(customer);
   const rows = useMemo(() => modelChoices(statuses, listed, aiSettings, (id, provider) => familyFor(id, provider, customer)), [statuses, listed, aiSettings, customer]);
   // Signed-in tools that choose their own model (they list none): one switch for whether the team may use the tool.
@@ -196,7 +196,7 @@ function AIModelSettings({ statuses, aiSettings, onAISettings, onAccounts }) {
   return <>
     <h3>AI</h3>
     <p className="settings-note settings-lead">Choose which AI models Orqestra may use. A model you switch off is not used by the Manager, the team or Auto, and it leaves your tree.</p>
-    {!groups.length && !tools.length && <div className="settings-empty"><p>No AI is connected yet. Connect one, and its models appear here.</p><button type="button" className="shell-button primary" onClick={onAccounts}>Open AI accounts</button></div>}
+    {!groups.length && !tools.length && <div className="settings-empty"><p>{noAIYet(statuses, customer)?.text ?? 'No AI is connected yet. Connect one, and its models appear here.'}</p><button type="button" className="shell-button primary" onClick={onAccounts}>Open {accountsPageName(customer)}</button></div>}
     {groups.map((g) => {
       const on = g.rows.filter((r) => r.on).length;
       const familyLast = on === g.rows.length && on >= onCount;
@@ -250,6 +250,7 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
   const status = updateLabel(updates);
   const tabs = settingsTabs(appInfo);
   const tab = shownTab(asked, appInfo);
+  const customer = flavorOf(appInfo).commercial || isCustomerApp(statuses);
   return (
     <div className="shell-scrim" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title" ref={ref}>
@@ -281,9 +282,9 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
               <p className="settings-note">{MOTION_HELP[motion] || MOTION_HELP.system}</p>
             </>}
             {tab === 'account' && <AccountSettings profile={profile}/>}
-            {tab === 'ai' && <AIModelSettings statuses={statuses} aiSettings={aiSettings} onAISettings={onAISettings} onAccounts={() => { onClose(); onAccounts?.(); }}/>}
+            {tab === 'ai' && <AIModelSettings commercial={customer} statuses={statuses} aiSettings={aiSettings} onAISettings={onAISettings} onAccounts={() => { onClose(); onAccounts?.(); }}/>}
             {tab === 'permissions' && <PermissionSettings projects={projects}/>}
-            {tab === 'billing' && <><h3>Usage</h3>{usage}<h4>Budgets and alerts</h4><p className="settings-note">Monthly budgets, project budgets and what each AI has used are on the AI accounts page. Orqestra stops a run when a budget is reached.</p><div className="settings-actions"><button type="button" className="shell-button primary" onClick={() => { onClose(); onAccounts?.(); }}>Open budgets and usage</button></div></>}
+            {tab === 'billing' && <><h3>Usage</h3>{usage}<h4>Budgets and alerts</h4><p className="settings-note">{`Monthly budgets, project budgets and what each AI has used are on the ${accountsPageName(customer)} page. Orqestra stops a run when a budget is reached.`}</p><div className="settings-actions"><button type="button" className="shell-button primary" onClick={() => { onClose(); onAccounts?.(); }}>Open budgets and usage</button></div></>}
             {tab === 'notifications' && <NotificationSettings/>}
             {tab === 'docker' && <DockerSettings/>}
             {tab === 'updates' && <>

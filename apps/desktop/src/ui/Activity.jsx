@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { elapsed, logLine, usageRows } from './live-chat.mjs';
 import { resetsIn, usageButtonLabel, usageDot, usageLevel, usageView } from './sidebar-ui.mjs';
-import { ORQESTRA_AI, isCustomerApp } from './flavor-ui.mjs';
+import { ORQESTRA_AI, isCustomerApp, noAIYet } from './flavor-ui.mjs';
 import { creditsLine } from './ai-settings.mjs';
 
 export function useNow(active, every = 1000) {
@@ -85,15 +85,15 @@ function CreditsLine({ credits, onPlans }) {
 }
 
 // The sidebar card: what is left of the 5-hour and weekly windows of Claude and ChatGPT.
-export function UsagePanel({ statuses, onAccounts, onCheck, Icon }) {
+export function UsagePanel({ statuses, onAccounts, onCheck, Icon, commercial = false }) {
   const rows = usageView(statuses);
-  const customer = isCustomerApp(statuses);
+  const customer = commercial || isCustomerApp(statuses);
   const credits = useCredits(customer, true);
   const [checking, setChecking] = useState(false);
   const check = () => { if (checking) return; setChecking(true); onCheck(() => setChecking(false)); };
   return <div className="connection-card usage-card">
     <div className="usage-head"><span className="connection-icon"><Icon name="gauge" size={15} /></span><strong>Usage left</strong></div>
-    {rows.length === 0 && <p>Connect Claude Code, Codex, Gemini, Copilot or Kimi to see how much of your subscription is left.</p>}
+    {rows.length === 0 && <p>{noAIYet(statuses, customer)?.text ?? 'Connect Claude Code, Codex, Gemini, Copilot or Kimi to see how much of your subscription is left.'}</p>}
     {rows.map((row) => <div key={row.provider} className="usage-tool">
       <div className="usage-tool-name"><span>{row.name}</span>{row.at && <small title="Claude Code reports this during a reply">as of {new Date(row.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small>}</div>
       {row.provider === ORQESTRA_AI ? <CreditsLine credits={credits} onPlans={onAccounts}/>
@@ -114,9 +114,10 @@ export function UsagePanel({ statuses, onAccounts, onCheck, Icon }) {
 // The sidebar's "Usage left" button, in the account row: a gauge with a dot when an AI is low, and a small popup with
 // what is left in each window and the way to AI accounts. Same rows as UsagePanel; it reads the statuses the app
 // already keeps up to date.
-export function UsageButton({ statuses, Icon, onAccounts }) {
+export function UsageButton({ statuses, Icon, onAccounts, commercial = false }) {
   const rows = usageView(statuses);
-  const customer = isCustomerApp(statuses);
+  const customer = commercial || isCustomerApp(statuses);
+  const empty = noAIYet(statuses, customer);
   const [open, setOpen] = useState(false);
   const credits = useCredits(customer, open);
   const dot = usageDot(rows);
@@ -141,8 +142,8 @@ export function UsageButton({ statuses, Icon, onAccounts }) {
     {open && <div className="usage-popup" role="dialog" aria-label="Usage left" tabIndex={-1} ref={popup}>
       <strong className="usage-popup-title">Usage left</strong>
       {rows.length === 0 && <div className="usage-popup-empty">
-        <p>No AI is connected yet.</p>
-        <button type="button" className="usage-check" onClick={() => { close(false); onAccounts(); }}>Connect an AI</button>
+        <p>{empty?.text ?? 'No AI is connected yet.'}</p>
+        <button type="button" className="usage-check" onClick={() => { close(false); onAccounts(); }}>{empty?.button ?? 'Connect an AI'}</button>
       </div>}
       {rows.map((row) => <div key={row.provider} className="usage-tool">
         <div className="usage-tool-name"><span>{row.name}</span></div>

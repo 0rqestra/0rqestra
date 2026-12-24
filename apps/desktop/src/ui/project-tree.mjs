@@ -298,7 +298,7 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
   };
 
   const peopleBoxes = (people || []).map((p) => ({ ...p, id: `person:${p.id}`, personId: p.id, line: partnerLine[p.id] || p.line }));
-  return { people: peopleBoxes, orq, families, allFamilies: list.filter((f) => !f.optional).map((f) => f.id), firstRow: customer ? CORE_ROW : null, work: shown, products: productBoxes, github: githubBoxes(messages, runs), counts: { working, earlier: past.length }, now };
+  return { people: peopleBoxes, orq, families, allFamilies: list.filter((f) => !f.optional).map((f) => f.id), firstRow: customer ? CORE_ROW : null, customer: Boolean(customer), work: shown, products: productBoxes, github: githubBoxes(messages, runs), counts: { working, earlier: past.length }, now };
 }
 
 // Whether two inputs of the tree hold the same data. The app works the tools, people and products out again on every

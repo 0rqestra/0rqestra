@@ -5,6 +5,7 @@ import { routeLabel } from './live-chat.mjs';
 // the ones Capabilities assigns to that key. agents-ui.mjs has the rules for linking profiles to trees.
 import React, { useEffect, useMemo, useState } from 'react';
 import { AgentRunsOn, TryAgent } from './AgentRuntime.jsx';
+import { isCustomerApp } from './flavor-ui.mjs';
 import { SkillPicker } from './Capabilities.jsx';
 import { useHelpToggle } from './HelpToggle.jsx';
 import { agentFieldsToSave, agentTarget, runProblem } from './live-chat.mjs';
@@ -107,7 +108,7 @@ function Editor({ profile, profiles, projects, statuses, modelsOff = null, tools
       <label>Role<select value={role} onChange={(e) => { setRole(e.target.value); setImpact(null); if (e.target.value !== 'Manager' && run.provider === 'auto') setRun({ provider: 'none', model: null, effort: null }); }}>
         {AGENT_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
       </select><small>{ROLE_HINT[role] || ''}</small></label>
-      <AgentRunsOn run={run} onChange={setRun} tools={tools} canAuto={role === 'Manager'} problem={runProblem(run, statuses, profile.agent?.tool === run.provider ? profile.provider : '')} savedName={profile.agent?.tool === run.provider ? profile.provider : ''}/>
+      <AgentRunsOn run={run} onChange={setRun} tools={tools} customer={isCustomerApp(statuses)} canAuto={role === 'Manager'} problem={runProblem(run, statuses, profile.agent?.tool === run.provider ? profile.provider : '')} savedName={profile.agent?.tool === run.provider ? profile.provider : ''}/>
       {agentWarning(profile, statuses, modelsOff) && <p className="agent-model-off" role="note">{agentWarning(profile, statuses, modelsOff)}</p>}
       {toolStatus && onTest && <TryAgent run={run} onTest={onTest}/>}
       <label>Custom instructions <span className="optional">Optional</span>
