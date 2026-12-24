@@ -136,10 +136,13 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .hello-mark{display:inline-flex;flex-shrink:0}
 .welcome.welcome-hello p{margin:12px 0 0;color:var(--shell-muted);font-size:14.5px}
 .welcome-hello .welcome-tree-link{display:inline-flex;align-items:center;gap:3px;color:var(--shell-text);text-decoration:underline;text-underline-offset:3px;font-size:14.5px}
-.starter-pills{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:14px}
-.starter-pills button{display:inline-flex;align-items:center;gap:7px;padding:7px 13px;border-radius:10px;border:1px solid var(--shell-line);background:transparent;color:var(--shell-text);font-size:13.5px}
-.starter-pills button:hover{background:var(--shell-hover);filter:none}
-.starter-pills svg{color:var(--shell-muted)}
+/* The start mode (onboarding.mjs): ideas above the message box for someone who has not sent a message yet */
+.start-ideas{display:flex;flex-direction:column;align-items:center;gap:10px;max-width:760px;margin:0 auto 14px;padding:0 12px;text-align:center}
+.start-ideas-row{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+.start-ideas-row button{display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:7px 14px;border-radius:10px;border:1px solid var(--shell-line);background:var(--shell-card);color:var(--shell-text);font-size:14px;transition:background-color .15s,border-color .15s}
+.start-ideas-row button:hover{background:var(--shell-hover);border-color:var(--orq-accent-line);filter:none}
+.start-ideas-row svg{flex:none;color:var(--orq-accent)}
+.start-ideas p{margin:0;color:var(--shell-muted);font-size:13px;line-height:1.45}
 .chat-panel.is-empty .composer-note{display:none}
 
 /* Attachments, like Claude: pictures as small tiles, pasted text as a card */
