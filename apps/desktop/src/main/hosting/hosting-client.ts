@@ -5,8 +5,8 @@ import { hostingProjectFor } from "./artifacts";
 // person's own session, under the tables' row-level security. Nothing here reaches the hosting worker directly: a request is a
 // row the worker takes, and what the project is now is a row the worker writes.
 
-export type HostingRpc = "hosting_request" | "hosting_request_shared" | "hosting_set_access" | "hosting_create_link" | "hosting_revoke_all" | "hosting_secret_set" | "hosting_secret_delete" | "hosting_secrets_list";
-export type HostingTable = "hosting_status" | "hosted_projects" | "hosting_requests" | "hosting_logs";
+export type HostingRpc = "hosting_request" | "hosting_request_shared" | "hosting_set_access" | "hosting_create_link" | "hosting_revoke_all" | "hosting_secret_set" | "hosting_secret_delete" | "hosting_secrets_list" | "hosting_add_tester" | "hosting_remove_tester" | "hosting_testing";
+export type HostingTable = "hosting_status" | "hosted_projects" | "hosting_requests" | "hosting_logs" | "hosting_testers";
 
 export interface HostingBackend {
   rpc(fn: HostingRpc, args: Record<string, unknown>): Promise<unknown>;
@@ -67,6 +67,8 @@ function friendly(error: unknown): Error {
     [/unknown_hosted_project/, "Deploy the project first."],
     [/hosting_not_a_member/, "Only a member of that shared project can do that."],
     [/hosting_too_many_links/, "This project already has 20 open links. Revoke some first."],
+    [/hosting_not_a_friend/, "Only a friend can be a tester."],
+    [/hosting_too_many_testers/, "A project can have 50 testers. Remove one first."],
     [/hosting_bad_ttl/, "A link can last from 5 minutes to 30 days."],
     [/hosting_secret_bad_name/, "That name cannot be used. Use capital letters, digits and _, and not a name that changes how the server runs (PATH, NODE_OPTIONS, *_PROXY and the like)."],
     [/hosting_secret_bad_value/, "A secret needs a value, up to 8 KB."],
@@ -76,6 +78,17 @@ function friendly(error: unknown): Error {
   ];
   return new Error(pairs.find(([re]) => re.test(m))?.[1] ?? "Hosting could not do that. Try again in a moment.");
 }
+
+// A project someone else asked the signed-in person to try (the Tester role). Opening it shows it, and nothing else of it.
+export interface Testing {
+  ownerId: string;
+  project: string;
+  name: string;
+  ownerName: string;
+}
+
+// The database has no testers until their migration is applied to this backend; to the window that means "not here yet".
+const missing = (e: unknown): boolean => /PGRST202|PGRST205|Could not find the (function|table)|does not exist/i.test(e instanceof Error ? e.message : String(e));
 
 export interface HostingOptions {
   openExternal: (url: string) => Promise<void> | void;
@@ -202,6 +215,56 @@ export class Hosting {
       throw friendly(e);
     }
     return { url: `${view.url}__orq/link?k=${secret}`, minutes };
+  }
+
+  // Who may try the signed-in person's project: their ids, or null where this backend has no testers.
+  async testers(projectId: unknown): Promise<string[] | null> {
+    const project = this.project(projectId);
+    const me = this.me();
+    try {
+      const rows = await this.backend.select("hosting_testers", `select=user_id&owner_id=eq.${me}&project_id=eq.${project}&limit=50`);
+      return rows.map((r) => obj(r).user_id).filter((id): id is string => typeof id === "string" && UUID.test(id));
+    } catch (e) {
+      if (missing(e)) return null;
+      throw friendly(e);
+    }
+  }
+
+  async setTester(projectId: unknown, userId: unknown, tester: unknown, name?: unknown): Promise<void> {
+    const project = this.project(projectId);
+    const me = this.me();
+    if (typeof userId !== "string" || !UUID.test(userId)) throw new Error("Choose a friend.");
+    try {
+      // eslint-disable-next-line no-control-regex
+      if (tester === true) await this.backend.rpc("hosting_add_tester", { p_project: project, p_user: userId, p_name: text(name, 80).replace(/[\u0000-\u001f\u007f]/g, "").trim() || "Hosted project" });
+      else await this.backend.rpc("hosting_remove_tester", { p_owner: me, p_project: project, p_user: userId });
+    } catch (e) {
+      throw friendly(e);
+    }
+  }
+
+  // The projects the signed-in person may try.
+  async testing(): Promise<Testing[]> {
+    if (!this.backend.userId()) return [];
+    let rows: unknown;
+    try {
+      rows = await this.backend.rpc("hosting_testing", {});
+    } catch (e) {
+      if (missing(e)) return [];
+      throw friendly(e);
+    }
+    return (Array.isArray(rows) ? rows : []).map(obj).flatMap((r) =>
+      typeof r.owner_id === "string" && UUID.test(r.owner_id) && typeof r.project_id === "string" && PROJECT.test(r.project_id)
+        ? [{ ownerId: r.owner_id, project: r.project_id, name: text(r.name, 80) || "Hosted project", ownerName: text(r.owner_name, 80) }]
+        : []);
+  }
+
+  // Opens one of those, in a window of the app. The hosting worker asks the database whether it is still allowed, and keeps asking.
+  async openTesting(ownerId: unknown, projectId: unknown): Promise<void> {
+    const found = (await this.testing()).find((t) => t.ownerId === ownerId && t.project === projectId);
+    if (!found) throw new Error("You are no longer a tester of that project.");
+    if (!this.o.show) throw new Error("Testing a hosted project needs the desktop app.");
+    return this.o.show(found.ownerId, found.project, found.name);
   }
 
   // Opens the project in the person's browser, as the person: through the hosting-open function, which asks the database whether this

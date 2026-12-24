@@ -51,6 +51,10 @@ contextBridge.exposeInMainWorld("orqestra", {
     },
     access: (projectId: string, access: string, shared?: string) => ipcRenderer.invoke("hosting:access", String(projectId), String(access), shared === undefined ? null : String(shared)),
     link: (projectId: string, minutes: number) => ipcRenderer.invoke("hosting:link", String(projectId), Number(minutes)),
+    testers: (projectId: string) => ipcRenderer.invoke("hosting:testers", String(projectId)),
+    setTester: (projectId: string, userId: string, tester: boolean, name: string) => ipcRenderer.invoke("hosting:tester-set", String(projectId), String(userId), tester === true, String(name)),
+    testing: () => ipcRenderer.invoke("hosting:testing"),
+    openTesting: (ownerId: string, projectId: string) => ipcRenderer.invoke("hosting:testing-open", String(ownerId), String(projectId)),
     open: (projectId: string, name: string, ...more: [another?: boolean]) => ipcRenderer.invoke("hosting:open", String(projectId), String(name), ...(more[0] === true ? [true] : [])),
     // The last lines of a build, or of the running application (kind: "build" | "runtime").
     logs: (projectId: string, kind: string, shared?: { sharedProjectId: string; key: string } | null) => ipcRenderer.invoke("hosting:logs", String(projectId), String(kind), shared ?? null),

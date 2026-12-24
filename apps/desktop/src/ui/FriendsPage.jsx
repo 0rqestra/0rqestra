@@ -201,6 +201,24 @@ function FriendDetail({ api, friend, view, projects, onCreateProject, onOpenProj
   );
 }
 
+// Apps friends have asked you to try (hosting's Tester role). Nothing is shown when there are none.
+function TestingList({ notify }) {
+  const hosting = typeof window !== 'undefined' ? window.orqestra?.hosting : null;
+  const [rows, setRows] = useState([]);
+  useEffect(() => { hosting?.testing?.().then((r) => setRows(Array.isArray(r) ? r : []), () => {}); }, []);
+  const open = (t) => hosting.openTesting(t.ownerId, t.project).catch((e) => notify?.(String(e?.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')));
+  if (!rows.length) return null;
+  return <div className="fr-block">
+    <h3>Apps to try</h3>
+    <ul className="fr-list">
+      {rows.map((t) => <li key={`${t.ownerId}/${t.project}`} className="fr-row fr-row-static">
+        <span className="fr-row-main"><span className="fr-who"><strong>{t.name}</strong><small>from {t.ownerName || 'a friend'}</small></span></span>
+        <span className="fr-row-actions"><button type="button" className="fr-secondary fr-small" onClick={() => open(t)}>Open</button></span>
+      </li>)}
+    </ul>
+  </div>;
+}
+
 export function FriendsPage({ view, onView: setView, onBack, notify, projects = [], onCreateProject, onOpenProject, focus = null }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.teams : null;
   const onView = (v) => { if (v && typeof v === 'object' && v.status) setView(v); };
@@ -312,6 +330,7 @@ export function FriendsPage({ view, onView: setView, onBack, notify, projects = 
                 ))}
               </ul>
             </div>}
+            <TestingList notify={notify}/>
             {groups.friends.length === 0 && !waitingForYou ? <div className="fr-empty"><p>No friends yet. Add one with their username.</p><button type="button" className="fr-primary" onClick={() => setAdding(true)}>Add friend</button></div> : <>
               {groups.friends.length > 6 && <label className="fr-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" aria-label="Search friends"/></label>}
               {groups.friends.length > 0 && <div className="fr-section-head">

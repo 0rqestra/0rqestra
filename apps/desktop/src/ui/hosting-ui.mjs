@@ -42,6 +42,8 @@ export function hostControls(view, { where = 'remote', canEdit = true, hasFiles 
     restart: remote && control && (s === 'running' || s === 'failed') && !busy,
     deploy: remote && control && !busy,
     share: remote && owned && live && !inApp,
+    // Testers are the owner's to invite, where the app is seen in a window here.
+    testers: remote && owned && live && inApp,
     copyLink: remote && owned && live && !inApp,
     // Opening asks the database whether this person may; it is offered to everyone who sees the project.
     open: remote && live,

@@ -55,6 +55,22 @@ export function registerHostingIpc(isTrusted: (event: IpcMainInvokeEvent) => boo
     guard(event);
     return hosting.deleteSecret(projectId, name, shared);
   });
+  ipcMain.handle("hosting:testers", (event, projectId: unknown) => {
+    guard(event);
+    return hosting.testers(projectId);
+  });
+  ipcMain.handle("hosting:tester-set", (event, projectId: unknown, userId: unknown, tester: unknown, name: unknown) => {
+    guard(event);
+    return hosting.setTester(projectId, userId, tester, name);
+  });
+  ipcMain.handle("hosting:testing", (event) => {
+    guard(event);
+    return hosting.testing();
+  });
+  ipcMain.handle("hosting:testing-open", (event, ownerId: unknown, projectId: unknown) => {
+    guard(event);
+    return hosting.openTesting(ownerId, projectId);
+  });
   ipcMain.handle("hosting:revoke", (event, projectId: unknown) => {
     guard(event);
     return hosting.revoke(projectId);

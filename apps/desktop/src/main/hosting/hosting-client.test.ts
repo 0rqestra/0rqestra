@@ -324,3 +324,33 @@ describe("hosted projects in the window", () => {
     expect((await setup(running()).hosting.view("padel")).inApp).toBe(false);
   });
 });
+
+describe("testers", () => {
+  const ME = "00000000-0000-4000-8000-000000000001";
+  const FRIEND = "00000000-0000-4000-8000-000000000002";
+  const make = (rpc: (fn: string, args: Record<string, unknown>) => unknown, shown: unknown[] = []) =>
+    new Hosting({ rpc: async (fn, args) => rpc(fn, args), select: async () => [{ user_id: FRIEND }, { user_id: "junk" }], open: async () => null, userId: () => ME }, { openExternal: () => undefined, show: async (...a) => void shown.push(a) });
+
+  it("lets the owner add and remove, and lists only real ids", async () => {
+    const calls: unknown[] = [];
+    const h = make((fn, args) => void calls.push([fn, args]));
+    expect(await h.testers("game")).toEqual([FRIEND]);
+    await h.setTester("game", FRIEND, true, "  My\u0007 game ");
+    await h.setTester("game", FRIEND, false);
+    expect(calls).toEqual([["hosting_add_tester", { p_project: "game", p_user: FRIEND, p_name: "My game" }], ["hosting_remove_tester", { p_owner: ME, p_project: "game", p_user: FRIEND }]]);
+    await expect(h.setTester("game", "me", true)).rejects.toThrow("Choose a friend.");
+  });
+
+  it("opens only what the database still lists as theirs to try", async () => {
+    const shown: unknown[] = [];
+    const h = make(() => [{ owner_id: FRIEND, project_id: "game", name: "Game", owner_name: "Sam" }], shown);
+    await h.openTesting(FRIEND, "game");
+    expect(shown).toEqual([[FRIEND, "game", "Game"]]);
+    await expect(h.openTesting(FRIEND, "other")).rejects.toThrow("no longer a tester");
+  });
+
+  it("is quietly absent where the backend has no testers yet", async () => {
+    const h = make(() => { throw new Error("PGRST202: Could not find the function public.hosting_testing"); });
+    expect(await h.testing()).toEqual([]);
+  });
+});
