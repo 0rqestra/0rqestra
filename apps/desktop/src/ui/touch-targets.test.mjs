@@ -1,6 +1,6 @@
 // On a touch screen, the buttons a thumb uses most are at least 40 px (Apple asks for 44 px, Google for 48 dp): before,
-// the button that opens the sidebar was 29 px, Add and Send under the box to write in 32 px and the account forms' buttons
-// 33 px. A mouse keeps the smaller sizes.
+// the button that opens the sidebar was 29 px, Add and Send under the box to write in 32 px, the account forms' buttons
+// 33 px and the Projects heading's buttons 26 px. A mouse keeps the smaller sizes.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
@@ -29,6 +29,12 @@ describe('buttons on a touch screen', () => {
     expect(px(touch, composer, 'width')).toBeGreaterThanOrEqual(40);
     expect(px(touch, composer, 'height')).toBeGreaterThanOrEqual(40);
     expect(px(touch, '.account-card .account-actions .button', 'min-height')).toBeGreaterThanOrEqual(44);
+  });
+
+  it('are at least 40 px in the sidebar too, and 36 px in the Projects heading', () => {
+    expect(px(touch, '.nav-brand .icon-button,.usage-button', 'width')).toBeGreaterThanOrEqual(40);
+    expect(px(touch, '.nav-brand .icon-button,.usage-button', 'height')).toBeGreaterThanOrEqual(40);
+    expect(px(touch, '.nav-projects-heading .icon-button', 'height')).toBeGreaterThanOrEqual(36);
   });
 
   it('stack at full width in the account forms on a phone, with readable labels', () => {

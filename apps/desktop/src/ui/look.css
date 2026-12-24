@@ -950,12 +950,15 @@ ul.reply-facts-plain{gap:4px}
 /* A touch screen without a mouse (a phone or a tablet): keyboard hints such as Ctrl+U, "↑ ↓ Choose" and ↵ cannot be used
    there, so they are not shown. */
 @media (hover:none) and (pointer:coarse){.attach-menu kbd,.workspace-search-keys,.workspace-search-enter,.workspace-search-footer{display:none}}
-/* A touch screen: the buttons a thumb uses most are at least 40 px (Apple asks for 44, Google for 48), not 29 to 33: the
-   button that opens the sidebar, Add and Send under the box to write in, and the account forms' buttons. Icons keep their size. */
+/* A touch screen: the buttons a thumb uses most are at least 40 px (Apple asks for 44, Google for 48), not 26 to 33: the
+   button that opens the sidebar, Add and Send under the box to write in, the account forms' buttons, and in the sidebar
+   Search, Hide sidebar, Usage left and the Projects heading's buttons (36 px, so its row stays low). Icons keep their size. */
 @media (hover:none) and (pointer:coarse){
   .brand>.icon-button{width:40px;height:40px}
   .composer-footer .attach-button,.composer-actions .send-button,.composer-actions .voice-button{width:40px;height:40px;border-radius:11px}
   .account-card .account-actions .button{min-height:44px}
+  .nav-brand .icon-button,.usage-button{width:40px;height:40px}
+  .nav-projects-heading .icon-button{width:36px;height:36px}
 }
 /* A phone: the account forms' buttons stack at full width, the first one (Sign in, Register) on top. */
 @media (max-width:480px){.account-card .account-actions{display:flex;flex-direction:column;align-items:stretch;width:100%;margin-left:0}.account-card .account-actions .button{font-size:15px}}
