@@ -8,7 +8,7 @@ import { autoStep, githubLine, runEndMessage } from './calm-run.mjs';
 import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
 // The plan as a live checklist while the team works.
-import { runChecklist } from './calm-run.mjs';
+import { customerRoute, runChecklist } from './calm-run.mjs';
 import { Markdown } from './Markdown.jsx';
 
 const STATUS_LABEL = {
@@ -82,7 +82,7 @@ export function AutoStep({ m, Icon }) {
   </details>;
 }
 
-export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan, kept = [], queued = null }) {
+export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan, kept = [], queued = null, customer = false }) {
   // Roles the app cannot create (only the plan's team roles are made automatically) and no agent has.
   const missing = [...new Set(assignments.filter((t) => !t.agent && !TEAM_ROLES.includes(t.role)).map((t) => t.role))];
   const [routing, setRouting] = useState([]);
@@ -106,13 +106,16 @@ export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, s
       {plannedBy && <small className="plan-agent">Plan by {plannedBy}</small>}
       {startedRunId && <p className="plan-agent">{plan.goal}</p>}
       <ol className="plan-tasks">
-        {assignments.map((t) => (
-          <li key={t.id} className="plan-task">
-            <div className="plan-task-main"><strong>{t.title}</strong><span className="plan-agent">{routing?.find(r => r.id === t.id)?.assigned || who(t)}</span></div>
-            {routing?.find(r => r.id === t.id)?.routes?.map(line => <div key={line} className="plan-task-goal">{line}</div>)}
+        {assignments.map((t) => {
+          const row = routing?.find(r => r.id === t.id);
+          // The customer app: the agent and its model, and who checks the work; Orqestra Dev: the whole route.
+          const shown = customer ? customerRoute(row) : { who: row?.assigned, lines: row?.routes };
+          return <li key={t.id} className="plan-task">
+            <div className="plan-task-main"><strong>{t.title}</strong><span className="plan-agent">{shown.who || who(t)}</span></div>
+            {shown.lines?.map(line => <div key={line} className="plan-task-goal">{line}</div>)}
             {details && <div className="plan-task-goal">{t.goal}</div>}
-          </li>
-        ))}
+          </li>;
+        })}
       </ol>
       {kept.length > 0 && <p className="plan-kept" role="note">Kept from the earlier run, so nothing is left out: {kept.join(', ')}.</p>}
       </div>}
@@ -122,7 +125,7 @@ export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, s
       <div className="plan-actions">
         <button type="button" className="show-more" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? 'Hide plan' : 'Plan'}</button>
         {onAutoStart && !startedRunId && <label className="plan-auto" title="Plans in this project start as soon as they are made"><input type="checkbox" checked={autoStart} onChange={(e) => onAutoStart(e.target.checked)}/> Start automatically</label>}
-        {!startedRunId && <label className="plan-auto" style={{marginRight:0,marginLeft:'auto'}}><input type="checkbox" checked={codexOnly} onChange={e => onCodexOnly(e.target.checked)}/> Codex only</label>}
+        {!startedRunId && onCodexOnly && <label className="plan-auto" style={{marginRight:0,marginLeft:'auto'}}><input type="checkbox" checked={codexOnly} onChange={e => onCodexOnly(e.target.checked)}/> Codex only</label>}
         {!startedRunId && missing.length > 0 && <button type="button" className="shell-button" onClick={onTree}>Set up {missing.join(', ')}</button>}
         {!startedRunId && <button type="button" className="shell-button primary" disabled={busy || !routing || routing.some(r => r.problem) || missing.length > 0 || coord === 'blocked'} onClick={onStart}>{coord === 'blocked' ? 'Waiting for files' : coord === 'warn' ? 'Start anyway' : 'Start'}</button>}
       </div>

@@ -4,7 +4,7 @@
 // The end message never trusts a model's claim: a requirement is finished only when its task is done; a task that
 // finished without review or test is said to be unverified; what is open is named, with the reason the app saw.
 
-import { liveModel } from './reply-facts.mjs';
+import { liveModel, modelLabel } from './reply-facts.mjs';
 
 const listOf = (items, max = 4) => {
   const names = items.slice(0, max).map((t) => `“${String(t).slice(0, 80)}”`);
@@ -126,6 +126,22 @@ const checkNote = (t) => {
   if (t.status === 'blocked') return 'blocked';
   return '';
 };
+// The plan card's route in the customer app: who does a task and who checks it, with the model's name. Retries,
+// alternates, billing and the pool of tools stay in Orqestra Dev, where the person runs their own tools (runner.ts preview).
+const CUSTOMER_NOTES = {
+  'One final review if the changes need it': 'A final review if the changes need it',
+  'Review depends on the files delivered': 'Reviewed if the changes need it',
+  'No independent reviewer · work will be unverified': 'Not checked by a second AI',
+};
+export function customerRoute(row) {
+  if (!row || typeof row !== 'object') return { who: null, lines: [] };
+  const named = (name, model) => [String(name || '').trim(), modelLabel(model)].filter(Boolean).join(' · ');
+  const who = row.assigned ? named(row.assigned, row.worker?.model) : null;
+  const checks = (Array.isArray(row.reviewers) ? row.reviewers : []).filter((r) => r?.name).map((r) => `Checked by ${named(r.name, r.model)}`);
+  const notes = (Array.isArray(row.notes) ? row.notes : []).map((n) => CUSTOMER_NOTES[n] ?? null).filter(Boolean);
+  return { who, lines: [...new Set([...checks, ...notes])] };
+}
+
 export const CHECKLIST_MAX = 8;
 // nameOf: the window's agent names. One it does not know (the window's "an agent no longer in the tree") is left out,
 // and the name the run started with is used instead, when there is one.

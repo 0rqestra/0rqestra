@@ -1,7 +1,7 @@
 // The plan as a live checklist while the team works, like Claude's to-do list: done, in progress (and by whom), waiting.
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { CHECKLIST_MAX, runChecklist } from './calm-run.mjs';
+import { CHECKLIST_MAX, customerRoute, runChecklist } from './calm-run.mjs';
 
 const task = (id, status, more = {}) => ({ id, title: `Part ${id}`, role: 'Developer', status, agentId: null, files: [], ...more });
 const names = { b1: 'Spelmotorbyggare', b2: 'Effektbyggare', r1: 'Speltestare' };
@@ -93,5 +93,41 @@ describe('the run card shows it while the team works', () => {
   it('keeps long titles on one line and spins only the part in progress', () => {
     expect(css).toMatch(/\.rc-title\{[^}]*text-overflow:ellipsis;white-space:nowrap\}/);
     expect(css).toMatch(/\.rc-spin\{[^}]*animation:rc-spin/);
+  });
+});
+
+// The plan card before Start in the customer app: who does each task, on which model, and who checks it. No retries,
+// alternates, billing or pool of tools, and no "Codex only" (the customer app offers no Codex).
+describe('the plan card in the customer app', () => {
+  const row = {
+    id: 't1', assigned: 'Page builder', worker: { tool: 'conn_orqestraai', model: 'gpt-6.2-sol' },
+    reviewers: [{ name: 'Fresh eyes', label: 'Code review', tool: 'conn_orqestraai', model: 'gpt-6.2-sol' }],
+    notes: ['One final review if the changes need it'],
+    routes: ['Developer · Page builder · Prefers Orqestra AI / gpt-6.2-sol · Orqestra AI · Can run on Orqestra AI', 'Retry Developer · Backup · Prefers Orqestra AI / default · Orqestra AI · Can run on Orqestra AI', 'One final review if the changes need it', 'Code review · Fresh eyes · Prefers Orqestra AI / gpt-6.2-sol · Orqestra AI · Can run on Orqestra AI'],
+    problem: '',
+  };
+
+  it('names the agent with the model, and the reviewer, without the route details', () => {
+    const shown = customerRoute(row);
+    expect(shown).toEqual({ who: 'Page builder · GPT-6.2 Sol', lines: ['Checked by Fresh eyes · GPT-6.2 Sol', 'A final review if the changes need it'] });
+    expect(JSON.stringify(shown)).not.toMatch(/Retry|Prefers|Can run on|Orqestra AI|gpt-6\.2-sol/);
+  });
+
+  it('leaves out a model the AI picks itself, and says plainly when no second AI checks the work', () => {
+    expect(customerRoute({ assigned: 'Solo', worker: { tool: 'conn_orqestraai', model: null }, reviewers: [], notes: ['No independent reviewer · work will be unverified'] }))
+      .toEqual({ who: 'Solo', lines: ['Not checked by a second AI'] });
+    expect(customerRoute({ assigned: 'Solo', worker: { model: 'default' }, reviewers: [{ name: 'Check', model: 'auto' }], notes: ['Review depends on the files delivered', 'Something new'] }))
+      .toEqual({ who: 'Solo', lines: ['Checked by Check', 'Reviewed if the changes need it'] });
+    for (const bad of [undefined, null, 'x', { problem: 'No agent' }]) expect(customerRoute(bad)).toEqual({ who: null, lines: [] });
+  });
+
+  it('is what the card shows in the customer app, which has no Codex only choice', () => {
+    const card = fs.readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8');
+    expect(card).toMatch(/const shown = customer \? customerRoute\(row\) : \{ who: row\?\.assigned, lines: row\?\.routes \}/);
+    expect(card).toMatch(/\{!startedRunId && onCodexOnly && <label[^>]*>.*Codex only<\/label>\}/);
+    const app = fs.readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toMatch(/\.\.\.\(flavor\.commercial\?\{customer:true\}:\{onCodexOnly:/);
+    expect(app).toContain('const codexOnlyOf=m=>!flavor.commercial&&Boolean(m?.codexOnly);');
+    expect(app).not.toMatch(/Boolean\((msg|source\?)\.codexOnly\)|\?\.codexOnly\)\{setToast/);
   });
 });

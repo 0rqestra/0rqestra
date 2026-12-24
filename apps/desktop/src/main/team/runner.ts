@@ -1152,6 +1152,9 @@ The user answered: ${q.answer}`);
       const workers = this.candidates(task).filter(a => a.ready !== false);
       const worker = workers[0];
       const routes: string[] = [];
+      // The same route as data, for the customer app's plan card: who checks the work, and the notes about review.
+      const reviewers: { name: string; label: string; tool: ToolId; model: string | null }[] = [];
+      const notes: string[] = [];
       const describe = (role: string, a: TeamAgent) => {
         const author = role === task.role || role.startsWith("Retry ");
         const usesPool = author ? !task.handoff?.tools?.length : !task.panel && !solo;
@@ -1176,16 +1179,21 @@ The user answered: ${q.answer}`);
         for (const other of workers.slice(1)) describe("Retry " + task.role, other);
         const review = this.reviewersFor(task, worker, solo ? 1 : null);
         if (this.o.reviewByRisk && !task.open && !task.panel)
-          routes.push(solo ? "One final review if the changes need it" : "Review depends on the files delivered");
+          notes.push(solo ? "One final review if the changes need it" : "Review depends on the files delivered");
+        routes.push(...notes);
         for (const r of review.reviewers) {
           const label = review.kinds.get(r.id)?.map(k => k === "security-review" ? "Security review" : "Code review").join(", ") || r.role;
           describe(label, r);
+          reviewers.push({ name: r.name, label, tool: r.tool, model: r.model ?? null });
           for (const alt of review.options.get(r.id) ?? []) if (alt.id !== r.id) describe("Alternate " + label, alt);
         }
-        if (!review.reviewers.length && !task.review?.length) routes.push("No independent reviewer · work will be unverified");
+        if (!review.reviewers.length && !task.review?.length) {
+          notes.push("No independent reviewer · work will be unverified");
+          routes.push(notes[notes.length - 1]!);
+        }
         if (review.missing.length && (task.review?.length || this.members().some(a => a.id !== worker.id && capabilitiesOf(a).includes("review")))) problem = task.title + " needs an independent agent for " + review.missing.join(", ");
       }
-      return { id: task.id, assigned: worker?.name, routes, problem };
+      return { id: task.id, assigned: worker?.name, ...(worker ? { worker: { tool: worker.tool, model: worker.model ?? null } } : {}), reviewers, notes, routes, problem };
     });
   }
 
