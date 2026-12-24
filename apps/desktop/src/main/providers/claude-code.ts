@@ -44,6 +44,12 @@ export const CLAUDE_MODELS: ModelOption[] = [
   { id: "haiku", label: "Haiku", efforts: [], isDefault: false },
 ];
 
+// The reasoning levels Claude Code takes with --effort (claude --help, 2.1.358, checked 2026-12-24). The model list
+// above offers none, so routing never picks one; a level an agent is given is passed on when Claude Code knows the
+// flag. Any other word (another tool's level, such as Codex's "minimal") is left out, as before.
+export const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const claudeEffort = (effort: string | null): string | null => (effort && CLAUDE_EFFORTS.includes(effort) ? effort : null);
+
 interface AuthStatus {
   loggedIn?: boolean;
   authMethod?: string;
@@ -87,7 +93,7 @@ export const CHROME_TOOLS = "mcp__claude-in-chrome";
 // that system prompt is identical from one request to the next (claude --help: --exclude-dynamic-system-prompt-sections).
 // session (step 2): Claude Code's own conversation (claude -p --session-id <uuid>, then --resume <uuid>; Claude Code
 // docs, headless and sessions, checked 2026-12-11). Without one, nothing is kept (--no-session-persistence).
-export function claudeArgs(settingsFile: string, model: string | null, work = false, commands = false, browser = false, stableFile: string | null = null, session: { id: string; resume: boolean } | null = null): string[] {
+export function claudeArgs(settingsFile: string, model: string | null, work = false, commands = false, browser = false, stableFile: string | null = null, session: { id: string; resume: boolean } | null = null, effort: string | null = null): string[] {
   if (work) {
     return [
       "-p",
@@ -111,6 +117,7 @@ export function claudeArgs(settingsFile: string, model: string | null, work = fa
       "--max-turns", String(WORK_MAX_TURNS),
       "--no-session-persistence",
       ...(model && model !== "default" ? ["--model", model] : []),
+      ...(claudeEffort(effort) ? ["--effort", claudeEffort(effort)!] : []),
     ];
   }
   return [
@@ -131,6 +138,7 @@ export function claudeArgs(settingsFile: string, model: string | null, work = fa
     ...(session ? (session.resume ? ["--resume", session.id] : ["--session-id", session.id]) : ["--no-session-persistence"]),
     ...(stableFile ? ["--exclude-dynamic-system-prompt-sections", "--append-system-prompt-file", stableFile] : []),
     ...(model && model !== "default" ? ["--model", model] : []),
+    ...(claudeEffort(effort) ? ["--effort", claudeEffort(effort)!] : []),
   ];
 }
 
@@ -239,9 +247,21 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
   readonly takesStable = true;
   private readonly find: () => ToolBinary | null;
   private auth: { at: number; value: AuthStatus } | null = null;
+  private effortFlag = new Map<string, Promise<boolean>>();
 
   constructor(private readonly options: ClaudeOptions = {}) {
     this.find = options.find ?? (() => findBinary("claude", this.options.env ?? toolEnvironment.env()));
+  }
+
+  // Whether the installed Claude Code takes --effort (older versions do not): read once from its help per program.
+  takesEffort(): Promise<boolean> {
+    const bin = this.find();
+    if (!bin) return Promise.resolve(false);
+    const key = `${bin.path} ${(this.options.prefixArgs ?? []).join(" ")}`;
+    if (!this.effortFlag.has(key)) {
+      this.effortFlag.set(key, runShort({ bin, prefixArgs: this.options.prefixArgs, args: ["--help"], env: this.env() }).then((r) => r.code === 0 && /(^|\s)--effort\b/m.test(r.stdout)));
+    }
+    return this.effortFlag.get(key)!;
   }
 
   // Read at each use, so a PATH change found by a later check reaches the tool (tool-env.ts).
@@ -361,8 +381,9 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     // them again with every message (buildPromptParts). A team request brings its own fixed part (request.stable).
     const chat = !request.workFolder && !request.raw ? buildPromptParts(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? [], request.manager, Boolean(request.coordinatorOnly), request) : null;
     const stable = chat ? chat.stable : request.raw && request.stable && !request.workFolder ? request.stable : "";
+    const effort = claudeEffort(request.effort) && await this.takesEffort() ? request.effort : null;
     const child = spawnTool({
-      bin, prefixArgs: this.options.prefixArgs, args: claudeArgs(this.settingsFile(), request.model, Boolean(request.workFolder), Boolean(request.workFolder && request.workCommands), Boolean(request.workFolder && request.workBrowser), stable ? this.stableFile(stable) : null, request.raw && !request.workFolder && request.session && UUID.test(request.session.id) ? request.session : null), cwd: request.workFolder ?? request.cwd, env: request.workFolder && request.workCommands ? withoutGithubSignIn(this.env()) : this.env(),
+      bin, prefixArgs: this.options.prefixArgs, args: claudeArgs(this.settingsFile(), request.model, Boolean(request.workFolder), Boolean(request.workFolder && request.workCommands), Boolean(request.workFolder && request.workBrowser), stable ? this.stableFile(stable) : null, request.raw && !request.workFolder && request.session && UUID.test(request.session.id) ? request.session : null, effort), cwd: request.workFolder ?? request.cwd, env: request.workFolder && request.workCommands ? withoutGithubSignIn(this.env()) : this.env(),
     });
     let finished = false;
     let sawDelta = false;
