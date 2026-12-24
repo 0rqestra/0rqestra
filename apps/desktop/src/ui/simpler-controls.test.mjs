@@ -15,6 +15,13 @@ describe('the account row', () => {
     expect(usage).toContain('Manage AI accounts');
     expect(usage).not.toContain('onConnect');
   });
+
+  it('has Plan and usage in the account menu of the customer app, where ChatGPT and Claude put the plan', () => {
+    const shell = read('Shell.jsx');
+    expect(shell).toMatch(/\{onPlan && <button role="menuitem" className="profile-item" onClick=\{run\(onPlan\)\}><ShellIcon name="card"\/> Plan and usage<\/button>\}/);
+    const app = read('App.jsx');
+    expect(app).toContain("onPlan={flavor.commercial?()=>setPage('accounts'):null}");
+  });
 });
 
 describe('connecting an AI', () => {
