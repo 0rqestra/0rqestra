@@ -44,7 +44,9 @@ describe('wizard steps', () => {
   it('keeps the web storage choice while using the customer-facing cloud name', () => {
     const web = storageChoices({ teams: 'signed_in', web: true });
     const desktop = storageChoices({ teams: 'signed_in' });
-    expect(web[0].label).toBe('This browser');
+    expect(web[0].label).toBe('Your account');
+    expect(web[0].detail).toBe('The project and its chats follow your account to every device you sign in on.');
+    expect(storageChoices({ teams: 'signed_out', web: true })[0].label).toBe('This browser');
     expect(desktop[0].label).toBe('This computer');
     expect(web[1].label).toBe('Orqestra Cloud');
     expect(desktop[1].label).toBe('Orqestra Cloud');
@@ -181,6 +183,9 @@ describe('the one-step dialog', () => {
   it('says in the Advanced options row what the project gets without them', () => {
     expect(quickChoices(false)).toBe('Saved on this computer · No GitHub · Just you');
     expect(quickChoices(true)).toBe('Saved in this browser · No GitHub · Just you');
+    // Signed in, the web app keeps the project and its chats in the account, as the sign-in page says.
+    expect(quickChoices(true, true)).toBe('Saved in your account · No GitHub · Just you');
+    expect(quickChoices(false, true)).toBe('Saved on this computer · No GitHub · Just you');
     // The row describes the safe defaults: if they change, so must its words.
     expect(SAFE_DEFAULTS).toEqual({ storage: 'local', repo: 'none', team: 'none', invite: false });
   });
@@ -189,7 +194,7 @@ describe('the one-step dialog', () => {
     const src = readFileSync(new URL('./NewProject.jsx', import.meta.url), 'utf8');
     const quickForm = src.slice(src.indexOf('if (quick) {'), src.indexOf('return <form className="new-project-wizard" onSubmit'));
     expect(quickForm).toMatch(/<button type="button" className="quick-options" onClick=\{openAdvanced\}/);
-    expect(quickForm).toContain('<strong>Advanced options</strong><small>{quickChoices(web)}</small>');
+    expect(quickForm).toContain("<strong>Advanced options</strong><small>{quickChoices(web, teamsStatus === 'signed_in')}</small>");
     expect(quickForm).not.toContain('provider-text-link');
     const footer = quickForm.slice(quickForm.indexOf('<div className="dialog-footer">'));
     expect(footer.match(/<button /g)).toHaveLength(2);

@@ -150,7 +150,7 @@ export function NewProjectWizard({ mode = 'new', project = null, web = false, co
       </div>
       <button type="button" className="quick-options" onClick={openAdvanced} title="Change where the files are saved, connect GitHub or add teammates. You can also do it later from the project’s ⋯ menu.">
         <span className="quick-options-icon"><Icon name="settings" size={16}/></span>
-        <span className="quick-options-text"><strong>Advanced options</strong><small>{quickChoices(web)}</small></span>
+        <span className="quick-options-text"><strong>Advanced options</strong><small>{quickChoices(web, teamsStatus === 'signed_in')}</small></span>
         <Icon name="chevron" size={15} className="quick-options-chevron"/>
       </button>
       <div className="dialog-footer">
