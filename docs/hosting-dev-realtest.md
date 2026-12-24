@@ -97,3 +97,19 @@ Allt som rör databasen görs av Claude (Dev, syntetiska data); allt på maskine
 - Att Kevin och Philip ser samma appnod och kan öppna filvyn: kräver deras konton. Medlemsåtkomst är bara provad i lokal PostgreSQL.
 - Från ett annat nätverk, utifrån, med en webbläsare: inget av det har gjorts.
 - Notering: byggloggen visar paketspegelns interna adress (`http://172.19.0.1:3139/npm/…`, docker-bryggans gateway). Det är ingen hemlighet och loggen syns bara för projektets medlemmar, men den säger mer om maskinen än en person behöver.
+
+### Appens egen synk med två datorer, och två slags appar (2026-12-23, 14:30–14:50 UTC)
+
+**Verifierat mot riktiga Dev och den riktiga workern.** Metod: appens egna klasser (`WorkspaceSync`, `ManagedWorkspaceClient` och `SupabaseApi`) mot Dev som den syntetiska byggaren, med två synkmappar som "två datorer", följt av en deploy genom appens `Hosting`-klient. Ett engångsprov som inte är incheckat. Det är **inte** ett riktigt appfönster.
+
+| Vad | Resultat |
+|---|---|
+| **Två datorer synkar** | Den första hämtade projektets filer (arbetsrumsversion 6), ersatte dem med en ny app (3 filer in, 2 ut: version 11) och skickade. Den andra hämtade dem, med identiskt innehåll. |
+| **Samtidig ändring** | Båda ändrade samma fil innan någon synkat. Den förstas ändring gick först (version 12). Den andras synk gav `both_changed` och behöll dess egen version: ingenting skrevs över. |
+| **Statisk sida** (test A) | *"Version 7 is running. Files from workspace version 12 (3 files, 1 KB, checked)."* Körs som `files` (ingen container). |
+| **React med Vite** | `npm install` av 62 paket på 55 s genom paketspegeln, `vite build` på 6,6 s: *"Version 8 is running. Files from workspace version 18 (4 files, 1 KB, checked)."* |
+| **Tillbaka till proben** | Proben skickades in igen (version 23) och version 9 körs. |
+
+- **Iakttagelse (kosmetisk):** efter en deploy utan container (en statisk sida eller en Vite-app) visar körloggen fortfarande den förra versionens rader, för loggraden tas inte bort när en version utan container startar. Det ska stå att ingen körlogg finns.
+- **Inte verifierat:** att sidorna faktiskt svarar med rätt innehåll (kräver maskinen), WebSocket genom gatewayen för dessa appar, och allt i ett riktigt Electron-fönster.
+- **Gränsen på ett projekt åt gången** (`ORQ_HOSTING_MAX_PROJECTS=1` i Dev:s exempelinställningar): ett nytt projekt nekas med *"Only 1 projects can run at once. Stop one first."* så länge ett annat kör.
