@@ -1245,31 +1245,38 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .vis-table th,.vis-table td{padding:3px 10px;border-bottom:1px solid var(--shell-line);text-align:right}
 .vis-table th:first-child,.vis-table td:first-child{text-align:left}
 
-/* The animation behind a new, empty chat (ui/ChatAura.jsx): violet and indigo ribbons drifting slowly. Behind
-   everything, never clickable, gone softly once the chat starts. */
+/* The conductor above a new, empty chat's greeting (ui/ConductorFigure.jsx, conductor.mjs), in the theme's colours.
+   It sets the --cd-* variables only while it moves, never for people who ask for less motion; without them the figure
+   stands as drawn. The arms turn at the shoulders and the notes on the stand fill from the left. */
 .chat-panel{isolation:isolate}
-.chat-aura{position:absolute;inset:0;z-index:-1;overflow:hidden;pointer-events:none;opacity:1;transition:opacity 1.1s ease;animation:chat-aura-in 1.6s ease backwards}
-.chat-aura.is-leaving{opacity:0}
-@keyframes chat-aura-in{from{opacity:0}to{opacity:1}}
-.chat-aura-waves{position:absolute;left:0;right:0;top:var(--aura-top,18%);height:var(--aura-h,min(38%,340px));width:100%;-webkit-mask-image:linear-gradient(90deg,transparent 2%,#000 26%,#000 74%,transparent 98%),linear-gradient(180deg,transparent,#000 30%,#000 70%,transparent);-webkit-mask-composite:source-in;mask-image:linear-gradient(90deg,transparent 2%,#000 26%,#000 74%,transparent 98%),linear-gradient(180deg,transparent,#000 30%,#000 70%,transparent);mask-composite:intersect}
-.chat-aura-ribbon{will-change:transform}
-.chat-aura-ribbon-a{opacity:light-dark(.22,.34);animation:chat-aura-drift 46s linear infinite}
-.chat-aura-ribbon-b{opacity:light-dark(.38,.40);animation:chat-aura-drift 64s linear infinite reverse}
-.chat-aura-ribbon-c{opacity:light-dark(.22,.30);animation:chat-aura-drift 82s linear infinite}
-@keyframes chat-aura-drift{from{transform:translateX(0)}to{transform:translateX(-1200px)}}
-.chat-aura-glow{position:absolute;border-radius:50%;filter:blur(60px);will-change:transform,opacity}
-.chat-aura-glow-violet{width:46%;height:var(--aura-h,38%);left:14%;top:calc(var(--aura-top,18%) - 24px);background:radial-gradient(circle,light-dark(rgba(124,92,255,.16),rgba(124,92,255,.22)),transparent 70%);animation:chat-aura-breathe 14s ease-in-out infinite}
-.chat-aura-glow-indigo{width:40%;height:var(--aura-h,38%);right:12%;top:calc(var(--aura-top,18%) - 8px);background:radial-gradient(circle,light-dark(rgba(91,75,216,.12),rgba(91,75,216,.18)),transparent 70%);animation:chat-aura-breathe 18s ease-in-out infinite reverse}
-@keyframes chat-aura-breathe{0%,100%{transform:translate(0,0) scale(1);opacity:.75}50%{transform:translate(4%,-3%) scale(1.08);opacity:1}}
-@media (prefers-reduced-motion:reduce){.chat-aura,.chat-aura-ribbon,.chat-aura-glow{animation:none}.chat-aura{transition:opacity .2s linear}}
-/* The conductor (conductor.mjs): the mark beside a new chat's greeting moves its arms with the mouse, and the ribbons
-   lean and swell with it. ChatAura sets these variables only while the chat is empty, never for reduced motion, and
-   removes them after; without them everything stands as drawn. The arms turn at the shoulder, under the ring. */
-.hello-mark svg :is(.am-head,.am-left,.am-right){transform-box:view-box}
-.hello-mark svg .am-head{transform:translateX(calc(var(--cd-head,0) * 4px))}
-.hello-mark svg .am-right{transform-origin:50% 44%;transform:rotate(calc(var(--cd-baton,0) * -1deg))}
-.hello-mark svg .am-left{transform-origin:50% 44%;transform:rotate(calc(var(--cd-left,0) * 1deg))}
-.chat-aura-waves{translate:0 calc(var(--cd-lean,0) * 1px);scale:1 var(--cd-swell,1)}
+.conductor-figure{display:block;width:220px;height:auto;margin:0 auto 8px;overflow:visible;pointer-events:none;--cf-fill:var(--shell-card);--cf-edge:light-dark(#d2d2d2,#4f4f4f);--cf-ink:light-dark(#3b3b3b,#e3e3e3);--cf-accent:var(--orq-accent)}
+.view-split .conductor-figure{width:180px}
+@media (max-height:700px){.conductor-figure{width:156px;margin-bottom:4px}}
+@media (max-height:560px){.conductor-figure{display:none}}
+.conductor-figure :is(.cf-torso,.cf-head rect,.cf-desk){fill:var(--cf-fill);stroke:var(--cf-edge);stroke-width:1.5}
+.conductor-figure .cf-line{fill:none;stroke:var(--cf-edge);stroke-width:1.5;stroke-linecap:round}
+.conductor-figure .cf-arm path{fill:none;stroke:var(--cf-ink);stroke-width:3.4;stroke-linecap:round}
+.conductor-figure .cf-arm .cf-baton{stroke-width:1.8}
+.conductor-figure .cf-arm circle{fill:var(--cf-ink)}
+.conductor-figure :is(.cf-tip,.cf-tie){fill:var(--cf-accent)}
+.conductor-figure .cf-eyes circle{fill:var(--shell-text)}
+.conductor-figure :is(.cf-notes,.cf-notes-on){fill:none;stroke:var(--cf-accent);stroke-width:1.8;stroke-linecap:round}
+.conductor-figure .cf-notes{opacity:.38}
+.conductor-figure :is(.cf-head,.cf-eyes,.cf-arm,.cf-notes-on){transform-box:view-box}
+.conductor-figure .cf-head{transform:translate(calc(var(--cd-head-x,0) * 1px),calc(var(--cd-head-y,0) * 1px))}
+.conductor-figure .cf-eyes{transform:translate(calc(var(--cd-eye-x,0) * 1px),calc(var(--cd-eye-y,0) * 1px))}
+.conductor-figure .cf-arm-right{transform-origin:169.2px 124.6px;transform:rotate(calc(var(--cd-baton,0) * 1deg))}
+.conductor-figure .cf-arm-left{transform-origin:110.8px 124.6px;transform:rotate(calc(var(--cd-left,0) * -1deg))}
+.conductor-figure .cf-notes-1{transform-origin:123px 0;transform:scaleX(clamp(0,calc(var(--cd-score,0) * 2),1))}
+.conductor-figure .cf-notes-2{transform-origin:120.5px 0;transform:scaleX(clamp(0,calc(var(--cd-score,0) * 2 - 1),1))}
+/* Breathing and blinking, only for people who have not asked for less motion. */
+@media (prefers-reduced-motion:no-preference){
+  .conductor-figure .cf-body{animation:cf-breathe 4.2s ease-in-out infinite}
+  .conductor-figure .cf-eyes circle{transform-box:fill-box;transform-origin:center;animation:cf-blink 5.6s ease-in-out infinite}
+  .conductor-figure .cf-notes-on{transition:transform .25s ease}
+}
+@keyframes cf-breathe{0%,100%{translate:0 0}50%{translate:0 -1.2px}}
+@keyframes cf-blink{0%,93%,100%{scale:1 1}96%{scale:1 .12}}
 
 .form-fields .orchestration-toggle {
   display: flex;

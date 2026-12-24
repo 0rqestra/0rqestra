@@ -139,7 +139,6 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .welcome-hello{padding:0 24px 22px;max-width:760px;margin:0 auto;text-align:center}
 .welcome-hello h2{display:flex;align-items:center;justify-content:center;gap:14px;margin:0;font-family:var(--look-sans);font-weight:650;font-size:36px;letter-spacing:-.02em;color:var(--shell-text);line-height:1.2}
 .view-split .welcome-hello h2{font-size:30px}
-.hello-mark{display:inline-flex;flex-shrink:0}
 .welcome.welcome-hello p{margin:12px 0 0;color:var(--shell-muted);font-size:14.5px}
 .welcome-hello .welcome-tree-link{display:inline-flex;align-items:center;gap:3px;color:var(--shell-text);text-decoration:underline;text-underline-offset:3px;font-size:14.5px}
 /* The start mode (onboarding.mjs): ideas above the message box for someone who has not sent a message yet */
