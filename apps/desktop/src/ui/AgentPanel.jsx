@@ -5,6 +5,7 @@ import { Working } from './Activity.jsx';
 import { CapabilitiesTab } from './Capabilities.jsx';
 import { agentWork, elapsed, textParts } from './live-chat.mjs';
 import { Markdown } from './Markdown.jsx';
+import { sendsOnEnter } from './shortcuts.mjs';
 
 const STATE_LABEL = { working: 'Working', reviewing: 'Reviewing', planning: 'Planning', queued: 'Waiting for its turn', completed: 'Done', blocked: 'Blocked', interrupted: 'Stopped', idle: 'Idle' };
 const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -37,7 +38,7 @@ function AskAgent({ node, canAsk, busy, onAsk }) {
   const [text, setText] = useState('');
   const send = () => { if (text.trim() && canAsk && !busy && onAsk(text)) setText(''); };
   return <form className="agent-ask" onSubmit={(e) => { e.preventDefault(); send(); }}>
-    <textarea rows={2} maxLength={4000} aria-label={`Ask ${node.name} directly`} disabled={!canAsk} placeholder={canAsk ? `Ask ${node.name}…` : 'Choose an AI for this agent first.'} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
+    <textarea rows={2} maxLength={4000} aria-label={`Ask ${node.name} directly`} disabled={!canAsk} placeholder={canAsk ? `Ask ${node.name}…` : 'Choose an AI for this agent first.'} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (sendsOnEnter(e)) { e.preventDefault(); send(); } }} />
     <div className="agent-ask-foot"><small>{busy ? 'The team is working.' : ''}</small><button type="submit" className="shell-button primary" disabled={!canAsk || busy || !text.trim()}>Send</button></div>
   </form>;
 }

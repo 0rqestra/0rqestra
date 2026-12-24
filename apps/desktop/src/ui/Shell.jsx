@@ -355,7 +355,8 @@ export function HelpDialog({ onClose, web = false, customer = false }) {
             {/* Plans start by themselves unless the project turns it off (App.jsx: project.autoStart !== false). */}
             <li>When the Manager proposes a plan in a project, the team starts on it at once, and its progress shows in the chat. To press <strong>Start</strong> yourself, turn off <strong>Start automatically</strong> on the plan.</li>
           </ul>
-          <h3>Keyboard</h3>
+          {/* A touch screen without a mouse has no keys to press, so the section is hidden there (shell.css). */}
+          <h3 className="help-keys-title">Keyboard</h3>
           <dl className="help-keys">
             <dt><kbd>Enter</kbd></dt><dd>Send a message</dd>
             <dt><kbd>Shift</kbd> + <kbd>Enter</kbd></dt><dd>New line</dd>

@@ -10,6 +10,7 @@ import { AreasSection } from './Areas.jsx';
 import { LiveAgentBadge, useLiveWork } from './LiveWork.jsx';
 import { WorkRing, WorkIcon, WorkTrail, useLinger } from './WorkPulse.jsx';
 import { memberRows } from './bridge-panel.mjs';
+import { sendsOnEnter } from './shortcuts.mjs';
 import { activeLinks, agentIsWorking, linkId } from './work-pulse.mjs';
 import { NODE_H, NODE_W, STATUS_TEXT, ago, bridgeSummary, displayName, memberLabel, memberStatus, personBoxes, repoName, teamCanvasLayout, bridgeCoordination } from './teams-ui.mjs';
 
@@ -217,7 +218,7 @@ function TeamChat({ chat, view, onSend, onSort }) {
     {chat?.problem && <p className="team-muted" role="status">{chat.problem}</p>}
     {error && <div className="setup-error" role="alert"><span>{error}</span></div>}
     <form className="team-chat-form" onSubmit={(e) => { e.preventDefault(); void send(); }}>
-      <textarea rows={2} maxLength={4000} aria-label="Message to the team" placeholder="Message the team…" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }}/>
+      <textarea rows={2} maxLength={4000} aria-label="Message to the team" placeholder="Message the team…" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (sendsOnEnter(e)) { e.preventDefault(); void send(); } }}/>
       <div className="team-chat-actions">
         {onSort && messages.length > 0 && <button type="button" className="button" onClick={onSort}>Ask my Manager to sort this</button>}
         <button type="submit" className="button primary-button" disabled={busy || !text.trim()}>{busy ? 'Sending…' : 'Send'}</button>
