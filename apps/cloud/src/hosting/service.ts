@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { supabaseHeaders, type SupabaseAuth } from "../queue";
-import { HostingController, HostingError, type HostStatus } from "./controller";
+import { HostingController, HostingError, type HostStatus, type Usage } from "./controller";
 import type { AccessDecision } from "./gateway";
 import { detectHosting } from "./detect";
 import { PROJECT_ID, secretNameOk, type HostLimits } from "./host-box";
@@ -209,6 +209,8 @@ const limitsOf = (raw: unknown): Partial<HostLimits> => {
 export class HostingService {
   private readonly keys = new Map<string, { owner: string; project: string }>();
   private readonly reported = new Map<string, string>();
+  // What each running project takes, looked at no more often than every half minute (each look is a write to the database when it moved).
+  private readonly used = new Map<string, { at: number; usage: Usage | null }>();
   // What of each project's logs was last saved, and when, so a log is saved when it changed and a running application's no more often than every ten seconds.
   // Which workspace version each deployed version of a project was built from (the newest few), so the app can say whether the running version
   // is built from the files the members see now. Kept in the saved state, because it is what a restarted worker must still be able to say.
@@ -308,7 +310,7 @@ export class HostingService {
         await now.done.catch(() => undefined);
         await controller.purge(key);
       }
-      for (const m of [this.keys, this.reported, this.built, this.logged]) m.delete(key);
+      for (const m of [this.keys, this.reported, this.built, this.logged, this.used]) m.delete(key);
       this.save();
     } catch (e) {
       error = e instanceof HostingError ? e.message : "Something went wrong on the hosting worker.";
@@ -369,6 +371,7 @@ export class HostingService {
         state: s.asleep ? "running" : s.state, ...(s.asleep ? { asleep: true } : {}), version: s.current?.version ?? null, versions: s.versions, lastError: s.lastError, log: s.buildLog.slice(-100), kind: s.current?.kind ?? null,
         // The workspace version the running version was built from (null: it was not built from a shared workspace, or this is not known).
         workspaceVersion: s.current ? this.built.get(s.project)?.get(s.current.version) ?? null : null,
+        ...(this.used.get(s.project)?.usage ? { usage: this.used.get(s.project)!.usage } : {}),
       },
       url: live ? this.o.urlOf(s.project) : null,
     };
@@ -384,7 +387,11 @@ export class HostingService {
   private async report(key: string, force = false): Promise<void> {
     const who = this.keys.get(key);
     if (!who) return;
-    const { status, url } = this.view(this.o.controller.status(key));
+    const now = this.o.controller.status(key);
+    const seen = this.used.get(key);
+    if (now.state !== "running") this.used.delete(key);
+    else if (!seen || force || Date.now() - seen.at >= 30_000) this.used.set(key, { at: Date.now(), usage: await this.o.controller.usage(key).catch(() => null) });
+    const { status, url } = this.view(now);
     const text = JSON.stringify([status, url]);
     if (!force && this.reported.get(key) === text) return;
     this.reported.set(key, text);

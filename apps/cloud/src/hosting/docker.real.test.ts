@@ -186,6 +186,10 @@ describe.skipIf(!enabled)("the Hosting Controller against real Docker", () => {
     expect(await napper.wake("nap_1")).toBe(true);
     console.log(`woke in ${Date.now() - began} ms`);
     const live = napper.status("nap_1").current!;
+    const usage = await napper.usage("nap_1");
+    console.log(`usage ${JSON.stringify(usage)}`);
+    expect(usage!.memoryMb).toBeGreaterThan(0);
+    expect(usage!.cpuPercent).toBeGreaterThanOrEqual(0);
     expect((await get(live.address!, live.port, "/")).status).toBeLessThan(500);
     await napper.purge("nap_1");
   }, 120_000);

@@ -114,6 +114,15 @@ export function sourceNote(status, live) {
   return notes;
 }
 
+// What the running app takes of the server, against its limits. A figure the worker could not read is left out.
+export function usageLine(status) {
+  const u = status?.state === 'running' && !status.asleep ? status.usage : null;
+  if (!u) return null;
+  const of = (used, limit, unit) => (Number.isFinite(used) && Number.isFinite(limit) ? `${used} of ${limit} ${unit}` : null);
+  const parts = [Number.isFinite(u.cpuPercent) ? `CPU ${u.cpuPercent}%` : null, of(u.memoryMb, u.memoryLimitMb, 'MB') && `Memory ${of(u.memoryMb, u.memoryLimitMb, 'MB')}`, of(u.diskMb, u.diskLimitMb, 'MB') && `Disk ${of(u.diskMb, u.diskLimitMb, 'MB')}`];
+  return parts.filter(Boolean).join(' · ') || null;
+}
+
 // The address to show and copy, only while it works and only when it is a https address we recognise.
 export function hostAddress(status, url) {
   const live = HOST_STATES.includes(status?.state) && (status.state === 'running' || (status.state === 'updating' && status.version != null));

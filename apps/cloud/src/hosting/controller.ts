@@ -41,6 +41,24 @@ export interface Live {
   since: number;
 }
 
+// What a running project takes right now, against what it may take. A figure that could not be read is left out, never shown as zero.
+export interface Usage {
+  cpuPercent?: number;
+  memoryMb?: number;
+  memoryLimitMb: number;
+  diskMb: number;
+  diskLimitMb: number;
+}
+
+// One line of `docker stats --format "{{.CPUPerc}};{{.MemUsage}}"`, as "0.07%;12.3MiB / 512MiB".
+export function parseStats(line: string): { cpuPercent?: number; memoryMb?: number } {
+  const [cpu = "", memory = ""] = line.trim().split(";");
+  const c = /^([0-9]+(?:\.[0-9]+)?)%$/.exec(cpu);
+  const m = /^([0-9]+(?:\.[0-9]+)?)\s*(B|KiB|MiB|GiB)\s*\//.exec(memory);
+  const unit = { B: 1 / 1024 / 1024, KiB: 1 / 1024, MiB: 1, GiB: 1024 };
+  return { ...(c ? { cpuPercent: Math.round(Number(c[1])) } : {}), ...(m ? { memoryMb: Math.round(Number(m[1]) * unit[m[2] as keyof typeof unit]) } : {}) };
+}
+
 export interface HostStatus {
   project: string;
   state: HostState;
@@ -244,6 +262,17 @@ export class HostingController {
       this.waking.set(project, under);
     }
     return under;
+  }
+
+  // The project's use of the machine now; null when it has no container running.
+  async usage(project: string): Promise<Usage | null> {
+    const e = this.entries.get(project);
+    const c = e?.current;
+    const v = c?.kind === "container" ? e!.versions.find((x) => x.version === c.version) : undefined;
+    if (!e || !c || !v || e.state !== "running") return null;
+    const r = await this.o.docker.run(["stats", "--no-stream", "--format", "{{.CPUPerc}};{{.MemUsage}}", containerName(project, c.version)]);
+    const limit = v.limits.diskMb * 1024 * 1024;
+    return { ...(r.code === 0 ? parseStats(r.stdout) : {}), memoryLimitMb: v.limits.memoryMb, diskMb: Math.ceil((fs.existsSync(v.dir) ? folderBytes(v.dir, limit * 2) : 0) / 1024 / 1024), diskLimitMb: v.limits.diskMb };
   }
 
   // Starts the last version that ran, after a stop.

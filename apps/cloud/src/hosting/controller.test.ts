@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Docker } from "../docker";
-import { HostingController, HostingError, type HostEvent } from "./controller";
+import { HostingController, parseStats, HostingError, type HostEvent } from "./controller";
 import { detectHosting } from "./detect";
 
 // The controller against a scripted docker: it checks the calls and the states, not the isolation (host-box.test.ts and the
@@ -352,6 +352,22 @@ describe("the Hosting Controller", () => {
     await after.stop("padel");
     expect(await after.wake("padel")).toBe(false);
     expect(await after.wake("never")).toBe(false);
+  });
+
+  it("says what a running project takes, and leaves out what it cannot read", async () => {
+    expect(parseStats("0.60%;12.3MiB / 512MiB\n")).toEqual({ cpuPercent: 1, memoryMb: 12 });
+    expect(parseStats("134.00%;1.5GiB / 2GiB")).toEqual({ cpuPercent: 134, memoryMb: 1536 });
+    expect(parseStats("--;-- / --")).toEqual({});
+    const c = make();
+    await c.deploy("padel", project("padel", { "package.json": "{}", "server.js": "x" }), nodePlan);
+    const real = docker.run;
+    docker.run = (args, o) => (args[0] === "stats" ? res(1) : real(args, o));
+    const unread = await c.usage("padel");
+    expect(unread).toMatchObject({ diskMb: 1 });
+    expect(unread).not.toHaveProperty("cpuPercent");
+    await c.stop("padel");
+    expect(await c.usage("padel")).toBeNull();
+    expect(await c.usage("never")).toBeNull();
   });
 
   it("removes hosting containers it does not know, and only those", async () => {

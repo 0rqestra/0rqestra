@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { HOST_ACCESS_LABEL, HOST_BUSY, buildLogPanel, hostAddress, hostControls, hostLine, requestProblem, runtimeLogPanel, shareChoices, sourceNote } from './hosting-ui.mjs';
+import { HOST_ACCESS_LABEL, HOST_BUSY, buildLogPanel, hostAddress, hostControls, hostLine, requestProblem, runtimeLogPanel, shareChoices, sourceNote, usageLine } from './hosting-ui.mjs';
 import { askConfirm } from './Confirm.jsx';
 import { friendGroups } from './teams-ui.mjs';
 
@@ -181,6 +181,7 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
       <span className={`status-dot ${view?.state === 'running' ? 'status-dot-live' : ''}`} />
       <strong>{view ? hostLine(view) : 'Hosting…'}</strong>
       {(shared && view ? sourceNote(view, files) : []).map((n, i) => <span key={i} className={`hosting-note hosting-source hosting-source-${n.level}`} role={n.level === 'warn' ? 'status' : undefined}>{n.text}</span>)}
+      {where === 'remote' && usageLine(view) && <span className="hosting-note">{usageLine(view)}</span>}
       {waiting && <span className="hosting-note">{view.pending.status === 'queued' ? 'Waiting for the hosting worker' : `${view.pending.action} in progress`}</span>}
       {address && where === 'remote' && <code title={address}>{address.replace(/^https:\/\//, '').replace(/\/$/, '')}</code>}
       <span className="hosting-spacer" />

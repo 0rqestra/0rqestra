@@ -35,6 +35,7 @@ export interface HostingView {
   project: string;
   state: string;
   asleep?: boolean;
+  usage?: Record<string, number>;
   version: number | null;
   versions: number[];
   lastError: string | null;
@@ -101,6 +102,13 @@ export interface HostingOptions {
   random?: (n: number) => Buffer;
 }
 
+// The worker's figures for a running project: only the known ones, and only real numbers.
+function usageOf(u: Record<string, unknown>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const k of ["cpuPercent", "memoryMb", "memoryLimitMb", "diskMb", "diskLimitMb"]) if (typeof u[k] === "number" && Number.isFinite(u[k]) && (u[k] as number) >= 0) out[k] = u[k] as number;
+  return out;
+}
+
 export class Hosting {
   constructor(private readonly backend: HostingBackend, private readonly o: HostingOptions) {}
 
@@ -153,6 +161,7 @@ export class Hosting {
       log: (Array.isArray(s.log) ? s.log : []).slice(-100).map((l) => text(l, 400).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "")),
       // Paused for being idle: opening it starts it.
       ...(s.asleep === true ? { asleep: true } : {}),
+      ...(s.usage && typeof s.usage === "object" ? { usage: usageOf(obj(s.usage)) } : {}),
       url: !this.o.show && typeof row?.url === "string" && ADDRESS.test(row.url) ? row.url : null,
       inApp: Boolean(this.o.show),
       access: a === "private" || a === "shared" || a === "public" ? a : null,
