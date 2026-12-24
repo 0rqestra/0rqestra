@@ -1171,6 +1171,16 @@ export function placeProducts(products, messages, graph, positions = {}) {
   return placed;
 }
 
+// The first page of a new build opens by itself: a clickable preview as soon as one exists, which then fills in live
+// while the team works (the 60-second goal). before: the products stamp the window held before this read
+// (`id:updatedAt|…`); undefined on the project's first read, whose products were there already. Only a plain web page
+// opens this way: it shows straight from its files, while an app needs the sandbox started first.
+export function productToOpen(before, products) {
+  if (typeof before !== 'string' || !Array.isArray(products)) return null;
+  const known = new Set(before.split('|').filter(Boolean).map((s) => s.slice(0, s.lastIndexOf(':'))));
+  return products.find((p) => p && p.kind === 'web' && p.entry && !known.has(p.id))?.id ?? null;
+}
+
 // The preview address of a product: its own host, its entry page, and a version so it reloads after changes.
 export function previewUrl(host, product, version = 0) {
   if (!host || !product) return null;
