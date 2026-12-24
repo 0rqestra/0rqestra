@@ -354,6 +354,8 @@ export function TeamRunCard({ run, nameOf, onStop, onPause, onGithubApprove, onO
           {/* The customer app: the Orqestra AI credits ran out during the run. Plan and usage shows what is left and when it fills up. */}
           {!running && onUsage && creditsStopped(run) && <button type="button" className="shell-button" onClick={onUsage}>Plan and usage</button>}
           {run.status === 'failed' && onReplan && !handled && <button type="button" className="shell-button" onClick={onReplan}>Ask the Manager to fix it</button>}
+          {/* After Stop: the Manager plans what is left, on top of the files the team already wrote. */}
+          {run.status === 'stopped' && onReplan && !handled && !run.undone && <button type="button" className="shell-button" title="Ask the Manager to plan what is left" onClick={onReplan}>Continue</button>}
           {onUndo && !running && !run.undone ? <button type="button" className="shell-button" title="Put the files back as they were before this run" onClick={onUndo}>Undo</button> : null}
           {onReview && !running && changes?.pending > 0 ? <button type="button" className="shell-button" onClick={onReview}>Review changes</button> : null}
           {onPreview ? <button type="button" className="shell-button" onClick={onPreview}>Open preview</button> : null}

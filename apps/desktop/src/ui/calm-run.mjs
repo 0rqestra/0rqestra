@@ -78,7 +78,8 @@ export function runEndMessage(run) {
   const total = tasks.length;
   const mark = run.autoReplan;
   if (run.status === 'stopped') {
-    return { tone: 'stopped', text: [`Stopped. ${done.length + unverified.length} of ${total} parts were finished before the stop.`, done.length + unverified.length ? 'Files already written stay in the project folder.' : ''].filter(Boolean).join(' ') };
+    // A part can have written its files and still wait for its review when the person stops: those files stay too.
+    return { tone: 'stopped', text: [`Stopped. ${done.length + unverified.length} of ${total} parts were finished before the stop.`, done.length + unverified.length || runFiles(run).length ? 'Files already written stay in the project folder.' : ''].filter(Boolean).join(' ') };
   }
   // The project's tests, as the app ran them: said plainly, and a failing test is never "done".
   const tests = run.tests && !run.tests.running ? run.tests : null;

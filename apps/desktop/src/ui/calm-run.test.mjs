@@ -99,6 +99,16 @@ describe('runEndMessage', () => {
   });
   it('reports a stop with what was finished', () => {
     expect(runEndMessage(run('stopped', [task('a', 'done'), task('b', 'stopped')])).text).toBe('Stopped. 1 of 2 parts were finished before the stop. Files already written stay in the project folder.');
+    // Written but still waiting for its review when the person stopped: the files stay all the same.
+    expect(runEndMessage(run('stopped', [task('a', 'reviewing', { files: [{ path: 'padel/index.html' }] }), task('b', 'stopped')])).text).toBe('Stopped. 0 of 2 parts were finished before the stop. Files already written stay in the project folder.');
+    expect(runEndMessage(run('stopped', [task('a', 'stopped'), task('b', 'stopped')])).text).toBe('Stopped. 0 of 2 parts were finished before the stop.');
+    // The run card offers Continue after a stop (the Manager plans what is left), not after Undo or once it was used.
+    // Like the automatic re-plan, the click sends one quiet line (autoStep), not the long instruction as the person's
+    // own message, and marks the run so the button goes away.
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain("autoReplan:'sent'}}:x),[],{team:true,codexOnly:m.run.codexOnly,requirements:outstandingRequirements(m.run),auto:'replan'});}");
+    expect(app).not.toContain('sendLive(replanMessage(m.run),');
+    expect(readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8')).toContain("{run.status === 'stopped' && onReplan && !handled && !run.undone && <button type=\"button\" className=\"shell-button\" title=\"Ask the Manager to plan what is left\" onClick={onReplan}>Continue</button>}");
   });
 });
 
