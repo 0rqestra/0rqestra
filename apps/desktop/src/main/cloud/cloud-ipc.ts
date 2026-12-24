@@ -4,7 +4,7 @@ import { ipcMain, type IpcMainInvokeEvent } from "electron";
 import { CloudRuns, type CloudBackend } from "./cloud-runs";
 
 export function registerCloudIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, backend: CloudBackend, opts: { web: boolean }): CloudRuns {
-  const runs = new CloudRuns(backend);
+  const runs = new CloudRuns(backend, opts.web);
   const guard = (event: IpcMainInvokeEvent) => {
     if (!isTrusted(event)) throw new Error("Rejected IPC from an untrusted sender.");
   };
