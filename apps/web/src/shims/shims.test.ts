@@ -151,6 +151,16 @@ describe("zlib in the web app", () => {
     expect(() => inflateRawSync()).toThrow(/not available in the web app/);
   });
 
+  it("computes CRC-32 like Node's zlib.crc32", async () => {
+    const nodeZlib = await import("node:zlib");
+    const { crc32 } = await import("./zlib");
+    for (const text of ["", "hello", "Rent is due on the first day. åäö ".repeat(50)]) {
+      expect(crc32(text)).toBe(nodeZlib.crc32(text));
+      expect(crc32(new TextEncoder().encode(text))).toBe(nodeZlib.crc32(Buffer.from(text)));
+    }
+    expect(crc32("world", crc32("hello "))).toBe(nodeZlib.crc32("hello world"));
+  });
+
   it("reads little-endian numbers like Node's Buffer", async () => {
     const { Buffer: WebBuffer } = await import("./buffer");
     const bytes = [0x50, 0x4b, 0x03, 0x04, 0xff, 0xee, 0xdd, 0xcc];
@@ -160,6 +170,11 @@ describe("zlib in the web app", () => {
     expect(web.readUInt32LE(2)).toBe(node.readUInt32LE(2));
     expect(WebBuffer.from(bytes).readUInt32LE(0)).toBe(0x04034b50);
     expect(() => web.readUInt32LE(4)).toThrow(RangeError);
+    const written = WebBuffer.alloc(8);
+    const expected = Buffer.alloc(8);
+    expect(written.writeUInt16LE(0x0800, 1)).toBe(expected.writeUInt16LE(0x0800, 1));
+    expect(written.writeUInt32LE(0xedb88320, 3)).toBe(expected.writeUInt32LE(0xedb88320, 3));
+    expect([...written]).toEqual([...expected]);
   });
 });
 

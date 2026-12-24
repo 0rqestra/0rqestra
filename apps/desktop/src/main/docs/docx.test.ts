@@ -1,5 +1,5 @@
 import zlib from "node:zlib";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { markdownToDocumentXml, markdownToDocx, officeText, zip } from "./docx";
 
 // Reads a ZIP back (central directory → each file), to check what Word will open.
@@ -41,6 +41,29 @@ describe("Word documents from Markdown", () => {
     expect(xml).toContain('<w:pStyle w:val="Quote"/>');
     expect(xml).toContain('<w:br w:type="page"/>');
     expect(xml).toContain("kod &lt;x&gt;");
+  });
+});
+
+describe("Word documents in the web app", () => {
+  it("stores the files when zlib cannot deflate, and Word's reader reads them the same", () => {
+    const spy = vi.spyOn(zlib, "deflateRawSync").mockImplementation(() => { throw new Error("Compression is not available in the web app."); });
+    try {
+      const docx = markdownToDocx("# Mall\n\nHej **värld**.\n", "Mall");
+      const end = docx.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+      const count = docx.readUInt16LE(end + 10);
+      let p = docx.readUInt32LE(end + 16);
+      for (let i = 0; i < count; i += 1) {
+        const local = docx.readUInt32LE(p + 42);
+        expect(docx.readUInt16LE(p + 10)).toBe(0);
+        expect(docx.readUInt16LE(local + 8)).toBe(0);
+        // Stored: the packed and unpacked sizes are the same.
+        expect(docx.readUInt32LE(p + 20)).toBe(docx.readUInt32LE(p + 24));
+        p += 46 + docx.readUInt16LE(p + 28);
+      }
+      expect(officeText(docx, "mall.docx")).toContain("Hej värld.");
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

@@ -1,6 +1,6 @@
 // zlib in the web app. Compressing and the synchronous calls stay desktop only (desktop-only.ts). inflateRaw, the
 // asynchronous one, uses the browser's own DecompressionStream, so "Import chat" can unpack the zip of a data export
-// from Claude or ChatGPT here too.
+// from Claude or ChatGPT here too, and crc32 lets the app write a Word document (a zip of stored files).
 import { Buffer } from "./buffer";
 import desktopOnly from "./desktop-only";
 
@@ -32,4 +32,18 @@ async function unpack(data: Uint8Array, max: number): Promise<Buffer> {
   return Buffer.concat(parts, total);
 }
 
-export default { ...desktopOnly, inflateRaw };
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+
+// CRC-32 as Node's zlib.crc32 (the zip of a Word document needs it).
+export function crc32(data: Uint8Array | string, value = 0): number {
+  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
+  let c = (value ^ 0xffffffff) >>> 0;
+  for (let i = 0; i < bytes.length; i += 1) c = CRC_TABLE[(c ^ bytes[i]!) & 0xff]! ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+export default { ...desktopOnly, inflateRaw, crc32 };

@@ -99,6 +99,16 @@ export function registerDocsIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
     throw new Error("Nothing to open.");
   };
 
+  // The web app cannot open a file on the computer or show it in a folder: it gets the file itself, and the browser
+  // downloads it. A Word document or the Markdown.
+  ipcMain.handle("docs:file", (event, raw: unknown, rawFormat: unknown) => {
+    if (!isTrusted(event)) throw new Error("Rejected IPC from an untrusted sender.");
+    if (rawFormat !== "word" && rawFormat !== "markdown") throw new Error("Unknown format.");
+    const doc = source((raw ?? {}) as Record<string, unknown>);
+    if (rawFormat === "markdown") return { name: fileNameFor(doc.title, "md"), data: Buffer.from(cleanMarkdown(doc.text), "utf8") };
+    return { name: fileNameFor(doc.title, "docx"), data: markdownToDocx(doc.text, doc.title, new Date(), loadImages(doc.text, doc.roots)) };
+  });
+
   ipcMain.handle("docs:open", async (event, raw: unknown, rawFormat: unknown) => {
     if (!isTrusted(event)) throw new Error("Rejected IPC from an untrusted sender.");
     const format = FORMATS.find((f) => f === rawFormat);
