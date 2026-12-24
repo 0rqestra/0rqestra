@@ -53,16 +53,16 @@ export function vendorFor(model, provider) {
 }
 export const familyOf = (model, provider) => BY_VENDOR[vendorFor(model, provider)] || null;
 
-// The customer app (Orqestra) shows ten boxes in two rows of five (Philip, 24 Dec 2026). On top are the five core
-// families that Auto uses. Below them are four that a person can choose to try or compare, and GLM by Z.ai, the open
-// model Orqestra AI runs for free on Cloudflare. The ten always show, dimmed until connected, so the rows keep their
-// shape. OpenRouter's free router, Cohere, Perplexity and Copilot get a box at the end of the lower row only while they
+// The customer app (Orqestra) always shows nine boxes (Philip, 24 Dec 2026). On top are the five core families that
+// Auto uses. Below them are four that a person can choose to try or compare: Mistral, Grok, Llama, and GLM by Z.ai, the
+// open model Orqestra AI runs for free on Cloudflare. They show dimmed until connected, so the rows keep their shape.
+// OpenRouter's free router, Qwen, Cohere, Perplexity and Copilot get a box at the end of the lower row only while they
 // are connected or working. Every box names the real AI and carries its own logo.
 export const CUSTOMER_FAMILIES = [
-  ...['claude', 'openai', 'gemini', 'deepseek', 'kimi', 'mistral', 'grok', 'llama', 'qwen'].map((id) => FAMILIES.find((f) => f.id === id)),
+  ...['claude', 'openai', 'gemini', 'deepseek', 'kimi', 'mistral', 'grok', 'llama'].map((id) => FAMILIES.find((f) => f.id === id)),
   { id: 'glm', name: 'GLM', vendor: 'zai' },
   { id: 'openrouter', name: 'OpenRouter', vendor: 'openrouter', optional: true },
-  ...['cohere', 'perplexity', 'copilot'].map((id) => ({ ...FAMILIES.find((f) => f.id === id), optional: true })),
+  ...['qwen', 'cohere', 'perplexity', 'copilot'].map((id) => ({ ...FAMILIES.find((f) => f.id === id), optional: true })),
 ];
 // How many boxes the customer app's top row holds: the core five.
 export const CORE_ROW = 5;
