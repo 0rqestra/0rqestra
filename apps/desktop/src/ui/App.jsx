@@ -1122,6 +1122,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
       // The customer app offers no Codex (providers/customer.ts), so it has no "Codex only" and shows a shorter route.
       ...(flavor.commercial?{customer:true}:{onCodexOnly:on=>patchMessage(project.id,msg.id,m=>({...m,codexOnly:on}))}),
       plannedBy:[msg.planning?.plannerName || 'Manager', msg.planning?.tool || msg.providerName || msg.provider].filter(Boolean).join(' · '),
+      refused:msg.startRefused||null,
       preview:{projectId:project.id,runId:planRunId(msg.id),plan:shaped.plan,codexOnly,modelsOff:modelsOffFor(project.id),mode:aiSettings.teamSize||"auto",
         agents:teamAgents(shaped.graph,chatProviders),panelTools:readyProviders(tools).map(s=>s.provider)}
     };
@@ -1134,12 +1135,13 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
     const source=project.messages.find(m=>m.id===assistantId);
     const chain=startChain(chainFor(project.messages,assistantId),planRunId(assistantId),source);
     const messageId=id();
-    patchProject({messages:project.messages.map(m=>m.id===assistantId?{...m,planStarted:messageId}:m)});
+    patchProject({messages:project.messages.map(m=>m.id===assistantId?{...m,planStarted:messageId,startRefused:undefined}:m)});
     api.start({projectId,goal:cloudGoal(plan),budgetMicros:cloudBudget(CHAIN_MICROS,chain.spentMicros)}).then(runId=>{
       setProjects(ps=>ps.map(p=>p.id!==projectId?p:{...p,messages:[...p.messages,{id:messageId,kind:'cloud',cloud:{runId,startedAt:Date.now()}}]}));
     }).catch(error=>{
-      setToast(`${String(error?.message||error).replace(/^Error invoking remote method '[^']+': (Error: )?/,'')} (Nothing was started.)`);
-      setProjects(ps=>ps.map(p=>p.id!==projectId?p:{...p,messages:p.messages.map(m=>m.id===assistantId?{...m,planStarted:undefined}:m)}));
+      // The reason stays on the plan card (a toast was gone in seconds and left only a Start that failed again).
+      const said=String(error?.message||error).replace(/^Error invoking remote method '[^']+': (Error: )?/,'').slice(0,400);
+      setProjects(ps=>ps.map(p=>p.id!==projectId?p:{...p,messages:p.messages.map(m=>m.id===assistantId?{...m,planStarted:undefined,startRefused:said}:m)}));
     });
   }
   // opts.queue: the part of the plan that waits for a teammate (kept on the plan message, started later with queued).
