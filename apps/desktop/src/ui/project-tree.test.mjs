@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { CUSTOMER_FAMILIES, familiesFor, familyFor, FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, sameData, sameForTree, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, modelList, peopleFor, projectTree, thumbSource, spread, treeLayout, treeLights, relayout, between, WRAP, heldThinking, THINK_HOLD_MS, LIVE_PLAN_TITLE, NARROW_TREE, narrowFamilies } from './project-tree.mjs';
+import { CUSTOMER_FAMILIES, familiesFor, familyFor, FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, sameData, sameForTree, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, modelList, peopleFor, projectTree, thumbSource, spread, treeLayout, treeLights, relayout, between, WRAP, heldThinking, THINK_HOLD_MS, LIVE_PLAN_TITLE, NARROW_TREE, narrowFamilies, pinchCamera } from './project-tree.mjs';
 
 const tools = [{ provider: 'conn_orqestraai', name: 'Orqestra AI', models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-haiku-5-5' }, { id: 'gpt-6.2-sol' }] }];
 const catalog = [
@@ -839,5 +839,40 @@ describe('a narrow tree (a phone)', () => {
     const railY = below.y - BOX.fam.h / 2 - NARROW_TREE.GAP;
     expect(rail.d).toContain(`H ${below.x - 8} Q ${below.x} ${railY} ${below.x} ${railY + 8}`);
     expect(railY - exit.gap).toBeGreaterThanOrEqual(10);
+  });
+});
+
+describe('two fingers on the tree', () => {
+  const start = { cam: { x: 10, y: 20, z: 1 }, a: { x: 100, y: 200 }, b: { x: 200, y: 200 } };
+  // The point of the world under the fingers' middle.
+  const world = (cam, m) => ({ x: (m.x - cam.x) / cam.z, y: (m.y - cam.y) / cam.z });
+
+  it('zooms by how far apart the fingers move, around the point between them', () => {
+    const cam = pinchCamera(start, { x: 50, y: 200 }, { x: 250, y: 200 });
+    expect(cam.z).toBeCloseTo(2);
+    const before = world(start.cam, { x: 150, y: 200 });
+    const after = world(cam, { x: 150, y: 200 });
+    expect(after.x).toBeCloseTo(before.x);
+    expect(after.y).toBeCloseTo(before.y);
+    // Fingers that come together zoom out.
+    expect(pinchCamera(start, { x: 125, y: 200 }, { x: 175, y: 200 }).z).toBeCloseTo(0.5);
+  });
+
+  it('moves the tree with the fingers, and keeps the zoom within its limits', () => {
+    const moved = pinchCamera(start, { x: 100, y: 260 }, { x: 200, y: 260 });
+    expect(moved).toEqual({ z: 1, x: 10, y: 80 });
+    expect(pinchCamera(start, { x: 0, y: 0 }, { x: 2000, y: 0 }, 0.25, 2.2).z).toBe(2.2);
+    expect(pinchCamera(start, { x: 150, y: 200 }, { x: 151, y: 200 }, 0.25, 2.2).z).toBe(0.25);
+    // Two fingers at one point never divide by nothing.
+    expect(Number.isFinite(pinchCamera({ ...start, b: start.a }, start.a, start.b).z)).toBe(true);
+  });
+
+  it('turns a drag into a pinch when a second finger comes down, and opens nothing when they lift', () => {
+    const src = readFileSync(new URL('./ProjectTree.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    expect(src).toContain('pinch.current = fingers.current.size === 2 ? { cam: camera, a, b } : null;');
+    expect(src).toContain('setCamera(pinchCamera(pinch.current, a, b, MIN_ZOOM, MAX_ZOOM));');
+    expect(src).toContain("onPointerCancel={(e) => { fingers.current.delete(e.pointerId); pinch.current = null; drag.current = null; }}");
+    // The page itself never zooms or scrolls under the fingers: the tree takes the touch.
+    expect(readFileSync(new URL('./tree.css', import.meta.url), 'utf8')).toMatch(/\.project-tree\{[^}]*touch-action:none/);
   });
 });
