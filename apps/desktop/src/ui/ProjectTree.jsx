@@ -8,7 +8,7 @@ import { Pic } from './Avatars.jsx';
 import { useNow } from './Activity.jsx';
 import { elapsed, previewUrl } from './live-chat.mjs';
 import { useLiveWork } from './LiveWork.jsx';
-import { actionsFor, between, CUSTOMER_FAMILIES, FAMILIES, heldThinking, lightsPending, modelList, MOVE_MS, projectTree, relayout, sameData, sameForTree, treeLayout, treeLights, WORLD } from './project-tree.mjs';
+import { actionsFor, between, CUSTOMER_FAMILIES, FAMILIES, heldThinking, lightsPending, modelList, MOVE_MS, NARROW_TREE, projectTree, relayout, sameData, sameForTree, treeLayout, treeLights, WORLD } from './project-tree.mjs';
 
 const LEAVE_MS = 650;
 
@@ -262,9 +262,11 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
   const keptProducts = useKept(products, sameData);
   const built = useMemo(() => projectTree({ tools: keptTools, catalog, messages: shown, graph, lead, people: keptPeople, products: keptProducts, partners, customer: customer || isCustomerApp(keptTools) }), [keptTools, catalog, shown, graph, lead, keptPeople, keptProducts, partners, customer]);
   const tree = useHeldThinking(built);
-  // Compact families when the panel is narrow; decided by the panel's width only, never by the work shown.
+  // Compact families when the panel is narrow, and the families in pairs around a trunk when it is as narrow as a
+  // phone; decided by the panel's width only, never by the work shown.
   const [compact, setCompact] = useState(false);
-  const target = useMemo(() => treeLayout(built, { compact }), [built, compact]);
+  const [narrow, setNarrow] = useState(false);
+  const target = useMemo(() => treeLayout(built, { compact, narrow }), [built, compact, narrow]);
   // Boxes move to their new places in steps the view draws itself, and every line is drawn from the same positions
   // in each step, so a branch never comes loose from its box while the tree rearranges (relayout, project-tree.mjs).
   const layout = useMoving(target);
@@ -287,12 +289,16 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
     if (!el) return;
     const w = el.clientWidth, h = el.clientHeight;
     if (!w || !h) return;
-    const small = w < 1100;
+    const thin = w < NARROW_TREE.below;
+    const small = w < 1100 && !thin;
     setCompact(small);
+    setNarrow(thin);
     if (moved.current && !force) return;
     moved.current = false;
-    const b = treeLayout(treeRef.current, { compact: small }).bounds;
-    const z = Math.max(MIN_ZOOM, Math.min((w - 16) / b.w, (h - 56) / b.h, 1.15));
+    const b = treeLayout(treeRef.current, { compact: small, narrow: thin }).bounds;
+    // A narrow tree fills the width and grows downwards (drag to see more), so its text stays readable instead of the
+    // whole tree shrinking to fit the height.
+    const z = Math.max(MIN_ZOOM, Math.min((w - 16) / b.w, thin ? 1.15 : (h - 56) / b.h, 1.15));
     setCamera({ z, x: w / 2 - (b.x + b.w / 2) * z, y: 12 - b.y * z });
   }, []);
   useLayoutEffect(() => {
@@ -332,17 +338,23 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
     if (e.target instanceof Element && e.target.closest('.pt-details')) stage.current?.querySelector('.pt-world [aria-pressed="true"], .pt-world [aria-expanded="true"]')?.focus({ preventScroll: true });
     setPicked(null);
   };
+  // A drag pans the tree, also one that starts on a box (on a phone the boxes fill most of the panel). The box keeps
+  // the pointer until it moves, so a tap still opens it, and a drag that ends on a box opens nothing (dragged).
   const drag = useRef(null);
+  const dragged = useRef(false);
   const down = (e) => {
-    if (e.button !== 0 || e.target.closest('button, .pt-details')) return;
-    drag.current = { x: e.clientX, y: e.clientY, cx: camera.x, cy: camera.y, moved: false };
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    if (e.button !== 0 || e.target.closest('.pt-details')) return;
+    dragged.current = false;
+    const onBox = Boolean(e.target.closest('button'));
+    drag.current = { x: e.clientX, y: e.clientY, cx: camera.x, cy: camera.y, moved: false, onBox };
+    if (!onBox) e.currentTarget.setPointerCapture?.(e.pointerId);
   };
   const move = (e) => {
     const d = drag.current;
     if (!d) return;
     const dx = e.clientX - d.x, dy = e.clientY - d.y;
-    if (!d.moved && Math.hypot(dx, dy) < 3) return;
+    if (!d.moved && Math.hypot(dx, dy) < (d.onBox ? 6 : 3)) return;
+    if (!d.moved && d.onBox) e.currentTarget.setPointerCapture?.(e.pointerId);
     d.moved = true;
     moved.current = true;
     setCamera((c) => ({ ...c, x: d.cx + dx, y: d.cy + dy }));
@@ -350,8 +362,11 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
   const up = () => {
     const d = drag.current;
     drag.current = null;
-    if (d && !d.moved) setPicked(null);
+    if (d?.moved) dragged.current = true;
+    else if (d && !d.onBox) setPicked(null);
   };
+  // The click that ends a drag over a box opens nothing.
+  const tapped = () => { if (!dragged.current) return true; dragged.current = false; return false; };
   const zoomButton = (factor) => { const el = stage.current; if (el) zoomAt(factor, el.clientWidth / 2, el.clientHeight / 2); };
 
   // Every box, in drawing order.
@@ -415,13 +430,13 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
     const off = item.kind === 'fam' && !d.connected;
     return (
       <div key={item.id} className="pt-node" style={{ left: at.x, top: at.y }} data-id={item.id}>
-        <button type="button" className={cls} aria-pressed={picked === item.id} title={[name, typeof line === 'string' ? line : d.line].filter(Boolean).join(' · ')} tabIndex={gone ? -1 : 0} onClick={(e) => { e.stopPropagation(); setPicked(picked === item.id ? null : item.id); if (item.kind === 'prod' && picked !== item.id && onOpenProduct) onOpenProduct(d.productId); }} aria-disabled={off || undefined}>
+        <button type="button" className={cls} aria-pressed={picked === item.id} title={[name, typeof line === 'string' ? line : d.line].filter(Boolean).join(' · ')} tabIndex={gone ? -1 : 0} onClick={(e) => { e.stopPropagation(); if (!tapped()) return; setPicked(picked === item.id ? null : item.id); if (item.kind === 'prod' && picked !== item.id && onOpenProduct) onOpenProduct(d.productId); }} aria-disabled={off || undefined}>
           {icon}
           <span className="pt-text"><span className="pt-name">{name}</span>{line && <span className="pt-line">{line}</span>}</span>
           {extra}
         </button>
         {item.kind === 'fam' && d.earlier > 0 && !gone && (
-          <button type="button" className="pt-hist" aria-expanded={picked === item.id} title={`Show the ${d.earlier} finished jobs`} onClick={(e) => { e.stopPropagation(); setPicked(picked === item.id ? null : item.id); }}>
+          <button type="button" className={`pt-hist${layout.narrow && Math.abs(at.x - WORLD.mid) > 1 ? (at.x < WORLD.mid ? ' is-left' : ' is-right') : ''}`} aria-expanded={picked === item.id} title={`Show the ${d.earlier} finished jobs`} onClick={(e) => { e.stopPropagation(); if (!tapped()) return; setPicked(picked === item.id ? null : item.id); }}>
             {`${d.earlier} earlier`}
           </button>
         )}
@@ -430,7 +445,7 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
   };
 
   return (
-    <div className={`project-tree ${compact ? 'is-compact' : ''} ${drag.current?.moved ? 'is-dragging' : ''}`} ref={stage} onKeyDown={escape} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; }}>
+    <div className={`project-tree ${compact ? 'is-compact' : ''} ${narrow ? 'is-narrow' : ''} ${drag.current?.moved ? 'is-dragging' : ''}`} ref={stage} onKeyDown={escape} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; }}>
       <div className="pt-world" style={{ width: WORLD.width, transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.z})` }}>
         <svg className="pt-edges" width={WORLD.width} height="2000" aria-hidden="true">
           {layout.edges.map((e) => <path key={e.id} className={`pt-edge ${e.kind}`} d={e.d} pathLength="100"/>)}
@@ -443,7 +458,7 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
         <button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => zoomButton(1 / 1.2)}>−</button>
         <span aria-live="off">{Math.round(camera.z * 100)}%</span>
         <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => zoomButton(1.2)}>+</button>
-        <button type="button" className="pt-fit" title="Fit the whole tree in the panel" onClick={() => fit(true)}>Fit</button>
+        <button type="button" className="pt-fit" title={narrow ? 'Fit the tree to the width of the panel' : 'Fit the whole tree in the panel'} onClick={() => fit(true)}>Fit</button>
       </div>
       {chosen && (
         <div className="pt-details" role="dialog" aria-label={`${chosen.data.name || 'Orqestra'}: details`} onClick={(e) => e.stopPropagation()}>
