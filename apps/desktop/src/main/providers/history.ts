@@ -2,7 +2,7 @@ import { TOOL_DISPLAY, type ChatTurn, type ManagerSkills, type TeamMember } from
 import { MATH_FORMAT } from "./math-format";
 import { inlineVisualRequest, visualFormat, type VisualKind } from "../visual-format";
 import { isSpecialistWork } from "../manager-role";
-import { compactHistory, DETAIL_OPEN, managerFolderView, planningTeamExtras, type Coordination } from "../manager-context";
+import { compactHistory, DETAIL_OPEN, managerFolderView, planningTeamExtras, TASK_EFFORT_RULE, type Coordination } from "../manager-context";
 
 // Phase 1 keeps the conversation in 0rqestra and sends recent turns with each message, instead of
 // relying on each tool's own session store. That works the same for every provider, survives a
@@ -217,6 +217,7 @@ export function teamSection(team: TeamMember[]): string {
     lines.push(`Models you can choose per task: ${[...offered].map(([tool, models]) => `${TOOL_NAME[tool] ?? tool}: ${models.join(", ")}`).join("; ")}.`);
     lines.push("Set a task's \"model\" to one its agent's tool offers: the strongest for hard reasoning, architecture or design, a lighter, faster one for simple or repetitive work. Without it the agent uses its own model.");
   }
+  if (working.some((m) => m.levels)) lines.push(TASK_EFFORT_RULE);
   // Skills (Capabilities): names and one-line descriptions only. The full instructions load for a
   // task only when its handoff names the skill, and only for an agent that has it.
   const skilled = working.filter((m) => m.skills?.length);

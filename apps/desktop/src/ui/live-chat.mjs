@@ -534,6 +534,8 @@ export function parsePlan(raw) {
       ...(text(t?.agent, 48) ? { agent: text(t.agent, 48) } : {}),
       ...(text(t?.why, 160) ? { why: text(t.why, 160) } : {}),
       ...(typeof t?.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(t.model) ? { model: t.model } : {}),
+      // The reasoning level the Manager chose for the task; checked again in the main process (main/team/plan.ts).
+      ...(typeof t?.effort === 'string' && /^[A-Za-z][A-Za-z _-]{0,23}$/.test(t.effort) ? { effort: t.effort } : {}),
       ...(t?.panel === true ? { panel: true } : {}),
       // Phase 3: what the task needs and which reviews it must pass; checked again in the main process.
       ...(Array.isArray(t?.requires) ? { requires: t.requires.filter((c) => CAPABILITIES.includes(c)).slice(0, 4) } : {}),
@@ -556,6 +558,8 @@ const byPriority = (a, b) => (Number(a.priority) || 0) - (Number(b.priority) || 
 // Who is in the team, as the Manager sees it.
 // The models a tool offers (from its status), so the Manager can choose one per task.
 const modelsOf = (tool, statuses) => ((Array.isArray(statuses) ? statuses : []).find((s) => s.provider === tool)?.models || []).map((m) => m.id).filter(Boolean).slice(0, 16);
+// Whether some model of the tool takes a reasoning level, so the Manager may give a task one.
+const levelsOf = (tool, statuses) => ((Array.isArray(statuses) ? statuses : []).find((s) => s.provider === tool)?.models || []).some((m) => Array.isArray(m?.efforts) && m.efforts.length > 0);
 
 // Skills (Capabilities): the agent's permanent key (its installed skills follow it to every
 // project) and the project's skills that are on for it. The main process looks the skills up.
@@ -577,7 +581,7 @@ export function teamMembers(graph, statuses = [], busy = new Set()) {
     const spec = { ...specialistFields(n), priority: Number(n.priority) || 0, ...(busy.has(n.id) ? { busy: true } : {}) };
     if (!isRealAgent(n)) return { name: String(n.name).slice(0, 48), role: n.role, ready: false, ...spec };
     const models = modelsOf(n.agent.tool, statuses);
-    return { name: String(n.name).slice(0, 48), role: n.role, ready: true, tool: n.agent.tool, ...(n.agent.model ? { model: n.agent.model } : {}), ...(models.length ? { models } : {}), ...skillRefs(n, graph), ...spec };
+    return { name: String(n.name).slice(0, 48), role: n.role, ready: true, tool: n.agent.tool, ...(n.agent.model ? { model: n.agent.model } : {}), ...(models.length ? { models } : {}), ...(models.length && levelsOf(n.agent.tool, statuses) ? { levels: true } : {}), ...skillRefs(n, graph), ...spec };
   });
 }
 

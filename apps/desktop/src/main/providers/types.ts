@@ -105,6 +105,8 @@ export interface TeamMember {
   model?: string | null;
   // The models its tool offers, which the Manager may choose per task.
   models?: string[];
+  // Whether some of those models take a reasoning level, so the Manager may give a task one (plan.ts TaskEffort).
+  levels?: boolean;
   // Skills (Capabilities): the agent's permanent key, the project's skills that are on for it, and
   // what it may use (filled in by the main process from the skill store; short descriptions only).
   agentKey?: string;
