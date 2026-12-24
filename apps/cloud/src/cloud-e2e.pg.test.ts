@@ -193,8 +193,7 @@ let modelCalls = 0;
 let testResult = "";
 const hold = { armed: false, reached: null as null | (() => void), release: null as null | (() => void) };
 const tool = (name: string, args: Record<string, unknown>) => ({ name, args });
-function next(agent: string, step: number, messages: Msg[]): { name: string; args: Record<string, unknown> } {
-  const lastTool = [...messages].reverse().find((m) => m.role === "tool");
+function next(agent: string, messages: Msg[]): { name: string; args: Record<string, unknown> } {
   const script: Record<string, (() => { name: string; args: Record<string, unknown> })[]> = {
     Lead: [
       () => tool("write_file", { path: "package.json", content: JSON.stringify({ name: "sum-app", private: true, scripts: { test: "node --test" } }) }),
@@ -202,10 +201,7 @@ function next(agent: string, step: number, messages: Msg[]): { name: string; arg
       () => tool("delegate", { title: "Page", instructions: "Write web/index.html.", role: "Designer", areas: ["web"], need: "light" }),
       () => tool("wait_for_agents", {}),
       () => tool("run_tests", {}),
-      () => {
-        testResult = String(lastTool?.content ?? "");
-        return tool("run_command", { command: "cat /etc/os-release" });
-      },
+      () => tool("run_command", { command: "cat /etc/os-release" }),
       () => tool("finish", { status: "done", summary: "Built and tested." }),
     ],
     "Builder 1": [
@@ -218,13 +214,25 @@ function next(agent: string, step: number, messages: Msg[]): { name: string; arg
       () => tool("finish", { status: "done", summary: "Page written." }),
     ],
   };
-  // The worker may be killed before the journal says the subtasks' results were read. The resumed run then tells the
-  // lead to collect them, and like a real model it does, before going on with what it was doing.
+  // The worker may be killed between any two saves of the journal. Do what a real model does with what the resumed run
+  // then says: redo a call that was interrupted or never started, and collect subtasks it is told to collect.
   const told = String(messages[messages.length - 1]?.content ?? "");
   if (agent === "Lead" && /These agents of yours go on with their work|collect the remaining subtask results/i.test(told)) return tool("wait_for_agents", {});
-  const waits = messages.flatMap((m) => m.tool_calls ?? []).filter((c) => (c as { function?: { name?: string } }).function?.name === "wait_for_agents").length;
+  // How far the script has got: a step is taken when the call it names ran. A collect it was told to make is extra.
   const steps = script[agent] ?? [];
-  return (steps[step - Math.max(0, waits - 1)] ?? (() => tool("finish", { status: "done", summary: `${agent} done` })))();
+  let done = 0;
+  for (const [i, m] of messages.entries()) {
+    const result = String(messages[i + 1]?.content ?? "");
+    const called = (m.tool_calls?.[0] as { function?: { name?: string } } | undefined)?.function?.name;
+    const step = steps[done]?.();
+    if (m.role !== "assistant" || !step || called !== step.name) continue;
+    // An interrupted delegate may have started its agent all the same: the restart names the agents still at work.
+    const started = called === "delegate" && result.split("go on with their work:")[1]?.includes(`${String(step.args.role)} `);
+    if (!started && /^(Interrupted:|Not run: Orqestra)/.test(result)) continue;
+    if (called === "run_tests") testResult = result;
+    done++;
+  }
+  return (steps[done] ?? (() => tool("finish", { status: "done", summary: `${agent} done` })))();
 }
 const providerFetch: Fetch = async (_url, init) => {
   const body = JSON.parse(String(init.body)) as { messages: Msg[]; stream?: boolean };
@@ -241,7 +249,7 @@ const providerFetch: Fetch = async (_url, init) => {
     });
     return new Response("upstream went away", { status: 502 });
   }
-  const t = next(agent, step, body.messages);
+  const t = next(agent, body.messages);
   const id = `call_${++callNo}`;
   const chunks = [
     { id: "x", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id, type: "function", function: { name: t.name, arguments: JSON.stringify(t.args) } }] } }] },
