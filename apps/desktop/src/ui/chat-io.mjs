@@ -16,7 +16,12 @@ const clean = (text) => String(text ?? '').replace(/\r\n?/g, '\n').split(String.
 // In a browser, which has no save dialog for the app: the chat downloads as a Markdown file. `doc` and `url` are the
 // page's document and URL (passed in, so a test can watch).
 export function downloadText(doc, url, name, text, timer = setTimeout) {
-  const href = url.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+  downloadFile(doc, url, name, text, 'text/markdown;charset=utf-8', timer);
+}
+
+// The browser downloads `data` (text or bytes) as a file called `name`.
+export function downloadFile(doc, url, name, data, type, timer = setTimeout) {
+  const href = url.createObjectURL(new Blob([data], { type }));
   const link = doc.createElement('a');
   link.href = href;
   link.download = name;

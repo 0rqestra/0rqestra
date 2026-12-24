@@ -2,6 +2,13 @@ import { contextBridge, ipcRenderer } from "electron";
 
 // Sandboxed preloads cannot require local modules, so channel names and the flag are repeated here.
 const liveListeners = new Set<(message: unknown) => void>();
+// A report to open or download (main/docs/docs-ipc.ts): a document in the project, or a reply's text.
+const docSource = (source: { projectId: string; document?: string; text?: string; title?: string }) => ({
+  projectId: String(source?.projectId ?? ""),
+  ...(typeof source?.document === "string" ? { document: source.document } : {}),
+  ...(typeof source?.text === "string" ? { text: source.text } : {}),
+  ...(typeof source?.title === "string" ? { title: source.title } : {}),
+});
 let liveHooked = false;
 
 contextBridge.exposeInMainWorld("orqestra", {
@@ -117,12 +124,9 @@ contextBridge.exposeInMainWorld("orqestra", {
   },
   // Documents (main/docs/docs-ipc.ts): open a report in Word, as a PDF, in Google Docs, or save a copy.
   docs: {
-    open: (source: { projectId: string; document?: string; text?: string; title?: string }, format: string) => ipcRenderer.invoke("docs:open", {
-      projectId: String(source?.projectId ?? ""),
-      ...(typeof source?.document === "string" ? { document: source.document } : {}),
-      ...(typeof source?.text === "string" ? { text: source.text } : {}),
-      ...(typeof source?.title === "string" ? { title: source.title } : {}),
-    }, String(format)),
+    open: (source: { projectId: string; document?: string; text?: string; title?: string }, format: string) => ipcRenderer.invoke("docs:open", docSource(source), String(format)),
+    // The file itself ({ name, data }), for the web app to download: "word" or "markdown".
+    file: (source: { projectId: string; document?: string; text?: string; title?: string }, format: string) => ipcRenderer.invoke("docs:file", docSource(source), String(format)),
   },
   // Team runs (main/team/team-ipc.ts): start an approved plan, stop it, open the project's folder.
   team: {

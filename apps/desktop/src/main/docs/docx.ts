@@ -151,7 +151,17 @@ const docRels = (media: DocumentParts["media"]) => `<?xml version="1.0" encoding
 const core = (title: string, now: Date) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${esc(title)}</dc:title><dc:creator>Orqestra</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">${now.toISOString().slice(0, 19)}Z</dcterms:created></cp:coreProperties>`;
 
-// A plain ZIP (deflate), enough for Office: local headers, then the central directory.
+// Deflated where zlib can (the desktop app). The web app's zlib has no synchronous deflate: there the files are stored
+// as they are, which Word opens just the same.
+function pack(data: Buffer): { method: 0 | 8; packed: Buffer } {
+  try {
+    return { method: 8, packed: zlib.deflateRawSync(data) };
+  } catch {
+    return { method: 0, packed: data };
+  }
+}
+
+// A plain ZIP (deflate or stored), enough for Office: local headers, then the central directory.
 export function zip(files: { name: string; data: Buffer }[], now = new Date()): Buffer {
   const dosTime = ((now.getHours() << 11) | (now.getMinutes() << 5) | Math.floor(now.getSeconds() / 2)) & 0xffff;
   const dosDate = (((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate()) & 0xffff;
@@ -160,15 +170,15 @@ export function zip(files: { name: string; data: Buffer }[], now = new Date()): 
   let offset = 0;
   for (const f of files) {
     const name = Buffer.from(f.name, "utf8");
-    const packed = zlib.deflateRawSync(f.data);
+    const { method, packed } = pack(f.data);
     const crc = zlib.crc32(f.data) >>> 0;
     const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0x0800, 6); local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0x0800, 6); local.writeUInt16LE(method, 8);
     local.writeUInt16LE(dosTime, 10); local.writeUInt16LE(dosDate, 12); local.writeUInt32LE(crc, 14);
     local.writeUInt32LE(packed.length, 18); local.writeUInt32LE(f.data.length, 22); local.writeUInt16LE(name.length, 26); local.writeUInt16LE(0, 28);
     locals.push(local, name, packed);
     const c = Buffer.alloc(46);
-    c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(0x0800, 8); c.writeUInt16LE(8, 10);
+    c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(0x0800, 8); c.writeUInt16LE(method, 10);
     c.writeUInt16LE(dosTime, 12); c.writeUInt16LE(dosDate, 14); c.writeUInt32LE(crc, 16); c.writeUInt32LE(packed.length, 20); c.writeUInt32LE(f.data.length, 24);
     c.writeUInt16LE(name.length, 28); c.writeUInt32LE(offset, 42);
     central.push(c, name);
