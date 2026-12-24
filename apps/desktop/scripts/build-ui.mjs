@@ -152,6 +152,7 @@ modules.libraryUI = compile('LibraryPanel.jsx', jsx);
 modules.libraryText = compile('library-ui.mjs', plain);
 modules.paneLayout = compile('pane-layout.mjs', plain);
 modules.heroBand = compile('hero-band.mjs', plain);
+modules.conductor = compile('conductor.mjs', plain);
 modules.menuPlacement = compile('menu-placement.mjs', plain);
 modules.workSteps = compile('work-steps.mjs', plain);
 modules.runReviewUI = compile('RunReview.jsx', jsx);
@@ -188,6 +189,7 @@ modules.hostingText = compile('hosting-ui.mjs', plain);
 modules.hostingBarUI = compile('HostingBar.jsx', jsx);
 
 const aliases = {
+  './conductor.mjs': 'conductor',
   './JoinLink.jsx': 'joinLinkUI', './join-link.mjs': 'joinLinkText',
   '../main/teams/multiplayer/public-member-tree.ts': 'publicMemberTree', '../../team/assignment': 'assignment',
   './ImageGallery.jsx': 'imageGallery', './Confirm.jsx': 'confirmUI', './confirm-ui.mjs': 'confirmText',
