@@ -59,6 +59,8 @@ export interface HostingBackend {
   // Saves one log of a project (hosting_log_put): a build attempt's lines, or the running application's last lines. Absent on a backend that keeps none.
   putLog?(worker: string, owner: string, project: string, kind: "build" | "runtime", attempt: number, ok: boolean | null, lines: string[]): Promise<void>;
   claim(worker: string, leaseSeconds: number): Promise<HostingRequest | null>;
+  // Queues a deploy for each hosted project whose files changed and are still (hosting_auto_deploy); absent on a backend that cannot.
+  autoDeploy?(worker: string): Promise<void>;
   finish(request: string, worker: string, status: "done" | "failed", message: string): Promise<boolean>;
   report(owner: string, project: string, status: Record<string, unknown>, url: string | null): Promise<void>;
 }
@@ -79,6 +81,17 @@ export class SupabaseHostingBackend implements HostingBackend {
   }
   async claim(worker: string, leaseSeconds: number) {
     return parseHostingRequest(await this.rpc("hosting_claim", { p_worker: worker, p_lease_seconds: leaseSeconds }));
+  }
+  // A database that does not have the function yet (its migration not applied) is left alone, and not asked again for ten minutes.
+  private noAutoUntil = 0;
+  async autoDeploy(worker: string): Promise<void> {
+    if (Date.now() < this.noAutoUntil) return;
+    try {
+      await this.rpc("hosting_auto_deploy", { p_worker: worker });
+    } catch (e) {
+      if (!(e instanceof Error) || !/failed \(404\)/.test(e.message)) throw e;
+      this.noAutoUntil = Date.now() + 600_000;
+    }
   }
   // The secret values of a project this worker has served (hosting_secrets_for_project): names and values as strings, anything else dropped.
   async secrets(worker: string, owner: string, project: string): Promise<Record<string, string>> {
@@ -467,6 +480,7 @@ export class HostingService {
         try {
           while (await this.runOnce());
           await this.sync();
+          await this.o.backend.autoDeploy?.(this.o.worker);
           this.save();
         } catch (e) {
           this.o.onError?.("loop", e);

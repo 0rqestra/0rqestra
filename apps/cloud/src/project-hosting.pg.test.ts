@@ -140,6 +140,7 @@ describe.skipIf(!enabled)("who may open a hosted project, in PostgreSQL", () => 
     // The logs and the secrets hang on the hosted projects too, and come off first.
     // The two of 2026-12-23 change what these made, so they come off before everything else and go on last.
     // The testers of 20261224100000 hang on the hosted projects and on the owner guard: off first, on last.
+    await db.psql(sql("supabase/deploy/rollback-20261224120000_hosting_auto_deploy.sql"));
     await db.psql(sql("supabase/deploy/rollback-20261224100000_hosting_testers.sql"));
     await db.psql(sql("supabase/deploy/rollback-20261223110000_project_deletion.sql"));
     await db.psql(sql("supabase/deploy/rollback-20261223100000_project_leave_and_transfer.sql"));
@@ -170,6 +171,7 @@ describe.skipIf(!enabled)("who may open a hosted project, in PostgreSQL", () => 
     await db.psql(sql("supabase/migrations/20261223130000_hosting_secrets_volatile.sql"));
     await db.psql(sql("supabase/migrations/20261223140000_hosting_secrets_list_volatile.sql"));
     await db.psql(sql("supabase/migrations/20261224100000_hosting_testers.sql"));
+    await db.psql(sql("supabase/migrations/20261224120000_hosting_auto_deploy.sql"));
     await asUser(A, "select public.hosting_set_access('padel', 'private')");
     expect(await check(A)).toMatchObject({ allow: true, reason: "owner" });
   });
