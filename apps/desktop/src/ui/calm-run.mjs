@@ -196,3 +196,9 @@ export function runChecklist(run, nameOf = () => null) {
   return { rows: rows.slice(0, CHECKLIST_MAX), more: Math.max(0, rows.length - CHECKLIST_MAX), done: rows.filter((r) => r.state === 'done').length, total: rows.length };
 }
 
+// A plan whose start was refused (the cloud is off, a daily limit): the reason, kept on the plan card until the next
+// start, ending with what happens to the plan. Null when nothing was refused.
+export function refusedNote(refused) {
+  const said = String(refused || '').replace(/\s+/g, ' ').trim().replace(/\s*\(Nothing was started\.\)$/, '');
+  return said ? `${said}${/[.!?]$/.test(said) ? '' : '.'} The plan is kept.` : null;
+}
