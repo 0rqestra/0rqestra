@@ -4,6 +4,8 @@
 // The end message never trusts a model's claim: a requirement is finished only when its task is done; a task that
 // finished without review or test is said to be unverified; what is open is named, with the reason the app saw.
 
+import { liveModel } from './reply-facts.mjs';
+
 const listOf = (items, max = 4) => {
   const names = items.slice(0, max).map((t) => `“${String(t).slice(0, 80)}”`);
   const more = items.length - names.length;
@@ -133,7 +135,10 @@ export function runChecklist(run, nameOf = () => null) {
   const rows = tasks.map((t) => {
     const state = CHECK_STATE[t.status] || 'waiting';
     const who = state === 'active' ? named(t.agentId) || t.plannedAgentName || null : null;
-    return { id: String(t.id), title: String(t.title || t.id), state, who, note: checkNote(t) };
+    // The model and level of the attempt going on now (the latest unfinished output of this part).
+    const now = state === 'active' ? (run.outputs || []).filter((o) => o && o.taskId === t.id && !o.done).sort((a, b) => (b.at || 0) - (a.at || 0))[0] : null;
+    const model = liveModel(now)?.text || null;
+    return { id: String(t.id), title: String(t.title || t.id), state, who, ...(model ? { model } : {}), note: checkNote(t) };
   });
   return { rows: rows.slice(0, CHECKLIST_MAX), more: Math.max(0, rows.length - CHECKLIST_MAX), done: rows.filter((r) => r.state === 'done').length, total: rows.length };
 }

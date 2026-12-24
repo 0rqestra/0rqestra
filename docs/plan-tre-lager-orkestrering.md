@@ -144,6 +144,10 @@ mergas utan Philips ok.
    - Eskalering till en toppmodell efter ett misslyckat omförsök, eller när personen väljer Deep eller Max.
    - Eskaleringen syns i trädet.
 10. **Trädet:** trafikpolisens rutt syns, och varje deluppgift visar roll, modell och nivå när den skickas.
+    - Byggt: medan en agent arbetar visar dess ruta i trädet modellen och nivån för just det försöket, från körningens
+      händelser. De kan skilja sig från agentens inställningar, till exempel när ett omförsök körs en nivå högre.
+      Planens checklista i körningskortet visar samma sak för deluppgiften som pågår.
+    - Rutten syns för snabba ändringar ("Quick fix" på svaret, från steg 5). Kvar: rutten för övriga meddelanden.
 
 ## Förslag: benchmarkens del 2, huvudorkestratorn med riktiga modeller
 

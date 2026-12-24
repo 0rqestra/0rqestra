@@ -33,6 +33,25 @@ describe('runChecklist', () => {
     expect(rows.map((r) => [r.state, r.note])).toEqual([['done', 'not reviewed'], ['failed', 'did not pass'], ['blocked', 'blocked'], ['waiting', 'agent busy']]);
   });
 
+  it('names the model and level of the attempt going on now, from its latest unfinished output', () => {
+    const run = { tasks: [task('a', 'working', { agentId: 'b2', attempt: 2 }), task('b', 'reviewing', { agentId: 'r1' }), task('c', 'done', { agentId: 'b1' }), task('d', 'working', { agentId: 'b1' })],
+      outputs: [
+        { taskId: 'a', agentId: 'b2', kind: 'work', attempt: 1, model: 'claude-opus-5-5', effort: 'medium', done: true, at: 1 },
+        { taskId: 'a', agentId: 'b2', kind: 'work', attempt: 2, model: 'claude-opus-5-5', effort: 'high', done: false, at: 5 },
+        { taskId: 'b', agentId: 'r1', kind: 'review', attempt: 1, model: 'gpt-6.1-terra', effort: 'low', done: false, at: 4 },
+        { taskId: 'c', agentId: 'b1', kind: 'work', attempt: 1, model: 'gpt-6.2-sol', effort: 'medium', done: false, at: 3 },
+        { taskId: 'd', agentId: 'b1', kind: 'work', attempt: 1, model: null, effort: null, done: false, at: 6 }] };
+    const rows = runChecklist(run, nameOf).rows;
+    expect(rows.map((r) => [r.who, r.model, r.note])).toEqual([
+      ['Effektbyggare', 'Claude Opus 5.5 · High', 'fixing'],
+      ['Speltestare', 'GPT-6.1 Terra · Low', 'in review'],
+      [null, undefined, ''],
+      ['Spelmotorbyggare', undefined, 'working'],
+    ]);
+    const card = fs.readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8');
+    expect(card).toContain("[r.who, r.model, r.note].filter(Boolean).join(' · ')");
+  });
+
   it('leaves out a name the window does not know, and falls back to the name the run started with', () => {
     const rows = runChecklist({ tasks: [task('a', 'working', { agentId: 'gone' }), task('b', 'working', { agentId: 'gone', plannedAgentName: 'Designer' })] }, nameOf).rows;
     expect(rows.map((r) => r.who)).toEqual([null, 'Designer']);
