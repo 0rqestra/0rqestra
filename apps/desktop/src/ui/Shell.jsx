@@ -321,10 +321,12 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
             </>}
             {tab === 'about' && <>
               <h3>About</h3>
-              <div className="about-head"><img src="logo.png" alt="" width="48" height="48"/><div><strong>{appInfo?.flavorName || 'Orqestra Dev'}</strong><small>{version ? `Version ${version}` : 'Interface preview'}</small></div></div>
+              {/* The web app has no version of its own to show (its build id, gh-<commit>, means nothing to a customer): each
+                  page load is the newest. Its Releases are the desktop app's downloads, which the web app does not offer. */}
+              <div className="about-head"><img src="logo.png" alt="" width="48" height="48"/><div><strong>{appInfo?.flavorName || 'Orqestra Dev'}</strong><small>{isWebApp(appInfo) ? 'The newest version each time the page loads' : version ? `Version ${version}` : 'Interface preview'}</small></div></div>
               <div className="settings-row"><span><strong>Platform</strong><small>{platformLabel(appInfo)}</small></span></div>
               {/* A link you can click, not an address to copy by hand. */}
-              <div className="settings-row"><span><strong>Releases</strong><small>What is new in each version, and every download.</small></span><a className="shell-button" href={RELEASES_URL} onClick={(e) => { e.preventDefault(); window.orqestra?.chat?.openLink?.(RELEASES_URL); }}>Release notes</a></div>
+              {!isWebApp(appInfo) && <div className="settings-row"><span><strong>Releases</strong><small>What is new in each version, and every download.</small></span><a className="shell-button" href={RELEASES_URL} onClick={(e) => { e.preventDefault(); window.orqestra?.chat?.openLink?.(RELEASES_URL); }}>Release notes</a></div>}
             </>}
           </section>
         </div>
