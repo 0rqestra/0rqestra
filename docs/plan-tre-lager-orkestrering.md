@@ -98,11 +98,14 @@ Del 2 bygger på `benchmarks/orqestra-vs-claude-code`, med samma graderare, rät
 - **Armar:** ett nytt val, `--planner <verktyg>:<modell>:<nivå>`, låser huvudorkestratorns modell och nivå. Byggarna är
   desamma i alla armar, så det enda som skiljer är orkestratorn.
   - Dagens Auto.
-  - GPT-6.2 Astra på Medium och på High, i Codex.
+  - GPT-6.3 Astra på Medium och på High, i Codex.
   - Claude Opus 5.5 på Medium och på High, i Claude Code.
   - Claude Fable 5.2 på High och på Extra High, som referens.
-- **GPT-6.3 Astra** finns inte i appens modellkatalog (`model-profiles.ts`). Där finns GPT-6.2 Astra. Armen tar
-  modell-id:t som parameter, så 6.3 kan läggas till när den finns.
+- **GPT-6.3 Astra** är OpenAI:s flaggskepp enligt modellsidan, läst 24 december. Den kostar 8 / 0,40 / 40 USD per
+  miljon token och har nivåerna low, medium, high, xhigh och max. GPT-6.2 Astra finns inte längre på sidan.
+  - Appens katalog (`model-profiles.ts`, gatewayns prislista) har bara 6.2 Astra. Den behöver en egen PR innan
+    Orqestra AI kan använda 6.3.
+  - I benchmarken körs Astra genom Codex, och armen tar modell-id:t som parameter.
 - **Uppgifter:**
   - *Trivial:* ett litet startprojekt där en sak i en fil ska ändras. Graderaren kontrollerar ändringen och att inget
     annat har gått sönder.
@@ -114,7 +117,8 @@ Del 2 bygger på `benchmarks/orqestra-vs-claude-code`, med samma graderare, rät
   - Pass@1 är andelen körningar där alla dolda tester går igenom utan omplanering. Omförsök räknas som omförsök plus
     omplaneringar.
   - Kostnaden räknas som token gånger listpris från gatewayns prislista. Priserna är i USD per miljon token (input /
-    cachad / output): Opus 5.5 4 / 0,20 / 20, Fable 5.2 8 / 0,20 / 40 och GPT-6.2 Astra 8 / 0,40 / 40.
+    cachad / output): Opus 5.5 4 / 0,20 / 20, Fable 5.2 8 / 0,20 / 40 och GPT-6.3 Astra 8 / 0,40 / 40.
+    Astras pris kommer från OpenAI:s modellsida, eftersom gatewayn ännu inte listar 6.3.
   - Benchmarken körs på prenumerationer och vägrar API-nycklar. Kostnaden är alltså vad körningen *skulle* ha kostat
     via API:t, inte något som dras.
 - **Omfång:** en första runda är en körning per arm och kategori, alltså 7 × 3 = 21 körningar. Taket är 45 minuter och
@@ -130,5 +134,5 @@ Del 2 bygger på `benchmarks/orqestra-vs-claude-code`, med samma graderare, rät
 ## Beslut som behövs från Philip
 
 1. Ja eller nej till att köra del 2 på prenumerationerna (21 körningar i första rundan).
-2. GPT-6.2 Astra i stället för 6.3 tills 6.3 finns i katalogen.
+2. Att GPT-6.3 Astra läggs in i appens katalog i en egen PR, avstängd tills du slår på den.
 3. Att `quick_fix` alltid hoppar över AI-granskaren, som beställningen säger, och bara får kontrollen i kod.
