@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { accountSummary, platformLabel, settingsTabs, shownTab, storageNote } from './settings-ui.mjs';
+import { accountSummary, browserNotificationNote, platformLabel, replyNoticesOn, settingsTabs, shownTab, storageNote } from './settings-ui.mjs';
 import { MOTION_LABEL } from './work-pulse.mjs';
 
 const web = { platform: 'web', electronVersion: 'web', web: true };
@@ -70,5 +70,29 @@ describe('settings rows', () => {
     expect(shell).toContain('<div className="settings-row"><span><strong>Presence</strong>');
     expect(shell).toContain("'Automatic: friends see you online while you use Orqestra.'");
     expect(shell).not.toContain('<h4>Presence</h4>');
+  });
+});
+
+describe('notifications in the web app', () => {
+  it('says when the browser blocks them or has none', () => {
+    expect(browserNotificationNote('granted')).toBeNull();
+    expect(browserNotificationNote('default')).toBeNull();
+    expect(browserNotificationNote('denied')).toBe("Your browser blocks notifications from Orqestra. Allow them in the browser's site settings, then turn this on.");
+    expect(browserNotificationNote(null)).toBe('This browser cannot show notifications.');
+  });
+  it('shows the switch on in the browser only when the browser allows them too', () => {
+    expect(replyNoticesOn(true, false, null)).toBe(true);
+    expect(replyNoticesOn(true, true, 'granted')).toBe(true);
+    // On by default, but never asked: the browser shows nothing, so the switch says off and a click asks.
+    expect(replyNoticesOn(true, true, 'default')).toBe(false);
+    expect(replyNoticesOn(true, true, 'denied')).toBe(false);
+    expect(replyNoticesOn(false, true, 'granted')).toBe(false);
+  });
+  it('asks the browser when the switch is turned on, during the click, and leaves it off when refused', () => {
+    const shell = readFileSync(new URL('./Shell.jsx', import.meta.url), 'utf8');
+    expect(shell).toContain("{tab === 'notifications' && <NotificationSettings web={isWebApp(appInfo)}/>}");
+    expect(shell).toContain("const allowed = !value || !browser || browser.permission === 'granted' || (browser.permission === 'default' && await ask() === 'granted');");
+    expect(shell).toContain('try { await browser.requestPermission(); }');
+    expect(shell).toContain('checked={on}');
   });
 });
