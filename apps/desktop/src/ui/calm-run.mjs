@@ -18,6 +18,15 @@ const REASON_HELP = {
   user_input: 'An agent needs an answer from you (above). Answer it and the work continues.',
 };
 
+// An instruction the app sent to the Manager by itself (automatic recovery: another round, or a decision the team
+// needs). The person did not write it, so the chat shows one quiet line for it instead of their own bubble, with the
+// full text behind it. The run card above already names what is left, so the line stays short.
+export function autoStep(m) {
+  if (!m || m.kind !== 'user' || !m.auto) return null;
+  if (m.auto === 'decision') return { icon: 'chat', text: 'Asked the Manager to decide how to go on' };
+  return { icon: 'retry', text: 'Sent what is left to the Manager for another round' };
+}
+
 // The message the chat shows when the run has ended. recovery: what automatic recovery decided (autoRecovery in
 // live-chat.mjs, or the mark it left on the run: 'sent' / 'decision' when it planned another round, { stopped } when
 // it would not).

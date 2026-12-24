@@ -1682,3 +1682,13 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 ::highlight(md-fresh-3){color:rgb(from currentColor r g b / 79%)}
 ::highlight(md-fresh-4){color:rgb(from currentColor r g b / 90%)}
 ::highlight(md-fresh-5){color:rgb(from currentColor r g b / 97%)}
+/* An instruction the app sent to the Manager by itself (automatic recovery): one quiet line, the full text behind it. */
+.auto-step{margin:6px 0 18px;font-size:13px;line-height:1.5;color:var(--shell-muted)}
+.auto-step>summary{display:inline-flex;align-items:center;gap:8px;max-width:100%;padding:5px 10px 5px 8px;border-radius:999px;list-style:none;cursor:pointer;user-select:none;transition:background-color .15s,color .15s}
+.auto-step>summary::-webkit-details-marker{display:none}
+.auto-step>summary:hover{background:var(--shell-hover);color:var(--shell-text)}
+.auto-step>summary:focus-visible{outline:2px solid light-dark(#7c3aed99,#a78bfa99);outline-offset:2px}
+.auto-step>summary>svg{flex:none}
+.auto-step-chevron{opacity:.7;transition:transform .15s}
+.auto-step[open] .auto-step-chevron{transform:rotate(90deg)}
+.auto-step-text{margin:6px 0 0 18px;padding:8px 0 8px 14px;border-left:2px solid var(--shell-line);max-height:280px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px;line-height:1.55}
