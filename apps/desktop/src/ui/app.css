@@ -50,4 +50,4 @@
 @keyframes orq-pane-fade{from{opacity:0}}
 /* A phone zooms the page in when the person taps a field whose text is under 16 px (Safari on an iPhone), and the page
    stays zoomed after they type. Fields use 16 px on a phone, whatever their own rule says. */
-@media (max-width:640px){:is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),textarea,select){font-size:16px}}
+@media (max-width:640px),(hover:none) and (pointer:coarse){:is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),textarea,select){font-size:16px}}

@@ -1274,7 +1274,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   function openProduct(productId){setPreviewId(productId);setView('split');}
   function closePreview(){setPreviewId(null);}
   const splitFits=!narrow&&(!panelsWidth||fitsSplit(panelsWidth));
-  const shown=shownView(view,{hasTree:true,containerWidth:panelsWidth||Infinity,narrow});
+  const shown=shownView(view,{hasTree:true,containerWidth:panelsWidth||Infinity,narrow,chatFirst:general||touchOnly()});
   autoPreviewSlot.current=shown==='split'&&!previewId&&!general?project.id:null;
   // Chats has the Orchestra too (Circle and Row, from what really happened); the classic tree is for building a project's team.
   const panelShown=panelFor(panelView,{general});
