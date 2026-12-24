@@ -26,14 +26,14 @@ MAX_BYTES=$((64 * 1024 * 1024))
 TRIES=${ORQ_DEV_CI_TRIES:-30}
 
 current() { basename "$(readlink "$BASE/current" 2>/dev/null || echo none)"; }
-# Restarts the Dev service and waits for the worker to say it is ready.
+# Restarts the Dev service and waits for hosting to have started ("ready" is printed before that).
 restart() {
   local since
   since=$(date '+%Y-%m-%d %H:%M:%S')
   systemctl restart "$SERVICE"
   for _ in $(seq 1 "$TRIES"); do
     sleep "${ORQ_DEV_CI_WAIT:-2}"
-    if journalctl -u "$SERVICE" --since "$since" --no-pager | grep -q ' ready' && systemctl is-active -q "$SERVICE"; then return 0; fi
+    if journalctl -u "$SERVICE" --since "$since" --no-pager | grep -q ': hosting only' && systemctl is-active -q "$SERVICE"; then return 0; fi
   done
   journalctl -u "$SERVICE" --since "$since" --no-pager | tail -n 30 >&2
   return 1

@@ -27,7 +27,9 @@ describe.skipIf(process.platform !== "linux")("Dev worker CI deploy tools", () =
 case "$1" in install) v=$4 ;; switch) v=$2 ;; *) exit 0 ;; esac
 mkdir -p "${box}/base/releases/$v" && ln -sfn "${box}/base/releases/$v" "${box}/base/current"`);
     script("systemctl", `echo "systemctl $*" >> "${box}/log"`);
-    script("journalctl", `grep -qx "$(basename "$(readlink "${box}/base/current")")" "${box}/broken" 2>/dev/null || echo "worker dev-hosting-1 ready"`);
+    script("journalctl", `now=$(basename "$(readlink "${box}/base/current")")
+grep -qx "$now" "${box}/broken" 2>/dev/null && exit 0
+echo "worker dev-hosting-1 ready"; grep -qx "$now" "${box}/crashes" 2>/dev/null || echo "worker dev-hosting-1: hosting only"`);
     fs.chmodSync(box, 0o777);
     if (AS_ROOT) execFileSync("chown", ["-R", "65534:65534", box]);
   });
@@ -62,6 +64,13 @@ mkdir -p "${box}/base/releases/$v" && ln -sfn "${box}/base/releases/$v" "${box}/
     expect(r.code).toBe(1);
     expect(r.out).toContain(`back on ${VERSION}`);
     expect(current()).toBe(VERSION);
+  });
+
+  it("does not take \"ready\" for started: hosting can still fail after it", () => {
+    run("orqestra-dev-worker-ci", ["deploy", VERSION, sum], body);
+    const half = VERSION.replace("101500", "121500");
+    fs.writeFileSync(path.join(box, "crashes"), `${half}\n`, { mode: 0o644 });
+    expect(run("orqestra-dev-worker-ci", ["deploy", half, sum], body).out).toContain(`back on ${VERSION}`);
   });
 
   it("refuses a bad upload, and the key can ask for nothing else", () => {
