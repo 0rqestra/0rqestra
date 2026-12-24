@@ -69,7 +69,7 @@ describe("register", () => {
     await expect(a.service.register("ann@example.test", "ann_p", "x".repeat(73), "x".repeat(73))).rejects.toThrow(/at most 72/);
     expect(server.requests.some((r) => r.url.includes("/auth/v1/signup"))).toBe(false);
     server.minPassword = 12;
-    await expect(a.service.register("ann@example.test", "ann_p", "eight-ch", "eight-ch")).rejects.toThrow(/stronger password.*at least 12/);
+    await expect(a.service.register("ann@example.test", "ann_p", "eight-ch", "eight-ch")).rejects.toThrow(/^Use at least 12 characters\.$/);
   });
 
   it("confirms the address with a code, then signs in with the username; the code page keeps the session", async () => {

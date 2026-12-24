@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { SupabaseApi, SupabaseError, UNREACHABLE, type FetchLike } from "./supabase-api";
-import { SERVER_TROUBLE, friendlyError } from "./teams-service";
+import { SERVER_TROUBLE, friendlyError, weakPasswordText } from "./teams-service";
 
 // What a person sees when signing in fails, for each answer the web app met (a scripted server, as in the browser test):
 // before, a server error read "The Teams server refused: Supabase answered 502." or "…: backend_unreachable".
@@ -43,11 +43,39 @@ describe("signing in when the server fails", () => {
     for (const code of ["signup_disabled", "email_provider_disabled", "not_signed_in", "weak_password"]) {
       expect(friendlyError(new SupabaseError("raw", 400, code))).not.toMatch(/Teams|Supabase/);
     }
-    expect(friendlyError(new SupabaseError("Password is known to be weak", 422, "weak_password"))).toBe("That password is too easy to guess. Use a longer one with letters, digits and symbols.");
+    expect(friendlyError(new SupabaseError("Password is known to be weak", 422, "weak_password"))).toBe("That password has appeared in a data leak elsewhere. Choose another one.");
   });
 
   it("still names a refusal it does not know, so it can be reported", () => {
-    expect(friendlyError(new SupabaseError("Invalid input", 422, "validation_failed"))).toBe("The Teams server refused: Invalid input");
+    expect(friendlyError(new SupabaseError("Invalid input", 422, "validation_failed"))).toBe("The server refused: Invalid input");
+  });
+});
+
+describe("a password the server finds too weak", () => {
+  // Supabase's own messages (auth's password check): the rules it broke, one after the other, with the characters listed.
+  const LOWER = "abcdefghijklmnopqrstuvwxyz", UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ", DIGITS = "0123456789", SYMBOLS = "!@#$%^&*()_+-=[]{};'\\:\"|<>?,./`~";
+
+  it("says which kinds of characters are missing, in words", () => {
+    expect(weakPasswordText(`Password should contain at least one character of each: ${LOWER}, ${UPPER}, ${DIGITS}.`)).toBe("Your password needs a lower-case letter, a capital letter and a digit.");
+    expect(weakPasswordText(`Password should contain at least one character of each: ${LOWER}, ${UPPER}, ${DIGITS}, ${SYMBOLS}.`)).toBe("Your password needs a lower-case letter, a capital letter, a digit and a symbol such as ! or #.");
+    expect(weakPasswordText(`Password should contain at least one character of each: ${LOWER}${UPPER}, ${DIGITS}.`)).toBe("Your password needs a letter and a digit.");
+  });
+
+  it("says how long it must be, and when it appeared in a leak elsewhere", () => {
+    expect(weakPasswordText("Password should be at least 12 characters.")).toBe("Use at least 12 characters.");
+    expect(weakPasswordText("Password is known to be weak and easy to guess, please choose a different one.")).toBe("That password has appeared in a data leak elsewhere. Choose another one.");
+    expect(weakPasswordText(`Password should be at least 10 characters. Password should contain at least one character of each: ${LOWER}, ${UPPER}, ${DIGITS}.`)).toBe("Use at least 10 characters. Your password needs a lower-case letter, a capital letter and a digit.");
+  });
+
+  it("falls back to the general advice for a message it does not know, and is used when signing in fails the same way", () => {
+    expect(weakPasswordText("Something new")).toBe("That password is too easy to guess. Use a longer one with letters, digits and symbols.");
+    expect(friendlyError(new SupabaseError("Password should be at least 12 characters.", 422, "weak_password"))).toBe("Use at least 12 characters.");
+  });
+
+  it("is what registering and setting a new password say, never the server's list of characters", () => {
+    const service = readFileSync(path.join(__dirname, "teams-service.ts"), "utf8");
+    expect(service.match(/error\.code === "weak_password"\) throw new Error\(weakPasswordText\(error\.message\), \{ cause: error \}\);/g)).toHaveLength(2);
+    expect(service).not.toContain("needs a stronger password");
   });
 });
 

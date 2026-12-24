@@ -155,7 +155,7 @@ export function ShareProjectDialog({ project, view, onView, notify, onClose, onF
     {links && api.createInviteLink && <section className="share-link" aria-label="Invite with a link">
       <h3 className="share-invite-heading">Invite with a link</h3>
       {links.reason ? <p className="fr-muted">{links.reason}</p> : <>
-        <p className="fr-muted">For someone who has no account yet. They open the link, create an account or sign in, and join. They see only this project’s group chat, checklist and shared files. If the project is not shared yet, it is shared first, on the Teams server.</p>
+        <p className="fr-muted">For someone who has no account yet. They open the link, create an account or sign in, and join. They see only this project’s group chat, checklist and shared files. If the project is not shared yet, it is shared first.</p>
         <div className="share-actions">
           <label className="fr-field">Works for<select value={uses} disabled={pending} onChange={(e) => setUses(Number(e.target.value))}>{LINK_USES.map((n) => <option key={n} value={n}>{n === 1 ? 'one person' : `${n} people`}</option>)}</select></label>
           <button type="button" className="fr-primary" disabled={pending} onClick={makeLink}>Copy invite link</button>
