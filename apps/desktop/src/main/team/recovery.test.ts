@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { EventQueue, type ChatEvent, type ChatRequest, type FailureReason, type ProviderAdapter, type ProviderId, type ProviderStatus } from "../providers/types.js";
+import { EventQueue, type ChatEvent, type ChatRequest, type FailureReason, type ProviderAdapter, type ProviderId, type ProviderStatus, type ToolId } from "../providers/types.js";
 import { parsePlan } from "./plan.js";
 import { ProviderFailure, providerReason } from "./recovery.js";
 import { TeamRun, type TeamAgent, type TeamEvent } from "./runner.js";
@@ -65,6 +65,18 @@ describe("why a task stopped", () => {
     expect(f("usage_limit", "Limit reached")).toMatchObject({ kind: "usage_limit", said: "Limit reached", detail: "Bea: Limit reached" });
     expect(f("provider_error", "The model gpt-x does not exist or you do not have access to it.")).toMatchObject({ kind: "model_unavailable", model: "gpt-x" });
     expect(f("crashed", "Codex stopped")).toMatchObject({ kind: "unknown", detail: "Bea: Codex stopped" });
+  });
+
+  it("keeps Orqestra AI's own words when the AI company behind a model gives no answer", () => {
+    const o = (reason: FailureReason, message: string, provider: ToolId = "conn_orqestraai") => providerReason(new ProviderFailure(`Bea: ${message}`, reason, provider, "b1", "Bea", "deepseek-flash"));
+    // ai-gateway core.ts UPSTREAM: the company's name, and that nothing was charged.
+    expect(o("provider_error", "DeepSeek could not answer. Nothing was charged.")).toMatchObject({ kind: "unknown", provider: "conn_orqestraai", said: "DeepSeek could not answer. Nothing was charged.", title: "Orqestra AI got no answer for Bea." });
+    expect(o("timeout", "No answer within the time limit.")).toMatchObject({ kind: "unknown", said: "No answer within the time limit." });
+    // Named as Orqestra AI, not as "its AI connection", when its credits are used up too.
+    expect(o("usage_limit", "Your Orqestra AI for this month is used up.").title).toBe("The usage limit of your Orqestra AI plan is reached, so Bea stopped.");
+    // Another Add AI connection keeps the general sentence.
+    expect(o("provider_error", "Upstream 500", "conn_mine")).toMatchObject({ kind: "unknown", title: "its AI connection did not finish Bea's request (provider error)." });
+    expect(o("provider_error", "Upstream 500", "conn_mine").said).toBeUndefined();
   });
 
   it("fails a task at once when its tool is signed out, and lets unrelated tasks finish", async () => {

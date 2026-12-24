@@ -25,6 +25,9 @@ const REASON_HELP = {
 // Its own words say what happened and what to do. The runner's general sentence about a plan's usage limit and backup
 // agents does not apply: every Orqestra AI agent draws on the same credits, so another model or agent cannot continue.
 const orqestraRefusal = (t) => (t?.reason?.kind === 'usage_limit' && t.reason.provider === ORQESTRA_AI && t.reason.said ? String(t.reason.said).replace(/\s+/g, ' ').trim() : '');
+// Orqestra AI got no answer for a task (the AI company behind the model failed or did not answer in time, ai-gateway
+// core.ts): its words name the company and say that nothing was charged. Asking again later usually works.
+const orqestraFailure = (t) => (t?.reason?.kind === 'unknown' && t.reason.provider === ORQESTRA_AI && t.reason.said ? String(t.reason.said).replace(/\s+/g, ' ').trim() : '');
 const openTask = (t) => t.status !== 'done' && t.status !== 'unverified';
 
 // The person's own Orqestra AI credits stopped the run (not a budget or a busy minute): Plan and usage is the way on,
@@ -103,16 +106,18 @@ export function runEndMessage(run) {
       if (t.status === 'stopped') return 'stopped';
       return t.note || (t.status === 'blocked' ? 'blocked' : 'it failed');
     };
-    // A part Orqestra AI refused gets no reason in brackets: the refusal's own words follow as a sentence of their own.
-    lines.push(`Not done: ${open.slice(0, 4).map((t) => (orqestraRefusal(t) ? `“${String(t.title).slice(0, 80)}”` : `“${String(t.title).slice(0, 80)}” (${String(why(t)).replace(/\s+/g, ' ').slice(0, 160).replace(/\.$/, '')})`)).join('; ')}${open.length > 4 ? `; and ${open.length - 4} more` : ''}.`);
+    // A part Orqestra AI refused or got no answer for gets no reason in brackets: its own words follow as a sentence.
+    lines.push(`Not done: ${open.slice(0, 4).map((t) => (orqestraRefusal(t) || orqestraFailure(t) ? `“${String(t.title).slice(0, 80)}”` : `“${String(t.title).slice(0, 80)}” (${String(why(t)).replace(/\s+/g, ' ').slice(0, 160).replace(/\.$/, '')})`)).join('; ')}${open.length > 4 ? `; and ${open.length - 4} more` : ''}.`);
   }
   if (testLine) lines.push(testLine);
   const stopped = mark && typeof mark === 'object' ? mark.stopped : null;
   const kind = open.find((t) => t.reason?.kind && REASON_HELP[t.reason.kind])?.reason.kind;
   const refusal = open.map(orqestraRefusal).find(Boolean);
+  const failure = open.map(orqestraFailure).find(Boolean);
   if (stopped === 'replans') lines.push('I planned two more rounds without finishing it, so I stopped here. Tell me what to change, or ask me to try again.');
   else if (stopped === 'budget') lines.push(REASON_HELP.limit);
   else if (refusal) lines.push(`${/[.!?]$/.test(refusal) ? refusal : `${refusal}.`} Then ask me to continue; what is finished stays in the project.`);
+  else if (failure) lines.push(`${/[.!?]$/.test(failure) ? failure : `${failure}.`} Ask me to continue in a moment; what is finished stays in the project.`);
   else if (kind) lines.push(REASON_HELP[kind]);
   else if (open.length) lines.push('Ask me to continue, or tell me what to change.');
   return { tone: open.length ? 'failed' : 'unverified', text: lines.join(' ') };
