@@ -68,6 +68,22 @@ a.shell-button{text-decoration:none;white-space:nowrap}
 .theme-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
 .theme-card{padding:8px;border-radius:12px;border:1px solid var(--shell-line);background:none;color:var(--shell-text);display:flex;flex-direction:column;gap:8px}
 .theme-card.is-active{border-color:var(--shell-accent);box-shadow:0 0 0 1px var(--shell-accent)}
+/* A phone or a very narrow window (pane-layout.mjs NARROW): the sections become a row of tabs above the open section,
+   and a setting's control moves under its name when the two do not fit side by side, so no text is squeezed into a
+   column one word wide. */
+@media (max-width:640px){
+.settings-dialog{height:100%}
+.settings-body{flex-direction:column}
+.settings-tabs{width:auto;flex-direction:row;overflow-x:auto;scrollbar-width:none;border-right:0;border-bottom:1px solid var(--shell-line);padding:8px 10px}
+.settings-tab{flex:none;white-space:nowrap}
+.settings-pane{padding:18px}
+.settings-row{flex-wrap:wrap;gap:10px 16px}
+.settings-row>span{flex:1 1 160px}
+.settings-input{width:100%}
+.theme-cards{gap:8px}
+.ai-team-size .motion-options{grid-template-columns:1fr}
+.ai-team-size .motion-option{justify-content:center}
+}
 .theme-preview{height:74px;border-radius:8px;display:flex;overflow:hidden;border:1px solid var(--shell-line)}
 .theme-preview i{width:30%;background:#f1f1f1}.theme-preview b{flex:1;background:#fff}
 .theme-card-dark .theme-preview i{background:#222}.theme-card-dark .theme-preview b{background:#2e2e2e}
