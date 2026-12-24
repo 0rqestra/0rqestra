@@ -17,6 +17,17 @@ describe("routing", () => {
     expect(routingNeed("automatic", { role: "Builder", title: "Change button color", goal: "Adjust one button color", deliverables: ["Button.jsx"] }, "worker")).toBe("light");
     expect(routingNeed("automatic", { role: "Writer", title: "Migrate auth data", goal: "Migrate the database schema with encryption and auth checks", deliverables: ["schema.sql", "migration.py", "tests.py"], dependsOn: ["a", "b"], review: ["security-review"] }, "worker")).toBe("strong");
   });
+  it("automatic mode routes a review by the difficulty of the work it checks, never a step above it", () => {
+    // Philip: fast, cheap models for simple changes and verification; heavy models for architecture and hard bugs.
+    const small = { role: "Builder", title: "Change button color", goal: "Adjust one button color", deliverables: ["Button.jsx"] };
+    const build = { role: "Builder", title: "Build the game engine", goal: "Write the canvas game loop and the physics", deliverables: ["engine.js", "physics.js"] };
+    const risky = { role: "Builder", title: "Migrate auth data", goal: "Migrate the database schema with encryption and auth checks", deliverables: ["schema.sql", "migration.py", "test_migration.py"] };
+    for (const t of [small, build, risky]) expect(routingNeed("automatic", t, "review")).toBe(routingNeed("automatic", t, "worker"));
+    expect(routingNeed("automatic", small, "review")).toBe("light");
+    expect(routingNeed("automatic", risky, "review")).toBe("strong");
+    // A review after failed attempts is still raised, as the work's retry is.
+    expect(routingNeed("automatic", small, "review", 2)).toBe("strong");
+  });
   it("needs a model per mode, task and kind of request", () => {
     const code = { role: "Builder" }, text = { role: "Writer" };
     expect(routingNeed("performance", text, "worker")).toBe("strong");
