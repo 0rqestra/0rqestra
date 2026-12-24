@@ -32,6 +32,8 @@ const taskOf = (p: string) => /HANDOFF for task ([\w-]+)/.exec(p)?.[1] ?? "?";
 const fileOf = (p: string) => /Deliver exactly these files: ([^\s,]+)/.exec(p)?.[1] ?? "x.js";
 const file = (name: string, content: string) => `Done.\n<orqestra-file path="${name}">\n${content}\n</orqestra-file>`;
 const deliver = (p: string) => file(fileOf(p), `// ${fileOf(p)}\nmodule.exports = {};`);
+// A fix changes the file, as an author's fix does: an answer that resends the rejected version is caught before review.
+const fixed = (p: string) => (p.includes("Fix these problems") ? file(fileOf(p), `// ${fileOf(p)}, fixed\nmodule.exports = {};`) : deliver(p));
 
 // Worker requests going on at once, across every tool (reviews not counted).
 const work = { active: 0, max: 0 };
@@ -395,7 +397,7 @@ describe("phase 7: parallel specialists (TeamRun)", () => {
   it("a correction after a failed review: the author fixes the findings and the reviewer gets the earlier findings", async () => {
     let reviews = 0;
     const claude = new Tool("claude", (p) => (isReview(p) ? (++reviews === 1 ? reject("Sorting is reversed") : APPROVE) : deliver(p)));
-    const codex = new Tool("codex");
+    const codex = new Tool("codex", (p) => (isReview(p) ? APPROVE : fixed(p)));
     const h = harness(planOf([task("t1", "sort.js")]), [devs(1)[0]!, rev], { claude, codex });
     await h.run.start();
     expect(h.statusOf("t1")).toBe("done");

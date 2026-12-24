@@ -343,6 +343,8 @@ export const SESSION_MAX_CHARS = 240_000;
 export const SHARED_DOC_CHARS = 40_000;
 // A task's own failing checks send it back at most this often before review; after that the reviewer sees the result.
 export const MAX_SELF_FIXES = 2;
+// The start of the note an answer that changed nothing gets for its next attempt (no reviewer is asked about it).
+export const NO_CHANGE = "Your last answer changed nothing:";
 // answerNeeds: the task asked for a file another, unfinished task writes; it now waits for that task (see waitForOwners).
 const WAIT_FOR_OWNER = "orqestra:wait-for-owner";
 // Requests left at which a pending integration-check fix starts before any other task (a fix and its review).
@@ -499,6 +501,8 @@ export class TeamRun {
   private readonly rejectedBy = new Map<string, string[]>();
   private readonly rejectedKinds = new Map<string, Capability[]>();
   private readonly reviewedFiles = new Map<string, { path: string; content: string }[]>();
+  // Per task: the version a review or the project's checks last rejected (lower-case path to content), and why.
+  private readonly rejectedVersion = new Map<string, { files: Map<string, string>; reason: TaskReason | null }>();
   private readonly followUpRedo = new Set<string>();
   // Step 2: the agents' conversations (sessionFor) and the shared documents (sharedDocs).
   private readonly sessions = new Map<string, { id: string; tool: ToolId; turns: number; chars: number; busy: boolean }>();
@@ -1430,6 +1434,8 @@ The user answered: ${q.answer}`);
     let rebasedNote: string | null;
     let concurrencyRetries = 0;
     let continuations = 0;
+    // Answers that changed nothing (every file exactly as it was), caught before any review.
+    let unchanged = 0;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       rebasedNote = null;
       // A retry goes to the next agent with the same role, if there is one (escalation by priority).
@@ -1634,6 +1640,32 @@ The user answered: ${q.answer}`);
         this.set(task, recheckOf, worker.id, attempt, "Re-checked after a task it builds on changed: nothing to change.");
         return;
       }
+      // An answer that changes nothing: every file it sends is exactly the version a review or the project's checks
+      // already rejected. Seen here in code, at no cost, instead of a reviewer reading a diff of "(no changes)" and
+      // rejecting it again, attempt after attempt. The next attempt is told so (by the next agent with the role, as every
+      // retry); another such answer ends the task with the problems found, without a review.
+      const judged = this.rejectedVersion.get(task.id);
+      if (judged && outgoing.length && outgoing.every((f) => judged.files.get(f.path.toLowerCase()) === f.content)) {
+        unchanged += 1;
+        this.finishWorkerRouting(task.id, attempt, false);
+        const names = outgoing.map((f) => f.path).join(", ");
+        const open = problems.filter((p) => !p.startsWith(NO_CHANGE));
+        const note = `${NO_CHANGE} ${names} ${outgoing.length === 1 ? "is" : "are"} exactly the version that was rejected. Fix the problems below in the files.`;
+        // The next attempt's own checks stop at the run's budget, as for every retry.
+        if (unchanged < 2 && attempt < maxAttempts) {
+          problems = [note, ...open];
+          this.failedChecks.set(task.id, problems.map((p) => `The app's delivery check: ${p}`));
+          lastReason = { kind: "review_rejected", title: "The answer changed nothing.", detail: problems.join(" "), findings: problems, reviewer: "The app's checks", agentId: worker.id, agentName: worker.name };
+          this.checkpoint(task, { findings: problems, agentId: worker.id, agentName: worker.name, attempt });
+          this.set(task, "working", worker.id, attempt, "Trying again: the last answer changed nothing");
+          continue;
+        }
+        // It ends with what was found, by whoever found it (the reviewer's name and findings).
+        problems = open.length ? open : [note];
+        const title = "The problems found were not fixed: the answer changed nothing.";
+        lastReason = judged.reason ? { ...judged.reason, title } : { kind: "review_rejected", title, detail: problems.join(" "), findings: problems, reviewer: "The app's checks", agentId: worker.id, agentName: worker.name };
+        break;
+      }
       if (this.o.writeGuard) {
         try {
           await this.o.writeGuard.authorize(outgoing.map((f) => f.path), task.id);
@@ -1750,6 +1782,7 @@ The user answered: ${q.answer}`);
       const own = await this.selfCheck(task, saved.map((f) => f.path));
       if (own.failed.length && (this.selfFixes.get(task.id) ?? 0) < MAX_SELF_FIXES && attempt < maxAttempts && !this.outOfBudget()) {
         this.selfFixes.set(task.id, (this.selfFixes.get(task.id) ?? 0) + 1);
+        this.rejectedVersion.set(task.id, { files: new Map(outgoing.map((f) => [f.path.toLowerCase(), f.content])), reason: null });
         this.finishWorkerRouting(task.id, attempt, null);
         problems = [`The project's checks fail on your files (run by the app on what you delivered):\n${own.failed.join("\n\n")}`, "Fix your files so these checks pass; keep the rest as it is."];
         this.set(task, "working", worker.id, attempt, `Fixing before review: ${own.notes.join(", ")}`);
@@ -1841,6 +1874,7 @@ The user answered: ${q.answer}`);
       ];
       const rejected = await this.reviewDelivery(task, worker, attempt, resolved, changes, checks, brief, chosen, approvedText, rechecking);
       if (!rejected) return;
+      this.rejectedVersion.set(task.id, { files: new Map(outgoing.map((f) => [f.path.toLowerCase(), f.content])), reason: rejected.lastReason });
       problems = rejected.problems;
       lastReason = rejected.lastReason;
     }
@@ -3517,6 +3551,9 @@ The user answered: ${q.answer}`);
     this.o.agents = withoutManager(agents);
     // A retry asks the tools again: a usage limit may have reset since.
     this.exhausted.clear();
+    // The person asked for it (perhaps with another reviewer, agent or instruction): every answer is reviewed again,
+    // even one that is exactly a version rejected before.
+    for (const id of ids) this.rejectedVersion.delete(id);
     if (writeGuard) this.o.writeGuard = writeGuard;
     else delete this.o.writeGuard;
     this.stopped = false;
