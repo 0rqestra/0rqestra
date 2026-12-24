@@ -677,6 +677,23 @@ describe('the Manager sees direct requests for what they are', () => {
   });
 });
 
+import { quickFixMessage } from './live-chat.mjs';
+
+describe('quick fixes', () => {
+  it('are only for a new message the person typed, without files or access asked for', () => {
+    expect(quickFixMessage()).toBe(true);
+    for (const opts of [{ quickChecked: true }, { team: true }, { chain: { id: 'c' } }, { auto: 'decision' }, { requirements: ['r'] }, { permissionChecked: true }, { approvedAccess: { commands: true } }]) {
+      expect(quickFixMessage(opts, []), JSON.stringify(opts)).toBe(false);
+    }
+    expect(quickFixMessage({}, [{ id: 'a' }])).toBe(false);
+  });
+
+  it('tell the Manager that the work had no plan and no AI review', () => {
+    const run = { status: 'done', summary: 'Klart.', files: [{ path: 'index.html' }], direct: { agentId: 'b', name: 'Sidbyggare', quick: true } };
+    expect(historyFor([{ kind: 'user', text: 'Gör rubriken större', to: 'Sidbyggare' }, { kind: 'team', run }])[1]).toEqual({ role: 'assistant', text: 'Sidbyggare (quick fix, no plan or AI review) (done): Klart. Files: index.html.' });
+  });
+});
+
 import { undoableRunId } from './live-chat.mjs';
 
 describe('undo', () => {

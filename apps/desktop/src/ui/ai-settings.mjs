@@ -8,7 +8,7 @@ export const ROUTING_MODES = [
   { id: 'balanced', name: 'Balanced', text: 'A light model for simple tasks, a strong one for planning, hard code and the final review.' },
   { id: 'performance', name: 'Performance', text: 'The strongest model for every task that writes or decides. Uses your limits faster.' },
 ];
-export const DEFAULT_AI_SETTINGS = { off: [], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false };
+export const DEFAULT_AI_SETTINGS = { off: [], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false };
 // Step 4: how many builders a run uses. Auto: one builder for a small or tightly connected job, a team for 3+ largely
 // independent parts (the app decides from the plan and says why on the run card).
 export const TEAM_SIZES = [
@@ -92,7 +92,9 @@ export function cleanAISettings(raw) {
   const teamSize = TEAM_SIZES.some((s) => s.id === v.teamSize) ? v.teamSize : 'auto';
   // Data rules: only models whose AI company keeps no requests on its own terms (leaves out Claude Fable 5.2).
   const noRetention = v.noRetention === true;
-  return { off, offModels, mode, teamSize, noRetention };
+  // Quick fixes (experimental, Orqestra Dev): a small, clear change goes straight to one Builder (main/team/quick-fix.ts).
+  const quickFix = v.quickFix === true;
+  return { off, offModels, mode, teamSize, noRetention, quickFix };
 }
 
 export function readAISettings(storage) {

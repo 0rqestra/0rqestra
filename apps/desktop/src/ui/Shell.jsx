@@ -226,6 +226,13 @@ function AIModelSettings({ statuses, aiSettings, onAISettings, onAccounts, comme
       </div>
       <p className="settings-note">{(TEAM_SIZES.find((s) => s.id === (aiSettings.teamSize || 'auto')) || TEAM_SIZES[0]).text}</p>
     </section>
+    {/* Step 5 of the three-layer plan (main/team/quick-fix.ts): experimental, so only in Orqestra Dev and off by default. */}
+    {!customer && <section className="ai-model-group" aria-label="Quick fixes">
+      <label className="settings-row ai-model-family">
+        <span><strong>Quick fixes (experimental)</strong><small>A small, clear change in a project goes straight to one Builder, without a plan or an AI review. The app's own checks still run.</small></span>
+        <input type="checkbox" role="switch" aria-label="Quick fixes" checked={aiSettings.quickFix === true} onChange={(e) => onAISettings?.({ ...aiSettings, quickFix: e.target.checked })}/>
+      </label>
+    </section>}
     {rows.some((r) => r.retentionDays) && <section className="ai-model-group" aria-label="Data rules">
       <label className="settings-row ai-model-family">
         <span><strong>No mandatory data retention</strong><small>Leave out models whose AI company must keep your requests (for 30 days with Claude Fable 5.2).</small></span>
