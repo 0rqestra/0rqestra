@@ -92,6 +92,16 @@ Missen i holdout-halvan är "Add dark mode with a toggle in the header that reme
 inte ett oberoende resultat. Ett ärligare mått kräver meddelanden som någon annan har skrivit och som reglerna aldrig
 har sett.
 
+**Risk, inte uppmätt:** gränsen på 1,5 s för modelldelen hinner troligen inte nås genom Claude Code eller Codex.
+- Varje anrop startar ett nytt CLI-program, och bara starten tar sannolikt en till tre sekunder. Det är en uppskattning;
+  det är inte mätt, eftersom det kräver riktiga anrop.
+- I Dev skulle den osäkra delen då nästan alltid gå till `orchestrate`, alltså samma väg som i dag. Där avgör reglerna i
+  praktiken ensamma.
+- Genom gatewayn, som Orqestra AI använder i Commercial, är ett kort JSON-svar från Haiku eller Flash inom 1,5 s
+  rimligt.
+- Förslag till PR 5: modelldelen används där det finns ett direkt API, och i övrigt bara reglerna. Svarstiden mäts i
+  benchmarkens körning med riktiga modeller innan gränsen ändras.
+
 ## Förslag: PR-ordning
 
 Varje PR håller sig under ungefär 400 rader, klarar CI på egen hand och provas med den falska leverantören. Ingen PR
