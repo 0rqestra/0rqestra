@@ -24,6 +24,23 @@ export function isDictateShortcut(e) {
 export const TOUCH_ONLY = '(hover: none) and (pointer: coarse)';
 export const touchOnly = () => Boolean(globalThis.matchMedia?.(TOUCH_ONLY).matches);
 
+// Typing starts a message, as in ChatGPT and Claude: a character typed while nothing that takes keys has focus (the
+// page itself, after it loads or after a click on empty space, or the conversation) goes to the message box. Keys
+// with Ctrl, Cmd or Alt, Space, keys while a dialog is open and keys an input method is still composing are left alone.
+export function typesIntoMessage(e, active, modalOpen = false) {
+  if (!e || modalOpen || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return false;
+  if (e.isComposing || e.keyCode === 229) return false;
+  const key = String(e.key || '');
+  if (key === ' ' || [...key].length !== 1) return false;
+  return Boolean(active) && (active.tagName === 'BODY' || Boolean(active.classList?.contains('chat-scroll')));
+}
+
+// Whether the message box takes focus when the app opens: not on a touch screen, where that opens the on-screen
+// keyboard over the page, and not away from something that already has focus.
+export function focusesMessageOnOpen({ touch = touchOnly(), active } = {}) {
+  return !touch && (!active || active.tagName === 'BODY');
+}
+
 // Whether a key in a message box sends the message. Enter sends and Shift+Enter starts a new line. On a touch screen
 // without a mouse the keyboard's return key starts a new line, as in ChatGPT and Claude on a phone, and the send button
 // sends; Ctrl or Cmd+Enter still sends from a tablet's keyboard. An Enter that finishes a word in an input method
