@@ -1,7 +1,8 @@
 // Fake `claude` for offline tests of the chat adapter. It never contacts a provider.
 // FAKE_AUTH: subscription (default) | apikey | signed-out.  FAKE_MODE: stream | no-deltas | error |
 // crash | slow | stubborn | stall | stall-fake-tool.  FAKE_REPLIES: file with a JSON list of replies, used in turn instead of
-// "Hej där!" (for trying the window by hand); FAKE_DELAY_MS: wait before the reply starts.  FAKE_LOG: file that receives the arguments, the prompt, and whether an
+// "Hej där!" (for trying the window by hand); FAKE_DELAY_MS: wait before the reply starts.  FAKE_NO_EFFORT=1: --help
+// leaves out --effort, as older versions do.  FAKE_LOG: file that receives the arguments, the prompt, and whether an
 // API key reached the process.
 import fs from "node:fs";
 import readline from "node:readline";
@@ -12,6 +13,8 @@ const log = (data) => { if (process.env.FAKE_LOG) fs.writeFileSync(process.env.F
 
 if (args.includes("--version")) {
   console.log("9.9.9 (Claude Code)");
+} else if (args.includes("--help")) {
+  console.log(`Usage: claude [options] [command] [prompt]\n${process.env.FAKE_NO_EFFORT === "1" ? "" : "  --effort <level>  Effort level for the current session\n"}  --model <model>  Model for the current session`);
 } else if (args[0] === "auth" && args[1] === "status") {
   const auth = process.env.FAKE_AUTH ?? "subscription";
   console.log(JSON.stringify(auth === "signed-out" ? { loggedIn: false, authMethod: "none" }

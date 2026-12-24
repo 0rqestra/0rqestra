@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ClaudeCodeAdapter, claudeArgs, isClaudeSubscription, stepPiece, workStep } from "./claude-code.js";
+import { CLAUDE_EFFORTS, ClaudeCodeAdapter, claudeArgs, isClaudeSubscription, stepPiece, workStep } from "./claude-code.js";
 
 describe("working directly", () => {
   it("turns each step into one short line, with the path inside the folder", () => {
@@ -363,5 +363,32 @@ describe("Claude Code usage windows", () => {
     expect(limitsFromClaude(null).size).toBe(0);
     const before = limitsFromClaude({ rateLimitType: "five_hour", utilization: 0.1 });
     expect([...limitsFromClaude({ rateLimitType: "seven_day", utilization: 0.2 }, before).keys()]).toEqual(["five_hour", "seven_day"]);
+  });
+});
+
+// An agent's reasoning level reaches Claude Code as --effort, when it is one Claude Code names and the installed
+// version takes the flag. Before, the level was dropped, so two levels ran the same.
+describe("Claude Code reasoning level", () => {
+  it("adds --effort for a level Claude Code names, and nothing for any other word", () => {
+    expect(CLAUDE_EFFORTS).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(claudeArgs("s", "opus", false, false, false, null, null, "high").slice(-4)).toEqual(["--model", "opus", "--effort", "high"]);
+    expect(claudeArgs("s", null, true, false, false, null, null, "xhigh").slice(-2)).toEqual(["--effort", "xhigh"]);
+    for (const level of [null, "minimal", "none", "HIGH", "high --model x"]) expect(claudeArgs("s", "opus", false, false, false, null, null, level), String(level)).not.toContain("--effort");
+  });
+
+  it("passes the level on when the installed Claude Code takes --effort, and leaves it out when it does not", async () => {
+    await collect(claude({}).chat(request({ model: "claude-opus-5-5", effort: "medium" })));
+    const args = readLog().args as string[];
+    expect(args.slice(args.indexOf("--effort"), args.indexOf("--effort") + 2)).toEqual(["--effort", "medium"]);
+    expect(await claude({}).takesEffort()).toBe(true);
+    const old = claude({ FAKE_NO_EFFORT: "1" });
+    expect(await old.takesEffort()).toBe(false);
+    const events = await collect(old.chat(request({ model: "claude-opus-5-5", effort: "medium" })));
+    expect(events.at(-1)?.type).toBe("completed");
+    expect(readLog().args).not.toContain("--effort");
+    await collect(claude({}).chat(request({ model: "sonnet", effort: "minimal" })));
+    expect(readLog().args).not.toContain("--effort");
+    await collect(claude({}).chat(request({ model: "sonnet" })));
+    expect(readLog().args).not.toContain("--effort");
   });
 });
