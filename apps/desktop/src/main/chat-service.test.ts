@@ -338,6 +338,31 @@ describe("Auto picks the tool", () => {
     expect(used).toEqual(["codex:gpt-6.2-sol"]);
   });
 
+  it("answers with Orqestra AI while the switch for metered API keys is off, and still refuses a metered key", async () => {
+    const used: string[] = [];
+    const off = (id: "claude" | "codex") => ({ id, status: async () => ({ provider: id, name: id, installed: false, version: null, signedIn: false, plan: null, subscription: false, models: [], limits: [], problem: "not offered" }), chat: () => { throw new Error("must not start"); } });
+    const status = (provider: string, name: string, billing: string) => ({ provider, name, installed: true, version: null, signedIn: true, plan: null, subscription: true, billing, models: [{ id: "model-x", isDefault: true }], limits: [], problem: null });
+    const adapter = (provider: string, name: string, billing: string) => ({ id: provider, status: async () => status(provider, name, billing), chat: (r: { model?: string | null }) => {
+      used.push(`${provider}:${r.model}`);
+      return { events: (async function* () { yield { type: "completed", text: "4", usage: null, limits: [] }; })(), stop() {} };
+    } });
+    const builtIn = adapter("conn_orqestraai", "Orqestra AI", "orqestra");
+    const key = adapter("conn_abcdefghij", "My API key", "api");
+    // As in the customer app: the connection store (it answers "api" for an id it does not hold) joined with Orqestra AI.
+    const store = { billing: () => "api" as const, adapter: (id: string) => (id === "conn_abcdefghij" ? key : null), statuses: async () => [await key.status()] };
+    const ai = { adapter: () => builtIn, refresh: async () => {}, status: () => status("conn_orqestraai", "Orqestra AI", "orqestra") };
+    const { withOrqestraAI } = await import("./orqestra-ai/orqestra-ai.js");
+    const { sharedLimits } = await import("./providers/limits-store.js");
+    expect(sharedLimits.allowMetered).toBe(false);
+    const { ChatService } = await import("./chat-service.js");
+    const service = new ChatService({ claude: off("claude"), codex: off("codex"), connections: withOrqestraAI(store as never, ai as never) } as never, () => "/tmp");
+    await service.providers(true);
+    const ask = (provider: string, n: number) => new Promise<ChatEvent>((resolve) => service.start({ ...valid, requestId: `req-0001${n}`, projectId: `p${n}`, provider, model: "model-x", text: "Vad är 2+2?" }, (_id, e) => { if (e.type === "completed" || e.type === "failed") resolve(e); }));
+    expect(await ask("conn_orqestraai", 1)).toMatchObject({ type: "completed", text: "4" });
+    expect(await ask("conn_abcdefghij", 2)).toMatchObject({ type: "failed", message: expect.stringContaining("Metered API is off") });
+    expect(used).toEqual(["conn_orqestraai:model-x"]);
+  });
+
   it("uses Orqestra AI for Auto in the customer app when no subscription tool is connected", async () => {
     const used: string[] = [];
     const off = (id: "claude" | "codex") => ({ id, status: async () => ({ provider: id, name: id, installed: false, version: null, signedIn: false, plan: null, subscription: false, models: [], limits: [], problem: "not offered" }), chat: () => { throw new Error("must not start"); } });

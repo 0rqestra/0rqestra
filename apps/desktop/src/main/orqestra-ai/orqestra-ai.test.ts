@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { FetchLike } from "../connections/openai-compatible";
 import type { ChatEvent, ChatRequest, ConnectionAdapters } from "../providers/types";
 import { ORQESTRA_AI_ID, OrqestraAI, parseBilling, refusalFor, stripePage, withOrqestraAI } from "./orqestra-ai";
+import { ConnectionService, ConnectionStore, type SecretBox } from "../connections/store";
 
 // A fake Orqestra gateway: no network, no real sign-in. The token is a made-up string.
 const BACKEND = { url: "https://shop123.supabase.co", publishableKey: "sb_publishable_test" };
@@ -114,6 +115,17 @@ describe("Orqestra AI status", () => {
     expect(all.adapter(ORQESTRA_AI_ID)?.id).toBe(ORQESTRA_AI_ID);
     expect(all.adapter("conn_abcdefghij")).toBe(other);
     expect(all.adapter("conn_zzzzzzzzzz")).toBeNull();
+  });
+  it("is paid from Orqestra credits, never counted as the person's own metered API key", async () => {
+    const { ai } = make({ "/models": () => MODELS });
+    const box: SecretBox = { available: () => true, encrypt: (text) => Buffer.from(text), decrypt: (data) => data.toString() };
+    const store = new ConnectionService(new ConnectionStore(fs.mkdtempSync(path.join(os.tmpdir(), "orq-ai-billing-")), box));
+    // The connection store answers "api" for an id it does not hold, Orqestra AI's included: the switch for metered API
+    // keys (off for every new account, and not shown in the customer app) then refused every chat and plan.
+    expect(store.billing(ORQESTRA_AI_ID)).toBe("api");
+    const all = withOrqestraAI(store, ai);
+    expect(all.billing?.(ORQESTRA_AI_ID)).toBe("orqestra");
+    expect(all.billing?.("conn_abcdefghij")).toBe("api");
   });
 });
 
