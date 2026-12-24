@@ -67,6 +67,7 @@ function friendly(error: unknown): Error {
     [/unknown_hosted_project/, "Deploy the project first."],
     [/hosting_not_a_member/, "Only a member of that shared project can do that."],
     [/hosting_too_many_links/, "This project already has 20 open links. Revoke some first."],
+    [/hosting_testers_off/, "Testers are not switched on for this server yet."],
     [/hosting_not_a_friend/, "Only a friend can be a tester."],
     [/hosting_too_many_testers/, "A project can have 50 testers. Remove one first."],
     [/hosting_bad_ttl/, "A link can last from 5 minutes to 30 days."],

@@ -31,12 +31,24 @@ alter table public.hosting_audit drop constraint if exists hosting_audit_event_c
 alter table public.hosting_audit add constraint hosting_audit_event_check
   check (event in ('access_changed', 'link_created', 'link_revoked', 'links_revoked_all', 'shared_request', 'secret_set', 'secret_removed', 'project_deleted', 'tester_added', 'tester_removed'));
 
+-- Testers are OFF until someone turns them on (as hosting itself was). Turn on only when the worker that serves only approved
+-- files (apps/cloud/src/hosting/publish.ts) is the one running: an older worker hands a tester a static project's whole folder.
+--   update private.hosting_settings set testers = true;
+alter table private.hosting_settings add column if not exists testers boolean not null default false;
+
+create or replace function private.hosting_testers_on() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select coalesce((select testers from private.hosting_settings where id), false);
+$$;
+revoke all on function private.hosting_testers_on() from public, anon, authenticated;
+
 create or replace function public.hosting_add_tester(p_project text, p_user uuid, p_name text) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
   me uuid := auth.uid();
 begin
   if me is null then raise exception 'not_signed_in'; end if;
+  if not private.hosting_testers_on() then raise exception 'hosting_testers_off'; end if;
   perform 1 from public.hosted_projects where owner_id = me and project_id = p_project for update;
   if not found or not private.hosting_owner_active(me, p_project) then raise exception 'unknown_hosted_project'; end if;
   if p_user is null or p_user = me or not private.are_friends(me, p_user) then raise exception 'hosting_not_a_friend'; end if;
@@ -72,7 +84,7 @@ language sql stable security definer set search_path = '' as $$
   select t.owner_id, t.project_id, t.name, p.username
   from public.hosting_testers t
   left join public.profiles p on p.user_id = t.owner_id
-  where t.user_id = auth.uid() and private.are_friends(t.owner_id, t.user_id) and private.hosting_owner_active(t.owner_id, t.project_id)
+  where t.user_id = auth.uid() and private.hosting_testers_on() and private.are_friends(t.owner_id, t.user_id) and private.hosting_owner_active(t.owner_id, t.project_id)
   order by t.added_at;
 $$;
 
@@ -91,7 +103,7 @@ begin
     select 1 from public.shared_projects sp join public.team_members m on m.team_id = sp.team_id
     where sp.id = h.shared_project_id and m.user_id = p_user
   ) then return jsonb_build_object('allow', true, 'epoch', h.epoch, 'reason', 'member'); end if;
-  if p_user is not null and exists (
+  if p_user is not null and private.hosting_testers_on() and exists (
     select 1 from public.hosting_testers t where t.owner_id = p_owner and t.project_id = p_project and t.user_id = p_user
   ) and private.are_friends(p_owner, p_user) and private.hosting_owner_active(p_owner, p_project)
     then return jsonb_build_object('allow', true, 'epoch', h.epoch, 'reason', 'tester'); end if;

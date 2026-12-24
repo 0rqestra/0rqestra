@@ -341,7 +341,8 @@ export class HostingGateway {
       return fail(400, "Bad path.");
     }
     if (rel === "" || rel.endsWith("/")) rel += "index.html";
-    if (!safeRelativePath(rel)) return fail(404, "Not found.");
+    // The folder holds only what was approved (publish.ts); a hidden name is refused here as well.
+    if (!safeRelativePath(rel) || rel.split("/").some((part) => part.startsWith(".") && part !== ".well-known")) return fail(404, "Not found.");
     try {
       const file = inside(root, rel);
       const st = fs.lstatSync(file);

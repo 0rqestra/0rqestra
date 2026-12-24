@@ -53,6 +53,20 @@ describe.skipIf(!enabled)("testers of a hosted project, in PostgreSQL", () => {
   beforeEach(async () => {
     await db.psql("delete from public.hosted_projects; delete from public.friendships; delete from public.hosting_audit");
     await asUser(A, `select public.hosting_set_access('padel', 'shared', '${SHARED}')`);
+    await db.psql("update private.hosting_settings set testers = true");
+  });
+
+  it("is off until it is turned on, and turning it off shuts out every tester at once", async () => {
+    await friends();
+    await db.psql("update private.hosting_settings set testers = default");
+    expect(lines(await db.psql("select testers from private.hosting_settings")).pop()).toBe("f");
+    expect(await fails(add())).toMatch(/hosting_testers_off/);
+    await db.psql("update private.hosting_settings set testers = true");
+    await add();
+    expect(await check(X)).toMatchObject({ allow: true, reason: "tester" });
+    await db.psql("update private.hosting_settings set testers = false");
+    expect(await check(X)).toMatchObject({ allow: false, reason: "denied" });
+    expect(await asUser(X, "select count(*) from public.hosting_testing()")).toBe("0");
   });
 
   it("lets a friend the owner added open the project, and only the owner can add one", async () => {

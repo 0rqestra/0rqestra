@@ -172,7 +172,7 @@ describe("the Hosting Controller", () => {
     const plan = detectHosting({ packageJson: null, files: ["index.html"] });
     const s = await make().deploy("site", src, plan);
     expect(s).toMatchObject({ state: "running" });
-    expect(s.current).toMatchObject({ kind: "files", address: null, root: path.join(tmp, "hosting", "site", "v1", ".") });
+    expect(s.current).toMatchObject({ kind: "files", address: null, root: path.join(tmp, "hosting", "site", "v1", ".orq-public") });
     expect(calls.some((a) => a[0] === "run")).toBe(false);
   });
 

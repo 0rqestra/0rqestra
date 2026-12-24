@@ -27,5 +27,7 @@ drop function if exists public.hosting_add_tester(text, uuid, text);
 drop function if exists public.hosting_remove_tester(uuid, text, uuid);
 drop function if exists public.hosting_testing();
 drop table if exists public.hosting_testers;
+drop function if exists private.hosting_testers_on();
+alter table private.hosting_settings drop column if exists testers;
 
 commit;

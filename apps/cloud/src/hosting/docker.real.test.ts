@@ -174,6 +174,22 @@ describe.skipIf(!enabled)("the Hosting Controller against real Docker", () => {
     }
   }, 120_000);
 
+  it("never serves what a build linked to outside its own folder", async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "orq-outside-"));
+    fs.writeFileSync(path.join(outside, "index.html"), "THE-WORKER-ONLY-FILE");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-evil-"));
+    fs.writeFileSync(path.join(dir, "package.json"), "{}");
+    try {
+      const s = await controller.deploy("evil_1", dir, { framework: "vite", install: null, build: ["ln", "-s", outside, "dist"], start: null, port: 8080, staticDir: "dist", source: "auto", reason: "test" });
+      expect(s.current).toBeNull();
+      expect(s.lastError).toMatch(/inside the project/);
+    } finally {
+      await controller.purge("evil_1");
+      fs.rmSync(outside, { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   describe("a deleted project (purge)", () => {
     const names = (key: string) => sh("ps", "-a", "--filter", `label=dev.orqestra.project=${key}`, "--format", "{{.Names}}").stdout.trim();
     const nets = (key: string) => sh("network", "ls", "--filter", `label=dev.orqestra.project=${key}`, "--format", "{{.Name}}").stdout.trim();

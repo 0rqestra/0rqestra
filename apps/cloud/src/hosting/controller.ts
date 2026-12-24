@@ -15,6 +15,7 @@ import { isHostingPlan, type HostingPlan } from "./detect";
 import { DEFAULT_RESTART, nextRestart, type RestartPolicy } from "./restart-policy";
 import { boxId, type Builder, type BuildResult } from "./builder";
 import { secretNameOk, buildArgs, buildName, clampLimits, containerName, networkArgs, networkName, PROJECT_ID, serveArgs, type BoxInput, type HostLimits } from "./host-box";
+import { publishStatic } from "./publish";
 
 export type HostState = "not_deployed" | "queued" | "building" | "starting" | "running" | "updating" | "stopped" | "failed";
 
@@ -325,9 +326,15 @@ export class HostingController {
         versions.push({ version: v.version as number, dir, plan: v.plan, limits: clampLimits((v.limits ?? {}) as Partial<HostLimits>) });
       }
       const c = i.current as Record<string, unknown> | null;
-      const live: Live | null = c && versions.some((v) => v.version === c.version) && (c.kind === "container" || c.kind === "files") && typeof c.port === "number"
+      let live: Live | null = c && versions.some((v) => v.version === c.version) && (c.kind === "container" || c.kind === "files") && typeof c.port === "number"
         ? { version: c.version as number, kind: c.kind, address: typeof c.address === "string" && /^[0-9.]{7,15}$/.test(c.address) ? c.address : null, port: c.port, root: typeof c.root === "string" ? c.root : null, since: this.now() }
         : null;
+      // A saved folder to serve is never taken as it was: it is made again, so what an earlier worker served whole is not served again.
+      if (live?.kind === "files") {
+        const running = versions.find((v) => v.version === live!.version)!;
+        const published = publishStatic(running.dir, running.plan.staticDir ?? ".");
+        live = published.ok ? { ...live, root: published.root } : null;
+      }
       const next = Math.max(Number.isInteger(i.next) ? (i.next as number) : 1, ...versions.map((v) => v.version + 1));
       this.entries.set(i.project, { state: live ? "running" : versions.length ? "stopped" : "not_deployed", versions, current: live, lastGood: live?.version ?? (Number.isInteger(i.lastGood) ? (i.lastGood as number) : null), lastError: null, buildLog: [], next, crashes: [], restartAt: null, crashLog: [], lastUsed: this.now() });
       n++;
@@ -559,9 +566,10 @@ export class HostingController {
     const since = this.now();
     e.lastUsed = since;
     if (!v.plan.start) {
-      const root = path.join(v.dir, v.plan.staticDir ?? ".");
-      if (!fs.existsSync(root)) return { ok: false, error: `The folder to serve (${v.plan.staticDir ?? "."}) does not exist. Did the build make it?` };
-      return { ok: true, live: { version: v.version, kind: "files", address: null, port: v.plan.port, root, since } };
+      // Never the version's own folder: only what is approved to be shown (publish.ts).
+      const published = publishStatic(v.dir, v.plan.staticDir ?? ".");
+      if (!published.ok) return published;
+      return { ok: true, live: { version: v.version, kind: "files", address: null, port: v.plan.port, root: published.root, since } };
     }
     if ((await docker.run(["network", "inspect", networkName(project)])).code !== 0) {
       const net = await docker.run(networkArgs(project, this.o.worker));

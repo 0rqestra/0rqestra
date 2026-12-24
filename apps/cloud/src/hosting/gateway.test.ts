@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Tunnel } from "../../../desktop/src/main/hosting/tunnel";
 import { HostingGateway, hostingGrant, safeSetCookie, withoutOurCookie, type AccessDecision, type GatewayEvent } from "./gateway";
 import type { Route } from "./routing";
+import { publishStatic } from "./publish";
 
 // The gateway against real sockets: a real "project" server, a real raw live-connection server and real files. Only the database's
 // answer is scripted (`access`), because that is what hosting_check gives (tested against PostgreSQL in project-hosting.pg.test.ts).
@@ -139,6 +140,38 @@ describe("the Hosting Gateway", () => {
     expect(r.status).toBe(403);
     expect(hits).toBe(0);
     expect(events.map((e) => e.type)).toEqual(["denied"]);
+  });
+
+  it("hands a tester only the published files, by no address and no spelling anything else, and nothing once removed", async () => {
+    const version = fs.mkdtempSync(path.join(os.tmpdir(), "orq-version-"));
+    const write = (rel: string, body: string) => (fs.mkdirSync(path.dirname(path.join(version, rel)), { recursive: true }), fs.writeFileSync(path.join(version, rel), body));
+    write("index.html", '<script src="app.js"></script>');
+    write("app.js", "public");
+    for (const rel of [".env", ".git/config", "package.json", "orqestra.json", "server.js", "src/admin.ts", "key.pem"]) write(rel, "PRIVATE");
+    try {
+      const published = publishStatic(version, ".");
+      if (!published.ok) throw new Error(published.error);
+      routes.set(SITE, { project: "site", kind: "files", root: published.root });
+      // Nobody, and a person who was never let in.
+      expect((await request(SITE, "/app.js")).status).toBe(403);
+      expect((await enter(SITE, OTHER)).status).toBe(403);
+      access.users.add(OTHER);
+      const cookie = cookieOf(await enter(SITE, OTHER));
+      expect(await request(SITE, "/app.js", { cookie })).toMatchObject({ status: 200, body: "public" });
+      for (const target of ["/.env", "/.git/config", "/package.json", "/orqestra.json", "/server.js", "/src/admin.ts", "/key.pem", "/.orq-public/index.html",
+        "/../server.js", "/%2e%2e/server.js", "/%2e%2e%2fserver.js", "/..%5cserver.js", "/a/..%2f..%2fserver.js", "/%252e%252e/server.js", "/server.js%00.html", "//etc/passwd"]) {
+        const r = await request(SITE, target, { cookie });
+        expect(`${target} ${r.body.includes("PRIVATE")}`).toBe(`${target} false`);
+        expect([400, 403, 404]).toContain(r.status);
+      }
+      // Removed: the epoch moves, and the same cookie opens nothing.
+      access.users.delete(OTHER);
+      access.epoch += 1;
+      now += 6_000;
+      expect((await request(SITE, "/app.js", { cookie })).status).toBe(403);
+    } finally {
+      fs.rmSync(version, { recursive: true, force: true });
+    }
   });
 
   it("lets a person in with a grant from the backend, as a cookie for this name only", async () => {
