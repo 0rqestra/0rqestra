@@ -46,6 +46,9 @@ function parseJson(text: string): unknown {
   }
 }
 
+// No answer at all: offline, or the request timed out. Said to everyone who signs in, in both apps.
+export const UNREACHABLE = "Could not reach Orqestra. Check your internet connection and try again.";
+
 function errorFrom(status: number, body: unknown): SupabaseError {
   const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -89,7 +92,7 @@ export class SupabaseApi {
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
     } catch {
-      throw new SupabaseError("Could not reach the Teams server. Check the internet connection and try again.", 0, "network");
+      throw new SupabaseError(UNREACHABLE, 0, "network");
     }
     const body = parseJson(await response.text());
     if (!response.ok) throw errorFrom(response.status, body);
@@ -173,7 +176,7 @@ export class SupabaseApi {
     try {
       response = await this.fetchImpl(`${this.config.url}/storage/v1${path}`, { method, headers, ...(body !== undefined ? { body } : {}), signal: AbortSignal.timeout(120_000) });
     } catch {
-      throw new SupabaseError("Could not reach the Teams server. Check the internet connection and try again.", 0, "network");
+      throw new SupabaseError(UNREACHABLE, 0, "network");
     }
     const data = response.arrayBuffer ? Buffer.from(await response.arrayBuffer()) : Buffer.from(await response.text(), "utf8");
     return { status: response.status, data };

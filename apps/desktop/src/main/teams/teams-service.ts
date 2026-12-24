@@ -376,6 +376,8 @@ export function busyNotice(error: unknown): { seconds: number; message: string }
   return { seconds: BUSY_RETRY_SECONDS, message: `${email ? "Many people are signing up right now, so email is slow." : "Many people are signing in right now."} We will retry in ${BUSY_RETRY_SECONDS} seconds.` };
 }
 
+export const SERVER_TROUBLE = "Something went wrong on Orqestra's side. Try again in a minute.";
+
 export function friendlyError(error: unknown): string {
   if (error instanceof SupabaseError) {
     // Before the lookups below: the web server's own 429 says "too_many_requests", which is also the code of the friend-request limit.
@@ -384,6 +386,9 @@ export function friendlyError(error: unknown): string {
     if (known) return known;
     if (error.code === "42501") return "You do not have permission to do that in this team.";
     if (error.code === "network") return error.message;
+    // The server failed (5xx), or the web app's server could not reach it (apps/web/server.mjs): nothing the person did,
+    // and "Supabase answered 502." or "backend_unreachable" means nothing to them.
+    if (error.status >= 500 || error.code === "backend_unreachable") return SERVER_TROUBLE;
     return `The Teams server refused: ${error.message}`;
   }
   return error instanceof Error ? error.message : String(error);

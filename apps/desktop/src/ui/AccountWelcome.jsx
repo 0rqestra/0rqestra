@@ -28,6 +28,9 @@ function Field({ label, error, children }) {
 // has been sent (view.status 'code_sent') it shows the code step. The email stays filled in after
 // errors. Passwords live only in this form's state and go straight to the main process.
 // `customer`: the customer app (Orqestra), where an account is required and Claude Code and Codex are not part of signing up.
+// A button says what it is doing while its request is on the way, so a slow answer does not look like nothing happened.
+const working = (pending, idle, busy) => (pending ? busy : idle);
+
 export function AccountForms({ api, view, onView, initialStep = 'sign_in', onBack, customer = false }) {
   const [step, setStep] = useState(initialStep);
   const [email, setEmail] = useState(view?.pendingEmail || '');
@@ -82,7 +85,7 @@ export function AccountForms({ api, view, onView, initialStep = 'sign_in', onBac
         {busy}
         {error && <p className="account-error" role="alert">{error}</p>}
         <div className="account-actions">
-          <button className="button primary-button" type="submit" disabled={pending || !code.trim()}>{mode === 'register' ? 'Create account' : mode === 'recovery' ? 'Continue' : 'Sign in'}</button>
+          <button className="button primary-button" type="submit" disabled={pending || !code.trim()}>{mode === 'register' ? working(pending, 'Create account', 'Creating account…') : mode === 'recovery' ? working(pending, 'Continue', 'Checking…') : working(pending, 'Sign in', 'Signing in…')}</button>
           <button className="button" type="button" disabled={pending || wait > 0} onClick={() => { cancelRetry(); void run(() => api.resendCode()); }}>{wait > 0 ? `Send a new code (${wait} s)` : 'Send a new code'}</button>
           <button className="button" type="button" disabled={pending} onClick={() => { cancelRetry(); void run(async () => { const v = await api.cancelCode(); go(mode === 'register' ? 'register' : mode === 'recovery' ? 'forgot' : 'sign_in'); return v; }); }}>Use another email</button>
         </div>
@@ -111,7 +114,7 @@ export function AccountForms({ api, view, onView, initialStep = 'sign_in', onBac
         {busy}
         {error && <p className="account-error" role="alert">{error}</p>}
         <div className="account-actions">
-          <button className="button primary-button" type="submit" disabled={pending}>Register</button>
+          <button className="button primary-button" type="submit" disabled={pending}>{working(pending, 'Register', 'Registering…')}</button>
           <button className="button" type="button" onClick={() => go('sign_in')}>I already have an account</button>
           {back && <button className="button" type="button" onClick={back}>Back</button>}
         </div>
@@ -128,7 +131,7 @@ export function AccountForms({ api, view, onView, initialStep = 'sign_in', onBac
         {busy}
         {error && <p className="account-error" role="alert">{error}</p>}
         <div className="account-actions">
-          <button className="button primary-button" type="submit" disabled={pending || !email.trim()}>Send code</button>
+          <button className="button primary-button" type="submit" disabled={pending || !email.trim()}>{working(pending, 'Send code', 'Sending…')}</button>
           <button className="button" type="button" onClick={() => go('sign_in')}>Back to sign in</button>
         </div>
       </form>
@@ -145,7 +148,7 @@ export function AccountForms({ api, view, onView, initialStep = 'sign_in', onBac
       {busy}
       {error && <p className="account-error" role="alert">{error}</p>}
       <div className="account-actions">
-        <button className="button primary-button" type="submit" disabled={pending || !email.trim() || !password}>Sign in</button>
+        <button className="button primary-button" type="submit" disabled={pending || !email.trim() || !password}>{working(pending, 'Sign in', 'Signing in…')}</button>
         <button className="button" type="button" onClick={() => go('register')}>Register</button>
         {back && <button className="button" type="button" onClick={back}>Back</button>}
       </div>
@@ -179,7 +182,7 @@ export function NewPasswordForm({ api, view, onView, onSignOut }) {
       <Field label="Confirm password" error={errs.confirm}><input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} maxLength={200} aria-invalid={Boolean(errs.confirm)} required/></Field>
       {error && <p className="account-error" role="alert">{error}</p>}
       <div className="account-actions">
-        <button className="button primary-button" type="submit" disabled={pending}>Save password</button>
+        <button className="button primary-button" type="submit" disabled={pending}>{working(pending, 'Save password', 'Saving…')}</button>
         {onSignOut && <button className="button" type="button" disabled={pending} onClick={onSignOut}>Sign out</button>}
       </div>
     </form>
@@ -206,7 +209,7 @@ export function UsernameForm({ api, view, onView, onSignOut }) {
       <p className="account-hint">3 to 24 lower-case letters, digits or _.</p>
       {error && <p className="account-error" role="alert">{error}</p>}
       <div className="account-actions">
-        <button className="button primary-button" type="submit" disabled={pending || !USERNAME_RULE.test(cleanUsername(username))}>Save username</button>
+        <button className="button primary-button" type="submit" disabled={pending || !USERNAME_RULE.test(cleanUsername(username))}>{working(pending, 'Save username', 'Saving…')}</button>
         {onSignOut && <button className="button" type="button" disabled={pending} onClick={onSignOut}>Sign out</button>}
       </div>
     </form>
