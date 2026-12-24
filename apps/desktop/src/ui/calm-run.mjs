@@ -57,6 +57,14 @@ const testCount = (t) => {
   const failed = t.suites.reduce((n, x) => n + x.failed, 0);
   return [failed ? `${failed} failed` : '', passed ? `${passed} passed` : ''].filter(Boolean).join(', ') || t.note.replace(/\.$/, '');
 };
+// What reviews found in parts that then passed (caught, from applyTeamEvent): found and fixed before it reached you.
+export const fixedAfterReview = (t) => Boolean(t && t.status === 'done' && t.review?.approved && t.caught?.length);
+export function fixedLine(tasks) {
+  const n = (tasks || []).filter(fixedAfterReview).reduce((sum, t) => sum + t.caught.length, 0);
+  if (!n) return '';
+  return n === 1 ? 'The review found 1 problem along the way, and it was fixed.' : `The reviews found ${n} problems along the way, and they were fixed.`;
+}
+
 export function runEndMessage(run) {
   if (!run || run.status === 'running') return null;
   const tasks = run.tasks || [];
@@ -73,7 +81,7 @@ export function runEndMessage(run) {
   const tests = run.tests && !run.tests.running ? run.tests : null;
   const testLine = !tests || !tests.suites?.length ? '' : tests.state === 'passed' ? `The project's tests pass when the app runs them (${testCount(tests)}).` : tests.state === 'failed' ? `The project's tests fail when the app runs them (${testCount(tests)}).` : `The project's tests were not run: ${tests.note.replace(/^.*?: /, '').replace(/\.$/, '')}.`;
   if (!open.length && !unverified.length && tests?.state !== 'failed') {
-    return { tone: 'done', text: [total > 1 ? `Done. All ${total} parts are finished and checked.` : 'Done. The work is finished and checked.', testLine].filter(Boolean).join(' ') };
+    return { tone: 'done', text: [total > 1 ? `Done. All ${total} parts are finished and checked.` : 'Done. The work is finished and checked.', fixedLine(done), testLine].filter(Boolean).join(' ') };
   }
   // Orqestra is handling it: another round is planned. Not a failure (yet), so it reads as progress.
   if (mark === 'sent' || mark === 'decision') {

@@ -688,7 +688,10 @@ function applyTeamEventCore(run, event) {
       // Several AIs can review the same task at once (a panel): the task passes when all of them approve.
       const reviews = { ...(t.reviews || {}), [event.reviewerId]: { approved: Boolean(event.approved), problems: event.problems || [] } };
       const all = Object.entries(reviews);
-      return { ...t, reviews, review: { reviewerId: event.reviewerId, approved: all.every(([, r]) => r.approved), problems: all.flatMap(([, r]) => r.problems) } };
+      // What a review asked to change, kept after a later review approves: the run card says it was found and fixed.
+      const asked = event.approved ? [] : (event.problems || []).map((p) => String(p).slice(0, 200)).filter(Boolean);
+      const caught = asked.length ? [...new Set([...(t.caught || []), ...asked])].slice(0, 5) : t.caught;
+      return { ...t, reviews, review: { reviewerId: event.reviewerId, approved: all.every(([, r]) => r.approved), problems: all.flatMap(([, r]) => r.problems) }, ...(caught ? { caught } : {}) };
     });
     case 'files': return patch(event.taskId, (t) => ({ ...t, files: event.files }));
     case 'brief': return patch(event.taskId, (t) => ({ ...t, brief: event.brief }));

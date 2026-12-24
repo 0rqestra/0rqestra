@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { creditsStopped, hasChangeFolder, runEndMessage, runFiles } from './calm-run.mjs';
+import { creditsStopped, fixedAfterReview, hasChangeFolder, runEndMessage, runFiles } from './calm-run.mjs';
 import { readFileSync } from 'node:fs';
 
 const task = (id, status, more = {}) => ({ id, title: `Part ${id}`, role: 'Developer', status, agentId: 'dev', files: [], ...more });
@@ -77,6 +77,17 @@ describe('runEndMessage', () => {
     expect(app).toContain("changes={reviewable?runChanges[m.run.id]:undefined} recovery={recoveryFor(m)} onReview={reviewable?()=>setDialog({kind:'run-review',projectId:project.id,runId:m.run.id}):null}");
     // Read again when the project's folders change (a folder shared in Computer access shows the button at once).
     expect(readFileSync(new URL('./RunReview.jsx', import.meta.url), 'utf8')).toContain('const load = () => a.view(projectId).then((v) => { if (live) setHas(hasChangeFolder(v)); }).catch(() => {});');
+  });
+  it('says what the reviews found and that it was fixed', () => {
+    const fixed = { ...task('a', 'done'), review: { approved: true, problems: [] }, caught: ['The date input has no label.'] };
+    expect(fixedAfterReview(fixed)).toBe(true);
+    expect(runEndMessage(run('done', [fixed, task('b', 'done')]))).toEqual({ tone: 'done', text: 'Done. All 2 parts are finished and checked. The review found 1 problem along the way, and it was fixed.' });
+    const two = { ...fixed, caught: ['No label.', 'No alt text.'] };
+    expect(runEndMessage(run('done', [two, fixed])).text).toBe('Done. All 2 parts are finished and checked. The reviews found 3 problems along the way, and they were fixed.');
+    // A part whose last review still did not approve was not fixed: nothing is claimed.
+    expect(fixedAfterReview({ ...fixed, review: { approved: false, problems: ['No label.'] } })).toBe(false);
+    expect(fixedAfterReview({ ...fixed, status: 'unverified' })).toBe(false);
+    expect(readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8')).toContain("{fixedAfterReview(t) && <small className=\"team-brief\">Fixed after review: {t.caught.slice(0, 3).join(' · ')}</small>}");
   });
   it('reports a stop with what was finished', () => {
     expect(runEndMessage(run('stopped', [task('a', 'done'), task('b', 'stopped')])).text).toBe('Stopped. 1 of 2 parts were finished before the stop. Files already written stay in the project folder.');
