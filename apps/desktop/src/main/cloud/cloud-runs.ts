@@ -133,7 +133,7 @@ function costView(raw: unknown): CloudCost | null {
 // What cloud_run_start refuses with (supabase/migrations, cloud_runs and cloud_production), in words a person can act on.
 // Anything else keeps the server's own message.
 export const START_REFUSALS: Record<string, string> = {
-  cloud_off: "The cloud is switched off right now, so cloud work and cloud previews are not available. Try again later, or run it on the desktop app.",
+  cloud_off: "The cloud is switched off right now, so cloud work and cloud previews are not available. Try again later, or choose Local under Environment so the team works on this computer.",
   cloud_testers_only: "Cloud work is open only to the private beta's testers for now.",
   cloud_busy: "You already have cloud work running. Wait until it is done, or stop it.",
   cloud_project_busy: "This project already has cloud work running. Wait until it is done, or stop it.",
@@ -142,14 +142,23 @@ export const START_REFUSALS: Record<string, string> = {
   unknown_project: "This project is not in your account yet. Wait until it has synced, then try again.",
 };
 
-export function startRefusal(error: unknown): Error {
+// The web app has no computer to fall back on, and the desktop app is only for the private beta's testers so far, so
+// there these refusals say what still works instead.
+export const WEB_START_REFUSALS: Record<string, string> = {
+  cloud_off: "The cloud is switched off right now, so building and previews are paused. You can keep chatting and planning, and try the build again later.",
+  cloud_testers_only: "Building in the cloud is open only to the private beta's testers for now. You can keep chatting and planning here.",
+};
+
+export function startRefusal(error: unknown, web = false): Error {
   const raw = error instanceof Error ? error.message : String(error);
-  const known = START_REFUSALS[raw.trim()];
+  const key = raw.trim();
+  const known = (web && Object.hasOwn(WEB_START_REFUSALS, key) ? WEB_START_REFUSALS[key] : undefined) ?? (Object.hasOwn(START_REFUSALS, key) ? START_REFUSALS[key] : undefined);
   return known ? new Error(known) : error instanceof Error ? error : new Error(raw);
 }
 
 export class CloudRuns {
-  constructor(private readonly backend: CloudBackend) {}
+  // web: the app runs in a browser (web-main.ts), which changes what a refusal can suggest.
+  constructor(private readonly backend: CloudBackend, private readonly web = false) {}
 
   // Queues a run. The database checks the person, the budget across their active runs, and one run per project.
   async start(input: { projectId: unknown; goal: unknown; budgetMicros: unknown; preapproved?: unknown; repoUrl?: unknown }): Promise<string> {
@@ -164,7 +173,7 @@ export class CloudRuns {
     try {
       id = await this.backend.rpc("cloud_run_start", { p_project: input.projectId, p_goal: goal, p_budget_micros: budget, p_preapproved: preapproved, p_repo: repo, p_limits: {} });
     } catch (error) {
-      throw startRefusal(error);
+      throw startRefusal(error, this.web);
     }
     return cloudRunId(id);
   }

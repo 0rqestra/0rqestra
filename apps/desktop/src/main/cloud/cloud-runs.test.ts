@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { CloudRuns, cloudFilePath, runView, type CloudBackend } from "./cloud-runs";
+import fs from "node:fs";
+import path from "node:path";
+import { CloudRuns, START_REFUSALS, WEB_START_REFUSALS, cloudFilePath, runView, type CloudBackend } from "./cloud-runs";
 
 const RUN = "22222222-2222-4222-8222-222222222222";
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -46,6 +48,23 @@ describe("cloud runs in the app", () => {
     await expect(new CloudRuns(refusing("cloud_testers_only")).start({ projectId: "p1", goal: "g", budgetMicros: 1 })).rejects.toThrow(/private beta's testers/);
     // Anything else keeps its own message.
     await expect(new CloudRuns(refusing("Could not reach the Teams server.")).start({ projectId: "p1", goal: "g", budgetMicros: 1 })).rejects.toThrow("Could not reach the Teams server.");
+  });
+
+  it("tells a web customer what still works, and the desktop app where Local is, instead of pointing to the desktop app", async () => {
+    const refusing = (message: string): CloudBackend => ({ ...fakeBackend({}), rpc: async () => { throw new Error(message); } });
+    const start = (code: string, web: boolean) => new CloudRuns(refusing(code), web).start({ projectId: "p1", goal: "g", budgetMicros: 1 });
+    await expect(start("cloud_off", true)).rejects.toThrow(/building and previews are paused\. You can keep chatting and planning/);
+    await expect(start("cloud_testers_only", true)).rejects.toThrow(/open only to the private beta's testers for now\. You can keep chatting and planning here/);
+    // Refusals without a web wording keep the shared one, and unknown ones their own message.
+    await expect(start("cloud_busy", true)).rejects.toThrow(/already have cloud work running/);
+    await expect(start("toString", true)).rejects.toThrow("toString");
+    await expect(start("cloud_off", false)).rejects.toThrow(/choose Local under Environment so the team works on this computer/);
+    for (const text of [...Object.values(WEB_START_REFUSALS), ...Object.values(START_REFUSALS)]) expect(text).not.toMatch(/desktop app/);
+    // The web app says it is the web app.
+    const ipc = fs.readFileSync(path.join(__dirname, "cloud-ipc.ts"), "utf8");
+    expect(ipc).toContain("new CloudRuns(backend, opts.web)");
+    const web = fs.readFileSync(path.join(__dirname, "..", "..", "..", "..", "web", "src", "web-main.ts"), "utf8");
+    expect(web).toMatch(/registerCloudIpc\(fromPage, \{[\s\S]*?\}, \{ web: true \}\);/);
   });
 
   it("reads the run, its events, open questions and costs", async () => {
