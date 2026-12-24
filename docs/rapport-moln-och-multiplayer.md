@@ -54,8 +54,17 @@ Begränsningar i det byggda:
 
 ## 4. CI
 
-På `ada0846` var gVisor-jobbet grönt med testerna faktiskt körda (14 och 2). Windows- och macOS-jobben var gröna på
-tidigare commits; aktuell status för senaste commit står i pull requesten.
+På `b523359` (med `main` inslagen) var de fyra obligatoriska jobben gröna på Windows och macOS, liksom SQL och Docker.
+gVisor-jobbets helhetstest föll ibland med `blocked`: workern dödades innan journalen sagt att underagenternas resultat
+var lästa, och testets skriptade AI hämtade dem då inte igen. Motorn gjorde rätt. Skriptet rättat, kraven oförändrade.
+Aktuell status för senaste commit står i pull requesten.
+
+## 4b. Sammanslagning och driftsättning
+
+- En sammanslagning till `main` driftsätter automatiskt webbens **staging**, som går mot **Commercial** Supabase
+  (`apps/web/deploy/orqestra-web-deploy`). Därför är PR:en inte sammanslagen; det behöver ett uttryckligt ja.
+- Arbetsflödet `Deploy cloud worker` uppdaterar Commercial-workern. Dev-workern installeras för hand av någon med root
+  på maskinen (`docs/provning-tva-datorer.md`). Dev-workern har inte uppdaterats.
 
 ## 5. Provningar
 

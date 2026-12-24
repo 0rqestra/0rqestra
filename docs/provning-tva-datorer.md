@@ -7,12 +7,29 @@ dator, localhost, Docker eller två datorer på samma wifi räknas inte.
 
 | # | Vad | Vem |
 |---|---|---|
-| 1 | PR #473 granskad och sammanslagen till `main` | Edwin, Philip |
+| 1 | PR #473 granskad. Provningen kräver ingen sammanslagning: workern och apparna byggs av PR:ens egna CI-körningar | Edwin, Philip |
 | 2 | Migrationerna `20261224100000_hosting_testers` och `20261224120000_hosting_auto_deploy` tillämpade på **Dev** | Klart 2026-12-24 |
-| 3 | Dev-workern uppdaterad via befintligt arbetsflöde | Philip |
+| 3 | Dev-workern uppdaterad för hand (nedan). Arbetsflödet `Deploy cloud worker` uppdaterar **Commercial**-workern och ska inte användas | Philip |
 | 4 | När den nya workern kör: `update private.hosting_settings set testers = true;` på Dev | Philip |
-| 5 | Appen byggd från `main` mot Dev, installerad på båda datorerna | Edwin |
+| 5 | Appen från PR:ens körning `Desktop app downloads` (byggd mot Dev), installerad på båda datorerna | Edwin |
 | 6 | Två konton (A och B) och ett tredje (C) som aldrig bjuds in | Edwin |
+
+## Uppdatera Dev-workern (Philip, root på `orqestra-worker-1`)
+
+Hämta artefakten `worker` från PR:ens senaste gröna körning av `Deploy cloud worker` (bara byggjobbet körs på en PR).
+Lägg `worker.cjs` och `apps/cloud/deploy/install-dev-release.sh` i en tom mapp på maskinen och kör där:
+
+```bash
+sha256sum worker.cjs
+bash install-dev-release.sh install worker.cjs <summan ovan> pr473-<commit>
+systemctl restart orqestra-worker-dev
+journalctl -u orqestra-worker-dev -n 30 --no-pager
+```
+
+Godkänt när loggen visar att workern `dev-hosting-1` är redo. Commercial-workerns mapp och tjänst rörs inte.
+Tillbaka: `bash install-dev-release.sh status` visar tidigare versioner, sedan `switch <version>` och omstart.
+
+Dev kör **ett** projekt åt gången (`ORQ_HOSTING_MAX_PROJECTS=1`). Stoppa de andra hostade projekten före provningen.
 
 Dator A på hemmets wifi, dator B på mobilens internetdelning. Ingen VPN, portöppning eller lokal adress någonstans.
 Anteckna klockslag vid varje steg, så får vi tiderna på köpet.

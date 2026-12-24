@@ -218,8 +218,13 @@ function next(agent: string, step: number, messages: Msg[]): { name: string; arg
       () => tool("finish", { status: "done", summary: "Page written." }),
     ],
   };
+  // The worker may be killed before the journal says the subtasks' results were read. The resumed run then tells the
+  // lead to collect them, and like a real model it does, before going on with what it was doing.
+  const told = String(messages[messages.length - 1]?.content ?? "");
+  if (agent === "Lead" && /These agents of yours go on with their work|collect the remaining subtask results/i.test(told)) return tool("wait_for_agents", {});
+  const waits = messages.flatMap((m) => m.tool_calls ?? []).filter((c) => (c as { function?: { name?: string } }).function?.name === "wait_for_agents").length;
   const steps = script[agent] ?? [];
-  return (steps[step] ?? (() => tool("finish", { status: "done", summary: `${agent} done` })))();
+  return (steps[step - Math.max(0, waits - 1)] ?? (() => tool("finish", { status: "done", summary: `${agent} done` })))();
 }
 const providerFetch: Fetch = async (_url, init) => {
   const body = JSON.parse(String(init.body)) as { messages: Msg[]; stream?: boolean };
