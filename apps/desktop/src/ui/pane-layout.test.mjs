@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHAT_MIN, DEFAULT_RATIO, DIVIDER, LAYOUT_KEY, TREE_MIN, chatWidth, clampRatio, fitsSplit, ratioAt, ratioForKey, readLayout, saveLayout, shownView, panelFor } from './pane-layout.mjs';
+import { CHAT_MIN, DEFAULT_RATIO, DIVIDER, LAYOUT_KEY, NARROW, TREE_MIN, chatWidth, clampRatio, fitsSplit, ratioAt, ratioForKey, readLayout, saveLayout, shownView, panelFor } from './pane-layout.mjs';
 
 const memory = (entries = {}) => ({
   data: new Map(Object.entries(entries)),
@@ -82,6 +82,15 @@ describe('shown view', () => {
     expect(shownView('split', { containerWidth: 500 })).toBe('tree');
     expect(shownView('chat', { containerWidth: 300 })).toBe('chat');
     expect(shownView('nonsense')).toBe('chat');
+  });
+
+  it('shows the chat first on a phone, and keeps a chat or tree the person chose there', () => {
+    expect(shownView('split', { containerWidth: 366, narrow: true })).toBe('chat');
+    expect(shownView('split', { narrow: true })).toBe('chat');
+    expect(shownView('tree', { containerWidth: 366, narrow: true })).toBe('tree');
+    expect(shownView('chat', { narrow: true })).toBe('chat');
+    expect(shownView('split', { hasTree: false, narrow: true })).toBe('chat');
+    expect(NARROW).toBe('(max-width: 640px)');
   });
 });
 

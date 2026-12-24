@@ -5,6 +5,8 @@
 // whatever window the app reopens in; chatWidth() turns it into pixels for the space there is now.
 
 export const LAYOUT_KEY = 'orqestra-layout';
+// A phone or a very narrow window (App.jsx): the sidebar is a drawer over the chat, and the chat comes first.
+export const NARROW = '(max-width: 640px)';
 export const VIEWS = ['chat', 'split', 'tree'];
 export const CHAT_MIN = 300;
 export const TREE_MIN = 320;
@@ -85,10 +87,12 @@ export function ratioForKey(ratio, key, shift = false, containerWidth = 0) {
 }
 
 // What the workspace shows: projects without a tree ("Ask anything") always show the chat alone, and a
-// split that cannot fit the window shows the tree with a control to show the chat instead.
-export function shownView(view, { hasTree = true, containerWidth = Infinity } = {}) {
+// split that cannot fit the window shows the tree with a control to show the chat instead. On a phone (narrow) a split
+// shows the chat, which is what a person opening the app there came for; the title bar has the control for the tree.
+export function shownView(view, { hasTree = true, containerWidth = Infinity, narrow = false } = {}) {
   if (!hasTree) return 'chat';
   const v = VIEWS.includes(view) ? view : 'chat';
+  if (v === 'split' && narrow) return 'chat';
   if (v === 'split' && !fitsSplit(containerWidth)) return 'tree';
   return v;
 }
