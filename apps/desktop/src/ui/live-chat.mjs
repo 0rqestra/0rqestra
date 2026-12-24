@@ -1134,9 +1134,16 @@ export function decisionMessage(run, decisions) {
 const ACTIVE = ['waiting', 'queued', 'working', 'waiting_context', 'reviewing'];
 const inProduct = (file, product) => product.files.includes(file) || (product.folder !== '' && file.startsWith(`${product.folder}/`));
 
+// builders and reviewers (ids in the tree) are for "Built by … · checked by …" under the preview. A builder counts once
+// its part delivered files or is being written, not a part that failed before it wrote anything. gone: the names of
+// builders a later plan took out of the tree. Someone who built one part and checked another counts as a builder.
 export function productLinks(product, messages, graph) {
   const known = new Set((graph?.nodes || []).map((n) => n.id));
   const agents = [];
+  const builders = [];
+  const reviewers = [];
+  const gone = [];
+  const add = (list, item) => { if (item && !list.includes(item)) list.push(item); };
   let building = false;
   for (const m of messages || []) {
     if (m.kind !== 'team' || !m.run) continue;
@@ -1144,11 +1151,27 @@ export function productLinks(product, messages, graph) {
       const files = [...(t.deliverables || []), ...(t.files || []).map((f) => f.path)];
       const named = t.product && (product.plannedIds || []).includes(t.product);
       if (!named && !files.some((f) => inProduct(f, product))) continue;
-      for (const id of [t.agentId || t.plannedAgentId, t.review?.reviewerId]) if (id && known.has(id) && !agents.includes(id)) agents.push(id);
+      const builder = t.agentId || t.plannedAgentId;
+      for (const id of [builder, t.review?.reviewerId]) if (id && known.has(id)) add(agents, id);
+      if (builder && ((t.files || []).length || ['done', 'unverified', ...ACTIVE].includes(t.status))) {
+        if (known.has(builder)) add(builders, builder);
+        else if (builder === t.plannedAgentId) add(gone, t.plannedAgentName);
+      }
+      if (known.has(t.review?.reviewerId)) add(reviewers, t.review.reviewerId);
       if (m.run.status === 'running' && ACTIVE.includes(t.status)) building = true;
     }
   }
-  return { agents, building };
+  return { agents, building, builders, reviewers: reviewers.filter((id) => !builders.includes(id)), gone };
+}
+
+// The line under a preview: "Built by Page builder · checked by Fresh eyes" (verb: "Written" for a document), or null
+// when nobody built it in this chat. A product without builders (an older shape) names all its agents as before.
+export function madeByLine(product, nameOf = (id) => id, verb = 'Built') {
+  if (!product?.builders) return product?.agents?.length ? `${verb} by ${product.agents.map(nameOf).join(', ')}` : null;
+  const made = [...product.builders.map(nameOf), ...(product.gone || [])];
+  if (!made.length) return null;
+  const checked = (product.reviewers || []).map(nameOf);
+  return `${verb} by ${made.join(', ')}${checked.length ? ` · checked by ${checked.join(', ')}` : ''}`;
 }
 
 const NODE = { w: 224, h: 159 };
@@ -1164,7 +1187,7 @@ export function placeProducts(products, messages, graph, positions = {}) {
     const linked = nodes.filter((n) => links.agents.includes(n.id));
     const saved = positions?.[product.id];
     if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
-      placed.push({ ...product, x: saved.x, y: saved.y, agents: links.agents, building: links.building });
+      placed.push({ ...product, x: saved.x, y: saved.y, agents: links.agents, builders: links.builders, reviewers: links.reviewers, gone: links.gone, building: links.building });
       continue;
     }
     // Under the lowest of its agents (the last to work on it), one row down.
@@ -1174,7 +1197,7 @@ export function placeProducts(products, messages, graph, positions = {}) {
       ? { x: Math.round(under.reduce((s, n) => s + n.x, 0) / under.length), y: lowest + NODE.h + 56 }
       : { x: left, y: bottom + NODE.h + 56 };
     while ([...nodes, ...placed].some((other) => overlaps(spot, other))) spot.x += NODE.w + 30;
-    placed.push({ ...product, ...spot, agents: links.agents, building: links.building });
+    placed.push({ ...product, ...spot, agents: links.agents, builders: links.builders, reviewers: links.reviewers, gone: links.gone, building: links.building });
   }
   return placed;
 }
