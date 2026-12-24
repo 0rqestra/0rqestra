@@ -140,6 +140,24 @@ export function parsePlanner(spec) {
 export const plannerSpec = (p) => `${p.tool}:${p.model}${p.effort ? `:${p.effort}` : ""}`;
 export const plannerLabel = (p) => `${p.model}${p.effort ? ` ${p.effort}` : ""} in ${p.tool === "codex" ? "Codex" : "Claude Code"}`;
 export const ROUTING_MODES = ["automatic", "economy", "balanced", "performance"];
+
+// Why a locked head orchestrator cannot run as asked, found before any request is sent (null: it can). Codex lists the
+// models and levels it takes. A Claude level needs a 0rqestra build that passes it on (providers/claude-code.ts,
+// claudeArgs with --effort) and a Claude Code that takes --effort; without both, two levels would run the same.
+export async function plannerProblem(planner, statuses, claude = {}) {
+  if (planner.tool === "codex") {
+    const models = statuses.find((s) => s.provider === "codex")?.models ?? [];
+    const model = models.find((m) => m.id === planner.model);
+    if (!model) return `Codex does not offer ${planner.model} (it offers ${models.map((m) => m.id).join(", ") || "no models"}).`;
+    if (planner.effort && model.efforts?.length && !model.efforts.includes(planner.effort)) return `${planner.model} in Codex has no level ${planner.effort} (${model.efforts.join(", ")}).`;
+    return null;
+  }
+  if (!planner.effort) return null;
+  if (claude.efforts && !claude.efforts.includes(planner.effort)) return `Claude Code has no level ${planner.effort} (${claude.efforts.join(", ")}).`;
+  if (!claude.args?.(planner.model, planner.effort)?.includes("--effort")) return "This 0rqestra build does not pass a level to Claude Code.";
+  if (!(await claude.takesEffort?.())) return "The installed Claude Code does not take --effort. Update it.";
+  return null;
+}
 export function estimateCost(model, { inputTokens = 0, cachedInputTokens = 0, cacheWriteTokens = 0, outputTokens = 0 }) {
   const p = PRICES[model];
   if (!p) return null;

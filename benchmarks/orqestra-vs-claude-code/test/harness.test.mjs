@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { countLoc, estimateCost, estimateCostRange, median, parseGraderOutput, parsePlanner, plannerLabel, plannerSpec, redact, runCapped, spread, taskPrompt, usageLimitIn } from "../lib/common.mjs";
+import { countLoc, estimateCost, estimateCostRange, median, parseGraderOutput, parsePlanner, plannerLabel, plannerProblem, plannerSpec, redact, runCapped, spread, taskPrompt, usageLimitIn } from "../lib/common.mjs";
 import { aggregate, chartHtml, reportMarkdown, succeeded, summaryLines } from "../report.mjs";
 import { parseClaudeStream, claudeArgs } from "../run-claude-code.mjs";
 import { summarizeOrqestra, toolCost } from "../run-orqestra.mjs";
@@ -217,6 +217,22 @@ describe("head orchestrator arms (part 2)", () => {
     for (const bad of ["gemini:x:high", "codex:", "codex:gpt-6.3-astra:HIGH", "codex:gpt 6:high", "codex:-x", ""]) expect(() => parsePlanner(bad), bad).toThrow(/Not a planner/);
     expect(plannerSpec({ tool: "claude", model: "claude-fable-5-2", effort: "xhigh" })).toBe("claude:claude-fable-5-2:xhigh");
     expect(plannerLabel({ tool: "codex", model: "gpt-6.3-astra", effort: "medium" })).toBe("gpt-6.3-astra medium in Codex");
+  });
+
+  it("stops before any request when the locked model or level cannot be used as asked", async () => {
+    const codex = (efforts) => [{ provider: "codex", models: [{ id: "gpt-6.3-astra", efforts }, { id: "gpt-6.1-terra", efforts: [] }] }];
+    const astra = (effort) => ({ tool: "codex", model: "gpt-6.3-astra", effort });
+    expect(await plannerProblem(astra("high"), codex(["low", "medium", "high", "xhigh"]))).toBeNull();
+    expect(await plannerProblem(astra("max"), codex(["low", "medium", "high"]))).toBe("gpt-6.3-astra in Codex has no level max (low, medium, high).");
+    expect(await plannerProblem({ ...astra("high"), model: "gpt-7" }, codex([]))).toBe("Codex does not offer gpt-7 (it offers gpt-6.3-astra, gpt-6.1-terra).");
+    // Claude Code lists no models with levels: a level needs this build to pass --effort, and the installed CLI to take it.
+    const opus = (effort) => ({ tool: "claude", model: "claude-opus-5-5", effort });
+    const claude = (over = {}) => ({ efforts: ["low", "medium", "high", "xhigh", "max"], args: (m, e) => ["--model", m, ...(e ? ["--effort", e] : [])], takesEffort: async () => true, ...over });
+    expect(await plannerProblem(opus("high"), [], claude())).toBeNull();
+    expect(await plannerProblem(opus(null), [], {})).toBeNull();
+    expect(await plannerProblem(opus("minimal"), [], claude())).toBe("Claude Code has no level minimal (low, medium, high, xhigh, max).");
+    expect(await plannerProblem(opus("high"), [], claude({ efforts: undefined, args: (m) => ["--model", m] }))).toBe("This 0rqestra build does not pass a level to Claude Code.");
+    expect(await plannerProblem(opus("high"), [], claude({ takesEffort: async () => false }))).toBe("The installed Claude Code does not take --effort. Update it.");
   });
 
   it("adds arm D and one P arm per planner, runs those by default, and keeps A, B and C as they were", () => {

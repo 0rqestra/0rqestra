@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import { REPO_DIR, ROUTING_MODES, parsePlanner, redact, taskPrompt, usageLimitIn } from "./lib/common.mjs";
+import { REPO_DIR, ROUTING_MODES, parsePlanner, plannerProblem, redact, taskPrompt, usageLimitIn } from "./lib/common.mjs";
 
 const require = createRequire(import.meta.url);
 const dist = (p) => path.join(REPO_DIR, "apps", "desktop", "dist", "main", p);
@@ -39,7 +39,8 @@ if (!fs.existsSync(dist("team/bench.js"))) {
   process.exit(2);
 }
 const { runBench } = require(dist("team/bench.js"));
-const { ClaudeCodeAdapter } = require(dist("providers/claude-code.js"));
+const claudeCode = require(dist("providers/claude-code.js"));
+const { ClaudeCodeAdapter } = claudeCode;
 const { CodexAdapter } = require(dist("providers/codex.js"));
 const { createDockerCli } = require(dist("sandbox/docker-cli.js"));
 const { chooseCheckRunner } = require(dist("team/project-checks.js"));
@@ -61,6 +62,17 @@ const notReady = statuses.filter((s) => !(s.installed && s.subscription));
 if (notReady.length) {
   fs.writeFileSync(path.join(logDir, "result.json"), JSON.stringify({ status: "error", why: `Not ready: ${notReady.map((s) => `${s.provider} (${s.problem})`).join(", ")}`, statuses: statusInfo }, null, 2));
   console.error("A tool is not ready:", notReady.map((s) => s.provider).join(", "));
+  process.exit(3);
+}
+// A locked head orchestrator must run on exactly the model and level asked for, or the arm would measure something else.
+const lockProblem = planner && await plannerProblem(planner, statuses, {
+  efforts: claudeCode.CLAUDE_EFFORTS,
+  args: (model, effort) => claudeCode.claudeArgs("settings.json", model, false, false, false, null, null, effort),
+  takesEffort: () => (typeof all.claude.takesEffort === "function" ? all.claude.takesEffort() : Promise.resolve(false)),
+});
+if (lockProblem) {
+  fs.writeFileSync(path.join(logDir, "result.json"), JSON.stringify({ status: "error", why: `The planner cannot be locked: ${lockProblem}`, statuses: statusInfo }, null, 2));
+  console.error("The planner cannot be locked:", lockProblem);
   process.exit(3);
 }
 
