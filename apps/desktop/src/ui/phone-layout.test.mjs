@@ -41,3 +41,15 @@ describe('the app on a phone', () => {
     expect(phoneRules).toContain('.pane-reveal{display:none}');
   });
 });
+
+describe('the toast on a phone', () => {
+  // With left:50% and translateX(-50%), a fixed box could only be half the window wide: on a 390 px phone a toast of
+  // one sentence took four lines. Centred with margins instead, it can use the window's width less 16 px a side.
+  const rule = /\.toast\{[^}]*\}/.exec(read('./app.css'))?.[0] || '';
+  it('is centred without halving its width', () => {
+    expect(rule).toContain('left:0;right:0;margin-inline:auto;width:max-content;');
+    expect(rule).toContain('max-width:min(560px,calc(100vw - 32px))');
+    expect(rule).not.toContain('left:50%');
+    expect(rule).not.toContain('translateX(-50%)');
+  });
+});
