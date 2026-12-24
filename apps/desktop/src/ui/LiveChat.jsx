@@ -16,6 +16,7 @@ import { AILogo } from './AddAI.jsx';
 import { pickerGroups } from './live-chat.mjs';
 import { isModelOff, pickerAgents } from './chat-agents.mjs';
 import { answersFor, readyProviders } from './live-chat.mjs';
+import { creditsOffer, withRefillDay } from './ai-settings.mjs';
 
 // Who answers, as a menu like the model menus of Claude and ChatGPT: Auto or one tool, then the level
 // (Auto or one model) and, where the model has it, the effort. Opens upward from the message box.
@@ -233,8 +234,23 @@ function WorkChanges({ changes, projectId }) {
   );
 }
 
+// Credits used up: what Plan and usage can offer now, read from Orqestra's server once while the card is shown.
+function useCreditsOffer(wanted) {
+  const api = typeof window !== 'undefined' ? window.orqestra?.capabilities?.orqestraAI : null;
+  const [offer, setOffer] = useState(null);
+  useEffect(() => {
+    if (!wanted || typeof api?.billing !== 'function') return undefined;
+    let live = true;
+    api.billing(false).then((a) => { if (live && a?.billing) setOffer(creditsOffer(a.billing)); }).catch(() => {});
+    return () => { live = false; };
+  }, [wanted, api]);
+  return offer;
+}
+
 function QuotaCard({ notice, Icon, onRetry, onUsage, busy }) {
   const [resume, setResume] = useState(false);
+  const offer = useCreditsOffer(notice.upgrade);
+  const detail = withRefillDay(notice.detail, offer?.refill);
   const retry = useRef(onRetry);
   retry.current = onRetry;
   const canRetry = Boolean(onRetry) && !busy;
@@ -251,12 +267,15 @@ function QuotaCard({ notice, Icon, onRetry, onUsage, busy }) {
   }, [resume, notice.resetsAt, canRetry]);
   return <section className="quota-card" aria-label={notice.title}>
     <div className="quota-card-heading" role="status"><span className="quota-card-icon"><Icon name="clock" size={20}/></span><strong>{notice.title}</strong></div>
-    <p>{resume ? `Auto-continuing · ${notice.detail}` : notice.detail}</p>
+    <p>{resume ? `Auto-continuing · ${detail}` : detail}</p>
     {notice.resetsAt && onRetry && <label className="quota-auto"><input type="checkbox" checked={resume} disabled={!canRetry} onChange={e => setResume(e.target.checked)}/><span>Auto-continue when limits reset</span></label>}
     {resume && <p className="quota-auto-hint">Keep this chat open to continue automatically.</p>}
     <div className="quota-card-actions">
       {onRetry && <button type="button" className="quota-button" disabled={!canRetry} onClick={() => { setResume(false); onRetry(); }}>Try again</button>}
-      {onUsage && notice.upgrade && <button type="button" className="quota-button quota-button-primary" onClick={onUsage}><Icon name="spark" size={16}/>Upgrade plan</button>}
+      {/* "Upgrade plan" only when a plan can be bought now; until then the same page shows what is left and when. */}
+      {onUsage && notice.upgrade && (offer?.upgrade
+        ? <button type="button" className="quota-button quota-button-primary" onClick={onUsage}><Icon name="spark" size={16}/>Upgrade plan</button>
+        : <button type="button" className="quota-button quota-button-primary" onClick={onUsage}><Icon name="gauge" size={16}/>Plan and usage</button>)}
       {onUsage && !notice.upgrade && !notice.service && <button type="button" className="quota-button quota-button-primary" onClick={onUsage}><Icon name="clock" size={16}/>Open usage settings</button>}
     </div>
   </section>;

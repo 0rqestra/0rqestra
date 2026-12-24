@@ -53,6 +53,27 @@ export function planOffers(billing, interval = 'month') {
   });
 }
 
+// What a "credits used up" card in the chat can offer, from the same answer as Plan and usage (my_ai_billing).
+// upgrade: a plan can be bought or changed now. While every plan says "Coming soon", "Upgrade plan" would lead
+// nowhere, so the card offers Plan and usage instead.
+// refill: when the free credits fill up again. A free account starts a new period on the first of each month (UTC,
+// public.gateway_account in supabase/migrations/20261212100000_billing_stripe.sql). A paid plan renews with its
+// subscription, so no day is promised for it here.
+export function creditsOffer(billing) {
+  const upgrade = planOffers(billing).some((p) => p.action === 'checkout' || p.action === 'portal');
+  const start = Date.parse(billing?.periodStart || '');
+  if (billing?.plan !== 'free' || !Number.isFinite(start)) return { upgrade, refill: null };
+  const d = new Date(start);
+  return { upgrade, refill: Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) };
+}
+
+// The card's text with that day in place of "next month": "It fills up again on January 1."
+export function withRefillDay(detail, refill, locale = 'en') {
+  const text = String(detail || '');
+  if (!refill || !/\bnext month\.$/.test(text)) return text;
+  return text.replace(/\bnext month\.$/, `on ${new Date(refill).toLocaleDateString(locale, { month: 'long', day: 'numeric' })}.`);
+}
+
 // What to tell the person about their subscription, or null.
 export function subscriptionNote(billing, locale = 'en') {
   const s = billing?.subscription;
@@ -230,7 +251,7 @@ export function creditsLine(answer) {
   const v = orqestraAIView(answer);
   if (!v.credits) return { unknown: v.note || v.text || 'Your credits could not be read right now.' };
   const left = Math.round(v.credits.share * 100);
-  return { plan: v.credits.plan, left, text: `${v.credits.left} of ${v.credits.of} left this period`, usedUp: !(answer.billing.balanceMicros > 0) };
+  return { plan: v.credits.plan, left, text: `${v.credits.left} of ${v.credits.of} left this period`, usedUp: !(answer.billing.balanceMicros > 0), upgrade: creditsOffer(answer.billing).upgrade };
 }
 
 // A budget typed in dollars ("5", "2.50", "$10") as micro-dollars. Empty: no budget (null). Anything else: an error.

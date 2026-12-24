@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AI_SETTINGS_KEY, cleanAISettings, dollars, forTeam, orqestraAIView, planOffers, readAISettings, saveAISettings, subscriptionNote, toggleAI, usageSummary } from './ai-settings.mjs';
+import { AI_SETTINGS_KEY, cleanAISettings, creditsOffer, dollars, forTeam, orqestraAIView, planOffers, readAISettings, saveAISettings, subscriptionNote, toggleAI, usageSummary, withRefillDay } from './ai-settings.mjs';
 import { modelLabel } from './reply-facts.mjs';
 
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) }; };
@@ -163,6 +163,24 @@ describe('plans and subscription (Stripe test mode)', () => {
     const pro = planOffers({ plan: 'pro', plans, subscription: { plan: 'pro', status: 'active' } });
     expect(pro.map((p) => [p.id, p.action, p.label])).toEqual([['free', 'portal', 'Cancel in Manage subscription'], ['pro', null, 'Current plan'], ['max', 'portal', 'Change plan']]);
     expect(planOffers(null)).toEqual([]);
+  });
+  it('lets the used-up card offer an upgrade only when a plan can be bought, and says when free credits fill up', () => {
+    // Payments off (no plans from the server, as now): no upgrade; the free plan fills up on the first of next month.
+    expect(creditsOffer({ plan: 'free', plans: [], periodStart: '2026-12-01T00:00:00+00:00' })).toEqual({ upgrade: false, refill: Date.UTC(2027, 0, 1) });
+    expect(creditsOffer({ plan: 'free', plans: plans.map((p) => ({ ...p, checkout: false })), periodStart: '2026-12-01' }).upgrade).toBe(false);
+    expect(creditsOffer({ plan: 'free', plans, periodStart: '2026-12-01' }).upgrade).toBe(true);
+    // A paid plan renews with its subscription: managing it is an offer, but no day is promised.
+    expect(creditsOffer({ plan: 'pro', plans, subscription: { plan: 'pro', status: 'active' }, periodStart: '2026-12-11' })).toEqual({ upgrade: true, refill: null });
+    expect(creditsOffer({ plan: 'free', plans: [], periodStart: '' })).toEqual({ upgrade: false, refill: null });
+    expect(creditsOffer(null)).toEqual({ upgrade: false, refill: null });
+  });
+  it('puts the day in place of "next month", and leaves other text as it is', () => {
+    const refill = Date.UTC(2027, 0, 1);
+    // The day is the person's own: January 1 in Europe, December 31 west of UTC.
+    expect(withRefillDay('Your Orqestra AI for this month is used up. It fills up again next month.', refill)).toMatch(/^Your Orqestra AI for this month is used up\. It fills up again on (January 1|December 31)\.$/);
+    expect(withRefillDay('Free Orqestra AI is used up for this month, for all free accounts together. It fills up again next month.', refill)).toMatch(/together\. It fills up again on (January 1|December 31)\.$/);
+    expect(withRefillDay('Your Orqestra AI for this month is used up. It fills up again next month.', null)).toBe('Your Orqestra AI for this month is used up. It fills up again next month.');
+    expect(withRefillDay('This project\'s shared AI budget is used up for this month. The team owner can raise it.', refill)).toBe('This project\'s shared AI budget is used up for this month. The team owner can raise it.');
   });
   it('says what is happening with the subscription', () => {
     expect(subscriptionNote({ subscription: { plan: 'pro', status: 'past_due' } }).text).toMatch(/payment did not go through/);

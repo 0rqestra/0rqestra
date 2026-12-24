@@ -165,7 +165,7 @@ describe("Orqestra AI chat", () => {
       [429, "rate_limited", "usage_limit", "Wait a moment"],
       [403, "unconfirmed", "not_signed_in", "Confirm your email"],
       [503, "service_cap", "usage_limit", "spending safeguard"],
-      [503, "free_cap", "usage_limit", "A paid plan still works"],
+      [503, "free_cap", "usage_limit", "for all free accounts together. It fills up again next month."],
     ];
     for (const [status, code, reason, words] of cases) {
       const { ai } = make({ "/models": () => MODELS, "/chat/completions": () => ({ status, text: JSON.stringify({ error: { code, message: "x", type: "orqestra_error" } }) }) });
