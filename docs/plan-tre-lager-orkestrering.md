@@ -106,6 +106,15 @@ Del 2 bygger på `benchmarks/orqestra-vs-claude-code`, med samma graderare, rät
   - GPT-6.3 Astra på Medium och på High, i Codex.
   - Claude Opus 5.5 på Medium och på High, i Claude Code.
   - Claude Fable 5.2 på High och på Extra High, som referens.
+- **Hittat när armarna byggdes (24 december, verifierat i koden):** arm B och C i den första benchmarken använder inte
+  appens modellval.
+  - `bench.ts` gav varken teamtjänsten routern eller de modellistor som fönstret skickar (`team-ipc.ts`, `App.jsx`).
+  - En Auto-planerare valde därför aldrig sin orkestrator, och byggarna fick aldrig en modell per förfrågan. Varje
+    Claude-agent körde på `--model`.
+  - Rättat i PR 3a (`--planner`):
+    - Arm D kör som appen: routern, modellistorna och läget `balanced`, som är Dev-appens standard.
+    - P1, P2 och så vidare är D med en låst huvudorkestrator.
+    - B och C är oförändrade. Deras tidigare resultat går att jämföra med varandra, men inte med appens Auto.
 - **GPT-6.3 Astra** är OpenAI:s flaggskepp enligt modellsidan, läst 24 december. Den kostar 8 / 0,40 / 40 USD per
   miljon token och har nivåerna low, medium, high, xhigh och max. GPT-6.2 Astra finns inte längre på sidan.
   - Appens katalog (`model-profiles.ts`, gatewayns prislista) har bara 6.2 Astra. Den behöver en egen PR innan

@@ -1,6 +1,8 @@
 import fs from "node:fs";
-import type { AdapterSet, ProviderId, ProviderStatus, TeamMember, Usage } from "../providers/types";
+import type { AdapterSet, ProviderId, ProviderStatus, TeamMember, ToolId, Usage } from "../providers/types";
+import { IntelligentRouter } from "../intelligent-routing";
 import type { Plan } from "./plan";
+import type { RoutingMode, ToolModel } from "./routing";
 import type { RunOptions, TeamAgent, TeamEvent } from "./runner";
 import { TeamService } from "./team-service";
 import { ProjectDecisions } from "./communication";
@@ -41,6 +43,13 @@ export interface BenchOptions {
   checks?: RunOptions["checks"];
   // Step 4: solo, team or auto (the app's default).
   mode?: "auto" | "solo" | "team";
+  // Benchmark part 2 (docs/plan-tre-lager-orkestrering.md): choose models as the app does. The app's team service has
+  // the router (team-ipc.ts), and the window sends the routing mode and the models each connected AI offers (App.jsx
+  // team.plan and team.start). An Auto Planner then picks its orchestrator, and each request its model. Unset: every
+  // agent keeps the model it was made with, as in the first benchmark (arms B and C).
+  appRouting?: RoutingMode;
+  // Locks the Planner, the head orchestrator, to one tool, model and level. The builders are chosen as without it.
+  planner?: { tool: ToolId; model: string; effort: string | null };
   // Called with every event and timestamp; return a reason to stop the run (a cap), or null.
   onEvent?: (e: BenchLogEvent) => string | null | void;
   now?: () => number;
@@ -48,7 +57,7 @@ export interface BenchOptions {
 
 export type BenchLogEvent =
   | { t: number; kind: "planning"; round: number }
-  | { t: number; kind: "plan"; round: number; tasks: number; tool: string; model: string | null; usage: Usage | null; elapsedMs: number; team: { name: string; role: string; tool: string; model: string | null }[] }
+  | { t: number; kind: "plan"; round: number; tasks: number; tool: string; model: string | null; effort: string | null; orchestrator: { model: string; usage: Usage | null } | null; usage: Usage | null; elapsedMs: number; team: { name: string; role: string; tool: string; model: string | null }[] }
   | { t: number; kind: "team"; round: number; event: TeamEvent }
   | { t: number; kind: "replan"; round: number; why: string }
   | { t: number; kind: "error"; round: number; message: string };
@@ -60,6 +69,8 @@ export interface BenchResult {
   why: string;
   rounds: number;
   replans: number;
+  // Who planned each round, with which model and level; escalated: the app's first orchestrator handed it on.
+  planners: { round: number; tool: string; model: string | null; effort: string | null; escalated: boolean }[];
   wallMs: number;
   firstFileMs: number | null;
   team: { name: string; role: string; tool: string; model: string | null }[];
@@ -102,7 +113,7 @@ export async function runBench(o: BenchOptions): Promise<BenchResult> {
   const now = o.now ?? Date.now;
   const t0 = now();
   const at = () => now() - t0;
-  const service = new TeamService(o.adapters, () => o.workspace, () => o.cwd, undefined, () => null, null, new ProjectDecisions(null));
+  const service = new TeamService(o.adapters, () => o.workspace, () => o.cwd, undefined, () => null, null, new ProjectDecisions(null), o.appRouting ? new IntelligentRouter() : undefined);
   if (o.tests) service.useTests(o.tests);
   if (o.checks) service.useChecks(() => o.checks ?? null);
   let stopReason: string | null = null;
@@ -120,8 +131,16 @@ export async function runBench(o: BenchOptions): Promise<BenchResult> {
     const nodes = ((g as { nodes?: { role: string }[] })?.nodes ?? []);
     return nodes.some((n) => n.role === "Planner") ? g : o.ui.autoTeam({ ...(g as object), nodes: [...nodes, plannerNode] }, statuses).graph;
   };
-  const withModels = (agents: TeamAgent[]) => agents.map((a) => (o.models?.[a.tool] ? { ...a, model: o.models[a.tool]! } : a));
-  const result: BenchResult = { status: "error", why: "", rounds: 0, replans: 0, wallMs: 0, firstFileMs: null, team: [], tasks: [], reviews: { total: 0, rejected: 0, problems: [] }, retries: 0, questions: 0, decisions: 0, calls: [], byTool: {}, timeline: timelineStats([], 0), tests: [], modes: [], summary: "" };
+  // The models each ready AI offers, as the window sends them with the app's routing.
+  const ready = new Set(o.ui.readyProviders(statuses).map((s) => s.provider));
+  const toolModels: Record<string, ToolModel[]> | null = o.appRouting
+    ? Object.fromEntries(statuses.filter((s) => ready.has(s.provider)).map((s) => [s.provider, s.models.map((m) => ({ id: m.id, efforts: m.efforts ?? [] }))]))
+    : null;
+  const lock = o.planner;
+  const locked = (a: TeamAgent): TeamAgent => (lock && a.role === "Planner"
+    ? { ...a, tool: lock.tool, model: lock.model, effort: lock.effort, models: (toolModels?.[lock.tool] ?? []).map((m) => m.id) } : a);
+  const withModels = (agents: TeamAgent[]) => agents.map((a) => (o.models?.[a.tool] ? { ...a, model: o.models[a.tool]! } : a)).map(locked);
+  const result: BenchResult = { status: "error", why: "", rounds: 0, replans: 0, planners: [], wallMs: 0, firstFileMs: null, team: [], tasks: [], reviews: { total: 0, rejected: 0, problems: [] }, retries: 0, questions: 0, decisions: 0, calls: [], byTool: {}, timeline: timelineStats([], 0), tests: [], modes: [], summary: "" };
   const pool = o.ui.readyProviders(statuses).map((s) => s.provider as ProviderId);
   let brief = o.brief.slice(0, MAX_BRIEF);
   let chain: { id: string; replans: number; spentCalls: number; spentMicros: number } | null = null;
@@ -137,13 +156,16 @@ export async function runBench(o: BenchOptions): Promise<BenchResult> {
     const planStart = at();
     let planned: Awaited<ReturnType<TeamService["plan"]>>;
     try {
-      planned = await service.plan({ requestId: `bench-plan-${round}`, projectId: "bench", brief, planner, agents: agentsNow, team: o.ui.teamMembers(graph, statuses) as TeamMember[] });
+      planned = await service.plan({ requestId: `bench-plan-${round}`, projectId: "bench", brief, planner, agents: agentsNow, team: o.ui.teamMembers(graph, statuses) as TeamMember[], ...(toolModels ? { toolModels } : {}) });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       log({ t: at(), kind: "error", round, message });
       result.status = stopReason ? "stopped" : "error"; result.why = stopReason ?? `Planning failed: ${message}`;
       break;
     }
+    // With the app's routing, the first orchestrator's one-line rating came before the plan: counted, with no duration of its own.
+    const rated = planned.orchestration ? { model: planned.orchestration.first, usage: planned.orchestration.firstUsage } : null;
+    if (rated) result.calls.push({ tool: planned.tool, model: rated.model, kind: "orchestrator", taskId: "plan", agent: planner.name, startMs: planStart, endMs: planStart, inputTokens: rated.usage?.inputTokens ?? null, cachedInputTokens: rated.usage?.cachedInputTokens ?? null, outputTokens: rated.usage?.outputTokens ?? null, outcome: "completed" });
     result.calls.push({ tool: planned.tool, model: planned.model, kind: "planner", taskId: "plan", agent: planner.name, startMs: planStart, endMs: at(), inputTokens: planned.usage?.inputTokens ?? null, cachedInputTokens: planned.usage?.cachedInputTokens ?? null, outputTokens: planned.usage?.outputTokens ?? null, outcome: "completed" });
     // 2. The team the window builds for this plan.
     const shaped = o.ui.teamForPlan(graph, planned.plan, statuses);
@@ -151,14 +173,16 @@ export async function runBench(o: BenchOptions): Promise<BenchResult> {
     const plan = shaped.plan as Plan;
     const agents = withModels(o.ui.teamAgents(graph, statuses) as TeamAgent[]);
     result.team = agents.map((a) => ({ name: a.name, role: a.role, tool: a.tool, model: a.model }));
-    log({ t: at(), kind: "plan", round, tasks: plan.tasks.length, tool: planned.tool, model: planned.model, usage: planned.usage, elapsedMs: planned.elapsedMs, team: result.team });
+    result.planners.push({ round, tool: planned.tool, model: planned.model, effort: planned.effort ?? null, escalated: Boolean(planned.orchestration?.escalated) });
+    log({ t: at(), kind: "plan", round, tasks: plan.tasks.length, tool: planned.tool, model: planned.model, effort: planned.effort ?? null, orchestrator: rated, usage: planned.usage, elapsedMs: planned.elapsedMs, team: result.team });
     if (stopReason) { result.status = "stopped"; result.why = stopReason; break; }
     // 3. The run, started as the window starts it.
     const runId = `bench-run-${round}`;
     let card = o.ui.newTeamRun(runId, plan, now(), null, null, chain);
     const finished = new Promise<Extract<TeamEvent, { type: "run-finished" }>>((resolve) => {
       try {
-        const prepared = service.prepare({ runId, projectId: "bench", plan, agents, panelTools: pool, mode: o.mode ?? "auto", ...(chain?.spentCalls ? { spentCalls: chain.spentCalls } : {}) });
+        const prepared = service.prepare({ runId, projectId: "bench", plan, agents, panelTools: pool, mode: o.mode ?? "auto", ...(chain?.spentCalls ? { spentCalls: chain.spentCalls } : {}),
+          ...(o.appRouting ? { routing: o.appRouting, toolModels } : {}) });
         service.launch(prepared, (_id, event) => {
           const t = at();
           card = o.ui.applyTeamEvent(card, event, now());

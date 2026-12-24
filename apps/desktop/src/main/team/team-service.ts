@@ -650,7 +650,7 @@ export class TeamService {
   // Orchestrator to orchestrator (orchestrator.ts): with an Auto Planner and the tool's models, a strong orchestrator takes
   // the brief and judges it, then plans itself or hands the planning to the top orchestrator. onPhase tells the window
   // each step (routing, planning, dispatching) so the tree can show it.
-  async plan(raw: unknown, onPhase?: (phase: PlanPhase) => void): Promise<{ plan: Plan; summary: string; usage: Usage | null; tool: string; model: string | null; effort: string | null; elapsedMs: number; orchestration?: { first: string; planner: string; escalated: boolean; complexity: number; why: string } }> {
+  async plan(raw: unknown, onPhase?: (phase: PlanPhase) => void): Promise<{ plan: Plan; summary: string; usage: Usage | null; tool: string; model: string | null; effort: string | null; elapsedMs: number; orchestration?: { first: string; planner: string; escalated: boolean; complexity: number; why: string; firstUsage: Usage | null } }> {
     const v = (raw ?? {}) as Record<string, unknown>;
     if (typeof v.requestId !== "string" || !ID.test(v.requestId)) throw new Error("Invalid request id.");
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
@@ -696,12 +696,13 @@ export class TeamService {
     const plan = assignAgents(parsePlan(value, [...new Set([...agents.map((a) => a.role), ...TEAM_ROLES])]), agents);
     phase({ phase: "dispatching", requestId, model: planner!.model ?? null, tool: planner!.tool, tasks: plan.tasks.map((t) => ({ id: t.id, role: t.role, agentId: t.agentId ?? null })) });
     return { plan, summary, usage: last.usage ?? null, tool: planner!.tool, model: planner!.model ?? null, effort: planner!.effort ?? null, elapsedMs: Date.now() - startedAt,
-      ...(orchestration ? { orchestration: { first: orchestration.first.model, planner: orchestration.planner.model, escalated: orchestration.escalated, complexity: orchestration.complexity, why: orchestration.why } } : {}) };
+      ...(orchestration ? { orchestration: { first: orchestration.first.model, planner: orchestration.planner.model, escalated: orchestration.escalated, complexity: orchestration.complexity, why: orchestration.why, firstUsage: orchestration.firstUsage } } : {}) };
   }
 
   // Step 1 and 2 of orchestrator to orchestrator, only for an Auto Planner whose tool's models the window sent. The first
   // orchestrator rates the brief in one short request on the Planner's own tool (one line back), before the plan.
-  private async orchestrate(v: Record<string, unknown>, planner: TeamAgent, adapter: ReturnType<typeof adapterOf>, requestId: string, phase: (p: PlanPhase) => void): Promise<OrchestratorChoice | null> {
+  // firstUsage: what the first orchestrator's one-line rating used (the benchmark counts it with the plan).
+  private async orchestrate(v: Record<string, unknown>, planner: TeamAgent, adapter: ReturnType<typeof adapterOf>, requestId: string, phase: (p: PlanPhase) => void): Promise<(OrchestratorChoice & { firstUsage: Usage | null }) | null> {
     if (!this.router || (planner.model && planner.model !== "auto" && planner.model !== "default")) return null;
     const models = parseToolModels(v.toolModels)[planner.tool] ?? [];
     if (!models.length) return null;
@@ -712,6 +713,7 @@ export class TeamService {
     if (!firstOnly) return null;
     phase({ phase: "routing", requestId, from: "user", model: firstOnly.first.model, tool: planner.tool });
     let advice: ComplexityAdvice | null;
+    let firstUsage: Usage | null;
     {
       const h = adapter.chat({ provider: planner.tool, model: firstOnly.first.model, effort: firstOnly.first.effort, history: [], text: `${LEVEL_PROMPT}\n\nThe work:\n${String(v.brief).slice(0, 4000)}`, cwd: this.cwd(), raw: true });
       this.planning.set(requestId, h);
@@ -723,10 +725,11 @@ export class TeamService {
       }
       if (answer?.type === "cancelled") throw new Error("Planning was stopped.");
       advice = answer?.type === "completed" ? readLevel(answer.text) : null;
+      firstUsage = answer?.type === "completed" ? answer.usage ?? null : null;
     }
     const choice = chooseOrchestrator(this.router, task, candidates, { top, advice });
     if (choice?.escalated) phase({ phase: "routing", requestId, from: choice.first.model, model: choice.planner.model, tool: planner.tool, handover: true, why: choice.why });
-    return choice;
+    return choice ? { ...choice, firstUsage } : null;
   }
 
   stopPlan(requestId: unknown): boolean {

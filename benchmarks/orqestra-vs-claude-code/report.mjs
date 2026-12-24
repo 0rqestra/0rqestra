@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { stat } from "./lib/common.mjs";
+import { plannerLabel, stat } from "./lib/common.mjs";
 
 export const ARM_NAMES = { A: "Claude Code (one agent)", B: "0rqestra, several LLMs", C: "0rqestra, Claude only" };
 
@@ -33,7 +33,10 @@ export function aggregate(runs) {
     }
     const count = (f) => rs.filter(f).length;
     arms[arm] = {
-      name: ARM_NAMES[arm] ?? arm, runs: rs.length,
+      name: rs.find((r) => r.armName)?.armName ?? ARM_NAMES[arm] ?? arm, runs: rs.length,
+      // Benchmark part 2: who planned (the model and level per round; "escalated": the app's first orchestrator handed on).
+      plannedBy: [...new Set(rs.flatMap((r) => (r.planners ?? []).map((p) => `${p.model ?? "default"}${p.effort ? ` ${p.effort}` : ""}${p.escalated ? " (escalated)" : ""}`)))],
+      costPartial: rs.some((r) => r.costEstimatedUsd?.partial),
       wallMs: stat(rs.map((r) => r.wallMs)), firstFileMs: stat(rs.map((r) => r.firstFileMs)),
       passRate: stat(rs.map(passRate)), testsPassed: stat(rs.map((r) => r.grader?.passed ?? 0)), testsTotal: rs[0]?.grader?.total ?? 0, tests,
       appStarts: count((r) => r.grader?.started), typecheckClean: count((r) => r.checks?.typecheck?.ok === true), lint: { defined: count((r) => r.checks?.lint?.defined), clean: count((r) => r.checks?.lint?.ok === true) },
@@ -69,7 +72,7 @@ export function summaryLines(arms) {
     const tied = correct.filter((a) => arms[a].passRate.median === top);
     lines.push(`**Most correct app (hidden tests):** ${tied.map((a) => arms[a].name).join(" and ")}${tied.length > 1 ? " (tied)" : ""}, median ${pct(top)} passed${correct.filter((a) => !tied.includes(a)).map((a) => `; ${arms[a].name} ${pct(arms[a].passRate.median)}`).join("")}.`);
   }
-  lines.push(`**Cost per run (median):** ${ids.map((a) => `${arms[a].name} ${usd(arms[a].cost.median)}${arms[a].costKind.startsWith("estimated") ? " (estimate" + (arms[a].providers.codex ? ", Codex tokens not priced" : "") + ")" : ""}`).join("; ")}.`);
+  lines.push(`**Cost per run (median):** ${ids.map((a) => `${arms[a].name} ${usd(arms[a].cost.median)}${arms[a].costKind.startsWith("estimated") ? " (estimate" + (arms[a].costPartial ? ", some calls not priced" : "") + ")" : ""}`).join("; ")}.`);
   const fails = ids.filter((a) => arms[a].failed);
   lines.push(fails.length ? `**Failed, capped or stuck runs:** ${fails.map((a) => `${arms[a].name} ${arms[a].failed} of ${arms[a].runs}`).join("; ")}.` : "**Failed, capped or stuck runs:** none.");
   return lines;
@@ -164,6 +167,7 @@ export function reportMarkdown(setup, arms, runs) {
   L.push(`- Machine: ${setup.machine.platform}, ${setup.machine.cpu} (${setup.machine.cores} threads), ${setup.machine.memoryGb} GB RAM. Node ${setup.node}.`);
   L.push(`- Claude Code ${setup.claudeCode ?? "?"}; Codex ${setup.codex ?? "?"}. 0rqestra commit ${setup.orqestraCommit?.slice(0, 12) ?? "?"}${setup.orqestraDirty ? " (with uncommitted changes in apps/desktop/src)" : ""}.`);
   L.push(`- Claude model in every arm: ${setup.model} (arm A with --model; 0rqestra's Claude agents with the same model; Claude calls the engine moves to another seat run on Claude Code's default model, which is the same on this machine). Codex runs on its own default model, recorded per call in results.json.`);
+  if (setup.planners?.length || setup.arms?.includes("D")) L.push(`- Arms D and P: 0rqestra choosing models as the app does (the router, the models each tool offers, routing "${setup.appRouting ?? "balanced"}"), on ${setup.bTools.join(" + ")}.${(setup.planners ?? []).map((p, i) => ` P${i + 1}: the head orchestrator locked to ${plannerLabel(p)}.`).join("")} Planned by, per arm: ${Object.keys(arms).filter((a) => arms[a].plannedBy?.length).map((a) => `${a} ${arms[a].plannedBy.join(", ")}`).join("; ") || "–"}.`);
   L.push(`- Arm B tools: ${setup.bTools.join(" + ")}; arm C: claude only. Caps per run: ${setup.caps.timeMin} min, ${num(setup.caps.tokens)} uncached tokens, $${setup.caps.costUsd} reported cost (arm A only; Claude Code's --max-budget-usd).`);
   if ((setup.sessions?.length ?? 1) > 1) {
     const commits = [...new Set(setup.sessions.map((x) => x.orqestraCommit?.slice(0, 12)))];

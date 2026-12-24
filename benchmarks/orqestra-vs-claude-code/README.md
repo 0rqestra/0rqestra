@@ -35,6 +35,26 @@ ChatGPT, and no API key reaches a tool. When a usage limit is reached, the run i
 kept in `_limited/`) and the benchmark stops; continue after the reset with
 `node benchmarks/orqestra-vs-claude-code/run-all.mjs --resume results/<date>` (same settings, finished runs skipped).
 
+### Head orchestrator arms (benchmark part 2)
+
+`docs/plan-tre-lager-orkestrering.md` compares head orchestrators. `--planner` takes one or more `tool:model:level`
+values and adds these arms:
+
+| Arm | What runs |
+|---|---|
+| D | 0rqestra choosing models as the app does: the router, the models each connected tool offers and the routing mode (`--app-routing`, default `balanced`, the Dev app's default). An Auto Planner first rates the work in one short request and picks its orchestrator; each request then gets its model. |
+| P1, P2… | Arm D with the Planner (the head orchestrator) locked to one `--planner` value each. The builders are chosen as in D. |
+
+```
+node benchmarks/orqestra-vs-claude-code/run-all.mjs --spec padel --runs 1 --planner codex:gpt-6.3-astra:medium,codex:gpt-6.3-astra:high,claude:claude-opus-5-5:medium,claude:claude-opus-5-5:high,claude:claude-fable-5-2:high,claude:claude-fable-5-2:xhigh
+```
+
+With `--planner` the arms are D and P1… unless `--arms` says otherwise. Arms B and C still give every Claude agent
+the one `--model` and do not use the app's router, as in the first benchmark. Their earlier results stay comparable,
+but they are not what the app's Auto does. Cost is estimated call by call at each call's own model (`PRICES` in
+`lib/common.mjs`). A model without a list price there, such as a tool's own default model, is counted as not priced, and
+the report says the estimate is partial. The first orchestrator's one-line rating is counted with the plan.
+
 Rebuild a report from a results folder: `node benchmarks/orqestra-vs-claude-code/report.mjs results/<date>`.
 
 Needs: Node 24, Claude Code and Codex signed in with subscriptions, Chrome or Edge (the grader's browser test; set

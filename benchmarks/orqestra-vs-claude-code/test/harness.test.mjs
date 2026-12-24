@@ -2,11 +2,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { countLoc, estimateCost, estimateCostRange, median, parseGraderOutput, redact, runCapped, spread, taskPrompt, usageLimitIn } from "../lib/common.mjs";
+import { countLoc, estimateCost, estimateCostRange, median, parseGraderOutput, parsePlanner, plannerLabel, plannerSpec, redact, runCapped, spread, taskPrompt, usageLimitIn } from "../lib/common.mjs";
 import { aggregate, chartHtml, reportMarkdown, succeeded, summaryLines } from "../report.mjs";
 import { parseClaudeStream, claudeArgs } from "../run-claude-code.mjs";
-import { summarizeOrqestra } from "../run-orqestra.mjs";
-import { armOrder, parseArgs } from "../run-all.mjs";
+import { summarizeOrqestra, toolCost } from "../run-orqestra.mjs";
+import { armOptions, armOrder, armTools, parseArgs } from "../run-all.mjs";
 
 const graderLine = (tests) => `npm noise\nGRADER_RESULT ${JSON.stringify({ spec: "hello", started: true, install: { ok: true }, tests, passed: 0, total: tests.length })}\n`;
 
@@ -204,5 +204,56 @@ describe("both tasks side by side (step 5)", () => {
     const md = sideBySideMarkdown([{ spec: "padel", arms: { A: arm("Claude Code (one agent)", 150_000, 100, 0.6) } }, { spec: "library", arms: { A: arm("Claude Code (one agent)", 300_000, 94, 1.2), C: arm("0rqestra, Claude only", 240_000, 100, 1.5) } }]);
     expect(md).toContain("| Claude Code (one agent) | 2.5 min | 100% | $0.60 | 5.0 min | 94% | $1.20 |");
     expect(md).toContain("| 0rqestra, Claude only | – | – | – | 4.0 min | 100% | $1.50 |");
+  });
+});
+
+// Benchmark part 2 (docs/plan-tre-lager-orkestrering.md): the head orchestrator per arm, and the app's own model choice.
+describe("head orchestrator arms (part 2)", () => {
+  const argv = (...more) => ["node", "run-all.mjs", ...more];
+
+  it("reads a planner as tool:model:level and refuses anything else", () => {
+    expect(parsePlanner("codex:gpt-6.3-astra:high")).toEqual({ tool: "codex", model: "gpt-6.3-astra", effort: "high" });
+    expect(parsePlanner(" claude:claude-opus-5-5 ")).toEqual({ tool: "claude", model: "claude-opus-5-5", effort: null });
+    for (const bad of ["gemini:x:high", "codex:", "codex:gpt-6.3-astra:HIGH", "codex:gpt 6:high", "codex:-x", ""]) expect(() => parsePlanner(bad), bad).toThrow(/Not a planner/);
+    expect(plannerSpec({ tool: "claude", model: "claude-fable-5-2", effort: "xhigh" })).toBe("claude:claude-fable-5-2:xhigh");
+    expect(plannerLabel({ tool: "codex", model: "gpt-6.3-astra", effort: "medium" })).toBe("gpt-6.3-astra medium in Codex");
+  });
+
+  it("adds arm D and one P arm per planner, runs those by default, and keeps A, B and C as they were", () => {
+    expect(parseArgs(argv()).arms).toEqual(["A", "B", "C"]);
+    const cfg = parseArgs(argv("--planner", "codex:gpt-6.3-astra:medium,claude:claude-opus-5-5:high"));
+    expect(cfg.arms).toEqual(["D", "P1", "P2"]);
+    expect(cfg.appRouting).toBe("balanced");
+    expect(parseArgs(argv("--planner", "codex:gpt-6.3-astra:medium", "--arms", "B,D,P1,P2")).arms).toEqual(["B", "D", "P1"]);
+    expect(() => parseArgs(argv("--app-routing", "cheapest"))).toThrow(/Unknown --app-routing/);
+    // Arm D and the P arms use the chosen tools; each P arm locks its own planner.
+    expect(armTools(cfg, "P2")).toEqual(cfg.bTools);
+    expect(armTools(cfg, "C")).toEqual(["claude"]);
+    expect(armOptions(cfg, "B")).toEqual({});
+    expect(armOptions(cfg, "D")).toEqual({ appRouting: "balanced" });
+    expect(armOptions(cfg, "P2")).toEqual({ appRouting: "balanced", planner: { tool: "claude", model: "claude-opus-5-5", effort: "high" } });
+    expect(() => armOptions(cfg, "P3")).toThrow(/no --planner/);
+  });
+
+  it("prices each call at its own model, and says when some calls could not be priced", () => {
+    expect(estimateCost("gpt-6.3-astra", { inputTokens: 1e6, outputTokens: 1e6 })).toBe(48);
+    const call = (tool, model, inputTokens, outputTokens, kind = "worker") => ({ tool, model, kind, inputTokens, cachedInputTokens: 0, outputTokens });
+    // Arms B and C: a Claude call without a model ran on the chosen Claude model; Codex's default model is not priced.
+    const b = { claudeModel: "claude-opus-5-5", calls: [call("claude", null, 1e6, 0), call("codex", null, 1e6, 0)] };
+    expect(toolCost(b, "claude")).toEqual({ low: 4, high: 8, partial: false });
+    expect(toolCost(b, "codex")).toBeNull();
+    // Arm D/P: the app chose the models; a Claude call on its tool's default model (or on Sonnet) is not priced.
+    const d = { appRouting: "balanced", planner: { tool: "codex", model: "gpt-6.3-astra", effort: "high" }, planners: [{ round: 1, tool: "codex", model: "gpt-6.3-astra", effort: "high", escalated: false }],
+      claudeModel: "claude-opus-5-5", byTool: { claude: { calls: 3 }, codex: { calls: 1 } },
+      calls: [call("codex", "gpt-6.3-astra", 0, 1e6, "planner"), call("claude", "claude-opus-5-5", 0, 1e6), call("claude", "claude-sonnet-5-5", 1e6, 0), call("claude", null, 1e6, 0)], tasks: [], status: "done", why: "" };
+    expect(toolCost(d, "claude")).toEqual({ low: 20, high: 20, partial: true });
+    const run = summarizeOrqestra("P1", d, { code: 0, ms: 1000, cappedBy: null });
+    expect(run).toMatchObject({ armName: "0rqestra, planner gpt-6.3-astra high in Codex", appRouting: "balanced", planners: d.planners, costEstimatedUsd: { low: 60, high: 60, partial: true } });
+    expect(summarizeOrqestra("D", { ...d, planner: null }, { code: 0, ms: 1000, cappedBy: null }).armName).toBe("0rqestra, Auto as in the app");
+    expect(summarizeOrqestra("B", { ...b, byTool: { claude: {} }, tasks: [] }, { code: 0, ms: 1, cappedBy: null }).armName).toBeUndefined();
+    // The report names the arm by its planner and says the estimate is partial.
+    const arms = aggregate([{ arm: "P1", ...run, grader: { passed: 1, total: 1 } }]);
+    expect(arms.P1).toMatchObject({ name: "0rqestra, planner gpt-6.3-astra high in Codex", plannedBy: ["gpt-6.3-astra high"], costPartial: true });
+    expect(summaryLines(arms).join("\n")).toContain("(estimate, some calls not priced)");
   });
 });
