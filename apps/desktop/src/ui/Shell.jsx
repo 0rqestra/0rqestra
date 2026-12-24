@@ -336,7 +336,8 @@ export function HelpDialog({ onClose, web = false, customer = false }) {
             <li>Open the tree to shape your team. <strong>+</strong> beside an agent adds a connected agent below it.</li>
             {customer ? <li>Orqestra’s own AI is ready from the start. Below the message box you can choose the model the Manager uses, or leave it on <strong>Auto</strong>.</li>
               : <li>Connect <strong>Claude Code</strong> or <strong>Codex</strong> under AI accounts, then choose it for your Manager below the message box.</li>}
-            <li>When the Manager proposes a plan, nothing runs until you press <strong>Start</strong>. The team's progress shows in the chat.</li>
+            {/* Plans start by themselves unless the project turns it off (App.jsx: project.autoStart !== false). */}
+            <li>When the Manager proposes a plan in a project, the team starts on it at once, and its progress shows in the chat. To press <strong>Start</strong> yourself, turn off <strong>Start automatically</strong> on the plan.</li>
           </ul>
           <h3>Keyboard</h3>
           <dl className="help-keys">
