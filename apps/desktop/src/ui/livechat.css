@@ -22,7 +22,7 @@
 .quota-auto input{width:17px;height:17px;accent-color:light-dark(#5379dc,#8b9ff0)}
 .quota-auto-hint{font-size:11px!important}
 .quota-card-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
-.quota-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:36px;padding:7px 12px;border:0;border-radius:10px;background:var(--shell-hover);color:var(--shell-text);font:inherit;font-size:13px}
+.quota-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:36px;padding:7px 12px;border:0;border-radius:10px;background:var(--shell-hover);color:var(--shell-text);font:inherit;font-size:13px;white-space:nowrap}
 .quota-button:hover:not(:disabled){filter:brightness(.97)}
 .quota-button:disabled{opacity:.55;cursor:not-allowed}
 .quota-button-primary{background:var(--shell-text);color:var(--shell-bg)}
@@ -498,6 +498,8 @@
 .usage-tool-name{display:flex;align-items:baseline;justify-content:space-between;font-size:12.5px;font-weight:600;color:var(--shell-text)}
 .usage-tool-name small{font-weight:400;font-size:11px;color:var(--shell-muted)}
 .usage-unknown{font-size:11.5px;color:var(--shell-muted)}
+/* Orqestra AI's credits in Usage left (customer app): the amount under the bar */
+.usage-credits{display:block;margin-top:2px;font-size:11.5px;color:var(--shell-muted)}
 .usage-window{display:grid;grid-template-columns:52px 1fr 36px;align-items:center;gap:8px;font-size:11.5px;color:var(--shell-muted)}
 /* When the window starts over, under its bar: what you need to know when a limit is hit. */
 .usage-resets{grid-column:2/-1;margin-top:-4px;font-size:11px;color:var(--shell-muted);font-variant-numeric:tabular-nums}

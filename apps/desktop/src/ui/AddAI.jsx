@@ -10,6 +10,7 @@ import { AccountDetail, useAccounts } from './AccountsSetup.jsx';
 import { colorFor, logoFor } from './ai-logos.mjs';
 import { budgetMicros, budgetText, CUSTOMER_PLAN_PREVIEW, dollars, orqestraAIView, planOffers, freeHoldNote, projectBudgetView, ROUTING_MODES, subscriptionNote, toggleAI, usageSummary } from './ai-settings.mjs';
 import { TOOL_NAMES } from './live-chat.mjs';
+import { accountsPageName } from './flavor-ui.mjs';
 
 const message = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -474,19 +475,12 @@ export function AddAIPage({ projects = [], sharedProjects = [], nodes = [], chat
   const keyed = tiles.filter((t) => (catalog.find((v) => v.id === t.id)?.methods || []).some((m) => m.supported && m.kind !== 'cli'));
   const teamOn = subs.filter((t) => t.tone === 'is-ready' && t.tool && !aiSettings.off.includes(t.tool));
   const toggle = (tool, on) => onAISettings?.(toggleAI(aiSettings, tool, on));
-  return (
-    <section className="accounts-page addai-page billing-page" aria-label="AI accounts">
-      <div className="accounts-heading">
-        <div><h1>AI accounts</h1></div>
-        <div className="accounts-actions">
-          {accountsApi && <button className="button" disabled={loading} onClick={check}>{loading ? 'Checking…' : 'Check again'}</button>}
-          <button className={`button${backLabel ? ' primary-button' : ''}`} onClick={onBack}>{backLabel || 'Back'}</button>
-        </div>
-      </div>
-      {/* Paying per use is a choice: a switch with what it means, and each connected AI with how it is paid for. */}
+  // Paying per use is a choice: a switch with what it means, and each connected AI with how it is paid for. In the
+  // customer app it belongs with own API keys, under Advanced; Orqestra AI is paid from credits.
+  const meteredCard = (
       <section className="billing-card billing-metered" aria-label="Metered API usage">
         <div className="billing-metered-row">
-          <span className="billing-metered-text"><strong>Allow metered API usage</strong><small>Requests through your own API keys are billed per use by the AI company. Subscriptions are not affected.</small></span>
+          <span className="billing-metered-text"><strong>Allow metered API usage</strong><small>{commercial ? 'Requests through your own API keys are billed per use by the AI company, not from your Orqestra credits.' : 'Requests through your own API keys are billed per use by the AI company. Subscriptions are not affected.'}</small></span>
           <button type="button" role="switch" aria-checked={metered === true} disabled={metered === null} aria-label="Allow metered API usage" className={`billing-switch${metered === true ? ' is-on' : ''}`}
             onClick={async () => { setMetered(await billingApi(metered !== true)); await onChanged?.(); }}><i/></button>
         </div>
@@ -495,6 +489,18 @@ export function AddAIPage({ projects = [], sharedProjects = [], nodes = [], chat
           {subs.filter(t => t.tone === 'is-ready').map(t => <li key={t.id}><span>{t.name || t.tool}</span><span className="ai-pill is-ready">Included subscription</span></li>)}
         </ul>}
       </section>
+  );
+  const pageName = accountsPageName(commercial);
+  return (
+    <section className="accounts-page addai-page billing-page" aria-label={pageName}>
+      <div className="accounts-heading">
+        <div><h1>{pageName}</h1></div>
+        <div className="accounts-actions">
+          {accountsApi && <button className="button" disabled={loading} onClick={check}>{loading ? 'Checking…' : 'Check again'}</button>}
+          <button className={`button${backLabel ? ' primary-button' : ''}`} onClick={onBack}>{backLabel || 'Back'}</button>
+        </div>
+      </div>
+      {!commercial && meteredCard}
       {!commercial && <section className="billing-card" aria-label="How Orqestra chooses a model">
         <div className="billing-card-head"><h2>How Orqestra chooses a model</h2><span>For team work</span></div>
         <div className="billing-modes" role="radiogroup" aria-label="Routing">
@@ -526,7 +532,7 @@ export function AddAIPage({ projects = [], sharedProjects = [], nodes = [], chat
               </li>
             ))}</ul>
           </section>}
-          {commercial && <details className="billing-card customer-advanced"><summary>Advanced · Bring your own API keys</summary><p className="billing-note-line">Connect a provider directly if you prefer. The provider may bill each API request separately.</p><section aria-label="My API keys">
+          {commercial && <details className="billing-card customer-advanced"><summary>Advanced · Bring your own API keys</summary>{meteredCard}<p className="billing-note-line">Connect a provider directly if you prefer. The provider may bill each API request separately.</p><section aria-label="My API keys">
             <ul className="billing-list">{keyed.map((t) => (
               <li key={t.id} className="billing-row">
                 <button type="button" className="billing-row-open" onClick={() => setOpen(t.id)} aria-label={`${t.name}: ${t.status}`}>

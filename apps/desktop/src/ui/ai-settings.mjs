@@ -221,6 +221,16 @@ export function orqestraAIView(answer) {
   return { ...base, state, models, credits };
 }
 
+// Orqestra AI's line in "Usage left": what is left of this period's credits, from the same answer as Plan and usage.
+// Never a guess: until the answer is read it says so. `usedUp` and a low `left` offer a bigger plan.
+export function creditsLine(answer) {
+  if (!answer) return { unknown: 'Checking your credits…' };
+  const v = orqestraAIView(answer);
+  if (!v.credits) return { unknown: v.note || v.text || 'Your credits could not be read right now.' };
+  const left = Math.round(v.credits.share * 100);
+  return { plan: v.credits.plan, left, text: `${v.credits.left} of ${v.credits.of} left this period`, usedUp: !(answer.billing.balanceMicros > 0) };
+}
+
 // A budget typed in dollars ("5", "2.50", "$10") as micro-dollars. Empty: no budget (null). Anything else: an error.
 export function budgetMicros(text) {
   const t = String(text ?? '').trim().replace(/^\$/, '').replace(',', '.');
