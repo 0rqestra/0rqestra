@@ -523,7 +523,9 @@ describe.skipIf(!enabled)("Cloud Execution end to end (real PostgREST, Postgres,
       const v = await phone.view(runId);
       return v && !["queued", "running", "waiting"].includes(v.run.status) && v.cost ? v : null;
     }, 240_000);
-    expect(done.run.status).toBe("done");
+    // A run that ends otherwise says why: what it told the person, its last steps and what the worker logged.
+    const why = () => JSON.stringify({ summary: done.run.summary, events: done.events.slice(-30), worker: workerLog.join("").slice(-4000) }, null, 1);
+    expect(done.run.status, done.run.status === "done" ? "" : why()).toBe("done");
     expect(done.run.attempt).toBe(2);
     expect(workerLog.join("")).toMatch(/removed what an earlier run of this worker left: 1 containers, 1 networks/);
     expect(done.run.summary).toMatch(/^Built and tested\./);
