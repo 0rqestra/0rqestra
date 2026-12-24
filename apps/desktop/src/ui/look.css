@@ -933,3 +933,6 @@ ul.reply-facts-plain{gap:4px}
   .messages{padding:18px 16px 10px}
   .composer-wrap{padding:8px 12px 10px}
 }
+/* A touch screen without a mouse (a phone or a tablet): keyboard hints such as Ctrl+U, "↑ ↓ Choose" and ↵ cannot be used
+   there, so they are not shown. */
+@media (hover:none) and (pointer:coarse){.attach-menu kbd,.workspace-search-keys,.workspace-search-enter,.workspace-search-footer{display:none}}

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { markWords, searchActions, searchIndex, searchWorkspace } from './workspace-search.mjs';
+import { NARROW } from './pane-layout.mjs';
 
 // The searched words marked, the way Slack and Linear show why a result matched.
 const Marked = ({ text, query }) => markWords(text, query).map((part, i) => part.hit ? <mark key={i}>{part.text}</mark> : part.text);
@@ -18,6 +19,8 @@ export function SearchDialog({ projects, actions = [], Icon, onOpen, onAction, o
   // Actions first, then chats and projects, in one list for the arrow keys.
   const items = [...acts.map((action) => ({ action })), ...shown.map((result) => ({ result }))];
   const selected = Math.min(active, Math.max(0, items.length - 1));
+  // On a phone the long placeholder is cut off ("…projects and action"); the label for a screen reader stays whole.
+  const placeholder = typeof window !== 'undefined' && window.matchMedia?.(NARROW).matches ? 'Search chats and projects' : 'Search chats, projects and actions';
   useEffect(() => {
     const previous = document.activeElement;
     const el = dialog.current;
@@ -35,7 +38,7 @@ export function SearchDialog({ projects, actions = [], Icon, onOpen, onAction, o
       <header className="workspace-search-head">
         <h2 id="workspace-search-title" className="sr-only">Search chats, projects and actions</h2>
         <Icon name="search" size={21}/>
-        <input ref={input} value={query} onChange={e => { setQuery(e.target.value); setActive(0); }} placeholder="Search chats, projects and actions" aria-label="Search chats, projects and actions" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="workspace-search-results" aria-activedescendant={items.length ? `workspace-result-${selected}` : undefined} onKeyDown={e => {
+        <input ref={input} value={query} onChange={e => { setQuery(e.target.value); setActive(0); }} placeholder={placeholder} aria-label="Search chats, projects and actions" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="workspace-search-results" aria-activedescendant={items.length ? `workspace-result-${selected}` : undefined} onKeyDown={e => {
           if (e.isComposing || e.nativeEvent?.isComposing) return;
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setActive(items.length ? (selected + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length : 0); }
           if (e.key === 'Enter') { e.preventDefault(); pick(items[selected]); }
