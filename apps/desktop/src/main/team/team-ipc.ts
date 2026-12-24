@@ -174,10 +174,15 @@ export function registerTeamIpc(
     if (blocker) throw new Error(blocker.problem);
     return launch(event.sender, prepared);
   });
-  // A request the user gives one agent directly, from its panel in the tree.
+  // A request the user gives one agent directly, from its panel in the tree (or a quick fix, below).
   ipcMain.handle("team:direct", async (event, payload: unknown) => {
     guard(event);
     return launch(event.sender, service.prepareDirect(payload));
+  });
+  // Step 5 (Settings → AI → Quick fixes): which Builder would take this message straight away, or null. Starts nothing.
+  ipcMain.handle("team:quick-fix", (event, payload: unknown) => {
+    guard(event);
+    return service.quickFix(payload);
   });
   // Retry one failed or blocked task of a finished run (its run card). Checked first: the run and
   // task, the tools it needs, and Teams reservations. Returns { ok: true } once it started, or

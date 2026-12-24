@@ -182,7 +182,7 @@ export function busyAgents(messages) {
 // brief (summary, decisions, what was verified and by whom, what is still open). The briefs are
 // short, so the Manager can use them in the next plan without the agents' transcripts.
 export function teamRunText(run) {
-  const title = run.direct ? `${run.direct.name} (asked directly)` : 'Team run';
+  const title = run.direct ? `${run.direct.name} (${run.direct.quick ? 'quick fix, no plan or AI review' : 'asked directly'})` : 'Team run';
   const status = run.undone ? `${run.status}, then the user undid its changes` : run.status;
   const lines = [`${title} (${status}): ${run.summary || ''} Files: ${(run.files || []).map((f) => f.path).join(', ') || 'none'}.`];
   for (const t of run.tasks || []) {
@@ -688,7 +688,10 @@ function applyTeamEventCore(run, event) {
       // Several AIs can review the same task at once (a panel): the task passes when all of them approve.
       const reviews = { ...(t.reviews || {}), [event.reviewerId]: { approved: Boolean(event.approved), problems: event.problems || [] } };
       const all = Object.entries(reviews);
-      return { ...t, reviews, review: { reviewerId: event.reviewerId, approved: all.every(([, r]) => r.approved), problems: all.flatMap(([, r]) => r.problems) } };
+      // What a review asked to change, kept after a later review approves: the run card says it was found and fixed.
+      const asked = event.approved ? [] : (event.problems || []).map((p) => String(p).slice(0, 200)).filter(Boolean);
+      const caught = asked.length ? [...new Set([...(t.caught || []), ...asked])].slice(0, 5) : t.caught;
+      return { ...t, reviews, review: { reviewerId: event.reviewerId, approved: all.every(([, r]) => r.approved), problems: all.flatMap(([, r]) => r.problems) }, ...(caught ? { caught } : {}) };
     });
     case 'files': return patch(event.taskId, (t) => ({ ...t, files: event.files }));
     case 'brief': return patch(event.taskId, (t) => ({ ...t, brief: event.brief }));
@@ -1134,9 +1137,16 @@ export function decisionMessage(run, decisions) {
 const ACTIVE = ['waiting', 'queued', 'working', 'waiting_context', 'reviewing'];
 const inProduct = (file, product) => product.files.includes(file) || (product.folder !== '' && file.startsWith(`${product.folder}/`));
 
+// builders and reviewers (ids in the tree) are for "Built by … · checked by …" under the preview. A builder counts once
+// its part delivered files or is being written, not a part that failed before it wrote anything. gone: the names of
+// builders a later plan took out of the tree. Someone who built one part and checked another counts as a builder.
 export function productLinks(product, messages, graph) {
   const known = new Set((graph?.nodes || []).map((n) => n.id));
   const agents = [];
+  const builders = [];
+  const reviewers = [];
+  const gone = [];
+  const add = (list, item) => { if (item && !list.includes(item)) list.push(item); };
   let building = false;
   for (const m of messages || []) {
     if (m.kind !== 'team' || !m.run) continue;
@@ -1144,11 +1154,27 @@ export function productLinks(product, messages, graph) {
       const files = [...(t.deliverables || []), ...(t.files || []).map((f) => f.path)];
       const named = t.product && (product.plannedIds || []).includes(t.product);
       if (!named && !files.some((f) => inProduct(f, product))) continue;
-      for (const id of [t.agentId || t.plannedAgentId, t.review?.reviewerId]) if (id && known.has(id) && !agents.includes(id)) agents.push(id);
+      const builder = t.agentId || t.plannedAgentId;
+      for (const id of [builder, t.review?.reviewerId]) if (id && known.has(id)) add(agents, id);
+      if (builder && ((t.files || []).length || ['done', 'unverified', ...ACTIVE].includes(t.status))) {
+        if (known.has(builder)) add(builders, builder);
+        else if (builder === t.plannedAgentId) add(gone, t.plannedAgentName);
+      }
+      if (known.has(t.review?.reviewerId)) add(reviewers, t.review.reviewerId);
       if (m.run.status === 'running' && ACTIVE.includes(t.status)) building = true;
     }
   }
-  return { agents, building };
+  return { agents, building, builders, reviewers: reviewers.filter((id) => !builders.includes(id)), gone };
+}
+
+// The line under a preview: "Built by Page builder · checked by Fresh eyes" (verb: "Written" for a document), or null
+// when nobody built it in this chat. A product without builders (an older shape) names all its agents as before.
+export function madeByLine(product, nameOf = (id) => id, verb = 'Built') {
+  if (!product?.builders) return product?.agents?.length ? `${verb} by ${product.agents.map(nameOf).join(', ')}` : null;
+  const made = [...product.builders.map(nameOf), ...(product.gone || [])];
+  if (!made.length) return null;
+  const checked = (product.reviewers || []).map(nameOf);
+  return `${verb} by ${made.join(', ')}${checked.length ? ` · checked by ${checked.join(', ')}` : ''}`;
 }
 
 const NODE = { w: 224, h: 159 };
@@ -1164,7 +1190,7 @@ export function placeProducts(products, messages, graph, positions = {}) {
     const linked = nodes.filter((n) => links.agents.includes(n.id));
     const saved = positions?.[product.id];
     if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
-      placed.push({ ...product, x: saved.x, y: saved.y, agents: links.agents, building: links.building });
+      placed.push({ ...product, x: saved.x, y: saved.y, agents: links.agents, builders: links.builders, reviewers: links.reviewers, gone: links.gone, building: links.building });
       continue;
     }
     // Under the lowest of its agents (the last to work on it), one row down.
@@ -1174,7 +1200,7 @@ export function placeProducts(products, messages, graph, positions = {}) {
       ? { x: Math.round(under.reduce((s, n) => s + n.x, 0) / under.length), y: lowest + NODE.h + 56 }
       : { x: left, y: bottom + NODE.h + 56 };
     while ([...nodes, ...placed].some((other) => overlaps(spot, other))) spot.x += NODE.w + 30;
-    placed.push({ ...product, ...spot, agents: links.agents, building: links.building });
+    placed.push({ ...product, ...spot, agents: links.agents, builders: links.builders, reviewers: links.reviewers, gone: links.gone, building: links.building });
   }
   return placed;
 }
@@ -1491,6 +1517,12 @@ export function textParts(text) {
   return parts;
 }
 
+// Quick fixes (Settings → AI, main/team/quick-fix.ts) are only for a new message the person typed: no files attached, no
+// access asked for, and nothing the app writes itself (a team request, a chain step, an automatic follow-up).
+export function quickFixMessage(opts = {}, attachments = []) {
+  return !opts.quickChecked && !opts.team && !opts.chain && !opts.auto && !opts.requirements?.length && !opts.permissionChecked && !opts.approvedAccess && !attachments.length;
+}
+
 // A request the user gives one agent directly (from its panel). The same one-task plan the main
 // process builds (main/team/plan.ts directPlan), so the run card can show it at once.
 export function directPlanFor(request, agent) {
@@ -1707,7 +1739,10 @@ export function teamForPlan(graph, plan, statuses, makeId = (i) => `a${Date.now(
     ...(graph?.edges || []).filter((e) => !gone.has(e.from) && !gone.has(e.to)),
     ...(manager ? added.map((a) => ({ id: `e-${a.id}`, from: manager.id, to: a.id })) : []),
   ];
-  const { graph: withTools } = autoTeam({ ...graph, nodes: [...kept, ...added], edges }, statuses);
+  const { graph: filled } = autoTeam({ ...graph, nodes: [...kept, ...added], edges }, statuses);
+  // The Manager is left as it was, as in starterTeam: the chat's own choice (Auto, or a model picked by hand) stays in
+  // force. Without this, the first plan pinned the project's chat to the first model of the first connected AI.
+  const withTools = { ...filled, nodes: filled.nodes.map((n) => (n.role === 'Manager' ? kept.find((m) => m.id === n.id) || n : n)) };
   const renamed = (plan.tasks || []).map((t) => (t.agent && rename.has(t.agent.toLowerCase()) ? { ...t, agent: rename.get(t.agent.toLowerCase()) } : t));
   // A plan that names one agent for several tasks that run at the same time keeps that agent on the first of them;
   // the others are spread over the role's agents, so a second AI takes one instead of waiting.
@@ -1830,7 +1865,8 @@ export function nodeActivity(run) {
     if (!task || !BUSY_NOW.has(task.status)) continue;
     const prev = out[o.agentId];
     if (prev?.at && prev.at > o.at) continue;
-    out[o.agentId] = { task: task.title, kind: o.kind, line: latestLine(o.text), at: o.at };
+    // The model and level this attempt runs on (they can differ from the agent's settings: Auto, routing, a task's level).
+    out[o.agentId] = { task: task.title, kind: o.kind, line: latestLine(o.text), at: o.at, ...(o.model ? { model: o.model } : {}), ...(o.effort ? { effort: o.effort } : {}), ...(o.tool ? { tool: o.tool } : {}) };
   }
   return out;
 }

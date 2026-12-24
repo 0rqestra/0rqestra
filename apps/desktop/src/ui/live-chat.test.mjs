@@ -220,6 +220,18 @@ describe('plans and team runs', () => {
     expect(settleTeamRun(run)).toBe(run);
     expect(settleTeamRun({ ...run, status: 'running' })).toMatchObject({ status: 'stopped', tasks: [{ status: 'done' }, { status: 'stopped' }] });
   });
+
+  it('keeps what a review asked to change after a later review approves', () => {
+    let run = newTeamRun('run-1', parsePlan(reply).plan);
+    run = applyTeamEvent(run, { type: 'review', taskId: 't1', reviewerId: 'r9', approved: false, problems: ['No label on the date field.', ''] });
+    expect(run.tasks[0]).toMatchObject({ review: { approved: false }, caught: ['No label on the date field.'] });
+    run = applyTeamEvent(run, { type: 'review', taskId: 't1', reviewerId: 'r9', approved: false, problems: ['No label on the date field.', 'x'.repeat(300)] });
+    expect(run.tasks[0].caught).toEqual(['No label on the date field.', 'x'.repeat(200)]);
+    run = applyTeamEvent(run, { type: 'review', taskId: 't1', reviewerId: 'r9', approved: true, problems: [] });
+    expect(run.tasks[0]).toMatchObject({ review: { approved: true, problems: [] }, caught: ['No label on the date field.', 'x'.repeat(200)] });
+    // A task no review turned down has no caught list.
+    expect(applyTeamEvent(newTeamRun('run-2', parsePlan(reply).plan), { type: 'review', taskId: 't1', reviewerId: 'r9', approved: true, problems: [] }).tasks[0].caught).toBeUndefined();
+  });
 });
 
 import { autoTeam, teamNeedsSetup } from './live-chat.mjs';
@@ -308,7 +320,7 @@ describe('the Planner and re-planning', () => {
   });
 });
 
-import { placeProducts, previewUrl, productLinks } from './live-chat.mjs';
+import { madeByLine, placeProducts, previewUrl, productLinks } from './live-chat.mjs';
 
 describe('products in the tree', () => {
   const graph = { nodes: [{ id: 'm', x: 300, y: 0 }, { id: 'b', x: 100, y: 230 }, { id: 'r', x: 500, y: 230 }, { id: 'p', x: 300, y: 230 }] };
@@ -322,12 +334,35 @@ describe('products in the tree', () => {
       run('running', [{ deliverables: ['web/new.css'], plannedAgentId: 'p', status: 'working' }]),
       { kind: 'user', text: 'hi' },
     ];
-    expect(productLinks(web, messages, graph)).toEqual({ agents: ['b', 'r', 'p'], building: true });
-    expect(productLinks(root, messages, graph)).toEqual({ agents: [], building: false });
+    expect(productLinks(web, messages, graph)).toEqual({ agents: ['b', 'r', 'p'], building: true, builders: ['b', 'p'], reviewers: ['r'], gone: [] });
+    expect(productLinks(root, messages, graph)).toEqual({ agents: [], building: false, builders: [], reviewers: [], gone: [] });
   });
 
   it('ignores agents that are no longer in the tree and finished runs', () => {
-    expect(productLinks(web, [run('running', [{ deliverables: ['web/app.js'], agentId: 'gone', status: 'done' }])], graph)).toEqual({ agents: [], building: false });
+    expect(productLinks(web, [run('running', [{ deliverables: ['web/app.js'], agentId: 'gone', status: 'done' }])], graph)).toEqual({ agents: [], building: false, builders: [], reviewers: [], gone: [] });
+  });
+
+  it('says who built a product and who only checked it', () => {
+    const names = { b: 'Page builder', r: 'Fresh eyes', p: 'Stylist' };
+    const nameOf = (id) => names[id];
+    const messages = [
+      run('done', [
+        { deliverables: ['web/index.html'], agentId: 'b', review: { reviewerId: 'r' }, status: 'done' },
+        // A part that failed before it wrote anything built nothing.
+        { deliverables: ['web/extra.js'], agentId: 'p', status: 'failed' },
+        // Taken out of the tree by a later plan: keeps the name the plan gave it.
+        { deliverables: ['web/app.js'], plannedAgentId: 'old', plannedAgentName: 'Script writer', status: 'done' },
+      ]),
+    ];
+    const links = productLinks(web, messages, graph);
+    expect(links).toMatchObject({ builders: ['b'], reviewers: ['r'], gone: ['Script writer'] });
+    expect(madeByLine({ ...web, ...links }, nameOf)).toBe('Built by Page builder, Script writer · checked by Fresh eyes');
+    // Someone who checked one part and built another is named once, as a builder.
+    const both = productLinks(web, [run('done', [{ deliverables: ['web/index.html'], agentId: 'b', review: { reviewerId: 'r' }, status: 'done' }, { deliverables: ['web/app.js'], agentId: 'r', files: [{ path: 'web/app.js' }], status: 'blocked' }])], graph);
+    expect(madeByLine({ ...web, ...both }, nameOf)).toBe('Built by Page builder, Fresh eyes');
+    expect(madeByLine({ ...web, ...productLinks(web, [], graph) }, nameOf)).toBe(null);
+    // An older product without builders names all its agents, as before.
+    expect(madeByLine({ ...web, agents: ['b', 'r'] }, nameOf, 'Written')).toBe('Written by Page builder, Fresh eyes');
   });
 
   it('places a product under its agents, and never on top of another node', () => {
@@ -479,7 +514,7 @@ describe('products named in the plan', () => {
     const messages = [team('running', [{ id: 'log', name: 'Workout log', folder: 'web' }], [{ deliverables: ['web/index.html'], product: 'log', plannedAgentId: 'b', status: 'working' }])];
     const [p] = mergeProducts([], messages);
     expect(p).toMatchObject({ id: 'web', folder: 'web', entry: 'web/index.html', name: 'Workout log', files: [], planned: true, plannedIds: ['log'] });
-    expect(productLinks(p, messages, graph)).toEqual({ agents: ['b'], building: true });
+    expect(productLinks(p, messages, graph)).toEqual({ agents: ['b'], building: true, builders: ['b'], reviewers: [], gone: [] });
   });
 
   it('gives a found product the name from the plan, and keeps its id', () => {
@@ -674,6 +709,23 @@ describe('the Manager sees direct requests for what they are', () => {
       { role: 'user', text: '(To Code builder, not to you) Gör rubriken större' },
       { role: 'assistant', text: 'Code builder (asked directly) (done): Klart. Files: index.html.' },
     ]);
+  });
+});
+
+import { quickFixMessage } from './live-chat.mjs';
+
+describe('quick fixes', () => {
+  it('are only for a new message the person typed, without files or access asked for', () => {
+    expect(quickFixMessage()).toBe(true);
+    for (const opts of [{ quickChecked: true }, { team: true }, { chain: { id: 'c' } }, { auto: 'decision' }, { requirements: ['r'] }, { permissionChecked: true }, { approvedAccess: { commands: true } }]) {
+      expect(quickFixMessage(opts, []), JSON.stringify(opts)).toBe(false);
+    }
+    expect(quickFixMessage({}, [{ id: 'a' }])).toBe(false);
+  });
+
+  it('tell the Manager that the work had no plan and no AI review', () => {
+    const run = { status: 'done', summary: 'Klart.', files: [{ path: 'index.html' }], direct: { agentId: 'b', name: 'Sidbyggare', quick: true } };
+    expect(historyFor([{ kind: 'user', text: 'Gör rubriken större', to: 'Sidbyggare' }, { kind: 'team', run }])[1]).toEqual({ role: 'assistant', text: 'Sidbyggare (quick fix, no plan or AI review) (done): Klart. Files: index.html.' });
   });
 });
 
@@ -916,6 +968,19 @@ describe('the team fits the task', () => {
     expect(out.graph.nodes.filter((n) => n.role === 'Builder')).toHaveLength(1);
   });
 
+  it('leaves the Manager on the chat’s own choice: Auto, or a model picked by hand', () => {
+    const p = plan([{ role: 'Builder', name: 'Page builder' }], [{ id: 't1', role: 'Builder', agent: 'Page builder' }]);
+    // A Manager without an AI of its own follows the box under the chat (Auto in the customer app).
+    let out = teamForPlan({ nodes: [{ ...manager, agent: null }], edges: [] }, p, tools, (k) => `n${k}`);
+    expect(out.graph.nodes.find((n) => n.role === 'Manager')).toEqual({ ...manager, agent: null });
+    expect(out.graph.nodes.find((n) => n.name === 'Page builder').agent.tool).toBe('claude');
+    // The Auto Manager and one picked by hand stay as they are.
+    for (const agent of [{ tool: 'auto', model: 'auto', effort: null }, { tool: 'claude', model: 'claude-opus-5-5', effort: 'high' }]) {
+      out = teamForPlan({ nodes: [{ ...manager, agent }], edges: [] }, p, tools, (k) => `n${k}`);
+      expect(out.graph.nodes.find((n) => n.role === 'Manager').agent).toEqual(agent);
+    }
+  });
+
   it('leaves the team alone when the plan names none and the roles are covered', () => {
     const graph = { nodes: [manager, { id: 'b', name: 'B', role: 'Builder' }, { id: 'r', name: 'R', role: 'Code Reviewer' }], edges: [] };
     const out = teamForPlan(graph, plan(undefined, [{ id: 't1', role: 'Builder' }]), tools);
@@ -1059,6 +1124,7 @@ describe('the chat says how the team changed for this work, and why', () => {
   });
 });
 
+import fs from 'node:fs';
 import { nodeActivity } from './live-chat.mjs';
 describe('each agent in the tree shows what it is doing', () => {
   it('gives the task and the latest line per working agent, and "Writing <file>" inside a file', () => {
@@ -1077,6 +1143,15 @@ describe('each agent in the tree shows what it is doing', () => {
       r1: { task: 'Logiken', kind: 'review', line: 'saknar etikett', at: 3 },
     });
     expect(nodeActivity({ ...run, status: 'done' })).toEqual({});
+  });
+
+  it('carries the AI, model and level of the attempt, so the box can show what runs now', () => {
+    const run = { status: 'running', tasks: [{ id: 't1', title: 'Sidan', status: 'working', agentId: 'b1', attempt: 2 }],
+      outputs: [{ taskId: 't1', agentId: 'b1', kind: 'work', attempt: 2, tool: 'claude', model: 'claude-opus-5-5', effort: 'high', text: 'Jag rättar rubriken.', done: false, at: 4 }] };
+    expect(nodeActivity(run).b1).toEqual({ task: 'Sidan', kind: 'work', line: 'Jag rättar rubriken.', at: 4, tool: 'claude', model: 'claude-opus-5-5', effort: 'high' });
+    const app = fs.readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain('const live=liveModel(liveActivity?.[n.id]);');
+    expect(app).toContain(':live?<LiveModel node={n} live={live}/>:');
   });
 });
 
@@ -1236,6 +1311,8 @@ describe('quotaNotice: Orqestra AI service safeguard', () => {
   });
   it('names the free allowance, which a paid plan does not share', () => {
     expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error: 'Free Orqestra AI is used up for this month. A paid plan still works.', providerName: 'Orqestra AI' })).toMatchObject({ title: 'Free use used up', service: false });
+    // The newer text (orqestra-ai.ts): the same card, with a paid plan offered only when one can be bought.
+    expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error: 'Free Orqestra AI is used up for this month, for all free accounts together. It fills up again next month.', providerName: 'Orqestra AI' })).toMatchObject({ title: 'Free use used up', service: false, upgrade: true });
   });
 });
 

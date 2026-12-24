@@ -4,6 +4,9 @@
 // The end message never trusts a model's claim: a requirement is finished only when its task is done; a task that
 // finished without review or test is said to be unverified; what is open is named, with the reason the app saw.
 
+import { liveModel, modelLabel } from './reply-facts.mjs';
+import { ORQESTRA_AI } from './flavor-ui.mjs';
+
 const listOf = (items, max = 4) => {
   const names = items.slice(0, max).map((t) => `“${String(t).slice(0, 80)}”`);
   const more = items.length - names.length;
@@ -17,6 +20,28 @@ const REASON_HELP = {
   limit: 'The request budget for this work is used up. Ask me to continue to give it a new budget.',
   user_input: 'An agent needs an answer from you (above). Answer it and the work continues.',
 };
+
+// Orqestra AI refused a task's request (orqestra-ai.ts REFUSALS: the credits are used up, a budget, too many requests).
+// Its own words say what happened and what to do. The runner's general sentence about a plan's usage limit and backup
+// agents does not apply: every Orqestra AI agent draws on the same credits, so another model or agent cannot continue.
+const orqestraRefusal = (t) => (t?.reason?.kind === 'usage_limit' && t.reason.provider === ORQESTRA_AI && t.reason.said ? String(t.reason.said).replace(/\s+/g, ' ').trim() : '');
+// Orqestra AI got no answer for a task (the AI company behind the model failed or did not answer in time, ai-gateway
+// core.ts): its words name the company and say that nothing was charged. Asking again later usually works.
+const orqestraFailure = (t) => (t?.reason?.kind === 'unknown' && t.reason.provider === ORQESTRA_AI && t.reason.said ? String(t.reason.said).replace(/\s+/g, ' ').trim() : '');
+const openTask = (t) => t.status !== 'done' && t.status !== 'unverified';
+
+// The person's own Orqestra AI credits stopped the run (not a budget or a busy minute): Plan and usage is the way on,
+// as on the card in the chat (quotaNotice in live-chat.mjs).
+export function creditsStopped(run) {
+  return (run?.tasks || []).some((t) => openTask(t) && /\bis used up\b/i.test(orqestraRefusal(t)) && !/budget/i.test(orqestraRefusal(t)));
+}
+
+// Whether a run's changes have somewhere to land on this computer: a folder shared with the project, or its linked
+// checkout (access:view in main/access/access-ipc.ts). Without one the customer app offers no Review changes: the
+// team's files are already in the project and its preview, and the review could only say that no folder accepts them.
+export function hasChangeFolder(view) {
+  return Boolean(view && ((Array.isArray(view.folders) && view.folders.length > 0) || view.checkout));
+}
 
 // An instruction the app sent to the Manager by itself (automatic recovery: another round, or a decision the team
 // needs). The person did not write it, so the chat shows one quiet line for it instead of their own bubble, with the
@@ -35,6 +60,14 @@ const testCount = (t) => {
   const failed = t.suites.reduce((n, x) => n + x.failed, 0);
   return [failed ? `${failed} failed` : '', passed ? `${passed} passed` : ''].filter(Boolean).join(', ') || t.note.replace(/\.$/, '');
 };
+// What reviews found in parts that then passed (caught, from applyTeamEvent): found and fixed before it reached you.
+export const fixedAfterReview = (t) => Boolean(t && t.status === 'done' && t.review?.approved && t.caught?.length);
+export function fixedLine(tasks) {
+  const n = (tasks || []).filter(fixedAfterReview).reduce((sum, t) => sum + t.caught.length, 0);
+  if (!n) return '';
+  return n === 1 ? 'The review found 1 problem along the way, and it was fixed.' : `The reviews found ${n} problems along the way, and they were fixed.`;
+}
+
 export function runEndMessage(run) {
   if (!run || run.status === 'running') return null;
   const tasks = run.tasks || [];
@@ -45,13 +78,14 @@ export function runEndMessage(run) {
   const total = tasks.length;
   const mark = run.autoReplan;
   if (run.status === 'stopped') {
-    return { tone: 'stopped', text: [`Stopped. ${done.length + unverified.length} of ${total} parts were finished before the stop.`, done.length + unverified.length ? 'Files already written stay in the project folder.' : ''].filter(Boolean).join(' ') };
+    // A part can have written its files and still wait for its review when the person stops: those files stay too.
+    return { tone: 'stopped', text: [`Stopped. ${done.length + unverified.length} of ${total} parts were finished before the stop.`, done.length + unverified.length || runFiles(run).length ? 'Files already written stay in the project folder.' : ''].filter(Boolean).join(' ') };
   }
   // The project's tests, as the app ran them: said plainly, and a failing test is never "done".
   const tests = run.tests && !run.tests.running ? run.tests : null;
   const testLine = !tests || !tests.suites?.length ? '' : tests.state === 'passed' ? `The project's tests pass when the app runs them (${testCount(tests)}).` : tests.state === 'failed' ? `The project's tests fail when the app runs them (${testCount(tests)}).` : `The project's tests were not run: ${tests.note.replace(/^.*?: /, '').replace(/\.$/, '')}.`;
   if (!open.length && !unverified.length && tests?.state !== 'failed') {
-    return { tone: 'done', text: [total > 1 ? `Done. All ${total} parts are finished and checked.` : 'Done. The work is finished and checked.', testLine].filter(Boolean).join(' ') };
+    return { tone: 'done', text: [total > 1 ? `Done. All ${total} parts are finished and checked.` : 'Done. The work is finished and checked.', fixedLine(done), testLine].filter(Boolean).join(' ') };
   }
   // Orqestra is handling it: another round is planned. Not a failure (yet), so it reads as progress.
   if (mark === 'sent' || mark === 'decision') {
@@ -73,13 +107,18 @@ export function runEndMessage(run) {
       if (t.status === 'stopped') return 'stopped';
       return t.note || (t.status === 'blocked' ? 'blocked' : 'it failed');
     };
-    lines.push(`Not done: ${open.slice(0, 4).map((t) => `“${String(t.title).slice(0, 80)}” (${String(why(t)).replace(/\s+/g, ' ').slice(0, 160).replace(/\.$/, '')})`).join('; ')}${open.length > 4 ? `; and ${open.length - 4} more` : ''}.`);
+    // A part Orqestra AI refused or got no answer for gets no reason in brackets: its own words follow as a sentence.
+    lines.push(`Not done: ${open.slice(0, 4).map((t) => (orqestraRefusal(t) || orqestraFailure(t) ? `“${String(t.title).slice(0, 80)}”` : `“${String(t.title).slice(0, 80)}” (${String(why(t)).replace(/\s+/g, ' ').slice(0, 160).replace(/\.$/, '')})`)).join('; ')}${open.length > 4 ? `; and ${open.length - 4} more` : ''}.`);
   }
   if (testLine) lines.push(testLine);
   const stopped = mark && typeof mark === 'object' ? mark.stopped : null;
   const kind = open.find((t) => t.reason?.kind && REASON_HELP[t.reason.kind])?.reason.kind;
+  const refusal = open.map(orqestraRefusal).find(Boolean);
+  const failure = open.map(orqestraFailure).find(Boolean);
   if (stopped === 'replans') lines.push('I planned two more rounds without finishing it, so I stopped here. Tell me what to change, or ask me to try again.');
   else if (stopped === 'budget') lines.push(REASON_HELP.limit);
+  else if (refusal) lines.push(`${/[.!?]$/.test(refusal) ? refusal : `${refusal}.`} Then ask me to continue; what is finished stays in the project.`);
+  else if (failure) lines.push(`${/[.!?]$/.test(failure) ? failure : `${failure}.`} Ask me to continue in a moment; what is finished stays in the project.`);
   else if (kind) lines.push(REASON_HELP[kind]);
   else if (open.length) lines.push('Ask me to continue, or tell me what to change.');
   return { tone: open.length ? 'failed' : 'unverified', text: lines.join(' ') };
@@ -124,6 +163,22 @@ const checkNote = (t) => {
   if (t.status === 'blocked') return 'blocked';
   return '';
 };
+// The plan card's route in the customer app: who does a task and who checks it, with the model's name. Retries,
+// alternates, billing and the pool of tools stay in Orqestra Dev, where the person runs their own tools (runner.ts preview).
+const CUSTOMER_NOTES = {
+  'One final review if the changes need it': 'A final review if the changes need it',
+  'Review depends on the files delivered': 'Reviewed if the changes need it',
+  'No independent reviewer · work will be unverified': 'Not checked by a second AI',
+};
+export function customerRoute(row) {
+  if (!row || typeof row !== 'object') return { who: null, lines: [] };
+  const named = (name, model) => [String(name || '').trim(), modelLabel(model)].filter(Boolean).join(' · ');
+  const who = row.assigned ? named(row.assigned, row.worker?.model) : null;
+  const checks = (Array.isArray(row.reviewers) ? row.reviewers : []).filter((r) => r?.name).map((r) => `Checked by ${named(r.name, r.model)}`);
+  const notes = (Array.isArray(row.notes) ? row.notes : []).map((n) => CUSTOMER_NOTES[n] ?? null).filter(Boolean);
+  return { who, lines: [...new Set([...checks, ...notes])] };
+}
+
 export const CHECKLIST_MAX = 8;
 // nameOf: the window's agent names. One it does not know (the window's "an agent no longer in the tree") is left out,
 // and the name the run started with is used instead, when there is one.
@@ -133,7 +188,10 @@ export function runChecklist(run, nameOf = () => null) {
   const rows = tasks.map((t) => {
     const state = CHECK_STATE[t.status] || 'waiting';
     const who = state === 'active' ? named(t.agentId) || t.plannedAgentName || null : null;
-    return { id: String(t.id), title: String(t.title || t.id), state, who, note: checkNote(t) };
+    // The model and level of the attempt going on now (the latest unfinished output of this part).
+    const now = state === 'active' ? (run.outputs || []).filter((o) => o && o.taskId === t.id && !o.done).sort((a, b) => (b.at || 0) - (a.at || 0))[0] : null;
+    const model = liveModel(now)?.text || null;
+    return { id: String(t.id), title: String(t.title || t.id), state, who, ...(model ? { model } : {}), note: checkNote(t) };
   });
   return { rows: rows.slice(0, CHECKLIST_MAX), more: Math.max(0, rows.length - CHECKLIST_MAX), done: rows.filter((r) => r.state === 'done').length, total: rows.length };
 }

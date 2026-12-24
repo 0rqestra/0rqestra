@@ -85,6 +85,21 @@ export function effortLabel(effort) {
   return e.charAt(0).toUpperCase() + e.slice(1);
 }
 
+// Step 10 of the three-layer plan (docs/plan-tre-lager-orkestrering.md): while an agent works, the tree and the run
+// card show the model and reasoning level of this attempt, from the run's output events. They can differ from the
+// agent's settings: a retry runs one level higher, the Manager picks a level per task, Auto picks the model. Null
+// when the attempt reported neither.
+export function liveModel(activity) {
+  if (!activity) return null;
+  // "default" and "auto" name no model (modelLabel gives null for them): the tool's own default ran.
+  const model = activity.model ? modelLabel(activity.model) : null;
+  const level = effortLabel(activity.effort);
+  if (!model && !level) return null;
+  const text = [model, level].filter(Boolean).join(' · ');
+  const title = `This attempt runs ${[model && `on ${model}`, level && (level === 'Reasoning off' ? 'with reasoning off' : `at the ${level} level`)].filter(Boolean).join(' ')}. It can differ from the agent's settings: a retry runs one level higher, and the Manager picks a level for each task.`;
+  return { id: model ? String(activity.model) : null, model, level, text, title, vendor: model ? vendorOf(activity.model, activity.tool) : null, tool: activity.tool || null };
+}
+
 export function usd(micros) {
   const value = micros / 1_000_000;
   if (value >= 1) return `$${value.toFixed(2)}`;

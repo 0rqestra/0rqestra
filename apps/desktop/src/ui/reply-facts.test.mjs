@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chatFacts, effortLabel, modelLabel, runFacts, vendorOf } from './reply-facts.mjs';
+import { chatFacts, effortLabel, liveModel, modelLabel, runFacts, vendorOf } from './reply-facts.mjs';
 
 const call = (over = {}) => ({ purpose: 'answer', provider: 'conn_orqestraai', model: 'gpt-6.2-sol', effort: 'medium', inputTokens: 800, outputTokens: 400, cachedInputTokens: 0, costMicros: 5600, elapsedMs: 9200, outcome: 'completed', ...over });
 
@@ -136,5 +136,22 @@ describe('a team run', () => {
   it('a run with one model and one agent is named like a chat reply', () => {
     const f = runFacts({ usageEntries: [entry({})], tasks: run.tasks });
     expect(f.label).toEqual({ text: 'GPT-6.2 Sol · Medium', vendor: 'openai', multi: false });
+  });
+});
+
+describe('the model and level of an attempt that is running (step 10 of the three-layer plan)', () => {
+  it('names the model and the level the attempt reported, with the company for its logo', () => {
+    const live = liveModel({ model: 'claude-opus-5-5', effort: 'high', tool: 'claude' });
+    expect(live).toMatchObject({ model: 'Claude Opus 5.5', level: 'High', text: 'Claude Opus 5.5 · High', vendor: 'anthropic', tool: 'claude' });
+    expect(live.title).toMatch(/^This attempt runs on Claude Opus 5\.5 at the High level\. It can differ from the agent's settings/);
+    expect(liveModel({ model: 'gpt-6.2-sol', effort: 'none', tool: 'conn_orqestraai' })).toMatchObject({ text: 'GPT-6.2 Sol · Reasoning off', vendor: 'openai', title: expect.stringMatching(/^This attempt runs on GPT-6\.2 Sol with reasoning off\./) });
+  });
+
+  it('shows only the level when the default model of the tool ran, and nothing when the attempt reported neither', () => {
+    expect(liveModel({ model: null, effort: 'xhigh', tool: 'claude' })).toMatchObject({ model: null, level: 'X-high', text: 'X-high', vendor: null, title: expect.stringMatching(/^This attempt runs at the X-high level\./) });
+    expect(liveModel({ model: 'default', effort: null, tool: 'codex' })).toBeNull();
+    expect(liveModel({ model: 'auto' })).toBeNull();
+    expect(liveModel({})).toBeNull();
+    expect(liveModel(null)).toBeNull();
   });
 });

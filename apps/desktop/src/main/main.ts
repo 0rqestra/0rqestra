@@ -200,7 +200,8 @@ const teams = registerTeamsIpc(isFromMainWindow, () => mainWindow, {
   // Areas: one model call without a conversation, for "Suggest better". Only the user's own tools; never a metered API.
   askModel: (provider, model, text) => {
     if (!isToolId(provider)) throw new Error("Unknown AI.");
-    if (isConnectionId(provider) && providerAdapters.connections?.billing?.(provider) === "api") throw new Error("Suggestions do not use a metered API.");
+    const billing = isConnectionId(provider) ? providerAdapters.connections?.billing?.(provider) : null;
+    if (billing === "api" || billing === "orqestra") throw new Error("Suggestions do not use a metered API.");
     return askOnce(adapterOf(providerAdapters, provider), { provider, model, text, cwd: os.tmpdir() });
   },
   refuseHosts: FLAVOR.flavor === "commercial" ? DEV_BACKEND_HOSTS : [],

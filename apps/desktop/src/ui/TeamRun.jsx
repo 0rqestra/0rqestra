@@ -4,11 +4,11 @@ import { ActivityLog, Working } from './Activity.jsx';
 import { runFacts } from './reply-facts.mjs';
 import { ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 // The notice under a run that did not fully finish: what is done, unverified or open, written by code (never the model's claim).
-import { autoStep, githubLine, runEndMessage } from './calm-run.mjs';
+import { autoStep, creditsStopped, fixedAfterReview, githubLine, runEndMessage } from './calm-run.mjs';
 import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
 // The plan as a live checklist while the team works.
-import { runChecklist } from './calm-run.mjs';
+import { customerRoute, runChecklist } from './calm-run.mjs';
 import { Markdown } from './Markdown.jsx';
 
 const STATUS_LABEL = {
@@ -82,7 +82,7 @@ export function AutoStep({ m, Icon }) {
   </details>;
 }
 
-export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan, kept = [], queued = null }) {
+export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan, kept = [], queued = null, customer = false }) {
   // Roles the app cannot create (only the plan's team roles are made automatically) and no agent has.
   const missing = [...new Set(assignments.filter((t) => !t.agent && !TEAM_ROLES.includes(t.role)).map((t) => t.role))];
   const [routing, setRouting] = useState([]);
@@ -106,13 +106,16 @@ export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, s
       {plannedBy && <small className="plan-agent">Plan by {plannedBy}</small>}
       {startedRunId && <p className="plan-agent">{plan.goal}</p>}
       <ol className="plan-tasks">
-        {assignments.map((t) => (
-          <li key={t.id} className="plan-task">
-            <div className="plan-task-main"><strong>{t.title}</strong><span className="plan-agent">{routing?.find(r => r.id === t.id)?.assigned || who(t)}</span></div>
-            {routing?.find(r => r.id === t.id)?.routes?.map(line => <div key={line} className="plan-task-goal">{line}</div>)}
+        {assignments.map((t) => {
+          const row = routing?.find(r => r.id === t.id);
+          // The customer app: the agent and its model, and who checks the work; Orqestra Dev: the whole route.
+          const shown = customer ? customerRoute(row) : { who: row?.assigned, lines: row?.routes };
+          return <li key={t.id} className="plan-task">
+            <div className="plan-task-main"><strong>{t.title}</strong><span className="plan-agent">{shown.who || who(t)}</span></div>
+            {shown.lines?.map(line => <div key={line} className="plan-task-goal">{line}</div>)}
             {details && <div className="plan-task-goal">{t.goal}</div>}
-          </li>
-        ))}
+          </li>;
+        })}
       </ol>
       {kept.length > 0 && <p className="plan-kept" role="note">Kept from the earlier run, so nothing is left out: {kept.join(', ')}.</p>}
       </div>}
@@ -122,7 +125,7 @@ export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, s
       <div className="plan-actions">
         <button type="button" className="show-more" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? 'Hide plan' : 'Plan'}</button>
         {onAutoStart && !startedRunId && <label className="plan-auto" title="Plans in this project start as soon as they are made"><input type="checkbox" checked={autoStart} onChange={(e) => onAutoStart(e.target.checked)}/> Start automatically</label>}
-        {!startedRunId && <label className="plan-auto" style={{marginRight:0,marginLeft:'auto'}}><input type="checkbox" checked={codexOnly} onChange={e => onCodexOnly(e.target.checked)}/> Codex only</label>}
+        {!startedRunId && onCodexOnly && <label className="plan-auto" style={{marginRight:0,marginLeft:'auto'}}><input type="checkbox" checked={codexOnly} onChange={e => onCodexOnly(e.target.checked)}/> Codex only</label>}
         {!startedRunId && missing.length > 0 && <button type="button" className="shell-button" onClick={onTree}>Set up {missing.join(', ')}</button>}
         {!startedRunId && <button type="button" className="shell-button primary" disabled={busy || !routing || routing.some(r => r.problem) || missing.length > 0 || coord === 'blocked'} onClick={onStart}>{coord === 'blocked' ? 'Waiting for files' : coord === 'warn' ? 'Start anyway' : 'Start'}</button>}
       </div>
@@ -310,7 +313,7 @@ function RunChecklist({ run, nameOf }) {
             <span className="rc-mark" aria-hidden="true">{r.state === 'done' ? <svg viewBox="0 0 16 16" width="14" height="14"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg> : r.state === 'active' ? <i className="rc-spin"/> : r.state === 'failed' ? <svg viewBox="0 0 16 16" width="14" height="14"><path d="m4.5 4.5 7 7m0-7-7 7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg> : <i className="rc-dot"/>}</span>
             <span className="rc-title">{r.title}</span>
             <span className="rc-sr">{CHECK_WORD[r.state]}</span>
-            {(r.who || r.note) && <span className="rc-meta">{[r.who, r.note].filter(Boolean).join(' · ')}</span>}
+            {(r.who || r.model || r.note) && <span className="rc-meta" title={[r.who, r.model, r.note].filter(Boolean).join(' · ')}>{[r.who, r.model, r.note].filter(Boolean).join(' · ')}</span>}
           </li>
         ))}
       </ul>
@@ -328,7 +331,7 @@ function RunDone({ run }) {
 
 // `changes` is { pending, current } for this run (main/access): files it delivered that wait to be
 // applied, and how many of them this run's review could still apply.
-export function TeamRunCard({ run, nameOf, onStop, onPause, onGithubApprove, onOpenLink, onOpenFolder, onReplan, onPreview, onUndo, onReview, onDetails, changes, recovery, toolOf = () => null }) {
+export function TeamRunCard({ run, nameOf, onStop, onPause, onGithubApprove, onOpenLink, onOpenFolder, onReplan, onPreview, onUndo, onReview, onDetails, onUsage = null, changes, recovery, toolOf = () => null }) {
   const running = run.status === 'running';
   const attention = runNeedsAttention(run);
   // Automatic recovery already sent what is left to the Manager (the end message says another round is planned),
@@ -348,7 +351,11 @@ export function TeamRunCard({ run, nameOf, onStop, onPause, onGithubApprove, onO
         <span className="team-actions">
           {running && onPause && <button type="button" className="shell-button" onClick={() => onPause(!run.paused)}>{run.paused ? 'Resume' : 'Pause'}</button>}
           {running && <button type="button" className="shell-button" onClick={onStop}>Stop</button>}
+          {/* The customer app: the Orqestra AI credits ran out during the run. Plan and usage shows what is left and when it fills up. */}
+          {!running && onUsage && creditsStopped(run) && <button type="button" className="shell-button" onClick={onUsage}>Plan and usage</button>}
           {run.status === 'failed' && onReplan && !handled && <button type="button" className="shell-button" onClick={onReplan}>Ask the Manager to fix it</button>}
+          {/* After Stop: the Manager plans what is left, on top of the files the team already wrote. */}
+          {run.status === 'stopped' && onReplan && !handled && !run.undone && <button type="button" className="shell-button" title="Ask the Manager to plan what is left" onClick={onReplan}>Continue</button>}
           {onUndo && !running && !run.undone ? <button type="button" className="shell-button" title="Put the files back as they were before this run" onClick={onUndo}>Undo</button> : null}
           {onReview && !running && changes?.pending > 0 ? <button type="button" className="shell-button" onClick={onReview}>Review changes</button> : null}
           {onPreview ? <button type="button" className="shell-button" onClick={onPreview}>Open preview</button> : null}
@@ -366,13 +373,14 @@ export function TeamRunCard({ run, nameOf, onStop, onPause, onGithubApprove, onO
             <div className="team-task-main">
               <strong>{t.title}</strong>
               {(t.agentId || t.plannedAgentId) && <span>{nameOf(t.agentId || t.plannedAgentId)}{((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId)) ? ` · ${TOOL_NAME[((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId))] || ((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId))}` : ''}</span>}
-              {(t.note || t.files.length > 0 || t.brief?.summary) && <More label="Details">
+              {(t.note || t.files.length > 0 || t.brief?.summary || fixedAfterReview(t)) && <More label="Details">
               {t.note && <small className="team-note-full">{t.note}</small>}
               {(t.skills || []).filter((s) => s.loaded.length || s.refused.length).map((s) => <small key={`${s.agentId}-${s.kind}`} className="team-skills">
                 {s.kind === 'review' ? 'Review' : 'Work'} · {nameOf(s.agentId)}: {s.loaded.length ? `skills loaded: ${s.loaded.map((x) => x.name).join(', ')}` : 'no skills loaded'}{s.refused.length ? ` · not available to this agent: ${s.refused.join(', ')}` : ''}
               </small>)}
               {t.brief?.summary && <small className="team-brief">{t.brief.summary}{t.brief.unresolved?.length ? ` · Open: ${t.brief.unresolved.slice(0, 2).join('; ')}` : ''}</small>}
               {t.review && !t.review.approved && t.review.problems.length > 0 && <small className="team-problems">Review: {t.review.problems.slice(0, 3).join(' · ')}</small>}
+              {fixedAfterReview(t) && <small className="team-brief">Fixed after review: {t.caught.slice(0, 3).join(' · ')}</small>}
               {t.files.length > 0 && <div className="plan-files">{t.files.map((f) => <code key={f.path}>{f.path}</code>)}</div>}
               {((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId)) && <small className="team-skills">Runs on {TOOL_NAME[((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId))] || ((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId))}{t.attempt > 1 ? ` · attempt ${t.attempt}` : ''}</small>}
               </More>}
@@ -412,7 +420,7 @@ function GithubLine({ run, onApprove, onOpenLink }) {
 function DirectReply({ run }) {
   const reply = directReply(run);
   if (!reply) return null;
-  return <div className="direct-reply"><span className="direct-who">{run.direct.name}</span>
+  return <div className="direct-reply"><span className="direct-who">{run.direct.name}{run.direct.quick ? ' · Quick fix' : ''}</span>
     {textParts(reply).map((p, i) => p.type === 'text' ? <div key={i} className="md-body"><Markdown text={p.text} /></div> : p.type === 'file' ? <div key={i} className="agent-file"><code>{p.path}</code><span>{p.lines} {p.lines === 1 ? 'line' : 'lines'}</span></div> : null)}
   </div>;
 }

@@ -41,7 +41,7 @@ import { unusedFiles, type UnusedFile } from "./unused";
 import { accessFingerprint, clashWith, CONCURRENCY_ERROR, ContextMemo, exportsOf, FileClaims, integrationCheck, isCode, ProviderGate, readSet, sectionSizes, writeSet, type IntegrationResult, type PromptSection } from "./execution";
 import { applyEdits } from "./edits";
 import { changesText, neededSkills, skillsText } from "./prompts";
-import { answerReviewerNeed, bottlenecks, reviewLevel, SLOW_FIRST_OUTPUT_MS, type Bottleneck, type ReviewLevel, type ReviewStats } from "./review";
+import { answerReviewerNeed, bottlenecks, reviewLevel, SLOW_FIRST_OUTPUT_MS, type Bottleneck, type ReviewLevel, type ReviewRisk, type ReviewStats } from "./review";
 import { attachmentHeader, handoffText } from "./handoff";
 import { admitFollowUp, buildResult, isVerified, followUpFormat, missionHeader, missionIdOf, missionOf, parseFollowUps, validateMission, verificationLine, type FollowUpProposal, type MissionResult } from "./mission";
 
@@ -368,6 +368,8 @@ export const SESSION_MAX_CHARS = 240_000;
 export const SHARED_DOC_CHARS = 40_000;
 // A task's own failing checks send it back at most this often before review; after that the reviewer sees the result.
 export const MAX_SELF_FIXES = 2;
+// Step 5, a quick fix (quick-fix.ts): no AI reviewer reads it; the app's checks decide.
+const QUICK_FIX_REVIEW: ReviewRisk = { level: 0, why: "a quick fix, checked by the app instead of an AI reviewer" };
 // The start of the note an answer that changed nothing gets for its next attempt (no reviewer is asked about it).
 export const NO_CHANGE = "Your last answer changed nothing:";
 // answerNeeds: the task asked for a file another, unfinished task writes; it now waits for that task (see waitForOwners).
@@ -1150,6 +1152,9 @@ The user answered: ${q.answer}`);
       const workers = this.candidates(task).filter(a => a.ready !== false);
       const worker = workers[0];
       const routes: string[] = [];
+      // The same route as data, for the customer app's plan card: who checks the work, and the notes about review.
+      const reviewers: { name: string; label: string; tool: ToolId; model: string | null }[] = [];
+      const notes: string[] = [];
       const describe = (role: string, a: TeamAgent) => {
         const author = role === task.role || role.startsWith("Retry ");
         const usesPool = author ? !task.handoff?.tools?.length : !task.panel && !solo;
@@ -1174,16 +1179,21 @@ The user answered: ${q.answer}`);
         for (const other of workers.slice(1)) describe("Retry " + task.role, other);
         const review = this.reviewersFor(task, worker, solo ? 1 : null);
         if (this.o.reviewByRisk && !task.open && !task.panel)
-          routes.push(solo ? "One final review if the changes need it" : "Review depends on the files delivered");
+          notes.push(solo ? "One final review if the changes need it" : "Review depends on the files delivered");
+        routes.push(...notes);
         for (const r of review.reviewers) {
           const label = review.kinds.get(r.id)?.map(k => k === "security-review" ? "Security review" : "Code review").join(", ") || r.role;
           describe(label, r);
+          reviewers.push({ name: r.name, label, tool: r.tool, model: r.model ?? null });
           for (const alt of review.options.get(r.id) ?? []) if (alt.id !== r.id) describe("Alternate " + label, alt);
         }
-        if (!review.reviewers.length && !task.review?.length) routes.push("No independent reviewer · work will be unverified");
+        if (!review.reviewers.length && !task.review?.length) {
+          notes.push("No independent reviewer · work will be unverified");
+          routes.push(notes[notes.length - 1]!);
+        }
         if (review.missing.length && (task.review?.length || this.members().some(a => a.id !== worker.id && capabilitiesOf(a).includes("review")))) problem = task.title + " needs an independent agent for " + review.missing.join(", ");
       }
-      return { id: task.id, assigned: worker?.name, routes, problem };
+      return { id: task.id, assigned: worker?.name, ...(worker ? { worker: { tool: worker.tool, model: worker.model ?? null } } : {}), reviewers, notes, routes, problem };
     });
   }
 
@@ -1435,7 +1445,7 @@ The user answered: ${q.answer}`);
     let lastReason: TaskReason | null = null;
     const stuck = new Set<string>();
     const started = this.checkpoints.get(task.id);
-    if (!started) this.checkpoint(task, { step: "started", pending: [task.open ? "Answer the request or change the files it needs" : `Deliver ${task.deliverables.join(", ")}`, "Pass review"] });
+    if (!started) this.checkpoint(task, { step: "started", pending: [task.open ? "Answer the request or change the files it needs" : `Deliver ${task.deliverables.join(", ")}`, task.quick ? "Pass the app's checks" : "Pass review"] });
     // The agent that continues this task: a backup after a usage limit, or the one the user chose on Retry.
     const chosen = this.pin.get(task.id);
     this.pin.delete(task.id);
@@ -1818,6 +1828,14 @@ The user answered: ${q.answer}`);
         this.set(task, "working", worker.id, attempt, `Fixing before review: ${own.notes.join(", ")}`);
         continue;
       }
+      // A quick fix has no reviewer to weigh failing checks: still failing once the fixes allowed are used, it ends with
+      // what the checks found, and is never done on failing checks.
+      if (task.quick && own.failed.length) {
+        this.finishWorkerRouting(task.id, attempt, false);
+        problems = [`The project's checks fail on your files (run by the app on what you delivered):\n${own.failed.join("\n\n")}`];
+        lastReason = { kind: "review_rejected", title: "The quick fix does not pass the project's checks.", detail: own.failed.join("\n\n"), findings: own.notes, reviewer: "The app's checks", agentId: worker.id, agentName: worker.name };
+        break;
+      }
       this.o.computer?.delivered(task.id, worker.agentKey, worker.name, saved.map((f) => f.path));
       const observed = [`Delivered ${saved.map((f) => f.path).join(", ")}: the expected files, none empty, no others.`];
       const brief = completeBrief(parseBrief(text, task.id, plan.tasks.map((t) => t.id)), task.id, summary, saved.map((f) => f.path), observed);
@@ -1830,12 +1848,12 @@ The user answered: ${q.answer}`);
       const followUp = this.followUpRedo.has(task.id);
       this.followUpRedo.delete(task.id);
       const rejectedBefore = (this.rejectedBy.get(task.id)?.length ?? 0) > 0 || (this.reviewNotes.get(task.id)?.length ?? 0) > 0;
-      const risk = task.open || task.panel || !this.o.reviewByRisk ? null : reviewLevel({ files: outgoing, planned: task.review ?? [], rejectedBefore, ...(lastReviewed ? { previous: lastReviewed } : {}), followUp });
+      const risk = task.quick ? QUICK_FIX_REVIEW : task.open || task.panel || !this.o.reviewByRisk ? null : reviewLevel({ files: outgoing, planned: task.review ?? [], rejectedBefore, ...(lastReviewed ? { previous: lastReviewed } : {}), followUp });
       if (risk?.level === 0) {
         this.finishWorkerRouting(task.id, attempt, true);
         this.keepBrief(task, brief);
         this.checkpoint(task, { step: "reviewed", agentId: worker.id, agentName: worker.name, attempt, files: saved.map((f) => f.path), summary: brief.summary, completed: [...(this.checkpoints.get(task.id)?.completed ?? []), `Delivered ${saved.map((f) => f.path).join(", ")}; no review needed (${risk.why}).`], pending: [], findings: [] });
-        this.passedChecks.set(task.id, [`Delivery check: ${saved.map((f) => f.path).join(", ")} delivered, none empty`, ...(outgoing.some((f) => /\.(json|c?js)$/i.test(f.path)) ? ["Syntax check of the JSON and JavaScript files (compiled, not run)"] : [])]);
+        this.passedChecks.set(task.id, [`Delivery check: ${saved.map((f) => f.path).join(", ")} delivered, none empty`, ...(outgoing.some((f) => /\.(json|c?js)$/i.test(f.path)) ? ["Syntax check of the JSON and JavaScript files (compiled, not run)"] : []), ...(task.quick && own.ran.length ? [`The project's checks: ${own.notes.join(", ")}`] : [])]);
         this.set(task, "done", worker.id, attempt, `No review needed: ${risk.why}. The app's delivery check passed.`);
         const shares = parseShares(text);
         if (shares.length) this.receiveShares(task.id, shares, this.versions.get(task.id) ?? 0, worker.name);
@@ -2886,7 +2904,7 @@ The user answered: ${q.answer}`);
   // when it writes tests. Evidence for the review either way.
   private async selfCheck(task: PlanTask, files: string[]): Promise<{ ran: string[]; failed: string[]; notes: string[] }> {
     const out = { ran: [] as string[], failed: [] as string[], notes: [] as string[] };
-    if (!this.o.checks || task.open || !files.some((f) => /\.(m?[jt]sx?|cjs|cts|mts|json)$/i.test(f))) return out;
+    if (!this.o.checks || (task.open && !task.quick) || !files.some((f) => /\.(m?[jt]sx?|cjs|cts|mts|json)$/i.test(f))) return out;
     const offered = availableChecks(this.o.workspace);
     const wanted: CheckId[] = [...(offered.includes("typecheck") ? ["typecheck" as const] : []), ...(offered.includes("test") && files.some((f) => /(^|\/)(tests?|__tests__)\/|\.(test|spec)\.[cm]?[jt]sx?$/i.test(f)) ? ["test" as const] : [])];
     for (const id of wanted) {

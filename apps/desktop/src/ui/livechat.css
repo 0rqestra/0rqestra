@@ -1208,6 +1208,9 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .ai-link.edge-flowing circle,.ai-arm circle{fill:var(--ai-color, light-dark(#3d3d3d, #cfcfcf))}
 .node-model .node-logo{margin-right:5px}
 .node-now-on{display:inline-flex;align-items:center}
+.node-live-model{min-width:0;max-width:100%;gap:5px}
+.node-live-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.node-live-level{flex:none}
 .addai-card header .ai-logo{margin-top:2px}
 .node-lead{display:inline-flex;align-items:center;color:light-dark(#1f1f1f, #e6e6e6);font-weight:550}
 

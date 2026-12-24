@@ -61,7 +61,9 @@ const REFUSALS: Record<string, { reason: FailureReason; message: string }> = {
   unconfirmed: { reason: "not_signed_in", message: "Confirm your email address to use Orqestra AI." },
   not_signed_in: { reason: "not_signed_in", message: "Sign in to Orqestra again to use Orqestra AI." },
   service_cap: { reason: "usage_limit", message: "Orqestra AI is temporarily unavailable because a service spending safeguard is active. Contact support." },
-  free_cap: { reason: "usage_limit", message: "Free Orqestra AI is used up for this month. A paid plan still works." },
+  // Orqestra's monthly limit for all free accounts together (gateway_limits.free_cap_micros), not the person's own credits.
+  // The chat's card offers a paid plan when one can be bought.
+  free_cap: { reason: "usage_limit", message: "Free Orqestra AI is used up for this month, for all free accounts together. It fills up again next month." },
   not_enabled: { reason: "provider_error", message: PROBLEMS.not_enabled },
   model_not_offered: { reason: "provider_error", message: "Orqestra AI does not offer this model. Choose another in the agent's settings." },
   too_long: { reason: "provider_error", message: "This request is too long for Orqestra AI. Start a new chat or attach less text." },
@@ -802,7 +804,10 @@ export class OrqestraAI {
 export function withOrqestraAI(connections: ConnectionAdapters, ai: OrqestraAI): ConnectionAdapters {
   const adapter = ai.adapter();
   return {
-    billing: (id) => connections.billing?.(id) ?? "api",
+    // Orqestra AI is paid from the person's Orqestra credits (the gateway enforces them), so the "Metered API" switch
+    // for their own API keys does not apply to it. The connection store answers "api" for an id it does not hold, so
+    // without this the customer app refused every chat and plan with "Metered API is off", a switch it does not show.
+    billing: (id) => (id === ORQESTRA_AI_ID ? "orqestra" : connections.billing?.(id) ?? "api"),
     adapter: (id) => (id === ORQESTRA_AI_ID ? adapter : connections.adapter(id)),
     statuses: async () => {
       await ai.refresh();

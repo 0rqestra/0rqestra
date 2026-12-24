@@ -116,9 +116,19 @@ mergas utan Philips ok.
      JSON, utan resonemang och med en gräns på 1,5 s.
    - Är säkerheten under 0,85, eller blir det timeout eller trasig JSON, blir rutten `orchestrate`.
    - Klassaren mäts med sviten: regeldelen gratis, och modelldelen med den falska leverantören i CI.
-5. **`quick_fix`:**
-   - En specialist arbetar direkt, utan Planner. `directSpecialists` finns redan.
-   - Kontrollen i kod körs, men ingen AI-granskare.
+5. **`quick_fix`:** byggt bakom en flagga, inte mätt med riktiga modeller.
+   - Flaggan heter Settings → AI → Quick fixes. Den finns bara i Orqestra Dev och är avstängd tills någon slår på den.
+   - Reglerna i `triage.ts` avgör, utan modellanrop. Säger de `quick_fix` med säkerhet 0,85 eller mer, går meddelandet
+     direkt till den första Byggaren som är redo (`team/quick-fix.ts`). Annars går det till Managern som förut.
+   - Ingen quick fix när inget är byggt i projektet, när teamet redan arbetar där, i ett delat projekt, med bifogade
+     filer eller när meddelandet ber om kommandon eller Chrome.
+   - Arbetet körs som en direkt förfrågan i trädet (`team:direct`), med uppgiften märkt `quick`. En plan som en modell
+     skrev kan inte sätta märket.
+   - Appens kontroller körs: leveranskontrollen, projektets typkontroll och tester när Docker eller lokala kontroller
+     finns, och integrationskontrollen. Ingen AI-granskare.
+   - Fallerar kontrollerna även efter de två rättningar som är tillåtna, misslyckas uppgiften med vad kontrollerna
+     hittade. Den markeras aldrig som klar på fallerande kontroller.
+   - Begränsning: utan Docker och utan lokala kontroller finns bara leveranskontrollen och syntaxkontrollen kvar.
 6. **`clarify`:** en kort fråga i chatten, med frågeformatet `<orqestra-question>` som redan finns.
 7. **Nivå per uppgift:**
    - `PlanTask.effort` (Minimal, Low, Medium, High, Extra High) läggs till i planformatet, valideras och skickas till
@@ -134,6 +144,10 @@ mergas utan Philips ok.
    - Eskalering till en toppmodell efter ett misslyckat omförsök, eller när personen väljer Deep eller Max.
    - Eskaleringen syns i trädet.
 10. **Trädet:** trafikpolisens rutt syns, och varje deluppgift visar roll, modell och nivå när den skickas.
+    - Byggt: medan en agent arbetar visar dess ruta i trädet modellen och nivån för just det försöket, från körningens
+      händelser. De kan skilja sig från agentens inställningar, till exempel när ett omförsök körs en nivå högre.
+      Planens checklista i körningskortet visar samma sak för deluppgiften som pågår.
+    - Rutten syns för snabba ändringar ("Quick fix" på svaret, från steg 5). Kvar: rutten för övriga meddelanden.
 
 ## Förslag: benchmarkens del 2, huvudorkestratorn med riktiga modeller
 
@@ -198,4 +212,5 @@ Del 2 bygger på `benchmarks/orqestra-vs-claude-code`, med samma graderare, rät
 
 1. Ja eller nej till att köra del 2 på prenumerationerna (21 körningar i första rundan).
 2. Att GPT-6.3 Astra läggs in i appens katalog i en egen PR, avstängd tills du slår på den.
-3. Att `quick_fix` alltid hoppar över AI-granskaren, som beställningen säger, och bara får kontrollen i kod.
+3. ~~Att `quick_fix` alltid hoppar över AI-granskaren och bara får kontrollen i kod.~~ **Beslut (Philip):** ja, hoppa
+   över granskaren.

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
 import { DOCKER_STEP_KEY, dockerCard, gameEscape, readGameMessage, frameSize, inContainer, requestProblem, saveKind, savedKind, showBody, showDockerStep, syncNativeFullscreen } from './app-run-ui.mjs';
 
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }; };
@@ -19,6 +20,13 @@ describe('the Docker setup card', () => {
     s.setItem(DOCKER_STEP_KEY, 'later');
     expect(showDockerStep(s, true)).toBe(false);
     expect(showDockerStep(memory(), false)).toBe(false);
+  });
+  it('is not shown in the customer app, which goes straight to the chat after the account', () => {
+    // A website previews without Docker; the preview asks for it when an app has to run in a container (AppStage).
+    const app = fs.readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain("{gate==='app'&&dockerStep&&appInfo&&!flavor.commercial&&<DockerWelcome ");
+    const preview = fs.readFileSync(new URL('./Preview.jsx', import.meta.url), 'utf8');
+    expect(preview).toMatch(/blocked && !busy && <DockerCard docker=\{docker\}/);
   });
 });
 

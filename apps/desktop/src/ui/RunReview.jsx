@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { hasChangeFolder } from './calm-run.mjs';
 
 // Review changes, from a finished run's card in Manager chat: what that run changed (and only that
 // run), what was checked, and where the changes would land; then apply the files the user chooses.
@@ -23,6 +24,22 @@ export function useRunChanges(projectId) {
     return () => { live = false; off?.(); };
   }, [projectId]);
   return byRun;
+}
+
+// Whether this project has a folder for run changes (hasChangeFolder), read again when its folders change. wanted:
+// false when nothing depends on it (Orqestra Dev always offers Review changes).
+export function useChangeFolder(projectId, wanted = true) {
+  const [has, setHas] = useState(false);
+  useEffect(() => {
+    const a = api();
+    if (!wanted || !a?.view || !projectId) return undefined;
+    let live = true;
+    const load = () => a.view(projectId).then((v) => { if (live) setHas(hasChangeFolder(v)); }).catch(() => {});
+    void load();
+    const off = a.subscribe?.((event) => { if (event?.projectId === projectId) void load(); });
+    return () => { live = false; off?.(); };
+  }, [projectId, wanted]);
+  return has;
 }
 
 const VERIFY_LABEL = { reviewed: 'Reviewed', unverified: 'Not reviewed', blocked: 'Blocked' };
