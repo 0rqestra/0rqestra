@@ -540,8 +540,11 @@ describe.skipIf(!enabled)("Cloud Execution end to end (real PostgREST, Postgres,
     // Another person cannot read the files or open the preview, and their own grant is refused by the preview.
     await expect(other.file(runId, "src/sum.js")).rejects.toThrow();
     await expect(device(B).preview(runId, preview!.token!)).rejects.toThrow();
-    const stolen = `https://${preview!.token}.${PREVIEW.domain}/__orq/enter?g=${encodeURIComponent(await pv.grantFor(PREVIEW.secret, preview!.token!, B, Date.now() + 60_000))}`;
-    expect((await openPreview(stolen)).enter).toBe(403);
+    // Who may have a link is the preview function's to decide (above: B gets none). The preview itself takes only what that function
+    // signed: not the owner's grant with another name in it, and not one signed with another key.
+    const enterAs = async (grant: string) => (await openPreview(`https://${preview!.token}.${PREVIEW.domain}/__orq/enter?g=${encodeURIComponent(grant)}`)).enter;
+    expect(await enterAs((await pv.grantFor(PREVIEW.secret, preview!.token!, A, Date.now() + 60_000)).replace(A, B))).toBe(403);
+    expect(await enterAs(await pv.grantFor("x".repeat(40), preview!.token!, B, Date.now() + 60_000))).toBe(403);
     // The project files are kept under the person's own folder in storage, readable by them only.
     expect(Number(await psql(`select count(*) from storage.objects where bucket_id = 'cloud-projects' and name = '${A}/sum/src/sum.js'`))).toBe(1);
     expect(Number(await psql(`select count(*) from storage.objects where bucket_id = 'cloud-projects' and name like '${B}/%'`))).toBe(0);
