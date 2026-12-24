@@ -165,18 +165,35 @@ const checkNote = (t) => {
 };
 // The plan card's route in the customer app: who does a task and who checks it, with the model's name. Retries,
 // alternates, billing and the pool of tools stay in Orqestra Dev, where the person runs their own tools (runner.ts preview).
-const CUSTOMER_NOTES = {
-  'One final review if the changes need it': 'A final review if the changes need it',
-  'Review depends on the files delivered': 'Reviewed if the changes need it',
-  'No independent reviewer · work will be unverified': 'Not checked by a second AI',
-};
+// One builder (solo mode, team-mode.ts) gets one review of the whole job at the end, so that reviewer is named once,
+// under the parts (customerFinalCheck), not on every part as if each part were checked on its own.
+const SOLO_REVIEW = 'One final review if the changes need it';
+const RISK_REVIEW = 'Review depends on the files delivered';
+const NO_REVIEW = 'No independent reviewer · work will be unverified';
+const named = (name, model) => [String(name || '').trim(), modelLabel(model)].filter(Boolean).join(' · ');
+const notesOf = (row) => (Array.isArray(row?.notes) ? row.notes : []);
+const checkersOf = (row) => (Array.isArray(row?.reviewers) ? row.reviewers : []).filter((r) => r?.name).map((r) => named(r.name, r.model));
 export function customerRoute(row) {
   if (!row || typeof row !== 'object') return { who: null, lines: [] };
-  const named = (name, model) => [String(name || '').trim(), modelLabel(model)].filter(Boolean).join(' · ');
   const who = row.assigned ? named(row.assigned, row.worker?.model) : null;
-  const checks = (Array.isArray(row.reviewers) ? row.reviewers : []).filter((r) => r?.name).map((r) => `Checked by ${named(r.name, r.model)}`);
-  const notes = (Array.isArray(row.notes) ? row.notes : []).map((n) => CUSTOMER_NOTES[n] ?? null).filter(Boolean);
-  return { who, lines: [...new Set([...checks, ...notes])] };
+  const notes = notesOf(row);
+  const checkers = checkersOf(row);
+  if (notes.includes(SOLO_REVIEW) && checkers.length) return { who, lines: [] };
+  const unchecked = notes.includes(NO_REVIEW);
+  const ifNeeded = notes.includes(RISK_REVIEW) ? ', if the changes need it' : '';
+  const lines = checkers.map((c) => `Checked by ${c}${ifNeeded}`);
+  if (!lines.length && !unchecked && notes.includes(SOLO_REVIEW)) lines.push('A final review if the changes need it');
+  if (!lines.length && !unchecked && ifNeeded) lines.push('Reviewed if the changes need it');
+  if (unchecked) lines.push('Not checked by a second AI');
+  return { who, lines: [...new Set(lines)] };
+}
+
+// The line under a solo plan's parts: who checks the whole job at the end. Null for a team, or before the routing is in.
+export function customerFinalCheck(rows) {
+  const solo = (Array.isArray(rows) ? rows : []).filter((r) => r && typeof r === 'object' && notesOf(r).includes(SOLO_REVIEW));
+  const names = [...new Set(solo.flatMap(checkersOf))];
+  if (!names.length) return null;
+  return `${names.join(' and ')} check${names.length === 1 ? 's' : ''} the result at the end, if the changes need it.`;
 }
 
 export const CHECKLIST_MAX = 8;

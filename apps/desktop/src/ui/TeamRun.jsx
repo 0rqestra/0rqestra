@@ -8,7 +8,7 @@ import { autoStep, creditsStopped, fixedAfterReview, githubLine, runEndMessage }
 import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
 // The plan as a live checklist while the team works.
-import { customerRoute, refusedNote, runChecklist } from './calm-run.mjs';
+import { customerFinalCheck, customerRoute, refusedNote, runChecklist } from './calm-run.mjs';
 import { Markdown } from './Markdown.jsx';
 
 const STATUS_LABEL = {
@@ -117,6 +117,7 @@ export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, s
           </li>;
         })}
       </ol>
+      {customer && customerFinalCheck(routing) && <p className="plan-final-check">{customerFinalCheck(routing)}</p>}
       {kept.length > 0 && <p className="plan-kept" role="note">Kept from the earlier run, so nothing is left out: {kept.join(', ')}.</p>}
       </div>}
       {!startedRunId && (coord !== 'clear' && coord !== 'solo' || details) && <Coordination coordination={coordination} onRecheck={onRecheck} onReplan={onReplan}/>}
