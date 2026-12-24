@@ -280,12 +280,12 @@ const MESSAGES: Record<string, string> = {
   over_email_send_rate_limit: "Many people are signing up right now, so email is slow. Wait a few minutes and try again.",
   over_request_rate_limit: "Many people are signing in right now. Wait a minute and try again.",
   email_address_invalid: "That email address is not accepted.",
-  signup_disabled: "This Teams server does not allow new accounts. Ask its owner to allow email sign-up.",
-  email_provider_disabled: "Email sign-in is turned off on this Teams server.",
-  not_signed_in: "Sign in to Teams first.",
+  signup_disabled: "This server is not taking new accounts right now.",
+  email_provider_disabled: "Email sign-in is turned off on this server.",
+  not_signed_in: "Sign in to Orqestra first.",
   email_not_confirmed: "Your email address is not confirmed yet. Sign in again with a code.",
   invalid_credentials: "Wrong email or password. If you made your account with email codes only, choose \"Forgot password?\" to set a password.",
-  weak_password: "That password is too weak for the Teams server. Use a longer one with letters, digits and symbols.",
+  weak_password: "That password is too easy to guess. Use a longer one with letters, digits and symbols.",
   same_password: "Choose a password you have not used for this account before.",
   user_already_exists: "There is already an account with that email. Sign in instead.",
   email_exists: "There is already an account with that email. Sign in instead.",
@@ -376,6 +376,8 @@ export function busyNotice(error: unknown): { seconds: number; message: string }
   return { seconds: BUSY_RETRY_SECONDS, message: `${email ? "Many people are signing up right now, so email is slow." : "Many people are signing in right now."} We will retry in ${BUSY_RETRY_SECONDS} seconds.` };
 }
 
+export const SERVER_TROUBLE = "Something went wrong on Orqestra's side. Try again in a minute.";
+
 export function friendlyError(error: unknown): string {
   if (error instanceof SupabaseError) {
     // Before the lookups below: the web server's own 429 says "too_many_requests", which is also the code of the friend-request limit.
@@ -384,6 +386,9 @@ export function friendlyError(error: unknown): string {
     if (known) return known;
     if (error.code === "42501") return "You do not have permission to do that in this team.";
     if (error.code === "network") return error.message;
+    // The server failed (5xx), or the web app's server could not reach it (apps/web/server.mjs): nothing the person did,
+    // and "Supabase answered 502." or "backend_unreachable" means nothing to them.
+    if (error.status >= 500 || error.code === "backend_unreachable") return SERVER_TROUBLE;
     return `The Teams server refused: ${error.message}`;
   }
   return error instanceof Error ? error.message : String(error);
