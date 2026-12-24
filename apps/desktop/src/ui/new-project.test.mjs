@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { NEW_STATE, REPO_ONLY_STEPS, SAFE_DEFAULTS, STEPS, quickNote, quickProblem, quickState, canGoNext, createPlan, drive, moveChoice, repoChoices, repoNameFrom, retryFailed, runOutcome, skipFailed, startRun, stepProblem, storageChoices, summary, syncNote } from './new-project.mjs';
+import { NEW_STATE, REPO_ONLY_STEPS, SAFE_DEFAULTS, STEPS, quickChoices, quickProblem, quickState, canGoNext, createPlan, drive, moveChoice, repoChoices, repoNameFrom, retryFailed, runOutcome, skipFailed, startRun, stepProblem, storageChoices, summary, syncNote } from './new-project.mjs';
 
 const signedIn = { installed: true, signedIn: true };
 const ctx = { teams: 'signed_in', github: signedIn };
@@ -177,9 +178,21 @@ describe('the one-step dialog', () => {
     expect(stepProblem('repo', quickState('x'), { ...offline, web: true })).toBeNull();
   });
 
-  it('says in plain words where the work is saved and where the rest is', () => {
-    expect(quickNote(false)).toBe('Your work is saved in a folder on this computer. Add a teammate or connect GitHub any time from the project’s ⋯ menu.');
-    expect(quickNote(true)).toMatch(/in this browser/);
+  it('says in the Advanced options row what the project gets without them', () => {
+    expect(quickChoices(false)).toBe('Saved on this computer · No GitHub · Just you');
+    expect(quickChoices(true)).toBe('Saved in this browser · No GitHub · Just you');
+    // The row describes the safe defaults: if they change, so must its words.
+    expect(SAFE_DEFAULTS).toEqual({ storage: 'local', repo: 'none', team: 'none', invite: false });
+  });
+
+  it('shows Advanced options as a row that opens the full steps, not as a small link in the footer', () => {
+    const src = readFileSync(new URL('./NewProject.jsx', import.meta.url), 'utf8');
+    const quickForm = src.slice(src.indexOf('if (quick) {'), src.indexOf('return <form className="new-project-wizard" onSubmit'));
+    expect(quickForm).toMatch(/<button type="button" className="quick-options" onClick=\{openAdvanced\}/);
+    expect(quickForm).toContain('<strong>Advanced options</strong><small>{quickChoices(web)}</small>');
+    expect(quickForm).not.toContain('provider-text-link');
+    const footer = quickForm.slice(quickForm.indexOf('<div className="dialog-footer">'));
+    expect(footer.match(/<button /g)).toHaveLength(2);
   });
 
   it('uses plain English in the steps and choices', () => {

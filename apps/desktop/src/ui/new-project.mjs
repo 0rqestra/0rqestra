@@ -19,7 +19,8 @@ export const NEW_STATE = { name: '', description: '', storage: null, folder: nul
 export const SAFE_DEFAULTS = { storage: 'local', repo: 'none', team: 'none', invite: false };
 export const quickState = (name = '', description = '') => ({ ...NEW_STATE, ...SAFE_DEFAULTS, name, description });
 export const quickProblem = (s) => (String(s.name || '').trim() ? null : 'Enter a project name.');
-export const quickNote = (web) => `Your work is saved ${web ? 'in this browser' : 'in a folder on this computer'}. Add a teammate or connect GitHub any time from the project’s ⋯ menu.`;
+// What the one-step dialog gives, in the Advanced options row that opens the full steps: SAFE_DEFAULTS in plain words.
+export const quickChoices = (web) => `${web ? 'Saved in this browser' : 'Saved on this computer'} · No GitHub · Just you`;
 
 const HTTPS = /^https:\/\/[A-Za-z0-9.-]+(:[0-9]{1,5})?\/?$/;
 export const REPO_NAME = /^[A-Za-z0-9_.-]{1,100}$/;
