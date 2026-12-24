@@ -1,4 +1,5 @@
 import { inlineVisualRequest } from '../main/visual-format.ts';
+import { parsePlan } from './live-chat.mjs';
 // Several conversations per project, and "Ask anything" (a workspace for questions that belong to no
 // project). The conversation open now keeps its messages in `project.messages`, as before, so the rest
 // of the window is unchanged; the others wait in `project.chats`. Team, memory and files are the
@@ -37,10 +38,16 @@ export function chatTitle(messages, fallback = 'New chat') {
   return first ? clipTitle(first.text) : fallback;
 }
 
-// The goal of the chat's first team plan ("A website for a padel club"), as a title, or null.
+// The goal of the chat's first plan ("A website for a padel club"), as a title, or null: a team run's goal, or the plan
+// the Manager proposed. The web plans for the cloud, and a refused cloud start adds no team run to the chat.
 export function planTitle(messages) {
-  const goal = (messages || []).find((m) => m.kind === 'team' && typeof m.run?.goal === 'string' && m.run.goal.trim())?.run.goal;
-  return goal ? clipTitle(goal) : null;
+  for (const m of messages || []) {
+    const goal = m.kind === 'team' ? m.run?.goal
+      : m.kind === 'assistant' ? (m.planning?.status === 'done' ? m.planning.plan?.goal : m.status === 'done' && String(m.text || '').includes('<orqestra-plan') ? parsePlan(m.text).plan?.goal : null)
+      : null;
+    if (typeof goal === 'string' && goal.trim()) return clipTitle(goal);
+  }
+  return null;
 }
 
 export function withChats(project, now = Date.now()) {
