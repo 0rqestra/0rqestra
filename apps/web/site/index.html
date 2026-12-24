@@ -68,8 +68,36 @@
 
     <section id="how" class="page" aria-labelledby="how-title">
       <h2 id="how-title">How it works</h2>
+      <!-- An example of the tree in the app, drawn with HTML and CSS only (site.css, "The tree"): the production site
+           serves only the files listed in deploy/domain.sh without a password, so it needs no script of its own. -->
+      <figure class="team-demo">
+        <div class="td-stage" role="img" aria-label="An example: you ask for a landing page for a bakery. Orqestra plans the work and puts a team together. A planner writes the plan, two builders make the hero and the menu, and a reviewer checks the page. Then the page is done and checked.">
+          <div class="td-top">
+            <div class="td-node td-you"><span class="td-icon td-icon-you"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4.5 20a7.5 7.5 0 0 1 15 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="td-text"><b>You</b><span class="td-status">Asked for a page</span></span></div>
+            <p class="td-bubble">Build a landing page for my bakery</p>
+          </div>
+          <span class="td-link td-link-1"></span>
+          <div class="td-node td-orq"><img class="td-logo" src="logo.png" alt="" width="32" height="32"><span class="td-text"><b>Orqestra</b><span class="td-status td-swap"><span class="o1">Ready</span><span class="o2">Planning</span><span class="o3">Leading the team</span><span class="o4">Done</span></span></span></div>
+          <ol class="td-team">
+          <li class="td-node td-agent a1"><span class="td-icon"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 6h10M10 12h10M10 18h10M4 6l1.2 1.2L7.5 5M4 12l1.2 1.2L7.5 11M4 18l1.2 1.2L7.5 17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="td-text"><b>Planner</b><span class="td-status td-swap"><span class="a">Writing the plan</span><span class="f">Done</span></span></span></li>
+          <li class="td-node td-agent a2"><span class="td-icon"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="td-text"><b>Builder</b><span class="td-status td-swap"><span class="w">Waiting</span><span class="a">Building the hero</span><span class="f">Done</span></span></span></li>
+          <li class="td-node td-agent a3"><span class="td-icon"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="td-text"><b>Builder</b><span class="td-status td-swap"><span class="w">Waiting</span><span class="a">Building the menu</span><span class="f">Done</span></span></span></li>
+          <li class="td-node td-agent a4"><span class="td-icon"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0ZM8.5 12.5l2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="td-text"><b>Reviewer</b><span class="td-status td-swap"><span class="w">Waiting</span><span class="a">Checking the page</span><span class="f">Passed</span></span></span></li>
+          </ol>
+          <span class="td-link td-link-2"></span>
+          <div class="td-node td-product">
+            <div class="td-product-head"><b>Bakery landing page</b><span class="td-pct"></span></div>
+            <span class="td-bar"><i></i></span>
+            <div class="td-page">
+              <div class="td-page-hero"><strong>Fresh bread, every morning</strong><span>Open 7–18 · Order ahead</span></div>
+              <div class="td-page-menu"><span>Sourdough</span><span>Cinnamon buns</span><span>Coffee</span></div>
+            </div>
+          </div>
+        </div>
+        <figcaption>An example. In Orqestra the tree shows your own team while it works.</figcaption>
+      </figure>
       <ol class="steps">
-        <li><span>1</span><h3>A lead plans</h3><p>Describe what you want. A lead model breaks it into tasks with clear goals and a budget.</p></li>
+        <li><span>1</span><h3>Orqestra plans</h3><p>Describe what you want. Orqestra breaks it into tasks with clear goals and a budget, and puts a team together.</p></li>
         <li><span>2</span><h3>Specialists do the work</h3><p>Each task goes to the model that fits it — fast and cheap for simple parts, the strongest for the hard ones.</p></li>
         <li><span>3</span><h3>Nothing passes unchecked</h3><p>Results are reviewed before they move on. A failed check is reported as a failure, not dressed up as success.</p></li>
       </ol>
