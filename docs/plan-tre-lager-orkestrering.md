@@ -109,9 +109,9 @@ mergas utan Philips ok.
 
 1. **Benchmark del 1** (mergad i #461): routing-sviten och dagens siffror.
 2. **Rättning** (mergad i #462): `WORK` med samma Unicode-gränser som `manager-role.ts`, så att å, ä och ö räknas.
-3. **Benchmark del 2, före lagren:** kategorierna och armarna nedan, så att dagens orkestrator kan mätas *innan* något
+3. **Benchmark del 2, före lagren** (mergad i #465–#468): kategorierna och armarna nedan, så att dagens orkestrator kan mätas *innan* något
    ändras. Utan den mätningen går nytt mot gammalt inte att jämföra.
-4. **Lager 1** (klassaren är byggd, se nedan): `triage.ts`.
+4. **Lager 1** (mergad i #463, ännu inte inkopplad i appen): `triage.ts`.
    - Regler med säkerhetsvärde avgör de säkra fallen utan token. De osäkra frågar den billigaste modellen med strikt
      JSON, utan resonemang och med en gräns på 1,5 s.
    - Är säkerheten under 0,85, eller blir det timeout eller trasig JSON, blir rutten `orchestrate`.
@@ -122,9 +122,14 @@ mergas utan Philips ok.
 6. **`clarify`:** en kort fråga i chatten, med frågeformatet `<orqestra-question>` som redan finns.
 7. **Nivå per uppgift:**
    - `PlanTask.effort` (Minimal, Low, Medium, High, Extra High) läggs till i planformatet, valideras och skickas till
-     verktyget.
-   - Managern kör på Medium och höjs till High vid långa planer.
+     verktyget. Mergad i #470.
+     - Nivån når bara en modell som erbjuder nivåer: Codex och Orqestra AI.
+     - Claude Code kan ta emot en nivå sedan #469, men Claude-modellerna listar inga nivåer än.
+   - Managern kör på Medium och höjs till High vid långa planer. Inte byggt.
 8. **Granskning:** en lätt granskare som prövar mot acceptanskriterierna, och högst ett omförsök med högre nivå.
+   - Byggt: när Managern gav uppgiften en nivå körs ett omförsök ett steg högre (`runner.ts raisedLevel`), högst till
+     `xhigh`.
+   - Kvar: den lätta granskaren och gränsen på ett omförsök. I dag får en uppgift tre försök.
 9. **Lager 3:**
    - Eskalering till en toppmodell efter ett misslyckat omförsök, eller när personen väljer Deep eller Max.
    - Eskaleringen syns i trädet.
