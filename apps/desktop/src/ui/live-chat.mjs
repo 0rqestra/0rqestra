@@ -1713,7 +1713,10 @@ export function teamForPlan(graph, plan, statuses, makeId = (i) => `a${Date.now(
     ...(graph?.edges || []).filter((e) => !gone.has(e.from) && !gone.has(e.to)),
     ...(manager ? added.map((a) => ({ id: `e-${a.id}`, from: manager.id, to: a.id })) : []),
   ];
-  const { graph: withTools } = autoTeam({ ...graph, nodes: [...kept, ...added], edges }, statuses);
+  const { graph: filled } = autoTeam({ ...graph, nodes: [...kept, ...added], edges }, statuses);
+  // The Manager is left as it was, as in starterTeam: the chat's own choice (Auto, or a model picked by hand) stays in
+  // force. Without this, the first plan pinned the project's chat to the first model of the first connected AI.
+  const withTools = { ...filled, nodes: filled.nodes.map((n) => (n.role === 'Manager' ? kept.find((m) => m.id === n.id) || n : n)) };
   const renamed = (plan.tasks || []).map((t) => (t.agent && rename.has(t.agent.toLowerCase()) ? { ...t, agent: rename.get(t.agent.toLowerCase()) } : t));
   // A plan that names one agent for several tasks that run at the same time keeps that agent on the first of them;
   // the others are spread over the role's agents, so a second AI takes one instead of waiting.

@@ -933,6 +933,19 @@ describe('the team fits the task', () => {
     expect(out.graph.nodes.filter((n) => n.role === 'Builder')).toHaveLength(1);
   });
 
+  it('leaves the Manager on the chat’s own choice: Auto, or a model picked by hand', () => {
+    const p = plan([{ role: 'Builder', name: 'Page builder' }], [{ id: 't1', role: 'Builder', agent: 'Page builder' }]);
+    // A Manager without an AI of its own follows the box under the chat (Auto in the customer app).
+    let out = teamForPlan({ nodes: [{ ...manager, agent: null }], edges: [] }, p, tools, (k) => `n${k}`);
+    expect(out.graph.nodes.find((n) => n.role === 'Manager')).toEqual({ ...manager, agent: null });
+    expect(out.graph.nodes.find((n) => n.name === 'Page builder').agent.tool).toBe('claude');
+    // The Auto Manager and one picked by hand stay as they are.
+    for (const agent of [{ tool: 'auto', model: 'auto', effort: null }, { tool: 'claude', model: 'claude-opus-5-5', effort: 'high' }]) {
+      out = teamForPlan({ nodes: [{ ...manager, agent }], edges: [] }, p, tools, (k) => `n${k}`);
+      expect(out.graph.nodes.find((n) => n.role === 'Manager').agent).toEqual(agent);
+    }
+  });
+
   it('leaves the team alone when the plan names none and the roles are covered', () => {
     const graph = { nodes: [manager, { id: 'b', name: 'B', role: 'Builder' }, { id: 'r', name: 'R', role: 'Code Reviewer' }], edges: [] };
     const out = teamForPlan(graph, plan(undefined, [{ id: 't1', role: 'Builder' }]), tools);
