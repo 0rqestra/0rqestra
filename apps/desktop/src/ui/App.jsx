@@ -23,7 +23,7 @@ import {ChatAura} from './ChatAura.jsx';
 import {ProjectTree} from './ProjectTree.jsx';
 import {addressed,chatAddress,peopleFor,taskTitle} from './project-tree.mjs';
 import {
-parsePlan,keepRequirements,resolveDependencies,startChain,CHAIN_MICROS,requirementsFor,outstandingRequirements,autoRecovery,chainFor,withLead,isAutoManager,teamTools,readTarget,saveTarget,effectiveTarget,historyFor,newAssistant,applyChatEvent,settleInterrupted,parsePlanRequest,plannerOf,replanMessage,planningUsage,parseRemember,addMemory,directPlanFor,undoableRunId,placeProducts,mergeProducts,readProblem,addProblem,problemsFor,fixMessage,editMessage,isRealAgent,autoTeam,mixTeam,usesOneTool,onlyManager,starterTeam,teamNeedsSetup,teamForPlan,productProgress,readyProviders,runProblem,agentFieldsToSave,teamMembers,managerSkillRefs,teamAgents,planAssignments,newTeamRun,applyTeamEvent,nodeStates,agentTarget,nodeFieldsFor,agentBadge,TEST_PROMPT,isTerminal,greeting,teamRunText, wantsTeam, requestedAccess, isNotice,toastMs,TOAST_FADE_MS, teamChangeText, nodeActivity, hasAgentTeam, coordinationFor, splitForCoordination, busyAgents, pendingDecisions, markDecisionsAsked, decisionMessage, autoDecisionAllowed, withQuestionCards, CAPABILITIES, CAPABILITY_LABEL, PERMISSIONS, PERMISSION_LABEL, roleCapabilities, rolePermissions}
+productToOpen,parsePlan,keepRequirements,resolveDependencies,startChain,CHAIN_MICROS,requirementsFor,outstandingRequirements,autoRecovery,chainFor,withLead,isAutoManager,teamTools,readTarget,saveTarget,effectiveTarget,historyFor,newAssistant,applyChatEvent,settleInterrupted,parsePlanRequest,plannerOf,replanMessage,planningUsage,parseRemember,addMemory,directPlanFor,undoableRunId,placeProducts,mergeProducts,readProblem,addProblem,problemsFor,fixMessage,editMessage,isRealAgent,autoTeam,mixTeam,usesOneTool,onlyManager,starterTeam,teamNeedsSetup,teamForPlan,productProgress,readyProviders,runProblem,agentFieldsToSave,teamMembers,managerSkillRefs,teamAgents,planAssignments,newTeamRun,applyTeamEvent,nodeStates,agentTarget,nodeFieldsFor,agentBadge,TEST_PROMPT,isTerminal,greeting,teamRunText, wantsTeam, requestedAccess, isNotice,toastMs,TOAST_FADE_MS, teamChangeText, nodeActivity, hasAgentTeam, coordinationFor, splitForCoordination, busyAgents, pendingDecisions, markDecisionsAsked, decisionMessage, autoDecisionAllowed, withQuestionCards, CAPABILITIES, CAPABILITY_LABEL, PERMISSIONS, PERMISSION_LABEL, roleCapabilities, rolePermissions}
  from './live-chat.mjs';
 import {AgentRunsOn,TryAgent} from './AgentRuntime.jsx';
 import {PlanCard,TeamRunCard,PlannerCard} from './TeamRun.jsx';
@@ -235,6 +235,9 @@ function App() {
   // Files and images waiting to be sent with the next message, per project (Attachments.jsx).
   const [pendingFiles,setPendingFiles]=useState({});
   const [previewVersion,setPreviewVersion]=useState(0);
+  // The first page of a new build opens by itself, once per project in this session (productToOpen): only while the
+  // preview fits next to the chat and nothing is open there, so it never takes the chat or another preview away.
+  const autoPreviewSlot=useRef(null);const autoPreviewed=useRef(new Set());
   // Apps the team built, running in the sandbox (main/sandbox): per project, per product, its host and status.
   const [appsByProject,setAppsByProject]=useState({});
   const [previewProblems,setPreviewProblems]=useState({});
@@ -408,7 +411,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   // The products the team built in a project's folder (main/preview/products.ts). Only the main process reads the folder.
   // The preview reloads when a product's files changed: after the team wrote files, or when the window gets focus again.
   const productStamps=useRef({});
-  function refreshProducts(projectId,changed){const team=window.orqestra?.team;if(!team?.products)return;team.products(projectId).then(info=>{if(!info||!Array.isArray(info.products))return;const stamp=info.products.map(p=>`${p.id}:${p.updatedAt}`).join('|');const before=productStamps.current[projectId];productStamps.current[projectId]=stamp;setProductsByProject(all=>({...all,[projectId]:{host:info.host,products:info.products}}));if(changed||(before!==undefined&&before!==stamp)){for(const p of info.products)if(p.kind==='app')team.appSync?.({projectId,productId:p.id}).catch(()=>{});setPreviewVersion(v=>v+1);setPreviewProblems(all=>({...all,[projectId]:[]}));}}).catch(()=>{});}
+  function refreshProducts(projectId,changed){const team=window.orqestra?.team;if(!team?.products)return;team.products(projectId).then(info=>{if(!info||!Array.isArray(info.products))return;const stamp=info.products.map(p=>`${p.id}:${p.updatedAt}`).join('|');const before=productStamps.current[projectId];productStamps.current[projectId]=stamp;setProductsByProject(all=>({...all,[projectId]:{host:info.host,products:info.products}}));const fresh=changed?productToOpen(before,info.products):null;if(fresh&&autoPreviewSlot.current===projectId&&!autoPreviewed.current.has(projectId)){autoPreviewed.current.add(projectId);openProduct(fresh);}if(changed||(before!==undefined&&before!==stamp)){for(const p of info.products)if(p.kind==='app')team.appSync?.({projectId,productId:p.id}).catch(()=>{});setPreviewVersion(v=>v+1);setPreviewProblems(all=>({...all,[projectId]:[]}));}}).catch(()=>{});}
   async function refreshProviders(refresh){if(!window.orqestra?.chat)return;setProvidersLoading(true);try{const list=await window.orqestra.chat.providers(refresh===true);setChatProviders(Array.isArray(list)?list:[]);}catch{/* AI accounts shows the problem on the next check. */}finally{setProvidersLoading(false);}}
   useEffect(()=>{void refreshProviders(false);},[]);
   // A shared app node or the hosting of a shared project changed (a member added or removed one, deployed, or the worker reported a new state): read the products again.
@@ -1226,6 +1229,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   function closePreview(){setPreviewId(null);}
   const splitFits=!panelsWidth||fitsSplit(panelsWidth);
   const shown=shownView(view,{hasTree:true,containerWidth:panelsWidth||Infinity});
+  autoPreviewSlot.current=shown==='split'&&!previewId&&!general?project.id:null;
   // Chats has the Orchestra too (Circle and Row, from what really happened); the classic tree is for building a project's team.
   const panelShown=panelFor(panelView,{general});
   // Working together from the project tree (docs/project-view-plan.md, phase 4): every action is a real one.
