@@ -58,6 +58,15 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .message-user .message-body{font-size:15.5px}
 .message-user>.message-actions{position:absolute;right:2px;top:calc(100% + 4px);opacity:0;transition:opacity .15s}
 .message-user:hover>.message-actions,.message-user:focus-within>.message-actions{opacity:1}
+/* A phone has no hover: Copy and Edit stay visible under the person's messages (they were there, but invisible). */
+@media (hover:none) and (pointer:coarse){.message-user>.message-actions{opacity:1}}
+/* A sent message edited in place (MessageRewrite): the bubble widens into a box with Cancel and Send under the text. */
+.messages>.message-user.is-rewriting,.chat-panel .messages>.message-user.is-rewriting{width:100%;max-width:100%;margin-bottom:24px;padding:12px 14px 10px;box-shadow:0 0 0 1px var(--orq-accent-line)}
+.messages>.message-user.is-rewriting:focus-within,.chat-panel .messages>.message-user.is-rewriting:focus-within{box-shadow:0 0 0 2px var(--orq-accent-line)}
+.message-rewrite textarea{display:block;width:100%;min-height:24px;max-height:320px;margin:0;padding:0;border:0;resize:none;background:transparent;color:inherit;font:inherit;line-height:inherit;white-space:pre-wrap;overflow-y:auto}
+/* The focus shows as the ring around the box, as in the message box (app.css .composer textarea). */
+.message-rewrite textarea:focus-visible{outline:none}
+.message-rewrite-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;white-space:normal}
 .message-manager .message-body,.message-live .message-body{padding-left:0}
 .message-live .md-body,.message-live .md{font-family:var(--look-sans);font-size:16px;line-height:1.65;color:var(--shell-text)}
 .message-live .md h2,.message-live .md h3,.message-live .md h4{font-family:var(--look-sans);font-weight:600;letter-spacing:-.1px}

@@ -219,3 +219,33 @@ export function restoreNote(why, count = 1) {
   if (why === 'ask') return `Answer the access question first. ${what} back in the message box.`;
   return `No AI is ready, so ${what.charAt(0).toLowerCase()}${what.slice(1)} back in the message box.`;
 }
+
+// Editing a sent message in place, as in ChatGPT and Claude: the bubble turns into a box, and Send asks again from there,
+// so the reply after it is replaced. Only the last message the person typed, and only while everything after it is the
+// Manager's plain reply. A plan that started or is being made, a team run, a message to one agent, a step the app sent
+// by itself or a shared read-only message would vanish from the chat while its work goes on: for those, Edit keeps
+// putting the text back in the message box.
+export function rewritable(messages, id) {
+  const list = Array.isArray(messages) ? messages : [];
+  const at = list.findIndex((m) => m && m.id === id);
+  const m = list[at];
+  if (!m || m.kind !== 'user' || m.auto || m.to || m.chain || m.readOnly || m.requirements?.length) return false;
+  return list.slice(at + 1).every((x) => x && x.kind === 'assistant' && !x.planStarted && !x.planning && !x.readOnly);
+}
+
+// What a rewrite sends: the messages before it as the history, and its attachments again. Null when it may not be rewritten.
+export function rewriteFrom(messages, id) {
+  if (!rewritable(messages, id)) return null;
+  const at = messages.findIndex((m) => m && m.id === id);
+  return { history: messages.slice(0, at), attachments: (messages[at].attachments || []).filter((a) => a && a.id) };
+}
+
+// A project named after its first message (withAutoChatName) is named after the new text when that message is rewritten,
+// so the title does not keep a question that is no longer in the chat. A name the person chose, or a plan's goal, stays.
+// (A conversation in Chats takes its title from its messages, so it follows by itself.) Null: the name stays.
+export function nameAfterRewrite(project, id, text) {
+  const messages = Array.isArray(project?.messages) ? project.messages : [];
+  const first = messages.find((m) => m && m.kind === 'user' && typeof m.text === 'string' && m.text.trim());
+  if (!project?.autoNamed || !first || first.id !== id || project.name !== chatTitle(messages) || !String(text || '').trim()) return null;
+  return clipTitle(text);
+}

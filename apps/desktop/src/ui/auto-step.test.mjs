@@ -29,7 +29,7 @@ describe('the chat draws automatic messages as a quiet line', () => {
     const app = read('./App.jsx');
     const step = app.indexOf("m.kind==='user'&&m.auto?<AutoStep key={m.id} m={m} Icon={Icon}/>");
     expect(step).toBeGreaterThan(-1);
-    expect(app.indexOf('<div className={`message message-${m.kind}`} key={m.id}>', step)).toBeGreaterThan(step);
+    expect(app.indexOf('<div className={`message message-${m.kind}', step)).toBeGreaterThan(step);
   });
 
   it('keeps the full text one click away, in a disclosure', () => {
