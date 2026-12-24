@@ -4,7 +4,7 @@ import { ActivityLog, Working } from './Activity.jsx';
 import { runFacts } from './reply-facts.mjs';
 import { ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 // The notice under a run that did not fully finish: what is done, unverified or open, written by code (never the model's claim).
-import { githubLine, runEndMessage } from './calm-run.mjs';
+import { autoStep, githubLine, runEndMessage } from './calm-run.mjs';
 import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
 import { Markdown } from './Markdown.jsx';
@@ -68,6 +68,16 @@ function Queued({ queued }) {
       <p className="plan-coord-advice">{queued.plan.tasks.map((t) => t.title).join(', ')}. {n === 1 ? 'It starts' : 'They start'} by itself when the files are free and this run is done.</p>
     </div>
   );
+}
+
+// An instruction the app sent to the Manager by itself: one quiet line, with the full text behind it.
+export function AutoStep({ m, Icon }) {
+  const step = autoStep(m);
+  if (!step) return null;
+  return <details className="auto-step">
+    <summary><Icon name={step.icon} size={14} /><span>{step.text}</span><Icon name="chevron" size={12} className="auto-step-chevron" /></summary>
+    <div className="auto-step-text">{m.text}</div>
+  </details>;
 }
 
 export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan, kept = [], queued = null }) {
@@ -290,6 +300,9 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
 export function TeamRunCard({ run, nameOf, onStop, onPause, onGithubApprove, onOpenLink, onOpenFolder, onReplan, onPreview, onUndo, onReview, onDetails, changes, recovery, toolOf = () => null }) {
   const running = run.status === 'running';
   const attention = runNeedsAttention(run);
+  // Automatic recovery already sent what is left to the Manager (the end message says another round is planned),
+  // so the card offers no second way to ask for the same thing.
+  const handled = run.autoReplan === 'sent' || run.autoReplan === 'decision';
   return (
     <div className={`team-card team-${run.status} chat-work-inline`} role="group" aria-label="Team work">
       {running && run.coordination && <p className="plan-coord plan-coord-warn" role="status">{run.coordination.message}</p>}
@@ -302,7 +315,7 @@ export function TeamRunCard({ run, nameOf, onStop, onPause, onGithubApprove, onO
         <span className="team-actions">
           {running && onPause && <button type="button" className="shell-button" onClick={() => onPause(!run.paused)}>{run.paused ? 'Resume' : 'Pause'}</button>}
           {running && <button type="button" className="shell-button" onClick={onStop}>Stop</button>}
-          {run.status === 'failed' && onReplan && <button type="button" className="shell-button" onClick={onReplan}>Ask the Manager to fix it</button>}
+          {run.status === 'failed' && onReplan && !handled && <button type="button" className="shell-button" onClick={onReplan}>Ask the Manager to fix it</button>}
           {onUndo && !running && !run.undone ? <button type="button" className="shell-button" title="Put the files back as they were before this run" onClick={onUndo}>Undo</button> : null}
           {onReview && !running && changes?.pending > 0 ? <button type="button" className="shell-button" onClick={onReview}>Review changes</button> : null}
           {onPreview ? <button type="button" className="shell-button" onClick={onPreview}>Open preview</button> : null}
