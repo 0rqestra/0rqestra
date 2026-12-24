@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { FIRST_LOOK_MS, LOOK_EVERY_MS, versionIn, watchVersion } from './web-version.mjs';
+import { FIRST_LOOK_MS, LOOK_EVERY_MS, SETTLE_MS, versionIn, watchVersion } from './web-version.mjs';
 
 // A clock, timers and a page whose visibility the test controls.
 function world() {
@@ -56,10 +56,17 @@ describe('a newer version of the web app', () => {
     expect(newer).toEqual([]);
     served = 'gh-new';
     await w.pass(LOOK_EVERY_MS);
+    expect(asked).toHaveLength(2);
+    // Named once the caches in front of the server have let go of the old files.
+    expect(newer).toEqual([]);
+    await w.pass(SETTLE_MS - 1);
+    expect(newer).toEqual([]);
+    await w.pass(1);
     expect(newer).toEqual(['gh-new']);
     // Named once: no more looks after that.
     await w.pass(LOOK_EVERY_MS * 3);
     expect(asked).toHaveLength(2);
+    expect(newer).toEqual(['gh-new']);
   });
 
   it('looks when the tab is shown again, but not in the first 10 minutes, when the cached files would still load', async () => {
@@ -74,6 +81,8 @@ describe('a newer version of the web app', () => {
     await w.pass(FIRST_LOOK_MS);
     w.doc.visibilityState = 'visible';
     await w.show();
+    expect(asked).toBe(1);
+    await w.pass(SETTLE_MS);
     expect(newer).toEqual(['gh-new']);
   });
 
@@ -106,5 +115,17 @@ describe('the notice in the app', () => {
     expect(app).toContain("useEffect(()=>{const web=window.__ORQESTRA_WEB__;if(!web?.version)return undefined;return watchVersion({current:web.version,fetchText:u=>fetch(u,{cache:'no-store'}).then(r=>r.ok?r.text():''),onNewer:()=>setWebNewer(true)});},[]);");
     expect(app).toContain('{!connection&&webNewer&&!Object.values(replying).some(Boolean)&&<div className="connection-notice is-update"');
     expect(app).toContain('onClick={()=>window.location.reload()}>Reload</button>');
+  });
+});
+
+describe('a newer version found just before the page is done with it', () => {
+  it('is not named after the stop', async () => {
+    const w = world();
+    const newer = [];
+    const stop = watchVersion({ current: 'gh-old', fetchText: async () => config('gh-new'), onNewer: (v) => newer.push(v), ...w });
+    await w.pass(FIRST_LOOK_MS);
+    stop();
+    await w.pass(SETTLE_MS * 2);
+    expect(newer).toEqual([]);
   });
 });
