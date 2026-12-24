@@ -128,3 +128,15 @@ describe('the Check now button on the usage card', () => {
     expect(css).toContain('.connection-card .usage-check{padding:4px 11px;color:var(--shell-text)}');
   });
 });
+
+describe('Environment in the web app', () => {
+  const environment = readFileSync(new URL('./ComputerAccess.jsx', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+  it('shows no Local and Cloud choice where only the cloud exists, only where the team works', () => {
+    expect(app).toContain('localAvailable={!appInfo?.web}');
+    expect(environment).toContain('{runsOn && onRunsOn && localAvailable && <div className="backup-mode" role="radiogroup" aria-label="Where the team works">');
+    expect(environment).toContain("{runsOn === 'cloud' && <p className=\"agent-muted\">The team works in an isolated cloud container.");
+    expect(environment).not.toContain('Local work needs the desktop app');
+  });
+});
+

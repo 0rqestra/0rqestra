@@ -432,8 +432,9 @@ export function ProjectEnvironment({ project, Icon, onOpen, onShare, onClose, on
       {onShare&&<button type="button" className="environment-access-entry" onClick={onShare}><Icon name="user" size={18}/><span><strong>Access</strong><small>Invite friends and manage permissions</small></span><Icon name="chevron" size={14}/></button>}
       <section className="access-section">
         <h3>Workspace</h3>
-        {runsOn && onRunsOn && <div className="backup-mode" role="radiogroup" aria-label="Where the team works">
-          <label title={localAvailable ? 'On this computer, in its sandbox' : 'Local work needs the desktop app'}><input type="radio" name="runs-on" checked={runsOn === 'local'} disabled={!localAvailable} onChange={() => onRunsOn('local')}/> Local</label>
+        {/* The web app has only the cloud: no choice to show, only where the team works. */}
+        {runsOn && onRunsOn && localAvailable && <div className="backup-mode" role="radiogroup" aria-label="Where the team works">
+          <label title="On this computer, in its sandbox"><input type="radio" name="runs-on" checked={runsOn === 'local'} onChange={() => onRunsOn('local')}/> Local</label>
           <label title="In an isolated cloud container; keeps going when you close the app"><input type="radio" name="runs-on" checked={runsOn === 'cloud'} onChange={() => onRunsOn('cloud')}/> Cloud</label>
         </div>}
         {runsOn === 'cloud' && <p className="agent-muted">The team works in an isolated cloud container. You can close the app and follow the work from any device.</p>}
