@@ -68,6 +68,9 @@ export interface PlanTask {
   // The reasoning level the Manager chose for this task (lower for simple work, higher for hard work). It reaches the
   // tool only when the model that does the task offers levels, and a level set on the agent wins (runner.ts taskLevel).
   effort?: TaskEffort;
+  // Step 5, a quick fix (quick-fix.ts): one Builder, the app's checks and no AI review. Set only by the app for a direct
+  // request the traffic police's rules call one small change; never read from a plan a model wrote (parsePlan).
+  quick?: true;
   // Reviewed by every connected AI at once (Claude, Codex, Gemini); the author fixes all their points
   // together, round after round, until all of them approve. For written work several AIs should agree on.
   panel?: boolean;
@@ -404,13 +407,13 @@ export const MAX_DIRECT_CHARS = 4000;
 export const MAX_OPEN_FILES = 8;
 
 // A one-task plan for a request the user gave one agent directly, from the agent's panel in the tree.
-export function directPlan(request: unknown, agent: { id: string; name: string; role: string }): Plan {
+export function directPlan(request: unknown, agent: { id: string; name: string; role: string }, quick = false): Plan {
   const text = str(request, MAX_DIRECT_CHARS);
   if (!text) throw new Error(`Write what ${agent.name} should do (at most ${MAX_DIRECT_CHARS} characters).`);
   const short = text.replace(/\s+/g, " ");
   return {
     goal: short.length > 160 ? `${short.slice(0, 157)}…` : short,
-    tasks: [{ id: "t1", title: short.length > 80 ? `${short.slice(0, 77)}…` : short, role: agent.role, goal: text, dependsOn: [], deliverables: [], open: true, agentId: agent.id }],
+    tasks: [{ id: "t1", title: short.length > 80 ? `${short.slice(0, 77)}…` : short, role: agent.role, goal: text, dependsOn: [], deliverables: [], open: true, agentId: agent.id, ...(quick ? { quick: true as const } : {}) }],
     products: [],
   };
 }

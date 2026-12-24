@@ -182,7 +182,7 @@ export function busyAgents(messages) {
 // brief (summary, decisions, what was verified and by whom, what is still open). The briefs are
 // short, so the Manager can use them in the next plan without the agents' transcripts.
 export function teamRunText(run) {
-  const title = run.direct ? `${run.direct.name} (asked directly)` : 'Team run';
+  const title = run.direct ? `${run.direct.name} (${run.direct.quick ? 'quick fix, no plan or AI review' : 'asked directly'})` : 'Team run';
   const status = run.undone ? `${run.status}, then the user undid its changes` : run.status;
   const lines = [`${title} (${status}): ${run.summary || ''} Files: ${(run.files || []).map((f) => f.path).join(', ') || 'none'}.`];
   for (const t of run.tasks || []) {
@@ -1489,6 +1489,12 @@ export function textParts(text) {
   const after = source.slice(at).trim();
   if (after) parts.push({ type: 'text', text: after });
   return parts;
+}
+
+// Quick fixes (Settings → AI, main/team/quick-fix.ts) are only for a new message the person typed: no files attached, no
+// access asked for, and nothing the app writes itself (a team request, a chain step, an automatic follow-up).
+export function quickFixMessage(opts = {}, attachments = []) {
+  return !opts.quickChecked && !opts.team && !opts.chain && !opts.auto && !opts.requirements?.length && !opts.permissionChecked && !opts.approvedAccess && !attachments.length;
 }
 
 // A request the user gives one agent directly (from its panel). The same one-task plan the main

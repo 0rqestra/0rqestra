@@ -412,7 +412,7 @@ function GithubLine({ run, onApprove, onOpenLink }) {
 function DirectReply({ run }) {
   const reply = directReply(run);
   if (!reply) return null;
-  return <div className="direct-reply"><span className="direct-who">{run.direct.name}</span>
+  return <div className="direct-reply"><span className="direct-who">{run.direct.name}{run.direct.quick ? ' · Quick fix' : ''}</span>
     {textParts(reply).map((p, i) => p.type === 'text' ? <div key={i} className="md-body"><Markdown text={p.text} /></div> : p.type === 'file' ? <div key={i} className="agent-file"><code>{p.path}</code><span>{p.lines} {p.lines === 1 ? 'line' : 'lines'}</span></div> : null)}
   </div>;
 }

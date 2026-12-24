@@ -130,6 +130,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     preview: (payload: unknown) => ipcRenderer.invoke("team:preview", payload),
     start: (payload: unknown) => ipcRenderer.invoke("team:start", payload),
     direct: (payload: unknown) => ipcRenderer.invoke("team:direct", payload),
+    quickFix: (payload: unknown) => ipcRenderer.invoke("team:quick-fix", payload),
     undo: (payload: unknown) => ipcRenderer.invoke("team:undo", payload),
     retry: (payload: unknown) => ipcRenderer.invoke("team:retry", payload),
     // The team as it is now, while a run works (phase 3).

@@ -23,7 +23,7 @@ import {ConductorFigure} from './ConductorFigure.jsx';
 import {ProjectTree} from './ProjectTree.jsx';
 import {addressed,chatAddress,peopleFor,taskTitle} from './project-tree.mjs';
 import {
-productToOpen,parsePlan,keepRequirements,resolveDependencies,startChain,CHAIN_MICROS,requirementsFor,outstandingRequirements,autoRecovery,chainFor,withLead,isAutoManager,teamTools,readTarget,saveTarget,effectiveTarget,historyFor,newAssistant,applyChatEvent,settleInterrupted,parsePlanRequest,plannerOf,replanMessage,planningUsage,parseRemember,addMemory,directPlanFor,undoableRunId,placeProducts,mergeProducts,readProblem,addProblem,problemsFor,fixMessage,editMessage,isRealAgent,autoTeam,mixTeam,usesOneTool,onlyManager,starterTeam,teamNeedsSetup,teamForPlan,productProgress,readyProviders,runProblem,agentFieldsToSave,teamMembers,managerSkillRefs,teamAgents,planAssignments,newTeamRun,applyTeamEvent,nodeStates,agentTarget,nodeFieldsFor,agentBadge,TEST_PROMPT,isTerminal,greeting,teamRunText, wantsTeam, requestedAccess, isNotice,toastMs,TOAST_FADE_MS, teamChangeText, nodeActivity, hasAgentTeam, coordinationFor, splitForCoordination, busyAgents, pendingDecisions, markDecisionsAsked, decisionMessage, autoDecisionAllowed, withQuestionCards, CAPABILITIES, CAPABILITY_LABEL, PERMISSIONS, PERMISSION_LABEL, roleCapabilities, rolePermissions}
+productToOpen,parsePlan,keepRequirements,resolveDependencies,startChain,CHAIN_MICROS,requirementsFor,outstandingRequirements,autoRecovery,chainFor,withLead,isAutoManager,teamTools,readTarget,saveTarget,effectiveTarget,historyFor,newAssistant,applyChatEvent,settleInterrupted,parsePlanRequest,plannerOf,replanMessage,planningUsage,parseRemember,addMemory,directPlanFor,undoableRunId,placeProducts,mergeProducts,readProblem,addProblem,problemsFor,fixMessage,editMessage,isRealAgent,autoTeam,mixTeam,usesOneTool,onlyManager,starterTeam,teamNeedsSetup,teamForPlan,productProgress,readyProviders,runProblem,agentFieldsToSave,teamMembers,managerSkillRefs,teamAgents,planAssignments,newTeamRun,applyTeamEvent,nodeStates,agentTarget,nodeFieldsFor,agentBadge,TEST_PROMPT,isTerminal,greeting,teamRunText, wantsTeam, requestedAccess, isNotice,toastMs,TOAST_FADE_MS, teamChangeText, nodeActivity, hasAgentTeam, coordinationFor, splitForCoordination, busyAgents, pendingDecisions, markDecisionsAsked, decisionMessage, autoDecisionAllowed, withQuestionCards, CAPABILITIES, CAPABILITY_LABEL, PERMISSIONS, PERMISSION_LABEL, roleCapabilities, rolePermissions, quickFixMessage}
  from './live-chat.mjs';
 import {AgentRunsOn,TryAgent} from './AgentRuntime.jsx';
 import {AutoStep,PlanCard,TeamRunCard,PlannerCard} from './TeamRun.jsx';
@@ -905,6 +905,15 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
         pendingPermission.current=request;setPermissionRequest(request);return;
       }
     }
+    // Step 5 of the three-layer plan, behind Settings → AI → Quick fixes: main says whether this new message is one small
+    // change for a Builder (the traffic police's rules, no model call); if so the Builder starts on it without the
+    // Manager. Anything else, or any doubt, sends it to the Manager as before.
+    if(aiSettings.quickFix&&!flavor.commercial&&!general&&!linkedTeam&&quickFixMessage(opts,attachments)&&messages===project.messages&&window.orqestra?.team?.quickFix&&![...teamRuns.current.values()].some(r=>r.projectId===project.id)){
+      const again=()=>sendLive(text,messages,attachments,{...opts,quickChecked:true});
+      window.orqestra.team.quickFix({projectId:project.id,text,agents:teamAgents(graph,chatProviders),modelsOff:modelsOffFor(project.id)})
+        .then(found=>{if(!found?.agentId||!askAgent(found.agentId,text,{quick:true}))again();}).catch(again);
+      return;
+    }
     const requestId=opts.requestId||id();const messageId=id();const projectId=project.id;const history=historyFor(messages);
     // "…and create a GitHub repo for me": a card asks the person; nothing is created without their click (github-intent.mjs).
     const repoAsk=!general&&!opts.auto&&wantsNewRepo(text)&&Boolean(window.orqestra?.access?.github?.createRepo)&&!messages.some(m=>m.kind==='githubRepo'&&m.status!=='dismissed')&&!hasRepoCard(project);
@@ -957,17 +966,18 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
       .finally(()=>void refreshProviders(false));
   }
   // A request the user gives one agent directly, from its panel in the tree: no Manager and no plan to approve.
-  function askAgent(agentId,request){
+  // opts.quick: a quick fix (Settings → AI, main/team/quick-fix.ts): the Builder's work gets the app's checks, no AI review.
+  function askAgent(agentId,request,opts={}){
     const team=window.orqestra?.team;if(!team?.direct){setToast('Direct requests work in the installed app.');return false;}
     const agent=teamAgents(graph,chatProviders).find(a=>a.id===agentId);const node=graph.nodes.find(n=>n.id===agentId);
     if(!agent||!node){setToast(flavor.commercial?'Choose an AI for this agent first: Auto or an Orqestra AI model.':'Set this agent to Claude Code, Codex, Gemini, Copilot or Kimi first.');return false;}
     if([...teamRuns.current.values()].some(r=>r.projectId===project.id)){setToast('The team is already working in this project. Wait for it or stop it.');return false;}
     const plan=directPlanFor(request,agent);if(!plan.goal)return false;
     const runId=`direct-${id()}`.replace(/[^A-Za-z0-9_-]/g,'').slice(0,90);const messageId=id();const projectId=project.id;
-    patchProject({messages:[...project.messages,{id:id(),kind:'user',text:request.trim(),to:node.name},{id:messageId,kind:'team',runId,run:newTeamRun(runId,plan,Date.now(),{agentId,name:node.name})}]});
+    patchProject({messages:[...project.messages,{id:id(),kind:'user',text:request.trim(),to:node.name},{id:messageId,kind:'team',runId,run:newTeamRun(runId,plan,Date.now(),{agentId,name:node.name,...(opts.quick?{quick:true}:{})})}]});
     teamRuns.current.set(runId,{projectId,messageId});
     const notStarted=(summary)=>{teamRuns.current.delete(runId);updateTeamRun(projectId,messageId,run=>applyTeamEvent(run,{type:'run-finished',status:'failed',summary,files:[],calls:0,usage:null}));};
-    team.direct({runId,projectId,agentId,request,agents:teamAgents(graph,chatProviders),modelsOff:modelsOffFor(projectId)}).then(result=>{if(result&&result.ok===false)notStarted(`${result.message} (Nothing was started.)`);}).catch(error=>notStarted(String(error?.message||error).replace(/^Error invoking remote method '[^']+': (Error: )?/,'')));
+    team.direct({runId,projectId,agentId,request,agents:teamAgents(graph,chatProviders),modelsOff:modelsOffFor(projectId),...(opts.quick?{quick:true}:{})}).then(result=>{if(result&&result.ok===false)notStarted(`${result.message} (Nothing was started.)`);}).catch(error=>notStarted(String(error?.message||error).replace(/^Error invoking remote method '[^']+': (Error: )?/,'')));
     return true;
   }
   // Undo: puts back the files a finished run changed (main/team/history.ts).

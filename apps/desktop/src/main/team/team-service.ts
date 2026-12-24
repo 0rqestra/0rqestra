@@ -16,6 +16,7 @@ import { extractPlan, plannerPromptParts } from "./planner";
 import { chooseOrchestrator, LEVEL_PROMPT, readLevel, type OrchestratorChoice, type PlanPhase } from "../orchestrator";
 import { joinPrompt } from "./prompts";
 import { listFiles } from "./workspace";
+import { quickFixAgent, quickFixTriage } from "./quick-fix";
 import { adapterOf, isConnectionId, isToolId, PROVIDER_IDS, type AdapterSet, type ProviderId, type ToolId } from "../providers/types";
 
 // Model ids: a connection's may have a slash (hosted models) and never reach a command line.
@@ -267,10 +268,28 @@ export class TeamService {
     const agents = this.agentsIn(v);
     const agent = agents.find((a) => a.id === v.agentId);
     if (!agent) throw new Error("This agent does not run on Claude Code, Codex, Gemini, Copilot or Kimi yet. Set its tool first.");
-    const plan = directPlan(v.request, agent);
+    // A quick fix (Settings → AI): no AI review, only when the rules call the request one small change for a Builder.
+    const plan = directPlan(v.request, agent, v.quick === true && quickFixTriage(v.request) !== null && quickFixAgent([agent]) !== null);
     if (this.runs.has(v.runId)) throw new Error("This run already exists.");
     if ([...this.runs.values()].some((r) => r.projectId === v.projectId)) throw new Error("The team is already working in this project. Stop it or wait.");
     return { runId: v.runId, projectId: v.projectId, plan, agents };
+  }
+
+  // Step 5, quick fixes (quick-fix.ts): the Builder that takes this message straight away, or null when the Manager
+  // should have it: the rules are not sure it is one small change, nothing is built yet, the team is already working in
+  // the project, or no Builder is ready. Starts nothing; the window then asks for the run with prepareDirect.
+  quickFix(raw: unknown): { agentId: string; name: string; reason: string } | null {
+    const v = (raw ?? {}) as Record<string, unknown>;
+    if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
+    const triage = quickFixTriage(v.text);
+    if (!triage || [...this.runs.values()].some((r) => r.projectId === v.projectId)) return null;
+    try {
+      if (!listFiles(this.workspaceFor(v.projectId), 1).length) return null;
+      const agent = quickFixAgent(this.agentsIn(v));
+      return agent ? { agentId: agent.id, name: agent.name, reason: triage.reason } : null;
+    } catch {
+      return null;
+    }
   }
 
   start(raw: unknown, emit: TeamEmit, writeGuard?: { authorize(paths: string[]): Promise<void> }): string {
