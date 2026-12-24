@@ -33,6 +33,13 @@ export function creditsStopped(run) {
   return (run?.tasks || []).some((t) => openTask(t) && /\bis used up\b/i.test(orqestraRefusal(t)) && !/budget/i.test(orqestraRefusal(t)));
 }
 
+// Whether a run's changes have somewhere to land on this computer: a folder shared with the project, or its linked
+// checkout (access:view in main/access/access-ipc.ts). Without one the customer app offers no Review changes: the
+// team's files are already in the project and its preview, and the review could only say that no folder accepts them.
+export function hasChangeFolder(view) {
+  return Boolean(view && ((Array.isArray(view.folders) && view.folders.length > 0) || view.checkout));
+}
+
 // An instruction the app sent to the Manager by itself (automatic recovery: another round, or a decision the team
 // needs). The person did not write it, so the chat shows one quiet line for it instead of their own bubble, with the
 // full text behind it. The run card above already names what is left, so the line stays short.
