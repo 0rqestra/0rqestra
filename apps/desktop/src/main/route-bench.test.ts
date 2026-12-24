@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { baselineRoute, percent, ROUTES, scoreRoutes, type LabelledPrompt, type RouteScore } from "./route-bench";
+import { TRIAGE_THRESHOLD, triageRules } from "./triage";
 
 const set = JSON.parse(readFileSync(path.join(__dirname, "../../../../benchmarks/routing/prompts.json"), "utf8")) as { prompts: LabelledPrompt[] };
 const prompts = set.prompts;
@@ -45,6 +46,31 @@ describe("the traffic cop's benchmark", () => {
 // the small changes go straight to planning; the other eight (and two medium tasks that start with "Gör") take the
 // light way, where the Manager is told to answer that it needs to plan, and is then asked again: one extra Manager
 // call before the same plan.
+// Layer 1 without its model (no Orqestra AI, or the quick check failed): the rules decide what they are sure of, and every
+// unsure message is orchestrated (fail-safe).
+const layerOne = (text: string) => {
+  const r = triageRules(text);
+  return r.confidence >= TRIAGE_THRESHOLD ? { route: r.route } : { route: "orchestrate" as const, failSafe: true };
+};
+
+describe("layer 1 on the same set", () => {
+  it("routes small changes to one specialist, asks back on vague messages, and orchestrates what it is unsure of", () => {
+    const dev = scoreRoutes(prompts.filter((p) => p.set === "dev"), layerOne);
+    const holdout = scoreRoutes(prompts.filter((p) => p.set === "holdout"), layerOne);
+    print("layer 1, dev", dev);
+    print("layer 1, holdout", holdout);
+    expect({ correct: dev.correct, failSafe: dev.failSafe, overRouted: dev.overRouted, underRouted: dev.underRouted }).toEqual(LAYER_ONE.dev);
+    expect({ correct: holdout.correct, failSafe: holdout.failSafe, overRouted: holdout.overRouted, underRouted: holdout.underRouted }).toEqual(LAYER_ONE.holdout);
+  });
+});
+
+// Measured 24 Dec 2026. The one miss is in the holdout half ("Add dark mode with a toggle in the header that remembers
+// the choice": a quick fix, though it needs a setting saved and read back); holdout misses are never tuned away.
+const LAYER_ONE = {
+  dev: { correct: 38, failSafe: 2, overRouted: 0, underRouted: 0 },
+  holdout: { correct: 37, failSafe: 3, overRouted: 0, underRouted: 1 },
+};
+
 const BASELINE = {
   byCategory: { question: { total: 18, correct: 18 }, trivial: { total: 18, correct: 0 }, medium: { total: 16, correct: 14 }, complex: { total: 14, correct: 14 }, unclear: { total: 10, correct: 0 } },
   totals: { correct: 46, overRouted: 14, underRouted: 10, failSafe: 0 },
