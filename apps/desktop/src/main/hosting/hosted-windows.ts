@@ -18,6 +18,8 @@ export interface HostedWindowsOptions extends HostedConnectionOptions {
   watchMs?: number;
 }
 
+const MAX_PLAYERS = 8;
+
 export class HostedWindows {
   private connection: { user: string; to: HostedConnection } | null = null;
   private readonly windows = new Map<string, Promise<BrowserWindow>>();
@@ -25,14 +27,25 @@ export class HostedWindows {
 
   constructor(private readonly o: HostedWindowsOptions) {}
 
-  // Shows a project (`owner`: whose hosting it is), in the window it already has or in a new one.
-  async show(owner: string, project: string, name: string): Promise<void> {
+  // Shows a project (`owner`: whose hosting it is), in the window it already has or in a new one. `another` opens one more
+  // player for testing multiplayer: the first free number, with cookies and saved data of its own (and the same again next
+  // time, so a player can leave and come back). To the hosting it is still the signed-in person.
+  async show(owner: string, project: string, name: string, another = false): Promise<void> {
     const user = this.o.userId();
     if (!user) throw new Error("Sign in to use hosting.");
-    const id = `${user}/${owner}/${project}`;
+    const first = `${user}/${owner}/${project}`;
+    let id = first;
+    let title = name;
+    if (another) {
+      let player = 2;
+      while (this.windows.has(`${first}#${player}`)) player++;
+      if (player > MAX_PLAYERS) throw new Error(`At most ${MAX_PLAYERS} players can be open at once.`);
+      id = `${first}#${player}`;
+      title = `${name} (player ${player})`;
+    }
     let made = this.windows.get(id);
     if (!made) {
-      made = this.make(id, user, name, owner, project);
+      made = this.make(id, user, title, owner, project);
       this.windows.set(id, made);
       made.catch(() => this.forget(id));
     }

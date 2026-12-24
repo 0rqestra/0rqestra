@@ -86,6 +86,21 @@ describe("the window of a hosted project", () => {
     }
   });
 
+  it("opens more players for testing, each with its own saved data and door, and a number that left is used again", async () => {
+    await hosted.show(OWNER, "game", "Game");
+    await hosted.show(OWNER, "game", "Game", true);
+    await hosted.show(OWNER, "game", "Game", true);
+    expect(windows.map((w) => (w.options as unknown as { title: string }).title)).toEqual(["Game", "Game (player 2)", "Game (player 3)"]);
+    expect(new Set(sessions.map((s) => s.partition)).size).toBe(3);
+    expect(new Set(windows.map((w) => w.webContents.loaded[0])).size).toBe(3);
+    expect(new Set(sessions.map((s) => s.set[0]!.value)).size).toBe(3);
+    windows[1]!.destroy();
+    await hosted.show(OWNER, "game", "Game", true);
+    expect(sessions[3]!.partition).toBe(sessions[1]!.partition);
+    for (let i = 4; i <= 8; i++) await hosted.show(OWNER, "game", "Game", true);
+    await expect(hosted.show(OWNER, "game", "Game", true)).rejects.toThrow("At most 8 players");
+  });
+
   it("is one for each project, however often it is opened, with what it saved kept apart", async () => {
     await Promise.all([hosted.show(OWNER, "game", "Game"), hosted.show(OWNER, "game", "Game"), hosted.show(OWNER, "shop", "Shop")]);
     expect(windows).toHaveLength(2);

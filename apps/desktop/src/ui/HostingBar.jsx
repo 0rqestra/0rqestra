@@ -115,7 +115,7 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
       say(`Link copied. It works for ${LINK_TIMES.find(([x]) => x === m)?.[1] ?? `${m} minutes`}, or until you revoke it.`);
     } catch (e) { setError(message(e)); } finally { setWorking(false); }
   };
-  const open = async () => { setWorking(true); try { await api.open(projectId, name); } catch (e) { setError(message(e)); } finally { setWorking(false); } };
+  const open = async (another) => { setWorking(true); try { await api.open(projectId, name, another); } catch (e) { setError(message(e)); } finally { setWorking(false); } };
   const setAccess = async (choice) => {
     if (choice.id === view?.access) return;
     if (choice.confirm && !(await askConfirm('Make this project public?\n\nAnyone who has its address can open it, without signing in. Only do this for something you are happy to show to everyone.', { confirm: 'Make public', danger: true }))) return;
@@ -185,7 +185,8 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
         {controls.secrets && <button type="button" className={`preview-select ${panel === 'secrets' ? 'is-active' : ''}`} aria-expanded={panel === 'secrets'} title="Environment variables the project needs and must not keep in its files" onClick={() => togglePanel('secrets')}>Secrets</button>}
         {controls.share && <button type="button" className={`preview-select ${panel === 'share' ? 'is-active' : ''}`} aria-expanded={panel === 'share'} onClick={() => togglePanel('share')}>Share</button>}
         {controls.copyLink && <button type="button" className="icon-button" disabled={working} title="Copy a link anyone can open" aria-label="Copy link" onClick={copyLink}><Icon name="link" size={14} /></button>}
-        {controls.open && <button type="button" className="preview-select" disabled={working} title={view?.inApp ? 'Open the running app in a window here. Everyone in the project sees the same one' : 'Open the hosted app in your browser'} onClick={open}>Open App</button>}
+        {controls.open && <button type="button" className="preview-select" disabled={working} title={view?.inApp ? 'Open the running app in a window here. Everyone in the project sees the same one' : 'Open the hosted app in your browser'} onClick={() => open(false)}>Open App</button>}
+        {controls.open && view?.inApp && <button type="button" className="preview-select" disabled={working} title="Open one more window as a separate player, with its own cookies and saved data, to test multiplayer. Orqestra still knows every window as you." onClick={() => open(true)}>Add player</button>}
       </>}
     </div>
     {error && <div className="hosting-error" role="alert">{error}</div>}

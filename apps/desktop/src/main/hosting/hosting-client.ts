@@ -81,6 +81,8 @@ export interface HostingOptions {
   openExternal: (url: string) => Promise<void> | void;
   // Shows a project in a window of the app (hosted-windows.ts). With it, a hosted project has no address on the internet.
   show?: (owner: string, project: string, name: string) => Promise<void>;
+  // One more window of the same project, as a separate player (multiplayer testing). Only where `show` is.
+  showPlayer?: (owner: string, project: string, name: string) => Promise<void>;
   random?: (n: number) => Buffer;
 }
 
@@ -206,11 +208,14 @@ export class Hosting {
   // person may open it (the owner, a member of the project it is shared with, or anyone if it is public). Only the owner has a fallback,
   // a link that lasts five minutes, for when that function is not switched on.
   // Where projects are seen inside the app, it opens in a window here instead (`name` is what the window is called), and the hosting worker asks the same question.
-  async open(projectId: unknown, name?: unknown): Promise<void> {
+  async open(projectId: unknown, name?: unknown, another?: unknown): Promise<void> {
     const project = this.project(projectId);
     const view = await this.view(project);
-    // eslint-disable-next-line no-control-regex
-    if (this.o.show) return this.o.show(view.ownerId, project, text(name, 120).replace(/[\u0000-\u001f\u007f]/g, "").trim() || "Hosted project");
+    if (this.o.show) {
+      const show = another === true && this.o.showPlayer ? this.o.showPlayer : this.o.show;
+      // eslint-disable-next-line no-control-regex
+      return show(view.ownerId, project, text(name, 120).replace(/[\u0000-\u001f\u007f]/g, "").trim() || "Hosted project");
+    }
     let url: string | null;
     try {
       const r = (await this.backend.open(view.ownerId, project)) as { url?: unknown } | null;

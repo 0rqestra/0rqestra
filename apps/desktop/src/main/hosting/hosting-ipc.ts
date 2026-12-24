@@ -33,9 +33,9 @@ export function registerHostingIpc(isTrusted: (event: IpcMainInvokeEvent) => boo
     guard(event);
     return hosting.link(projectId, minutes);
   });
-  ipcMain.handle("hosting:open", (event, projectId: unknown, name: unknown) => {
+  ipcMain.handle("hosting:open", (event, projectId: unknown, name: unknown, another: unknown) => {
     guard(event);
-    return hosting.open(projectId, name);
+    return hosting.open(projectId, name, another);
   });
   // Logs: the last lines of a build or of the running application, for the owner and the project's editors.
   ipcMain.handle("hosting:logs", (event, projectId: unknown, kind: unknown, shared: unknown) => {

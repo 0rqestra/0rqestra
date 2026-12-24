@@ -67,6 +67,11 @@ describe("preload hosting API", () => {
     expect(seen).toEqual([{ sharedProjectId: "s" }]);
     // open takes a project and its name, not an address.
     expect(hosting.open!.length).toBe(2);
+    // One more player window is asked for with a plain true, and nothing else counts as that.
+    invoke.mockClear();
+    await hosting.open!("padel", "Padel", true);
+    await hosting.open!("padel", "Padel", "yes");
+    expect(invoke.mock.calls).toEqual([["hosting:open", "padel", "Padel", true], ["hosting:open", "padel", "Padel"]]);
   });
 });
 

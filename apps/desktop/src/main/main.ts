@@ -229,12 +229,13 @@ if (FLAVOR.flavor !== "commercial" && teams.liveUrl) {
   hostedWindows = new HostedWindows({ url: teams.liveUrl.replace(LIVE_PATH, HOSTING_PATH), getToken: () => teams.service.accessToken(), userId: () => teams.service.currentUserId(), icon: iconFile });
 }
 const showHosted = hostedWindows?.show.bind(hostedWindows);
+const showPlayer = (owner: string, project: string, name: string) => hostedWindows!.show(owner, project, name, true);
 registerHostingIpc(isFromMainWindow, {
   rpc: (fn, args) => teams.service.hostingRpc(fn, args),
   select: (table, query) => teams.service.hostingSelect(table, query),
   open: (owner, project) => teams.service.hostingOpen(owner, project),
   userId: () => teams.service.currentUserId(),
-}, { openExternal: (url) => shell.openExternal(url), ...(showHosted ? { show: showHosted } : {}) }, sharedArtifacts);
+}, { openExternal: (url) => shell.openExternal(url), ...(showHosted ? { show: showHosted, showPlayer } : {}) }, sharedArtifacts);
 registerSpeechIpc(isFromMainWindow, orqestraAI);
 registerOrqestraAIIpc(isFromMainWindow, orqestraAI, () => chatService.invalidate(), (url) => shell.openExternal(url));
 
