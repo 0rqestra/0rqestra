@@ -129,6 +129,11 @@ describe('the customer app\u2019s words', () => {
       const toasts = (app.match(/setToast\([^;]*?(Claude Code, Codex, Gemini, Copilot or Kimi)[^;]*?\)/g) ?? []).filter((t) => !t.startsWith("setToast('Demo mode was removed."));
       expect(toasts.length).toBeGreaterThanOrEqual(9);
       for (const toast of toasts) expect(toast).toMatch(/^setToast\((aiNote|flavor\.commercial|connectFirst)/);
+      // And the send button's tooltip.
+      expect(app).toContain("title={toolReady?'Send message':(aiNote||'Connect Claude Code, Codex, Gemini, Copilot or Kimi first')}");
+      expect(app.match(/'Connect Claude Code, Codex, Gemini, Copilot or Kimi first'/g)).toHaveLength(1);
+      // And the Planner's failure when its AI is gone.
+      expect(app).toContain("error:flavor.commercial?'No Planner has an AI that works right now. Choose Auto or an Orqestra AI model for it in the tree, or ask the Manager to plan.':'No Planner runs on Claude Code,");
     });
   });
 
