@@ -145,6 +145,35 @@ describe.skipIf(!enabled)("the Hosting Controller against real Docker", () => {
     expect(controller.status("secrets_1").state).toBe("stopped");
   }, 60_000);
 
+  it("runs the lobby game example in the same locked box, and two players play a round through it", async () => {
+    const dir = path.resolve(__dirname, "../../examples/lobby-game");
+    const plan = detectHosting({ packageJson: JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as unknown, files: fs.readdirSync(dir) });
+    const s = await controller.deploy("lobby_1", dir, plan);
+    expect([s.lastError, s.state]).toEqual([null, "running"]);
+    const url = `http://${s.current!.address}:${s.current!.port}`;
+    try {
+      const join = async (name: string) => ((await (await fetch(`${url}/api/join`, { method: "POST", body: JSON.stringify({ name }) })).json()) as { token: string }).token;
+      const [ann, bo] = [await join("Ann"), await join("Bo")];
+      const act = async (token: string, type: string, more: object = {}) => (await fetch(`${url}/api/act`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ type, ...more }) })).status;
+      // The first line of a player's stream is what they see now.
+      const see = async (token: string) => {
+        const gone = new AbortController();
+        const res = await fetch(`${url}/api/events`, { headers: { authorization: `Bearer ${token}` }, signal: gone.signal });
+        const reader = res.body!.getReader();
+        let text = "";
+        while (!text.includes("\n")) text += Buffer.from((await reader.read()).value!).toString();
+        gone.abort();
+        return JSON.parse(text.split("\n")[0]!) as { lobby: { target: number | null; winner: string | null }; leaderboard: unknown[] };
+      };
+      expect([await act(ann, "match"), await act(bo, "match"), await act(ann, "start")]).toEqual([200, 200, 200]);
+      for (let i = 0; i < 5; i++) await act(bo, "play", { square: (await see(bo)).lobby.target! });
+      const end = await see(ann);
+      expect([end.lobby.winner, end.leaderboard]).toEqual(["Bo", [{ name: "Bo", wins: 1 }]]);
+    } finally {
+      await controller.purge("lobby_1");
+    }
+  }, 120_000);
+
   describe("a deleted project (purge)", () => {
     const names = (key: string) => sh("ps", "-a", "--filter", `label=dev.orqestra.project=${key}`, "--format", "{{.Names}}").stdout.trim();
     const nets = (key: string) => sh("network", "ls", "--filter", `label=dev.orqestra.project=${key}`, "--format", "{{.Name}}").stdout.trim();
