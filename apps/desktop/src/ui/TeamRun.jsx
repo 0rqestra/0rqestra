@@ -4,7 +4,7 @@ import { ActivityLog, Working } from './Activity.jsx';
 import { runFacts } from './reply-facts.mjs';
 import { ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 // The notice under a run that did not fully finish: what is done, unverified or open, written by code (never the model's claim).
-import { autoStep, creditsStopped, githubLine, runEndMessage } from './calm-run.mjs';
+import { autoStep, creditsStopped, fixedAfterReview, githubLine, runEndMessage } from './calm-run.mjs';
 import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
 // The plan as a live checklist while the team works.
@@ -371,13 +371,14 @@ export function TeamRunCard({ run, nameOf, onStop, onPause, onGithubApprove, onO
             <div className="team-task-main">
               <strong>{t.title}</strong>
               {(t.agentId || t.plannedAgentId) && <span>{nameOf(t.agentId || t.plannedAgentId)}{((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId)) ? ` · ${TOOL_NAME[((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId))] || ((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId))}` : ''}</span>}
-              {(t.note || t.files.length > 0 || t.brief?.summary) && <More label="Details">
+              {(t.note || t.files.length > 0 || t.brief?.summary || fixedAfterReview(t)) && <More label="Details">
               {t.note && <small className="team-note-full">{t.note}</small>}
               {(t.skills || []).filter((s) => s.loaded.length || s.refused.length).map((s) => <small key={`${s.agentId}-${s.kind}`} className="team-skills">
                 {s.kind === 'review' ? 'Review' : 'Work'} · {nameOf(s.agentId)}: {s.loaded.length ? `skills loaded: ${s.loaded.map((x) => x.name).join(', ')}` : 'no skills loaded'}{s.refused.length ? ` · not available to this agent: ${s.refused.join(', ')}` : ''}
               </small>)}
               {t.brief?.summary && <small className="team-brief">{t.brief.summary}{t.brief.unresolved?.length ? ` · Open: ${t.brief.unresolved.slice(0, 2).join('; ')}` : ''}</small>}
               {t.review && !t.review.approved && t.review.problems.length > 0 && <small className="team-problems">Review: {t.review.problems.slice(0, 3).join(' · ')}</small>}
+              {fixedAfterReview(t) && <small className="team-brief">Fixed after review: {t.caught.slice(0, 3).join(' · ')}</small>}
               {t.files.length > 0 && <div className="plan-files">{t.files.map((f) => <code key={f.path}>{f.path}</code>)}</div>}
               {((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId)) && <small className="team-skills">Runs on {TOOL_NAME[((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId))] || ((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId))}{t.attempt > 1 ? ` · attempt ${t.attempt}` : ''}</small>}
               </More>}

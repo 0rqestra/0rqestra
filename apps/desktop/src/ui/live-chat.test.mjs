@@ -220,6 +220,18 @@ describe('plans and team runs', () => {
     expect(settleTeamRun(run)).toBe(run);
     expect(settleTeamRun({ ...run, status: 'running' })).toMatchObject({ status: 'stopped', tasks: [{ status: 'done' }, { status: 'stopped' }] });
   });
+
+  it('keeps what a review asked to change after a later review approves', () => {
+    let run = newTeamRun('run-1', parsePlan(reply).plan);
+    run = applyTeamEvent(run, { type: 'review', taskId: 't1', reviewerId: 'r9', approved: false, problems: ['No label on the date field.', ''] });
+    expect(run.tasks[0]).toMatchObject({ review: { approved: false }, caught: ['No label on the date field.'] });
+    run = applyTeamEvent(run, { type: 'review', taskId: 't1', reviewerId: 'r9', approved: false, problems: ['No label on the date field.', 'x'.repeat(300)] });
+    expect(run.tasks[0].caught).toEqual(['No label on the date field.', 'x'.repeat(200)]);
+    run = applyTeamEvent(run, { type: 'review', taskId: 't1', reviewerId: 'r9', approved: true, problems: [] });
+    expect(run.tasks[0]).toMatchObject({ review: { approved: true, problems: [] }, caught: ['No label on the date field.', 'x'.repeat(200)] });
+    // A task no review turned down has no caught list.
+    expect(applyTeamEvent(newTeamRun('run-2', parsePlan(reply).plan), { type: 'review', taskId: 't1', reviewerId: 'r9', approved: true, problems: [] }).tasks[0].caught).toBeUndefined();
+  });
 });
 
 import { autoTeam, teamNeedsSetup } from './live-chat.mjs';
