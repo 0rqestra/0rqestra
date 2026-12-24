@@ -149,6 +149,15 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .start-ideas-row button:hover{background:var(--shell-hover);border-color:var(--orq-accent-line);filter:none}
 .start-ideas-row svg{flex:none;color:var(--orq-accent)}
 .start-ideas p{margin:0;color:var(--shell-muted);font-size:13px;line-height:1.45}
+/* The message queue (chats.mjs): what was written while Orqestra replies, above the message box until it is sent */
+.queued{max-width:760px;margin:0 auto 10px;padding:8px 6px 6px 12px;border:1px solid var(--shell-line);border-radius:14px;background:var(--shell-card)}
+.queued-head{display:flex;align-items:center;gap:6px;padding:0 0 4px;color:var(--shell-muted);font-size:12.5px}
+.queued ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.queued li{display:flex;align-items:center;gap:6px;min-height:32px;font-size:14px;color:var(--shell-text)}
+.queued-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.queued-files{flex:none;color:var(--shell-muted);font-size:12.5px}
+.queued-action{flex:none;display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border:0;border-radius:8px;background:transparent;color:var(--shell-muted)}
+.queued-action:hover{background:var(--shell-hover);color:var(--shell-text)}
 .chat-panel.is-empty .composer-note{display:none}
 
 /* Attachments, like Claude: pictures as small tiles, pasted text as a card */

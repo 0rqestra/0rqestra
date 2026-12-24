@@ -20,7 +20,8 @@ export function isDictateShortcut(e) {
   return Boolean((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && String(e.key || '').toLowerCase() === 'm');
 }
 
-const KEYS = { search: ['K'], newChat: ['Shift', 'O'], sidebar: ['B'], dictate: ['Shift', 'M'], attach: ['U'] };
+// queue: while Orqestra replies, Ctrl+Enter (as in Claude) or Enter puts the message in the queue (chats.mjs).
+const KEYS = { search: ['K'], newChat: ['Shift', 'O'], sidebar: ['B'], dictate: ['Shift', 'M'], attach: ['U'], queue: ['Enter'] };
 export function shortcutKeys(name, mac = isMac()) {
   return [mac ? '⌘' : 'Ctrl', ...(KEYS[name] || [])];
 }
@@ -29,4 +30,4 @@ export function shortcutLabel(name, mac = isMac()) {
 }
 
 // The shortcuts Help lists, in the order people need them.
-export const HELP_SHORTCUTS = [['search', 'Search chats, projects and actions'], ['newChat', 'New chat'], ['attach', 'Add files or photos'], ['sidebar', 'Show or hide the sidebar']];
+export const HELP_SHORTCUTS = [['search', 'Search chats, projects and actions'], ['newChat', 'New chat'], ['attach', 'Add files or photos'], ['queue', 'Queue a message while Orqestra replies'], ['sidebar', 'Show or hide the sidebar']];

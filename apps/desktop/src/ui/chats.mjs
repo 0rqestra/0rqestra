@@ -147,3 +147,50 @@ export function needsProject(text, wantsTeam = () => false) {
   const t = String(text || '');
   return !inlineVisualRequest(t) && (wantsTeam(t) || (BUILD_VERBS.test(t) && BUILD_THINGS.test(t)));
 }
+
+// ---- The message queue ---------------------------------------------------------------------------
+// Like Claude's queue: what is written while Orqestra replies waits here and is sent in order once the reply is done.
+// A queue belongs to one chat (queueKey), so a message never goes out in another chat than it was written in; a queue
+// in a chat that is not open waits until it is, because a message is sent from the open chat. A reply that was stopped
+// or failed sends nothing more: the waiting messages go back into the message box, so nothing is lost and nothing goes
+// out that the person may no longer want.
+export const QUEUE_MAX = 10;
+
+export const queueKey = (project) => `${project?.id}:${project?.chatId || ''}`;
+
+export function enqueue(queue, key, item) {
+  const list = Array.isArray(queue?.[key]) ? queue[key] : [];
+  if (!item || typeof item.text !== 'string' || !item.text.trim() || list.length >= QUEUE_MAX) return queue || {};
+  return { ...(queue || {}), [key]: [...list, item] };
+}
+
+export function withoutQueued(queue, key, itemId) {
+  const list = Array.isArray(queue?.[key]) ? queue[key] : [];
+  return { ...(queue || {}), [key]: list.filter((q) => q.id !== itemId) };
+}
+
+// What happens to a chat's queue now. `replying`: a reply is still under way. `last`: the newest Manager reply.
+// `blocked`: why nothing can be sent yet, if so ('ask': an access question waits for an answer; 'no-ai': no AI is
+// ready).
+export function queueStep(list, { replying = false, last = null, blocked = null } = {}) {
+  const items = Array.isArray(list) ? list : [];
+  if (!items.length || replying) return { kind: 'wait' };
+  if (blocked) return { kind: 'restore', items, why: blocked };
+  if (last?.status === 'stopped' || last?.status === 'failed') return { kind: 'restore', items, why: last.status };
+  return { kind: 'send', item: items[0], rest: items.slice(1) };
+}
+
+// The text a queue gives back to the message box: after what is already there, each message as its own paragraph.
+export function restoredText(items, current = '') {
+  const parts = [String(current || '').trim(), ...(Array.isArray(items) ? items : []).map((q) => String(q?.text || '').trim())].filter(Boolean);
+  return parts.join('\n\n');
+}
+
+// The note that says why waiting messages are back in the message box.
+export function restoreNote(why, count = 1) {
+  const what = count === 1 ? 'Your waiting message is' : `Your ${count} waiting messages are`;
+  if (why === 'stopped') return `Stopped. ${what} back in the message box.`;
+  if (why === 'failed') return `The reply failed, so ${what.charAt(0).toLowerCase()}${what.slice(1)} back in the message box.`;
+  if (why === 'ask') return `Answer the access question first. ${what} back in the message box.`;
+  return `No AI is ready, so ${what.charAt(0).toLowerCase()}${what.slice(1)} back in the message box.`;
+}
