@@ -77,7 +77,8 @@ mkdir -p "${box}/base/releases/$v" && ln -sfn "${box}/base/releases/$v" "${box}/
 });
 
 describe("the Dev deploy is apart from the Commercial worker", () => {
-  const read = (file: string) => fs.readFileSync(path.join(ROOT, file), "utf8");
+  // Windows checks the files out with CRLF.
+  const read = (file: string) => fs.readFileSync(path.join(ROOT, file), "utf8").replace(/\r\n/g, "\n");
   const code = (file: string) => read(file).split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
 
   it("names none of the Commercial worker's files, service, user or secrets", () => {
