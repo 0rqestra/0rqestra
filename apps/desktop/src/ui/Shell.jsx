@@ -303,7 +303,9 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
   );
 }
 
-export function HelpDialog({ onClose, web = false }) {
+// `customer`: the customer app (Orqestra), where Orqestra's own AI is ready from the start and Claude Code and Codex are not
+// part of getting started.
+export function HelpDialog({ onClose, web = false, customer = false }) {
   useEffect(() => {
     const onKey = (event) => { if (event.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -318,7 +320,8 @@ export function HelpDialog({ onClose, web = false }) {
           <ul>
             <li>Talk only to the <strong>Manager</strong> in the chat. It hands the work to the agents in your tree.</li>
             <li>Open the tree to shape your team. <strong>+</strong> beside an agent adds a connected agent below it.</li>
-            <li>Connect <strong>Claude Code</strong> or <strong>Codex</strong> under AI accounts, then choose it for your Manager below the message box.</li>
+            {customer ? <li>Orqestra’s own AI is ready from the start. Below the message box you can choose the model the Manager uses, or leave it on <strong>Auto</strong>.</li>
+              : <li>Connect <strong>Claude Code</strong> or <strong>Codex</strong> under AI accounts, then choose it for your Manager below the message box.</li>}
             <li>When the Manager proposes a plan, nothing runs until you press <strong>Start</strong>. The team's progress shows in the chat.</li>
           </ul>
           <h3>Keyboard</h3>
@@ -331,7 +334,7 @@ export function HelpDialog({ onClose, web = false }) {
           {web ? <><h3>Updates</h3><p>The web app is always the latest version: reload the page to get a new one.</p></>
             : <><h3>Updates</h3><p>New versions arrive by themselves. When one is ready you are asked to restart; nothing is lost. You can also check in <strong>Settings → Updates</strong>.</p></>}
           <h3>Report a problem</h3>
-          <p><a href={ISSUES_URL} onClick={(e) => { e.preventDefault(); window.orqestra?.chat?.openLink?.(ISSUES_URL); }}>Open an issue on GitHub</a>: say what you did, what you expected and what happened.</p>
+          <p><a href={ISSUES_URL} onClick={(e) => { e.preventDefault(); window.orqestra?.chat?.openLink?.(ISSUES_URL); }}>Open an issue on GitHub</a>: say what you did, what you expected and what happened.{customer && ' Issues are public, so leave out personal details and anything from your projects that should stay private.'}</p>
         </div>
       </div>
     </div>
