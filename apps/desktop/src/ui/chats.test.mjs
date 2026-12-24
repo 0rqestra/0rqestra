@@ -104,6 +104,25 @@ describe('Leaving an empty chat', () => {
     const renamed=renameProject([{...base,name:'x',messages:[ask],autoNamed:true}],base.id,'Padel')[0];
     expect(withAutoChatName({...renamed,messages:[ask,team('A website for a padel club')]}).name).toBe('Padel');
   });
+  it('takes the title from the Manager\'s plan when no team run follows, as on the web when the cloud start is refused',()=>{
+    const ask=user('Build a website for my padel club with booking and opening hours');
+    const plan=JSON.stringify({goal:'A website for a padel club',team:[],tasks:[{id:'t1',title:'Build the page',role:'Developer',goal:'Build it'}]});
+    const answer=(status)=>({id:'a1',kind:'assistant',status,text:`I'll have the team build it.\n<orqestra-plan>\n${plan}\n</orqestra-plan>`});
+    const named=withAutoChatName({...base,name:'New chat',autoTitle:true,messages:[ask]});
+    // Still streaming: no title from a plan that is not complete.
+    expect(withAutoChatName({...named,messages:[ask,answer('streaming')]}).name).toBe(named.name);
+    expect(withAutoChatName({...named,messages:[ask,answer('done')]})).toMatchObject({name:'A website for a padel club',autoNamed:false});
+    // A plan made by the planning step.
+    const planned={id:'a2',kind:'assistant',status:'done',text:'',planning:{status:'done',plan:{goal:'A launch plan for my app',tasks:[]}}};
+    expect(withAutoChatName({...named,messages:[ask,planned]}).name).toBe('A launch plan for my app');
+    // An answer without a plan leaves the name.
+    expect(withAutoChatName({...named,messages:[ask,{id:'a3',kind:'assistant',status:'done',text:'Here is how.'}]}).name).toBe(named.name);
+  });
+  it('names the chat when a reply is complete, not only when the app changes the project itself',()=>{
+    const app=readFileSync(new URL('./App.jsx',import.meta.url),'utf8');
+    expect(app).toContain("return done?withAutoChatName(next):next;}));}");
+    expect(app).toContain('function patchProject(patch) {setProjects(ps=>ps.map(p=>p.id===project.id?withAutoChatName({...p,...patch}):p));}');
+  });
   it('cuts a long title after a whole word',()=>{
     expect(clipTitle('Build a website for my padel club with booking and opening hours')).toBe('Build a website for my padel club with booking…');
     expect(clipTitle('Bygg en hemsida åt min padelklubb, med bokning och öppettider')).toBe('Bygg en hemsida åt min padelklubb, med bokning…');
