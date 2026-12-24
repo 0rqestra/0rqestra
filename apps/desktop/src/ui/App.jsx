@@ -149,16 +149,19 @@ const ICONS = {
 // icon-small.svg (heavier, used at 48 px and below), so the in-app logo matches the app icon.
 function AppMark({size=32}) {
   // The app icon (assets/icon/icon.svg; icon-small.svg at 48 px and below): a small team tree in white on violet,
-  // the ring on top (the 0, the Manager) linked to two nodes (its team).
+  // the ring on top (the 0, the Manager) linked to two nodes (its team). Each arm and its node is one group, so the
+  // mark beside a new chat's greeting can conduct (conductor.mjs, livechat.css); everywhere else it stands still.
   const small=size<=48;
   return <svg width={size} height={size} viewBox="0 0 1024 1024" role="img" aria-label="Orqestra"><defs><linearGradient id="orq-mark-tile" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#9b6bff"/><stop offset="1" stopColor="#5b21b6"/></linearGradient></defs>{small?<>
     <rect x="8" y="8" width="1008" height="1008" rx="240" fill="url(#orq-mark-tile)"/>
-    <g stroke="#fff" strokeWidth="72" strokeLinecap="round" fill="none"><path d="M512 448 L290 700"/><path d="M512 448 L734 700"/></g>
-    <circle cx="512" cy="330" r="118" fill="none" stroke="#fff" strokeWidth="84"/><circle cx="290" cy="700" r="108" fill="#fff"/><circle cx="734" cy="700" r="108" fill="#fff"/>
+    <g className="am-left"><path d="M512 448 L290 700" stroke="#fff" strokeWidth="72" strokeLinecap="round" fill="none"/><circle cx="290" cy="700" r="108" fill="#fff"/></g>
+    <g className="am-right"><path d="M512 448 L734 700" stroke="#fff" strokeWidth="72" strokeLinecap="round" fill="none"/><circle cx="734" cy="700" r="108" fill="#fff"/></g>
+    <circle className="am-head" cx="512" cy="330" r="118" fill="none" stroke="#fff" strokeWidth="84"/>
   </>:<>
     <rect x="40" y="40" width="944" height="944" rx="230" fill="url(#orq-mark-tile)"/>
-    <g stroke="#fff" strokeWidth="48" strokeLinecap="round" fill="none"><path d="M512 454 L318 688"/><path d="M512 454 L706 688"/></g>
-    <circle cx="512" cy="350" r="104" fill="none" stroke="#fff" strokeWidth="60"/><circle cx="318" cy="688" r="84" fill="#fff"/><circle cx="706" cy="688" r="84" fill="#fff"/>
+    <g className="am-left"><path d="M512 454 L318 688" stroke="#fff" strokeWidth="48" strokeLinecap="round" fill="none"/><circle cx="318" cy="688" r="84" fill="#fff"/></g>
+    <g className="am-right"><path d="M512 454 L706 688" stroke="#fff" strokeWidth="48" strokeLinecap="round" fill="none"/><circle cx="706" cy="688" r="84" fill="#fff"/></g>
+    <circle className="am-head" cx="512" cy="350" r="104" fill="none" stroke="#fff" strokeWidth="60"/>
   </>}</svg>;
 }
 // Two people in gray, after the name: a project shared with friends (in the sidebar, like a team in Teams). A green dot

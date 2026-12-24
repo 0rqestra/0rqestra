@@ -1262,6 +1262,14 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .chat-aura-glow-indigo{width:40%;height:var(--aura-h,38%);right:12%;top:calc(var(--aura-top,18%) - 8px);background:radial-gradient(circle,light-dark(rgba(91,75,216,.12),rgba(91,75,216,.18)),transparent 70%);animation:chat-aura-breathe 18s ease-in-out infinite reverse}
 @keyframes chat-aura-breathe{0%,100%{transform:translate(0,0) scale(1);opacity:.75}50%{transform:translate(4%,-3%) scale(1.08);opacity:1}}
 @media (prefers-reduced-motion:reduce){.chat-aura,.chat-aura-ribbon,.chat-aura-glow{animation:none}.chat-aura{transition:opacity .2s linear}}
+/* The conductor (conductor.mjs): the mark beside a new chat's greeting moves its arms with the mouse, and the ribbons
+   lean and swell with it. ChatAura sets these variables only while the chat is empty, never for reduced motion, and
+   removes them after; without them everything stands as drawn. The arms turn at the shoulder, under the ring. */
+.hello-mark svg :is(.am-head,.am-left,.am-right){transform-box:view-box}
+.hello-mark svg .am-head{transform:translateX(calc(var(--cd-head,0) * 4px))}
+.hello-mark svg .am-right{transform-origin:50% 44%;transform:rotate(calc(var(--cd-baton,0) * -1deg))}
+.hello-mark svg .am-left{transform-origin:50% 44%;transform:rotate(calc(var(--cd-left,0) * 1deg))}
+.chat-aura-waves{translate:0 calc(var(--cd-lean,0) * 1px);scale:1 var(--cd-swell,1)}
 
 .form-fields .orchestration-toggle {
   display: flex;
