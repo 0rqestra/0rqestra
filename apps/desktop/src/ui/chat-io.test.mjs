@@ -110,13 +110,13 @@ describe('downloading a chat in the browser', () => {
     expect([...new Uint8Array(await blob.arrayBuffer())]).toEqual([0x50, 0x4b, 3, 4]);
   });
   it('offers in the web app only what works there: Word and Markdown download, Google Docs pastes', () => {
-    const openAs = readFileSync(new URL('./OpenAs.jsx', import.meta.url), 'utf8');
+    const openAs = readFileSync(new URL('./OpenAs.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     expect(openAs).toContain("const WEB_CHOICES = [\n  { format: 'word', label: 'Word', hint: 'download', download: true },\n  { format: 'google', label: 'Google Docs', hint: 'paste' },\n  { format: 'markdown', label: 'Markdown', hint: 'download', download: true },\n];");
     expect(openAs).toContain("const web = typeof window !== 'undefined' && Boolean(window.__ORQESTRA_WEB__) && typeof api.file === 'function';");
     expect(openAs).toContain('downloadFile(document, URL, f.name, f.data, TYPES[format]);');
-    const ipc = readFileSync(new URL('../main/docs/docs-ipc.ts', import.meta.url), 'utf8');
+    const ipc = readFileSync(new URL('../main/docs/docs-ipc.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     expect(ipc).toContain('ipcMain.handle("docs:file", (event, raw: unknown, rawFormat: unknown) => {');
-    const preload = readFileSync(new URL('../preload/preload.ts', import.meta.url), 'utf8');
+    const preload = readFileSync(new URL('../preload/preload.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     expect(preload).toContain('file: (source: { projectId: string; document?: string; text?: string; title?: string }, format: string) => ipcRenderer.invoke("docs:file", docSource(source), String(format)),');
   });
 });
