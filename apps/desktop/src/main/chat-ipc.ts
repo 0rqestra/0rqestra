@@ -9,7 +9,7 @@ import type { ReplyNotifications } from "./notifications";
 import type { IntelligentRouter } from "./intelligent-routing";
 import { ChatService } from "./chat-service";
 import { AttachmentStore, LIMITS } from "./attachments";
-import { ChatLibrary } from "./chat-library";
+import { ChatLibrary, MAX_FILE_BYTES } from "./chat-library";
 import { fileUrls, windowsFileNames } from "./clipboard-files";
 import { inside, listFiles, projectWorkspace } from "./team/workspace";
 import { ClaudeCodeAdapter } from "./providers/claude-code";
@@ -222,6 +222,12 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
     if (!found) throw new Error("Choose the file again.");
     return found;
   };
+  const opened = (lib: ChatLibrary) => {
+    libraries.clear();
+    const token = crypto.randomUUID();
+    libraries.set(token, lib);
+    return { token, source: lib.source, items: lib.list() };
+  };
   ipcMain.handle("chat:library-open", async (event) => {
     guard(event);
     const window = getWindow();
@@ -230,12 +236,18 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
     const file = result.filePaths[0];
     if (result.canceled || !file) return null;
     const size = fs.statSync(file).size;
-    if (size > 1_000_000_000) throw new Error("The file is too large for Orqestra (over 1 GB).");
-    const lib = ChatLibrary.fromFile(fs.readFileSync(file), path.basename(file));
-    libraries.clear();
-    const token = crypto.randomUUID();
-    libraries.set(token, lib);
-    return { token, source: lib.source, items: lib.list() };
+    if (size > MAX_FILE_BYTES) throw new Error("The file is too large for Orqestra (over 1 GB).");
+    return opened(ChatLibrary.fromFile(fs.readFileSync(file), path.basename(file)));
+  });
+  // The web app has no file picker here: the window reads the file the user chose and sends its bytes. It is
+  // unpacked asynchronously (the browser's DecompressionStream in the web app).
+  ipcMain.handle("chat:library-read", async (event, file: unknown) => {
+    guard(event);
+    const data = (file as { data?: unknown } | null)?.data;
+    if (!(data instanceof Uint8Array)) throw new Error("Choose the file again.");
+    if (data.byteLength > MAX_FILE_BYTES) throw new Error("The file is too large for Orqestra (over 1 GB).");
+    const name = String((file as { name?: unknown }).name ?? "");
+    return opened(await ChatLibrary.fromFileAsync(Buffer.from(data.buffer, data.byteOffset, data.byteLength), name));
   });
   ipcMain.handle("chat:library-search", (event, token: unknown, query: unknown) => {
     guard(event);

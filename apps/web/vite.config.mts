@@ -22,7 +22,7 @@ const modules: Record<string, string> = {
   http: shim("desktop-only"),
   https: shim("desktop-only"),
   net: shim("desktop-only"),
-  zlib: shim("desktop-only"),
+  zlib: shim("zlib"),
   vm: shim("desktop-only"),
   readline: shim("desktop-only"),
 };

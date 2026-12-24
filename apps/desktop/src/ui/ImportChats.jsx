@@ -12,7 +12,7 @@ const SOURCES = [
   { id: 'ChatGPT', name: 'ChatGPT', how: ['Open chatgpt.com → your picture → Settings → Data controls → Export data.', 'ChatGPT emails you a link; download the zip.', 'Choose that zip here. You do not need to unpack it.'] },
 ];
 
-export function ImportChats({ Icon, onClose, onImport, onFile }) {
+export function ImportChats({ Icon, onClose, onImport, onFile, web = false }) {
   const api = window.orqestra?.chat?.library;
   const [source, setSource] = useState(null);
   const [lib, setLib] = useState(null);
@@ -22,6 +22,7 @@ export function ImportChats({ Icon, onClose, onImport, onFile }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const file = useRef(null);
+  const exportFile = useRef(null);
   const token = useRef(null);
   useEffect(() => () => { if (token.current) api?.close(token.current).catch(() => {}); }, []);
   useEffect(() => {
@@ -31,15 +32,25 @@ export function ImportChats({ Icon, onClose, onImport, onFile }) {
     const t = setTimeout(() => { api.search(lib.token, query).then((r) => { if (live) setHits(r); }).catch((e) => { if (live) setError(errorText(e)); }); }, 200);
     return () => { live = false; clearTimeout(t); };
   }, [query, lib]);
+  const opened = (r) => {
+    if (token.current) api.close(token.current).catch(() => {});
+    token.current = r.token;
+    setLib(r); setChosen(new Set()); setQuery(''); setHits(null);
+  };
   const open = async () => {
+    // The web app has no file dialog of its own: the browser's file picker chooses, and the window reads the file.
+    if (web && api.read) { exportFile.current?.click(); return; }
     setBusy(true); setError(null);
     try {
       const r = await api.open();
-      if (!r) return;
-      if (token.current) api.close(token.current).catch(() => {});
-      token.current = r.token;
-      setLib(r); setChosen(new Set()); setQuery(''); setHits(null);
+      if (r) opened(r);
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  };
+  const read = async (f) => {
+    setError(null);
+    if (f.size > 1_000_000_000) { setError('The file is too large for Orqestra (over 1 GB).'); return; }
+    setBusy(true);
+    try { opened(await api.read({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) })); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   };
   const rows = hits || lib?.items || [];
   const toggle = (id) => setChosen((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -56,6 +67,7 @@ export function ImportChats({ Icon, onClose, onImport, onFile }) {
   return <div className="import-chats">
     <div className="dialog-heading"><span className="dialog-icon"><Icon name="upload" size={21}/></span><button className="icon-button" type="button" aria-label="Close import" onClick={onClose}><Icon name="close"/></button></div>
     <h2 id="dialog-title">Import chat</h2>
+    {web && <input ref={exportFile} type="file" hidden accept=".zip,.json,application/zip,application/json" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void read(f); }}/>}
     {!lib && <>
       
       <div className="import-sources" role="radiogroup" aria-label="Where the chats come from">

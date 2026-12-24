@@ -99,6 +99,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     paste: () => ipcRenderer.invoke("chat:paste"),
     library: {
       open: () => ipcRenderer.invoke("chat:library-open"),
+      read: (file: { name: string; data: Uint8Array }) => ipcRenderer.invoke("chat:library-read", { name: String(file?.name ?? ""), data: file?.data instanceof Uint8Array ? file.data : null }),
       search: (token: string, query: string) => ipcRenderer.invoke("chat:library-search", String(token), String(query ?? "")),
       pick: (token: string, ids: number[]) => ipcRenderer.invoke("chat:library-pick", String(token), Array.isArray(ids) ? ids.map(Number) : []),
       close: (token: string) => ipcRenderer.invoke("chat:library-close", String(token)),
