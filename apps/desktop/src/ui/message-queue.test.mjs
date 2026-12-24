@@ -74,10 +74,17 @@ describe('the queue in the window', () => {
   });
 
   it('says how to queue in the message box, as Claude does, and lists the keys in Help', () => {
-    expect(app).toContain("(replying[project.id]?`${shortcutLabel('queue')} to queue`:'Reply…')");
+    // A touch screen has no Ctrl+Enter: the box says what the send button does there.
+    expect(app).toContain("(replying[project.id]?(touchOnly()?'Queue a message…':`${shortcutLabel('queue')} to queue`):'Reply…')");
     expect(shortcutLabel('queue', false)).toBe('Ctrl+Enter');
     expect(shortcutLabel('queue', true)).toBe('⌘Enter');
     expect(HELP_SHORTCUTS.map(([name]) => name)).toContain('queue');
+  });
+
+  it('shows a button that queues the message while a reply runs, so a phone can queue without Ctrl+Enter', () => {
+    // Stop keeps its place at the end; the queue button stands before it while there is text in the box.
+    expect(app).toContain('{replying[project.id]?<>{!inputEmpty&&<button key="queue" className="send-button" type="submit"');
+    expect(app).toContain('aria-label="Queue the message"><Icon name="arrow" size={17}/></button>}<button key="stop"');
   });
 
   it('never lets Stop turn into Send under the pointer, which would send what is in the box', () => {

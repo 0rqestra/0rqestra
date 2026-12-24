@@ -20,6 +20,20 @@ export function isDictateShortcut(e) {
   return Boolean((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && String(e.key || '').toLowerCase() === 'm');
 }
 
+// A touch screen without a mouse: a phone, or a tablet without a trackpad.
+export const TOUCH_ONLY = '(hover: none) and (pointer: coarse)';
+export const touchOnly = () => Boolean(globalThis.matchMedia?.(TOUCH_ONLY).matches);
+
+// Whether a key in a message box sends the message. Enter sends and Shift+Enter starts a new line. On a touch screen
+// without a mouse the keyboard's return key starts a new line, as in ChatGPT and Claude on a phone, and the send button
+// sends; Ctrl or Cmd+Enter still sends from a tablet's keyboard. An Enter that finishes a word in an input method
+// (Japanese, Chinese, Korean) never sends.
+export function sendsOnEnter(e, touch = touchOnly()) {
+  if (e?.key !== 'Enter' || e.shiftKey) return false;
+  if (e.isComposing || e.nativeEvent?.isComposing || e.keyCode === 229) return false;
+  return Boolean(e.ctrlKey || e.metaKey) || !touch;
+}
+
 // queue: while Orqestra replies, Ctrl+Enter (as in Claude) or Enter puts the message in the queue (chats.mjs).
 const KEYS = { search: ['K'], newChat: ['Shift', 'O'], sidebar: ['B'], dictate: ['Shift', 'M'], attach: ['U'], queue: ['Enter'] };
 export function shortcutKeys(name, mac = isMac()) {

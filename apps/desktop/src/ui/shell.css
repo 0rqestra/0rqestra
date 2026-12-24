@@ -263,3 +263,5 @@ html,body,.application>.titlebar,.workspace,.main-area{background:var(--shell-bg
 .account-actions{display:inline-flex;flex-wrap:wrap;gap:8px;margin-left:auto}
 .help-body a{color:var(--orq-accent,var(--shell-accent));text-decoration:underline;text-underline-offset:2px}
 .help-body a:hover{text-decoration-thickness:2px}
+/* Help on a touch screen without a mouse: no keyboard section (the return key starts a new line there, shortcuts.mjs). */
+@media (hover:none) and (pointer:coarse){.help-keys-title,.help-keys{display:none}}

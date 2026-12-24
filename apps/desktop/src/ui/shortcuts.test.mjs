@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { HELP_SHORTCUTS, appShortcut, isDictateShortcut, shortcutKeys, shortcutLabel } from './shortcuts.mjs';
+import { HELP_SHORTCUTS, TOUCH_ONLY, appShortcut, isDictateShortcut, sendsOnEnter, shortcutKeys, shortcutLabel, touchOnly } from './shortcuts.mjs';
 
 const key = (k, mods = {}) => ({ key: k, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...mods });
 
@@ -44,5 +44,55 @@ describe('the platform', () => {
   it('is read once, not every time the app draws a label', () => {
     const src = readFileSync(new URL('./shortcuts.mjs', import.meta.url), 'utf8');
     expect(src).toContain("const isMac = () => (mac ??= typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || ''));");
+  });
+});
+
+describe('Enter in a message box', () => {
+  const enter = (mods = {}) => ({ key: 'Enter', shiftKey: false, ctrlKey: false, metaKey: false, ...mods });
+  // Windows checks the files out with CRLF line endings; the checks below are written with LF.
+  const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+
+  it('sends with a keyboard and a mouse, and Shift+Enter starts a new line', () => {
+    expect(sendsOnEnter(enter(), false)).toBe(true);
+    expect(sendsOnEnter(enter({ ctrlKey: true }), false)).toBe(true);
+    expect(sendsOnEnter(enter({ shiftKey: true }), false)).toBe(false);
+    expect(sendsOnEnter({ key: 'a' }, false)).toBe(false);
+  });
+
+  it("starts a new line with a phone's return key, as in ChatGPT and Claude; Ctrl or Cmd+Enter still sends", () => {
+    expect(sendsOnEnter(enter(), true)).toBe(false);
+    expect(sendsOnEnter(enter({ metaKey: true }), true)).toBe(true);
+    expect(sendsOnEnter(enter({ ctrlKey: true }), true)).toBe(true);
+  });
+
+  it('never sends while an input method is still finishing a word', () => {
+    expect(sendsOnEnter(enter({ isComposing: true }), false)).toBe(false);
+    expect(sendsOnEnter(enter({ nativeEvent: { isComposing: true } }), false)).toBe(false);
+    expect(sendsOnEnter(enter({ keyCode: 229 }), false)).toBe(false);
+  });
+
+  it('asks the window whether it is a touch screen without a mouse', () => {
+    expect(TOUCH_ONLY).toBe('(hover: none) and (pointer: coarse)');
+    const before = globalThis.matchMedia;
+    try {
+      globalThis.matchMedia = (query) => ({ matches: query === TOUCH_ONLY });
+      expect(touchOnly()).toBe(true);
+      expect(sendsOnEnter(enter())).toBe(false);
+      globalThis.matchMedia = () => ({ matches: false });
+      expect(touchOnly()).toBe(false);
+      expect(sendsOnEnter(enter())).toBe(true);
+    } finally {
+      globalThis.matchMedia = before;
+    }
+  });
+
+  it('is the rule in every message box, and Help leaves out the keys on a touch screen', () => {
+    for (const file of ['./App.jsx', './TeamBridge.jsx', './AgentPanel.jsx']) {
+      const src = read(file);
+      expect(src).toContain('sendsOnEnter(e)');
+      expect(src).not.toMatch(/key ?=== ?'Enter' ?&& ?!e\.shiftKey/);
+    }
+    expect(read('./Shell.jsx')).toContain('<h3 className="help-keys-title">Keyboard</h3>');
+    expect(read('./shell.css')).toContain('@media (hover:none) and (pointer:coarse){.help-keys-title,.help-keys{display:none}}');
   });
 });
