@@ -1758,3 +1758,6 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .auto-step-chevron{opacity:.7;transition:transform .15s}
 .auto-step[open] .auto-step-chevron{transform:rotate(90deg)}
 .auto-step-text{margin:6px 0 0 18px;padding:8px 0 8px 14px;border-left:2px solid var(--shell-line);max-height:280px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12.5px;line-height:1.55}
+.new-project-wizard .wizard-platforms{display:flex;flex-wrap:wrap;gap:6px 14px;margin:0;padding:0;border:0}
+.new-project-wizard .wizard-platforms legend{padding:0;margin-bottom:6px}
+.new-project-wizard .wizard-platforms label{display:flex;flex-direction:row;align-items:center;gap:6px}

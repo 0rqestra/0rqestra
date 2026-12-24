@@ -9,6 +9,7 @@ import {prepareForUpdate} from './update-gate.mjs';
 import {PROJECTS_KEY,keepUnreadable,readStored} from './storage-keys.mjs';
 import {deltaBatcher,saveBatcher,workIsLive} from './stream-batch.mjs';
 import {accountSummary} from './settings-ui.mjs';
+import {projectConfig} from './new-project.mjs';
 import {DEMO_REMOVED_KEY,cleanDemoStorage,migrateProject,withAgentKey} from './migrate-demo.mjs';
 import {ProfileMenu,SettingsDialog,HelpDialog,UpdateIntro} from './Shell.jsx';
 import {readTheme,applyTheme} from './theme.mjs';
@@ -760,7 +761,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   // folder, its Git working tree and the GitHub repository stay (see ProjectMenu.jsx).
   // New project wizard (NewProject.jsx): the project is listed as soon as Create starts, so a step that fails never
   // leaves a project nobody can see; storage, team and invites reuse what already exists.
-  function beginNewProject(pid,s){const p={...makeProject(s.name.trim().slice(0,50)),id:pid,...(s.description.trim()?{description:s.description.trim().slice(0,200)}:{})};setProjects(ps=>ps.some(x=>x.id===pid)?ps:[...ps,p]);}
+  function beginNewProject(pid,s){const p={...makeProject(s.name.trim().slice(0,50)),id:pid,...(s.description.trim()?{description:s.description.trim().slice(0,200)}:{}),config:projectConfig(s)};setProjects(ps=>ps.some(x=>x.id===pid)?ps:[...ps,p]);}
   async function newProjectStorage(pid,s){const r=await window.orqestra.teams.createWorkspaceProject({localProjectId:pid,name:s.name.trim(),kind:s.storage==='cloud'?'managed':'remote',endpoint:s.storage==='server'?s.endpoint.trim():undefined});if(r?.view?.status)setTeamsView(r.view);if(r?.sharedProjectId)setProjects(ps=>ps.map(p=>p.id===pid?{...p,sharedProjectId:r.sharedProjectId}:p));}
   function newProjectTeam(pid){setProjects(ps=>ps.map(p=>{if(p.id!==pid)return p;const {graph:next}=starterTeam(p.graph,chatProviders);const at=arrangeTree(next);return {...p,graph:{...next,nodes:next.nodes.map(n=>at[n.id]?{...n,...at[n.id]}:n)}};}));}
   function finishNewProject(pid,r){switchProject(pid);setPage('project');setView('chat');setDialog(r.invite?{kind:'project-share',projectId:pid}:null);setToast(r.outcome||'Your project is ready. Tell the Manager what to build.');setTimeout(()=>document.querySelector('.composer textarea')?.focus(),0);}
