@@ -128,3 +128,38 @@ describe("Electron in the page", () => {
     await expect(electron.ipcRenderer.invoke("folders:choose")).rejects.toThrow(/desktop app/);
   });
 });
+
+describe("zlib in the web app", () => {
+  it("inflates raw deflate data like Node, asynchronously, and stops past maxOutputLength", async () => {
+    const nodeZlib = await import("node:zlib");
+    const { inflateRaw, inflateRawSync } = await import("./zlib");
+    const { Buffer: WebBuffer } = await import("./buffer");
+    const unpack = (data: Uint8Array, options: { maxOutputLength?: number } = {}) => new Promise<Uint8Array>((resolve, reject) => inflateRaw(data, options, (error, result) => (error ? reject(error) : resolve(result!))));
+    const texts = ["", "hello", "Rent is due on the first day. ".repeat(4000), Array.from({ length: 70_000 }, (_, i) => String.fromCharCode(32 + ((i * 7919) % 95))).join("")];
+    for (const text of texts) {
+      for (const level of [0, 1, 9]) {
+        const packed = nodeZlib.deflateRawSync(Buffer.from(text), { level });
+        const out = await unpack(new Uint8Array(packed));
+        expect(out).toBeInstanceOf(WebBuffer);
+        expect(Buffer.from(out).toString()).toBe(text);
+      }
+    }
+    const big = nodeZlib.deflateRawSync(Buffer.from("x".repeat(5000)));
+    await expect(unpack(new Uint8Array(big), { maxOutputLength: 10 })).rejects.toThrow(RangeError);
+    await expect(unpack(new Uint8Array([1, 2, 3, 4, 5]))).rejects.toThrow();
+    // The synchronous calls stay desktop only.
+    expect(() => inflateRawSync()).toThrow(/not available in the web app/);
+  });
+
+  it("reads little-endian numbers like Node's Buffer", async () => {
+    const { Buffer: WebBuffer } = await import("./buffer");
+    const bytes = [0x50, 0x4b, 0x03, 0x04, 0xff, 0xee, 0xdd, 0xcc];
+    const web = WebBuffer.from(bytes).subarray(2);
+    const node = Buffer.from(bytes).subarray(2);
+    expect(web.readUInt16LE(0)).toBe(node.readUInt16LE(0));
+    expect(web.readUInt32LE(2)).toBe(node.readUInt32LE(2));
+    expect(WebBuffer.from(bytes).readUInt32LE(0)).toBe(0x04034b50);
+    expect(() => web.readUInt32LE(4)).toThrow(RangeError);
+  });
+});
+
