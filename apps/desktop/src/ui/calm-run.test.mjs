@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { runEndMessage, runFiles } from './calm-run.mjs';
+import { creditsStopped, runEndMessage, runFiles } from './calm-run.mjs';
+import { readFileSync } from 'node:fs';
 
 const task = (id, status, more = {}) => ({ id, title: `Part ${id}`, role: 'Developer', status, agentId: 'dev', files: [], ...more });
 const run = (status, tasks, more = {}) => ({ id: 'r', status, goal: 'Padel', tasks, files: [], startedAt: 1, ...more });
@@ -33,6 +34,36 @@ describe('runEndMessage', () => {
   it('says when the re-plans or the budget ran out', () => {
     expect(runEndMessage(run('failed', [task('a', 'failed')], { autoReplan: { stopped: 'replans' } })).text).toContain('two more rounds');
     expect(runEndMessage(run('failed', [task('a', 'failed')], { autoReplan: { stopped: 'budget' } })).text).toContain('budget');
+  });
+  it('says in Orqestra AI\u2019s own words when its credits stopped the run, without backup agents or another model', () => {
+    // As the runner leaves a task when the gateway refuses (runner.ts onUsageLimit, orqestra-ai.ts REFUSALS).
+    const refused = (said) => ({ reason: { kind: 'usage_limit', provider: 'conn_orqestraai', agentName: 'Page builder', title: 'Orqestra AI reached its usage limit, and Page builder has no backup agents.', detail: `Page builder: ${said} No backup agents are set for this agent.`, said } });
+    const usedUp = run('failed', [task('a', 'unverified'), task('b', 'failed', refused('Your Orqestra AI for this month is used up. It fills up again next month.'))]);
+    const m = runEndMessage(usedUp);
+    expect(m.text).toBe('Not finished: 1 of 2 parts are done. Written but not verified: “Part a”. Not done: “Part b”. Your Orqestra AI for this month is used up. It fills up again next month. Then ask me to continue; what is finished stays in the project.');
+    expect(m.text).not.toMatch(/backup|another model|The tool/);
+    expect(creditsStopped(usedUp)).toBe(true);
+    // The limit for all free accounts together is used up too: the same way on.
+    expect(creditsStopped(run('failed', [task('a', 'failed', refused('Free Orqestra AI is used up for this month. A paid plan still works.'))]))).toBe(true);
+    // A budget is raised in usage settings or by the project's owner, and a busy minute passes: no Plan and usage.
+    expect(creditsStopped(run('failed', [task('a', 'failed', refused('This project\'s shared AI budget is used up for this month. The team owner can raise it.'))]))).toBe(false);
+    const busy = run('failed', [task('a', 'failed', refused('Too many requests in a minute. Wait a moment and try again.'))]);
+    expect(creditsStopped(busy)).toBe(false);
+    expect(runEndMessage(busy).text).toContain('Not done: “Part a”. Too many requests in a minute. Wait a moment and try again. Then ask me to continue');
+    // Another tool's usage limit keeps the general help.
+    const claude = run('failed', [task('a', 'failed', { reason: { kind: 'usage_limit', provider: 'claude', title: 'The usage limit of your Claude Code plan is reached', detail: 'limit' } })]);
+    expect(runEndMessage(claude).text).toContain('“Part a” (The usage limit of your Claude Code plan is reached). The tool reached its usage limit.');
+    expect(creditsStopped(claude)).toBe(false);
+    // A run saved before the tool's own words were kept apart: the general text, as before.
+    const older = run('failed', [task('a', 'failed', { reason: { ...refused('Your Orqestra AI for this month is used up. It fills up again next month.').reason, said: undefined } })]);
+    expect(runEndMessage(older).text).toContain('(Orqestra AI reached its usage limit, and Page builder has no backup agents)');
+    expect(creditsStopped(older)).toBe(false);
+    expect(creditsStopped(run('done', [task('a', 'done')]))).toBe(false);
+  });
+  it('offers Plan and usage under the run in the customer app only', () => {
+    const card = readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8');
+    expect(card).toContain('{!running && onUsage && creditsStopped(run) && <button type="button" className="shell-button" onClick={onUsage}>Plan and usage</button>}');
+    expect(readFileSync(new URL('./App.jsx', import.meta.url), 'utf8')).toContain("onUsage={flavor.commercial?()=>setPage('accounts'):null} onDetails=");
   });
   it('reports a stop with what was finished', () => {
     expect(runEndMessage(run('stopped', [task('a', 'done'), task('b', 'stopped')])).text).toBe('Stopped. 1 of 2 parts were finished before the stop. Files already written stay in the project folder.');

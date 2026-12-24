@@ -62,7 +62,7 @@ describe("why a task stopped", () => {
     const f = (reason: FailureReason, message: string) => providerReason(new ProviderFailure(`Bea: ${message}`, reason, "codex", "b1", "Bea", "gpt-x"));
     expect(f("not_signed_in", "Codex is not signed in.")).toMatchObject({ kind: "signed_out", provider: "codex", agentId: "b1" });
     expect(f("not_subscription", "No plan")).toMatchObject({ kind: "signed_out" });
-    expect(f("usage_limit", "Limit reached")).toMatchObject({ kind: "usage_limit" });
+    expect(f("usage_limit", "Limit reached")).toMatchObject({ kind: "usage_limit", said: "Limit reached", detail: "Bea: Limit reached" });
     expect(f("provider_error", "The model gpt-x does not exist or you do not have access to it.")).toMatchObject({ kind: "model_unavailable", model: "gpt-x" });
     expect(f("crashed", "Codex stopped")).toMatchObject({ kind: "unknown", detail: "Bea: Codex stopped" });
   });

@@ -40,6 +40,9 @@ export interface TaskReason {
   after?: string[];
   // Usage limit: when it resets (seconds since the epoch), only if the provider reported it.
   resetsAt?: number | null;
+  // Usage limit: the tool's own words, without the agent's name in front or the run's notes about backup agents.
+  // Orqestra AI's refusal (credits used up, a budget, too many requests) already says what the person can do.
+  said?: string;
   // Usage limit: a configured backup agent that can continue from the checkpoint (when 0rqestra asks first).
   suggestions?: {id: string; label: string}[];
   backup?: { id: string; name: string; tool: ToolId };
@@ -69,7 +72,7 @@ export function providerReason(error: ProviderFailure): TaskReason {
     case "not_subscription":
       return { ...base, kind: "signed_out", title: `${tool} is not signed in with a subscription, so nothing was sent for ${error.agentName}.` };
     case "usage_limit":
-      return { ...base, kind: "usage_limit", title: `The usage limit of your ${tool} plan is reached, so ${error.agentName} stopped.`, ...(error.resetsAt ? { resetsAt: error.resetsAt } : {}) };
+      return { ...base, kind: "usage_limit", said: error.message.startsWith(`${error.agentName}: `) ? error.message.slice(error.agentName.length + 2) : error.message, title: `The usage limit of your ${tool} plan is reached, so ${error.agentName} stopped.`, ...(error.resetsAt ? { resetsAt: error.resetsAt } : {}) };
     default:
       if (MODEL_REFUSED.test(error.message) && MODEL_WORDS.test(error.message)) {
         return { ...base, kind: "model_unavailable", title: `${tool} refused ${error.model ? `the model ${error.model}` : "the agent's model"} for ${error.agentName}.` };

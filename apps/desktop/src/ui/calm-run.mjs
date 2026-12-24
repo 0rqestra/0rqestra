@@ -5,6 +5,7 @@
 // finished without review or test is said to be unverified; what is open is named, with the reason the app saw.
 
 import { liveModel, modelLabel } from './reply-facts.mjs';
+import { ORQESTRA_AI } from './flavor-ui.mjs';
 
 const listOf = (items, max = 4) => {
   const names = items.slice(0, max).map((t) => `“${String(t).slice(0, 80)}”`);
@@ -19,6 +20,18 @@ const REASON_HELP = {
   limit: 'The request budget for this work is used up. Ask me to continue to give it a new budget.',
   user_input: 'An agent needs an answer from you (above). Answer it and the work continues.',
 };
+
+// Orqestra AI refused a task's request (orqestra-ai.ts REFUSALS: the credits are used up, a budget, too many requests).
+// Its own words say what happened and what to do. The runner's general sentence about a plan's usage limit and backup
+// agents does not apply: every Orqestra AI agent draws on the same credits, so another model or agent cannot continue.
+const orqestraRefusal = (t) => (t?.reason?.kind === 'usage_limit' && t.reason.provider === ORQESTRA_AI && t.reason.said ? String(t.reason.said).replace(/\s+/g, ' ').trim() : '');
+const openTask = (t) => t.status !== 'done' && t.status !== 'unverified';
+
+// The person's own Orqestra AI credits stopped the run (not a budget or a busy minute): Plan and usage is the way on,
+// as on the card in the chat (quotaNotice in live-chat.mjs).
+export function creditsStopped(run) {
+  return (run?.tasks || []).some((t) => openTask(t) && /\bis used up\b/i.test(orqestraRefusal(t)) && !/budget/i.test(orqestraRefusal(t)));
+}
 
 // An instruction the app sent to the Manager by itself (automatic recovery: another round, or a decision the team
 // needs). The person did not write it, so the chat shows one quiet line for it instead of their own bubble, with the
@@ -75,13 +88,16 @@ export function runEndMessage(run) {
       if (t.status === 'stopped') return 'stopped';
       return t.note || (t.status === 'blocked' ? 'blocked' : 'it failed');
     };
-    lines.push(`Not done: ${open.slice(0, 4).map((t) => `“${String(t.title).slice(0, 80)}” (${String(why(t)).replace(/\s+/g, ' ').slice(0, 160).replace(/\.$/, '')})`).join('; ')}${open.length > 4 ? `; and ${open.length - 4} more` : ''}.`);
+    // A part Orqestra AI refused gets no reason in brackets: the refusal's own words follow as a sentence of their own.
+    lines.push(`Not done: ${open.slice(0, 4).map((t) => (orqestraRefusal(t) ? `“${String(t.title).slice(0, 80)}”` : `“${String(t.title).slice(0, 80)}” (${String(why(t)).replace(/\s+/g, ' ').slice(0, 160).replace(/\.$/, '')})`)).join('; ')}${open.length > 4 ? `; and ${open.length - 4} more` : ''}.`);
   }
   if (testLine) lines.push(testLine);
   const stopped = mark && typeof mark === 'object' ? mark.stopped : null;
   const kind = open.find((t) => t.reason?.kind && REASON_HELP[t.reason.kind])?.reason.kind;
+  const refusal = open.map(orqestraRefusal).find(Boolean);
   if (stopped === 'replans') lines.push('I planned two more rounds without finishing it, so I stopped here. Tell me what to change, or ask me to try again.');
   else if (stopped === 'budget') lines.push(REASON_HELP.limit);
+  else if (refusal) lines.push(`${/[.!?]$/.test(refusal) ? refusal : `${refusal}.`} Then ask me to continue; what is finished stays in the project.`);
   else if (kind) lines.push(REASON_HELP[kind]);
   else if (open.length) lines.push('Ask me to continue, or tell me what to change.');
   return { tone: open.length ? 'failed' : 'unverified', text: lines.join(' ') };
