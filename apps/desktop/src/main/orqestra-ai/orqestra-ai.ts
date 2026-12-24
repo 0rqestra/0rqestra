@@ -802,7 +802,10 @@ export class OrqestraAI {
 export function withOrqestraAI(connections: ConnectionAdapters, ai: OrqestraAI): ConnectionAdapters {
   const adapter = ai.adapter();
   return {
-    billing: (id) => connections.billing?.(id) ?? "api",
+    // Orqestra AI is paid from the person's Orqestra credits (the gateway enforces them), so the "Metered API" switch
+    // for their own API keys does not apply to it. The connection store answers "api" for an id it does not hold, so
+    // without this the customer app refused every chat and plan with "Metered API is off", a switch it does not show.
+    billing: (id) => (id === ORQESTRA_AI_ID ? "orqestra" : connections.billing?.(id) ?? "api"),
     adapter: (id) => (id === ORQESTRA_AI_ID ? adapter : connections.adapter(id)),
     statuses: async () => {
       await ai.refresh();

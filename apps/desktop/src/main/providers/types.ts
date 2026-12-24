@@ -329,7 +329,8 @@ export interface ProviderAdapter {
 // example in a test that only needs two tools. A missing tool answers as "not installed".
 // `connections` serves the connections added under Add AI (main/connections), when the app has them.
 export interface ConnectionAdapters {
-  billing?(id: ConnectionId): "api" | "local";
+  // "orqestra": Orqestra AI, paid from the person's Orqestra credits, never their own metered API key.
+  billing?(id: ConnectionId): "api" | "local" | "orqestra";
   adapter(id: ConnectionId): ProviderAdapter | null;
   statuses(): Promise<ProviderStatus[]>;
 }
