@@ -142,6 +142,9 @@ describe("backup agents after a usage limit", () => {
     expect(r).toMatchObject({ kind: "usage_limit" });
     expect(r.resetsAt).toBeUndefined();
     expect(r.title).toBe("Codex reached its usage limit, and Bea has no backup agents.");
+    // The tool's own words stay apart from the run's notes about backups (the chat shows Orqestra AI's refusal as it is).
+    expect(r.detail).toMatch(/No backup agents are set for this agent\.$/);
+    expect(r.said).not.toMatch(/^Bea: |backup/);
   });
 
   it("asks first when set to ask, then continues with the backup the user chose", async () => {
