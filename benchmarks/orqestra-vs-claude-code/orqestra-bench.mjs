@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import { REPO_DIR, ROUTING_MODES, parsePlanner, plannerProblem, redact, taskPrompt, usageLimitIn } from "./lib/common.mjs";
+import { REPO_DIR, ROUTING_MODES, holdsProject, parsePlanner, plannerProblem, redact, taskPrompt, usageLimitIn } from "./lib/common.mjs";
 
 const require = createRequire(import.meta.url);
 const dist = (p) => path.join(REPO_DIR, "apps", "desktop", "dist", "main", p);
@@ -83,7 +83,7 @@ let tokens = 0;
 // A subscription's usage limit stops the run at once: it is not counted, and run-all does it again after the reset.
 let limit = null;
 const result = await runBench({
-  brief: taskPrompt(fs.readFileSync(path.join(appDir, "SPEC.md"), "utf8")),
+  brief: taskPrompt(fs.readFileSync(path.join(appDir, "SPEC.md"), "utf8"), holdsProject(appDir)),
   workspace: appDir,
   cwd: fs.mkdtempSync(path.join(os.tmpdir(), "orq-bench-cwd-")),
   adapters, statuses, ui,

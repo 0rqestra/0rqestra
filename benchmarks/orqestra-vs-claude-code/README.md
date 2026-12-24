@@ -70,6 +70,13 @@ Needs: Node 24, Claude Code and Codex signed in with subscriptions, Chrome or Ed
 - `task/SPEC.md` — the padel booking app (a small, connected job). `task-library/SPEC.md` — a library with four parts that
   share only a written API contract (API, admin page, overdue reminder job, CSV import): a job where parallel work should
   pay off. `task-hello/SPEC.md` — a tiny spec for testing the harness only.
+- `starter/` and `task-trivial/SPEC.md` — benchmark part 2's first change task: a small shopping-list app (Express 5,
+  TypeScript run by Node, the list in a JSON file) whose counter says "1 items left". Every run starts from a copy of
+  `starter/` with its packages installed (setup, not timed) and SPEC.md. Time to first file is then the time to the
+  first change to the project's code, and the report adds the lines changed in the starter. The hidden tests
+  (`grader/tests/trivial.mjs`) check the change and, with `grader/tests/starter-checks.mjs`, that the rest of the app
+  still works. Checked locally on 24 Dec: the unmodified starter passes 5 of 7 (the change's two fail), a fix that
+  always says "item" 6 of 7, and a correct fix 7 of 7, three runs in a row.
 - `reference/library/` — a reference implementation of the library spec, used only to check the grader (16 of 16, three
   runs in a row; a deliberately broken copy fails the two tests it should). Never given to an arm.
 - `grader/` — hidden acceptance tests: API behaviour, persistence, validation, ten bookings of one slot at once, and a

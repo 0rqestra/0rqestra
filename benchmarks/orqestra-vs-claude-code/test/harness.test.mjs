@@ -2,11 +2,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { countLoc, estimateCost, estimateCostRange, median, parseGraderOutput, parsePlanner, plannerLabel, plannerProblem, plannerSpec, redact, runCapped, spread, taskPrompt, usageLimitIn } from "../lib/common.mjs";
+import { changedLines, countLoc, estimateCost, estimateCostRange, holdsProject, median, parseGraderOutput, parsePlanner, plannerLabel, plannerProblem, plannerSpec, redact, runCapped, spread, taskPrompt, usageLimitIn, watchFirstFile } from "../lib/common.mjs";
 import { aggregate, chartHtml, reportMarkdown, succeeded, summaryLines } from "../report.mjs";
 import { parseClaudeStream, claudeArgs } from "../run-claude-code.mjs";
 import { summarizeOrqestra, toolCost } from "../run-orqestra.mjs";
-import { armOptions, armOrder, armTools, parseArgs } from "../run-all.mjs";
+import { STARTERS, SPECS, armOptions, armOrder, armTools, parseArgs, prepareStarter } from "../run-all.mjs";
 
 const graderLine = (tests) => `npm noise\nGRADER_RESULT ${JSON.stringify({ spec: "hello", started: true, install: { ok: true }, tests, passed: 0, total: tests.length })}\n`;
 
@@ -271,5 +271,73 @@ describe("head orchestrator arms (part 2)", () => {
     const arms = aggregate([{ arm: "P1", ...run, grader: { passed: 1, total: 1 } }]);
     expect(arms.P1).toMatchObject({ name: "0rqestra, planner gpt-6.3-astra high in Codex", plannedBy: ["gpt-6.3-astra high"], costPartial: true });
     expect(summaryLines(arms).join("\n")).toContain("(estimate, some calls not priced)");
+  });
+});
+
+// Benchmark part 2: a change task starts from starter/ instead of an empty folder.
+describe("change tasks (part 2)", () => {
+  const temp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "orq-change-")));
+  const write = (dir, rel, text) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); };
+  const fix = (dir) => {
+    const file = path.join(dir, "public", "app.js");
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("`${left} items left`", '`${left} ${left === 1 ? "item" : "items"} left`'));
+  };
+
+  it("asks for a change only when the folder starts with a project", () => {
+    const dir = temp();
+    write(dir, "SPEC.md", "# Change");
+    expect(holdsProject(dir)).toBe(false);
+    expect(taskPrompt("# Spec", holdsProject(dir))).toBe(taskPrompt("# Spec"));
+    prepareStarter(STARTERS.trivial, dir, false);
+    expect(holdsProject(dir)).toBe(true);
+    expect(taskPrompt("# Spec", true)).toMatch(/^Make the change specified below in the project in this folder\. The same text is in SPEC\.md\.\n[\s\S]*# Spec$/);
+    expect(["package.json", "README.md", "public", "src", "test"].every((f) => fs.existsSync(path.join(dir, f)))).toBe(true);
+    expect(fs.existsSync(path.join(dir, "node_modules"))).toBe(false);
+    expect(parseArgs(["node", "run-all.mjs", "--spec", "trivial"]).spec).toBe("trivial");
+    expect(fs.existsSync(SPECS.trivial) && fs.existsSync(path.join(path.dirname(SPECS.trivial), "..", "grader", "tests", "trivial.mjs"))).toBe(true);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("times the first change to the project's code, not the packages or the tools' own files", () => {
+    const empty = temp();
+    write(empty, "SPEC.md", "# Build");
+    const build = watchFirstFile(empty, ["SPEC.md"], 60_000);
+    write(empty, "package.json", "{}");
+    expect(build.stop()).toEqual(expect.any(Number));
+    const dir = temp();
+    prepareStarter(STARTERS.trivial, dir, false);
+    write(dir, "SPEC.md", "# Change");
+    const idle = watchFirstFile(dir, ["SPEC.md"], 60_000);
+    write(dir, "node_modules/x/index.js", "x");
+    write(dir, "package-lock.json", "{}");
+    write(dir, ".claude/settings.json", "{}");
+    write(dir, "data/list.json", "{}");
+    expect(idle.stop()).toBeNull();
+    const change = watchFirstFile(dir, ["SPEC.md"], 60_000);
+    fix(dir);
+    expect(change.stop()).toEqual(expect.any(Number));
+    fs.rmSync(empty, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("counts the lines a change task changed, the same with Windows line endings", () => {
+    const dir = temp();
+    prepareStarter(STARTERS.trivial, dir, false);
+    expect(changedLines(STARTERS.trivial, dir)).toEqual({ filesAdded: 0, filesChanged: 0, filesRemoved: 0, added: 0, removed: 0 });
+    fix(dir);
+    write(dir, "test/count.test.ts", "import { test } from \"node:test\";\n\ntest(\"counts\", () => {});\n");
+    write(dir, ".claude/notes.md", "tool notes");
+    const readme = path.join(dir, "README.md");
+    fs.writeFileSync(readme, fs.readFileSync(readme, "utf8").replace(/\r?\n/g, "\r\n"));
+    expect(changedLines(STARTERS.trivial, dir)).toEqual({ filesAdded: 1, filesChanged: 1, filesRemoved: 0, added: 3, removed: 1 });
+    const server = fs.readFileSync(path.join(dir, "src", "server.ts"), "utf8").split("\n").filter((l) => l.trim()).length;
+    fs.rmSync(path.join(dir, "src", "server.ts"));
+    expect(changedLines(STARTERS.trivial, dir)).toMatchObject({ filesRemoved: 1, removed: 1 + server });
+    // The report shows the count when the runs have one, and says where the runs started.
+    const runs = [1, 2].map((n) => ({ arm: "A", n, wallMs: 60_000, grader: { passed: 7, total: 7 }, checks: { diff: { filesAdded: 0, filesChanged: 1, filesRemoved: 0, added: n, removed: 1 } } }));
+    const md = reportMarkdown({ spec: "trivial", runs: 2, date: "2026-12-24T00:00:00Z", machine: { platform: "x", cpu: "y", cores: 1, memoryGb: 1 }, node: "v24", model: "claude-opus-5-5", bTools: ["claude"], caps: { timeMin: 45, tokens: 1, costUsd: 1 }, starter: true }, aggregate(runs), runs);
+    expect(md).toContain("| Lines changed in the starter (added + removed) | 3 (2–3) |");
+    expect(md).toContain("every run started from `starter/`");
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });

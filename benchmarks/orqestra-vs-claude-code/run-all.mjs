@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Runs the benchmark: each arm N times in alternating order, each run in a fresh temp folder with only SPEC.md, then
-// the hidden grader and the project's own checks, and finally the report.
+// Runs the benchmark: each arm N times in alternating order, each run in a fresh temp folder with only SPEC.md (a change
+// task: the starter project and SPEC.md), then the hidden grader and the project's own checks, and finally the report.
 //
 //   node benchmarks/orqestra-vs-claude-code/run-all.mjs --spec padel --runs 3
 //   options: --arms A,B,C  --time-cap-min 45  --token-cap 10000000 (uncached input + output)  --cost-cap-usd 40  --b-tools claude,codex
@@ -14,13 +14,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { BENCH_DIR, REPO_DIR, ROUTING_MODES, copyDir, countLoc, parseGraderOutput, parsePlanner, redact, setupInfo, subscriptionEnv, subscriptionProblems } from "./lib/common.mjs";
+import { BENCH_DIR, REPO_DIR, ROUTING_MODES, changedLines, copyDir, countLoc, parseGraderOutput, parsePlanner, redact, setupInfo, subscriptionEnv, subscriptionProblems } from "./lib/common.mjs";
 import { runClaudeCode } from "./run-claude-code.mjs";
 import { runOrqestra } from "./run-orqestra.mjs";
 import { writeCombined, writeReport } from "./report.mjs";
 import { findBrowser } from "./grader/cdp.mjs";
 
-export const SPECS = { padel: path.join(BENCH_DIR, "task", "SPEC.md"), hello: path.join(BENCH_DIR, "task-hello", "SPEC.md"), library: path.join(BENCH_DIR, "task-library", "SPEC.md") };
+export const SPECS = { padel: path.join(BENCH_DIR, "task", "SPEC.md"), hello: path.join(BENCH_DIR, "task-hello", "SPEC.md"), library: path.join(BENCH_DIR, "task-library", "SPEC.md"), trivial: path.join(BENCH_DIR, "task-trivial", "SPEC.md") };
+// Change tasks (benchmark part 2) start from a project instead of an empty folder.
+export const STARTERS = { trivial: path.join(BENCH_DIR, "starter") };
 
 // Round r runs the arms rotated by r, so no arm always goes first (warm caches, rate-limit windows).
 export function armOrder(arms, round) {
@@ -78,6 +80,15 @@ function run(cmd, args, opts) {
   return { ok: r.status === 0, code: r.status, ms: Date.now() - t0, stdout: r.stdout ?? "", stderr: r.stderr ?? "", tail: redact(String((r.stdout ?? "") + (r.stderr ?? "")).slice(-1500)) };
 }
 
+// A change task's folder: the starter with its packages installed, as a person's own project would be. Setup, not
+// timed: the arm starts after it. The package versions are exact in starter/package.json.
+export function prepareStarter(starter, appDir, install = true) {
+  copyDir(starter, appDir, new Set(["node_modules", "data", "package-lock.json"]));
+  if (!install) return;
+  const r = run("npm", ["install", "--no-audit", "--no-fund"], { cwd: appDir, timeout: 10 * 60_000 });
+  if (!r.ok) throw new Error(`Installing the starter's packages failed:\n${r.tail}`);
+}
+
 // The project's own checks, after the grader (which ran npm install when the arm did not).
 export function projectChecks(appDir) {
   let scripts = {};
@@ -106,6 +117,8 @@ async function oneRun(cfg, arm, n, specText) {
   const appDir = path.join(root, "app");
   const logDir = path.join(root, "logs");
   fs.mkdirSync(appDir);
+  const starter = STARTERS[cfg.spec];
+  if (starter) prepareStarter(starter, appDir);
   fs.writeFileSync(path.join(appDir, "SPEC.md"), specText);
   const startedAt = new Date().toISOString();
   console.log(`[${startedAt}] ${arm}-${n}: starting in ${root}`);
@@ -132,7 +145,7 @@ async function oneRun(cfg, arm, n, specText) {
   copyDir(path.join(BENCH_DIR, "grader"), graderDir);
   const g = run(process.execPath, [path.join(graderDir, "grade.mjs"), "--app", appDir, "--spec", cfg.spec], { cwd: root, timeout: 20 * 60_000, shell: false });
   const grader = parseGraderOutput(g.stdout);
-  const checks = projectChecks(appDir);
+  const checks = { ...projectChecks(appDir), ...(starter ? { diff: changedLines(starter, appDir) } : {}) };
   const result = { arm, n, spec: cfg.spec, startedAt, ...armResult, grader, checks };
   const dest = path.join(cfg.out, `${arm}-${n}`);
   fs.rmSync(dest, { recursive: true, force: true });
@@ -178,7 +191,7 @@ export async function runAll(cfg) {
     if (session.orqestraCommit !== setup.orqestraCommit) console.log(`Note: the 0rqestra commit changed since the first session (${setup.orqestraCommit?.slice(0, 12)} -> ${session.orqestraCommit?.slice(0, 12)}); the report says so.`);
     setup.sessions = [...(setup.sessions ?? []), session];
   } else {
-    setup = { ...session, spec: cfg.spec, runs: cfg.runs, arms: cfg.arms, caps: { timeMin: cfg.timeCapMs / 60_000, tokens: cfg.tokenCap, costUsd: cfg.costCapUsd }, model: cfg.model, bTools: cfg.bTools, localChecks: cfg.localChecks, planners: cfg.planners ?? [], appRouting: cfg.appRouting ?? "balanced", sessions: [session] };
+    setup = { ...session, spec: cfg.spec, runs: cfg.runs, arms: cfg.arms, caps: { timeMin: cfg.timeCapMs / 60_000, tokens: cfg.tokenCap, costUsd: cfg.costCapUsd }, model: cfg.model, bTools: cfg.bTools, localChecks: cfg.localChecks, planners: cfg.planners ?? [], appRouting: cfg.appRouting ?? "balanced", starter: Boolean(STARTERS[cfg.spec]), sessions: [session] };
   }
   fs.writeFileSync(setupFile, JSON.stringify(setup, null, 2));
   const specText = fs.readFileSync(SPECS[cfg.spec], "utf8");
