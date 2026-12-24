@@ -14,7 +14,7 @@ export { modelTier };
 
 const shared = new IntelligentRouter();
 
-function taskSignals(task: RoutingTaskShape, kind: CallKind, retryLevel = 0): RoutingTask {
+function taskSignals(task: RoutingTaskShape, retryLevel = 0): RoutingTask {
   return {
     surface: "team",
     text: [task.title, task.goal, ...(task.deliverables ?? []), ...(task.handoff?.acceptance ?? []), task.handoff?.verify].filter(Boolean).join("\n"),
@@ -22,7 +22,10 @@ function taskSignals(task: RoutingTaskShape, kind: CallKind, retryLevel = 0): Ro
     ...(task.deliverables ? { deliverables: task.deliverables.length } : {}),
     ...(task.dependsOn ? { dependencies: task.dependsOn.length } : {}),
     acceptanceChecks: task.handoff?.acceptance?.length ?? 0,
-    review: kind === "review",
+    // A review is routed by the difficulty of the work it checks, never a step above it (Philip: cheap, fast models for
+    // simple changes and verification; heavy models for architecture and hard bugs). Hard work (security, data, a
+    // panel, a retry after a failed attempt) still raises the score of its review as it does the work's.
+    review: false,
     discovery: Boolean(task.discovery),
     panel: Boolean(task.panel),
     requiredAbilities: task.requires ?? [],
@@ -35,7 +38,7 @@ const HARD_ROLES = new Set(["Builder", "Debugger", "Architect", "Security Review
 export const isHardTask = (task: RoutingTaskShape): boolean => HARD_ROLES.has(task.role) || Boolean(task.discovery) || Boolean(task.panel);
 
 export function routingNeed(mode: RoutingMode, task: RoutingTaskShape, kind: CallKind, retryLevel = 0): Need {
-  if (mode === "automatic") return shared.assess(taskSignals(task, kind, retryLevel)).need;
+  if (mode === "automatic") return shared.assess(taskSignals(task, retryLevel)).need;
   const hard = isHardTask(task);
   if (mode === "performance") return "strong";
   if (mode === "economy") return kind === "review" ? "light" : hard ? "standard" : "light";

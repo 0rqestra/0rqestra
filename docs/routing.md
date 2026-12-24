@@ -8,7 +8,9 @@ The aim is **the cheapest choice expected to be good enough**. The dearest model
 
 1. **The task is assessed** (`assessTask`): its kind (chat, writing, research, analysis, code, test, security, data,
    design) and a score. Analysis, multi-step reasoning, several deliverables, review, attached images or PDFs, and
-   earlier failed attempts each raise the score. Small edits lower it. Swedish and English words both count. The score
+   earlier failed attempts each raise the score. Small edits lower it. Swedish and English words both count.
+   A team's review is the exception: it is routed by the difficulty of the work it checks, never a step above it, so
+   a simple change gets a fast, cheap reviewer and hard work (security, data, a panel, a retry) a strong one. The score
    gives the **quality needed**, on a 1–5 scale: 2.5 for a quick question, 0.8 more per point, at most 4.6.
    Building a product counts as substantial code work: a website, web app, app or game ("bygg en hemsida", "en riktigt
    bra webbsida", "massa coola animationer"). A high quality bar ("i klass med Stripe", "world-class", "snygg") raises the
