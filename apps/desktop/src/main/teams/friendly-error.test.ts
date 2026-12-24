@@ -39,6 +39,13 @@ describe("signing in when the server fails", () => {
     expect(await signInError(answering(429, JSON.stringify({ code: 429, error_code: "over_request_rate_limit", msg: "Request rate limit reached" })))).toBe("Many people are signing in right now. Wait a minute and try again.");
   });
 
+  it("never names the Teams server in the words a person reads when signing in or signing up", () => {
+    for (const code of ["signup_disabled", "email_provider_disabled", "not_signed_in", "weak_password"]) {
+      expect(friendlyError(new SupabaseError("raw", 400, code))).not.toMatch(/Teams|Supabase/);
+    }
+    expect(friendlyError(new SupabaseError("Password is known to be weak", 422, "weak_password"))).toBe("That password is too easy to guess. Use a longer one with letters, digits and symbols.");
+  });
+
   it("still names a refusal it does not know, so it can be reported", () => {
     expect(friendlyError(new SupabaseError("Invalid input", 422, "validation_failed"))).toBe("The Teams server refused: Invalid input");
   });
