@@ -132,3 +132,22 @@ export function checklist({ project, graph, providers, access, runChanges = {} }
   const next = steps.find((s) => s.status !== 'done' && !(s.optional && canRun)) || null;
   return { steps, next: next?.id ?? null, complete: steps.every((s) => s.status === 'done' || (s.optional && s.status === 'warn' && task.status === 'done')) };
 }
+
+// ---- The start mode ------------------------------------------------------------------------------
+// Someone who has never sent a message sees three ideas above the message box in an empty chat. Each one puts
+// a whole request in the box, to send as it is or to change first; nothing is sent by the click. Every idea
+// builds a page that runs in the browser, so the first result can be seen in the preview. Once a message has been
+// sent in any chat, a blank chat stays blank (Philip, 2026-12-07: "A blank chat opens without a wizard or
+// suggested prompts").
+export const START_IDEAS = [
+  { id: 'game', icon: 'grid', label: 'Snake game', text: 'Build a snake game that runs in the browser: arrow keys to steer, a score, and a button to play again.' },
+  { id: 'site', icon: 'globe', label: 'Café website', text: 'Build a one-page website for a small café: a welcome with its name, the menu with prices, opening hours, and how to find it.' },
+  { id: 'tool', icon: 'gauge', label: 'Budget tracker', text: 'Build a budget tracker on one page: add income and expenses, see the balance, and keep everything after a reload.' },
+];
+
+// True until the person has sent a message in any chat of any project: the chat open now (`messages`) and the
+// chats put away (`chats[].messages`). Read from what is stored, never from which buttons were clicked.
+export function isNewUser(projects) {
+  const sent = (messages) => Array.isArray(messages) && messages.some((m) => m?.kind === 'user');
+  return (Array.isArray(projects) ? projects : []).every((p) => !sent(p?.messages) && !(Array.isArray(p?.chats) ? p.chats : []).some((c) => sent(c?.messages)));
+}
