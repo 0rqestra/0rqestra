@@ -16,7 +16,7 @@ import { formatIndexHits, indexableWorkspaceFiles, RESOURCE_INDEX, ResourceIndex
 import type { VirtualResources } from "../workspace/virtual-resources";
 import type { ComputerGate } from "../access/access-service";
 import { adapterOf, isConnectionId, type AdapterSet, type ChatEvent, type ProviderAdapter, type ProviderId, type ToolId, type Usage } from "../providers/types";
-import { ancestors, CODE_FILE, DB_FILE, fileOwner, safeRelativePath, type Plan, type PlanTask } from "./plan";
+import { ancestors, CODE_FILE, DB_FILE, fileOwner, safeRelativePath, TASK_EFFORTS, type Plan, type PlanTask } from "./plan";
 import { blamedFiles, countResults, findSuites, runTests, type TestDocker, type TestResult, type TestSuite } from "./test-check";
 import { deliveryProblems, joinPrompt, parseFiles, parseReview, reviewPromptParts, workerPromptParts, type AgentRef, type LoadedSkill, type PromptParts } from "./prompts";
 import { loadSkill, skillsFor, skillStore, type SkillSummary } from "../capabilities/registry";
@@ -63,6 +63,14 @@ export function taskLevel(asked: string | undefined, offered: string[] | undefin
     if (gap < bestGap || (gap === bestGap && at > LEVEL_ORDER.indexOf(best!))) { best = level; bestGap = gap; }
   }
   return best;
+}
+
+// A retry of a task the Manager gave a level runs one level higher for each earlier attempt: the plan's level was not
+// enough. It stops at xhigh; max is left to escalation and to the person. A switch after a usage limit is not a retry.
+export function raisedLevel(level: string, steps: number): string {
+  const order: readonly string[] = TASK_EFFORTS;
+  const at = order.indexOf(level);
+  return at < 0 || steps <= 0 ? level : order[Math.min(order.length - 1, at + steps)]!;
 }
 
 export interface TeamAgent extends AgentRef {
@@ -976,7 +984,7 @@ The user answered: ${q.answer}`);
     }
     // The Manager's level for the task, unless a level is set on the agent: the nearest one the model that runs offers.
     if (meta.effort && !agent.effort) {
-      const level = taskLevel(meta.effort, this.o.toolModels?.[agent.tool]?.find((m) => m.id === model)?.efforts);
+      const level = taskLevel(raisedLevel(meta.effort, meta.attempt - 1), this.o.toolModels?.[agent.tool]?.find((m) => m.id === model)?.efforts);
       if (level) effort = level;
     }
     if (this.o.playbook && planTask && !planTask.open && (meta.kind === "worker" || meta.kind === "review")) {
