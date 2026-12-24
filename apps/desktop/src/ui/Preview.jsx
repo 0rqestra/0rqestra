@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { pickedLabel, previewUrl, problemLine, progressPercent, progressText, readPicked } from './live-chat.mjs';
+import { madeByLine, pickedLabel, previewUrl, problemLine, progressPercent, progressText, readPicked } from './live-chat.mjs';
 import { Markdown, MarkdownImages } from './Markdown.jsx';
 import { OpenAs } from './OpenAs.jsx';
 import { askConfirm } from './Confirm.jsx';
@@ -368,7 +368,7 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
     {isApp && live && showLog && kind !== 'api' && <pre className="app-log app-log-running" aria-label="App log">{(product.app.status.log || []).slice(-60).join('\n') || 'No output yet.'}</pre>}
     {picked && <EditBar key={picked.path + picked.text} picked={picked} busy={busy} onCancel={() => setPicked(null)} onSend={(request) => { onEdit?.(picked, request); setPicked(null); }} />}
     <ProblemsBar problems={product.problems || []} building={product.building} onFix={onFix} onDismiss={onClearProblems} />
-    <div className="tree-footer"><span><span className="status-dot" />{product.agents.length ? `Built by ${product.agents.map(nameOf).join(', ')}` : 'Files in the project folder'}</span><span>{!isApp ? 'Runs isolated · no internet · no keys' : kind === 'desktop' ? 'Runs on this computer · with your permissions' : inContainer(kind) ? 'Locked container · no keys · your files untouched' : 'Not run by Orqestra'}</span></div>
+    <div className="tree-footer"><span><span className="status-dot" />{madeByLine(product, nameOf) || 'Files in the project folder'}</span><span>{!isApp ? 'Runs isolated · no internet · no keys' : kind === 'desktop' ? 'Runs on this computer · with your permissions' : inContainer(kind) ? 'Locked container · no keys · your files untouched' : 'Not run by Orqestra'}</span></div>
   </section>;
 }
 
@@ -392,6 +392,6 @@ function DocumentPreview({ product, doc, nameOf, Icon, onClose, onOpenFolder, on
         : <div className="preview-empty"><Icon name="edit" size={22} /><strong>{product.building ? 'The team is writing this.' : 'Nothing written yet.'}</strong></div>}
     </div>
     {saved && <div className="doc-saved" role="status">{saved}</div>}
-    <div className="tree-footer"><span><span className="status-dot" />{product.agents?.length ? `Written by ${product.agents.map(nameOf).join(', ')}` : product.entry}</span><span>{original ? product.entry : 'Open in Word, PDF or Google Docs'}</span></div>
+    <div className="tree-footer"><span><span className="status-dot" />{madeByLine(product, nameOf, 'Written') || product.entry}</span><span>{original ? product.entry : 'Open in Word, PDF or Google Docs'}</span></div>
   </section>;
 }

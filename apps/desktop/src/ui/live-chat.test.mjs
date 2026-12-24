@@ -308,7 +308,7 @@ describe('the Planner and re-planning', () => {
   });
 });
 
-import { placeProducts, previewUrl, productLinks } from './live-chat.mjs';
+import { madeByLine, placeProducts, previewUrl, productLinks } from './live-chat.mjs';
 
 describe('products in the tree', () => {
   const graph = { nodes: [{ id: 'm', x: 300, y: 0 }, { id: 'b', x: 100, y: 230 }, { id: 'r', x: 500, y: 230 }, { id: 'p', x: 300, y: 230 }] };
@@ -322,12 +322,35 @@ describe('products in the tree', () => {
       run('running', [{ deliverables: ['web/new.css'], plannedAgentId: 'p', status: 'working' }]),
       { kind: 'user', text: 'hi' },
     ];
-    expect(productLinks(web, messages, graph)).toEqual({ agents: ['b', 'r', 'p'], building: true });
-    expect(productLinks(root, messages, graph)).toEqual({ agents: [], building: false });
+    expect(productLinks(web, messages, graph)).toEqual({ agents: ['b', 'r', 'p'], building: true, builders: ['b', 'p'], reviewers: ['r'], gone: [] });
+    expect(productLinks(root, messages, graph)).toEqual({ agents: [], building: false, builders: [], reviewers: [], gone: [] });
   });
 
   it('ignores agents that are no longer in the tree and finished runs', () => {
-    expect(productLinks(web, [run('running', [{ deliverables: ['web/app.js'], agentId: 'gone', status: 'done' }])], graph)).toEqual({ agents: [], building: false });
+    expect(productLinks(web, [run('running', [{ deliverables: ['web/app.js'], agentId: 'gone', status: 'done' }])], graph)).toEqual({ agents: [], building: false, builders: [], reviewers: [], gone: [] });
+  });
+
+  it('says who built a product and who only checked it', () => {
+    const names = { b: 'Page builder', r: 'Fresh eyes', p: 'Stylist' };
+    const nameOf = (id) => names[id];
+    const messages = [
+      run('done', [
+        { deliverables: ['web/index.html'], agentId: 'b', review: { reviewerId: 'r' }, status: 'done' },
+        // A part that failed before it wrote anything built nothing.
+        { deliverables: ['web/extra.js'], agentId: 'p', status: 'failed' },
+        // Taken out of the tree by a later plan: keeps the name the plan gave it.
+        { deliverables: ['web/app.js'], plannedAgentId: 'old', plannedAgentName: 'Script writer', status: 'done' },
+      ]),
+    ];
+    const links = productLinks(web, messages, graph);
+    expect(links).toMatchObject({ builders: ['b'], reviewers: ['r'], gone: ['Script writer'] });
+    expect(madeByLine({ ...web, ...links }, nameOf)).toBe('Built by Page builder, Script writer · checked by Fresh eyes');
+    // Someone who checked one part and built another is named once, as a builder.
+    const both = productLinks(web, [run('done', [{ deliverables: ['web/index.html'], agentId: 'b', review: { reviewerId: 'r' }, status: 'done' }, { deliverables: ['web/app.js'], agentId: 'r', files: [{ path: 'web/app.js' }], status: 'blocked' }])], graph);
+    expect(madeByLine({ ...web, ...both }, nameOf)).toBe('Built by Page builder, Fresh eyes');
+    expect(madeByLine({ ...web, ...productLinks(web, [], graph) }, nameOf)).toBe(null);
+    // An older product without builders names all its agents, as before.
+    expect(madeByLine({ ...web, agents: ['b', 'r'] }, nameOf, 'Written')).toBe('Written by Page builder, Fresh eyes');
   });
 
   it('places a product under its agents, and never on top of another node', () => {
@@ -479,7 +502,7 @@ describe('products named in the plan', () => {
     const messages = [team('running', [{ id: 'log', name: 'Workout log', folder: 'web' }], [{ deliverables: ['web/index.html'], product: 'log', plannedAgentId: 'b', status: 'working' }])];
     const [p] = mergeProducts([], messages);
     expect(p).toMatchObject({ id: 'web', folder: 'web', entry: 'web/index.html', name: 'Workout log', files: [], planned: true, plannedIds: ['log'] });
-    expect(productLinks(p, messages, graph)).toEqual({ agents: ['b'], building: true });
+    expect(productLinks(p, messages, graph)).toEqual({ agents: ['b'], building: true, builders: ['b'], reviewers: [], gone: [] });
   });
 
   it('gives a found product the name from the plan, and keeps its id', () => {
