@@ -106,7 +106,7 @@ export function AccountForms({ api, view, onView, initialStep = 'sign_in', onBac
         <h2>Create your Orqestra account</h2>
         <p className="account-lead">{customer ? 'We email you a code to confirm your address.' : 'We email you a code to confirm your address. Your account is separate from Claude Code and Codex.'}</p>
         <Field label="Email" error={errs.email}><input autoFocus type="email" autoComplete="email" value={email} onChange={(e) => edit(setEmail, e.target.value)} placeholder="you@example.com" maxLength={254} aria-invalid={Boolean(errs.email)} required/></Field>
-        <Field label="Username" error={errs.username}><input autoComplete="username" value={username} onChange={(e) => edit(setUsername, e.target.value)} placeholder="e.g. alex_k" maxLength={25} spellCheck={false} aria-invalid={Boolean(errs.username)} required/></Field>
+        <Field label="Username" error={errs.username}><input autoComplete="username" value={username} onChange={(e) => edit(setUsername, e.target.value)} placeholder="e.g. alex_k" maxLength={25} spellCheck={false} autoCapitalize="none" autoCorrect="off" aria-invalid={Boolean(errs.username)} required/></Field>
         {!errs.username && <p className="account-hint">Friends find you by this exact name. 3 to 24 lower-case letters, digits or _. Your email stays private.</p>}
         <Field label="Password" error={errs.password}><input type="password" autoComplete="new-password" value={password} onChange={(e) => edit(setPassword, e.target.value)} maxLength={200} aria-invalid={Boolean(errs.password)} required/></Field>
         {!errs.password && <p className="account-hint">At least {MIN_PASSWORD} characters.</p>}
@@ -205,7 +205,7 @@ export function UsernameForm({ api, view, onView, onSignOut }) {
     <form className="account-form" onSubmit={submit}>
       <h2>Choose your username</h2>
       <p className="account-lead">Signed in as <strong>{view?.email}</strong>. Friends find you by your username; your email address stays private.</p>
-      <label className="account-field">Username<input autoFocus autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. alex_k" maxLength={25} spellCheck={false} required/></label>
+      <label className="account-field">Username<input autoFocus autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="e.g. alex_k" maxLength={25} spellCheck={false} autoCapitalize="none" autoCorrect="off" required/></label>
       <p className="account-hint">3 to 24 lower-case letters, digits or _.</p>
       {error && <p className="account-error" role="alert">{error}</p>}
       <div className="account-actions">
