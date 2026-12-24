@@ -340,7 +340,7 @@ function App() {
   useEffect(()=>{const on=()=>setOnline(true),off=()=>setOnline(false);window.addEventListener('online',on);window.addEventListener('offline',off);return()=>{window.removeEventListener('online',on);window.removeEventListener('offline',off);};},[]);
   const liveConnection=teamsView?.status==='signed_in'?teamsView.friendsPresence?.connection:null;
   useEffect(()=>{if(liveConnection==='reconnecting'||liveConnection==='unavailable'){setLiveSince(t=>t??Date.now());const id=setTimeout(()=>setNoticeNow(Date.now()),21000);return()=>clearTimeout(id);}setLiveSince(null);return undefined;},[liveConnection]);
-  const connection=connectionNotice({online,view:teamsView,liveSince,now:Math.max(noticeNow,Date.now())});
+  const connection=connectionNotice({online,view:teamsView,liveSince,now:Math.max(noticeNow,Date.now()),web:Boolean(appInfo?.web)});
   // An invite link (…/app/#join=<code>): the code is kept for this tab, the address is cleaned, and once signed in the person is asked to join.
   const [joinCode,setJoinCode]=useState(()=>{const storage=sessionStore();const c=takeJoinFromAddress(window,storage);return c===undefined?pendingJoin(storage):c;});
   const joinAsked=useRef(null);

@@ -84,3 +84,10 @@ describe('a touch screen without a mouse', () => {
     expect(search).toContain('placeholder={placeholder} aria-label="Search chats, projects and actions"');
   });
 });
+
+describe('the connection notice on a phone', () => {
+  it('takes its own line above the page instead of covering the chat, and the web app gets its own words', () => {
+    expect(read('./livechat.css')).toContain('@media (max-width:640px){.connection-notice{position:relative;top:auto;left:auto;transform:none;max-width:none;flex:none;margin:8px 12px 0;box-shadow:none}}');
+    expect(app).toContain('connectionNotice({online,view:teamsView,liveSince,now:Math.max(noticeNow,Date.now()),web:Boolean(appInfo?.web)})');
+  });
+});
