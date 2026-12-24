@@ -70,6 +70,8 @@ main:has(.page:target) .chat-view{display:none}
 .steps p,.grid p{color:var(--muted)}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
 .grid article{padding:24px;border:1px solid var(--line);border-radius:16px;background:var(--card)}
+/* A small drawing on each feature, in the accent on a soft tint of it. */
+.f-icon{display:grid;place-items:center;width:40px;height:40px;margin-bottom:14px;border-radius:12px;color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
 .page.split:target{display:grid;grid-template-columns:1.3fr 1fr;gap:32px;align-items:center}
 .split h2{margin-bottom:16px}
 .split p{color:var(--muted)}
@@ -114,6 +116,126 @@ main:has(.page:target) .chat-view{display:none}
 .limit-actions{display:grid;gap:10px;margin-top:22px}
 .limit-close{border:0;background:transparent;color:var(--muted);font:inherit;font-size:14px;padding:6px;cursor:pointer}
 .limit-close:hover{color:var(--text)}
+
+/* The tree (How it works): an example of a team at work, drawn with HTML and CSS only. Without motion, or where the
+   person asks for less of it, it shows the finished state. The story runs in a 16 second loop (percent of the loop):
+   the message at 3, Orqestra plans from 7 to 26, the team appears at 26 and works until the reviewer passes the page
+   at 84, and everything fades out at 96 and starts again. */
+@property --td-pct{syntax:"<integer>";inherits:true;initial-value:100}
+.team-demo{margin:0 0 36px;padding:28px 24px 18px;border:1px solid var(--line);border-radius:20px;background:var(--card)}
+.td-stage{container-type:inline-size;display:flex;flex-direction:column;align-items:center;--td-line:color-mix(in srgb,var(--muted) 45%,transparent);--td-shadow:0 1px 2px #0000000d,0 4px 14px #0000000a}
+.td-node{position:relative;display:flex;align-items:center;gap:10px;padding:10px 14px;border:1px solid var(--line);border-radius:14px;background:var(--bg);box-shadow:var(--td-shadow);text-align:left;min-width:0}
+.td-text{display:grid;min-width:0;line-height:1.35}
+.td-text b{font-weight:600;font-size:14.5px}
+.td-status{font-size:13px;color:var(--muted);white-space:nowrap}
+.td-agent .td-status{white-space:normal}
+.td-swap{display:grid}
+.td-swap>span{grid-area:1/1;opacity:0}
+.td-swap>.o4,.td-swap>.f{opacity:1}
+.td-icon{flex:none;display:grid;place-items:center;width:32px;height:32px;border-radius:10px;background:color-mix(in srgb,var(--accent) 13%,transparent);color:var(--accent)}
+.td-icon-you{border-radius:50%;background:var(--text);color:var(--bg)}
+.td-logo{flex:none;border-radius:9px}
+/* The message sits beside You, so the line to Orqestra starts at You. */
+.td-top{position:relative;display:flex;flex-direction:column;align-items:center;gap:8px}
+.td-bubble{position:absolute;left:calc(100% + 12px);top:50%;translate:0 -50%;width:max-content;max-width:calc(50cqi - 110px);padding:8px 14px;border:1px solid var(--line);border-radius:16px 16px 16px 4px;background:var(--bg);font-size:14px;line-height:1.4}
+.td-link{display:block;width:0;height:20px;border-left:1.5px solid var(--td-line)}
+.td-team{list-style:none;margin:0;padding:22px 0 0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;width:100%;max-width:880px;position:relative}
+.td-team::before{content:"";position:absolute;top:0;left:50%;height:11px;border-left:1.5px solid var(--td-line)}
+.td-agent::before{content:"";position:absolute;top:-12px;left:50%;height:11px;border-left:1.5px solid var(--td-line)}
+.td-agent::after{content:"";position:absolute;top:-12px;left:-7px;right:-7px;border-top:1.5px solid var(--td-line)}
+.td-agent:first-child::after{left:50%}
+.td-agent:last-child::after{right:50%}
+.td-product{flex-direction:column;align-items:stretch;gap:8px;width:min(100%,420px);--td-pct:100}
+.td-product-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.td-pct{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums;counter-reset:td-pct var(--td-pct)}
+.td-pct::after{content:counter(td-pct) "% done"}
+.td-bar{display:block;height:6px;border-radius:999px;background:var(--hover);overflow:hidden}
+.td-bar i{display:block;height:100%;background:var(--accent);transform-origin:left;transform:scaleX(calc(var(--td-pct) / 100))}
+.td-page{display:grid;gap:6px;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.td-page-hero{display:grid;gap:2px;padding:12px 14px;border-radius:8px;background:linear-gradient(135deg,#f7dcbc,#e8b585);color:#3d2512}
+.td-page-hero strong{font-size:15px;letter-spacing:-.01em}
+.td-page-hero span{font-size:11.5px;opacity:.8}
+.td-page-menu{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.td-page-menu span{padding:8px 4px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:11.5px;text-align:center}
+.team-demo figcaption{margin-top:16px;text-align:center;font-size:13px;color:var(--muted)}
+.td-swap .a::before,.td-swap .o3::before{content:"";display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;background:var(--accent);vertical-align:1px}
+@media (prefers-reduced-motion:no-preference){
+  .td-stage{animation:td-stage 16s infinite}
+  .td-bubble{animation:td-bubble 16s infinite}
+  .td-link-1{transform-origin:top;animation:td-link-1 16s infinite}
+  .td-logo{animation:td-think 16s infinite}
+  .td-team::before,.td-agent::before,.td-agent::after{animation:td-fan 16s infinite}
+  .td-link-2{transform-origin:top;animation:td-link-2 16s infinite}
+  .td-product{animation:td-product 16s infinite,td-pct 16s linear infinite}
+  .td-page{animation:td-page 16s infinite}
+  .td-swap .a::before,.td-swap .o3::before{animation:td-dot 1.2s ease-in-out infinite}
+  .td-orq{animation:td-orq-on 16s infinite}
+  .a1{animation:td-a1-in 16s infinite,td-a1-on 16s infinite}
+  .a2{animation:td-a2-in 16s infinite,td-a2-on 16s infinite}
+  .a3{animation:td-a3-in 16s infinite,td-a3-on 16s infinite}
+  .a4{animation:td-a4-in 16s infinite,td-a4-on 16s infinite}
+  .td-orq .o1{animation:td-o1 16s infinite}
+  .td-orq .o2{animation:td-o2 16s infinite}
+  .td-orq .o3{animation:td-o3 16s infinite}
+  .td-orq .o4{animation:td-o4 16s infinite}
+  .a1 .a{animation:td-a1a 16s infinite}
+  .a1 .f{animation:td-a1f 16s infinite}
+  .a2 .w{animation:td-a2w 16s infinite}
+  .a2 .a{animation:td-a2a 16s infinite}
+  .a2 .f{animation:td-a2f 16s infinite}
+  .a3 .w{animation:td-a3w 16s infinite}
+  .a3 .a{animation:td-a3a 16s infinite}
+  .a3 .f{animation:td-a3f 16s infinite}
+  .a4 .w{animation:td-a4w 16s infinite}
+  .a4 .a{animation:td-a4a 16s infinite}
+  .a4 .f{animation:td-a4f 16s infinite}
+}
+@keyframes td-stage{0%{opacity:0}2%{opacity:1}96%{opacity:1}100%{opacity:0}}
+@keyframes td-bubble{0%,3%{opacity:0;transform:translateY(4px)}5%,100%{opacity:1;transform:none}}
+@keyframes td-link-1{0%,5%{transform:scaleY(0)}7%,100%{transform:scaleY(1)}}
+@keyframes td-think{0%,7%{transform:none}9%{transform:scale(1.1)}11%{transform:none}13%{transform:scale(1.1)}15%{transform:none}17%{transform:scale(1.1)}19%{transform:none}21%{transform:scale(1.1)}23%{transform:none}25%{transform:scale(1.1)}26%,100%{transform:none}}
+@keyframes td-fan{0%,24%{opacity:0}27%,100%{opacity:1}}
+@keyframes td-link-2{0%,38%{transform:scaleY(0)}40%,100%{transform:scaleY(1)}}
+@keyframes td-product{0%,39%{opacity:0;transform:translateY(6px)}42%,100%{opacity:1;transform:none}}
+@keyframes td-pct{0%,40%{--td-pct:0}41%{--td-pct:25}64%{--td-pct:50}70%{--td-pct:75}84%,100%{--td-pct:100}}
+@keyframes td-page{0%,40%{opacity:0}43%,84%{opacity:.35}88%,100%{opacity:1}}
+@keyframes td-dot{0%,100%{opacity:.35}50%{opacity:1}}
+@keyframes td-orq-on{0%,7%{border-color:var(--line);box-shadow:var(--td-shadow)}7.6%,83.4%{border-color:color-mix(in srgb,var(--accent) 60%,var(--line));box-shadow:var(--td-shadow),0 0 0 3px color-mix(in srgb,var(--accent) 14%,transparent)}84%,100%{border-color:var(--line);box-shadow:var(--td-shadow)}}
+@keyframes td-a1-on{0%,26%{border-color:var(--line);box-shadow:var(--td-shadow)}26.6%,39.4%{border-color:color-mix(in srgb,var(--accent) 60%,var(--line));box-shadow:var(--td-shadow),0 0 0 3px color-mix(in srgb,var(--accent) 14%,transparent)}40%,100%{border-color:var(--line);box-shadow:var(--td-shadow)}}
+@keyframes td-a2-on{0%,40%{border-color:var(--line);box-shadow:var(--td-shadow)}40.6%,63.4%{border-color:color-mix(in srgb,var(--accent) 60%,var(--line));box-shadow:var(--td-shadow),0 0 0 3px color-mix(in srgb,var(--accent) 14%,transparent)}64%,100%{border-color:var(--line);box-shadow:var(--td-shadow)}}
+@keyframes td-a3-on{0%,40%{border-color:var(--line);box-shadow:var(--td-shadow)}40.6%,69.4%{border-color:color-mix(in srgb,var(--accent) 60%,var(--line));box-shadow:var(--td-shadow),0 0 0 3px color-mix(in srgb,var(--accent) 14%,transparent)}70%,100%{border-color:var(--line);box-shadow:var(--td-shadow)}}
+@keyframes td-a4-on{0%,70%{border-color:var(--line);box-shadow:var(--td-shadow)}70.6%,83.4%{border-color:color-mix(in srgb,var(--accent) 60%,var(--line));box-shadow:var(--td-shadow),0 0 0 3px color-mix(in srgb,var(--accent) 14%,transparent)}84%,100%{border-color:var(--line);box-shadow:var(--td-shadow)}}
+@keyframes td-a1-in{0%,26%{opacity:0;transform:translateY(6px)}29%,100%{opacity:1;transform:none}}
+@keyframes td-a2-in{0%,27%{opacity:0;transform:translateY(6px)}30%,100%{opacity:1;transform:none}}
+@keyframes td-a3-in{0%,28%{opacity:0;transform:translateY(6px)}31%,100%{opacity:1;transform:none}}
+@keyframes td-a4-in{0%,29%{opacity:0;transform:translateY(6px)}32%,100%{opacity:1;transform:none}}
+@keyframes td-o1{0%{opacity:1}6.4%{opacity:1}7%,100%{opacity:0}}
+@keyframes td-o2{0%,7%{opacity:0}7.6%{opacity:1}25.4%{opacity:1}26%,100%{opacity:0}}
+@keyframes td-o3{0%,26%{opacity:0}26.6%{opacity:1}83.4%{opacity:1}84%,100%{opacity:0}}
+@keyframes td-o4{0%,84%{opacity:0}84.6%{opacity:1}100%{opacity:1}}
+@keyframes td-a1a{0%{opacity:1}39.4%{opacity:1}40%,100%{opacity:0}}
+@keyframes td-a1f{0%,40%{opacity:0}40.6%{opacity:1}100%{opacity:1}}
+@keyframes td-a2w{0%{opacity:1}39.4%{opacity:1}40%,100%{opacity:0}}
+@keyframes td-a2a{0%,40%{opacity:0}40.6%{opacity:1}63.4%{opacity:1}64%,100%{opacity:0}}
+@keyframes td-a2f{0%,64%{opacity:0}64.6%{opacity:1}100%{opacity:1}}
+@keyframes td-a3w{0%{opacity:1}39.4%{opacity:1}40%,100%{opacity:0}}
+@keyframes td-a3a{0%,40%{opacity:0}40.6%{opacity:1}69.4%{opacity:1}70%,100%{opacity:0}}
+@keyframes td-a3f{0%,70%{opacity:0}70.6%{opacity:1}100%{opacity:1}}
+@keyframes td-a4w{0%{opacity:1}69.4%{opacity:1}70%,100%{opacity:0}}
+@keyframes td-a4a{0%,70%{opacity:0}70.6%{opacity:1}83.4%{opacity:1}84%,100%{opacity:0}}
+@keyframes td-a4f{0%,84%{opacity:0}84.6%{opacity:1}100%{opacity:1}}
+/* Narrow (the tree's own width, not the window's): the message under You, and the team in two rows without the
+   joining lines. */
+@container (max-width:640px){
+  .td-bubble{position:static;translate:none;width:auto;max-width:none;border-radius:16px}
+  .td-team{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .td-team::before{height:22px}
+  .td-agent::before,.td-agent::after{display:none}
+  .td-node{padding:9px 10px;gap:8px}
+  .td-icon{width:28px;height:28px}
+  .td-status{white-space:normal}
+}
+@media (max-width:760px){.team-demo{padding:20px 12px 14px}}
 
 @media (max-width:760px){
   .shell{grid-template-columns:1fr}
