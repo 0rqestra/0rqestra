@@ -167,7 +167,7 @@ function NotificationSettings({ web = false }) {
 
 // Settings → Permissions: what was allowed for good, so it can be taken back. Web search ("Always allow" on the card in
 // the chat) holds per project; a revoked project is asked again next time. Commands and Chrome are asked per request.
-function PermissionSettings({ projects = [] }) {
+function PermissionSettings({ projects = [], webApp = false }) {
   const api = window.orqestra?.chat;
   const [web, setWeb] = useState(null);
   const [error, setError] = useState('');
@@ -185,7 +185,8 @@ function PermissionSettings({ projects = [] }) {
       {!api?.standingAccess && <small>Permissions are available in the installed app.</small>}
       {web && web.length === 0 && <small className="permission-state">No project always allows it, so Orqestra asks each time.</small>}</span></div>
     {web && web.map(id => <div className="settings-row permission-project" key={id}><span><strong>{nameOf(id)}</strong><small>Web search always allowed</small></span><button type="button" className="shell-button" onClick={() => revoke(id)}>Turn off</button></div>)}
-    <div className="settings-row"><span><strong>Commands and Chrome</strong><small>Asked for each request, and never kept after the app closes.</small></span></div>
+    {/* The web app runs no commands and drives no Chrome, so it has nothing to say about them. */}
+    {!webApp && <div className="settings-row"><span><strong>Commands and Chrome</strong><small>Asked for each request, and never kept after the app closes.</small></span></div>}
     {error && <p className="settings-note" role="alert">{error}</p>}
   </>;
 }
@@ -308,7 +309,7 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
             </>}
             {tab === 'account' && <AccountSettings profile={profile}/>}
             {tab === 'ai' && <AIModelSettings commercial={customer} statuses={statuses} aiSettings={aiSettings} onAISettings={onAISettings} onAccounts={() => { onClose(); onAccounts?.(); }}/>}
-            {tab === 'permissions' && <PermissionSettings projects={projects}/>}
+            {tab === 'permissions' && <PermissionSettings projects={projects} webApp={isWebApp(appInfo)}/>}
             {tab === 'billing' && <><h3>Usage</h3>{usage}<h4>Budgets and alerts</h4><p className="settings-note">{`Monthly budgets, project budgets and what each AI has used are on the ${accountsPageName(customer)} page. Orqestra stops a run when a budget is reached.`}</p><div className="settings-actions"><button type="button" className="shell-button primary" onClick={() => { onClose(); onAccounts?.(); }}>Open budgets and usage</button></div></>}
             {tab === 'notifications' && <NotificationSettings web={isWebApp(appInfo)}/>}
             {tab === 'docker' && <DockerSettings/>}

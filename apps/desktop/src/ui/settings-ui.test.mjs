@@ -106,3 +106,12 @@ describe('About in the web app', () => {
     expect(shell).toContain('{!isWebApp(appInfo) && <div className="settings-row"><span><strong>Releases</strong>');
   });
 });
+
+describe('Permissions in the web app', () => {
+  // The web app runs no commands and drives no Chrome (web-main.ts: no sandbox), so the row about them is left out.
+  const shell = readFileSync(new URL('./Shell.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  it('shows only web search', () => {
+    expect(shell).toContain('{!webApp && <div className="settings-row"><span><strong>Commands and Chrome</strong>');
+    expect(shell).toContain("<PermissionSettings projects={projects} webApp={isWebApp(appInfo)}/>");
+  });
+});

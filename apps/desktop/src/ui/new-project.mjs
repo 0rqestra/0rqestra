@@ -62,8 +62,9 @@ export function githubProblem(github) {
   return null;
 }
 
-// In the web app there is no folder and no GitHub CLI: the repository step offers only what works there.
-export const WEB_REPO_NOTE = 'You can add a GitHub repository later from the desktop app: the project’s ⋯ menu → Connect GitHub.';
+// In the web app there is no folder and no GitHub CLI: the repository step offers only what works there. It named the
+// desktop app, which only testers have for now, so a customer was sent to an app they cannot get.
+export const WEB_REPO_NOTE = 'GitHub repositories cannot be connected in the web app yet.';
 
 // Step 3's choices. checkout: the chosen folder's git state ({ git, repo }) or null.
 export function repoChoices({ github = null, storage = 'local', folder = null, web = false } = {}) {
