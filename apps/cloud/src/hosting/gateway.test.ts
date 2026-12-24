@@ -59,8 +59,17 @@ describe("the Hosting Gateway", () => {
     s.on("error", () => {});
   });
 
+  let woken = 0;
+  let canWake = true;
+  const used: string[] = [];
   const gateway = new HostingGateway({
     routes: () => routes,
+    onUse: (p) => used.push(p),
+    wake: async (p) => {
+      woken++;
+      if (canWake) routes.set(HOST, { project: p, kind: "container", upstream: { host: "127.0.0.1", port: appPort } });
+      return canWake;
+    },
     ownerOf: (p) => (p === "padel" || p === "site" ? OWNER : null),
     keyFor: (owner, project) => (owner === OWNER && (project === "padel-id" || project === "site-id") ? project.slice(0, -3) : null),
     secret: SECRET,
@@ -140,6 +149,30 @@ describe("the Hosting Gateway", () => {
     expect(r.status).toBe(403);
     expect(hits).toBe(0);
     expect(events.map((e) => e.type)).toEqual(["denied"]);
+  });
+
+  it("starts a paused project for someone who is let in, and for nobody else", async () => {
+    woken = 0;
+    canWake = true;
+    routes.set(HOST, { project: "padel", kind: "asleep" });
+    expect((await request(HOST, "/")).status).toBe(403);
+    expect((await enter(HOST, OTHER)).status).toBe(403);
+    expect(woken).toBe(0);
+    const cookie = cookieOf(await enter(HOST, OWNER));
+    canWake = false;
+    expect(await request(HOST, "/", { cookie })).toMatchObject({ status: 503, body: "The project is paused and could not be started right now.\n" });
+    canWake = true;
+    expect(await request(HOST, "/", { cookie })).toMatchObject({ status: 200, body: "hello from the project" });
+    expect(woken).toBe(2);
+  });
+
+  it("counts an open live connection as use, so it is not paused under the players", async () => {
+    routes.set(HOST, { project: "padel", kind: "container", upstream: { host: "127.0.0.1", port: wsPort } });
+    const open = await connect(HOST, cookieOf(await enter(HOST, OWNER)));
+    used.length = 0;
+    await gateway.sweep();
+    expect(used).toEqual(["padel"]);
+    open.socket!.destroy();
   });
 
   it("hands a tester only the published files, by no address and no spelling anything else, and nothing once removed", async () => {

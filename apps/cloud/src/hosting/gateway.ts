@@ -58,6 +58,8 @@ export interface GatewayOptions {
   onEvent?: (e: GatewayEvent) => void;
   // Called for every request that is let through, with the project (the controller uses it to see that a project is in use).
   onUse?: (project: string) => void;
+  // Starts a project that was paused for being idle. Asked only for someone who was let in.
+  wake?: (project: string) => Promise<boolean>;
 }
 
 const USER = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -151,6 +153,8 @@ export class HostingGateway {
     for (const [socket, info] of [...this.sockets]) {
       const route = this.o.routes().get(info.host);
       const d = route ? await this.decide(info.host, route, info.who, true) : null;
+      // An open live connection is someone using the project: it must not be paused under them.
+      if (route && d?.allow) this.o.onUse?.(route.project);
       if (!d || !d.allow) {
         socket.destroy();
         this.sockets.delete(socket);
@@ -265,7 +269,18 @@ export class HostingGateway {
       return null;
     }
     this.o.onUse?.(route.project);
-    return { host, route, who, d };
+    // Paused for being idle: started now, for someone who is let in, and the request waits for it.
+    let now = route;
+    if (route.kind === "asleep") {
+      const woke = await this.o.wake?.(route.project).catch(() => false);
+      const next = woke ? this.o.routes().get(host) : undefined;
+      if (!next || next.kind === "asleep") {
+        refuse(503, "The project is paused and could not be started right now.");
+        return null;
+      }
+      now = next;
+    }
+    return { host, route: now, who, d };
   }
 
   // /__orq/enter and /__orq/link: turns a grant or a link into a cookie, then on to the page.
@@ -324,7 +339,7 @@ export class HostingGateway {
       const ok = await this.admit(req, refuse);
       if (!ok) return;
       if (ok.route.kind === "files") return this.serveFile(req, res, ok.route.root, url.pathname);
-      this.forward(req, res, ok.route.upstream, host, `${url.pathname}${url.search}`);
+      if (ok.route.kind === "container") this.forward(req, res, ok.route.upstream, host, `${url.pathname}${url.search}`);
     } catch {
       if (!res.headersSent) refuse(500, "Something went wrong.");
       else res.destroy();
@@ -402,7 +417,7 @@ export class HostingGateway {
       if (perHost >= (this.o.maxSockets ?? 100)) return refuse(503, "Too many live connections to this project.");
       // Only a WebSocket is an upgrade the gateway passes on.
       if (String(req.headers.upgrade ?? "").toLowerCase() !== "websocket") return refuse(400, "Only a WebSocket connection is supported.");
-      const target = ok.route.upstream;
+      const target = (ok.route as Extract<Route, { kind: "container" }>).upstream;
       const url = new URL(req.url ?? "/", "http://gateway");
       const upstream = net.connect({ host: target.host, port: target.port, noDelay: true });
       upstream.setTimeout(30_000);

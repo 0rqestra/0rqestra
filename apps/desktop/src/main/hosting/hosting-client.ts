@@ -34,6 +34,7 @@ const LINK = /^https:\/\/[a-z0-9.-]{3,200}\/__orq\/link\?k=[A-Za-z0-9_-]{20,128}
 export interface HostingView {
   project: string;
   state: string;
+  asleep?: boolean;
   version: number | null;
   versions: number[];
   lastError: string | null;
@@ -150,6 +151,8 @@ export class Hosting {
       lastError: text(s.lastError, 300) || null,
       // eslint-disable-next-line no-control-regex
       log: (Array.isArray(s.log) ? s.log : []).slice(-100).map((l) => text(l, 400).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "")),
+      // Paused for being idle: opening it starts it.
+      ...(s.asleep === true ? { asleep: true } : {}),
       url: !this.o.show && typeof row?.url === "string" && ADDRESS.test(row.url) ? row.url : null,
       inApp: Boolean(this.o.show),
       access: a === "private" || a === "shared" || a === "public" ? a : null,

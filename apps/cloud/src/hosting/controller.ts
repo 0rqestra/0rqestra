@@ -48,6 +48,8 @@ export interface HostStatus {
   lastError: string | null;
   versions: number[];
   buildLog: string[];
+  // Stopped for being idle: it starts again by itself when someone opens it (wake).
+  asleep?: boolean;
   // Which attempt the build log is of, and whether that build worked (null: no build has been made).
   build?: { attempt: number; ok: boolean } | null;
 }
@@ -77,6 +79,8 @@ interface Entry {
   crashLog: string[];
   // The last time anyone opened the project (touch), or when it was started.
   lastUsed: number;
+  // Stopped for being idle, not by anyone: a visit starts it again.
+  asleep?: boolean;
 }
 
 export interface HostingOptions {
@@ -108,7 +112,7 @@ export interface HostingOptions {
   keepVersions?: number;
   // When and how often a project that stops on its own is started again (restart-policy.ts).
   restart?: RestartPolicy;
-  // Stop a project nobody has opened for this long (ms). Off when not set. It starts again with start().
+  // Stop a project nobody has used for this long (ms). Off when not set. The next visit starts it again (wake).
   idleStopMs?: number;
   onEvent?: (e: HostEvent) => void;
 }
@@ -150,6 +154,8 @@ export class HostingController {
     return lines.map((l) => this.redact(project, l));
   }
   private readonly busy = new Set<string>();
+  // Wakes under way: every visitor who comes meanwhile waits for the same one.
+  private readonly waking = new Map<string, Promise<boolean>>();
   // Projects being removed for good: nothing new starts for them, and what is under way stops at its next step.
   private readonly leaving = new Set<string>();
   private readonly user: string;
@@ -162,7 +168,7 @@ export class HostingController {
 
   status(project: string): HostStatus {
     const e = this.entries.get(project);
-    return { project, state: e?.state ?? "not_deployed", current: e?.current ?? null, lastError: e?.lastError == null ? null : this.redact(project, e.lastError), versions: (e?.versions ?? []).map((v) => v.version), buildLog: this.redactAll(project, e?.buildLog ?? []), build: e?.lastBuild ?? null };
+    return { project, state: e?.state ?? "not_deployed", current: e?.current ?? null, lastError: e?.lastError == null ? null : this.redact(project, e.lastError), versions: (e?.versions ?? []).map((v) => v.version), buildLog: this.redactAll(project, e?.buildLog ?? []), build: e?.lastBuild ?? null, ...(e?.asleep ? { asleep: true } : {}) };
   }
 
   async deploy(project: string, source: string, plan: HostingPlan, asked?: Partial<HostLimits>): Promise<HostStatus> {
@@ -215,9 +221,29 @@ export class HostingController {
     await this.retire(project, e.current);
     if (e.current) e.lastGood = e.current.version;
     e.current = null;
+    e.asleep = false;
     e.state = "stopped";
     this.emit(project, "stopped", e.lastGood, "Stopped.");
     return this.status(project);
+  }
+
+  // A visit to a project that was paused for being idle: start it. True when it runs. Anything else (stopped by a person, never deployed,
+  // no room on the machine) is left as it is.
+  wake(project: string): Promise<boolean> {
+    let under = this.waking.get(project);
+    if (!under) {
+      const e = this.entries.get(project);
+      if (!e?.asleep || this.busy.has(project) || this.leaving.has(project)) return Promise.resolve(e?.state === "running");
+      under = this.start(project)
+        .then((s) => s.state === "running")
+        .catch((error: unknown) => {
+          if (error instanceof HostingError) return false;
+          throw error;
+        })
+        .finally(() => this.waking.delete(project));
+      this.waking.set(project, under);
+    }
+    return under;
   }
 
   // Starts the last version that ran, after a stop.
@@ -237,6 +263,8 @@ export class HostingController {
       e.current = r.live;
       e.lastError = null;
       e.state = "running";
+      e.asleep = false;
+      e.lastUsed = this.now();
       this.emit(project, "started", v!.version, "Started.");
       return this.status(project);
     } finally {
@@ -305,7 +333,7 @@ export class HostingController {
 
   // What must survive a restart of the worker: which versions exist, which one runs, and where. The files are on disk already.
   snapshot(): unknown {
-    return { v: 1, entries: [...this.entries].map(([project, e]) => ({ project, versions: e.versions, current: e.current, lastGood: e.lastGood, lastError: e.lastError, next: e.next })) };
+    return { v: 1, entries: [...this.entries].map(([project, e]) => ({ project, versions: e.versions, current: e.current, lastGood: e.lastGood, lastError: e.lastError, next: e.next, ...(e.asleep ? { asleep: true } : {}) })) };
   }
 
   // Takes a snapshot back after a restart. Anything that does not look exactly like what snapshot() writes, or whose files are
@@ -336,7 +364,7 @@ export class HostingController {
         live = published.ok ? { ...live, root: published.root } : null;
       }
       const next = Math.max(Number.isInteger(i.next) ? (i.next as number) : 1, ...versions.map((v) => v.version + 1));
-      this.entries.set(i.project, { state: live ? "running" : versions.length ? "stopped" : "not_deployed", versions, current: live, lastGood: live?.version ?? (Number.isInteger(i.lastGood) ? (i.lastGood as number) : null), lastError: null, buildLog: [], next, crashes: [], restartAt: null, crashLog: [], lastUsed: this.now() });
+      this.entries.set(i.project, { state: live ? "running" : versions.length ? "stopped" : "not_deployed", versions, current: live, lastGood: live?.version ?? (Number.isInteger(i.lastGood) ? (i.lastGood as number) : null), lastError: null, buildLog: [], next, crashes: [], restartAt: null, crashLog: [], lastUsed: this.now(), asleep: !live && i.asleep === true });
       n++;
     }
     return n;
@@ -386,7 +414,7 @@ export class HostingController {
       if (!c || c.kind !== "container" || e.state !== "running") continue;
       if (this.o.idleStopMs && this.now() - e.lastUsed > this.o.idleStopMs) {
         await this.stop(project);
-        e.lastError = `Stopped after ${Math.round(this.o.idleStopMs / 60_000)} minutes without visitors. Start it again when you need it.`;
+        e.asleep = true;
         continue;
       }
       const name = containerName(project, c.version);
@@ -534,6 +562,8 @@ export class HostingController {
       e.buildLog = log;
       e.lastBuild = { attempt: version, ok: true };
       e.state = "running";
+      e.asleep = false;
+      e.lastUsed = this.now();
       await this.retire(project, was);
       this.prune(e);
       this.emit(project, "deploy_ok", version, `Version ${version} is running.`);

@@ -349,10 +349,11 @@ export class HostingService {
 
   // What the app may see of a project: its state, version, last error and log. Never an address inside the machine.
   private view(s: HostStatus): { status: Record<string, unknown>; url: string | null } {
-    const live = s.current && (s.state === "running" || s.state === "updating");
+    // A paused project is told as running: it can be opened, and opening it starts it.
+    const live = s.asleep || (s.current && (s.state === "running" || s.state === "updating"));
     return {
       status: {
-        state: s.state, version: s.current?.version ?? null, versions: s.versions, lastError: s.lastError, log: s.buildLog.slice(-100), kind: s.current?.kind ?? null,
+        state: s.asleep ? "running" : s.state, ...(s.asleep ? { asleep: true } : {}), version: s.current?.version ?? null, versions: s.versions, lastError: s.lastError, log: s.buildLog.slice(-100), kind: s.current?.kind ?? null,
         // The workspace version the running version was built from (null: it was not built from a shared workspace, or this is not known).
         workspaceVersion: s.current ? this.built.get(s.project)?.get(s.current.version) ?? null : null,
       },

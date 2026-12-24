@@ -174,6 +174,22 @@ describe.skipIf(!enabled)("the Hosting Controller against real Docker", () => {
     }
   }, 120_000);
 
+  it("pauses a project nobody uses and starts it again on the next visit, in a real container", async () => {
+    let clock = Date.now();
+    const napper = new HostingController({ docker: dockerCli(), root: path.join(tmp, "nap"), worker: WORKER, healthAttempts: 30, healthEveryMs: 500, idleStopMs: 60_000, now: () => clock });
+    const { dir, plan } = planOf("secrets");
+    expect((await napper.deploy("nap_1", dir, plan)).state).toBe("running");
+    clock += 61_000;
+    await napper.tick();
+    expect(napper.status("nap_1")).toMatchObject({ state: "stopped", asleep: true, current: null });
+    const began = Date.now();
+    expect(await napper.wake("nap_1")).toBe(true);
+    console.log(`woke in ${Date.now() - began} ms`);
+    const live = napper.status("nap_1").current!;
+    expect((await get(live.address!, live.port, "/")).status).toBeLessThan(500);
+    await napper.purge("nap_1");
+  }, 120_000);
+
   it("never serves what a build linked to outside its own folder", async () => {
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), "orq-outside-"));
     fs.writeFileSync(path.join(outside, "index.html"), "THE-WORKER-ONLY-FILE");
