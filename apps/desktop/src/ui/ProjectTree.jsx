@@ -3,11 +3,12 @@
 // make. project-tree.mjs builds and places it all from real records; this file only draws it.
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AILogo } from './AddAI.jsx';
+import { isCustomerApp } from './flavor-ui.mjs';
 import { Pic } from './Avatars.jsx';
 import { useNow } from './Activity.jsx';
 import { elapsed, previewUrl } from './live-chat.mjs';
 import { useLiveWork } from './LiveWork.jsx';
-import { actionsFor, between, FAMILIES, heldThinking, lightsPending, modelList, MOVE_MS, projectTree, relayout, sameData, sameForTree, treeLayout, treeLights, WORLD } from './project-tree.mjs';
+import { actionsFor, between, CUSTOMER_FAMILIES, FAMILIES, heldThinking, lightsPending, modelList, MOVE_MS, projectTree, relayout, sameData, sameForTree, treeLayout, treeLights, WORLD } from './project-tree.mjs';
 
 const LEAVE_MS = 650;
 
@@ -49,7 +50,7 @@ function Compose({ action, onSend }) {
 }
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 2.2;
-const VENDOR = Object.fromEntries(FAMILIES.map((f) => [f.id, f.vendor]));
+const VENDOR = Object.fromEntries([...FAMILIES, ...CUSTOMER_FAMILIES].map((f) => [f.id, f.vendor]));
 
 // The Add AI catalogue, read once (the same list as AI & Billing): which families could be connected there.
 let catalogOnce = null;
@@ -246,7 +247,7 @@ function useHeldThinking(tree) {
   return useMemo(() => (orq === tree.orq ? tree : { ...tree, orq }), [tree, orq]);
 }
 
-export function ProjectTree({ tools, messages, graph, lead, people, products, liveProjectId = null, selfId = null, Mark, onOpenProduct, onOpenLink = null, collab = null, host = null }) {
+export function ProjectTree({ tools, messages, graph, lead, people, products, liveProjectId = null, selfId = null, Mark, onOpenProduct, onOpenLink = null, collab = null, host = null, customer = false }) {
   const catalog = useCatalog();
   // Teammates' agents from Live Sync (only in a shared project with a Live Event Server; otherwise none).
   const { work: liveWork, connection } = useLiveWork(liveProjectId);
@@ -259,7 +260,7 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
   const keptTools = useKept(tools, sameData);
   const keptPeople = useKept(people, sameData);
   const keptProducts = useKept(products, sameData);
-  const built = useMemo(() => projectTree({ tools: keptTools, catalog, messages: shown, graph, lead, people: keptPeople, products: keptProducts, partners }), [keptTools, catalog, shown, graph, lead, keptPeople, keptProducts, partners]);
+  const built = useMemo(() => projectTree({ tools: keptTools, catalog, messages: shown, graph, lead, people: keptPeople, products: keptProducts, partners, customer: customer || isCustomerApp(keptTools) }), [keptTools, catalog, shown, graph, lead, keptPeople, keptProducts, partners, customer]);
   const tree = useHeldThinking(built);
   // Compact families when the panel is narrow; decided by the panel's width only, never by the work shown.
   const [compact, setCompact] = useState(false);

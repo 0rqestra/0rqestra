@@ -7,7 +7,7 @@ import { DockerCard, useDocker } from './DockerSetup.jsx';
 import { AILogo } from './AddAI.jsx';
 import { isCustomerApp } from './flavor-ui.mjs';
 import { modelChoices, TEAM_SIZES, toggleAI, toggleModel } from './ai-settings.mjs';
-import { FAMILIES, familyOf } from './project-tree.mjs';
+import { familiesFor, familyFor } from './project-tree.mjs';
 import { modelLabel } from './reply-facts.mjs';
 import { MOTIONS, MOTION_LABEL, MOTION_HELP } from './work-pulse.mjs';
 import { isWebApp, platformLabel, settingsTabs, shownTab, storageNote } from './settings-ui.mjs';
@@ -183,11 +183,14 @@ function AIModelSettings({ statuses, aiSettings, onAISettings, onAccounts }) {
     api?.billing?.(false).then((a) => { if (live && Array.isArray(a?.listed)) setListed(a.listed); }).catch(() => {});
     return () => { live = false; };
   }, [api]);
-  const rows = useMemo(() => modelChoices(statuses, listed, aiSettings, familyOf), [statuses, listed, aiSettings]);
+  // The customer app groups by its own families (project-tree.mjs), Orqestra Dev by its twelve.
+  const customer = isCustomerApp(statuses);
+  const families = familiesFor(customer);
+  const rows = useMemo(() => modelChoices(statuses, listed, aiSettings, (id, provider) => familyFor(id, provider, customer)), [statuses, listed, aiSettings, customer]);
   // Signed-in tools that choose their own model (they list none): one switch for whether the team may use the tool.
   const tools = (Array.isArray(statuses) ? statuses : []).filter((s) => s?.signedIn && s.provider !== 'auto' && !(s.models || []).some((m) => m?.id && m.id !== 'auto' && m.id !== 'default'));
   const onCount = rows.filter((r) => r.on).length + tools.filter((t) => !aiSettings.off.includes(t.provider)).length;
-  const groups = [...FAMILIES, { id: 'other', name: 'Other' }].map((f) => ({ ...f, rows: rows.filter((r) => (FAMILIES.some((x) => x.id === r.family) ? r.family : 'other') === f.id) })).filter((g) => g.rows.length);
+  const groups = [...families, { id: 'other', name: 'Other' }].map((f) => ({ ...f, rows: rows.filter((r) => (families.some((x) => x.id === r.family) ? r.family : 'other') === f.id) })).filter((g) => g.rows.length);
   const setModel = (id, on) => onAISettings?.(toggleModel(aiSettings, id, on));
   const setFamily = (g, on) => onAISettings?.(g.rows.reduce((s, r) => toggleModel(s, r.id, on), aiSettings));
   return <>

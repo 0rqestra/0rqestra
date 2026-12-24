@@ -53,6 +53,31 @@ export function vendorFor(model, provider) {
 }
 export const familyOf = (model, provider) => BY_VENDOR[vendorFor(model, provider)] || null;
 
+// The customer app (Orqestra) shows ten boxes in two rows of five (Philip, 24 Dec 2026). On top are the five core
+// families that Auto uses. Below them are four that a person can choose to try or compare, and GLM by Z.ai, the open
+// model Orqestra AI runs for free on Cloudflare. The ten always show, dimmed until connected, so the rows keep their
+// shape. OpenRouter's free router, Cohere, Perplexity and Copilot get a box at the end of the lower row only while they
+// are connected or working. Every box names the real AI and carries its own logo.
+export const CUSTOMER_FAMILIES = [
+  ...['claude', 'openai', 'gemini', 'deepseek', 'kimi', 'mistral', 'grok', 'llama', 'qwen'].map((id) => FAMILIES.find((f) => f.id === id)),
+  { id: 'glm', name: 'GLM', vendor: 'zai' },
+  { id: 'openrouter', name: 'OpenRouter', vendor: 'openrouter', optional: true },
+  ...['cohere', 'perplexity', 'copilot'].map((id) => ({ ...FAMILIES.find((f) => f.id === id), optional: true })),
+];
+// How many boxes the customer app's top row holds: the core five.
+export const CORE_ROW = 5;
+export const familiesFor = (customer) => (customer ? CUSTOMER_FAMILIES : FAMILIES);
+// The family a model, a tool or an Add AI company belongs to. The customer app names the open models Orqestra AI runs
+// by what they are: GLM by Z.ai, and OpenRouter's free router. Orqestra AI itself (a tool with no model named) is none.
+export function familyFor(model, provider, customer = false) {
+  if (!customer) return familyOf(model, provider);
+  const m = usable(model) ? String(model).toLowerCase() : '';
+  if (/(^|[-/])glm/.test(m)) return 'glm';
+  if (/^openrouter-/.test(m)) return 'openrouter';
+  const v = vendorFor(model, provider);
+  return CUSTOMER_FAMILIES.find((f) => f.vendor === v)?.id || null;
+}
+
 // How many finished jobs a family's history list (and a product's history) shows; the counter still says how many there were.
 export const HISTORY_SHOWN = 8;
 const BUSY_TASK = new Set(['working', 'reviewing', 'waiting_context']);
@@ -71,7 +96,9 @@ const inProduct = (file, p) => (p.files || []).includes(file) || (p.folder && p.
 // The model behind the tree. people: [{ id, name, you, presence, line, avatarId }] (already resolved by the caller,
 // see peopleFor). products: the project's placed products (App.jsx placedProducts). partners: teammates' agents
 // from Live Sync ([{ userId, agentId, agentName, model?, provider?, status, title }]).
-export function projectTree({ tools = [], catalog = [], messages = [], graph = null, lead = null, people = [], products = [], partners = [], now = Date.now() } = {}) {
+export function projectTree({ tools = [], catalog = [], messages = [], graph = null, lead = null, people = [], products = [], partners = [], now = Date.now(), customer = false } = {}) {
+  const list = familiesFor(customer);
+  const famOf = (model, provider) => familyFor(model, provider, customer);
   // Which families are connected: any tool, or any model a tool offers, from that company.
   const connected = new Set();
   // The models each family offers here, by short name, for its details ("Sonnet 5.5, Opus 5.5").
@@ -79,17 +106,17 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
   for (const t of tools || []) {
     const models = (t.models || []).filter((m) => usable(m?.id));
     if (models.length) for (const m of models) {
-      const f = familyOf(m.id, t.provider);
+      const f = famOf(m.id, t.provider);
       if (!f) continue;
       connected.add(f);
       const names = offered.get(f) || [];
       const name = shortName(m.id);
       if (!names.includes(name)) offered.set(f, [...names, name]);
     }
-    else { const f = familyOf(null, t.provider); if (f) connected.add(f); }
+    else { const f = famOf(null, t.provider); if (f) connected.add(f); }
   }
   const available = new Set();
-  for (const v of Array.isArray(catalog) ? catalog : []) if (v && BY_VENDOR[v.id] && (v.methods || []).some((m) => m?.supported)) available.add(BY_VENDOR[v.id]);
+  for (const v of Array.isArray(catalog) ? catalog : []) { const f = v && famOf(null, v.id); if (f && (v.methods || []).some((m) => m?.supported)) available.add(f); }
 
   const work = [];
   const add = (w) => { if (w.family && !work.some((x) => x.id === w.id)) work.push(w); };
@@ -109,7 +136,7 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
       const review = o.kind === 'review';
       const active = run.status === 'running' && !o.done && task && BUSY_TASK.has(task.status);
       add({
-        id: `run:${m.id || r}:${o.taskId}:${o.kind}:${o.agentId}:${o.attempt || 1}`, family: familyOf(o.model, o.tool), model: o.model || null, provider: o.tool || null,
+        id: `run:${m.id || r}:${o.taskId}:${o.kind}:${o.agentId}:${o.attempt || 1}`, family: famOf(o.model, o.tool), model: o.model || null, provider: o.tool || null,
         name: shortName(o.model, o.tool), task: task?.title || null, taskId: o.taskId, runKey: m.id || String(r), agentId: o.agentId, agentName: nodeName(o.agentId),
         state: active ? (review ? 'review' : 'work') : 'past', failed: Boolean(o.failed), since: o.startedAt || o.at || 0, at: o.at || o.startedAt || 0,
         line: active ? (review ? `Reviews ${task?.title || 'a task'}` : task?.title || 'Working') : `${review ? 'Reviewed' : 'Worked on'} ${task?.title || 'a task'}${o.failed ? ' (failed)' : ''}`,
@@ -139,7 +166,7 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
         const active = streaming && ACTIVE_AGENT.has(a.status);
         const what = a.task || a.summary || a.role || null;
         add({
-          id: `agent:${m.id}:${a.id}`, family: familyOf(a.model, a.provider), model: a.model || null, provider: a.provider || null, name: shortName(a.model, a.name),
+          id: `agent:${m.id}:${a.id}`, family: famOf(a.model, a.provider), model: a.model || null, provider: a.provider || null, name: shortName(a.model, a.name),
           agentName: a.name || null, task: what, state: active ? (a.kind === 'reviewer' || a.kind === 'review' || a.status === 'reviewing' ? 'review' : 'work') : 'past', failed: a.status === 'failed',
           since: a.startedAt || m.startedAt || 0, at: a.at || a.startedAt || m.startedAt || 0,
           line: active ? (what || 'Working') : `${a.status === 'done' ? 'Done' : a.status === 'failed' ? 'Failed' : 'Stopped'}${what ? ` · ${what}` : ''}`,
@@ -154,7 +181,7 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
       continue;
     }
     (m.calls || []).forEach((c, i) => {
-      add({ id: `chat:${m.id}:${i}`, family: familyOf(c.model, c.provider), model: usable(c.model) ? c.model : null, provider: c.provider, name: shortName(c.model, c.provider), task: c.purpose === 'plan' ? 'A plan' : 'A reply', state: 'past', since: m.startedAt || 0, at: m.startedAt || 0, line: c.purpose === 'plan' ? 'Wrote a plan in the chat' : 'Answered in the chat', parent: null, lead: false, source: 'chat' });
+      add({ id: `chat:${m.id}:${i}`, family: famOf(c.model, c.provider), model: usable(c.model) ? c.model : null, provider: c.provider, name: shortName(c.model, c.provider), task: c.purpose === 'plan' ? 'A plan' : 'A reply', state: 'past', since: m.startedAt || 0, at: m.startedAt || 0, line: c.purpose === 'plan' ? 'Wrote a plan in the chat' : 'Answered in the chat', parent: null, lead: false, source: 'chat' });
     });
   }
 
@@ -171,7 +198,7 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
       partnerLine[a.userId] ||= planningNow ? 'Planning with Orqestra' : 'Working with Orqestra';
       continue;
     }
-    const family = familyOf(a.model, a.provider) || (FAMILIES.some((f) => f.id === a.family) ? a.family : null);
+    const family = famOf(a.model, a.provider) || (list.some((f) => f.id === a.family) ? a.family : null);
     partnerLine[a.userId] ||= `Working · ${a.title || a.agentName || 'a task'}`;
     if (!family) continue;
     add({ id: `partner:${a.userId}:${a.agentId}`, family, model: a.model || null, provider: a.provider || null, name: shortName(a.model, a.agentName), agentName: a.agentName || null, task: a.title || null, state: a.status === 'reviewing' ? 'review' : 'work', since: Date.parse(a.sentAt || '') || 0, at: Date.parse(a.sentAt || '') || 0, line: a.title || 'Working', parent: a.parentId ? `partner:${a.userId}:${a.parentId}` : null, lead: false, source: 'partner', userId: a.userId });
@@ -189,13 +216,14 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
   const past = work.filter((w) => w.state === 'past').sort((a, b) => (b.at || 0) - (a.at || 0));
 
   // Only the AIs the person has switched on (connected, after Settings → AI), plus any that is working right now. With
-  // none switched on, every family shows dimmed, so the tree still says what can be connected.
+  // none switched on, every family shows dimmed, so the tree still says what can be connected. The customer app always
+  // shows its ten, dimmed until connected, and the others while connected or working.
   const shownFamily = (f) => connected.has(f.id) || active.some((w) => w.family === f.id);
-  const familyList = FAMILIES.some(shownFamily) ? FAMILIES.filter(shownFamily) : FAMILIES.filter((f) => !f.optional);
+  const familyList = customer ? list.filter((f) => !f.optional || shownFamily(f)) : list.some(shownFamily) ? list.filter(shownFamily) : list.filter((f) => !f.optional);
   const families = familyList.map((f) => {
     const mine = active.filter((w) => w.family === f.id);
     const earlier = past.filter((w) => w.family === f.id);
-    const leadHere = lead?.model && familyOf(lead.model, lead.provider) === f.id;
+    const leadHere = lead?.model && famOf(lead.model, lead.provider) === f.id;
     const on = connected.has(f.id) || mine.length > 0;
     return {
       ...f, connected: on, available: available.has(f.id), working: mine.length, earlier: earlier.length, models: offered.get(f.id) || [],
@@ -270,7 +298,7 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
   };
 
   const peopleBoxes = (people || []).map((p) => ({ ...p, id: `person:${p.id}`, personId: p.id, line: partnerLine[p.id] || p.line }));
-  return { people: peopleBoxes, orq, families, work: shown, products: productBoxes, github: githubBoxes(messages, runs), counts: { working, earlier: past.length }, now };
+  return { people: peopleBoxes, orq, families, allFamilies: list.filter((f) => !f.optional).map((f) => f.id), firstRow: customer ? CORE_ROW : null, work: shown, products: productBoxes, github: githubBoxes(messages, runs), counts: { working, earlier: past.length }, now };
 }
 
 // Whether two inputs of the tree hold the same data. The app works the tools, people and products out again on every
@@ -358,7 +386,7 @@ const SLOT = 196;
 export const COMPACT = { COL: 132, famW: 120 };
 // With a thirteenth family (Open models), the first row holds seven and moves half a column left, so the second row
 // still sits in its gaps.
-export function familyPositions(COL = WORLD.COL, ids = FAMILIES.filter((f) => !f.optional).map((f) => f.id)) {
+export function familyPositions(COL = WORLD.COL, ids = FAMILIES.filter((f) => !f.optional).map((f) => f.id), firstRow = null) {
   const { mid, ROW1, ROW2 } = WORLD;
   if (ids.length === 13) {
     return Object.fromEntries(ids.map((id, i) => {
@@ -371,9 +399,10 @@ export function familyPositions(COL = WORLD.COL, ids = FAMILIES.filter((f) => !f
   // centred. A row sits in the gaps of the row above: with one box fewer that is so by centring; with as many, the
   // rows are moved a quarter column apart (twelve families: the same places as always). A line down to the second row
   // then runs between the first row's boxes, never behind one, so no box seems to hang from another.
-  const list = ids.map((id) => FAMILIES.find((f) => f.id === id)).filter(Boolean);
-  const rows = Math.ceil(list.length / 6);
-  const sizes = Array.from({ length: rows }, (_, r) => Math.floor(list.length / rows) + (r < list.length % rows ? 1 : 0));
+  const list = ids.filter(Boolean).map((id) => ({ id }));
+  // The customer app keeps its core five alone on the top row; everything else is the row below.
+  const rows = firstRow && list.length > firstRow ? 2 : Math.ceil(list.length / 6);
+  const sizes = firstRow && list.length > firstRow ? [firstRow, list.length - firstRow] : Array.from({ length: rows }, (_, r) => Math.floor(list.length / rows) + (r < list.length % rows ? 1 : 0));
   const out = {};
   let i = 0;
   sizes.forEach((n, row) => {
@@ -445,10 +474,11 @@ const half = (kind) => BOX[kind].h / 2;
 // history and to products whose maker has folded away.
 export function treeLayout(tree, { compact = false } = {}) {
   const { mid, PEOPLE, ORQ, RAIL, ROW2, LANE, STEP } = WORLD;
-  const fam = familyPositions(compact ? COMPACT.COL : WORLD.COL, tree.families.map((f) => f.id));
+  const fam = familyPositions(compact ? COMPACT.COL : WORLD.COL, tree.families.map((f) => f.id), tree.firstRow);
   const box = compact ? { ...BOX, fam: { ...BOX.fam, w: COMPACT.famW } } : BOX;
-  // Work spreads over the full width of all twelve families, however few are shown, so boxes never squeeze together.
-  const famXs = [...Object.values(fam), ...Object.values(familyPositions(compact ? COMPACT.COL : WORLD.COL))].map((p) => p.x);
+  // Work spreads over the full width of all the app's families (twelve, or the customer app's ten), however few are
+  // shown, so boxes never squeeze together.
+  const famXs = [...Object.values(fam), ...Object.values(familyPositions(compact ? COMPACT.COL : WORLD.COL, tree.allFamilies, tree.firstRow))].map((p) => p.x);
   // Work and products stay within the families' outer edges.
   const inset = BOX.agent.w / 2 - box.fam.w / 2;
   const lo = Math.min(...famXs) + inset, hi = Math.max(...famXs) - inset;
