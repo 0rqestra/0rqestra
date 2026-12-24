@@ -408,6 +408,12 @@
         "dev",
         "commercial"
       ]
+    },
+    "20261224100000_hosting_testers.sql": {
+      "environments": [
+        "dev"
+      ],
+      "reason": "Proposal for Dev first; Commercial needs its own decision after Dev has tried it."
     }
   }
 }
