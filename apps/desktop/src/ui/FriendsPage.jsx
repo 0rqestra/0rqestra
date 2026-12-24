@@ -141,7 +141,7 @@ function AddFriendDialog({ api, me = '', onView, onClose, onRespond }) {
         <div className="fr-dialog-head"><h2 id="fr-add-title">Add friend</h2><button type="button" className="fr-icon" aria-label="Close" onClick={onClose}>×</button></div>
         <form className="fr-add-form" onSubmit={(e) => { e.preventDefault(); if (USERNAME_RULE.test(clean)) find(); }}>
           <label className="fr-field">Username
-            <input autoFocus value={name} onChange={(e) => { setName(e.target.value); setFound(null); setMessage(null); }} placeholder="@username" maxLength={26} spellCheck={false} autoComplete="off"/>
+            <input autoFocus value={name} onChange={(e) => { setName(e.target.value); setFound(null); setMessage(null); }} placeholder="@username" maxLength={26} spellCheck={false} autoCapitalize="none" autoCorrect="off" autoComplete="off"/>
           </label>
           <button type="submit" className="fr-primary" disabled={pending || !USERNAME_RULE.test(clean)}>Find</button>
         </form>
