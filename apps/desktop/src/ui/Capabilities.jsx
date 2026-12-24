@@ -30,28 +30,33 @@ function useListKeys(count, onPick, onClose) {
 }
 
 // "Add skill": imported skills on this computer, searchable, or import a new one. Then a short
-// preview and one action: "Add to <agent>".
+// preview and one action: "Add to <agent>". The web app has no file dialog of its own (its dialogs always answer
+// cancelled): there "Choose SKILL.md" opens the browser's file chooser, and a skill folder cannot be chosen.
 export function SkillPicker({ api, node, library, installed, busy, run, onAdded, onClose }) {
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState(null);
   const [dragging, setDragging] = useState(false);
+  const web = typeof window !== 'undefined' && Boolean(window.__ORQESTRA_WEB__);
+  const skillFile = useRef(null);
   const results = useMemo(() => searchSkills(library, query, installed), [library, query, installed]);
   const keys = useListKeys(results.length, (i) => results[i] && !results[i].alreadyOn && setChosen({ kind: 'library', skill: results[i] }), onClose);
   const stage = (p) => { if (p) setChosen({ kind: 'import', preview: p }); };
+  const readFile = (file) => {
+    if (!file) return;
+    if (!/\.md$/i.test(file.name)) { void run(async () => { throw new Error(web ? 'Choose a SKILL.md file.' : 'Drop a SKILL.md file, or choose a skill folder.'); }); return; }
+    void run(async () => stage(await api.previewText(file.name, await file.text())));
+  };
   const dropped = (e) => {
     e.preventDefault();
     setDragging(false);
-    const file = [...(e.dataTransfer?.files || [])][0];
-    if (!file) return;
-    if (!/\.md$/i.test(file.name)) { void run(async () => { throw new Error('Drop a SKILL.md file, or choose a skill folder.'); }); return; }
-    void run(async () => stage(await api.previewText(file.name, await file.text())));
+    readFile([...(e.dataTransfer?.files || [])][0]);
   };
   const add = () => run(async () => {
     if (chosen.kind === 'library') onAdded(await api.assign(chosen.skill.id, node.agentKey, node.name), chosen.skill.name);
     else { const r = await api.install(chosen.preview.selectionId, node.agentKey, node.name); onAdded(r.installed, r.record.name); }
   });
   if (chosen) {
-    const p = chosen.kind === 'library' ? { name: chosen.skill.name, description: chosen.skill.description, meta: 'Imported on this computer', excerpt: '' } : { name: chosen.preview.name, description: chosen.preview.description, meta: `From ${chosen.preview.source} · ${chosen.preview.files.length} ${chosen.preview.files.length === 1 ? 'file' : 'files'}${chosen.preview.existingId ? ' · updates the copy already on this computer' : ''}`, excerpt: chosen.preview.excerpt || '(no instructions)' };
+    const p = chosen.kind === 'library' ? { name: chosen.skill.name, description: chosen.skill.description, meta: web ? 'Imported earlier' : 'Imported on this computer', excerpt: '' } : { name: chosen.preview.name, description: chosen.preview.description, meta: `From ${chosen.preview.source} · ${chosen.preview.files.length} ${chosen.preview.files.length === 1 ? 'file' : 'files'}${chosen.preview.existingId ? ' · updates the copy already on this computer' : ''}`, excerpt: chosen.preview.excerpt || '(no instructions)' };
     return <div className="cap-picker" role="dialog" aria-label={`Preview of ${p.name}`} onKeyDown={(e) => { if (e.key === 'Escape') setChosen(null); }}>
       <div className="cap-picker-head"><strong>{p.name}</strong><button type="button" className="provider-text-link" onClick={() => setChosen(null)}>Back</button></div>
       {p.description && <p className="cap-picker-text">{p.description}</p>}
@@ -72,11 +77,12 @@ export function SkillPicker({ api, node, library, installed, busy, run, onAdded,
         <span><strong>{s.name}</strong><small>{s.description}</small></span>
         {s.alreadyOn && <small className="cap-muted">Already on {node.name}</small>}
       </li>)}
-    </ul> : <p className="cap-muted">{library.length ? 'No skill matches.' : 'No skills are imported on this computer yet.'}</p>}
+    </ul> : <p className="cap-muted">{library.length ? 'No skill matches.' : web ? 'No skills are imported yet.' : 'No skills are imported on this computer yet.'}</p>}
     <div className="cap-import">
       <span>Import skill: drop a SKILL.md here, or</span>
-      <button type="button" className="cap-secondary" disabled={busy} onClick={() => run(async () => stage(await api.chooseSkill('file')))}>Choose SKILL.md</button>
-      <button type="button" className="cap-secondary" disabled={busy} onClick={() => run(async () => stage(await api.chooseSkill('folder')))}>Choose skill folder</button>
+      <button type="button" className="cap-secondary" disabled={busy} onClick={() => (web ? skillFile.current?.click() : run(async () => stage(await api.chooseSkill('file'))))}>Choose SKILL.md</button>
+      {!web && <button type="button" className="cap-secondary" disabled={busy} onClick={() => run(async () => stage(await api.chooseSkill('folder')))}>Choose skill folder</button>}
+      {web && <input ref={skillFile} type="file" accept=".md,text/markdown" hidden onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; readFile(file); }}/>}
     </div>
   </div>;
 }
