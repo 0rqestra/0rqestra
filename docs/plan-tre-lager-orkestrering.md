@@ -68,16 +68,50 @@ för 46 av 76 (61 %).
 - "Ändra färgen …" går direkt till planen i stället för via ett extra Manager-anrop. Den är ändå fel rutt tills
   `quick_fix` finns.
 
+## Byggt och mätt: lager 1:s regler
+
+`apps/desktop/src/main/triage.ts` är trafikpolisen.
+- Regler i kod avgör det de är säkra på (säkerhet 0,85 eller mer) och kostar inga token.
+- Det osäkra går till den billigaste modellen med strikt JSON och en gräns på 1,5 s.
+- Är modellen osäker, långsam eller svarar något annat än den JSON:en, blir rutten `orchestrate`.
+- Ännu är den inte inkopplad i appen. Det görs i PR 5 och 6.
+
+Mätt 24 december utan modell, där allt osäkert går till `orchestrate` (`BENCH_PRINT=1 npx vitest run
+apps/desktop/src/main/route-bench.test.ts`, verifierat):
+
+| Klassare | Rätt rutt | Fail-safe | För lätt väg |
+|---|---|---|---|
+| Dagens grind (alla 76) | 46 av 76 (61 %) | finns inte | 10 |
+| Lager 1, dev-halvan (användes när reglerna skrevs) | 38 av 38 | 2 | 0 |
+| Lager 1, holdout-halvan (bara mätt) | 37 av 38 | 3 | 1 |
+
+Missen i holdout-halvan är "Add dark mode with a toggle in the header that remembers the choice". Den blev en snabb
+ändring, fast den behöver en inställning som sparas och läses tillbaka.
+
+**Förbehåll:** samma person skrev båda halvorna och reglerna, och har läst holdout-halvan. 97 % är därför en övre gräns,
+inte ett oberoende resultat. Ett ärligare mått kräver meddelanden som någon annan har skrivit och som reglerna aldrig
+har sett.
+
+**Risk, inte uppmätt:** gränsen på 1,5 s för modelldelen hinner troligen inte nås genom Claude Code eller Codex.
+- Varje anrop startar ett nytt CLI-program, och bara starten tar sannolikt en till tre sekunder. Det är en uppskattning;
+  det är inte mätt, eftersom det kräver riktiga anrop.
+- I Dev skulle den osäkra delen då nästan alltid gå till `orchestrate`, alltså samma väg som i dag. Där avgör reglerna i
+  praktiken ensamma.
+- Genom gatewayn, som Orqestra AI använder i Commercial, är ett kort JSON-svar från Haiku eller Flash inom 1,5 s
+  rimligt.
+- Förslag till PR 5: modelldelen används där det finns ett direkt API, och i övrigt bara reglerna. Svarstiden mäts i
+  benchmarkens körning med riktiga modeller innan gränsen ändras.
+
 ## Förslag: PR-ordning
 
 Varje PR håller sig under ungefär 400 rader, klarar CI på egen hand och provas med den falska leverantören. Ingen PR
 mergas utan Philips ok.
 
-1. **Benchmark del 1** (den här PR:en): routing-sviten och dagens siffror.
-2. **Rättning:** `WORK` med samma Unicode-gränser som `manager-role.ts`, så att å, ä och ö räknas.
+1. **Benchmark del 1** (mergad i #461): routing-sviten och dagens siffror.
+2. **Rättning** (mergad i #462): `WORK` med samma Unicode-gränser som `manager-role.ts`, så att å, ä och ö räknas.
 3. **Benchmark del 2, före lagren:** kategorierna och armarna nedan, så att dagens orkestrator kan mätas *innan* något
    ändras. Utan den mätningen går nytt mot gammalt inte att jämföra.
-4. **Lager 1:** `triage.ts`.
+4. **Lager 1** (klassaren är byggd, se nedan): `triage.ts`.
    - Regler med säkerhetsvärde avgör de säkra fallen utan token. De osäkra frågar den billigaste modellen med strikt
      JSON, utan resonemang och med en gräns på 1,5 s.
    - Är säkerheten under 0,85, eller blir det timeout eller trasig JSON, blir rutten `orchestrate`.
