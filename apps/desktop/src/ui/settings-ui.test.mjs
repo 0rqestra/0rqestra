@@ -96,3 +96,13 @@ describe('notifications in the web app', () => {
     expect(shell).toContain('checked={on}');
   });
 });
+
+describe('About in the web app', () => {
+  // Its version was gh-<commit> once deployed, and 0.2.0 without a deploy: neither says anything to a customer, and
+  // each page load is the newest anyway. Releases lists the desktop app's downloads, which the web app does not offer.
+  const shell = readFileSync(new URL('./Shell.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  it('shows no version number and no link to the desktop downloads', () => {
+    expect(shell).toContain("<small>{isWebApp(appInfo) ? 'The newest version each time the page loads' : version ? `Version ${version}` : 'Interface preview'}</small>");
+    expect(shell).toContain('{!isWebApp(appInfo) && <div className="settings-row"><span><strong>Releases</strong>');
+  });
+});
