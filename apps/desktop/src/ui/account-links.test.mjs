@@ -63,7 +63,7 @@ describe('new project in the web app', () => {
   });
 
   it('calls local storage what it is in a browser', () => {
-    expect(storageChoices({ teams: 'signed_in', web: true })[0]).toMatchObject({ id: 'local', label: 'This browser' });
+    expect(storageChoices({ teams: 'signed_in', web: true })[0]).toMatchObject({ id: 'local', label: 'Your account' });
     expect(storageChoices({ teams: 'signed_in' })[0]).toMatchObject({ id: 'local', label: 'This computer' });
     expect(stepProblem('storage', { ...NEW_STATE, storage: 'cloud' }, { teams: 'signed_in', web: true })).toBeNull();
   });

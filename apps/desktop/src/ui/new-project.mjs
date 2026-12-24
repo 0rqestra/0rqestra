@@ -20,7 +20,9 @@ export const SAFE_DEFAULTS = { storage: 'local', repo: 'none', team: 'none', inv
 export const quickState = (name = '', description = '') => ({ ...NEW_STATE, ...SAFE_DEFAULTS, name, description });
 export const quickProblem = (s) => (String(s.name || '').trim() ? null : 'Enter a project name.');
 // What the one-step dialog gives, in the Advanced options row that opens the full steps: SAFE_DEFAULTS in plain words.
-export const quickChoices = (web) => `${web ? 'Saved in this browser' : 'Saved on this computer'} · No GitHub · Just you`;
+// In the web app a signed-in account keeps the project and its chats (account sync, main/sync), not only this browser.
+const webPlace = (signedIn) => (signedIn ? 'Saved in your account' : 'Saved in this browser');
+export const quickChoices = (web, signedIn = false) => `${web ? webPlace(signedIn) : 'Saved on this computer'} · No GitHub · Just you`;
 
 const HTTPS = /^https:\/\/[A-Za-z0-9.-]+(:[0-9]{1,5})?\/?$/;
 export const REPO_NAME = /^[A-Za-z0-9_.-]{1,100}$/;
@@ -41,7 +43,9 @@ export function storageChoices({ teams = null, web = false } = {}) {
   const account = teams === 'signed_in' ? null : teams === 'unconfigured' || teams === null ? 'This copy of Orqestra is not connected to an Orqestra server.' : 'Sign in to your Orqestra account first.';
   const canSignIn = teams !== null && teams !== 'unconfigured' && teams !== 'signed_in';
   return [
-    web
+    web && teams === 'signed_in'
+      ? { id: 'local', label: 'Your account', detail: 'The project and its chats follow your account to every device you sign in on.', icon: 'folder', available: true, reason: null }
+      : web
       ? { id: 'local', label: 'This browser', detail: 'Kept in this browser only. For a folder on your computer, use the desktop app.', icon: 'folder', available: true, reason: null }
       : { id: 'local', label: 'This computer', detail: 'A folder on this computer. You can pick any folder, also an existing checkout.', icon: 'folder', available: true, reason: null },
     { id: 'cloud', label: 'Orqestra Cloud', detail: 'Stored on the Orqestra server, so invited friends get the files automatically.', icon: 'upload', available: account === null, reason: account, signIn: canSignIn },
