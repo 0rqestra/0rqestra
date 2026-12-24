@@ -44,6 +44,16 @@ describe('the app on a phone', () => {
     expect(app).toContain('className="icon-button pane-expand" title="Expand chat"');
   });
 
+  it('has two rows above the chat, not three: Export chat moves to the title row', () => {
+    // The chat header held only the Manager label and Export chat on a phone (its pane button is hidden there). It shows
+    // there only for its tabs (Files, Checklist), and Export chat is in the title row, at a thumb's size on a touch screen.
+    expect(app).toContain('const chatTabs=(!general&&Boolean(window.orqestra?.library))||Boolean(linkedTeam);');
+    expect(app).toContain('{(!narrow||chatTabs)&&<div className="panel-header chat-header-minimal">');
+    expect(app).toContain('{!narrow&&project.messages.length>0&&<button className="icon-button" title="Export chat as Markdown" aria-label="Export chat" onClick={exportChat}>');
+    expect(app).toContain('<div className="project-actions">{narrow&&project.messages.length>0&&<button type="button" className="icon-button chat-export" title="Export chat as Markdown" aria-label="Export chat" onClick={exportChat}>');
+    expect(look).toMatch(/@media \(hover:none\) and \(pointer:coarse\)\{[^@]*\.project-actions \.chat-export\{width:40px;height:40px\}/);
+  });
+
   it("keeps the chat's name on one line", () => {
     expect(phoneRules).toContain('.project-header>div:first-child{min-width:0}');
     expect(phoneRules).toContain('.project-header h1{display:block;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}');
