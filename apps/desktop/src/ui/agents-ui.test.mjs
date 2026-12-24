@@ -160,6 +160,8 @@ describe('pickers, search and edits', () => {
     const runtime = read('./AgentRuntime.jsx');
     expect(runtime).toContain('value={t.provider}>{t.name}{routeAfter(t.name, routeLabel(t))}</option>');
     expect(runtime).toContain('value={m.id}>{modelLabel(m.id) || m.label}');
+    // After "Try": "GPT-6.2 Sol · 1215 in · 1 out tokens".
+    expect(runtime).toContain("{[modelLabel(state.model) || state.model, usageLine(state)].filter(Boolean).join(' · ')}");
     // Effort levels as the label under a reply writes them: "Medium", "X-high".
     expect(runtime).toContain('<option key={e} value={e}>{effortLabel(e) || e}</option>');
     expect(read('./LiveChat.jsx')).toContain("onClick={() => onChange({ ...target, effort: e })}>{effortLabel(e) || e}");

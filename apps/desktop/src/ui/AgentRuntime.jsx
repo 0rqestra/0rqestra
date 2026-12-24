@@ -82,7 +82,7 @@ export function TryAgent({ run, onTest }) {
           {state.text || (running ? 'Waiting for the answer…' : '')}
           {state.status === 'failed' && <div className="live-error"><strong>{state.error}</strong> {FAILURE_HELP[state.reason] || ''}</div>}
           {state.status === 'stopped' && <div className="live-note">Stopped.</div>}
-          {state.status === 'done' && <div className="live-note">{[state.model, usageLine(state)].filter(Boolean).join(' · ')}</div>}
+          {state.status === 'done' && <div className="live-note">{[modelLabel(state.model) || state.model, usageLine(state)].filter(Boolean).join(' · ')}</div>}
         </div>
       )}
     </div>
