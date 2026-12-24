@@ -277,8 +277,12 @@ describe("change tasks (part 2)", () => {
     expect(taskPrompt("# Spec", true)).toMatch(/^Make the change specified below in the project in this folder\. The same text is in SPEC\.md\.\n[\s\S]*# Spec$/);
     expect(["package.json", "README.md", "public", "src", "test"].every((f) => fs.existsSync(path.join(dir, f)))).toBe(true);
     expect(fs.existsSync(path.join(dir, "node_modules"))).toBe(false);
-    expect(parseArgs(["node", "run-all.mjs", "--spec", "trivial"]).spec).toBe("trivial");
-    expect(fs.existsSync(SPECS.trivial) && fs.existsSync(path.join(path.dirname(SPECS.trivial), "..", "grader", "tests", "trivial.mjs"))).toBe(true);
+    // The trivial and the medium task start from the same project, and each has its spec and its hidden tests.
+    for (const spec of ["trivial", "medium"]) {
+      expect(parseArgs(["node", "run-all.mjs", "--spec", spec]).spec).toBe(spec);
+      expect(STARTERS[spec]).toBe(STARTERS.trivial);
+      expect(fs.existsSync(SPECS[spec]) && fs.existsSync(path.join(path.dirname(SPECS[spec]), "..", "grader", "tests", `${spec}.mjs`))).toBe(true);
+    }
     fs.rmSync(dir, { recursive: true, force: true });
   });
 

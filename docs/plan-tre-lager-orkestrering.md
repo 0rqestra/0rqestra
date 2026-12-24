@@ -127,6 +127,10 @@ Del 2 bygger på `benchmarks/orqestra-vs-claude-code`, med samma graderare, rät
     - Rättaren är provad lokalt: startprojektet som det är klarar 5 av 7, en slarvig rättning 6 av 7 och en riktig
       rättning 7 av 7 tre gånger i rad.
   - *Medel:* en funktion över två eller tre filer i samma startprojekt.
+    - Byggt: `task-medium` ber om filter (alla, kvar, avbockade) i API:t och på sidan, och en knapp som rensar de
+      avbockade.
+    - Rättaren är provad lokalt: startprojektet som det är klarar 5 av 12, bara API:t 8 av 12 och en hel lösning
+      12 av 12 tre gånger i rad.
   - *Komplex:* de befintliga specarna för padel och bibliotek, och ett litet spel med delade id:n och
     acceptanskriterier.
 - **Mått:**
