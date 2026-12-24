@@ -189,4 +189,8 @@ describe('the customer app\u2019s words', () => {
     expect(page).toContain('<summary>Advanced · Bring your own API keys</summary>{meteredCard}');
     expect(page).toContain('not from your Orqestra credits.');
   });
+
+  it('heads a chat with its own name, not with "Chats", the name of the list it is in', () => {
+    expect(read('App.jsx')).toContain("<h1>{general?(generalChats.find(c=>c.current)?.title||'New chat'):project.name}</h1>");
+  });
 });
