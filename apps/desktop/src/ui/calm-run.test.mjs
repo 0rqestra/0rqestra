@@ -35,6 +35,14 @@ describe('runEndMessage', () => {
     expect(runEndMessage(run('failed', [task('a', 'failed')], { autoReplan: { stopped: 'replans' } })).text).toContain('two more rounds');
     expect(runEndMessage(run('failed', [task('a', 'failed')], { autoReplan: { stopped: 'budget' } })).text).toContain('budget');
   });
+  it('says in Orqestra AI\u2019s own words when the AI company behind a model gave no answer', () => {
+    // As recovery.ts providerReason leaves a task that Orqestra AI got no answer for (ai-gateway core.ts UPSTREAM).
+    const noAnswer = { reason: { kind: 'unknown', provider: 'conn_orqestraai', agentName: 'Page builder', title: 'Orqestra AI got no answer for Page builder.', said: 'DeepSeek could not answer. Nothing was charged.' } };
+    const m = runEndMessage(run('failed', [task('a', 'done'), task('b', 'failed', noAnswer)]));
+    expect(m.text).toBe('Not finished: 1 of 2 parts are done. Finished: “Part a”. Not done: “Part b”. DeepSeek could not answer. Nothing was charged. Ask me to continue in a moment; what is finished stays in the project.');
+    expect(m.text).not.toMatch(/provider error|AI connection/);
+    expect(creditsStopped(run('failed', [task('b', 'failed', noAnswer)]))).toBe(false);
+  });
   it('says in Orqestra AI\u2019s own words when its credits stopped the run, without backup agents or another model', () => {
     // As the runner leaves a task when the gateway refuses (runner.ts onUsageLimit, orqestra-ai.ts REFUSALS).
     const refused = (said) => ({ reason: { kind: 'usage_limit', provider: 'conn_orqestraai', agentName: 'Page builder', title: 'Orqestra AI reached its usage limit, and Page builder has no backup agents.', detail: `Page builder: ${said} No backup agents are set for this agent.`, said } });

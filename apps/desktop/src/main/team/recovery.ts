@@ -61,9 +61,13 @@ export const toolLabel = (agent: { tool: string; toolName?: string }): string =>
 const MODEL_REFUSED = /model/i;
 const MODEL_WORDS = /(not found|not available|unavailable|invalid|does not exist|unknown|not supported|unsupported|no access|not allowed|access to)/i;
 
+const ORQESTRA_AI = "conn_orqestraai";
+
 export function providerReason(error: ProviderFailure): TaskReason {
-  const tool = TOOL_NAME[error.provider] ?? (error.provider.startsWith("conn_") ? "its AI connection" : error.provider);
+  const tool = TOOL_NAME[error.provider] ?? (error.provider === ORQESTRA_AI ? "Orqestra AI" : error.provider.startsWith("conn_") ? "its AI connection" : error.provider);
   const base = { provider: error.provider, agentId: error.agentId, agentName: error.agentName, model: error.model, detail: error.message };
+  // The tool's own words, without the agent's name in front (and without the backup notes the runner adds to detail).
+  const said = error.message.startsWith(`${error.agentName}: `) ? error.message.slice(error.agentName.length + 2) : error.message;
   switch (error.reason) {
     case "not_installed":
       return { ...base, kind: "signed_out", title: `${tool} is not installed on this computer, so ${error.agentName} could not work.` };
@@ -72,11 +76,13 @@ export function providerReason(error: ProviderFailure): TaskReason {
     case "not_subscription":
       return { ...base, kind: "signed_out", title: `${tool} is not signed in with a subscription, so nothing was sent for ${error.agentName}.` };
     case "usage_limit":
-      return { ...base, kind: "usage_limit", said: error.message.startsWith(`${error.agentName}: `) ? error.message.slice(error.agentName.length + 2) : error.message, title: `The usage limit of your ${tool} plan is reached, so ${error.agentName} stopped.`, ...(error.resetsAt ? { resetsAt: error.resetsAt } : {}) };
+      return { ...base, kind: "usage_limit", said, title: `The usage limit of your ${tool} plan is reached, so ${error.agentName} stopped.`, ...(error.resetsAt ? { resetsAt: error.resetsAt } : {}) };
     default:
       if (MODEL_REFUSED.test(error.message) && MODEL_WORDS.test(error.message)) {
         return { ...base, kind: "model_unavailable", title: `${tool} refused ${error.model ? `the model ${error.model}` : "the agent's model"} for ${error.agentName}.` };
       }
+      // Orqestra AI's words name the AI company behind the model and say that nothing was charged (ai-gateway core.ts).
+      if (error.provider === ORQESTRA_AI) return { ...base, kind: "unknown", said, title: `Orqestra AI got no answer for ${error.agentName}.` };
       return { ...base, kind: "unknown", title: `${tool} did not finish ${error.agentName}'s request (${error.reason.replace(/_/g, " ")}).` };
   }
 }
