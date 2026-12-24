@@ -17,6 +17,11 @@ export default tseslint.config(
     rules: { "@typescript-eslint/no-require-imports": "off" },
   },
   {
+    // The benchmark's starter project (a change task starts from it): its page script runs in a browser.
+    files: ["benchmarks/*/starter/public/**/*.js"],
+    languageOptions: { globals: { ...globals.browser } },
+  },
+  {
     // The desktop app's smoke scripts are plain CommonJS run by Electron: Node, and pages through executeJavaScript.
     files: ["apps/desktop/scripts/**/*.cjs"],
     languageOptions: { globals: { ...globals.node, ...globals.browser } },
