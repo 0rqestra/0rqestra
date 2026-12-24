@@ -71,3 +71,16 @@ describe('fields on a phone', () => {
     expect(css).toContain('@media (max-width:640px){:is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),textarea,select){font-size:16px}}');
   });
 });
+
+describe('a touch screen without a mouse', () => {
+  // Keyboard hints (Ctrl+U in the + menu, "↑ ↓ Choose", ↵ and the shortcuts in search) cannot be used without a keyboard.
+  const search = read('./SearchDialog.jsx');
+  it('shows no keyboard hints', () => {
+    expect(look).toContain('@media (hover:none) and (pointer:coarse){.attach-menu kbd,.workspace-search-keys,.workspace-search-enter,.workspace-search-footer{display:none}}');
+  });
+
+  it('gets a search placeholder that fits on a phone', () => {
+    expect(search).toContain("window.matchMedia?.(NARROW).matches ? 'Search chats and projects' : 'Search chats, projects and actions'");
+    expect(search).toContain('placeholder={placeholder} aria-label="Search chats, projects and actions"');
+  });
+});
