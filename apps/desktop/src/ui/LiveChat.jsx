@@ -10,7 +10,7 @@ import { stripNotes } from './markdown.mjs';
 import { changesLabel, liveLabel, liveTeam, stepImages, stepsLabel } from './work-steps.mjs';
 import { failureView } from './live-chat.mjs';
 import { replyView } from './reply-view.mjs';
-import { liveStatus, modelLabel, vendorOf } from './reply-facts.mjs';
+import { effortLabel, liveStatus, modelLabel, vendorOf } from './reply-facts.mjs';
 import { LiveStatus, ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 import { AILogo } from './AddAI.jsx';
 import { pickerGroups } from './live-chat.mjs';
@@ -143,7 +143,7 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
         {!onAgent && model && inGroup.models.includes(model) && model.efforts.length > 0 && <div className="picker-effort" role="group" aria-label="Effort">
           <span>Effort</span>
           <button type="button" className={!target.effort ? 'is-on' : ''} onClick={() => onChange({ ...target, effort: null })}>Default</button>
-          {model.efforts.map((e) => <button type="button" key={e} className={target.effort === e ? 'is-on' : ''} onClick={() => onChange({ ...target, effort: e })}>{e}</button>)}
+          {model.efforts.map((e) => <button type="button" key={e} className={target.effort === e ? 'is-on' : ''} onClick={() => onChange({ ...target, effort: e })}>{effortLabel(e) || e}</button>)}
         </div>}
         <AgentsGroup rows={agents.byGroup[inGroup.key]} />
       </div>}

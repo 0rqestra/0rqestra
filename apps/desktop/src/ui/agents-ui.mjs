@@ -9,6 +9,7 @@
 // are when they start, so a run in progress keeps its configuration.
 import { AGREED_ROLES, nextPriority } from './tree-rules.mjs';
 import { agentTarget } from './live-chat.mjs';
+import { modelLabel } from './reply-facts.mjs';
 
 // Every role the app offers: the Manager and each agreed specialist role (tree-rules.mjs).
 export const AGENT_ROLES = ['Manager', ...AGREED_ROLES];
@@ -166,11 +167,20 @@ export function savedManagers(profiles) {
   return (profiles || []).filter((p) => isManager(p.role)).sort((a, b) => String(a.name).localeCompare(String(b.name)));
 }
 
-// A short line about what a saved agent runs on.
+// A short line about what a saved agent runs on, with the model's name as the chat's model menu shows it
+// ("gpt-6.2-sol" → "GPT-6.2 Sol").
 export function runsOnText(profile) {
   if (!profile?.agent) return 'No AI chosen yet';
   if (profile.agent.tool === 'auto') return 'Auto';
-  return [profile.provider, profile.model].filter(Boolean).join(' · ') || profile.agent.tool;
+  return [profile.provider, modelLabel(profile.model) || profile.model].filter(Boolean).join(' · ') || profile.agent.tool;
+}
+
+// How an AI is paid for, after its name, without saying the name twice: "Orqestra AI · Orqestra AI" becomes
+// "Orqestra AI", "Orqestra AI · Orqestra AI · Out of usage" becomes "Orqestra AI · Out of usage".
+export function routeAfter(name, route) {
+  const text = String(route || '');
+  const rest = text === name ? '' : name && text.startsWith(`${name} · `) ? text.slice(name.length + 3) : text;
+  return rest ? ` · ${rest}` : '';
 }
 
 // Rows for a saved agent's skills: enabled and switched off, with names from the library.

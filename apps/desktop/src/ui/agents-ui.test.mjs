@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AGREED_ROLES } from './tree-rules.mjs';
 import { managerSkillRefs, teamAgents, teamMembers } from './live-chat.mjs';
 import { migrateProject } from './migrate-demo.mjs';
-import { AGENT_ROLES, applyRoleChange, defaultRun, detachNode, linkManager, linkProfile, nodeFromProfile, placements, profileEdits, profileFromNode, profileSkillRows, roleChangeImpact, runsOnText, savedManagers, savedSpecialists, searchProfiles, unlinkProfile, withProfiles } from './agents-ui.mjs';
+import { AGENT_ROLES, applyRoleChange, defaultRun, detachNode, linkManager, linkProfile, nodeFromProfile, placements, profileEdits, profileFromNode, profileSkillRows, roleChangeImpact, routeAfter, runsOnText, savedManagers, savedSpecialists, searchProfiles, unlinkProfile, withProfiles } from './agents-ui.mjs';
 
 const claude = { tool: 'claude', model: 'opus', effort: null };
 const codex = { tool: 'codex', model: 'gpt-5', effort: null };
@@ -146,6 +146,26 @@ describe('pickers, search and edits', () => {
     const after = { nodes: [{ ...before.nodes[0], agent: codex, provider: 'Codex', model: 'GPT-5' }] };
     expect(profileEdits(before, after, profiles)).toEqual([{ ...fresh, agent: codex, provider: 'Codex', model: 'GPT-5' }]);
     expect(profileEdits(before, before, profiles)).toEqual([]);
+  });
+
+  it('names the model as the chat menu does, and says Orqestra AI once (the customer app)', () => {
+    const on = (model) => ({ agent: { tool: 'orqestraai', model }, provider: 'Orqestra AI', model });
+    expect(runsOnText(on('gpt-6.2-sol'))).toBe('Orqestra AI · GPT-6.2 Sol');
+    expect(runsOnText(on('deepseek-flash'))).toBe('Orqestra AI · DeepSeek V4.1 Flash');
+    expect(routeAfter('Orqestra AI', 'Orqestra AI')).toBe('');
+    expect(routeAfter('Orqestra AI', 'Orqestra AI · Out of usage')).toBe(' · Out of usage');
+    expect(routeAfter('Claude Code', 'Included subscription')).toBe(' · Included subscription');
+    expect(routeAfter('Codex', '')).toBe('');
+    const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    const runtime = read('./AgentRuntime.jsx');
+    expect(runtime).toContain('value={t.provider}>{t.name}{routeAfter(t.name, routeLabel(t))}</option>');
+    expect(runtime).toContain('value={m.id}>{modelLabel(m.id) || m.label}');
+    // After "Try": "GPT-6.2 Sol · 1215 in · 1 out tokens".
+    expect(runtime).toContain("{[modelLabel(state.model) || state.model, usageLine(state)].filter(Boolean).join(' · ')}");
+    // Effort levels as the label under a reply writes them: "Medium", "X-high".
+    expect(runtime).toContain('<option key={e} value={e}>{effortLabel(e) || e}</option>');
+    expect(read('./LiveChat.jsx')).toContain("onClick={() => onChange({ ...target, effort: e })}>{effortLabel(e) || e}");
+    expect(read('./AgentsPage.jsx')).toContain('<small>{p.role} · {runsOnText(p)}{status && routeAfter(p.provider, routeLabel(status,p.agent.model))}</small>');
   });
 
   it('describes what an agent runs on, and its skills (on and off)', () => {
