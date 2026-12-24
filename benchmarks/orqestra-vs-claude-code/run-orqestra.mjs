@@ -4,14 +4,29 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { BENCH_DIR, estimateCostRange, redact, runCapped, subscriptionEnv, watchFirstFile } from "./lib/common.mjs";
+import { BENCH_DIR, estimateCostRange, plannerLabel, plannerSpec, redact, runCapped, subscriptionEnv, watchFirstFile } from "./lib/common.mjs";
+
+// The model a call is priced at: the one it named, else in arms B and C (every Claude agent on the chosen model) that
+// model. A call on a tool's own default model under the app's routing is not priced.
+const priceModel = (c, r) => (c.model && c.model !== "default" && c.model !== "auto" ? c.model : c.tool === "claude" && !r.appRouting ? r.claudeModel : null);
+
+// A tool's estimated cost, call by call at each call's model: { low, high, partial } (partial: some calls not priced),
+// or null when none could be priced.
+export function toolCost(r, tool) {
+  let low = 0, high = 0, priced = 0, unpriced = 0;
+  for (const c of (r.calls ?? []).filter((x) => x.tool === tool)) {
+    const m = priceModel(c, r);
+    const cost = m ? estimateCostRange(m, { inputTokens: c.inputTokens ?? 0, cachedInputTokens: c.cachedInputTokens ?? 0, outputTokens: c.outputTokens ?? 0 }) : null;
+    if (cost) { low += cost.low; high += cost.high; priced += 1; } else unpriced += 1;
+  }
+  return priced ? { low, high, partial: unpriced > 0 } : null;
+}
 
 // The numbers run-all keeps for a 0rqestra run, from orqestra-bench.mjs's result.json.
 export function summarizeOrqestra(arm, r, run) {
   const byProvider = {};
   for (const [tool, b] of Object.entries(r.byTool ?? {})) {
-    const model = tool === "claude" ? r.claudeModel : null;
-    byProvider[tool] = { ...b, models: [...new Set((r.calls ?? []).filter((c) => c.tool === tool).map((c) => c.model ?? "default"))], costEstimatedUsd: model ? estimateCostRange(model, b) : null };
+    byProvider[tool] = { ...b, models: [...new Set((r.calls ?? []).filter((c) => c.tool === tool).map((c) => c.model ?? "default"))], costEstimatedUsd: toolCost(r, tool) };
   }
   const providerOf = {};
   for (const t of r.tasks ?? []) providerOf[`${t.round}:${t.id} ${t.title}`] = { tool: t.tool, agent: t.agent, status: t.status, attempts: t.attempts };
@@ -23,7 +38,10 @@ export function summarizeOrqestra(arm, r, run) {
     why: redact(r.why ?? ""), tools: r.tools, team: r.team, agents: (r.team ?? []).length, taskProviders: providerOf,
     rounds: r.rounds, replans: r.replans, retries: r.retries, reviews: r.reviews, tests: r.tests,
     timeline: r.timeline, calls: (r.calls ?? []).length, byProvider, tokensTotal: r.tokensTotal ?? null,
-    costEstimatedUsd: costs.length ? { low: costs.reduce((a, c) => a + c.low, 0), high: costs.reduce((a, c) => a + c.high, 0), partial: Object.values(byProvider).some((p) => !p.costEstimatedUsd) } : null,
+    costEstimatedUsd: costs.length ? { low: costs.reduce((a, c) => a + c.low, 0), high: costs.reduce((a, c) => a + c.high, 0), partial: Object.values(byProvider).some((p) => !p.costEstimatedUsd || p.costEstimatedUsd.partial) } : null,
+    // Benchmark part 2: the arm's name, its locked head orchestrator, and who planned each round.
+    ...(r.planner ? { armName: `0rqestra, planner ${plannerLabel(r.planner)}` } : r.appRouting ? { armName: "0rqestra, Auto as in the app" } : {}),
+    appRouting: r.appRouting ?? null, planner: r.planner ?? null, planners: r.planners ?? [],
     interventions: { questions: r.questions ?? 0, decisions: r.decisions ?? 0 },
     stuck: r.status === "stuck",
     statuses: r.statuses,
@@ -33,11 +51,12 @@ export function summarizeOrqestra(arm, r, run) {
   };
 }
 
-export async function runOrqestra({ arm, appDir, logDir, tools, claudeModel = "claude-opus-5-5", timeCapMs, tokenCap, localChecks = false }) {
+export async function runOrqestra({ arm, appDir, logDir, tools, claudeModel = "claude-opus-5-5", timeCapMs, tokenCap, localChecks = false, appRouting = null, planner = null }) {
   fs.mkdirSync(logDir, { recursive: true });
   const out = fs.createWriteStream(path.join(logDir, "stdout.log"));
   const err = fs.createWriteStream(path.join(logDir, "stderr.log"));
-  const args = [path.join(BENCH_DIR, "orqestra-bench.mjs"), "--app", appDir, "--logs", logDir, "--tools", tools.join(","), "--claude-model", claudeModel, "--time-cap-min", String(timeCapMs / 60_000), ...(tokenCap ? ["--token-cap", String(tokenCap)] : []), ...(localChecks ? ["--local-checks"] : [])];
+  const args = [path.join(BENCH_DIR, "orqestra-bench.mjs"), "--app", appDir, "--logs", logDir, "--tools", tools.join(","), "--claude-model", claudeModel, "--time-cap-min", String(timeCapMs / 60_000), ...(tokenCap ? ["--token-cap", String(tokenCap)] : []), ...(localChecks ? ["--local-checks"] : []),
+    ...(appRouting ? ["--app-routing", appRouting] : []), ...(planner ? ["--planner", plannerSpec(planner)] : [])];
   const watch = watchFirstFile(appDir);
   // The engine stops itself at the cap and writes its result; the hard kill a minute later is only for a hang.
   const run = await runCapped(process.execPath, args, { cwd: BENCH_DIR, env: subscriptionEnv(), timeCapMs: timeCapMs + 60_000, onLine: (l) => { out.write(`${redact(l)}\n`); }, onStderr: (t) => err.write(redact(t)) });

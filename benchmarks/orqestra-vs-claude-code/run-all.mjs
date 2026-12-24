@@ -5,6 +5,8 @@
 //   node benchmarks/orqestra-vs-claude-code/run-all.mjs --spec padel --runs 3
 //   options: --arms A,B,C  --time-cap-min 45  --token-cap 10000000 (uncached input + output)  --cost-cap-usd 40  --b-tools claude,codex
 //            --out results/<name>  --skip-build
+//   benchmark part 2: --planner codex:gpt-6.3-astra:medium,claude:claude-opus-5-5:high  adds arm D (the app's own Auto)
+//            and P1, P2... (the same with that head orchestrator), and runs those by default; --app-routing balanced
 //   When a subscription's usage limit is reached, the run in progress is set aside (not counted) and the benchmark
 //   stops. Continue after the reset with:  node .../run-all.mjs --resume results/<name>
 import { spawnSync } from "node:child_process";
@@ -12,7 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { BENCH_DIR, REPO_DIR, copyDir, countLoc, parseGraderOutput, redact, setupInfo, subscriptionEnv, subscriptionProblems } from "./lib/common.mjs";
+import { BENCH_DIR, REPO_DIR, ROUTING_MODES, copyDir, countLoc, parseGraderOutput, parsePlanner, redact, setupInfo, subscriptionEnv, subscriptionProblems } from "./lib/common.mjs";
 import { runClaudeCode } from "./run-claude-code.mjs";
 import { runOrqestra } from "./run-orqestra.mjs";
 import { writeCombined, writeReport } from "./report.mjs";
@@ -33,11 +35,18 @@ export function parseArgs(argv) {
   for (const s of specs) if (!SPECS[s]) throw new Error(`Unknown spec ${s} (${Object.keys(SPECS).join(", ")}, or both).`);
   const spec = specs[0];
   const date = new Date().toISOString().slice(0, 10);
+  // Benchmark part 2: arm D is 0rqestra choosing models as the app does; P1, P2... add a locked head orchestrator each.
+  const planners = String(get("planner", "")).split(",").map((s) => s.trim()).filter(Boolean).map(parsePlanner);
+  const allowed = ["A", "B", "C", "D", ...planners.map((_, i) => `P${i + 1}`)];
+  const appRouting = get("app-routing", "balanced");
+  if (!ROUTING_MODES.includes(appRouting)) throw new Error(`Unknown --app-routing ${appRouting} (${ROUTING_MODES.join(", ")}).`);
   return {
     spec,
     specs,
     runs: Math.max(1, Number(get("runs", 3))),
-    arms: get("arms", "A,B,C").split(",").map((a) => a.trim().toUpperCase()).filter((a) => ["A", "B", "C"].includes(a)),
+    arms: get("arms", planners.length ? ["D", ...allowed.filter((a) => a.startsWith("P"))].join(",") : "A,B,C").split(",").map((a) => a.trim().toUpperCase()).filter((a) => allowed.includes(a)),
+    planners,
+    appRouting,
     timeCapMs: Number(get("time-cap-min", 45)) * 60_000,
     tokenCap: Number(get("token-cap", 10_000_000)) || null,
     costCapUsd: Number(get("cost-cap-usd", 40)) || null,
@@ -50,6 +59,17 @@ export function parseArgs(argv) {
     // is not available: the app's per-project "local checks" switch, turned on explicitly here (--no-local-checks: off).
     localChecks: !argv.includes("--no-local-checks"),
   };
+}
+
+// The tools an arm connects: Claude Code alone for A and C, the chosen tools for the others.
+export const armTools = (cfg, arm) => (arm === "A" || arm === "C" ? ["claude"] : cfg.bTools);
+// What an 0rqestra arm adds to the first benchmark's: the app's own model choice, and for P<n> its head orchestrator.
+export function armOptions(cfg, arm) {
+  const p = /^P(\d+)$/.exec(arm);
+  if (!p && arm !== "D") return {};
+  const planner = p ? cfg.planners?.[Number(p[1]) - 1] : null;
+  if (p && !planner) throw new Error(`Arm ${arm} has no --planner.`);
+  return { appRouting: cfg.appRouting ?? "balanced", ...(planner ? { planner } : {}) };
 }
 
 function run(cmd, args, opts) {
@@ -93,7 +113,7 @@ async function oneRun(cfg, arm, n, specText) {
   let armResult;
   try {
     armResult = arm === "A" ? await runClaudeCode({ ...common, specText, model: cfg.model, costCapUsd: cfg.costCapUsd })
-      : await runOrqestra({ ...common, arm, tools: arm === "B" ? cfg.bTools : ["claude"], claudeModel: cfg.model, localChecks: cfg.localChecks });
+      : await runOrqestra({ ...common, arm, tools: armTools(cfg, arm), claudeModel: cfg.model, localChecks: cfg.localChecks, ...armOptions(cfg, arm) });
   } catch (e) {
     armResult = { arm, status: "crashed", why: String(e?.message ?? e) };
   }
@@ -130,10 +150,10 @@ export async function runAll(cfg) {
   if (cfg.resume) {
     if (!fs.existsSync(earlier)) throw new Error(`Nothing to resume in ${cfg.out}.`);
     const s0 = JSON.parse(fs.readFileSync(earlier, "utf8"));
-    Object.assign(cfg, { arms: s0.arms, bTools: s0.bTools });
+    Object.assign(cfg, { arms: s0.arms, bTools: s0.bTools, planners: s0.planners ?? [], appRouting: s0.appRouting ?? "balanced" });
   }
   // Subscriptions only: refuse to start when a tool would run on an API key (a bill) instead of its subscription.
-  const tools = [...new Set(cfg.arms.flatMap((a) => (a === "B" ? cfg.bTools : ["claude"])))];
+  const tools = [...new Set(cfg.arms.flatMap((a) => armTools(cfg, a)))];
   const env = subscriptionEnv();
   const problems = subscriptionProblems({ tools, claudeStatus: run("claude", ["auth", "status"], { env, timeout: 30_000 }).stdout, codexStatus: (({ stdout, stderr }) => stdout + stderr)(run("codex", ["login", "status"], { env, timeout: 30_000 })) });
   if (problems.length) throw new Error(`Not starting: ${problems.join(" ")}`);
@@ -154,11 +174,11 @@ export async function runAll(cfg) {
   if (cfg.resume && fs.existsSync(setupFile)) {
     // A resumed benchmark keeps its first settings, so every run is under the same rules; each session is recorded.
     setup = JSON.parse(fs.readFileSync(setupFile, "utf8"));
-    Object.assign(cfg, { spec: setup.spec, runs: setup.runs, arms: setup.arms, timeCapMs: setup.caps.timeMin * 60_000, tokenCap: setup.caps.tokens, costCapUsd: setup.caps.costUsd, model: setup.model, bTools: setup.bTools, localChecks: setup.localChecks === true });
+    Object.assign(cfg, { spec: setup.spec, runs: setup.runs, arms: setup.arms, timeCapMs: setup.caps.timeMin * 60_000, tokenCap: setup.caps.tokens, costCapUsd: setup.caps.costUsd, model: setup.model, bTools: setup.bTools, localChecks: setup.localChecks === true, planners: setup.planners ?? [], appRouting: setup.appRouting ?? "balanced" });
     if (session.orqestraCommit !== setup.orqestraCommit) console.log(`Note: the 0rqestra commit changed since the first session (${setup.orqestraCommit?.slice(0, 12)} -> ${session.orqestraCommit?.slice(0, 12)}); the report says so.`);
     setup.sessions = [...(setup.sessions ?? []), session];
   } else {
-    setup = { ...session, spec: cfg.spec, runs: cfg.runs, arms: cfg.arms, caps: { timeMin: cfg.timeCapMs / 60_000, tokens: cfg.tokenCap, costUsd: cfg.costCapUsd }, model: cfg.model, bTools: cfg.bTools, localChecks: cfg.localChecks, sessions: [session] };
+    setup = { ...session, spec: cfg.spec, runs: cfg.runs, arms: cfg.arms, caps: { timeMin: cfg.timeCapMs / 60_000, tokens: cfg.tokenCap, costUsd: cfg.costCapUsd }, model: cfg.model, bTools: cfg.bTools, localChecks: cfg.localChecks, planners: cfg.planners ?? [], appRouting: cfg.appRouting ?? "balanced", sessions: [session] };
   }
   fs.writeFileSync(setupFile, JSON.stringify(setup, null, 2));
   const specText = fs.readFileSync(SPECS[cfg.spec], "utf8");

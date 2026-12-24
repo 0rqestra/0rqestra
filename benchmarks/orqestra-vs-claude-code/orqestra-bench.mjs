@@ -5,13 +5,13 @@
 // Needs the desktop app built first: npm run build -w @0rqestra/desktop (run-all does this before any timed run).
 //
 // node orqestra-bench.mjs --app <folder with SPEC.md> --logs <folder> --tools claude,codex [--claude-model claude-opus-5-5]
-//                         [--time-cap-min 45] [--token-cap N]
+//                         [--time-cap-min 45] [--token-cap N] [--app-routing balanced] [--planner codex:gpt-6.3-astra:high]
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import { REPO_DIR, redact, taskPrompt, usageLimitIn } from "./lib/common.mjs";
+import { REPO_DIR, ROUTING_MODES, parsePlanner, plannerProblem, redact, taskPrompt, usageLimitIn } from "./lib/common.mjs";
 
 const require = createRequire(import.meta.url);
 const dist = (p) => path.join(REPO_DIR, "apps", "desktop", "dist", "main", p);
@@ -26,6 +26,12 @@ const tokenCap = Number(get("token-cap", 0)) || null;
 // The project's own checks for the agents (install with scripts off, typecheck, tests): Docker when it is there, else on
 // this computer only with --local-checks (the app's per-project switch, turned on explicitly for the benchmark).
 const localChecks = process.argv.includes("--local-checks");
+// Benchmark part 2: the app's own model choice (the router, the models each tool offers, the routing mode), and a
+// head orchestrator locked to one tool, model and level. With the app's routing no model is set on the agents.
+const appRouting = get("app-routing", null);
+if (appRouting && !ROUTING_MODES.includes(appRouting)) { console.error(`Unknown --app-routing ${appRouting} (${ROUTING_MODES.join(", ")}).`); process.exit(2); }
+const planner = get("planner", null) ? parsePlanner(get("planner")) : null;
+if (planner && !tools.includes(planner.tool)) { console.error(`The planner's tool ${planner.tool} is not in --tools ${tools.join(",")}.`); process.exit(2); }
 fs.mkdirSync(logDir, { recursive: true });
 
 if (!fs.existsSync(dist("team/bench.js"))) {
@@ -33,7 +39,8 @@ if (!fs.existsSync(dist("team/bench.js"))) {
   process.exit(2);
 }
 const { runBench } = require(dist("team/bench.js"));
-const { ClaudeCodeAdapter } = require(dist("providers/claude-code.js"));
+const claudeCode = require(dist("providers/claude-code.js"));
+const { ClaudeCodeAdapter } = claudeCode;
 const { CodexAdapter } = require(dist("providers/codex.js"));
 const { createDockerCli } = require(dist("sandbox/docker-cli.js"));
 const { chooseCheckRunner } = require(dist("team/project-checks.js"));
@@ -57,6 +64,17 @@ if (notReady.length) {
   console.error("A tool is not ready:", notReady.map((s) => s.provider).join(", "));
   process.exit(3);
 }
+// A locked head orchestrator must run on exactly the model and level asked for, or the arm would measure something else.
+const lockProblem = planner && await plannerProblem(planner, statuses, {
+  efforts: claudeCode.CLAUDE_EFFORTS,
+  args: (model, effort) => claudeCode.claudeArgs("settings.json", model, false, false, false, null, null, effort),
+  takesEffort: () => (typeof all.claude.takesEffort === "function" ? all.claude.takesEffort() : Promise.resolve(false)),
+});
+if (lockProblem) {
+  fs.writeFileSync(path.join(logDir, "result.json"), JSON.stringify({ status: "error", why: `The planner cannot be locked: ${lockProblem}`, statuses: statusInfo }, null, 2));
+  console.error("The planner cannot be locked:", lockProblem);
+  process.exit(3);
+}
 
 const events = fs.createWriteStream(path.join(logDir, "events.jsonl"));
 const t0 = Date.now();
@@ -69,13 +87,14 @@ const result = await runBench({
   workspace: appDir,
   cwd: fs.mkdtempSync(path.join(os.tmpdir(), "orq-bench-cwd-")),
   adapters, statuses, ui,
-  models: { claude: claudeModel },
+  ...(appRouting ? { appRouting } : { models: { claude: claudeModel } }),
+  ...(planner ? { planner } : {}),
   // As the app does (team-ipc.ts): Docker for the project's tests when it is installed; without it tests are not run.
   tests: { docker: createDockerCli() },
   checks: chooseCheckRunner({ docker: createDockerCli(), localEnabled: () => localChecks }),
   onEvent: (e) => {
     events.write(`${redact(JSON.stringify(e))}\n`);
-    if (e.kind === "plan" && e.usage) tokens += (e.usage.inputTokens ?? 0) - (e.usage.cachedInputTokens ?? 0) + (e.usage.outputTokens ?? 0);
+    if (e.kind === "plan") for (const u of [e.usage, e.orchestrator?.usage]) if (u) tokens += (u.inputTokens ?? 0) - (u.cachedInputTokens ?? 0) + (u.outputTokens ?? 0);
     if (e.kind === "team" && e.event.type === "usage") { const u = e.event.entry; tokens += (u.inputTokens ?? 0) - (u.cachedInputTokens ?? 0) + (u.outputTokens ?? 0); }
     const hit = usageLimitIn(e);
     if (hit) { limit ??= hit; return "usage_limit"; }
@@ -85,7 +104,7 @@ const result = await runBench({
   },
 });
 await new Promise((r) => events.end(r));
-const out = { ...result, tools, claudeModel, statuses: statusInfo, tokensTotal: tokens, limit };
+const out = { ...result, tools, claudeModel, appRouting, planner, statuses: statusInfo, tokensTotal: tokens, limit };
 fs.writeFileSync(path.join(logDir, "result.json"), JSON.stringify(out, null, 2));
 console.log(`BENCH_RESULT ${JSON.stringify({ status: out.status, why: out.why.slice(0, 200), wallMs: out.wallMs })}`);
 try { fs.rmSync(settingsDir, { recursive: true, force: true }); } catch { /* left for the OS */ }

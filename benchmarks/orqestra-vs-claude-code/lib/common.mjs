@@ -116,11 +116,48 @@ export function spread(xs) {
 export const stat = (xs) => ({ median: median(xs), spread: spread(xs) });
 
 // ---- API-equivalent prices (USD per million tokens). Subscriptions are not billed per token; this makes the arms
-// comparable. Claude Opus 5.5: $4 in, $20 out, $0.20 cache read, cache write $5 (5 min) / $8 (1 h).
-// Codex: no price is assumed; its tokens are reported and its cost is shown as not estimated. ----
+// comparable. From the gateway's list (supabase/functions/ai-gateway/core.ts), read 24 Dec 2026, and GPT-6.3 Astra from
+// OpenAI's model page the same day (the gateway does not list it yet). Claude's cache write is the 1-hour price, twice
+// the input price (Opus 5.5: $5 for 5 minutes, $8 for an hour); OpenAI bills no cache write, so it is the input price.
+// A model that is not listed (a tool's own default model, Sonnet, Haiku) is not priced, and the report says so. ----
 export const PRICES = {
   "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 8 },
+  "claude-fable-5-2": { input: 8, output: 40, cacheRead: 0.2, cacheWrite: 16 },
+  "gpt-6.3-astra": { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 8 },
+  "gpt-6.2-astra": { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 8 },
+  "gpt-6.2-sol": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2 },
+  "gpt-6.1-terra": { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1 },
+  "gpt-5.6-luna": { input: 0.2, output: 1.2, cacheRead: 0.02, cacheWrite: 0.2 },
 };
+
+// Benchmark part 2 (docs/plan-tre-lager-orkestrering.md): the head orchestrator an arm locks, written
+// "tool:model:level" (the level may be left out), e.g. "codex:gpt-6.3-astra:high". The level is the tool's own word.
+export function parsePlanner(spec) {
+  const m = /^(claude|codex):([A-Za-z0-9][A-Za-z0-9._-]{0,79})(?::([a-z]{2,10}))?$/.exec(String(spec ?? "").trim());
+  if (!m) throw new Error(`Not a planner: ${spec} (tool:model:level, e.g. codex:gpt-6.3-astra:high).`);
+  return { tool: m[1], model: m[2], effort: m[3] ?? null };
+}
+export const plannerSpec = (p) => `${p.tool}:${p.model}${p.effort ? `:${p.effort}` : ""}`;
+export const plannerLabel = (p) => `${p.model}${p.effort ? ` ${p.effort}` : ""} in ${p.tool === "codex" ? "Codex" : "Claude Code"}`;
+export const ROUTING_MODES = ["automatic", "economy", "balanced", "performance"];
+
+// Why a locked head orchestrator cannot run as asked, found before any request is sent (null: it can). Codex lists the
+// models and levels it takes. A Claude level needs a 0rqestra build that passes it on (providers/claude-code.ts,
+// claudeArgs with --effort) and a Claude Code that takes --effort; without both, two levels would run the same.
+export async function plannerProblem(planner, statuses, claude = {}) {
+  if (planner.tool === "codex") {
+    const models = statuses.find((s) => s.provider === "codex")?.models ?? [];
+    const model = models.find((m) => m.id === planner.model);
+    if (!model) return `Codex does not offer ${planner.model} (it offers ${models.map((m) => m.id).join(", ") || "no models"}).`;
+    if (planner.effort && model.efforts?.length && !model.efforts.includes(planner.effort)) return `${planner.model} in Codex has no level ${planner.effort} (${model.efforts.join(", ")}).`;
+    return null;
+  }
+  if (!planner.effort) return null;
+  if (claude.efforts && !claude.efforts.includes(planner.effort)) return `Claude Code has no level ${planner.effort} (${claude.efforts.join(", ")}).`;
+  if (!claude.args?.(planner.model, planner.effort)?.includes("--effort")) return "This 0rqestra build does not pass a level to Claude Code.";
+  if (!(await claude.takesEffort?.())) return "The installed Claude Code does not take --effort. Update it.";
+  return null;
+}
 export function estimateCost(model, { inputTokens = 0, cachedInputTokens = 0, cacheWriteTokens = 0, outputTokens = 0 }) {
   const p = PRICES[model];
   if (!p) return null;
