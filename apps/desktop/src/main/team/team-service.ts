@@ -90,7 +90,7 @@ export function parseTeamMembers(value: unknown): TeamMember[] {
     const capabilities = Array.isArray(m.capabilities) ? [...new Set(m.capabilities.filter(isCapability))] : [];
     const permissions = Array.isArray(m.permissions) ? [...new Set(m.permissions.filter(isPermission))] : null;
     const priority = Number.isInteger(m.priority) ? (m.priority as number) : null;
-    return { name: m.name.trim(), role: m.role, ready: m.ready === true, ...(tool ? { tool } : {}), ...(model ? { model } : {}), ...(models.length ? { models } : {}), ...refs, ...(skills.length ? { skills } : {}), ...(capabilities.length ? { capabilities } : {}), ...(permissions ? { permissions } : {}), ...(priority !== null ? { priority } : {}), ...(m.busy === true ? { busy: true } : {}) };
+    return { name: m.name.trim(), role: m.role, ready: m.ready === true, ...(tool ? { tool } : {}), ...(model ? { model } : {}), ...(models.length ? { models } : {}), ...(models.length && m.levels === true ? { levels: true } : {}), ...refs, ...(skills.length ? { skills } : {}), ...(capabilities.length ? { capabilities } : {}), ...(permissions ? { permissions } : {}), ...(priority !== null ? { priority } : {}), ...(m.busy === true ? { busy: true } : {}) };
   });
 }
 

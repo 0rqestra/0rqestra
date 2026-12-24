@@ -65,6 +65,9 @@ export interface PlanTask {
   why?: string;
   // The model the Manager chose for this task (stronger for hard work, lighter for simple work).
   model?: string;
+  // The reasoning level the Manager chose for this task (lower for simple work, higher for hard work). It reaches the
+  // tool only when the model that does the task offers levels, and a level set on the agent wins (runner.ts taskLevel).
+  effort?: TaskEffort;
   // Reviewed by every connected AI at once (Claude, Codex, Gemini); the author fixes all their points
   // together, round after round, until all of them approve. For written work several AIs should agree on.
   panel?: boolean;
@@ -283,6 +286,17 @@ function sharedFields(t: Record<string, unknown>): { shared?: string; needs?: st
   return out;
 }
 
+// The reasoning levels a plan may give a task. "max" is left to escalation and to the person, so a plan's "max" counts
+// as "xhigh". Any other word is left out, and the task runs on its agent's level, as a plan without levels does.
+export const TASK_EFFORTS = ["minimal", "low", "medium", "high", "xhigh"] as const;
+export type TaskEffort = (typeof TASK_EFFORTS)[number];
+export function taskEffort(value: unknown): TaskEffort | null {
+  if (typeof value !== "string" || value.length > 24) return null;
+  const word = value.trim().toLowerCase().replace(/[\s_-]+/g, "");
+  const level = word === "extrahigh" || word === "max" ? "xhigh" : word;
+  return (TASK_EFFORTS as readonly string[]).includes(level) ? (level as TaskEffort) : null;
+}
+
 export function parsePlan(value: unknown, roles: string[]): Plan {
   if (!value || typeof value !== "object") throw new Error("The plan is not readable.");
   const v = value as Record<string, unknown>;
@@ -322,10 +336,11 @@ export function parsePlan(value: unknown, roles: string[]): Plan {
     const knownProduct = product !== null && productIds.has(product) ? product : null;
     const agent = str(t.agent, 48);
     const model = typeof t.model === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(t.model) ? t.model : null;
+    const effort = taskEffort(t.effort);
     const why = str(t.why, 160);
     const requires = requiredCapabilities(role, t.requires, deliverables as string[]);
     const review = Array.isArray(t.review) ? [...new Set(t.review.filter((c): c is Capability => c === "review" || c === "security-review"))] : [];
-    return { ...(requires.length ? { requires } : {}), ...(review.length ? { review } : {}), id, title, role, goal: taskGoal, dependsOn: dependsOn as string[], deliverables: deliverables as string[], ...(agent ? { agent } : {}), ...(why ? { why } : {}), ...(model ? { model } : {}), ...(knownProduct ? { product: knownProduct } : {}), ...(handoff ? { handoff } : {}), ...(t.panel === true ? { panel: true } : {}), ...sharedFields(t) };
+    return { ...(requires.length ? { requires } : {}), ...(review.length ? { review } : {}), id, title, role, goal: taskGoal, dependsOn: dependsOn as string[], deliverables: deliverables as string[], ...(agent ? { agent } : {}), ...(why ? { why } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(knownProduct ? { product: knownProduct } : {}), ...(handoff ? { handoff } : {}), ...(t.panel === true ? { panel: true } : {}), ...sharedFields(t) };
   });
   const ids = new Set(tasks.map((t) => t.id));
   if (ids.size !== tasks.length) throw new Error("Two tasks have the same id.");

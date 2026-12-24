@@ -152,12 +152,17 @@ export function teamLines(team: TeamMember[]): string {
   })].join("\n");
 }
 
+// Only for planning, when some model in the team takes a reasoning level (plan.ts TaskEffort; the runner sends the
+// nearest level the model offers). Short: it is paid for in every planning call.
+export const TASK_EFFORT_RULE = 'A task may set "effort": "low" for a small, clear change, "medium" for most work, "high" for hard logic or many files, "xhigh" only for the hardest. Leave it out when unsure.';
+
 // Only for planning: the models a task may ask for, and the skill ids a handoff may name (no descriptions).
 export function planningTeamExtras(team: TeamMember[]): string | null {
   const lines: string[] = [];
   const offered = new Map<string, string[]>();
   for (const m of team) if (m.ready && m.tool && m.models?.length && !offered.has(m.tool)) offered.set(m.tool, m.models.slice(0, 6));
   if (offered.size) lines.push(`Models a task may ask for: ${[...offered].map(([t, ms]) => `${t}: ${ms.join(", ")}`).join("; ")}.`);
+  if (team.some((m) => m.ready && m.levels)) lines.push(TASK_EFFORT_RULE);
   const skilled = team.filter((m) => m.ready && m.skills?.length);
   if (skilled.length) lines.push(`Skills (ids for a task's handoff "skills", only for an agent that has them): ${skilled.map((m) => `${m.name}: ${m.skills!.map((s) => s.id).join(", ")}`).join("; ")}.`);
   return lines.length ? lines.join("\n") : null;

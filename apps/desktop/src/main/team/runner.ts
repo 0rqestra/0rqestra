@@ -48,6 +48,23 @@ import { admitFollowUp, buildResult, isVerified, followUpFormat, missionHeader, 
 // Runs an approved plan with the agents in the tree. Plain code, no AI: the order, the limits, the
 // retries and the choice of agent are decided here (docs/backend-plan.md, phase 3).
 
+// The level a call runs on when the Manager gave its task one: the level nearest to it among those the model offers
+// (a tie goes to the higher one). Never "max", which is left to escalation and to the person. Null when the model's
+// levels are not known or it has none: the call then runs as it would without the Manager's level.
+const LEVEL_ORDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+export function taskLevel(asked: string | undefined, offered: string[] | undefined): string | null {
+  const want = asked ? LEVEL_ORDER.indexOf(asked) : -1;
+  let best: string | null = null;
+  let bestGap = Infinity;
+  for (const level of offered ?? []) {
+    const at = LEVEL_ORDER.indexOf(level);
+    if (want < 0 || at < 0 || level === "max") continue;
+    const gap = Math.abs(at - want);
+    if (gap < bestGap || (gap === bestGap && at > LEVEL_ORDER.indexOf(best!))) { best = level; bestGap = gap; }
+  }
+  return best;
+}
+
 export interface TeamAgent extends AgentRef {
   priority: number;
   tool: ToolId;
@@ -910,7 +927,7 @@ The user answered: ${q.answer}`);
   // One request to one agent. Returns the full text, or throws with a message for the next attempt.
   // Every request is recorded once in the usage ledger (Stage 3), also when it fails or is stopped:
   // only the final event of a reply counts, so streamed updates never add up twice.
-  private async ask(agent: TeamAgent, prompt: string | PromptParts, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number }): Promise<string> {
+  private async ask(agent: TeamAgent, prompt: string | PromptParts, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; effort?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number }): Promise<string> {
     if (this.stopped) throw new Stopped();
     while (this.pausedNow && !this.stopped) await this.pausedNow.wait;
     if (this.stopped) throw new Stopped();
@@ -934,7 +951,7 @@ The user answered: ${q.answer}`);
     }
   }
 
-  private async askNow(agent: TeamAgent, input: string | PromptParts, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number }): Promise<string> {
+  private async askNow(agent: TeamAgent, input: string | PromptParts, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; effort?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number }): Promise<string> {
     // The fixed part first, so the provider's prompt cache can reuse it (prompts.ts PromptParts).
     const stable = typeof input === "string" ? "" : input.stable;
     let prompt = typeof input === "string" ? input : input.text;
@@ -956,6 +973,11 @@ The user answered: ${q.answer}`);
         const efforts = offered.find((m) => m.id === routed.model)?.efforts ?? [];
         effort = routed.effort ?? (effort && efforts.includes(effort) ? effort : null);
       } else if (routed.effort && !effort) effort = routed.effort;
+    }
+    // The Manager's level for the task, unless a level is set on the agent: the nearest one the model that runs offers.
+    if (meta.effort && !agent.effort) {
+      const level = taskLevel(meta.effort, this.o.toolModels?.[agent.tool]?.find((m) => m.id === model)?.efforts);
+      if (level) effort = level;
     }
     if (this.o.playbook && planTask && !planTask.open && (meta.kind === "worker" || meta.kind === "review")) {
       if (this.o.sharedContext?.()?.resources.some(({ document }) => document && document.kind !== "playbook" && document.kind !== "proposal")) {
@@ -1497,7 +1519,7 @@ The user answered: ${q.answer}`);
         if ((resolved.virtualReads || resolved.attachments.some((a) => a.version)) && !this.mayReadWorkspace(worker)) {
           throw new Error("The agent no longer has read permission for the workspace files.");
         }
-        text = await this.ask(worker, { stable: workParts.stable, text: indexed ? `${full}\n\n${indexed}` : full }, { taskId: task.id, kind: "worker", attempt, model: task.model, sections: workSections(fixed + full.length + (indexed ? indexed.length + 2 : 0), plan, task, workerContext, { skills: workSkills, problems, current: sent, open: openContext, resume: resumeNote, extra }) });
+        text = await this.ask(worker, { stable: workParts.stable, text: indexed ? `${full}\n\n${indexed}` : full }, { taskId: task.id, kind: "worker", attempt, model: task.model, effort: task.effort, sections: workSections(fixed + full.length + (indexed ? indexed.length + 2 : 0), plan, task, workerContext, { skills: workSkills, problems, current: sent, open: openContext, resume: resumeNote, extra }) });
       } catch (error) {
         if (error instanceof Stopped) throw error;
         this.noteToolFailure(error, worker);

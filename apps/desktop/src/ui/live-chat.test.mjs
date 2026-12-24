@@ -1331,3 +1331,21 @@ describe('a specialist question once answered', () => {
     expect(optionForKey('Enter', ['a'])).toBeNull();
   });
 });
+
+// The Manager may give each task a reasoning level. The window keeps it for the main process, which reads it strictly
+// (main/team/plan.ts), and tells the Manager about levels only when a model in the team takes one.
+describe('a reasoning level per task', () => {
+  it('keeps a plain level word from the chat plan, and drops anything else', () => {
+    const plan = (effort) => parsePlan(`<orqestra-plan>${JSON.stringify({ goal: 'Pages', tasks: [{ id: 't1', title: 'Page', role: 'Builder', goal: 'Write a.html.', dependsOn: [], deliverables: ['a.html'], effort }] })}</orqestra-plan>`).plan.tasks[0];
+    expect(plan('high').effort).toBe('high');
+    expect(plan('Extra High').effort).toBe('Extra High');
+    for (const bad of [3, '', 'high; rm -rf', 'x'.repeat(30), null]) expect(plan(bad).effort, String(bad)).toBeUndefined();
+  });
+
+  it('marks a member whose tool has models with levels', () => {
+    const graph = { nodes: [{ id: 'b', name: 'Builder', role: 'Builder', agent: { tool: 'codex', model: null } }, { id: 'c', name: 'Writer', role: 'Developer', agent: { tool: 'claude', model: null } }] };
+    const [onCodex, onClaude] = teamMembers(graph, [codex, claude]);
+    expect(onCodex.levels).toBe(true);
+    expect(onClaude.levels).toBeUndefined();
+  });
+});
