@@ -194,3 +194,14 @@ describe('the customer app\u2019s words', () => {
     expect(read('App.jsx')).toContain("<h1>{general?(generalChats.find(c=>c.current)?.title||'New chat'):project.name}</h1>");
   });
 });
+
+describe('New project: the row of steps', () => {
+  it('names each step briefly, so the five fit on one line, and keeps the full title as the heading', async () => {
+    const { STEPS } = await import('./new-project.mjs');
+    expect(STEPS.map((x) => x.short || x.title)).toEqual(['Name', 'Storage', 'GitHub', 'Team', 'Create']);
+    expect(STEPS.map((x) => x.title)).toEqual(['Name', 'Where your work is saved', 'GitHub (optional)', 'Teammates and AI team', 'Create']);
+    const wizard = read('./NewProject.jsx');
+    expect(wizard).toContain("title={x.short ? x.title : undefined}><span>{i < index ? '✓' : i + 1}</span>{x.short || x.title}</li>");
+    expect(wizard).toContain(": step.title}</h2>");
+  });
+});
