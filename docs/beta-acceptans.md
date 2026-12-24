@@ -31,8 +31,8 @@ stoppar inbjudningarna tills det är rättat.
 |---|---|---|
 | 1.1 | N registrerar sig i W | En kod kommer inom 2 minuter och hamnar inte i skräpposten |
 | 1.2 | N anger fel kod, sedan rätt | Fel kod vägras med ett tydligt meddelande. Rätt kod loggar in |
-| 1.3 | N öppnar AI & Billing | Free, 1 USD i krediter. Det står att priserna är testpriser |
-| 1.4 | N registrerar `<namn>+2@gmail.com` | Kontot skapas, men AI & Billing visar 0 krediter med förklaring (dubblett) |
+| 1.3 | N öppnar Plan and usage | Free, 1 USD i krediter. Det står att priserna är testpriser |
+| 1.4 | N registrerar `<namn>+2@gmail.com` | Kontot skapas, men Plan and usage visar 0 krediter med förklaring (dubblett) |
 | 1.5 | Registrering med `@mailinator.com` | Vägras om hooken är på. Annars skapas kontot, men det får inga krediter |
 | 1.6 | 6 registreringar i rad från samma nätverk i W | Den sjätte stoppas: "Too many new accounts from this network." |
 | 1.7 | N väljer Glömt lösenord | Koden kommer med mallen Reset Password, och det nya lösenordet fungerar |
@@ -65,7 +65,7 @@ vid förnyelse. Utgångsdatum ska ligga i framtiden, och CVC kan vara vilken som
 | # | Steg | Förväntat |
 |---|---|---|
 | 4.1 | N väljer Upgrade to Pro | "Payments are in test mode. Only invited testers can subscribe for now." Ingen Stripe-sida öppnas |
-| 4.2 | E väljer Upgrade to Pro (månad) i W och betalar med 4242 | Efter återkomsten visar AI & Billing Pro och 20 USD inom 30 sekunder. Adminpanelen visar betalningen |
+| 4.2 | E väljer Upgrade to Pro (månad) i W och betalar med 4242 | Efter återkomsten visar Plan and usage Pro och 20 USD inom 30 sekunder. Adminpanelen visar betalningen |
 | 4.3 | E klickar Upgrade två gånger snabbt | Samma Checkout-sida. Bara ett abonnemang |
 | 4.4 | Stripe → Webhooks → händelsen invoice.paid → Resend | Svaret är "already handled". Saldot är oförändrat |
 | 4.5 | E använder AI i D | Saldot sjunker lika i W och D |
@@ -103,6 +103,38 @@ vid förnyelse. Utgångsdatum ska ligga i framtiden, och CVC kan vara vilken som
 | 7.2 | N läser `billing_customers`, `billing_payments` och `credit_ledger` för andra | Tomt eller `permission denied` |
 | 7.3 | Månadstaket för Free nås | Free-konton får ett tydligt nej. Betalande konton fungerar |
 
+## 8. De tre kritiska flödena före externa användare
+
+Philip 24 dec: en helt ny användare ska få en fungerande förhandsvisning av sitt första projekt inom 60 sekunder,
+två konton ska kunna arbeta tillsammans, och den som får slut på Orqestra AI ska få en tydlig uppgraderingsknapp,
+inte en krasch.
+
+I webbappen byggs allt och alla förhandsvisningar visas från molnet. Molnet tar bara emot testare
+(`billing_testers`) och bara när det är påslaget. Om det är avstängt stannar 8.4 med "The cloud is switched off right
+now …". Skriv då Nej på 8.4–8.6 och 8.10, och fortsätt med resten.
+
+Mät tiden i 8.3–8.5 med ett stoppur från att meddelandet skickas.
+
+| # | Steg | Förväntat |
+|---|---|---|
+| 8.0 | P: Make tester på N. Molnet är påslaget enligt driftsättningens steg 9 | Adminpanelen visar N som *tester* |
+| 8.1 | N öppnar appen i W för första gången och loggar in | En chatt utan guide. Rutan att skriva i ligger nära nederkanten. Inga felmeddelanden |
+| 8.2 | N öppnar Settings → Usage | Orqestra AI: Free, en stapel och "$1.00 of $1.00 left this period", inte "Not reported yet" |
+| 8.3 | N skriver "Build a small landing page for my bakery" och skickar | Orqestra svarar med en plan och lugna statussteg, utan råa systemrader |
+| 8.4 | N godkänner planen | "Waiting for a cloud worker" och sedan "Working in the cloud". Ingen felruta |
+| 8.5 | N väntar på förhandsvisningen | En klickbar förhandsvisning av sidan inom 60 sekunder från 8.3. Skriv den uppmätta tiden |
+| 8.6 | N öppnar Settings → Usage igen | Saldot har sjunkit med körningens kostnad. Skriv beloppet |
+| 8.7 | P och E i var sin webbläsare: Friends → lägg till den andra med användarnamn, och den andra godkänner | Båda ser varandra som vänner |
+| 8.8 | P skapar ett delat projekt och bjuder in E. E går med | Båda ser projektet, teamchatten och båda personerna i trädet |
+| 8.9 | P skriver i teamchatten, och E svarar | Meddelandena syns hos den andra inom några sekunder, i rätt projekt |
+| 8.10 | P bygger något i det delade projektet | E ser produkten och kan öppna förhandsvisningen |
+| 8.11 | E:s och P:s privata projekt | Syns aldrig hos den andra |
+| 8.12 | P: adminpanelen → Personer → N → Hold free credits | N har 0 krediter |
+| 8.13 | N skickar ett meddelande | Ett kort i chatten: "Monthly credits used up", texten "Your Orqestra AI for this month is used up. It fills up again next month." och knapparna Try again och Upgrade plan på en rad. Ingen krasch och inget tomt svar |
+| 8.14 | N klickar Upgrade plan | Plan and usage öppnas med nuvarande plan och planerna överst. Egna API-nycklar ligger under Advanced |
+| 8.15 | N väljer Upgrade to Pro och betalar med 4242 | Efter återkomsten Pro och 20 USD. Try again i kortet ger ett svar |
+| 8.16 | N säger upp i portalen. P: Give free credits back och Remove tester på N | Abonnemanget avslutas vid periodens slut. N visas inte längre som *tester* |
+
 ## Automatiska tester som täcker samma regler
 
 - `supabase/functions/billing/beta-guard.pg.test.ts`: PostgreSQL. Gratiskrediter, testare, samtidighet,
@@ -110,6 +142,8 @@ vid förnyelse. Utgångsdatum ska ligga i framtiden, och CVC kan vara vilken som
 - `supabase/functions/billing/billing.pg.test.ts`, `core.test.ts` och `stripe-mock.test.ts`: betalningskedjan.
 - `apps/web/src/server/session-cookie.test.mjs`: cookie och gräns för nya konton mot den riktiga `server.mjs`.
 - `apps/web/src/admin-view.test.mjs` och `site-pricing.test.mjs`: adminpanelens och prissidans siffror.
+- `apps/desktop/src/ui/customer-app.test.mjs`: kortet när krediterna är slut, Upgrade plan, saldot i Usage och
+  kundappens ord (8.2, 8.13 och 8.14), med lokala fejkar.
 
 **Inte prövat automatiskt:** riktig e-post, Stripes riktiga testläge med webhook, och HTTPS på dropleten. Det
 täcks av steg 0–4 ovan.
