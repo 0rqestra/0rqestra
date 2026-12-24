@@ -55,6 +55,10 @@ but they are not what the app's Auto does. Cost is estimated call by call at eac
 `lib/common.mjs`). A model without a list price there, such as a tool's own default model, is counted as not priced, and
 the report says the estimate is partial. The first orchestrator's one-line rating is counted with the plan.
 
+Before a P arm sends anything, it checks that the lock can be kept. Codex must offer the model and the level. A Claude
+level needs a 0rqestra build that passes it to Claude Code with `--effort`, and an installed Claude Code that takes the
+flag. If not, the run ends at once with the reason: without the level, two levels would run the same.
+
 Rebuild a report from a results folder: `node benchmarks/orqestra-vs-claude-code/report.mjs results/<date>`.
 
 Needs: Node 24, Claude Code and Codex signed in with subscriptions, Chrome or Edge (the grader's browser test; set
