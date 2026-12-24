@@ -4,7 +4,8 @@ import { quotaNotice } from './live-chat.mjs';
 import { creditsLine } from './ai-settings.mjs';
 import { AI_STARTING, ORQESTRA_AI, accountsPageName, agentBillingNote, connectFirst, isCustomerApp, notReady } from './flavor-ui.mjs';
 
-const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
+// Windows checks the files out with CRLF line endings; the checks below are written with LF.
+const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 // The gateway's refusals in the person's words (main/orqestra-ai/orqestra-ai.ts), read from the source so the card's
 // rules cannot drift from them.
 const gateway = read('../main/orqestra-ai/orqestra-ai.ts');
