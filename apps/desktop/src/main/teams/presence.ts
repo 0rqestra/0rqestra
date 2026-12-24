@@ -267,7 +267,7 @@ export class PresenceHub {
         online: connection === "live" ? chans.filter((c) => c.kind === "presence" && [...c.presence.values()].some((metas) => metas.length > 0)).map((c) => c.memberId) : [],
         away: connection === "live" ? chans.filter((c) => c.kind === "presence" && !c.isSelf && isAway([...c.presence.values()].flat())).map((c) => c.memberId) : [],
         publishing: this.active && this.open && chans.some((c) => c.isSelf && c.tracked),
-        problem: denied?.problem ?? (connection === "unavailable" ? "The connection to the Teams server is down." : null),
+        problem: denied?.problem ?? (connection === "unavailable" ? "The connection to the server is down." : null),
       };
     }
     return out;
@@ -493,7 +493,7 @@ export class PresenceHub {
           this.syncTrack(ch);
         } else {
           const response = (payload.response ?? {}) as Record<string, unknown>;
-          const reason = typeof response.reason === "string" ? response.reason : "The Teams server refused the connection.";
+          const reason = typeof response.reason === "string" ? response.reason : "The server refused the connection.";
           ch.state = "denied";
           ch.problem = /unauthori[sz]ed|permission/i.test(reason) ? "You do not have access to this project's status." : reason;
         }
