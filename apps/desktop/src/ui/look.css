@@ -733,8 +733,11 @@ ul.reply-facts-plain{gap:4px}
 .chat-panel .messages>.message{margin-bottom:20px}
 .chat-panel .messages>.message-user{margin-bottom:28px;border-radius:15px;max-width:84%;font-size:15px;padding:10px 15px}
 .chat-panel .messages .message-live .md-body,.chat-panel .messages .message-live .md{font-size:15.5px;line-height:1.65}
-.chat-panel .messages .message-live>.message-actions{margin-top:5px;gap:4px;opacity:.68}
-.chat-panel .messages .message-live:hover>.message-actions,.chat-panel .messages .message-live:focus-within>.message-actions{opacity:1}
+/* The buttons under a reply rest faded and come up on hover. The name of who answered is text, so it stays at full
+   strength: faded, its grey fell to 2.8:1 on white (WCAG asks 4.5:1). */
+.chat-panel .messages .message-live>.message-actions{margin-top:5px;gap:4px}
+.chat-panel .messages .message-live>.message-actions>:not(.message-who){opacity:.68}
+.chat-panel .messages .message-live:hover>.message-actions>*,.chat-panel .messages .message-live:focus-within>.message-actions>*{opacity:1}
 .chat-panel .messages .message-actions .message-who{font-size:11px;font-weight:400;margin-left:2px}
 .chat-panel .messages .message-actions .who-logo,.chat-panel .messages .message-actions .who-multi{display:none}
 .chat-panel .messages .message-actions .action-button{width:26px;height:26px}
@@ -839,7 +842,8 @@ ul.reply-facts-plain{gap:4px}
 /* Sidebar: the collapsible Projects heading (toggle + New project) and the "Usage left" button above the profile. */
 .nav-projects-heading .nav-section-toggle{width:auto;flex:1;min-width:0;min-height:26px;border-radius:6px}
 .nav-projects-heading .nav-section-toggle:hover{filter:none}
-.nav-projects-heading .icon-button{color:var(--shell-muted)}
+/* At least 24 px each, side by side (WCAG 2.5.8): the row is 26 px tall already. */
+.nav-projects-heading .icon-button{width:26px;height:26px;color:var(--shell-muted)}
 .nav-bottom{display:flex;align-items:center;gap:2px;position:relative}
 .nav-bottom .profile{flex:1;min-width:0;margin-top:0}
 .nav-bottom .usage-button-wrap{position:static;flex:none}
@@ -946,3 +950,6 @@ ul.reply-facts-plain{gap:4px}
 /* A touch screen without a mouse (a phone or a tablet): keyboard hints such as Ctrl+U, "↑ ↓ Choose" and ↵ cannot be used
    there, so they are not shown. */
 @media (hover:none) and (pointer:coarse){.attach-menu kbd,.workspace-search-keys,.workspace-search-enter,.workspace-search-footer{display:none}}
+
+/* The conversation takes focus from Tab so the arrow keys can scroll it; a ring only from the keyboard, inside its edge. */
+.chat-scroll:focus-visible{outline:2px solid light-dark(#7c3aed99,#a78bfa99);outline-offset:-2px}

@@ -93,7 +93,7 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
   return (
     <span className="chat-target" ref={box}>
       {note && <span className="picker-note" role="status">{note}</span>}
-      <button type="button" className={`picker-button ${open ? 'is-open' : ''}`} aria-label={onAgent ? `Who answers: ${target.agentName}` : 'Who answers'} aria-haspopup="menu" aria-expanded={open} title={onAgent ? `${target.agentName} · ${model && target.model !== 'auto' ? `${current?.name} · ${runsOn}` : runsOn}` : auto ? TOOL_INFO.auto : undefined} onClick={() => { setOpen(!open); setView(null); }}>
+      <button type="button" className={`picker-button ${open ? 'is-open' : ''}`} aria-label={`Who answers: ${label}`} aria-haspopup="menu" aria-expanded={open} title={onAgent ? `${target.agentName} · ${model && target.model !== 'auto' ? `${current?.name} · ${runsOn}` : runsOn}` : auto ? TOOL_INFO.auto : undefined} onClick={() => { setOpen(!open); setView(null); }}>
         {onAgent ? <Robot/> : !auto && chosenGroup && logoOf(chosenGroup) && <AILogo id={logoOf(chosenGroup)} size={14} className="picker-logo"/>}
         <span>{label}</span><span className="picker-chevron" aria-hidden="true">⌄</span>
       </button>

@@ -280,7 +280,7 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
   return (
     <div className="shell-scrim" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title" ref={ref}>
-        <header className="settings-head"><h2 id="settings-title">Settings</h2><button className="shell-close" aria-label="Close settings" onClick={onClose}><ShellIcon name="close"/></button></header>
+        <div className="settings-head"><h2 id="settings-title">Settings</h2><button className="shell-close" aria-label="Close settings" onClick={onClose}><ShellIcon name="close"/></button></div>
         <div className="settings-body">
           <nav className="settings-tabs" aria-label="Settings sections">
             {tabs.map(([id, label, icon]) => <button key={id} className={`settings-tab ${tab === id ? 'is-active' : ''}`} aria-current={tab === id ? 'page' : undefined} onClick={() => onTab(id)}><ShellIcon name={icon}/> {label}</button>)}
@@ -347,7 +347,7 @@ export function HelpDialog({ onClose, web = false, customer = false }) {
   return (
     <div className="shell-scrim" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="help-dialog" role="dialog" aria-modal="true" aria-labelledby="help-title">
-        <header className="settings-head"><h2 id="help-title">Help</h2><button className="shell-close" aria-label="Close help" onClick={onClose}><ShellIcon name="close"/></button></header>
+        <div className="settings-head"><h2 id="help-title">Help</h2><button className="shell-close" aria-label="Close help" onClick={onClose}><ShellIcon name="close"/></button></div>
         <div className="help-body">
           <h3>Getting started</h3>
           <ul>
