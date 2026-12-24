@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { AI_SETTINGS_KEY, cleanAISettings, creditsOffer, dollars, forTeam, orqestraAIView, planOffers, readAISettings, saveAISettings, subscriptionNote, toggleAI, usageSummary, withRefillDay } from './ai-settings.mjs';
 import { modelLabel } from './reply-facts.mjs';
@@ -199,5 +200,19 @@ describe('freeHoldNote', () => {
     expect(freeHoldNote({ plan: 'pro', freeHold: 'duplicate' })).toBeNull();
     expect(freeHoldNote({ plan: 'free', freeHold: null })).toBeNull();
     expect(freeHoldNote(null)).toBeNull();
+  });
+});
+
+describe('model names where usage and backups are listed', () => {
+  // "gpt-6.2-sol" reads "GPT-6.2 Sol", as in the chat's model menu and under a reply.
+  const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  it('names the models in Plan and usage, for customers and in Dev, without the raw company id', () => {
+    const page = read('./AddAI.jsx');
+    expect(page).toContain("aria-label=\"Actual AI usage by model\">{v.credits.models.map((m) => <li key={`${m.provider}:${m.model}`}><span>{modelLabel(m.model) || m.model}</span>");
+    expect(page).toContain('aria-label="Orqestra AI per model">{v.credits.models.map((m) => <li key={m.model}><span>{modelLabel(m.model) || m.model}</span>');
+    expect(page).not.toContain("{m.provider ? `${m.provider} · ` : ''}");
+  });
+  it('names the model of each backup agent', () => {
+    expect(read('./BackupAgents.jsx')).toContain('<small>{b.toolName} · {modelLabel(b.model) || b.model}</small>');
   });
 });
