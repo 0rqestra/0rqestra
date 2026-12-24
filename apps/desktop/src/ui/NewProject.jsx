@@ -162,7 +162,7 @@ export function NewProjectWizard({ mode = 'new', project = null, web = false, co
 
   return <form className="new-project-wizard" onSubmit={(e) => { e.preventDefault(); if (step.id === 'create') create(); else next(); }}>
     <div className="dialog-heading"><span className="dialog-icon"><Icon name="folder" size={21}/></span><button className="icon-button" type="button" aria-label={repoOnly ? 'Close Add repository' : 'Close new project'} onClick={onClose}><Icon name="close"/></button></div>
-    <ol className="wizard-steps" aria-label="Steps">{steps.map((x, i) => <li key={x.id} className={i === index ? 'is-current' : i < index ? 'is-done' : ''} aria-current={i === index ? 'step' : undefined}><span>{i < index ? '✓' : i + 1}</span>{x.title}</li>)}</ol>
+    <ol className="wizard-steps" aria-label="Steps">{steps.map((x, i) => <li key={x.id} className={i === index ? 'is-current' : i < index ? 'is-done' : ''} aria-current={i === index ? 'step' : undefined} title={x.short ? x.title : undefined}><span>{i < index ? '✓' : i + 1}</span>{x.short || x.title}</li>)}</ol>
     <h2 id="dialog-title" tabIndex={-1} ref={heading}>{repoOnly && step.id === 'repo' ? `Add a repository to ${project?.name}` : step.id === 'name' ? 'Room for your next idea.' : step.title}</h2>
 
     {step.id === 'name' && <div className="form-fields">

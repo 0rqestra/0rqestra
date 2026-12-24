@@ -2,11 +2,12 @@
 // not, when Next is allowed, the summary, and the create plan with Retry / Continue without it. Nothing here
 // talks to the main process, so every rule is unit-tested.
 
+// `short` names the step in the row of steps above the heading, so the five fit on one line.
 export const STEPS = [
   { id: 'name', title: 'Name' },
-  { id: 'storage', title: 'Where your work is saved' },
-  { id: 'repo', title: 'GitHub (optional)' },
-  { id: 'team', title: 'Teammates and AI team' },
+  { id: 'storage', title: 'Where your work is saved', short: 'Storage' },
+  { id: 'repo', title: 'GitHub (optional)', short: 'GitHub' },
+  { id: 'team', title: 'Teammates and AI team', short: 'Team' },
   { id: 'create', title: 'Create' },
 ];
 // "Add repository" on an existing project: the same repository step, then Create.
