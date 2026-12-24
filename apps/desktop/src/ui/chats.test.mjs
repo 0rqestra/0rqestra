@@ -58,7 +58,8 @@ describe('Ask anything', () => {
   });
 });
 
-import { addChats, needsProject, renameChat, withAutoChatName } from './chats.mjs';
+import { addChats, clipTitle, needsProject, renameChat, withAutoChatName } from './chats.mjs';
+import { renameProject } from './project-removal.mjs';
 describe('Imported chats keep their names', () => {
   it('keeps the title from the file while open and after switching away', () => {
     let p = { id: 'general', messages: [{ kind: 'user', text: 'hej' }], chats: [{ id: 'c0', title: 'Chat', updatedAt: 1 }], chatId: 'c0' };
@@ -87,6 +88,27 @@ describe('Leaving an empty chat', () => {
     const named=withAutoChatName({...empty,messages:[user('Pythagoras sats')]});
     expect(named).toMatchObject({name:'Pythagoras sats',autoTitle:false});
     expect(withAutoChatName({...named,messages:[user('Another topic')]}).name).toBe('Pythagoras sats');
+  });
+  it('takes a short title from the first team plan, once, unless the person renamed it',()=>{
+    const team=(goal)=>({id:`t-${goal}`,kind:'team',run:{goal,tasks:[]}});
+    const ask=user('Build a website for my padel club with booking and opening hours');
+    let p=withAutoChatName({...base,name:'New chat',messages:[ask],autoTitle:true});
+    expect(p).toMatchObject({name:'Build a website for my padel club with booking…',autoTitle:false,autoNamed:true});
+    p=withAutoChatName({...p,messages:[ask,team('A website for a padel club')]});
+    expect(p).toMatchObject({name:'A website for a padel club',autoNamed:false});
+    // A later plan does not rename it again.
+    expect(withAutoChatName({...p,messages:[...p.messages,team('Make the header blue')]}).name).toBe('A website for a padel club');
+    // The plan in the same update as the first message names it at once.
+    expect(withAutoChatName({...base,name:'New chat',autoTitle:true,messages:[ask,team('A website for a padel club')]}).name).toBe('A website for a padel club');
+    // A name the person chose stays.
+    const renamed=renameProject([{...base,name:'x',messages:[ask],autoNamed:true}],base.id,'Padel')[0];
+    expect(withAutoChatName({...renamed,messages:[ask,team('A website for a padel club')]}).name).toBe('Padel');
+  });
+  it('cuts a long title after a whole word',()=>{
+    expect(clipTitle('Build a website for my padel club with booking and opening hours')).toBe('Build a website for my padel club with booking…');
+    expect(clipTitle('Bygg en hemsida åt min padelklubb, med bokning och öppettider')).toBe('Bygg en hemsida åt min padelklubb, med bokning…');
+    expect(clipTitle('x'.repeat(80))).toHaveLength(48);
+    expect(clipTitle('  Short  ')).toBe('Short');
   });
   it('preserves a renamed recent chat through switching',()=>{
     let p=renameChat(withChats(base),'c0','Matematik');

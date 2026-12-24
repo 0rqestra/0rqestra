@@ -13,6 +13,11 @@ describe('promoteChat', () => {
     expect(r.general.chats.some((c) => c.id === 'c1')).toBe(false);
     expect(r.general.messages).toEqual([]);
     expect(r.project.memory).toBeUndefined();
+    // Named from its first message for now: the first team plan's goal names it once more (withAutoChatName).
+    expect(r.project.autoNamed).toBe(true);
+    const named = { ...general, chats: [{ id: 'c1', title: 'Padel', named: true, updatedAt: 1 }] };
+    expect(promoteChat(named, 'c1', { id: 'p1', messages: [] }, 5).project).toMatchObject({ name: 'Padel' });
+    expect(promoteChat(named, 'c1', { id: 'p1', messages: [] }, 5).project.autoNamed).toBeUndefined();
   });
   it('moves a stored conversation and leaves the open one alone', () => {
     const two = startChat(general, 'c2', 9);

@@ -23,11 +23,24 @@ export function messagesEnter({ sameChat, lastChanged, fresh }) {
   return Boolean(sameChat && lastChanged && fresh > 0 && fresh <= ENTER_MAX);
 }
 
+// At most max characters, cut after a whole word when one ends late enough ("…with booking…", not "…with boo…").
+export function clipTitle(text, max = 48) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (clean.length <= max) return clean;
+  const cut = clean.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space >= max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,.;:–—-]+$/, '')}…`;
+}
+
 export function chatTitle(messages, fallback = 'New chat') {
   const first = (messages || []).find((m) => m.kind === 'user' && typeof m.text === 'string' && m.text.trim());
-  if (!first) return fallback;
-  const text = first.text.replace(/\s+/g, ' ').trim();
-  return text.length > 48 ? `${text.slice(0, 47)}…` : text;
+  return first ? clipTitle(first.text) : fallback;
+}
+
+// The goal of the chat's first team plan ("A website for a padel club"), as a title, or null.
+export function planTitle(messages) {
+  const goal = (messages || []).find((m) => m.kind === 'team' && typeof m.run?.goal === 'string' && m.run.goal.trim())?.run.goal;
+  return goal ? clipTitle(goal) : null;
 }
 
 export function withChats(project, now = Date.now()) {
@@ -92,10 +105,13 @@ export function addChats(project, chats, now = Date.now()) {
   return { ...p, chats: [...p.chats, ...chats] };
 }
 
-// A new standalone workspace receives a title once, from its first actual user message.
+// A new standalone workspace receives a title from its first actual user message, and once more from its first team
+// plan's goal, which says in a few words what the work is (like the short titles other chat apps give). autoNamed:
+// the name is still the one taken from the message; a name the person chose is never replaced.
 export function withAutoChatName(project) {
-  if (!project.autoTitle || !project.messages?.some(m=>m.kind==='user'&&m.text?.trim())) return project;
-  return {...project,name:chatTitle(project.messages),autoTitle:false};
+  if (project.autoTitle && project.messages?.some(m=>m.kind==='user'&&m.text?.trim())) return withAutoChatName({...project,name:chatTitle(project.messages),autoTitle:false,autoNamed:true});
+  const goal = project.autoNamed ? planTitle(project.messages) : null;
+  return goal ? {...project,name:goal,autoNamed:false} : project;
 }
 
 // A manually chosen title survives reopening and subsequent messages.
@@ -128,6 +144,8 @@ export function promoteChat(general, chatId, project, now = Date.now()) {
     project: {
       ...project, name: String(title).slice(0, 50), messages: [...messages, { id: `promoted-${chatId}`, kind: 'teamInfo', infoType: 'team', text: PROMOTED_NOTE }],
       chatId, chats: [{ id: chatId, title, updatedAt: now, ...(meta.named ? { named: true } : {}) }], promotedFrom: { projectId: general.id, chatId, at: now },
+      // Named from its first message: the first team plan's goal names it once more (withAutoChatName).
+      ...(meta.named ? {} : { autoNamed: true }),
       ...(general.lead ? { lead: general.lead } : {}),
     },
   };
