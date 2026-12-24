@@ -5,7 +5,8 @@ import { NARROW } from './pane-layout.mjs';
 // The app on a phone or in a very narrow window (pane-layout.mjs NARROW): the sidebar is a drawer over the chat, the
 // chat comes first, and the title bar switches between the chat and the tree. The layout itself was checked in a browser
 // at 390 px; these keep the pieces from drifting apart.
-const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
+// Windows checks the files out with CRLF line endings; the checks below are written with LF.
+const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const app = read('./App.jsx');
 const look = read('./look.css');
 const width = /max-width: (\d+)px/.exec(NARROW)?.[1];
