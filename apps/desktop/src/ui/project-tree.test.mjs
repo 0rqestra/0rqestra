@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, sameData, sameForTree, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, modelList, peopleFor, projectTree, thumbSource, spread, treeLayout, treeLights, relayout, between, WRAP } from './project-tree.mjs';
+import { FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, sameData, sameForTree, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, modelList, peopleFor, projectTree, thumbSource, spread, treeLayout, treeLights, relayout, between, WRAP, heldThinking, THINK_HOLD_MS, LIVE_PLAN_TITLE } from './project-tree.mjs';
 
 const tools = [{ provider: 'conn_orqestraai', name: 'Orqestra AI', models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-haiku-5-5' }, { id: 'gpt-6.2-sol' }] }];
 const catalog = [
@@ -91,19 +91,77 @@ describe('work boxes come only from real work', () => {
     expect(claude.history.map((h) => h.line)).toEqual(['Worked on The report', 'Answered in the chat']);
   });
 
-  it('shows the model that answers the chat now, with the Lead mark when it leads', () => {
+  it('lets Orqestra itself think while it answers: no model box and no model named, whichever model it uses', () => {
     const messages = [{ id: 'a1', kind: 'assistant', status: 'streaming', text: 'Hej', startedAt: 1, working: { provider: 'conn_orqestraai', model: 'claude-sonnet-5-5', activity: 'answering' } }];
-    const tree = projectTree({ tools, messages, lead: { provider: 'conn_orqestraai', model: 'claude-sonnet-5-5' } });
-    expect(tree.work).toHaveLength(1);
-    expect(tree.work[0]).toMatchObject({ family: 'claude', state: 'work', lead: true, line: 'Writing' });
-    expect(tree.orq.busy).toBe(true);
+    const lead = { provider: 'conn_orqestraai', model: 'claude-sonnet-5-5' };
+    const tree = projectTree({ tools, messages, lead });
+    expect(tree.work).toEqual([]);
+    expect(tree.orq).toMatchObject({ busy: true, thinking: true, mine: true, line: 'Thinking' });
+    expect(tree.families.find((f) => f.id === 'claude')).toMatchObject({ working: 0, line: 'Lead · Sonnet 5.5' });
+    // Each step of the reply says what Orqestra does, with or without text yet.
+    const doing = (activity, text = '') => projectTree({ tools, messages: [{ ...messages[0], text, working: { ...messages[0].working, activity } }] }).orq.line;
+    expect(['assessing', 'searching', 'answering', 'details', 'planning'].map((a) => doing(a))).toEqual(['Thinking', 'Searching the web', 'Thinking', 'Checking the details', 'Planning the work']);
+    expect(doing('planning', 'Jag bygger')).toBe('Planning the work');
+    // The work it hands out shows as usual, and the Lead mark goes to the Lead's model there.
+    const run = runMessage('running', [out('a', 'work', 'claude-sonnet-5-5')], [{ id: 'a', title: 'Build the page', status: 'working' }]);
+    const after = projectTree({ tools, messages: [{ ...messages[0], status: 'done' }, run], lead });
+    expect(after.work).toEqual([expect.objectContaining({ family: 'claude', lead: true, line: 'Build the page' })]);
+    expect(after.orq).toMatchObject({ thinking: false, line: 'Sonnet 5.5 working' });
   });
 
-  it('shows no work box while Orqestra only assesses the task', () => {
+  it('shows no work box while Orqestra only judges the task', () => {
     const messages = [{ id: 'a1', kind: 'assistant', status: 'streaming', text: '', working: { activity: 'assessing' } }];
     const tree = projectTree({ tools, messages });
     expect(tree.work).toEqual([]);
-    expect(tree.orq.line).toBe('Assessing the task');
+    expect(tree.orq).toMatchObject({ thinking: true, line: 'Thinking' });
+  });
+
+  it('keeps planning while a new plan is checked against the team, then hands out the work before a model has it', () => {
+    const plan = { id: 'a1', kind: 'assistant', status: 'done', text: 'Plan', coordination: { checking: true } };
+    expect(projectTree({ tools, messages: [plan] }).orq).toMatchObject({ thinking: true, busy: true, mine: true, line: 'Planning the work' });
+    // A check after the plan started (or its answer) is not planning.
+    expect(projectTree({ tools, messages: [{ ...plan, planStarted: 'r1' }] }).orq).toMatchObject({ thinking: false, line: 'Ready' });
+    expect(projectTree({ tools, messages: [{ ...plan, coordination: { checking: false, result: { kind: 'clear' } } }] }).orq.line).toBe('Ready');
+    // The run has started and no model has a task yet.
+    const tasks = [{ id: 'a', title: 'Build', status: 'waiting' }, { id: 'b', title: 'Test', status: 'queued' }];
+    const started = projectTree({ tools, messages: [{ ...plan, planStarted: 'r1', coordination: null }, runMessage('running', [], tasks)] });
+    expect(started.orq).toMatchObject({ thinking: false, busy: true, mine: true, line: 'Handing out the work' });
+    // A task that cannot start (blocked) is not handing out: Orqestra conducts the team as before.
+    const blocked = projectTree({ tools, messages: [runMessage('running', [], [{ ...tasks[0], status: 'blocked' }])] });
+    expect(blocked.orq.line).toBe('Conducting the team');
+  });
+
+  it('puts what it thinks about for you before the models that work', () => {
+    const run = runMessage('running', [out('a', 'work', 'claude-sonnet-5-5'), out('b', 'work', 'gpt-6.2-sol')], [{ id: 'a', title: 'A', status: 'working' }, { id: 'b', title: 'B', status: 'working' }]);
+    expect(projectTree({ tools, messages: [run] }).orq.line).toBe('2 models working');
+    const asked = { id: 'a2', kind: 'assistant', status: 'streaming', text: '', working: { activity: 'planning' } };
+    expect(projectTree({ tools, messages: [run, asked] }).orq).toMatchObject({ thinking: true, line: 'Planning the work' });
+  });
+
+  it('holds the thinking a moment after it ends, so the plan goes straight on to the run without a flash of Ready', () => {
+    const thinking = { busy: true, thinking: true, mine: true, line: 'Planning the work' };
+    const ready = { busy: false, thinking: false, mine: false, line: 'Ready' };
+    const handing = { busy: true, thinking: false, mine: true, line: 'Handing out the work' };
+    let step = heldThinking(thinking, null, 1000);
+    expect(step).toEqual({ orq: thinking, held: { orq: thinking, until: 0 } });
+    // The reply is done and the run has not started yet: the box still plans, for at most THINK_HOLD_MS.
+    step = heldThinking(ready, step.held, 2000);
+    expect(step.orq).toBe(thinking);
+    expect(step.held.until).toBe(2000 + THINK_HOLD_MS);
+    expect(heldThinking(ready, step.held, 2000 + THINK_HOLD_MS - 1).orq).toBe(thinking);
+    // The run starts: it takes over at once.
+    expect(heldThinking(handing, step.held, 2100)).toEqual({ orq: handing, held: null });
+    // Nothing started: Ready once the moment is over, and never a hold without thinking before it.
+    expect(heldThinking(ready, step.held, 2000 + THINK_HOLD_MS)).toEqual({ orq: ready, held: null });
+    expect(heldThinking(ready, null, 2000)).toEqual({ orq: ready, held: null });
+    expect(THINK_HOLD_MS).toBeLessThanOrEqual(1000);
+  });
+
+  it('draws the held thinking, and places the boxes from the tree as built', () => {
+    const src = readFileSync(new URL('./ProjectTree.jsx', import.meta.url), 'utf8');
+    expect(src).toContain('const tree = useHeldThinking(built);');
+    expect(src).toContain('const target = useMemo(() => treeLayout(built, { compact }), [built, compact]);');
+    expect(src).toContain('const { orq, held: next } = heldThinking(tree.orq, held.current);');
   });
 
   it('hangs a sub-agent from the agent that started it, across families', () => {
@@ -266,7 +324,7 @@ describe('lights run only for real events', () => {
     const graph = { nodes: [{ id: 'planner', agent: { tool: 'conn_orqestraai', model: 'gpt-6.2-astra' } }] };
     const planning = { id: 'p1', kind: 'assistant', status: 'done', planning: { status: 'running', plannerId: 'planner', tool: 'conn_orqestraai', model: 'gpt-6.2-astra', startedAt: 1000 } };
     const tree = projectTree({ tools, people, graph, messages: [planning] });
-    expect(tree.orq).toMatchObject({ thinking: true, busy: true, line: 'Thinking' });
+    expect(tree.orq).toMatchObject({ thinking: true, busy: true, line: 'Planning the work' });
     expect(tree.work).toEqual([]);
     expect(JSON.stringify(tree)).not.toMatch(/astra/i);
     // The request runs to Orqestra and stops there: no model lights up while it thinks.
@@ -292,18 +350,23 @@ describe('lights run only for real events', () => {
     expect(lightsPending(tree, 1000)).toBe(false);
   });
 
-  it('runs a steady flow from the person to Orqestra and on to the model for as long as the reply works', () => {
+  it('runs a steady flow from the person to Orqestra while it thinks, and on to each model once it hands out the work', () => {
     const messages = [{ id: 'a1', kind: 'assistant', status: 'streaming', text: '', startedAt: 1000, working: { provider: 'conn_orqestraai', model: 'claude-sonnet-5-5', activity: 'answering' } }];
     const tree = projectTree({ tools, people, messages });
     const layout = treeLayout(tree);
     const at = (t) => treeLights(tree, layout, t).map((l) => [l.id, l.tone, l.kind]);
-    const flow = [['person:u1>orq', 'g', 'stream'], ['orq>fam:claude', 'v', 'stream'], ['fam:claude>chat:a1', 'v', 'stream']];
-    expect(at(1500)).toEqual(flow);
-    // Still running long after it started: the lights do not stop while the work goes on.
-    expect(at(1000 + 10 * LIGHT_MS)).toEqual(flow);
+    // The flow stops at Orqestra while it thinks: no model lights up.
+    expect(at(1500)).toEqual([['person:u1>orq', 'g', 'stream']]);
+    // Still thinking long after it started: the light does not stop.
+    expect(at(1000 + 10 * LIGHT_MS)).toEqual([['person:u1>orq', 'g', 'stream']]);
     // Only the one-off light needs the clock; the steady flow is CSS.
     expect(lightsPending(tree, 1500)).toBe(true);
     expect(lightsPending(tree, 1000 + LIGHT_MS + 1)).toBe(false);
+    // The work is handed out: the flow goes on to the family and the model, for as long as it works.
+    const run = runMessage('running', [out('a', 'work', 'claude-sonnet-5-5')], [{ id: 'a', title: 'Build the page', status: 'working' }]);
+    const handed = projectTree({ tools, people, messages: [{ ...messages[0], status: 'done' }, run] });
+    const box = handed.work[0].id;
+    expect(treeLights(handed, treeLayout(handed), 1e12).map((l) => [l.id, l.tone, l.kind])).toEqual([['person:u1>orq', 'g', 'stream'], ['orq>fam:claude', 'v', 'stream'], [`fam:claude>${box}`, 'v', 'stream']]);
     // Done: no light.
     const done = projectTree({ tools, people, messages: [{ ...messages[0], status: 'done', calls: [{ model: 'claude-sonnet-5-5', provider: 'conn_orqestraai' }] }] });
     expect(treeLights(done, treeLayout(done), 1500)).toEqual([]);
@@ -311,13 +374,31 @@ describe('lights run only for real events', () => {
 
   it('runs the flow from a teammate to Orqestra while their agents work (Live Sync)', () => {
     const two = [...people, { id: 'u2', name: 'Edwin', you: false, presence: 'online', line: 'Online' }];
-    const partners = [{ userId: 'u2', agentId: 'manager', agentName: 'Orqestra', status: 'working', title: 'Working with Orqestra', model: 'claude-haiku-4-5', provider: 'claude', sentAt: new Date(1000).toISOString() }];
+    const partners = [{ userId: 'u2', agentId: 'a-builder', agentName: 'Code builder', status: 'working', title: 'Bygg spelmotorn', model: 'claude-haiku-4-5', provider: 'claude', sentAt: new Date(1000).toISOString() }];
     const tree = projectTree({ tools, people: two, partners });
     const ids = treeLights(tree, treeLayout(tree), 5000).map((l) => l.id);
-    expect(ids).toEqual(['person:u2>orq', 'orq>fam:claude', 'fam:claude>partner:u2:manager']);
+    expect(ids).toEqual(['person:u2>orq', 'orq>fam:claude', 'fam:claude>partner:u2:a-builder']);
     // Edwin's box says what he does; yours has no light.
-    expect(tree.people.find((p) => p.id === 'person:u2').line).toBe('Working · Working with Orqestra');
+    expect(tree.people.find((p) => p.id === 'person:u2').line).toBe('Working · Bygg spelmotorn');
     expect(ids).not.toContain('person:u1>orq');
+  });
+
+  it('lets Orqestra think for a teammate too while they talk with it, with no model box (Live Sync)', () => {
+    const two = [...people, { id: 'u2', name: 'Edwin', you: false, presence: 'online', line: 'Online' }];
+    const manager = { userId: 'u2', agentId: 'manager', agentName: 'Orqestra', status: 'working', title: 'Working with Orqestra', model: 'claude-haiku-4-5', provider: 'claude', sentAt: new Date(1000).toISOString() };
+    const tree = projectTree({ tools, people: two, partners: [manager] });
+    expect(tree.work).toEqual([]);
+    expect(tree.orq).toMatchObject({ thinking: true, busy: true, mine: false, thinkingFor: ['u2'], line: 'Thinking' });
+    expect(JSON.stringify([tree.orq, tree.work, tree.people])).not.toMatch(/haiku/i);
+    expect(tree.people.find((p) => p.id === 'person:u2').line).toBe('Working with Orqestra');
+    // Their light runs to Orqestra and stops there; yours does not run.
+    expect(treeLights(tree, treeLayout(tree), 5000).map((l) => l.id)).toEqual(['person:u2>orq']);
+    // Writing their plan: Orqestra plans the work.
+    const planning = projectTree({ tools, people: two, partners: [{ ...manager, title: LIVE_PLAN_TITLE }] });
+    expect(planning.orq.line).toBe('Planning the work');
+    expect(planning.people.find((p) => p.id === 'person:u2').line).toBe('Planning with Orqestra');
+    // The title is the one Live Sync sends.
+    expect(readFileSync(new URL('../main/teams/live-work.ts', import.meta.url), 'utf8')).toContain(`export const PLAN_TITLE = "${LIVE_PLAN_TITLE}";`);
   });
 
   it('runs a gold flow while a product is written and while it is reviewed', () => {

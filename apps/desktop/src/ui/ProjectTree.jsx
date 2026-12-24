@@ -7,7 +7,7 @@ import { Pic } from './Avatars.jsx';
 import { useNow } from './Activity.jsx';
 import { elapsed, previewUrl } from './live-chat.mjs';
 import { useLiveWork } from './LiveWork.jsx';
-import { actionsFor, between, FAMILIES, lightsPending, modelList, MOVE_MS, projectTree, relayout, sameData, sameForTree, treeLayout, treeLights, WORLD } from './project-tree.mjs';
+import { actionsFor, between, FAMILIES, heldThinking, lightsPending, modelList, MOVE_MS, projectTree, relayout, sameData, sameForTree, treeLayout, treeLights, WORLD } from './project-tree.mjs';
 
 const LEAVE_MS = 650;
 
@@ -227,6 +227,22 @@ function useKept(value, same) {
   return kept.current;
 }
 
+// The tree with Orqestra as its box shows it: its thinking held a moment after it ends (heldThinking, project-tree.mjs),
+// worked out while drawing so not one frame shows "Ready" between the plan and the run.
+function useHeldThinking(tree) {
+  const held = useRef(null);
+  const [, wake] = useState(0);
+  const { orq, held: next } = heldThinking(tree.orq, held.current);
+  held.current = next;
+  const until = next?.until || 0;
+  useEffect(() => {
+    if (!until) return undefined;
+    const t = setTimeout(() => wake((n) => n + 1), Math.max(0, until - Date.now()) + 20);
+    return () => clearTimeout(t);
+  }, [until]);
+  return useMemo(() => (orq === tree.orq ? tree : { ...tree, orq }), [tree, orq]);
+}
+
 export function ProjectTree({ tools, messages, graph, lead, people, products, liveProjectId = null, selfId = null, Mark, onOpenProduct, onOpenLink = null, collab = null, host = null }) {
   const catalog = useCatalog();
   // Teammates' agents from Live Sync (only in a shared project with a Live Event Server; otherwise none).
@@ -240,10 +256,11 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
   const keptTools = useKept(tools, sameData);
   const keptPeople = useKept(people, sameData);
   const keptProducts = useKept(products, sameData);
-  const tree = useMemo(() => projectTree({ tools: keptTools, catalog, messages: shown, graph, lead, people: keptPeople, products: keptProducts, partners }), [keptTools, catalog, shown, graph, lead, keptPeople, keptProducts, partners]);
+  const built = useMemo(() => projectTree({ tools: keptTools, catalog, messages: shown, graph, lead, people: keptPeople, products: keptProducts, partners }), [keptTools, catalog, shown, graph, lead, keptPeople, keptProducts, partners]);
+  const tree = useHeldThinking(built);
   // Compact families when the panel is narrow; decided by the panel's width only, never by the work shown.
   const [compact, setCompact] = useState(false);
-  const target = useMemo(() => treeLayout(tree, { compact }), [tree, compact]);
+  const target = useMemo(() => treeLayout(built, { compact }), [built, compact]);
   // Boxes move to their new places in steps the view draws itself, and every line is drawn from the same positions
   // in each step, so a branch never comes loose from its box while the tree rearranges (relayout, project-tree.mjs).
   const layout = useMoving(target);
