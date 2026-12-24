@@ -225,6 +225,9 @@ const katexDir = path.join(root, 'vendor', 'katex');
 fs.copyFileSync(path.join(katexDir, 'katex.min.css'), path.join(outdir, 'katex.min.css'));
 fs.cpSync(path.join(katexDir, 'fonts'), path.join(outdir, 'fonts'), { recursive: true });
 fs.copyFileSync(path.join(katexDir, 'LICENSE'), path.join(outdir, 'KATEX-LICENSE.txt'));
+// Inter, the interface font (ui/fonts/PROVENANCE.md), beside KaTeX's fonts: look.css loads it from fonts/.
+for (const file of fs.readdirSync(path.join(src, 'fonts')).filter((f) => f.endsWith('.woff2'))) fs.copyFileSync(path.join(src, 'fonts', file), path.join(outdir, 'fonts', file));
+fs.copyFileSync(path.join(src, 'fonts', 'INTER-LICENSE.txt'), path.join(outdir, 'INTER-LICENSE.txt'));
 fs.rmSync(path.join(root, 'dist', 'katex'), { recursive: true, force: true });
 fs.mkdirSync(path.join(root, 'dist', 'katex'), { recursive: true });
 for (const file of ['katex.min.js', 'katex.min.css', 'LICENSE']) fs.copyFileSync(path.join(katexDir, file), path.join(root, 'dist', 'katex', file));

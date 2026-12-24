@@ -1,6 +1,12 @@
 /* The look of Claude, with touches of ChatGPT and Gemini: a clean white palette, answers set in a serif,
    a rounded message box with an orange send button, a greeting and the box in the middle of an empty chat,
    menus that open from the box, and quiet actions under each message. Loaded last, so it wins. */
+/* Inter (fonts/PROVENANCE.md): the same neutral font on Windows, macOS and the web, instead of each system's own.
+   It is served by the app itself; only the subsets a page needs are loaded (unicode-range). */
+@font-face{font-family:"Inter";font-style:normal;font-weight:100 900;font-display:swap;src:url("fonts/inter-latin-opsz-normal.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Inter";font-style:normal;font-weight:100 900;font-display:swap;src:url("fonts/inter-latin-ext-opsz-normal.woff2") format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"Inter";font-style:italic;font-weight:100 900;font-display:swap;src:url("fonts/inter-latin-opsz-italic.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"Inter";font-style:italic;font-weight:100 900;font-display:swap;src:url("fonts/inter-latin-ext-opsz-italic.woff2") format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
 :root{
   --shell-bg:light-dark(#ffffff,#262624);
   --shell-side:light-dark(#f7f7f8,#1f1e1d);
@@ -14,10 +20,10 @@
   --look-accent:#7c3aed;
   --look-accent-hover:#6d28d9;
   --look-bubble:light-dark(#f3f3f5,#141413);
-  /* Claude's own fonts and, where they are not installed, the same fallbacks Claude uses: system sans for
-     the interface and Georgia for answers and headings. */
-  --look-serif:"Anthropic Serif","Copernicus","Tiempos Text",ui-serif,Georgia,Cambria,"Times New Roman",Times,serif;
-  --look-sans:"Anthropic Sans","Styrene B",ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI Variable Text","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  /* Inter for the interface and the answers, with the system's own font as the fallback. The serif is kept for
+     the few places that ask for it. */
+  --look-serif:ui-serif,Georgia,Cambria,"Times New Roman",Times,serif;
+  --look-sans:"Inter",system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI Variable Text","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   --font-ui:var(--look-sans);
   font-family:var(--look-sans);
   color:var(--shell-text);
@@ -131,7 +137,7 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .chat-panel.is-empty>.composer-wrap{flex:1.15 1 0}
 .chat-panel.is-general .panel-heading{visibility:hidden}
 .welcome-hello{padding:0 24px 22px;max-width:760px;margin:0 auto;text-align:center}
-.welcome-hello h2{display:flex;align-items:center;justify-content:center;gap:14px;margin:0;font-family:var(--look-sans);font-weight:400;font-size:40px;letter-spacing:-.6px;color:var(--shell-text);line-height:1.2}
+.welcome-hello h2{display:flex;align-items:center;justify-content:center;gap:14px;margin:0;font-family:var(--look-sans);font-weight:650;font-size:36px;letter-spacing:-.02em;color:var(--shell-text);line-height:1.2}
 .view-split .welcome-hello h2{font-size:30px}
 .hello-mark{display:inline-flex;flex-shrink:0}
 .welcome.welcome-hello p{margin:12px 0 0;color:var(--shell-muted);font-size:14.5px}
