@@ -1,114 +1,96 @@
-# Enhetlig molndrift och multiplayer: slutrapport
+# Enhetlig molndrift och multiplayer: lägesrapport
 
-Datum: 2026-12-24 (Edwin). Gren: `claude/cool-rubin-opoum1`. Plan och inventering: `docs/plan-moln-och-multiplayer.md`.
+Datum: 2026-12-24 (Edwin). Gren: `claude/cool-rubin-opoum1`, utkast i [PR #473](https://github.com/SEASTICK/0rqestra/pull/473).
+Plan och inventering: `docs/plan-moln-och-multiplayer.md`. Provning mellan två datorer: `docs/provning-tva-datorer.md`.
 
 ## Bedömning: **inte klart** (Not ready)
 
-Flera delar är byggda och provade lokalt, men det sammanhängande flödet i uppdraget är inte visat. Inget är
-sammanslaget, driftsatt eller tillämpat på Dev, och flera delar är inte byggda.
+Kravet som blockerar: flödet mellan två datorer på olika nät är **inte provat**. Projektdatabas och agentkontext är
+inte byggda. Inget är sammanslaget, driftsatt eller tillämpat på Dev.
 
-## 1. Vad som fanns
+## 1. Byggt på grenen
 
-Molnarbetsrum med versioner och konflikthantering, inbjudningar, närvaro, Manager Bridge, reservationer, hosting
-(controller, gateway, relä, fönster i appen, loggar, hemligheter, rollback) och radering fanns redan. Det som saknades:
-projekttyp och plattformar, en gemensam konfiguration, Tester-roll, flera spelare, automatisk förhandsvisning,
-väckning efter vila, projektdatabas och riktiga mätvärden.
+| Del | Var |
+|---|---|
+| Versionerad projektkonfiguration; typ, plattformar och sammanfattning i Nytt projekt | `packages/contracts`, `ui/NewProject.jsx` |
+| Tester: databasregler, bjud in, ta bort, öppna. Avslagen tills brytaren slås på | migration `20261224100000`, `main/hosting/`, `ui/` |
+| ”Add player”: upp till 8 fönster med egen lagring | `main/hosting/hosted-windows.ts` |
+| Exempelspel med lobby, matchning, återanslutning och topplista | `apps/cloud/examples/lobby-game/` |
+| Bara godkända filer serveras för statiska appar | `apps/cloud/src/hosting/publish.ts` |
+| Paus efter 15 minuter utan användning; väckning vid nästa besök | `apps/cloud/src/hosting/` |
+| Ny driftsättning av sig själv när filerna ändrats och varit stilla i 20 s | migration `20261224120000`, `hosting/service.ts` |
+| CPU, minne och disk per app, mot gränserna | `hosting/controller.ts`, `ui/HostingBar.jsx` |
+| Rättat: förhandsvisningen av en molnkörning gick aldrig att öppna | `main/cloud/cloud-runs.ts` |
+| Rättat: CI-jobbet gVisor hoppade över sina tester men blev grönt | `.github/workflows/cloud.yml` |
 
-## 2. Vad grenen lägger till
+Omstart efter krasch och återtagning efter omstart av workern fanns redan och används som de är.
 
-| Del | Nytt eller utökat | Var |
+## 2. Inte byggt eller inte visat
+
+| Del | Läge | Förslag (inte beslutat) |
 |---|---|---|
-| Versionerad projektkonfiguration (16 typer, 6 plattformar) | Nytt | `packages/contracts/src/project-config.ts` |
-| Nytt projekt: typ, plattformar, sammanfattning; sparas på projektet | Utökat | `ui/NewProject.jsx`, `ui/new-project.mjs`, `ui/App.jsx` |
-| ”Add player”: upp till 8 fönster med egna kakor och egen lagring | Utökat | `main/hosting/hosted-windows.ts` |
-| Tester: regler i databasen, bjud in, ta bort, lista, öppna | Nytt, på befintlig `hosting_check` | migrationen nedan, `main/hosting/`, `ui/HostingBar.jsx`, `ui/FriendsPage.jsx` |
-| Lobby, matchning, meddelanden, återanslutning, topplista | Nytt exempel utan beroenden | `apps/cloud/examples/lobby-game/` |
+| Databas per projekt på Supabase | Inte byggd | Appens container har inget nät ut, så den behöver en förmedlare i workern, med en tabell per ägare och projekt bakom funktioner som bara workern får köra. Ingen service-nyckel till appar. Kräver Philips design och migration |
+| Agentkontext | Texten finns (`agentContext`) men når ingen agent | Kevin: skicka projektets `config` till Managern och lägg texten i dess projektkontext |
+| Konfigurationen delas till molnet och kan ändras i efterhand | Inte byggt | Spara `config` på det delade projektet |
+| Åtkomst direkt efter accepterad inbjudan | Inte undersökt eller provat i den här omgången | Steg 4 i provningen visar vad som saknas |
+| Senast fungerande förhandsvisning visas tydligt vid misslyckat bygge | Gamla versionen ligger kvar; felet syns i bygg-loggen | |
+| Flera workers, kölista vid fullt | Vid fullt nekas start med ett meddelande | |
 
-Workern, gatewayen och Live-servern är oförändrade.
+Begränsningar i det byggda:
+- Automatisk driftsättning gäller bara molnarbetsytor, och kräver att appen redan körts en gång.
+- En pausad app tappar det den har i minnet, till exempel pågående lobbyer. Öppen WebSocket räknas som användning;
+  en lång HTTP-ström utan nya anrop (som exempelspelet använder) gör det inte.
+- I en statisk app utan egen mapp publiceras bara det sidorna pekar på, plus media i vanliga mappar.
+- En app med egen server visar det dess egen kod väljer att visa.
 
-## 3. Databas och infrastruktur
+## 3. Säkerhetsfynd
 
-- En migration: `supabase/migrations/20261224100000_hosting_testers.sql`, deklarerad för **bara Dev**. **Inte
-  tillämpad.** Philip godkänner.
-- Droplets och Supabase: inget ändrat, bara läst.
-- Extra kostnader: **noll**. Ingen betald AI-API användes.
+| Fynd | Läge |
+|---|---|
+| Statisk app utan byggsteg serverade hela mappen, även källkod och `.env` | Rättat på grenen, provat med direkta adresser, sökvägstrick och återkallad åtkomst. **Dev-workern kör gamla koden tills den uppdateras** |
+| Ett bygge kunde länka ut ur sin mapp och få filen serverad | Rättat, provat mot riktig Docker |
+| Root-testerna i CI hade inte körts | Rättat. Helhetstestet hade ett föråldrat antagande om vem förhandsvisningen litar på; kontrollen av vem som får en länk ligger i funktionen `cloud-preview`. Philip bör bekräfta |
+| Spelarfönstren är samma inloggade person för Orqestra | Så avsett |
 
-## 4. Provningar
+## 4. CI
 
-Allt nedan är kört i en molncontainer (Linux, Node 24), inte på Dev-workern.
+På `ada0846` var gVisor-jobbet grönt med testerna faktiskt körda (14 och 2). Windows- och macOS-jobben var gröna på
+tidigare commits; aktuell status för senaste commit står i pull requesten.
+
+## 5. Provningar
+
+Allt i en molncontainer (Linux, Node 24) eller i GitHubs CI. **Ingenting är provat på Dev, på två datorer eller med två
+riktiga konton.**
 
 | Prov | Resultat |
 |---|---|
-| `npm run check` | 381 testfiler gröna, 34 överhoppade; 3926 tester gröna, 303 överhoppade |
-| Databastesterna mot lokal PostgreSQL 16, en fil i taget | Alla gröna; `cloud-e2e` hoppar över sina 2 |
-| Hosting mot riktig Docker (`docker.real.test.ts`) | 11 av 11, varav ett nytt: lobbyspelet i låst container, två spelare spelar en omgång |
-| Lobbyspelet i två skilda webbläsarprofiler (Chromium) | Matchning, omgång, omladdning behöll platsen, inga sidfel |
-| Electron-smoke med sandlådan på | Godkänd |
-| Nytt projekt-dialogen i riktig app | Sedd; valen sparades på projektet. Webbyggets build går igenom |
+| `npm run check` med databastesterna | 408 testfiler gröna, 9 överhoppade; 4188 tester gröna, 59 överhoppade |
+| Hosting mot riktig Docker | 13 av 13, bland annat paus, väckning och avläsning av resurser |
+| Lobbyspelet i två webbläsarprofiler, samma maskin | Fungerade (tidigare omgång) |
+| ”Add player”, Tester-panelen, CPU-raden och pausad status på skärmen | **Inte sedda** |
 
-**Inte kört:** CI på Windows och macOS (ingen pull request), två riktiga konton, två datorer eller nätverk, spelet
-genom gatewayen, reläet och appfönstret, knappen ”Add player” och Tester-panelen på skärmen (de kräver ett körande
-hostat projekt).
+Mätvärden: deploy av lobbyspelet och en omgång 2,3 s (1 körning), omstart efter minnesstopp 3,3 s (1), klick till
+motspelarens skärm 37–47 ms (5, samma maskin). Väckningstid, tid till ny version och synktid är **inte mätta**.
 
-### Scenarierna i uppdraget
+## 6. Beroenden och godkännanden
 
-| | Scenario | Läge |
-|---|---|---|
-| A | Enspelarspel | Inte kört |
-| B | Topplistespel | Delvis: serverkontrollerad topplista provad lokalt. Ingen databas |
-| C | Lobbyspel | Delvis: lokalt och i container, inte mellan datorer |
-| D | Webbapp med databas | Inte kört; projektdatabas finns inte |
-| E | Två utvecklare | Inte kört |
-| F | Tester | Delvis: databasreglerna provade lokalt, inte i appen mot en riktig server |
-| G | Flera projekt samtidigt | Inte kört; inga resursmätningar |
-| H | Fel och återhämtning | Delvis: befintliga Dockerprov (misslyckat bygge, minnesstopp, städning) |
-| I | Regression | Automatiska tester gröna; ingen manuell genomgång |
+| Vem | Vad |
+|---|---|
+| Philip | Godkänn två Dev-migrationer; uppdatera workern; slå på testare; bekräfta cloud-e2e-ändringen; projektdatabasen |
+| Kevin | Agentkontexten |
+| Edwin | Granska; bestäm om hostingbrytaren på Dev ska stå på (den gör det, testdokumentet säger av); provningen med två datorer |
 
-## 5. Mätningar
+Ingen annan öppen pull request rör hosting. PR #459 ändrar också `migration-environments.json`.
+Grenen är större än repots riktmärke på 400 rader och bör delas vid granskning.
 
-| Vad | Värde | Underlag |
-|---|---|---|
-| Deploy av lobbyspelet och en spelad omgång | 2,3 s | 1 körning, hämtad image, inga beroenden |
-| Omstart efter minnesstopp | 3,3 s | 1 körning, befintligt prov |
-| Klick till motspelarens skärm | 37–47 ms | 5 klick, samma maskin; säger inget om nätverk |
+## 7. Återställning
 
-Övriga mätvärden i uppdraget (tid till projekt, inbjudan, synk, förhandsvisning, väckning, samtidig last) är **inte
-mätta**.
+- Kod: slå inte ihop, eller backa commits.
+- Databas (om tillämpad): kör `supabase/deploy/rollback-20261224120000_hosting_auto_deploy.sql`, sedan
+  `rollback-20261224100000_hosting_testers.sql`. Båda körs före rollback av äldre hostingmigrationer.
+- Utan rollback: `testers = false` och `auto_deploy = false` i `private.hosting_settings`; `ORQ_HOSTING_IDLE_MINUTES=0`
+  stänger av pausen.
 
-## 6. Säkerhet
+## 8. Kostnader
 
-- Tester är inte teammedlem. Lokala prov visar att hen inte läser filer, chattar, loggar eller hemligheter och inte
-  styr hostingen. Borttagning, att lämna och att sluta vara vänner stänger åtkomsten; öppna anslutningar stängs vid
-  gatewayens nästa kontroll, några sekunder. Den tiden är **inte uppmätt**.
-- **Varning före Tester-bruk:** ett statiskt projekt utan byggsteg serverar hela mappen (läst i `detect.ts`). Den som
-  får se förhandsvisningen kan då hämta alla filer i den, även källkod. Lägg det som ska visas i en egen mapp, eller
-  låt Philip ändra hur statiska projekt serveras.
-- Spelarfönstren är samma inloggade person för Orqestra. De skiljer bara appens egna spelare åt.
-- Exempelspelets spelare är en webbläsarprofil, inte ett konto. Lobbyerna ligger i minnet, och topplistan försvinner
-  vid ny deploy.
-
-## 7. Begränsningar och det som inte är byggt
-
-- Konfigurationen sparas bara på det lokala projektet. Den delas inte till molnet, går inte att ändra i efterhand och
-  läses inte av agenter eller worker.
-- Ingen automatisk förhandsvisning vid filändring, ingen väckning efter vila, ingen molnsida med CPU, minne och disk,
-  ingen projektdatabas, ingen agentkontext.
-- Spelmodulen är ett exempel att kopiera, inte något som väljs i guiden. Den använder en lång HTTP-ström, inte WebSocket.
-
-## 8. Det som väntar på andra
-
-1. **Philip:** godkänn (eller avvisa) Tester-migrationen på Dev.
-2. **Philip:** projektdatabas, automatisk deploy, vila och väckning, mätvärden (P7–P9 i planen).
-3. **Kevin:** agentkontext ur konfigurationen (P10).
-4. **Edwin eller Philip:** hostingbrytaren i Dev står **på**, fast testdokumentet säger att den ska slås av.
-5. **Edwin:** pull request när du vill; CI på Windows och macOS körs först då. Grenen är större än repots riktmärke
-   på 400 rader och bör delas vid granskning. PR #459 ändrar också `migration-environments.json`.
-
-Sidofynd: GitHub rapporterar 20 kända sårbarheter i beroenden på `main` (17 höga), som fanns före det här arbetet.
-
-## 9. Återställning
-
-- Koden: slå inte ihop grenen, eller backa dess commits. Ett sparat `config` på ett projekt ignoreras av äldre kod.
-- Databasen: inget att backa. Om migrationen senare tillämpas, kör
-  `supabase/deploy/rollback-20261224100000_hosting_testers.sql`. Rullas äldre hostingmigrationer tillbaka ska den
-  köras först.
+**Noll.** Inget köpt, ingen betald AI-API, inget ändrat i Supabase, DigitalOcean eller Commercial.
