@@ -109,3 +109,32 @@ export function runFiles(run) {
   }
   return out;
 }
+
+// The plan as a live checklist while the team works, like Claude's to-do list: what is done, what is being worked on and
+// by whom, and what waits. The run card shows it only while the run is running; afterwards the end message says how it
+// went, and the full list stays under Details.
+const CHECK_STATE = { done: 'done', unverified: 'done', working: 'active', reviewing: 'active', waiting_context: 'active', queued: 'waiting', waiting: 'waiting', failed: 'failed', blocked: 'blocked', stopped: 'blocked' };
+const checkNote = (t) => {
+  if (t.status === 'working') return t.attempt > 1 ? 'fixing' : 'working';
+  if (t.status === 'reviewing') return /^Review queued/.test(t.note || '') ? 'review queued' : 'in review';
+  if (t.status === 'waiting_context') return 'waiting for context';
+  if (t.status === 'queued') return 'agent busy';
+  if (t.status === 'unverified') return 'not reviewed';
+  if (t.status === 'failed') return 'did not pass';
+  if (t.status === 'blocked') return 'blocked';
+  return '';
+};
+export const CHECKLIST_MAX = 8;
+// nameOf: the window's agent names. One it does not know (the window's "an agent no longer in the tree") is left out,
+// and the name the run started with is used instead, when there is one.
+export function runChecklist(run, nameOf = () => null) {
+  const tasks = Array.isArray(run?.tasks) ? run.tasks : [];
+  const named = (id) => { const n = id ? nameOf(id) : null; return typeof n === 'string' && n && !/^an agent\b/i.test(n) ? n : null; };
+  const rows = tasks.map((t) => {
+    const state = CHECK_STATE[t.status] || 'waiting';
+    const who = state === 'active' ? named(t.agentId) || t.plannedAgentName || null : null;
+    return { id: String(t.id), title: String(t.title || t.id), state, who, note: checkNote(t) };
+  });
+  return { rows: rows.slice(0, CHECKLIST_MAX), more: Math.max(0, rows.length - CHECKLIST_MAX), done: rows.filter((r) => r.state === 'done').length, total: rows.length };
+}
+

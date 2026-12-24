@@ -7,6 +7,8 @@ import { ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 import { autoStep, githubLine, runEndMessage } from './calm-run.mjs';
 import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
+// The plan as a live checklist while the team works.
+import { runChecklist } from './calm-run.mjs';
 import { Markdown } from './Markdown.jsx';
 
 const STATUS_LABEL = {
@@ -295,6 +297,35 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
   );
 }
 
+// The plan as a live checklist while the team works (calm-run.mjs): done, in progress (and by whom), waiting.
+const CHECK_WORD = { done: 'Done', active: 'In progress', waiting: 'Waiting', failed: 'Did not pass', blocked: 'Blocked' };
+function RunChecklist({ run, nameOf }) {
+  const list = runChecklist(run, nameOf);
+  if (list.total < 2) return null;
+  return (
+    <div className="run-checklist" role="group" aria-label={`Plan: ${list.done} of ${list.total} parts done`}>
+      <ul>
+        {list.rows.map((r) => (
+          <li key={r.id} className={`rc-item rc-${r.state}`}>
+            <span className="rc-mark" aria-hidden="true">{r.state === 'done' ? <svg viewBox="0 0 16 16" width="14" height="14"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg> : r.state === 'active' ? <i className="rc-spin"/> : r.state === 'failed' ? <svg viewBox="0 0 16 16" width="14" height="14"><path d="m4.5 4.5 7 7m0-7-7 7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg> : <i className="rc-dot"/>}</span>
+            <span className="rc-title">{r.title}</span>
+            <span className="rc-sr">{CHECK_WORD[r.state]}</span>
+            {(r.who || r.note) && <span className="rc-meta">{[r.who, r.note].filter(Boolean).join(' · ')}</span>}
+          </li>
+        ))}
+      </ul>
+      {list.more > 0 && <p className="rc-more">and {list.more} more under Details</p>}
+    </div>
+  );
+}
+
+// A run where everything was finished and checked says so, instead of the checklist just disappearing.
+function RunDone({ run }) {
+  const end = runEndMessage(run);
+  if (end?.tone !== 'done') return null;
+  return <p className="chat-work-notice run-done" role="status"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>{end.text}</p>;
+}
+
 // `changes` is { pending, current } for this run (main/access): files it delivered that wait to be
 // applied, and how many of them this run's review could still apply.
 export function TeamRunCard({ run, nameOf, onStop, onPause, onGithubApprove, onOpenLink, onOpenFolder, onReplan, onPreview, onUndo, onReview, onDetails, changes, recovery, toolOf = () => null }) {
@@ -309,6 +340,8 @@ export function TeamRunCard({ run, nameOf, onStop, onPause, onGithubApprove, onO
       {run.direct && <DirectReply run={run} nameOf={nameOf} />}
       {attention && <p className="chat-work-notice" role="status">{runEndMessage(run)?.text || (run.status === 'failed' ? 'Work did not finish.' : run.status === 'stopped' ? 'Work stopped.' : 'Some work needs attention.')}</p>}
       <GithubLine run={run} onApprove={onGithubApprove} onOpenLink={onOpenLink}/>
+      {running && <RunChecklist run={run} nameOf={nameOf} />}
+      {!running && !attention && !run.direct && !run.undone && run.status === 'done' && <RunDone run={run} />}
       <div className="chat-work-toolbar">
       {running && <Working label={run.paused ? 'Paused' : 'Working'} since={run.startedAt} className="team-working" />}
       <div className="team-foot">
