@@ -214,7 +214,7 @@ function AIModelSettings({ statuses, aiSettings, onAISettings, onAccounts }) {
         <input type="checkbox" role="switch" aria-label={`Let the team use ${t.name || t.provider}`} checked={on} disabled={on && onCount <= 1} onChange={(e) => onAISettings?.(toggleAI(aiSettings, t.provider, e.target.checked))}/>
       </label>; })}
     </section>}
-    {/* Three choices side by side, as Motion under Appearance, instead of a list that hides two of them. */}
+    {/* Three choices side by side, as Motion under General, instead of a list that hides two of them. */}
     <section className="ai-model-group ai-team-size" aria-label="Team size">
       <h4>Team size for a run</h4>
       <div className="theme-cards motion-options" role="radiogroup" aria-label="Team size for a run">
@@ -257,13 +257,7 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
               <h3>General</h3>
               <label className="settings-row"><span><strong>Workspace name</strong><small>Shown at the bottom left.</small></span><input className="settings-input" value={name} maxLength={40} onChange={(e) => onName(e.target.value)} onBlur={(e) => { if (!e.target.value.trim()) onName('My workspace'); }}/></label>
               <div className="settings-row"><span><strong>Where your work is kept</strong><small>{storageNote({ web: isWebApp(appInfo), synced })}</small></span></div>
-            </>}
-            {tab === 'account' && <AccountSettings profile={profile}/>}
-            {tab === 'ai' && <AIModelSettings statuses={statuses} aiSettings={aiSettings} onAISettings={onAISettings} onAccounts={() => { onClose(); onAccounts?.(); }}/>}
-            {tab === 'permissions' && <PermissionSettings projects={projects}/>}
-            {tab === 'billing' && <><h3>Usage</h3>{usage}<h4>Budgets and alerts</h4><p className="settings-note">Monthly budgets, project budgets and what each AI has used are on the AI accounts page. Orqestra stops a run when a budget is reached.</p><div className="settings-actions"><button type="button" className="shell-button primary" onClick={() => { onClose(); onAccounts?.(); }}>Open budgets and usage</button></div></>}
-            {tab === 'appearance' && <>
-              <h3>Appearance</h3>
+              <h4>Theme</h4>
               <div className="theme-cards" role="radiogroup" aria-label="Theme">
                 {Object.keys(THEME_LABEL).map((value) => (
                   <button key={value} role="radio" aria-checked={theme === value} className={`theme-card theme-card-${value} ${theme === value ? 'is-active' : ''}`} onClick={() => onTheme(value)}>
@@ -280,6 +274,10 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
               </div>
               <p className="settings-note">{MOTION_HELP[motion] || MOTION_HELP.system}</p>
             </>}
+            {tab === 'account' && <AccountSettings profile={profile}/>}
+            {tab === 'ai' && <AIModelSettings statuses={statuses} aiSettings={aiSettings} onAISettings={onAISettings} onAccounts={() => { onClose(); onAccounts?.(); }}/>}
+            {tab === 'permissions' && <PermissionSettings projects={projects}/>}
+            {tab === 'billing' && <><h3>Usage</h3>{usage}<h4>Budgets and alerts</h4><p className="settings-note">Monthly budgets, project budgets and what each AI has used are on the AI accounts page. Orqestra stops a run when a budget is reached.</p><div className="settings-actions"><button type="button" className="shell-button primary" onClick={() => { onClose(); onAccounts?.(); }}>Open budgets and usage</button></div></>}
             {tab === 'notifications' && <NotificationSettings/>}
             {tab === 'docker' && <DockerSettings/>}
             {tab === 'updates' && <>

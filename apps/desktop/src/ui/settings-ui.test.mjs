@@ -13,7 +13,9 @@ describe('settings', () => {
     expect(ids(windows)).toContain('updates');
     expect(ids(web)).not.toContain('docker');
     expect(ids(web)).not.toContain('updates');
-    expect(ids(web)).toEqual(['general', 'account', 'ai', 'billing', 'permissions', 'appearance', 'notifications', 'about']);
+    expect(ids(web)).toEqual(['general', 'account', 'ai', 'billing', 'permissions', 'notifications', 'about']);
+    // Theme and Motion are in General: a link to the old Appearance section opens General.
+    expect(shownTab('appearance', web)).toBe('general');
     // A link to a section the window leaves out opens General.
     expect(shownTab('docker', web)).toBe('general');
     expect(shownTab('docker', windows)).toBe('docker');

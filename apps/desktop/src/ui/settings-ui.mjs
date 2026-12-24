@@ -2,14 +2,14 @@
 // is and which app this is.
 
 // [id, label, icon, only in the installed app]. A section that only works in the installed app is left out of the
-// web app, rather than opening to say it is not available here.
+// web app, rather than opening to say it is not available here. Theme and Motion are in General (there is no
+// Appearance section): a link to 'appearance' opens General.
 export const SETTINGS_TABS = [
   ['general', 'General', 'settings'],
   ['account', 'Account', 'user'],
   ['ai', 'AI', 'spark'],
   ['billing', 'Usage', 'card'],
   ['permissions', 'Permissions', 'shield'],
-  ['appearance', 'Appearance', 'sun'],
   ['notifications', 'Notifications', 'bell'],
   ['docker', 'Docker', 'monitor', true],
   ['updates', 'Updates', 'refresh', true],
