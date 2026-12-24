@@ -1276,6 +1276,8 @@ describe('quotaNotice: Orqestra AI service safeguard', () => {
   });
   it('names the free allowance, which a paid plan does not share', () => {
     expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error: 'Free Orqestra AI is used up for this month. A paid plan still works.', providerName: 'Orqestra AI' })).toMatchObject({ title: 'Free use used up', service: false });
+    // The newer text (orqestra-ai.ts): the same card, with a paid plan offered only when one can be bought.
+    expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error: 'Free Orqestra AI is used up for this month, for all free accounts together. It fills up again next month.', providerName: 'Orqestra AI' })).toMatchObject({ title: 'Free use used up', service: false, upgrade: true });
   });
 });
 

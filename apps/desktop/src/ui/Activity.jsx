@@ -80,7 +80,8 @@ function CreditsLine({ credits, onPlans }) {
       <span className="usage-left">{credits.left}%</span>
     </div>
     <small className="usage-credits">{credits.text}</small>
-    {(credits.usedUp || level) && onPlans && <button type="button" className="usage-check" onClick={onPlans}>Upgrade plan</button>}
+    {/* Only when a plan can be bought now: until then Plan and usage below is the way on. */}
+    {(credits.usedUp || level) && credits.upgrade && onPlans && <button type="button" className="usage-check" onClick={onPlans}>Upgrade plan</button>}
   </>;
 }
 

@@ -25,9 +25,14 @@ describe('running out of Orqestra AI credits', () => {
     expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error: 'Your limit is used up.', providerName: 'Claude Code' }).upgrade).toBe(false);
   });
 
-  it('shows Upgrade plan as the card\u2019s main button, with buttons that never wrap', () => {
+  it('shows Upgrade plan as the card\u2019s main button only when a plan can be bought, with buttons that never wrap', () => {
     const chat = read('LiveChat.jsx');
-    expect(chat).toContain('{onUsage && notice.upgrade && <button type="button" className="quota-button quota-button-primary" onClick={onUsage}><Icon name="spark" size={16}/>Upgrade plan</button>}');
+    expect(chat).toContain('{onUsage && notice.upgrade && (offer?.upgrade');
+    expect(chat).toContain('? <button type="button" className="quota-button quota-button-primary" onClick={onUsage}><Icon name="spark" size={16}/>Upgrade plan</button>');
+    expect(chat).toContain(': <button type="button" className="quota-button quota-button-primary" onClick={onUsage}><Icon name="gauge" size={16}/>Plan and usage</button>)}');
+    // The day the free credits fill up again, read from the same answer as Plan and usage.
+    expect(chat).toContain('const detail = withRefillDay(notice.detail, offer?.refill);');
+    expect(chat).toContain("api.billing(false).then((a) => { if (live && a?.billing) setOffer(creditsOffer(a.billing)); })");
     expect(chat).toContain('{onUsage && !notice.upgrade && !notice.service &&');
     expect(read('livechat.css')).toMatch(/\.quota-button\{[^}]*white-space:nowrap\}/);
   });
@@ -39,8 +44,12 @@ describe('credits in Usage left', () => {
   it('says what is left of the plan, read from Orqestra, and never guesses', () => {
     expect(creditsLine(null)).toEqual({ unknown: 'Checking your credits…' });
     expect(creditsLine({ state: 'unreachable' }).unknown).toBeTruthy();
-    expect(creditsLine(answer(640_000))).toEqual({ plan: 'Free', left: 64, text: '$0.64 of $1.00 left this period', usedUp: false });
-    expect(creditsLine(answer(0))).toMatchObject({ left: 0, usedUp: true });
+    expect(creditsLine(answer(640_000))).toEqual({ plan: 'Free', left: 64, text: '$0.64 of $1.00 left this period', usedUp: false, upgrade: false });
+    expect(creditsLine(answer(0))).toMatchObject({ left: 0, usedUp: true, upgrade: false });
+    // Upgrade plan in Usage left only when a plan can be bought now.
+    const pro = { id: 'pro', name: 'Pro', monthlyMicros: 20_000_000, priceMonthCents: 2000, priceYearCents: 20000, currency: 'usd', checkout: true };
+    expect(creditsLine({ ...answer(0), billing: { ...answer(0).billing, plans: [pro] } }).upgrade).toBe(true);
+    expect(read('Activity.jsx')).toContain('{(credits.usedUp || level) && credits.upgrade && onPlans && <button type="button" className="usage-check" onClick={onPlans}>Upgrade plan</button>}');
   });
 
   it('replaces Orqestra AI\u2019s "Not reported yet" with the credits, and names the page as the customer app does', () => {
