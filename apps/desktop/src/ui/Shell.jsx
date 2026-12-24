@@ -10,7 +10,7 @@ import { modelChoices, TEAM_SIZES, toggleAI, toggleModel } from './ai-settings.m
 import { familiesFor, familyFor } from './project-tree.mjs';
 import { modelLabel } from './reply-facts.mjs';
 import { MOTIONS, MOTION_LABEL, MOTION_HELP } from './work-pulse.mjs';
-import { isWebApp, platformLabel, settingsTabs, shownTab, storageNote } from './settings-ui.mjs';
+import { browserNotificationNote, isWebApp, platformLabel, replyNoticesOn, settingsTabs, shownTab, storageNote } from './settings-ui.mjs';
 import { HELP_SHORTCUTS, shortcutKeys } from './shortcuts.mjs';
 
 const ISSUES_URL = 'https://github.com/SEASTICK/0rqestra/issues';
@@ -124,23 +124,39 @@ function DockerSettings() {
   return <><h3>Docker</h3><DockerCard docker={docker}/><p className="settings-note">Docker is used to run and preview the apps the team builds and to run their tests. Orqestra never installs or starts it without your click.</p></>;
 }
 
-function NotificationSettings() {
+function NotificationSettings({ web = false }) {
   const api = window.orqestra?.notifications;
+  // The installed app shows notifications itself. In the browser they show only once the person allows them there, and
+  // the browser asks only during a click, so the switch asks it.
+  const browser = web ? (typeof window.Notification === 'function' ? window.Notification : null) : undefined;
+  const [permission, setPermission] = useState(() => (browser ? browser.permission : null));
   const [settings, setSettings] = useState(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const ask = async () => {
+    // Called during the click: the browser asks only then. Older Safari answers through a callback, not a promise.
+    try { await browser.requestPermission(); } catch { /* the permission below says what happened */ }
+    setPermission(browser.permission);
+    return browser.permission;
+  };
+  const on = replyNoticesOn(settings?.replies, web, permission);
   useEffect(() => {
     let alive = true;
     api?.settings().then(value => { if (alive) setSettings(value); }).catch(() => { if (alive) setError('Could not load notification settings.'); });
     return () => { alive = false; };
   }, [api]);
   const change = async value => {
+    // Asked first, while the click still counts; a refusal leaves the switch off.
+    const allowed = !value || !browser || browser.permission === 'granted' || (browser.permission === 'default' && await ask() === 'granted');
+    if (!allowed) { if (browser) setPermission(browser.permission); return; }
     setSaving(true); setError('');
     try { setSettings(await api.save(value)); } catch { setError('Could not save your notification setting. Try again.'); } finally { setSaving(false); }
   };
+  const browserNote = web && settings?.supported ? browserNotificationNote(browser ? permission : null) : null;
   return <>
     <h3>Notifications</h3>
-    <label className="settings-row"><span><strong>Reply ready</strong><small>Notify me when Orqestra finishes a reply while I am using another app.</small></span><input type="checkbox" role="switch" aria-label="Notify when a reply is ready" checked={Boolean(settings?.replies)} disabled={!settings?.supported || saving} onChange={e => void change(e.target.checked)}/></label>
+    <label className="settings-row"><span><strong>Reply ready</strong><small>{web ? 'Notify me when Orqestra finishes a reply while I am in another tab or app.' : 'Notify me when Orqestra finishes a reply while I am using another app.'}</small></span><input type="checkbox" role="switch" aria-label="Notify when a reply is ready" checked={on} disabled={!settings?.supported || saving || (web && !browser)} onChange={e => void change(e.target.checked)}/></label>
+    {browserNote && <p className="settings-note" role="status">{browserNote}</p>}
     {!api && <p className="settings-note">Desktop notifications are available in the installed app.</p>}
     {api && !settings && !error && <p className="settings-note" role="status">Loading…</p>}
     {settings && !settings.supported && <p className="settings-note">Desktop notifications are not supported on this system.</p>}
@@ -294,7 +310,7 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
             {tab === 'ai' && <AIModelSettings commercial={customer} statuses={statuses} aiSettings={aiSettings} onAISettings={onAISettings} onAccounts={() => { onClose(); onAccounts?.(); }}/>}
             {tab === 'permissions' && <PermissionSettings projects={projects}/>}
             {tab === 'billing' && <><h3>Usage</h3>{usage}<h4>Budgets and alerts</h4><p className="settings-note">{`Monthly budgets, project budgets and what each AI has used are on the ${accountsPageName(customer)} page. Orqestra stops a run when a budget is reached.`}</p><div className="settings-actions"><button type="button" className="shell-button primary" onClick={() => { onClose(); onAccounts?.(); }}>Open budgets and usage</button></div></>}
-            {tab === 'notifications' && <NotificationSettings/>}
+            {tab === 'notifications' && <NotificationSettings web={isWebApp(appInfo)}/>}
             {tab === 'docker' && <DockerSettings/>}
             {tab === 'updates' && <>
               <h3>Updates</h3>
