@@ -92,6 +92,14 @@ describe('shown view', () => {
     expect(shownView('split', { hasTree: false, narrow: true })).toBe('chat');
     expect(NARROW).toBe('(max-width: 640px)');
   });
+
+  it('shows the chat when a split does not fit, for Chats and on a touch screen', () => {
+    expect(shownView('split', { containerWidth: 525, chatFirst: true })).toBe('chat');
+    expect(shownView('split', { containerWidth: CHAT_MIN + TREE_MIN + DIVIDER, chatFirst: true })).toBe('split');
+    // A tree the person chose stays; only the split falls back.
+    expect(shownView('tree', { containerWidth: 525, chatFirst: true })).toBe('tree');
+    expect(shownView('split', { containerWidth: 525, chatFirst: false })).toBe('tree');
+  });
 });
 
 describe('the Orchestra in Chats', () => {

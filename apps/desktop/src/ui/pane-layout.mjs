@@ -89,11 +89,14 @@ export function ratioForKey(ratio, key, shift = false, containerWidth = 0) {
 // What the workspace shows: projects without a tree ("Ask anything") always show the chat alone, and a
 // split that cannot fit the window shows the tree with a control to show the chat instead. On a phone (narrow) a split
 // shows the chat, which is what a person opening the app there came for; the title bar has the control for the tree.
-export function shownView(view, { hasTree = true, containerWidth = Infinity, narrow = false } = {}) {
+// chatFirst: a split that cannot fit shows the chat in place of the tree. App sets it for Chats, where the chat is the
+// work and the tree only shows it, and on a touch screen (a tablet, or a phone on its side), as on a phone. Without it a
+// new chat in a browser on half a laptop's screen, or on a tablet, showed the tree and no box to write in.
+export function shownView(view, { hasTree = true, containerWidth = Infinity, narrow = false, chatFirst = false } = {}) {
   if (!hasTree) return 'chat';
   const v = VIEWS.includes(view) ? view : 'chat';
   if (v === 'split' && narrow) return 'chat';
-  if (v === 'split' && !fitsSplit(containerWidth)) return 'tree';
+  if (v === 'split' && !fitsSplit(containerWidth)) return chatFirst ? 'chat' : 'tree';
   return v;
 }
 

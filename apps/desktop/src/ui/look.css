@@ -933,6 +933,16 @@ ul.reply-facts-plain{gap:4px}
   .messages{padding:18px 16px 10px}
   .composer-wrap{padding:8px 12px 10px}
 }
+/* A short screen, like a phone on its side (about 390 px high). The app's 500 px floor (app.css) made it taller than the
+   screen and cut off the box to write in and its Send button. Here the app takes the screen's height, and a blank chat's
+   greeting is smaller so it fits above the box; what still does not fit can be scrolled to instead of being cut off. */
+@media (max-height:500px){
+  .application{min-height:0}
+  .chat-panel.is-empty>.chat-scroll{justify-content:safe center}
+  .chat-panel.is-empty>.composer-wrap{padding-bottom:10px}
+  .welcome-hello{padding-bottom:10px}
+  .welcome-hello h2,.view-split .welcome-hello h2{font-size:26px}
+}
 /* A touch screen without a mouse (a phone or a tablet): keyboard hints such as Ctrl+U, "↑ ↓ Choose" and ↵ cannot be used
    there, so they are not shown. */
 @media (hover:none) and (pointer:coarse){.attach-menu kbd,.workspace-search-keys,.workspace-search-enter,.workspace-search-footer{display:none}}
