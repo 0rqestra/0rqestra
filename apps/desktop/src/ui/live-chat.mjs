@@ -1836,7 +1836,8 @@ export function nodeActivity(run) {
     if (!task || !BUSY_NOW.has(task.status)) continue;
     const prev = out[o.agentId];
     if (prev?.at && prev.at > o.at) continue;
-    out[o.agentId] = { task: task.title, kind: o.kind, line: latestLine(o.text), at: o.at };
+    // The model and level this attempt runs on (they can differ from the agent's settings: Auto, routing, a task's level).
+    out[o.agentId] = { task: task.title, kind: o.kind, line: latestLine(o.text), at: o.at, ...(o.model ? { model: o.model } : {}), ...(o.effort ? { effort: o.effort } : {}), ...(o.tool ? { tool: o.tool } : {}) };
   }
   return out;
 }

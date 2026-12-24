@@ -1076,6 +1076,7 @@ describe('the chat says how the team changed for this work, and why', () => {
   });
 });
 
+import fs from 'node:fs';
 import { nodeActivity } from './live-chat.mjs';
 describe('each agent in the tree shows what it is doing', () => {
   it('gives the task and the latest line per working agent, and "Writing <file>" inside a file', () => {
@@ -1094,6 +1095,15 @@ describe('each agent in the tree shows what it is doing', () => {
       r1: { task: 'Logiken', kind: 'review', line: 'saknar etikett', at: 3 },
     });
     expect(nodeActivity({ ...run, status: 'done' })).toEqual({});
+  });
+
+  it('carries the AI, model and level of the attempt, so the box can show what runs now', () => {
+    const run = { status: 'running', tasks: [{ id: 't1', title: 'Sidan', status: 'working', agentId: 'b1', attempt: 2 }],
+      outputs: [{ taskId: 't1', agentId: 'b1', kind: 'work', attempt: 2, tool: 'claude', model: 'claude-opus-5-5', effort: 'high', text: 'Jag rättar rubriken.', done: false, at: 4 }] };
+    expect(nodeActivity(run).b1).toEqual({ task: 'Sidan', kind: 'work', line: 'Jag rättar rubriken.', at: 4, tool: 'claude', model: 'claude-opus-5-5', effort: 'high' });
+    const app = fs.readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain('const live=liveModel(liveActivity?.[n.id]);');
+    expect(app).toContain(':live?<LiveModel node={n} live={live}/>:');
   });
 });
 
