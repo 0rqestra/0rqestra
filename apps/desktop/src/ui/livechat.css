@@ -1642,6 +1642,13 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .connection-notice{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:40;max-width:min(640px,calc(100% - 32px));display:flex;align-items:flex-start;gap:8px;padding:9px 12px;border-radius:10px;font-size:12px;line-height:1.5;background:light-dark(#fcf7ec,#443922);color:light-dark(#7a6334,#e6d3a8);border:1px solid light-dark(#eee3c9,#3f3827);box-shadow:0 6px 20px #00000014}
 .connection-notice.is-offline{background:light-dark(#f2f2f2,#2c2c2c);color:var(--shell-text);border-color:var(--shell-line)}
 .connection-notice svg{flex-shrink:0;margin-top:2px}
+/* A newer version of the web app is ready (web-version.mjs): the notice carries Reload and Not now. */
+.connection-notice.is-update{align-items:center;background:var(--shell-card);color:var(--shell-text);border-color:var(--shell-line)}
+.connection-notice.is-update svg{margin-top:0}
+.connection-notice-button{flex:none;margin-left:4px;padding:4px 11px;border:1px solid var(--shell-line);border-radius:7px;background:var(--shell-bg);color:var(--shell-text);font-size:12px;font-weight:600}
+.connection-notice-button:hover{background:var(--shell-hover)}
+.connection-notice-close{flex:none;display:flex;padding:4px;border:0;border-radius:6px;background:transparent;color:var(--shell-muted)}
+.connection-notice-close:hover{background:var(--shell-hover);color:var(--shell-text)}
 /* A phone: the notice takes its own line above the page, instead of lying over the chat's title and first message. */
 @media (max-width:640px){.connection-notice{position:relative;top:auto;left:auto;transform:none;max-width:none;flex:none;margin:8px 12px 0;box-shadow:none}}
 

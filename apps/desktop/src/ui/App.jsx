@@ -15,6 +15,7 @@ import {readTheme,applyTheme} from './theme.mjs';
 import {readMotion,decorationMoves} from './work-pulse.mjs';
 import {WorkMotion,WorkTrail,useWork,useMotionSetting,WorkAnnouncer,useLinger} from './WorkPulse.jsx';
 import {appShortcut,sendsOnEnter,shortcutLabel,touchOnly} from './shortcuts.mjs';
+import {watchVersion} from './web-version.mjs';
 import {readLaunch,dismissBoot} from './launch.mjs';
 import {ChatTargetPicker,MessageActions,AssistantMessage,WebSearchCard} from './LiveChat.jsx';
 import {effortLabel,liveModel,modelLabel,vendorOf} from './reply-facts.mjs';
@@ -341,6 +342,9 @@ function App() {
   const liveConnection=teamsView?.status==='signed_in'?teamsView.friendsPresence?.connection:null;
   useEffect(()=>{if(liveConnection==='reconnecting'||liveConnection==='unavailable'){setLiveSince(t=>t??Date.now());const id=setTimeout(()=>setNoticeNow(Date.now()),21000);return()=>clearTimeout(id);}setLiveSince(null);return undefined;},[liveConnection]);
   const connection=connectionNotice({online,view:teamsView,liveSince,now:Math.max(noticeNow,Date.now()),web:Boolean(appInfo?.web)});
+  // The web app: a newer version deployed while this page is open (web-version.mjs). Not now hides it until the next load.
+  const [webNewer,setWebNewer]=useState(false);
+  useEffect(()=>{const web=window.__ORQESTRA_WEB__;if(!web?.version)return undefined;return watchVersion({current:web.version,fetchText:u=>fetch(u,{cache:'no-store'}).then(r=>r.ok?r.text():''),onNewer:()=>setWebNewer(true)});},[]);
   // An invite link (…/app/#join=<code>): the code is kept for this tab, the address is cleaned, and once signed in the person is asked to join.
   const [joinCode,setJoinCode]=useState(()=>{const storage=sessionStore();const c=takeJoinFromAddress(window,storage);return c===undefined?pendingJoin(storage):c;});
   const joinAsked=useRef(null);
@@ -1320,7 +1324,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
     <div className="workspace">
       <main className={`main-area view-${page==='project'?shown:view} ${
 page==='accounts'||page==='friends'||page==='agents'?'accounts-main':''}
- ${page==='friends'?'friends-main':''}`}>{connection&&<div className={`connection-notice is-${connection.level}`} role="status" aria-live="polite"><Icon name={connection.level==='offline'?'globe':'info'} size={15}/><span><strong>{connection.title}.</strong> {connection.text}</span></div>}{
+ ${page==='friends'?'friends-main':''}`}>{connection&&<div className={`connection-notice is-${connection.level}`} role="status" aria-live="polite"><Icon name={connection.level==='offline'?'globe':'info'} size={15}/><span><strong>{connection.title}.</strong> {connection.text}</span></div>}{!connection&&webNewer&&!Object.values(replying).some(Boolean)&&<div className="connection-notice is-update" role="status" aria-live="polite"><Icon name="refresh" size={15}/><span><strong>Orqestra has been updated.</strong> Reload the page to use the new version. Your chats are kept.</span><button type="button" className="connection-notice-button" onClick={()=>window.location.reload()}>Reload</button><button type="button" className="connection-notice-close" title="Not now" aria-label="Not now" onClick={()=>setWebNewer(false)}><Icon name="close" size={13}/></button></div>}{
 page==='agents'?<AgentsPage profiles={profiles} projects={projects.filter(p=>!isGeneral(p))} statuses={chatProviders} modelsOff={modelsOff} Icon={Icon} notify={setToast} onTest={testAgent} focusId={agentsFocus}
           onSaved={(saved,before)=>{keepProfile(saved);if(before?.id===saved.id&&before.role!==saved.role)setProjects(ps=>applyRoleChange(ps,saved.id,saved.role));}}
           onDeleted={p=>{setProjects(ps=>unlinkProfile(ps,p));setProfiles(list=>list.filter(x=>x.id!==p.id));}}
