@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { quotaNotice } from './live-chat.mjs';
 import { creditsLine } from './ai-settings.mjs';
-import { ORQESTRA_AI, accountsPageName, agentBillingNote, connectFirst, isCustomerApp } from './flavor-ui.mjs';
+import { AI_STARTING, ORQESTRA_AI, accountsPageName, agentBillingNote, connectFirst, isCustomerApp, notReady } from './flavor-ui.mjs';
 
 const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
 // The gateway's refusals in the person's words (main/orqestra-ai/orqestra-ai.ts), read from the source so the card's
@@ -85,6 +85,51 @@ describe('the customer app\u2019s words', () => {
     expect(read('NewProject.jsx')).toContain("{teamReady ? `A Planner, two Builders and a Reviewer on ${commercial ? 'Orqestra AI' : 'your connected AIs'}.` : connectFirst(commercial)}");
     expect(read('LiveChat.jsx')).toContain('<strong>Use your own API key</strong><small>Opens Plan and usage</small>');
     expect(read('Shell.jsx')).toContain('These are the models Orqestra AI offers you. To add your own API keys, open');
+  });
+
+  describe('when no AI can answer yet', () => {
+    const ai = (fields) => [{ provider: ORQESTRA_AI, name: 'Orqestra AI', installed: true, ...fields }, { provider: 'conn_myopenai', subscription: true }];
+
+    it('says why Orqestra AI is not ready, with the step that helps', () => {
+      expect(notReady(ai({ subscription: false, aiState: 'unreachable' }), true)).toMatchObject({ title: 'Orqestra AI could not be reached', button: 'Try again', action: 'retry' });
+      expect(notReady(ai({ subscription: false, aiState: 'not_enabled' }), true)).toMatchObject({ title: 'Orqestra AI is not on yet', button: 'Add an API key', action: 'accounts' });
+      expect(notReady(ai({ subscription: false, aiState: 'signed_out' }), true)).toMatchObject({ button: 'Open Plan and usage', action: 'accounts' });
+      // Ready, but the AI chosen under the message box (an API key that was removed, say) is not: no button, the menu is there.
+      expect(notReady(ai({ subscription: true, aiState: 'ready' }), true)).toMatchObject({ title: 'The AI you chose is not available', button: null, action: null });
+      // Without a state (an older main process) it falls back to "not on yet".
+      expect(notReady(ai({ subscription: false }), true).title).toBe('Orqestra AI is not on yet');
+      expect(notReady(null, true).title).toBe('Orqestra AI is not on yet');
+    });
+
+    it('never names Claude Code, Codex or AI accounts to a customer, and keeps Orqestra Dev\u2019s card', () => {
+      for (const aiState of ['unreachable', 'not_enabled', 'signed_out', 'no_backend', 'checking', 'ready']) {
+        const card = notReady(ai({ subscription: aiState === 'ready', aiState }), true);
+        for (const text of [card.title, card.text, card.note, card.button]) expect(text ?? '').not.toMatch(/Claude Code|Codex|Gemini|Copilot|Kimi|AI accounts/);
+        expect(card.note).toBeTruthy();
+      }
+      expect(AI_STARTING).not.toMatch(/Claude Code|Codex/);
+      expect(notReady([], false)).toEqual({ title: 'Connect an AI to start', text: 'Orqestra works with the AI you already pay for: Claude, ChatGPT (Codex), Gemini, Copilot or Kimi. Sign in once and it is ready.', button: 'Connect an AI', action: 'accounts', note: null });
+    });
+
+    it('gets Orqestra AI\u2019s state from the main process', () => {
+      expect(gateway).toContain('      aiState: this.state,\n');
+      expect(read('../main/providers/types.ts')).toContain('aiState?: "ready" | "no_backend" | "signed_out" | "not_enabled" | "unreachable" | "checking";');
+    });
+
+    it('shows the card only once the app knows which it is and has checked the AIs, and uses the note in every toast', () => {
+      const app = read('App.jsx');
+      expect(app).toContain('const aiWaiting=!toolReady&&providersLoaded&&appInfo?notReady(chatProviders,flavor.commercial):null;');
+      expect(app).toContain('finally{setProvidersLoading(false);setProvidersLoaded(true);}');
+      expect(app).toContain('{aiWaiting&&window.orqestra?.chat&&<div className="connect-card"><div><strong>{aiWaiting.title}</strong><span>{aiWaiting.text}</span></div>{aiWaiting.button&&');
+      expect(app).toContain("if(aiWaiting.action==='retry')void refreshProviders(true);else setPage('accounts');");
+      expect(app).toContain('const aiNote=flavor.commercial?(providersLoaded?notReady(chatProviders,true).note:AI_STARTING):null;');
+      expect(app).toContain("setToast(aiNote?`${aiNote} Nothing was sent.`:'Connect Claude Code, Codex, Gemini, Copilot or Kimi in AI accounts, then choose it below the message box. Nothing was sent.')");
+      // Every toast that names the Dev tools has the customer's words first.
+      // (Not the note after the old demo mode was cleaned up: only Orqestra Dev ever had demo mode.)
+      const toasts = (app.match(/setToast\([^;]*?(Claude Code, Codex, Gemini, Copilot or Kimi)[^;]*?\)/g) ?? []).filter((t) => !t.startsWith("setToast('Demo mode was removed."));
+      expect(toasts.length).toBeGreaterThanOrEqual(9);
+      for (const toast of toasts) expect(toast).toMatch(/^setToast\((aiNote|flavor\.commercial|connectFirst)/);
+    });
   });
 
   it('calls the plan page Plan and usage, with own API keys and their metered switch under Advanced', () => {

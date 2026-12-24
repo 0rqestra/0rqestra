@@ -24,6 +24,32 @@ export function connectFirst(customer) {
   return customer ? 'Orqestra AI is not ready yet. Check it under Plan and usage.' : 'Connect Claude Code, Codex, Gemini, Copilot or Kimi first, in AI accounts.';
 }
 
+// Why no AI can answer yet, and what to offer: the card in an empty chat, and `note` for when a message or an answer
+// cannot be sent. Orqestra Dev asks for one of the person's own AI tools (note null: each place keeps its own words).
+// The customer app has Orqestra AI from the start, so it says why that is not ready (its aiState from main/orqestra-ai)
+// or, when it is ready, that the AI chosen under the message box is not available. action: 'accounts' opens the
+// accounts page, 'retry' checks the AIs again, null offers no button.
+export function notReady(statuses, customer) {
+  if (!customer) {
+    return { title: 'Connect an AI to start', text: 'Orqestra works with the AI you already pay for: Claude, ChatGPT (Codex), Gemini, Copilot or Kimi. Sign in once and it is ready.', button: 'Connect an AI', action: 'accounts', note: null };
+  }
+  const ai = (Array.isArray(statuses) ? statuses : []).find((s) => s?.provider === ORQESTRA_AI);
+  const page = accountsPageName(true);
+  if (ai?.subscription) {
+    return { title: 'The AI you chose is not available', text: 'Choose another one below the message box, or Auto to let Orqestra pick.', button: null, action: null, note: 'The AI you chose is not available. Choose another one below the message box.' };
+  }
+  if (ai?.aiState === 'unreachable') {
+    return { title: 'Orqestra AI could not be reached', text: 'Check your internet connection, then try again.', button: 'Try again', action: 'retry', note: 'Orqestra AI could not be reached. Check your connection and try again.' };
+  }
+  if (ai?.aiState === 'signed_out') {
+    return { title: 'Sign in to use Orqestra AI', text: 'Orqestra AI comes with your Orqestra account.', button: `Open ${page}`, action: 'accounts', note: 'Sign in to Orqestra to use Orqestra AI.' };
+  }
+  return { title: 'Orqestra AI is not on yet', text: `Until it is, you can add your own API key (Anthropic, OpenAI, Google and more) under ${page}.`, button: 'Add an API key', action: 'accounts', note: `Orqestra AI is not on yet. Until it is, you can add your own API key under ${page}.` };
+}
+
+// While the app is still reading which AIs are ready (the first check after it starts).
+export const AI_STARTING = 'Orqestra AI is still starting. Try again in a moment.';
+
 // The note under an agent's AI in its form: how the work is paid for, in each app's words. In the customer app Orqestra
 // AI is paid from the person's credits, never through a subscription of their own.
 export function agentBillingNote({ real = false, isAuto = false, billing = null, customer = false } = {}) {

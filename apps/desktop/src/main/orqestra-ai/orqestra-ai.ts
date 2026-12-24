@@ -551,6 +551,7 @@ export class OrqestraAI {
       })),
       limits: [],
       problem: PROBLEMS[this.state] || null,
+      aiState: this.state,
       authMethod: "other",
       billing: "orqestra",
       connection: { id: ORQESTRA_AI_ID, vendor: "orqestra", method: "orqestra-ai", roles: ["chat", "planning", "research"] },
