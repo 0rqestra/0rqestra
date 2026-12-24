@@ -8,7 +8,7 @@ import { Pic } from './Avatars.jsx';
 import { useNow } from './Activity.jsx';
 import { elapsed, previewUrl } from './live-chat.mjs';
 import { useLiveWork } from './LiveWork.jsx';
-import { actionsFor, between, CUSTOMER_FAMILIES, FAMILIES, heldThinking, lightsPending, modelList, MOVE_MS, NARROW_TREE, projectTree, relayout, sameData, sameForTree, treeLayout, treeLights, WORLD } from './project-tree.mjs';
+import { actionsFor, between, CUSTOMER_FAMILIES, FAMILIES, heldThinking, lightsPending, modelList, MOVE_MS, NARROW_TREE, pinchCamera, projectTree, relayout, sameData, sameForTree, treeLayout, treeLights, WORLD } from './project-tree.mjs';
 
 const LEAVE_MS = 650;
 
@@ -342,14 +342,35 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
   // the pointer until it moves, so a tap still opens it, and a drag that ends on a box opens nothing (dragged).
   const drag = useRef(null);
   const dragged = useRef(false);
+  // Two fingers pinch to zoom (pinchCamera); the fingers on the tree, in the panel's coordinates, and the pinch.
+  const fingers = useRef(new Map());
+  const pinch = useRef(null);
+  const spot = (e) => { const r = stage.current.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   const down = (e) => {
     if (e.button !== 0 || e.target.closest('.pt-details')) return;
+    fingers.current.set(e.pointerId, spot(e));
+    if (fingers.current.size > 1) {
+      // A second finger: the drag becomes a pinch, and nothing opens when the fingers lift.
+      const [a, b] = [...fingers.current.values()];
+      pinch.current = fingers.current.size === 2 ? { cam: camera, a, b } : null;
+      for (const id of fingers.current.keys()) e.currentTarget.setPointerCapture?.(id);
+      drag.current = null;
+      dragged.current = true;
+      moved.current = true;
+      return;
+    }
     dragged.current = false;
     const onBox = Boolean(e.target.closest('button'));
     drag.current = { x: e.clientX, y: e.clientY, cx: camera.x, cy: camera.y, moved: false, onBox };
     if (!onBox) e.currentTarget.setPointerCapture?.(e.pointerId);
   };
   const move = (e) => {
+    if (fingers.current.has(e.pointerId)) fingers.current.set(e.pointerId, spot(e));
+    if (pinch.current && fingers.current.size === 2) {
+      const [a, b] = [...fingers.current.values()];
+      setCamera(pinchCamera(pinch.current, a, b, MIN_ZOOM, MAX_ZOOM));
+      return;
+    }
     const d = drag.current;
     if (!d) return;
     const dx = e.clientX - d.x, dy = e.clientY - d.y;
@@ -359,7 +380,9 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
     moved.current = true;
     setCamera((c) => ({ ...c, x: d.cx + dx, y: d.cy + dy }));
   };
-  const up = () => {
+  const up = (e) => {
+    fingers.current.delete(e.pointerId);
+    if (fingers.current.size < 2) pinch.current = null;
     const d = drag.current;
     drag.current = null;
     if (d?.moved) dragged.current = true;
@@ -445,7 +468,7 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
   };
 
   return (
-    <div className={`project-tree ${compact ? 'is-compact' : ''} ${narrow ? 'is-narrow' : ''} ${drag.current?.moved ? 'is-dragging' : ''}`} ref={stage} onKeyDown={escape} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; }}>
+    <div className={`project-tree ${compact ? 'is-compact' : ''} ${narrow ? 'is-narrow' : ''} ${drag.current?.moved ? 'is-dragging' : ''}`} ref={stage} onKeyDown={escape} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={(e) => { fingers.current.delete(e.pointerId); pinch.current = null; drag.current = null; }}>
       <div className="pt-world" style={{ width: WORLD.width, transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.z})` }}>
         <svg className="pt-edges" width={WORLD.width} height="2000" aria-hidden="true">
           {layout.edges.map((e) => <path key={e.id} className={`pt-edge ${e.kind}`} d={e.d} pathLength="100"/>)}

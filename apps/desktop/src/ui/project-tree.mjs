@@ -604,6 +604,17 @@ export function treeLayout(tree, { compact = false, narrow = false } = {}) {
 
 // The same layout with its boxes at other positions (part-way through a move): every line is drawn again from those
 // positions, so lines, lights and boxes always meet, also while the tree rearranges itself.
+// Two fingers on the tree: the camera that zooms by how far apart the fingers have moved since `start` ({ cam, a, b }
+// when the second finger came down), around the point between them, which stays under the fingers as they move, as
+// a map or a photo does. a, b: where the fingers are now, in the panel's coordinates.
+export function pinchCamera(start, a, b, min = 0.25, max = 2.2) {
+  const gap = (p, q) => Math.hypot(p.x - q.x, p.y - q.y) || 1;
+  const z = Math.min(max, Math.max(min, start.cam.z * (gap(a, b) / gap(start.a, start.b))));
+  const mx = (start.a.x + start.b.x) / 2, my = (start.a.y + start.b.y) / 2;
+  const wx = (mx - start.cam.x) / start.cam.z, wy = (my - start.cam.y) / start.cam.z;
+  return { z, x: (a.x + b.x) / 2 - wx * z, y: (a.y + b.y) / 2 - wy * z };
+}
+
 export function relayout(layout, pos) {
   if (pos === layout.pos) return layout;
   const { ROW2, RAIL } = WORLD;
