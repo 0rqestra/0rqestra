@@ -1097,6 +1097,44 @@ describe("Cloudflare Workers Free gateway", () => {
   });
 });
 
+describe("Qwen gateway", () => {
+  const model = "qwen4-max";
+  const request = { ...ask, model };
+  const enabled = () => config({}, { QWEN_API_KEY: "test-q", GATEWAY_QWEN_ENABLED: "true" });
+  it("only exposes explicitly enabled Qwen4-Max with conservative capabilities", () => {
+    expect(config({}, {QWEN_API_KEY:"test-q"}).keys.qwen).toBeUndefined();
+    expect(config({}, {DASHSCOPE_API_KEY:"alias",GATEWAY_QWEN_ENABLED:"true"}).keys.qwen).toBe("alias");
+    expect(enabled().rates["gpt-x"]).toEqual(config().rates["gpt-x"]);
+    expect(enabled().rates[model]).toMatchObject({provider:"qwen",input:1.5,output:4.5,cacheRead:0.15,cacheWrite:1.875,tools:false,vision:false,pdf:false,reasoning:false,long:null});
+    expect(parseRates(JSON.stringify({"qwen-other":{provider:"qwen",input:1,output:1}}))).toEqual({});
+    expect(parseRequest({...request,tools:[{type:"function",function:{name:"read_file",parameters:{type:"object"}}}]},enabled())).toEqual({error:"model_without_tools"});
+  });
+  it("streams only visible content to Model Studio International and accounts for cached and reasoning tokens", async () => {
+    const ai=fakeAI({events:[
+      {choices:[{index:0,delta:{reasoning_content:"private"},finish_reason:null}]},
+      {choices:[{index:0,delta:{content:"Hej!"},finish_reason:null}]},
+      {choices:[{index:0,delta:{},finish_reason:"stop"}]},
+      {choices:[],usage:{prompt_tokens:100,prompt_tokens_details:{cached_tokens:20},completion_tokens:10,total_tokens:140}}, "[DONE]"
+    ]});
+    const {db,reserved,settled}=fakeDb();
+    const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+    expect(r.status).toBe(200);
+    expect(bodyOf(r).choices[0].message.content).toBe("Hej!");
+    expect(JSON.stringify(bodyOf(r))).not.toContain("private");
+    expect(ai.sent[0]).toMatchObject({url:"https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions",headers:{authorization:"Bearer test-q"},body:{model,max_tokens:1000,stream:true}});
+    expect(reserved[0]).toMatchObject({provider:"qwen",model});
+    expect(settled[0]).toMatchObject({outcome:"ok",usage:{input:80,cacheRead:20,cacheWrite:0,output:40}});
+  });
+  it("handles credit and rate refusals without charging the request",async()=>{
+    for(const status of [402,429]){
+      const ai=fakeAI({status});const {db,settled}=fakeDb();
+      const r=await handle("u1",request,{config:enabled(),db,fetch:ai.fetch,sleep:noSleep});
+      expect(r.status).toBe(503);
+      expect(settled[0]).toMatchObject({outcome:"failed",charged:0});
+    }
+  });
+});
+
 describe("Kimi gateway", () => {
   const model = "kimi-k3.1-pro";
   const request = { ...ask, model };

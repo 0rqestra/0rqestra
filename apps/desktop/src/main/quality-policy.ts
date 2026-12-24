@@ -11,6 +11,7 @@ export function upstreamFamily(model: string | null): string {
   if (/^groq(?:[-/:]|$)/.test(name)) return "groq";
   if (/^cloudflare(?:[-/:]|$)/.test(name)) return "cloudflare";
   if (/^(kimi|moonshot)(?:[-/:]|$)/.test(name)) return "kimi";
+  if (/^(qwen|alibaba|dashscope)(?:[-/:]|$)/.test(name)) return "qwen";
   if (/^(cohere|command|aya)(?:[-/:]|$)/.test(name)) return "cohere";
   return name;
 }

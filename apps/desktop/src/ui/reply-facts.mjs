@@ -19,6 +19,7 @@ export const MODEL_NAMES = {
   'groq-gpt-oss-120b': 'GPT-OSS 120B (Groq)',
   'openrouter-free': 'OpenRouter Free',
   'kimi-k3.1-pro': 'Kimi K3.1 Pro',
+  'qwen4-max': 'Qwen4-Max',
   'command-a-plus-05-2026': 'Cohere Command A+ (Trial)',
   'cloudflare-gemma-4-26b': 'Gemma 4 26B (Cloudflare)',
   'cloudflare-glm-4.7-flash': 'GLM 4.7 Flash (Cloudflare)',

@@ -11,7 +11,7 @@
 // the cost is recorded as it is, also above what was held, and the person is never charged more than was held.
 // Keys, prompts, pictures and answers are never logged or stored; only token counts are.
 
-export type Provider = "anthropic" | "openai" | "google" | "deepseek" | "openrouter" | "xai" | "groq" | "cloudflare" | "kimi" | "cohere";
+export type Provider = "anthropic" | "openai" | "google" | "deepseek" | "openrouter" | "xai" | "groq" | "cloudflare" | "kimi" | "cohere" | "qwen";
 
 // What a model costs Orqestra, in USD per million tokens, exactly as on the AI company's price list (GATEWAY_RATES),
 // and what it can do. cache_read and cache_write are the prices of cached input; left out, Anthropic's published
@@ -195,13 +195,14 @@ export function parseRates(raw: string | undefined): Record<string, Rate> {
   if (!v || typeof v !== "object") return out;
   for (const [model, r] of Object.entries(v as Record<string, unknown>)) {
     const x = (r ?? {}) as Record<string, unknown>;
-    if (!MODEL.test(model) || (x.provider !== "anthropic" && x.provider !== "openai" && x.provider !== "google" && x.provider !== "deepseek" && x.provider !== "openrouter" && x.provider !== "xai" && x.provider !== "groq" && x.provider !== "cloudflare" && x.provider !== "kimi" && x.provider !== "cohere")) continue;
+    if (!MODEL.test(model) || (x.provider !== "anthropic" && x.provider !== "openai" && x.provider !== "google" && x.provider !== "deepseek" && x.provider !== "openrouter" && x.provider !== "xai" && x.provider !== "groq" && x.provider !== "cloudflare" && x.provider !== "kimi" && x.provider !== "cohere" && x.provider !== "qwen")) continue;
     // The initial OpenRouter integration offers only the fixed free router. Paid or arbitrary upstream models
     // require separately reviewed rates and a cost-accounting contract.
     if (x.provider === "openrouter" && model !== "openrouter-free") continue;
     if (x.provider === "groq" && !["groq-gpt-oss-20b", "groq-gpt-oss-120b"].includes(model)) continue;
     if (x.provider === "cloudflare" && !Object.hasOwn(CLOUDFLARE_MODELS, model)) continue;
     if (x.provider === "kimi" && model !== "kimi-k3.1-pro") continue;
+    if (x.provider === "qwen" && model !== "qwen4-max") continue;
     if (x.provider === "cohere" && model !== "command-a-plus-05-2026") continue;
     const input = price(x.input);
     const output = price(x.output);
@@ -224,10 +225,10 @@ export function parseRates(raw: string | undefined): Record<string, Rate> {
       cacheRead: cacheRead(input, x.cache_read),
       cacheWrite: cacheWrite(input, x.cache_write),
       // Google's thought signatures must round-trip across tool calls before direct tools can be enabled.
-      tools: x.provider !== "google" && x.provider !== "openrouter" && x.provider !== "groq" && x.provider !== "cloudflare" && x.provider !== "kimi" && x.provider !== "cohere" && flag(x.tools, true),
-      vision: x.provider !== "openrouter" && x.provider !== "groq" && x.provider !== "cloudflare" && x.provider !== "kimi" && x.provider !== "cohere" && flag(x.vision, true),
-      pdf: x.provider !== "openrouter" && x.provider !== "xai" && x.provider !== "groq" && x.provider !== "cloudflare" && x.provider !== "kimi" && x.provider !== "cohere" && flag(x.pdf, true),
-      reasoning: x.provider !== "openrouter" && x.provider !== "cloudflare" && x.provider !== "kimi" && x.provider !== "cohere" && flag(x.reasoning, false),
+      tools: x.provider !== "google" && x.provider !== "openrouter" && x.provider !== "groq" && x.provider !== "cloudflare" && x.provider !== "kimi" && x.provider !== "cohere" && x.provider !== "qwen" && flag(x.tools, true),
+      vision: x.provider !== "openrouter" && x.provider !== "groq" && x.provider !== "cloudflare" && x.provider !== "kimi" && x.provider !== "cohere" && x.provider !== "qwen" && flag(x.vision, true),
+      pdf: x.provider !== "openrouter" && x.provider !== "xai" && x.provider !== "groq" && x.provider !== "cloudflare" && x.provider !== "kimi" && x.provider !== "cohere" && x.provider !== "qwen" && flag(x.pdf, true),
+      reasoning: x.provider !== "openrouter" && x.provider !== "cloudflare" && x.provider !== "kimi" && x.provider !== "cohere" && x.provider !== "qwen" && flag(x.reasoning, false),
       effort: x.provider === "openai" && EFFORTS.has(x.effort) ? (x.effort as Effort) : null,
       long: l && above !== null && longInput !== null && longOutput !== null
         ? { above, input: longInput, output: longOutput, cacheRead: cacheRead(longInput, l.cache_read), cacheWrite: cacheWrite(longInput, l.cache_write) }
@@ -405,6 +406,15 @@ export function configFrom(env: (name: string) => string | undefined, now = Date
       if (rate.provider === "kimi" && !Object.hasOwn(rates, id)) rates[id] = rate;
     }
   }
+  // Explicit opt-in. Alibaba Model Studio, International (Singapore) deployment: one published USD/MTok price up to
+  // 1M input tokens, the same for thinking and non-thinking output; cache hits 10% and cache writes 125% of input.
+  const qwen = env("GATEWAY_QWEN_ENABLED") === "true" ? env("QWEN_API_KEY") || env("DASHSCOPE_API_KEY") || undefined : undefined;
+  if (qwen) {
+    const defaults = JSON.stringify({ "qwen4-max": { provider: "qwen", input: 1.5, output: 4.5, cache_read: 0.15, cache_write: 1.875, tools: false, vision: false, pdf: false, reasoning: false } });
+    for (const [id, rate] of Object.entries(parseRates(env("GATEWAY_QWEN_RATES") ?? defaults))) {
+      if (rate.provider === "qwen" && !Object.hasOwn(rates, id)) rates[id] = rate;
+    }
+  }
   // Trial keys are for evaluation, not customer traffic. Both a separate flag and dedicated test user UUIDs
   // are required. No production mode is available through this adapter.
   const cohereTestUsers = (env("GATEWAY_COHERE_TEST_USERS") ?? "").split(",").map(s => s.trim().toLowerCase()).filter(id => RUN_ID.test(id));
@@ -417,7 +427,7 @@ export function configFrom(env: (name: string) => string | undefined, now = Date
     rates,
     cohereTestUsers,
     ...(cloudflareAccountId ? { cloudflareAccountId } : {}),
-    keys: { anthropic: env("ANTHROPIC_API_KEY") || undefined, openai: env("OPENAI_API_KEY") || undefined, google, deepseek, openrouter, xai, groq, cloudflare, kimi, cohere },
+    keys: { anthropic: env("ANTHROPIC_API_KEY") || undefined, openai: env("OPENAI_API_KEY") || undefined, google, deepseek, openrouter, xai, groq, cloudflare, kimi, cohere, qwen },
     maxOutputTokens: Number.isInteger(max) && max > 0 && max <= 64_000 ? max : 8000,
     maxReasoningOutputTokens: Number.isInteger(reasoningMax) && reasoningMax > 0 && reasoningMax <= 64_000 ? reasoningMax : 32000,
     markup: Number.isFinite(markup) && markup >= 1 && markup <= 10 ? markup : 1,
@@ -899,9 +909,9 @@ export async function* providerPieces(wire: Wire, body: ReadableStream<Uint8Arra
         const cached = Math.min(num(u.prompt_tokens), num(wire === "deepseek" ? u.prompt_cache_hit_tokens ?? details.cached_tokens : details.cached_tokens));
         // GPT-5.6 and later bill tokens written to the cache at the cache-write price (prompt_tokens counts them too).
         const written = Math.min(num(details.cache_write_tokens), Math.max(0, num(u.prompt_tokens) - cached));
-        if ((wire !== "deepseek" && wire !== "openrouter" && wire !== "xai" && wire !== "groq" && wire !== "cloudflare" && wire !== "kimi") || (typeof u.prompt_tokens === "number" && typeof u.completion_tokens === "number")) {
+        if ((wire !== "deepseek" && wire !== "openrouter" && wire !== "xai" && wire !== "groq" && wire !== "cloudflare" && wire !== "kimi" && wire !== "qwen") || (typeof u.prompt_tokens === "number" && typeof u.completion_tokens === "number")) {
           // DeepSeek completion_tokens includes reasoning tokens. Never forward reasoning_content to the UI.
-          yield { usage: { input: Math.max(0, num(u.prompt_tokens) - cached - written), cacheRead: cached, cacheWrite: written, output: (wire === "xai" || wire === "kimi") ? Math.max(num(u.completion_tokens), num(u.total_tokens) - num(u.prompt_tokens)) : num(u.completion_tokens) } };
+          yield { usage: { input: Math.max(0, num(u.prompt_tokens) - cached - written), cacheRead: cached, cacheWrite: written, output: (wire === "xai" || wire === "kimi" || wire === "qwen") ? Math.max(num(u.completion_tokens), num(u.total_tokens) - num(u.prompt_tokens)) : num(u.completion_tokens) } };
         }
       }
       if (json.error) yield { error: "provider_error", code: codeOf(json.error) };
@@ -988,6 +998,13 @@ export function providerRequest(rate: Rate, key: string, req: GatewayRequest, ex
       url: "https://api.cohere.com/v2/chat",
       headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
       body: JSON.stringify({ model: req.model, messages: openaiMessages(req), max_tokens: Math.min(req.maxTokens, 2048), stream: true, thinking: { type: "disabled" } }),
+    };
+  }
+  if (rate.provider === "qwen") {
+    return {
+      url: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions",
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      body: JSON.stringify({ model: req.model, messages: openaiMessages(req), max_tokens: req.maxTokens, stream: true, stream_options: { include_usage: true } }),
     };
   }
   if (rate.provider === "kimi") {
@@ -1173,7 +1190,7 @@ const REJECTED = new Set([400, 401, 403, 404, 413, 422, 429]);
 // ---- Why an AI company refused ---------------------------------------------------------------------------------
 
 export type UpstreamFailure = "provider_no_balance" | "provider_config" | "provider_busy" | "provider_rejected" | "provider_error";
-const COMPANY: Partial<Record<Provider, string>> = { anthropic: "Anthropic", openai: "OpenAI", google: "Google", deepseek: "DeepSeek", openrouter: "OpenRouter", xai: "xAI", groq: "Groq", cloudflare: "Cloudflare", kimi: "Moonshot (Kimi)", cohere: "Cohere" };
+const COMPANY: Partial<Record<Provider, string>> = { anthropic: "Anthropic", openai: "OpenAI", google: "Google", deepseek: "DeepSeek", openrouter: "OpenRouter", xai: "xAI", groq: "Groq", cloudflare: "Cloudflare", kimi: "Moonshot (Kimi)", cohere: "Cohere", qwen: "Alibaba (Qwen)" };
 const UPSTREAM: Record<UpstreamFailure, { status: number; message: (company: string) => string }> = {
   provider_no_balance: { status: 503, message: (c) => `${c}'s account behind Orqestra AI is out of credit. This is not your Orqestra balance; choose another model or Auto. Nothing was charged.` },
   provider_config: { status: 503, message: (c) => `Orqestra AI's connection to ${c} is set up wrong (its key, model name or address). This is not your balance; choose another model or Auto. Nothing was charged.` },
@@ -1309,7 +1326,7 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
     return error(502, "provider_unreachable", "The AI company could not be reached. Nothing was charged.");
   }
   if (!res.ok || !res.body) {
-    const upstreamUnavailable = ((rate.provider === "deepseek" || rate.provider === "xai" || rate.provider === "kimi") && res.status === 402)
+    const upstreamUnavailable = ((rate.provider === "deepseek" || rate.provider === "xai" || rate.provider === "kimi" || rate.provider === "qwen") && res.status === 402)
       || ((rate.provider === "openrouter" || rate.provider === "groq" || rate.provider === "cloudflare" || rate.provider === "cohere") && [402, 404, 410, 429, 503].includes(res.status));
     const rejected = !res.ok && (REJECTED.has(res.status) || upstreamUnavailable);
     await settle(rejected ? "failed" : "unknown", none, 0, { estimated: false, status: res.ok ? null : res.status });
@@ -1357,7 +1374,7 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
       }
       if (stop === null) console.warn(JSON.stringify({ gateway: "no_stop", model: req.model }));
       // A completed Google stream without token totals cannot be billed as an ordinary finished answer.
-      if ((wire === "google" || wire === "deepseek" || wire === "openrouter" || wire === "xai" || wire === "groq" || wire === "cloudflare" || wire === "kimi" || wire === "cohere") && (!reported.input || !reported.output)) return "unknown";
+      if ((wire === "google" || wire === "deepseek" || wire === "openrouter" || wire === "xai" || wire === "groq" || wire === "cloudflare" || wire === "kimi" || wire === "cohere" || wire === "qwen") && (!reported.input || !reported.output)) return "unknown";
       return stop !== null ? "ok" : "unknown";
     } catch (e) {
       if (!abort.signal.aborted) console.warn(JSON.stringify({ gateway: "read_failed", model: req.model, error: e instanceof Error ? e.name : "unknown" }));
@@ -1373,7 +1390,7 @@ export async function handle(user: string, body: unknown, deps: Deps): Promise<R
     const written = bytes(text) + [...calls.values()].reduce((n, c) => n + bytes(c.name) + bytes(c.arguments), 0);
     if (!reported.output || outcome === "cancelled") {
       // Stopped on a Responses model: hidden reasoning tokens, estimated from the time it ran.
-      const thinking = (wire === "responses" || wire === "google" || wire === "deepseek" || wire === "xai" || wire === "kimi") && !reported.output ? Math.min(req.maxTokens, Math.ceil(((now() - started) / 1000) * REASONING_TOKENS_PER_SECOND)) : 0;
+      const thinking = (wire === "responses" || wire === "google" || wire === "deepseek" || wire === "xai" || wire === "kimi" || wire === "qwen") && !reported.output ? Math.min(req.maxTokens, Math.ceil(((now() - started) / 1000) * REASONING_TOKENS_PER_SECOND)) : 0;
       const guess = Math.max(pieces, Math.ceil(written / 4), thinking);
       if (!reported.output || guess > usage.output) { usage.output = Math.max(usage.output, guess); estimated = true; }
     }
