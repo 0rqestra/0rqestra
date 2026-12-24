@@ -29,6 +29,8 @@ const isReview = (p: string) => p.includes("Review another agent's work");
 const who = (p: string) => /^Your name in the team: (.+?)\.\r?$/m.exec(p)?.[1] ?? "?";
 const fileOf = (p: string) => /Deliver exactly these files: ([^\s,]+)/.exec(p)?.[1] ?? "notes/x.md";
 const deliver = (p: string) => `Done.\n<orqestra-file path="${fileOf(p)}">\n${/\.js$/.test(fileOf(p)) ? `// ${fileOf(p)}` : `content of ${fileOf(p)}`}\n</orqestra-file>`;
+// A fix changes the file, as an author's fix does: an answer that resends the rejected version is caught before review.
+const fixed = (p: string) => (p.includes("Fix these problems") ? deliver(p).replace("\n</orqestra-file>", "\n// fixed\n</orqestra-file>") : deliver(p));
 
 // A tool whose answer is scripted per request; it records who was asked for what, and when.
 class Tool implements ProviderAdapter {
@@ -230,7 +232,7 @@ describe("blocked dependencies and isolated blockers", () => {
 describe("retries, budgets and permissions, decided in code", () => {
   it("retries after a rejected review within the attempts", async () => {
     const claude = new Tool("claude", (p, n) => (isReview(p) ? (n === 1 ? reject("Add a heading") : APPROVE) : deliver(p)));
-    const codex = new Tool("codex");
+    const codex = new Tool("codex", (p) => (isReview(p) ? APPROVE : fixed(p)));
     const h = harness(planOf([task("t1", "Developer", "a.js")]), [dev, rev], { claude, codex });
     await h.run.start();
     expect(h.last("t1")).toMatchObject({ status: "done", attempt: 2 });

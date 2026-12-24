@@ -113,6 +113,8 @@ describe("project orchestration resources", () => {
           prompts.push(prompt);
           const id = /HANDOFF for task (\w+)/.exec(prompt)![1]!;
           if (id === "release" && !prompt.includes("/tasks/release/assessment\n")) return need("/tasks/release/assessment");
+          // The form's fix changes form.mjs (an answer that resends the rejected version is caught before review).
+          if (id === "form" && prompt.includes("Check the API contract again.")) return deliver("form.mjs", "export const form = true; // contract checked");
           return deliver(...files[id]!);
         }),
         claude: adapter("claude", (prompt) => {
@@ -135,7 +137,9 @@ describe("project orchestration resources", () => {
     expect(prompts.some((prompt) => prompt.includes("Cover the form contract explicitly."))).toBe(true);
     expect(prompts.some((prompt) => prompt.includes('"/orchestration/assessments/custom"') && prompt.includes('"status":"not_run"'))).toBe(true);
     expect(prompts.join("\n")).not.toContain("PRIVATE_SENTINEL");
-    expect(events.at(-1)).toMatchObject({ type: "run-finished", totals: { calls: 11, contextRequests: 1 } });
+    // The form's fix changes form.mjs, which the release task had started on, so the release task is redone on the
+    // new version (and asks for its assessment again): 13 requests, 2 context requests.
+    expect(events.at(-1)).toMatchObject({ type: "run-finished", totals: { calls: 13, contextRequests: 2 } });
     console.info("phase6-team", { assignments, completed: 4, blocked: 1, formReviews, calls: prompts.length, elapsedMs: Math.round(performance.now() - start) });
   });
 

@@ -92,7 +92,8 @@ describe("padel acceptance (fakes)", () => {
   it("sends a rejected part back, fixes it, and only then calls it done", async () => {
     let logicReviews = 0;
     const answer = (p: string) => {
-      if (!isReview(p)) return deliver(p);
+      // The fix changes booking.js (an answer that resends the rejected version is caught before review).
+      if (!isReview(p)) return p.includes("Fix these problems:\n- Avbokning saknas") ? file("booking.js", "export const book = (slot) => ({ ...slot, booked: true });\nexport const cancel = (slot) => ({ ...slot, booked: false });") : deliver(p);
       if (p.includes("Bokningslogik")) { logicReviews += 1; return logicReviews === 1 ? reject("Avbokning saknas") : approve; }
       return approve;
     };
