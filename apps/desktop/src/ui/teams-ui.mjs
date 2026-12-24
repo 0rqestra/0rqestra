@@ -753,7 +753,9 @@ export function connectionNotice({ online = true, view = null, liveSince = null,
   if (!online) return { level: 'offline', title: 'You are offline', text: 'Chats with an AI need the internet. Your files and projects stay on this computer, and shared projects send your changes when you are back.' };
   if (view?.status === 'signed_in' && view.serverProblem) return { level: 'warn', title: 'The Orqestra server cannot be reached', text: `Shared projects, friends and sign-in wait until it answers; it is tried again automatically. Your own projects keep working. (${view.serverProblem})` };
   const live = view?.status === 'signed_in' ? view.friendsPresence?.connection : null;
-  if ((live === 'reconnecting' || live === 'unavailable') && liveSince != null && now - liveSince >= graceMs) {
+  // Live updates carry friends' presence and teammates' changes: someone with neither has nothing to wait for.
+  const together = (view?.friends || []).length > 0 || (view?.teams || []).some((t) => (t.projects || []).length > 0 || (t.members || []).length > 1);
+  if (together && (live === 'reconnecting' || live === 'unavailable') && liveSince != null && now - liveSince >= graceMs) {
     return { level: 'warn', title: 'Live updates are reconnecting', text: 'Teammates’ changes and presence arrive when the connection is back; it reconnects by itself. Nothing you did is lost.' };
   }
   return null;

@@ -563,10 +563,20 @@ describe('the window says when a server cannot be reached', () => {
   });
   it('waits before showing a live reconnect, so a short drop is not an alarm', async () => {
     const { connectionNotice } = await import('./teams-ui.mjs');
-    const view = { status: 'signed_in', friendsPresence: { connection: 'reconnecting' } };
+    const view = { status: 'signed_in', friendsPresence: { connection: 'reconnecting' }, friends: [{ userId: 'f1' }] };
     expect(connectionNotice({ view, liveSince: 1000, now: 5000 })).toBeNull();
     expect(connectionNotice({ view, liveSince: 1000, now: 30_000 }).title).toBe('Live updates are reconnecting');
     expect(connectionNotice({ view, liveSince: null, now: 30_000 })).toBeNull();
+  });
+  it('says nothing about live updates to someone with no friends and nothing shared', async () => {
+    const { connectionNotice } = await import('./teams-ui.mjs');
+    const alone = { status: 'signed_in', friendsPresence: { connection: 'reconnecting' }, friends: [], teams: [{ members: [{ userId: 'me' }], projects: [] }] };
+    expect(connectionNotice({ view: alone, liveSince: 1000, now: 30_000 })).toBeNull();
+    // A shared project, or a team with someone else in it, is something to wait for.
+    expect(connectionNotice({ view: { ...alone, teams: [{ members: [{ userId: 'me' }], projects: [{ id: 'p1' }] }] }, liveSince: 1000, now: 30_000 }).title).toBe('Live updates are reconnecting');
+    expect(connectionNotice({ view: { ...alone, teams: [{ members: [{ userId: 'me' }, { userId: 'f1' }], projects: [] }] }, liveSince: 1000, now: 30_000 }).title).toBe('Live updates are reconnecting');
+    // Offline and a server that cannot be reached are said to everyone.
+    expect(connectionNotice({ online: false, view: alone }).level).toBe('offline');
   });
 });
 
