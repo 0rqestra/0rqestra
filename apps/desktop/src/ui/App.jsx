@@ -305,6 +305,8 @@ function App() {
   const [appInfo,setAppInfo]=useState(null);
   // Orqestra Dev or the customer app Orqestra (flavor-ui.mjs).
   const flavor=flavorOf(appInfo);
+  // "Codex only" belongs to Orqestra Dev: the customer app offers no Codex, so a plan there never waits for it.
+  const codexOnlyOf=m=>!flavor.commercial&&Boolean(m?.codexOnly);
   // Where work that needs a terminal or a workspace runs (main/cloud): the project's choice, else the app's default.
   const [cloudDefaults,setCloudDefaults]=useState(null);
   useEffect(()=>{window.orqestra?.cloud?.defaults?.().then(d=>{if(d)setCloudDefaults(d);}).catch(()=>{});},[]);
@@ -953,7 +955,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   function patchMessage(projectId,messageId,fn){setProjects(ps=>ps.map(p=>p.id!==projectId?p:{...p,messages:p.messages.map(m=>m.id===messageId?fn(m):m)}));}
   function requestPlan(projectId,messageId,brief){
     const team=window.orqestra?.team;const proj=projectsRef.current.find(p=>p.id===projectId);if(!team||!proj)return;
-    const codexOnly=Boolean(proj.messages.find(m=>m.id===messageId)?.codexOnly);
+    const codexOnly=codexOnlyOf(proj.messages.find(m=>m.id===messageId));
     const planner=codexOnly?teamAgents(proj.graph,providersRef.current).find(a=>a.role==="Planner"&&a.tool==="codex"):plannerOf(proj.graph);
     if(!planner){patchMessage(projectId,messageId,m=>({...m,planning:{status:'failed',error:flavor.commercial?'No Planner has an AI that works right now. Choose Auto or an Orqestra AI model for it in the tree, or ask the Manager to plan.':'No Planner runs on Claude Code, Codex, Gemini, Copilot or Kimi any more. Set one in the tree, or ask the Manager to plan.'}}));return;}
     const requestId=id();
@@ -1107,12 +1109,13 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
     autoStarted.current.add(m.id);startPlan(m.id,split.now,split.later?{queue:{plan:split.later,waitingFor:split.waitingFor}}:{});
   },[project.messages.length,project.messages.at(-1)?.status,project.messages.at(-1)?.planning?.status,project.messages.at(-1)?.coordination?.result?.kind,project.autoStart]);
   function planControls(msg, plan){
-    const codexOnly=Boolean(msg.codexOnly);
+    const codexOnly=codexOnlyOf(msg);
     const tools=forTeam(chatProviders,aiSettings).filter(s=>!codexOnly||s.provider==="codex");
     const shaped=teamForPlan(graph,plan,tools,i=>"preview"+i);
     return {
       codexOnly,
-      onCodexOnly:on=>patchMessage(project.id,msg.id,m=>({...m,codexOnly:on})),
+      // The customer app offers no Codex (providers/customer.ts), so it has no "Codex only" and shows a shorter route.
+      ...(flavor.commercial?{customer:true}:{onCodexOnly:on=>patchMessage(project.id,msg.id,m=>({...m,codexOnly:on}))}),
       plannedBy:[msg.planning?.plannerName || 'Manager', msg.planning?.tool || msg.providerName || msg.provider].filter(Boolean).join(' · '),
       preview:{projectId:project.id,runId:planRunId(msg.id),plan:shaped.plan,codexOnly,modelsOff:modelsOffFor(project.id),mode:aiSettings.teamSize||"auto",
         agents:teamAgents(shaped.graph,chatProviders),panelTools:readyProviders(tools).map(s=>s.provider)}
@@ -1137,7 +1140,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   // opts.queue: the part of the plan that waits for a teammate (kept on the plan message, started later with queued).
   // opts.queued: this start is that waiting part; it has its own run id, so the first part's reservations stay apart.
   function startPlan(assistantId,plan,opts={}){
-    if(flavor.commercial&&runsOn(project,cloudDefaults)==='cloud'&&window.orqestra?.cloud){if(project.messages.find(m=>m.id===assistantId)?.codexOnly){setToast('Switch to Local to run a Codex only plan.');return;}startCloudPlan(assistantId,plan);return;}
+    if(flavor.commercial&&runsOn(project,cloudDefaults)==='cloud'&&window.orqestra?.cloud){startCloudPlan(assistantId,plan);return;}
     const team=window.orqestra?.team;if(!team){setToast('Team runs work in the installed app.');return;}
     if([...teamRuns.current.values()].some(r=>r.projectId===project.id)){setToast('The team is already working in this project.');return;}
     // A stable run id per approved plan: retrying a start that was refused reuses it, so a
@@ -1146,15 +1149,15 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
     const runId=opts.queued&&source?.queued?source.queued.runId:planRunId(assistantId);const messageId=id();const projectId=project.id;
     // One budget for the chain: earlier rounds, this plan's own planning, the run, its reviews and its tests (startChain).
     const chain=startChain(chainFor(project.messages,assistantId),runId,source);const mark=m=>opts.queued?{...m,queued:{...m.queued,started:runId}}:{...m,planStarted:runId,...(opts.queue?{queued:{plan:opts.queue.plan,waitingFor:opts.queue.waitingFor||[],runId:`${runId.slice(0,96)}-q`}}:{})};
-    patchProject({messages:[...project.messages.map(m=>m.id===assistantId?mark(m):m),{id:messageId,kind:'team',runId,run:{...newTeamRun(runId,plan,Date.now(),null,planningUsage(source),chain),codexOnly:Boolean(source?.codexOnly)}}]});
+    patchProject({messages:[...project.messages.map(m=>m.id===assistantId?mark(m):m),{id:messageId,kind:'team',runId,run:{...newTeamRun(runId,plan,Date.now(),null,planningUsage(source),chain),codexOnly:codexOnlyOf(source)}}]});
     teamRuns.current.set(runId,{projectId,messageId});
     // A refused or failed start ran nothing: the plan can be started again (retry) or changed.
     const notStarted=(summary)=>{teamRuns.current.delete(runId);updateTeamRun(projectId,messageId,run=>applyTeamEvent(run,{type:'run-finished',status:'failed',summary,files:[],calls:0,usage:null}));setProjects(ps=>ps.map(p=>p.id!==projectId?p:{...p,messages:p.messages.map(m=>m.id!==assistantId?m:opts.queued?{...m,queued:{...m.queued,started:undefined,tries:(m.queued.tries||0)+1,coordination:undefined}}:{...m,planStarted:undefined})}));};
     // Refused by coordination (Live Sync phase 3): the plan card shows the register's answer again.
     // The team for this work: the agents the plan names are added, ones the app made earlier and this work does not need go.
-    const shaped=teamForPlan(graph,plan,forTeam(chatProviders,aiSettings).filter(s=>!source?.codexOnly||s.provider==="codex"));const runGraph={...shaped.graph,nodes:shaped.graph.nodes.map(n=>shaped.added.includes(n.id)?withAgentKey(n,projectId):n)};const runPlan=shaped.plan;
+    const shaped=teamForPlan(graph,plan,forTeam(chatProviders,aiSettings).filter(s=>!codexOnlyOf(source)||s.provider==="codex"));const runGraph={...shaped.graph,nodes:shaped.graph.nodes.map(n=>shaped.added.includes(n.id)?withAgentKey(n,projectId):n)};const runPlan=shaped.plan;
     if(shaped.added.length||shaped.removed.length){const at=arrangeTree(runGraph);const placed={...runGraph,nodes:runGraph.nodes.map(n=>at[n.id]?{...n,...at[n.id]}:n)};saveProfileEdits(graph,placed);const change=teamChangeText(graph,placed,runPlan);const info=change?{id:id(),kind:'teamInfo',infoType:'team',text:change}:null;setProjects(ps=>ps.map(p=>{if(p.id!==projectId)return p;const at=p.messages.findIndex(m=>m.id===messageId);const messages=info&&at>=0?[...p.messages.slice(0,at),info,...p.messages.slice(at)]:p.messages;return {...p,graph:placed,teamBuilt:true,messages};}));setFitKey(k=>k+1);}
-    team.start({codexOnly:Boolean(source?.codexOnly),runId,projectId,plan:runPlan,mode:aiSettings.teamSize||'auto',...(chain.spentCalls?{spentCalls:chain.spentCalls}:{}),budget:{maxMicros:CHAIN_MICROS,spentMicros:chain.spentMicros},agents:teamAgents(runGraph,chatProviders),modelsOff:modelsOffFor(projectId),panelTools:readyProviders(forTeam(chatProviders,aiSettings)).map(s=>s.provider),routing:flavor.commercial?'automatic':aiSettings.mode,toolModels:Object.fromEntries(readyProviders(chatProviders).map(s=>[s.provider,(s.models||[]).map(m=>({id:m.id,efforts:m.efforts||[]}))]))}).then(result=>{if(result&&result.ok===false){notStarted(`${result.message} (Nothing was started; press Start on the plan to try again.)`);if(linkedTeam&&!opts.queued)checkCoordination(projectId,assistantId,runPlan);}}).catch(error=>notStarted(String(error?.message||error).replace(/^Error invoking remote method '[^']+': (Error: )?/,'')));
+    team.start({codexOnly:codexOnlyOf(source),runId,projectId,plan:runPlan,mode:aiSettings.teamSize||'auto',...(chain.spentCalls?{spentCalls:chain.spentCalls}:{}),budget:{maxMicros:CHAIN_MICROS,spentMicros:chain.spentMicros},agents:teamAgents(runGraph,chatProviders),modelsOff:modelsOffFor(projectId),panelTools:readyProviders(forTeam(chatProviders,aiSettings)).map(s=>s.provider),routing:flavor.commercial?'automatic':aiSettings.mode,toolModels:Object.fromEntries(readyProviders(chatProviders).map(s=>[s.provider,(s.models||[]).map(m=>({id:m.id,efforts:m.efforts||[]}))]))}).then(result=>{if(result&&result.ok===false){notStarted(`${result.message} (Nothing was started; press Start on the plan to try again.)`);if(linkedTeam&&!opts.queued)checkCoordination(projectId,assistantId,runPlan);}}).catch(error=>notStarted(String(error?.message||error).replace(/^Error invoking remote method '[^']+': (Error: )?/,'')));
   }
   const runningTeam=[...project.messages].reverse().find(m=>m.kind==='team'&&m.run?.status==='running');
   const planningNow=project.messages.find(m=>m.planning?.status==='running');
