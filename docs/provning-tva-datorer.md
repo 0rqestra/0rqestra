@@ -9,23 +9,34 @@ dator, localhost, Docker eller två datorer på samma wifi räknas inte.
 |---|---|---|
 | 1 | PR #473 granskad. Provningen kräver ingen sammanslagning: workern och apparna byggs av PR:ens egna CI-körningar | Edwin, Philip |
 | 2 | Migrationerna `20261224100000_hosting_testers` och `20261224120000_hosting_auto_deploy` tillämpade på **Dev** | Klart 2026-12-24 |
-| 3 | Dev-workern uppdaterad (ett kommando, nedan) | Philip eller den med åtkomst till dropleten |
+| 3 | Dev-workern uppdaterad och driftsättningen uppsatt (nedan) | En gång: den med åtkomst till dropleten och repots inställningar |
 | 4 | När den nya workern kör: `update private.hosting_settings set testers = true;` på Dev | Philip |
 | 5 | Appen från PR:ens körning `Desktop app downloads` (byggd mot Dev), installerad på båda datorerna | Edwin |
 | 6 | Två konton (A och B) och ett tredje (C) som aldrig bjuds in | Edwin |
 
-## Uppdatera Dev-workern (root på `orqestra-worker-1`)
+## Sätt upp driftsättningen av Dev-workern (en gång)
 
-Öppna dropletens konsol i DigitalOcean (**Droplets → orqestra-worker-1 → Access → Launch Droplet Console**), eller logga in
-med SSH, och kör:
+**1. GitHub först.** *Settings → Environments → New environment*, namn `worker-dev`. Slå på **Required reviewers**
+(Edwin och Philip; lämna *Prevent self-review* av). Under *Deployment branches and tags*, välj `main` och
+`claude/cool-rubin-opoum1`.
+
+Granskaren är skyddet: Dev-workern kör som root med Docker på samma maskin som Commercial-workern. Nyckeln nedan kan bara
+köra fyra kommandon, men den build som installeras kommer åt hela maskinen. Godkänn bara det du har sett diffen till.
+
+**2. Maskinen.** DigitalOcean, *Droplets → orqestra-worker-1 → Access → Launch Droplet Console*, som root:
 
 ```bash
-curl -fsSLo update-dev-worker.sh https://raw.githubusercontent.com/SEASTICK/0rqestra/214c36ce6a3cf32679a985b66446c4ffde72068f/apps/cloud/deploy/update-dev-worker.sh && bash update-dev-worker.sh
+rm -rf /root/orq-dev && mkdir /root/orq-dev && curl -fsSL https://codeload.github.com/SEASTICK/0rqestra/tar.gz/26efe490453fa3308ba7205c42c5e1b9590dd500 | tar xz -C /root/orq-dev --strip-components=1 && bash /root/orq-dev/apps/cloud/deploy/setup-dev-ci.sh
 ```
 
-Skriptet bygger workern ur en låst commit, installerar den bara om den är identisk med CI:s bygge, startar om endast
-`orqestra-worker-dev` och går tillbaka till förra versionen om den nya inte startar. Commercial-workern rörs inte.
-Arbetsflödet `Deploy cloud worker` ska **inte** användas: det uppdaterar Commercial.
+Det installerar och startar den nuvarande Dev-workern, sätter upp den begränsade användaren och skriver ut två värden.
+
+**3. GitHub igen.** Lägg de två värdena som hemligheter **i miljön** `worker-dev` (inte som repohemligheter):
+`DEV_WORKER_DEPLOY_KEY` och `DEV_WORKER_KNOWN_HOSTS`. Klistra aldrig in nyckeln någon annanstans. Rensa konsolen efteråt.
+
+**Sedan:** en ändring av första raden i `apps/cloud/deploy/dev-release` (`deploy`, `rollback`, `status` eller `verify`)
+startar `Deploy Dev hosting worker`, som väntar på godkännande i GitHub. Arbetsflödet `Deploy cloud worker` rör Commercial
+och används inte för Dev.
 
 Dev kör **ett** projekt åt gången (`ORQ_HOSTING_MAX_PROJECTS=1`). Stoppa de andra hostade projekten före provningen.
 
