@@ -169,6 +169,9 @@
 /* The model's name stays on one line; in a narrow card the numbers move below it. */
 .billing-credit-models li{display:flex;flex-wrap:wrap;justify-content:space-between;column-gap:10px;row-gap:1px;font-size:13px;color:var(--shell-text)}
 .billing-credit-models li>span{white-space:nowrap}
+/* In the customer's plan card every row reads the same way: the name, then its numbers below. */
+.customer-current-plan .billing-credit-models{gap:8px}
+.customer-current-plan .billing-credit-models li{flex-direction:column}
 .billing-credit-models em{font-style:normal;color:var(--shell-muted);font-variant-numeric:tabular-nums}
 .billing-bars em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums;color:var(--shell-muted)}
 .billing-projects{font-size:12px;color:var(--shell-muted);margin:12px 0 0}
