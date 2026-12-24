@@ -123,6 +123,9 @@ Del 2 bygger på `benchmarks/orqestra-vs-claude-code`, med samma graderare, rät
 - **Uppgifter:**
   - *Trivial:* ett litet startprojekt där en sak i en fil ska ändras. Graderaren kontrollerar ändringen och att inget
     annat har gått sönder.
+    - Byggt i PR 3b: `starter/` är en liten inköpslista och `task-trivial` ber om att räknaren säger "1 item left".
+    - Rättaren är provad lokalt: startprojektet som det är klarar 5 av 7, en slarvig rättning 6 av 7 och en riktig
+      rättning 7 av 7 tre gånger i rad.
   - *Medel:* en funktion över två eller tre filer i samma startprojekt.
   - *Komplex:* de befintliga specarna för padel och bibliotek, och ett litet spel med delade id:n och
     acceptanskriterier.

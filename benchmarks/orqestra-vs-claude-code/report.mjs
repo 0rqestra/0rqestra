@@ -41,6 +41,7 @@ export function aggregate(runs) {
       passRate: stat(rs.map(passRate)), testsPassed: stat(rs.map((r) => r.grader?.passed ?? 0)), testsTotal: rs[0]?.grader?.total ?? 0, tests,
       appStarts: count((r) => r.grader?.started), typecheckClean: count((r) => r.checks?.typecheck?.ok === true), lint: { defined: count((r) => r.checks?.lint?.defined), clean: count((r) => r.checks?.lint?.ok === true) },
       ownTestsPass: count((r) => r.checks?.ownTests?.ok === true), loc: stat(rs.map((r) => r.checks?.loc?.lines)),
+      changed: stat(rs.map((r) => (r.checks?.diff ? r.checks.diff.added + r.checks.diff.removed : null))),
       cost: stat(rs.map(costOf)), costKind: rs.some((r) => typeof r.costReportedUsd === "number") ? "reported by Claude Code" : "estimated from tokens (API list prices)",
       tokensUncached: stat(rs.map((r) => r.tokensTotal)), providers: Object.fromEntries(Object.entries(providers).map(([k, q]) => [k, { calls: stat(q.calls), input: stat(q.input), cached: stat(q.cached), output: stat(q.output), costLow: stat(q.costLow), costHigh: stat(q.costHigh), costReported: stat(q.costReported) }])),
       retries: stat(rs.map((r) => r.retries ?? 0)), replans: stat(rs.map((r) => r.replans ?? 0)), turns: stat(rs.map((r) => r.turns)),
@@ -139,6 +140,7 @@ export function reportMarkdown(setup, arms, runs) {
   rowOf("Lint clean", (s) => (s.lint.defined ? `${s.lint.clean}/${s.lint.defined} (defined in ${s.lint.defined})` : "no lint script"));
   rowOf("Its own tests pass", (s) => `${s.ownTestsPass}/${s.runs}`);
   rowOf("Lines of code", (s) => ms(s.loc, num));
+  if (ids.some((a) => arms[a].changed.median !== null)) rowOf("Lines changed in the starter (added + removed)", (s) => ms(s.changed, num));
   rowOf("Tokens, uncached in + out", (s) => ms(s.tokensUncached, num));
   rowOf("Cost per run", (s) => `${ms(s.cost, usd)} (${s.costKind})`);
   rowOf("Turns (Claude Code)", (s) => ms(s.turns, num));
@@ -162,6 +164,7 @@ export function reportMarkdown(setup, arms, runs) {
     L.push(`| ${r.arm}-${r.n} | ${r.status}${r.cappedBy ? ` (${r.cappedBy} cap)` : ""} | ${min(r.wallMs)} | ${r.grader?.passed ?? 0}/${r.grader?.total ?? 0} | ${team}${r.why ? `; ${String(r.why).slice(0, 120).replace(/\|/g, "/")}` : ""} |`);
   }
   L.push("", "## Setup", "");
+  if (setup.starter) L.push("- A change task: every run started from `starter/` with its packages installed (setup, not timed), and SPEC.md. Time to first file is the time to the first change to the project's code.");
   if (setup.localChecks) L.push("- 0rqestra's local checks were ON (turned on explicitly for this benchmark): without Docker, its builders and testers ran the project's npm install (install scripts off), type check and tests on this computer before review, and the engine's test check at the end used the same runner. Claude Code runs the same commands itself.");
   else if (setup.localChecks === false) L.push("- 0rqestra's local checks were OFF: without Docker its agents ran no commands.");
   L.push(`- Machine: ${setup.machine.platform}, ${setup.machine.cpu} (${setup.machine.cores} threads), ${setup.machine.memoryGb} GB RAM. Node ${setup.node}.`);

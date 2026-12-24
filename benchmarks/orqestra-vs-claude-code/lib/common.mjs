@@ -10,13 +10,20 @@ export const BENCH_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url
 export const REPO_DIR = path.resolve(BENCH_DIR, "..", "..");
 
 // The same words for every arm. The spec is also in the project folder as SPEC.md.
-export function taskPrompt(specText) {
+// The same text for every arm. A change task (the folder starts with a project, see holdsProject) asks for the change.
+export function taskPrompt(specText, change = false) {
   return [
-    "Build the application specified below. The same text is in SPEC.md in the project folder; put every file in the project folder.",
+    change ? "Make the change specified below in the project in this folder. The same text is in SPEC.md."
+      : "Build the application specified below. The same text is in SPEC.md in the project folder; put every file in the project folder.",
     "Work on your own until it is complete: nobody will answer questions during the run.",
     "",
     specText.trim(),
   ].join("\n");
+}
+
+// Whether a run folder holds more than SPEC.md: a change task, which starts from a project (starter/).
+export function holdsProject(dir, ignore = ["SPEC.md"]) {
+  try { return fs.readdirSync(dir).some((f) => !ignore.includes(f)); } catch { return false; }
 }
 
 export function killTree(child) {
@@ -58,13 +65,17 @@ export function runCapped(cmd, args, { cwd, env, timeCapMs, onLine, onStderr, sh
 
 // Polls a folder for the first file an arm writes (anything but the files the harness put there). The same method for
 // every arm, so "time to first file" means the same thing.
+// Time to the first file. In a folder that starts with only SPEC.md: the first entry that appears. In a folder that
+// starts with a project (a change task): the first of the project's own code files that is added, changed or removed.
 export function watchFirstFile(dir, ignore = ["SPEC.md"], everyMs = 500) {
   const t0 = Date.now();
+  const snapshot = () => ownCode(dir).map(([rel, p]) => { const st = fs.statSync(p); return `${rel}:${st.size}:${st.mtimeMs}`; }).join("\n");
+  const before = holdsProject(dir, ignore) ? snapshot() : null;
   let first = null;
   const look = () => {
     if (first !== null) return;
     try {
-      if (fs.readdirSync(dir).some((f) => !ignore.includes(f))) first = Date.now() - t0;
+      if (before !== null ? snapshot() !== before : fs.readdirSync(dir).some((f) => !ignore.includes(f))) first = Date.now() - t0;
     } catch { /* not there yet */ }
   };
   const timer = setInterval(look, everyMs);
@@ -73,21 +84,51 @@ export function watchFirstFile(dir, ignore = ["SPEC.md"], everyMs = 500) {
 
 const CODE = /\.(ts|tsx|js|mjs|cjs|jsx|html|css|json|md|sql)$/i;
 const SKIP = new Set(["node_modules", ".git", "data", ".grader", "dist", "coverage"]);
-export function countLoc(dir) {
-  const out = { files: 0, lines: 0, byExt: {} };
+// The code files in a folder, as [path relative to it with "/", full path].
+function codeFiles(dir) {
+  const out = [];
   const walk = (d) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       if (SKIP.has(e.name)) continue;
       const p = path.join(d, e.name);
       if (e.isDirectory()) walk(p);
-      else if (CODE.test(e.name) && e.name !== "package-lock.json" && e.name !== "SPEC.md") {
-        const n = fs.readFileSync(p, "utf8").split("\n").filter((l) => l.trim()).length;
-        const ext = path.extname(e.name).toLowerCase();
-        out.files += 1; out.lines += n; out.byExt[ext] = (out.byExt[ext] ?? 0) + n;
-      }
+      else if (CODE.test(e.name) && e.name !== "package-lock.json" && e.name !== "SPEC.md") out.push([path.relative(dir, p).replaceAll("\\", "/"), p]);
     }
   };
   try { walk(dir); } catch { /* no folder */ }
+  return out;
+}
+// Without what the tools themselves write (dot folders, the code graph), for what a change task changed.
+const ownCode = (dir) => codeFiles(dir).filter(([rel]) => !rel.split("/").some((part) => part.startsWith(".") || part === "graphify-out"));
+const codeLines = (file) => fs.readFileSync(file, "utf8").split("\n").filter((l) => l.trim());
+
+export function countLoc(dir) {
+  const out = { files: 0, lines: 0, byExt: {} };
+  for (const [rel, p] of codeFiles(dir)) {
+    const n = codeLines(p).length;
+    const ext = path.extname(rel).toLowerCase();
+    out.files += 1; out.lines += n; out.byExt[ext] = (out.byExt[ext] ?? 0) + n;
+  }
+  return out;
+}
+
+// How much a change task changed against the starter it began from: code files added, changed and removed, and lines
+// added and removed. Lines are compared per file as a multiset, without line endings: close to a diff, on any platform.
+export function changedLines(fromDir, toDir) {
+  const read = (dir) => new Map(ownCode(dir).map(([rel, p]) => [rel, codeLines(p).map((l) => l.trimEnd())]));
+  const before = read(fromDir), after = read(toDir);
+  const out = { filesAdded: 0, filesChanged: 0, filesRemoved: 0, added: 0, removed: 0 };
+  for (const rel of new Set([...before.keys(), ...after.keys()])) {
+    const count = new Map();
+    for (const l of before.get(rel) ?? []) count.set(l, (count.get(l) ?? 0) - 1);
+    for (const l of after.get(rel) ?? []) count.set(l, (count.get(l) ?? 0) + 1);
+    let added = 0, removed = 0;
+    for (const n of count.values()) { if (n > 0) added += n; else removed -= n; }
+    out.added += added; out.removed += removed;
+    if (!before.has(rel)) out.filesAdded += 1;
+    else if (!after.has(rel)) out.filesRemoved += 1;
+    else if (added || removed) out.filesChanged += 1;
+  }
   return out;
 }
 
