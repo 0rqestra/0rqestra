@@ -77,6 +77,11 @@ Needs: Node 24, Claude Code and Codex signed in with subscriptions, Chrome or Ed
   (`grader/tests/trivial.mjs`) check the change and, with `grader/tests/starter-checks.mjs`, that the rest of the app
   still works. Checked locally on 24 Dec: the unmodified starter passes 5 of 7 (the change's two fail), a fix that
   always says "item" 6 of 7, and a correct fix 7 of 7, three runs in a row.
+- `task-medium/SPEC.md` — the medium change task in the same starter: filters (All, Active, Done) in the API and on
+  the page, kept after a reload, and a button that clears the ticked-off items. Hidden tests: `grader/tests/medium.mjs`
+  and the same regression tests. Checked locally on 24 Dec: the unmodified starter passes 5 of 12, a solution with only
+  the API 8 of 12, and a full solution 12 of 12, three runs in a row. A counter that counts only the shown items, and a
+  filter that is forgotten on reload, each fail exactly the one test about it.
 - `reference/library/` — a reference implementation of the library spec, used only to check the grader (16 of 16, three
   runs in a row; a deliberately broken copy fails the two tests it should). Never given to an arm.
 - `grader/` — hidden acceptance tests: API behaviour, persistence, validation, ten bookings of one slot at once, and a

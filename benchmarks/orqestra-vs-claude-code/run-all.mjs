@@ -20,9 +20,9 @@ import { runOrqestra } from "./run-orqestra.mjs";
 import { writeCombined, writeReport } from "./report.mjs";
 import { findBrowser } from "./grader/cdp.mjs";
 
-export const SPECS = { padel: path.join(BENCH_DIR, "task", "SPEC.md"), hello: path.join(BENCH_DIR, "task-hello", "SPEC.md"), library: path.join(BENCH_DIR, "task-library", "SPEC.md"), trivial: path.join(BENCH_DIR, "task-trivial", "SPEC.md") };
+export const SPECS = { padel: path.join(BENCH_DIR, "task", "SPEC.md"), hello: path.join(BENCH_DIR, "task-hello", "SPEC.md"), library: path.join(BENCH_DIR, "task-library", "SPEC.md"), trivial: path.join(BENCH_DIR, "task-trivial", "SPEC.md"), medium: path.join(BENCH_DIR, "task-medium", "SPEC.md") };
 // Change tasks (benchmark part 2) start from a project instead of an empty folder.
-export const STARTERS = { trivial: path.join(BENCH_DIR, "starter") };
+export const STARTERS = { trivial: path.join(BENCH_DIR, "starter"), medium: path.join(BENCH_DIR, "starter") };
 
 // Round r runs the arms rotated by r, so no arm always goes first (warm caches, rate-limit windows).
 export function armOrder(arms, round) {
