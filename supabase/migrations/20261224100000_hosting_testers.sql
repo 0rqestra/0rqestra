@@ -1,5 +1,5 @@
 -- Testers (docs/plan-moln-och-multiplayer.md, P2): a person who may open and use one hosted project, and nothing else.
--- PROPOSAL, not applied anywhere. Philip approves it before it is applied (supabase/README.md).
+-- Applied to Dev on 2026-12-24 with Philip's approval. Not for Commercial (supabase/migration-environments.json).
 --
 -- A tester is deliberately NOT a team member. Every other rule in this database (files, chats, agents, logs, secrets,
 -- hosting controls) asks for membership, so a tester is refused by all of them without any of them changing. The only

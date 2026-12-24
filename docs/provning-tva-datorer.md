@@ -8,7 +8,7 @@ dator, localhost, Docker eller två datorer på samma wifi räknas inte.
 | # | Vad | Vem |
 |---|---|---|
 | 1 | PR #473 granskad och sammanslagen till `main` | Edwin, Philip |
-| 2 | Migrationerna `20261224100000_hosting_testers` och `20261224120000_hosting_auto_deploy` tillämpade på **Dev** | Philip godkänner |
+| 2 | Migrationerna `20261224100000_hosting_testers` och `20261224120000_hosting_auto_deploy` tillämpade på **Dev** | Klart 2026-12-24 |
 | 3 | Dev-workern uppdaterad via befintligt arbetsflöde | Philip |
 | 4 | När den nya workern kör: `update private.hosting_settings set testers = true;` på Dev | Philip |
 | 5 | Appen byggd från `main` mot Dev, installerad på båda datorerna | Edwin |

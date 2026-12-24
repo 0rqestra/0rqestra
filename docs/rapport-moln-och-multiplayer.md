@@ -6,7 +6,7 @@ Plan och inventering: `docs/plan-moln-och-multiplayer.md`. Provning mellan två 
 ## Bedömning: **inte klart** (Not ready)
 
 Kravet som blockerar: flödet mellan två datorer på olika nät är **inte provat**. Projektdatabas och agentkontext är
-inte byggda. Inget är sammanslaget, driftsatt eller tillämpat på Dev.
+inte byggda. Philip och Edwin har godkänt Dev: båda migrationerna är tillämpade där 2026-12-24 (testare avslagna).
 
 ## 1. Byggt på grenen
 
@@ -76,7 +76,7 @@ motspelarens skärm 37–47 ms (5, samma maskin). Väckningstid, tid till ny ver
 
 | Vem | Vad |
 |---|---|
-| Philip | Godkänn två Dev-migrationer; uppdatera workern; slå på testare; bekräfta cloud-e2e-ändringen; projektdatabasen |
+| Philip | Godkänt 2026-12-24: migrationerna (tillämpade), sammanslagning och Dev-driftsättning. Kvar: bekräfta cloud-e2e-ändringen; projektdatabasen |
 | Kevin | Agentkontexten |
 | Edwin | Granska; bestäm om hostingbrytaren på Dev ska stå på (den gör det, testdokumentet säger av); provningen med två datorer |
 
@@ -93,4 +93,4 @@ Grenen är större än repots riktmärke på 400 rader och bör delas vid gransk
 
 ## 8. Kostnader
 
-**Noll.** Inget köpt, ingen betald AI-API, inget ändrat i Supabase, DigitalOcean eller Commercial.
+**Noll.** Inget köpt, ingen betald AI-API, inget ändrat i DigitalOcean eller Commercial. I Supabase Dev är bara de två migrationerna tillämpade.
