@@ -61,3 +61,13 @@ describe('the toast on a phone', () => {
     expect(rule).not.toContain('translateX(-50%)');
   });
 });
+
+describe('fields on a phone', () => {
+  // Safari on an iPhone zooms the page in when a field's text is under 16 px. The sign-in fields were 14 px and the
+  // field under Settings 12.5 px. The rule's selector outweighs a field's own class rule.
+  const css = read('./app.css');
+  it('use 16 px text', () => {
+    expect(NARROW).toBe('(max-width: 640px)');
+    expect(css).toContain('@media (max-width:640px){:is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),textarea,select){font-size:16px}}');
+  });
+});
