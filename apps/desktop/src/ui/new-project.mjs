@@ -3,7 +3,7 @@
 // talks to the main process, so every rule is unit-tested.
 import { PROJECT_TYPES, PLATFORMS, infrastructureSummary, newConfig } from '../../../../packages/contracts/src/project-config.ts';
 
-export { PROJECT_TYPES, PLATFORMS };
+export { PROJECT_TYPES, PLATFORMS, infrastructureSummary };
 
 export const STEPS = [
   { id: 'name', title: 'Name' },

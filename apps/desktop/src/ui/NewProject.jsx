@@ -7,7 +7,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { connectFirst } from './flavor-ui.mjs';
 import { FolderMenu } from './FolderMenu.jsx';
 import { filterRepos } from './github-repos.mjs';
-import { NEW_STATE, PLATFORMS, PROJECT_TYPES, REPO_ONLY_STEPS, STEPS, canGoNext, createPlan, drive, moveChoice, quickChoices, quickProblem, quickState, repoChoices, repoNameFrom, repoNameProblem, retryFailed, runOutcome, skipFailed, startRun, stepProblem, storageChoices, summary, syncNote, togglePlatform } from './new-project.mjs';
+import { NEW_STATE, PLATFORMS, PROJECT_TYPES, REPO_ONLY_STEPS, STEPS, canGoNext, createPlan, drive, moveChoice, quickChoices, quickProblem, quickState, repoChoices, repoNameFrom, repoNameProblem, retryFailed, runOutcome, skipFailed, startRun, stepProblem, storageChoices, summary, syncNote, togglePlatform, projectConfig, infrastructureSummary } from './new-project.mjs';
 
 const errorText = (e) => String(e?.message || e || 'That did not work.').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -124,6 +124,7 @@ export function NewProjectWizard({ mode = 'new', project = null, web = false, co
   const kind = <>
     <label>Project type <span className="optional">Optional</span><select value={s.type} onChange={(e) => set({ type: e.target.value })}><option value="">Not sure yet</option>{Object.entries(PROJECT_TYPES).map(([id, type]) => <option key={id} value={id}>{type.label}</option>)}</select></label>
     <fieldset className="wizard-platforms"><legend>Platforms</legend>{Object.entries(PLATFORMS).map(([id, label]) => <label key={id}><input type="checkbox" checked={s.platforms.includes(id)} onChange={() => set({ platforms: togglePlatform(s.platforms, id) })}/> {label}</label>)}</fieldset>
+    {s.type && <p className="wizard-gets">{infrastructureSummary(projectConfig(s)).join(' ')}</p>}
   </>;
 
   if (run) {
