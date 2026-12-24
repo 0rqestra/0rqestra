@@ -61,7 +61,12 @@ Dagens grind, mätt 24 december (`BENCH_PRINT=1 npx vitest run apps/desktop/src/
 | **Totalt (76)** | **45 av 76 (59 %)** | 12 gick en tyngre väg än de behövde och 12 en lättare. Fail-safe finns inte i dag. |
 
 **Fynd (verifierat):** `WORK` i `providers/history.ts` använder `\b`. I JavaScript känner `\b` bara till a–z, så "Ändra …"
-och "Översätt …" räknas inte som arbete. Engelska "Change …" räknas. Det rättas i en egen liten PR.
+och "Översätt …" räknas inte som arbete. Engelska "Change …" räknas. Det rättas i en egen liten PR. Samma fel fanns
+i ordlistorna för bilder i chatten, webbsökning och namn på GitHub-repon. Efter rättningen väljer grinden rätt rutt
+för 46 av 76 (61 %).
+- "Översätt appen …" planeras nu.
+- "Ändra färgen …" går direkt till planen i stället för via ett extra Manager-anrop. Den är ändå fel rutt tills
+  `quick_fix` finns.
 
 ## Förslag: PR-ordning
 

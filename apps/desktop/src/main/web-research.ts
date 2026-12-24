@@ -17,12 +17,12 @@ export function withPermit(search: WebSearch, permit?: WebPermit | null): WebSea
 }
 
 // Current or dated facts: news, prices, reports, people in roles, "latest", years from now on.
-const CURRENT = /\b(senaste|latest|aktuell\w*|current\w*|just nu|right now|idag|today|i år|this year|nyhet\w*|news|kvartalsrapport\w*|delårsrapport\w*|årsredovisning\w*|bokslutskommuniké\w*|quarterly|interim report|annual report|earnings|resultat(?:et)? för|aktie\w*|stock\w*|share price|börs\w*|kurs(?:en)?|marknadsvärde|market cap|värdering|valuation|utdelning\w*|dividend\w*|prognos\w*|forecast|guidance|pris(?:et|er)? på|price of|kostar|vd|ceo|grundare|founder|ägare|owner|förvärv\w*|acquisition|uppköp|lansera\w*|launch\w*|släpp\w*|release date|version|uppdatering|update[sd]?|väder|weather|valet|election|20(2[5-9]|[3-9]\d))\b/i;
+const CURRENT = /(?<![\p{L}\p{N}_])(senaste|latest|aktuell\w*|current\w*|just nu|right now|idag|today|i år|this year|nyhet\w*|news|kvartalsrapport\w*|delårsrapport\w*|årsredovisning\w*|bokslutskommuniké\w*|quarterly|interim report|annual report|earnings|resultat(?:et)? för|aktie\w*|stock\w*|share price|börs\w*|kurs(?:en)?|marknadsvärde|market cap|värdering|valuation|utdelning\w*|dividend\w*|prognos\w*|forecast|guidance|pris(?:et|er)? på|price of|kostar|vd|ceo|grundare|founder|ägare|owner|förvärv\w*|acquisition|uppköp|lansera\w*|launch\w*|släpp\w*|release date|version|uppdatering|update[sd]?|väder|weather|valet|election|20(2[5-9]|[3-9]\d))\b/iu;
 // Asking about a named organisation, product or person: "analysera Enity Holding", "vad gör Klarna", "who is …".
 const ENTITY_ASK = /\b(analysera|analyse|analyze|research|undersök|granska|jämför|compare|berätta om|tell me about|vad gör|what does|vem är|who is|vilka är|who are|hur går det för|how is .{1,40} doing|fakta om|facts about|information om|information about|sök|search|leta upp|look up|hitta|find)\b/i;
 const PROPER_NAME = /\b[A-ZÅÄÖ][\p{L}&.-]{2,}(?:\s+(?:[A-ZÅÄÖ][\p{L}&.-]+|AB|ASA|Inc\.?|Ltd|Holding|Group|Bank|plc|SE|AG))*\b/u;
 // Not about the world: their own code, a file, maths, a definition, a translation, small talk.
-const OFFLINE = /^(hej|hi|hello|tack|thanks|ok)\b|\b(min kod|my code|this code|den här koden|filen|the file|översätt|translate|bevisa|prove|derivera|integrera|räkna ut|calculate|förklara (?:begreppet|vad)|what is the definition)\b/i;
+const OFFLINE = /^(hej|hi|hello|tack|thanks|ok)\b|(?<![\p{L}\p{N}_])(min kod|my code|this code|den här koden|filen|the file|översätt|translate|bevisa|prove|derivera|integrera|räkna ut|calculate|förklara (?:begreppet|vad)|what is the definition)\b/iu;
 
 // Whether a message needs a web search before it is answered.
 export function needsWebSearch(text: string): boolean {

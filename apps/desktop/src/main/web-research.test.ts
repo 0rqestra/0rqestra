@@ -10,6 +10,10 @@ describe("when Orqestra searches the web", () => {
     expect(needsWebSearch(ENITY)).toBe(true);
     expect(needsWebSearch("What is Nvidia's latest quarterly revenue?")).toBe(true);
     expect(needsWebSearch("Vem är vd för Volvo Cars?")).toBe(true);
+    // Swedish words that start with å, ä or ö count too: an owner or an annual report is looked up, a translation is not.
+    expect(needsWebSearch("Vem är ägare till Spotify?")).toBe(true);
+    expect(needsWebSearch("Hämta årsredovisningen för Volvo")).toBe(true);
+    expect(needsWebSearch("Översätt: the latest version is out")).toBe(false);
     expect(needsWebSearch("Berätta om Klarna")).toBe(true);
     expect(needsWebSearch("Vad kostar en Tesla Model 3 i Sverige?")).toBe(true);
   });
