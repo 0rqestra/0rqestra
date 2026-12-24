@@ -123,6 +123,10 @@ describe("light chat and the plan-needed fallback (Stage 3)", () => {
     expect(buildPrompt([], "What is this?", team, null, "plan")).toContain("<orqestra-plan>");
     expect(wantsTeamWork("Bygg en inloggningssida")).toBe(true);
     expect(wantsTeamWork("Vad gör granskaren?")).toBe(false);
+    // Swedish words that start with å, ä or ö count like their English twins (JavaScript's \b knows only a-z).
+    expect(wantsTeamWork("Ändra färgen på knappen till blå")).toBe(true);
+    expect(wantsTeamWork("Översätt appen till engelska")).toBe(true);
+    expect(wantsTeamWork("Kan du förklara vad ändringen betyder?")).toBe(false);
     expect(wantsTeamWork("Option A", [{ role: "assistant", text: "Which?\n<orqestra-question>{}</orqestra-question>" }])).toBe(true);
     // Without a team there is nothing to plan for, so nothing about plans is sent.
     expect(buildPrompt([], "Add a page", [])).not.toContain(PLAN_NEEDED);

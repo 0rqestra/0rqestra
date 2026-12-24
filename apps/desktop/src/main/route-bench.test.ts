@@ -41,10 +41,11 @@ describe("the traffic cop's benchmark", () => {
   });
 });
 
-// Today's gate on the set, measured 24 Dec 2026. Half of the small changes go straight to planning; the other half (and
-// three medium tasks) take the light way, where the Manager is told to answer that it needs to plan, and is then asked
-// again: one extra Manager call before the same plan.
+// Today's gate on the set, measured 24 Dec 2026 (45 of 76 before Swedish words with å, ä or ö counted, 46 after). Ten of
+// the small changes go straight to planning; the other eight (and two medium tasks that start with "Gör") take the
+// light way, where the Manager is told to answer that it needs to plan, and is then asked again: one extra Manager
+// call before the same plan.
 const BASELINE = {
-  byCategory: { question: { total: 18, correct: 18 }, trivial: { total: 18, correct: 0 }, medium: { total: 16, correct: 13 }, complex: { total: 14, correct: 14 }, unclear: { total: 10, correct: 0 } },
-  totals: { correct: 45, overRouted: 12, underRouted: 12, failSafe: 0 },
+  byCategory: { question: { total: 18, correct: 18 }, trivial: { total: 18, correct: 0 }, medium: { total: 16, correct: 14 }, complex: { total: 14, correct: 14 }, unclear: { total: 10, correct: 0 } },
+  totals: { correct: 46, overRouted: 14, underRouted: 10, failSafe: 0 },
 };

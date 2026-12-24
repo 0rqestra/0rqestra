@@ -13,6 +13,8 @@ describe('a new GitHub repository from the chat', () => {
     expect(suggestRepoName('Bygg en bokningsplattform och skapa ett GitHub-repo åt mig', 'General')).toBe('bokningsplattform');
     expect(suggestRepoName('Build a padel booking site and create a GitHub repo', 'x')).toBe('padel-booking-site');
     expect(suggestRepoName('Skapa ett GitHub-repo', 'Café Ölen')).toBe('cafe-olen');
+    // "är" makes it a sentence, not a thing to name the repository after.
+    expect(suggestRepoName('Bygg mig en hemsida är det möjligt', 'Projekt 1')).toBe('orqestra-project');
     expect(suggestRepoName('Skapa ett GitHub-repo', 'General')).toBe('orqestra-project');
     expect(repoSlug('  Åre Bokning!! ')).toBe('are-bokning');
     expect(validRepoName('a b')).toBe(false);

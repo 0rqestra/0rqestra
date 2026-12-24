@@ -29,7 +29,7 @@ const GENERIC = /^(general|new project|nytt projekt|untitled|project|projekt)( \
 const WHAT = /\b(?:bygg|bygga|bygger|skapa|gör|build|make|create|develop|utveckla)\s+(?:mig\s+|me\s+)?(?:en|ett|an?|the|min|mitt|my)?\s*([\p{L}\d][\p{L}\d -]{2,40}?)(?=\s+(?:och|and|som|that|med|with|för|for|i|in|på|on|när|when|till|to|åt)\b|[.,!?;:]|$)/giu;
 // What a repository is not named after: the git work itself, or a sentence rather than a thing.
 const GIT_WORK = /\b(pull request|pr|commit|branch|gren|merge|push|test|tester|tests|privat|private|github|repo\w*)\b/i;
-const SENTENCE = /\b(är|blir|har|kan|ska|is|are|has|can|will|när|when)\b/i;
+const SENTENCE = /(?<![\p{L}\p{N}_])(är|blir|har|kan|ska|is|are|has|can|will|när|when)\b/iu;
 
 // A name for the new repository: the thing the person asked to build ("en padelplattform" → padelplattform), never a
 // git step ("skapa en pull request när…"), else the project's own name.

@@ -56,6 +56,9 @@ describe("presentationLabel", () => {
     }
     expect(inlineVisualRequest("Build a website with a diagram")).toBe(false);
     expect(inlineVisualRequest("Skapa en rapport med bilder")).toBe(false);
+    // Swedish words that start with å, ä or ö: a picture asked for is drawn in the chat, a change to the project is not.
+    expect(inlineVisualRequest("Åskådliggör hur temperaturen ökar med höjden")).toBe(true);
+    expect(inlineVisualRequest("Ändra diagrammet i projektet så att det visar mars")).toBe(false);
     expect(visualFormat(["figure"])).toContain("emit at least one matching block");
   });
 });
