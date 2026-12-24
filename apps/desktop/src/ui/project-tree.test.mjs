@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, sameData, sameForTree, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, modelList, peopleFor, projectTree, thumbSource, spread, treeLayout, treeLights, relayout, between, WRAP, heldThinking, THINK_HOLD_MS, LIVE_PLAN_TITLE } from './project-tree.mjs';
+import { CUSTOMER_FAMILIES, familiesFor, familyFor, FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, sameData, sameForTree, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, modelList, peopleFor, projectTree, thumbSource, spread, treeLayout, treeLights, relayout, between, WRAP, heldThinking, THINK_HOLD_MS, LIVE_PLAN_TITLE } from './project-tree.mjs';
 
 const tools = [{ provider: 'conn_orqestraai', name: 'Orqestra AI', models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-haiku-5-5' }, { id: 'gpt-6.2-sol' }] }];
 const catalog = [
@@ -26,6 +26,52 @@ describe('the families', () => {
     // Only what the catalogue really supports is marked as possible to connect.
     expect(none.families.find((f) => f.id === 'gemini').available).toBe(true);
     expect(none.families.find((f) => f.id === 'cohere').available).toBe(false);
+  });
+
+  it('shows the customer app its nine families, the core five on top and four below with GLM last', () => {
+    const nine = CUSTOMER_FAMILIES.filter((f) => !f.optional);
+    expect(nine.map((f) => f.name)).toEqual(['Claude', 'OpenAI', 'Gemini', 'DeepSeek', 'Kimi', 'Mistral', 'Grok', 'Llama', 'GLM']);
+    expect(familiesFor(false)).toBe(FAMILIES);
+    // Always all nine, dimmed until connected, so the rows keep their shape; Qwen only while it is connected.
+    const tree = projectTree({ tools, catalog, customer: true });
+    expect(tree.families.map((f) => f.id)).toEqual(nine.map((f) => f.id));
+    expect(tree.families.filter((f) => f.connected).map((f) => f.id)).toEqual(['claude', 'openai']);
+    expect(tree.families.find((f) => f.id === 'grok').line).toBe('Not connected');
+    const layout = treeLayout(tree);
+    const rows = [nine.slice(0, 5), nine.slice(5)].map((row) => row.map((f) => layout.pos[`fam:${f.id}`]));
+    expect(rows.map((row) => new Set(row.map((p) => p.y)).size)).toEqual([1, 1]);
+    expect(rows[0][0].y).toBeLessThan(rows[1][0].y);
+    // The two rows together are centred, the lower one half a column along so its lines run between the boxes above.
+    expect(rows.flat().reduce((sum, p) => sum + p.x, 0) / 9).toBeCloseTo(720);
+    expect(rows[1][0].x - rows[0][0].x).toBeCloseTo(WORLD.COL / 2);
+    // Orqestra Dev keeps its twelve.
+    expect(projectTree({ tools: [], catalog }).families).toHaveLength(12);
+  });
+
+  it('names the open models Orqestra AI runs by what they are, and adds a box at the end of the lower row only while one is on', () => {
+    expect(familyFor('cloudflare-glm-4.7-flash', 'conn_orqestraai', true)).toBe('glm');
+    expect(familyFor('openrouter-free', 'conn_orqestraai', true)).toBe('openrouter');
+    expect(familyFor('cloudflare-llama-3.3-70b', 'conn_orqestraai', true)).toBe('llama');
+    expect(familyFor('groq-gpt-oss-120b', 'conn_orqestraai', true)).toBe('openai');
+    expect(familyFor('qwen3-max', 'conn_qwen', true)).toBe('qwen');
+    expect(familyFor('command-r-plus', 'conn_cohere', true)).toBe('cohere');
+    // Orqestra AI itself, with no model named, is no family; Dev's mapping is unchanged.
+    expect(familyFor(null, 'conn_orqestraai', true)).toBe(null);
+    expect(familyFor('openrouter-free', 'conn_orqestraai')).toBe('open');
+    const free = [{ provider: 'conn_orqestraai', models: ['claude-sonnet-5-5', 'cloudflare-glm-4.7-flash', 'openrouter-free'].map((id) => ({ id })) }];
+    const tree = projectTree({ tools: free, customer: true });
+    expect(tree.families.map((f) => f.name).slice(-3)).toEqual(['Llama', 'GLM', 'OpenRouter']);
+    expect(tree.families.find((f) => f.id === 'glm')).toMatchObject({ connected: true, vendor: 'zai', models: ['GLM 4.7 Flash (Cloudflare)'] });
+    // Top row: the core five alone; the lower row holds the rest.
+    const layout = treeLayout(tree);
+    const ys = tree.families.map((f) => layout.pos[`fam:${f.id}`].y);
+    expect(new Set(ys.slice(0, 5)).size).toBe(1);
+    expect(new Set(ys.slice(5)).size).toBe(1);
+    expect(ys[5]).toBeGreaterThan(ys[0]);
+    // Without OpenRouter switched on it has no box, and Qwen has one only while a person's own Qwen is connected.
+    expect(projectTree({ tools, customer: true }).families.some((f) => f.id === 'openrouter' || f.id === 'qwen')).toBe(false);
+    const own = projectTree({ tools: [...free, { provider: 'conn_qwen', models: [{ id: 'qwen3-max' }] }], customer: true });
+    expect(own.families.map((f) => f.name).slice(-2)).toEqual(['OpenRouter', 'Qwen']);
   });
 
   it('centres the families that are shown, up to six a row', () => {
@@ -668,7 +714,7 @@ describe('the tree is worked out again only when what it shows changes', () => {
   it('is used by the tree view for its messages, tools, people and products', () => {
     const src = readFileSync(new URL('./ProjectTree.jsx', import.meta.url), 'utf8');
     expect(src).toContain('const shown = useKept(messages, sameForTree);');
-    expect(src).toContain('projectTree({ tools: keptTools, catalog, messages: shown, graph, lead, people: keptPeople, products: keptProducts, partners })');
+    expect(src).toContain('projectTree({ tools: keptTools, catalog, messages: shown, graph, lead, people: keptPeople, products: keptProducts, partners, customer: customer || isCustomerApp(keptTools) })');
   });
 });
 

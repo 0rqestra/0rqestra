@@ -5,6 +5,8 @@ describe('AI logos', () => {
   it('has a logo for every tool and every Add AI provider with a known logo', () => {
     for (const id of ['claude', 'codex', 'gemini', 'copilot', 'kimi', 'anthropic', 'openai', 'google', 'github', 'moonshot', 'xai', 'mistral', 'deepseek', 'alibaba', 'meta', 'perplexity', 'cohere']) expect(logoFor(id), id).not.toBeNull();
     expect(logoFor('custom')).toBeNull();
+    // GLM's maker and OpenRouter, for the customer app's boxes: their own logos, in the text colour.
+    for (const id of ['zai', 'openrouter']) expect(logoFor(id), id).toMatchObject({ mono: true });
     expect(logoFor('conn_abcdef12345')).toBeNull();
   });
   it('is only fixed SVG data, safe as an image or a CSS mask', () => {
