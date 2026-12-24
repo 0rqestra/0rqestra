@@ -5,7 +5,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DockerCard, useDocker } from './DockerSetup.jsx';
 import { AILogo } from './AddAI.jsx';
-import { isCustomerApp } from './flavor-ui.mjs';
+import { accountsPageName, flavorOf, isCustomerApp } from './flavor-ui.mjs';
 import { modelChoices, TEAM_SIZES, toggleAI, toggleModel } from './ai-settings.mjs';
 import { familiesFor, familyFor } from './project-tree.mjs';
 import { modelLabel } from './reply-facts.mjs';
@@ -250,6 +250,7 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
   const status = updateLabel(updates);
   const tabs = settingsTabs(appInfo);
   const tab = shownTab(asked, appInfo);
+  const customer = flavorOf(appInfo).commercial || isCustomerApp(statuses);
   return (
     <div className="shell-scrim" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title" ref={ref}>
@@ -283,7 +284,7 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
             {tab === 'account' && <AccountSettings profile={profile}/>}
             {tab === 'ai' && <AIModelSettings statuses={statuses} aiSettings={aiSettings} onAISettings={onAISettings} onAccounts={() => { onClose(); onAccounts?.(); }}/>}
             {tab === 'permissions' && <PermissionSettings projects={projects}/>}
-            {tab === 'billing' && <><h3>Usage</h3>{usage}<h4>Budgets and alerts</h4><p className="settings-note">Monthly budgets, project budgets and what each AI has used are on the AI accounts page. Orqestra stops a run when a budget is reached.</p><div className="settings-actions"><button type="button" className="shell-button primary" onClick={() => { onClose(); onAccounts?.(); }}>Open budgets and usage</button></div></>}
+            {tab === 'billing' && <><h3>Usage</h3>{usage}<h4>Budgets and alerts</h4><p className="settings-note">{`Monthly budgets, project budgets and what each AI has used are on the ${accountsPageName(customer)} page. Orqestra stops a run when a budget is reached.`}</p><div className="settings-actions"><button type="button" className="shell-button primary" onClick={() => { onClose(); onAccounts?.(); }}>Open budgets and usage</button></div></>}
             {tab === 'notifications' && <NotificationSettings/>}
             {tab === 'docker' && <DockerSettings/>}
             {tab === 'updates' && <>

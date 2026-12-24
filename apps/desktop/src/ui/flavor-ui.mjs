@@ -50,6 +50,14 @@ export function notReady(statuses, customer) {
 // While the app is still reading which AIs are ready (the first check after it starts).
 export const AI_STARTING = 'Orqestra AI is still starting. Try again in a moment.';
 
+// The usage card and its popup before any AI has a row, in the customer app (null in Orqestra Dev, which asks for one
+// of the person's own AI tools). There is no subscription to connect there: only Orqestra AI, not ready yet, or not
+// reported at all in the first moment after the app starts.
+export function usageEmpty(statuses, customer) {
+  if (!customer) return null;
+  return { text: isCustomerApp(statuses) ? connectFirst(true) : AI_STARTING, button: accountsPageName(true) };
+}
+
 // The note under an agent's AI in its form: how the work is paid for, in each app's words. In the customer app Orqestra
 // AI is paid from the person's credits, never through a subscription of their own.
 export function agentBillingNote({ real = false, isAuto = false, billing = null, customer = false } = {}) {

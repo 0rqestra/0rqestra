@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { quotaNotice } from './live-chat.mjs';
 import { creditsLine } from './ai-settings.mjs';
-import { AI_STARTING, ORQESTRA_AI, accountsPageName, agentBillingNote, connectFirst, isCustomerApp, notReady } from './flavor-ui.mjs';
+import { AI_STARTING, ORQESTRA_AI, accountsPageName, agentBillingNote, connectFirst, isCustomerApp, notReady, usageEmpty } from './flavor-ui.mjs';
 
 // Windows checks the files out with CRLF line endings; the checks below are written with LF.
 const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -49,6 +49,26 @@ describe('credits in Usage left', () => {
     expect(activity).toContain("{customer ? 'Plan and usage' : 'Manage accounts'}");
     expect(activity).toContain("{customer ? 'Plan and usage' : 'Manage AI accounts'}");
     expect(activity).toContain("api.billing(false).then((a) => { if (live) setAnswer(a); })");
+  });
+
+  it('never tells a customer to connect an AI of their own in the usage card or popup, also before Orqestra AI has answered', () => {
+    const notOn = { provider: ORQESTRA_AI, installed: true, signedIn: false, subscription: false, aiState: 'not_enabled' };
+    expect(usageEmpty([notOn], true)).toEqual({ text: 'Orqestra AI is not ready yet. Check it under Plan and usage.', button: 'Plan and usage' });
+    expect(usageEmpty([], true)).toEqual({ text: AI_STARTING, button: 'Plan and usage' });
+    expect(usageEmpty([], false)).toBeNull();
+    const activity = read('Activity.jsx');
+    expect(activity.match(/const customer = commercial \|\| isCustomerApp\(statuses\);/g)).toHaveLength(2);
+    expect(activity).toContain("{rows.length === 0 && <p>{usageEmpty(statuses, customer)?.text ?? 'Connect Claude Code,");
+    expect(activity).toContain("<p>{empty?.text ?? 'No AI is connected yet.'}</p>");
+    expect(activity).toContain("{empty?.button ?? 'Connect an AI'}</button>");
+    const app = read('App.jsx');
+    expect(app).toContain('<UsagePanel statuses={chatProviders} commercial={Boolean(flavor.commercial)}');
+    expect(app).toContain('<UsageButton statuses={chatProviders} commercial={Boolean(flavor.commercial)}');
+    // Settings → Usage names the page as each app does.
+    const shell = read('Shell.jsx');
+    expect(shell).toContain('const customer = flavorOf(appInfo).commercial || isCustomerApp(statuses);');
+    expect(shell).toContain('are on the ${accountsPageName(customer)} page.');
+    expect(shell).not.toContain('are on the AI accounts page');
   });
 });
 
