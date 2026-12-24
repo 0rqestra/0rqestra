@@ -6,6 +6,7 @@ import { askConfirm } from './Confirm.jsx';
 import { DockerCard, useDocker } from './DockerSetup.jsx';
 import { HostingBar } from './HostingBar.jsx';
 import { hostedProduct } from './hosting-ui.mjs';
+import { previewMenu } from './preview-menu.mjs';
 import { KINDS, KIND_LABEL, METHODS, frameSize, gameEscape, readGameMessage, inContainer, inFrame, nativeHelp, requestProblem, saveKind, savedKind, showBody, syncNativeFullscreen } from './app-run-ui.mjs';
 
 // A document product's text, read again when its files change, and every few seconds while the team
@@ -102,6 +103,46 @@ function KindPicker({ kind, reason, onKind }) {
       {KINDS.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
     </select>
   </label>;
+}
+
+// "More" in the preview's header (preview-menu.mjs): a small menu under the button. Arrow keys move through it, Escape
+// closes it and gives the focus back to the button, a click outside or Tab closes it.
+function PreviewMore({ items, Icon }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef(null);
+  const button = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const choices = () => [...(box.current?.querySelectorAll('[role^="menuitem"]') || [])];
+    choices()[0]?.focus();
+    const away = (e) => { if (!box.current?.contains(e.target)) setOpen(false); };
+    const keys = (e) => {
+      if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); button.current?.focus(); return; }
+      if (e.key === 'Tab') { setOpen(false); return; }
+      const all = choices();
+      const at = all.indexOf(document.activeElement);
+      const next = { ArrowDown: at + 1, ArrowUp: at - 1 + all.length, Home: 0, End: all.length - 1 }[e.key];
+      if (next === undefined || !all.length) return;
+      e.preventDefault();
+      all[next % all.length].focus();
+    };
+    document.addEventListener('mousedown', away);
+    document.addEventListener('keydown', keys);
+    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', keys); };
+  }, [open]);
+  if (!items.length) return null;
+  return <span className="preview-more" ref={box}>
+    <button ref={button} type="button" className="icon-button" title="More" aria-label="More preview options" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="more" size={16} /></button>
+    {open && <span className="preview-more-menu" role="menu" aria-label="More preview options">
+      {items.map((item, i) => <React.Fragment key={item.id}>
+        {item.group && item.group !== items[i - 1]?.group && <span className="preview-more-heading" role="presentation">{item.group}</span>}
+        {!item.group && items[i - 1]?.group && <span className="preview-more-line" role="separator" />}
+        <button type="button" role={item.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={item.checked} onClick={() => { setOpen(false); item.run?.(); }}>
+          <Icon name={item.icon} size={15} /><span>{item.label}</span>{item.checked && <Icon name="check" size={14} />}
+        </button>
+      </React.Fragment>)}
+    </span>}
+  </span>;
 }
 
 function AppStage({ product, kind, onStart, Icon }) {
@@ -260,7 +301,7 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
   }, [host]);
   useEffect(() => { tell(picking); }, [picking]);
   const doc = useDocument(product?.kind === 'document' ? product : null, `${version}-${reloads}`);
-  if (product?.kind === 'document') return <DocumentPreview product={product} doc={doc} nameOf={nameOf} Icon={Icon} onTree={onTree} onClose={onClose} onOpenFolder={onOpenFolder} onReload={() => setReloads((n) => n + 1)} />;
+  if (product?.kind === 'document') return <DocumentPreview product={product} doc={doc} nameOf={nameOf} Icon={Icon} onClose={onClose} onOpenFolder={onOpenFolder} onReload={() => setReloads((n) => n + 1)} />;
   if (!product) {
     return <section className="tree-panel preview-panel" aria-label="Preview"><div className="panel-header"><div className="tree-panel-title"><Icon name="globe" size={17} /><strong>Preview</strong></div><div className="inline-actions"><button className="icon-button" title="Close preview" aria-label="Close preview" onClick={onClose}><Icon name="close" size={16} /></button></div></div>
       <div className="preview-empty"><Icon name="globe" size={22} /><strong>This product is gone.</strong><p>Its files are no longer in the project folder.</p><button className="shell-button" onClick={onTree}>Back to the team tree</button></div></section>;
@@ -287,24 +328,25 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
   const size = frameSize(isApp ? kind : 'web', device, landscape);
   const stageClass = isApp && kind === 'mobile-web' ? `preview-phone-frame ${landscape ? 'is-landscape' : ''}` : `preview-${device}`;
   const showFrame = Boolean(url) && (isApp ? appState === 'running' : product.files.length > 0);
+  const actions = {
+    rotate: () => setLandscape(!landscape),
+    log: () => setShowLog(!showLog),
+    browser: () => team?.appOpenBrowser?.({ projectId: product.projectId, productId: product.id }).catch(() => {}),
+    restart: () => void restart(),
+    folder: onOpenFolder,
+  };
+  const more = previewMenu({ isApp, kind, frame: frameKind, live, running: appState === 'running', container: inContainer(kind), device, landscape, log: showLog, folder: Boolean(onOpenFolder) })
+    .map((item) => ({ ...item, run: item.width ? () => setDevice(item.width) : actions[item.id] }));
   return <section ref={panel} className={`tree-panel preview-panel ${full ? 'preview-fullscreen' : ''}`} aria-label={`Preview of ${product.name}`}>
     <div className="panel-header">
       <div className="tree-panel-title"><Icon name={isApp && kind === 'desktop' ? 'desktop' : isApp && kind.startsWith('mobile') ? 'phone' : 'globe'} size={17} /><strong>{product.name}</strong><span className={`count-label ${product.building || appState === 'running' ? 'preview-live' : ''}`}>{isApp ? `${KIND_LABEL[kind]} · ${APP_LABEL[appState]}` : product.building ? 'Building · updates live' : product.entry}</span></div>
       <div className="inline-actions">
         {isApp && <KindPicker kind={kind} reason={product.appKindReason} onKind={changeKind} />}
-        {frameKind && kind !== 'mobile-web' && <div className="preview-devices" role="group" aria-label="Preview width">
-          {[['desktop', 'Desktop width', 'desktop'], ['tablet', 'Tablet width', 'grid'], ['phone', 'Phone width', 'phone']].map(([id, label, icon]) => <button key={id} className={`icon-button ${device === id ? 'is-active' : ''}`} title={label} aria-label={label} aria-pressed={device === id} onClick={() => setDevice(id)}><Icon name={icon} size={15} /></button>)}
-        </div>}
-        {isApp && kind === 'mobile-web' && <button className="icon-button" title={landscape ? 'Turn to portrait' : 'Turn to landscape'} aria-label="Rotate the phone" aria-pressed={landscape} onClick={() => setLandscape(!landscape)}><Icon name="retry" size={15} /></button>}
-        {isApp && live && kind !== 'api' && <button className={`preview-select ${showLog ? 'is-active' : ''}`} title="Show what the app prints" aria-pressed={showLog} onClick={() => setShowLog(!showLog)}>Log</button>}
-        {isApp && appState === 'running' && inContainer(kind) && <button className="icon-button" title="Open in your browser" aria-label="Open in your browser" onClick={() => team?.appOpenBrowser?.({ projectId: product.projectId, productId: product.id }).catch(() => {})}><Icon name="link" size={15} /></button>}
-        {isApp && live && <button className="preview-select" title="Stop the app and start it again" onClick={restart}>Restart</button>}
         {isApp && live && <button className="preview-select" title={kind === 'desktop' ? 'End the app and everything it started' : 'Stop the app and remove its container'} onClick={onStopApp}>Stop</button>}
-        {frameKind && <button className="icon-button" title="Fullscreen: the preview fills the screen. Click a game to capture the mouse; Esc releases it, Esc again leaves" aria-label="Fullscreen preview" disabled={!showFrame} onClick={enterFull}><Icon name="expand" size={15} /></button>}
         {frameKind && <button className={`preview-select ${picking ? 'is-active' : ''}`} title="Click a part of the page to change it" aria-pressed={picking} disabled={!showFrame} onClick={() => { setPicked(null); setPicking(!picking); }}><Icon name="cursor" size={14} />{picking ? 'Click a part…' : 'Select'}</button>}
         {frameKind && <button className="icon-button" title="Reload" aria-label="Reload the preview" onClick={reload}><Icon name="refresh" size={15} /></button>}
-        {onOpenFolder && <button className="icon-button" title="Open project folder" aria-label="Open project folder" onClick={onOpenFolder}><Icon name="folder" size={15} /></button>}
-        <button className="icon-button" title="Back to the team tree" aria-label="Back to the team tree" onClick={onTree}><Icon name="tree" size={15} /></button>
+        {frameKind && <button className="icon-button" title="Fullscreen: the preview fills the screen. Click a game to capture the mouse; Esc releases it, Esc again leaves" aria-label="Fullscreen preview" disabled={!showFrame} onClick={enterFull}><Icon name="expand" size={15} /></button>}
+        <PreviewMore items={more} Icon={Icon} />
         <button className="icon-button" title="Close preview" aria-label="Close preview" onClick={onClose}><Icon name="close" size={16} /></button>
       </div>
     </div>
@@ -331,7 +373,7 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
 }
 
 // A written report as a page, like a Word document on screen, filling in while the team writes it.
-function DocumentPreview({ product, doc, nameOf, Icon, onTree, onClose, onOpenFolder, onReload }) {
+function DocumentPreview({ product, doc, nameOf, Icon, onClose, onOpenFolder, onReload }) {
   const [saved, setSaved] = useState(null);
   const original = /\.(pdf|docx)$/i.test(product.entry);
   const words = doc?.text ? doc.text.replace(/[#*_`>|-]/g, ' ').split(/\s+/).filter(Boolean).length : 0;
@@ -342,7 +384,6 @@ function DocumentPreview({ product, doc, nameOf, Icon, onTree, onClose, onOpenFo
         {original ? <button type="button" className="button" onClick={() => window.orqestra?.team?.openDocument?.(product.projectId, product.entry).catch(e => setSaved(String(e?.message || e)))}>Open original {product.entry.toLowerCase().endsWith('.pdf') ? 'PDF' : 'Word file'}</button> : doc?.text && <OpenAs source={{ projectId: product.projectId, document: product.entry }} notify={setSaved} />}
         <button className="icon-button" title="Reload" aria-label="Reload the document" onClick={onReload}><Icon name="refresh" size={15} /></button>
         {onOpenFolder && <button className="icon-button" title="Open project folder" aria-label="Open project folder" onClick={onOpenFolder}><Icon name="folder" size={15} /></button>}
-        <button className="icon-button" title="Back to the team tree" aria-label="Back to the team tree" onClick={onTree}><Icon name="tree" size={15} /></button>
         <button className="icon-button" title="Close preview" aria-label="Close preview" onClick={onClose}><Icon name="close" size={16} /></button>
       </div>
     </div>
