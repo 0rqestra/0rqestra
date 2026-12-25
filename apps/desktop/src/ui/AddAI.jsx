@@ -11,6 +11,7 @@ import { colorFor, logoFor } from './ai-logos.mjs';
 import { budgetMicros, budgetText, CUSTOMER_PLAN_PREVIEW, dollars, orqestraAIView, planOffers, freeHoldNote, projectBudgetView, ROUTING_MODES, subscriptionNote, toggleAI, usageSummary } from './ai-settings.mjs';
 import { TOOL_NAMES } from './live-chat.mjs';
 import { accountsPageName } from './flavor-ui.mjs';
+import { modelLabel } from './reply-facts.mjs';
 
 const message = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -265,7 +266,7 @@ function OrqestraAICard({ commercial, refreshKey, onChanged }) {
             ? <div className="customer-usage-balance"><span>{v.credits.left} credit balance</span><small>{v.credits.used} used this period{v.credits.periodStart ? ` · since ${v.credits.periodStart}` : ''} · {v.credits.of} plan allowance</small></div>
             : <p className="billing-empty">Your current balance and usage are unavailable. Check again when the service is online.</p>}
           {v.credits && <BudgetForm label="Personal monthly usage budget (USD)" hint="Optional spending cap for Orqestra AI. Empty means no personal cap." current={answer?.billing?.budgetMicros ?? null} save={(micros) => api.setBudget(micros)} onSaved={onChanged}/>}
-          {v.credits?.models.length > 0 && <ul className="billing-credit-models" aria-label="Actual AI usage by model">{v.credits.models.map((m) => <li key={`${m.provider}:${m.model}`}><span>{m.provider ? `${m.provider} · ` : ''}{m.model}</span><em>{m.requests} {m.requests === 1 ? 'request' : 'requests'} · {(m.inputTokens + m.outputTokens).toLocaleString()} tokens · {m.charged}</em></li>)}</ul>}
+          {v.credits?.models.length > 0 && <ul className="billing-credit-models" aria-label="Actual AI usage by model">{v.credits.models.map((m) => <li key={`${m.provider}:${m.model}`}><span>{modelLabel(m.model) || m.model}</span><em>{m.requests} {m.requests === 1 ? 'request' : 'requests'} · {(m.inputTokens + m.outputTokens).toLocaleString()} tokens · {m.charged}</em></li>)}</ul>}
           {v.credits?.test && <p className="billing-note-line">Test mode · These are actual recorded usage and credit values. No payment is taken.</p>}
         </section>
         <PlanChooser billing={answer?.billing} activePlan={activePlan} interval={interval} onInterval={setBillingInterval} paying={paying} note={payNote} onOpen={openPage} canPay={typeof api?.checkout === 'function'}/>
@@ -285,7 +286,7 @@ function OrqestraAICard({ commercial, refreshKey, onChanged }) {
           <i aria-hidden="true"><b style={{ width: `${Math.round(v.credits.share * 100)}%` }}/></i>
           <small>{v.credits.used} used{v.credits.budget ? ` · your own cap ${v.credits.budget}` : ''}</small>
         </div>
-        {v.credits.models.length > 0 && <ul className="billing-credit-models" aria-label="Orqestra AI per model">{v.credits.models.map((m) => <li key={m.model}><span>{m.model}</span><em>{m.requests} {m.requests === 1 ? 'request' : 'requests'} · {m.charged}</em></li>)}</ul>}
+        {v.credits.models.length > 0 && <ul className="billing-credit-models" aria-label="Orqestra AI per model">{v.credits.models.map((m) => <li key={m.model}><span>{modelLabel(m.model) || m.model}</span><em>{m.requests} {m.requests === 1 ? 'request' : 'requests'} · {m.charged}</em></li>)}</ul>}
         {v.credits.test && <p className="billing-note-line">Test credits: no payment is taken.</p>}
         <BudgetForm label="Your own monthly cap" hint="Orqestra AI stops for you when this much is used in a month, even with credits left. Empty: no cap of your own." current={answer?.billing?.budgetMicros ?? null} save={(micros) => api.setBudget(micros)} onSaved={onChanged}/>
       </> : <p className="billing-empty">{v.note || v.text}</p>}

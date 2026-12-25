@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { addedText, crumbs, parentOf, readDropped, sizeText } from './library-ui.mjs';
 
@@ -29,3 +30,12 @@ describe('Workspace Library in the window', () => {
     expect((await readDropped([file('a', 'x'), file('b', 'y')], 1)).skipped).toBe(1);
   });
 });
+
+describe('the Files button', () => {
+  it('shows only where the app can list the project\'s files: the web app has no Library, so no button that opens a dead end', () => {
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain('{!general&&window.orqestra?.library&&<button className="checklist-tab" title="Workspace Library: the project\'s files"');
+    expect(app).toContain("{page==='project'&&libraryOpen&&!general&&window.orqestra?.library&&<LibraryPanel");
+  });
+});
+

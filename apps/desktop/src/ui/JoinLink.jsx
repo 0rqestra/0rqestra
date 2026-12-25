@@ -47,7 +47,7 @@ export function JoinWithLinkDialog({ onJoin, onClose }) {
       <div className="dialog-heading"><button className="icon-button" type="button" aria-label="Close" onClick={onClose}>×</button></div>
       <h2 id="dialog-title">Join with a link or code</h2>
       <p className="dialog-description">Paste the invite link or code you were sent. You join the project it is for.</p>
-      <div className="form-fields"><label>Invite link or code<input autoFocus value={text} onChange={(e) => { setText(e.target.value); setError(''); }} placeholder="https://…/app/#join=…" autoComplete="off" spellCheck={false} maxLength={500}/></label></div>
+      <div className="form-fields"><label>Invite link or code<input autoFocus value={text} onChange={(e) => { setText(e.target.value); setError(''); }} placeholder="https://…/app/#join=…" autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off" maxLength={500}/></label></div>
       {error && <p className="agent-muted wizard-problem" role="alert">{error}</p>}
       <div className="dialog-footer">
         <button className="button" type="button" onClick={onClose}>Cancel</button>

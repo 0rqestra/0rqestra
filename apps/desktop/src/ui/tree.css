@@ -73,6 +73,10 @@
 .is-compact .pt-fam .pt-name{font-size:12px}
 .is-compact .pt-fam .pt-line{display:none}
 .is-compact .pt-hist{left:40px}
+/* A narrow tree: the count sits on the half of its family away from the trunk, where no line runs (project-tree.mjs). */
+.is-narrow .pt-hist{top:-32px}
+.is-narrow .pt-hist.is-right{left:8px}
+.is-narrow .pt-hist.is-left{left:auto;right:8px}
 .pt-fam.is-used{border-color:color-mix(in srgb,var(--pt-violet) 45%,var(--pt-line))}
 .pt-hist{position:absolute;left:58px;top:-34px;font:inherit;font-size:10.5px;font-weight:500;color:var(--shell-muted);background:var(--pt-card);border:1px solid var(--pt-line);border-radius:999px;padding:1px 7px;box-shadow:var(--pt-shadow);cursor:pointer;white-space:nowrap;z-index:1}
 .pt-hist:hover,.pt-hist[aria-expanded=true]{color:var(--shell-text);border-color:var(--pt-violet)}
@@ -138,7 +142,7 @@
 .pt-gh{width:196px}
 .pt-gh-ic{background:color-mix(in srgb,var(--pt-ink,#111) 8%,transparent)}
 .pt-gh.is-ask{border-color:color-mix(in srgb,var(--pt-gold) 55%,var(--pt-line))}
-.pt-gh.is-refused .pt-line{color:var(--orq-accent,#b42318)}
+.pt-gh.is-refused .pt-line{color:light-dark(#9b2c2c,#f2a8a8)}
 
 /* The product's picture (ProductThumb): its own page, app, image or document, above its name. */
 .pt-prod{flex-wrap:wrap;align-content:flex-start;padding:6px 10px 8px;gap:6px 10px}

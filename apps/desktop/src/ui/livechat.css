@@ -782,7 +782,7 @@
 .recovery-actions{display:flex;flex-wrap:wrap;gap:8px}
 .recovery-details summary{font-size:11px;color:var(--shell-muted);cursor:pointer}
 .recovery-details pre{white-space:pre-wrap;font-size:11px;margin:6px 0 0;max-height:180px;overflow:auto}
-.provider-card.is-focused{outline:2px solid var(--shell-accent);outline-offset:2px}
+.provider-card.is-focused{outline:2px solid var(--shell-accent-text);outline-offset:2px}
 
 /* Review changes from a run card (RunReview.jsx). Computer access and the review get a wide modal. */
 .modal:has(.access-page){width:min(880px,100%)}
@@ -818,14 +818,14 @@
 .pane-divider>span{width:3px;height:44px;border-radius:3px;background:var(--shell-line);transition:background .15s,height .15s}
 .pane-divider:hover>span,.pane-divider:focus-visible>span,body.pane-resizing .pane-divider>span{background:var(--shell-accent);height:72px}
 .pane-divider:hover{background:var(--shell-hover)}
-.pane-divider:focus-visible{box-shadow:0 0 0 2px var(--shell-accent) inset}
+.pane-divider:focus-visible{box-shadow:0 0 0 2px var(--shell-accent-text) inset}
 body.pane-resizing,body.pane-resizing *{cursor:col-resize!important;user-select:none!important}
 body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .pane-reveal{flex:0 0 38px;display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px 0;border:1px solid var(--shell-line);border-radius:13px;background:var(--shell-card);color:var(--shell-muted);font-size:12px;font-weight:550}
 .pane-reveal>span{writing-mode:vertical-rl;letter-spacing:.3px}
 .pane-reveal-left>span{transform:rotate(180deg)}
 .pane-reveal:hover{color:var(--shell-text);background:var(--shell-hover)}
-.pane-reveal:focus-visible{outline:2px solid var(--shell-accent);outline-offset:2px}
+.pane-reveal:focus-visible{outline:2px solid var(--shell-accent-text);outline-offset:2px}
 /* Panes stay usable when narrow: headers and toolbars shrink or wrap instead of spilling. */
 .chat-panel .panel-header,.tree-panel .panel-header{min-width:0}
 .chat-panel .panel-heading{min-width:0;overflow:hidden}
@@ -930,7 +930,7 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .cap-link{border:0;background:none;padding:2px 0;font:inherit;font-size:12px;color:var(--shell-text);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
 .cap-link:disabled{opacity:.5;cursor:default}
 .cap-danger{color:light-dark(#9a3b1f,#f0a58a)}
-.cap-tab :is(button,input,select,summary,[role=option]):focus-visible{outline:2px solid var(--orq-accent);outline-offset:2px}
+.cap-tab :is(button,input,select,summary,[role=option]):focus-visible{outline:2px solid var(--orq-accent-text);outline-offset:2px}
 .cap-rows{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
 .cap-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:9px 11px;border:1px solid var(--shell-line);border-radius:9px}
 .cap-row.is-off .cap-row-main{opacity:.65}
@@ -1028,12 +1028,16 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .fr-menu-list>button{border:0;background:none;text-align:left;padding:8px 10px;border-radius:7px;font:inherit;font-size:13px;color:var(--shell-text);cursor:pointer}
 .fr-menu-list>button:hover,.fr-menu-list>button:focus-visible{background:var(--orq-accent-soft);color:var(--orq-accent-soft-text)}
 .fr-menu-list>button.is-danger{color:light-dark(#9a3b1f,#f0a58a)}
-.fr-page :is(button,input,select,a):focus-visible{outline:2px solid var(--orq-accent);outline-offset:2px}
+.fr-page :is(button,input,select,a):focus-visible{outline:2px solid var(--orq-accent-text);outline-offset:2px}
 .fr-block{display:flex;flex-direction:column;gap:8px}
 .fr-block h3{margin:0;font-size:12px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--shell-muted)}
 .fr-muted{margin:0;font-size:12.5px;color:var(--shell-muted)}
-.fr-empty{display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:16px 4px;color:var(--shell-muted)}
-.fr-empty p{margin:0}
+/* No friends yet: one clear place to start, centred like the Agents page's empty state (agents.css). */
+.fr-empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;max-width:420px;margin:72px auto 0;padding:0 20px;color:var(--shell-muted)}
+.fr-empty-icon{display:grid;place-items:center;width:52px;height:52px;border-radius:14px;background:var(--shell-hover);color:var(--shell-muted)}
+.fr-empty h2{margin:6px 0 0;font-size:17px;font-weight:600;color:var(--shell-text)}
+.fr-empty p{margin:0 0 6px;font-size:13px;line-height:1.55}
+.fr-empty strong{color:var(--shell-text);font-weight:600}
 .fr-back{align-self:flex-start;border:0;background:none;padding:4px 0;font:inherit;font-size:13px;color:var(--shell-text);cursor:pointer}
 .fr-detail-head{display:flex;align-items:center;gap:12px}
 .fr-detail-head .fr-who strong{font-size:16px}
@@ -1123,7 +1127,7 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .share-repo{display:flex;flex-direction:column;gap:8px}
 .share-summary{margin:0;font-size:13px;overflow-wrap:anywhere}
 .share-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
-.share-dialog :is(button,input,select):focus-visible{outline:2px solid var(--orq-accent);outline-offset:2px}
+.share-dialog :is(button,input,select):focus-visible{outline:2px solid var(--orq-accent-text);outline-offset:2px}
 .share-dialog .button.primary-button{background:var(--orq-accent);border-color:var(--orq-accent);color:var(--orq-on-accent)}
 
 /* Backup agents (BackupAgents.jsx) and agent switches on the run card. */
@@ -1149,11 +1153,11 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 /* Friends: search and Online filter, pins, invite/start actions, notes */
 .fr-toolbar{display:flex;gap:6px;align-items:center;margin:0 0 10px;position:sticky;top:0;z-index:1;background:var(--shell-bg, transparent);padding-bottom:4px}
 .fr-search{flex:1;min-width:0;height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--shell-line);background:transparent;color:var(--shell-text);font:inherit;font-size:13px}
-.fr-search:focus-visible,.fr-filter:focus-visible,.fr-note-form textarea:focus-visible{outline:2px solid var(--orq-accent);outline-offset:1px}
+.fr-search:focus-visible,.fr-filter:focus-visible,.fr-note-form textarea:focus-visible{outline:2px solid var(--orq-accent-text);outline-offset:1px}
 .fr-filter{height:32px;padding:0 12px;border-radius:16px;border:1px solid var(--orq-accent-line);background:transparent;color:var(--shell-text);font:inherit;font-size:12.5px;cursor:pointer;white-space:nowrap}
 .fr-filter.is-on{background:var(--orq-accent);color:var(--orq-on-accent);border-color:var(--orq-accent)}
 .fr-none{padding:12px 4px}
-.fr-pin{color:var(--orq-accent);font-size:12px;line-height:1}
+.fr-pin{color:var(--orq-accent-text);font-size:12px;line-height:1}
 .fr-detail-actions{display:flex;flex-wrap:wrap;gap:8px}
 .fr-project-head .fr-actions{flex-wrap:wrap;justify-content:flex-end}
 .fr-note-form{display:flex;flex-direction:column;gap:6px;margin-top:8px}
@@ -1295,6 +1299,9 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
   padding: 0;
 }
 .plan-kept{margin:2px 18px 6px 38px;font-size:12.5px;color:var(--shell-muted)}
+/* Who checks a solo plan at the end: a line for the whole plan, so it starts where "Plan by" does, not under a part. */
+.plan-final-check{margin:6px 18px 6px;font-size:12.5px;line-height:1.5;color:var(--shell-muted)}
+.messages .chat-work-details .plan-final-check{margin:6px 0 2px}
 
 /* Chat work is a quiet inline control, not a second message bubble. The task list and logs are opt-in. */
 .messages .chat-work-inline{margin:8px 0 4px 32px;padding:0;max-width:720px;min-width:0;border:0;border-radius:0;background:transparent;box-shadow:none;overflow:visible;color:var(--shell-muted)}
@@ -1408,7 +1415,7 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .github-repo-card.is-done{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;color:var(--shell-text)}
 .github-repo-name{display:flex;gap:8px;align-items:center}
 .github-repo-name input{flex:1;min-width:0;font:inherit;padding:6px 8px;border:1px solid var(--shell-border,#d6d9df);border-radius:6px}
-.github-repo-error{margin:0;color:var(--orq-accent,#b42318);font-size:13px}
+.github-repo-error{margin:0;color:light-dark(#9b2c2c,#f2a8a8);font-size:13px}
 .run-github-yes{display:inline-block;margin-left:8px;padding:3px 10px;border:1px solid var(--shell-text);border-radius:999px;background:none;color:var(--shell-text);font:inherit;font-size:12.5px;cursor:pointer}
 .run-github-yes:hover,.run-github-yes:focus-visible{background:var(--shell-text);color:var(--shell-bg,#fff)}
 /* A reply that did not finish (LiveChat.jsx, failureView): a calm card, not an alarm. */
@@ -1575,7 +1582,7 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .voice-input{display:inline-flex;align-items:center}
 .voice-button{width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;border-radius:7px;color:var(--shell-muted);touch-action:none}
 .voice-button:hover:not(:disabled){background:var(--shell-hover);color:var(--shell-text)}
-.voice-starting{color:var(--shell-accent);animation:voice-pulse 1s ease-in-out infinite}
+.voice-starting{color:var(--shell-accent-text);animation:voice-pulse 1s ease-in-out infinite}
 .voice-live{display:inline-flex;align-items:center;gap:6px;padding:0 2px 0 0;border:1px solid var(--shell-line);border-radius:9px;background:var(--shell-bg)}
 .voice-stop{background:var(--shell-accent);color:var(--shell-on-accent)}
 .voice-stop:hover:not(:disabled){background:var(--shell-accent);color:var(--shell-on-accent);filter:brightness(1.08)}
@@ -1586,7 +1593,7 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .voice-spinner{width:11px;height:11px;border-radius:50%;border:1.5px solid var(--shell-line);border-top-color:var(--shell-accent);animation:voice-spin .8s linear infinite}
 .voice-error{position:absolute;left:8px;right:8px;bottom:calc(100% + 8px);z-index:30;display:flex;align-items:flex-start;gap:8px;padding:9px 10px;border-radius:9px;border:1px solid var(--shell-line);background:var(--shell-card);color:var(--shell-text);box-shadow:var(--shell-pop);font-size:11px;line-height:1.5}
 .voice-error>span{flex:1}
-.voice-error-action{font-size:11px;font-weight:600;color:var(--shell-accent);padding:0 2px}
+.voice-error-action{font-size:11px;font-weight:600;color:var(--shell-accent-text);padding:0 2px}
 .voice-error-close{display:inline-flex;color:var(--shell-muted);padding:1px}
 @keyframes voice-pulse{50%{opacity:.45}}
 @keyframes voice-spin{to{transform:rotate(360deg)}}
@@ -1616,7 +1623,7 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 
 /* Workspace Library (LibraryPanel.jsx) */
 .checklist-tab+.checklist-tab{margin-left:6px}
-.library-panel.is-over{outline:2px dashed var(--shell-accent);outline-offset:-6px;background:var(--orq-accent-soft)}
+.library-panel.is-over{outline:2px dashed var(--shell-accent-text);outline-offset:-6px;background:var(--orq-accent-soft)}
 .library-body{display:flex;flex-direction:column;gap:12px}
 .library-crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;color:var(--shell-muted)}
 .library-crumbs strong{color:var(--shell-text);font-weight:550}
@@ -1642,6 +1649,15 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .connection-notice{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:40;max-width:min(640px,calc(100% - 32px));display:flex;align-items:flex-start;gap:8px;padding:9px 12px;border-radius:10px;font-size:12px;line-height:1.5;background:light-dark(#fcf7ec,#443922);color:light-dark(#7a6334,#e6d3a8);border:1px solid light-dark(#eee3c9,#3f3827);box-shadow:0 6px 20px #00000014}
 .connection-notice.is-offline{background:light-dark(#f2f2f2,#2c2c2c);color:var(--shell-text);border-color:var(--shell-line)}
 .connection-notice svg{flex-shrink:0;margin-top:2px}
+/* A newer version of the web app is ready (web-version.mjs): the notice carries Reload and Not now. */
+.connection-notice.is-update{align-items:center;background:var(--shell-card);color:var(--shell-text);border-color:var(--shell-line)}
+.connection-notice.is-update svg{margin-top:0}
+.connection-notice-button{flex:none;margin-left:4px;padding:4px 11px;border:1px solid var(--shell-line);border-radius:7px;background:var(--shell-bg);color:var(--shell-text);font-size:12px;font-weight:600}
+.connection-notice-button:hover{background:var(--shell-hover)}
+.connection-notice-close{flex:none;display:flex;padding:4px;border:0;border-radius:6px;background:transparent;color:var(--shell-muted)}
+.connection-notice-close:hover{background:var(--shell-hover);color:var(--shell-text)}
+/* A phone: the notice takes its own line above the page, instead of lying over the chat's title and first message. */
+@media (max-width:640px){.connection-notice{position:relative;top:auto;left:auto;transform:none;max-width:none;flex:none;margin:8px 12px 0;box-shadow:none}}
 
 /* Environment: room between a section's note, its buttons and the footnote under them. */
 .environment-page .access-section>.agent-muted{margin:2px 0 10px}
@@ -1657,7 +1673,7 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 /* The faces of the other people in a shared project, in its header (Avatars.jsx). */
 .people-pile{display:inline-flex;align-items:center;gap:0;margin-right:4px;padding:3px 6px 3px 9px;border:0;border-radius:999px;background:transparent;color:var(--shell-text);font:inherit;cursor:pointer;transition:background-color .15s}
 .people-pile:hover{background:var(--shell-hover)}
-.people-pile:focus-visible{outline:2px solid var(--orq-accent);outline-offset:2px}
+.people-pile:focus-visible{outline:2px solid var(--orq-accent-text);outline-offset:2px}
 .people-pile .people-face{margin-left:-4px;box-shadow:0 0 0 2px var(--shell-bg)}
 .people-pile .people-face:first-child{margin-left:0}
 .people-pile .people-face.is-offline,.people-pile .people-face.is-checking{filter:grayscale(.7)}

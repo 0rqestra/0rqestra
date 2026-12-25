@@ -1,6 +1,6 @@
 import zlib from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { ChatLibrary, MAX_MESSAGE_CHARS, parseConversations, readExport, readZip } from "./chat-library.js";
+import { ChatLibrary, MAX_MESSAGE_CHARS, parseConversations, readExport, readExportAsync, readZip, readZipAsync } from "./chat-library.js";
 
 const crcTable = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
 const crc32 = (b: Buffer) => { let c = 0xffffffff; for (const x of b) c = crcTable[(c ^ x) & 0xff]! ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
@@ -75,6 +75,20 @@ describe("Reading an export", () => {
     file.writeUInt32LE(10, file.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02])) + 24);
     expect(() => readZip(file, () => true)).toThrow(/damaged/);
     expect(() => readZip(zip([["conversations.json", "{}"]]), () => true, 1)).toThrow(/too large/);
+  });
+});
+
+describe("Reading an export asynchronously (the web app's import)", () => {
+  it("reads the same as the synchronous reader, and refuses the same files", async () => {
+    const file = zip([["export/", ""], ["export/user.json", "{}", "store"], ["export/conversations.json", claude], ["export/projects.json", "[]"]]);
+    expect(await readExportAsync(file, "data-2026.zip")).toEqual(readExport(file, "data-2026.zip"));
+    expect(await readExportAsync(Buffer.from(claude), "conversations.json")).toEqual([claude]);
+    expect((await ChatLibrary.fromFileAsync(file, "data-2026.zip")).list()).toEqual(ChatLibrary.fromFile(file, "data-2026.zip").list());
+    await expect(readExportAsync(zip([["notes.txt", "x"]]), "a.zip")).rejects.toThrow(/no conversations\.json/);
+    const hostile = zip([["conversations.json", "x".repeat(5000)]]);
+    hostile.writeUInt32LE(10, hostile.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02])) + 24);
+    await expect(readZipAsync(hostile, () => true)).rejects.toThrow(/damaged/);
+    await expect(readZipAsync(zip([["conversations.json", "{}"]]), () => true, 1)).rejects.toThrow(/too large/);
   });
 });
 

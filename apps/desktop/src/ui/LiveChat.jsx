@@ -2,7 +2,8 @@ import { routeLabel } from './live-chat.mjs';
 import { isCustomerApp } from './flavor-ui.mjs';
 // The parts of the real chat that are shown: the choice of tool, model and effort under the
 // message box, and a reply from a real model while it is written and after.
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { sendsOnEnter } from './shortcuts.mjs';
 import { GalleryImage } from './ImageGallery.jsx';
 import { Markdown, MarkdownImages } from './Markdown.jsx';
 import { OpenAs, looksLikeDocument } from './OpenAs.jsx';
@@ -10,7 +11,7 @@ import { stripNotes } from './markdown.mjs';
 import { changesLabel, liveLabel, liveTeam, stepImages, stepsLabel } from './work-steps.mjs';
 import { failureView } from './live-chat.mjs';
 import { replyView } from './reply-view.mjs';
-import { liveStatus, modelLabel, vendorOf } from './reply-facts.mjs';
+import { effortLabel, liveStatus, modelLabel, vendorOf } from './reply-facts.mjs';
 import { LiveStatus, ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 import { AILogo } from './AddAI.jsx';
 import { pickerGroups } from './live-chat.mjs';
@@ -93,7 +94,7 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
   return (
     <span className="chat-target" ref={box}>
       {note && <span className="picker-note" role="status">{note}</span>}
-      <button type="button" className={`picker-button ${open ? 'is-open' : ''}`} aria-label={onAgent ? `Who answers: ${target.agentName}` : 'Who answers'} aria-haspopup="menu" aria-expanded={open} title={onAgent ? `${target.agentName} · ${model && target.model !== 'auto' ? `${current?.name} · ${runsOn}` : runsOn}` : auto ? TOOL_INFO.auto : undefined} onClick={() => { setOpen(!open); setView(null); }}>
+      <button type="button" className={`picker-button ${open ? 'is-open' : ''}`} aria-label={`Who answers: ${label}`} aria-haspopup="menu" aria-expanded={open} title={onAgent ? `${target.agentName} · ${model && target.model !== 'auto' ? `${current?.name} · ${runsOn}` : runsOn}` : auto ? TOOL_INFO.auto : undefined} onClick={() => { setOpen(!open); setView(null); }}>
         {onAgent ? <Robot/> : !auto && chosenGroup && logoOf(chosenGroup) && <AILogo id={logoOf(chosenGroup)} size={14} className="picker-logo"/>}
         <span>{label}</span><span className="picker-chevron" aria-hidden="true">⌄</span>
       </button>
@@ -143,7 +144,7 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
         {!onAgent && model && inGroup.models.includes(model) && model.efforts.length > 0 && <div className="picker-effort" role="group" aria-label="Effort">
           <span>Effort</span>
           <button type="button" className={!target.effort ? 'is-on' : ''} onClick={() => onChange({ ...target, effort: null })}>Default</button>
-          {model.efforts.map((e) => <button type="button" key={e} className={target.effort === e ? 'is-on' : ''} onClick={() => onChange({ ...target, effort: e })}>{e}</button>)}
+          {model.efforts.map((e) => <button type="button" key={e} className={target.effort === e ? 'is-on' : ''} onClick={() => onChange({ ...target, effort: e })}>{effortLabel(e) || e}</button>)}
         </div>}
         <AgentsGroup rows={agents.byGroup[inGroup.key]} />
       </div>}
@@ -334,7 +335,41 @@ export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy,
 }
 
 // Under a reply, like Claude and ChatGPT: copy the answer, try it again, and who answered with which model.
-export function MessageActions({ text, usage, label, onRetry, Icon, onEdit, onShare, document: doc = null, notify, details = null }) {
+// A sent message edited in place (chats.mjs: rewritable): its text in a box, with Cancel and Send. Send asks again from
+// this message, so the reply after it is replaced; Cancel or Esc leaves the chat as it was. Enter sends as in the
+// message box (a new line on a phone), Shift+Enter is a new line.
+export function MessageRewrite({ text, onSend, onCancel }) {
+  const [value, setValue] = useState(String(text || ''));
+  const box = useRef(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, []);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 320)}px`;
+  }, [value]);
+  const next = value.trim();
+  const changed = Boolean(next) && next !== String(text || '').trim();
+  const send = () => { if (changed) onSend(next); };
+  return <div className="message-rewrite">
+    <textarea ref={box} value={value} rows={1} aria-label="Edit your message" onChange={(e) => setValue(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel(); }
+        else if (sendsOnEnter(e)) { e.preventDefault(); send(); }
+      }} />
+    <div className="message-rewrite-actions">
+      <button type="button" className="shell-button" onClick={onCancel}>Cancel</button>
+      <button type="button" className="shell-button primary" disabled={!changed} onClick={send}>Send</button>
+    </div>
+  </div>;
+}
+
+export function MessageActions({ text, usage, label, onRetry, Icon, onEdit, editTitle = 'Edit: put this message back in the box', onShare, document: doc = null, notify, details = null }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
     const done = () => { setCopied(true); setTimeout(() => setCopied(false), 1500); };
@@ -344,7 +379,7 @@ export function MessageActions({ text, usage, label, onRetry, Icon, onEdit, onSh
   };
   return <div className="message-actions">
     {text && <button type="button" className="action-button" title={copied ? 'Copied' : 'Copy'} aria-label={copied ? 'Copied' : 'Copy'} onClick={copy}><Icon name={copied ? 'check' : 'copy'} size={15} /></button>}
-    {onEdit && <button type="button" className="action-button" title="Edit: put this message back in the box" aria-label="Edit" onClick={onEdit}><Icon name="edit" size={15} /></button>}
+    {onEdit && <button type="button" className="action-button" title={editTitle} aria-label="Edit" onClick={onEdit}><Icon name="edit" size={15} /></button>}
     {onRetry && <button type="button" className="action-button" title="Retry: ask again for a new answer" aria-label="Retry" onClick={onRetry}><Icon name="retry" size={15} /></button>}
     {onShare && <button type="button" className="action-button" title="Share with the team: post this answer in the team chat as a Manager summary" aria-label="Share with team" onClick={onShare}><Icon name="link" size={15} /></button>}
     {doc && <OpenAs source={doc} notify={notify} compact />}

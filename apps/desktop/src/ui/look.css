@@ -8,18 +8,19 @@
 @font-face{font-family:"Inter";font-style:italic;font-weight:100 900;font-display:swap;src:url("fonts/inter-latin-opsz-italic.woff2") format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 @font-face{font-family:"Inter";font-style:italic;font-weight:100 900;font-display:swap;src:url("fonts/inter-latin-ext-opsz-italic.woff2") format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
 :root{
-  --shell-bg:light-dark(#ffffff,#262624);
-  --shell-side:light-dark(#f7f7f8,#1f1e1d);
-  --shell-card:light-dark(#ffffff,#30302e);
-  --shell-text:light-dark(#141414,#f5f4ee);
-  --shell-muted:light-dark(#6b6b6f,#a6a39a);
-  --shell-line:light-dark(#e8e8ea,#3d3d3a);
-  --shell-hover:light-dark(#f1f1f3,#30302e);
-  --shell-active:light-dark(#ebebee,#383835);
+  /* The dark theme is orqestra.se's: a near-black page, an even darker sidebar and dark grey cards and lines. */
+  --shell-bg:light-dark(#ffffff,#141414);
+  --shell-side:light-dark(#f7f7f8,#0f0f0f);
+  --shell-card:light-dark(#ffffff,#1c1c1c);
+  --shell-text:light-dark(#141414,#ececec);
+  --shell-muted:light-dark(#6b6b6f,#a5a5a5);
+  --shell-line:light-dark(#e8e8ea,#303030);
+  --shell-hover:light-dark(#f1f1f3,#212121);
+  --shell-active:light-dark(#ebebee,#2a2a2a);
   --shell-pop:0 12px 40px #0000001a,0 2px 8px #0000000f;
   --look-accent:#7c3aed;
   --look-accent-hover:#6d28d9;
-  --look-bubble:light-dark(#f3f3f5,#141413);
+  --look-bubble:light-dark(#f3f3f5,#1c1c1c);
   /* Inter for the interface and the answers, with the system's own font as the fallback. The serif is kept for
      the few places that ask for it. */
   --look-serif:ui-serif,Georgia,Cambria,"Times New Roman",Times,serif;
@@ -54,18 +55,27 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 
 /* Messages */
 .message{color:var(--shell-text)}
-.message-user{width:fit-content;background:var(--look-bubble);border:0;border-radius:18px;padding:10px 16px;font-size:15.5px;line-height:1.55;max-width:80%;position:relative;margin-bottom:34px}
+.message-user{width:fit-content;background:var(--look-bubble);border:1px solid light-dark(transparent,var(--shell-line));border-radius:18px;padding:10px 16px;font-size:15.5px;line-height:1.55;max-width:80%;position:relative;margin-bottom:34px}
 .message-user .message-body{font-size:15.5px}
 .message-user>.message-actions{position:absolute;right:2px;top:calc(100% + 4px);opacity:0;transition:opacity .15s}
 .message-user:hover>.message-actions,.message-user:focus-within>.message-actions{opacity:1}
+/* A phone has no hover: Copy and Edit stay visible under the person's messages (they were there, but invisible). */
+@media (hover:none) and (pointer:coarse){.message-user>.message-actions{opacity:1}}
+/* A sent message edited in place (MessageRewrite): the bubble widens into a box with Cancel and Send under the text. */
+.messages>.message-user.is-rewriting,.chat-panel .messages>.message-user.is-rewriting{width:100%;max-width:100%;margin-bottom:24px;padding:12px 14px 10px;box-shadow:0 0 0 1px var(--orq-accent-line)}
+.messages>.message-user.is-rewriting:focus-within,.chat-panel .messages>.message-user.is-rewriting:focus-within{box-shadow:0 0 0 2px var(--orq-accent-line)}
+.message-rewrite textarea{display:block;width:100%;min-height:24px;max-height:320px;margin:0;padding:0;border:0;resize:none;background:transparent;color:inherit;font:inherit;line-height:inherit;white-space:pre-wrap;overflow-y:auto}
+/* The focus shows as the ring around the box, as in the message box (app.css .composer textarea). */
+.message-rewrite textarea:focus-visible{outline:none}
+.message-rewrite-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:10px;white-space:normal}
 .message-manager .message-body,.message-live .message-body{padding-left:0}
 .message-live .md-body,.message-live .md{font-family:var(--look-sans);font-size:16px;line-height:1.65;color:var(--shell-text)}
 .message-live .md h2,.message-live .md h3,.message-live .md h4{font-family:var(--look-sans);font-weight:600;letter-spacing:-.1px}
 .message-live .md li{margin:.25em 0}
 .message-live .md-code,.message-live .md code,.message-live .md pre{font-family:ui-monospace,"Cascadia Code",SFMono-Regular,Menlo,Consolas,monospace}
-.md-code{border-radius:12px;border-color:var(--shell-line);background:light-dark(#f7f7f8,#1f1e1d)}
+.md-code{border-radius:12px;border-color:var(--shell-line);background:light-dark(#f7f7f8,#1a1a1a)}
 .md-code-head{background:transparent}
-.md-inline-code{background:light-dark(#f1f1f3,#1f1e1d);border-radius:5px;padding:.1em .35em;font-size:.88em;color:light-dark(#9a3412,#f0a383)}
+.md-inline-code{background:light-dark(#f1f1f3,#262626);border-radius:5px;padding:.1em .35em;font-size:.88em;color:light-dark(#9a3412,#f0a383)}
 .message-who{font-size:12px;color:var(--shell-muted);margin-left:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .message-live>.message-who{margin:6px 0 0}
 /* "Orqestra AI" under a reply opens how it was made (LiveChat.jsx routeInfo): quiet until clicked. */
@@ -77,6 +87,9 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .route-info dd{margin:0;color:var(--shell-text);overflow-wrap:anywhere}
 @media (max-width:520px){.route-info>div{grid-template-columns:1fr;gap:2px}}
 .message-actions{display:flex;align-items:center;gap:2px;margin-top:8px;min-width:0}
+/* In a narrow chat (the tree open beside it) the buttons keep their size and "Open in" its one line: only the model
+   label gives way, and it ends in an ellipsis. */
+.message-actions>:is(.action-button,.open-as){flex-shrink:0}
 .action-button{width:30px;height:30px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:var(--shell-muted)}
 .action-button:hover{background:var(--shell-hover);color:var(--shell-text);filter:none}
 .live-note{padding-left:0}
@@ -86,22 +99,32 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 @keyframes look-shimmer{from{background-position:100% 0}to{background-position:-150% 0}}
 @media (prefers-reduced-motion:reduce){.working-label{animation:none;color:var(--shell-muted);background:none}}
 
-/* The message box */
-.composer-wrap{max-width:816px;width:100%;margin:0 auto;padding:10px 24px 12px}
-.composer{border:1px solid light-dark(#dcdce0,#45453f);border-radius:20px;background:var(--shell-card);box-shadow:0 4px 20px #1413130a,0 1px 3px #14131308;padding:14px 14px 10px;transition:border-color .15s,box-shadow .15s}
-.composer:focus-within{border-color:light-dark(#cfcbbd,#57574f);box-shadow:0 6px 24px #14131312,0 1px 3px #1413130d}
-.composer textarea{font-size:16px;line-height:1.5;min-height:52px;color:var(--shell-text);padding:2px 4px}
+/* The message box, as on orqestra.se: a dark rounded box whose edge turns violet while you write, and a round Send
+   button in the text colour. Add, Auto and the microphone sit inside it. Wide enough, it is one row like the website's
+   box (Add, the text, Auto, the microphone and Send); the text grows upwards and the buttons stay on its last line.
+   Narrow (the tree beside the chat, a phone), the buttons get their own row under the text. */
+.composer-wrap{max-width:816px;width:100%;margin:0 auto;padding:10px 24px 12px;container-type:inline-size}
+.composer{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,auto) auto;grid-template-areas:"files files files files" "add text who act";align-items:end;column-gap:6px;border:1px solid light-dark(#dcdce0,#3a3a3a);border-radius:28px;background:var(--shell-card);box-shadow:0 4px 20px #1413130a,0 1px 3px #14131308;padding:9px;transition:border-color .15s,box-shadow .15s}
+.composer:focus-within{border-color:light-dark(#aaa1ea,#5a519a);box-shadow:0 6px 24px #14131312,0 1px 3px #1413130d}
+.composer>.attach-pending{grid-area:files;padding:3px 3px 9px}
+.composer>textarea{grid-area:text}
+.composer-footer{display:contents}
+.composer-footer>.attach-menu-wrap{grid-area:add}
+.composer-footer>.chat-target{grid-area:who;margin-left:0}
+.composer-footer>.composer-actions{grid-area:act;margin-left:0}
+@container (max-width:619px){.composer{grid-template-areas:"files files files files" "text text text text" "add . who act";row-gap:4px}}
+.composer textarea{font-size:16px;line-height:1.5;color:var(--shell-text);padding:6px 4px}
 .view-split .composer textarea{font-size:15px}
 .composer textarea::placeholder{color:var(--shell-muted)}
-.composer-footer{align-items:center;gap:6px}
-.composer-footer .chat-target{margin-left:auto}
-.composer-footer>.send-button{margin-left:6px}
-.attach-button{width:32px;height:32px;border-radius:9px;border-color:var(--shell-line);background:transparent}
+.composer .attach-button,.composer .voice-button,.send-button{width:36px;height:36px;border-radius:50%}
+.attach-button{border:0;background:transparent;color:var(--shell-text)}
 .attach-button:hover,.attach-button.is-open{background:var(--shell-hover);filter:none}
-.send-button{width:32px;height:32px;border-radius:9px;background:var(--look-accent);color:#fff}
-.send-button:hover:not(:disabled){background:var(--look-accent-hover);filter:none}
-.send-button:disabled{opacity:.45}
+.composer .picker-button{height:36px;border-radius:18px;padding:0 12px}
+.send-button{background:var(--shell-text);color:var(--shell-bg)}
+.send-button:hover:not(:disabled){background:var(--shell-text);opacity:.88;filter:none}
+.send-button:disabled{opacity:.3}
 .stop-button{background:var(--shell-text)!important}
+.stop-button .stop-square{background:var(--shell-bg)}
 .composer-note{color:var(--shell-muted);font-size:11.5px;text-align:center}
 
 /* Who answers: a menu like Claude's and ChatGPT's model menus */
@@ -113,7 +136,6 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .picker-menu{position:absolute;right:0;bottom:calc(100% + 8px);width:320px;max-height:60vh;overflow:auto;background:var(--shell-card);border:1px solid var(--shell-line);border-radius:14px;box-shadow:var(--shell-pop);padding:6px;z-index:40;animation:look-pop .12s ease-out}
 /* In a narrow message box (the tree open beside the chat) the menu, opened from the button's right edge, would reach
    past the chat's left edge, which cuts it off: there it opens from the message box's right edge instead. */
-.composer-footer{container-type:inline-size}
 @container (max-width:480px){.composer-footer .chat-target{position:static}.composer-footer .picker-menu{right:0;max-width:100%}}
 .picker-accounts .picker-text small{color:var(--shell-muted)}
 .picker-menu>button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:8px 10px;border-radius:9px;color:var(--shell-text)}
@@ -146,7 +168,7 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .start-ideas-row{display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
 .start-ideas-row button{display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:7px 14px;border-radius:10px;border:1px solid var(--shell-line);background:var(--shell-card);color:var(--shell-text);font-size:14px;transition:background-color .15s,border-color .15s}
 .start-ideas-row button:hover{background:var(--shell-hover);border-color:var(--orq-accent-line);filter:none}
-.start-ideas-row svg{flex:none;color:var(--orq-accent)}
+.start-ideas-row svg{flex:none;color:var(--orq-accent-text)}
 .start-ideas p{margin:0;color:var(--shell-muted);font-size:13px;line-height:1.45}
 /* The message queue (chats.mjs): what was written while Orqestra replies, above the message box until it is sent */
 .queued{max-width:760px;margin:0 auto 10px;padding:8px 6px 6px 12px;border:1px solid var(--shell-line);border-radius:14px;background:var(--shell-card)}
@@ -176,7 +198,7 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .lightbox-bar{position:absolute;top:12px;left:16px;right:12px;display:flex;justify-content:space-between;align-items:center;color:#f5f4ee;font-size:13px}
 .lightbox-bar button{width:34px;height:34px;border-radius:50%;color:#f5f4ee;font-size:22px;background:#ffffff1a}
 @keyframes look-fade{from{opacity:0}to{opacity:1}}
-.drop-overlay{position:absolute;inset:10px;z-index:30;border:2px dashed light-dark(#7c3aed99,#a78bfa99);border-radius:18px;background:light-dark(#ffffffeb,#262624eb);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--shell-text);pointer-events:none}
+.drop-overlay{position:absolute;inset:10px;z-index:30;border:2px dashed light-dark(#7c3aed99,#a78bfa99);border-radius:18px;background:light-dark(#ffffffeb,#141414eb);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--shell-text);pointer-events:none}
 .drop-overlay svg{color:var(--look-accent)}
 .drop-overlay span{color:var(--shell-muted);font-size:13px}
 
@@ -437,8 +459,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 
 /* Hela raden visar hover och valt läge, även över nålen och projektmenyn. */
 .navigation{
-  --nav-hover:light-dark(#e9e9ec,#2b2a28);
-  --nav-selected:light-dark(#dedee3,#383733);
+  --nav-hover:light-dark(#e9e9ec,#212121);
+  --nav-selected:light-dark(#dedee3,#2a2a2a);
 }
 .navigation :is(.nav-project,.nav-chat){border-radius:9px}
 .navigation :is(.nav-project,.nav-chat,.nav-friend,.nav-item,.nav-new-chat):hover,
@@ -540,7 +562,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .md-figure figcaption{font-size:13px;color:var(--shell-muted);text-align:center;font-style:italic}
 .md-inline-img{max-height:1.6em;vertical-align:middle}
 .open-as{position:relative;display:inline-flex}
-.open-as-button{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--shell-line);background:var(--shell-card);border-radius:8px;padding:5px 10px;font-size:12.5px;color:var(--shell-text)}
+.open-as-button{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;border:1px solid var(--shell-line);background:var(--shell-card);border-radius:8px;padding:5px 10px;font-size:12.5px;color:var(--shell-text)}
 .open-as-button:hover{background:var(--shell-hover)}
 .open-as.is-compact .open-as-button{border-color:transparent;background:none;padding:4px 8px;color:var(--shell-muted)}
 .open-as.is-compact .open-as-button:hover{background:var(--shell-hover);color:var(--shell-text)}
@@ -631,6 +653,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .dev-badge{display:inline-block;margin-left:7px;padding:1px 6px;border-radius:5px;font-size:10px;font-weight:650;letter-spacing:.3px;vertical-align:2px;background:light-dark(#fff1e0, #4a3418);color:light-dark(#9a5a12, #f3c182);border:1px solid light-dark(#f2d3a8, #6b4a22)}
 /* The app's own "Are you sure?" dialog (Confirm.jsx), above every other dialog. */
 .confirm-scrim{z-index:950}
+/* Orqestra open in another tab (App.jsx, one-tab.mjs): over everything in this tab, which no longer saves. */
+.tab-elsewhere-scrim{z-index:2147483600}
 .confirm-dialog{width:min(440px,94vw)}
 .confirm-dialog h2{font-size:19px;letter-spacing:-.3px;margin:2px 0 10px;line-height:1.35}
 .confirm-dialog .dialog-description{font-size:13px;line-height:1.6}
@@ -707,7 +731,7 @@ ul.reply-facts-plain{gap:4px}
 .orch-node.is-network .orch-node-logo{width:28px;height:28px;box-shadow:0 0 0 1px light-dark(#ececec,#333)}
 .orch-node.is-network .orch-node-name{font-size:10.5px;font-weight:500;color:var(--shell-muted)}
 .orch-node.is-network:hover,.orch-node.is-network.is-picked{opacity:.8;filter:none}
-.orch-lead-badge{position:absolute;top:2px;right:20px;font-size:9.5px;font-weight:600;letter-spacing:.02em;padding:1px 5px;border-radius:6px;background:#8b5cf6;color:#fff}
+.orch-lead-badge{position:absolute;top:2px;right:20px;font-size:9.5px;font-weight:600;letter-spacing:.02em;padding:1px 5px;border-radius:6px;background:var(--shell-accent);color:var(--shell-on-accent)}
 
 .orch-details{position:absolute;right:12px;bottom:12px;width:min(300px,calc(100% - 24px));max-height:calc(100% - 24px);overflow:auto;padding:12px 14px;border-radius:12px;background:light-dark(#fff,#242424);box-shadow:0 8px 24px rgba(0,0,0,.12),0 0 0 1px light-dark(#ececec,#333);font-size:12.5px}
 .orch-details-head{display:flex;align-items:center;gap:10px;margin-bottom:8px}
@@ -733,8 +757,11 @@ ul.reply-facts-plain{gap:4px}
 .chat-panel .messages>.message{margin-bottom:20px}
 .chat-panel .messages>.message-user{margin-bottom:28px;border-radius:15px;max-width:84%;font-size:15px;padding:10px 15px}
 .chat-panel .messages .message-live .md-body,.chat-panel .messages .message-live .md{font-size:15.5px;line-height:1.65}
-.chat-panel .messages .message-live>.message-actions{margin-top:5px;gap:4px;opacity:.68}
-.chat-panel .messages .message-live:hover>.message-actions,.chat-panel .messages .message-live:focus-within>.message-actions{opacity:1}
+/* The buttons under a reply rest faded and come up on hover. The name of who answered is text, so it stays at full
+   strength: faded, its grey fell to 2.8:1 on white (WCAG asks 4.5:1). */
+.chat-panel .messages .message-live>.message-actions{margin-top:5px;gap:4px}
+.chat-panel .messages .message-live>.message-actions>:not(.message-who){opacity:.68}
+.chat-panel .messages .message-live:hover>.message-actions>*,.chat-panel .messages .message-live:focus-within>.message-actions>*{opacity:1}
 .chat-panel .messages .message-actions .message-who{font-size:11px;font-weight:400;margin-left:2px}
 .chat-panel .messages .message-actions .who-logo,.chat-panel .messages .message-actions .who-multi{display:none}
 .chat-panel .messages .message-actions .action-button{width:26px;height:26px}
@@ -750,9 +777,9 @@ ul.reply-facts-plain{gap:4px}
 .navigation :is(.nav-project,.nav-chat):is(:hover,:focus-within)>:is(.nav-row-pin,.project-menu),
 .navigation .nav-project>.project-menu:has([aria-expanded="true"]){display:inline-flex}
 .navigation .nav-empty{margin:2px 12px 6px;font-size:12px;color:var(--shell-muted)}
-/* The message box grows with what is written or pasted, like Claude and ChatGPT: from two lines up to about 40% of the
+/* The message box grows with what is written or pasted, like Claude and ChatGPT: from one line up to about 40% of the
    window, then it scrolls inside. */
-.composer textarea{field-sizing:content;height:auto;min-height:52px;max-height:min(40vh,420px);overflow-y:auto;resize:none}
+.composer textarea{field-sizing:content;height:auto;min-height:36px;max-height:min(40vh,420px);overflow-y:auto;resize:none}
 
 /* Chat while it works, like Claude: a turning violet star with what it does now, quiet agent lines, and steps folded
    into one grey line each. */
@@ -760,7 +787,15 @@ ul.reply-facts-plain{gap:4px}
 .live-spinner{display:inline-block;width:14px;text-align:center;color:#7c6cf0;font-size:15px;line-height:1}
 .live-spinner::before{content:"✻";animation:live-spinner-glyph 1.2s steps(1) infinite}
 .live-status .live-status-logo,.live-status .live-status-mark{animation:none;filter:none}
-.live-status-activity{color:var(--shell-text)}
+/* What it does now, as orqestra.se shows it while it thinks: shimmering text and three pulsing dots. */
+.live-status-activity{background:linear-gradient(90deg,var(--shell-muted) 0%,var(--shell-text) 50%,var(--shell-muted) 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:live-shimmer 1.8s linear infinite}
+.live-dots{display:inline-flex;align-items:center;gap:4px;flex:none}
+.live-dots i{width:6px;height:6px;border-radius:50%;background:var(--shell-muted);animation:live-dot 1.2s ease-in-out infinite}
+.live-dots i:nth-child(2){animation-delay:.15s}
+.live-dots i:nth-child(3){animation-delay:.3s}
+@keyframes live-shimmer{to{background-position:-200% 0}}
+@keyframes live-dot{0%,80%,100%{opacity:.25;transform:scale(.8)}40%{opacity:1;transform:scale(1)}}
+@media (prefers-reduced-motion:reduce){.live-dots i,.live-status-activity{animation:none}.live-status-activity{background:none;color:var(--shell-muted)}}
 .live-status-name,.live-status-time{color:var(--shell-muted)}
 @keyframes live-spinner-glyph{0%{content:"·"}16%{content:"✢"}33%{content:"✳"}50%{content:"✶"}66%{content:"✻"}83%{content:"✽"}}
 .work-agent{display:flex;align-items:center;gap:7px;margin:12px 0 14px;font-size:13.5px;color:var(--shell-muted);line-height:1.4}
@@ -839,11 +874,12 @@ ul.reply-facts-plain{gap:4px}
 /* Sidebar: the collapsible Projects heading (toggle + New project) and the "Usage left" button above the profile. */
 .nav-projects-heading .nav-section-toggle{width:auto;flex:1;min-width:0;min-height:26px;border-radius:6px}
 .nav-projects-heading .nav-section-toggle:hover{filter:none}
-.nav-projects-heading .icon-button{color:var(--shell-muted)}
+/* At least 24 px each, side by side (WCAG 2.5.8): the row is 26 px tall already. */
+.nav-projects-heading .icon-button{width:26px;height:26px;color:var(--shell-muted)}
 .nav-bottom{display:flex;align-items:center;gap:2px;position:relative}
 .nav-bottom .profile{flex:1;min-width:0;margin-top:0}
 .nav-bottom .usage-button-wrap{position:static;flex:none}
-.usage-popup-link{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;border:0;background:none;padding:0;color:var(--orq-accent);font-size:12.5px;font-weight:500}
+.usage-popup-link{align-self:flex-start;display:inline-flex;align-items:center;gap:4px;border:0;background:none;padding:0;color:var(--orq-accent-text);font-size:12.5px;font-weight:500}
 .usage-popup-link:hover{text-decoration:underline}
 .usage-button-wrap{position:relative}
 .usage-button{position:relative;width:32px;height:32px;border-radius:8px;color:var(--shell-muted)}
@@ -906,7 +942,7 @@ ul.reply-facts-plain{gap:4px}
 .settings-row.permission-project{padding-left:14px}
 
 /* Who answers: Auto's mark is Orqestra's violet spark, like the star that turns while it thinks. */
-.picker-menu .picker-auto{color:var(--orq-accent)}
+.picker-menu .picker-auto{color:var(--orq-accent-text)}
 
 /* An action in Ctrl+K shows its own shortcut where a result shows the Enter mark. */
 .workspace-search-keys{align-self:center;flex-shrink:0;font:inherit;font-size:11.5px;line-height:1;color:var(--shell-muted);border:1px solid var(--shell-line);border-radius:6px;padding:4px 6px;background:var(--shell-card)}
@@ -920,13 +956,46 @@ ul.reply-facts-plain{gap:4px}
    the chat comes first, and a button in the title bar switches between the chat and the tree in place of the side rails. */
 .title-pane-toggle{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 13px;border:1px solid var(--shell-line);border-radius:999px;background:var(--shell-card);color:var(--shell-text);font-size:13.5px;font-weight:550}
 .title-pane-toggle:hover{background:var(--shell-hover)}
-.title-pane-toggle:focus-visible{outline:2px solid var(--shell-accent);outline-offset:2px}
+.title-pane-toggle:focus-visible{outline:2px solid var(--shell-accent-text);outline-offset:2px}
 @media (max-width:640px){
   .application>.navigation{position:fixed;top:0;bottom:0;left:0;z-index:80;width:min(300px,86vw);min-width:0;box-shadow:0 24px 60px rgba(0,0,0,.28)}
   .nav-scrim{position:fixed;inset:0;z-index:79;background:rgba(0,0,0,.38)}
   .application.nav-open>.titlebar{height:54px;min-height:54px}
-  .pane-reveal{display:none}
+  .pane-reveal,.pane-expand{display:none}
+  .project-header{padding:8px 16px}
+  .project-header>div:first-child{min-width:0}
+  .project-header h1{display:block;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .content-panels{padding:0 0 6px}
   .messages{padding:18px 16px 10px}
   .composer-wrap{padding:8px 12px 10px}
 }
+/* A short screen, like a phone on its side (about 390 px high). The app's 500 px floor (app.css) made it taller than the
+   screen and cut off the box to write in and its Send button. Here the app takes the screen's height, and a blank chat's
+   greeting is smaller so it fits above the box; what still does not fit can be scrolled to instead of being cut off. */
+@media (max-height:500px){
+  .application{min-height:0}
+  .chat-panel.is-empty>.chat-scroll{justify-content:safe center}
+  .chat-panel.is-empty>.composer-wrap{padding-bottom:10px}
+  .welcome-hello{padding-bottom:10px}
+  .welcome-hello h2,.view-split .welcome-hello h2{font-size:26px}
+}
+/* A touch screen without a mouse (a phone or a tablet): keyboard hints such as Ctrl+U, "↑ ↓ Choose" and ↵ cannot be used
+   there, so they are not shown. */
+@media (hover:none) and (pointer:coarse){.attach-menu kbd,.workspace-search-keys,.workspace-search-enter,.workspace-search-footer{display:none}}
+/* A touch screen: the buttons a thumb uses most are at least 40 px (Apple asks for 44, Google for 48), not 26 to 33: the
+   button that opens the sidebar, Add and Send under the box to write in, the account forms' buttons, and in the sidebar
+   Search, Hide sidebar, Usage left and the Projects heading's buttons (36 px, so its row stays low), and Export chat in a
+   phone's title row. Icons keep their size. */
+@media (hover:none) and (pointer:coarse){
+  .brand>.icon-button{width:40px;height:40px}
+  .composer-footer .attach-button,.composer-actions .send-button,.composer-actions .voice-button{width:40px;height:40px;border-radius:50%}
+  .account-card .account-actions .button{min-height:44px}
+  .nav-brand .icon-button,.usage-button{width:40px;height:40px}
+  .nav-projects-heading .icon-button{width:36px;height:36px}
+  .project-actions .chat-export{width:40px;height:40px}
+}
+/* A phone: the account forms' buttons stack at full width, the first one (Sign in, Register) on top. */
+@media (max-width:480px){.account-card .account-actions{display:flex;flex-direction:column;align-items:stretch;width:100%;margin-left:0}.account-card .account-actions .button{font-size:15px}}
+
+/* The conversation takes focus from Tab so the arrow keys can scroll it; a ring only from the keyboard, inside its edge. */
+.chat-scroll:focus-visible{outline:2px solid light-dark(#7c3aed99,#a78bfa99);outline-offset:-2px}

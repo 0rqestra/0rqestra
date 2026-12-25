@@ -4,19 +4,19 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { adoptDraft, takeDraft } from "../../desktop/src/ui/start-draft.mjs";
-import { DRAFT_MARK as SITE_MARK, packDraft, startPage } from "../site/start.mjs";
+import { DRAFT_MARK as SITE_MARK, TOUCH_ONLY, packDraft, startPage } from "../site/start.mjs";
 import { DRAFT_MARK as APP_MARK } from "../../desktop/src/ui/start-draft.mjs";
 
 const memory = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; };
 
-function fakePage() {
+function fakePage({ touch = false } = {}) {
   const on = {};
   const box = { value: "", focus() {}, addEventListener: (t, f) => { on[`box:${t}`] = f; } };
   const form = { getAttribute: () => "/app/", querySelector: () => box, addEventListener: (t, f) => { on[`form:${t}`] = f; } };
   const example = { textContent: " Build a website for my padel club ", addEventListener: (t, f) => { on[`ex:${t}`] = f; } };
   const doc = { querySelector: () => form, querySelectorAll: () => [example] };
   const went = [];
-  const win = { name: "", location: { assign: (u) => went.push(u) } };
+  const win = { name: "", location: { assign: (u) => went.push(u) }, matchMedia: (q) => ({ matches: touch && q === TOUCH_ONLY }) };
   startPage(doc, win);
   return { on, box, win, went };
 }
@@ -42,6 +42,26 @@ describe("the start page", () => {
     expect(prevented).toBe(true);
     expect(p.went).toEqual(["/app/", "/app/"]);
     p.on["box:keydown"]({ key: "Enter", shiftKey: true, preventDefault: () => { throw new Error("Shift+Enter is a new line"); } });
+  });
+
+  it("starts a new line with a phone's return key, as the app does, and sends with Ctrl or Cmd+Enter", () => {
+    // The same query as the app's message box (apps/desktop/src/ui/shortcuts.mjs: TOUCH_ONLY).
+    expect(TOUCH_ONLY).toBe("(hover: none) and (pointer: coarse)");
+    const p = fakePage({ touch: true });
+    p.box.value = "Build a website";
+    p.on["box:keydown"]({ key: "Enter", shiftKey: false, isComposing: false, preventDefault: () => { throw new Error("Return is a new line on a phone"); } });
+    expect(p.went).toEqual([]);
+    let prevented = false;
+    p.on["box:keydown"]({ key: "Enter", shiftKey: false, metaKey: true, isComposing: false, preventDefault: () => { prevented = true; } });
+    expect(prevented).toBe(true);
+    expect(p.went).toEqual(["/app/"]);
+  });
+
+  it("never sends while an input method is still finishing a word", () => {
+    const p = fakePage();
+    p.box.value = "こんにちは";
+    p.on["box:keydown"]({ key: "Enter", shiftKey: false, isComposing: true, preventDefault: () => { throw new Error("composing"); } });
+    expect(p.went).toEqual([]);
   });
 
   it("has no field that a form without scripts would put in the address", () => {

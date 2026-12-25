@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { accessText, connectorCatalog, folderTest, providerOf, searchConnectors, searchSkills, skillRows } from './capabilities-ui.mjs';
 
@@ -59,5 +60,21 @@ describe('connectors for an agent', () => {
     expect(folderTest({ ...access, agents }, 'builder-1')).toEqual({ ok: true, text: '1 of 1 folder reachable. Allowed: Read files.' });
     expect(folderTest({ folders: [{ path: 'C:/x', available: false }], agents }, 'builder-1')).toEqual({ ok: false, text: 'Cannot reach C:/x.' });
     expect(folderTest(access, 'builder-1').ok).toBe(false);
+  });
+});
+
+describe('Add skill in the web app', () => {
+  // The web app's file dialogs always answer cancelled, so its own dialog would do nothing there.
+  const picker = readFileSync(new URL('./Capabilities.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  it('opens the browser\'s file chooser for a SKILL.md and reads it as a dropped file is read', () => {
+    expect(picker).toContain("onClick={() => (web ? skillFile.current?.click() : run(async () => stage(await api.chooseSkill('file'))))}>Choose SKILL.md</button>");
+    expect(picker).toContain('{web && <input ref={skillFile} type="file" accept=".md,text/markdown" hidden onChange={(e) => { const file = e.target.files?.[0]; e.target.value = \'\'; readFile(file); }}/>}');
+    expect(picker).toContain('void run(async () => stage(await api.previewText(file.name, await file.text())));');
+    expect(picker).toContain("readFile([...(e.dataTransfer?.files || [])][0]);");
+  });
+  it('offers no skill folder and does not say "on this computer" there', () => {
+    expect(picker).toContain("{!web && <button type=\"button\" className=\"cap-secondary\" disabled={busy} onClick={() => run(async () => stage(await api.chooseSkill('folder')))}>Choose skill folder</button>}");
+    expect(picker).toContain("web ? 'No skills are imported yet.' : 'No skills are imported on this computer yet.'");
+    expect(picker).toContain("meta: web ? 'Imported earlier' : 'Imported on this computer'");
   });
 });

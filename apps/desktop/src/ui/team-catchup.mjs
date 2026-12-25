@@ -69,11 +69,11 @@ export function statusSource(result, cached) {
 export function statusSummary(name, data, presence, now = Date.now()) {
   const online = presence === 'online' ? 'online' : presence === 'offline' || presence === 'away' ? 'offline' : null;
   const head = online ? `${name} is ${online} right now.` : '';
-  if (data.source === 'none') return `${head} ${name}'s current status is unavailable: the Teams server cannot be reached and nothing is known from earlier.`.trim();
+  if (data.source === 'none') return `${head} ${name}'s current status is unavailable: the server cannot be reached and nothing is known from earlier.`.trim();
   const active = data.items.filter((i) => ACTIVE.includes(i.status));
   const recent = data.items.filter((i) => !ACTIVE.includes(i.status)).slice(0, 2);
   const lines = [];
-  if (data.source === 'cache') lines.push(`The Teams server cannot be reached. This is the last known update (${age(data.at, now)}).`);
+  if (data.source === 'cache') lines.push(`The server cannot be reached. This is the last known update (${age(data.at, now)}).`);
   if (head) lines.push(head);
   if (!active.length) lines.push(data.source === 'live' ? `${name} has no active work in this project.` : `${name} had no active work at that time.`);
   for (const i of active) {
@@ -106,7 +106,7 @@ export function statusPrompt(name, data, presence, now = Date.now()) {
     'question, and do not include <orqestra-plan> or <orqestra-question> blocks.',
     '',
     `Teammate: ${name}. Presence: ${presence || 'unknown'} (presence is separate from work: an offline teammate can still have active work).`,
-    data.source === 'cache' ? `The Teams server cannot be reached; these records are the last known update, from ${age(data.at, now)}.` : 'These records were just read from the Teams server.',
+    data.source === 'cache' ? `The server cannot be reached; these records are the last known update, from ${age(data.at, now)}.` : 'These records were just read from the server.',
     '<teammate-records>',
     JSON.stringify(facts, null, 2),
     '</teammate-records>',

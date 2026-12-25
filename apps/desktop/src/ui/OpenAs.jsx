@@ -1,6 +1,8 @@
 // "Open in": a report (or a long reply) in Word, as a PDF, in Google Docs, or a saved copy. The main process
-// makes the file (main/docs/docs-ipc.ts) without the writers' notes, with the pictures.
+// makes the file (main/docs/docs-ipc.ts) without the writers' notes, with the pictures. The web app cannot open a file
+// on the computer or print one to PDF, so there Word and Markdown download, and Google Docs works as in the app.
 import React, { useEffect, useRef, useState } from 'react';
+import { downloadFile } from './chat-io.mjs';
 
 const message = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const CHOICES = [
@@ -9,6 +11,14 @@ const CHOICES = [
   { format: 'google', label: 'Google Docs', hint: 'paste' },
   { format: 'save', label: 'Save a copy…', hint: '' },
 ];
+const WEB_CHOICES = [
+  { format: 'word', label: 'Word', hint: 'download', download: true },
+  { format: 'google', label: 'Google Docs', hint: 'paste' },
+  { format: 'markdown', label: 'Markdown', hint: 'download', download: true },
+];
+const TYPES = { word: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', markdown: 'text/markdown;charset=utf-8' };
+
+export const openChoices = (web) => (web ? WEB_CHOICES : CHOICES);
 
 export function OpenAs({ source, notify, compact = false }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.docs : null;
@@ -24,10 +34,17 @@ export function OpenAs({ source, notify, compact = false }) {
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', key); };
   }, [open]);
   if (!api) return null;
+  const web = typeof window !== 'undefined' && Boolean(window.__ORQESTRA_WEB__) && typeof api.file === 'function';
   const run = async (format) => {
     setOpen(false);
     setBusy(format);
     try {
+      if (web && TYPES[format]) {
+        const f = await api.file(source, format);
+        downloadFile(document, URL, f.name, f.data, TYPES[format]);
+        notify?.(`Downloaded ${f.name}.`);
+        return;
+      }
       const r = await api.open(source, format);
       if (r?.kind === 'clipboard') notify?.('A new Google Doc opened. Paste the report with Ctrl+V.');
       else if (r?.kind === 'shown') notify?.('The file is ready. It is shown in its folder.');
@@ -44,7 +61,7 @@ export function OpenAs({ source, notify, compact = false }) {
         {busy ? 'Opening…' : 'Open in'}<span aria-hidden="true" className="open-as-chevron">⌄</span>
       </button>
       {open && <span className="open-as-menu" role="menu">
-        {CHOICES.map((c) => <button key={c.format} type="button" role="menuitem" onClick={() => void run(c.format)}><span>{c.label}</span>{c.hint && <small>{c.hint}</small>}</button>)}
+        {openChoices(web).map((c) => <button key={c.format} type="button" role="menuitem" onClick={() => void run(c.format)}><span>{c.label}</span>{c.hint && <small>{c.hint}</small>}</button>)}
       </span>}
     </span>
   );

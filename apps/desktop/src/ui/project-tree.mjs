@@ -384,6 +384,20 @@ const SLOT = 196;
 
 // In a narrow panel the families are compact (logo and name), so the whole tree stays readable.
 export const COMPACT = { COL: 132, famW: 120 };
+// A panel narrower than `below` (a phone): the families stand in pairs on both sides of a trunk from Orqestra (COL
+// apart, rows STEP apart from ROW1), and work hangs in the same two columns below them, LANE under the last family row.
+// The tree is then as wide as the panel at almost full size and grows downwards. GAP: how far from a row a line turns,
+// so in the space between two rows a line leaving the upper family turns near it and a rail to the lower one near that.
+export const NARROW_TREE = { below: 560, COL: 196, ROW1: 252, STEP: 76, LANE: 124, GAP: 10 };
+// The families of a narrow tree in reading order, two a row; a last family on its own row stands under the trunk.
+export function narrowFamilies(ids) {
+  const { mid } = WORLD;
+  const { COL, ROW1, STEP } = NARROW_TREE;
+  return Object.fromEntries(ids.map((id, i) => {
+    const alone = i === ids.length - 1 && i % 2 === 0;
+    return [id, { x: alone ? mid : mid + (i % 2 ? 1 : -1) * (COL / 2), y: ROW1 + Math.floor(i / 2) * STEP, row: Math.floor(i / 2) }];
+  }));
+}
 // With a thirteenth family (Open models), the first row holds seven and moves half a column left, so the second row
 // still sits in its gaps.
 export function familyPositions(COL = WORLD.COL, ids = FAMILIES.filter((f) => !f.optional).map((f) => f.id), firstRow = null) {
@@ -472,16 +486,18 @@ const half = (kind) => BOX[kind].h / 2;
 // (dashed for families that are not connected), branches to work (violet; gold for a review), sub-agents under their
 // parent, products under their maker (gold), built on (gold), reviewed by (gold, dashed), and quiet dotted lines to
 // history and to products whose maker has folded away.
-export function treeLayout(tree, { compact = false } = {}) {
+export function treeLayout(tree, { compact = false, narrow = false } = {}) {
   const { mid, PEOPLE, ORQ, RAIL, ROW2, LANE, STEP } = WORLD;
-  const fam = familyPositions(compact ? COMPACT.COL : WORLD.COL, tree.families.map((f) => f.id), tree.firstRow);
+  if (narrow) compact = false;
+  const fam = narrow ? narrowFamilies(tree.families.map((f) => f.id)) : familyPositions(compact ? COMPACT.COL : WORLD.COL, tree.families.map((f) => f.id), tree.firstRow);
   const box = compact ? { ...BOX, fam: { ...BOX.fam, w: COMPACT.famW } } : BOX;
   // Work spreads over the full width of all the app's families (twelve, or the customer app's ten), however few are
   // shown, so boxes never squeeze together.
   const famXs = [...Object.values(fam), ...Object.values(familyPositions(compact ? COMPACT.COL : WORLD.COL, tree.allFamilies, tree.firstRow))].map((p) => p.x);
   // Work and products stay within the families' outer edges.
   const inset = BOX.agent.w / 2 - box.fam.w / 2;
-  const lo = Math.min(...famXs) + inset, hi = Math.max(...famXs) - inset;
+  // A narrow tree: work in two columns, one under each column of families.
+  const lo = narrow ? mid - NARROW_TREE.COL / 2 : Math.min(...famXs) + inset, hi = narrow ? mid + NARROW_TREE.COL / 2 : Math.max(...famXs) - inset;
   const pos = {};
   const kinds = {};
   // Boxes below the first row of a stacked column: their line runs down the gap beside the column and turns in above
@@ -494,13 +510,24 @@ export function treeLayout(tree, { compact = false } = {}) {
   put('orq', 'orq', mid, ORQ);
   for (const f of tree.families) put(`fam:${f.id}`, 'fam', fam[f.id].x, fam[f.id].y);
   const famBottom = Math.max(...Object.values(fam).map((p) => p.y));
+  // How a line leaves a family of a narrow tree, down to `y` under the last family row: straight down when no family
+  // stands below it, else through the gap under it (`gap`) and down the outer side of its column (`x`), so it never
+  // runs behind another family.
+  const slim = narrow ? { exits: {} } : null;
+  if (slim) {
+    const out = famBottom + BOX.fam.h / 2 + NARROW_TREE.GAP;
+    for (const [id, p] of Object.entries(fam)) {
+      const under = Object.values(fam).some((q) => q.y > p.y && Math.abs(q.x - p.x) < BOX.fam.w / 2 + 4);
+      slim.exits[`fam:${id}`] = under ? { y: out, gap: p.y + BOX.fam.h / 2 + NARROW_TREE.GAP, x: p.x + (p.x < mid ? -1 : 1) * (BOX.fam.w / 2 + 11) } : { y: out };
+    }
+  }
 
   // Work in levels: level 0 hangs from its family, level n from its parent at level n-1.
   const byId = Object.fromEntries((tree.work || []).map((w) => [w.id, w]));
   const depth = (w, seen = new Set()) => (w.parent && byId[w.parent] && !seen.has(w.id) ? 1 + depth(byId[w.parent], seen.add(w.id)) : 0);
   const levels = [];
   for (const w of tree.work || []) (levels[depth(w)] ||= []).push(w);
-  const lane0 = Math.max(LANE, famBottom + 136);
+  const lane0 = narrow ? famBottom + NARROW_TREE.LANE : Math.max(LANE, famBottom + 136);
   let y = lane0;
   levels.forEach((list, level) => {
     const groups = new Map();
@@ -544,7 +571,7 @@ export function treeLayout(tree, { compact = false } = {}) {
   // Lines.
   const edges = [];
   const link = (from, to, kind, extra = {}) => {
-    const d = pathBetween(from, to, pos, kinds, fam, ROW2, RAIL, via[to]);
+    const d = pathBetween(from, to, pos, kinds, fam, ROW2, RAIL, via[to], slim);
     if (d) edges.push({ id: `${from}>${to}`, from, to, kind, d, ...extra });
   };
   for (const p of people) link(p.id, 'orq', 'quiet');
@@ -568,17 +595,30 @@ export function treeLayout(tree, { compact = false } = {}) {
 
   // The bounds of everything shown, for Fit.
   const xs = Object.entries(pos).flatMap(([id, p]) => [p.x - box[kinds[id]].w / 2, p.x + box[kinds[id]].w / 2]);
+  // A narrow tree is always as wide as its two columns of work, so the camera need not change when work comes and goes.
+  if (narrow) xs.push(mid - NARROW_TREE.COL / 2 - BOX.agent.w / 2, mid + NARROW_TREE.COL / 2 + BOX.agent.w / 2);
   const ys = Object.entries(pos).flatMap(([id, p]) => [p.y - half(kinds[id]), p.y + half(kinds[id])]);
   const bounds = { x: Math.min(...xs) - 24, y: Math.min(...ys) - 24, w: Math.max(...xs) - Math.min(...xs) + 48, h: Math.max(...ys) - Math.min(...ys) + 48 };
-  return { pos, kinds, edges, bounds, compact, fam, via };
+  return { pos, kinds, edges, bounds, compact, narrow, fam, via, slim };
 }
 
 // The same layout with its boxes at other positions (part-way through a move): every line is drawn again from those
 // positions, so lines, lights and boxes always meet, also while the tree rearranges itself.
+// Two fingers on the tree: the camera that zooms by how far apart the fingers have moved since `start` ({ cam, a, b }
+// when the second finger came down), around the point between them, which stays under the fingers as they move, as
+// a map or a photo does. a, b: where the fingers are now, in the panel's coordinates.
+export function pinchCamera(start, a, b, min = 0.25, max = 2.2) {
+  const gap = (p, q) => Math.hypot(p.x - q.x, p.y - q.y) || 1;
+  const z = Math.min(max, Math.max(min, start.cam.z * (gap(a, b) / gap(start.a, start.b))));
+  const mx = (start.a.x + start.b.x) / 2, my = (start.a.y + start.b.y) / 2;
+  const wx = (mx - start.cam.x) / start.cam.z, wy = (my - start.cam.y) / start.cam.z;
+  return { z, x: (a.x + b.x) / 2 - wx * z, y: (a.y + b.y) / 2 - wy * z };
+}
+
 export function relayout(layout, pos) {
   if (pos === layout.pos) return layout;
   const { ROW2, RAIL } = WORLD;
-  return { ...layout, pos, edges: layout.edges.map((e) => ({ ...e, d: pathBetween(e.from, e.to, pos, layout.kinds, layout.fam, ROW2, RAIL, layout.via?.[e.to]) ?? e.d })) };
+  return { ...layout, pos, edges: layout.edges.map((e) => ({ ...e, d: pathBetween(e.from, e.to, pos, layout.kinds, layout.fam, ROW2, RAIL, layout.via?.[e.to], layout.slim) ?? e.d })) };
 }
 
 // Positions part-way (t from 0 to 1, eased) from where the boxes were to where they go. A new box is at its place
@@ -597,8 +637,10 @@ export function between(from, to, t) {
 }
 
 // One line's path. Orqestra to a family: an orthogonal rail with rounded corners. A family in the first row drops
-// through the gap in the second row before it bends. Everything else: a soft curve down.
-function pathBetween(a, b, pos, kinds, fam, row2, rail, via = null) {
+// through the gap in the second row before it bends. Everything else: a soft curve down. A narrow tree (slim): the
+// rail runs down the trunk and out through the gap above the family's row, and a line from a family first leaves the
+// families by its exit (treeLayout).
+function pathBetween(a, b, pos, kinds, fam, row2, rail, via = null, slim = null) {
   const pa = pos[a], pb = pos[b];
   if (!pa || !pb) return null;
   const r = 10;
@@ -608,25 +650,34 @@ function pathBetween(a, b, pos, kinds, fam, row2, rail, via = null) {
     const y1 = pa.y + half('orq'), top = pb.y - half('fam');
     if (Math.abs(pb.x - pa.x) < 1) return `M ${f(pa.x)} ${f(y1)} V ${f(top)}`;
     const s = Math.sign(pb.x - pa.x);
-    return `M ${f(pa.x)} ${f(y1)} V ${rail - r} Q ${f(pa.x)} ${rail} ${f(pa.x + s * r)} ${rail} H ${f(pb.x - s * r)} Q ${f(pb.x)} ${rail} ${f(pb.x)} ${rail + r} V ${f(top)}`;
+    const ry = slim ? top - NARROW_TREE.GAP : rail, rr = slim ? 8 : r;
+    return `M ${f(pa.x)} ${f(y1)} V ${f(ry - rr)} Q ${f(pa.x)} ${f(ry)} ${f(pa.x + s * rr)} ${f(ry)} H ${f(pb.x - s * rr)} Q ${f(pb.x)} ${f(ry)} ${f(pb.x)} ${f(ry + rr)} V ${f(top)}`;
   }
   const y1 = pa.y + half(ka), y2 = pb.y - half(kb);
+  const exit = ka === 'fam' ? slim?.exits?.[a] : null;
   const famRow = ka === 'fam' ? fam[a.slice(4)]?.row : null;
-  const y0 = famRow != null && famRow % 2 === 0 && pb.y > row2 ? row2 + 30 : y1;
+  const y0 = exit ? exit.y : famRow != null && famRow % 2 === 0 && pb.y > row2 ? row2 + 30 : y1;
+  // Out through the gap under the family and down the outer side of its column; the line goes on from there (sx).
+  let out = '', sx = pa.x;
+  if (exit?.gap != null) {
+    const s = Math.sign(exit.x - pa.x), q = 8;
+    out = `V ${f(exit.gap - q)} Q ${f(pa.x)} ${f(exit.gap)} ${f(pa.x + s * q)} ${f(exit.gap)} H ${f(exit.x - s * q)} Q ${f(exit.x)} ${f(exit.gap)} ${f(exit.x)} ${f(exit.gap + q)} `;
+    sx = exit.x;
+  }
   if (via) {
     // Down to the gap beside the target's column (on the side of the line's source), down that gap, then in above
     // the target through the space between the rows.
-    const side = pa.x < pb.x - 0.5 ? -1 : 1;
+    const side = sx < pb.x - 0.5 ? -1 : 1;
     const gx = pb.x + side * via.gutter;
     const laneY = pb.y - via.up - half(kb) - 18;
     const hook = y2 - 16;
     const mm = (y0 + laneY) / 2;
     const r = 8;
     const in1 = -side;
-    return `M ${f(pa.x)} ${f(y1)} V ${f(y0)} C ${f(pa.x)} ${f(mm)}, ${f(gx)} ${f(mm)}, ${f(gx)} ${f(laneY)} V ${f(hook - r)} Q ${f(gx)} ${f(hook)} ${f(gx + in1 * r)} ${f(hook)} H ${f(pb.x - in1 * r)} Q ${f(pb.x)} ${f(hook)} ${f(pb.x)} ${f(hook + r)} V ${f(y2)}`;
+    return `M ${f(pa.x)} ${f(y1)} ${out}V ${f(y0)} C ${f(sx)} ${f(mm)}, ${f(gx)} ${f(mm)}, ${f(gx)} ${f(laneY)} V ${f(hook - r)} Q ${f(gx)} ${f(hook)} ${f(gx + in1 * r)} ${f(hook)} H ${f(pb.x - in1 * r)} Q ${f(pb.x)} ${f(hook)} ${f(pb.x)} ${f(hook + r)} V ${f(y2)}`;
   }
   const m = (y0 + y2) / 2;
-  return `M ${f(pa.x)} ${f(y1)} V ${f(y0)} C ${f(pa.x)} ${f(m)}, ${f(pb.x)} ${f(m)}, ${f(pb.x)} ${f(y2)}`;
+  return `M ${f(pa.x)} ${f(y1)} ${out}V ${f(y0)} C ${f(sx)} ${f(m)}, ${f(pb.x)} ${f(m)}, ${f(pb.x)} ${f(y2)}`;
 }
 
 // ---- lights --------------------------------------------------------------------------------------------------------

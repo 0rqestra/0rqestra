@@ -235,7 +235,7 @@ class Lease implements WriteGuard {
     try {
       r = (await this.c.rpc("expand_reservation", { p_reservation_id: this.reservationId, p_lease_token: this.token, p_paths: outside })) as typeof r;
     } catch {
-      throw new WriteRefused(`Could not reserve ${outside.join(", ")}: the Teams server cannot be reached, so nothing outside the reservation is written.`);
+      throw new WriteRefused(`Could not reserve ${outside.join(", ")}: the server cannot be reached, so nothing outside the reservation is written.`);
     }
     if (r.status === "expanded") {
       this.paths = (r as Granted).paths ?? [...this.paths, ...outside];

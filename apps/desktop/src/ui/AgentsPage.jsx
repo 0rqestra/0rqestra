@@ -10,7 +10,7 @@ import { SkillPicker } from './Capabilities.jsx';
 import { useHelpToggle } from './HelpToggle.jsx';
 import { agentFieldsToSave, agentTarget, runProblem } from './live-chat.mjs';
 import { agentWarning } from './chat-agents.mjs';
-import { AGENT_ROLES, MAX_INSTRUCTIONS, agentEdited, defaultRun, placements, profileSkillRows, roleChangeImpact, runsOnText, searchProfiles } from './agents-ui.mjs';
+import { AGENT_ROLES, MAX_INSTRUCTIONS, agentEdited, defaultRun, placements, profileSkillRows, roleChangeImpact, routeAfter, runsOnText, searchProfiles } from './agents-ui.mjs';
 
 const errorText = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const ROLE_HINT = {
@@ -185,7 +185,7 @@ export function AgentsPage({ profiles, projects, statuses, modelsOff = null, Ico
           {shown.map((p) => { const n = usedCount(p.id); const status = statuses?.find(s => s.provider === p.agent?.tool); return <li key={p.id}>
             <button type="button" className={`agents-item ${current?.id === p.id ? 'is-active' : ''}`} aria-current={current?.id === p.id ? 'true' : undefined} onClick={() => open(p.id)}>
               <span className="agents-avatar" aria-hidden="true">{(p.name || '?').trim()[0]?.toUpperCase()}</span>
-              <span className="agents-item-main"><strong>{p.name}</strong><small>{p.role} · {runsOnText(p)}{status && " · " + routeLabel(status,p.agent.model)}</small>{agentWarning(p, statuses, modelsOff) && <small className="agent-model-off">{agentWarning(p, statuses, modelsOff)}</small>}</span>
+              <span className="agents-item-main"><strong>{p.name}</strong><small>{p.role} · {runsOnText(p)}{status && routeAfter(p.provider, routeLabel(status,p.agent.model))}</small>{agentWarning(p, statuses, modelsOff) && <small className="agent-model-off">{agentWarning(p, statuses, modelsOff)}</small>}</span>
               <span className="agents-item-used">{n ? `${n} ${n === 1 ? 'project' : 'projects'}` : 'Not used'}</span>
             </button>
           </li>; })}

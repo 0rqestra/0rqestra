@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { CUSTOMER_FAMILIES, familiesFor, familyFor, FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, sameData, sameForTree, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, modelList, peopleFor, projectTree, thumbSource, spread, treeLayout, treeLights, relayout, between, WRAP, heldThinking, THINK_HOLD_MS, LIVE_PLAN_TITLE } from './project-tree.mjs';
+import { CUSTOMER_FAMILIES, familiesFor, familyFor, FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, sameData, sameForTree, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, modelList, peopleFor, projectTree, thumbSource, spread, treeLayout, treeLights, relayout, between, WRAP, heldThinking, THINK_HOLD_MS, LIVE_PLAN_TITLE, NARROW_TREE, narrowFamilies, pinchCamera } from './project-tree.mjs';
 
 const tools = [{ provider: 'conn_orqestraai', name: 'Orqestra AI', models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-haiku-5-5' }, { id: 'gpt-6.2-sol' }] }];
 const catalog = [
@@ -208,7 +208,7 @@ describe('work boxes come only from real work', () => {
   it('draws the held thinking, and places the boxes from the tree as built', () => {
     const src = readFileSync(new URL('./ProjectTree.jsx', import.meta.url), 'utf8');
     expect(src).toContain('const tree = useHeldThinking(built);');
-    expect(src).toContain('const target = useMemo(() => treeLayout(built, { compact }), [built, compact]);');
+    expect(src).toContain('const target = useMemo(() => treeLayout(built, { compact, narrow }), [built, compact, narrow]);');
     expect(src).toContain('const { orq, held: next } = heldThinking(tree.orq, held.current);');
   });
 
@@ -720,3 +720,159 @@ describe('the tree is worked out again only when what it shows changes', () => {
   });
 });
 
+describe('a narrow tree (a phone)', () => {
+  const { mid } = WORLD;
+  const half = NARROW_TREE.COL / 2;
+  // Points along a path: its corners, and curves sampled.
+  const points = (d) => {
+    const out = [];
+    let x = 0, y = 0;
+    for (const [, cmd, args] of d.matchAll(/([MVHQC])([^MVHQC]*)/g)) {
+      const n = (args.match(/-?\d+(\.\d+)?/g) || []).map(Number);
+      if (cmd === 'M') [x, y] = n;
+      else if (cmd === 'V') y = n[0];
+      else if (cmd === 'H') x = n[0];
+      else {
+        const p = [[x, y]];
+        for (let i = 0; i < n.length; i += 2) p.push([n[i], n[i + 1]]);
+        for (let t = 0.05; t <= 1.001; t += 0.05) {
+          let q = p;
+          while (q.length > 1) q = q.slice(1).map((b, i) => [q[i][0] + (b[0] - q[i][0]) * t, q[i][1] + (b[1] - q[i][1]) * t]);
+          out.push({ x: q[0][0], y: q[0][1] });
+        }
+        [x, y] = p.at(-1);
+      }
+      out.push({ x, y });
+    }
+    // The straight stretches between the corners too.
+    return out.flatMap((p, i) => (i ? Array.from({ length: 8 }, (_, k) => ({ x: out[i - 1].x + (p.x - out[i - 1].x) * (k + 1) / 8, y: out[i - 1].y + (p.y - out[i - 1].y) * (k + 1) / 8 })) : [p]));
+  };
+  const rects = (layout) => Object.entries(layout.pos).map(([id, p]) => ({ id, ...BOX[layout.kinds[id]], x: p.x, y: p.y }));
+  // Every line starts and ends on the borders of its two boxes, and (clear) passes behind no other box.
+  const meets = (layout, behind = false) => {
+    const boxes = rects(layout);
+    for (const e of layout.edges) {
+      const ps = points(e.d);
+      const a = layout.pos[e.from], b = layout.pos[e.to];
+      expect(ps[0].x).toBeCloseTo(a.x, 0);
+      expect(ps[0].y).toBeCloseTo(a.y + BOX[layout.kinds[e.from]].h / 2, 0);
+      expect(ps.at(-1).x).toBeCloseTo(b.x, 0);
+      expect(ps.at(-1).y).toBeCloseTo(b.y - BOX[layout.kinds[e.to]].h / 2, 0);
+      if (!behind) continue;
+      for (const r of boxes) {
+        if (r.id === e.from || r.id === e.to) continue;
+        const at = ps.find((p) => Math.abs(p.x - r.x) < r.w / 2 - 1 && Math.abs(p.y - r.y) < r.h / 2 - 1);
+        expect(at, `${e.id} runs behind ${r.id}`).toBeUndefined();
+      }
+    }
+  };
+  const clear = (layout) => meets(layout, true);
+  const working = (models) => {
+    const tasks = models.map((m, i) => ({ id: `t${i}`, title: `T${i}`, status: 'working' }));
+    return projectTree({ tools, catalog, customer: true, messages: [runMessage('running', models.map((m, i) => out(`t${i}`, 'work', m, { startedAt: i + 1 })), tasks)] });
+  };
+
+  it('stands the families in pairs on both sides of a trunk from Orqestra, and a last one alone under it', () => {
+    expect(narrowFamilies(['a', 'b', 'c'])).toEqual({ a: { x: mid - half, y: 252, row: 0 }, b: { x: mid + half, y: 252, row: 0 }, c: { x: mid, y: 252 + NARROW_TREE.STEP, row: 1 } });
+    const layout = treeLayout(projectTree({ tools, catalog, customer: true }), { narrow: true });
+    const fams = Object.keys(layout.pos).filter((id) => layout.kinds[id] === 'fam');
+    expect(fams).toHaveLength(9);
+    expect(fams.slice(0, 8).map((id) => layout.pos[id].x - mid)).toEqual([-half, half, -half, half, -half, half, -half, half]);
+    expect(layout.pos['fam:glm']).toEqual({ x: mid, y: 252 + 4 * NARROW_TREE.STEP });
+    // The rails run down the trunk, between the two columns, and step out above each row.
+    for (const e of layout.edges.filter((x) => x.from === 'orq')) expect(e.d.startsWith(`M ${mid} ${WORLD.ORQ + BOX.orq.h / 2} V `)).toBe(true);
+    clear(layout);
+  });
+
+  it('hangs work in two columns under the families, its lines never behind another box', () => {
+    const layout = treeLayout(working(['claude-sonnet-5-5', 'gpt-6.2-sol', 'claude-haiku-5-5', 'deepseek-v4-pro', 'gpt-6.2-sol', 'claude-sonnet-5-5', 'kimi-k3']), { narrow: true });
+    const agents = Object.keys(layout.pos).filter((id) => layout.kinds[id] === 'agent');
+    expect(agents).toHaveLength(7);
+    expect(new Set(agents.map((id) => layout.pos[id].x))).toEqual(new Set([mid - half, mid + half]));
+    // Below the last family row.
+    const lowest = Math.max(...Object.keys(layout.pos).filter((id) => layout.kinds[id] === 'fam').map((id) => layout.pos[id].y));
+    for (const id of agents) expect(layout.pos[id].y - BOX.agent.h / 2).toBeGreaterThan(lowest + BOX.fam.h / 2 + NARROW_TREE.GAP);
+    clear(layout);
+    // Part-way through a move (boxes on their way), every line still meets its boxes.
+    const before = treeLayout(working(['claude-sonnet-5-5', 'gpt-6.2-sol']), { narrow: true });
+    for (const t of [0.3, 0.7]) meets(relayout(layout, between(before.pos, layout.pos, t)));
+  });
+
+  it('fits a phone at almost full size, as wide with work as without, so the camera keeps still', () => {
+    const idle = treeLayout(projectTree({ tools: [], catalog }), { narrow: true });
+    const busy = treeLayout(working(['claude-sonnet-5-5', 'gpt-6.2-sol', 'deepseek-v4-pro']), { narrow: true });
+    expect(busy.bounds.w).toBe(idle.bounds.w);
+    expect((390 - 16) / idle.bounds.w).toBeGreaterThan(0.85);
+    expect((390 - 16) / treeLayout(projectTree({ tools: [], catalog }), { compact: true }).bounds.w).toBeLessThan(0.6);
+    expect([idle.narrow, idle.compact]).toEqual([true, false]);
+    clear(idle);
+  });
+
+  it('leaves the wide tree as it was', () => {
+    const tree = working(['claude-sonnet-5-5', 'gpt-6.2-sol']);
+    expect(treeLayout(tree, { narrow: false })).toEqual(treeLayout(tree));
+    expect(treeLayout(tree).slim).toBeNull();
+  });
+
+  it('is chosen by the panel width, fitted to the width, and dragged from anywhere, boxes too', () => {
+    const src = readFileSync(new URL('./ProjectTree.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    expect(NARROW_TREE.below).toBe(560);
+    expect(src).toContain('const thin = w < NARROW_TREE.below;');
+    expect(src).toContain('const z = Math.max(MIN_ZOOM, Math.min((w - 16) / b.w, thin ? 1.15 : (h - 56) / b.h, 1.15));');
+    // A drag that starts on a box pans once it moves, and the click that ends it opens nothing.
+    expect(src).toContain("if (e.button !== 0 || e.target.closest('.pt-details')) return;");
+    expect(src).toContain('if (!d.moved && d.onBox) e.currentTarget.setPointerCapture?.(e.pointerId);');
+    expect(src).toContain("onClick={(e) => { e.stopPropagation(); if (!tapped()) return; setPicked(picked === item.id ? null : item.id);");
+    // A family's count of finished jobs sits on its outer half, clear of the trunk's rails and the lines down the side.
+    expect(src).toContain("className={`pt-hist${layout.narrow && Math.abs(at.x - WORLD.mid) > 1 ? (at.x < WORLD.mid ? ' is-left' : ' is-right') : ''}`}");
+    const css = readFileSync(new URL('./tree.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    expect(css).toContain('.is-narrow .pt-hist.is-left{left:auto;right:8px}');
+  });
+
+  it('turns a line leaving a family near it and a rail to the family below near that one, apart in the space between', () => {
+    const layout = treeLayout(working(['claude-sonnet-5-5', 'gpt-6.2-sol']), { narrow: true });
+    const exit = layout.slim.exits['fam:openai'];
+    const below = layout.pos['fam:deepseek'];
+    // OpenAI has DeepSeek under it: its lines go out through the space between them, 10 px under OpenAI.
+    expect(exit.gap).toBe(layout.pos['fam:openai'].y + BOX.fam.h / 2 + NARROW_TREE.GAP);
+    const rail = layout.edges.find((e) => e.from === 'orq' && e.to === 'fam:deepseek');
+    const railY = below.y - BOX.fam.h / 2 - NARROW_TREE.GAP;
+    expect(rail.d).toContain(`H ${below.x - 8} Q ${below.x} ${railY} ${below.x} ${railY + 8}`);
+    expect(railY - exit.gap).toBeGreaterThanOrEqual(10);
+  });
+});
+
+describe('two fingers on the tree', () => {
+  const start = { cam: { x: 10, y: 20, z: 1 }, a: { x: 100, y: 200 }, b: { x: 200, y: 200 } };
+  // The point of the world under the fingers' middle.
+  const world = (cam, m) => ({ x: (m.x - cam.x) / cam.z, y: (m.y - cam.y) / cam.z });
+
+  it('zooms by how far apart the fingers move, around the point between them', () => {
+    const cam = pinchCamera(start, { x: 50, y: 200 }, { x: 250, y: 200 });
+    expect(cam.z).toBeCloseTo(2);
+    const before = world(start.cam, { x: 150, y: 200 });
+    const after = world(cam, { x: 150, y: 200 });
+    expect(after.x).toBeCloseTo(before.x);
+    expect(after.y).toBeCloseTo(before.y);
+    // Fingers that come together zoom out.
+    expect(pinchCamera(start, { x: 125, y: 200 }, { x: 175, y: 200 }).z).toBeCloseTo(0.5);
+  });
+
+  it('moves the tree with the fingers, and keeps the zoom within its limits', () => {
+    const moved = pinchCamera(start, { x: 100, y: 260 }, { x: 200, y: 260 });
+    expect(moved).toEqual({ z: 1, x: 10, y: 80 });
+    expect(pinchCamera(start, { x: 0, y: 0 }, { x: 2000, y: 0 }, 0.25, 2.2).z).toBe(2.2);
+    expect(pinchCamera(start, { x: 150, y: 200 }, { x: 151, y: 200 }, 0.25, 2.2).z).toBe(0.25);
+    // Two fingers at one point never divide by nothing.
+    expect(Number.isFinite(pinchCamera({ ...start, b: start.a }, start.a, start.b).z)).toBe(true);
+  });
+
+  it('turns a drag into a pinch when a second finger comes down, and opens nothing when they lift', () => {
+    const src = readFileSync(new URL('./ProjectTree.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    expect(src).toContain('pinch.current = fingers.current.size === 2 ? { cam: camera, a, b } : null;');
+    expect(src).toContain('setCamera(pinchCamera(pinch.current, a, b, MIN_ZOOM, MAX_ZOOM));');
+    expect(src).toContain("onPointerCancel={(e) => { fingers.current.delete(e.pointerId); pinch.current = null; drag.current = null; }}");
+    // The page itself never zooms or scrolls under the fingers: the tree takes the touch.
+    expect(readFileSync(new URL('./tree.css', import.meta.url), 'utf8')).toMatch(/\.project-tree\{[^}]*touch-action:none/);
+  });
+});

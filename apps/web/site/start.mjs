@@ -5,6 +5,7 @@
 // few short answers here instead (supabase/functions/guest-chat), and then a box that asks them to log in or sign up.
 export const DRAFT_MARK = "orqestra-start-draft";
 export const DRAFT_MAX = 8000;
+export const TOUCH_ONLY = "(hover: none) and (pointer: coarse)";
 
 export function packDraft(text, now = Date.now()) {
   const t = typeof text === "string" ? text.replace(/\r\n?/g, "\n").trim().slice(0, DRAFT_MAX) : "";
@@ -153,8 +154,11 @@ export function startPage(doc, win) {
   };
   const submit = settings?.siteKey ? guestChat(doc, win, form, box, settings) : go;
   form.addEventListener("submit", (e) => { e.preventDefault(); submit(); });
+  // On a touch screen without a mouse (a phone) the keyboard's return key starts a new line and the arrow sends, as in
+  // the app (apps/desktop/src/ui/shortcuts.mjs: sendsOnEnter); Ctrl or Cmd+Enter still sends.
+  const touchOnly = () => Boolean(win.matchMedia?.(TOUCH_ONLY).matches);
   box.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && (e.ctrlKey || e.metaKey || !touchOnly())) { e.preventDefault(); submit(); }
   });
   for (const b of doc.querySelectorAll("[data-example]")) {
     b.addEventListener("click", () => { box.value = b.textContent.trim(); box.focus(); });

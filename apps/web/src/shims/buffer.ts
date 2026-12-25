@@ -1,5 +1,5 @@
 // A small Buffer for the browser: the parts of Node's Buffer that the desktop's main-process code uses
-// (from, alloc, concat, byteLength, toString in utf8, base64, base64url, hex and latin1).
+// (from, alloc, concat, byteLength, toString in utf8, base64, base64url, hex and latin1, and reading numbers).
 export type BufferEncoding = "utf8" | "utf-8" | "base64" | "base64url" | "hex" | "latin1" | "binary" | "ascii" | "utf16le";
 
 const encoder = new TextEncoder();
@@ -124,6 +124,20 @@ export class Buffer extends Uint8Array {
   }
   readUInt32BE(offset = 0): number {
     return new DataView(this.buffer, this.byteOffset).getUint32(offset);
+  }
+  readUInt16LE(offset = 0): number {
+    return new DataView(this.buffer, this.byteOffset, this.byteLength).getUint16(offset, true);
+  }
+  readUInt32LE(offset = 0): number {
+    return new DataView(this.buffer, this.byteOffset, this.byteLength).getUint32(offset, true);
+  }
+  writeUInt16LE(value: number, offset = 0): number {
+    new DataView(this.buffer, this.byteOffset, this.byteLength).setUint16(offset, value, true);
+    return offset + 2;
+  }
+  writeUInt32LE(value: number, offset = 0): number {
+    new DataView(this.buffer, this.byteOffset, this.byteLength).setUint32(offset, value >>> 0, true);
+    return offset + 4;
   }
   writeUInt32BE(value: number, offset = 0): number {
     new DataView(this.buffer, this.byteOffset).setUint32(offset, value);

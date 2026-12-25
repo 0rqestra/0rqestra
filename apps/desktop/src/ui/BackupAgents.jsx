@@ -3,6 +3,7 @@
 // or asks first. Only the backups chosen here are ever used for this agent.
 import React from 'react';
 import { accountWarnings, backupCandidates, moveBackup, orderedBackups } from './backup-ui.mjs';
+import { modelLabel } from './reply-facts.mjs';
 
 export function BackupAgents({ node, role, graph, statuses, value, onChange }) {
   const candidates = backupCandidates(graph, { ...node, role }, statuses);
@@ -21,7 +22,7 @@ export function BackupAgents({ node, role, graph, statuses, value, onChange }) {
         {chosen.map((b, i) => (
           <li key={b.id}>
             <span className="backup-rank" aria-hidden="true">{i + 1}</span>
-            <span className="backup-who"><strong>{b.name}</strong><small>{b.toolName} · {b.model}</small></span>
+            <span className="backup-who"><strong>{b.name}</strong><small>{b.toolName} · {modelLabel(b.model) || b.model}</small></span>
             <span className={`backup-ready ${b.ready ? 'is-ready' : 'is-not'}`}>{b.ready ? 'Ready' : 'Not ready'}</span>
             <span className="backup-move">
               <button type="button" className="icon-button" aria-label={`Move ${b.name} up`} disabled={i === 0} onClick={() => set(moveBackup(value.backups, b.id, -1))}>↑</button>

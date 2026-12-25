@@ -74,14 +74,24 @@ describe('the queue in the window', () => {
   });
 
   it('says how to queue in the message box, as Claude does, and lists the keys in Help', () => {
-    expect(app).toContain("(replying[project.id]?`${shortcutLabel('queue')} to queue`:'Reply…')");
+    // A touch screen has no Ctrl+Enter: the box says what the send button does there.
+    expect(app).toContain("(replying[project.id]?(touchOnly()?'Queue a message…':`${shortcutLabel('queue')} to queue`):'Reply…')");
     expect(shortcutLabel('queue', false)).toBe('Ctrl+Enter');
     expect(shortcutLabel('queue', true)).toBe('⌘Enter');
     expect(HELP_SHORTCUTS.map(([name]) => name)).toContain('queue');
   });
 
+  it('shows a button that queues the message while a reply runs, so a phone can queue without Ctrl+Enter', () => {
+    // Stop keeps its place at the end (stop-in-composer.test.mjs); the queue button stands before it while there is text
+    // in the box during a reply, and Send while a plan or team run goes on.
+    expect(app).toContain('{stoppable.any&&!inputEmpty&&replying[project.id]&&<button key="queue" className="send-button" type="submit"');
+    const queue = app.indexOf('<button key="queue"'), send = app.indexOf('<button key="send"'), stop = app.indexOf('<button key="stop"');
+    expect(queue).toBeGreaterThan(0);
+    expect(queue < send && send < stop).toBe(true);
+  });
+
   it('never lets Stop turn into Send under the pointer, which would send what is in the box', () => {
     expect(app).toContain('<button key="stop" className="send-button stop-button" type="button"');
-    expect(app).toContain(':<button key="send" className="send-button" type="submit"');
+    expect(app).toContain('&&<button key="send" className="send-button" type="submit"');
   });
 });

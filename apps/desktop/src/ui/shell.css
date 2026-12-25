@@ -1,6 +1,6 @@
 /* Layout and frame: sidebar on the left like Claude and Codex, the profile at its bottom, the
    settings and help dialogs, and the "Updated to vX" screen. Loaded after the other sheets. */
-:root{--shell-bg:light-dark(#fafafa,#2b2b2b);--shell-side:light-dark(#f4f4f4,#252525);--shell-card:light-dark(#ffffff,#303030);--shell-text:light-dark(#1f1f1f,#ececec);--shell-muted:light-dark(#7a7a7a,#a3a3a3);--shell-line:light-dark(#e6e6e6,#3a3a3a);--shell-hover:light-dark(#ececec,#353535);--shell-active:light-dark(#e6e6e6,#3c3c3c);--shell-accent:light-dark(#7c3aed,#8b5cf6);--shell-on-accent:#ffffff;--shell-pop:0 16px 48px #0000001f,0 2px 6px #00000014;--orq-accent:light-dark(#6d28d9,#8b5cf6);--orq-on-accent:#ffffff;--orq-accent-soft:light-dark(#f1ebff,#2a2140);--orq-accent-soft-text:light-dark(#4c1d95,#ddd0ff);--orq-accent-line:light-dark(#c9b5fb,#4c3a80)}
+:root{--shell-bg:light-dark(#fafafa,#2b2b2b);--shell-side:light-dark(#f4f4f4,#252525);--shell-card:light-dark(#ffffff,#303030);--shell-text:light-dark(#1f1f1f,#ececec);--shell-muted:light-dark(#7a7a7a,#a3a3a3);--shell-line:light-dark(#e6e6e6,#3a3a3a);--shell-hover:light-dark(#ececec,#353535);--shell-active:light-dark(#e6e6e6,#3c3c3c);--shell-accent:light-dark(#7c3aed,#8752f3);--shell-accent-text:light-dark(#7c3aed,#a78bfa);--shell-on-accent:#ffffff;--shell-pop:0 16px 48px #0000001f,0 2px 6px #00000014;--orq-accent:light-dark(#6d28d9,#8752f3);--orq-accent-text:light-dark(#6d28d9,#a78bfa);--orq-on-accent:#ffffff;--orq-accent-soft:light-dark(#f1ebff,#2a2140);--orq-accent-soft-text:light-dark(#4c1d95,#ddd0ff);--orq-accent-line:light-dark(#c9b5fb,#4c3a80)}
 
 /* Sidebar left, full height; the header and the work area to its right. */
 .application{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
@@ -68,6 +68,22 @@ a.shell-button{text-decoration:none;white-space:nowrap}
 .theme-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
 .theme-card{padding:8px;border-radius:12px;border:1px solid var(--shell-line);background:none;color:var(--shell-text);display:flex;flex-direction:column;gap:8px}
 .theme-card.is-active{border-color:var(--shell-accent);box-shadow:0 0 0 1px var(--shell-accent)}
+/* A phone or a very narrow window (pane-layout.mjs NARROW): the sections become a row of tabs above the open section,
+   and a setting's control moves under its name when the two do not fit side by side, so no text is squeezed into a
+   column one word wide. */
+@media (max-width:640px){
+.settings-dialog{height:100%}
+.settings-body{flex-direction:column}
+.settings-tabs{width:auto;flex-direction:row;overflow-x:auto;scrollbar-width:none;border-right:0;border-bottom:1px solid var(--shell-line);padding:8px 10px}
+.settings-tab{flex:none;white-space:nowrap}
+.settings-pane{padding:18px}
+.settings-row{flex-wrap:wrap;gap:10px 16px}
+.settings-row>span{flex:1 1 160px}
+.settings-input{width:100%}
+.theme-cards{gap:8px}
+.ai-team-size .motion-options{grid-template-columns:1fr}
+.ai-team-size .motion-option{justify-content:center}
+}
 .theme-preview{height:74px;border-radius:8px;display:flex;overflow:hidden;border:1px solid var(--shell-line)}
 .theme-preview i{width:30%;background:#f1f1f1}.theme-preview b{flex:1;background:#fff}
 .theme-card-dark .theme-preview i{background:#222}.theme-card-dark .theme-preview b{background:#2e2e2e}
@@ -245,5 +261,7 @@ html,body,.application>.titlebar,.workspace,.main-area{background:var(--shell-bg
 .account-avatar{width:48px;height:48px;font-size:18px}
 .account-head>div{flex:1;min-width:0}
 .account-actions{display:inline-flex;flex-wrap:wrap;gap:8px;margin-left:auto}
-.help-body a{color:var(--orq-accent,var(--shell-accent));text-decoration:underline;text-underline-offset:2px}
+.help-body a{color:var(--orq-accent-text,var(--shell-accent-text));text-decoration:underline;text-underline-offset:2px}
 .help-body a:hover{text-decoration-thickness:2px}
+/* Help on a touch screen without a mouse: no keyboard section (the return key starts a new line there, shortcuts.mjs). */
+@media (hover:none) and (pointer:coarse){.help-keys-title,.help-keys{display:none}}

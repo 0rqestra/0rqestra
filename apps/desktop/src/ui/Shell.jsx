@@ -10,7 +10,7 @@ import { modelChoices, TEAM_SIZES, toggleAI, toggleModel } from './ai-settings.m
 import { familiesFor, familyFor } from './project-tree.mjs';
 import { modelLabel } from './reply-facts.mjs';
 import { MOTIONS, MOTION_LABEL, MOTION_HELP } from './work-pulse.mjs';
-import { isWebApp, platformLabel, settingsTabs, shownTab, storageNote } from './settings-ui.mjs';
+import { browserNotificationNote, isWebApp, platformLabel, replyNoticesOn, settingsTabs, shownTab, storageNote } from './settings-ui.mjs';
 import { HELP_SHORTCUTS, shortcutKeys } from './shortcuts.mjs';
 
 const ISSUES_URL = 'https://github.com/SEASTICK/0rqestra/issues';
@@ -124,23 +124,39 @@ function DockerSettings() {
   return <><h3>Docker</h3><DockerCard docker={docker}/><p className="settings-note">Docker is used to run and preview the apps the team builds and to run their tests. Orqestra never installs or starts it without your click.</p></>;
 }
 
-function NotificationSettings() {
+function NotificationSettings({ web = false }) {
   const api = window.orqestra?.notifications;
+  // The installed app shows notifications itself. In the browser they show only once the person allows them there, and
+  // the browser asks only during a click, so the switch asks it.
+  const browser = web ? (typeof window.Notification === 'function' ? window.Notification : null) : undefined;
+  const [permission, setPermission] = useState(() => (browser ? browser.permission : null));
   const [settings, setSettings] = useState(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const ask = async () => {
+    // Called during the click: the browser asks only then. Older Safari answers through a callback, not a promise.
+    try { await browser.requestPermission(); } catch { /* the permission below says what happened */ }
+    setPermission(browser.permission);
+    return browser.permission;
+  };
+  const on = replyNoticesOn(settings?.replies, web, permission);
   useEffect(() => {
     let alive = true;
     api?.settings().then(value => { if (alive) setSettings(value); }).catch(() => { if (alive) setError('Could not load notification settings.'); });
     return () => { alive = false; };
   }, [api]);
   const change = async value => {
+    // Asked first, while the click still counts; a refusal leaves the switch off.
+    const allowed = !value || !browser || browser.permission === 'granted' || (browser.permission === 'default' && await ask() === 'granted');
+    if (!allowed) { if (browser) setPermission(browser.permission); return; }
     setSaving(true); setError('');
     try { setSettings(await api.save(value)); } catch { setError('Could not save your notification setting. Try again.'); } finally { setSaving(false); }
   };
+  const browserNote = web && settings?.supported ? browserNotificationNote(browser ? permission : null) : null;
   return <>
     <h3>Notifications</h3>
-    <label className="settings-row"><span><strong>Reply ready</strong><small>Notify me when Orqestra finishes a reply while I am using another app.</small></span><input type="checkbox" role="switch" aria-label="Notify when a reply is ready" checked={Boolean(settings?.replies)} disabled={!settings?.supported || saving} onChange={e => void change(e.target.checked)}/></label>
+    <label className="settings-row"><span><strong>Reply ready</strong><small>{web ? 'Notify me when Orqestra finishes a reply while I am in another tab or app.' : 'Notify me when Orqestra finishes a reply while I am using another app.'}</small></span><input type="checkbox" role="switch" aria-label="Notify when a reply is ready" checked={on} disabled={!settings?.supported || saving || (web && !browser)} onChange={e => void change(e.target.checked)}/></label>
+    {browserNote && <p className="settings-note" role="status">{browserNote}</p>}
     {!api && <p className="settings-note">Desktop notifications are available in the installed app.</p>}
     {api && !settings && !error && <p className="settings-note" role="status">Loading…</p>}
     {settings && !settings.supported && <p className="settings-note">Desktop notifications are not supported on this system.</p>}
@@ -151,7 +167,7 @@ function NotificationSettings() {
 
 // Settings → Permissions: what was allowed for good, so it can be taken back. Web search ("Always allow" on the card in
 // the chat) holds per project; a revoked project is asked again next time. Commands and Chrome are asked per request.
-function PermissionSettings({ projects = [] }) {
+function PermissionSettings({ projects = [], webApp = false }) {
   const api = window.orqestra?.chat;
   const [web, setWeb] = useState(null);
   const [error, setError] = useState('');
@@ -169,7 +185,8 @@ function PermissionSettings({ projects = [] }) {
       {!api?.standingAccess && <small>Permissions are available in the installed app.</small>}
       {web && web.length === 0 && <small className="permission-state">No project always allows it, so Orqestra asks each time.</small>}</span></div>
     {web && web.map(id => <div className="settings-row permission-project" key={id}><span><strong>{nameOf(id)}</strong><small>Web search always allowed</small></span><button type="button" className="shell-button" onClick={() => revoke(id)}>Turn off</button></div>)}
-    <div className="settings-row"><span><strong>Commands and Chrome</strong><small>Asked for each request, and never kept after the app closes.</small></span></div>
+    {/* The web app runs no commands and drives no Chrome, so it has nothing to say about them. */}
+    {!webApp && <div className="settings-row"><span><strong>Commands and Chrome</strong><small>Asked for each request, and never kept after the app closes.</small></span></div>}
     {error && <p className="settings-note" role="alert">{error}</p>}
   </>;
 }
@@ -263,7 +280,7 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
   return (
     <div className="shell-scrim" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title" ref={ref}>
-        <header className="settings-head"><h2 id="settings-title">Settings</h2><button className="shell-close" aria-label="Close settings" onClick={onClose}><ShellIcon name="close"/></button></header>
+        <div className="settings-head"><h2 id="settings-title">Settings</h2><button className="shell-close" aria-label="Close settings" onClick={onClose}><ShellIcon name="close"/></button></div>
         <div className="settings-body">
           <nav className="settings-tabs" aria-label="Settings sections">
             {tabs.map(([id, label, icon]) => <button key={id} className={`settings-tab ${tab === id ? 'is-active' : ''}`} aria-current={tab === id ? 'page' : undefined} onClick={() => onTab(id)}><ShellIcon name={icon}/> {label}</button>)}
@@ -292,9 +309,9 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
             </>}
             {tab === 'account' && <AccountSettings profile={profile}/>}
             {tab === 'ai' && <AIModelSettings commercial={customer} statuses={statuses} aiSettings={aiSettings} onAISettings={onAISettings} onAccounts={() => { onClose(); onAccounts?.(); }}/>}
-            {tab === 'permissions' && <PermissionSettings projects={projects}/>}
+            {tab === 'permissions' && <PermissionSettings projects={projects} webApp={isWebApp(appInfo)}/>}
             {tab === 'billing' && <><h3>Usage</h3>{usage}<h4>Budgets and alerts</h4><p className="settings-note">{`Monthly budgets, project budgets and what each AI has used are on the ${accountsPageName(customer)} page. Orqestra stops a run when a budget is reached.`}</p><div className="settings-actions"><button type="button" className="shell-button primary" onClick={() => { onClose(); onAccounts?.(); }}>Open budgets and usage</button></div></>}
-            {tab === 'notifications' && <NotificationSettings/>}
+            {tab === 'notifications' && <NotificationSettings web={isWebApp(appInfo)}/>}
             {tab === 'docker' && <DockerSettings/>}
             {tab === 'updates' && <>
               <h3>Updates</h3>
@@ -305,10 +322,12 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
             </>}
             {tab === 'about' && <>
               <h3>About</h3>
-              <div className="about-head"><img src="logo.png" alt="" width="48" height="48"/><div><strong>{appInfo?.flavorName || 'Orqestra Dev'}</strong><small>{version ? `Version ${version}` : 'Interface preview'}</small></div></div>
+              {/* The web app has no version of its own to show (its build id, gh-<commit>, means nothing to a customer): each
+                  page load is the newest. Its Releases are the desktop app's downloads, which the web app does not offer. */}
+              <div className="about-head"><img src="logo.png" alt="" width="48" height="48"/><div><strong>{appInfo?.flavorName || 'Orqestra Dev'}</strong><small>{isWebApp(appInfo) ? 'The newest version each time the page loads' : version ? `Version ${version}` : 'Interface preview'}</small></div></div>
               <div className="settings-row"><span><strong>Platform</strong><small>{platformLabel(appInfo)}</small></span></div>
               {/* A link you can click, not an address to copy by hand. */}
-              <div className="settings-row"><span><strong>Releases</strong><small>What is new in each version, and every download.</small></span><a className="shell-button" href={RELEASES_URL} onClick={(e) => { e.preventDefault(); window.orqestra?.chat?.openLink?.(RELEASES_URL); }}>Release notes</a></div>
+              {!isWebApp(appInfo) && <div className="settings-row"><span><strong>Releases</strong><small>What is new in each version, and every download.</small></span><a className="shell-button" href={RELEASES_URL} onClick={(e) => { e.preventDefault(); window.orqestra?.chat?.openLink?.(RELEASES_URL); }}>Release notes</a></div>}
             </>}
           </section>
         </div>
@@ -328,7 +347,7 @@ export function HelpDialog({ onClose, web = false, customer = false }) {
   return (
     <div className="shell-scrim" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="help-dialog" role="dialog" aria-modal="true" aria-labelledby="help-title">
-        <header className="settings-head"><h2 id="help-title">Help</h2><button className="shell-close" aria-label="Close help" onClick={onClose}><ShellIcon name="close"/></button></header>
+        <div className="settings-head"><h2 id="help-title">Help</h2><button className="shell-close" aria-label="Close help" onClick={onClose}><ShellIcon name="close"/></button></div>
         <div className="help-body">
           <h3>Getting started</h3>
           <ul>
@@ -336,9 +355,11 @@ export function HelpDialog({ onClose, web = false, customer = false }) {
             <li>Open the tree to shape your team. <strong>+</strong> beside an agent adds a connected agent below it.</li>
             {customer ? <li>Orqestra’s own AI is ready from the start. Below the message box you can choose the model the Manager uses, or leave it on <strong>Auto</strong>.</li>
               : <li>Connect <strong>Claude Code</strong> or <strong>Codex</strong> under AI accounts, then choose it for your Manager below the message box.</li>}
-            <li>When the Manager proposes a plan, nothing runs until you press <strong>Start</strong>. The team's progress shows in the chat.</li>
+            {/* Plans start by themselves unless the project turns it off (App.jsx: project.autoStart !== false). */}
+            <li>When the Manager proposes a plan in a project, the team starts on it at once, and its progress shows in the chat. To press <strong>Start</strong> yourself, turn off <strong>Start automatically</strong> on the plan.</li>
           </ul>
-          <h3>Keyboard</h3>
+          {/* A touch screen without a mouse has no keys to press, so the section is hidden there (shell.css). */}
+          <h3 className="help-keys-title">Keyboard</h3>
           <dl className="help-keys">
             <dt><kbd>Enter</kbd></dt><dd>Send a message</dd>
             <dt><kbd>Shift</kbd> + <kbd>Enter</kbd></dt><dd>New line</dd>

@@ -280,12 +280,12 @@ const MESSAGES: Record<string, string> = {
   over_email_send_rate_limit: "Many people are signing up right now, so email is slow. Wait a few minutes and try again.",
   over_request_rate_limit: "Many people are signing in right now. Wait a minute and try again.",
   email_address_invalid: "That email address is not accepted.",
-  signup_disabled: "This Teams server does not allow new accounts. Ask its owner to allow email sign-up.",
-  email_provider_disabled: "Email sign-in is turned off on this Teams server.",
-  not_signed_in: "Sign in to Teams first.",
+  signup_disabled: "This server is not taking new accounts right now.",
+  email_provider_disabled: "Email sign-in is turned off on this server.",
+  not_signed_in: "Sign in to Orqestra first.",
   email_not_confirmed: "Your email address is not confirmed yet. Sign in again with a code.",
   invalid_credentials: "Wrong email or password. If you made your account with email codes only, choose \"Forgot password?\" to set a password.",
-  weak_password: "That password is too weak for the Teams server. Use a longer one with letters, digits and symbols.",
+  weak_password: "That password is too easy to guess. Use a longer one with letters, digits and symbols.",
   same_password: "Choose a password you have not used for this account before.",
   user_already_exists: "There is already an account with that email. Sign in instead.",
   email_exists: "There is already an account with that email. Sign in instead.",
@@ -376,15 +376,42 @@ export function busyNotice(error: unknown): { seconds: number; message: string }
   return { seconds: BUSY_RETRY_SECONDS, message: `${email ? "Many people are signing up right now, so email is slow." : "Many people are signing in right now."} We will retry in ${BUSY_RETRY_SECONDS} seconds.` };
 }
 
+export const SERVER_TROUBLE = "Something went wrong on Orqestra's side. Try again in a minute.";
+
+// Supabase names the rules a password broke (its length, the kinds of characters it needs, a leak elsewhere found by
+// Have I Been Pwned) in one message, and lists the characters themselves. Said here in plain words instead.
+export function weakPasswordText(message: string): string {
+  const said: string[] = [];
+  const length = /at least (\d+) characters/i.exec(message);
+  if (length) said.push(`Use at least ${length[1]} characters.`);
+  if (/at least one character of each/i.test(message)) {
+    const letters = /abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ/.test(message);
+    const needs = [
+      letters ? "a letter" : null,
+      !letters && /abcdefghijklmnopqrstuvwxyz/.test(message) ? "a lower-case letter" : null,
+      !letters && /ABCDEFGHIJKLMNOPQRSTUVWXYZ/.test(message) ? "a capital letter" : null,
+      /0123456789/.test(message) ? "a digit" : null,
+      /[!@#$%^&*]/.test(message) ? "a symbol such as ! or #" : null,
+    ].filter((n): n is string => n !== null);
+    if (needs.length) said.push(`Your password needs ${needs.length > 1 ? `${needs.slice(0, -1).join(", ")} and ${needs[needs.length - 1]}` : needs[0]}.`);
+  }
+  if (/known to be weak|easy to guess/i.test(message)) said.push("That password has appeared in a data leak elsewhere. Choose another one.");
+  return said.length ? said.join(" ") : (MESSAGES.weak_password as string);
+}
+
 export function friendlyError(error: unknown): string {
   if (error instanceof SupabaseError) {
+    if (error.code === "weak_password") return weakPasswordText(error.message);
     // Before the lookups below: the web server's own 429 says "too_many_requests", which is also the code of the friend-request limit.
     if (error.status === 429) return /new accounts/i.test(error.message) ? BUSY_NEW_ACCOUNTS : (error.code.startsWith("over_") ? MESSAGES[error.code] : undefined) ?? MESSAGES.over_request_rate_limit!;
     const known = MESSAGES[error.message] ?? MESSAGES[error.code];
     if (known) return known;
     if (error.code === "42501") return "You do not have permission to do that in this team.";
     if (error.code === "network") return error.message;
-    return `The Teams server refused: ${error.message}`;
+    // The server failed (5xx), or the web app's server could not reach it (apps/web/server.mjs): nothing the person did,
+    // and "Supabase answered 502." or "backend_unreachable" means nothing to them.
+    if (error.status >= 500 || error.code === "backend_unreachable") return SERVER_TROUBLE;
+    return `The server refused: ${error.message}`;
   }
   return error instanceof Error ? error.message : String(error);
 }
@@ -1213,7 +1240,7 @@ export class TeamsService {
         }),
       );
       const row = Array.isArray(rows) ? rows[0] : undefined;
-      if (!row) throw new Error("The Teams server did not confirm the brief.");
+      if (!row) throw new Error("The server did not confirm the brief.");
       return { applied: row.applied, status: row.status, seq: row.seq };
     } catch (error) {
       throw new Error(friendlyError(error), { cause: error });
@@ -1378,7 +1405,7 @@ export class TeamsService {
       session = await this.api().signUp(email, password as string, { display_name: username, username });
       this.serverProblem = null;
     } catch (error) {
-      if (error instanceof SupabaseError && error.code === "weak_password") throw new Error(`The Teams server needs a stronger password. ${error.message}`.trim(), { cause: error });
+      if (error instanceof SupabaseError && error.code === "weak_password") throw new Error(weakPasswordText(error.message), { cause: error });
       this.emailFailed(error, email);
     }
     // "Confirm email" off on the server: the account is signed in at once (kept, as before).
@@ -1514,7 +1541,7 @@ export class TeamsService {
       await this.call((api, token) => api.setPassword(token, password as string));
     } catch (error) {
       this.noteNetwork(error);
-      if (error instanceof SupabaseError && error.code === "weak_password") throw new Error(`The Teams server needs a stronger password. ${error.message}`.trim(), { cause: error });
+      if (error instanceof SupabaseError && error.code === "weak_password") throw new Error(weakPasswordText(error.message), { cause: error });
       throw new Error(friendlyError(error), { cause: error });
     }
     this.needsPassword = false;
@@ -1991,7 +2018,7 @@ export class TeamsService {
       throw new Error(friendlyError(error), { cause: error });
     }
     const row = Array.isArray(rows) ? rows[0] : null;
-    if (!row || typeof row.code !== "string") throw new Error("The Teams server did not return an invite code.");
+    if (!row || typeof row.code !== "string") throw new Error("The server did not return an invite code.");
     const expires = new Date(row.expires_at);
     const invite: CreatedInvite = {
       id: row.invitation_id,
@@ -2062,7 +2089,7 @@ export class TeamsService {
       throw new Error(error instanceof SupabaseError && LINK_MESSAGES[error.message] ? LINK_MESSAGES[error.message]! : friendlyError(error), { cause: error });
     }
     const row = Array.isArray(rows) ? rows[0] : null;
-    if (!row || typeof row.code !== "string") throw new Error("The Teams server did not return an invite link.");
+    if (!row || typeof row.code !== "string") throw new Error("The server did not return an invite link.");
     const link = buildInviteLink(this.deps.inviteBase?.() ?? null, row.code);
     const invite: CreatedInvite = {
       id: row.invitation_id, teamId: this.teams.find((t) => t.projects.some((p) => p.id === projectId))?.id ?? "", teamName, email: "", code: row.code, expiresAt: row.expires_at, link, maxUses: row.max_uses,
@@ -2277,7 +2304,7 @@ export class TeamsService {
       PROJECT_INVITE_MESSAGES,
     );
     const row = Array.isArray(rows) ? rows[0] : undefined;
-    if (!row) throw new Error("The Teams server did not create the shared project.");
+    if (!row) throw new Error("The server did not create the shared project.");
     this.saveLink(localProjectId, row.project_id, row.team_id, row.repo_key, facts.root);
     await this.load();
     return this.changed();

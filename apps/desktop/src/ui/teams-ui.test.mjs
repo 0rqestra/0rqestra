@@ -561,6 +561,15 @@ describe('the window says when a server cannot be reached', () => {
     // Signed out: a server problem shows on the sign-in page instead.
     expect(connectionNotice({ view: { status: 'signed_out', serverProblem: 'x' } })).toBeNull();
   });
+  it('tells the web app what is true there: nothing is kept on the computer, and Try again sends the message', async () => {
+    const { connectionNotice } = await import('./teams-ui.mjs');
+    expect(connectionNotice({ online: false }).text).toContain('stay on this computer');
+    const web = connectionNotice({ online: false, web: true });
+    expect(web).toMatchObject({ level: 'offline', title: 'You are offline' });
+    expect(web.text).not.toMatch(/computer|files/);
+    expect(web.text).toContain('Try again sends your message');
+    expect(connectionNotice({ online: true, web: true })).toBeNull();
+  });
   it('waits before showing a live reconnect, so a short drop is not an alarm', async () => {
     const { connectionNotice } = await import('./teams-ui.mjs');
     const view = { status: 'signed_in', friendsPresence: { connection: 'reconnecting' }, friends: [{ userId: 'f1' }] };

@@ -22,7 +22,7 @@ const modules: Record<string, string> = {
   http: shim("desktop-only"),
   https: shim("desktop-only"),
   net: shim("desktop-only"),
-  zlib: shim("desktop-only"),
+  zlib: shim("zlib"),
   vm: shim("desktop-only"),
   readline: shim("desktop-only"),
 };
@@ -38,7 +38,10 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: false,
     target: "es2022",
-    minify: false,
+    // Minified, with function and class names kept (some code reads them): about a fifth less to download on the
+    // first visit. The source map still points to the TypeScript.
+    minify: "oxc",
+    rolldownOptions: { output: { keepNames: true } },
     sourcemap: true,
     lib: { entry: fileURLToPath(new URL("./src/bridge.ts", import.meta.url)), formats: ["iife"], name: "OrqestraWeb", fileName: () => "bridge.js" },
   },

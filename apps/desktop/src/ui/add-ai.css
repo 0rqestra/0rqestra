@@ -109,7 +109,7 @@
 .ai-step.is-current{background:var(--orq-accent-soft)}
 .ai-step.is-current .ai-step-mark{background:var(--orq-accent);border-color:var(--orq-accent);color:#fff}
 .ai-step-links{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:2px}
-.ai-step-links .link-button{padding:0;border:0;background:none;font:inherit;font-size:12.5px;font-weight:500;color:var(--orq-accent);cursor:pointer}
+.ai-step-links .link-button{padding:0;border:0;background:none;font:inherit;font-size:12.5px;font-weight:500;color:var(--orq-accent-text);cursor:pointer}
 .ai-step-links .link-button:hover{text-decoration:underline}
 .ai-key-choice>summary{cursor:pointer;font-size:13px;font-weight:500;color:var(--shell-muted);list-style-position:inside}
 .ai-key-choice[open]>summary{color:var(--shell-text)}
@@ -166,7 +166,12 @@
 .billing-credits i{height:8px;border-radius:5px;background:var(--shell-hover);overflow:hidden;display:block}
 .billing-credits b{display:block;height:100%;border-radius:5px;background:light-dark(#4a4a4a,#cfcfcf)}
 .billing-credit-models{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-direction:column;gap:4px}
-.billing-credit-models li{display:flex;justify-content:space-between;gap:10px;font-size:13px;color:var(--shell-text)}
+/* The model's name stays on one line; in a narrow card the numbers move below it. */
+.billing-credit-models li{display:flex;flex-wrap:wrap;justify-content:space-between;column-gap:10px;row-gap:1px;font-size:13px;color:var(--shell-text)}
+.billing-credit-models li>span{white-space:nowrap}
+/* In the customer's plan card every row reads the same way: the name, then its numbers below. */
+.customer-current-plan .billing-credit-models{gap:8px}
+.customer-current-plan .billing-credit-models li{flex-direction:column}
 .billing-credit-models em{font-style:normal;color:var(--shell-muted);font-variant-numeric:tabular-nums}
 .billing-bars em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums;color:var(--shell-muted)}
 .billing-projects{font-size:12px;color:var(--shell-muted);margin:12px 0 0}

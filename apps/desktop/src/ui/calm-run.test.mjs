@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { creditsStopped, fixedAfterReview, hasChangeFolder, runEndMessage, runFiles } from './calm-run.mjs';
+import { creditsStopped, fixedAfterReview, hasChangeFolder, refusedNote, runEndMessage, runFiles } from './calm-run.mjs';
 import { readFileSync } from 'node:fs';
 
 const task = (id, status, more = {}) => ({ id, title: `Part ${id}`, role: 'Developer', status, agentId: 'dev', files: [], ...more });
@@ -132,5 +132,28 @@ describe("the project's tests in the end message", () => {
   it('says plainly when the tests were not run', () => {
     const m = runEndMessage(run('done', [task('a', 'done')], { tests: { running: false, state: 'not_run', note: 'The tests were not run: they run in a locked Docker container, and Docker is not available on this computer.', suites: [suite('not_run', 0, 0)] } }));
     expect(m.text).toMatch(/The project's tests were not run: they run in a locked Docker container/);
+  });
+});
+
+describe('a plan whose start was refused', () => {
+  it('keeps the reason on the card, with what happens to the plan', () => {
+    const off = 'The cloud is switched off right now, so building and previews are paused. You can keep chatting and planning, and try the build again later.';
+    expect(refusedNote(off)).toBe(`${off} The plan is kept.`);
+    expect(refusedNote('Failed to fetch')).toBe('Failed to fetch. The plan is kept.');
+    expect(refusedNote('You have reached today\'s limit for cloud work. Try again tomorrow. (Nothing was started.)')).toBe('You have reached today\'s limit for cloud work. Try again tomorrow. The plan is kept.');
+    expect(refusedNote('')).toBeNull();
+    expect(refusedNote(null)).toBeNull();
+  });
+
+  it('is kept on the plan message instead of a toast, cleared by the next start, and turns Start into Try again', () => {
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    const cloud = app.slice(app.indexOf('function startCloudPlan('), app.indexOf('function startPlan('));
+    expect(cloud).toContain('{...m,planStarted:messageId,startRefused:undefined}');
+    expect(cloud).toContain('{...m,planStarted:undefined,startRefused:said}');
+    expect(cloud).not.toContain('setToast(`${String(error');
+    expect(app).toContain('refused:msg.startRefused||null,');
+    const card = readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8');
+    expect(card).toContain('<strong>Not started</strong><p className="plan-coord-advice">{refusedNote(refused)}</p>');
+    expect(card).toContain("refusedNote(refused) ? 'Try again' : 'Start'");
   });
 });

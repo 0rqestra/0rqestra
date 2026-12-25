@@ -60,5 +60,5 @@ export function readLibrary(storage) {
 export function renameProject(projects, projectId, name) {
   const clean = String(name || '').trim().slice(0, 50);
   if (!clean) return projects;
-  return projects.map((p) => (p.id === projectId ? { ...p, name: clean, ...(p.autoTitle ? { autoTitle: false } : {}) } : p));
+  return projects.map((p) => (p.id === projectId ? { ...p, name: clean, ...(p.autoTitle ? { autoTitle: false } : {}), ...(p.autoNamed ? { autoNamed: false } : {}) } : p));
 }

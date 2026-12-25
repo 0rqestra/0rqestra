@@ -267,6 +267,14 @@ export function runFacts(run) {
 // The status line while a reply is written: which model works now (from the real `working` event, else the route or
 // the tool's answer), what it does and, for work directly, its current step. Orqestra itself while it assesses the
 // task. { name, vendor, activity, orqestra }.
+// The words beside the pulsing dots: no "…" (the dots say it is still going), and "Still thinking" once the first word
+// has taken 8 seconds, as on orqestra.se.
+export const STILL_THINKING_MS = 8000;
+export function liveActivity(activity, waited = 0) {
+  const text = String(activity || 'Thinking').replace(/(…|\.\.\.)$/, '');
+  return text === 'Thinking' && waited >= STILL_THINKING_MS ? 'Still thinking' : text;
+}
+
 export function liveStatus(m, step = null) {
   const w = m && m.working ? m.working : null;
   if (w && w.activity === 'assessing' && !m.text) return { name: 'Orqestra', vendor: null, activity: 'Assessing the task', orqestra: true };

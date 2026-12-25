@@ -3,12 +3,12 @@
 // wrong colors for a moment, and makes sure the start screen cannot cover the window for long if
 // the interface fails to load (then the window shows whatever state it is in).
 (function () {
-  var theme = 'light';
+  var theme = 'system';
   try {
     var saved = localStorage.getItem('orqestra-theme');
     if (saved === 'light' || saved === 'dark' || saved === 'system') theme = saved;
   } catch {
-    // Storage unavailable: light theme.
+    // Storage unavailable: follow the system (theme.mjs DEFAULT_THEME).
   }
   document.documentElement.setAttribute('data-theme', theme);
   window.setTimeout(function () {

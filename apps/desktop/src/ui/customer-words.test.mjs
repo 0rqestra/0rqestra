@@ -40,6 +40,14 @@ describe('the help dialog', () => {
     expect(read('./App.jsx')).toContain("<HelpDialog web={Boolean(appInfo?.web||appInfo?.platform==='web')} customer={Boolean(flavor.commercial)}");
   });
 
+  it('says plans start by themselves, as they do unless the project turns it off', () => {
+    expect(help).not.toContain('nothing runs until you press');
+    expect(help).toContain('the team starts on it at once, and its progress shows in the chat. To press <strong>Start</strong> yourself, turn off <strong>Start automatically</strong> on the plan.');
+    const app = read('./App.jsx');
+    expect(app).toContain('if(project.autoStart===false||general)return;');
+    expect(app).toContain('autoStart={project.autoStart!==false}');
+  });
+
   it('warns a customer that GitHub issues are public before they report a problem', () => {
     expect(help).toContain("{customer && ' Issues are public, so leave out personal details and anything from your projects that should stay private.'}");
   });

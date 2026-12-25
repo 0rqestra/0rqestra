@@ -18,6 +18,21 @@ export const SETTINGS_TABS = [
 
 export const isWebApp = (appInfo) => Boolean(appInfo?.web || appInfo?.platform === 'web');
 
+// In the web app a notification shows only once the person has allowed it in the browser, and the browser asks only
+// during a click. What to say about it (null: nothing), from the browser's permission: 'default', 'granted', 'denied',
+// or null where the browser has no notifications.
+export function browserNotificationNote(permission) {
+  if (!permission) return 'This browser cannot show notifications.';
+  if (permission === 'denied') return 'Your browser blocks notifications from Orqestra. Allow them in the browser\'s site settings, then turn this on.';
+  return null;
+}
+
+// Whether "Reply ready" is shown as on: in the browser only when it is also allowed there, so the switch never says on
+// while no notification can show.
+export function replyNoticesOn(saved, web, permission) {
+  return Boolean(saved) && (!web || permission === 'granted');
+}
+
 export function settingsTabs(appInfo) {
   const web = isWebApp(appInfo);
   return SETTINGS_TABS.filter(([, , , desktopOnly]) => !(web && desktopOnly)).map(([id, label, icon]) => [id, label, icon]);

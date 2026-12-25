@@ -110,7 +110,7 @@ describe('arriving from an invite link', () => {
   it('says one plain thing when the link does not work, whatever the reason', () => {
     for (const m of ['That invite code was not found. Check it, or ask the owner for a new one.', 'That invite was withdrawn by the team owner. Ask for a new one.', 'That invite has already been used. Ask the owner for a new one.', 'That invite has expired. Ask the owner for a new one.']) expect(joinError(m)).toBe(LINK_BROKEN);
     expect(joinError('That person is already in the team.')).toBe('You are already in this project.');
-    expect(joinError("Error invoking remote method 'teams:accept-invite': Error: Sign in to Teams first.")).toBe('Sign in to Teams first.');
+    expect(joinError("Error invoking remote method 'teams:accept-invite': Error: Sign in to Orqestra first.")).toBe('Sign in to Orqestra first.');
     expect(LINK_BROKEN).not.toMatch(/withdrawn|used|expired/);
     expect(INVITED_TEXT).toBe('You’re invited to a project on Orqestra. Create an account or sign in to join.');
   });

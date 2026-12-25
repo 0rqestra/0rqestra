@@ -49,9 +49,17 @@ export interface ZipEntry {
   data: Buffer;
 }
 
-// Reads the entries of a zip whose name passes `wanted`. Sizes are checked against `maxBytes` before and while
-// unpacking, so a damaged or hostile file cannot fill the memory.
-export function readZip(buffer: Buffer, wanted: (name: string) => boolean, maxBytes = MAX_JSON_BYTES): ZipEntry[] {
+// A zip entry as it is stored: `size` bytes once unpacked, `method` 0 (stored) or 8 (deflate).
+interface PackedEntry {
+  name: string;
+  method: 0 | 8;
+  raw: Buffer;
+  size: number;
+}
+
+// The entries of a zip whose name passes `wanted`, still packed. Their unpacked sizes are checked against `maxBytes`
+// first, and each is unpacked to at most its own size, so a damaged or hostile file cannot fill the memory.
+function packedEntries(buffer: Buffer, wanted: (name: string) => boolean, maxBytes: number): PackedEntry[] {
   let eocd = -1;
   for (let i = buffer.length - 22; i >= Math.max(0, buffer.length - 22 - 65_535); i -= 1) {
     if (buffer.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
@@ -61,7 +69,7 @@ export function readZip(buffer: Buffer, wanted: (name: string) => boolean, maxBy
   const size = buffer.readUInt32LE(eocd + 12);
   const offset = buffer.readUInt32LE(eocd + 16);
   if (count === 0xffff || size === 0xffffffff || offset === 0xffffffff) throw new Error("This zip file is too large for Orqestra to open (zip64). Unpack it and choose conversations.json inside it.");
-  const out: ZipEntry[] = [];
+  const out: PackedEntry[] = [];
   let at = offset;
   let total = 0;
   for (let n = 0; n < count; n += 1) {
@@ -82,17 +90,37 @@ export function readZip(buffer: Buffer, wanted: (name: string) => boolean, maxBy
     if (local + 30 > buffer.length || buffer.readUInt32LE(local) !== 0x04034b50) throw new Error("The zip file is damaged.");
     const start = local + 30 + buffer.readUInt16LE(local + 26) + buffer.readUInt16LE(local + 28);
     const raw = buffer.subarray(start, start + compressed);
-    let data: Buffer;
-    if (method === 0) data = Buffer.from(raw);
-    else if (method === 8) {
-      try {
-        data = zlib.inflateRawSync(raw, { maxOutputLength: Math.max(1, uncompressed) });
-      } catch {
-        throw new Error("The zip file is damaged.");
-      }
-    } else throw new Error("This zip file uses a compression Orqestra cannot open. Unpack it and choose conversations.json inside it.");
-    total += data.length;
-    out.push({ name, data });
+    if (method !== 0 && method !== 8) throw new Error("This zip file uses a compression Orqestra cannot open. Unpack it and choose conversations.json inside it.");
+    // A stored entry is its bytes as they are; a deflated one unpacks to at most its size.
+    total += method === 0 ? raw.length : uncompressed;
+    out.push({ name, method, raw, size: uncompressed });
+  }
+  return out;
+}
+
+const damaged = (): Error => new Error("The zip file is damaged.");
+
+// Reads the entries of a zip whose name passes `wanted` (see packedEntries for the size limits).
+export function readZip(buffer: Buffer, wanted: (name: string) => boolean, maxBytes = MAX_JSON_BYTES): ZipEntry[] {
+  return packedEntries(buffer, wanted, maxBytes).map((e) => {
+    if (e.method === 0) return { name: e.name, data: Buffer.from(e.raw) };
+    try {
+      return { name: e.name, data: zlib.inflateRawSync(e.raw, { maxOutputLength: Math.max(1, e.size) }) };
+    } catch {
+      throw damaged();
+    }
+  });
+}
+
+// The same with zlib's asynchronous inflateRaw: in the web app that is the browser's own DecompressionStream (the
+// synchronous one is desktop only there), and a large export does not stop the window while it is unpacked.
+export async function readZipAsync(buffer: Buffer, wanted: (name: string) => boolean, maxBytes = MAX_JSON_BYTES): Promise<ZipEntry[]> {
+  const out: ZipEntry[] = [];
+  for (const e of packedEntries(buffer, wanted, maxBytes)) {
+    const data = e.method === 0 ? Buffer.from(e.raw) : await new Promise<Buffer>((resolve, reject) => {
+      zlib.inflateRaw(e.raw, { maxOutputLength: Math.max(1, e.size) }, (error, result) => (error ? reject(damaged()) : resolve(result)));
+    });
+    out.push({ name: e.name, data });
   }
   return out;
 }
@@ -138,17 +166,29 @@ function fromChatGPT(list: Json[]): LibraryChat[] {
   });
 }
 
-// The JSON text(s) of an export: one string per file (ChatGPT splits big exports into conversations-000.json, …).
-export function readExport(buffer: Buffer, fileName: string): string[] {
+// The JSON text of a file that is not a zip, or null for a zip.
+function plainExport(buffer: Buffer, fileName: string): string[] | null {
   if (buffer.length > MAX_FILE_BYTES) throw new Error("The file is too large for Orqestra (over 1 GB).");
   const isZip = buffer.length > 4 && buffer.readUInt32LE(0) === 0x04034b50 || /\.zip$/i.test(fileName);
-  if (!isZip) {
-    if (buffer.length > MAX_JSON_BYTES) throw new Error("The file is too large for Orqestra (over 500 MB).");
-    return [buffer.toString("utf8")];
-  }
-  const entries = readZip(buffer, (name) => /(^|\/)conversations(-\d+)?\.json$/i.test(name));
+  if (isZip) return null;
+  if (buffer.length > MAX_JSON_BYTES) throw new Error("The file is too large for Orqestra (over 500 MB).");
+  return [buffer.toString("utf8")];
+}
+
+const conversationFile = (name: string): boolean => /(^|\/)conversations(-\d+)?\.json$/i.test(name);
+
+function conversationTexts(entries: ZipEntry[]): string[] {
   if (!entries.length) throw new Error("There is no conversations.json in this zip. Choose the zip you got from Claude or ChatGPT.");
   return entries.sort((a, b) => a.name.localeCompare(b.name)).map((e) => e.data.toString("utf8"));
+}
+
+// The JSON text(s) of an export: one string per file (ChatGPT splits big exports into conversations-000.json, …).
+export function readExport(buffer: Buffer, fileName: string): string[] {
+  return plainExport(buffer, fileName) ?? conversationTexts(readZip(buffer, conversationFile));
+}
+
+export async function readExportAsync(buffer: Buffer, fileName: string): Promise<string[]> {
+  return plainExport(buffer, fileName) ?? conversationTexts(await readZipAsync(buffer, conversationFile));
 }
 
 export function parseConversations(texts: string[]): { source: LibrarySource; chats: LibraryChat[] } {
@@ -188,6 +228,10 @@ export class ChatLibrary {
 
   static fromFile(buffer: Buffer, fileName: string): ChatLibrary {
     return new ChatLibrary(parseConversations(readExport(buffer, fileName)));
+  }
+
+  static async fromFileAsync(buffer: Buffer, fileName: string): Promise<ChatLibrary> {
+    return new ChatLibrary(parseConversations(await readExportAsync(buffer, fileName)));
   }
 
   private item(index: number): LibraryItem {

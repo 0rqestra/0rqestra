@@ -1,4 +1,5 @@
 import { inlineVisualRequest } from '../main/visual-format.ts';
+import { parsePlan } from './live-chat.mjs';
 // Several conversations per project, and "Ask anything" (a workspace for questions that belong to no
 // project). The conversation open now keeps its messages in `project.messages`, as before, so the rest
 // of the window is unchanged; the others wait in `project.chats`. Team, memory and files are the
@@ -23,11 +24,30 @@ export function messagesEnter({ sameChat, lastChanged, fresh }) {
   return Boolean(sameChat && lastChanged && fresh > 0 && fresh <= ENTER_MAX);
 }
 
+// At most max characters, cut after a whole word when one ends late enough ("…with booking…", not "…with boo…").
+export function clipTitle(text, max = 48) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (clean.length <= max) return clean;
+  const cut = clean.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space >= max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,.;:–—-]+$/, '')}…`;
+}
+
 export function chatTitle(messages, fallback = 'New chat') {
   const first = (messages || []).find((m) => m.kind === 'user' && typeof m.text === 'string' && m.text.trim());
-  if (!first) return fallback;
-  const text = first.text.replace(/\s+/g, ' ').trim();
-  return text.length > 48 ? `${text.slice(0, 47)}…` : text;
+  return first ? clipTitle(first.text) : fallback;
+}
+
+// The goal of the chat's first plan ("A website for a padel club"), as a title, or null: a team run's goal, or the plan
+// the Manager proposed. The web plans for the cloud, and a refused cloud start adds no team run to the chat.
+export function planTitle(messages) {
+  for (const m of messages || []) {
+    const goal = m.kind === 'team' ? m.run?.goal
+      : m.kind === 'assistant' ? (m.planning?.status === 'done' ? m.planning.plan?.goal : m.status === 'done' && String(m.text || '').includes('<orqestra-plan') ? parsePlan(m.text).plan?.goal : null)
+      : null;
+    if (typeof goal === 'string' && goal.trim()) return clipTitle(goal);
+  }
+  return null;
 }
 
 export function withChats(project, now = Date.now()) {
@@ -92,10 +112,13 @@ export function addChats(project, chats, now = Date.now()) {
   return { ...p, chats: [...p.chats, ...chats] };
 }
 
-// A new standalone workspace receives a title once, from its first actual user message.
+// A new standalone workspace receives a title from its first actual user message, and once more from its first team
+// plan's goal, which says in a few words what the work is (like the short titles other chat apps give). autoNamed:
+// the name is still the one taken from the message; a name the person chose is never replaced.
 export function withAutoChatName(project) {
-  if (!project.autoTitle || !project.messages?.some(m=>m.kind==='user'&&m.text?.trim())) return project;
-  return {...project,name:chatTitle(project.messages),autoTitle:false};
+  if (project.autoTitle && project.messages?.some(m=>m.kind==='user'&&m.text?.trim())) return withAutoChatName({...project,name:chatTitle(project.messages),autoTitle:false,autoNamed:true});
+  const goal = project.autoNamed ? planTitle(project.messages) : null;
+  return goal ? {...project,name:goal,autoNamed:false} : project;
 }
 
 // A manually chosen title survives reopening and subsequent messages.
@@ -128,6 +151,8 @@ export function promoteChat(general, chatId, project, now = Date.now()) {
     project: {
       ...project, name: String(title).slice(0, 50), messages: [...messages, { id: `promoted-${chatId}`, kind: 'teamInfo', infoType: 'team', text: PROMOTED_NOTE }],
       chatId, chats: [{ id: chatId, title, updatedAt: now, ...(meta.named ? { named: true } : {}) }], promotedFrom: { projectId: general.id, chatId, at: now },
+      // Named from its first message: the first team plan's goal names it once more (withAutoChatName).
+      ...(meta.named ? {} : { autoNamed: true }),
       ...(general.lead ? { lead: general.lead } : {}),
     },
   };
@@ -194,3 +219,51 @@ export function restoreNote(why, count = 1) {
   if (why === 'ask') return `Answer the access question first. ${what} back in the message box.`;
   return `No AI is ready, so ${what.charAt(0).toLowerCase()}${what.slice(1)} back in the message box.`;
 }
+
+// Editing a sent message in place, as in ChatGPT and Claude: the bubble turns into a box, and Send asks again from there,
+// so the reply after it is replaced. Only the last message the person typed, and only while everything after it is the
+// Manager's plain reply. A plan that started or is being made, a team run, a message to one agent, a step the app sent
+// by itself or a shared read-only message would vanish from the chat while its work goes on: for those, Edit keeps
+// putting the text back in the message box.
+export function rewritable(messages, id) {
+  const list = Array.isArray(messages) ? messages : [];
+  const at = list.findIndex((m) => m && m.id === id);
+  const m = list[at];
+  if (!m || m.kind !== 'user' || m.auto || m.to || m.chain || m.readOnly || m.requirements?.length) return false;
+  return list.slice(at + 1).every((x) => x && x.kind === 'assistant' && !x.planStarted && !x.planning && !x.readOnly);
+}
+
+// What a rewrite sends: the messages before it as the history, and its attachments again. Null when it may not be rewritten.
+export function rewriteFrom(messages, id) {
+  if (!rewritable(messages, id)) return null;
+  const at = messages.findIndex((m) => m && m.id === id);
+  return { history: messages.slice(0, at), attachments: (messages[at].attachments || []).filter((a) => a && a.id) };
+}
+
+// A project named after its first message (withAutoChatName) is named after the new text when that message is rewritten,
+// so the title does not keep a question that is no longer in the chat. A name the person chose, or a plan's goal, stays.
+// (A conversation in Chats takes its title from its messages, so it follows by itself.) Null: the name stays.
+export function nameAfterRewrite(project, id, text) {
+  const messages = Array.isArray(project?.messages) ? project.messages : [];
+  const first = messages.find((m) => m && m.kind === 'user' && typeof m.text === 'string' && m.text.trim());
+  if (!project?.autoNamed || !first || first.id !== id || project.name !== chatTitle(messages) || !String(text || '').trim()) return null;
+  return clipTitle(text);
+}
+
+// What still runs in a chat, for the Stop button in the message box (as in other AI chats, not on the cards in the chat):
+// the reply being written, plans being written and team runs.
+export function chatWork(messages, replyId = null) {
+  const list = Array.isArray(messages) ? messages : [];
+  const plans = list.filter((m) => m?.planning?.status === 'running' && m.planning.requestId).map((m) => m.planning.requestId);
+  const runs = list.filter((m) => m?.kind === 'team' && m.run?.status === 'running' && m.run.id).map((m) => m.run.id);
+  const reply = replyId || null;
+  return { reply, plans, runs, any: Boolean(reply || plans.length || runs.length) };
+}
+
+// The Stop button's name: what it stops.
+export function stopLabel(work) {
+  if (work?.runs?.length) return 'Stop the work';
+  if (work?.plans?.length) return 'Stop planning';
+  return 'Stop the reply';
+}
+
