@@ -15,6 +15,7 @@ import {
   type IpcMainInvokeEvent,
 } from "electron";
 import { macAppMenuTemplate } from "../app-menu";
+import { prepareDownloadFolder } from "./files";
 import { extractWithDitto, macBundlePath, startWindowsInstaller, swapMacBundle } from "./install";
 import { downloadPageUrl, parseUpdateConfig, platformKey } from "./manifest";
 import { text, Updater, type UpdateSnapshot, type UpdaterUi } from "./updater";
@@ -36,10 +37,10 @@ async function download(
   directory: string,
   onProgress?: (fraction: number | null) => void,
 ): Promise<{ filePath: string; sha512Hex: string }> {
-  await fsp.rm(directory, { recursive: true, force: true });
-  await fsp.mkdir(directory, { recursive: true });
+  // A new folder for each download: a locked file from an earlier attempt must not stop this one (files.ts).
+  const folder = await prepareDownloadFolder(directory);
   const name = path.basename(decodeURIComponent(new URL(url).pathname)).replace(/[^A-Za-z0-9._-]/g, "_");
-  const filePath = path.join(directory, name);
+  const filePath = path.join(folder, name);
 
   // Release downloads redirect to GitHub's file storage. What arrives is trusted only after its
   // signature has been verified.

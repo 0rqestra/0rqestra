@@ -198,6 +198,14 @@ A test in `tools/releasing/release.test.mjs` fails when either address changes.
   errors with what to do next. The taskbar button shows the download progress too.
 - If an even newer version is published while one is waiting to be installed, the newer one
   replaces it.
+- Each download is saved in a new folder under `updates` in the app's data folder. What earlier attempts left there is
+  deleted where possible; a file that Windows keeps locked (an installer that is still running, an antivirus scan) is
+  skipped. An error with the computer's own files (a full disk, a locked file) says "The update could not be saved on
+  this computer" instead of blaming the internet connection.
+- **0.2.28 and older delete the whole `updates` folder before each download.** On Windows one locked file then stops the
+  update with "The download was interrupted…" and `EBUSY: resource busy or locked, unlink …\updates\<setup file>`.
+  End a setup file that is still running (Task Manager → Details) or restart the computer, then choose **Try again**;
+  or install the newest version by hand from the download page, over the old one.
 - A file that cannot be verified is deleted and never installed. Without a network nothing is
   shown unless you asked by hand; a background error never hides an update that is already
   downloaded.
