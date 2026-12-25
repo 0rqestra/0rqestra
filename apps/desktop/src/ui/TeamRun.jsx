@@ -334,7 +334,7 @@ function RunDone({ run }) {
 
 // `changes` is { pending, current } for this run (main/access): files it delivered that wait to be
 // applied, and how many of them this run's review could still apply.
-export function TeamRunCard({ run, nameOf, onStop, onPause, onGithubApprove, onOpenLink, onOpenFolder, onReplan, onPreview, onUndo, onReview, onDetails, onUsage = null, changes, recovery, toolOf = () => null }) {
+export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink, onOpenFolder, onReplan, onPreview, onUndo, onReview, onDetails, onUsage = null, changes, recovery, toolOf = () => null }) {
   const running = run.status === 'running';
   const attention = runNeedsAttention(run);
   // Automatic recovery already sent what is left to the Manager (the end message says another round is planned),
@@ -353,7 +353,6 @@ export function TeamRunCard({ run, nameOf, onStop, onPause, onGithubApprove, onO
       <div className="team-foot">
         <span className="team-actions">
           {running && onPause && <button type="button" className="shell-button" onClick={() => onPause(!run.paused)}>{run.paused ? 'Resume' : 'Pause'}</button>}
-          {running && <button type="button" className="shell-button" onClick={onStop}>Stop</button>}
           {/* The customer app: the Orqestra AI credits ran out during the run. Plan and usage shows what is left and when it fills up. */}
           {!running && onUsage && creditsStopped(run) && <button type="button" className="shell-button" onClick={onUsage}>Plan and usage</button>}
           {run.status === 'failed' && onReplan && !handled && <button type="button" className="shell-button" onClick={onReplan}>Ask the Manager to fix it</button>}
@@ -429,7 +428,7 @@ function DirectReply({ run }) {
 }
 
 // While the Planner turns the Manager's brief into a plan, and when that did not work.
-export function PlannerCard({ planning, brief, onStop, onRetry }) {
+export function PlannerCard({ planning, brief, onRetry }) {
   if (planning?.status === 'failed') {
     return (
       <div className="plan-card planner-card chat-work-inline" role="alert">
@@ -442,7 +441,6 @@ export function PlannerCard({ planning, brief, onStop, onRetry }) {
     <div className="plan-card planner-card chat-work-inline" role="group" aria-label="Planning">
       <div className="chat-work-toolbar">
         <Working label={planning?.plannerName ? 'Planning' : 'Waiting to plan'} since={planning?.startedAt} className="plan-working" />
-        <div className="plan-actions">{planning?.status === 'running' && <button type="button" className="shell-button" onClick={onStop}>Stop</button>}</div>
       </div>
     </div>
   );
