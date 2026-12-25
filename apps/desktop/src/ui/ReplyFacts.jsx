@@ -5,16 +5,18 @@ import React from 'react';
 import { AILogo } from './AddAI.jsx';
 import { useNow } from './Activity.jsx';
 import { elapsed } from './live-chat.mjs';
+import { liveActivity } from './reply-facts.mjs';
 
 // While a reply is written: the model's logo and name, what it does now and the time so far, on one quiet line.
 export function LiveStatus({ status, since }) {
   const now = useNow(true);
   if (!status) return null;
-  // Like Claude: a turning star and what it does now ("Writing…"), then who does it and the time so far.
-  const activity = /…$|\.\.\.$/.test(status.activity) ? status.activity : `${status.activity}…`;
+  // As on orqestra.se: what it does now in shimmering text and three pulsing dots ("Thinking", after a while "Still
+  // thinking"), then who does it and the time so far.
+  const activity = liveActivity(status.activity, since ? now - since : 0);
   return <span className="live-status" role="status" aria-live="polite">
-    <span className="live-spinner" aria-hidden="true"/>
     <span className="live-status-activity">{activity}</span>
+    <span className="live-dots" aria-hidden="true"><i/><i/><i/></span>
     {status.name && <><span className="live-status-sep">·</span>{status.orqestra ? <span className="who-multi live-status-mark" aria-hidden="true"/> : status.vendor ? <AILogo id={status.vendor} size={12} className="live-status-logo"/> : null}<span className="live-status-name">{status.name}</span></>}
     {since ? <><span className="live-status-sep">·</span><span className="live-status-time">{elapsed(Math.max(0, now - since))}</span></> : null}
   </span>;
