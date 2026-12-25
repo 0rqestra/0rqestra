@@ -249,3 +249,21 @@ export function nameAfterRewrite(project, id, text) {
   if (!project?.autoNamed || !first || first.id !== id || project.name !== chatTitle(messages) || !String(text || '').trim()) return null;
   return clipTitle(text);
 }
+
+// What still runs in a chat, for the Stop button in the message box (as in other AI chats, not on the cards in the chat):
+// the reply being written, plans being written and team runs.
+export function chatWork(messages, replyId = null) {
+  const list = Array.isArray(messages) ? messages : [];
+  const plans = list.filter((m) => m?.planning?.status === 'running' && m.planning.requestId).map((m) => m.planning.requestId);
+  const runs = list.filter((m) => m?.kind === 'team' && m.run?.status === 'running' && m.run.id).map((m) => m.run.id);
+  const reply = replyId || null;
+  return { reply, plans, runs, any: Boolean(reply || plans.length || runs.length) };
+}
+
+// The Stop button's name: what it stops.
+export function stopLabel(work) {
+  if (work?.runs?.length) return 'Stop the work';
+  if (work?.plans?.length) return 'Stop planning';
+  return 'Stop the reply';
+}
+
