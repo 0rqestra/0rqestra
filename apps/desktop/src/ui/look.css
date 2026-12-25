@@ -87,6 +87,9 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .route-info dd{margin:0;color:var(--shell-text);overflow-wrap:anywhere}
 @media (max-width:520px){.route-info>div{grid-template-columns:1fr;gap:2px}}
 .message-actions{display:flex;align-items:center;gap:2px;margin-top:8px;min-width:0}
+/* In a narrow chat (the tree open beside it) the buttons keep their size and "Open in" its one line: only the model
+   label gives way, and it ends in an ellipsis. */
+.message-actions>:is(.action-button,.open-as){flex-shrink:0}
 .action-button{width:30px;height:30px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:var(--shell-muted)}
 .action-button:hover{background:var(--shell-hover);color:var(--shell-text);filter:none}
 .live-note{padding-left:0}
@@ -559,7 +562,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .md-figure figcaption{font-size:13px;color:var(--shell-muted);text-align:center;font-style:italic}
 .md-inline-img{max-height:1.6em;vertical-align:middle}
 .open-as{position:relative;display:inline-flex}
-.open-as-button{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--shell-line);background:var(--shell-card);border-radius:8px;padding:5px 10px;font-size:12.5px;color:var(--shell-text)}
+.open-as-button{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;border:1px solid var(--shell-line);background:var(--shell-card);border-radius:8px;padding:5px 10px;font-size:12.5px;color:var(--shell-text)}
 .open-as-button:hover{background:var(--shell-hover)}
 .open-as.is-compact .open-as-button{border-color:transparent;background:none;padding:4px 8px;color:var(--shell-muted)}
 .open-as.is-compact .open-as-button:hover{background:var(--shell-hover);color:var(--shell-text)}
