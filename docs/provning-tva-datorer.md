@@ -21,7 +21,7 @@ GitHub. Skriptet går tillbaka av sig självt om hostingen inte startar. Backa i
 av testare (`update private.hosting_settings set testers = false;`): den tidigare workern visar en statisk apps hela mapp.
 
 **1. GitHub först.** *Settings → Environments → New environment*, namn `worker-dev`. Slå på **Required reviewers**
-(Edwin och Philip; lämna *Prevent self-review* av). Under *Deployment branches and tags*, välj `main` och
+(Edwin och Philip; lämna *Prevent self-review* av). **Kryssa ur** *Allow administrators to bypass configured protection rules* (påslagen från start; arbetsflödet stannar annars). Under *Deployment branches and tags*, välj `main` och
 `claude/cool-rubin-opoum1`.
 
 Granskaren är skyddet: Dev-workern kör som root med Docker på samma maskin som Commercial-workern. Nyckeln nedan kan bara
@@ -30,7 +30,7 @@ köra fyra kommandon, men den build som installeras kommer åt hela maskinen. Go
 **2. Maskinen.** DigitalOcean, *Droplets → orqestra-worker-1 → Access → Launch Droplet Console*, som root:
 
 ```bash
-rm -rf /root/orq-dev && mkdir /root/orq-dev && curl -fsSL https://codeload.github.com/0rqestra/0rqestra/tar.gz/193e544d71dfa7f8f908476cba51a6e0e9225a93 | tar xz -C /root/orq-dev --strip-components=1 && bash /root/orq-dev/apps/cloud/deploy/setup-dev-ci.sh
+rm -rf /root/orq-dev && mkdir /root/orq-dev && curl -fsSL https://codeload.github.com/0rqestra/0rqestra/tar.gz/aeb469496552fba1d66d4338b628c8a2f48ffd85 | tar xz -C /root/orq-dev --strip-components=1 && bash /root/orq-dev/apps/cloud/deploy/setup-dev-ci.sh
 ```
 
 Det installerar och startar den nuvarande Dev-workern, sätter upp den begränsade användaren och skriver ut två värden.
