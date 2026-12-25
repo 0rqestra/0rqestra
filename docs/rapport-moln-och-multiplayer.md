@@ -5,8 +5,8 @@ Plan och inventering: `docs/plan-moln-och-multiplayer.md`. Provning mellan två 
 
 ## Bedömning: **inte klart** (Not ready)
 
-Kravet som blockerar: flödet mellan två datorer på olika nät är **inte provat**. Projektdatabas och agentkontext är
-inte byggda. Philip och Edwin har godkänt Dev: båda migrationerna är tillämpade där 2026-12-24 (testare avslagna).
+Kravet som blockerar: flödet mellan två datorer på olika nät är **inte provat**. Projektdatabas är inte byggd.
+Philip och Edwin har godkänt Dev: tre migrationer är tillämpade där (testare avslagna). Den nya Dev-workern är inte installerad.
 
 ## 1. Byggt på grenen
 
@@ -22,6 +22,9 @@ inte byggda. Philip och Edwin har godkänt Dev: båda migrationerna är tillämp
 | CPU, minne och disk per app, mot gränserna | `hosting/controller.ts`, `ui/HostingBar.jsx` |
 | Rättat: förhandsvisningen av en molnkörning gick aldrig att öppna | `main/cloud/cloud-runs.ts` |
 | Rättat: CI-jobbet gVisor hoppade över sina tester men blev grönt | `.github/workflows/cloud.yml` |
+| En molnapp startar själv första gången ägaren öppnar den, utan Deploy | `ui/HostingBar.jsx`, `hosting-ui.mjs` |
+| Projektets typ och plattformar delas med medlemmarna | migration `20261225100000` (bara Dev) |
+| En rad om projektet följer med Managerns chatt och teamets körningar (Kevins område: granska) | `ui/App.jsx`, `new-project.mjs` |
 
 Omstart efter krasch och återtagning efter omstart av workern fanns redan och används som de är.
 
@@ -29,15 +32,15 @@ Omstart efter krasch och återtagning efter omstart av workern fanns redan och a
 
 | Del | Läge | Förslag (inte beslutat) |
 |---|---|---|
-| Databas per projekt på Supabase | Inte byggd | Appens container har inget nät ut, så den behöver en förmedlare i workern, med en tabell per ägare och projekt bakom funktioner som bara workern får köra. Ingen service-nyckel till appar. Kräver Philips design och migration |
-| Agentkontext | Texten finns (`agentContext`) men når ingen agent | Kevin: skicka projektets `config` till Managern och lägg texten i dess projektkontext |
-| Konfigurationen delas till molnet och kan ändras i efterhand | Inte byggt | Spara `config` på det delade projektet |
-| Åtkomst direkt efter accepterad inbjudan | Inte undersökt eller provat i den här omgången | Steg 4 i provningen visar vad som saknas |
+| Databas per projekt | Inte byggd. Appens container har **inget nät ut** (`host-box.ts`, avsiktligt), så den når inte Supabase | Välj en av två: (a) workern förmedlar till Supabase Dev med en tabell per projekt, som ursprungsuppdraget säger; (b) en egen skrivbar mapp per projekt med SQLite på workern: enklare, men diskkvot på en maskin som delas med Commercial måste lösas. Kräver Philips beslut |
+| Beständigt spelläge i multiplayer | Inte byggt, väntar på databasen | |
+| Ändra typ och plattformar i efterhand | Inte byggt | |
+| Åtkomst direkt efter accepterad inbjudan | Inte undersökt eller provat i den här omgången | Steg 4 i provningen visar vad som saknas. Ett automatiskt test visar att en inbjuden får filerna utan mappval |
 | Senast fungerande förhandsvisning visas tydligt vid misslyckat bygge | Gamla versionen ligger kvar; felet syns i bygg-loggen | |
 | Flera workers, kölista vid fullt | Vid fullt nekas start med ett meddelande | |
 
 Begränsningar i det byggda:
-- Automatisk driftsättning gäller bara molnarbetsytor, och kräver att appen redan körts en gång.
+- Automatisk driftsättning gäller bara molnarbetsytor. Första starten sker när ägaren öppnar appens förhandsvisning.
 - En pausad app tappar det den har i minnet, till exempel pågående lobbyer. Öppen WebSocket räknas som användning;
   en lång HTTP-ström utan nya anrop (som exempelspelet använder) gör det inte.
 - I en statisk app utan egen mapp publiceras bara det sidorna pekar på, plus media i vanliga mappar.
@@ -85,8 +88,8 @@ motspelarens skärm 37–47 ms (5, samma maskin). Väckningstid, tid till ny ver
 
 | Vem | Vad |
 |---|---|
-| Philip | Godkänt 2026-12-24: migrationerna (tillämpade), sammanslagning och Dev-driftsättning. Kvar: bekräfta cloud-e2e-ändringen; projektdatabasen |
-| Kevin | Agentkontexten |
+| Philip | Godkänt 2026-12-24: migrationerna (tillämpade), sammanslagning och Dev-driftsättning. Kvar: bekräfta cloud-e2e-ändringen; projektdatabasen (valet ovan) |
+| Kevin | Granska raden om projektet i chatt och körningar |
 | Edwin | Granska; bestäm om hostingbrytaren på Dev ska stå på (den gör det, testdokumentet säger av); provningen med två datorer |
 
 Ingen annan öppen pull request rör hosting. PR #459 ändrar också `migration-environments.json`.
@@ -95,7 +98,7 @@ Grenen är större än repots riktmärke på 400 rader och bör delas vid gransk
 ## 7. Återställning
 
 - Kod: slå inte ihop, eller backa commits.
-- Databas (om tillämpad): kör `supabase/deploy/rollback-20261224120000_hosting_auto_deploy.sql`, sedan
+- Databas (om tillämpad): kör `supabase/deploy/rollback-20261225100000_project_configs.sql`, `rollback-20261224120000_hosting_auto_deploy.sql`, sedan
   `rollback-20261224100000_hosting_testers.sql`. Båda körs före rollback av äldre hostingmigrationer.
 - Utan rollback: `testers = false` och `auto_deploy = false` i `private.hosting_settings`; `ORQ_HOSTING_IDLE_MINUTES=0`
   stänger av pausen.
