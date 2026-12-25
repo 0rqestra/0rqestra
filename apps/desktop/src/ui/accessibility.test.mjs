@@ -61,9 +61,9 @@ const luminance = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => channel(pars
 const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
 // A colour variable's [light, dark] from shell.css.
 const token = (css, name) => css.match(new RegExp(`--${name}:light-dark\\((#[0-9a-f]{6}),(#[0-9a-f]{6})\\)`)).slice(1);
-// The dark theme's surfaces as the web app draws them: the page and a dialog.
-const DARK_PAGE = '#262624';
-const DARK_DIALOG = '#30302e';
+// The dark theme's surfaces as the web app draws them (look.css, orqestra.se's colours): the page and a dialog.
+const DARK_PAGE = '#141414';
+const DARK_DIALOG = '#1c1c1c';
 
 describe('the accent in the dark theme', () => {
   const shell = read('shell.css');
