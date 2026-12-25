@@ -129,6 +129,13 @@ describe("the Dev deploy is apart from the Commercial worker", () => {
     expect(code(".github/workflows/worker-dev-deploy.yml").match(commercial)?.[0]).toBeUndefined();
   });
 
+  it("never leaves a build running on the machine, and can set up the key without building", () => {
+    const update = read("apps/cloud/deploy/update-dev-worker.sh");
+    expect(update).toContain('timeout -k 15s "${ORQ_BUILD_MINUTES:-10}m" docker run --init --name "$box"');
+    expect(update).toContain('docker rm -f "$box"');
+    expect(read("apps/cloud/deploy/setup-dev-ci.sh")).toContain("--ssh-only) ssh_only=1");
+  });
+
   it("keeps the key behind the worker-dev environment, and runs only when asked", () => {
     const flow = read(".github/workflows/worker-dev-deploy.yml");
     const [build, dev] = flow.split("\n  dev:\n");

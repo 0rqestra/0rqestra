@@ -35,6 +35,10 @@ rm -rf /root/orq-dev && mkdir /root/orq-dev && curl -fsSL https://codeload.githu
 
 Det installerar och startar den nuvarande Dev-workern, sätter upp den begränsade användaren och skriver ut två värden.
 
+**Om bygget på maskinen hänger** (2026-12-25 stod `npm ci` i cirka tre timmar; orsaken är inte känd, och samma bygge tar
+15 s i en sandlåda): skriptet avbryter nu efter 10 minuter och tar bort byggcontainern. Nyckeln kan sättas upp utan bygge
+med `setup-dev-ci.sh --ssh-only`, och workern driftsätts sedan från GitHub, där CI bygger den. Så gjordes det 2026-12-25.
+
 **3. GitHub igen.** Lägg de två värdena som hemligheter **i miljön** `worker-dev` (inte som repohemligheter):
 `DEV_WORKER_DEPLOY_KEY` och `DEV_WORKER_KNOWN_HOSTS`. Klistra aldrig in nyckeln någon annanstans. Rensa konsolen efteråt.
 

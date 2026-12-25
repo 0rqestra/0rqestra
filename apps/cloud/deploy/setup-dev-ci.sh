@@ -5,7 +5,7 @@
 # - creates the deploy user orqworker-dev-deploy (no password; sshd forces the command);
 # - makes a new key pair, authorizes the public half and prints the private half ONCE, for the GitHub environment
 #   worker-dev. Nothing keeps a copy. Running again replaces the key (--keep-key keeps it);
-# - installs and starts the current Dev worker (update-dev-worker.sh).
+# - installs and starts the current Dev worker (update-dev-worker.sh); --ssh-only leaves the worker as it is.
 # It changes nothing of the Commercial worker: its own user, key, files and sshd rule.
 set -euo pipefail
 umask 022
@@ -16,8 +16,15 @@ for f in install-dev-release.sh update-dev-worker.sh orqestra-dev-worker-ci orqe
 done
 step() { echo "== $*"; }
 
-step "current Dev worker"
-bash "$HERE/update-dev-worker.sh"
+keep_key="" ssh_only=""
+for arg in "$@"; do
+  case "$arg" in --keep-key) keep_key=1 ;; --ssh-only) ssh_only=1 ;; *) echo "usage: setup-dev-ci.sh [--keep-key] [--ssh-only]" >&2; exit 2 ;; esac
+done
+
+if [ -z "$ssh_only" ]; then
+  step "current Dev worker"
+  bash "$HERE/update-dev-worker.sh"
+fi
 
 step "trusted Dev tools"
 install -o root -g root -m 755 "$HERE/install-dev-release.sh" /usr/local/sbin/orqestra-install-dev-release
@@ -48,7 +55,7 @@ if sshd -T 2>/dev/null | grep -qiE '^(allowusers|allowgroups) '; then
 fi
 
 step "key"
-if [ "${1:-}" = "--keep-key" ] && [ -f "$home/.ssh/authorized_keys" ]; then
+if [ -n "$keep_key" ] && [ -f "$home/.ssh/authorized_keys" ]; then
   echo "key kept"
 else
   keys="$(mktemp -d /dev/shm/orq-key.XXXXXX)"
