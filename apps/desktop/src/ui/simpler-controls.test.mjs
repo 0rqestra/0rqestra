@@ -99,8 +99,9 @@ describe('switches and choices in one style', () => {
 describe('exporting a chat', () => {
   const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
   const environment = readFileSync(new URL('./ComputerAccess.jsx', import.meta.url), 'utf8');
-  it('sits in the chat header for any chat with messages, not in Environment', () => {
-    expect(app).toContain('{project.messages.length>0&&<button className="icon-button" title="Export chat as Markdown" aria-label="Export chat" onClick={exportChat}>');
+  it('sits in the chat header for any chat with messages (in the title row on a phone), not in Environment', () => {
+    expect(app).toContain('{!narrow&&project.messages.length>0&&<button className="icon-button" title="Export chat as Markdown" aria-label="Export chat" onClick={exportChat}>');
+    expect(app).toContain('{narrow&&project.messages.length>0&&<button type="button" className="icon-button chat-export" title="Export chat as Markdown" aria-label="Export chat" onClick={exportChat}>');
     expect(app).not.toContain('onExport={exportChat}');
     expect(environment).not.toContain('Export chat');
   });
