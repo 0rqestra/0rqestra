@@ -65,9 +65,11 @@ previous=$(current)
 if [ -f "$BASE/releases/$VERSION/worker.cjs" ]; then bash "$installer" switch "$VERSION"
 else bash "$installer" install "$built" "$SHA" "$VERSION"; fi
 install -m 700 "$installer" "$BASE/installer.sh"
-if [ "$previous" != none ] && [ "$previous" != "$VERSION" ]; then echo "$previous" > "$BASE/previous"; fi
 
-if start; then echo "The Dev worker runs $VERSION. Before it: $previous."; commercial; exit 0; fi
+if start; then
+  if [ "$previous" != none ] && [ "$previous" != "$VERSION" ]; then echo "$previous" > "$BASE/previous"; fi
+  echo "The Dev worker runs $VERSION. Before it: $previous."; commercial; exit 0
+fi
 if [ "$previous" != none ] && [ "$previous" != "$VERSION" ]; then
   bash "$installer" switch "$previous"
   start || die "the new release failed, and $previous did not start again: see the lines above"

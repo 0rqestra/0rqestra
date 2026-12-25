@@ -24,6 +24,8 @@ install -o root -g root -m 755 "$HERE/install-dev-release.sh" /usr/local/sbin/or
 install -o root -g root -m 755 "$HERE/orqestra-dev-worker-ci" /usr/local/sbin/orqestra-dev-worker-ci
 install -o root -g root -m 755 "$HERE/orqestra-dev-worker-ssh" /usr/local/bin/orqestra-dev-worker-ssh
 install -d -o root -g root -m 700 /var/lib/orqestra-dev-worker-ci
+# So that the first "rollback" from GitHub knows which release ran before this installation.
+if [ -f /opt/orqestra-worker-dev/previous ]; then install -m 600 /opt/orqestra-worker-dev/previous /var/lib/orqestra-dev-worker-ci/previous; fi
 
 step "sudoers"
 visudo -c -q -f "$HERE/orqestra-dev-worker-ci.sudoers" || { echo "sudoers rule did not validate; nothing installed" >&2; exit 1; }

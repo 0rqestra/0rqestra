@@ -12,6 +12,7 @@ const DEPLOY = path.join(__dirname, "..", "deploy");
 const ROOT = path.join(__dirname, "..", "..", "..");
 const AS_ROOT = process.getuid?.() === 0;
 const VERSION = "gh-20261224-101500-abcdef123456";
+const DEV_ENV = 'ORQ_SUPABASE_URL=https://wlwspolislzdkdqukdfd.supabase.co\nORQ_WORKER_ID="dev-hosting-1"\n';
 const body = "module.exports = 'worker';\n";
 const sum = crypto.createHash("sha256").update(body).digest("hex");
 
@@ -26,10 +27,14 @@ describe.skipIf(process.platform !== "linux")("Dev worker CI deploy tools", () =
     script("orqestra-install-dev-release", `echo "installer $*" >> "${box}/log"
 case "$1" in install) v=$4 ;; switch) v=$2 ;; *) exit 0 ;; esac
 mkdir -p "${box}/base/releases/$v" && ln -sfn "${box}/base/releases/$v" "${box}/base/current"`);
-    script("systemctl", `echo "systemctl $*" >> "${box}/log"`);
+    script("systemctl", `echo "systemctl $*" >> "${box}/log"
+if [ "$1" = show ]; then
+  if grep -qx "$(basename "$(readlink "${box}/base/current")")" "${box}/loops" 2>/dev/null; then echo $RANDOM$RANDOM; else echo 4242; fi
+fi`);
     script("journalctl", `now=$(basename "$(readlink "${box}/base/current")")
 grep -qx "$now" "${box}/broken" 2>/dev/null && exit 0
 echo "worker dev-hosting-1 ready"; grep -qx "$now" "${box}/crashes" 2>/dev/null || echo "worker dev-hosting-1: hosting only"`);
+    fs.writeFileSync(path.join(box, "dev.env"), DEV_ENV, { mode: 0o644 });
     fs.chmodSync(box, 0o777);
     if (AS_ROOT) execFileSync("chown", ["-R", "65534:65534", box]);
   });
@@ -39,7 +44,7 @@ echo "worker dev-hosting-1 ready"; grep -qx "$now" "${box}/crashes" 2>/dev/null 
     const file = path.join(box, tool);
     const cmd = AS_ROOT ? "setpriv" : "bash";
     const argv = AS_ROOT ? ["--reuid=65534", "--regid=65534", "--clear-groups", "bash", file, ...args] : [file, ...args];
-    const r = spawnSync(cmd, argv, { input, encoding: "utf8", env: { PATH: `${box}/bin:${process.env.PATH}`, ORQ_DEV_CI_BIN: `${box}/bin`, ORQ_DEV_CI_STATE: `${box}/state`, ORQ_DEV_WORKER_BASE: `${box}/base`, ORQ_DEV_CI_WAIT: "0", ORQ_DEV_CI_TRIES: "2", ...env } });
+    const r = spawnSync(cmd, argv, { input, encoding: "utf8", env: { PATH: `${box}/bin:${process.env.PATH}`, ORQ_DEV_CI_BIN: `${box}/bin`, ORQ_DEV_CI_STATE: `${box}/state`, ORQ_DEV_WORKER_BASE: `${box}/base`, ORQ_DEV_CI_WAIT: "0", ORQ_DEV_CI_SETTLE: "0", ORQ_DEV_WORKER_ENV: `${box}/dev.env`, ORQ_DEV_CI_TRIES: "2", ...env } });
     return { code: r.status, out: `${r.stdout}${r.stderr}` };
   };
   const log = () => (fs.existsSync(path.join(box, "log")) ? fs.readFileSync(path.join(box, "log"), "utf8") : "");
@@ -53,7 +58,8 @@ echo "worker dev-hosting-1 ready"; grep -qx "$now" "${box}/crashes" 2>/dev/null 
     expect(run("orqestra-dev-worker-ci", ["rollback"]).code).toBe(0);
     expect(current()).toBe(VERSION);
     const touched = log().split("\n").filter((l) => l.startsWith("systemctl"));
-    expect(touched.every((l) => l.endsWith(" orqestra-worker-dev"))).toBe(true);
+    // The Commercial worker is only ever asked whether it runs.
+    expect(touched.every((l) => l.endsWith(" orqestra-worker-dev") || l === "systemctl is-active orqestra-worker")).toBe(true);
   });
 
   it("goes back by itself when the new release does not come up", () => {
@@ -73,6 +79,22 @@ echo "worker dev-hosting-1 ready"; grep -qx "$now" "${box}/crashes" 2>/dev/null 
     expect(run("orqestra-dev-worker-ci", ["deploy", half, sum], body).out).toContain(`back on ${VERSION}`);
   });
 
+  it("goes back when the new process does not stay the same one", () => {
+    run("orqestra-dev-worker-ci", ["deploy", VERSION, sum], body);
+    const loop = VERSION.replace("101500", "131500");
+    fs.writeFileSync(path.join(box, "loops"), `${loop}\n`, { mode: 0o644 });
+    expect(run("orqestra-dev-worker-ci", ["deploy", loop, sum], body).out).toContain(`back on ${VERSION}`);
+  });
+
+  it("installs nothing when the machine's Dev settings are not Dev's", () => {
+    for (const bad of [DEV_ENV.replace("wlwspolislzdkdqukdfd", "pcvfhmoedimxzpvsybkh"), DEV_ENV.replace("dev-hosting-1", "do-ams3-1"), ""]) {
+      fs.writeFileSync(path.join(box, "dev.env"), bad);
+      const r = run("orqestra-dev-worker-ci", ["deploy", VERSION, sum], body);
+      expect([r.code, r.out.startsWith("refused")]).toEqual([2, true]);
+    }
+    expect(log()).toBe("");
+  });
+
   it("refuses a bad upload, and the key can ask for nothing else", () => {
     expect(run("orqestra-dev-worker-ci", ["deploy", VERSION, "0".repeat(64)], "").out).toContain("empty upload");
     expect(run("orqestra-dev-worker-ci", ["deploy", "../x", sum], body).out).toContain("bad version");
@@ -88,7 +110,7 @@ echo "worker dev-hosting-1 ready"; grep -qx "$now" "${box}/crashes" 2>/dev/null 
 describe("the Dev deploy is apart from the Commercial worker", () => {
   // Windows checks the files out with CRLF.
   const read = (file: string) => fs.readFileSync(path.join(ROOT, file), "utf8").replace(/\r\n/g, "\n");
-  const code = (file: string) => read(file).split("\n").filter((l) => !l.trim().startsWith("#")).join("\n");
+  const code = (file: string) => read(file).split("\n").filter((l) => !l.trim().startsWith("#")).join("\n").replaceAll("systemctl is-active orqestra-worker ", "");
 
   it("names none of the Commercial worker's files, service, user or secrets", () => {
     const commercial = /\/etc\/orqestra\/worker\.env|\/opt\/orqestra-worker\/|orqestra-worker-ci\b|orqworker-deploy\b|orqestra-worker(\.service|\b(?!-))|WORKER_DEPLOY_KEY(?<!DEV_WORKER_DEPLOY_KEY)|worker-production/;
@@ -103,5 +125,6 @@ describe("the Dev deploy is apart from the Commercial worker", () => {
     expect(dev).toContain("environment: worker-dev\n");
     expect(flow).toContain("paths: ['apps/cloud/deploy/dev-release']");
     expect(flow).not.toContain("pull_request");
+    expect(build).toContain("required_reviewers");
   });
 });
