@@ -640,6 +640,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .dev-badge{display:inline-block;margin-left:7px;padding:1px 6px;border-radius:5px;font-size:10px;font-weight:650;letter-spacing:.3px;vertical-align:2px;background:light-dark(#fff1e0, #4a3418);color:light-dark(#9a5a12, #f3c182);border:1px solid light-dark(#f2d3a8, #6b4a22)}
 /* The app's own "Are you sure?" dialog (Confirm.jsx), above every other dialog. */
 .confirm-scrim{z-index:950}
+/* Orqestra open in another tab (App.jsx, one-tab.mjs): over everything in this tab, which no longer saves. */
+.tab-elsewhere-scrim{z-index:2147483600}
 .confirm-dialog{width:min(440px,94vw)}
 .confirm-dialog h2{font-size:19px;letter-spacing:-.3px;margin:2px 0 10px;line-height:1.35}
 .confirm-dialog .dialog-description{font-size:13px;line-height:1.6}
