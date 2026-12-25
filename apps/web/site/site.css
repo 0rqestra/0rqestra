@@ -58,13 +58,17 @@ main{flex:1;display:flex;flex-direction:column;width:100%;max-width:980px;margin
 .examples button{border:1px solid var(--line);background:transparent;color:var(--muted);font:inherit;font-size:13.5px;padding:7px 14px;border-radius:999px;cursor:pointer}
 .examples button:hover{color:var(--text);background:var(--hover)}
 .note{margin-top:16px;font-size:13px;color:var(--muted);max-width:560px}
+.how-link{margin-top:10px;font-size:13.5px;color:var(--text);text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--accent) 60%,transparent);text-underline-offset:3px}
+.how-link:hover{text-decoration-color:var(--accent)}
+.chat-view.talking .how-link{display:none}
 
 /* The other parts of the site open in place of the chat from the side menu (#how, #features, #desktop, #pricing). */
 .page{display:none;padding:32px 0 48px}
 .page:target{display:block}
 main:has(.page:target) .chat-view{display:none}
 .page h2{font-size:clamp(26px,3.6vw,34px);font-weight:600;margin-bottom:28px}
-.steps{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(3,1fr);gap:28px}
+.how-lead{max-width:680px;margin:-12px 0 24px;color:var(--muted);font-size:16px}
+.steps{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(4,1fr);gap:24px}
 .steps span{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;border:1px solid var(--line);font-size:13px;color:var(--muted);margin-bottom:14px}
 .steps h3,.grid h3{font-size:18px;font-weight:600;margin-bottom:8px}
 .steps p,.grid p{color:var(--muted)}
@@ -224,6 +228,35 @@ main:has(.page:target) .chat-view{display:none}
 @keyframes td-a4w{0%{opacity:1}69.4%{opacity:1}70%,100%{opacity:0}}
 @keyframes td-a4a{0%,70%{opacity:0}70.6%{opacity:1}83.4%{opacity:1}84%,100%{opacity:0}}
 @keyframes td-a4f{0%,84%{opacity:0}84.6%{opacity:1}100%{opacity:1}}
+/* Step by step: the line under the tree says what it shows right now, and the same step lights up in the list below,
+   in the tree's 16-second cycle. Without motion the tree shows the finished page, so the line shows the last step. */
+@property --td-step{syntax:"<number>";inherits:true;initial-value:0}
+.td-phase{display:grid;justify-items:center;margin:18px 0 0;font-size:14px;font-weight:500}
+.td-phase>span{grid-area:1/1;display:inline-flex;align-items:center;gap:8px;opacity:0}
+.td-phase>.p4{opacity:1}
+.td-phase b{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--accent);color:#fff;font-size:12px;font-weight:600}
+.steps li{padding-top:16px;border-top:2px solid color-mix(in srgb,var(--accent) calc(var(--td-step) * 100%),var(--line))}
+.steps li>span{background:color-mix(in srgb,var(--accent) calc(var(--td-step) * 100%),transparent);border-color:color-mix(in srgb,var(--accent) calc(var(--td-step) * 100%),var(--line));color:color-mix(in srgb,#fff calc(var(--td-step) * 100%),var(--muted))}
+@media (prefers-reduced-motion:no-preference){
+  .steps li{animation:16s infinite}
+  .steps li:nth-child(1){animation-name:td-step-1}
+  .steps li:nth-child(2){animation-name:td-step-2}
+  .steps li:nth-child(3){animation-name:td-step-3}
+  .steps li:nth-child(4){animation-name:td-step-4}
+  .td-phase .p1{animation:td-p1 16s infinite}
+  .td-phase .p2{animation:td-p2 16s infinite}
+  .td-phase .p3{animation:td-p3 16s infinite}
+  .td-phase .p4{animation:td-p4 16s infinite}
+}
+@keyframes td-step-1{0%,6.4%{--td-step:1}7%,100%{--td-step:0}}
+@keyframes td-step-2{0%,6.4%{--td-step:0}7%,39.4%{--td-step:1}40%,100%{--td-step:0}}
+@keyframes td-step-3{0%,39.4%{--td-step:0}40%,69.4%{--td-step:1}70%,100%{--td-step:0}}
+@keyframes td-step-4{0%,69.4%{--td-step:0}70%,100%{--td-step:1}}
+@keyframes td-p1{0%,6.4%{opacity:1}7%,100%{opacity:0}}
+@keyframes td-p2{0%,6.4%{opacity:0}7%,39.4%{opacity:1}40%,100%{opacity:0}}
+@keyframes td-p3{0%,39.4%{opacity:0}40%,69.4%{opacity:1}70%,100%{opacity:0}}
+@keyframes td-p4{0%,69.4%{opacity:0}70%,100%{opacity:1}}
+@media (max-width:1100px){.steps{grid-template-columns:repeat(2,1fr)}}
 /* Narrow (the tree's own width, not the window's): the message under You, and the team in two rows without the
    joining lines. */
 @container (max-width:640px){
