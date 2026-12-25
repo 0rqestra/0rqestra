@@ -408,6 +408,12 @@
         "dev",
         "commercial"
       ]
+    },
+    "20261224090000_ai_gateway_qwen.sql": {
+      "environments": [
+        "commercial"
+      ],
+      "reason": "Commercial gateway Alibaba Qwen provider accounting only."
     }
   }
 }

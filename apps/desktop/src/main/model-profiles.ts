@@ -160,6 +160,12 @@ export const MODEL_PROFILES: Record<string, ModelProfile> = {
     quality: { ...all(4.1), analysis: 4.4, code: 4.5, research: 4.3, writing: 4.2 },
     speed: "medium", agentic: 3.8,
   },
+  // Provisional quality estimates; update using independently checked outcomes.
+  "qwen4-max": {
+    name: "Qwen4-Max",
+    quality: { ...all(4.0), analysis: 4.3, code: 4.3, research: 4.1, writing: 4.1 },
+    speed: "medium", agentic: 3.6,
+  },
   "grok-4.7": {
     name: "Grok 4.7",
     quality: { ...all(4.0), analysis: 4.3, code: 4.3, research: 4.1 },
