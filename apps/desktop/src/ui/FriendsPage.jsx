@@ -259,12 +259,15 @@ export function FriendsPage({ view, onView: setView, onBack, notify, projects = 
   const q = query.trim().toLowerCase();
   const list = groups.friends.filter((f) => !q || `${friendLabel(f).name} ${f.username}`.toLowerCase().includes(q));
   const waitingForYou = groups.incoming.length + projectInvites.length > 0;
+  // With no friends and nothing waiting, the empty list's own Add friend button is the one to press: the header does not
+  // show a second one beside it.
+  const empty = groups.friends.length === 0 && !waitingForYou;
   return (
     <section className={`fr-page fr-${layout}`} aria-label="Friends" ref={root}>
       <header className="fr-header fr-header-discord">
         <div className="fr-header-row">
           <span className="fr-title"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-5.5 6.5-5.5s6.5 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14.6c2.2.5 3.5 2.2 3.5 5.4"/></svg><h1>Friends</h1></span>
-          <button type="button" className="fr-add-tab" onClick={() => setAdding(true)}>Add friend</button>
+          {!empty && <button type="button" className="fr-add-tab" onClick={() => setAdding(true)}>Add friend</button>}
           <span className="fr-header-actions">
             <span className="fr-me" title="Your username: friends add you with it">
               <span className="fr-handle">@{view.username}</span>
@@ -312,7 +315,12 @@ export function FriendsPage({ view, onView: setView, onBack, notify, projects = 
                 ))}
               </ul>
             </div>}
-            {groups.friends.length === 0 && !waitingForYou ? <div className="fr-empty"><p>No friends yet. Add one with their username.</p><button type="button" className="fr-primary" onClick={() => setAdding(true)}>Add friend</button></div> : <>
+            {empty ? <div className="fr-empty">
+              <span className="fr-empty-icon" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-5.5 6.5-5.5s6.5 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14.6c2.2.5 3.5 2.2 3.5 5.4"/></svg></span>
+              <h2>No friends yet</h2>
+              <p>Add a friend with their username to build projects together and see what they make.{view.username && <> Yours is <strong>@{view.username}</strong>.</>}</p>
+              <button type="button" className="fr-primary" onClick={() => setAdding(true)}>Add friend</button>
+            </div> : <>
               {groups.friends.length > 6 && <label className="fr-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" aria-label="Search friends"/></label>}
               {groups.friends.length > 0 && <div className="fr-section-head">
                 <h3>Friends <span className="fr-section-count">{groups.friends.length}</span></h3>
