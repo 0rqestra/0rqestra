@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { HOST_ACCESS_LABEL, HOST_BUSY, buildLogPanel, hostAddress, hostControls, hostLine, requestProblem, runtimeLogPanel, shareChoices, sourceNote, usageLine } from './hosting-ui.mjs';
+import { HOST_ACCESS_LABEL, HOST_BUSY, buildLogPanel, hostAddress, hostControls, hostLine, requestProblem, runtimeLogPanel, shareChoices, sourceNote, usageLine, startsByItself } from './hosting-ui.mjs';
 import { askConfirm } from './Confirm.jsx';
 import { friendGroups } from './teams-ui.mjs';
 
@@ -15,7 +15,7 @@ const where_key = (projectId) => `orqestra.hosting.where.${projectId}`;
 // `root`: the folder the product lies in, when it is not the whole project (hosting-ui.mjs, hostedProduct).
 // `onOpenFiles`: opens the shared project's own file view (the same one as the project's header), for a shared app; the row never shows a folder of its own.
 // `name`: what the project is called, for the title of its window.
-export function HostingBar({ projectId, name = '', Icon, notify, shared = null, root = null, canEdit = true, onOpenFiles = null }) {
+export function HostingBar({ projectId, name = '', Icon, notify, shared = null, root = null, canEdit = true, onOpenFiles = null, startsItself = false }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.hosting : null;
   const [ok, setOk] = useState(false);
   const [view, setView] = useState(null);
@@ -106,6 +106,16 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
     void tick(true);
     return () => { live = false; clearTimeout(timer); };
   }, [api, projectId, panel, loadLog]);
+
+  // The first start of a cloud project's app, asked once while this bar is open; the server's state keeps it from being asked again.
+  const started = useRef(false);
+  useEffect(() => {
+    if (!api || !ok || started.current || !startsByItself(view, files, { wanted: startsItself, canEdit, shared })) return;
+    started.current = true;
+    api.request(projectId, 'deploy', root ? { root } : null, shared)
+      .then(() => { say('Starting it in 0rqestra Cloud.'); return load(); })
+      .catch((e) => setError(message(e)));
+  }, [api, ok, view, files, startsItself, canEdit, shared?.sharedProjectId, shared?.key]);
 
   if (!api || !projectId || !ok) return null;
 

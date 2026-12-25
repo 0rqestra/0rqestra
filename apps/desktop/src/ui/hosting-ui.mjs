@@ -114,6 +114,13 @@ export function sourceNote(status, live) {
   return notes;
 }
 
+// Whether an app that was never deployed is started without anyone pressing Deploy: in a project made for 0rqestra Cloud (`wanted`: the
+// project's owner), once its files are in the workspace and nothing here waits to be sent. A request that was made or refused is not repeated.
+export function startsByItself(view, live, { wanted = false, canEdit = true, shared = null } = {}) {
+  if (!wanted || !canEdit || !shared || view?.state !== 'not_deployed' || view.pending || view.lastError) return false;
+  return Number.isSafeInteger(live?.head) && live.head > 0 && !live.sync?.pending && !live.sync?.conflicts;
+}
+
 // What the running app takes of the server, against its limits. A figure the worker could not read is left out.
 export function usageLine(status) {
   const u = status?.state === 'running' && !status.asleep ? status.usage : null;

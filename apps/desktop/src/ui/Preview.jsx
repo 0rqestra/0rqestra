@@ -233,7 +233,7 @@ function DesktopRunning({ product, Icon }) {
     <pre className="app-log" aria-label="App log">{(status.log || []).slice(-60).join('\n') || 'No output yet.'}</pre></div>;
 }
 
-export function ProductPreview({ product, host, version, nameOf, Icon, onTree, onClose, onOpenFolder, onFix, onClearProblems, onEdit, busy, onStartApp, onStopApp, onOpenFiles, canHost = true, notify }) {
+export function ProductPreview({ product, host, version, nameOf, Icon, onTree, onClose, onOpenFolder, onFix, onClearProblems, onEdit, busy, onStartApp, onStopApp, onOpenFiles, canHost = true, startsHosting = false, notify }) {
   const [showLog, setShowLog] = useState(false);
   const [device, setDevice] = useState('desktop');
   const [landscape, setLandscape] = useState(false);
@@ -350,7 +350,7 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
         <button className="icon-button" title="Close preview" aria-label="Close preview" onClick={onClose}><Icon name="close" size={16} /></button>
       </div>
     </div>
-    {hosted && <HostingBar {...hosted} name={product.name} Icon={Icon} notify={notify} canEdit={canHost} onOpenFiles={onOpenFiles} />}
+    {hosted && <HostingBar {...hosted} name={product.name} Icon={Icon} notify={notify} canEdit={canHost} startsItself={startsHosting} onOpenFiles={onOpenFiles} />}
     {isApp && appState === 'running' && inContainer(kind) && <div className="preview-address" aria-label="Address"><span className="status-dot status-dot-live" /><code>localhost:{product.app.status.port ?? ''}</code>{product.appKindReason && <span>{product.appKindReason}</span>}</div>}
     <div className={`preview-stage ${stageClass}`}>
       {product.shared?.remoteOnly ? <div className="preview-empty"><Icon name="globe" size={22} /><strong>A shared app</strong><p>Its files are not on this computer. Open it from the hosting row above: it runs on Orqestra’s servers, the same one for everyone in the project.</p></div>

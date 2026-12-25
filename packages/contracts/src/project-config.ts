@@ -118,7 +118,7 @@ export function infrastructureSummary(config: ProjectConfig): string[] {
   const lines: string[] = [];
   if (config.hosting === "cloud") {
     lines.push("A shared workspace in 0rqestra Cloud that keeps everyone's files in step.");
-    if (has("preview")) lines.push("Hosting for a web preview, started when you press Deploy.");
+    if (has("preview")) lines.push("Hosting for a web preview, started by itself the first time you open the app.");
     if (has("websockets")) lines.push("WebSocket connections to your project's own server.");
     if (has("database")) lines.push("No database yet: 0rqestra Cloud does not provide one. Your project keeps its data itself.");
   } else if (config.hosting === "external") {

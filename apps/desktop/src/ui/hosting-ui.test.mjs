@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { HOST_LABEL, HOST_STATES, buildLogPanel, hostAddress, hostControls, hostLine, hostLogLines, hostedProduct, requestProblem, runtimeLogPanel, shareChoices, sourceNote } from './hosting-ui.mjs';
+import { HOST_LABEL, HOST_STATES, buildLogPanel, hostAddress, hostControls, hostLine, hostLogLines, hostedProduct, requestProblem, runtimeLogPanel, shareChoices, sourceNote, startsByItself } from './hosting-ui.mjs';
 
 const status = (state, extra = {}) => ({ state, version: null, url: null, owned: true, pending: null, lastError: null, versions: [], ...extra });
 const URL = 'https://padel-12345678.sites.test/';
@@ -288,5 +288,28 @@ describe('which files the running version was built from', () => {
 
   it('says nothing about a built version for a project that is not running or stopped', () => {
     for (const s of ['not_deployed', 'queued', 'building', 'starting', 'failed']) expect(sourceNote(status(s, { workspaceVersion: 5 }), live(5)), s).toEqual([]);
+  });
+});
+
+describe('starting a cloud app without a first Deploy', () => {
+  const live = { head: 3, sync: { pending: 0, conflicts: 0 } };
+  const owner = { wanted: true, shared: { sharedProjectId: 'p', key: 'k' } };
+  it('asks once the files are in the workspace', () => {
+    expect(startsByItself(status('not_deployed'), live, owner)).toBe(true);
+  });
+  it('does not ask for another project, a viewer, unsent or empty files, or after anything was asked', () => {
+    for (const [view, files, opts] of [
+      [status('not_deployed'), live, { ...owner, wanted: false }],
+      [status('not_deployed'), live, { ...owner, canEdit: false }],
+      [status('not_deployed'), live, { ...owner, shared: null }],
+      [status('not_deployed'), null, owner],
+      [status('not_deployed'), { ...live, head: 0 }, owner],
+      [status('not_deployed'), { head: 3, sync: { pending: 1 } }, owner],
+      [status('not_deployed', { pending: { status: 'queued' } }), live, owner],
+      [status('not_deployed', { lastError: 'No files.' }), live, owner],
+      [status('stopped'), live, owner],
+      [status('failed'), live, owner],
+      [null, live, owner],
+    ]) expect(startsByItself(view, files, opts)).toBe(false);
   });
 });
