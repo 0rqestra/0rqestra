@@ -79,6 +79,17 @@ echo "worker dev-hosting-1 ready"; grep -qx "$now" "${box}/crashes" 2>/dev/null 
     expect(run("orqestra-dev-worker-ci", ["deploy", half, sum], body).out).toContain(`back on ${VERSION}`);
   });
 
+  it("keeps \"rollback\" meaning the release before, also after a failed one", () => {
+    const second = VERSION.replace("101500", "111500"), broken = VERSION.replace("101500", "141500");
+    run("orqestra-dev-worker-ci", ["deploy", VERSION, sum], body);
+    run("orqestra-dev-worker-ci", ["deploy", second, sum], body);
+    fs.writeFileSync(path.join(box, "broken"), `${broken}\n`, { mode: 0o644 });
+    run("orqestra-dev-worker-ci", ["deploy", broken, sum], body);
+    expect(current()).toBe(second);
+    expect(run("orqestra-dev-worker-ci", ["rollback"]).code).toBe(0);
+    expect(current()).toBe(VERSION);
+  });
+
   it("goes back when the new process does not stay the same one", () => {
     run("orqestra-dev-worker-ci", ["deploy", VERSION, sum], body);
     const loop = VERSION.replace("101500", "131500");
