@@ -22,3 +22,20 @@ describe('the Add friend dialog', () => {
     expect(css).toContain('.fr-add-form .fr-primary{height:34px}');
   });
 });
+
+describe('the Friends page with no friends yet', () => {
+  it('shows one Add friend button, in the empty list, not a second one in the header', () => {
+    expect(page).toContain('const empty = groups.friends.length === 0 && !waitingForYou;');
+    expect(page).toContain('{!empty && <button type="button" className="fr-add-tab" onClick={() => setAdding(true)}>Add friend</button>}');
+    expect(page.match(/className="fr-add-tab"/g)).toHaveLength(1);
+  });
+
+  it('centres the empty list like the Agents page, says what friends are for and names your username', () => {
+    expect(page).toContain('<h2>No friends yet</h2>');
+    expect(page).toContain('<p>Add a friend with their username to build projects together and see what they make.{view.username && <> Yours is <strong>@{view.username}</strong>.</>}</p>');
+    // One line at a time: Windows checks the file out with CRLF line endings.
+    expect(page).toMatch(/<button type="button" className="fr-primary" onClick=\{\(\) => setAdding\(true\)\}>Add friend<\/button>\r?\n\s*<\/div> : <>/);
+    expect(css).toContain('.fr-empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;max-width:420px;margin:72px auto 0;');
+    expect(css).toContain('.fr-empty-icon{display:grid;place-items:center;width:52px;height:52px;border-radius:14px;');
+  });
+});
