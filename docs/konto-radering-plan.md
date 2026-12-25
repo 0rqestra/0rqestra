@@ -12,9 +12,9 @@ radering eller export i appen eller på webben.
 ## Vad som händer om ett konto raderas i dag
 
 Det enda sättet i dag är att radera användaren i Supabase (i dashboarden eller med admin-API:t). Databasen tar då hand om
-det mesta själv. Av 67 kolumner som pekar på `auth.users`:
+det mesta själv. Av 73 kolumner som pekar på `auth.users`:
 
-- **47 försvinner med kontot** (`on delete cascade`): profilen, vänskaperna, kontosynken (`sync_items`, `sync_state`),
+- **53 försvinner med kontot** (`on delete cascade`): profilen, vänskaperna, kontosynken (`sync_items`, `sync_state`),
   krediter och betalningsrader (`billing_*`, `credit_ledger`), AI-användningen, molnkörningarna och de hostade projekten.
 - **20 blir kvar utan namn** (`on delete set null`): uppgifter om vem som skapade eller ändrade något i ett delat projekt
   (checklistor, filer, beslut, områden). Innehållet finns kvar för de andra medlemmarna.
