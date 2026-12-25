@@ -30,7 +30,7 @@ köra fyra kommandon, men den build som installeras kommer åt hela maskinen. Go
 **2. Maskinen.** DigitalOcean, *Droplets → orqestra-worker-1 → Access → Launch Droplet Console*, som root:
 
 ```bash
-rm -rf /root/orq-dev && mkdir /root/orq-dev && curl -fsSL https://codeload.github.com/SEASTICK/0rqestra/tar.gz/193e544d71dfa7f8f908476cba51a6e0e9225a93 | tar xz -C /root/orq-dev --strip-components=1 && bash /root/orq-dev/apps/cloud/deploy/setup-dev-ci.sh
+rm -rf /root/orq-dev && mkdir /root/orq-dev && curl -fsSL https://codeload.github.com/0rqestra/0rqestra/tar.gz/193e544d71dfa7f8f908476cba51a6e0e9225a93 | tar xz -C /root/orq-dev --strip-components=1 && bash /root/orq-dev/apps/cloud/deploy/setup-dev-ci.sh
 ```
 
 Det installerar och startar den nuvarande Dev-workern, sätter upp den begränsade användaren och skriver ut två värden.

@@ -137,5 +137,7 @@ describe("the Dev deploy is apart from the Commercial worker", () => {
     expect(flow).toContain("paths: ['apps/cloud/deploy/dev-release']");
     expect(flow).not.toContain("pull_request");
     expect(build).toContain("required_reviewers");
+    // Administrators are let past an environment's rules unless that is turned off.
+    expect(build).toContain('[ "$bypass" = false ]');
   });
 });

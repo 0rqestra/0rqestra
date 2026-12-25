@@ -44,7 +44,7 @@ restart() {
   systemctl restart "$SERVICE"
   for _ in $(seq 1 "$TRIES"); do
     sleep "${ORQ_DEV_CI_WAIT:-2}"
-    if journalctl -u "$SERVICE" --since "$since" --no-pager | grep -q ': hosting only'; then
+    if journalctl -u "$SERVICE" --since "$since" --no-pager | grep ': hosting only' >/dev/null; then
       pid=$(systemctl show -p MainPID --value "$SERVICE")
       sleep "${ORQ_DEV_CI_SETTLE:-20}"
       if systemctl is-active -q "$SERVICE" && [ "$pid" = "$(systemctl show -p MainPID --value "$SERVICE")" ]; then return 0; fi

@@ -26,7 +26,7 @@ start() {
   systemctl restart orqestra-worker-dev
   for _ in $(seq 1 30); do
     sleep 2
-    if journalctl -u orqestra-worker-dev --since "$since" --no-pager | grep -q ': hosting only'; then
+    if journalctl -u orqestra-worker-dev --since "$since" --no-pager | grep ': hosting only' >/dev/null; then
       pid=$(systemctl show -p MainPID --value orqestra-worker-dev)
       sleep 20
       if systemctl is-active -q orqestra-worker-dev && [ "$pid" = "$(systemctl show -p MainPID --value orqestra-worker-dev)" ]; then return 0; fi
@@ -51,7 +51,7 @@ if [ "${1:-}" = rollback ]; then
 fi
 
 mkdir "$work/src"
-curl -fsSL "https://codeload.github.com/SEASTICK/0rqestra/tar.gz/$COMMIT" | tar xz -C "$work/src" --strip-components=1
+curl -fsSL "https://codeload.github.com/0rqestra/0rqestra/tar.gz/$COMMIT" | tar xz -C "$work/src" --strip-components=1
 
 echo "Building (a few minutes)..."
 # Its own limits, so the workers on the machine keep their memory and processor.

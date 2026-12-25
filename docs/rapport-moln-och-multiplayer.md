@@ -1,6 +1,6 @@
 # Enhetlig molndrift och multiplayer: lägesrapport
 
-Datum: 2026-12-24 (Edwin). Gren: `claude/cool-rubin-opoum1`, utkast i [PR #473](https://github.com/SEASTICK/0rqestra/pull/473).
+Datum: 2026-12-24 (Edwin). Gren: `claude/cool-rubin-opoum1`, utkast i [PR #473](https://github.com/0rqestra/0rqestra/pull/473).
 Plan och inventering: `docs/plan-moln-och-multiplayer.md`. Provning mellan två datorer: `docs/provning-tva-datorer.md`.
 
 ## Bedömning: **inte klart** (Not ready)

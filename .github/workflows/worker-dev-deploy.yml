@@ -40,13 +40,15 @@ jobs:
         with:
           persist-credentials: false
       # Without a required reviewer a pushed change could use the key by itself, so nothing goes on then.
-      - name: The environment worker-dev has a required reviewer
+      - name: The environment worker-dev has a required reviewer and no administrator bypass
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           n=$(gh api "repos/$GITHUB_REPOSITORY/environments/worker-dev" --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]] | length' || echo 0)
           [[ "$n" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Set Required reviewers on the environment worker-dev first."; exit 1; }
+          bypass=$(gh api "repos/$GITHUB_REPOSITORY/environments/worker-dev" --jq '.can_admins_bypass' || echo unknown)
+          [ "$bypass" = false ] || { echo "::error::Turn off 'Allow administrators to bypass configured protection rules' on the environment worker-dev."; exit 1; }
       - name: What is asked for
         id: request
         env:
