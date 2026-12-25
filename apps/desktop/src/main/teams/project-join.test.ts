@@ -259,7 +259,8 @@ describe("Accept & Join a Cloud project", () => {
     await b.service.respondFriend(b.service.view().friends[0]!.requestId, true);
     await a.service.refreshSocial();
 
-    const made = await a.service.createWorkspaceProject({ localProjectId: "local-a", name: "Cloud game", kind: "managed" });
+    const config = { version: 1, type: "game-lobby", platforms: ["web"], hosting: "cloud" };
+    const made = await a.service.createWorkspaceProject({ localProjectId: "local-a", name: "Cloud game", kind: "managed", config });
     const mine = a.service.workspaceFor("local-a")!.path;
     fs.writeFileSync(path.join(mine, "index.html"), "<h1>one</h1>\n");
     await a.service.pushWorkspace(made.sharedProjectId);
@@ -269,6 +270,8 @@ describe("Accept & Join a Cloud project", () => {
 
     const { join } = await b.service.joinProject(invite.id);
     expect(join).toMatchObject({ state: "joined", sharedProjectId: made.sharedProjectId, role: "member", workspace: { kind: "managed", reused: false } });
+    // What the project is comes with it: the same type and platforms on both computers.
+    expect(b.service.view().teams[0]!.projects[0]!.config).toEqual(config);
     const theirs = join.workspace!.path!;
     expect(theirs).not.toBe(mine);
     expect(text(path.join(theirs, "index.html"))).toBe("<h1>one</h1>\n");

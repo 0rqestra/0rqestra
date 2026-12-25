@@ -121,7 +121,7 @@ export interface WorkspaceUsageView {
   retentionDays: number | null; cleanupAtPercent: number | null; warning: "high" | "almost_full" | "full" | null; cloudWarning: "almost_full" | "full" | null;
 }
 export interface ProjectWorkspaceView { kind: "managed" | "remote"; endpoint: string | null; quotaBytes: number; retentionDays: number; status: "provisioning" | "ready" | "failed" | "disabled"; lastError: string | null; revoked: string[]; usage: WorkspaceUsageView | null }
-export interface SharedProjectView { id: string; name: string; repo: { owner: string; name: string; key: string } | null; branch: string; repoUrl: string | null; createdBy: string | null; link: LinkView | null; briefs: BriefView[]; reservations: ReservationView[]; registry?: RegistryView[]; workspace?: ProjectWorkspaceView | null; sharedTasks?: SharedTaskView | null;
+export interface SharedProjectView { id: string; name: string; repo: { owner: string; name: string; key: string } | null; branch: string; repoUrl: string | null; createdBy: string | null; link: LinkView | null; briefs: BriefView[]; reservations: ReservationView[]; registry?: RegistryView[]; workspace?: ProjectWorkspaceView | null; config?: Record<string, unknown> | null; sharedTasks?: SharedTaskView | null;
   // Areas: the named parts of the project, and the dots derived from runs, claims and reservations (areas.ts).
   areas?: AreaRecord[]; areaDots?: AreaDots;
   // How Share works for this person in this project (Cloud, or GitHub when there is no Cloud copy), or why it is off. Computed on this computer.
@@ -1910,6 +1910,7 @@ export class TeamsService {
       const reservations = await this.fetchReservations(projectIds);
       const registry = await this.fetchRegistry(projectIds);
       const workspaces = await this.fetchWorkspaces(projectIds);
+      const configs = await this.fetchConfigs(projectIds);
       const sharedTasks = await this.fetchSharedTasks(projectIds);
       const areas = await this.fetchAreas(projectIds);
       const shares = await this.fetchShares(projectIds);
@@ -1932,6 +1933,7 @@ export class TeamsService {
               reservations: reservations.filter((r) => r.project_id === p.id).map(reservationView),
               registry: registry.filter((r) => r.project_id === p.id).map(registryView),
               workspace: workspaces.get(p.id) ?? null,
+              config: configs.get(p.id) ?? null,
               sharedTasks: sharedTasks.get(p.id) ?? null,
               areas: areas.get(p.id) ?? [],
               shares: shares.get(p.id) ?? [],
@@ -2424,6 +2426,19 @@ export class TeamsService {
   // Whether this server has remote and managed workspaces (its database update is applied).
   workspacesAvailable(): boolean {
     return !this.workspacesMissing;
+  }
+
+  // What each shared project is (project_configs); nothing from a server without that table.
+  private async fetchConfigs(projectIds: string[]): Promise<Map<string, Record<string, unknown>>> {
+    const out = new Map<string, Record<string, unknown>>();
+    if (!projectIds.length) return out;
+    try {
+      const rows = await this.call((api, token) => api.select<{ project_id: string; config: unknown }>(token, "project_configs", `select=project_id,config&project_id=in.(${projectIds.join(",")})`));
+      for (const r of rows) if (r.config && typeof r.config === "object" && !Array.isArray(r.config)) out.set(r.project_id, r.config as Record<string, unknown>);
+    } catch (error) {
+      if (!(error instanceof SupabaseError && (error.code === "PGRST205" || error.code === "42P01" || error.status === 404))) throw error;
+    }
+    return out;
   }
 
   private async fetchWorkspaces(projectIds: string[]): Promise<Map<string, ProjectWorkspaceView>> {
@@ -2933,6 +2948,10 @@ export class TeamsService {
       projectId = row.id;
     } catch (error) {
       throw new Error(friendlyError(error), { cause: error });
+    }
+    // Before the invitations: whoever joins gets it. A server that cannot keep it does not stop the project.
+    if (v.config && typeof v.config === "object" && !Array.isArray(v.config)) {
+      await this.call((api, token) => api.insert(token, "project_configs", { project_id: projectId, config: v.config }, "project_id")).catch(() => undefined);
     }
     this.saveLink(localProjectId, projectId, teamId, "", "");
     await this.load();

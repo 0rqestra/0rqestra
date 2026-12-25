@@ -224,3 +224,14 @@ describe('project type and platforms', () => {
     expect(togglePlatform(['web'], 'web')).toEqual(['web']);
   });
 });
+
+describe('what agents are told about the project', () => {
+  it('is one short line, and nothing for a project without a config', async () => {
+    const { contextLine } = await import('./new-project.mjs');
+    expect(contextLine(undefined)).toBeNull();
+    const line = contextLine({ type: 'game-lobby', platforms: ['web'], hosting: 'cloud' });
+    expect(line).toContain('Multiplayer lobby game');
+    expect(line).not.toContain('\n');
+    expect(line.length).toBeLessThanOrEqual(300);
+  });
+});

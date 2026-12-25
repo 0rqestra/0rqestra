@@ -420,6 +420,12 @@
         "dev"
       ],
       "reason": "Proposal for Dev first; Commercial needs its own decision after Dev has tried it."
+    },
+    "20261225100000_project_configs.sql": {
+      "environments": [
+        "dev"
+      ],
+      "reason": "Proposal for Dev first; Commercial needs its own decision after Dev has tried it."
     }
   }
 }

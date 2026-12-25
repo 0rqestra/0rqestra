@@ -1,7 +1,7 @@
 // The New project wizard's decisions (NewProject.jsx): the steps, which choices can be made now and why
 // not, when Next is allowed, the summary, and the create plan with Retry / Continue without it. Nothing here
 // talks to the main process, so every rule is unit-tested.
-import { PROJECT_TYPES, PLATFORMS, infrastructureSummary, newConfig } from '../../../../packages/contracts/src/project-config.ts';
+import { PROJECT_TYPES, PLATFORMS, infrastructureSummary, newConfig, agentContext, readConfig } from '../../../../packages/contracts/src/project-config.ts';
 
 export { PROJECT_TYPES, PLATFORMS, infrastructureSummary };
 
@@ -91,6 +91,9 @@ export function syncNote(storage) {
 
 // What the project's configuration says, from the choices here: where the files live decides where it is hosted.
 const HOSTING_FOR = { local: 'local', cloud: 'cloud', server: 'external' };
+// The one line agents get about a project (agentContext), or null for a project made before it had a config.
+export const contextLine = (raw) => (raw ? agentContext(readConfig(raw).config).replaceAll('\n', '; ').slice(0, 300) : null);
+
 export const projectConfig = (s) => newConfig({ type: s.type, platforms: s.platforms, hosting: HOSTING_FOR[s.storage], collaboration: s.invite ? 'team' : 'solo' });
 
 // Ticks or unticks a platform; at least one stays.
