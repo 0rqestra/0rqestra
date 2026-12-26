@@ -51,6 +51,11 @@ Dev kör **ett** projekt åt gången (`ORQ_HOSTING_MAX_PROJECTS=1`). Stoppa de a
 Dator A på hemmets wifi, dator B på mobilens internetdelning. Ingen VPN, portöppning eller lokal adress någonstans.
 Anteckna klockslag vid varje steg, så får vi tiderna på köpet.
 
+## Före testare: källfilsskyddet på den körande workern
+
+Skapa ett molnprojekt av typen ”Static website”, lägg in de tre filerna i `apps/cloud/examples/isolation-check/` och öppna
+appen. Sidan ska visa **PASSED**. Först därefter slås testare på.
+
 ## Stegen
 
 | # | Gör | Godkänt när | Resultat |

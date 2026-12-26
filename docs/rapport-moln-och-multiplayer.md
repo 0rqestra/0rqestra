@@ -6,7 +6,7 @@ Plan och inventering: `docs/plan-moln-och-multiplayer.md`. Provning mellan två 
 ## Bedömning: **inte klart** (Not ready)
 
 Kravet som blockerar: flödet mellan två datorer på olika nät är **inte provat**. Projektdatabas är inte byggd.
-Philip och Edwin har godkänt Dev: tre migrationer är tillämpade där (testare avslagna). Den nya Dev-workern är inte installerad.
+Philip och Edwin har godkänt Dev: tre migrationer är tillämpade där (testare avslagna). Den nya Dev-workern är installerad (nedan).
 
 ## 1. Byggt på grenen
 
@@ -27,6 +27,23 @@ Philip och Edwin har godkänt Dev: tre migrationer är tillämpade där (testare
 | En rad om projektet följer med Managerns chatt och teamets körningar (Kevins område: granska) | `ui/App.jsx`, `new-project.mjs` |
 
 Omstart efter krasch och återtagning efter omstart av workern fanns redan och används som de är.
+
+## Dev-workern, 2026-12-26
+
+Driftsatt från GitHub med godkännande i `worker-dev`: `gh-20261226-070755-70e1bf517aa6`
+([körning](https://github.com/0rqestra/0rqestra/actions/runs/51912973845)). Före: `dev-20261223-ee9e197`.
+
+| Provat på Dev | Resultat |
+|---|---|
+| status, verify, deploy (verify kördes igen efter deploy) | Godkända |
+| Nyckeln nekas andra kommandon | Godkänt |
+| Heartbeat; `hosting_auto_deploy` anropas | Godkänt |
+| CPU, minne och disk rapporteras för den körande appen | Godkänt |
+| Paus efter 15 minuter | Godkänt (07:23 UTC) |
+| Väckning, HTTPS/WSS, ny driftsättning vid filändring, källfilsskydd | **Inte provat** |
+| Återställning (`rollback`, `drill`) på maskinen | **Inte provat** |
+
+Testare är avslagna.
 
 ## 2. Inte byggt eller inte visat
 
