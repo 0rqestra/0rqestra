@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { CUSTOMER_FAMILIES, familiesFor, familyFor, FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, sameData, sameForTree, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, modelList, peopleFor, projectTree, thumbSource, spread, treeLayout, treeLights, relayout, between, WRAP, heldThinking, THINK_HOLD_MS, LIVE_PLAN_TITLE, NARROW_TREE, narrowFamilies, pinchCamera } from './project-tree.mjs';
+import { CUSTOMER_FAMILIES, docGlance, familiesFor, familyFor, FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, sameData, sameForTree, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, modelList, peopleFor, projectTree, thumbSource, spread, treeLayout, treeLights, relayout, between, WRAP, heldThinking, THINK_HOLD_MS, LIVE_PLAN_TITLE, NARROW_TREE, narrowFamilies, pinchCamera } from './project-tree.mjs';
 
 const tools = [{ provider: 'conn_orqestraai', name: 'Orqestra AI', models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-haiku-5-5' }, { id: 'gpt-6.2-sol' }] }];
 const catalog = [
@@ -634,13 +634,22 @@ describe('family rows', () => {
 });
 
 describe('the product picture', () => {
-  it('comes from the product’s own files, and is nothing until there are files', () => {
+  it('comes from the product’s own files, and names the product when there is no picture yet', () => {
     expect(thumbSource({ kind: 'web', entry: 'game/index.html', files: ['game/index.html'], updatedAt: 5 })).toEqual({ type: 'page', entry: 'game/index.html', at: 5 });
     expect(thumbSource({ kind: 'web', entry: 'art/logo.svg', files: ['art/logo.svg'] })).toMatchObject({ type: 'image' });
-    expect(thumbSource({ kind: 'document', entry: 'r.md', files: ['r.md'], projectId: 'p' })).toMatchObject({ type: 'doc', projectId: 'p' });
-    expect(thumbSource({ kind: 'app', app: { host: 'h1', status: { state: 'running' } } })).toMatchObject({ type: 'app', host: 'h1' });
-    expect(thumbSource({ kind: 'app', app: { status: { state: 'stopped' } } })).toEqual({ type: 'none', app: 'stopped' });
-    expect(thumbSource({ kind: 'web', entry: 'x/index.html', files: [] })).toEqual({ type: 'none' });
+    expect(thumbSource({ kind: 'document', entry: 'r.md', files: ['r.md'], projectId: 'p', name: 'Report' })).toMatchObject({ type: 'doc', projectId: 'p', entry: 'r.md', title: 'Report' });
+    // A teammate's document has no files on this computer: still a page, with its name.
+    expect(thumbSource({ kind: 'document', entry: 'r.md', name: 'Plane Race 1v1 guide', shared: { key: 'k' } })).toEqual({ type: 'doc', entry: null, projectId: null, at: 0, title: 'Plane Race 1v1 guide' });
+    expect(thumbSource({ kind: 'app', id: 'game', projectId: 'p', app: { host: 'h1', status: { state: 'running' } } })).toMatchObject({ type: 'app', host: 'h1', projectId: 'p', productId: 'game' });
+    // A stopped app: its last still from this computer, found by project and product, else its name.
+    expect(thumbSource({ kind: 'app', id: 'game', projectId: 'p', name: 'plane-race-1v1', app: { status: { state: 'stopped' } } })).toEqual({ type: 'none', app: 'stopped', title: 'plane-race-1v1', projectId: 'p', productId: 'game' });
+    expect(thumbSource({ kind: 'app', app: { status: { state: 'stopped' } } })).toEqual({ type: 'none', app: 'stopped', title: '' });
+    expect(thumbSource({ kind: 'web', entry: 'x/index.html', files: [], name: 'Site' })).toEqual({ type: 'none', title: 'Site' });
+  });
+  it('gives a document its title and first lines, without Markdown', () => {
+    expect(docGlance('# Plane Race 1v1 — **rules**\n\nTwo players race [planes](http://x) ![a](a.png) around a track.\n\n- one\n- two', 'Guide')).toEqual({ title: 'Plane Race 1v1 — rules', body: 'Two players race planes around a track. one two' });
+    expect(docGlance('Plain text from a PDF', 'Report')).toEqual({ title: 'Report', body: 'Plain text from a PDF' });
+    expect(docGlance(null, 'Report')).toEqual({ title: 'Report', body: '' });
   });
 });
 

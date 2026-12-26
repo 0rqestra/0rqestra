@@ -150,9 +150,24 @@
 .pt-thumb img{width:100%;height:100%;object-fit:cover;display:block}
 .pt-thumb.is-page{background:#fff}
 .pt-thumb.is-page iframe{position:absolute;left:0;top:0;width:1000px;height:346px;border:0;transform:scale(.156);transform-origin:0 0;background:#fff}
-.pt-thumb.is-doc{justify-content:flex-start;align-items:flex-start;background:var(--pt-card)}
-.pt-thumb.is-doc span{font-size:7.5px;line-height:1.35;padding:4px 7px;color:var(--shell-muted);text-align:left;overflow:hidden;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical}
-.pt-thumb.is-empty svg{width:22px;height:22px;color:var(--pt-gold);opacity:.55}
+/* A document: a small page with its title and first lines (grey lines when its text is not on this computer). */
+.pt-thumb.is-doc,.pt-thumb.is-mock{align-items:flex-start}
+.pt-page{display:flex;flex-direction:column;gap:3px;width:74%;height:calc(100% - 7px);margin-top:7px;padding:6px 8px 0;border-radius:3px 3px 0 0;background:light-dark(#fff,#ededf2);box-shadow:0 1px 3px #0000002b,0 0 0 1px #0000000d;overflow:hidden;text-align:left}
+.pt-page b{font-size:7.5px;line-height:1.2;font-weight:700;color:#1f1f26;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pt-page span{font-size:5.5px;line-height:1.5;color:#5d5d68;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
+.pt-page i{display:block;height:3px;border-radius:2px;background:#d8d8e0}
+.pt-page i:nth-of-type(1){width:94%}.pt-page i:nth-of-type(2){width:82%}.pt-page i:nth-of-type(3){width:64%}
+/* A stopped app: its last still from this computer, with a small play mark. */
+.pt-thumb.is-still img{object-position:top;opacity:.92}
+.pt-still-mark{position:absolute;right:5px;bottom:5px;display:grid;place-items:center;width:15px;height:15px;border-radius:50%;background:#000000a6;color:#fff}
+.pt-still-mark svg{width:8px;height:8px}
+/* No picture yet: a small window with the product's name. */
+.pt-window{display:flex;flex-direction:column;width:82%;height:calc(100% - 7px);margin-top:7px;border-radius:5px 5px 0 0;background:var(--pt-card);box-shadow:0 0 0 1px color-mix(in srgb,var(--pt-gold) 30%,var(--pt-line));overflow:hidden}
+.pt-window-bar{display:flex;gap:2.5px;align-items:center;flex:none;height:8px;padding:0 5px;background:color-mix(in srgb,var(--pt-gold) 12%,var(--pt-card))}
+.pt-window-bar i{width:3px;height:3px;border-radius:50%;background:color-mix(in srgb,var(--pt-gold) 55%,transparent)}
+.pt-window-body{flex:1;display:flex;align-items:center;justify-content:center;gap:5px;min-width:0;padding:0 7px}
+.pt-window-body svg{flex:none;width:12px;height:12px;color:var(--pt-gold)}
+.pt-window-body b{min-width:0;font-size:9px;font-weight:650;color:var(--shell-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pt-prod.is-building .pt-thumb{border-color:color-mix(in srgb,var(--pt-gold) 55%,var(--pt-line))}
 /* How far a product being built has come (its tasks done): the number in the corner, a bar along the bottom. */
 .pt-pct{position:absolute;top:4px;right:4px;z-index:1;padding:0 6px;border-radius:999px;font-size:10.5px;font-weight:600;line-height:17px;font-variant-numeric:tabular-nums;color:var(--shell-text);background:color-mix(in srgb,var(--pt-card) 90%,transparent);border:1px solid color-mix(in srgb,var(--pt-gold) 45%,var(--pt-line))}

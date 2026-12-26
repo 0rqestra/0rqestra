@@ -810,16 +810,32 @@ export function taskTitle(text) {
 // What a product box shows as its picture, from the product's real files only (Friends §6):
 //   image  the product is a picture (its entry file), shown as it is
 //   page   a website or game made of files: its entry page, drawn small in a locked frame
-//   app    a running app: its own preview address; a stopped app shows its state instead
-//   doc    a document: the start of its text
-//   none   nothing to show yet (no files): an icon and the state
+//   app    a running app: its own preview address (a still of it is kept on this computer, main/team/product-stills.ts)
+//   doc    a document: a small page with its title and the start of its text (only the title when the text is not on
+//          this computer, such as a teammate's document)
+//   none   no picture yet: a stopped app shows its last still from this computer, else a small window with its name
 const IMAGE = /\.(png|jpe?g|gif|webp|svg)$/i;
 export function thumbSource(p) {
   if (!p) return { type: 'none' };
   const files = Array.isArray(p.files) ? p.files.length : 0;
   const at = p.updatedAt || 0;
-  if (p.kind === 'document') return files ? { type: 'doc', entry: p.entry, projectId: p.projectId || null, at } : { type: 'none' };
-  if (p.kind === 'app') return p.app?.status?.state === 'running' && p.app.host ? { type: 'app', host: p.app.host, at } : { type: 'none', app: p.app?.status?.state || 'stopped' };
-  if (!files || !p.entry) return { type: 'none' };
+  const title = String(p.name || '').trim();
+  if (p.kind === 'document') return { type: 'doc', entry: files ? p.entry : null, projectId: files ? p.projectId || null : null, at, title };
+  if (p.kind === 'app') {
+    const still = p.projectId && p.id ? { projectId: p.projectId, productId: String(p.id) } : {};
+    return p.app?.status?.state === 'running' && p.app.host ? { type: 'app', host: p.app.host, at, ...still } : { type: 'none', app: p.app?.status?.state || 'stopped', title, ...still };
+  }
+  if (!files || !p.entry) return { type: 'none', title };
   return { type: IMAGE.test(p.entry) ? 'image' : 'page', entry: p.entry, at };
+}
+
+// A document's first look, for its picture: its first heading as the title (else the product's name) and the start of
+// the text after it, without Markdown's marks.
+export function docGlance(raw, fallback = '') {
+  const text = String(raw || '').slice(0, 20_000);
+  const head = /^ {0,3}#{1,3}[ \t]+(.+?)[ \t#]*$/m.exec(text);
+  const title = (head?.[1] || '').replace(/[*_`]+/g, '').trim() || String(fallback || '').trim();
+  const rest = head ? text.slice(head.index + head[0].length) : text;
+  const body = rest.replace(/!\[[^\]]*\]\([^)]*\)/g, ' ').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[#*_`>|~-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 240);
+  return { title, body };
 }
