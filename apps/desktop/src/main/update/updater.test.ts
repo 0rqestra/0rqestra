@@ -1,7 +1,7 @@
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { signedMessage } from "./signature.js";
-import { text, Updater, type UpdaterDeps } from "./updater.js";
+import { isLocalFileError, text, Updater, type UpdaterDeps } from "./updater.js";
 import { FOCUS_MIN_GAP_MS, SNOOZE_MS } from "./version.js";
 
 const FEED = "https://feed.example/app";
@@ -22,6 +22,7 @@ interface Options {
   choice?: "restart" | "later";
   manifestError?: boolean;
   downloadError?: boolean;
+  downloadErrorCode?: string; // a file error on this computer, such as EBUSY or ENOSPC
   installError?: boolean;
   blocked?: string;
 }
@@ -52,6 +53,7 @@ function setup(options: Options = {}) {
     async download(url) {
       log.push(`download ${url}`);
       if (options.downloadError) throw new Error("connection reset");
+      if (options.downloadErrorCode) throw Object.assign(new Error(`${options.downloadErrorCode}: the file could not be written`), { code: options.downloadErrorCode });
       return { filePath: "/tmp/update.exe", sha512Hex: sha512(content) };
     },
     async discard(filePath) {
@@ -167,6 +169,24 @@ describe("Updater", () => {
     const interrupted = setup({ downloadError: true });
     await interrupted.updater.check(false);
     expect(interrupted.log.at(-1)).toBe(`error ${text.networkDownload}`);
+  });
+
+  it("says the update could not be saved, not that the network failed, when this computer refuses the file", async () => {
+    for (const code of ["EBUSY", "ENOSPC", "EPERM"]) {
+      const { updater, log } = setup({ downloadErrorCode: code });
+      await updater.check(false);
+      expect(log.at(-1)).toBe(`error ${text.saveDownload}`);
+      expect(updater.diagnostics?.detail).toBe(`${code}: the file could not be written`);
+    }
+  });
+
+  it("tells file errors on this computer from network errors", () => {
+    expect(isLocalFileError(Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" }))).toBe(true);
+    // fetch puts the network's code on the cause, and a timeout's DOMException has a numeric code.
+    expect(isLocalFileError(new TypeError("fetch failed", { cause: Object.assign(new Error("reset"), { code: "ECONNRESET" }) }))).toBe(false);
+    expect(isLocalFileError(new DOMException("The operation timed out.", "TimeoutError"))).toBe(false);
+    expect(isLocalFileError(null)).toBe(false);
+    expect(isLocalFileError("EBUSY")).toBe(false);
   });
 
   it("reports a missing file for this platform without downloading", async () => {

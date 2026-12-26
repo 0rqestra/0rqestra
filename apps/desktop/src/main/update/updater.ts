@@ -19,6 +19,8 @@ export const text = {
   manual:
     "This version can't install the newest update by itself. Download the newest version and install it over this one: your projects and settings are kept.",
   networkDownload: "The download was interrupted. Check your internet connection and try again.",
+  // The download could not be written on this computer (a full disk, a file in use, no permission): not the network.
+  saveDownload: "The update could not be saved on this computer. Free up disk space or restart the computer, then try again.",
   platform: "The latest version is not available for this computer yet.",
   install: "The update could not be installed.",
   prepare: "Your projects could not be saved, so the update was not installed. Try again.",
@@ -79,6 +81,13 @@ export interface UpdaterDeps {
 }
 
 const detailOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+// Error codes from the computer's own files. Network errors from fetch carry no such code at the top level.
+const LOCAL_FILE_ERRORS = new Set(["EBUSY", "EPERM", "EACCES", "ENOSPC", "EDQUOT", "EROFS", "EMFILE", "ENFILE"]);
+export function isLocalFileError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && LOCAL_FILE_ERRORS.has(code);
+}
 
 export class Updater {
   status: UpdateStatus = "idle";
@@ -207,7 +216,7 @@ export class Updater {
       });
     } catch (error) {
       this.pending = null;
-      this.fail(silent, text.networkDownload, detailOf(error), manifest.version);
+      this.fail(silent, isLocalFileError(error) ? text.saveDownload : text.networkDownload, detailOf(error), manifest.version);
       return;
     }
     if (!verifyUpdateSignature(config.publicKey, manifest.version, file.sha512Hex, entry.signature)) {
