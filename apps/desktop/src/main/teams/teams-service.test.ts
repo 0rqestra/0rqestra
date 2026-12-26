@@ -1708,6 +1708,39 @@ describe("Opening a shared project from an invitation", () => {
 });
 
 describe("Each member's own tree", () => {
+  // The window applies the tree the service holds for me, so an older one drops the agents just added to it.
+  it("keeps the tree saved while an older one was still being fetched", async () => {
+    const server = new FakeSupabase();
+    const real = server.fetch;
+    let release!: () => void;
+    let held!: () => void;
+    const isHeld = new Promise<void>((done) => { held = done; });
+    let slow = false;
+    server.fetch = async (url, init) => {
+      const answer = await real(url, init);
+      if (slow && init.method === "GET" && url.includes("/member_trees")) await new Promise<void>((done) => { release = done; held(); });
+      return answer;
+    };
+    const a = computer("race", server);
+    await signIn(a.service, "amy@example.test");
+    await a.service.createTeam("Team");
+    const me = a.service.view().userId!;
+    const team = server.teams[0]!;
+    const projectId = crypto.randomUUID();
+    server.projects.push({ id: projectId, team_id: team.id, name: "Game", repo_owner: "o", repo_name: "game", repo_key: "github.com/o/game" });
+    await a.service.refresh();
+    const before = { nodes: [{ id: "manager", role: "Manager" }], edges: [] };
+    const after = { nodes: [...before.nodes, { id: "new-developer", role: "Developer" }], edges: [] };
+    await a.service.saveTree(projectId, before, 0);
+    slow = true;
+    const fetching = a.service.refreshTrees(projectId);
+    await isHeld;
+    await a.service.saveTree(projectId, after, 1);
+    release();
+    await fetching;
+    expect(a.service.view().trees[projectId]!.members[me]).toMatchObject({ version: 2, graph: after });
+  });
+
   it("keeps the earlier shared tree as a read-only reference, assigned to nobody, and says when the server is older", async () => {
     const server = new FakeSupabase();
     const a = computer("ma", server);

@@ -578,6 +578,7 @@ export class TeamsService {
   private chat: Record<string, TeamChatView> = {};
   private checklist: Record<string, ChecklistView> = {};
   private trees: Record<string, TreeView> = {};
+  private treeSaves = new Map<string, number>(); // how many times I saved my tree, per project
   private checkouts: Record<string, CheckoutStateView> = {};
   private readonly joinStore: JoinStore;
   private readonly joinRuns = new Map<string, Promise<JoinView>>();
@@ -3205,6 +3206,7 @@ export class TeamsService {
     const ids = this.teams.flatMap((t) => t.projects.map((p) => p.id)).filter((id) => !projectId || id === projectId);
     if (!ids.length) return;
     const at = this.now();
+    const saves = new Map(ids.map((id) => [id, this.treeSaves.get(id) ?? 0]));
     let legacy: LegacyTreeRow[] = [];
     try {
       legacy = await this.call((api, token) => api.select<LegacyTreeRow>(token, "project_trees", `select=project_id,tree,version,updated_at&project_id=in.(${ids.join(",")})`));
@@ -3218,6 +3220,11 @@ export class TeamsService {
       for (const id of ids) {
         const members: Record<string, MemberTree> = {};
         for (const r of rows.filter((x) => x.project_id === id)) members[r.user_id] = { graph: treeGraph(r.tree), version: r.version, updatedAt: r.updated_at };
+        // My tree was saved while this was being fetched: the rows are older than what I hold. The window applies what
+        // is here, so putting the old one back would remove the agents just added.
+        const me = this.userId();
+        const mine = this.trees[id]?.members[me];
+        if (mine && (this.treeSaves.get(id) ?? 0) !== saves.get(id)) members[me] = mine;
         this.trees = { ...this.trees, [id]: { members, legacy: legacyOf(legacy, id), at, problem: null, needsUpdate: false } };
       }
     } catch (error) {
@@ -3256,6 +3263,7 @@ export class TeamsService {
     const stored = row.outcome === "saved" ? graph : treeGraph(row.tree);
     const old = this.trees[id] ?? { members: {}, legacy: null, at: null, problem: null, needsUpdate: false };
     this.trees = { ...this.trees, [id]: { ...old, members: { ...old.members, [me]: { graph: stored, version: row.version, updatedAt: row.updated_at } }, at: this.now(), problem: null, needsUpdate: false } };
+    this.treeSaves.set(id, (this.treeSaves.get(id) ?? 0) + 1);
     return { outcome: row.outcome === "saved" ? "saved" : "conflict", version: row.version, graph: stored, view: this.changed() };
   }
 

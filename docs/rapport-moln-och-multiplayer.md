@@ -85,6 +85,12 @@ Nu hämtas de delade filerna dit innan teamet planerar eller startar (`workspace
 ändrat och ändringar som väntar på granskning skrivs aldrig över. Testat automatiskt, **inte sett i appen**:
 kräver ny build på båda datorerna.
 
+**”Ingen agent kan göra uppgiften”, samma försök.** En hämtning av medlemsträden som startade före en sparning
+kunde lägga tillbaka det äldre trädet, och då försvann nyss tillagda agenter ur trädet mitt i körningen. Agenten
+nekas då vid nästa anrop. Felet i hämtningen är återskapat i ett test och rättat. Att det var just det som hände
+på datorn är en **slutsats**: den första frågan gick igenom, nästa nekades och trädet har fyra kopior av samma
+utvecklare, men appens egen logg från datorn har vi inte sett.
+
 Hittat: en serverapp som bara fanns i molnprojektets arbetsyta listades aldrig, så den fick varken ruta, hostingrad eller
 Deploy. Appen letade efter appar bara i sin egen mapp. För att provet skulle gå vidare lades spelets delade nod in för hand i
 Dev-databasen (`project_artifacts`, samma värden som appen själv räknar ut). Rättat med test: serverappar läses också ur
