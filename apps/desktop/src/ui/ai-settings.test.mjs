@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { AI_SETTINGS_KEY, cleanAISettings, creditsOffer, dollars, forTeam, orqestraAIView, planOffers, readAISettings, saveAISettings, subscriptionNote, toggleAI, usageSummary, withRefillDay } from './ai-settings.mjs';
+import { AI_SETTINGS_KEY, cleanAISettings, creditsOffer, dollars, forTeam, orqestraAIView, planOffers, readAISettings, saveAISettings, toggleAI, usageSummary, withRefillDay } from './ai-settings.mjs';
 import { modelLabel } from './reply-facts.mjs';
 
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) }; };
@@ -158,11 +158,16 @@ describe('plans and subscription (Stripe test mode)', () => {
   ];
   it('offers Upgrade without a subscription, and the portal with one', () => {
     const free = planOffers({ plan: 'free', plans, subscription: null });
-    expect(free.map((p) => [p.id, p.action, p.label, p.price])).toEqual([['free', null, 'Current plan', 'Free'], ['pro', 'checkout', 'Upgrade to Pro', '$20'], ['max', null, 'Not available yet', '$100']]);
-    expect(free[1].credits).toBe('$20.00 of AI credits a month');
-    expect(planOffers({ plan: 'free', plans }, 'year')[1]).toMatchObject({ price: '$200', per: 'a year' });
+    expect(free.map((p) => [p.id, p.action, p.label, p.price, p.primary])).toEqual([['free', null, 'Current plan', '$0', false], ['pro', 'checkout', 'Upgrade to Pro', '$20', true], ['max', null, 'Not available yet', '$100', false]]);
+    expect(free[1]).toMatchObject({ credits: '$20 in AI credits every month', per: 'per month', saving: null });
+    expect(planOffers({ plan: 'free', plans: [{ ...plans[1], monthlyMicros: 1_500_000 }] })[0].credits).toBe('$1.50 in AI credits every month');
+    // A year: its price, and what it saves against twelve months. Without a yearly price there is nothing to save.
+    const yearly = planOffers({ plan: 'free', plans }, 'year');
+    expect(yearly[1]).toMatchObject({ price: '$200', per: 'per year', saving: 'Save $40 a year' });
+    expect(yearly[2]).toMatchObject({ price: null, saving: null });
+    // With a subscription every change goes through Stripe's portal: a bigger plan is an upgrade, a smaller one a switch.
     const pro = planOffers({ plan: 'pro', plans, subscription: { plan: 'pro', status: 'active' } });
-    expect(pro.map((p) => [p.id, p.action, p.label])).toEqual([['free', 'portal', 'Cancel in Manage subscription'], ['pro', null, 'Current plan'], ['max', 'portal', 'Change plan']]);
+    expect(pro.map((p) => [p.id, p.action, p.label, p.primary])).toEqual([['free', 'portal', 'Switch to Free', false], ['pro', null, 'Current plan', false], ['max', 'portal', 'Upgrade to Max', true]]);
     expect(planOffers(null)).toEqual([]);
   });
   it('lets the used-up card offer an upgrade only when a plan can be bought, and says when free credits fill up', () => {
@@ -183,13 +188,6 @@ describe('plans and subscription (Stripe test mode)', () => {
     expect(withRefillDay('Your Orqestra AI for this month is used up. It fills up again next month.', null)).toBe('Your Orqestra AI for this month is used up. It fills up again next month.');
     expect(withRefillDay('This project\'s shared AI budget is used up for this month. The team owner can raise it.', refill)).toBe('This project\'s shared AI budget is used up for this month. The team owner can raise it.');
   });
-  it('says what is happening with the subscription', () => {
-    expect(subscriptionNote({ subscription: { plan: 'pro', status: 'past_due' } }).text).toMatch(/payment did not go through/);
-    expect(subscriptionNote({ subscription: { plan: 'pro', status: 'active', cancelAtPeriodEnd: true, periodEnd: '2027-01-11T00:00:00Z' } }).text).toMatch(/^Pro ends on January 1[01], 2027/);
-    expect(subscriptionNote({ subscription: { plan: 'max', status: 'active', interval: 'year', periodEnd: '' } }).text).toBe('Max, paid yearly.');
-    expect(subscriptionNote({ subscription: { plan: 'pro', status: 'canceled' } }).text).toMatch(/ended/);
-    expect(subscriptionNote({})).toBeNull();
-  });
 });
 
 describe('freeHoldNote', () => {
@@ -208,7 +206,9 @@ describe('model names where usage and backups are listed', () => {
   const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   it('names the models in Plan and usage, for customers and in Dev, without the raw company id', () => {
     const page = read('./AddAI.jsx');
-    expect(page).toContain("aria-label=\"Actual AI usage by model\">{v.credits.models.map((m) => <li key={`${m.provider}:${m.model}`}><span>{modelLabel(m.model) || m.model}</span>");
+    expect(page).toContain('aria-label="Actual AI usage by model">{usage.rows.map((r) => (');
+    expect(page).toContain('<span>{r.name}</span><em>{r.charged}</em>');
+    expect(read('./plan-page.mjs')).toContain('name: modelLabel(m.model) || m.model,');
     expect(page).toContain('aria-label="Orqestra AI per model">{v.credits.models.map((m) => <li key={m.model}><span>{modelLabel(m.model) || m.model}</span>');
     expect(page).not.toContain("{m.provider ? `${m.provider} · ` : ''}");
   });

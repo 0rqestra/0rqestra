@@ -8,7 +8,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { BILLING_TEXT, agentsUsing, aiTiles, draftFor, draftProblem, removeQuestion, roleChips, savePayload, testLine, useTargets } from './add-ai-ui.mjs';
 import { AccountDetail, useAccounts } from './AccountsSetup.jsx';
 import { colorFor, logoFor } from './ai-logos.mjs';
-import { budgetMicros, budgetText, CUSTOMER_PLAN_PREVIEW, dollars, orqestraAIView, planOffers, freeHoldNote, projectBudgetView, ROUTING_MODES, subscriptionNote, toggleAI, usageSummary } from './ai-settings.mjs';
+import { budgetMicros, budgetText, CUSTOMER_PLAN_PREVIEW, dollars, orqestraAIView, planOffers, projectBudgetView, ROUTING_MODES, toggleAI, usageSummary } from './ai-settings.mjs';
+import { dayText, planLine, planState, usageRows, yearlySaving } from './plan-page.mjs';
 import { TOOL_NAMES } from './live-chat.mjs';
 import { accountsPageName } from './flavor-ui.mjs';
 import { modelLabel } from './reply-facts.mjs';
@@ -256,26 +257,47 @@ function OrqestraAICard({ commercial, refreshKey, onChanged }) {
   };
   const v = orqestraAIView(answer);
   if (commercial) {
+    // From the top: the plan and what is left of its credits, the plans, then where the credits went and an own limit.
+    const b = v.credits ? answer.billing : null;
     const activePlan = v.credits?.plan?.toLowerCase() || null;
-    return (
-      <div className="customer-billing-grid">
-        <section className="billing-card customer-current-plan" aria-label="Your current plan">
-          <div className="billing-card-head"><h2>Your current plan</h2><span className={`ai-pill ${v.tone}`}>{v.pill}</span></div>
-          <strong className="customer-plan-name">{activePlan ? v.credits.plan : answer?.state === 'checking' ? 'Checking…' : 'Plan unavailable'}</strong>
-          {v.credits
-            ? <div className="customer-usage-balance"><span>{v.credits.left} credit balance</span><small>{v.credits.used} used this period{v.credits.periodStart ? ` · since ${v.credits.periodStart}` : ''} · {v.credits.of} plan allowance</small></div>
-            : <p className="billing-empty">Your current balance and usage are unavailable. Check again when the service is online.</p>}
-          {v.credits && <BudgetForm label="Personal monthly usage budget (USD)" hint="Optional spending cap for Orqestra AI. Empty means no personal cap." current={answer?.billing?.budgetMicros ?? null} save={(micros) => api.setBudget(micros)} onSaved={onChanged}/>}
-          {v.credits?.models.length > 0 && <ul className="billing-credit-models" aria-label="Actual AI usage by model">{v.credits.models.map((m) => <li key={`${m.provider}:${m.model}`}><span>{modelLabel(m.model) || m.model}</span><em>{m.requests} {m.requests === 1 ? 'request' : 'requests'} · {(m.inputTokens + m.outputTokens).toLocaleString()} tokens · {m.charged}</em></li>)}</ul>}
-          {v.credits?.test && <p className="billing-note-line">Test mode · These are actual recorded usage and credit values. No payment is taken.</p>}
+    const state = b ? planState(b) : { text: v.pill, tone: v.tone };
+    const line = b ? planLine(b) : null;
+    const since = dayText(v.credits?.periodStart);
+    const usage = b ? usageRows(b.models) : null;
+    const used = b?.planMicros > 0 ? Math.max(0, Math.min(1, b.spentMicros / b.planMicros)) : 0;
+    const canPay = typeof api?.checkout === 'function';
+    return (<>
+      <section className="billing-card plan-summary" aria-label="Your plan">
+        <div className="plan-summary-main">
+          <span className="plan-summary-label">Your plan{state && <span className={`ai-pill ${state.tone}`}>{state.text}</span>}</span>
+          <strong className="plan-summary-name">{activePlan ? v.credits.plan : answer?.state === 'checking' ? 'Checking…' : 'Plan unavailable'}</strong>
+          {line && <p className={`plan-summary-line ${line.tone}`}>{line.text}</p>}
+          {b?.subscription && <button type="button" className="button" disabled={!canPay || Boolean(paying)} onClick={() => openPage('portal')}>{paying === 'portal' ? 'Opening…' : 'Manage subscription'}</button>}
+        </div>
+        {v.credits ? <div className="plan-meter">
+          <span className="plan-meter-left"><strong>{v.credits.left}</strong>credits left</span>
+          <i className="plan-meter-bar" role="meter" aria-label="Credits used this period" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(used * 100)}><b style={{ width: `${used > 0 ? Math.max(1.5, used * 100) : 0}%` }}/></i>
+          <span className="plan-meter-legend"><span>{v.credits.used} used{since ? ` since ${since}` : ''}</span><span>{v.credits.of} a month</span></span>
+        </div> : <p className="billing-empty">{v.note || v.text}</p>}
+      </section>
+      <PlanChooser billing={answer?.billing} activePlan={activePlan} interval={interval} onInterval={setBillingInterval} paying={paying} note={payNote} onOpen={openPage} canPay={canPay}/>
+      {b && <div className="plan-details">
+        <section className="billing-card plan-usage" aria-label="Where your credits went">
+          <div className="billing-card-head"><h2>Where your credits went</h2>{usage.requests > 0 && <span>{usage.requests} {usage.requests === 1 ? 'request' : 'requests'} · {usage.charged}</span>}</div>
+          {usage.rows.length ? <ul className="plan-usage-list" aria-label="Actual AI usage by model">{usage.rows.map((r) => (
+            <li key={r.key} className={r.rest ? 'is-rest' : undefined} title={`${r.tokens.toLocaleString('en-US')} tokens`}>
+              <span>{r.name}</span><em>{r.charged}</em><i><b style={{ width: `${r.share > 0 ? Math.max(2, Math.round(r.share * 100)) : 0}%` }}/></i><small>{r.requests} {r.requests === 1 ? 'request' : 'requests'}</small>
+            </li>))}</ul>
+            : <p className="billing-empty">Nothing used yet this period. What Orqestra AI does for you shows up here, model by model.</p>}
+          <p className="billing-note-line">Orqestra picks the model for each task, so simple steps cost less. You can still choose a model yourself in the chat.</p>
         </section>
-        <PlanChooser billing={answer?.billing} activePlan={activePlan} interval={interval} onInterval={setBillingInterval} paying={paying} note={payNote} onOpen={openPage} canPay={typeof api?.checkout === 'function'}/>
-        <section className="billing-card customer-routing" aria-label="Intelligent model routing">
-          <div className="billing-card-head"><h2>Intelligent model routing</h2><span>Automatic</span></div>
-          <p className="billing-empty">Orqestra routes work automatically and matches model strength to each task. Project planning handles the team and parallel work. You can still choose a model manually in chat.</p>
+        <section className="billing-card plan-limit" aria-label="Monthly spending limit">
+          <div className="billing-card-head"><h2>Monthly spending limit</h2><span>Optional</span></div>
+          {v.credits.budget && <p className="plan-limit-now">{v.credits.used} of your {v.credits.budget} limit used</p>}
+          <BudgetForm label="Pause Orqestra AI after" placeholder="No limit" hint="Orqestra AI pauses for you when this much is used in a month, even with credits left. Leave it empty for no limit." current={b.budgetMicros ?? null} save={(micros) => api.setBudget(micros)} onSaved={onChanged}/>
         </section>
-      </div>
-    );
+      </div>}
+    </>);
   }
   return (
     <section className="billing-card" aria-label="Orqestra AI">
@@ -296,29 +318,30 @@ function OrqestraAICard({ commercial, refreshKey, onChanged }) {
 }
 
 // Free, Pro, Max and Business with the server's prices and credits. Upgrade opens Stripe Checkout; with a subscription,
-// changes and cancelling go through Stripe's portal. Without prices from the server nothing can be bought.
+// changes and cancelling go through Stripe's portal. Without prices from the server nothing can be bought. In test mode
+// one line says so, with the test card, above the plans.
 function PlanChooser({ billing, activePlan, interval, onInterval, paying, note, onOpen, canPay }) {
   const offers = planOffers(billing, interval);
-  const sub = subscriptionNote(billing);
-  const hold = freeHoldNote(billing);
   const yearly = offers.some((o) => o.id !== 'free' && o.price) && (billing?.plans || []).some((p) => p.priceYearCents);
+  const saving = yearlySaving(billing?.plans);
+  const live = billing?.paymentsMode === 'live';
   return (
     <section className="billing-card customer-plan-chooser" aria-label="Choose your plan">
       <div className="billing-card-head"><h2>Choose your plan</h2>
-        {yearly && <span className="customer-plan-interval" role="group" aria-label="Billing period">
-          <button type="button" className={`button${interval === 'month' ? ' primary-button' : ''}`} aria-pressed={interval === 'month'} onClick={() => onInterval('month')}>Monthly</button>
-          <button type="button" className={`button${interval === 'year' ? ' primary-button' : ''}`} aria-pressed={interval === 'year'} onClick={() => onInterval('year')}>Yearly</button>
+        {yearly && <span className="plan-interval" role="group" aria-label="Billing period">
+          <button type="button" aria-pressed={interval === 'month'} onClick={() => onInterval('month')}>Monthly</button>
+          <button type="button" aria-pressed={interval === 'year'} onClick={() => onInterval('year')}>Yearly{saving && <small>{saving}</small>}</button>
         </span>}
       </div>
-      {sub && <p className={`billing-note-line ${sub.tone}`}>{sub.text}</p>}
-      {hold && <p className={`billing-note-line ${hold.tone}`}>{hold.text}</p>}
+      {offers.length > 0 && !live && <p className="plan-test-strip"><strong>Test mode</strong> No real payment is taken, but your credits and usage are real. In checkout, use the test card 4242 4242 4242 4242 with any future date and any CVC.{billing?.pricesFinal === false ? ' Prices and credits may change before launch.' : ''}</p>}
       {offers.length ? <div className="customer-plan-grid">
         {offers.map((plan) => (
           <article className={`customer-plan-option${plan.current ? ' is-current' : ''}`} key={plan.id}>
             <h3>{plan.name}</h3><p>{plan.subtitle}</p>
-            <strong className="customer-plan-price">{plan.price || 'Price not set'}{plan.price && plan.per && <small> {plan.per}</small>}</strong>
-            <ul><li>{plan.credits}</li>{plan.features.map((feature) => <li key={feature}>{feature}</li>)}</ul>
-            <button type="button" className={`button${plan.action === 'checkout' ? ' primary-button' : ''}`} disabled={!plan.action || !canPay || Boolean(paying)} onClick={() => onOpen(plan.action, plan.id)}>
+            <strong className="customer-plan-price">{plan.price || 'Price not set'}{plan.price && <small>{plan.per}</small>}</strong>
+            {plan.saving && <span className="plan-option-saving">{plan.saving}</span>}
+            <ul><li className="is-credits">{plan.credits}</li>{plan.features.map((feature) => <li key={feature}>{feature}</li>)}</ul>
+            <button type="button" className={`button${plan.primary ? ' primary-button' : ''}`} disabled={!plan.action || !canPay || Boolean(paying)} onClick={() => onOpen(plan.action, plan.id)}>
               {paying && plan.action === paying ? 'Opening…' : plan.label}
             </button>
           </article>
@@ -326,24 +349,20 @@ function PlanChooser({ billing, activePlan, interval, onInterval, paying, note, 
       </div> : <div className="customer-plan-grid">
         {CUSTOMER_PLAN_PREVIEW.map((plan) => (
           <article className={`customer-plan-option${activePlan === plan.id ? ' is-current' : ''}`} key={plan.id}>
-            <h3>{plan.name}</h3><p>{plan.subtitle}</p><strong className="customer-plan-price">Pricing to be announced</strong>
+            <h3>{plan.name}</h3><p>{plan.subtitle}</p><strong className="customer-plan-price is-pending">Price to be announced</strong>
             <ul>{plan.features.map((feature) => <li key={feature}>{feature}</li>)}</ul>
             <button type="button" className="button" disabled>{activePlan === plan.id ? 'Current plan' : 'Coming soon'}</button>
           </article>
         ))}
       </div>}
-      {billing?.subscription && <div className="settings-actions"><button type="button" className="button" disabled={!canPay || Boolean(paying)} onClick={() => onOpen('portal')}>{paying === 'portal' ? 'Opening…' : 'Manage subscription'}</button></div>}
       {note && <p className="billing-note-line" role="status">{note}</p>}
-      <p className="billing-note-line">{offers.length
-        ? (billing?.paymentsMode === 'live' ? 'Payments are handled by Stripe. Cancel any time; your plan runs to the end of the period.' : 'Test mode: no real payment is taken. In Stripe Checkout, use the test card 4242 4242 4242 4242 with any future date and any CVC.')
-        : 'Plans and prices are not set up yet. Plan changes and payments are off.'}</p>
-      {offers.length > 0 && billing?.pricesFinal === false && <p className="billing-note-line">Prices and credit levels are test values and may change before launch.</p>}
+      {(live || !offers.length) && <p className="billing-note-line">{offers.length ? 'Payments are handled by Stripe. Cancel any time; your plan runs to the end of the period.' : 'Plans and prices are not set up yet. Plan changes and payments are off.'}</p>}
     </section>
   );
 }
 
 // An amount in dollars with Save, for a monthly cap or a project's budget. The server checks it again.
-function BudgetForm({ label, hint, current, save, onSaved, disabled = false }) {
+function BudgetForm({ label, hint, current, save, onSaved, disabled = false, placeholder = 'No cap' }) {
   const [text, setText] = useState(budgetText(current));
   const [note, setNote] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -365,7 +384,7 @@ function BudgetForm({ label, hint, current, save, onSaved, disabled = false }) {
   };
   return (
     <form className="billing-budget" onSubmit={submit}>
-      <label><span>{label}</span><span className="billing-budget-input">$<input inputMode="decimal" value={text} placeholder="No cap" disabled={disabled || busy} onChange={(e) => { setText(e.target.value); setNote(null); }} aria-label={`${label} in dollars`}/></span></label>
+      <label><span>{label}</span><span className="billing-budget-input">$<input inputMode="decimal" value={text} placeholder={placeholder} disabled={disabled || busy} onChange={(e) => { setText(e.target.value); setNote(null); }} aria-label={`${label} in dollars`}/></span></label>
       <button type="submit" className="shell-button" disabled={disabled || busy}>{busy ? 'Saving…' : 'Save'}</button>
       <small>{note || hint}</small>
     </form>
@@ -411,9 +430,11 @@ function UsageCard({ projects, now, commercial = false }) {
   const monthKey = new Date(now).toISOString().slice(0, 7);
   const u = useMemo(() => usageSummary(projects, now), [projects, monthKey]);
   const month = new Date(u.from).toLocaleString('en', { month: 'long', year: 'numeric' });
+  // The customer app: the account's own numbers are above (every device); this is only what ran here, when anything did.
+  if (commercial && !u.calls) return null;
   return (
     <section className="billing-card billing-usage" aria-label="Usage">
-      <div className="billing-card-head"><h2>{commercial ? `Usage & costs · ${month}` : `Usage in ${month}`}</h2><span>{commercial ? 'Request activity' : "From this app's own records"}</span></div>
+      <div className="billing-card-head"><h2>{commercial ? `On this computer · ${month}` : `Usage in ${month}`}</h2><span>From this app's own records</span></div>
       {!u.calls ? <p className="billing-empty">Nothing has run this month yet. When the Manager or the team answers, every request shows up here.</p> : <>
         <div className="billing-stats">
           <div><strong>{number(u.calls)}</strong><span>AI requests</span></div>
@@ -440,7 +461,7 @@ function UsageCard({ projects, now, commercial = false }) {
         </ul>}
         {u.projects.length > 0 && <p className="billing-projects">{u.projects.slice(0, 5).map((p) => `${p.name}: ${p.calls}`).join(' · ')}</p>}
       </>}
-      {commercial && <p className="billing-note-line">Test period: these are the real amounts Orqestra's server reported for each answer on this computer. Your balance and the total for your account, from every device, are under Your current plan. Prices are not final and no payment is taken.</p>}
+      {commercial && <p className="billing-note-line">Only requests from this computer. Your plan's numbers above count every device.</p>}
     </section>
   );
 }
