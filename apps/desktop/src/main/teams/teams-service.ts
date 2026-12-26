@@ -2531,6 +2531,12 @@ export class TeamsService {
     return link && ws ? { sharedProjectId: link.sharedProjectId, kind: ws.kind, endpoint: ws.endpoint, path: link.path } : null;
   }
 
+  // The folder that holds this computer's copy of the project's own 0rqestra workspace, or null. A folder of
+  // the user's own (a linked checkout) is not one. Computer access gives agents this folder by default.
+  ownFolder(localProjectId: string): string | null {
+    return this.myLinks().find((l) => l.localProjectId === localProjectId && l.path && this.isMirror(l.path))?.path ?? null;
+  }
+
   // Owner: the project's files live in a managed workspace (0rqestra Cloud) or on the owner's own
   // workspace server. Provisioning is idempotent and retried; on success this computer's project is
   // linked to its copy (filled from the folder the project already works in, then uploaded).

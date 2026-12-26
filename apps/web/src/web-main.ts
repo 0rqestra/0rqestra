@@ -118,7 +118,7 @@ setApprover((request: ApprovalRequest) => {
 });
 teamNow = (projectId) => [teams.service.teamNow(projectId), accessService()?.overview(projectId) ?? null].filter(Boolean).join("\n\n") || null;
 registerFolderIpc(fromPage);
-const access = registerAccessIpc(fromPage, getWindow, { linkFor: (id) => teams.service.linkFor(id), reservedByOthers: (id, paths) => teams.service.reservedByOthers(id, paths) });
+const access = registerAccessIpc(fromPage, getWindow, { linkFor: (id) => teams.service.linkFor(id), ownFolder: (id) => teams.service.ownFolder(id), reservedByOthers: (id, paths) => teams.service.reservedByOthers(id, paths) });
 const workspaces = new Workspaces(app.getPath("userData"), {
   grantedFolders: (id) => access.store.project(id).folders.map((f) => ({ path: f.path, write: f.write })),
   checkoutFor: (id) => teams.service.checkoutFor(id),

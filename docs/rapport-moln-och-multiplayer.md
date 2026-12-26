@@ -82,6 +82,13 @@ Dev-databasen (`project_artifacts`, samma värden som appen själv räknar ut). 
 0rqestra Cloud-arbetsytans kopia, visas utan **Start app**, och listan läses om efter en ändring i **Files**.
 **Kräver en ny app-build och är inte sett i appen.**
 
+Hittat: i ett eget molnprojekt stoppades agenternas filer vid granskningen (”has no write access in this project”) och
+driftsättningen hade därför inga filer. Appen gav bara agenter åtkomst när någon kryssade i den.
+**Beslut 2026-12-26:** agenterna ska ha full åtkomst till projektets 0rqestra-arbetsyta. Nu får varje agent utan egna kryss
+**Read**, **Apply reviewed changes** och **Run approved checks** på den datorns kopia av arbetsytan, men inte på mappar man
+själv lagt till. Bortkryssad åtkomst och **Revoke all** gäller fortsatt. Ändringar skrivs som förut först efter **Review
+changes** → **Apply selected changes**. **Kräver en ny app-build och är inte sett i appen.**
+
 ## 2. Inte byggt eller inte visat
 
 | Del | Läge | Förslag (inte beslutat) |

@@ -269,7 +269,7 @@ setLivePreviewDir((sharedProjectId) => teams.live.previewCopy(sharedProjectId));
 teamNow = (projectId) => [teams.service.teamNow(projectId), accessService()?.overview(projectId) ?? null].filter(Boolean).join("\n\n") || null;
 // Computer access stays on this computer; Teams only answers which checkout is linked and what is reserved.
 registerFolderIpc(isFromMainWindow);
-const access = registerAccessIpc(isFromMainWindow, () => mainWindow, { linkFor: (id) => teams.service.linkFor(id), reservedByOthers: (id, paths) => teams.service.reservedByOthers(id, paths) });
+const access = registerAccessIpc(isFromMainWindow, () => mainWindow, { linkFor: (id) => teams.service.linkFor(id), ownFolder: (id) => teams.service.ownFolder(id), reservedByOthers: (id, paths) => teams.service.reservedByOthers(id, paths) });
 // Universal Workspace: each project's places for its files (registry) and the folder each purpose
 // works in (resolver). Computer access still decides what agents may read and change.
 const workspaces = new Workspaces(app.getPath("userData"), {

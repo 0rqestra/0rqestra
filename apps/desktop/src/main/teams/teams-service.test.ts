@@ -177,6 +177,8 @@ describe("Teams, phase 1", () => {
     await expect(b.service.registerProject({ teamId: team.id, selectionId: wrong.id, localProjectId: "local-b", name: "x" })).rejects.toThrow(/Only the team owner/);
     const pickB = await b.service.inspectFolder(httpsClone);
     view = await b.service.linkCheckout({ sharedProjectId: project.id, selectionId: pickB.id, localProjectId: "local-b" });
+    // A checkout of the user's own is not the project's 0rqestra workspace: Computer access adds nothing there.
+    expect(b.service.ownFolder("local-b")).toBeNull();
     expect(view.teams[0]!.projects[0]!.link).toMatchObject({ localProjectId: "local-b", state: "linked", path: path.resolve((await readCheckout(httpsClone, gitRunner(() => process.env)) as { facts: { root: string } }).facts.root) });
 
     // The code cannot be used again.
@@ -245,6 +247,9 @@ describe("Teams, phase 1", () => {
     expect(granted[0]![1]).toBe(fs.realpathSync.native(copy));
     // The member's server apps are read from this copy (main.ts hands workspaceFor to the tree's product list).
     expect(b.service.workspaceFor("local-b")).toMatchObject({ kind: "managed", path: copy });
+    // Computer access gives agents this copy by default.
+    expect(b.service.ownFolder("local-b")).toBe(copy);
+    expect(b.service.ownFolder("local-other")).toBeNull();
     await vi.waitFor(() => expect(fs.readFileSync(path.join(copy, "index.html"), "utf8")).toBe("<h1>hi</h1>"));
     await b.service.signOut();
   });
