@@ -298,7 +298,7 @@ registerDocsIpc(isFromMainWindow, () => mainWindow, (id) => {
   const r = workspaces.resolver.resolve(id, "direct");
   return r.source === "app" ? null : r.dir;
 });
-registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter, projectDecisions, teams.orchestration, sharedProductsFor(sharedArtifacts, (id) => teams.service.linkFor(id), (id) => teams.service.workspaceFor(id)), orqestraAI ? (projectId) => teamWebSearch((query, context, opts) => orqestraAI.webSearch(query, context, opts), () => webSearchAllowed(projectId)) : undefined);
+registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter, projectDecisions, teams.orchestration, sharedProductsFor(sharedArtifacts, (id) => teams.service.linkFor(id), (id) => teams.service.workspaceFor(id)), orqestraAI ? (projectId) => teamWebSearch((query, context, opts) => orqestraAI.webSearch(query, context, opts), () => webSearchAllowed(projectId)) : undefined, (id) => teams.service.ownFolder(id));
 
 if (!smoke) {
   app.on("window-all-closed", () => app.quit());

@@ -76,7 +76,14 @@ Supabase-raderna och loggarna; ett försök av varje.
 | Olika nät | 10:40–11:02 en egen offentlig IPv4-adress för var och en, alltså olika nät. Från 11:04 samma adress igen |
 | Spel byggt av Managern och två agenter, driftsatt i 0rqestra Cloud | Godkänt: körde 22 s efter Deploy (13 filer, 128 KB, `npm install` 14 s; 51 MB minne och 11 % CPU i drift) |
 | Spela det spelet från två datorer | Båda kan spela (rapporterat av användaren), **men räknas inte för provet över olika nät**: datorerna var då på samma nät |
+| Ändra spelet från den andra datorn (steg 6) | **Underkänt**: Managerns utvecklare kunde inte läsa `public/game.js` och uppgiften blockerades |
 | Återanslutning, ny version vid ändring, paus, Testare | **Inte provat än** |
+
+**Varför steg 6 föll, och rättningen 2026-12-26.** En teamkörning arbetar i appens egen mapp för projektet. I ett
+molnprojekt ligger filerna i den delade kopian, så bara datorn vars agenter skrivit dem hade dem i körmappen.
+Nu hämtas de delade filerna dit innan teamet planerar eller startar (`workspace/run-folder.ts`). Det mappen själv
+ändrat och ändringar som väntar på granskning skrivs aldrig över. Testat automatiskt, **inte sett i appen**:
+kräver ny build på båda datorerna.
 
 Hittat: en serverapp som bara fanns i molnprojektets arbetsyta listades aldrig, så den fick varken ruta, hostingrad eller
 Deploy. Appen letade efter appar bara i sin egen mapp. För att provet skulle gå vidare lades spelets delade nod in för hand i

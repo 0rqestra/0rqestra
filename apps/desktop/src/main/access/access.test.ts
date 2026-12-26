@@ -327,6 +327,22 @@ describe("the project's own 0rqestra workspace", () => {
     return { own, store, service, folder: store.project("p1").folders[0]! };
   }
 
+  // What may be replaced when the shared files are brought into the run folder again (workspace/run-folder.ts).
+  it("says which delivered files wait for review and which were applied to the shared copy unchanged", async () => {
+    const { own, service } = owned();
+    fs.writeFileSync(path.join(workspace, "game.js"), "game");
+    service.recordFiles("p1", "r1", "t1", "builder", "Bob", ["game.js"]);
+    expect(service.deliveryState("p1", "Game.js", own)).toBe("pending");
+    const review = await service.reviewRun("p1", "r1");
+    await service.applyRun("p1", "r1", review.previewId, ["game.js"]);
+    expect(service.deliveryState("p1", "game.js", own)).toBe("applied");
+    // Applied somewhere else, or changed here since: the run folder keeps its file.
+    expect(service.deliveryState("p1", "game.js", path.join(dir, "elsewhere"))).toBeNull();
+    fs.writeFileSync(path.join(workspace, "game.js"), "changed here");
+    expect(service.deliveryState("p1", "game.js", own)).toBeNull();
+    expect(service.deliveryState("p1", "never.js", own)).toBeNull();
+  });
+
   it("lets a new agent read it, run approved checks there and have reviewed changes applied, without a tick", async () => {
     const { own, store, service, folder } = owned();
     const gate = service.gateFor("p1");

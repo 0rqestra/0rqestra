@@ -482,6 +482,22 @@ export class AccessService {
     }
   }
 
+  // What became of the latest delivery of a file, for bringing a cloud project's shared files into the run folder
+  // (workspace/run-folder.ts): "pending" waits for review; "applied" means the run folder still holds exactly what
+  // was applied to the shared copy, so what others did to it since may replace it.
+  deliveryState(projectId: string, rel: string, shared: string): "pending" | "applied" | null {
+    const key = rel.toLowerCase();
+    let latest: ChangeEntry | undefined;
+    for (const e of this.ledger.entries(projectId)) {
+      if (e.state !== "dismissed" && e.path.toLowerCase() === key && (!latest || e.seq > latest.seq)) latest = e;
+    }
+    if (!latest) return null;
+    if (latest.state === "pending") return "pending";
+    if (!latest.appliedTo || path.resolve(latest.appliedTo) !== path.resolve(shared)) return null;
+    const [now] = readFiles(this.workspaceFor(projectId), [rel], Number.MAX_SAFE_INTEGER);
+    return now && sha(now.content) === latest.hash ? "applied" : null;
+  }
+
   // ---- Applying delivered files to a granted folder -----------------------------------------
 
   // A run delivered files (the runner already kept them to the task's approved scope). The hash of
