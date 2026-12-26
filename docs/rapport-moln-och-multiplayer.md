@@ -73,8 +73,10 @@ Supabase-raderna och loggarna; ett försök av varje.
 | Filer till medlemmen utan mappval eller GitHub | Godkänt: fem filer, var och en på pc:n 0,24–0,73 s efter att Mac:en började ladda upp den (då på samma nät) |
 | Serverappen får en ruta av sig själv | **Underkänt**, se nedan |
 | Driftsättning av lobbyspelet | Godkänt: körde efter 11 s (arbetsyta version 14, 5 filer, 14 KB) |
-| Olika nät | Först samma offentliga adress. Sedan en egen offentlig IPv4-adress för var och en (10:42–10:45), alltså olika nät |
-| Samma lobby, återanslutning, ny version vid ändring, paus, Testare | **Inte rapporterat än** |
+| Olika nät | 10:40–11:02 en egen offentlig IPv4-adress för var och en, alltså olika nät. Från 11:04 samma adress igen |
+| Spel byggt av Managern och två agenter, driftsatt i 0rqestra Cloud | Godkänt: körde 22 s efter Deploy (13 filer, 128 KB, `npm install` 14 s; 51 MB minne och 11 % CPU i drift) |
+| Spela det spelet från två datorer | Båda kan spela (rapporterat av användaren), **men räknas inte för provet över olika nät**: datorerna var då på samma nät |
+| Återanslutning, ny version vid ändring, paus, Testare | **Inte provat än** |
 
 Hittat: en serverapp som bara fanns i molnprojektets arbetsyta listades aldrig, så den fick varken ruta, hostingrad eller
 Deploy. Appen letade efter appar bara i sin egen mapp. För att provet skulle gå vidare lades spelets delade nod in för hand i

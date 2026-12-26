@@ -49,7 +49,8 @@ och används inte för Dev.
 Dev kör **ett** projekt åt gången (`ORQ_HOSTING_MAX_PROJECTS=1`). Stoppa de andra hostade projekten före provningen.
 
 Dator A på hemmets wifi, dator B på mobilens internetdelning. Ingen VPN, portöppning eller lokal adress någonstans.
-Anteckna klockslag vid varje steg, så får vi tiderna på köpet.
+Anteckna klockslag vid varje steg, så får vi tiderna på köpet. Kontrollera precis före en spelrunda att datorerna
+fortfarande är på olika nät: 2026-12-26 hamnade de på samma nät igen utan att det märktes.
 
 ## Före testare: källfilsskyddet på den körande workern
 
