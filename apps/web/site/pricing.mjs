@@ -5,10 +5,10 @@
 // apps/desktop/src/ui/ai-settings.mjs; pricing.test.mjs checks they agree).
 
 export const PLAN_COPY = [
-  { id: 'free', name: 'Free', subtitle: 'Discover Orqestra', features: ['Automatic AI routing', 'A small monthly AI allowance', 'Shared projects'] },
-  { id: 'pro', name: 'Pro', subtitle: 'For everyday work', features: ['Everything in Free', 'More AI credits every month', 'Larger agent teams'] },
-  { id: 'max', name: 'Max', subtitle: 'For ambitious projects', features: ['Everything in Pro', 'Much more AI usage', 'Higher parallel capacity'] },
-  { id: 'business', name: 'Business', subtitle: 'For teams that build a lot', features: ['Everything in Max', 'The most AI usage', 'The highest limits'] },
+  { id: 'free', name: 'Free', subtitle: 'Discover Orqestra', features: ['Orqestra picks the model for each task', 'Shared projects with friends', 'Your own API keys, if you like'] },
+  { id: 'pro', name: 'Pro', subtitle: 'For everyday work', features: ['Everything in Free', 'More agents working at once', 'More requests a minute'] },
+  { id: 'max', name: 'Max', subtitle: 'For ambitious projects', features: ['Everything in Pro', 'Even more agents at once', 'Even more requests a minute'] },
+  { id: 'business', name: 'Business', subtitle: 'For teams that build a lot', features: ['Everything in Max', 'The most agents at once', 'The most requests a minute'] },
 ];
 
 export function formatPrice(cents, currency = 'usd') {

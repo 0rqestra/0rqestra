@@ -8,7 +8,7 @@ import { Pic } from './Avatars.jsx';
 import { useNow } from './Activity.jsx';
 import { elapsed, previewUrl } from './live-chat.mjs';
 import { useLiveWork } from './LiveWork.jsx';
-import { actionsFor, between, CUSTOMER_FAMILIES, FAMILIES, heldThinking, lightsPending, modelList, MOVE_MS, NARROW_TREE, pinchCamera, projectTree, relayout, sameData, sameForTree, treeLayout, treeLights, WORLD } from './project-tree.mjs';
+import { actionsFor, between, CUSTOMER_FAMILIES, docGlance, FAMILIES, heldThinking, lightsPending, modelList, MOVE_MS, NARROW_TREE, pinchCamera, projectTree, relayout, sameData, sameForTree, treeLayout, treeLights, WORLD } from './project-tree.mjs';
 
 const LEAVE_MS = 650;
 
@@ -91,8 +91,10 @@ function useLeaving(items) {
 }
 
 // The product's picture in its box (thumbSource, project-tree.mjs): its own entry page or running app in a small locked
-// frame, its image, or the start of its document. It is read from this computer only (no server), and drawn again at
-// most every 15 s while the files change, so a busy team does not keep reloading it.
+// frame, its image, or a small page with its document's title and first lines. A stopped app shows the last still of it
+// from this computer; with no picture at all the box draws a small window with the product's name, never a bare icon.
+// It is read from this computer only (no server), and drawn again at most every 15 s while the files change, so a busy
+// team does not keep reloading it.
 const THUMB_MS = 15000;
 function useSettled(value, ms) {
   const [shown, setShown] = useState(value);
@@ -105,24 +107,68 @@ function useSettled(value, ms) {
   }, [value, shown, ms]);
   return shown;
 }
+// A still of the running app is taken from its live box (main/team/product-stills.ts) a few seconds after the page has
+// loaded, and only when the box is whole in the window, has not moved for a moment and nothing covers it.
+const STILL_AFTER_MS = 4000;
+function useStillTaker(ref, thumb) {
+  const save = typeof window !== 'undefined' ? window.orqestra?.team?.saveProductStill : null;
+  const timers = useRef([]);
+  useEffect(() => () => { timers.current.forEach(clearTimeout); timers.current = []; }, []);
+  return useCallback(() => {
+    if (!save || !thumb.projectId || !thumb.productId) return;
+    const boxNow = () => {
+      const el = ref.current;
+      if (!el || document.hidden) return null;
+      const r = el.getBoundingClientRect();
+      if (r.width < 60 || r.left < 0 || r.top < 0 || r.right > window.innerWidth || r.bottom > window.innerHeight) return null;
+      // Its middle and four corners: nothing else (a menu, a toast, another box) may lie over the picture.
+      const node = el.closest('.pt-node');
+      const points = [[r.width / 2, r.height / 2], [4, 4], [r.width - 4, 4], [4, r.height - 4], [r.width - 4, r.height - 4]];
+      const clear = points.every(([dx, dy]) => document.elementFromPoint(r.left + dx, r.top + dy)?.closest('.pt-node') === node);
+      return clear ? { x: r.left, y: r.top, width: r.width, height: r.height } : null;
+    };
+    timers.current.push(setTimeout(() => {
+      const first = boxNow();
+      if (!first) return;
+      timers.current.push(setTimeout(() => {
+        const box = boxNow();
+        const still = box && ['x', 'y', 'width', 'height'].every((k) => Math.abs(box[k] - first[k]) < 1);
+        if (still) save(thumb.projectId, thumb.productId, box).catch(() => {});
+      }, 300));
+    }, STILL_AFTER_MS));
+  }, [save, thumb.projectId, thumb.productId]);
+}
 // percent: how far the product has come while it is built (its tasks done), as a number in the corner and a bar along
 // the bottom of its picture; null when it is not being built.
 function ProductThumb({ thumb, host, kind, percent = null }) {
   const at = useSettled(thumb.at || 0, THUMB_MS);
+  const box = useRef(null);
   const [text, setText] = useState(null);
-  const read = typeof window !== 'undefined' ? window.orqestra?.team?.readDocument : null;
+  const [still, setStill] = useState(null);
+  const team = typeof window !== 'undefined' ? window.orqestra?.team : null;
+  const takeStill = useStillTaker(box, thumb);
   useEffect(() => {
-    if (thumb.type !== 'doc' || !read || !thumb.projectId) return undefined;
+    if (thumb.type !== 'doc' || !team?.readDocument || !thumb.projectId || !thumb.entry) return undefined;
     let alive = true;
-    read(thumb.projectId, thumb.entry).then((d) => { if (alive) setText(String(d?.text || '').replace(/[#*_`>|-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 220)); }).catch(() => {});
+    team.readDocument(thumb.projectId, thumb.entry).then((d) => { if (alive) setText(String(d?.text || '').slice(0, 20_000)); }).catch(() => {});
     return () => { alive = false; };
   }, [thumb.type, thumb.projectId, thumb.entry, at]);
+  useEffect(() => {
+    if (thumb.type !== 'none' || !team?.productStill || !thumb.projectId || !thumb.productId) { setStill(null); return undefined; }
+    let alive = true;
+    team.productStill(thumb.projectId, thumb.productId).then((s) => { if (alive) setStill(typeof s === 'string' && s.startsWith('data:image/jpeg;base64,') ? s : null); }).catch(() => {});
+    return () => { alive = false; };
+  }, [thumb.type, thumb.projectId, thumb.productId]);
+  const glance = useMemo(() => (thumb.type === 'doc' ? docGlance(text, thumb.title) : null), [thumb.type, text, thumb.title]);
   const url = thumb.type === 'app' ? `orqestra-preview://${thumb.host}/?v=${at}` : (thumb.type === 'page' || thumb.type === 'image') && host ? previewUrl(host, { entry: thumb.entry }, at) : null;
   const done = percent === null ? null : <><span className="pt-pct">{percent}%</span><span className="pt-bar"><i style={{ width: `${percent}%` }}/></span></>;
   if (thumb.type === 'image' && url) return <span className="pt-thumb"><img src={url} alt="" draggable={false}/>{done}</span>;
-  if ((thumb.type === 'page' || thumb.type === 'app') && url) return <span className="pt-thumb is-page"><iframe src={url} title="" tabIndex={-1} aria-hidden="true" sandbox="allow-scripts allow-same-origin" loading="lazy"/>{done}</span>;
-  if (thumb.type === 'doc' && text) return <span className="pt-thumb is-doc"><span>{text}</span>{done}</span>;
-  return <span className="pt-thumb is-empty"><ProductIcon kind={kind}/>{done}</span>;
+  if ((thumb.type === 'page' || thumb.type === 'app') && url) return <span className="pt-thumb is-page" ref={box}><iframe src={url} title="" tabIndex={-1} aria-hidden="true" sandbox="allow-scripts allow-same-origin" loading="lazy" onLoad={thumb.type === 'app' ? takeStill : undefined}/>{done}</span>;
+  if (glance) {
+    return <span className="pt-thumb is-doc"><span className="pt-page">{glance.title && <b>{glance.title}</b>}{glance.body ? <span>{glance.body}</span> : <><i/><i/><i/></>}</span>{done}</span>;
+  }
+  if (still) return <span className="pt-thumb is-still"><img src={still} alt="" draggable={false}/><span className="pt-still-mark" aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M3 2l5 3-5 3z" fill="currentColor"/></svg></span>{done}</span>;
+  return <span className="pt-thumb is-mock"><span className="pt-window"><span className="pt-window-bar"><i/><i/><i/></span><span className="pt-window-body"><ProductIcon kind={kind}/>{thumb.title && <b>{thumb.title}</b>}</span></span>{done}</span>;
 }
 
 const ProductIcon = ({ kind }) => (
