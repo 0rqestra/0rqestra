@@ -180,7 +180,7 @@ Provet på två datorer pågår, se ”Tvådatorprovet” nedan.
 
 | Prov | Resultat |
 |---|---|
-| `npm run check` med databastesterna | 408 testfiler gröna, 9 överhoppade; 4188 tester gröna, 59 överhoppade |
+| `npm run check` med databastesterna, 2026-12-26, med `main` inslagen | 434 testfiler gröna, 8 överhoppade; 4447 tester gröna, 49 överhoppade |
 | Hosting mot riktig Docker | 13 av 13, bland annat paus, väckning och avläsning av resurser |
 | Lobbyspelet i två webbläsarprofiler, samma maskin | Fungerade (tidigare omgång) |
 | ”Add player” och Tester-panelen på skärmen | **Inte sedda** |
