@@ -334,12 +334,13 @@ function RunDone({ run }) {
 
 // `changes` is { pending, current } for this run (main/access): files it delivered that wait to be
 // applied, and how many of them this run's review could still apply.
-export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink, onOpenFolder, onReplan, onPreview, onUndo, onReview, onDetails, onUsage = null, changes, recovery, toolOf = () => null }) {
+export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink, onOpenFolder, onReplan, onPreview, onUndo, onReview, onDetails, onUsage = null, changes, recovery, localOnly = null, toolOf = () => null }) {
   const running = run.status === 'running';
   const attention = runNeedsAttention(run);
   // Automatic recovery already sent what is left to the Manager (the end message says another round is planned),
   // so the card offers no second way to ask for the same thing.
   const handled = run.autoReplan === 'sent' || run.autoReplan === 'decision';
+  const wroteFiles = changes?.pending > 0 || run.files.length > 0 || run.tasks.some((t) => t.files.length > 0);
   return (
     <div className={`team-card team-${run.status} chat-work-inline`} role="group" aria-label="Team work">
       {running && run.coordination && <p className="plan-coord plan-coord-warn" role="status">{run.coordination.message}</p>}
@@ -348,6 +349,7 @@ export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink,
       <GithubLine run={run} onApprove={onGithubApprove} onOpenLink={onOpenLink}/>
       {running && <RunChecklist run={run} nameOf={nameOf} />}
       {!running && !attention && !run.direct && !run.undone && run.status === 'done' && <RunDone run={run} />}
+      {!running && localOnly && wroteFiles && <p className="team-integration check-blocked" role="status">{localOnly}</p>}
       <div className="chat-work-toolbar">
       {running && <Working label={run.paused ? 'Paused' : 'Working'} since={run.startedAt} className="team-working" />}
       <div className="team-foot">

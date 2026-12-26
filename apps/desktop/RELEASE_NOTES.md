@@ -1,26 +1,30 @@
-# What's new in Orqestra
+# What's new in Orqestra Dev
+
+Hosting and multiplayer work against Orqestra Dev's server.
 
 ## New
 
-- **One instruction, autonomous work.** Plans start on their own. Agents work in parallel and review each other; a
-  part that fails review is fixed and reviewed again. If it still fails, Orqestra re-plans just that part, at most
-  twice, within the same budget. A run is never reported as done when a part did not pass.
-- **Pause and Stop.** Pause starts nothing new until you resume. Stop ends the work.
-- **GitHub, safely.** Orqestra can create a private repository after you click, works on its own branch, and opens a
-  pull request only at the level you allowed. Agents never get your keys, push to main, force-push, merge or release.
-- **Visual answers in the chat.** Ask for a 3D surface or a graph with sliders and it is drawn in the chat, without
-  file, command or browser access.
+- **Project type and platforms.** New project asks what you are building and shows what will be prepared.
+  Collaborators get the same choice.
+- **Cloud apps look after themselves.** An app starts the first time its owner opens it, rebuilds when its files
+  change, pauses after 15 minutes without use and wakes on the next visit. It shows its CPU, memory and disk use.
+- **Server apps inside Orqestra.** A shared project's server app gets its own box in the tree and runs in the preview.
+  **Add player** opens up to 8 separate windows to try multiplayer.
+- **Testers.** Invite a friend to use your app without seeing files, chats or logs, and remove them again.
 
 ## Improved
 
-- **Allow / Deny is enforced by the app itself.** Commands or Chrome need your Allow for that request. The app keeps
-  the answer, refuses anything not allowed, and stops the work if you take it back.
-- **A calmer header:** just the chat's name and Environment.
-- **AI models.** Kimi, Llama and Mistral have their own families and logos. Nemotron is no longer offered. The Cohere
-  trial runs only when an approved test account picks it; Auto never chooses it.
+- Agents have full access to a cloud project's own Orqestra workspace. Changes are still yours to review and apply.
+- Team runs start from the latest shared files.
+- Orqestra says when a change stays on your computer because the Live view is on.
+- A shared project's files arrive as soon as you open it.
+- Agents you just added are no longer removed by an older refresh.
+- A static app serves only its public files.
 
 ## Good to know
 
-- Your chats, projects, settings and sign-ins stay. Orqestra Dev and Orqestra keep separate data, backends and
-  updates.
-- Allow answers last until the app restarts.
+- Dev's server runs one hosted app at a time.
+- There is no separate database per project yet.
+- Testers are new and not yet tried with a second account.
+- The installers are not signed by Apple or Microsoft. Windows: More info, then Run anyway. macOS: right-click,
+  then Open.
