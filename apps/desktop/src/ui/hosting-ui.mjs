@@ -118,7 +118,9 @@ export function sourceNote(status, live) {
 // project's owner), once its files are in the workspace and nothing here waits to be sent. A request that was made or refused is not repeated.
 export function startsByItself(view, live, { wanted = false, canEdit = true, shared = null } = {}) {
   if (!wanted || !canEdit || !shared || view?.state !== 'not_deployed' || view.pending || view.lastError) return false;
-  return Number.isSafeInteger(live?.head) && live.head > 0 && !live.sync?.pending && !live.sync?.conflicts;
+  // The sync state, not `head`: the Live view reads its change list only while it is on, and it is off in a new project.
+  const sync = live?.sync;
+  return Boolean(sync) && sync.files > 0 && !sync.pending && !sync.conflicts;
 }
 
 // What the running app takes of the server, against its limits. A figure the worker could not read is left out.

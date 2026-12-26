@@ -292,7 +292,7 @@ describe('which files the running version was built from', () => {
 });
 
 describe('starting a cloud app without a first Deploy', () => {
-  const live = { head: 3, sync: { pending: 0, conflicts: 0 } };
+  const live = { head: null, sync: { pending: 0, conflicts: 0, files: 3 } };
   const owner = { wanted: true, shared: { sharedProjectId: 'p', key: 'k' } };
   it('asks once the files are in the workspace', () => {
     expect(startsByItself(status('not_deployed'), live, owner)).toBe(true);
@@ -303,8 +303,10 @@ describe('starting a cloud app without a first Deploy', () => {
       [status('not_deployed'), live, { ...owner, canEdit: false }],
       [status('not_deployed'), live, { ...owner, shared: null }],
       [status('not_deployed'), null, owner],
-      [status('not_deployed'), { ...live, head: 0 }, owner],
-      [status('not_deployed'), { head: 3, sync: { pending: 1 } }, owner],
+      [status('not_deployed'), { ...live, sync: null }, owner],
+      [status('not_deployed'), { sync: { ...live.sync, files: 0 } }, owner],
+      [status('not_deployed'), { sync: { ...live.sync, pending: 1 } }, owner],
+      [status('not_deployed'), { sync: { ...live.sync, conflicts: 1 } }, owner],
       [status('not_deployed', { pending: { status: 'queued' } }), live, owner],
       [status('not_deployed', { lastError: 'No files.' }), live, owner],
       [status('stopped'), live, owner],

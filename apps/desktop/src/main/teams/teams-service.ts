@@ -2757,7 +2757,7 @@ export class TeamsService {
       nameOf: (u) => (u ? names.get(u) ?? null : null),
       syncState: () => {
         const st = this.syncs.get(id)?.status;
-        return st ? { phase: st.phase, pending: st.pending, conflicts: st.conflicts.length, readOnly: st.readOnly, lastSyncAt: st.lastSyncAt } : null;
+        return st ? { phase: st.phase, pending: st.pending, conflicts: st.conflicts.length, readOnly: st.readOnly, lastSyncAt: st.lastSyncAt, files: st.files } : null;
       },
       workLines: () => (this.workLog?.view(id).entries ?? []).filter((e) => e.kind === "agent.activity").slice(-5).map((e) => ({
         text: `${names.get(e.actor ?? "") ?? "A teammate"}: ${String(e.info.action ?? "").replace(/_/g, " ")} ${String(e.info.title ?? "")}`.trim().slice(0, 140),

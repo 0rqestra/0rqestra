@@ -22,7 +22,7 @@ Philip och Edwin har godkänt Dev: tre migrationer är tillämpade där (testare
 | CPU, minne och disk per app, mot gränserna | `hosting/controller.ts`, `ui/HostingBar.jsx` |
 | Rättat: förhandsvisningen av en molnkörning gick aldrig att öppna | `main/cloud/cloud-runs.ts` |
 | Rättat: CI-jobbet gVisor hoppade över sina tester men blev grönt | `.github/workflows/cloud.yml` |
-| En molnapp startar själv första gången ägaren öppnar den, utan Deploy | `ui/HostingBar.jsx`, `hosting-ui.mjs` |
+| En molnapp startar själv första gången ägaren öppnar den, utan Deploy. Fungerade inte i nya projekt före rättningen 2026-12-26 (regeln väntade på Live-vyn, som är avstängd från början); inte sedd på skärm efter rättningen | `ui/HostingBar.jsx`, `hosting-ui.mjs` |
 | Projektets typ och plattformar delas med medlemmarna | migration `20261225100000` (bara Dev) |
 | En rad om projektet följer med Managerns chatt och teamets körningar (Kevins område: granska) | `ui/App.jsx`, `new-project.mjs` |
 
