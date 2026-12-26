@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { HOST_LABEL, HOST_STATES, buildLogPanel, hostAddress, hostControls, hostLine, hostLogLines, hostedProduct, requestProblem, runtimeLogPanel, shareChoices, sourceNote, startsByItself, remoteStage } from './hosting-ui.mjs';
+import { HOST_LABEL, HOST_STATES, buildLogPanel, hostAddress, hostControls, hostLine, hostLogLines, hostedProduct, requestProblem, runsElsewhere, runtimeLogPanel, shareChoices, sourceNote, startsByItself, remoteStage } from './hosting-ui.mjs';
 
 const status = (state, extra = {}) => ({ state, version: null, url: null, owned: true, pending: null, lastError: null, versions: [], ...extra });
 const URL = 'https://padel-12345678.sites.test/';
@@ -334,5 +334,16 @@ describe('what the preview panel shows while Remote is chosen', () => {
     expect(remoteStage(inApp('not_deployed'))).toBe(null);
     expect(remoteStage(status('running', { version: 1 }))).toBe(null);
     expect(remoteStage(null)).toBe(null);
+  });
+});
+
+describe('an app that cannot run on this computer', () => {
+  it('is a shared node without files here, or an app that is only in the cloud copy', () => {
+    expect(runsElsewhere({ shared: { remoteOnly: true } })).toBe(true);
+    expect(runsElsewhere({ cloudOnly: true, shared: { remoteOnly: false } })).toBe(true);
+    expect(runsElsewhere({ cloudOnly: true })).toBe(true);
+    expect(runsElsewhere({ shared: { remoteOnly: false } })).toBe(false);
+    expect(runsElsewhere({ kind: 'app' })).toBe(false);
+    expect(runsElsewhere(null)).toBe(false);
   });
 });

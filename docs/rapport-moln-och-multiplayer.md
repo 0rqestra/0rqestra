@@ -5,8 +5,9 @@ Plan och inventering: `docs/plan-moln-och-multiplayer.md`. Provning mellan två 
 
 ## Bedömning: **inte klart** (Not ready)
 
-Kravet som blockerar: flödet mellan två datorer på olika nät är **inte provat**. Projektdatabas är inte byggd.
-Philip och Edwin har godkänt Dev: tre migrationer är tillämpade där (testare avslagna). Den nya Dev-workern är installerad (nedan).
+Kravet som blockerar: flödet mellan två datorer på olika nät är **inte färdigprovat** (påbörjat 2026-12-26, se ”Tvådatorprovet”).
+Projektdatabas är inte byggd. Philip och Edwin har godkänt Dev: tre migrationer är tillämpade där och testare är påslagna sedan
+2026-12-26 09:11 UTC. Den nya Dev-workern är installerad (nedan).
 
 ## 1. Byggt på grenen
 
@@ -61,6 +62,26 @@ Testare slogs på i Dev 2026-12-26 08:56 UTC efter källfils- och väckningsprov
 
 Workern med rättningen driftsattes med godkännande ([körning](https://github.com/0rqestra/0rqestra/actions/runs/51925502344)): kontrollerna efteråt godkändes, Commercial-workern var aktiv, heartbeat kom och appen som körde före omstarten rapporterades fortfarande körande. **Testare slogs på igen 09:11 UTC.** Testarrollen och indragningen är inte provade med ett riktigt konto.
 
+## Tvådatorprovet, 2026-12-26 (pågår)
+
+En Mac (ägaren) och en Windows-pc (inbjuden medlem) med varsitt konto, båda med PR:ens app-build mot Dev. Tider i UTC ur
+Supabase-raderna och loggarna; ett försök av varje.
+
+| Provat | Resultat |
+|---|---|
+| Projekt i 0rqestra Cloud, vänförfrågan och inbjudan | Godkänt: inbjudan accepterad på pc:n 10:28:58 |
+| Filer till medlemmen utan mappval eller GitHub | Godkänt: fem filer, var och en på pc:n 0,24–0,73 s efter att Mac:en började ladda upp den (då på samma nät) |
+| Serverappen får en ruta av sig själv | **Underkänt**, se nedan |
+| Driftsättning av lobbyspelet | Godkänt: körde efter 11 s (arbetsyta version 14, 5 filer, 14 KB) |
+| Olika nät | Först samma offentliga adress. Sedan en egen offentlig IPv4-adress för var och en (10:42–10:45), alltså olika nät |
+| Samma lobby, återanslutning, ny version vid ändring, paus, Testare | **Inte rapporterat än** |
+
+Hittat: en serverapp som bara fanns i molnprojektets arbetsyta listades aldrig, så den fick varken ruta, hostingrad eller
+Deploy. Appen letade efter appar bara i sin egen mapp. För att provet skulle gå vidare lades spelets delade nod in för hand i
+Dev-databasen (`project_artifacts`, samma värden som appen själv räknar ut). Rättat med test: serverappar läses också ur
+0rqestra Cloud-arbetsytans kopia, visas utan **Start app**, och listan läses om efter en ändring i **Files**.
+**Kräver en ny app-build och är inte sett i appen.**
+
 ## 2. Inte byggt eller inte visat
 
 | Del | Läge | Förslag (inte beslutat) |
@@ -68,7 +89,7 @@ Workern med rättningen driftsattes med godkännande ([körning](https://github.
 | Databas per projekt | Inte byggd. Appens container har **inget nät ut** (`host-box.ts`, avsiktligt), så den når inte Supabase | Välj en av två: (a) workern förmedlar till Supabase Dev med en tabell per projekt, som ursprungsuppdraget säger; (b) en egen skrivbar mapp per projekt med SQLite på workern: enklare, men diskkvot på en maskin som delas med Commercial måste lösas. Kräver Philips beslut |
 | Beständigt spelläge i multiplayer | Inte byggt, väntar på databasen | |
 | Ändra typ och plattformar i efterhand | Inte byggt | |
-| Åtkomst direkt efter accepterad inbjudan | Inte undersökt eller provat i den här omgången | Steg 4 i provningen visar vad som saknas. Ett automatiskt test visar att en inbjuden får filerna utan mappval |
+| Åtkomst direkt efter accepterad inbjudan | Provat en gång med två riktiga konton: filerna kom utan mappval. Att medlemmens Manager känner projektets typ är inte provat | Steg 4 i provningen |
 | Senast fungerande förhandsvisning visas tydligt vid misslyckat bygge | Gamla versionen ligger kvar; felet syns i bygg-loggen | |
 | Flera workers, kölista vid fullt | Vid fullt nekas start med ett meddelande | |
 
@@ -105,7 +126,7 @@ Aktuell status för senaste commit står i pull requesten.
 ## 5. Provningar
 
 Tabellen nedan gäller en molncontainer (Linux, Node 24) och GitHubs CI. Det som provats på Dev står under ”Dev-workern”.
-**Ingenting är provat på två datorer eller med två riktiga konton.**
+Provet på två datorer pågår, se ”Tvådatorprovet” nedan.
 
 | Prov | Resultat |
 |---|---|

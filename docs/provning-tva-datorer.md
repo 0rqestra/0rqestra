@@ -65,12 +65,12 @@ som kör på Dev sedan 2026-12-26. Testare är påslagna där.
 
 | # | Gör | Godkänt när | Resultat |
 |---|---|---|---|
-| 1 | A skapar ett projekt av typen ”Multiplayer lobby game” i 0rqestra Cloud | Projektet och arbetsytan finns | |
-| 2 | A lägger in `apps/cloud/examples/lobby-game/` och öppnar appen i förhandsvisningen | Den startar själv, utan Deploy, och visas som körande | |
-| 3 | A bjuder in B (vän + medlem) | B ser inbjudan | |
-| 4 | B accepterar | B når projektet utan att välja mapp, klona eller ange adress; B:s Manager känner projektets typ | |
+| 1 | A skapar ett projekt av typen ”Multiplayer lobby game” i 0rqestra Cloud | Projektet och arbetsytan finns | Godkänt 2026-12-26 |
+| 2 | A lägger in `apps/cloud/examples/lobby-game/` och öppnar appen i förhandsvisningen | Den startar själv, utan Deploy, och visas som körande | **Underkänt** 2026-12-26: ingen ruta. Rättat i koden, prova igen med ny build |
+| 3 | A bjuder in B (vän + medlem) | B ser inbjudan | Godkänt 2026-12-26 |
+| 4 | B accepterar | B når projektet utan att välja mapp, klona eller ange adress; B:s Manager känner projektets typ | Filerna kom utan mappval (2026-12-26). Managern inte provad |
 | 5 | Båda trycker Open App | Samma app | |
-| 6 | A ändrar en rubrik i `public/index.html` och rör sedan ingenting | Ny version köas själv inom cirka en minut | |
+| 6 | A ändrar en rubrik i `public/index.html` och rör sedan ingenting. Ändrar Managern den väntar ändringen på **Review changes** → **Apply selected changes** | Ny version köas själv inom cirka en minut efter ändringen | |
 | 7 | B laddar om | B ser rubriken utan GitHub och utan att någon tryckt Deploy | |
 | 8 | Båda går in i samma lobby och spelar en omgång | Samma spelläge på båda, topplistan uppdateras | |
 | 9 | B slår av nätet i 30 s och slår på det | B får tillbaka sin plats | |

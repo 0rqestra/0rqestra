@@ -243,6 +243,8 @@ describe("Teams, phase 1", () => {
     const copy = path.join(remote, "b", made.sharedProjectId, "files");
     expect(granted.map(([id]) => id)).toEqual(["local-b"]);
     expect(granted[0]![1]).toBe(fs.realpathSync.native(copy));
+    // The member's server apps are read from this copy (main.ts hands workspaceFor to the tree's product list).
+    expect(b.service.workspaceFor("local-b")).toMatchObject({ kind: "managed", path: copy });
     await vi.waitFor(() => expect(fs.readFileSync(path.join(copy, "index.html"), "utf8")).toBe("<h1>hi</h1>"));
     await b.service.signOut();
   });

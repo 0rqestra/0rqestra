@@ -6,7 +6,7 @@ import { askConfirm } from './Confirm.jsx';
 import { DockerCard, useDocker } from './DockerSetup.jsx';
 import { HostingBar } from './HostingBar.jsx';
 import { HostedStage } from './HostedStage.jsx';
-import { hostedProduct } from './hosting-ui.mjs';
+import { hostedProduct, runsElsewhere } from './hosting-ui.mjs';
 import { previewMenu } from './preview-menu.mjs';
 import { KINDS, KIND_LABEL, METHODS, frameSize, gameEscape, readGameMessage, inContainer, inFrame, nativeHelp, requestProblem, saveKind, savedKind, showBody, syncNativeFullscreen } from './app-run-ui.mjs';
 
@@ -50,12 +50,13 @@ export function ProductNode({ product, host, version, selected, dragging, Icon, 
   const appState = product.kind === 'app' ? product.app?.status?.state || 'stopped' : null;
   const problems = product.problems?.length || 0;
   const empty = !product.files.length;
+  const elsewhere = runsElsewhere(product);
   return <div className={`agent-node product-node ${product.building ? 'product-building' : ''} ${problems ? 'product-has-problems' : ''} ${dragging ? 'product-dragging' : ''} ${selected ? 'node-selected' : ''}`} style={{ left: product.x, top: product.y }} role="button" tabIndex={0} aria-label={`Open the preview of ${product.name}${problems ? `, ${problemCount(problems)}` : ''}`} title="Click to preview · drag to move" onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onClick={onOpen} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(); } }}>
     {product.building && <span className="working-halo" />}
     <span className="node-port top-port" />
     <div className="node-heading"><span className="node-avatar product-avatar"><Icon name={isDoc ? 'edit' : 'globe'} size={18} /></span><div><span className="node-role">Product · {product.kind === 'app' ? 'App' : isDoc ? 'Document' : 'Web'}{product.shared ? ' · Shared' : ''}</span><strong>{product.name}</strong></div></div>
     {isDoc ? <div className={`product-thumb product-doc-thumb ${doc?.text ? '' : 'product-thumb-empty'}`} aria-hidden="true">{doc?.text ? <div className="doc-thumb-page"><Markdown text={doc.text.slice(0, 2500)} streaming={doc.text.length > 2500 || Boolean(product.building)} /></div> : <span>{product.building ? 'The team is writing it' : 'Not written yet'}</span>}</div>
-    : <div className={`product-thumb ${empty || (appState && !url) ? 'product-thumb-empty' : ''}`} aria-hidden="true">{empty ? <span>{product.building ? 'The team is writing the first files' : product.shared?.remoteOnly ? 'Shared app · opens from the project' : 'No files yet'}</span> : appState && !url ? <span>App · {APP_LABEL[appState]}{appState === 'stopped' ? ' — open to start' : '…'}</span> : url && <iframe src={url} title="" tabIndex={-1} sandbox={SANDBOX} referrerPolicy="no-referrer" loading="lazy" />}</div>}
+    : <div className={`product-thumb ${empty || elsewhere || (appState && !url) ? 'product-thumb-empty' : ''}`} aria-hidden="true">{empty || elsewhere ? <span>{elsewhere ? 'Shared app · opens from the project' : product.building ? 'The team is writing the first files' : 'No files yet'}</span> : appState && !url ? <span>App · {APP_LABEL[appState]}{appState === 'stopped' ? ' — open to start' : '…'}</span> : url && <iframe src={url} title="" tabIndex={-1} sandbox={SANDBOX} referrerPolicy="no-referrer" loading="lazy" />}</div>}
     {product.progress?.total > 0 && !product.progress.finished && <div className="product-progress" title={progressText(product.progress)}><i style={{ width: `${progressPercent(product.progress)}%` }} /></div>}
     <div className="node-bottom">{problems > 0 && !product.building
       ? <span className="product-problems"><span className="status-dot" />{problemCount(problems)}</span>
@@ -358,7 +359,7 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
     <div className={`preview-stage ${remote ? 'preview-hosted' : stageClass}`}>
       {remote?.live ? <HostedStage key={hosted.projectId} projectId={hosted.projectId} version={remote.version} reloads={reloads} />
         : remote ? <div className="preview-empty"><Icon name="globe" size={22} /><strong>{remote.line}</strong><p>This is the app on Orqestra’s servers. Choose Local to see the copy on this computer.</p></div>
-        : product.shared?.remoteOnly ? <div className="preview-empty"><Icon name="globe" size={22} /><strong>A shared app</strong><p>Choose Remote in the row above to see it running on Orqestra’s servers, the same one for everyone in the project.</p></div>
+        : runsElsewhere(product) ? <div className="preview-empty"><Icon name="globe" size={22} /><strong>A shared app</strong><p>Choose Remote in the row above to see it running on Orqestra’s servers, the same one for everyone in the project.</p></div>
         : isApp && appState === 'running' && kind === 'api' ? <ApiStage product={product} />
         : isApp && appState === 'running' && kind === 'desktop' ? <DesktopRunning product={product} Icon={Icon} />
         : isApp && !showFrame ? <AppStage product={product} kind={kind} onStart={start} Icon={Icon} />
