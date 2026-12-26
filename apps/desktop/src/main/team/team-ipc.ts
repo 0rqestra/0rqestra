@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { app, dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { readableFile } from "../pdf/pdf-text";
+import { readStill, saveStill, stillFile, type StillSender } from "./product-stills";
 import { markdownToDocx } from "../docs/docx";
 import type { AdapterSet } from "../providers/types";
 import type { Plan } from "./plan";
@@ -370,6 +371,15 @@ export function registerTeamIpc(
     } catch {
       return null;
     }
+  });
+  // A still of a running app from its box in the tree (product-stills.ts), for the box while the app is stopped.
+  ipcMain.handle("team:save-product-still", (event, projectId: unknown, productId: unknown, rect: unknown) => {
+    guard(event);
+    return saveStill(event.sender as unknown as StillSender, stillFile(base(), projectId, productId), rect).catch(() => false);
+  });
+  ipcMain.handle("team:product-still", (event, projectId: unknown, productId: unknown) => {
+    guard(event);
+    return readStill(stillFile(base(), projectId, productId));
   });
   ipcMain.handle("team:export-docx", async (event, projectId: unknown, rel: unknown) => {
     guard(event);

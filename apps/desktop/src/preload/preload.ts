@@ -183,6 +183,8 @@ contextBridge.exposeInMainWorld("orqestra", {
     openFolder: (projectId: string) => ipcRenderer.invoke("team:open-folder", String(projectId)),
     openDocument: (projectId: string, path: string) => ipcRenderer.invoke("team:open-document", String(projectId), String(path)),
     readDocument: (projectId: string, rel: string) => ipcRenderer.invoke("team:read-document", String(projectId), String(rel)),
+    saveProductStill: (projectId: string, productId: string, rect: { x: number; y: number; width: number; height: number }) => ipcRenderer.invoke("team:save-product-still", String(projectId), String(productId), rect),
+    productStill: (projectId: string, productId: string) => ipcRenderer.invoke("team:product-still", String(projectId), String(productId)),
     exportDocx: (projectId: string, rel: string) => ipcRenderer.invoke("team:export-docx", String(projectId), String(rel)),
     products: (projectId: string) => ipcRenderer.invoke("team:products", String(projectId)),
     subscribe: (listener: (message: unknown) => void) => {
