@@ -66,7 +66,7 @@ function FileRow({ file, task, chosen, onToggle, outcome }) {
   );
 }
 
-export function RunReview({ projectId, runId, run, Icon, notify, onClose, onOpenAccess }) {
+export function RunReview({ projectId, runId, run, Icon, notify, onClose, onOpenAccess, localOnly = null }) {
   const [review, setReview] = useState(null);
   const [folderId, setFolderId] = useState('');
   const [chosen, setChosen] = useState(new Set());
@@ -139,6 +139,7 @@ export function RunReview({ projectId, runId, run, Icon, notify, onClose, onOpen
             {review.branch ? <span className="review-tag">Branch {review.branch}</span> : <span className="review-tag">No Git branch</span>}
             {!dest.write && <span className="review-tag is-warn">Read only</span>}
           </p> : <p className="agent-muted">No folder shared yet.</p>}
+          {localOnly && <div className="review-access" role="alert"><span>{localOnly}</span></div>}
           {writable.length > 1 && <label className="review-folder">Apply to <select value={folderId} disabled={busy} onChange={(e) => { setFolderId(e.target.value); void load(e.target.value); }}>{writable.map((f) => <option key={f.id} value={f.id}>{f.path}{f.isCheckout ? ' (linked checkout)' : ''}</option>)}</select></label>}
           {review.needsAccess && <div className="review-access" role="alert">
             <span>{review.checkout && !review.checkout.granted

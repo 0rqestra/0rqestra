@@ -1,4 +1,16 @@
 // Text and structure for the live view (LiveView.jsx): plain functions, tested without a window.
+import { teamLinkFor } from './project-removal.mjs';
+
+// Why what is changed here never reaches the shared project, or null when it does. While the live view is on, a
+// partner's copy is read-only: without a word about it, applied changes look shared although they stay here.
+export function localOnlyNote(view, localProjectId) {
+  const link = teamLinkFor(view, localProjectId);
+  if (!link || !view.sync?.[link.project.id]?.readOnly) return null;
+  const members = link.team.members || [];
+  if (members.find((m) => m.isYou)?.role === 'viewer') return 'You can view this project but not change it. Changes made on this computer stay here.';
+  const owner = members.find((m) => m.role === 'owner')?.name || 'the owner';
+  return `The live view is on, so only ${owner} changes the shared files. Changes made on this computer stay here until ${owner} turns it off (Live, then Turn off).`;
+}
 
 export const MODES = [
   { id: 'watch', label: 'Watch only', detail: 'Your partner can read and comment. Their ideas and edits are noted but never change your build.', partner: 'You can read and comment. Your ideas and edits are noted for the builder, but never change the build.' },

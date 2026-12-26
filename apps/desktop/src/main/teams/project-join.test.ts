@@ -281,4 +281,41 @@ describe("Accept & Join a Cloud project", () => {
     await b.service.syncWorkspace(made.sharedProjectId);
     expect(text(path.join(theirs, "index.html"))).toBe("<h1>two</h1>\n");
   });
+
+  // The live view makes a partner's copy read-only: what they change stays on their computer, and the window has
+  // to know that to say so. Turning it off sends what was waiting.
+  it("keeps a partner's change on their computer while the live view is on, and sends it once it is off", async () => {
+    const server = new FakeSupabase();
+    const mirrors = (who: string) => ({ workspaceDir: (id: string) => path.join(tmp, `live-${who}-${id}`), autoSync: false });
+    const a = computer("la", server, mirrors("a"));
+    const b = computer("lb", server, mirrors("b"));
+    await signIn(a.service, "ann@example.test");
+    await signIn(b.service, "bob@example.test");
+    await a.service.sendFriendRequest("bob_user");
+    await b.service.refreshSocial();
+    await b.service.respondFriend(b.service.view().friends[0]!.requestId, true);
+    await a.service.refreshSocial();
+    const made = await a.service.createWorkspaceProject({ localProjectId: "local-a", name: "Live game", kind: "managed" });
+    const mine = a.service.workspaceFor("local-a")!.path;
+    fs.writeFileSync(path.join(mine, "game.js"), "original\n");
+    await a.service.pushWorkspace(made.sharedProjectId);
+    await a.service.startProjectTogether({ friendUserId: server.users.get("bob@example.test")!, sharedProjectId: made.sharedProjectId });
+    await b.service.refreshSocial();
+    const { join } = await b.service.joinProject(b.service.view().projectInvites.find((i) => i.direction === "incoming")!.id);
+    const theirs = join.workspace!.path!;
+
+    b.service.setLiveMode(made.sharedProjectId, "collaborate");
+    expect(b.service.view().sync[made.sharedProjectId]!.readOnly).toBe(true);
+    fs.writeFileSync(path.join(theirs, "game.js"), "fighter jets\n");
+    await b.service.pushWorkspace(made.sharedProjectId);
+    await a.service.pushWorkspace(made.sharedProjectId);
+    expect(text(path.join(mine, "game.js"))).toBe("original\n");
+    expect(text(path.join(theirs, "game.js"))).toBe("fighter jets\n");
+
+    b.service.setLiveMode(made.sharedProjectId, "off");
+    expect(b.service.view().sync[made.sharedProjectId]!.readOnly).toBe(false);
+    await b.service.pushWorkspace(made.sharedProjectId);
+    await a.service.pushWorkspace(made.sharedProjectId);
+    expect(text(path.join(mine, "game.js"))).toBe("fighter jets\n");
+  });
 });

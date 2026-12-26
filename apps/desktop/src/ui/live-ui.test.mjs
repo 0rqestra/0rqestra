@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ago, buildRows, defaultExpanded, fileLink, heading, noteStatusText, parseFileLink, queueSummary, statusInfo } from './live-ui.mjs';
+import { readFileSync } from 'node:fs';
+import { ago, buildRows, defaultExpanded, fileLink, heading, localOnlyNote, noteStatusText, parseFileLink, queueSummary, statusInfo } from './live-ui.mjs';
 
 const e = (path, status = 'same') => ({ path, status, unseen: status !== 'same' });
 
@@ -32,5 +33,36 @@ describe('live view text', () => {
   it('says why an idea waits', () => {
     expect(noteStatusText({ status: 'blocked', reason: 'Collides with server/index.js (Edwin).' })).toBe('Collides: server/index.js (Edwin).');
     expect(queueSummary({ waiting: 1, blocked: 2 })).toBe('1 waiting · 2 collide');
+  });
+});
+
+// A partner's copy is read-only while the live view is on. Without a word about it, "applied" changes look
+// shared although they never leave the computer.
+describe('changes that stay on this computer', () => {
+  const view = (readOnly, role = 'member') => ({
+    status: 'signed_in',
+    sync: { sp: { readOnly } },
+    teams: [{ members: [{ role: 'owner', name: 'Ann' }, { role, name: 'Bob', isYou: true }], projects: [{ id: 'sp', link: { localProjectId: 'shared-sp' } }] }],
+  });
+
+  it('says why, and who can change it', () => {
+    expect(localOnlyNote(view(true), 'shared-sp')).toBe('The live view is on, so only Ann changes the shared files. Changes made on this computer stay here until Ann turns it off (Live, then Turn off).');
+    expect(localOnlyNote(view(true, 'viewer'), 'shared-sp')).toBe('You can view this project but not change it. Changes made on this computer stay here.');
+  });
+
+  it('says nothing when changes do reach the shared project', () => {
+    expect(localOnlyNote(view(false), 'shared-sp')).toBe(null);
+    expect(localOnlyNote(view(true), 'another-project')).toBe(null);
+    expect(localOnlyNote({ status: 'signed_out' }, 'shared-sp')).toBe(null);
+    expect(localOnlyNote(null, 'shared-sp')).toBe(null);
+  });
+
+  it('is shown on the run card, outside its details, and in the review', () => {
+    const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
+    expect(read('./TeamRun.jsx')).toContain('{!running && localOnly && wroteFiles && <p className="team-integration check-blocked" role="status">{localOnly}</p>}');
+    expect(read('./RunReview.jsx')).toContain('{localOnly && <div className="review-access" role="alert"><span>{localOnly}</span></div>}');
+    const app = read('./App.jsx');
+    expect(app).toContain('localOnly={localOnlyNote(teamsView,project.id)}');
+    expect(app).toContain('localOnly={localOnlyNote(teamsView,dialog.projectId)}');
   });
 });

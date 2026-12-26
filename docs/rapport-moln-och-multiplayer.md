@@ -91,6 +91,13 @@ nekas då vid nästa anrop. Felet i hämtningen är återskapat i ett test och r
 på datorn är en **slutsats**: den första frågan gick igenom, nästa nekades och trädet har fyra kopior av samma
 utvecklare, men appens egen logg från datorn har vi inte sett.
 
+**Andra försöket, 13:11–13:36: ändringen lämnade aldrig datorn.** Bygget gick igenom och granskningen godkände det,
+men ingen av appdatorerna skickade någon fil till Dev efter 11:12 (serverloggen). Projektet har livevyn i läget
+**Collaborate**, och då är partnerns kopia skrivskyddad: det hen ändrar ligger kvar på den datorn, utan att appen
+sa något. Det återskapas i ett test, som också visar att ändringen går iväg när livevyn stängs av. Körningens kort
+och granskningen säger nu detta. Texten är testad automatiskt, **inte sedd i appen**. Att ändringen dessutom ännu
+inte hade tillämpats syns på kortet, som fortfarande visade **Review changes**.
+
 Hittat: en serverapp som bara fanns i molnprojektets arbetsyta listades aldrig, så den fick varken ruta, hostingrad eller
 Deploy. Appen letade efter appar bara i sin egen mapp. För att provet skulle gå vidare lades spelets delade nod in för hand i
 Dev-databasen (`project_artifacts`, samma värden som appen själv räknar ut). Rättat med test: serverappar läses också ur
