@@ -40,8 +40,19 @@ Driftsatt från GitHub med godkännande i `worker-dev`: `gh-20261226-070755-70e1
 | Heartbeat; `hosting_auto_deploy` anropas | Godkänt |
 | CPU, minne och disk rapporteras för den körande appen | Godkänt |
 | Paus efter 15 minuter | Godkänt (07:23 UTC) |
-| Väckning, HTTPS/WSS, ny driftsättning vid filändring, källfilsskydd | **Inte provat** |
+| Start (Run) och driftsättning (Deploy) från Dev-appen | Godkänt: körde efter 6 s respektive 4 s |
+| Appen öppnad från en Mac över reläet (WSS) | Godkänt (07:49 UTC) |
+| Källfilsskydd för en statisk app på den körande workern | Godkänt: `/private-notes.txt`, `/server-secret.mjs`, `/.env` och `/.git/config` gav 404; filerna fanns i arbetsytan vid driftsättningen |
+| Väckning, ny driftsättning vid filändring, WebSocket inifrån en hostad app | **Inte provat** |
 | Återställning (`rollback`, `drill`) på maskinen | **Inte provat** |
+
+Appraderna provades av Edwin i Dev-appen på macOS (skärmbilder i sessionen), med serverns rader som stöd.
+
+Hittat vid provningen:
+- Den automatiska första starten kördes aldrig i ett nytt projekt. Rättat, men inte sett på skärm efter rättningen.
+- En medlems filer kom cirka 2 minuter efter att det delade projektet öppnades första gången. Orsaken är inte utredd.
+- ”Its files are not on this computer” står kvar för en medlem även när filerna hämtats.
+- En statisk app pausar aldrig och håller Devs enda plats tills någon trycker Stop.
 
 Testare är avslagna.
 

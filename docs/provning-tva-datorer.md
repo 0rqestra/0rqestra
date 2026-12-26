@@ -56,6 +56,8 @@ Anteckna klockslag vid varje steg, så får vi tiderna på köpet.
 Skapa ett molnprojekt av typen ”Static website”, lägg in de tre filerna i `apps/cloud/examples/isolation-check/` och öppna
 appen. Sidan ska visa **PASSED**. Först därefter slås testare på.
 
+**Resultat 2026-12-26:** PASSED (alla fyra adresserna gav 404) på `gh-20261226-070755-70e1bf517aa6`.
+
 ## Stegen
 
 | # | Gör | Godkänt när | Resultat |
