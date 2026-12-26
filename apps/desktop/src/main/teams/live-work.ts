@@ -117,6 +117,10 @@ const KEEP_FINISHED_MS = 30 * 60_000;
 // What teammates see of a chat reply: never its text (see onChatEvent).
 export const CHAT_TITLE = "Working with Orqestra";
 export const PLAN_TITLE = "Writing a plan";
+// A reply that ended with a question for the person (<orqestra-question>): Orqestra waits for their answer. Sent as
+// the reply's status "blocked" with this title (never the question), until their next message replaces it.
+export const ASK_TITLE = "Waiting for an answer";
+const ASKS = /<orqestra-question>[\s\S]*<\/orqestra-question>\s*$/;
 
 // The chat events onChatEvent reads (main/chat-service.ts); everything else in them is ignored.
 export interface ChatWorkEvent {
@@ -125,6 +129,8 @@ export interface ChatWorkEvent {
   provider?: unknown;
   activity?: unknown;
   agent?: { id?: unknown; status?: unknown; kind?: unknown; model?: unknown; provider?: unknown } | null;
+  // The finished reply ("completed"): only read to see whether it ends with a question, never sent.
+  text?: unknown;
 }
 const MAX_OUTBOX = 50;
 const FLUSH_MS = 150;
@@ -294,9 +300,11 @@ export class LiveWorkPublisher {
       touch(taskId, t);
     } else if (finished) {
       const status: TaskStatus = event.type === "completed" ? "done" : event.type === "failed" ? "failed" : "stopped";
+      const asks = event.type === "completed" && typeof event.text === "string" && ASKS.test(event.text);
       for (const [taskId, t] of run.tasks) {
         if (!["working", "reviewing", "waiting", "waiting_context"].includes(t.status)) continue;
-        t.status = taskId === "reply" ? status : t.status === "reviewing" || t.status === "working" ? (status === "done" ? "done" : "stopped") : t.status;
+        t.status = taskId === "reply" ? (asks ? "blocked" : status) : t.status === "reviewing" || t.status === "working" ? (status === "done" ? "done" : "stopped") : t.status;
+        if (taskId === "reply" && asks) t.title = ASK_TITLE;
         touch(taskId, t);
       }
       run.finishedAt = this.now();

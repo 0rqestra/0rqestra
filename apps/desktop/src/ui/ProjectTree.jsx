@@ -416,12 +416,15 @@ export function ProjectTree({ tools, messages, graph, lead, people, products, li
     let line = '';
     let extra = null;
     if (item.kind === 'person') {
-      cls += ` is-${d.presence}`;
-      icon = <Pic userId={d.avatarId} text={initial(d.name)} className="pt-ic pt-avatar"><i className="pt-presence"/></Pic>;
+      cls += ` is-${d.presence}${d.asked ? ' is-asked' : ''}`;
+      // Orqestra waits for this person's answer to its question: a question mark on their face, and their box pulses.
+      icon = <Pic userId={d.avatarId} text={initial(d.name)} className="pt-ic pt-avatar"><i className="pt-presence"/>{d.asked && <i className="pt-asked">?</i>}</Pic>;
       name = d.name;
       line = d.line;
     } else if (item.kind === 'orq') {
-      cls += `${d.busy ? ' is-busy' : ''}${d.thinking ? ' is-thinking' : ''}`;
+      // Waiting for someone's answer (nothing else going on): a gold ring pulses on its mark (the line is long enough
+      // without the thinking dots).
+      cls += `${d.busy ? ' is-busy' : ''}${d.thinking ? ' is-thinking' : ''}${d.waiting && !d.thinking && !d.busy ? ' is-waiting' : ''}`;
       icon = <span className="pt-ic pt-mark">{Mark ? <Mark size={30}/> : 'O'}</span>;
       name = 'Orqestra';
       line = d.thinking ? <>{d.line}<span className="pt-think" aria-hidden="true"><i/><i/><i/></span></> : d.line;

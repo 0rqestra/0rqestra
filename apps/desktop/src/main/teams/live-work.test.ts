@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Plan } from "../team/plan";
 import type { TeamEvent } from "../team/runner";
-import { DIRECT_TITLE, LiveWorkPublisher, LiveWorkStore, parseAgentStatus, stableId, taskAction } from "./live-work";
+import { ASK_TITLE, DIRECT_TITLE, LiveWorkPublisher, LiveWorkStore, parseAgentStatus, stableId, taskAction } from "./live-work";
 import type { ReceivedWorkEvent } from "./live-sync";
 
 const SHARED = "11111111-1111-4111-8111-111111111111";
@@ -309,6 +309,27 @@ describe("chat replies as content-free status for teammates", () => {
     const last = h.sent.slice(2).map((s) => s.payload);
     expect(last.map((s) => s.status).sort()).toEqual(["failed", "stopped"]);
     expect(JSON.stringify(h.sent)).not.toMatch(/salary|notes\.txt|52000/);
+  });
+
+  it("a reply that ends with a question waits for the person's answer, without the question", async () => {
+    const h = harness();
+    const question = `<orqestra-question>{"question":"${SECRET}?","options":[{"label":"A"},{"label":"B"}]}</orqestra-question>`;
+    h.pub.onChatEvent("local-1", "req-5", { type: "working", provider: "claude" });
+    h.pub.onChatEvent("local-1", "req-5", { type: "completed", text: `Before I build it:\n${question}\n` });
+    await h.flush();
+    const last = h.sent.at(-1)!.payload;
+    expect(last).toMatchObject({ agentId: "manager", status: "blocked", title: ASK_TITLE });
+    expect(parseAgentStatus(last)).not.toBeNull();
+    expect(JSON.stringify(h.sent)).not.toMatch(/salary|notes\.txt|52000/);
+    // A question in the middle of a reply is not one it waits on; a plain reply is done.
+    h.pub.onChatEvent("local-1", "req-6", { type: "working", provider: "claude" });
+    h.pub.onChatEvent("local-1", "req-6", { type: "completed", text: `${question} and then more text` });
+    await h.flush();
+    expect(h.sent.at(-1)!.payload).toMatchObject({ status: "done", title: "Working with Orqestra" });
+    // A teammate sees the newest reply: their answer (a later reply) replaces the waiting one.
+    const store = new LiveWorkStore({ selfId: () => "someone-else" });
+    for (const s of h.sent) store.apply({ projectId: SHARED, seq: 0, kind: "agent.status", id: s.id, payload: s.payload, senderId: "u-edwin", sentAt: new Date().toISOString() });
+    expect(store.view(SHARED).agents.map((a) => [a.agentId, a.status])).toEqual([["manager", "done"]]);
   });
 
   it("a plan being written says so; nothing is published for a solo project", async () => {

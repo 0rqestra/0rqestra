@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { CUSTOMER_FAMILIES, familiesFor, familyFor, FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, sameData, sameForTree, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, modelList, peopleFor, projectTree, thumbSource, spread, treeLayout, treeLights, relayout, between, WRAP, heldThinking, THINK_HOLD_MS, LIVE_PLAN_TITLE, NARROW_TREE, narrowFamilies, pinchCamera } from './project-tree.mjs';
+import { CUSTOMER_FAMILIES, familiesFor, familyFor, FAMILIES, BOX, LIGHT_MS, MESSAGE_MAX, WORLD, sameData, sameForTree, actionsFor, addressed, chatAddress, clamp, taskTitle, familyOf, familyPositions, lightsPending, modelList, peopleFor, projectTree, thumbSource, spread, treeLayout, treeLights, relayout, between, WRAP, heldThinking, THINK_HOLD_MS, LIVE_ASK_TITLE, LIVE_PLAN_TITLE, NARROW_TREE, narrowFamilies, pinchCamera } from './project-tree.mjs';
 
 const tools = [{ provider: 'conn_orqestraai', name: 'Orqestra AI', models: [{ id: 'claude-sonnet-5-5' }, { id: 'claude-haiku-5-5' }, { id: 'gpt-6.2-sol' }] }];
 const catalog = [
@@ -470,6 +470,49 @@ describe('lights run only for real events', () => {
     expect(planning.people.find((p) => p.id === 'person:u2').line).toBe('Planning with Orqestra');
     // The title is the one Live Sync sends.
     expect(readFileSync(new URL('../main/teams/live-work.ts', import.meta.url), 'utf8')).toContain(`export const PLAN_TITLE = "${LIVE_PLAN_TITLE}";`);
+  });
+
+  it('waits for a teammate who was asked a question, with a light back to them, while they are here (Live Sync)', () => {
+    const two = [...people, { id: 'u2', name: '@edwin', you: false, presence: 'online', line: 'Online' }];
+    const asked = { userId: 'u2', agentId: 'manager', agentName: 'Orqestra', status: 'blocked', title: LIVE_ASK_TITLE, sentAt: new Date(1000).toISOString() };
+    const tree = projectTree({ tools, people: two, partners: [asked] });
+    expect(tree.orq).toMatchObject({ waiting: true, waitingFor: ['person:u2'], thinking: false, busy: false, line: 'Waiting for @edwin' });
+    expect(tree.people.find((p) => p.id === 'person:u2')).toMatchObject({ asked: true, line: 'Answering Orqestra' });
+    expect(tree.people.find((p) => p.id === 'person:u1').asked).toBeUndefined();
+    expect(treeLights(tree, treeLayout(tree), 5000).map((l) => [l.id, l.tone, l.kind])).toEqual([['person:u2>orq', 'g', 'ask']]);
+    // Gone from the project (offline): nothing waits on the tree.
+    const gone = projectTree({ tools, people: [people[0], { ...two[1], presence: 'offline', line: 'Offline' }], partners: [asked] });
+    expect(gone.orq).toMatchObject({ waiting: false, line: 'Ready' });
+    expect(treeLights(gone, treeLayout(gone), 5000)).toEqual([]);
+    // Another blocked reply is not a question.
+    expect(projectTree({ tools, people: two, partners: [{ ...asked, title: 'Working with Orqestra' }] }).orq.waiting).toBe(false);
+    // The title is the one Live Sync sends.
+    expect(readFileSync(new URL('../main/teams/live-work.ts', import.meta.url), 'utf8')).toContain(`export const ASK_TITLE = "${LIVE_ASK_TITLE}";`);
+  });
+
+  it('waits for your answer to its question card, or to a specialist\'s question while the run works', () => {
+    const q = '<orqestra-question>{"question":"Which style?","options":[{"label":"Dark"},{"label":"Light"}]}</orqestra-question>';
+    const asked = [{ id: 'u', kind: 'user', text: 'Build a site' }, { id: 'a', kind: 'assistant', status: 'done', text: `Before I start:\n${q}` }];
+    const tree = projectTree({ tools, people, messages: asked });
+    expect(tree.orq).toMatchObject({ waiting: true, waitingFor: ['person:u1'], line: 'Waiting for your answer' });
+    expect(tree.people[0]).toMatchObject({ asked: true, line: 'Orqestra asks you' });
+    expect(treeLights(tree, treeLayout(tree), 5000).map((l) => [l.id, l.kind])).toEqual([['person:u1>orq', 'ask']]);
+    // Answered, or the person wrote something else after it: Orqestra is ready (or thinks again).
+    expect(projectTree({ tools, people, messages: [asked[0], { ...asked[1], answered: { kind: 'option', label: 'Dark' } }] }).orq).toMatchObject({ waiting: false, line: 'Ready' });
+    expect(projectTree({ tools, people, messages: [...asked, { id: 'u2', kind: 'user', text: 'Dark' }] }).orq.waiting).toBe(false);
+    // A reply without a question, or one still being written, waits for nobody.
+    expect(projectTree({ tools, people, messages: [asked[0], { ...asked[1], text: 'Done.' }] }).orq.waiting).toBe(false);
+    expect(projectTree({ tools, people, messages: [asked[0], { ...asked[1], status: 'streaming' }] }).orq.waiting).toBe(false);
+    // A specialist's open question while its run works: your box is asked, and the light runs back to you.
+    const card = { id: 'q-k', kind: 'agentQuestion', key: 'k', runId: 'r1', question: 'Which port?', options: [], askers: [], status: 'pending' };
+    const run = { id: 'm-run', kind: 'team', run: { id: 'r1', status: 'running', outputs: [out('t1', 'work', 'claude-sonnet-5-5')], tasks: [{ id: 't1', title: 'Serve', status: 'working' }] } };
+    const working = projectTree({ tools, people, messages: [run, card] });
+    expect(working.people[0]).toMatchObject({ asked: true, line: 'Orqestra asks you' });
+    expect(working.orq).toMatchObject({ waiting: true, busy: true });
+    expect(treeLights(working, treeLayout(working), 5000).map((l) => [l.id, l.kind])[0]).toEqual(['person:u1>orq', 'ask']);
+    // Answered, or the run is over: nobody waits.
+    expect(projectTree({ tools, people, messages: [run, { ...card, answered: { text: '8080' } }] }).orq.waiting).toBe(false);
+    expect(projectTree({ tools, people, messages: [{ ...run, run: { ...run.run, status: 'done' } }, card] }).orq.waiting).toBe(false);
   });
 
   it('runs a gold flow while a product is written and while it is reviewed', () => {
