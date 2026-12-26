@@ -17,12 +17,16 @@ export const TEAM_SIZES = [
   { id: 'team', name: 'Always a team', text: 'Builders work side by side; each part is reviewed.' },
 ];
 // What each plan is for. Prices and credits come from the server (my_ai_billing); without them nothing is offered.
+// The credits are each plan's first line, so these lines say what else grows with the plan: how many agents can work at
+// once and how many requests a minute (max_open_requests and requests_per_minute in billing_plans).
 export const CUSTOMER_PLAN_PREVIEW = [
-  { id: 'free', name: 'Free', subtitle: 'Discover Orqestra', features: ['Automatic AI routing', 'A small monthly AI allowance', 'Shared projects'] },
-  { id: 'pro', name: 'Pro', subtitle: 'For everyday work', features: ['Everything in Free', 'More AI credits every month', 'Larger agent teams'] },
-  { id: 'max', name: 'Max', subtitle: 'For ambitious projects', features: ['Everything in Pro', 'Much more AI usage', 'Higher parallel capacity'] },
-  { id: 'business', name: 'Business', subtitle: 'For teams that build a lot', features: ['Everything in Max', 'The most AI usage', 'The highest limits'] },
+  { id: 'free', name: 'Free', subtitle: 'Discover Orqestra', features: ['Orqestra picks the model for each task', 'Shared projects with friends', 'Your own API keys, if you like'] },
+  { id: 'pro', name: 'Pro', subtitle: 'For everyday work', features: ['Everything in Free', 'More agents working at once', 'More requests a minute'] },
+  { id: 'max', name: 'Max', subtitle: 'For ambitious projects', features: ['Everything in Pro', 'Even more agents at once', 'Even more requests a minute'] },
+  { id: 'business', name: 'Business', subtitle: 'For teams that build a lot', features: ['Everything in Max', 'The most agents at once', 'The most requests a minute'] },
 ];
+// How the plans rank, for "Upgrade to" or "Switch to" (the older Team is the size of Max).
+const PLAN_RANK = { free: 0, pro: 1, team: 2, max: 2, business: 3 };
 
 // A price in cents of a currency, as "$20" or "$20.50".
 export function price(cents, currency = 'usd') {
@@ -32,23 +36,29 @@ export function price(cents, currency = 'usd') {
 
 // The plan chooser from the server's answer: each plan with its price for the interval, its credits, and what its button
 // does. "checkout": buy it (no subscription yet); "portal": change or cancel in Stripe's portal; null: nothing to do.
+// `primary`: a step up, drawn as the main button. `saving`: what a year saves against twelve months.
 export function planOffers(billing, interval = 'month') {
   const plans = Array.isArray(billing?.plans) ? billing.plans : [];
   const sub = billing?.subscription && ['active', 'trialing', 'past_due'].includes(billing.subscription.status) ? billing.subscription : null;
+  const yearly = interval === 'year';
   return plans.map((p) => {
     const preview = CUSTOMER_PLAN_PREVIEW.find((x) => x.id === p.id);
-    const cents = interval === 'year' ? p.priceYearCents : p.priceMonthCents;
+    const cents = yearly ? p.priceYearCents : p.priceMonthCents;
     const current = billing?.plan === p.id;
+    const up = (PLAN_RANK[p.id] ?? 0) > (PLAN_RANK[billing?.plan] ?? 0);
     let action = null;
     let label = current ? 'Current plan' : '';
-    if (!current && sub) { action = 'portal'; label = p.id === 'free' ? 'Cancel in Manage subscription' : 'Change plan'; }
+    if (!current && sub) { action = 'portal'; label = up ? `Upgrade to ${p.name}` : `Switch to ${p.name}`; }
     else if (!current && p.id !== 'free') { action = p.checkout ? 'checkout' : null; label = p.checkout ? `Upgrade to ${p.name}` : 'Not available yet'; }
     else if (!current) label = 'Included';
+    const saved = yearly && p.priceMonthCents > 0 && typeof p.priceYearCents === 'number' ? 12 * p.priceMonthCents - p.priceYearCents : 0;
     return {
       id: p.id, name: p.name, subtitle: preview?.subtitle || '', features: preview?.features || [], current, action, label,
-      price: p.id === 'free' ? 'Free' : price(cents, p.currency),
-      per: p.id === 'free' ? '' : interval === 'year' ? 'a year' : 'a month',
-      credits: `${dollars(p.monthlyMicros)} of AI credits a month`,
+      primary: Boolean(action) && up,
+      price: price(cents, p.currency),
+      per: yearly ? 'per year' : 'per month',
+      saving: saved > 0 ? `Save ${price(saved, p.currency)} a year` : null,
+      credits: `${price(Math.round(p.monthlyMicros / 10_000)) || dollars(p.monthlyMicros)} in AI credits every month`,
     };
   });
 }
@@ -72,19 +82,6 @@ export function withRefillDay(detail, refill, locale = 'en') {
   const text = String(detail || '');
   if (!refill || !/\bnext month\.$/.test(text)) return text;
   return text.replace(/\bnext month\.$/, `on ${new Date(refill).toLocaleDateString(locale, { month: 'long', day: 'numeric' })}.`);
-}
-
-// What to tell the person about their subscription, or null.
-export function subscriptionNote(billing, locale = 'en') {
-  const s = billing?.subscription;
-  if (!s) return null;
-  const date = s.periodEnd ? new Date(s.periodEnd).toLocaleDateString(locale, { year: 'numeric', month: 'long', day: 'numeric' }) : '';
-  const name = PLAN_NAMES[s.plan] || s.plan;
-  if (s.status === 'past_due') return { tone: 'is-warning', text: `Your last payment did not go through. ${name} stays while Stripe tries again; update your card under Manage subscription.` };
-  if (s.status === 'unpaid' || s.status === 'canceled') return { tone: '', text: `Your ${name} subscription has ended. You are on Free.` };
-  if (s.cancelAtPeriodEnd) return { tone: '', text: `${name} ends${date ? ` on ${date}` : ' at the end of the period'}. After that you are on Free.` };
-  if (s.status === 'active' || s.status === 'trialing') return { tone: 'is-ready', text: `${name}, paid ${s.interval === 'year' ? 'yearly' : 'monthly'}${date ? `. Renews on ${date}` : ''}.` };
-  return null;
 }
 
 // Why the Free credits are held back (free_hold from my_ai_billing). Shown in plain words, never as a code.
