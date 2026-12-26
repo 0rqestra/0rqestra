@@ -15,7 +15,7 @@
 // This module is pure: projectTree() builds the model, treeLayout() places it. Positions depend only on what is
 // shown, in a stable order, so nothing jumps while work changes.
 import { modelLabel, vendorOf } from './reply-facts.mjs';
-import { progressPercent, progressText } from './live-chat.mjs';
+import { parseQuestion, progressPercent, progressText } from './live-chat.mjs';
 
 // The twelve families, in their fixed order: id, name, and the company (vendor) behind each.
 export const FAMILIES = [
@@ -87,6 +87,8 @@ const PHASES = ['think', 'search', 'check', 'plan'];
 const PHASE_LINE = { think: 'Thinking', search: 'Searching the web', check: 'Checking the details', plan: 'Planning the work' };
 // The title Live Sync gives a teammate's reply while it writes a plan (PLAN_TITLE, main/teams/live-work.ts).
 export const LIVE_PLAN_TITLE = 'Writing a plan';
+// The title of a teammate's reply that ended with a question for them (ASK_TITLE, live-work.ts): sent as "blocked".
+export const LIVE_ASK_TITLE = 'Waiting for an answer';
 
 // The model's name on its box, without the family's name (the logo says it): "Sonnet 5.5", "GPT-6.2 Sol".
 export const shortName = (model, fallback) => (modelLabel(model) || fallback || 'AI').replace(/^(Claude|Gemini)\s+(?=\S)/, '').replace(/^(\d[\d.]*)\s+(\D.*)$/, '$2 $1');
@@ -190,7 +192,10 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
   // main/teams/live-work.ts) is Orqestra thinking for them, as for you: no box, and their light runs to Orqestra.
   const partnerLine = {};
   const theirPhase = new Map();
+  const theyAsked = new Set();
   for (const a of partners || []) {
+    // Orqestra asked them something in their chat and waits for their answer (never the question itself).
+    if (a?.agentId === 'manager' && a.status === 'blocked' && a.title === LIVE_ASK_TITLE) { theyAsked.add(a.userId); continue; }
     if (!a || !ACTIVE_AGENT.has(a.status) && a.status !== 'waiting_context') continue;
     if (a.agentId === 'manager') {
       const planningNow = a.title === LIVE_PLAN_TITLE;
@@ -283,6 +288,15 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
   // A run that has started and given no task to a model yet: the moment between the plan and the work.
   const handing = runs.some((m) => m.run.status === 'running' && !(m.run.outputs || []).length && (m.run.tasks || []).every((t) => t.status === 'waiting' || t.status === 'queued'));
   const teamPhase = [...theirPhase.values()].reduce((best, p) => (PHASES.indexOf(p) > PHASES.indexOf(best) ? p : best), null);
+  // Orqestra waits for an answer: its newest reply to you ends with a question card you have not answered, or a
+  // specialist's question card is open while its run works; or a teammate's reply asked them, while they are here.
+  const lastTalk = [...(messages || [])].reverse().find((m) => m.kind === 'user' || m.kind === 'assistant');
+  const askedYou = (lastTalk?.kind === 'assistant' && lastTalk.status === 'done' && !lastTalk.answered && Boolean(parseQuestion(lastTalk.text).question))
+    || (messages || []).some((m) => m.kind === 'agentQuestion' && !m.answered && m.status !== 'answered' && runs.some((r) => r.run.id === m.runId && r.run.status === 'running'));
+  const you = (people || []).find((p) => p.you) || null;
+  const askedThem = (people || []).filter((p) => !p.you && theyAsked.has(p.id) && (p.presence === 'online' || p.presence === 'away'));
+  const waitingFor = [...(askedYou && you ? [you.id] : []), ...askedThem.map((p) => p.id)];
+  const waitLine = askedYou ? 'Waiting for your answer' : askedThem.length > 1 ? 'Waiting for answers' : askedThem.length ? `Waiting for ${askedThem[0].name}` : null;
   // When the newest reply started: the person's message reached Orqestra then (a light runs from person to Orqestra).
   const askedAt = Math.max(0, ...(messages || []).filter((m) => m.kind === 'assistant' && m.status === 'streaming').map((m) => m.startedAt || 0));
   const orq = {
@@ -291,13 +305,18 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
     thinking: Boolean(ownPhase || teamPhase), thinkingFor: [...theirPhase.keys()],
     // Whether this person's own work runs (a teammate's work keeps Orqestra busy too, but runs no light from you).
     mine: active.some((w) => w.source !== 'partner') || replying || running || Boolean(ownPhase),
+    // Whom it waits for: the people's box ids (an answer to its question, see above).
+    waiting: waitingFor.length > 0, waitingFor: waitingFor.map((id) => `person:${id}`),
     // What it thinks about for you comes first; "Ready" only when there is an AI to give work to (with none connected,
     // it says so).
     line: ownPhase ? PHASE_LINE[ownPhase] : working > 1 ? `${working} models working` : working === 1 ? `${active[0].name} working` : teamPhase ? PHASE_LINE[teamPhase]
-      : handing ? 'Handing out the work' : running ? 'Conducting the team' : replying ? 'Conducting' : families.some((f) => f.connected) ? 'Ready' : 'No AI connected',
+      : handing ? 'Handing out the work' : running ? 'Conducting the team' : replying ? 'Conducting' : waitLine || (families.some((f) => f.connected) ? 'Ready' : 'No AI connected'),
   };
 
-  const peopleBoxes = (people || []).map((p) => ({ ...p, id: `person:${p.id}`, personId: p.id, line: partnerLine[p.id] || p.line }));
+  const peopleBoxes = (people || []).map((p) => {
+    const asked = waitingFor.includes(p.id);
+    return { ...p, id: `person:${p.id}`, personId: p.id, line: asked ? (p.you ? 'Orqestra asks you' : 'Answering Orqestra') : partnerLine[p.id] || p.line, ...(asked ? { asked: true } : {}) };
+  });
   return { people: peopleBoxes, orq, families, allFamilies: list.filter((f) => !f.optional).map((f) => f.id), firstRow: customer ? CORE_ROW : null, customer: Boolean(customer), work: shown, products: productBoxes, github: githubBoxes(messages, runs), counts: { working, earlier: past.length }, now };
 }
 
@@ -693,7 +712,8 @@ export const LIGHT_MS = 3200;
 //           does not re-render for it.
 //   burst   one quick light when something starts (a message reaches Orqestra, work is handed to a model).
 // Teammates' work (Live Sync) runs the same lights from their box, so both people see the same thing.
-// [{ id, d, tone: 'v' | 'g', kind: 'stream' | 'burst' }]
+//   ask     a slow light from Orqestra back to a person while it waits for their answer to its question.
+// [{ id, d, tone: 'v' | 'g', kind: 'stream' | 'burst' | 'ask' }]
 export function treeLights(tree, layout, now = Date.now()) {
   const out = [];
   const edge = (from, to) => layout.edges.find((e) => e.from === from && e.to === to);
@@ -709,6 +729,9 @@ export function treeLights(tree, layout, now = Date.now()) {
   // Who asked: the person whose work it is (a teammate's agents carry their user id; everything else is yours).
   const you = tree.people.find((p) => p.you);
   const personOf = (w) => (w.source === 'partner' ? tree.people.find((p) => p.personId === w.userId) : you);
+  // Orqestra waits for someone's answer: a slow light from Orqestra to each person it asked (backwards along their
+  // line), before their own flow so it wins on that line.
+  for (const id of tree.orq.waitingFor || []) light(id, 'orq', 'g', 'ask');
   const asking = new Set();
   for (const w of active) { const p = personOf(w); if (p) asking.add(p.id); }
   if (tree.orq.mine && you) asking.add(you.id);

@@ -63,7 +63,17 @@
 @keyframes pt-think-ring{0%,100%{opacity:.35;transform:scale(.96)}50%{opacity:1;transform:scale(1.06)}}
 @keyframes pt-think-mark{0%,100%{transform:scale(1)}50%{transform:scale(.94)}}
 @keyframes pt-think-dot{0%,100%{opacity:.25}50%{opacity:.9}}
-:root[data-work-motion=static] .pt-orq.is-thinking .pt-mark:after,:root[data-work-motion=static] .pt-orq.is-thinking .pt-mark>*,:root[data-work-motion=static] .pt-think i{animation:none}
+/* Orqestra waits for an answer to its question: a slow gold ring on its mark, a gold light back to the person it asked,
+   and that person's box pulses with a question mark on their face, until they answer. */
+.pt-orq.is-waiting .pt-mark:after{content:'';position:absolute;inset:0;border-radius:9px;border:1.5px solid color-mix(in srgb,var(--pt-gold) 65%,transparent);animation:pt-think-ring 2.4s ease-in-out infinite}
+.pt-orq.is-waiting .pt-line{color:color-mix(in srgb,var(--pt-gold) 70%,var(--shell-text))}
+.pt-person.is-asked{border-color:color-mix(in srgb,var(--pt-gold) 50%,var(--pt-line))}
+.pt-person.is-asked .pt-avatar:after{content:'';position:absolute;inset:-4px;border-radius:50%;border:2px solid color-mix(in srgb,var(--pt-gold) 70%,transparent);animation:pt-asked 2.4s ease-in-out infinite}
+.pt-asked{position:absolute;left:-5px;top:-5px;width:14px;height:14px;border-radius:50%;background:var(--pt-gold);color:#fff;font:700 9.5px/14px system-ui,sans-serif;font-style:normal;text-align:center;border:1.5px solid var(--pt-card);animation:pt-asked-mark 2.4s ease-in-out infinite}
+.pt-light.is-ask{stroke-width:3;stroke-dasharray:1.8 23.2;animation:pt-stream 3.2s linear infinite reverse,pt-fade .5s ease-out backwards;opacity:.9}
+@keyframes pt-asked{0%,100%{opacity:.25;transform:scale(.94)}50%{opacity:1;transform:scale(1.08)}}
+@keyframes pt-asked-mark{0%,100%{transform:scale(1)}50%{transform:scale(1.18)}}
+:root[data-work-motion=static] .pt-orq.is-thinking .pt-mark:after,:root[data-work-motion=static] .pt-orq.is-thinking .pt-mark>*,:root[data-work-motion=static] .pt-think i,:root[data-work-motion=static] .pt-orq.is-waiting .pt-mark:after,:root[data-work-motion=static] .pt-person.is-asked .pt-avatar:after,:root[data-work-motion=static] .pt-asked,:root[data-work-motion=static] .pt-gh.is-ask .pt-gh-ic:after{animation:none}
 
 .pt-fam{width:150px}
 .pt-fam.is-off{opacity:.5;border-style:dashed;box-shadow:none;background:transparent}
@@ -132,9 +142,9 @@
 
 @media (prefers-reduced-motion:reduce){
   .pt-box,.pt-edge,.pt-bar i{transition:none}
-  .pt-box,.pt-agent.is-work,.pt-edge.link,.pt-edge.make,.pt-orq.is-thinking .pt-mark:after,.pt-orq.is-thinking .pt-mark>*,.pt-think i{animation:none}
+  .pt-box,.pt-agent.is-work,.pt-edge.link,.pt-edge.make,.pt-orq.is-thinking .pt-mark:after,.pt-orq.is-thinking .pt-mark>*,.pt-think i,.pt-orq.is-waiting .pt-mark:after,.pt-person.is-asked .pt-avatar:after,.pt-asked,.pt-gh.is-ask .pt-gh-ic:after{animation:none}
   .pt-edge.link,.pt-edge.make{stroke-dasharray:none}
-  .pt-light,.pt-light.is-stream{animation:none;stroke-dasharray:none;stroke-width:2;opacity:.8}
+  .pt-light,.pt-light.is-stream,.pt-light.is-ask{animation:none;stroke-dasharray:none;stroke-width:2;opacity:.8}
 }
 /* A new box under a branch grows down from where its branch ends, so the branch meets it from the first frame. */
 .pt-agent,.pt-prod{transform-origin:50% 0}
@@ -142,6 +152,8 @@
 .pt-gh{width:196px}
 .pt-gh-ic{background:color-mix(in srgb,var(--pt-ink,#111) 8%,transparent)}
 .pt-gh.is-ask{border-color:color-mix(in srgb,var(--pt-gold) 55%,var(--pt-line))}
+/* Waiting for the person's yes to publish: the same gold pulse as a person Orqestra asked. */
+.pt-gh.is-ask .pt-gh-ic:after{content:'';position:absolute;inset:-3px;border-radius:10px;border:2px solid color-mix(in srgb,var(--pt-gold) 70%,transparent);animation:pt-asked 2.4s ease-in-out infinite}
 .pt-gh.is-refused .pt-line{color:light-dark(#9b2c2c,#f2a8a8)}
 
 /* The product's picture (ProductThumb): its own page, app, image or document, above its name. */
