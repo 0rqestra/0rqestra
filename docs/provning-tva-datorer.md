@@ -58,6 +58,9 @@ appen. Sidan ska visa **PASSED**. Först därefter slås testare på.
 
 **Resultat 2026-12-26:** PASSED (alla fyra adresserna gav 404) på `gh-20261226-070755-70e1bf517aa6`.
 
+Workern måste dessutom bryta strömmade svar när en testare tas bort (steg 14). Den rättningen kom efter
+`gh-20261226-070755-70e1bf517aa6`, så driftsätt en nyare worker innan testare slås på.
+
 ## Stegen
 
 | # | Gör | Godkänt när | Resultat |
@@ -71,7 +74,7 @@ appen. Sidan ska visa **PASSED**. Först därefter slås testare på.
 | 7 | B laddar om | B ser rubriken utan GitHub och utan att någon tryckt Deploy | |
 | 8 | Båda går in i samma lobby och spelar en omgång | Samma spelläge på båda, topplistan uppdateras | |
 | 9 | B slår av nätet i 30 s och slår på det | B får tillbaka sin plats | |
-| 10 | Stäng alla appfönster i 20 minuter | Status visar ”Paused to save resources” | |
+| 10 | Stäng alla appfönster och välj **Local** (eller stäng förhandsvisningen) hos båda i 20 minuter | Status visar ”Paused to save resources” | |
 | 11 | B trycker Open App | Appen startar själv och visas. Obs: lobbyer i minnet är borta | |
 | 12 | A tar bort B som medlem och bjuder in B som Tester | B ser bara appen: inga filer, chattar, loggar, hemligheter eller knappar | |
 | 13 | B som Tester spelar en omgång; B provar `/server.mjs`, `/package.json`, `/.env` | Spelet fungerar; adresserna ger inget privat | |

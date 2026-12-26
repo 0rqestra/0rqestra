@@ -105,6 +105,8 @@ export class HostingGateway {
   private server: http.Server | null = null;
   private readonly decisions = new Map<string, { at: number; d: AccessDecision }>();
   private readonly sockets = new Map<Duplex, { host: string; who: Who; epoch: number }>();
+  // Responses the project is still sending. One may go on for hours (a list of events), so access is looked at again for these too.
+  private readonly streams = new Map<http.ServerResponse, { host: string; who: Who }>();
   private readonly limiter: RateLimiter;
   private readonly noted = new Map<string, number>();
   // The members' streams, answered by a server that listens nowhere.
@@ -143,21 +145,24 @@ export class HostingGateway {
   }
 
   async close(): Promise<void> {
-    for (const s of this.sockets.keys()) s.destroy();
+    for (const s of [...this.sockets.keys(), ...this.streams.keys()]) s.destroy();
     await new Promise<void>((r) => (this.server ? this.server.close(() => r()) : r()));
   }
 
-  // Looks again at every open live connection; closes the ones whose access has ended. Run it every few seconds.
+  // Looks again at every open live connection and every response still coming; closes those whose access has ended. Run it every few seconds.
   async sweep(): Promise<number> {
     let closed = 0;
-    for (const [socket, info] of [...this.sockets]) {
+    for (const [open, info] of [...this.sockets, ...this.streams]) {
       const route = this.o.routes().get(info.host);
       const d = route ? await this.decide(info.host, route, info.who, true) : null;
-      // An open live connection is someone using the project: it must not be paused under them.
+      // It may have ended while the database was asked.
+      if (!this.sockets.has(open as Duplex) && !this.streams.has(open as http.ServerResponse)) continue;
+      // What is still open is someone using the project: it must not be paused under them.
       if (route && d?.allow) this.o.onUse?.(route.project);
       if (!d || !d.allow) {
-        socket.destroy();
-        this.sockets.delete(socket);
+        open.destroy();
+        this.sockets.delete(open as Duplex);
+        this.streams.delete(open as http.ServerResponse);
         closed++;
         this.note(info.host, "closed", "Access ended; the live connection was closed.");
       }
@@ -339,7 +344,7 @@ export class HostingGateway {
       const ok = await this.admit(req, refuse);
       if (!ok) return;
       if (ok.route.kind === "files") return this.serveFile(req, res, ok.route.root, url.pathname);
-      if (ok.route.kind === "container") this.forward(req, res, ok.route.upstream, host, `${url.pathname}${url.search}`);
+      if (ok.route.kind === "container") this.forward(req, res, ok.route.upstream, host, `${url.pathname}${url.search}`, ok.who);
     } catch {
       if (!res.headersSent) refuse(500, "Something went wrong.");
       else res.destroy();
@@ -385,7 +390,8 @@ export class HostingGateway {
     return out;
   }
 
-  private forward(req: http.IncomingMessage, res: http.ServerResponse, target: { host: string; port: number }, host: string, pathAndQuery: string): void {
+  private forward(req: http.IncomingMessage, res: http.ServerResponse, target: { host: string; port: number }, host: string, pathAndQuery: string, who: Who): void {
+    this.streams.set(res, { host, who });
     const up = http.request({ host: target.host, port: target.port, method: req.method, path: pathAndQuery, headers: this.upstreamHeaders(req, host, target), timeout: 60_000 }, (r) => {
       const out: http.OutgoingHttpHeaders = { ...r.headers, "x-content-type-options": "nosniff" };
       const cookies = safeSetCookie(r.headers["set-cookie"]);
@@ -400,7 +406,10 @@ export class HostingGateway {
       else res.destroy();
     });
     // One who has left is not waited for: a page that streams would go on for nobody.
-    res.on("close", () => up.destroy());
+    res.on("close", () => {
+      this.streams.delete(res);
+      up.destroy();
+    });
     req.pipe(up);
   }
 

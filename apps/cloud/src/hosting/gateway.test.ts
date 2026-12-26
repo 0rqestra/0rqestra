@@ -38,6 +38,8 @@ describe("the Hosting Gateway", () => {
     hits++;
     seen = req.headers;
     seenPath = req.url ?? "";
+    // A response that goes on, like a game's list of events.
+    if (req.url === "/events") return void res.writeHead(200, { "content-type": "text/event-stream" }).write("data: 1\n\n");
     res.setHeader("set-cookie", ["sid=abc; Path=/; Domain=sites.test; HttpOnly", "orq_host=evil; Path=/", "theme=dark"]);
     res.end("hello from the project");
   });
@@ -100,6 +102,17 @@ describe("the Hosting Gateway", () => {
     });
   const cookieOf = (r: { headers: http.IncomingHttpHeaders }) => String(r.headers["set-cookie"]).split(";")[0]!;
   const enter = async (host: string, user: string) => request(host, `/__orq/enter?g=${hostingGrant(SECRET, host, user, now + 60_000)}`);
+  // A response that does not end: its first part, and when the connection it came on is closed.
+  const listen = (options: http.RequestOptions) =>
+    new Promise<{ first: string; closed: Promise<void>; stop: () => void }>((resolve, reject) => {
+      const r = http.request({ path: "/events", ...options }, (res) => {
+        const closed = new Promise<void>((done) => res.once("close", () => done()));
+        res.on("error", () => {});
+        res.once("data", (d: Buffer) => resolve({ first: d.toString(), closed, stop: () => r.destroy() }));
+      });
+      r.on("error", reject);
+      r.end();
+    });
   const connect = (host: string, cookie?: string) =>
     new Promise<{ socket?: net.Socket; status?: number }>((resolve, reject) => {
       const r = http.request({ host: "127.0.0.1", port, path: "/play?room=1", headers: { host, connection: "Upgrade", upgrade: "websocket", ...(cookie ? { cookie } : {}) } });
@@ -173,6 +186,37 @@ describe("the Hosting Gateway", () => {
     await gateway.sweep();
     expect(used).toEqual(["padel"]);
     open.socket!.destroy();
+  });
+
+  it("counts a response that is still coming as use, and cuts it when access ends", async () => {
+    access.users.add(MEMBER);
+    const open = await listen({ host: "127.0.0.1", port, headers: { host: HOST, cookie: cookieOf(await enter(HOST, MEMBER)) } });
+    expect(open.first).toBe("data: 1\n\n");
+    used.length = 0;
+    expect(await gateway.sweep()).toBe(0);
+    expect(used).toEqual(["padel"]);
+    access.users.delete(MEMBER);
+    expect(await gateway.sweep()).toBe(1);
+    await open.closed;
+    expect(events.at(-1)).toMatchObject({ type: "closed" });
+    used.length = 0;
+    expect(await gateway.sweep()).toBe(0);
+    expect(used).toEqual([]);
+  });
+
+  it("forgets a response that finished, or that the person left", async () => {
+    access.pub = true;
+    expect((await request(HOST, "/")).status).toBe(200);
+    used.length = 0;
+    await gateway.sweep();
+    expect(used).toEqual([]);
+    const open = await listen({ host: "127.0.0.1", port, headers: { host: HOST } });
+    open.stop();
+    await open.closed;
+    await new Promise((r) => setTimeout(r, 50));
+    used.length = 0;
+    await gateway.sweep();
+    expect(used).toEqual([]);
   });
 
   it("hands a tester only the published files, by no address and no spelling anything else, and nothing once removed", async () => {
@@ -422,6 +466,17 @@ describe("the Hosting Gateway", () => {
     for (let i = 0; i < 52; i++) got.push((await ask("/")).status);
     expect([got.filter((x) => x === 200).length, got.filter((x) => x === 429).length]).toEqual([50, 2]);
     expect((await member(OTHER)("/")).status).toBe(200);
+  });
+
+  it("cuts a response that is still coming to a member's or tester's app when their access ends", async () => {
+    access.users.add(MEMBER);
+    const app: Tunnel = new Tunnel({ send: (b) => setImmediate(() => worker.receive(b)), onEnd: () => undefined });
+    const worker: Tunnel = new Tunnel({ send: (b) => setImmediate(() => app.receive(b)), onStream: (s, header) => gateway.member(s, MEMBER, header), onEnd: () => undefined });
+    const open = await listen({ createConnection: () => app.open(JSON.stringify({ owner: OWNER, project: "padel-id" })), headers: { host: DOOR } });
+    expect(open.first).toBe("data: 1\n\n");
+    access.users.delete(MEMBER);
+    expect(await gateway.sweep()).toBe(1);
+    await open.closed;
   });
 
   it("slows a client that asks too much, per address and name, and writes it down once", async () => {

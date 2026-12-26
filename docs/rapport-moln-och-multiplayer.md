@@ -43,7 +43,8 @@ Driftsatt från GitHub med godkännande i `worker-dev`: `gh-20261226-070755-70e1
 | Start (Run) och driftsättning (Deploy) från Dev-appen | Godkänt: körde efter 6 s respektive 4 s |
 | Appen öppnad från en Mac över reläet (WSS) | Godkänt (07:49 UTC) |
 | Källfilsskydd för en statisk app på den körande workern | Godkänt: `/private-notes.txt`, `/server-secret.mjs`, `/.env` och `/.git/config` gav 404; filerna fanns i arbetsytan vid driftsättningen |
-| Väckning, ny driftsättning vid filändring, WebSocket inifrån en hostad app | **Inte provat** |
+| Väckning av en pausad app | Godkänt: pausad 08:51:27 UTC, 15 min efter senaste besöket; besök 08:55:36, körande igen ungefär 4 s senare (ett försök) |
+| Ny driftsättning vid filändring, WebSocket inifrån en hostad app | **Inte provat** |
 | Återställning (`rollback`, `drill`) på maskinen | **Inte provat** |
 
 Appraderna provades av Edwin i Dev-appen på macOS (skärmbilder i sessionen), med serverns rader som stöd.
@@ -54,8 +55,9 @@ Hittat vid provningen:
 - ”Its files are not on this computer” stod kvar för en medlem även när filerna hämtats. Texten är borttagen.
 - Förhandsvisningen visade datorns egen kopia även med Remote valt. Nu visar den appen på servern. Den stiger undan medan appen är öppen i eget fönster och startar inte en pausad app. Provat i riktiga Electron-fönster mot testservern (`tools/lifecycle-window`, 88 kontroller), inte på en användares dator.
 - En statisk app pausar aldrig och håller Devs enda plats tills någon trycker Stop.
+- Ett svar som fortfarande strömmade (lobbyspelets `api/events`) bröts inte när åtkomsten togs bort, räknades inte som användning mot paus och kunde hänga workerns avstängning. Gatewayen tittar nu på pågående svar på samma sätt som på WebSocket. Rättat i PR:en med test; **inte på Dev-workern än**. `main` har samma brist.
 
-Testare är avslagna.
+Testare slogs på i Dev 2026-12-26 08:56 UTC efter källfils- och väckningsprovet, och av igen 08:57 när bristen ovan upptäcktes. Ingen var tillagd. De slås på när workern med rättningen kör.
 
 ## 2. Inte byggt eller inte visat
 
