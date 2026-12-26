@@ -2843,6 +2843,8 @@ export class TeamsService {
     if (!ws || ws.status !== "ready" || ws.revoked.includes(this.session?.user.id ?? "")) return link;
     try {
       const folder = this.mirror(link.sharedProjectId).filesDir;
+      // The grant resolves the folder on disk, and a new member has none until the first sync.
+      fs.mkdirSync(folder, { recursive: true });
       this.saveLink(link.localProjectId, link.sharedProjectId, link.teamId, link.repoKey, folder);
       this.deps.grantCheckout?.(link.localProjectId, folder);
       return { ...link, path: folder };

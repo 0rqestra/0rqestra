@@ -11,7 +11,7 @@ dator, localhost, Docker eller två datorer på samma wifi räknas inte.
 | 2 | Migrationerna `20261224100000_hosting_testers`, `20261224120000_hosting_auto_deploy` och `20261225100000_project_configs` på **Dev** | Klart |
 | 3 | Dev-workern uppsatt (nedan) | Klart |
 | 4 | Testare påslagna på Dev (`private.hosting_settings.testers`) | Klart |
-| 5 | Appen från PR:ens körning `Desktop app downloads` (byggd mot Dev), installerad på båda datorerna | Edwin |
+| 5 | Appen från PR:ens senaste körning `Desktop app downloads` (byggd mot Dev; tidigast commit med rättningen för en medlems filer, 2026-12-26), installerad på båda datorerna | Edwin |
 | 6 | Två konton (A och B) och ett tredje (C) som aldrig bjuds in | Edwin |
 
 ## Sätt upp Dev-workern (en gång)

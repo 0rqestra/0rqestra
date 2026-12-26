@@ -217,6 +217,36 @@ describe("Teams, phase 1", () => {
     expect(again.service.workspaceFor("local-a")).toMatchObject({ sharedProjectId: made.sharedProjectId, kind: "managed", path: mirrorPath });
   });
 
+  // A member who adds a shared Cloud project has no folder for it yet. The real grant
+  // (AccessService.grantCheckout) resolves the folder on disk, so the folder has to exist by then.
+  it("brings a member their copy when they add a Cloud project, not at a later refresh", async () => {
+    const remote = path.join(tmp, `remote-${crypto.randomUUID()}`);
+    const seed = path.join(tmp, `seed-${crypto.randomUUID()}`);
+    fs.mkdirSync(seed, { recursive: true });
+    fs.writeFileSync(path.join(seed, "index.html"), "<h1>hi</h1>");
+    const a = computer("wa", server, () => server.now, { workspaceDir: (id) => path.join(remote, "a", id), seedFolder: () => seed, autoSync: false });
+    const granted: [string, string][] = [];
+    const b = computer("wb", server, () => server.now, { workspaceDir: (id) => path.join(remote, "b", id), grantCheckout: (id, folder) => granted.push([id, fs.realpathSync.native(folder)]) });
+    await signIn(a.service, "ann@example.test");
+    await signIn(b.service, "bob@example.test");
+    const made = await a.service.createWorkspaceProject({ localProjectId: "local-a", name: "Cloud together", kind: "managed" });
+    await a.service.sendFriendRequest("bob_user");
+    await b.service.refreshSocial();
+    await b.service.respondFriend(b.service.view().friends[0]!.requestId, true);
+    await a.service.refreshSocial();
+    await a.service.startProjectTogether({ friendUserId: server.users.get("bob@example.test")!, sharedProjectId: made.sharedProjectId });
+    await b.service.refreshSocial();
+    await b.service.respondProjectInvite(b.service.view().projectInvites[0]!.id, true);
+
+    await b.service.linkWithoutCheckout(made.sharedProjectId, "local-b");
+
+    const copy = path.join(remote, "b", made.sharedProjectId, "files");
+    expect(granted.map(([id]) => id)).toEqual(["local-b"]);
+    expect(granted[0]![1]).toBe(fs.realpathSync.native(copy));
+    await vi.waitFor(() => expect(fs.readFileSync(path.join(copy, "index.html"), "utf8")).toBe("<h1>hi</h1>"));
+    await b.service.signOut();
+  });
+
   it("leaves a link without a folder alone while the project has no ready workspace", async () => {
     const remote = path.join(tmp, `remote-${crypto.randomUUID()}`);
     const a = computer("a", server, () => server.now, { workspaceDir: (id) => path.join(remote, id), autoSync: false });

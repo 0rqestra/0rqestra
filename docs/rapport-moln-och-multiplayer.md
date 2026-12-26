@@ -51,7 +51,7 @@ Appraderna provades av Edwin i Dev-appen på macOS (skärmbilder i sessionen), m
 
 Hittat vid provningen:
 - Den automatiska första starten kördes aldrig i ett nytt projekt. Rättat, men inte sett på skärm efter rättningen.
-- En medlems filer kom cirka 2 minuter efter att det delade projektet öppnades första gången. Orsaken är inte utredd.
+- En medlems filer kom cirka 2 minuter efter att det delade projektet öppnades första gången. Orsak: appen gav åtkomst till projektmappen innan den fanns, felet svaldes och synken startade först vid nästa omläsning (var 120:e sekund). Rättat med test; kräver en ny app-build. Projekt som lagts till så före rättningen saknar mappbehörigheten för agenterna; följden är inte provad.
 - ”Its files are not on this computer” stod kvar för en medlem även när filerna hämtats. Texten är borttagen.
 - Förhandsvisningen visade datorns egen kopia även med Remote valt. Nu visar den appen på servern. Den stiger undan medan appen är öppen i eget fönster och startar inte en pausad app. Provat i riktiga Electron-fönster mot testservern (`tools/lifecycle-window`, 88 kontroller), inte på en användares dator.
 - En statisk app pausar aldrig och håller Devs enda plats tills någon trycker Stop.
@@ -83,7 +83,7 @@ Begränsningar i det byggda:
 
 | Fynd | Läge |
 |---|---|
-| Statisk app utan byggsteg serverade hela mappen, även källkod och `.env` | Rättat på grenen, provat med direkta adresser, sökvägstrick och återkallad åtkomst. **Dev-workern kör gamla koden tills den uppdateras** |
+| Statisk app utan byggsteg serverade hela mappen, även källkod och `.env` | Rättat på grenen, provat med direkta adresser, sökvägstrick och återkallad åtkomst. På Dev-workern sedan 2026-12-26 och provat där (”Dev-workern”) |
 | Ett bygge kunde länka ut ur sin mapp och få filen serverad | Rättat, provat mot riktig Docker |
 | Root-testerna i CI hade inte körts | Rättat. Helhetstestet hade ett föråldrat antagande om vem förhandsvisningen litar på; kontrollen av vem som får en länk ligger i funktionen `cloud-preview`. Philip bör bekräfta |
 | Spelarfönstren är samma inloggade person för Orqestra | Så avsett |
@@ -99,20 +99,20 @@ Aktuell status för senaste commit står i pull requesten.
 
 - En sammanslagning till `main` driftsätter automatiskt webbens **staging**, som går mot **Commercial** Supabase
   (`apps/web/deploy/orqestra-web-deploy`). Därför är PR:en inte sammanslagen; det behöver ett uttryckligt ja.
-- Arbetsflödet `Deploy cloud worker` uppdaterar Commercial-workern. Dev-workern installeras för hand av någon med root
-  på maskinen (`docs/provning-tva-datorer.md`). Dev-workern har inte uppdaterats.
+- Arbetsflödet `Deploy cloud worker` uppdaterar Commercial-workern. Dev-workern driftsätts med `Deploy Dev hosting worker`
+  efter godkännande i miljön `worker-dev` (`docs/provning-tva-datorer.md`).
 
 ## 5. Provningar
 
-Allt i en molncontainer (Linux, Node 24) eller i GitHubs CI. **Ingenting är provat på Dev, på två datorer eller med två
-riktiga konton.**
+Tabellen nedan gäller en molncontainer (Linux, Node 24) och GitHubs CI. Det som provats på Dev står under ”Dev-workern”.
+**Ingenting är provat på två datorer eller med två riktiga konton.**
 
 | Prov | Resultat |
 |---|---|
 | `npm run check` med databastesterna | 408 testfiler gröna, 9 överhoppade; 4188 tester gröna, 59 överhoppade |
 | Hosting mot riktig Docker | 13 av 13, bland annat paus, väckning och avläsning av resurser |
 | Lobbyspelet i två webbläsarprofiler, samma maskin | Fungerade (tidigare omgång) |
-| ”Add player”, Tester-panelen, CPU-raden och pausad status på skärmen | **Inte sedda** |
+| ”Add player” och Tester-panelen på skärmen | **Inte sedda** |
 
 Mätvärden: deploy av lobbyspelet och en omgång 2,3 s (1 körning), omstart efter minnesstopp 3,3 s (1), klick till
 motspelarens skärm 37–47 ms (5, samma maskin). Väckningstid, tid till ny version och synktid är **inte mätta**.
