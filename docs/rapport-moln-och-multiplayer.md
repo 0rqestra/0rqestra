@@ -55,9 +55,11 @@ Hittat vid provningen:
 - ”Its files are not on this computer” stod kvar för en medlem även när filerna hämtats. Texten är borttagen.
 - Förhandsvisningen visade datorns egen kopia även med Remote valt. Nu visar den appen på servern. Den stiger undan medan appen är öppen i eget fönster och startar inte en pausad app. Provat i riktiga Electron-fönster mot testservern (`tools/lifecycle-window`, 88 kontroller), inte på en användares dator.
 - En statisk app pausar aldrig och håller Devs enda plats tills någon trycker Stop.
-- Ett svar som fortfarande strömmade (lobbyspelets `api/events`) bröts inte när åtkomsten togs bort, räknades inte som användning mot paus och kunde hänga workerns avstängning. Gatewayen tittar nu på pågående svar på samma sätt som på WebSocket. Rättat i PR:en med test; **inte på Dev-workern än**. `main` har samma brist.
+- Ett svar som fortfarande strömmade (lobbyspelets `api/events`) bröts inte när åtkomsten togs bort, räknades inte som användning mot paus och kunde hänga workerns avstängning. Gatewayen tittar nu på pågående svar på samma sätt som på WebSocket. Rättat med test och på Dev-workern sedan 09:08 UTC (`gh-20261226-090807-6b1236ef2e2a`). `main` har samma brist.
 
-Testare slogs på i Dev 2026-12-26 08:56 UTC efter källfils- och väckningsprovet, och av igen 08:57 när bristen ovan upptäcktes. Ingen var tillagd. De slås på när workern med rättningen kör.
+Testare slogs på i Dev 2026-12-26 08:56 UTC efter källfils- och väckningsprovet, och av igen 08:57 när bristen ovan upptäcktes. Ingen var tillagd.
+
+Workern med rättningen driftsattes med godkännande ([körning](https://github.com/0rqestra/0rqestra/actions/runs/51925502344)): kontrollerna efteråt godkändes, Commercial-workern var aktiv, heartbeat kom och appen som körde före omstarten rapporterades fortfarande körande. **Testare slogs på igen 09:11 UTC.** Testarrollen och indragningen är inte provade med ett riktigt konto.
 
 ## 2. Inte byggt eller inte visat
 

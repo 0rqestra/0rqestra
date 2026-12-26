@@ -9,8 +9,8 @@ dator, localhost, Docker eller två datorer på samma wifi räknas inte.
 |---|---|---|
 | 1 | PR #473 granskad. Provningen kräver ingen sammanslagning: workern och apparna byggs av PR:ens egna CI-körningar | Edwin, Philip |
 | 2 | Migrationerna `20261224100000_hosting_testers`, `20261224120000_hosting_auto_deploy` och `20261225100000_project_configs` på **Dev** | Klart |
-| 3 | Dev-workern uppsatt (nedan) | Den med åtkomst till dropleten |
-| 4 | När den nya workern kör: `update private.hosting_settings set testers = true;` på Dev | Philip |
+| 3 | Dev-workern uppsatt (nedan) | Klart |
+| 4 | Testare påslagna på Dev (`private.hosting_settings.testers`) | Klart |
 | 5 | Appen från PR:ens körning `Desktop app downloads` (byggd mot Dev), installerad på båda datorerna | Edwin |
 | 6 | Två konton (A och B) och ett tredje (C) som aldrig bjuds in | Edwin |
 
@@ -58,8 +58,8 @@ appen. Sidan ska visa **PASSED**. Först därefter slås testare på.
 
 **Resultat 2026-12-26:** PASSED (alla fyra adresserna gav 404) på `gh-20261226-070755-70e1bf517aa6`.
 
-Workern måste dessutom bryta strömmade svar när en testare tas bort (steg 14). Den rättningen kom efter
-`gh-20261226-070755-70e1bf517aa6`, så driftsätt en nyare worker innan testare slås på.
+Workern måste dessutom bryta strömmade svar när en testare tas bort (steg 14). Det gör `gh-20261226-090807-6b1236ef2e2a`,
+som kör på Dev sedan 2026-12-26. Testare är påslagna där.
 
 ## Stegen
 
