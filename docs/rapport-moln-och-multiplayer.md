@@ -19,7 +19,7 @@ Projektdatabas är inte byggd. Philip och Edwin har godkänt Dev: tre migratione
 | Exempelspel med lobby, matchning, återanslutning och topplista | `apps/cloud/examples/lobby-game/` |
 | Bara godkända filer serveras för statiska appar | `apps/cloud/src/hosting/publish.ts` |
 | Paus efter 15 minuter utan användning; väckning vid nästa besök | `apps/cloud/src/hosting/` |
-| Ny driftsättning av sig själv när filerna ändrats och varit stilla i 20 s | migration `20261224120000`, `hosting/service.ts` |
+| Ny driftsättning av sig själv när filerna ändrats och varit stilla i 20 s | migration `20261224120000` och `20261226160000`, `hosting/service.ts` |
 | CPU, minne och disk per app, mot gränserna | `hosting/controller.ts`, `ui/HostingBar.jsx` |
 | Rättat: förhandsvisningen av en molnkörning gick aldrig att öppna | `main/cloud/cloud-runs.ts` |
 | Rättat: CI-jobbet gVisor hoppade över sina tester men blev grönt | `.github/workflows/cloud.yml` |
@@ -97,6 +97,13 @@ men ingen av appdatorerna skickade någon fil till Dev efter 11:12 (serverloggen
 sa något. Det återskapas i ett test, som också visar att ändringen går iväg när livevyn stängs av. Körningens kort
 och granskningen säger nu detta. Texten är testad automatiskt, **inte sedd i appen**. Att ändringen dessutom ännu
 inte hade tillämpats syns på kortet, som fortfarande visade **Review changes**.
+
+**Tredje försöket, 15:34: ändringen kom fram men appen körde den gamla.** Efter att livevyn stängts av och ändringen
+tillämpats kom nya `game.js` till Dev. En **Restart** 19 s senare startade om den redan byggda versionen och gjorde
+att den automatiska uppdateringen aldrig köades: varje kommando efter en ändring räknades. Rättat i
+`20261226160000_hosting_auto_deploy_restart` (bara driftsättning, rollback och stopp räknas), testat mot PostgreSQL
+och tillämpad på Dev 15:46. Version 2 byggdes därefter av sig själv från de nya filerna och kör (Devs egna
+uppgifter). Att de nya planen syns i spelet är **inte bekräftat**.
 
 Hittat: en serverapp som bara fanns i molnprojektets arbetsyta listades aldrig, så den fick varken ruta, hostingrad eller
 Deploy. Appen letade efter appar bara i sin egen mapp. För att provet skulle gå vidare lades spelets delade nod in för hand i
@@ -181,8 +188,8 @@ Grenen är större än repots riktmärke på 400 rader och bör delas vid gransk
 ## 7. Återställning
 
 - Kod: slå inte ihop, eller backa commits.
-- Databas (om tillämpad): kör `supabase/deploy/rollback-20261225100000_project_configs.sql`, `rollback-20261224120000_hosting_auto_deploy.sql`, sedan
-  `rollback-20261224100000_hosting_testers.sql`. Båda körs före rollback av äldre hostingmigrationer.
+- Databas (om tillämpad): kör `supabase/deploy/rollback-20261225100000_project_configs.sql`, `rollback-20261226160000_hosting_auto_deploy_restart.sql`,
+  `rollback-20261224120000_hosting_auto_deploy.sql`, sedan `rollback-20261224100000_hosting_testers.sql`. Båda körs före rollback av äldre hostingmigrationer.
 - Utan rollback: `testers = false` och `auto_deploy = false` i `private.hosting_settings`; `ORQ_HOSTING_IDLE_MINUTES=0`
   stänger av pausen.
 

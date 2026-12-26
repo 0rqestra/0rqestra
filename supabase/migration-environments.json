@@ -426,6 +426,12 @@
         "dev"
       ],
       "reason": "Proposal for Dev first; Commercial needs its own decision after Dev has tried it."
+    },
+    "20261226160000_hosting_auto_deploy_restart.sql": {
+      "environments": [
+        "dev"
+      ],
+      "reason": "Fix to the automatic update added for Dev; Commercial does not have that yet."
     }
   }
 }

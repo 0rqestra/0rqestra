@@ -77,9 +77,21 @@ describe.skipIf(!enabled)("a hosted app follows its files, in PostgreSQL", () =>
     await edit(4, 120);
     await command("deploy", 200);
     await command("rollback", 60);
+    await command("restart", 50);
     expect(await auto()).toBe(0);
     await edit(5, 30);
     expect(await auto()).toBe(1);
+  });
+
+  // A restart or a start runs the version already built, so neither has anything to say about newer files.
+  it("still deploys a change after the app was restarted or started again", async () => {
+    await command("deploy", 300);
+    await running(3);
+    await edit(4, 60);
+    await command("restart", 40);
+    await command("start", 35);
+    expect(await auto()).toBe(1);
+    expect(await queued()).toBe(`deploy:${B}:web`);
   });
 
   it("deploys in nobody's name who may no longer edit, and not at all when switched off", async () => {
@@ -99,5 +111,18 @@ describe.skipIf(!enabled)("a hosted app follows its files, in PostgreSQL", () =>
     await expect(auto()).rejects.toThrow(/does not exist/);
     await db.psql(fs.readFileSync(path.resolve("supabase/migrations/20261224120000_hosting_auto_deploy.sql"), "utf8"));
     expect(await auto()).toBe(0);
+    // The fix for restarts is taken back on its own, and applied again.
+    const restartAfterChange = async (seq: number) => {
+      await db.psql("delete from public.hosting_requests");
+      await command("deploy", 300);
+      await running(3);
+      await edit(seq, 60);
+      await command("restart", 40);
+      return auto();
+    };
+    await db.psql(fs.readFileSync(path.resolve("supabase/deploy/rollback-20261226160000_hosting_auto_deploy_restart.sql"), "utf8"));
+    expect(await restartAfterChange(6)).toBe(0);
+    await db.psql(fs.readFileSync(path.resolve("supabase/migrations/20261226160000_hosting_auto_deploy_restart.sql"), "utf8"));
+    expect(await restartAfterChange(7)).toBe(1);
   });
 });
