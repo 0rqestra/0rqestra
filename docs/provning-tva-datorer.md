@@ -73,7 +73,7 @@ som kör på Dev sedan 2026-12-26. Testare är påslagna där.
 | 5 | Båda trycker Open App | Samma app | |
 | 6 | A ändrar en rubrik i `public/index.html` och rör sedan ingenting. Ändrar Managern den väntar ändringen på **Review changes** → **Apply selected changes** | Ny version köas själv inom cirka en minut efter ändringen | |
 | 7 | B laddar om | B ser rubriken utan GitHub och utan att någon tryckt Deploy | |
-| 8 | Båda går in i samma lobby och spelar en omgång | Samma spelläge på båda, topplistan uppdateras | |
+| 8 | Båda går in i samma lobby och spelar en omgång | Samma spelläge på båda, topplistan uppdateras | Rapporterat fungerande 2026-12-26 (olika leverantörer enligt serverloggen) |
 | 9 | B slår av nätet i 30 s och slår på det | B får tillbaka sin plats | |
 | 10 | Stäng alla appfönster och välj **Local** (eller stäng förhandsvisningen) hos båda i 20 minuter | Status visar ”Paused to save resources” | |
 | 11 | B trycker Open App | Appen startar själv och visas. Obs: lobbyer i minnet är borta | |

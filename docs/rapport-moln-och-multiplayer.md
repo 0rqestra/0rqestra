@@ -1,13 +1,15 @@
 # Enhetlig molndrift och multiplayer: lägesrapport
 
-Datum: 2026-12-24 (Edwin). Gren: `claude/cool-rubin-opoum1`, utkast i [PR #473](https://github.com/0rqestra/0rqestra/pull/473).
+Datum: 2026-12-24, uppdaterad 2026-12-26 (Edwin). Gren: `claude/cool-rubin-opoum1`, utkast i [PR #473](https://github.com/0rqestra/0rqestra/pull/473).
 Plan och inventering: `docs/plan-moln-och-multiplayer.md`. Provning mellan två datorer: `docs/provning-tva-datorer.md`.
 
 ## Bedömning: **inte klart** (Not ready)
 
-Kravet som blockerar: flödet mellan två datorer på olika nät är **inte färdigprovat** (påbörjat 2026-12-26, se ”Tvådatorprovet”).
-Projektdatabas är inte byggd. Philip och Edwin har godkänt Dev: tre migrationer är tillämpade där och testare är påslagna sedan
-2026-12-26 09:11 UTC. Den nya Dev-workern är installerad (nedan).
+Ursprungsuppdraget är inte klart: provningen mellan två datorer på olika nät är bara **delvis** gjord (se ”Tvådatorprovet”;
+återanslutning, Testare och obehörig åtkomst återstår) och projektdatabas är inte byggd. Edwin har 2026-12-26 godkänt
+sammanslagning till `main` och en release av **Orqestra Dev**. Releasen bedöms som **användbar för Dev med
+begränsningarna nedan**. Fyra migrationer är tillämpade på Dev, testare är påslagna sedan 09:11 UTC och den nya
+Dev-workern är installerad (nedan).
 
 ## 1. Byggt på grenen
 
@@ -74,6 +76,8 @@ Supabase-raderna och loggarna; ett försök av varje.
 | Serverappen får en ruta av sig själv | **Underkänt**, se nedan |
 | Driftsättning av lobbyspelet | Godkänt: körde efter 11 s (arbetsyta version 14, 5 filer, 14 KB) |
 | Olika nät | 10:40–11:02 en egen offentlig IPv4-adress för var och en, alltså olika nät. Från 11:04 samma adress igen |
+| Lobbyspelet över olika nät (steg 8) | **Rapporterat av användaren som fungerande** 10:40–10:58, medan serverloggen visar att datorerna då hade olika internetleverantörer. Själva spelrundan syns inte i serverns loggar |
+| Jetplanen: ändring från pc:n, ny version, synlig i spelet | Användaren bekräftar 17:00 att planen syns. Datorerna var då på samma nät. Användaren uppger att spelet även fungerar på olika nät |
 | Spel byggt av Managern och två agenter, driftsatt i 0rqestra Cloud | Godkänt: körde 22 s efter Deploy (13 filer, 128 KB, `npm install` 14 s; 51 MB minne och 11 % CPU i drift) |
 | Spela det spelet från två datorer | Båda kan spela (rapporterat av användaren), **men räknas inte för provet över olika nät**: datorerna var då på samma nät |
 | Ändra spelet från den andra datorn (steg 6) | **Underkänt**: Managerns utvecklare kunde inte läsa `public/game.js` och uppgiften blockerades |
@@ -103,7 +107,7 @@ tillämpats kom nya `game.js` till Dev. En **Restart** 19 s senare startade om d
 att den automatiska uppdateringen aldrig köades: varje kommando efter en ändring räknades. Rättat i
 `20261226160000_hosting_auto_deploy_restart` (bara driftsättning, rollback och stopp räknas), testat mot PostgreSQL
 och tillämpad på Dev 15:46. Version 2 byggdes därefter av sig själv från de nya filerna och kör (Devs egna
-uppgifter). Att de nya planen syns i spelet är **inte bekräftat**.
+uppgifter). Användaren bekräftade 17:00 att de nya planen syns.
 
 Hittat: en serverapp som bara fanns i molnprojektets arbetsyta listades aldrig, så den fick varken ruta, hostingrad eller
 Deploy. Appen letade efter appar bara i sin egen mapp. För att provet skulle gå vidare lades spelets delade nod in för hand i
@@ -150,14 +154,24 @@ Begränsningar i det byggda:
 På `b523359` (med `main` inslagen) var de fyra obligatoriska jobben gröna på Windows och macOS, liksom SQL och Docker.
 gVisor-jobbets helhetstest föll ibland med `blocked`: workern dödades innan journalen sagt att underagenternas resultat
 var lästa, och testets skriptade AI hämtade dem då inte igen. Motorn gjorde rätt. Skriptet rättat, kraven oförändrade.
-Aktuell status för senaste commit står i pull requesten.
+Aktuell status för senaste commit står i pull requesten. macOS-jobben på `b3901cd` togs aldrig emot av en
+GitHub-runner (kapacitetsbrist hos GitHub), inget test föll.
 
-## 4b. Sammanslagning och driftsättning
+## 4b. Sammanslagning, driftsättning och release
 
 - En sammanslagning till `main` driftsätter automatiskt webbens **staging**, som går mot **Commercial** Supabase
-  (`apps/web/deploy/orqestra-web-deploy`). Därför är PR:en inte sammanslagen; det behöver ett uttryckligt ja.
+  (`apps/web/deploy/orqestra-web-deploy`). Sammanslagningen görs därför med `[skip ci]` i sammanslagningens commit, så
+  att inget push-arbetsflöde körs för den. Kontrollerna har då körts på PR:ens sista commit med `main` inslagen, och
+  release-bygget kör testerna igen på Windows och macOS.
+- **Nästa** push till `main` som rör annat än `docs/`, `*.md`, `supabase/`, `apps/live-server/`, `apps/cloud/` eller
+  `tools/e2e/` driftsätter webbens staging med även detta innehåll, om inte miljön `web-staging` kräver en granskare
+  (förslag till Philip, inte beslutat). Commercial saknar grenens fyra migrationer; hur de nya delarna beter sig mot
+  Commercial är **inte provat**.
+- Releasen körs bara med kanalen `stable` (Orqestra Dev). Förvalet `both` och en pushad `v*`-tagg publicerar även
+  kundappen.
 - Arbetsflödet `Deploy cloud worker` uppdaterar Commercial-workern. Dev-workern driftsätts med `Deploy Dev hosting worker`
-  efter godkännande i miljön `worker-dev` (`docs/provning-tva-datorer.md`).
+  efter godkännande i miljön `worker-dev` (`docs/provning-tva-datorer.md`). Dess kod är oförändrad sedan driftsättningen
+  09:03 UTC.
 
 ## 5. Provningar
 
@@ -178,16 +192,17 @@ motspelarens skärm 37–47 ms (5, samma maskin). Väckningstid, tid till ny ver
 
 | Vem | Vad |
 |---|---|
-| Philip | Godkänt 2026-12-24: migrationerna (tillämpade), sammanslagning och Dev-driftsättning. Kvar: bekräfta cloud-e2e-ändringen; projektdatabasen (valet ovan) |
+| Philip | Godkänt 2026-12-24: migrationerna (tillämpade), sammanslagning och Dev-driftsättning. Kvar: bekräfta cloud-e2e-ändringen; projektdatabasen (valet ovan); granskare på `web-staging` innan nästa push till `main`; inget kundsläpp från `main` innan Commercial-beteendet är provat |
 | Kevin | Granska raden om projektet i chatt och körningar |
-| Edwin | Granska; bestäm om hostingbrytaren på Dev ska stå på (den gör det, testdokumentet säger av); provningen med två datorer |
+| Edwin | Godkänt 2026-12-26: sammanslagning och release av Orqestra Dev. Kvar: svara **approve** i releaseärendet; resten av provningen med två datorer |
 
 Ingen annan öppen pull request rör hosting. PR #459 ändrar också `migration-environments.json`.
 Grenen är större än repots riktmärke på 400 rader och bör delas vid granskning.
 
 ## 7. Återställning
 
-- Kod: slå inte ihop, eller backa commits.
+- Kod: backa sammanslagningen på `main`. Appen uppdaterar aldrig nedåt, så en utgiven release ersätts med en ny, högre
+  version byggd från den backade koden.
 - Databas (om tillämpad): kör `supabase/deploy/rollback-20261225100000_project_configs.sql`, `rollback-20261226160000_hosting_auto_deploy_restart.sql`,
   `rollback-20261224120000_hosting_auto_deploy.sql`, sedan `rollback-20261224100000_hosting_testers.sql`. Båda körs före rollback av äldre hostingmigrationer.
 - Utan rollback: `testers = false` och `auto_deploy = false` i `private.hosting_settings`; `ORQ_HOSTING_IDLE_MINUTES=0`
@@ -195,4 +210,4 @@ Grenen är större än repots riktmärke på 400 rader och bör delas vid gransk
 
 ## 8. Kostnader
 
-**Noll.** Inget köpt, ingen betald AI-API, inget ändrat i DigitalOcean eller Commercial. I Supabase Dev är bara de två migrationerna tillämpade.
+**Noll.** Inget köpt, ingen betald AI-API, inget ändrat i DigitalOcean eller Commercial. I Supabase Dev är bara grenens fyra migrationer tillämpade.
