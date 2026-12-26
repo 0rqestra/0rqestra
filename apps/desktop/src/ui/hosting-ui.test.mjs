@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { HOST_LABEL, HOST_STATES, buildLogPanel, hostAddress, hostControls, hostLine, hostLogLines, hostedProduct, requestProblem, runtimeLogPanel, shareChoices, sourceNote, startsByItself } from './hosting-ui.mjs';
+import { HOST_LABEL, HOST_STATES, buildLogPanel, hostAddress, hostControls, hostLine, hostLogLines, hostedProduct, requestProblem, runtimeLogPanel, shareChoices, sourceNote, startsByItself, remoteStage } from './hosting-ui.mjs';
 
 const status = (state, extra = {}) => ({ state, version: null, url: null, owned: true, pending: null, lastError: null, versions: [], ...extra });
 const URL = 'https://padel-12345678.sites.test/';
@@ -313,5 +313,26 @@ describe('starting a cloud app without a first Deploy', () => {
       [status('failed'), live, owner],
       [null, live, owner],
     ]) expect(startsByItself(view, files, opts)).toBe(false);
+  });
+});
+
+describe('what the preview panel shows while Remote is chosen', () => {
+  const inApp = (state, extra = {}) => status(state, { inApp: true, ...extra });
+  it('is the running app, with its version so that a new one is loaded', () => {
+    expect(remoteStage(inApp('running', { version: 4 }))).toMatchObject({ live: true, version: 4 });
+    expect(remoteStage(inApp('updating', { version: 4 }))).toMatchObject({ live: true, version: 4 });
+  });
+  it('says why there is no running app instead of showing the files on this computer', () => {
+    expect(remoteStage(inApp('stopped'))).toEqual({ live: false, version: null, line: 'Stopped' });
+    expect(remoteStage(inApp('failed', { lastError: 'No files.' })).line).toContain('No files.');
+  });
+  it('does not show a paused app, so that looking at the project does not start it', () => {
+    expect(remoteStage(inApp('running', { version: 4, asleep: true }))).toEqual({ live: false, version: null, line: 'Paused to save resources · starts when someone opens it' });
+  });
+  it('keeps the local preview with Local, before a first deploy, and where an app opens in a browser', () => {
+    expect(remoteStage(inApp('running', { version: 1 }), 'local')).toBe(null);
+    expect(remoteStage(inApp('not_deployed'))).toBe(null);
+    expect(remoteStage(status('running', { version: 1 }))).toBe(null);
+    expect(remoteStage(null)).toBe(null);
   });
 });

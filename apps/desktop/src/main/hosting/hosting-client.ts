@@ -93,12 +93,29 @@ export interface Testing {
 // The database has no testers until their migration is applied to this backend; to the window that means "not here yet".
 const missing = (e: unknown): boolean => /PGRST202|PGRST205|Could not find the (function|table)|does not exist/i.test(e instanceof Error ? e.message : String(e));
 
+export interface PanelPlace { x: number; y: number; width: number; height: number }
+export interface HostedPanel {
+  show(owner: string, project: string, at: PanelPlace | null): Promise<void>;
+  move(at: PanelPlace | null): void;
+  reload(): void;
+  close(): void;
+}
+
+function panelPlace(raw: unknown): PanelPlace {
+  const v = (raw ?? {}) as Record<string, unknown>;
+  const [x, y, width, height] = [v.x, v.y, v.width, v.height].map((n) => (typeof n === "number" && n >= 0 && n <= 100_000 ? Math.round(n) : null));
+  if (x == null || y == null || width == null || height == null) throw new Error("That is no place in the window.");
+  return { x, y, width, height };
+}
+
 export interface HostingOptions {
   openExternal: (url: string) => Promise<void> | void;
   // Shows a project in a window of the app (hosted-windows.ts). With it, a hosted project has no address on the internet.
   show?: (owner: string, project: string, name: string) => Promise<void>;
   // One more window of the same project, as a separate player (multiplayer testing). Only where `show` is.
   showPlayer?: (owner: string, project: string, name: string) => Promise<void>;
+  // The same page inside the app's own window, over the preview panel. Only where `show` is.
+  panel?: HostedPanel;
   random?: (n: number) => Buffer;
 }
 
@@ -284,6 +301,35 @@ export class Hosting {
   // person may open it (the owner, a member of the project it is shared with, or anyone if it is public). Only the owner has a fallback,
   // a link that lasts five minutes, for when that function is not switched on.
   // Where projects are seen inside the app, it opens in a window here instead (`name` is what the window is called), and the hosting worker asks the same question.
+  // The preview panel shows one project at a time. Asking whose it is takes a moment: a panel closed or changed meanwhile wins.
+  private panelAsk = 0;
+  private panelAt: PanelPlace | null = null;
+
+  async showPanel(projectId: unknown, at: unknown): Promise<void> {
+    const panel = this.o.panel;
+    if (!panel) throw new Error("This version cannot show the app here.");
+    const project = this.project(projectId);
+    this.panelAt = panelPlace(at);
+    const ask = ++this.panelAsk;
+    const view = await this.view(project);
+    if (ask !== this.panelAsk) return;
+    await panel.show(view.ownerId, project, this.panelAt);
+  }
+
+  movePanel(at: unknown): void {
+    this.panelAt = at === null ? null : panelPlace(at);
+    this.o.panel?.move(this.panelAt);
+  }
+
+  reloadPanel(): void {
+    this.o.panel?.reload();
+  }
+
+  closePanel(): void {
+    this.panelAsk++;
+    this.o.panel?.close();
+  }
+
   async open(projectId: unknown, name?: unknown, another?: unknown): Promise<void> {
     const project = this.project(projectId);
     const view = await this.view(project);

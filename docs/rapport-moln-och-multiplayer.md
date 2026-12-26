@@ -51,7 +51,8 @@ Appraderna provades av Edwin i Dev-appen på macOS (skärmbilder i sessionen), m
 Hittat vid provningen:
 - Den automatiska första starten kördes aldrig i ett nytt projekt. Rättat, men inte sett på skärm efter rättningen.
 - En medlems filer kom cirka 2 minuter efter att det delade projektet öppnades första gången. Orsaken är inte utredd.
-- ”Its files are not on this computer” står kvar för en medlem även när filerna hämtats.
+- ”Its files are not on this computer” stod kvar för en medlem även när filerna hämtats. Texten är borttagen.
+- Förhandsvisningen visade datorns egen kopia även med Remote valt. Nu visar den appen på servern. Den stiger undan medan appen är öppen i eget fönster och startar inte en pausad app. Provat i riktiga Electron-fönster mot testservern (`tools/lifecycle-window`, 88 kontroller), inte på en användares dator.
 - En statisk app pausar aldrig och håller Devs enda plats tills någon trycker Stop.
 
 Testare är avslagna.

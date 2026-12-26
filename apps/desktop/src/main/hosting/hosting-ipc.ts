@@ -37,6 +37,23 @@ export function registerHostingIpc(isTrusted: (event: IpcMainInvokeEvent) => boo
     guard(event);
     return hosting.open(projectId, name, another);
   });
+  // The running app inside the app's window, over the preview panel.
+  ipcMain.handle("hosting:panel-show", (event, projectId: unknown, at: unknown) => {
+    guard(event);
+    return hosting.showPanel(projectId, at);
+  });
+  ipcMain.handle("hosting:panel-move", (event, at: unknown) => {
+    guard(event);
+    hosting.movePanel(at);
+  });
+  ipcMain.handle("hosting:panel-reload", (event) => {
+    guard(event);
+    hosting.reloadPanel();
+  });
+  ipcMain.handle("hosting:panel-close", (event) => {
+    guard(event);
+    hosting.closePanel();
+  });
   // Logs: the last lines of a build or of the running application, for the owner and the project's editors.
   ipcMain.handle("hosting:logs", (event, projectId: unknown, kind: unknown, shared: unknown) => {
     guard(event);

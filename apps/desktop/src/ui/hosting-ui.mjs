@@ -68,6 +68,16 @@ export function hostedProduct(product) {
   return { projectId: product.shared ? `${sharedProjectId}-${key}` : product.projectId, shared: product.shared ? { sharedProjectId, key } : null, root: product.folder || null };
 }
 
+// What the preview panel shows while "Remote" is chosen, for an app this window can show itself: the running app on Orqestra's servers,
+// or why there is none. A paused app is not shown: looking at a project must not start it. Null keeps the copy on this computer:
+// "Local" chosen, nothing deployed yet, or an app opened in a browser.
+export function remoteStage(view, where = 'remote') {
+  const s = state(view);
+  if (where !== 'remote' || view?.inApp !== true || s === 'not_deployed') return null;
+  const live = (s === 'running' && !view.asleep) || (s === 'updating' && view.version != null);
+  return { live, version: live ? view.version ?? null : null, line: hostLine(view) };
+}
+
 // The one line under the project's name: the state, and the reason when something went wrong.
 export function hostLine(status) {
   const s = state(status);

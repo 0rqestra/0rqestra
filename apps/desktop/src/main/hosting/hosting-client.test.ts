@@ -354,3 +354,44 @@ describe("testers", () => {
     expect(await h.testing()).toEqual([]);
   });
 });
+
+describe("the app shown in the preview panel", () => {
+  const panelSetup = () => {
+    const asked: string[] = [];
+    const panel = {
+      show: async (owner: string, project: string, at: unknown) => void asked.push(`show ${owner} ${project} ${JSON.stringify(at)}`),
+      move: (at: unknown) => void asked.push(`move ${JSON.stringify(at)}`),
+      reload: () => void asked.push("reload"),
+      close: () => void asked.push("close"),
+    };
+    let answer = () => {};
+    const slow = new Promise<void>((done) => (answer = done));
+    const select = async (table: HostingTable) => { await slow; return (running() as Partial<Record<HostingTable, unknown[]>>)[table] ?? []; };
+    const hosting = new Hosting({ rpc: async () => null, select, open: async () => null, userId: () => ME }, { openExternal: () => undefined, panel });
+    return { hosting, asked, answer };
+  };
+  const at = { x: 1.4, y: 2, width: 300, height: 200 };
+
+  it("shows the project of whoever owns it, where the panel was last said to be", async () => {
+    const s = panelSetup();
+    const shown = s.hosting.showPanel("padel", at);
+    s.hosting.movePanel({ x: 5, y: 6, width: 100, height: 90 });
+    s.answer();
+    await shown;
+    expect(s.asked).toEqual(['move {"x":5,"y":6,"width":100,"height":90}', `show ${ME} padel {"x":5,"y":6,"width":100,"height":90}`]);
+  });
+
+  it("stays closed when it was closed while its owner was looked up", async () => {
+    const s = panelSetup();
+    const shown = s.hosting.showPanel("padel", at);
+    s.hosting.closePanel();
+    s.answer();
+    await shown;
+    expect(s.asked).toEqual(["close"]);
+  });
+
+  it("refuses what is no place, and a version with no window of its own", async () => {
+    await expect(panelSetup().hosting.showPanel("padel", { x: -1, y: 0, width: 1, height: 1 })).rejects.toThrow("no place");
+    await expect(setup().hosting.showPanel("padel", at)).rejects.toThrow("cannot show");
+  });
+});

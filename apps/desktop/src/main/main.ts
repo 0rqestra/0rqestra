@@ -20,6 +20,7 @@ import { registerSyncIpc } from "./sync/sync-ipc";
 import { registerCloudIpc } from "./cloud/cloud-ipc";
 import { SharedArtifacts } from "./hosting/artifacts";
 import { HostedWindows } from "./hosting/hosted-windows";
+import type { HostedPanel } from "./hosting/hosting-client";
 import { registerHostingIpc } from "./hosting/hosting-ipc";
 import { sharedProductsFor } from "./hosting/shared-products";
 import { openLoopback } from "./teams/oauth-loopback";
@@ -231,12 +232,18 @@ if (FLAVOR.flavor !== "commercial" && teams.liveUrl) {
 }
 const showHosted = hostedWindows?.show.bind(hostedWindows);
 const showPlayer = (owner: string, project: string, name: string) => hostedWindows!.show(owner, project, name, true);
+const hostedPanel: HostedPanel = {
+  show: async (owner, project, at) => { if (mainWindow) await hostedWindows!.showPanel(mainWindow, owner, project, at); },
+  move: (at) => hostedWindows?.movePanel(at),
+  reload: () => hostedWindows?.reloadPanel(),
+  close: () => hostedWindows?.closePanel(),
+};
 registerHostingIpc(isFromMainWindow, {
   rpc: (fn, args) => teams.service.hostingRpc(fn, args),
   select: (table, query) => teams.service.hostingSelect(table, query),
   open: (owner, project) => teams.service.hostingOpen(owner, project),
   userId: () => teams.service.currentUserId(),
-}, { openExternal: (url) => shell.openExternal(url), ...(showHosted ? { show: showHosted, showPlayer } : {}) }, sharedArtifacts);
+}, { openExternal: (url) => shell.openExternal(url), ...(showHosted ? { show: showHosted, showPlayer, panel: hostedPanel } : {}) }, sharedArtifacts);
 registerSpeechIpc(isFromMainWindow, orqestraAI);
 registerOrqestraAIIpc(isFromMainWindow, orqestraAI, () => chatService.invalidate(), (url) => shell.openExternal(url));
 

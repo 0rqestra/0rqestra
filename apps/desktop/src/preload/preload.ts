@@ -63,6 +63,11 @@ contextBridge.exposeInMainWorld("orqestra", {
     testing: () => ipcRenderer.invoke("hosting:testing"),
     openTesting: (ownerId: string, projectId: string) => ipcRenderer.invoke("hosting:testing-open", String(ownerId), String(projectId)),
     open: (projectId: string, name: string, ...more: [another?: boolean]) => ipcRenderer.invoke("hosting:open", String(projectId), String(name), ...(more[0] === true ? [true] : [])),
+    // The running app inside this window, over the preview panel; `at` is where, or null while something covers it.
+    panelShow: (projectId: string, at: unknown) => ipcRenderer.invoke("hosting:panel-show", String(projectId), at),
+    panelMove: (at: unknown) => ipcRenderer.invoke("hosting:panel-move", at),
+    panelReload: () => ipcRenderer.invoke("hosting:panel-reload"),
+    panelClose: () => ipcRenderer.invoke("hosting:panel-close"),
     // The last lines of a build, or of the running application (kind: "build" | "runtime").
     logs: (projectId: string, kind: string, shared?: { sharedProjectId: string; key: string } | null) => ipcRenderer.invoke("hosting:logs", String(projectId), String(kind), shared ?? null),
     // A project's secrets: the names only. A value is sent once and never comes back.

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { HOST_ACCESS_LABEL, HOST_BUSY, buildLogPanel, hostAddress, hostControls, hostLine, requestProblem, runtimeLogPanel, shareChoices, sourceNote, usageLine, startsByItself } from './hosting-ui.mjs';
+import { HOST_ACCESS_LABEL, HOST_BUSY, buildLogPanel, hostAddress, hostControls, hostLine, requestProblem, runtimeLogPanel, shareChoices, sourceNote, usageLine, startsByItself, remoteStage } from './hosting-ui.mjs';
 import { askConfirm } from './Confirm.jsx';
 import { friendGroups } from './teams-ui.mjs';
 
@@ -15,7 +15,7 @@ const where_key = (projectId) => `orqestra.hosting.where.${projectId}`;
 // `root`: the folder the product lies in, when it is not the whole project (hosting-ui.mjs, hostedProduct).
 // `onOpenFiles`: opens the shared project's own file view (the same one as the project's header), for a shared app; the row never shows a folder of its own.
 // `name`: what the project is called, for the title of its window.
-export function HostingBar({ projectId, name = '', Icon, notify, shared = null, root = null, canEdit = true, onOpenFiles = null, startsItself = false }) {
+export function HostingBar({ projectId, name = '', Icon, notify, shared = null, root = null, canEdit = true, onOpenFiles = null, startsItself = false, onRemote = null }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.hosting : null;
   const [ok, setOk] = useState(false);
   const [view, setView] = useState(null);
@@ -116,6 +116,11 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
       .then(() => { say('Starting it in 0rqestra Cloud.'); return load(); })
       .catch((e) => setError(message(e)));
   }, [api, ok, view, files, startsItself, canEdit, shared?.sharedProjectId, shared?.key]);
+
+  // The panel below shows what "Remote" means: the app on the server, not the copy on this computer.
+  const remote = api && ok && projectId ? remoteStage(view, where) : null;
+  useEffect(() => { onRemote?.(remote); }, [Boolean(remote), remote?.live, remote?.version, remote?.line]);
+  useEffect(() => () => onRemote?.(null), []);
 
   if (!api || !projectId || !ok) return null;
 
