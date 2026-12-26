@@ -91,6 +91,10 @@ jobs:
     environment: worker-dev
     env:
       HAS_KEY: ${{ secrets.DEV_WORKER_DEPLOY_KEY != '' && secrets.DEV_WORKER_KNOWN_HOSTS != '' }}
+      # Only yes or no, never a value: which of the two is missing, and whether one was saved as a variable instead.
+      SEES_KEY: ${{ secrets.DEV_WORKER_DEPLOY_KEY != '' }}
+      SEES_HOSTS: ${{ secrets.DEV_WORKER_KNOWN_HOSTS != '' }}
+      AS_VARIABLE: ${{ vars.DEV_WORKER_DEPLOY_KEY != '' || vars.DEV_WORKER_KNOWN_HOSTS != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -103,7 +107,8 @@ jobs:
       - name: Dev deploy key not set up yet
         if: env.HAS_KEY != 'true'
         run: |
-          echo "::error::The environment worker-dev has no DEV_WORKER_DEPLOY_KEY / DEV_WORKER_KNOWN_HOSTS yet; nothing was sent."
+          echo "::error::Nothing was sent. Seen as secrets of worker-dev: DEV_WORKER_DEPLOY_KEY=$SEES_KEY DEV_WORKER_KNOWN_HOSTS=$SEES_HOSTS."
+          if [ "$AS_VARIABLE" = true ]; then echo "::error::One is saved as a VARIABLE, which is not protected. Delete it, make a new key and save both as secrets."; fi
           exit 1
       - name: ${{ needs.build.outputs.action }}
         if: env.HAS_KEY == 'true'
