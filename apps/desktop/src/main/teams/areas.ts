@@ -12,6 +12,7 @@
 
 import { scrubLocalPaths } from "./briefs";
 import { normalizeRepoPath, pathsOverlap, type Rpc } from "./reservations";
+import { missingOnServer } from "./supabase-api";
 import type { SharedTaskView } from "./shared-tasks";
 import type { RegistryView, ReservationView } from "./teams-service";
 
@@ -205,8 +206,11 @@ const ERRORS: Record<string, string> = {
   invalid_folders: "Folders must be paths inside the project, without wildcards.",
   text_too_long: "That text is too long.",
 };
+// Migrations 20261220180824_project_areas.sql and 20261220180921_area_shares.sql.
+const AREAS_MISSING = "Orqestra's server cannot store areas yet, so nothing was changed.";
 export const areaErrorText = (error: unknown): string => {
   const m = error instanceof Error ? error.message : String(error);
+  if (missingOnServer(error)) return AREAS_MISSING;
   return error instanceof AreaInputError ? m : (Object.entries(ERRORS).find(([k]) => m.includes(k))?.[1] ?? `The change could not be saved (${m.slice(0, 120)}).`);
 };
 

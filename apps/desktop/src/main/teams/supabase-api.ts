@@ -49,6 +49,15 @@ function parseJson(text: string): unknown {
 // No answer at all: offline, or the request timed out. Said to everyone who signs in, in both apps.
 export const UNREACHABLE = "Could not reach Orqestra. Check your internet connection and try again.";
 
+// The server says a function, table or column is not there: it has not had the database update (migration) a feature needs.
+// Said the same way in both apps. Which update is missing is for whoever runs the server, never for the person in the
+// app, so each feature's own text names its migration in a comment, not on screen.
+export const NOT_ON_SERVER = "Orqestra's server cannot do this yet.";
+export function missingOnServer(error: unknown): boolean {
+  // PostgREST's codes for a function, table and column it does not know, then Postgres' own for the same.
+  return error instanceof SupabaseError && ["PGRST202", "PGRST205", "PGRST204", "42883", "42P01", "42703"].includes(error.code);
+}
+
 function errorFrom(status: number, body: unknown): SupabaseError {
   const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const str = (v: unknown) => (typeof v === "string" ? v : "");
