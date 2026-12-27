@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dayText, planLine, planState, usageRows, yearlySaving } from './plan-page.mjs';
+import { dayText, planButton, planLine, planState, usageRows, yearlySaving } from './plan-page.mjs';
 
 describe('dayText', () => {
   it('writes a day in words, and a date without a time is that day everywhere', () => {
@@ -14,13 +14,31 @@ describe('dayText', () => {
 
 describe('planState', () => {
   it('names the subscription in a word or two, and gives Free none', () => {
-    expect(planState({ subscription: { plan: 'max', status: 'active' } })).toEqual({ text: 'Active', tone: 'is-ready' });
+    expect(planState({ subscription: { plan: 'max', status: 'active' } })).toBeNull();
     expect(planState({ subscription: { plan: 'max', status: 'trialing' } })).toEqual({ text: 'Trial', tone: 'is-ready' });
     expect(planState({ subscription: { plan: 'max', status: 'active', cancelAtPeriodEnd: true } })).toEqual({ text: 'Ending', tone: 'is-off' });
     expect(planState({ subscription: { plan: 'max', status: 'past_due' } })).toEqual({ text: 'Payment due', tone: 'is-warn' });
     expect(planState({ subscription: { plan: 'max', status: 'canceled' } })).toBeNull();
     expect(planState({ plan: 'free', subscription: null })).toBeNull();
     expect(planState(null)).toBeNull();
+  });
+});
+
+describe('planButton', () => {
+  const plans = [
+    { id: 'free', name: 'Free', monthlyMicros: 1_000_000, priceMonthCents: 0, currency: 'usd', checkout: false },
+    { id: 'pro', name: 'Pro', monthlyMicros: 20_000_000, priceMonthCents: 2000, currency: 'usd', checkout: true },
+  ];
+  it('offers Upgrade as the main button on Free, Change plan with a subscription, and only the plans when nothing can be bought', () => {
+    expect(planButton({ plan: 'free', plans, balanceMicros: 500_000 })).toEqual({ label: 'Upgrade', primary: true });
+    expect(planButton({ plan: 'free', plans, balanceMicros: 500_000 }, { canPay: false })).toEqual({ label: 'See plans', primary: false });
+    expect(planButton({ plan: 'free', plans: [{ ...plans[1], checkout: false }], balanceMicros: 0 })).toEqual({ label: 'See plans', primary: false });
+    const sub = { plan: 'pro', status: 'active' };
+    const big = [...plans, { id: 'max', name: 'Max', monthlyMicros: 100_000_000, priceMonthCents: 10000, currency: 'usd', checkout: true }];
+    expect(planButton({ plan: 'pro', plans: big, subscription: sub, balanceMicros: 3_000_000 })).toEqual({ label: 'Change plan', primary: false });
+    // Credits used up with a bigger plan to move to: Change plan becomes the main button.
+    expect(planButton({ plan: 'pro', plans: big, subscription: sub, balanceMicros: 0 })).toEqual({ label: 'Change plan', primary: true });
+    expect(planButton(null)).toBeNull();
   });
 });
 

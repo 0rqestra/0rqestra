@@ -159,8 +159,8 @@ describe('plans and subscription (Stripe test mode)', () => {
   it('offers Upgrade without a subscription, and the portal with one', () => {
     const free = planOffers({ plan: 'free', plans, subscription: null });
     expect(free.map((p) => [p.id, p.action, p.label, p.price, p.primary])).toEqual([['free', null, 'Current plan', '$0', false], ['pro', 'checkout', 'Upgrade to Pro', '$20', true], ['max', null, 'Not available yet', '$100', false]]);
-    expect(free[1]).toMatchObject({ credits: '$20 in AI credits every month', per: 'per month', saving: null });
-    expect(planOffers({ plan: 'free', plans: [{ ...plans[1], monthlyMicros: 1_500_000 }] })[0].credits).toBe('$1.50 in AI credits every month');
+    expect(free[1]).toMatchObject({ credits: '$20 AI credits a month', per: 'per month', saving: null });
+    expect(planOffers({ plan: 'free', plans: [{ ...plans[1], monthlyMicros: 1_500_000 }] })[0].credits).toBe('$1.50 AI credits a month');
     // A year: its price, and what it saves against twelve months. Without a yearly price there is nothing to save.
     const yearly = planOffers({ plan: 'free', plans }, 'year');
     expect(yearly[1]).toMatchObject({ price: '$200', per: 'per year', saving: 'Save $40 a year' });

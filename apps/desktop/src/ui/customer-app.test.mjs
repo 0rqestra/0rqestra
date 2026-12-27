@@ -186,8 +186,21 @@ describe('the customer app\u2019s words', () => {
     expect(page).toContain('const pageName = accountsPageName(commercial);');
     expect(page).toContain('<div><h1>{pageName}</h1></div>');
     expect(page).toContain('{!commercial && meteredCard}');
-    expect(page).toContain('<summary>Advanced · Bring your own API keys</summary>{meteredCard}');
-    expect(page).toContain('not from your Orqestra credits.');
+    expect(page).toContain('<summary>Advanced<small>Spending limit and your own API keys</small></summary>');
+    expect(page).toContain('<section className="plan-keys" aria-label="Your own API keys">{meteredCard}');
+    expect(page).toContain('Your Orqestra credits are not used.');
+  });
+
+  it('keeps the plan page short: the plans behind one button, where the credits went behind Details, the limit under Advanced', () => {
+    const page = read('AddAI.jsx');
+    expect(page).toContain('aria-expanded={plansOpen} onClick={() => setPlansOpen((o) => !o)}');
+    expect(page).toContain('{plansOpen && <PlanChooser ');
+    expect(page).toContain("{details ? 'Hide details' : 'Details'}");
+    expect(page).toContain('{details && usage?.rows.length > 0 && <ul className="plan-usage-list"');
+    expect(page).toContain('<BudgetForm label="Monthly spending limit"');
+    // Check again only where something could not be read; the customer app's heading has Back alone.
+    expect(page).toContain("{!commercial && accountsApi && <button className=\"button\" disabled={loading} onClick={check}>");
+    expect(page).not.toContain('Where your credits went</h2>');
   });
 
   it('heads a chat with its own name, not with "Chats", the name of the list it is in', () => {
