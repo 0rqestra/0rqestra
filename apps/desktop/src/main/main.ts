@@ -64,6 +64,7 @@ const ensureDir = (dir: string): string => {
 };
 import { registerSandboxIpc, setLivePreviewDir } from "./sandbox/sandbox-ipc";
 import { registerAccessIpc } from "./access/access-ipc";
+import { managerLibrary } from "./workspace/manager-library";
 import { registerFolderIpc } from "./folders/folders-ipc";
 import { accessService } from "./access/registry";
 import { readFlavor } from "./flavor";
@@ -292,6 +293,9 @@ setSeedFolder((id) => workspaces.resolver.resolve(id, "direct").dir);
 // allows changes, else the project's own folder in the app (the team's workspace), so a project without a
 // folder on this computer (a school report) can still use it (workspace/resolver.ts).
 setWorkFolder((id) => ensureDir(workspaces.dir(id, "direct")));
+// The Workspace Library for a project's chat: the same folder, when the chat may read it (Computer access).
+chatService.libraryFor = (id, agentKey) => managerLibrary(access, id, workspaces.dir(id, "direct"), agentKey);
+chatService.libraryRead = (id, agent, dir, paths) => access.libraryRead(id, agent, dir, paths);
 registerCanvasIpc(isFromMainWindow, () => mainWindow, (id) => workspaces.dir(id, "direct"));
 // Documents look for their images in the project's own folder (when it has one) and its folder in the app.
 registerDocsIpc(isFromMainWindow, () => mainWindow, (id) => {

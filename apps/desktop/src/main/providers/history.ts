@@ -385,7 +385,8 @@ const STRICT_PLAN = [
   "The user reads the plan and starts it; nothing runs before that.",
 ].join("\n");
 
-export interface ManagerExtra { agent?: string; coordination?: Coordination; detail?: string; visual?: VisualKind[]; projectProtocol?: string; webContext?: string }
+// library: the Workspace Library's file names (manager-library.ts); libraryFiles: what was read from it, asked for once.
+export interface ManagerExtra { agent?: string; coordination?: Coordination; detail?: string; visual?: VisualKind[]; projectProtocol?: string; webContext?: string; library?: string; libraryFiles?: string }
 export interface PromptPart { name: "system" | "agents" | "skills" | "memory" | "history" | "status" | "results" | "user"; text: string }
 
 // The strict Manager's prompt as named parts (also used to measure each part, phase 4).
@@ -401,7 +402,7 @@ function managerPrompt(history: ChatTurn[], text: string, team: TeamMember[], te
   const plan = !inlineVisualRequest(text) && (mode === "plan" || wantsTeamWork(text, history) || isSpecialistWork(text));
   const planner = hasWorkingPlanner(team);
   const visual = extra.visual?.length ? visualFormat(extra.visual) : "";
-  const blocks: Block[] = [{ text: STRICT_CORE, stable: true }, ...(visual ? [{ text: visual, stable: false }] : []), ...(extra.webContext ? [{ text: extra.webContext, stable: false }] : []), { text: STRICT_QUESTIONS, stable: true }, { text: plan ? (planner ? HANDOFF : STRICT_PLAN) : STRICT_LIGHT, stable: true }, ...(!plan && status && !extra.detail ? [{ text: STRICT_DETAIL, stable: true }] : [])];
+  const blocks: Block[] = [{ text: STRICT_CORE, stable: true }, ...(visual ? [{ text: visual, stable: false }] : []), ...(extra.webContext ? [{ text: extra.webContext, stable: false }] : []), { text: STRICT_QUESTIONS, stable: true }, { text: plan ? (planner ? HANDOFF : STRICT_PLAN) : STRICT_LIGHT, stable: true }, ...(!plan && status && !extra.detail ? [{ text: STRICT_DETAIL, stable: true }] : []), ...(extra.library && !extra.libraryFiles ? [{ text: extra.library, stable: true }] : [])];
   const system = blocks.map((b) => b.text).join("\n\n");
   const extras = plan ? planningTeamExtras(team) : null;
   const ownSkills = manager && (manager.skills.length || manager.instructions || manager.invoked?.length || manager.name) ? managerSkillsSection({ ...manager, invoked: [], skills: manager.skills.slice(0, 6).map((skill) => ({ ...skill, description: "" })) }, true) : null;
@@ -418,6 +419,7 @@ function managerPrompt(history: ChatTurn[], text: string, team: TeamMember[], te
     ...(conversation ? [{ name: "history" as const, text: conversation }] : []),
     ...(status || teamNow ? [{ name: "status" as const, text: [status, teamNow].filter(Boolean).join("\n\n") }] : []),
     ...(extra.detail ? [{ name: "results" as const, text: extra.detail }] : []),
+    ...(extra.libraryFiles ? [{ name: "results" as const, text: extra.libraryFiles }] : []),
     { name: "user", text: `User: ${text.trim()}` },
   ];
   return { parts, fixed: blocks.filter((b) => b.stable).map((b) => b.text).join("\n\n"), varying: blocks.filter((b) => !b.stable).map((b) => b.text).join("\n\n") };
@@ -473,8 +475,10 @@ function promptBlocks(history: ChatTurn[], text: string, team: TeamMember[] | un
   if (team) parts.push(varies(managerSkillsSection(manager)));
   if (teamNow) parts.push(varies(teamNow));
   if (extra.webContext) parts.push(varies(extra.webContext));
+  if (extra.library && !extra.libraryFiles) parts.push(fixed(extra.library));
   parts.push(varies(memorySection(memory)));
   if (kept.length) parts.push(varies(`Conversation so far:\n${kept.join("\n\n")}`));
+  if (extra.libraryFiles) parts.push(varies(extra.libraryFiles));
   parts.push(varies(`User: ${text.trim()}`));
   return parts;
 }

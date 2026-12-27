@@ -11,7 +11,8 @@ import { ChatService } from "./chat-service";
 import { AttachmentStore, LIMITS } from "./attachments";
 import { ChatLibrary, MAX_FILE_BYTES } from "./chat-library";
 import { fileUrls, windowsFileNames } from "./clipboard-files";
-import { inside, listFiles, projectWorkspace } from "./team/workspace";
+import { inside, projectWorkspace } from "./team/workspace";
+import { projectMenuFile, projectMenuFiles } from "./workspace/library-files";
 import { ClaudeCodeAdapter } from "./providers/claude-code";
 import { CodexAdapter } from "./providers/codex";
 import { GeminiAdapter } from "./providers/gemini";
@@ -197,18 +198,27 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
       return null;
     }
   });
-  // The + menu: the project's files, and one of them attached like a file the user picked. Only files inside
-  // the project's folder, never through a link (workspace.ts inside()).
+  // The + menu: the project's files (the Library's, then the team's), and one of them attached like a file the user
+  // picked. Only files inside those folders, never through a link. The Library is the folder Work directly uses
+  // (workspace/resolver.ts).
+  const projectFolders = (projectId: string): [string | null, string] => {
+    const own = projectWorkspace(app.getPath("userData"), projectId);
+    try {
+      return [workFolder(projectId), own];
+    } catch {
+      return [null, own];
+    }
+  };
   ipcMain.handle("chat:project-files", (event, projectId: unknown) => {
     guard(event);
     if (typeof projectId !== "string") throw new Error("Invalid project id.");
-    return listFiles(projectWorkspace(app.getPath("userData"), projectId), 200);
+    return projectMenuFiles(...projectFolders(projectId), 200);
   });
   ipcMain.handle("chat:attach-project-file", (event, payload: unknown) => {
     guard(event);
     const v = (payload ?? {}) as Record<string, unknown>;
     if (typeof v.projectId !== "string" || typeof v.path !== "string") throw new Error("Invalid file.");
-    const file = inside(projectWorkspace(app.getPath("userData"), v.projectId), v.path);
+    const file = projectMenuFile(...projectFolders(v.projectId), v.path);
     const stat = fs.lstatSync(file);
     if (!stat.isFile() || stat.size > LIMITS.pdf) throw new Error("This file cannot be attached.");
     return store.add({ name: v.path.split("/").pop(), data: new Uint8Array(fs.readFileSync(file)) });

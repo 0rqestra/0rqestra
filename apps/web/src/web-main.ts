@@ -28,6 +28,7 @@ import { Workspaces, useWorkspaces } from "../../desktop/src/main/workspace";
 import { registerWorkspaceIpc } from "../../desktop/src/main/workspace/workspace-ipc";
 import { repoOf } from "../../desktop/src/main/folders/local-folders";
 import { registerAccessIpc } from "../../desktop/src/main/access/access-ipc";
+import { managerLibrary } from "../../desktop/src/main/workspace/manager-library";
 import { registerFolderIpc } from "../../desktop/src/main/folders/folders-ipc";
 import { accessService } from "../../desktop/src/main/access/registry";
 import { readFlavor } from "../../desktop/src/main/flavor";
@@ -134,6 +135,8 @@ setCheckoutGrant((id, folder) => {
 });
 setSeedFolder((id) => workspaces.resolver.resolve(id, "direct").dir);
 setWorkFolder((id) => ensureDir(workspaces.dir(id, "direct")));
+chatService.libraryFor = (id, agentKey) => managerLibrary(access, id, workspaces.dir(id, "direct"), agentKey);
+chatService.libraryRead = (id, agent, dir, paths) => access.libraryRead(id, agent, dir, paths);
 registerCanvasIpc(fromPage, getWindow, (id) => workspaces.dir(id, "direct"));
 registerDocsIpc(fromPage, getWindow, (id) => {
   const r = workspaces.resolver.resolve(id, "direct");

@@ -1108,3 +1108,100 @@ describe("replies that are easy to scan", () => {
     expect(prompt).toContain("write a ```stats block, one line each: Label | Value | Change | good or bad");
   });
 });
+
+describe("the Workspace Library in a project chat", () => {
+  class Answering extends FakeAdapter {
+    constructor(private readonly answers: string[], readonly takesImages = true) { super("claude"); }
+    override chat(request: ChatRequest) {
+      const handle = super.chat(request);
+      const queue = this.queues.at(-1)!;
+      const text = this.answers[Math.min(this.requests.length, this.answers.length) - 1]!;
+      queue.push({ type: "delta", text });
+      queue.push({ type: "completed", text, usage: { inputTokens: 10, outputTokens: 2 }, limits: [] });
+      queue.end();
+      return handle;
+    }
+  }
+  const reply = (service: ChatService, payload: Record<string, unknown>) => new Promise<ChatEvent[]>((resolve) => {
+    const events: ChatEvent[] = [];
+    // A tick after the last event: the reply is then finished too.
+    service.start(payload, (_id, e) => { events.push(e); if (e.type === "completed" || e.type === "failed") void tick().then(() => resolve(events)); });
+  });
+  const deltas = (events: ChatEvent[]) => events.flatMap((e) => (e.type === "delta" ? [e.text] : []));
+
+  async function library(run: (folder: string) => Promise<void>) {
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const folder = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "orq-chat-library-")));
+    fs.mkdirSync(path.join(folder, "docs"));
+    fs.writeFileSync(path.join(folder, "docs", "api.md"), "GET /orders\n");
+    fs.writeFileSync(path.join(folder, "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]));
+    try {
+      await run(folder);
+    } finally {
+      fs.rmSync(folder, { recursive: true, force: true });
+    }
+  }
+
+  it("lists the files, reads those the Manager asks for, and answers with them", () => library(async (folder) => {
+    const claude = new Answering(["<orqestra-library>docs/api.md, logo.png</orqestra-library>", "It returns the orders."]);
+    const service = new ChatService({ claude, codex: claude } as never, () => "/tmp");
+    service.libraryFor = () => folder;
+    const read: unknown[] = [];
+    service.libraryRead = (...args) => { read.push(args); };
+    const events = await reply(service, { ...valid, text: "What does our API return?", team: [] });
+    expect(read).toEqual([["p1", "Manager", folder, ["docs/api.md", "logo.png"]]]);
+    expect(claude.requests[0]!.library).toContain("docs/api.md");
+    expect(claude.requests[1]!.libraryFiles).toContain("GET /orders");
+    expect(claude.requests[1]!.library).toBeUndefined();
+    expect(claude.requests[1]!.attachments?.map((a) => a.name)).toEqual(["logo.png"]);
+    // The request for files is never shown, and both calls count.
+    expect(deltas(events)).toEqual(["It returns the orders."]);
+    expect(events.at(-1)).toMatchObject({ type: "completed", text: "It returns the orders.", usage: { inputTokens: 20, outputTokens: 4 } });
+    expect(claude.requests).toHaveLength(2);
+  }));
+
+  it("asks only once, and gives pictures only to a tool that can look at them", () => library(async (folder) => {
+    const claude = new Answering(["<orqestra-library>logo.png</orqestra-library>", "<orqestra-library>docs/api.md</orqestra-library>"], false);
+    const service = new ChatService({ claude, codex: claude } as never, () => "/tmp");
+    service.libraryFor = () => folder;
+    await reply(service, { ...valid, text: "Describe the logo", team: [] });
+    expect(claude.requests).toHaveLength(2);
+    expect(claude.requests[1]!.libraryFiles).toContain("A picture (image/png");
+    expect(claude.requests[1]!.attachments).toBeUndefined();
+  }));
+
+  const builder = [{ name: "Bob", role: "Builder", ready: true }];
+
+  it("keeps the files when the reply then asks for a plan, or had first asked for task details", () => library(async (folder) => {
+    const claude = new Answering(["<orqestra-library>docs/api.md</orqestra-library>", "<orqestra-plan-needed/>", "Plan."]);
+    const service = new ChatService({ claude, codex: claude } as never, () => "/tmp");
+    service.libraryFor = () => folder;
+    expect(deltas(await reply(service, { ...valid, text: "Implement our API", team: builder }))).toEqual(["Plan."]);
+    expect(claude.requests[2]).toMatchObject({ planMode: true, libraryFiles: expect.stringContaining("GET /orders") });
+
+    const next = new Answering(["<orqestra-detail>t1</orqestra-detail>", "<orqestra-library>docs/api.md</orqestra-library>", "Done."]);
+    const second = new ChatService({ claude: next, codex: next } as never, () => "/tmp");
+    second.libraryFor = () => folder;
+    const coordination = { runs: [{ status: "done", tasks: [{ id: "t1", title: "Build the API", role: "Builder", status: "done", summary: "Built" }] }] };
+    const events = await reply(second, { ...valid, requestId: "req-00004", text: "How did it go?", team: builder, coordination });
+    expect(next.requests[2]).toMatchObject({ detail: expect.stringContaining("Build the API"), libraryFiles: expect.stringContaining("GET /orders") });
+    expect(deltas(events)).toEqual(["Done."]);
+  }));
+
+  it("serves a saved agent's chat with that agent's access, and gives Ask anything nothing", () => library(async (folder) => {
+    const claude = new Answering(["Done."]);
+    const service = new ChatService({ claude, codex: claude } as never, () => "/tmp");
+    const asked: [string, string | undefined][] = [];
+    service.libraryFor = (projectId, agentKey) => { asked.push([projectId, agentKey]); return folder; };
+    await reply(service, { ...valid, text: "Check the API notes", agent: { key: "designer" } });
+    expect(asked).toEqual([["p1", "designer"]]);
+    expect(claude.requests[0]!.library).toContain("docs/api.md");
+    await reply(service, { ...valid, requestId: "req-00002", text: "What is 2+2?" });
+    await reply(service, { ...valid, requestId: "req-00003", projectId: "general", text: "Say hi", agent: { key: "designer" } });
+    expect(claude.requests[1]!.library).toBeUndefined();
+    expect(claude.requests[2]!.library).toBeUndefined();
+    expect(asked).toHaveLength(1);
+  }));
+});
