@@ -35,7 +35,9 @@ import { gitSettingsProblemSync, SAFE_GIT_ARGS, safeGitEnv } from "./git-safety"
 // Everything that arrives from the window is validated here before any tool is started.
 
 export const MAX_HISTORY_ITEMS = 200;
-export const MAX_RUNNING = 3;
+// Replies at once: one per chat, a limit per project that the person chooses, and a total for the computer.
+export const MAX_RUNNING = 8;
+export const DEFAULT_ACTIVE_CHATS = 3;
 // How many other models Auto may try after empty answers in one reply (each empty answer was charged).
 export const MAX_EMPTY_RETRIES = 2;
 const REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/;
@@ -46,6 +48,10 @@ const SHARED_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 export interface SendPayload {
   requestId: string;
   projectId: string;
+  // The chat the message is in: each chat may have its own reply under way. Absent: the project's one chat.
+  chatId?: string;
+  // The most chats of this project that may be answering at once (the project's setting, 1–MAX_RUNNING).
+  maxActiveChats?: number;
   // "auto": the app picks the tool per message (pickTool).
   provider: ToolId | "auto";
   model: string | null;
@@ -87,6 +93,9 @@ export function parseSend(value: unknown): SendPayload {
   const v = value as Record<string, unknown>;
   if (typeof v.requestId !== "string" || !REQUEST_ID.test(v.requestId)) throw new Error("Invalid request id.");
   if (typeof v.projectId !== "string" || !PROJECT_ID.test(v.projectId)) throw new Error("Invalid project id.");
+  if (v.chatId !== undefined && (typeof v.chatId !== "string" || !PROJECT_ID.test(v.chatId))) throw new Error("Invalid chat id.");
+  const limit = v.maxActiveChats;
+  if (limit !== undefined && !(Number.isInteger(limit) && (limit as number) >= 1 && (limit as number) <= MAX_RUNNING)) throw new Error("Invalid chat limit.");
   if (!isToolId(v.provider) && v.provider !== AUTO) throw new Error("Unknown provider.");
   const model = v.model === null || v.model === undefined || v.model === "" ? null : v.model;
   // Connections' model ids may have a slash (hosted models); they never reach a command line.
@@ -117,7 +126,7 @@ export function parseSend(value: unknown): SendPayload {
   const modelsOff = parseModelsOff(v.modelsOff);
   // A model turned off in this project is never used, also when the window still sends it: that AI's Auto answers.
   const usable = isModelOff(modelsOff, v.provider as string, model as string | null) ? AUTO : model;
-  return { requestId: v.requestId, projectId: v.projectId, provider: v.provider as ToolId | "auto", model: usable as string | null, effort: usable === model ? effort : null, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(manager ? { manager } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}), ...(typeof v.sharedProjectId === "string" && SHARED_ID.test(v.sharedProjectId) ? { sharedProjectId: v.sharedProjectId } : {}), ...(team && parseCoordination(v.coordination) ? { coordination: parseCoordination(v.coordination)! } : {}), ...(team && readLead(v.lead) ? { lead: readLead(v.lead)! } : {}), ...(typeof v.family === "string" && /^[a-z0-9-]{1,30}$/.test(v.family) ? { family: v.family } : {}), ...(agent ? { agent } : {}), ...(Object.keys(modelsOff).length ? { modelsOff } : {}) };
+  return { requestId: v.requestId, projectId: v.projectId, ...(typeof v.chatId === "string" ? { chatId: v.chatId } : {}), ...(limit !== undefined ? { maxActiveChats: limit as number } : {}), provider: v.provider as ToolId | "auto", model: usable as string | null, effort: usable === model ? effort : null, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(manager ? { manager } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}), ...(typeof v.sharedProjectId === "string" && SHARED_ID.test(v.sharedProjectId) ? { sharedProjectId: v.sharedProjectId } : {}), ...(team && parseCoordination(v.coordination) ? { coordination: parseCoordination(v.coordination)! } : {}), ...(team && readLead(v.lead) ? { lead: readLead(v.lead)! } : {}), ...(typeof v.family === "string" && /^[a-z0-9-]{1,30}$/.test(v.family) ? { family: v.family } : {}), ...(agent ? { agent } : {}), ...(Object.keys(modelsOff).length ? { modelsOff } : {}) };
 }
 
 // The prompt part for a saved agent answering in the chat: read from the profile store now (an edited agent counts from
@@ -173,6 +182,9 @@ export function managerSkills(raw: Record<string, unknown>, text: string, loadIn
 }
 
 export const AUTO = "auto";
+
+const slotOf = (payload: SendPayload): { projectId: string; chatId: string; writes: boolean } =>
+  ({ projectId: payload.projectId, chatId: payload.chatId ?? "", writes: Boolean(payload.direct) });
 
 // A quick question: short, no work asked for, nothing attached, not answering the Manager's questions.
 export function isQuick(text: string, history: ChatTurn[], hasAttachments: boolean): boolean {
@@ -297,7 +309,7 @@ export function pickTool(text: string, attachments: { kind: string }[], ready: P
 export type Emit = (requestId: string, event: ChatEvent) => void;
 
 export class ChatService {
-  private running = new Map<string, { projectId: string; handle: ChatHandle }>();
+  private running = new Map<string, { projectId: string; chatId: string; writes: boolean; handle: ChatHandle }>();
   // Commands and Chrome for working directly: only what the main process has approved (access/direct-approvals.ts).
   // Null only in tests that build a service by hand.
   private directApprovals: DirectApprovals | null = null;
@@ -372,8 +384,12 @@ export class ChatService {
       payload.model = null;
     }
     if (this.running.has(payload.requestId)) throw new Error("This request is already running.");
-    if ([...this.running.values()].some((r) => r.projectId === payload.projectId)) throw new Error("A reply is already being written in this project. Stop it or wait.");
+    const here = [...this.running.values()].filter((r) => r.projectId === payload.projectId);
+    if (here.some((r) => r.chatId === (payload.chatId ?? ""))) throw new Error("A reply is already being written in this chat. Stop it or wait.");
+    if (here.length >= (payload.maxActiveChats ?? DEFAULT_ACTIVE_CHATS)) throw new Error("This project's limit of chats working at once is reached. Wait for one to finish.");
     if (this.running.size >= MAX_RUNNING) throw new Error("Too many replies are running. Wait for one to finish.");
+    // Two replies never change the project folder at the same time.
+    if (payload.direct && here.some((r) => r.writes)) throw new Error("Another chat is changing files in this project. Wait for it or stop it.");
     const needs = directNeeds(payload);
     const statuses = (): ProviderStatus[] => familyStatuses(statusesWithModelsOff(this.statusCache?.value ?? [], payload.modelsOff), payload.family);
     if ((needs.commands || needs.browser) && this.directApprovals) {
@@ -491,7 +507,7 @@ export class ChatService {
     let stopped = false;
     const current: { handle: ChatHandle | null } = { handle: null };
     const handle: ChatHandle = { events: (async function* () { yield* []; })(), stop: () => { stopped = true; current.handle?.stop(); } };
-    this.running.set(payload.requestId, { projectId: payload.projectId, handle });
+    this.running.set(payload.requestId, { ...slotOf(payload), handle });
     void (async () => {
       if (strict && payload.team && this.projectDecisions) {
         const shared = await this.loadOrchestration?.(payload.projectId).catch(() => null) ?? null;
@@ -884,7 +900,7 @@ export class ChatService {
       ...(payload.sharedProjectId ? { sharedProjectId: payload.sharedProjectId } : {}), ...(payload.family ? { family: payload.family } : {}),
       router: this.router,
     });
-    this.running.set(payload.requestId, { projectId: payload.projectId, handle });
+    this.running.set(payload.requestId, { ...slotOf(payload), handle });
     const root = folder;
     void (async () => {
       try {
@@ -934,7 +950,7 @@ export class ChatService {
     let current = adapterOf(this.adapters, tool).chat(request);
     let stopped = false;
     const handle: ChatHandle = { events: current.events, stop: () => { stopped = true; current.stop(); } };
-    this.running.set(payload.requestId, { projectId: payload.projectId, handle });
+    this.running.set(payload.requestId, { ...slotOf(payload), handle });
     const root = folder;
     void (async () => {
       try {
@@ -1021,7 +1037,7 @@ export class ChatService {
     let current = ask(who, payload.text);
     let stopped = false;
     const handle: ChatHandle = { events: current.events, stop: () => { stopped = true; current.stop(); } };
-    this.running.set(payload.requestId, { projectId: payload.projectId, handle });
+    this.running.set(payload.requestId, { ...slotOf(payload), handle });
     void (async () => {
       try {
         while (true) {

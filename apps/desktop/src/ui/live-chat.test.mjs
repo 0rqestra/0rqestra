@@ -67,7 +67,7 @@ describe('chat messages', () => {
   });
 
   it('marks a reply that was interrupted by closing the app as stopped', () => {
-    expect(settleInterrupted([{ kind: 'assistant', status: 'streaming' }, { kind: 'user' }])).toEqual([{ kind: 'assistant', status: 'stopped' }, { kind: 'user' }]);
+    expect(settleInterrupted([{ kind: 'assistant', status: 'streaming' }, { kind: 'user' }])).toEqual([{ kind: 'assistant', status: 'stopped', interrupted: true }, { kind: 'user' }]);
   });
 });
 

@@ -30,10 +30,10 @@ describe('Stop in the message box', () => {
 
   it('shows Stop in the message box for all of it, with Send or Queue next to it when something is typed', () => {
     const app = read('./App.jsx');
-    expect(app).toContain('const stoppable=chatWork(project.messages,replying[project.id]);');
+    expect(app).toContain('const stoppable=chatWork(project.messages,replyingHere);');
     expect(app).toContain('{stoppable.any&&<button key="stop" className="send-button stop-button" type="button" onClick={stopChatWork} title={stopLabel(stoppable)} aria-label={stopLabel(stoppable)}><span className="stop-square"/></button>}');
-    expect(app).toContain('{stoppable.any&&!inputEmpty&&replying[project.id]&&<button key="queue"');
-    expect(app).toContain('{(!stoppable.any||(!inputEmpty&&!replying[project.id]))&&<button key="send"');
+    expect(app).toContain('{stoppable.any&&!inputEmpty&&replyingHere&&<button key="queue"');
+    expect(app).toContain('{(!stoppable.any||(!inputEmpty&&!replyingHere))&&<button key="send"');
     const stop = app.match(/function stopChatWork\(\)\{[\s\S]*?\}\}/)?.[0] || '';
     expect(stop).toContain('api?.chat?.stop?.(stoppable.reply)');
     expect(stop).toContain('api?.team?.stopPlan?.(r)');

@@ -86,6 +86,23 @@ describe("ChatService", () => {
     expect(() => service.start({ ...valid, requestId: "req-00099", projectId: "p99" }, emit)).toThrow(/Too many/);
   });
 
+  it("lets chats of one project answer side by side, up to the project's limit", () => {
+    const { service, emit } = setup();
+    const send = (n: number, extra: object = {}) => service.start({ ...valid, requestId: `req-1000${n}`, chatId: `c${n}`, ...extra }, emit);
+    send(0);
+    send(1);
+    expect(() => send(1, { requestId: "req-20000" })).toThrow(/already being written/);
+    expect(() => send(2, { maxActiveChats: 2 })).toThrow(/limit of chats/);
+    send(2, { maxActiveChats: 3 });
+    expect(service.runningCount).toBe(3);
+  });
+
+  it("rejects a malformed chat id or chat limit", () => {
+    const { service, emit } = setup();
+    expect(() => service.start({ ...valid, chatId: "../x" }, emit)).toThrow(/Invalid chat id/);
+    expect(() => service.start({ ...valid, maxActiveChats: 500 }, emit)).toThrow(/Invalid chat limit/);
+  });
+
   it("stops a running reply and ignores unknown ids", async () => {
     const { claude, service, emitted, emit } = setup();
     service.start(valid, emit);
