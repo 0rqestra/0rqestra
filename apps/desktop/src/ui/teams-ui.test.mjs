@@ -47,6 +47,13 @@ describe('Teams page text', () => {
     expect(card).toContain("setRouting([{problem: errorText(e)}])");
     expect(card).not.toContain('setRouting([{problem: e.message}])');
   });
+  // The same screenshot: a plan that waited for the person's own run sat in a red alert box, although it starts by itself.
+  it('shows a wait for your own earlier run as a quiet queue, and a teammate\'s reservation as blocked', () => {
+    const card = readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8');
+    expect(card).toContain("const ownWait = r.kind === 'blocked' && (r.blocking || []).length > 0 && r.blocking.every((b) => b.yours);");
+    expect(card).toContain("r.kind === 'blocked' && !ownWait ? 'plan-coord-blocked' : 'plan-coord-warn'");
+    expect(card).toContain("role={ownWait ? 'status' : 'alert'}");
+  });
 });
 
 
