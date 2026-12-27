@@ -1,0 +1,93 @@
+// The start page is the app's chat for a visitor (apps/web/site): the team tree beside it must be the app's own tree,
+// with the same layout, lines and rules, and only what really happens in the guest chat moves it.
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { TREE_LOGOS, TREE_MODELS, treeCamera, treeLayout, treeView } from "../site/start.mjs";
+import { AI_LOGOS } from "../../desktop/src/ui/ai-logos.mjs";
+import { treeLayout as appLayout } from "../../desktop/src/ui/project-tree.mjs";
+import { GUEST_MODELS } from "../../../supabase/functions/guest-chat/core.ts";
+
+const read = (...p) => fs.readFileSync(path.join(__dirname, ...p), "utf8").replace(/\r\n/g, "\n");
+const siteCss = read("..", "site", "site.css").split("\n");
+
+describe("the tree beside the start page's chat", () => {
+  it("has the app's five AI boxes and four below, and only the models chosen for guests can answer a guest", () => {
+    expect(TREE_MODELS.map((m) => m.name)).toEqual(["Claude", "OpenAI", "Gemini", "DeepSeek", "Kimi", "Mistral", "Grok", "Llama", "GLM"]);
+    const box = (id) => TREE_MODELS.find((m) => id.toLowerCase().includes(m.id))?.id;
+    expect(TREE_MODELS.filter((m) => m.free).map((m) => m.id).sort()).toEqual(GUEST_MODELS.map(box).sort());
+  });
+
+  it("uses the app's own logos", () => {
+    const app = { claude: "claude", openai: "openai", gemini: "gemini", deepseek: "deepseek", kimi: "kimi", mistral: "mistral", grok: "grok", llama: "meta", glm: "zai" };
+    for (const m of TREE_MODELS) expect(TREE_LOGOS[m.id]).toEqual([AI_LOGOS[app[m.id]].mono, AI_LOGOS[app[m.id]].url]);
+  });
+
+  it("lays the tree out exactly as the app does, in a narrow panel and a wide one", () => {
+    // All nine are shown as connected AIs are in the app: none is dimmed for a guest.
+    const tree = { people: [{ id: "you" }], families: TREE_MODELS.map((m) => ({ id: m.id, connected: true })), allFamilies: TREE_MODELS.map((m) => m.id), firstRow: 5, work: [], products: [] };
+    for (const compact of [true, false]) {
+      const site = treeLayout({ compact });
+      const app = appLayout(tree, { compact });
+      const appId = (id) => (id.startsWith("fam:") ? id : id === "you" ? "you" : id);
+      expect(Object.fromEntries(Object.entries(site.pos).map(([id, p]) => [appId(id), p]))).toEqual(app.pos);
+      expect(site.edges.map((e) => [e.from, e.to, e.kind, e.d])).toEqual(app.edges.map((e) => [e.from, e.to, e.kind, e.d]));
+      expect(site.bounds).toEqual(app.bounds);
+      expect(site.edges.slice(1).every((e) => e.kind === "rail")).toBe(true);
+    }
+  });
+
+  it("fits the panel as the app's camera does (measured in the app: a 707 × 834 panel shows the tree at 99 %)", () => {
+    const cam = treeCamera(707, 834, treeLayout({ compact: true }).bounds);
+    expect(cam.z).toBeCloseTo(0.992816, 5);
+    expect(cam.x).toBeCloseTo(-361.328, 2);
+    expect(cam.y).toBeCloseTo(2.07184, 4);
+    // Never more than a little larger than life, never smaller than a quarter.
+    expect(treeCamera(4000, 3000, treeLayout().bounds).z).toBe(1.15);
+    expect(treeCamera(100, 100, treeLayout().bounds).z).toBe(0.25);
+  });
+
+  it("shows a question as the app shows a chat with Orqestra: thinking, a gold light from you, then the answer", () => {
+    expect(treeView()).toEqual({ orq: { line: "Ready", thinking: false, busy: false, waiting: false }, asked: false, used: null, lights: [] });
+    const asked = treeView({ phase: "asked" });
+    expect([asked.orq.line, asked.orq.thinking, asked.orq.busy]).toEqual(["Thinking", true, true]);
+    expect(asked.lights).toEqual([["you", "orq", "g", "stream"]]);
+    expect(treeView({ phase: "slow" }).orq.line).toBe("Still thinking");
+    // The free model that answered works in violet, as a model at work does in the app.
+    const answering = treeView({ phase: "answering", model: "glm" });
+    expect([answering.orq.line, answering.used]).toEqual(["Answering", "glm"]);
+    expect(answering.lights).toEqual([["you", "orq", "g", "stream"], ["orq", "fam:glm", "v", "stream"]]);
+    expect(treeView({ phase: "idle", model: "glm" })).toEqual(treeView());
+  });
+
+  it("never lights a box the server did not name, or one a guest cannot use", () => {
+    for (const model of [null, "claude", "grok", "gpt", "<b>x</b>"]) {
+      const v = treeView({ phase: "answering", model });
+      expect([v.used, v.lights]).toEqual([null, [["you", "orq", "g", "stream"]]]);
+    }
+  });
+
+  it("waits for the visitor in gold when the free questions are used up, as Orqestra waits for an answer in the app", () => {
+    const v = treeView({ phase: "stopped" });
+    expect([v.orq.line, v.orq.waiting, v.orq.busy, v.asked]).toEqual(["Waiting for you", true, false, true]);
+    expect(v.lights).toEqual([["you", "orq", "g", "ask"]]);
+  });
+
+});
+
+describe("the start page's styles are the app's", () => {
+  // Each rule of the tree and the logos on the website is a line of the app's own stylesheet.
+  const app = new Set(["tree.css", "add-ai.css"].flatMap((f) => read("..", "..", "desktop", "src", "ui", f).split("\n")));
+  it("copies the tree's rules from the app as they are", () => {
+    const copied = siteCss.filter((l) => /^(\.pt-|\.project-tree|\.is-compact \.pt-|@keyframes pt-|\.ai-logo)/.test(l) || /^ {2}(position:relative;flex:1;min-height:420px|animation:pt-in)/.test(l));
+    expect(copied.length).toBeGreaterThan(60);
+    for (const line of copied) expect(app.has(line), line).toBe(true);
+  });
+
+  it("keeps the app's reduced-motion rules for the tree", () => {
+    const tree = read("..", "..", "desktop", "src", "ui", "tree.css").split("\n");
+    const at = tree.indexOf("@media (prefers-reduced-motion:reduce){");
+    const block = tree.slice(at, at + 6).join("\n");
+    expect(siteCss.join("\n")).toContain(block);
+  });
+});
