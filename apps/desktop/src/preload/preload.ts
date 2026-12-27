@@ -378,9 +378,12 @@ contextBridge.exposeInMainWorld("orqestra", {
     keptCatchUps: () => ipcRenderer.invoke("teams:kept-catch-ups"),
     teammateWork: (sharedProjectId: string, userId: string) => ipcRenderer.invoke("teams:teammate-work", String(sharedProjectId), String(userId)),
     logbook: (sharedProjectId: string, userId: string) => ipcRenderer.invoke("teams:logbook", String(sharedProjectId), String(userId)),
+    // The app and the Computer access panel both listen, so each call adds a listener and returns its own
+    // remover. Replacing them left the app with an old team view, which it then saved over the team.
     subscribe: (listener: (message: unknown) => void) => {
-      ipcRenderer.removeAllListeners("teams:event");
-      ipcRenderer.on("teams:event", (_event, message: unknown) => listener(message));
+      const relay = (_event: unknown, message: unknown) => listener(message);
+      ipcRenderer.on("teams:event", relay);
+      return () => void ipcRenderer.removeListener("teams:event", relay);
     },
     // Live Sync phase 1 (main/teams/live-sync.ts): a test event to a shared project, the connection
     // state, and incoming events ({ type: "event" | "state" | "resync" }).

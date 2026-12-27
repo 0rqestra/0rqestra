@@ -428,10 +428,10 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   // Orqestra Dev: the customer app goes straight to the chat, and the preview asks for Docker when an app needs it.
   const [dockerStep,setDockerStep]=useState(()=>showDockerStep(localStorage,Boolean(window.orqestra?.docker)));
   const [dismissedEnd,setDismissedEnd]=useState(false);
-  useEffect(()=>{const api=window.orqestra?.teams;if(!api){setTeamsLoaded(true);return undefined;}api.subscribe(m=>{if(m?.view?.status)setTeamsView(m.view);});const fallback=setTimeout(()=>setTeamsLoaded(true),4000);(async()=>{try{setTeamsView(await api.status(false));setTeamsLoaded(true);setTeamsView(await api.status(true));}catch{setTeamsLoaded(true);/* Teams shows the problem on its page. */}})();
+  useEffect(()=>{const api=window.orqestra?.teams;if(!api){setTeamsLoaded(true);return undefined;}const off=api.subscribe(m=>{if(m?.view?.status)setTeamsView(m.view);});const fallback=setTimeout(()=>setTeamsLoaded(true),4000);(async()=>{try{setTeamsView(await api.status(false));setTeamsLoaded(true);setTeamsView(await api.status(true));}catch{setTeamsLoaded(true);/* Teams shows the problem on its page. */}})();
     // Back online: check the session again (a refresh, or the server ending it) and reload Teams.
     const online=()=>{api.status(true).then(v=>v?.status&&setTeamsView(v)).catch(()=>{});};window.addEventListener('online',online);
-    return()=>{clearTimeout(fallback);window.removeEventListener('online',online);};},[]);
+    return()=>{off?.();clearTimeout(fallback);window.removeEventListener('online',online);};},[]);
   useEffect(()=>{if(teamsView?.status==='signed_in'){setGateOpen(false);setDismissedEnd(false);}},[teamsView?.status]);
   const gate=gateOpen&&teamsView?.status!=='signed_in'?'welcome':gateState({loaded:teamsLoaded,view:teamsView,choice:accountChoice,dismissedEnd,requireAccount:flavor.commercial});
   useEffect(()=>{if(gate!=='app')return;const draft=takeDraft(sessionStore());if(draft){setInput(v=>v.trim()?v:draft);focusComposer();}},[gate]);
