@@ -58,7 +58,7 @@ export function planOffers(billing, interval = 'month') {
       price: price(cents, p.currency),
       per: yearly ? 'per year' : 'per month',
       saving: saved > 0 ? `Save ${price(saved, p.currency)} a year` : null,
-      credits: `${price(Math.round(p.monthlyMicros / 10_000)) || dollars(p.monthlyMicros)} in AI credits every month`,
+      credits: `${price(Math.round(p.monthlyMicros / 10_000)) || dollars(p.monthlyMicros)} AI credits a month`,
     };
   });
 }
