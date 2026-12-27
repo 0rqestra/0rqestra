@@ -1933,6 +1933,9 @@ export function failureView(m) {
 //   the rest of the plan starts now. The waiting part starts by itself once the register says the files are free.
 // Returns { now, later, waitingFor } where now and later are plans (or null) and waitingFor names who holds the files.
 export const AUTO_START_KINDS = ['clear', 'solo', 'unavailable', 'warn'];
+// Who holds reserved files, as the plan card names them.
+export const holderName = (b) => (b.yours ? 'your earlier run' : b.name);
+
 export function splitForCoordination(plan, result) {
   if (!plan || !Array.isArray(plan.tasks)) return { now: null, later: null, waitingFor: [] };
   if (!result || result.kind !== 'blocked') return { now: AUTO_START_KINDS.includes(result?.kind) ? plan : null, later: null, waitingFor: [] };
@@ -1950,5 +1953,5 @@ export function splitForCoordination(plan, result) {
     return tasks.length ? { ...plan, tasks } : null;
   };
   return { now: part((id) => !held.has(id)), later: part((id) => held.has(id)), waitingFor: names(result) };
-  function names(r) { return [...new Set((r.blocking || []).map((b) => b.name).filter(Boolean))]; }
+  function names(r) { return [...new Set((r.blocking || []).map(holderName).filter(Boolean))]; }
 }

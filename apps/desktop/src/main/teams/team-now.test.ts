@@ -21,6 +21,11 @@ describe("Team right now", () => {
     expect(note).toContain("waits by itself and starts when the teammate's run is done");
   });
 
+  it("does not let 'no teammate is working' read as the Manager's own agents being idle", () => {
+    const note = teamNowText(base as never)!;
+    expect(note).toContain("says nothing about your own agents");
+  });
+
   it("is empty for a team of one", () => {
     expect(teamNowText({ ...base, members: [{ userId: "me", name: "ann" }] })).toBeNull();
   });

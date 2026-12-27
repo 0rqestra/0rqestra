@@ -212,7 +212,8 @@ export class TeamService {
       usageLeft: () => sharedLimits.left(), pool: p.panelTools ?? [], panelTools: p.panelTools ?? [] }).preview();
   }
 
-  prepare(raw: unknown): Prepared {
+  // forPreview: the plan card shows who would do what, also while the team still works here (starting stays refused).
+  prepare(raw: unknown, { forPreview = false } = {}): Prepared {
     const v = (raw ?? {}) as Record<string, unknown>;
     if (typeof v.runId !== "string" || !ID.test(v.runId)) throw new Error("Invalid run id.");
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
@@ -239,7 +240,7 @@ export class TeamService {
     const runId = v.runId;
     const projectId = v.projectId;
     if (this.runs.has(runId)) throw new Error("This run already exists.");
-    if ([...this.runs.values()].some((r) => r.projectId === projectId)) throw new Error("The team is already working in this project. Stop it or wait.");
+    if (!forPreview && [...this.runs.values()].some((r) => r.projectId === projectId)) throw new Error("The team is already working in this project. Stop it or wait.");
     // The AIs that review a "panel" task: the tools connected with a subscription on this computer.
     const panelTools = Array.isArray(v.panelTools) ? [...new Set(v.panelTools.filter((t): t is ProviderId => PROVIDER_IDS.includes(t as ProviderId)))] : [];
     if (v.codexOnly === true) plan.codexOnly = true;

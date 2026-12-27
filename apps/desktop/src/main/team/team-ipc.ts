@@ -175,7 +175,7 @@ export function registerTeamIpc(
   ipcMain.handle("team:preview", (event, payload: unknown) => {
     guard(event);
     fetchShared(payload);
-    return service.preview(service.prepare(payload));
+    return service.preview(service.prepare(payload, { forPreview: true }));
   });
   ipcMain.handle("team:start", async (event, payload: unknown) => {
     guard(event);

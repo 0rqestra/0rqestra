@@ -57,7 +57,7 @@ export function teamNowText(input: TeamNowInput): string | null {
       lines.push(`- ${name(b.authorId)}${isOnline(b.authorId) ? " (online)" : ""} is working on "${oneLine(b.title, 160)}" (${b.status === "blocked" ? "blocked" : "in progress"}${where ? `; ${where}` : ""}).`);
     }
   } else {
-    lines.push("- No teammate is working on this project right now.");
+    lines.push("- No teammate is working on this project right now. That is about other people: it says nothing about your own agents, whose work the project status shows.");
   }
   const held = input.reservations.filter((r) => r.userId !== input.me && r.paths.length);
   if (held.length) {
