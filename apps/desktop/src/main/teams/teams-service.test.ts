@@ -976,7 +976,7 @@ describe("usernames, friends and team invitations", () => {
     server.avatarsMissing = true;
     const a = computer("av-missing", server);
     await signIn(a.service, "ann@example.test");
-    await expect(a.service.setMyAvatar("data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==")).rejects.toThrow(/does not have profile pictures.*20261201130000_profile_avatars/);
+    await expect(a.service.setMyAvatar("data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==")).rejects.toThrow(/^Your friends cannot see your picture yet: Orqestra's server does not have profile pictures\. Until then the picture stays on this computer\.$/);
     expect(a.service.view().avatars).toEqual({});
   });
 
@@ -1531,7 +1531,9 @@ describe("deleting a project for good", () => {
     await expect(a.service.acknowledgeDeletion("x")).rejects.toThrow();
     expect(server.requests).toHaveLength(before);
     server.lifecycleMissing = true;
-    await expect(a.service.beginDeletion("shared", project.id, null)).rejects.toThrow(/cannot do this yet/);
+    await expect(a.service.beginDeletion("shared", project.id, null)).rejects.toThrow(/^Orqestra's server cannot do this yet\. Nothing was changed\.$/);
+    // A solo project can still leave the app without the server.
+    await expect(a.service.beginDeletion("solo", "ok", "Mine")).rejects.toThrow(/nothing was deleted\. Remove from Orqestra in the project's menu/);
   });
 });
 
@@ -1571,13 +1573,14 @@ describe("Team chat", () => {
     await expect(a.service.sendTeamMessage("not-a-project", "hej")).rejects.toThrow(/Unknown shared project/);
   });
 
-  it("says plainly when the Teams server has no team chat yet, instead of failing", async () => {
+  it("says plainly when the server has no team chat yet, instead of failing", async () => {
     const { server, a, project } = await twoInAProject();
     server.chatMissing = true;
     await a.service.refreshChat(project.id);
     expect(a.service.view().chat[project.id]).toMatchObject({ needsUpdate: true, messages: [] });
-    expect(a.service.view().chat[project.id]!.problem).toMatch(/team_chat\.sql/);
-    await expect(a.service.sendTeamMessage(project.id, "hej")).rejects.toThrow(/does not have the team chat yet/);
+    // The customer reads it: no migration file and no "Teams server".
+    expect(a.service.view().chat[project.id]!.problem).toBe("Orqestra's server does not have the team chat yet.");
+    await expect(a.service.sendTeamMessage(project.id, "hej")).rejects.toThrow(/^Orqestra's server does not have the team chat yet\.$/);
   });
 
   it("gives the Manager the latest team chat in Team right now, as data, with a request to sort it", async () => {
@@ -1779,7 +1782,7 @@ describe("Each member's own tree", () => {
     server.memberTreesMissing = true;
     await a.service.refreshTrees(projectId);
     expect(a.service.view().trees[projectId]).toMatchObject({ needsUpdate: true, legacy: { version: 4 } });
-    expect(a.service.view().trees[projectId]!.problem).toMatch(/member_trees\.sql/);
+    expect(a.service.view().trees[projectId]!.problem).toBe("Orqestra's server does not store each member's tree yet.");
   });
 });
 
