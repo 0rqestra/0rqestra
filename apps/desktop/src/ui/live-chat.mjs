@@ -713,7 +713,7 @@ function applyTeamEventCore(run, event) {
     case 'github': return githubOf(event) ? { ...run, github: githubOf(event) } : run;
     // The project's own tests, run by the app in a locked container (main/team/test-check.ts).
     case 'tests': return event.running ? { ...run, tests: { ...(run.tests || {}), running: true } } : event.result ? { ...run, tests: testsOf(event.result) } : run;
-    case 'run-finished': return { ...run, paused: false, status: event.status, summary: event.summary, files: event.files, calls: event.calls, usage: event.usage, totals: event.totals || null, ...(Array.isArray(event.decisions) ? { decisions: event.decisions } : event.status === 'stopped' ? { decisions: [] } : {}), ...(event.starts ? { starts: event.starts } : {}), ...(event.integration ? { integration: integrationOf(event.integration) } : {}), ...(event.parallel ? { parallel: event.parallel } : {}), ...(Array.isArray(event.capacity) ? { capacity: event.capacity.slice(0, 4).map((c) => ({ kind: String(c?.kind || ''), message: String(c?.message || '').slice(0, 400) })) } : {}), ...(event.reviews ? { reviews: event.reviews } : {}), ...(typeof event.slowCalls === 'number' ? { slowCalls: event.slowCalls } : {}) };
+    case 'run-finished': return { ...run, paused: false, status: event.status, summary: event.summary, files: event.files, calls: event.calls, usage: event.usage, totals: event.totals || null, ...(Array.isArray(event.decisions) ? { decisions: event.decisions } : event.status === 'stopped' ? { decisions: [] } : {}), ...(event.starts ? { starts: event.starts } : {}), ...(event.integration ? { integration: integrationOf(event.integration) } : {}), ...(event.connection ? { connection: connectionOf(event.connection) } : {}), ...(event.parallel ? { parallel: event.parallel } : {}), ...(Array.isArray(event.capacity) ? { capacity: event.capacity.slice(0, 4).map((c) => ({ kind: String(c?.kind || ''), message: String(c?.message || '').slice(0, 400) })) } : {}), ...(event.reviews ? { reviews: event.reviews } : {}), ...(typeof event.slowCalls === 'number' ? { slowCalls: event.slowCalls } : {}) };
     // Phase 7: the run's changes checked together (main/team/execution.ts), shown on the run card.
     case 'integration': return event.result ? { ...run, integration: integrationOf(event.result) } : run;
     // Phase 7.1: a provider request with no output yet (still working when it started); the latest per task and kind.
@@ -856,10 +856,28 @@ export function plannerOf(graph) {
 // (`verify`: its files exist, but no review or test approved them). A task's deliverables are kept on it, so a new
 // plan can build on files that already exist.
 export function outstandingRequirements(run) {
-  return (run?.tasks || []).filter((t) => t.status !== 'done').map((t) => ({
+  const open = (run?.tasks || []).filter((t) => t.status !== 'done').map((t) => ({
     title: String(t.title || '').slice(0, 160), role: String(t.role || '').slice(0, 40), deliverables: (t.deliverables || []).filter((d) => typeof d === 'string').slice(0, 20),
     ...(t.goal ? { goal: String(t.goal).slice(0, 600) } : {}), ...(t.status === 'unverified' ? { verify: true } : {}),
   }));
+  // Files the run made that nothing in the product uses (a 3D view no page loads): every part can pass while the person
+  // still sees the old product, so connecting them stays open until it is done. The start files are what would load them.
+  const c = run?.connection;
+  if (!c?.unconnected?.length) return open;
+  const shown = c.unconnected.slice(0, 3);
+  const files = c.unconnected.length > 3 ? `${shown.join(', ')} and ${c.unconnected.length - 3} more` : shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0];
+  // The task that made the start file (else the feature) takes it: it knows that code, and its role is one the tree has
+  // (a plan with a role nobody in the tree has is refused, main/team/plan.ts).
+  const entries = (c.entries || []).filter(Boolean);
+  const tasks = run.tasks || [];
+  const made = (t, paths) => [...(t.deliverables || []), ...(t.files || []).map((f) => f?.path)].some((x) => paths.has(normPath(x)));
+  const owner = tasks.find((t) => made(t, new Set(entries.map(normPath)))) || tasks.find((t) => made(t, new Set(c.unconnected.map(normPath)))) || tasks[0];
+  return [...open, {
+    title: `Connect ${files} to the product`.slice(0, 160), role: String(owner?.role || 'Developer').slice(0, 40), deliverables: [entries[0] || c.unconnected[0]],
+    // Any start file will do: a next plan that changes one of them takes this on (keepRequirements).
+    ...(entries.length ? { anyOf: entries.slice(0, 3) } : {}),
+    goal: `Nothing in the product uses ${c.unconnected.join(', ')} yet, so the person does not see it. Import, link or call ${c.unconnected.length === 1 ? 'it' : 'them'} from the files the product starts from${entries.length ? ` (${entries.slice(0, 3).join(', ')})` : ''}, so the feature works in the product itself.`.slice(0, 600),
+  }];
 }
 
 // A re-plan sometimes keeps a dependency on a task of an earlier round (seen in the Commercial padel test: "t2 depends on
@@ -915,7 +933,7 @@ export function replanMessage(run, earlier = []) {
   const check = all.filter((r) => r.verify);
   const line = (r) => `- ${r.title}${r.deliverables.length ? `: ${r.deliverables.join(', ')}` : ''}`;
   return [
-    `The team run "${run.goal}" did not finish. ${run.summary || ''}`.trim(),
+    `The team run "${run.goal}" ${run.status === 'done' ? 'finished its parts, but not everything it made is used by the product yet.' : 'did not finish.'} ${run.summary || ''}`.trim(),
     'Tasks:', ...tasks,
     `Files already in the project folder: ${files.length ? files.join(', ') : 'none'}.`,
     ...(run.tests?.state === 'failed' ? [`The project's tests fail when the app runs them (${run.tests.note}). Output:`, ...run.tests.suites.filter((x) => x.state === 'failed').map((x) => `${x.root || 'project'}:\n${x.output.slice(-1200)}`), 'The new plan must make these tests pass.'] : []),
@@ -989,7 +1007,8 @@ export function keepRequirements(plan, requirements) {
   if (!plan || !Array.isArray(plan.tasks) || !Array.isArray(requirements) || !requirements.length) return { plan, added: [] };
   const covered = new Set(plan.tasks.flatMap((t) => (t.deliverables || []).map(normPath)));
   const titles = new Set(plan.tasks.map((t) => String(t.title || '').trim().toLowerCase()));
-  const missing = requirements.filter((r) => (r.deliverables.length ? r.deliverables.some((d) => !covered.has(normPath(d))) : !titles.has(r.title.trim().toLowerCase())));
+  const missing = requirements.filter((r) => (Array.isArray(r.anyOf) && r.anyOf.length ? !r.anyOf.some((d) => covered.has(normPath(d)))
+    : r.deliverables.length ? r.deliverables.some((d) => !covered.has(normPath(d))) : !titles.has(r.title.trim().toLowerCase())));
   if (!missing.length) return { plan, added: [] };
   const ids = new Set(plan.tasks.map((t) => t.id));
   const fresh = () => { let n = 0, id; do { id = `kept-${++n}`; } while (ids.has(id)); ids.add(id); return id; };
@@ -1382,6 +1401,12 @@ export function slowText(entry, now = Date.now(), since = null) {
   return `${who} has not answered for ${time}${entry.started ? '; the provider is still working on it' : '; waiting for the provider to start'}.`;
 }
 
+// The engine's check that the product uses what the run made (main/team/runner.ts connect): whether it ran, the new files
+// nothing uses yet, and the files the product starts from that would use them.
+const paths = (xs, n) => (Array.isArray(xs) ? xs : []).filter((x) => typeof x === 'string' && x).slice(0, n).map((x) => x.slice(0, 200));
+export function connectionOf(c) {
+  return { checked: c?.checked === true, unconnected: paths(c?.unconnected, 20), entries: paths(c?.entries, 3) };
+}
 export function integrationOf(r) {
   const state = ['passed', 'failed', 'blocked', 'not_run'].includes(r?.state) ? r.state : 'not_run';
   return { state, note: String(r?.note || '').slice(0, 300), problems: (Array.isArray(r?.problems) ? r.problems : []).slice(0, 5).map((p) => String(p?.text || '').slice(0, 300)) };
@@ -1889,7 +1914,7 @@ export function withLead(project, event, at) {
 export function runNeedsAttention(run) {
   return run.status === 'failed' || run.status === 'stopped' || (run.status !== 'running' && (
     (run.tasks || []).some(t => ['failed', 'blocked', 'unverified', 'stopped', 'waiting_context'].includes(t.status)) ||
-    ['failed', 'blocked'].includes(run.integration?.state) || Boolean(run.capacity?.length)
+    ['failed', 'blocked'].includes(run.integration?.state) || Boolean(run.capacity?.length) || Boolean(run.connection?.unconnected?.length)
   ));
 }
 

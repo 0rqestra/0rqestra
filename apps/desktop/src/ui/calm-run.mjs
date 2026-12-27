@@ -68,6 +68,15 @@ export function fixedLine(tasks) {
   return n === 1 ? 'The review found 1 problem along the way, and it was fixed.' : `The reviews found ${n} problems along the way, and they were fixed.`;
 }
 
+// "Done" says what was checked, never more (Philip, 27 December 2026: "Done. All parts are finished and checked." while
+// the game still showed in 2D). Written and reviewed is every part; connected is the engine's check that the product uses
+// the new files (main/team/runner.ts connect); tested is the project's own tests as the app ran them.
+const CODE_FILE = /\.(m?[jt]sx?|cjs|html?|css|vue|svelte|py|rb|go|java|kt|cs|rs|swift|php)$/i;
+const plainList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0] || '');
+function doneLine(total, run) {
+  const what = run.connection?.checked === true ? 'written, reviewed and connected to the product' : 'written and reviewed';
+  return total > 1 ? `Done. All ${total} parts are ${what}.` : `Done. The work is ${what}.`;
+}
 export function runEndMessage(run) {
   if (!run || run.status === 'running') return null;
   const tasks = run.tasks || [];
@@ -77,6 +86,8 @@ export function runEndMessage(run) {
   const titles = (list) => listOf(list.map((t) => t.title));
   const total = tasks.length;
   const mark = run.autoReplan;
+  // New files nothing in the product uses yet: built and approved, but the person does not see them.
+  const unconnected = Array.isArray(run.connection?.unconnected) ? run.connection.unconnected : [];
   if (run.status === 'stopped') {
     // A part can have written its files and still wait for its review when the person stops: those files stay too.
     return { tone: 'stopped', text: [`Stopped. ${done.length + unverified.length} of ${total} parts were finished before the stop.`, done.length + unverified.length || runFiles(run).length ? 'Files already written stay in the project folder.' : ''].filter(Boolean).join(' ') };
@@ -84,8 +95,20 @@ export function runEndMessage(run) {
   // The project's tests, as the app ran them: said plainly, and a failing test is never "done".
   const tests = run.tests && !run.tests.running ? run.tests : null;
   const testLine = !tests || !tests.suites?.length ? '' : tests.state === 'passed' ? `The project's tests pass when the app runs them (${testCount(tests)}).` : tests.state === 'failed' ? `The project's tests fail when the app runs them (${testCount(tests)}).` : `The project's tests were not run: ${tests.note.replace(/^.*?: /, '').replace(/\.$/, '')}.`;
-  if (!open.length && !unverified.length && tests?.state !== 'failed') {
-    return { tone: 'done', text: [total > 1 ? `Done. All ${total} parts are finished and checked.` : 'Done. The work is finished and checked.', fixedLine(done), testLine].filter(Boolean).join(' ') };
+  // Code with no tests the app could run is said to be untested, so nobody reads "Done" as "it works".
+  const untested = !testLine && runFiles(run).some((f) => CODE_FILE.test(f)) ? 'Not tested: the project has no tests the app could run, so try it in the preview.' : '';
+  if (!open.length && !unverified.length && !unconnected.length && tests?.state !== 'failed') {
+    return { tone: 'done', text: [doneLine(total, run), fixedLine(done), testLine || untested].filter(Boolean).join(' ') };
+  }
+  if (!open.length && !unverified.length && unconnected.length && tests?.state !== 'failed') {
+    const shown = unconnected.slice(0, 3);
+    const files = unconnected.length > 3 ? `${shown.join(', ')} and ${unconnected.length - 3} more` : plainList(shown);
+    const it = unconnected.length === 1 ? 'it' : 'them';
+    const lead = `${total > 1 ? `All ${total} parts are written and reviewed` : 'The work is written and reviewed'}, but nothing in the product uses ${files} yet, so you will not see ${it} in the product.`;
+    if (mark === 'sent' || mark === 'decision') return { tone: 'working', text: `${lead} I am planning another round to connect ${it}.` };
+    const stoppedWhy = mark && typeof mark === 'object' ? mark.stopped : null;
+    const next = stoppedWhy === 'replans' ? `I planned two more rounds without connecting ${it}, so I stopped here. Tell me where ${it} should be used, or ask me to try again.` : stoppedWhy === 'budget' ? REASON_HELP.limit : `Ask me to connect ${it}.`;
+    return { tone: 'unverified', text: [lead, testLine, next].filter(Boolean).join(' ') };
   }
   // Orqestra is handling it: another round is planned. Not a failure (yet), so it reads as progress.
   if (mark === 'sent' || mark === 'decision') {
