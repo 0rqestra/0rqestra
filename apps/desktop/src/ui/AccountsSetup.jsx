@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { activityText, agentChoices, canUse, detailLine, elapsed, explainFailure, mainAction, planNotice, subtitle } from './account-setup.mjs';
 import { planInfo, setupSteps } from './ai-plans.mjs';
+import { copyText } from './clipboard.mjs';
 
 const message = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -24,7 +25,7 @@ function SignInBox({ account, api, notify }) {
   const { link, code, asksForCode, log } = account.activity;
   const [pasted, setPasted] = useState('');
   const copyCode = async () => {
-    try { await navigator.clipboard.writeText(code); notify?.('Code copied.'); } catch { notify?.('Copy the code by hand.'); }
+    notify?.(await copyText(code) ? 'Code copied.' : 'Copy the code by hand.');
   };
   const send = async (e) => {
     e.preventDefault();

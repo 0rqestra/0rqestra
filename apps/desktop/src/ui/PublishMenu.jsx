@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { askConfirm } from './Confirm.jsx';
+import { copyText } from './clipboard.mjs';
 import { HOST_BUSY } from './hosting-ui.mjs';
 import { publishAction, publishAddress, publishIntro, publishMenu, publishState, publishVisibility, securityLine } from './publish-ui.mjs';
 
@@ -88,14 +89,14 @@ export function PublishMenu({ product, hosted, Icon, notify, canEdit = true }) {
   };
   const run = {
     open: () => act(() => api.open(projectId, product.name)),
-    link: () => act(async () => { const { url } = await api.link(projectId, 1440); await navigator.clipboard.writeText(url); say('Link copied. It works for 24 hours, or until you revoke it.'); }),
+    link: () => act(async () => { const { url } = await api.link(projectId, 1440); say(await copyText(url) ? 'Link copied. It works for 24 hours, or until you revoke it.' : `Copying did not work here. The link, for 24 hours: ${url}`); }),
     unpublish: async () => {
       if (!(await askConfirm(`Unpublish ${product.name}?\n\nIt stops running on Orqestra's servers, and nobody can open it until you publish it again.`, { confirm: 'Unpublish', danger: true }))) return;
       await act(async () => { await api.request(projectId, 'stop', null, shared); say('Unpublishing.'); });
     },
   };
   const closeIntro = () => { setIntro(false); try { localStorage.setItem(INTRO_CLOSED, '1'); } catch { /* shown again next time */ } };
-  const copyAddress = async () => { try { await navigator.clipboard.writeText(address.url); say('Address copied.'); } catch (e) { setError(message(e)); } };
+  const copyAddress = async () => { if (await copyText(address.url)) say('Address copied.'); else setError('Copying did not work here. Select the address and copy it yourself.'); };
 
   return <span className="publish" ref={box}>
     <button ref={button} type="button" className="publish-button" aria-haspopup="dialog" aria-expanded={open} onClick={() => { setOpen(!open); setPart(null); }}>
