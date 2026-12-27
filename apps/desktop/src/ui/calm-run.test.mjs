@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { creditsStopped, fixedAfterReview, hasChangeFolder, refusedNote, runEndMessage, runFiles } from './calm-run.mjs';
+import { creditsStopped, fixedAfterReview, hasChangeFolder, refusedNote, restOfPlan, runEndMessage, runFiles } from './calm-run.mjs';
 import { readFileSync } from 'node:fs';
 
 const task = (id, status, more = {}) => ({ id, title: `Part ${id}`, role: 'Developer', status, agentId: 'dev', files: [], ...more });
@@ -109,6 +109,38 @@ describe('runEndMessage', () => {
     expect(app).toContain("autoReplan:'sent'}}:x),[],{team:true,codexOnly:m.run.codexOnly,requirements:outstandingRequirements(m.run),auto:'replan'});}");
     expect(app).not.toContain('sendLive(replanMessage(m.run),');
     expect(readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8')).toContain("{run.status === 'stopped' && onReplan && !handled && !run.undone && <button type=\"button\" className=\"shell-button\" title=\"Ask the Manager to plan what is left\" onClick={onReplan}>Continue</button>}");
+  });
+});
+
+// Work package C (deep audit, 27 December 2026): in a shared project a plan is split when a teammate holds some files.
+// The part that could start ran and finished; the rest waited. That run said "Done. All 2 parts are written and
+// reviewed." although the goal was not finished.
+describe('a plan split while a teammate holds files', () => {
+  const queued = { plan: { goal: 'Duel', tasks: [{ id: 'c', title: 'Scoreboard' }] }, waitingFor: ['Anna'], runId: 'r-q' };
+  const finished = run('done', [task('a', 'done'), task('b', 'done')]);
+  it('says the run did its part and names what the plan still waits for, never Done', () => {
+    const m = runEndMessage(finished, { rest: restOfPlan(queued) });
+    expect(m).toEqual({ tone: 'partial', text: 'The 2 parts that could start are written and reviewed. The plan is not finished: “Scoreboard” waits for files that Anna holds, and starts by itself when they are free.' });
+    expect(m.text).not.toMatch(/\bDone\b/);
+  });
+  it('says where the rest went once it started, and what to do when it could not start', () => {
+    expect(runEndMessage(finished, { rest: restOfPlan({ ...queued, started: 'r-q' }) }).text).toBe('The 2 parts that could start are written and reviewed. The rest of the plan (“Scoreboard”) started when the files were free and runs below.');
+    const many = { ...queued, tries: 3, waitingFor: ['Anna', 'Bo'], plan: { tasks: [{ title: 'Scoreboard' }, { title: 'Sounds' }] } };
+    expect(runEndMessage(finished, { rest: restOfPlan(many) }).text).toBe('The 2 parts that could start are written and reviewed. The plan is not finished: “Scoreboard” and “Sounds” could not start. Ask the Manager to plan them again.');
+    expect(runEndMessage(finished, { rest: restOfPlan({ ...many, tries: 0 }) }).text).toContain('“Scoreboard” and “Sounds” wait for files that Anna and Bo hold, and start by themselves when they are free.');
+  });
+  it('changes nothing when nothing of the plan waited, or when the run itself is not finished', () => {
+    expect(restOfPlan(null)).toBeNull();
+    expect(restOfPlan({ plan: { tasks: [] } })).toBeNull();
+    expect(runEndMessage(finished, { rest: null }).text).toBe('Done. All 2 parts are written and reviewed.');
+    expect(runEndMessage(run('done', [task('a', 'done'), task('b', 'failed')]), { rest: restOfPlan(queued) }).text).toMatch(/^Not finished: 1 of 2 parts are done\./);
+  });
+  it('gives each run card the waiting part of the plan that started it', () => {
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain('rest={restOfPlan(project.messages.find(x=>x.planStarted===m.run.id)?.queued)}');
+    const card = readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8');
+    expect(card).toContain('<RunDone run={run} rest={rest} />');
+    expect(card).toContain("if (end?.tone === 'partial') return <p className=\"chat-work-notice run-done run-partial\"");
   });
 });
 

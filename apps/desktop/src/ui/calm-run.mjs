@@ -73,11 +73,37 @@ export function fixedLine(tasks) {
 // the new files (main/team/runner.ts connect); tested is the project's own tests as the app ran them.
 const CODE_FILE = /\.(m?[jt]sx?|cjs|html?|css|vue|svelte|py|rb|go|java|kt|cs|rs|swift|php)$/i;
 const plainList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0] || '');
+const checkedWhat = (run) => (run.connection?.checked === true ? 'written, reviewed and connected to the product' : 'written and reviewed');
 function doneLine(total, run) {
-  const what = run.connection?.checked === true ? 'written, reviewed and connected to the product' : 'written and reviewed';
-  return total > 1 ? `Done. All ${total} parts are ${what}.` : `Done. The work is ${what}.`;
+  return total > 1 ? `Done. All ${total} parts are ${checkedWhat(run)}.` : `Done. The work is ${checkedWhat(run)}.`;
 }
-export function runEndMessage(run) {
+
+// A plan split in a shared project (splitForCoordination in live-chat.mjs): the run did the tasks that could start, and
+// the rest waited for a teammate's files. From the plan message's queued part ({ plan, waitingFor, started, tries }).
+// Null when nothing of the plan waited.
+export function restOfPlan(queued) {
+  const tasks = queued?.plan?.tasks;
+  if (!Array.isArray(tasks) || !tasks.length) return null;
+  return {
+    titles: tasks.map((t) => String(t.title || 'a task')),
+    who: (queued.waitingFor || []).filter(Boolean).join(' and ') || 'a teammate',
+    started: Boolean(queued.started),
+    stuck: !queued.started && (queued.tries || 0) >= 3,
+  };
+}
+
+// The run did its part, but the plan is not finished while the rest waits: never "Done" for the whole goal.
+function partLine(total, run, rest) {
+  const first = total > 1 ? `The ${total} parts that could start are ${checkedWhat(run)}.` : `The part that could start is ${checkedWhat(run)}.`;
+  const n = rest.titles.length;
+  const named = listOf(rest.titles, 3);
+  if (rest.started) return `${first} The rest of the plan (${named}) started when the files were free and runs below.`;
+  if (rest.stuck) return `${first} The plan is not finished: ${named} could not start. Ask the Manager to plan ${n === 1 ? 'it' : 'them'} again.`;
+  return `${first} The plan is not finished: ${named} ${n === 1 ? 'waits' : 'wait'} for files that ${rest.who} ${/ and /.test(rest.who) ? 'hold' : 'holds'}, and ${n === 1 ? 'starts by itself' : 'start by themselves'} when they are free.`;
+}
+
+// rest: what of the run's plan still waits (restOfPlan). With it, a run that finished its own tasks is a part, not Done.
+export function runEndMessage(run, { rest = null } = {}) {
   if (!run || run.status === 'running') return null;
   const tasks = run.tasks || [];
   const done = tasks.filter((t) => t.status === 'done');
@@ -98,6 +124,7 @@ export function runEndMessage(run) {
   // Code with no tests the app could run is said to be untested, so nobody reads "Done" as "it works".
   const untested = !testLine && runFiles(run).some((f) => CODE_FILE.test(f)) ? 'Not tested: the project has no tests the app could run, so try it in the preview.' : '';
   if (!open.length && !unverified.length && !unconnected.length && tests?.state !== 'failed') {
+    if (rest) return { tone: 'partial', text: [partLine(total, run, rest), fixedLine(done), testLine || untested].filter(Boolean).join(' ') };
     return { tone: 'done', text: [doneLine(total, run), fixedLine(done), testLine || untested].filter(Boolean).join(' ') };
   }
   if (!open.length && !unverified.length && unconnected.length && tests?.state !== 'failed') {
