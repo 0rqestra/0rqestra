@@ -368,13 +368,13 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     rpc: (fn, args) => service.reservationRpc(fn, args),
     linkFor: (localProjectId) => service.linkFor(localProjectId),
     branchOf: (folder) => service.branchOf(folder),
-    onChange: () => void service.refreshBriefs(),
+    onChange: (projectId) => void service.refreshBriefs(projectId),
   });
   // Universal Workspace phase 5: shared tasks, claimed by each run before it starts (shared-tasks.ts).
   const sharedTasks = new SharedTaskCoordinator({
     rpc: (fn, args) => service.reservationRpc(fn, args),
     linkFor: (localProjectId) => service.linkFor(localProjectId),
-    onChange: () => void service.refreshBriefs(),
+    onChange: (projectId) => void service.refreshBriefs(projectId),
   });
   // Live Sync phase 3: the shared task register (planned and active tasks, overlap check before assignment).
   const registry = new TaskRegistryClient({
@@ -967,7 +967,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     const v = (payload ?? {}) as { runId?: unknown; projectId?: unknown; plan?: unknown };
     if (typeof v.runId !== "string" || typeof v.projectId !== "string") throw new Error("Invalid plan check.");
     const result = await registry.checkPlan({ runId: v.runId, localProjectId: v.projectId, plan: v.plan });
-    if (result.kind !== "solo") void service.refreshBriefs();
+    if (result.kind !== "solo") void service.refreshBriefs(service.linkFor(v.projectId)?.sharedProjectId);
     return result;
   });
   ipcMain.handle("teams:teammate-work", (event, projectId: unknown, userId: unknown) => {

@@ -84,7 +84,8 @@ export function splitSharedScope(plan: Plan, conflicts: Conflict[], view: Shared
 export interface SharedTaskDeps {
   rpc: Rpc;
   linkFor: (localProjectId: string) => { sharedProjectId: string; userId: string } | null;
-  onChange?: () => void;
+  // Told which shared project's tasks or claims changed.
+  onChange?: (sharedProjectId: string) => void;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => Timer;
   clearTimer?: (timer: Timer) => void;
@@ -244,24 +245,24 @@ export class RunClaims {
         return true;
       }
       claim.state = "paused";
-      this.c.changed();
+      this.c.changed(this.projectId);
       const again = (await this.c.rpc("resume_task_claim", { p_project_id: this.projectId, p_key: claim.key, p_claim_token: claim.token, p_ttl_seconds: this.c.ttlSeconds })) as Record<string, unknown>;
       if (again.status === "renewed" || again.status === "resumed") {
         claim.token = String(again.claim_token ?? claim.token);
         claim.validUntil = this.deadline(String(again.expires_at), String(again.server_now));
         claim.state = "valid";
-        this.c.changed();
+        this.c.changed(this.projectId);
         return true;
       }
       claim.state = "lost";
       claim.lostTo = typeof again.owner === "string" ? again.owner : null;
-      this.c.changed();
+      this.c.changed(this.projectId);
       return false;
     } catch {
       // Unreachable: the claim is trusted only until its known expiry.
       if (claim.state === "valid" && this.c.now() >= claim.validUntil) {
         claim.state = "paused";
-        this.c.changed();
+        this.c.changed(this.projectId);
       }
       return false;
     }
@@ -307,7 +308,7 @@ export class RunClaims {
         const status = String(r.status);
         // Stale: someone (our own earlier report) moved the version; once more on the current one.
         if (status === "stale" && attempt === 0) continue;
-        if (status === "updated") this.c.changed();
+        if (status === "updated") this.c.changed(this.projectId);
         return status === "updated" || status === "stale" || status === "not_holder" ? status : "failed";
       } catch {
         return "failed";
@@ -326,7 +327,7 @@ export class RunClaims {
     } catch {
       /* the claim expires by itself; a done task can be finished again on the next run */
     }
-    this.c.changed();
+    this.c.changed(this.projectId);
   }
 
   // The run stopped writing: done tasks were finished already; anything else is opened again.
@@ -359,8 +360,8 @@ export class SharedTaskCoordinator {
     return this.deps.rpc(fn, args);
   }
 
-  changed(): void {
-    this.deps.onChange?.();
+  changed(sharedProjectId: string): void {
+    this.deps.onChange?.(sharedProjectId);
   }
 
   forget(run: RunClaims): void {
@@ -425,7 +426,7 @@ export class SharedTaskCoordinator {
     }
     this.runs.set(info.runId, run);
     run.start();
-    this.changed();
+    this.changed(link.sharedProjectId);
     return { kind: "claimed", claims: run };
   }
 
