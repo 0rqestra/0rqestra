@@ -44,7 +44,9 @@ module.exports = async ({ win, shot, log, check, signal, waitFor, until }) => {
   await wizard.waitFor({ timeout: 30000 });
   const next = () => wizard.getByRole("button", { name: "Next", exact: true }).click();
   await wizard.getByLabel("Project name").fill(name);
-  const advanced = wizard.getByRole("button", { name: "Advanced options", exact: true });
+  // The row also says what the project gets ("Saved on this computer · No GitHub · Just you"), so its name only begins
+  // with "Advanced options" (since 3209fe9f, 23 Dec).
+  const advanced = wizard.getByRole("button", { name: /^Advanced options/ });
   if (await advanced.isVisible().catch(() => false)) await advanced.click();
   await next();
   await wizard.locator('[data-choice="cloud"]').click();
