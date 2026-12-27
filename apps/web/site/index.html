@@ -21,20 +21,25 @@
 <script type="module" src="start.mjs"></script>
 </head>
 <body>
+<!-- The start page is the app's chat for a visitor who is not signed in: the app's side menu and the chat with its
+     conductor, ideas and message box. Sizes and colours are the app's. -->
 <div class="shell">
   <aside class="side" aria-label="Orqestra">
-    <a class="brand" href="/"><img src="logo.png" alt="" width="26" height="26"><span>Orqestra</span></a>
+    <div class="nav-brand"><a class="nav-brand-name" href="/">Orqestra</a></div>
     <nav class="side-nav" aria-label="Main">
-      <a href="/" data-new><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>New chat</span></a>
-      <a href="#how"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>How it works</span></a>
-      <a href="#features"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Features</span></a>
-      <a href="#pricing"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v10H3zM7 12h.01M17 12h.01M12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Pricing</span></a>
-      <a href="#desktop"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H4zM9 20h6M12 16v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Download</span></a>
+      <a class="nav-new-chat" href="/" data-new><span class="nav-new-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span>New chat</span></a>
+      <a class="nav-new-chat" href="/app/" title="Log in to make a project"><span class="nav-new-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span>New project</span></a>
+      <a class="nav-item" href="#how"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/></svg><span>How it works</span></a>
+      <a class="nav-item" href="#features"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7Z"/></svg><span>Features</span></a>
+      <a class="nav-item" href="#pricing"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18v10H3zM7 12h.01M17 12h.01M12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"/></svg><span>Pricing</span></a>
+      <a class="nav-item" href="#desktop"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H4zM9 20h6M12 16v4"/></svg><span>Download</span></a>
     </nav>
-    <div class="side-card">
-      <p><strong>Answers built for your work</strong></p>
-      <p class="muted">Sign in to keep your chats, work in projects with a team of AI models and use the strongest ones.</p>
-      <a class="btn btn-block" href="/app/">Log in</a>
+    <div class="nav-recent" data-recent hidden>
+      <p class="nav-section-label">Recent</p>
+      <a class="nav-chat" href="/" aria-current="page" data-recent-title></a>
+    </div>
+    <div class="nav-bottom">
+      <a class="profile-button" href="/app/"><span class="profile-avatar" aria-hidden="true">G</span><span class="profile-text"><strong>Guest</strong><span>Log in or sign up for free</span></span></a>
     </div>
   </aside>
 
@@ -43,14 +48,15 @@
       <details class="menu">
         <summary aria-label="Menu"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></summary>
         <nav aria-label="Main">
-      <a href="/" data-new><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>New chat</span></a>
-      <a href="#how"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>How it works</span></a>
-      <a href="#features"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Features</span></a>
-      <a href="#pricing"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v10H3zM7 12h.01M17 12h.01M12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Pricing</span></a>
-      <a href="#desktop"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H4zM9 20h6M12 16v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Download</span></a>
+          <a href="/" data-new><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>New chat</span></a>
+          <a href="#how"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/></svg><span>How it works</span></a>
+          <a href="#features"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7Z"/></svg><span>Features</span></a>
+          <a href="#pricing"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18v10H3zM7 12h.01M17 12h.01M12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"/></svg><span>Pricing</span></a>
+          <a href="#desktop"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H4zM9 20h6M12 16v4"/></svg><span>Download</span></a>
         </nav>
       </details>
       <a class="brand bar-brand" href="/"><img src="logo.png" alt="" width="24" height="24"><span>Orqestra</span></a>
+      <p class="chat-title" data-title>New chat</p>
       <div class="bar-actions">
         <a class="btn btn-small" href="/app/">Log in</a>
         <a class="btn btn-small btn-ghost" href="/app/">Sign up for free</a>
@@ -59,21 +65,41 @@
 
     <main>
       <section class="chat-view start" aria-labelledby="start-title">
-        <h1 id="start-title">What should we build?</h1>
-        <ol class="thread" data-thread aria-live="polite" hidden></ol>
-        <form class="composer" data-start action="/app/" method="get">
-          <label class="sr-only" for="start-message">Your message</label>
-          <textarea id="start-message" rows="1" maxlength="8000" placeholder="Ask Orqestra" autocomplete="off" autofocus></textarea>
-          <button class="send-button" type="submit" aria-label="Continue in Orqestra" aria-describedby="start-note"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-        </form>
-        <div class="examples" role="group" aria-label="Examples">
-          <button type="button" data-example>Build a website for my padel club</button>
-          <button type="button" data-example>Plan a launch for my app</button>
-          <button type="button" data-example>Explain this contract in plain words</button>
+        <div class="chat-col">
+          <div class="chat-scroll">
+            <div class="welcome">
+            <svg class="conductor-figure" viewBox="0 0 280 246" aria-hidden="true" focusable="false">
+              <g class="cf-stand"><path class="cf-line" d="M140 197.5V238M117.5 238H162.5"/><path class="cf-desk" d="M111 168H169L176 197.5H104Z"/><path class="cf-notes" d="M123 178.5H157M120.5 186.5H151.5"/></g>
+              <g class="cf-body">
+                <g class="cf-arm cf-arm-left"><path d="M110.8 124.6C96 127 77 119 68.6 95.4"/><circle cx="68.6" cy="95.4" r="3.8"/></g>
+                <g class="cf-arm cf-arm-right"><path d="M169.2 124.6C184 126 200 110 206.6 83.8"/><path class="cf-baton" d="M206.6 83.8L244 32.8"/><circle cx="206.6" cy="83.8" r="3.8"/><circle class="cf-tip" cx="244" cy="32.8" r="3.4"/></g>
+                <rect class="cf-torso" x="109" y="102" width="62" height="60" rx="17"/><path class="cf-tie" d="M131 115.5V124.5L139 120ZM149 115.5V124.5L141 120Z"/>
+                <g class="cf-head"><rect x="114" y="44" width="52" height="47" rx="14"/><g class="cf-eyes"><circle cx="130.5" cy="67" r="3.2"/><circle cx="149.5" cy="67" r="3.2"/></g></g>
+              </g>
+            </svg>
+              <h1 id="start-title" data-greeting>What should we build?</h1>
+            </div>
+            <ol class="thread" data-thread aria-live="polite" hidden></ol>
+          </div>
+          <div class="composer-wrap">
+            <div class="start-ideas">
+              <div class="start-ideas-row" role="group" aria-label="Ideas to start from">
+                <button type="button" data-example="Build a snake game that runs in the browser: arrow keys to steer, a score, and a button to play again."><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>Snake game</button>
+                <button type="button" data-example="Build a one-page website for a small café: a welcome with its name, the menu with prices, opening hours, and how to find it."><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3Z"/></svg>Café website</button>
+                <button type="button" data-example="Build a budget tracker on one page: add income and expenses, see the balance, and keep everything after a reload."><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 16a8.5 8.5 0 1 1 17 0"/><path d="m12 16 4-4.5"/><path d="M3.5 16h17"/></svg>Budget tracker</button>
+              </div>
+              <p id="start-note">Pick an idea or describe your own. Next you log in or sign up, and nothing is sent until you press Send there.</p>
+            </div>
+            <form class="composer" data-start action="/app/" method="get">
+              <label class="sr-only" for="start-message">Your message</label>
+              <textarea id="start-message" rows="2" maxlength="8000" placeholder="Describe what you want to build…" autocomplete="off" autofocus></textarea>
+              <a class="attach-button" href="/app/" title="Log in to add files" aria-label="Log in to add files"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></a>
+              <a class="picker-button" href="/app/" title="Log in to choose who answers"><span>Auto</span><span class="picker-chevron" aria-hidden="true">⌄</span></a>
+              <button class="send-button" type="submit" aria-label="Continue in Orqestra" aria-describedby="start-note"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 7-7 7 7M12 5v14"/></svg></button>
+            </form>
+            <div class="turnstile" data-turnstile hidden></div>
+          </div>
         </div>
-        <div class="turnstile" data-turnstile hidden></div>
-        <p class="note" id="start-note">Next you log in or sign up. Your message waits in the message box, and nothing is sent until you press Send.</p>
-        <a class="how-link" href="#how">See how a team of AI models builds it</a>
       </section>
 
     <section id="how" class="page" aria-labelledby="how-title">
