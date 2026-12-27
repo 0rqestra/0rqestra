@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { hasInlineVisual, inlineVisualRequest, presentationLabel, presentationNeed, visualFormat, visualProblem, withoutVisualPlan } from "./visual-format";
+import { hasInlineVisual, inlineVisualRequest, presentationLabel, presentationNeed, productWork, visualFormat, visualProblem, withoutVisualPlan } from "./visual-format";
+import { buildPrompt, PLAN_FORMAT } from "./providers/history";
 
 describe("presentationNeed", () => {
   it("asks for nothing visual in a plain question", () => {
@@ -90,6 +91,47 @@ describe("inline visual intent", () => {
     for (const text of ["Bygg en app med en 3D-graf", "Skapa en webbsida med en graf", "Create a graph in a file", "Bygg en 3D-yta med teamet", "Uppdatera projektet och skapa en graf"]) {
       expect(inlineVisualRequest(text), text).toBe(false);
     }
+  });
+});
+
+// Work package D (deep audit, 27 December 2026): "build a 3D game" became a rotatable surface in the chat. "3d" and
+// "interaktiv" read as a request to see something, "spel" was not a product, so the Manager got no plan instruction,
+// only the plot3d form, and a reply without the block was sent back to draw it ("Do not write a plan").
+describe("a game or an app to build is work for the team, never a visual in the chat", () => {
+  const BUILDS = [
+    "Bygg ett 3D-spel där två spelare skjuter på varandra",
+    "Skapa ett 3D shooter spel som vi kan spela tillsammans",
+    "gör spelet i 3d istället för 2d",
+    "Gör spelet interaktivt med kontroller för att röra sig",
+    "Bygg en 3D-shooter med multiplayer",
+    "Build a 3D shooter game we can play together",
+    "Make the game 3D",
+    "Create an interactive game where you shoot targets",
+    "Gör appen interaktiv",
+  ];
+  it("is product work, with no inline visual and no visual form", () => {
+    for (const text of BUILDS) {
+      expect(productWork(text), text).toBe(true);
+      expect(inlineVisualRequest(text), text).toBe(false);
+      expect(presentationNeed(text), text).toEqual([]);
+    }
+  });
+  it("gives the Manager the plan instruction and no visual blocks", () => {
+    const team = [{ name: "Bob", role: "Builder", ready: true }];
+    const text = BUILDS[0]!;
+    const prompt = buildPrompt([], text, team, null, "auto", [], undefined, false, { visual: presentationNeed(text) });
+    expect(prompt).toContain(PLAN_FORMAT);
+    expect(prompt).toContain("When the user wants something built or written as files");
+    expect(prompt).not.toContain("Do not turn a visual");
+    expect(prompt).not.toContain("Visuals: the app can draw");
+  });
+  it("still draws a visual that is about a game, and a surface or graph asked for by itself", () => {
+    expect(presentationNeed("Gör en graf av spelets poäng: 12, 15, 19, 23 och 30")).toEqual(["chart"]);
+    expect(inlineVisualRequest("Make a chart of the game's scores 12, 15, 19, 23, 30")).toBe(true);
+    expect(inlineVisualRequest("Visualize the prisoner's dilemma in game theory")).toBe(true);
+    expect(inlineVisualRequest("Rita ett flödesschema över hur appen fungerar")).toBe(true);
+    expect(presentationNeed("Skapa en roterbar 3D-yta för z = sin(x)·cos(y)")).toEqual(["plot3d"]);
+    expect(productWork("Visualisera sin(x) med ett reglage för amplituden")).toBe(false);
   });
 });
 

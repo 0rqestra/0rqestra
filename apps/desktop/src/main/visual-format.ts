@@ -32,12 +32,24 @@ const GROWTH = /\b(ränta på ränta|compound\w*|tillväxt\w*|growth|växer|grow
 const DYNAMICS = /\b(differentialekvation\w*|differential equations?|svängning\w*|oscillat\w*|dämpad\w*|dämpning\w*|damped|damping|harmonisk\w*|harmonic|rörelseekvation\w*|equations? of motion|tidsförlopp\w*|som funktion av tiden|as a function of time)\b/i;
 // Work on the project or by the team is never an inline answer, whatever it also asks to see.
 const PROJECT_WORK = /(?<![\p{L}\p{N}_])(med teamet|with the team|teamet ska|agenterna|the agents|(?:uppdatera|ändra|update|change|edit|bygg|build) .{0,30}(?:projekt|project)\w*)\b/iu;
+// A product the team builds or changes: a game, an app or a site, in its Swedish forms too ("3D-spelet", "appen").
+// "Bygg ett 3D-spel där två spelare skjuter" asks for a game, not for a rotatable surface: "3d" and "interaktiv" alone
+// made it a plot3d answer, and the correction attempt then forbade a plan (deep audit, 27 December 2026, the 3D duel).
+const PRODUCT = /(?<![\p{L}\p{N}_])(?:[\p{L}-]*(?:spel|spelet|spelen|spelets)|games?(?![\s-]+theor)|gamet|shooter\w*|multiplayer|flerspelar\w*|apps?|appen|apparna|appens|application\w*|applikation\w*|webbapp\w*|web app|websites?|web pages?|webpages?|webbsid\w*|hemsid\w*)(?![\p{L}\p{N}_])/iu;
+const PRODUCT_VERB = /(?<![\p{L}\p{N}_])(?:bygg|bygga|skapa|gör|göra|utveckla|programmera|koda|ändra|uppdatera|fixa|lägg till|förvandla|build|create|make|develop|program|code|change|update|fix|add|turn|convert)(?![\p{L}\p{N}_])/iu;
+// "Gör en graf av spelets poäng" asks for a graph about a game: the thing to make is the visual, not the game.
+const VISUAL_OBJECT = /(?<![\p{L}\p{N}_])(?:gör|skapa|rita|bygg|visa|generera|make|create|draw|build|show|generate)\s+(?:(?:en|ett|a|an|the|ny|nytt|new|enkel|enkelt|simple|interaktiv\w*|interactive|roterbar\w*|rotatable|3d)\s+){0,3}(?:graf\w*|diagram\w*|charts?|graphs?|plots?|figur\w*|figures?|yt(?:a|an|or)|surfaces?|kurv\w*|curves?|flödesschem\w*|flowcharts?|visualisering\w*|visuali[sz]ations?|illustration\w*)(?![\p{L}\p{N}_])/iu;
+// Work on a product: the team builds it, and no visual block stands in for it.
+export function productWork(message: string): boolean {
+  return PRODUCT_VERB.test(message) && PRODUCT.test(message) && !VISUAL_OBJECT.test(message);
+}
 export function inlineVisualRequest(message: string): boolean {
-  return asksToSee(message) && !PROJECT_WORK.test(message) && !/\b(website|web page|webpage|web app|application|app|webbsida|hemsida|webbapp|applikation|(?:save|export|download|spara|exportera|ladda ner) .{0,30}(?:file|fil|png|pdf|svg)|(?:write|create|build|edit|update|add|skriv|skapa|bygg|ändra|uppdatera|lägg till) .{0,45}(?:report|document|rapport|dokument|presentation|repo|repository|codebase|kodbas|file|fil)(?:s|en|et|er|erna)?)\b/i.test(message);
+  return asksToSee(message) && !PROJECT_WORK.test(message) && !productWork(message) && !/\b(website|web page|webpage|web app|application|app|webbsida|hemsida|webbapp|applikation|(?:save|export|download|spara|exportera|ladda ner) .{0,30}(?:file|fil|png|pdf|svg)|(?:write|create|build|edit|update|add|skriv|skapa|bygg|ändra|uppdatera|lägg till) .{0,45}(?:report|document|rapport|dokument|presentation|repo|repository|codebase|kodbas|file|fil)(?:s|en|et|er|erna)?)\b/i.test(message);
 }
 
 export function presentationNeed(message: string): VisualKind[] {
   const text = message.slice(0, 4000);
+  if (productWork(text)) return [];
   const asks = asksToSee(text);
   const kinds = new Set<VisualKind>();
   if (SURFACE.test(text) && (asks || FUNCTION.test(text))) kinds.add("plot3d");

@@ -614,6 +614,22 @@ describe("Auto byter AI när kvoten är slut", () => {
   });
 });
 
+ // Work package D (deep audit, 27 December 2026): a request to build a 3D game was answered with a 3D surface.
+ describe("a game to build is planned, not drawn",()=>{
+  it("sends the Manager's plan-needed answer on to planning, never back to draw a visual",async()=>{
+    const {claude,service,emit}=setup();
+    service.start({...valid,team:[{name:"Bob",role:"Builder",ready:true}],text:"Bygg ett 3D-spel där två spelare skjuter på varandra"},emit);
+    await tick();
+    expect(claude.requests[0]!.visual).toBeUndefined();
+    claude.queues[0]!.push({type:"completed",text:"<orqestra-plan-needed/>",usage:null,limits:[]});
+    claude.queues[0]!.end();await tick();await tick();
+    expect(claude.requests).toHaveLength(2);
+    expect(claude.requests[1]!.planMode).toBe(true);
+    expect(claude.requests[1]!.text).not.toContain("directly in this chat");
+    claude.queues[1]!.end();await tick();
+  });
+ });
+
  describe("Orqestra AI upstream fallback",()=>{
   async function gatewayReply(failure: "busy" | "budget" | "no_balance" | "config", models=["claude-sonnet-5-5","claude-haiku-5-5","gpt-6.2-sol","gpt-6-luna"], plan=false, model="auto"){
     const used: string[]=[];
