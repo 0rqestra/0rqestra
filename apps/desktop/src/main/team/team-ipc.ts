@@ -27,6 +27,7 @@ import { refreshRunFolder } from "../workspace/run-folder";
 import { accessService } from "../access/registry";
 import { safeRelativePath } from "./plan";
 import { choosePreviewSource, type Product } from "../preview/products";
+import { publishFindings } from "../preview/publish-check";
 import { rememberPreviewHost } from "../preview/preview-protocol";
 import { CheckpointStore } from "./checkpoint";
 import { ProjectDecisions } from "./communication";
@@ -356,6 +357,14 @@ export function registerTeamIpc(
     const source = previewSource(projectId);
     const local = source.products;
     return { host: rememberPreviewHost(projectId, source.root), from: source.from, products: sharedProducts ? await sharedProducts(projectId, local).catch(() => local) : local };
+  });
+  // Before a product is published (PublishMenu.jsx): keys and passwords in its files, by file name and kind only.
+  ipcMain.handle("team:publish-check", (event, projectId: unknown, productId: unknown) => {
+    guard(event);
+    if (typeof projectId !== "string" || typeof productId !== "string") throw new Error("Invalid product.");
+    const source = previewSource(projectId);
+    const product = source.products.find((p) => p.id === productId);
+    return product ? publishFindings(source.root, product.files) : { checked: 0, findings: [] };
   });
   // A document product (a Markdown report): its text for the preview, and the same as a Word file.
   const documentFile = (projectId: unknown, rel: unknown) => {
