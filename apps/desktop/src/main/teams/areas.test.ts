@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AreaInputError, AreasClient, BRIEF_MAX, areaBriefText, areaErrorText, areaPayload, deriveDots, notesPayload, parseArea, type AreaRecord, type DotInput } from "./areas";
 import type { RegistryView, ReservationView } from "./teams-service";
 import type { SharedTask } from "./shared-tasks";
+import { SupabaseError } from "./supabase-api";
 
 const NOW = Date.parse("2026-12-20T12:00:00Z");
 const later = new Date(NOW + 120_000).toISOString();
@@ -104,6 +105,11 @@ describe("what leaves the computer", () => {
     expect(areaErrorText(new Error("rate_limited"))).toMatch(/Too many/);
     expect(areaErrorText(new AreaInputError("nope"))).toBe("nope");
     expect(areaErrorText(new Error("boom"))).toMatch(/could not be saved/);
+  });
+
+  it("says plainly that the server cannot store areas yet, not PostgREST's message", () => {
+    const missing = new SupabaseError("Could not find the function public.upsert_project_areas(p_areas, p_project_id) in the schema cache", 404, "PGRST202");
+    expect(areaErrorText(missing)).toBe("Orqestra's server cannot store areas yet, so nothing was changed.");
   });
 });
 

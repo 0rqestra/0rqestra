@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { SupabaseApi, SupabaseError, UNREACHABLE, type FetchLike } from "./supabase-api";
+import { NOT_ON_SERVER, SupabaseApi, SupabaseError, UNREACHABLE, type FetchLike } from "./supabase-api";
 import { SERVER_TROUBLE, friendlyError, weakPasswordText } from "./teams-service";
 
 // What a person sees when signing in fails, for each answer the web app met (a scripted server, as in the browser test):
@@ -48,6 +48,34 @@ describe("signing in when the server fails", () => {
 
   it("still names a refusal it does not know, so it can be reported", () => {
     expect(friendlyError(new SupabaseError("Invalid input", 422, "validation_failed"))).toBe("The server refused: Invalid input");
+  });
+});
+
+describe("a feature whose database update the server does not have yet", () => {
+  // PostgREST's own answers when a function or a table is not there, as a server answers before a migration is applied.
+  const NO_FUNCTION = JSON.stringify({ code: "PGRST202", details: "Searched for the function public.set_live_mode with parameters p_mode, p_project_id", hint: null, message: "Could not find the function public.set_live_mode(p_mode, p_project_id) in the schema cache" });
+  const NO_TABLE = JSON.stringify({ code: "PGRST205", details: null, hint: null, message: "Could not find the table 'public.live_notes' in the schema cache" });
+
+  async function rpcError(body: string): Promise<unknown> {
+    const api = new SupabaseApi({ url: "https://example.test", publishableKey: "sb_publishable_test", source: "test" }, answering(404, body));
+    try {
+      await api.rpc("access-token", "set_live_mode", { p_mode: "watch" });
+    } catch (error) {
+      return error;
+    }
+    throw new Error("the call did not fail");
+  }
+
+  it("says Orqestra's server cannot do it yet, never the server's message with the function's name", async () => {
+    for (const body of [NO_FUNCTION, NO_TABLE]) {
+      const text = friendlyError(await rpcError(body));
+      expect(text).toBe(NOT_ON_SERVER);
+      expect(text).not.toMatch(/schema cache|public\.|refused|Teams server|migration|\.sql/);
+    }
+    // Postgres' own codes, for a function, a table and a column that is not there.
+    expect(friendlyError(new SupabaseError("function public.x() does not exist", 404, "42883"))).toBe(NOT_ON_SERVER);
+    expect(friendlyError(new SupabaseError('relation "public.x" does not exist', 400, "42P01"))).toBe(NOT_ON_SERVER);
+    expect(friendlyError(new SupabaseError("column shared_projects.live_mode does not exist", 400, "42703"))).toBe(NOT_ON_SERVER);
   });
 });
 

@@ -120,7 +120,7 @@ export function LiveDialog({ api, sharedProjectId, Icon, notify, onClose }) {
       </div>
 
       {error && <p className="app-error" role="alert">{error}</p>}
-      {!view.available && <p className="agent-muted">This server does not have the live view's database update yet, so the live view cannot start.</p>}
+      {!view.available && <p className="agent-muted">Orqestra's server does not have the live view yet, so it cannot start.</p>}
 
       <div className="lv-mode">
         {isBuilder ? <div role="radiogroup" aria-label="Live mode" className="lv-modes">

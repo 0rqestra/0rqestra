@@ -1,4 +1,4 @@
-import { SupabaseError } from "./supabase-api";
+import { NOT_ON_SERVER, SupabaseError, missingOnServer } from "./supabase-api";
 
 // Deleting a project for good, and handing it to someone else. The database decides everything (20261223110000_project_deletion.sql and
 // 20261223100000_project_leave_and_transfer.sql): who may, the three confirmations, and when a deletion is finished. This carries the owner's steps
@@ -37,7 +37,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const LOCAL_ID = /^[A-Za-z0-9_-]{1,64}$/;
 // The buckets a project's files can be in. A name from anywhere else is never deleted, whatever the server answers.
 const BUCKETS = ["workspaces", "cloud-projects"];
-const NOT_YET = "The Teams server cannot do this yet. The owner of the server applies its database update (docs/projektradering.md).";
+// A server without the database update for deleting and handing over projects (docs/projektradering.md).
+const NOT_YET = `${NOT_ON_SERVER} Nothing was changed.`;
+// A solo project can still leave the app without the server (the project menu's Remove from Orqestra).
+const SOLO_NOT_YET = "Orqestra's server cannot delete projects yet, so nothing was deleted. Remove from Orqestra in the project's menu takes it out of the app and keeps its folder on this computer.";
 
 // What the database says when it refuses, in words for the person.
 export const LIFECYCLE_MESSAGES: Record<string, string> = {
@@ -86,13 +89,12 @@ export class ProjectLifecycle {
 
   constructor(private readonly o: LifecycleDeps) {}
 
-  private async rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
+  private async rpc<T>(fn: string, args: Record<string, unknown>, notYet = NOT_YET): Promise<T> {
     try {
       return await this.o.rpc<T>(fn, args);
     } catch (error) {
-      const missing = error instanceof SupabaseError && (error.code === "PGRST202" || error.code === "42883");
       const known = error instanceof SupabaseError ? LIFECYCLE_MESSAGES[error.message] : undefined;
-      throw new Error(missing ? NOT_YET : known ?? this.o.friendly(error), { cause: error });
+      throw new Error(missingOnServer(error) ? notYet : known ?? this.o.friendly(error), { cause: error });
     }
   }
 
@@ -106,7 +108,7 @@ export class ProjectLifecycle {
     if (kind !== "shared" && kind !== "solo") throw new Error(LIFECYCLE_MESSAGES.unknown_project!);
     if (typeof project !== "string" || !(kind === "shared" ? UUID : LOCAL_ID).test(project)) throw new Error(LIFECYCLE_MESSAGES.unknown_project!);
     if (kind === "solo" && (typeof name !== "string" || !name.trim() || name.length > 200)) throw new Error(LIFECYCLE_MESSAGES.unknown_project!);
-    const r = obj(await this.rpc("project_deletion_begin", { p_kind: kind, p_project: project, p_name: kind === "solo" ? name : null }));
+    const r = obj(await this.rpc("project_deletion_begin", { p_kind: kind, p_project: project, p_name: kind === "solo" ? name : null }, kind === "solo" ? SOLO_NOT_YET : NOT_YET));
     if (typeof r.session !== "string" || !UUID.test(r.session) || typeof r.name !== "string") throw new Error("The server did not answer as expected. Nothing was deleted.");
     const h = obj(r.has);
     return { session: r.session, name: r.name, expiresAt: String(r.expires_at ?? ""), has: { members: count(h.members), files: count(h.files), bytes: count(h.bytes), hosted: count(h.hosted), secrets: count(h.secrets) } };
