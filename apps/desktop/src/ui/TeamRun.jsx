@@ -330,7 +330,7 @@ function RunChecklist({ run, nameOf }) {
   );
 }
 
-// A run where everything was finished and checked says so, instead of the checklist just disappearing.
+// A run where everything was written, reviewed and (when the engine could check it) connected says so, instead of the checklist just disappearing.
 function RunDone({ run }) {
   const end = runEndMessage(run);
   if (end?.tone !== 'done') return null;

@@ -150,7 +150,7 @@ export type TeamEvent =
   // starts: how often tasks were started, for the measurements (a duplicate is a task started while it ran).
   // Pause (unified-conversation-plan §4.3): no new agent request starts while paused; requests already running finish.
   | { type: "paused"; paused: boolean }
-  | { type: "run-finished"; status: "done" | "failed" | "stopped"; summary: string; files: { path: string; bytes: number }[]; calls: number; usage: { inputTokens: number; outputTokens: number }; totals?: UsageTotals; decisions?: (DecisionRequest & { fresh: boolean })[]; starts?: { tasks: number; attempts: number; duplicates: number; repeatedDecisions: number }; integration?: IntegrationResult; parallel?: ParallelStats; reviews?: ReviewStats & { contextRequests: number }; capacity?: Bottleneck[]; slowCalls?: number }
+  | { type: "run-finished"; status: "done" | "failed" | "stopped"; summary: string; files: { path: string; bytes: number }[]; calls: number; usage: { inputTokens: number; outputTokens: number }; totals?: UsageTotals; decisions?: (DecisionRequest & { fresh: boolean })[]; starts?: { tasks: number; attempts: number; duplicates: number; repeatedDecisions: number }; integration?: IntegrationResult; connection?: { checked: boolean; unconnected: string[]; entries: string[] }; parallel?: ParallelStats; reviews?: ReviewStats & { contextRequests: number }; capacity?: Bottleneck[]; slowCalls?: number }
   // Phase 7 (execution.ts): the run's changes checked together (imports between files), after parallel work.
   | { type: "integration"; result: IntegrationResult }
   // The project's own tests, run by the app in a locked container (test-check.ts). running: they have started.
@@ -511,6 +511,9 @@ export class TeamRun {
   private connectDirty = false;
   private connectTried = false;
   private unconnected: UnusedFile[] = [];
+  // What the run's result says about it (run-finished): whether the check ran, what is still not used and the start files
+  // that would use it. A run whose new files nothing uses is not reported as finished (calm-run.mjs, live-chat.mjs).
+  private connection: { checked: boolean; unconnected: string[]; entries: string[] } = { checked: false, unconnected: [], entries: [] };
   // The task being sent back to connect them, as it was: kept if the attempt does not pass (keepApproved).
   private connecting: { taskId: string; status: TaskStatus; files: { path: string; content: string }[]; restore: () => void } | null = null;
   private readonly clashNote = new Map<string, string>();
@@ -2464,6 +2467,7 @@ The user answered: ${q.answer}`);
   private connect(): boolean {
     this.connectDirty = false;
     this.unconnected = [];
+    this.connection = { checked: false, unconnected: [], entries: [] };
     const { workspace, plan } = this.o;
     for (const [id, checks] of this.blockedChecks) this.blockedChecks.set(id, checks.filter((c) => !c.startsWith("Not connected")));
     const settled = (t: PlanTask) => ["done", "unverified"].includes(this.status.get(t.id) ?? "") || (this.soloPending.has(t.id) && this.status.get(t.id) === "reviewing");
@@ -2473,6 +2477,8 @@ The user answered: ${q.answer}`);
     if (files.length >= 5000) return false;
     const read = (p: string) => readFiles(workspace, [p], 400_000)[0]?.content ?? null;
     const { unused, entries } = unusedFiles({ files, read, created: this.created });
+    // No start files: nothing to judge (no new code) or the product loads files by pattern, so "connected" is never claimed.
+    this.connection = { checked: entries.length > 0, unconnected: unused.map((u) => u.path).slice(0, 20), entries: entries.slice(0, 3) };
     if (!unused.length) return false;
     const makerOf = (p: string) => plan.tasks.find((t) => t.id === this.writerOf.get(p.toLowerCase()));
     const makers = unused.map((u) => makerOf(u.path)).filter((t): t is PlanTask => Boolean(t));
@@ -3773,7 +3779,7 @@ The user answered: ${q.answer}`);
     const totals = this.ledger.totals();
     const decisions = status === "stopped" ? [] : this.decisions.report();
     const starts = { tasks: [...this.startsOf.values()].reduce((a, b) => a + b, 0), attempts: this.attemptsStarted, duplicates: this.duplicateStarts, repeatedDecisions: this.decisions.repeats };
-    this.o.emit({ type: "run-finished", status, summary, files: [...this.written.values()], calls: this.calls, usage: { inputTokens: totals.inputTokens, outputTokens: totals.outputTokens }, totals, decisions, starts, ...(this.integration ? { integration: this.integration } : {}), parallel: { ...this.stats }, reviews: { ...this.reviewStats, reviewers: this.reviewersSeen.size }, capacity: bottlenecks({ ...this.reviewStats, reviewers: this.codeReviewersSeen.size }, { waits: this.stats.providerWaits, waitMs: this.stats.providerWaitMs }, { reviewers: [...this.codeReviewersSeen].map((id) => this.o.agents.find((a) => a.id === id)?.name ?? id) }), slowCalls: this.slowCalls });
+    this.o.emit({ type: "run-finished", status, summary, files: [...this.written.values()], calls: this.calls, usage: { inputTokens: totals.inputTokens, outputTokens: totals.outputTokens }, totals, decisions, starts, ...(this.integration ? { integration: this.integration } : {}), connection: this.connection, parallel: { ...this.stats }, reviews: { ...this.reviewStats, reviewers: this.reviewersSeen.size }, capacity: bottlenecks({ ...this.reviewStats, reviewers: this.codeReviewersSeen.size }, { waits: this.stats.providerWaits, waitMs: this.stats.providerWaitMs }, { reviewers: [...this.codeReviewersSeen].map((id) => this.o.agents.find((a) => a.id === id)?.name ?? id) }), slowCalls: this.slowCalls });
   }
 
   // The decision points raised in this run (tests and the measurements).

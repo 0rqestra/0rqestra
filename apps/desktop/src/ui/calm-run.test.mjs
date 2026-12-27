@@ -7,7 +7,7 @@ const run = (status, tasks, more = {}) => ({ id: 'r', status, goal: 'Padel', tas
 
 describe('runEndMessage', () => {
   it('says done only when every part is done and checked', () => {
-    expect(runEndMessage(run('done', [task('a', 'done'), task('b', 'done')]))).toEqual({ tone: 'done', text: 'Done. All 2 parts are finished and checked.' });
+    expect(runEndMessage(run('done', [task('a', 'done'), task('b', 'done')]))).toEqual({ tone: 'done', text: 'Done. All 2 parts are written and reviewed.' });
   });
   it('never presents unverified work as finished', () => {
     const m = runEndMessage(run('done', [task('a', 'done'), task('b', 'unverified')], { autoReplan: { stopped: 'replans' } }));
@@ -89,9 +89,9 @@ describe('runEndMessage', () => {
   it('says what the reviews found and that it was fixed', () => {
     const fixed = { ...task('a', 'done'), review: { approved: true, problems: [] }, caught: ['The date input has no label.'] };
     expect(fixedAfterReview(fixed)).toBe(true);
-    expect(runEndMessage(run('done', [fixed, task('b', 'done')]))).toEqual({ tone: 'done', text: 'Done. All 2 parts are finished and checked. The review found 1 problem along the way, and it was fixed.' });
+    expect(runEndMessage(run('done', [fixed, task('b', 'done')]))).toEqual({ tone: 'done', text: 'Done. All 2 parts are written and reviewed. The review found 1 problem along the way, and it was fixed.' });
     const two = { ...fixed, caught: ['No label.', 'No alt text.'] };
-    expect(runEndMessage(run('done', [two, fixed])).text).toBe('Done. All 2 parts are finished and checked. The reviews found 3 problems along the way, and they were fixed.');
+    expect(runEndMessage(run('done', [two, fixed])).text).toBe('Done. All 2 parts are written and reviewed. The reviews found 3 problems along the way, and they were fixed.');
     // A part whose last review still did not approve was not fixed: nothing is claimed.
     expect(fixedAfterReview({ ...fixed, review: { approved: false, problems: ['No label.'] } })).toBe(false);
     expect(fixedAfterReview({ ...fixed, status: 'unverified' })).toBe(false);
@@ -122,7 +122,7 @@ describe("the project's tests in the end message", () => {
   const suite = (state, passed, failed) => ({ root: 'padel', kind: 'python', state, passed, failed, note: '', output: '' });
   it('says how many tests passed when the app ran them', () => {
     const m = runEndMessage(run('done', [task('a', 'done')], { tests: { running: false, state: 'passed', note: 'padel: 14 tests passed', suites: [suite('passed', 14, 0)] } }));
-    expect(m).toEqual({ tone: 'done', text: "Done. The work is finished and checked. The project's tests pass when the app runs them (14 passed)." });
+    expect(m).toEqual({ tone: 'done', text: "Done. The work is written and reviewed. The project's tests pass when the app runs them (14 passed)." });
   });
   it('never says done while the tests fail', () => {
     const m = runEndMessage(run('failed', [task('a', 'done')], { tests: { running: false, state: 'failed', note: 'padel: 1 test failed, 13 passed', suites: [suite('failed', 13, 1)] } }));

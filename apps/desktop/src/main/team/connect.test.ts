@@ -60,6 +60,8 @@ describe("a feature nothing in the product uses", () => {
     expect(r.finished.status).toBe("done");
     expect(r.finished.summary).not.toMatch(/Not connected/);
     expect(r.finished.integration?.state).not.toBe("blocked");
+    // The result says the check ran and found nothing unused, so the chat may say the work is connected.
+    expect(r.finished.connection).toMatchObject({ checked: true, unconnected: [] });
   });
 
   it("lets the feature's author change the existing page when no task in the plan has it", async () => {
@@ -73,12 +75,21 @@ describe("a feature nothing in the product uses", () => {
     expect(r.finished.summary).not.toMatch(/Not connected/);
   });
 
+  it("never claims the product uses the new files when it loads files by pattern", async () => {
+    const r = await run([task("t1", "main.js"), task("t2", "cart.js")], (id) => (id === "t2" ? file("cart.js", CART) : file("main.js", "const parts = require.context('./', true, /\\.js$/);")));
+    expect(r.again).toEqual([]);
+    expect(r.finished.status).toBe("done");
+    expect(r.finished.connection).toEqual({ checked: false, unconnected: [], entries: [] });
+  });
+
   it("says so when it is still not connected, and never fails the finished work", async () => {
     const r = await run([task("t1", "index.html"), task("t2", "cart.js")], (id) => (id === "t2" ? file("cart.js", CART) : file("index.html", PAGE)));
     expect(r.again).toEqual(["t1"]);
     expect(r.finished.status).toBe("done");
     expect(r.finished.summary).toMatch(/Not connected to the product yet: cart\.js/);
     expect(r.finished.integration).toMatchObject({ state: "blocked", note: "1 new file is not connected to the product." });
+    // The same in a form the chat can act on: what is still not used, and the start file that would use it.
+    expect(r.finished.connection).toEqual({ checked: true, unconnected: ["cart.js"], entries: ["index.html"] });
     expect([r.status("t1"), r.status("t2")]).toEqual(["done", "done"]);
     // The feature is not shown as verified; the page is.
     expect([isVerified(r.result("t1")), isVerified(r.result("t2"))]).toEqual([true, false]);
