@@ -142,6 +142,11 @@ function turnstileFor(doc, win, slot, siteKey) {
   });
 }
 
+// The greeting above an empty chat, the app's (live-chat.mjs: greeting) without a name.
+export function greeting(hour = new Date().getHours()) {
+  return hour < 5 ? "Up late" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+}
+
 export function startPage(doc, win) {
   const form = doc.querySelector("[data-start]");
   const box = form?.querySelector("textarea");
@@ -152,6 +157,8 @@ export function startPage(doc, win) {
     if (packed) win.name = packed;
     win.location.assign(form.getAttribute("action") || "/app/");
   };
+  const hello = doc.querySelector("[data-greeting]");
+  if (hello) hello.textContent = greeting();
   const submit = settings?.siteKey ? guestChat(doc, win, form, box, settings) : go;
   form.addEventListener("submit", (e) => { e.preventDefault(); submit(); });
   // On a touch screen without a mouse (a phone) the keyboard's return key starts a new line and the arrow sends, as in
@@ -161,7 +168,7 @@ export function startPage(doc, win) {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing && (e.ctrlKey || e.metaKey || !touchOnly())) { e.preventDefault(); submit(); }
   });
   for (const b of doc.querySelectorAll("[data-example]")) {
-    b.addEventListener("click", () => { box.value = b.textContent.trim(); box.focus(); });
+    b.addEventListener("click", () => { box.value = b.getAttribute?.("data-example") || b.textContent.trim(); box.focus(); });
   }
 }
 
@@ -170,8 +177,7 @@ export function guestChat(doc, win, form, box, settings, client = null) {
   const thread = doc.querySelector("[data-thread]");
   const dialog = doc.querySelector("[data-limit]");
   const note = doc.querySelector("#start-note");
-  if (note) note.textContent = "Try Orqestra without an account: a few short questions. Log in or sign up for free for more.";
-  box.placeholder = "Ask anything";
+  if (note) note.textContent = "Pick an idea or ask anything. Guests get a few short answers from a free model; log in to have a team of AI agents build it.";
   client ??= guestClient({ fetch: win.fetch.bind(win), turnstile: turnstileFor(doc, win, doc.querySelector("[data-turnstile]"), settings.siteKey), storage: win.sessionStorage, publishableKey: win.__ORQESTRA_WEB__?.publishableKey });
   let last = "", busy = false;
   const line = (who, text) => {
@@ -180,6 +186,14 @@ export function guestChat(doc, win, form, box, settings, client = null) {
     li.textContent = text; // text only, never HTML
     thread.append(li);
     return li;
+  };
+  // The chat's name in the title row and under Recent, as in the app: its first message ("" for none yet).
+  const named = (text) => {
+    const title = doc.querySelector("[data-title]"), recent = doc.querySelector("[data-recent]"), entry = doc.querySelector("[data-recent-title]");
+    if (title) title.textContent = text || "New chat";
+    if (entry) entry.textContent = text;
+    if (recent) recent.hidden = !text;
+    box.placeholder = text ? "Reply…" : "Describe what you want to build…";
   };
   const calm = win.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   const follow = (li) => li.scrollIntoView?.({ block: "end", behavior: calm ? "auto" : "smooth" });
@@ -228,11 +242,12 @@ export function guestChat(doc, win, form, box, settings, client = null) {
   box.addEventListener("focus", warm);
   box.addEventListener("input", () => { if (box.value.trim()) client.prepare?.(); });
   for (const t of client.turns) line(t.role, t.content);
-  if (client.turns.length) { thread.hidden = false; view?.classList.add("talking"); }
+  if (client.turns.length) { thread.hidden = false; view?.classList.add("talking"); named(client.turns.find((t) => t.role === "user")?.content ?? ""); }
   return async () => {
     const text = box.value.replace(/\r\n?/g, "\n").trim().slice(0, 2000);
     if (!text || busy) return;
     busy = true; last = text; box.value = "";
+    if (!thread.children.length) named(text);
     thread.hidden = false; view?.classList.add("talking");
     const asked = line("user", text);
     const waiting = thinking();
@@ -246,7 +261,14 @@ export function guestChat(doc, win, form, box, settings, client = null) {
       clearTimeout(waiting.slow);
     }
     // Stopped: the question was not answered, so it goes back in the box (nothing the visitor wrote is lost).
-    if (r.stop) { waiting.li.remove(); asked.remove(); if (!box.value) box.value = text; stop(r.stop); return; }
+    if (r.stop) {
+      waiting.li.remove(); asked.remove();
+      if (!box.value) box.value = text;
+      // Nothing left in the chat: it is a new chat again, with its greeting and ideas.
+      if (!thread.children.length) { thread.hidden = true; view?.classList.remove("talking"); named(""); }
+      stop(r.stop);
+      return;
+    }
     await reveal(waiting.li, r.reply);
     if (r.last) line("orqestra", "That was the last free question. Log in or sign up for free to keep going.").classList.add("waiting");
   };

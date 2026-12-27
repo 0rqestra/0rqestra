@@ -87,10 +87,9 @@ describe("the tree on the website", () => {
     expect(css).toContain(".td-phase>.p4{opacity:1}");
   });
 
-  it("is a click away from the start page, which hides the link once a chat has started", () => {
-    const start = html.slice(html.indexOf('<section class="chat-view start"'), html.indexOf("</section>", html.indexOf('<section class="chat-view start"')));
-    expect(start).toContain('<a class="how-link" href="#how">See how a team of AI models builds it</a>');
-    expect(css).toContain(".chat-view.talking .how-link{display:none}");
+  it("is a click away from the start page: How it works in the side menu, as the app's menu shows its pages", () => {
+    const menu = html.slice(html.indexOf('<nav class="side-nav"'), html.indexOf("</nav>", html.indexOf('<nav class="side-nav"')));
+    expect(menu).toMatch(/<a class="nav-item" href="#how">.*<span>How it works<\/span><\/a>/);
   });
 
   it("shows the finished state without motion: every part done and the page complete", () => {
