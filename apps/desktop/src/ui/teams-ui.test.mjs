@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { copyInviteNow, inviteCopyStatus, inviteCopyTarget, inviteLinkLine, linkOptions, LINK_USES, ago, briefsNotice, workLogLostNotice, unsyncedBriefs, bridgeLayout, bridgeSummary, displayName, errorText, inviteLine, linkedTeamProject, memberStatus, linkLine, localName, projectChoices, repoName, selectionMatches, signInTitle, friendGroups, onlineCount, incomingTeamInvites, invitableFriends, outgoingTeamInvites, waitingCount, friendLabel, candidateState, sendOutcomeText, togetherChoices, projectInvitesWith, incomingProjectInvites, projectsTogether, togetherStatus, bridgeBackend, checklistProgress, checklistItems, checklistRunState, planPrompt, claimText, initialsOf, friendsTabCounts, friendsLayout, friendStatus, shareOptions, visibleFriends, togglePin, lastActiveText, unreadItems, notesWith, unreadNotesFrom } from './teams-ui.mjs';
 
@@ -37,6 +38,14 @@ describe('Teams page text', () => {
     expect(signInTitle({ status: 'signed_in', email: 'a@x.se' })).toBe('Signed in as a@x.se');
     expect(signInTitle({ status: 'unconfigured' })).toBe('Teams is not set up');
     expect(errorText(new Error("Error invoking remote method 'teams:x': Error: Nope"))).toBe('Nope');
+  });
+  // Philip's screenshot, 27 Dec: the plan card showed the raw IPC error under a plan that waited for files.
+  it('shows a refused plan preview as a plain sentence', () => {
+    const refused = new Error("Error invoking remote method 'team:preview': Error: The team is already working in this project. Stop it or wait.");
+    expect(errorText(refused)).toBe('The team is already working in this project. Stop it or wait.');
+    const card = readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8');
+    expect(card).toContain("setRouting([{problem: errorText(e)}])");
+    expect(card).not.toContain('setRouting([{problem: e.message}])');
   });
 });
 

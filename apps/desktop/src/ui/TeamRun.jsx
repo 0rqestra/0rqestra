@@ -7,6 +7,7 @@ import { ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 import { autoStep, creditsStopped, fixedAfterReview, githubLine, runEndMessage } from './calm-run.mjs';
 import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention, holderName } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
+import { errorText } from './teams-ui.mjs';
 // The plan as a live checklist while the team works.
 import { customerFinalCheck, customerRoute, refusedNote, runChecklist } from './calm-run.mjs';
 import { Markdown } from './Markdown.jsx';
@@ -92,7 +93,8 @@ export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, s
     let active = true;
     setRouting(null);
     window.orqestra.team.preview(preview).then(rows => { if (active) setRouting(rows); })
-      .catch(e => { if (active) setRouting([{problem: e.message}]); });
+      // A refused preview reads as its own sentence, without Electron's "Error invoking remote method" in front.
+      .catch(e => { if (active) setRouting([{problem: errorText(e)}]); });
     return () => { active = false; };
   }, [key, startedRunId, busy]);
   const [details, setDetails] = useState(false);
