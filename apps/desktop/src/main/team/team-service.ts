@@ -1,3 +1,4 @@
+import path from "node:path";
 import { isModeChoice, type ModeChoice } from "./team-mode";
 import { resourceKey, sharedBook, sharedManagerDecisions, type SharedDocument, type SharedOrchestration } from "../teams/multiplayer/shared-orchestration";
 import { taskKey } from "../teams/shared-tasks";
@@ -34,6 +35,7 @@ import { MODEL_ID } from "../connections/openai-compatible";
 import { pruneHistory, RunSnapshot, undoRun } from "./history";
 import type { CheckpointStore, RunState } from "./checkpoint";
 import { accessService } from "../access/registry";
+import type { LibraryView } from "../access/access-service";
 import { cliGraph } from "./graph";
 import type { ComplexityAdvice, IntelligentRouter, RoutingTask } from "../intelligent-routing";
 
@@ -225,7 +227,7 @@ export class TeamService {
     })) }, agents);
     // A handoff that refers to a project file that is not there is refused now, before anything
     // starts, instead of sending the task without it.
-    const existing = listFiles(this.workspaceFor(v.projectId));
+    const existing = this.projectFiles(v.projectId);
     const missing = missingProjectFiles(plan, existing);
     if (missing.length) {
       throw new Error(`The plan refers to files that are not in the project folder: ${missing.map((m) => `${m.file} (task ${m.taskId})`).join(", ")}. Add them, or ask the Manager for a new plan.`);
@@ -330,6 +332,28 @@ export class TeamService {
     return runId;
   }
 
+  // The project's Workspace Library when it is a folder on this computer and not the run folder itself: team agents
+  // read the files the run folder does not have there, within Computer access (main/access).
+  private libraryFor(projectId: string): LibraryView | undefined {
+    const access = accessService();
+    const registry = workspaces();
+    if (!access || !registry) return undefined;
+    try {
+      const dir = registry.resolver.resolve(projectId, "direct").dir;
+      if (path.resolve(dir) === path.resolve(this.workspaceFor(projectId))) return undefined;
+      return access.library(projectId, dir) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  // The project files a plan may name: the run folder's, and those the shared Library adds (names only).
+  private projectFiles(projectId: string): string[] {
+    const own = listFiles(this.workspaceFor(projectId));
+    const have = new Set(own.map((f) => f.toLowerCase()));
+    return [...own, ...(this.libraryFor(projectId)?.sharedFiles(200) ?? []).filter((f) => !have.has(f.toLowerCase()))];
+  }
+
   // A run with its events wired to the window, the run review, Teams, and its checkpoint on disk.
   private makeRun(runId: string, kept: KeptRun, agents: TeamAgent[], writeGuard?: { authorize(paths: string[]): Promise<void> }, restore?: RunState): TeamRun {
     const { projectId, plan } = kept;
@@ -341,6 +365,7 @@ export class TeamService {
     const registry = workspaces();
     const location = registry?.resolver.resolve(projectId, "team-run");
     const virtualResources = access && location?.dir === workspace ? new VirtualResources(location, access) : undefined;
+    const library = this.libraryFor(projectId);
     const indexSources = registry && access && computer && location && virtualResources
       ? (agent: TeamAgent, metadataOnly = false): IndexSource[] => {
         const folders = computer.folders(agent.agentKey);
@@ -364,7 +389,7 @@ export class TeamService {
     const store = this.checkpoints;
     const checkpoints = store ? { save: (state: RunState) => store.save({ version: 1, runId, projectId, plan, savedAt: new Date().toISOString(), ...state }) } : undefined;
     return new TeamRun({ runId, projectId, decisions: this.decisions, reviewByRisk: true, mode: kept.mode ?? "auto", ...(this.testRunner ? { tests: this.testRunner } : {}), checks: this.checksFor?.(projectId) ?? null, ...(this.webFor?.(projectId) ? { webSearch: this.webFor(projectId)! } : {}), playbook: kept.playbook ?? sharedBook(this.shared?.view(projectId) ?? null) ?? this.decisions.playbook(projectId),
-      ...(this.shared ? { sharedContext: () => this.shared?.view(projectId) ?? null, refreshSharedContext: () => this.shared!.load(projectId) } : {}), ...(access && virtualResources ? { memory: (id) => access.missionMemory(id) } : {}), plan, agents, agentsNow: () => this.liveAgents.get(projectId) ?? agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.spentCalls && !restore ? { spentCalls: kept.spentCalls } : {}), ...(kept.budget ? { budget: restore ? { maxMicros: kept.budget.maxMicros, spentMicros: 0 } : kept.budget } : {}), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(kept.routing ? { routing: kept.routing, toolModels: kept.toolModels ?? {} } : {}), ...(this.router ? { router: this.router } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(virtualResources ? { virtualResources } : {}), ...(indexSources ? { indexSources } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
+      ...(this.shared ? { sharedContext: () => this.shared?.view(projectId) ?? null, refreshSharedContext: () => this.shared!.load(projectId) } : {}), ...(access && virtualResources ? { memory: (id) => access.missionMemory(id) } : {}), plan, agents, agentsNow: () => this.liveAgents.get(projectId) ?? agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.spentCalls && !restore ? { spentCalls: kept.spentCalls } : {}), ...(kept.budget ? { budget: restore ? { maxMicros: kept.budget.maxMicros, spentMicros: 0 } : kept.budget } : {}), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(kept.routing ? { routing: kept.routing, toolModels: kept.toolModels ?? {} } : {}), ...(this.router ? { router: this.router } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(library ? { library } : {}), ...(virtualResources ? { virtualResources } : {}), ...(indexSources ? { indexSources } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
       kept.emit?.(runId, event);
       // The run's review (Manager chat → Review changes) shows what the app saw: outcomes per task.
       try {
@@ -699,7 +724,7 @@ export class TeamService {
     const orchestration = await this.orchestrate(v, planner!, adapter, requestId, phase);
     if (orchestration) Object.assign(planner!, { model: orchestration.planner.model, effort: orchestration.planner.effort });
     phase({ phase: "planning", requestId, model: planner!.model ?? null, tool: planner!.tool });
-    const parts = plannerPromptParts(v.brief.trim(), planner!, team, listFiles(this.workspaceFor(v.projectId)), this.safeTeamNow(v.projectId), usageLeftText(sharedLimits.left()));
+    const parts = plannerPromptParts(v.brief.trim(), planner!, team, this.projectFiles(v.projectId), this.safeTeamNow(v.projectId), usageLeftText(sharedLimits.left()));
     const text = [parts.text, protocol].filter(Boolean).join("\n\n");
     // The Planner's fixed rules and format apart when the adapter takes them so (its prompt cache), else first in the text.
     const handle = adapter.chat({ provider: planner!.tool, model: planner!.model, effort: planner!.effort, history: [], text: adapter.takesStable ? text : joinPrompt({ stable: parts.stable, text }), ...(adapter.takesStable ? { stable: parts.stable } : {}), cwd: this.cwd(), raw: true });
