@@ -262,6 +262,14 @@ export function registerAccessIpc(
     const target = workspaces()?.dir(id, "open") ?? teams.linkFor(id)?.path ?? projectWorkspace(base(), id);
     return (await shell.openPath(path.resolve(target))) === "";
   });
+  // The Workspace Library shared with every agent of the project, to read only.
+  ipcMain.handle("access:set-folder-shared", (event, projectId: unknown, folderId: unknown, shared: unknown) => {
+    guard(event);
+    const id = project(projectId);
+    service.store.setFolderShared(id, folderId, shared === true);
+    send("access:event", { projectId: id, kind: "folders" });
+    return state(id);
+  });
   ipcMain.handle("access:set-folder-write", (event, projectId: unknown, folderId: unknown, write: unknown) => {
     guard(event);
     const id = project(projectId);

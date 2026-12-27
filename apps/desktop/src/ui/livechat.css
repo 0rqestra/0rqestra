@@ -1640,6 +1640,9 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .library-entry strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .library-empty{border:1px dashed var(--shell-line);border-radius:10px;padding:22px 12px;text-align:center}
 .library-foot{font-size:11px}
+.library-share{font-size:12.5px;display:flex;flex-direction:column;gap:2px}
+.library-share label{display:inline-flex;gap:6px;align-items:center}
+.library-share p{margin:0;font-size:11.5px;line-height:1.5}
 /* A specialist's question (AgentQuestion.jsx): the chosen option stands out */
 .agent-question-result{display:flex;flex-direction:column;gap:6px}
 .agent-question-options.is-answered{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:2px;color:var(--shell-muted)}

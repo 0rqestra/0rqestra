@@ -18,6 +18,14 @@ export function sizeText(n) {
   return `${(v / 1024 ** 3).toFixed(1)} GB`;
 }
 
+// The switch "every agent may read" applies when the Library is a folder the person granted on this computer; the
+// app's own project folder is every agent's already. null: no switch.
+export function librarySharing(workspaceView, accessView) {
+  const dir = String(workspaceView?.direct?.dir || '').toLowerCase();
+  const folder = dir && accessView?.folders?.find((f) => String(f.path).toLowerCase() === dir);
+  return folder ? { folderId: folder.id, shared: folder.readAll === true } : null;
+}
+
 // Says exactly what happened, with the names, so nobody has to guess what was done.
 export function addedText(added, folder) {
   const where = folder ? `“${folder}”` : 'the project folder';
