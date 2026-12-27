@@ -1384,6 +1384,10 @@ describe('splitForCoordination', () => {
     expect(r.now.tasks).toEqual([{ id: 'x' }]);
     expect(r.later.tasks.find((t) => t.id === 'b').dependsOn).toEqual(['a']);
   });
+  it('waits for your earlier run, not for yourself by name', () => {
+    const r = splitForCoordination(plan, { kind: 'blocked', blocking: [{ name: 'ann', yours: true, tasks: [] }] });
+    expect(r.waitingFor).toEqual(['your earlier run']);
+  });
   it('waits with the whole plan when the register names no task', () => {
     const r = splitForCoordination(plan, { kind: 'blocked', blocking: [{ name: 'E', tasks: [] }] });
     expect(r).toEqual({ now: null, later: plan, waitingFor: ['E'] });

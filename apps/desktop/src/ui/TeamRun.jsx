@@ -5,7 +5,7 @@ import { runFacts } from './reply-facts.mjs';
 import { ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 // The notice under a run that did not fully finish: what is done, unverified or open, written by code (never the model's claim).
 import { autoStep, creditsStopped, fixedAfterReview, githubLine, runEndMessage } from './calm-run.mjs';
-import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention } from './live-chat.mjs';
+import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention, holderName } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
 // The plan as a live checklist while the team works.
 import { customerFinalCheck, customerRoute, refusedNote, runChecklist } from './calm-run.mjs';
@@ -45,12 +45,12 @@ function Coordination({ coordination, onRecheck, onReplan }) {
   const theirs = (xs) => [...new Set(xs.map((o) => o.theirs.replace(/^(folder|product):/, '')))].join(', ');
   return (
     <div className={`plan-coord ${r.kind === 'blocked' ? 'plan-coord-blocked' : 'plan-coord-warn'}`} role="alert">
-      <strong>{r.kind === 'blocked' ? `Waits for ${[...new Set((r.blocking || []).map((b) => b.name).filter(Boolean))].join(' and ') || 'a teammate'} · starts by itself when the files are free` : 'Shares an area with your team · each file is reserved when it starts, so nobody writes the same file'}</strong>
+      <strong>{r.kind === 'blocked' ? `Waits for ${[...new Set((r.blocking || []).map(holderName).filter(Boolean))].join(' and ') || 'a teammate'} · starts by itself when the files are free` : 'Shares an area with your team · each file is reserved when it starts, so nobody writes the same file'}</strong>
       <ul>
-        {(r.blocking || []).map((b, i) => <li key={`b-${i}`}><span className="plan-coord-kind">Reserved</span> {theirs(b.overlaps)} · <strong>{b.name}</strong>, “{b.task || 'a team run'}”{b.branch ? ` on ${b.branch}` : ''}{b.tasks?.length ? <small> Needed by {b.tasks.map((t) => `“${t.title}”`).join(', ')}</small> : null}</li>)}
+        {(r.blocking || []).map((b, i) => <li key={`b-${i}`}><span className="plan-coord-kind">Reserved</span> {theirs(b.overlaps)} · <strong>{b.yours ? 'you' : b.name}</strong>, “{b.task || 'a team run'}”{b.branch ? ` on ${b.branch}` : ''}{b.tasks?.length ? <small> Needed by {b.tasks.map((t) => `“${t.title}”`).join(', ')}</small> : null}</li>)}
         {(r.warnings || []).map((w, i) => <li key={`w-${i}`}><span className="plan-coord-kind">{w.kind === 'file' ? 'Same file' : 'Same area'}</span> {theirs(w.overlaps)} · <strong>{w.other.yours ? 'you' : w.other.name}</strong>, “{w.other.title || 'a task'}” ({w.other.status === 'active' ? 'working' : w.other.status})<small> Your task “{w.taskTitle}”</small></li>)}
       </ul>
-      <p className="plan-coord-advice">{r.kind === 'blocked' ? 'Tasks that do not need these files start now. You do not need to ask your teammate or attach anything: their files are in the shared workspace.' : 'With Start automatically on, it starts now.'}</p>
+      <p className="plan-coord-advice">{r.kind === 'blocked' ? ((r.blocking || []).every((b) => b.yours) ? 'Tasks that do not need these files start now. Your own earlier run holds these files: let it finish, or stop it.' : 'Tasks that do not need these files start now. You do not need to ask your teammate or attach anything: their files are in the shared workspace.') : 'With Start automatically on, it starts now.'}</p>
       <div className="plan-coord-actions">{recheck}{onReplan && <button type="button" className="shell-button" onClick={onReplan}>{r.kind === 'blocked' ? 'Ask the Manager to plan around them' : 'Ask the Manager to split the work'}</button>}</div>
     </div>
   );
@@ -123,6 +123,7 @@ export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, s
       {!startedRunId && (coord !== 'clear' && coord !== 'solo' || details) && <Coordination coordination={coordination} onRecheck={onRecheck} onReplan={onReplan}/>}
       {startedRunId && <Queued queued={queued}/>}
       {!startedRunId && routing?.filter(r => r.problem).map(r => <p role="alert" key={r.id || 'problem'}>{r.problem}</p>)}
+      {!startedRunId && busy && <p className="plan-coord-advice" role="status">You can start this plan when the current work is done.</p>}
       {/* The last start was refused (the cloud is off, a limit): why, until the next start. */}
       {!startedRunId && refusedNote(refused) && <div className="plan-coord plan-coord-warn" role="status"><strong>Not started</strong><p className="plan-coord-advice">{refusedNote(refused)}</p></div>}
       <div className="plan-actions">

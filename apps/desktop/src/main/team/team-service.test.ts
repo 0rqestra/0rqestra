@@ -33,6 +33,15 @@ describe("team service", () => {
     expect(service.stop("run-1")).toBe(true);
   });
 
+  it("can still preview the next plan while the team works, but not start it", () => {
+    const service = new TeamService({ codex: new Hanging(), claude: new Hanging() as unknown as ProviderAdapter }, () => "/tmp/orq-never-written", () => "/tmp");
+    service.start({ runId: "run-1", projectId: "p1", agents: [agent], plan }, () => {});
+    const next = { runId: "run-2", projectId: "p1", agents: [agent], plan };
+    expect(() => service.preview(service.prepare(next, { forPreview: true }))).not.toThrow();
+    expect(() => service.start(next, () => {})).toThrow(/already working/);
+    service.stop("run-1");
+  });
+
   it("lets an observer see each run's events with its project and plan, and never a rejected start", async () => {
     const seen: { runId: string; localProjectId: string; goal: string; type: string }[] = [];
     const service = new TeamService({ codex: new Hanging(), claude: new Hanging() as unknown as ProviderAdapter }, () => "/tmp/orq-never-written", () => "/tmp", (info, event) => {
