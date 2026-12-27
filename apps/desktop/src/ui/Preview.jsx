@@ -6,6 +6,7 @@ import { askConfirm } from './Confirm.jsx';
 import { DockerCard, useDocker } from './DockerSetup.jsx';
 import { HostingBar } from './HostingBar.jsx';
 import { HostedStage } from './HostedStage.jsx';
+import { PublishMenu } from './PublishMenu.jsx';
 import { hostedProduct, runsElsewhere } from './hosting-ui.mjs';
 import { previewMenu } from './preview-menu.mjs';
 import { KINDS, KIND_LABEL, METHODS, frameSize, gameEscape, readGameMessage, inContainer, inFrame, nativeHelp, requestProblem, saveKind, savedKind, showBody, syncNativeFullscreen } from './app-run-ui.mjs';
@@ -350,6 +351,7 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
         {frameKind && <button className={`preview-select ${picking ? 'is-active' : ''}`} title="Click a part of the page to change it" aria-pressed={picking} disabled={!showFrame || Boolean(remote)} onClick={() => { setPicked(null); setPicking(!picking); }}><Icon name="cursor" size={14} />{picking ? 'Click a part…' : 'Select'}</button>}
         {frameKind && <button className="icon-button" title="Reload" aria-label="Reload the preview" onClick={reload}><Icon name="refresh" size={15} /></button>}
         {frameKind && <button className="icon-button" title="Fullscreen: the preview fills the screen. Click a game to capture the mouse; Esc releases it, Esc again leaves" aria-label="Fullscreen preview" disabled={!showFrame || Boolean(remote)} onClick={enterFull}><Icon name="expand" size={15} /></button>}
+        {hosted && <PublishMenu product={product} hosted={hosted} Icon={Icon} notify={notify} canEdit={canHost} />}
         <PreviewMore items={more} Icon={Icon} />
         <button className="icon-button" title="Close preview" aria-label="Close preview" onClick={onClose}><Icon name="close" size={16} /></button>
       </div>
