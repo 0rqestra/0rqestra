@@ -1,6 +1,6 @@
 # Lanseringsblockerare: privat beta och offentlig lansering
 
-**Läge 27 december 2026, kväll (CODE).** Det här är ett underlag. Varje rad säger vad som **verifierats** (en körning,
+**Läge 27 december 2026, kväll (CODE). Uppdaterat 28 december 00:45 svensk tid, efter PR #553–#567.** Det här är ett underlag. Varje rad säger vad som **verifierats** (en körning,
 ett test eller en läsning av koden som går att följa) och vad som bara är **rapporterat**. Ägarbeslut är markerade.
 
 Målet (Philip, 27 december): en ny extern användare ska på egen hand kunna skapa ett konto, starta ett projekt, använda
@@ -11,13 +11,14 @@ Orqestras AI-agenter, få en fungerande produkt, bjuda in en vän och arbeta til
 | # | Blockerare | Evidens | Vem | Läge |
 |---|---|---|---|---|
 | A1 | Acceptanstestet mot Commercial är inte gjort | `docs/beta-acceptans.md`: ingen av raderna har Ja eller Nej (räknat 27 dec) | Philip och Edwin kör det | Öppet |
-| A2 | Körningen ger upp för lätt: ett leverantörsfel tog ett av uppgiftens tre försök, och granskarens fel skickade tillbaka arbetet | Philips skärmbild 27 dec ("Not finished: 1 of 4"). Återskapat med falska leverantörer i `provider-outage.test.ts`, som föll före rättningen | CODE | Rättat i PR #553. Inte provat i appen: kräver nästa release |
-| A3 | Tvådatorprovet är inte klart. Steg 6 (den andra datorns Manager kunde inte läsa `public/game.js`) är rättat (`workspace/run-folder.ts`, med i Dev 0.2.31) men inte provat igen. Återanslutning, ny version vid ändring, paus och Testare är inte provade | `docs/rapport-moln-och-multiplayer.md`, "Tvådatorprovet". Release v0.2.31 publicerad 27 dec 16:41 UTC | Edwin, med två datorer | Öppet |
+| A2 | Körningen ger upp för lätt: ett leverantörsfel tog ett av uppgiftens tre försök, och granskarens fel skickade tillbaka arbetet | Philips skärmbild 27 dec ("Not finished: 1 of 4"). Återskapat med falska leverantörer i `provider-outage.test.ts`, som föll före rättningen | CODE | Rättat i PR #553 (mergad 27 dec). Inte provat i appen: kräver nästa release |
+| A3 | Tvådatorprovet är inte klart. Steg 6 (den andra datorns Manager kunde inte läsa `public/game.js`) är rättat (`workspace/run-folder.ts`, med i Dev 0.2.31) men inte provat igen. Återanslutning, ny version vid ändring, paus och Testare är inte provade | `docs/rapport-moln-och-multiplayer.md`, "Tvådatorprovet". Release v0.2.31 publicerad 27 dec 16:41 UTC | Edwin, med två datorer | Öppet. Sedan PR #566 körs samma flöde automatiskt med två simulerade datorer, falska leverantörer och den riktiga synkmotorn (`team/two-computers.test.ts`): väntan på en väns filer, ett synkavbrott, ett leverantörsfel och uppladdning efter avbrottet. Det ersätter inte provet med två riktiga datorer |
 | A4 | Commercial saknar Devs fyra hostingmigreringar. Webbens staging går mot Commercial och har haft Edwins hostingkod sedan sammanslagningarna 26 december. Hur den beter sig mot Commercial är inte provat | Rapporten, avsnitt 4b. Deploy web app-körningar på main 26 dec (`801a1bdc`, `4478b4e0`, `bb695046`) | Philip (beslut om migreringar) och Edwin | Öppet |
 | A5 | Varje arbete har ett tak på 25 AI-anrop, och det gäller även Continue och nya planer i samma kedja. Längre byggen kan stanna på taket | `DEFAULT_LIMITS.maxCalls = 25` i `team/runner.ts`, och kontrollen i `team-service.ts` | **Ägarbeslut (Philip).** Förslag: taket växer med planens storlek | Öppet |
 | A6 | Ingen felrapportering från appen eller webben. Bara en drifttidskontroll var 30:e minut (`uptime.yml`) | Ingen Sentry, crashReporter eller motsvarande i `apps/desktop/src/main` eller `apps/web` (sökt 27 dec) | CODE kan föreslå. Kostnad och tjänst är Philips beslut | Öppet |
 | A7 | Integritetspolicy och användarvillkor finns inte, och det finns inga länkar till dem vid registreringen | Inga träffar på "Privacy Policy" eller "Terms" i `apps/desktop/src/ui` eller `apps/web/site` | Texterna: Philip (jurist). Länkar och godkännande: CODE, när texterna finns | Öppet |
-| A8 | orqestra.se kör den gamla webbplatsen (deploy 22 dec). Det nya (PR #550 och de två som följer) kräver en produktionsdeploy | Rapporterat tidigare i sessionen, inte kontrollerat i kväll | Philip ("Deploy web app" → production) | Väntar på merge |
+| A8 | orqestra.se kör den gamla webbplatsen (deploy 22 dec). Det nya (PR #550 och de två som följer) kräver en produktionsdeploy | Rapporterat tidigare i sessionen. Att den gamla sidan fortfarande körs är inte kontrollerat i kväll | Philip ("Deploy web app" → production) | Mergat 27 dec (#550, #556, #557). Väntar på produktionsdeploy |
+| A9 | Commercial saknar databasuppdateringar som appen redan använder. Inbjudningslänkar, live view och områden fungerar därför inte där, och troligen inte heller överlåtelse och radering från Project Settings. Målet "bjuda in en vän" kräver då att vännen redan har ett konto | CHROME-VERIFY-01 i #201: 16 funktioner saknas enligt migreringshistoriken, bland annat `create_invite_link`, `upsert_project_areas` och `set_live_mode`. Vilka migreringar det motsvarar är inte avstämt mot databasen. Sedan PR #567 ser kunden en kort text ("Orqestra's server cannot do this yet.") i stället för serverns meddelande, provat med en skriptad server | **Ägarbeslut (Philip).** Förslag på ordning i #201 (8131900800) | Öppet |
 
 ## B. Blockerar offentlig lansering (utöver A)
 
@@ -32,6 +33,9 @@ Orqestras AI-agenter, få en fungerande produkt, bjuda in en vän och arbeta til
 | B7 | Kapacitet: Dev och Commercial delar en worker. En statisk app pausar aldrig och kan hålla Devs enda plats | Rapporten, "Hittat vid provningen" | Edwin | Öppet |
 
 ## C. Verifierat i kväll
+
+- Efter #553–#567 (Linux, Node 24): `npm run check` godkänd på grenen för PR #567, 417 testfiler och 4276 tester.
+  Tvådatortestet (`team/two-computers.test.ts`) gick fem gånger i rad och tre gånger parallellt utan fel.
 
 - `npm run check` på main med PR #553 (Linux, Node 24): 410 testfiler godkända, 35 överhoppade; 4218 tester godkända.
 - AI-motorn: 49 testfiler i `apps/desktop/src/main/team/` godkända (448 tester), med falska leverantörer. Antal tester per
