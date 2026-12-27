@@ -85,7 +85,9 @@ export function guestClient({ fetch, turnstile, storage, publishableKey }) {
       state.turns = [...turns, { role: "assistant", content: String(r.reply ?? "") }];
       if (r.messages_left === 0) state.spent = true;
       save();
-      return { reply: state.turns.at(-1).content, last: state.spent };
+      // Which free model answered (a short id, for the tree), when the server says so.
+      const model = TREE_MODELS.some((m) => m.free && m.id === r.model) ? r.model : null;
+      return { reply: state.turns.at(-1).content, last: state.spent, ...(model ? { model } : {}) };
     },
   };
 }
@@ -371,9 +373,9 @@ export function startPage(doc, win) {
   };
   const hello = doc.querySelector("[data-greeting]");
   if (hello) hello.textContent = greeting();
-  // The team tree beside the chat, whether or not guest chat is on.
-  chatTree(doc, win);
-  const submit = settings?.siteKey ? guestChat(doc, win, form, box, settings) : go;
+  // The tree shows whether or not guest chat is on; only guest chat makes it move.
+  const tree = chatTree(doc, win);
+  const submit = settings?.siteKey ? guestChat(doc, win, form, box, settings, null, tree) : go;
   form.addEventListener("submit", (e) => { e.preventDefault(); submit(); });
   // On a touch screen without a mouse (a phone) the keyboard's return key starts a new line and the arrow sends, as in
   // the app (apps/desktop/src/ui/shortcuts.mjs: sendsOnEnter); Ctrl or Cmd+Enter still sends.
@@ -386,7 +388,8 @@ export function startPage(doc, win) {
   }
 }
 
-export function guestChat(doc, win, form, box, settings, client = null) {
+// tree: what shows each step beside the chat (chatTree; null when the page has no panel for it).
+export function guestChat(doc, win, form, box, settings, client = null, tree = null) {
   const view = form.closest(".chat-view");
   const thread = doc.querySelector("[data-thread]");
   const dialog = doc.querySelector("[data-limit]");
@@ -394,6 +397,7 @@ export function guestChat(doc, win, form, box, settings, client = null) {
   if (note) note.textContent = "Pick an idea or ask anything. Guests get a few short answers from a free model; log in to have a team of AI agents build it.";
   client ??= guestClient({ fetch: win.fetch.bind(win), turnstile: turnstileFor(doc, win, doc.querySelector("[data-turnstile]"), settings.siteKey), storage: win.sessionStorage, publishableKey: win.__ORQESTRA_WEB__?.publishableKey });
   let last = "", busy = false;
+  const step = (phase, model = null) => tree?.show(treeView({ phase, model }));
   const line = (who, text) => {
     const li = doc.createElement("li");
     li.className = who === "user" ? "from-user" : "from-orqestra";
@@ -423,7 +427,7 @@ export function guestChat(doc, win, form, box, settings, client = null) {
     for (let i = 0; i < 3; i += 1) dots.append(doc.createElement("i"));
     li.append(label, dots);
     follow(li);
-    const slow = setTimeout(() => { label.textContent = "Still thinking"; }, 8000);
+    const slow = setTimeout(() => { label.textContent = "Still thinking"; step("slow"); }, 8000);
     return { li, slow };
   };
   // The answer appears a few words at a time (at once with reduced motion). Text only, never HTML.
@@ -445,6 +449,7 @@ export function guestChat(doc, win, form, box, settings, client = null) {
     doc.querySelector("[data-limit-text]").textContent = text;
     // Focus the heading, not the first link: the Enter that sent the message must not also follow "Log in".
     if (!dialog.open) { dialog.showModal(); doc.querySelector("[data-limit-title]")?.focus(); }
+    step("stopped");
   };
   // The last question goes with the person to the app, as today's draft does.
   for (const a of doc.querySelectorAll("[data-carry]")) a.addEventListener("click", () => { const p = packDraft(last); if (p) win.name = p; });
@@ -465,6 +470,7 @@ export function guestChat(doc, win, form, box, settings, client = null) {
     thread.hidden = false; view?.classList.add("talking");
     const asked = line("user", text);
     const waiting = thinking();
+    step("asked");
     let r;
     try {
       r = await client.send(text);
@@ -483,8 +489,20 @@ export function guestChat(doc, win, form, box, settings, client = null) {
       stop(r.stop);
       return;
     }
+    step("answering", r.model);
     await reveal(waiting.li, r.reply);
+    const ai = TREE_MODELS.find((m) => m.free && m.id === r.model);
+    if (ai) {
+      const who = doc.createElement("span");
+      who.className = "who";
+      const name = doc.createElement("span");
+      name.textContent = `${ai.name} · Free`;
+      who.append(aiLogo(doc, ai.id, 13), name);
+      waiting.li.append(who);
+    }
     if (r.last) line("orqestra", "That was the last free question. Log in or sign up for free to keep going.").classList.add("waiting");
+    // The light stays a moment after a short answer, so it is seen; then the tree is ready for the next question.
+    setTimeout(() => { if (!busy) step(r.last ? "stopped" : "idle", r.model); }, 1400);
   };
 }
 

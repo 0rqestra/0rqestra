@@ -18,6 +18,8 @@ export type Deps = {
 // Mistral Small first: it answers without thinking aloud first. GLM 4.7 Flash thinks in a few hundred tokens before it
 // answers, and a one-line answer took 25–30 seconds on orqestra.se (22 December; Philip chose the new order).
 export const GUEST_MODELS = ["@cf/mistralai/mistral-small-3.1-24b-instruct", "@cf/zai-org/glm-4.7-flash", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"];
+// Which of them answered, as the start page's tree names its AI boxes (apps/web/site/start.mjs: TREE_MODELS).
+export const GUEST_MODEL_BOX: Record<string, string> = { [GUEST_MODELS[0]]: "mistral", [GUEST_MODELS[1]]: "glm", [GUEST_MODELS[2]]: "llama" };
 export const MAX_ANSWER_TOKENS = 600;
 export const MAX_MESSAGE_CHARS = 2000;
 export const MAX_TURNS = 6; // three questions and their answers
@@ -125,7 +127,7 @@ export async function handleGuest(config: Config, input: unknown, deps: Deps): P
     const reply = await askModel(config, model, turns, deps);
     if (reply.ok) {
       await deps.rpc("guest_chat_settle", { p_guest: body.guest, p_reserved: reserved, p_used: reply.used, p_failed: false });
-      return { status: 200, body: { reply: reply.text, messages_left: held.messages_left } };
+      return { status: 200, body: { reply: reply.text, messages_left: held.messages_left, model: GUEST_MODEL_BOX[model] } };
     }
     if (!reply.busy) break;
   }
