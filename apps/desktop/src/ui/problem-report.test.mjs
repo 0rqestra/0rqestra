@@ -21,12 +21,14 @@ describe('what a problem report leaves out', () => {
       'Mail anna.berg@example.com',
       'at /Users/anna/Projects/tennis/app.js:3:9',
       'at C:\\Users\\Anna\\AppData\\Local\\Programs\\orqestra\\app.js',
+      'at file:///C:/Users/Bertil/AppData/Local/Programs/orqestra/resources/app.asar/dist/renderer/app.js:9:1',
       `blob ${'Zm9vYmFy'.repeat(8)}`,
     ].join('\n'));
-    for (const secret of [key('sk-ant-'), key('sb_secret_'), key('ghp_'), key('x'), jwt, 'abc123', 'anna.berg@example.com', '/Users/anna', 'Users\\Anna', 'Zm9vYmFy'.repeat(8)]) {
+    for (const secret of [key('sk-ant-'), key('sb_secret_'), key('ghp_'), key('x'), jwt, 'abc123', 'anna.berg@example.com', '/Users/anna', 'Users\\Anna', 'Bertil', 'Zm9vYmFy'.repeat(8)]) {
       expect(text).not.toContain(secret);
     }
     expect(text).toContain('~/Projects/tennis/app.js:3:9');
+    expect(text).toContain('file:///~/AppData/Local/Programs/orqestra/resources/app.asar/dist/renderer/app.js:9:1');
     expect(text).toContain('state=ok');
   });
 
@@ -104,5 +106,13 @@ describe('where the window uses it', () => {
     expect(readFileSync(new URL('./Shell.jsx', import.meta.url), 'utf8')).toContain('onClick={async () => setReportNote(await copyProblemReport())}>Copy details</button>');
     const build = readFileSync(new URL('../../scripts/build-ui.mjs', import.meta.url), 'utf8');
     expect(build).toContain("'./ErrorGuard.jsx': 'errorGuard', './problem-report.mjs': 'problemReport'");
+  });
+
+  it('copies through the main process on the desktop, where the window may not write the clipboard itself', () => {
+    // main.ts grants the window only the preview's and the microphone's permissions, so the browser's own
+    // clipboard write is refused there ("Write permission denied"). The web has no bridge and uses the browser's.
+    const guard = readFileSync(new URL('./ErrorGuard.jsx', import.meta.url), 'utf8');
+    expect(guard).toContain('const copy = window.orqestra?.chat?.copy;');
+    expect(guard).toContain('const copied = copy ? await copy(text) : await navigator.clipboard.writeText(text).then(() => true);');
   });
 });

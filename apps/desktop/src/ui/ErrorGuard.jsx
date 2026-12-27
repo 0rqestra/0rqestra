@@ -36,7 +36,11 @@ export async function copyProblemReport() {
   const info = await window.orqestra?.getAppInfo?.().catch(() => null) ?? null;
   const text = reportText({ info, userAgent: navigator.userAgent });
   try {
-    await navigator.clipboard.writeText(text);
+    // The desktop window may not write the clipboard itself (main.ts grants it only the preview's and the
+    // microphone's permissions), so it copies through the main process, as the chat's copy buttons do.
+    const copy = window.orqestra?.chat?.copy;
+    const copied = copy ? await copy(text) : await navigator.clipboard.writeText(text).then(() => true);
+    if (copied === false) throw new Error('Nothing was copied.');
     return 'Copied. Read it before you paste it into your report.';
   } catch {
     return 'Copying did not work here. Say what you did and what happened instead.';

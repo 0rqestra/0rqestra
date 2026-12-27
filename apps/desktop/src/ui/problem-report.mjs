@@ -15,8 +15,8 @@ const HIDE = [
   [/\b(Bearer|Basic|token)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '$1 <token>'],
   [/([?&#](?:key|token|access_token|refresh_token|code|secret|password|sig|signature)=)[^&\s"']+/gi, '$1<hidden>'],
   [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<email>'],
-  [/(?:\/Users|\/home)\/[^/\s'"):]+/g, '~'],
   [/[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s'"):]+/gi, '~'],
+  [/(?:\/Users|\/home)\/[^/\s'"):]+/g, '~'],
   // A long run without dots or slashes is a key or a token, never a word or a path.
   [/[A-Za-z0-9+_-]{40,}={0,2}/g, '<long value>'],
 ];
