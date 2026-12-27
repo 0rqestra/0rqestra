@@ -370,6 +370,10 @@ export const SHARED_DOC_CHARS = 40_000;
 export const MAX_SELF_FIXES = 2;
 // Step 5, a quick fix (quick-fix.ts): no AI reviewer reads it; the app's checks decide.
 const QUICK_FIX_REVIEW: ReviewRisk = { level: 0, why: "a quick fix, checked by the app instead of an AI reviewer" };
+// A technical failure (the AI's provider failed, or its tool crashed) says nothing about the work. When another AI can
+// take the task, it does, at most this often per task, and the failure does not use up one of the task's attempts.
+export const MAX_TECHNICAL_SWITCHES = 2;
+const TECHNICAL_FAILURES = new Set(["provider_error", "crashed"]);
 // The start of the note an answer that changed nothing gets for its next attempt (no reviewer is asked about it).
 export const NO_CHANGE = "Your last answer changed nothing:";
 // answerNeeds: the task asked for a file another, unfinished task writes; it now waits for that task (see waitForOwners).
@@ -1255,6 +1259,17 @@ The user answered: ${q.answer}`);
     return [...balanced.workers.filter((a) => !this.unreliable(a.tool)), ...balanced.workers.filter((a) => this.unreliable(a.tool))];
   }
 
+  // Who can take a task after a technical failure: the same agent on another AI in the pool (none of the failed ones), or
+  // another agent who may do the task on an AI that has not failed it. Never when the person chose the agent on Retry.
+  private standIn(task: PlanTask, agent: TeamAgent, workers: TeamAgent[], failed: Set<string>, chosen: boolean): { agent: TeamAgent | null } | null {
+    const usable = (tool: string) => this.allowed(tool as ToolId) && !this.exhausted.has(tool as ToolId) && !this.out.has(tool) && !failed.has(tool);
+    if (!task.handoff?.tools?.length && this.pooled(agent) && this.selected.get(task.id) !== agent.id && (this.o.pool ?? []).some(usable)) return { agent: null };
+    if (chosen) return null;
+    const now = this.team();
+    const other = workers.find((w) => w.id !== agent.id && usable(w.tool) && now.some((m) => m.id === w.id && m.ready !== false && qualifies(m, needsOf(task))));
+    return other ? { agent: other } : null;
+  }
+
   private unreliable(tool: string): boolean {
     return !isConnectionId(tool) && (this.toolFailures.get(tool) ?? 0) >= UNRELIABLE_AFTER;
   }
@@ -1447,12 +1462,17 @@ The user answered: ${q.answer}`);
     // Why the last attempt did not pass, for the card if this task fails.
     let lastReason: TaskReason | null = null;
     const stuck = new Set<string>();
+    // The AIs that failed this task for a technical reason: the next attempts go to others while any can take it.
+    const failedTools = new Set<string>();
+    let technical = 0;
     const started = this.checkpoints.get(task.id);
     if (!started) this.checkpoint(task, { step: "started", pending: [task.open ? "Answer the request or change the files it needs" : `Deliver ${task.deliverables.join(", ")}`, task.quick ? "Pass the app's checks" : "Pass review"] });
     // The agent that continues this task: a backup after a usage limit, or the one the user chose on Retry.
     const chosen = this.pin.get(task.id);
     this.pin.delete(task.id);
     let pinned: TeamAgent | null = chosen ? agents.find((a) => a.id === chosen && a.role === task.role) ?? null : null;
+    // Kept apart: the review step below has its own "chosen" (the reviewers).
+    const continuedBy = Boolean(chosen);
     // A task continued from a checkpoint (after a switch or a restart) gets it with its handoff.
     let resumeNote: string | null = this.resumed.has(task.id) || pinned ? checkpointPrompt(this.checkpoints.get(task.id)!) : null;
     this.resumed.delete(task.id);
@@ -1505,7 +1525,7 @@ The user answered: ${q.answer}`);
         next = replacement!;
       }
       const held = await this.hold(task, next, attempt);
-      const worker: TeamAgent = task.handoff?.tools?.length ? held : this.seat(held, attempt > 1 && lastTool ? [lastTool] : [], task, attempt);
+      const worker: TeamAgent = task.handoff?.tools?.length ? held : this.seat(held, [...new Set([...(attempt > 1 && lastTool ? [lastTool] : []), ...failedTools])], task, attempt);
       lastTool = worker.tool;
       this.toolNow.set(task.id, worker.tool);
       this.workingOn.set(task.id, worker.id);
@@ -1572,6 +1592,20 @@ The user answered: ${q.answer}`);
           resumeNote = next.note;
           attempt -= 1;
           continue;
+        }
+        // A technical failure is not a failed attempt when another AI can take the task (Gemini, 27 December): the next try
+        // goes to another AI in the pool, or to another agent who may do the task, and nothing of the failure is sent on.
+        if (error instanceof ProviderFailure && action === "retry" && TECHNICAL_FAILURES.has(error.reason) && technical < MAX_TECHNICAL_SWITCHES) {
+          failedTools.add(worker.tool);
+          const other = this.standIn(task, held, workers, failedTools, continuedBy);
+          if (other) {
+            technical += 1;
+            lastReason = providerReason(error);
+            this.notices.push(`${toolLabel(worker)} could not answer for ${worker.name} on ${task.title}; ${other.agent ? other.agent.name : "another AI"} continued.`);
+            if (other.agent) pinned = other.agent;
+            attempt -= 1;
+            continue;
+          }
         }
         problems = [(error as Error).message];
         lastReason = error instanceof ProviderFailure ? providerReason(error) : { kind: "unknown", title: `${worker.name} did not answer.`, detail: (error as Error).message, agentId: worker.id, agentName: worker.name };
@@ -1935,7 +1969,7 @@ The user answered: ${q.answer}`);
 
   private async reviewDelivery(task: PlanTask, worker: TeamAgent, attempt: number, resolved: ResolvedHandoff,
     changes: {path: string; content: string; diff: string | null; isNew: boolean}[], checks: string[], brief: ReturnBrief,
-    chosen: ReturnType<TeamRun["reviewersFor"]>, approvedText: string, rechecking: TeamAgent[] = []) {
+    chosen: ReturnType<TeamRun["reviewersFor"]>, approvedText: string, rechecking: TeamAgent[] = [], avoid: string[] = [], tries = 0): Promise<{ problems: string[]; lastReason: TaskReason | null } | undefined> {
       const workspace = this.o.workspace;
       const plan = this.o.plan;
       const panel = chosen.reviewers;
@@ -1973,7 +2007,7 @@ The user answered: ${q.answer}`);
           }
           if (this.stopped || !id) { if (id) this.locks.release(id, owner); throw new Stopped(); }
           const base = options.find((o) => o.id === id) ?? planned;
-          reviewer = task.panel ? base : this.seat(base, [worker.tool], task, attempt);
+          reviewer = task.panel ? base : this.seat(base, [worker.tool, ...avoid], task, attempt);
           // A review that waited in the queue is active now: the card shows who reviews, without the queue note.
           if (!("now" in got) && panel.length === 1) this.set(task, "reviewing", base.id, attempt);
           this.reviewersSeen.add(base.id);
@@ -2085,6 +2119,22 @@ The user answered: ${q.answer}`);
       const budget = results.find((r) => r.error && /limit of \d+ agent requests/.test(r.error.message));
       if (budget) throw budget.error!;
       const answered = results.filter((r) => r.review);
+      // No reviewer could answer for a technical reason (its provider failed, its tool crashed): the work is not sent
+      // back as if the review had found problems. The review is asked again on another AI where the pool has one; with
+      // still no answer the work is kept, marked not verified, and the tasks after it go on.
+      const technical = !answered.length && results.every((r) => r.error instanceof ProviderFailure && TECHNICAL_FAILURES.has(r.error.reason) && !CONCURRENCY_ERROR.test(r.error.message));
+      if (technical && tries < MAX_TECHNICAL_SWITCHES && !this.stopped) {
+        this.notices.push(`${results.map((r) => `${toolLabel(r.reviewer)} could not review for ${r.reviewer.name}`).join("; ")} on ${task.title}; the review was asked again.`);
+        return this.reviewDelivery(task, worker, attempt, resolved, changes, checks, brief, chosen, approvedText, rechecking, [...new Set([...avoid, ...results.map((r) => r.reviewer.tool)])], tries + 1);
+      }
+      if (technical) {
+        this.finishWorkerRouting(task.id, attempt, null);
+        const why = results.map((r) => (r.error!.message.startsWith(`${r.reviewer.name}: `) ? r.error!.message : `${r.reviewer.name}: ${r.error!.message}`).slice(0, 160)).join("; ");
+        this.blockedChecks.set(task.id, [`Review could not run (${why})`]);
+        this.keepBrief(task, brief);
+        this.set(task, "unverified", worker.id, attempt, `Built, but no reviewer could answer (${why}), so this is not verified. Retry to review it.`);
+        return;
+      }
       if (!answered.length) {
         this.finishWorkerRouting(task.id, attempt, null);
         if (results.some((r) => r.error?.message === INDEX_EVIDENCE_REFUSED)) {
@@ -2092,7 +2142,8 @@ The user answered: ${q.answer}`);
           this.set(task, "unverified", worker.id, attempt, INDEX_EVIDENCE_REFUSED);
           return;
         }
-        problems = results.map((r) => `${r.reviewer.name}: ${r.error?.message ?? "no review"}`);
+        // A provider failure's message already starts with the reviewer's name.
+        problems = results.map((r) => (r.error?.message.startsWith(`${r.reviewer.name}: `) ? r.error.message : `${r.reviewer.name}: ${r.error?.message ?? "no review"}`));
         return { problems, lastReason: null };
       }
       for (const r of answered) this.o.emit({ type: "review", taskId: task.id, reviewerId: r.reviewer.id, approved: r.review!.approved, problems: r.review!.problems });
