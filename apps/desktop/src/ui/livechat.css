@@ -1384,6 +1384,8 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .rc-sr{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .run-done{display:flex;align-items:center;gap:8px}
 .run-done>svg{flex:none;color:light-dark(#15803d,#4ade80)}
+.run-partial{align-items:flex-start}
+.run-partial>svg{margin-top:2px;color:light-dark(#b45309,#fbbf24)}
 .chat-work-disclosure{margin:3px 0 0;font-size:12px}
 .chat-work-disclosure>summary{width:fit-content;padding:3px 0;color:var(--shell-muted);cursor:pointer}
 .chat-work-details{margin:6px 0;padding:8px 0 8px 12px;border-left:1px solid var(--shell-line);min-width:0;overflow-wrap:anywhere}
