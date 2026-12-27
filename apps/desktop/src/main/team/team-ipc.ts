@@ -61,6 +61,8 @@ export function registerTeamIpc(
   webSearch?: (projectId: string) => RunOptions["webSearch"] | null,
   // This computer's copy of the files a project has in Orqestra Cloud (teams-service ownFolder); null for other projects.
   ownFolder?: (localProjectId: string) => string | null,
+  // A teammate's active reservation over one of the paths (teams-service reservedByOthers): their run is making it.
+  reservedByOthers?: (localProjectId: string, paths: string[]) => string | null,
 ): void {
   const base = () => app.getPath("userData");
   const cwd = () => {
@@ -156,13 +158,22 @@ export function registerTeamIpc(
   };
   // Before a team plans or starts in a cloud project, the shared files are brought into the folder it works in
   // (workspace/run-folder.ts). Not while a team is working there: its files are its own until it finishes.
+  const bringShared = (id: string, during?: { keep: (rel: string) => boolean }): string[] => {
+    const shared = ownFolder?.(id);
+    if (!shared) return [];
+    return refreshRunFolder({ shared, run: workspaceDir(base(), id, "team-run"), record: path.join(base(), "run-folders", `${id}.json`), delivery: (rel) => accessService()?.deliveryState(id, rel, shared) ?? null, ...(during ? { during } : {}) });
+  };
   const fetchShared = (payload: unknown) => {
     const id = (payload as { projectId?: unknown } | null)?.projectId;
     if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(id) || service.working(id)) return;
-    const shared = ownFolder?.(id);
-    if (!shared) return;
-    refreshRunFolder({ shared, run: workspaceDir(base(), id, "team-run"), record: path.join(base(), "run-folders", `${id}.json`), delivery: (rel) => accessService()?.deliveryState(id, rel, shared) ?? null });
+    bringShared(id);
   };
+  // While a team works there, the run itself asks for a teammate's newer files when a task needs one: they come in, but
+  // never over a file the run works on, and nothing is removed (run-folder.ts during).
+  service.useSharedFiles((id) => (ownFolder?.(id) ? {
+    refresh: (keep) => bringShared(id, { keep }),
+    coming: (paths) => Boolean(reservedByOthers?.(id, paths)),
+  } : null));
   ipcMain.handle("team:metered", (event, value: unknown) => {
     guard(event);
     if (typeof value === "boolean") sharedLimits.setMetered(value);

@@ -172,6 +172,8 @@ export class TeamService {
   private testRunner: RunOptions["tests"] | undefined;
   private checksFor: ((projectId: string) => RunOptions["checks"]) | undefined;
   private webFor: ((projectId: string) => RunOptions["webSearch"] | null) | undefined;
+  // Shared projects (team-ipc.ts): a run brings in a teammate's files while it works (runner.ts sharedFiles). Null: solo.
+  private sharedFilesFor: ((projectId: string) => RunOptions["sharedFiles"] | null) | undefined;
 
   constructor(
     private readonly adapters: AdapterSet,
@@ -204,6 +206,10 @@ export class TeamService {
     this.webFor = webFor;
   }
 
+  useSharedFiles(sharedFor: (projectId: string) => RunOptions["sharedFiles"] | null): void {
+    this.sharedFilesFor = sharedFor;
+  }
+
   // Validates a start request without starting anything (so a reservation can be made first).
   preview(p: Prepared) {
     return new TeamRun({ plan: p.plan, agents: p.agents, adapters: this.adapters,
@@ -227,7 +233,9 @@ export class TeamService {
     // A handoff that refers to a project file that is not there is refused now, before anything
     // starts, instead of sending the task without it.
     const existing = listFiles(this.workspaceFor(v.projectId));
-    const missing = missingProjectFiles(plan, existing);
+    // A shared project: a file a teammate's run is making right now is not refused; its task waits for it (runner.ts).
+    const shared = this.sharedFilesFor?.(v.projectId) ?? null;
+    const missing = missingProjectFiles(plan, existing).filter((m) => !shared?.coming([m.file]));
     if (missing.length) {
       throw new Error(`The plan refers to files that are not in the project folder: ${missing.map((m) => `${m.file} (task ${m.taskId})`).join(", ")}. Add them, or ask the Manager for a new plan.`);
     }
@@ -364,7 +372,7 @@ export class TeamService {
       } : undefined;
     const store = this.checkpoints;
     const checkpoints = store ? { save: (state: RunState) => store.save({ version: 1, runId, projectId, plan, savedAt: new Date().toISOString(), ...state }) } : undefined;
-    return new TeamRun({ runId, projectId, decisions: this.decisions, reviewByRisk: true, mode: kept.mode ?? "auto", ...(this.testRunner ? { tests: this.testRunner } : {}), checks: this.checksFor?.(projectId) ?? null, ...(this.webFor?.(projectId) ? { webSearch: this.webFor(projectId)! } : {}), playbook: kept.playbook ?? sharedBook(this.shared?.view(projectId) ?? null) ?? this.decisions.playbook(projectId),
+    return new TeamRun({ runId, projectId, decisions: this.decisions, reviewByRisk: true, mode: kept.mode ?? "auto", ...(this.testRunner ? { tests: this.testRunner } : {}), checks: this.checksFor?.(projectId) ?? null, ...(this.webFor?.(projectId) ? { webSearch: this.webFor(projectId)! } : {}), ...(this.sharedFilesFor?.(projectId) ? { sharedFiles: this.sharedFilesFor(projectId)! } : {}), playbook: kept.playbook ?? sharedBook(this.shared?.view(projectId) ?? null) ?? this.decisions.playbook(projectId),
       ...(this.shared ? { sharedContext: () => this.shared?.view(projectId) ?? null, refreshSharedContext: () => this.shared!.load(projectId) } : {}), ...(access && virtualResources ? { memory: (id) => access.missionMemory(id) } : {}), plan, agents, agentsNow: () => this.liveAgents.get(projectId) ?? agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.spentCalls && !restore ? { spentCalls: kept.spentCalls } : {}), ...(kept.budget ? { budget: restore ? { maxMicros: kept.budget.maxMicros, spentMicros: 0 } : kept.budget } : {}), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(kept.routing ? { routing: kept.routing, toolModels: kept.toolModels ?? {} } : {}), ...(this.router ? { router: this.router } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(virtualResources ? { virtualResources } : {}), ...(indexSources ? { indexSources } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
       kept.emit?.(runId, event);
       // The run's review (Manager chat → Review changes) shows what the app saw: outcomes per task.
