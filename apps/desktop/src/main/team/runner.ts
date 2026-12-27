@@ -43,7 +43,7 @@ import { applyEdits } from "./edits";
 import { changesText, neededSkills, skillsText } from "./prompts";
 import { answerReviewerNeed, bottlenecks, reviewLevel, SLOW_FIRST_OUTPUT_MS, type Bottleneck, type ReviewLevel, type ReviewRisk, type ReviewStats } from "./review";
 import { attachmentHeader, handoffText } from "./handoff";
-import { admitFollowUp, buildResult, isVerified, followUpFormat, missionHeader, missionIdOf, missionOf, parseFollowUps, validateMission, verificationLine, type FollowUpProposal, type MissionResult } from "./mission";
+import { admitFollowUp, buildResult, isVerified, followUpFormat, missionHeader, missionIdOf, missionOf, parseFollowUps, validateMission, verificationLine, type FollowUpProposal, type MissionResult, missingFiles } from "./mission";
 
 // Runs an approved plan with the agents in the tree. Plain code, no AI: the order, the limits, the
 // retries and the choice of agent are decided here (docs/backend-plan.md, phase 3).
@@ -250,6 +250,13 @@ export interface RunOptions {
   playbook?: ManagerPlaybook;
   sharedContext?: () => SharedContext | null;
   refreshSharedContext?: () => Promise<SharedContext | null>;
+  // A shared project (team-ipc.ts, workspace/run-folder.ts). refresh: brings the newest files from this computer's copy
+  // of the project into the run's folder, never over a file `keep` names, and returns what it brought in. coming: whether
+  // a teammate's run is making one of the files now (its reservation). A teammate's file a task needs can then arrive
+  // while the run works: the task waits for it (fileWait, and as long as that run works) instead of being given up.
+  sharedFiles?: { refresh: (keep: (rel: string) => boolean) => string[]; coming: (paths: string[]) => boolean };
+  // How long a task waits for such a file, and how often the shared files are looked at meanwhile.
+  fileWait?: { maxMs: number; pollMs: number };
   memory?: (projectId: string) => MissionResult[];
   // Phase 7 (execution.ts): how many requests each provider takes from this run at once (defaults per tool).
   providerLimits?: Partial<Record<string, number>>;
@@ -387,6 +394,10 @@ export const CONNECT_RESERVE = 4;
 export class TeamRun {
   // One task per agent at a time (phase 3): a task whose qualified agents are all busy waits in line.
   private wakeUp: (() => void) | null = null;
+  // Tasks waiting for a teammate's file in a shared project: since when (sharedFiles, fileWait).
+  private awaitingFiles = new Map<string, number>();
+  private fileNote = new Map<string, string>();
+  private lastPull = 0;
   private readonly locks = new AgentLocks(() => { const w = this.wakeUp; this.wakeUp = null; w?.(); }, (id) => (this.pooled(this.o.agents.find((a) => a.id === id)) ? this.o.pool!.length : 1));
   private readonly holder = new Map<string, string>();
   private readonly limits: Limits;
@@ -676,6 +687,22 @@ export class TeamRun {
     return true;
   }
 
+  // The newest shared files, at most every few seconds; the files this run writes or wrote stay its own.
+  private pullShared(): string[] {
+    const refresh = this.o.sharedFiles?.refresh;
+    if (!refresh || Date.now() - this.lastPull < 5_000) return [];
+    this.lastPull = Date.now();
+    const ours = new Set([...this.written.keys(), ...this.o.plan.tasks.flatMap((t) => t.deliverables.map((d) => d.toLowerCase()))]);
+    try {
+      return refresh((rel) => ours.has(rel.toLowerCase()));
+    } catch {
+      return [];
+    }
+  }
+  private get fileWait(): { maxMs: number; pollMs: number } {
+    return this.o.fileWait ?? { maxMs: 10 * 60_000, pollMs: 15_000 };
+  }
+
   stop(): void {
     this.stopped = true;
     // A paused run stops too: the waiting requests see the stop and end.
@@ -685,6 +712,8 @@ export class TeamRun {
     this.locks.abort();
     this.claims.abort();
     this.gate.abort();
+    // A run that only waits for a teammate's file ends now.
+    const w = this.wakeUp; this.wakeUp = null; w?.();
   }
 
   private set(task: PlanTask, status: TaskStatus, agentId: string | null, attempt: number, note?: string, reason?: TaskReason, cause: "own" | "dependency" | "halted" = "own"): void {
@@ -2859,6 +2888,8 @@ The user answered: ${q.answer}`);
         const earlier = this.o.decisions.valid(this.o.projectId, questionKey(need.ref, need.options ?? []), (paths) => fileVersions(workspace, paths));
         if (earlier) { resolved.provided.push(`You asked: ${need.ref}\nThe user decided earlier: ${earlier.answer}`); continue; }
       }
+      // A file a teammate made may have reached this computer's copy of a shared project since the run started.
+      if (need.kind === "file" && safeRelativePath(need.ref) && fileVersions(workspace, [need.ref]).get(need.ref.toLowerCase()) == null) this.pullShared();
       const r = resolveNeed(plan, task, need, workspace, briefs, contextBudget([worker], this.limits.contextChars), this.o.virtualResources, this.mayReadWorkspace(worker));
       if (r.kind === "provided") {
         const given = `You asked for ${r.label}${need.why ? ` (${need.why})` : ""}:\n${r.content}`;
@@ -3656,6 +3687,8 @@ The user answered: ${q.answer}`);
     this.o.agents = withoutManager(agents);
     // A retry asks the tools again: a usage limit may have reset since.
     this.exhausted.clear();
+    // And waits again for a teammate's file for the full time.
+    this.awaitingFiles.clear();
     // The person asked for it (perhaps with another reviewer, agent or instruction): every answer is reviewed again,
     // even one that is exactly a version rejected before.
     for (const id of ids) this.rejectedVersion.delete(id);
@@ -3730,7 +3763,27 @@ The user answered: ${q.answer}`);
             // Assignment, checked again right before the start (phase 3): a free qualified agent, else the queue, else
             // the person's decision. No model is asked who should do it, and the Manager is never woken for it.
             // Phase 6: the mission is validated before an agent is chosen (goal, files, dependencies, references).
-            const invalid = validateMission(plan, t, listFiles(this.o.workspace));
+            let invalid = validateMission(plan, t, listFiles(this.o.workspace));
+            // A shared project: a file only a teammate has made may reach this computer while the run works. The task
+            // waits for it (bounded, the newest shared files looked at meanwhile) instead of being given up.
+            const absent = this.o.sharedFiles ? missingFiles(plan, t, listFiles(this.o.workspace)) : [];
+            if (absent.length && invalid.length && invalid.every((x) => absent.some((f) => x === `${f} is not in the project folder.`))) {
+              if (this.pullShared().length) invalid = validateMission(plan, t, listFiles(this.o.workspace));
+              // A teammate's run that is making the file keeps the wait open: it ends fileWait after that run ends.
+              let coming = false;
+              try { coming = this.o.sharedFiles!.coming(absent); } catch { /* unknown: the time limit decides */ }
+              const since = coming ? Date.now() : this.awaitingFiles.get(t.id) ?? Date.now();
+              if (invalid.length && Date.now() - since < this.fileWait.maxMs) {
+                this.awaitingFiles.set(t.id, since);
+                const note = `Waiting for ${absent.join(", ")} from the shared project: ${absent.length === 1 ? "it is" : "they are"} not on this computer yet.`;
+                if (state !== "queued" || this.fileNote.get(t.id) !== note) { this.fileNote.set(t.id, note); this.set(t, "queued", null, 0, note); }
+                continue;
+              }
+              const waited = this.fileWait.maxMs >= 60_000 ? `${Math.round(this.fileWait.maxMs / 60_000)} minutes` : `${Math.round(this.fileWait.maxMs / 1000)} seconds`;
+              if (invalid.length) invalid = [...invalid, `${absent.length === 1 ? "It" : "They"} did not reach this computer from the shared project in ${waited}. If a teammate made ${absent.length === 1 ? "it" : "them"}, ask them to apply their changes, then retry.`];
+            }
+            this.awaitingFiles.delete(t.id);
+            this.fileNote.delete(t.id);
             if (invalid.length) {
               this.set(t, "blocked", null, 0, `The mission is not valid: ${invalid.join(" ")}`, { kind: "needs_context", title: "This task's mission is not valid, so no agent was given it.", detail: invalid.join(" "), needs: invalid, role: t.role });
               continue;
@@ -3792,10 +3845,21 @@ The user answered: ${q.answer}`);
           if (!this.stopped && !failure && this.connectDirty && this.connect()) continue;
           if (!this.stopped && !failure && this.testsDirty && await this.checkTests()) continue;
           if (!this.stopped && !failure && this.finalDirty && await this.finalReview()) continue;
+          // Only a teammate's file is missing: look again in a moment (Stop ends the wait), until fileWait runs out.
+          const waits = [...this.awaitingFiles.entries()].filter(([id]) => this.status.get(id) === "queued");
+          if (!this.stopped && !failure && waits.length) {
+            const left = Math.min(...waits.map(([, since]) => since + this.fileWait.maxMs - Date.now()));
+            await new Promise<void>((resolve) => { const timer = setTimeout(resolve, Math.max(0, Math.min(this.fileWait.pollMs, left))); this.wakeUp = () => { clearTimeout(timer); resolve(); }; });
+            this.wakeUp = null;
+            this.lastPull = 0;
+            continue;
+          }
           break;
         }
-        // Wake when a task ends or an agent is given back (a queued task may start then).
-        await Promise.race([...running.values(), new Promise<void>((resolve) => { this.wakeUp = resolve; })]);
+        // Wake when a task ends or an agent is given back (a queued task may start then), and now and then while a task
+        // waits for a teammate's file.
+        const fileWaits = [...this.awaitingFiles.keys()].some((id) => this.status.get(id) === "queued");
+        await Promise.race([...running.values(), new Promise<void>((resolve) => { this.wakeUp = resolve; if (fileWaits) setTimeout(resolve, this.fileWait.pollMs).unref?.(); })]);
       }
       for (const t of plan.tasks) {
         if (this.status.get(t.id) === "waiting" || this.status.get(t.id) === "queued") {
