@@ -7,6 +7,7 @@ import { ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 import { autoStep, creditsStopped, fixedAfterReview, githubLine, runEndMessage } from './calm-run.mjs';
 import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention, holderName } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
+import { errorText } from './teams-ui.mjs';
 // The plan as a live checklist while the team works.
 import { customerFinalCheck, customerRoute, refusedNote, runChecklist } from './calm-run.mjs';
 import { Markdown } from './Markdown.jsx';
@@ -43,14 +44,16 @@ function Coordination({ coordination, onRecheck, onReplan }) {
   if (r.kind === 'clear') return <div className="plan-coord plan-coord-clear" role="status">No overlap with your team's planned or active work.</div>;
   if (r.kind === 'unavailable' || r.kind === 'not_allowed') return <div className="plan-coord plan-coord-warn" role="status"><p>{r.message}</p>{r.kind === 'unavailable' && <div className="plan-coord-actions">{recheck}</div>}</div>;
   const theirs = (xs) => [...new Set(xs.map((o) => o.theirs.replace(/^(folder|product):/, '')))].join(', ');
+  // Waiting for your own earlier run is an ordinary queue that clears by itself, not a conflict: amber and quiet, not red.
+  const ownWait = r.kind === 'blocked' && (r.blocking || []).length > 0 && r.blocking.every((b) => b.yours);
   return (
-    <div className={`plan-coord ${r.kind === 'blocked' ? 'plan-coord-blocked' : 'plan-coord-warn'}`} role="alert">
+    <div className={`plan-coord ${r.kind === 'blocked' && !ownWait ? 'plan-coord-blocked' : 'plan-coord-warn'}`} role={ownWait ? 'status' : 'alert'}>
       <strong>{r.kind === 'blocked' ? `Waits for ${[...new Set((r.blocking || []).map(holderName).filter(Boolean))].join(' and ') || 'a teammate'} · starts by itself when the files are free` : 'Shares an area with your team · each file is reserved when it starts, so nobody writes the same file'}</strong>
       <ul>
         {(r.blocking || []).map((b, i) => <li key={`b-${i}`}><span className="plan-coord-kind">Reserved</span> {theirs(b.overlaps)} · <strong>{b.yours ? 'you' : b.name}</strong>, “{b.task || 'a team run'}”{b.branch ? ` on ${b.branch}` : ''}{b.tasks?.length ? <small> Needed by {b.tasks.map((t) => `“${t.title}”`).join(', ')}</small> : null}</li>)}
         {(r.warnings || []).map((w, i) => <li key={`w-${i}`}><span className="plan-coord-kind">{w.kind === 'file' ? 'Same file' : 'Same area'}</span> {theirs(w.overlaps)} · <strong>{w.other.yours ? 'you' : w.other.name}</strong>, “{w.other.title || 'a task'}” ({w.other.status === 'active' ? 'working' : w.other.status})<small> Your task “{w.taskTitle}”</small></li>)}
       </ul>
-      <p className="plan-coord-advice">{r.kind === 'blocked' ? ((r.blocking || []).every((b) => b.yours) ? 'Tasks that do not need these files start now. Your own earlier run holds these files: let it finish, or stop it.' : 'Tasks that do not need these files start now. You do not need to ask your teammate or attach anything: their files are in the shared workspace.') : 'With Start automatically on, it starts now.'}</p>
+      <p className="plan-coord-advice">{r.kind === 'blocked' ? (ownWait ? 'Tasks that do not need these files start now. Your own earlier run holds these files: let it finish, or stop it.' : 'Tasks that do not need these files start now. You do not need to ask your teammate or attach anything: their files are in the shared workspace.') : 'With Start automatically on, it starts now.'}</p>
       <div className="plan-coord-actions">{recheck}{onReplan && <button type="button" className="shell-button" onClick={onReplan}>{r.kind === 'blocked' ? 'Ask the Manager to plan around them' : 'Ask the Manager to split the work'}</button>}</div>
     </div>
   );
@@ -92,7 +95,8 @@ export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, s
     let active = true;
     setRouting(null);
     window.orqestra.team.preview(preview).then(rows => { if (active) setRouting(rows); })
-      .catch(e => { if (active) setRouting([{problem: e.message}]); });
+      // A refused preview reads as its own sentence, without Electron's "Error invoking remote method" in front.
+      .catch(e => { if (active) setRouting([{problem: errorText(e)}]); });
     return () => { active = false; };
   }, [key, startedRunId, busy]);
   const [details, setDetails] = useState(false);
