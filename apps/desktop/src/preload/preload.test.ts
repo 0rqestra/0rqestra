@@ -18,6 +18,24 @@ describe("preload Teams API", () => {
   });
 });
 
+describe("preload Teams updates", () => {
+  it("keeps the app listening when a panel subscribes too, and stops only the one that asks", async () => {
+    await import("./preload.js");
+    const teams = (exposed.orqestra as { teams: { subscribe: (fn: (m: unknown) => void) => () => void } }).teams;
+    const app: unknown[] = [];
+    const panel: unknown[] = [];
+    teams.subscribe((m) => app.push(m));
+    const stop = teams.subscribe((m) => panel.push(m));
+    ipc.emit("teams:event", {}, { view: 1 });
+    expect(app).toEqual([{ view: 1 }]);
+    expect(panel).toEqual([{ view: 1 }]);
+    stop();
+    ipc.emit("teams:event", {}, { view: 2 });
+    expect(app).toEqual([{ view: 1 }, { view: 2 }]);
+    expect(panel).toEqual([{ view: 1 }]);
+  });
+});
+
 describe("preload Live Sync messages", () => {
   it("delivers every message to every listener, not only the last one registered", async () => {
     await import("./preload.js");
