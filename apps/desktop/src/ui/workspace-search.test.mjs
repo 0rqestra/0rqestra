@@ -17,6 +17,27 @@ describe('sökning i hela arbetsytan', () => {
     expect(searchWorkspace(index, 'cykel').map(r => r.projectId)).toEqual(['general']);
     expect(index.filter(r => r.kind === 'project')).toHaveLength(1);
   });
+  it('visar en chatt från New chat en gång, som chatt under Chats och inte som projekt', () => {
+    const solo = { id: 'p9', name: 'Recipe for pancakes', standaloneChat: true, autoTitle: true, chatId: 'c9', chats: [{ id: 'c9', title: 'New chat' }],
+      messages: [{ kind: 'user', text: 'Recipe for pancakes' }, { kind: 'assistant', text: 'Mix flour, milk and eggs.' }] };
+    const index = searchIndex([project, solo]);
+    const hits = searchWorkspace(index, 'pancakes');
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatchObject({ kind: 'chat', projectId: 'p9', chatId: 'c9', projectName: 'Chats' });
+    expect(searchWorkspace(index, '', 'project').map(r => r.projectId)).toEqual(['p1']);
+    expect(searchWorkspace(index, 'flour', 'chat').map(r => r.projectId)).toEqual(['p9']);
+  });
+  it('visar en chatt från New chat med namnet i sidomenyn, också när den har bytt namn', () => {
+    const renamed = { id: 'p8', name: 'Pancake notes', standaloneChat: true, autoTitle: false, chatId: 'c8', chats: [{ id: 'c8', title: 'New chat' }],
+      messages: [{ kind: 'user', text: 'Recipe for pancakes' }, { kind: 'assistant', text: 'Mix flour, milk and eggs.' }] };
+    const hits = searchWorkspace(searchIndex([renamed]), 'pancake');
+    expect(hits.map(r => r.title)).toEqual(['Pancake notes']);
+    // Utan namn: frågan, som förut.
+    expect(searchWorkspace(searchIndex([{ ...renamed, name: '' }]), 'flour').map(r => r.title)).toEqual(['Recipe for pancakes']);
+    // Chats i Ask anything behåller samtalens egna namn.
+    const general = { id: 'general', kind: 'general', name: 'Chats', chatId: 'c1', chats: [{ id: 'c1', title: 'New chat' }], messages: [{ kind: 'user', text: 'Hello there' }] };
+    expect(searchWorkspace(searchIndex([general]), 'hello').map(r => r.title)).toEqual(['Hello there']);
+  });
   it('söker i aktuell meddelandetext i stället för en gammal kopia', () => {
     const index = searchIndex([project]);
     expect(searchWorkspace(index, 'hemlig sökfras')[0]).toMatchObject({ chatId: 'live', snippet: expect.stringContaining('hemlig sökfras') });

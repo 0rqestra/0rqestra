@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { copyText } from './clipboard.mjs';
 import { MODES, ago, buildRows, defaultExpanded, fileLink, heading, modeLabel, noteKindText, noteStatusText, queueSummary, statusInfo } from './live-ui.mjs';
 
 // The live view of a shared project: the builder's files as they change (read-only for everyone but the
@@ -119,7 +120,7 @@ export function LiveDialog({ api, sharedProjectId, Icon, notify, onClose }) {
       </div>
 
       {error && <p className="app-error" role="alert">{error}</p>}
-      {!view.available && <p className="agent-muted">This server does not have the live view's database update yet, so the live view cannot start.</p>}
+      {!view.available && <p className="agent-muted">Orqestra's server does not have the live view yet, so it cannot start.</p>}
 
       <div className="lv-mode">
         {isBuilder ? <div role="radiogroup" aria-label="Live mode" className="lv-modes">
@@ -176,7 +177,7 @@ export function LiveDialog({ api, sharedProjectId, Icon, notify, onClose }) {
             <div className="lv-file-head">
               <strong className="setup-path">{file.path}</strong>
               <span className="agent-muted">{file.byName ? `${file.byName} · ` : ''}{ago(file.at, now)} · read-only</span>
-              <button type="button" className="lv-link" onClick={() => { void navigator.clipboard?.writeText(fileLink(file.path, commentAt || null)); notify?.('Link copied. Paste it in the group chat.'); }}>Copy link for chat</button>
+              <button type="button" className="lv-link" onClick={() => { void copyText(fileLink(file.path, commentAt || null)).then((ok) => notify?.(ok ? 'Link copied. Paste it in the group chat.' : 'Copying did not work here.')); }}>Copy link for chat</button>
             </div>
             {file.withheld ? <p className="agent-muted">{file.withheld}</p> : file.binary ? <p className="agent-muted">This is not a text file ({file.size} bytes).</p> : file.tooLarge ? <p className="agent-muted">This file is too large to show here.</p> : <>
               <div className="lv-tabs" role="tablist" aria-label="View">

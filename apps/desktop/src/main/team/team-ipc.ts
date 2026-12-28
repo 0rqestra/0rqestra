@@ -27,8 +27,10 @@ import { refreshRunFolder } from "../workspace/run-folder";
 import { accessService } from "../access/registry";
 import { safeRelativePath } from "./plan";
 import { choosePreviewSource, type Product } from "../preview/products";
+import { publishFindings } from "../preview/publish-check";
 import { rememberPreviewHost } from "../preview/preview-protocol";
 import { CheckpointStore } from "./checkpoint";
+import { reportWork } from "../quit-guard";
 import { ProjectDecisions } from "./communication";
 import { AutonomyStore, GithubBroker, realGitRun } from "../github/broker";
 import { GithubPublisher, linkedRepo } from "../github/publish";
@@ -36,6 +38,7 @@ import { GithubClient, realGhRun } from "../github/github";
 import { setGithubShare } from "../teams/teams-ipc";
 import { workspaces } from "../workspace";
 import { commandSandbox } from "../tool-engine/command-sandbox";
+import { onPageGone } from "../window-recovery";
 
 // Electron wiring for team runs: start, stop, and open the project's folder. Requests are accepted
 // only from the app's own window.
@@ -61,6 +64,8 @@ export function registerTeamIpc(
   webSearch?: (projectId: string) => RunOptions["webSearch"] | null,
   // This computer's copy of the files a project has in Orqestra Cloud (teams-service ownFolder); null for other projects.
   ownFolder?: (localProjectId: string) => string | null,
+  // A teammate's active reservation over one of the paths (teams-service reservedByOthers): their run is making it.
+  reservedByOthers?: (localProjectId: string, paths: string[]) => string | null,
 ): void {
   const base = () => app.getPath("userData");
   const cwd = () => {
@@ -70,6 +75,8 @@ export function registerTeamIpc(
   };
   // Team runs and direct requests write to the project's staging folder (workspace/resolver.ts, "team-run").
   const service = new TeamService(adapters, (projectId) => workspaceDir(base(), projectId, "team-run"), cwd, observe, teamNow, new CheckpointStore(path.join(base(), "team-checkpoints")), projectDecisions ?? new ProjectDecisions(path.join(base(), "team-decisions")), router, orchestration);
+  // Closing the app asks first while a team or a plan is working (quit-guard.ts).
+  reportWork(() => service.work());
   // The project's tests run in a locked container after a run's work passes its checks (test-check.ts).
   const testDocker = createDockerCli();
   service.useTests({ docker: testDocker, extraInstall: extraInstallArgs(process.env) });
@@ -156,13 +163,22 @@ export function registerTeamIpc(
   };
   // Before a team plans or starts in a cloud project, the shared files are brought into the folder it works in
   // (workspace/run-folder.ts). Not while a team is working there: its files are its own until it finishes.
+  const bringShared = (id: string, during?: { keep: (rel: string) => boolean }): string[] => {
+    const shared = ownFolder?.(id);
+    if (!shared) return [];
+    return refreshRunFolder({ shared, run: workspaceDir(base(), id, "team-run"), record: path.join(base(), "run-folders", `${id}.json`), delivery: (rel) => accessService()?.deliveryState(id, rel, shared) ?? null, ...(during ? { during } : {}) });
+  };
   const fetchShared = (payload: unknown) => {
     const id = (payload as { projectId?: unknown } | null)?.projectId;
     if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(id) || service.working(id)) return;
-    const shared = ownFolder?.(id);
-    if (!shared) return;
-    refreshRunFolder({ shared, run: workspaceDir(base(), id, "team-run"), record: path.join(base(), "run-folders", `${id}.json`), delivery: (rel) => accessService()?.deliveryState(id, rel, shared) ?? null });
+    bringShared(id);
   };
+  // While a team works there, the run itself asks for a teammate's newer files when a task needs one: they come in, but
+  // never over a file the run works on, and nothing is removed (run-folder.ts during).
+  service.useSharedFiles((id) => (ownFolder?.(id) ? {
+    refresh: (keep) => bringShared(id, { keep }),
+    coming: (paths) => Boolean(reservedByOthers?.(id, paths)),
+  } : null));
   ipcMain.handle("team:metered", (event, value: unknown) => {
     guard(event);
     if (typeof value === "boolean") sharedLimits.setMetered(value);
@@ -175,7 +191,7 @@ export function registerTeamIpc(
   ipcMain.handle("team:preview", (event, payload: unknown) => {
     guard(event);
     fetchShared(payload);
-    return service.preview(service.prepare(payload));
+    return service.preview(service.prepare(payload, { forPreview: true }));
   });
   ipcMain.handle("team:start", async (event, payload: unknown) => {
     guard(event);
@@ -346,6 +362,14 @@ export function registerTeamIpc(
     const local = source.products;
     return { host: rememberPreviewHost(projectId, source.root), from: source.from, products: sharedProducts ? await sharedProducts(projectId, local).catch(() => local) : local };
   });
+  // Before a product is published (PublishMenu.jsx): keys and passwords in its files, by file name and kind only.
+  ipcMain.handle("team:publish-check", (event, projectId: unknown, productId: unknown) => {
+    guard(event);
+    if (typeof projectId !== "string" || typeof productId !== "string") throw new Error("Invalid product.");
+    const source = previewSource(projectId);
+    const product = source.products.find((p) => p.id === productId);
+    return product ? publishFindings(source.root, product.files) : { checked: 0, findings: [] };
+  });
   // A document product (a Markdown report): its text for the preview, and the same as a Word file.
   const documentFile = (projectId: unknown, rel: unknown) => {
     if (typeof projectId !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(projectId)) throw new Error("Unknown project.");
@@ -401,4 +425,6 @@ export function registerTeamIpc(
     return error === "";
   });
   app.on("before-quit", () => service.stopAll());
+  // A reloaded or crashed window shows these runs as stopped; stop them for real (window-recovery.ts).
+  onPageGone(() => service.stopAll());
 }

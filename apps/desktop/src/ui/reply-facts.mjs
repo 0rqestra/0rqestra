@@ -55,7 +55,10 @@ export function modelLabel(id) {
 
 // The company whose model it is, for its logo: from the model's name, else from the tool that ran it.
 export function vendorOf(model, provider) {
-  const m = String(model || '').toLowerCase();
+  // A server may name the maker first, as Hugging Face, vLLM and LM Studio do ("meta-llama/Llama-4-Scout",
+  // "Qwen/Qwen3-8B"): the model's own name is what follows the last slash. Orqestra AI's own ids keep their prefix.
+  const id = String(model || '').toLowerCase();
+  const m = /^(cloudflare-|openrouter-|groq-)/.test(id) ? id : id.slice(id.lastIndexOf('/') + 1);
   if (/^claude|anthropic/.test(m)) return 'anthropic';
   // Open models that Orqestra AI runs on Cloudflare, Groq or OpenRouter: by their maker where it has a family.
   if (/^groq-gpt-oss/.test(m)) return 'openai';
@@ -71,7 +74,7 @@ export function vendorOf(model, provider) {
   if (/^(mistral|codestral|magistral|devstral)/.test(m)) return 'mistral';
   if (/^grok/.test(m)) return 'xai';
   if (/^qwen/.test(m)) return 'alibaba';
-  if (/^llama/.test(m)) return 'meta';
+  if (/^(meta-)?llama/.test(m)) return 'meta';
   const tool = String(provider || '');
   return { claude: 'anthropic', codex: 'openai', gemini: 'google', copilot: 'github', kimi: 'moonshot' }[tool] || null;
 }
@@ -270,6 +273,12 @@ export function runFacts(run) {
 // The words beside the pulsing dots: no "…" (the dots say it is still going), and "Still thinking" once the first word
 // has taken 8 seconds, as on orqestra.se.
 export const STILL_THINKING_MS = 8000;
+// What a screen reader hears once a reply it was waiting for ends: that it is ready, or that it stopped. A reply that
+// failed says why in its own alert, so nothing more is said for it.
+export function replyEndedText(state) {
+  return state === 'done' ? 'Reply ready.' : state === 'stopped' ? 'Reply stopped.' : '';
+}
+
 export function liveActivity(activity, waited = 0) {
   const text = String(activity || 'Thinking').replace(/(…|\.\.\.)$/, '');
   return text === 'Thinking' && waited >= STILL_THINKING_MS ? 'Still thinking' : text;

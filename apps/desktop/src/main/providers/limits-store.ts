@@ -1,8 +1,13 @@
 import fs from "node:fs";
-import { isProviderId, PROVIDER_IDS, TOOL_DISPLAY, type ToolId, type ChatEvent, type ChatHandle, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus, type RateLimit } from "./types";
+import { isConnectionId, isProviderId, PROVIDER_IDS, TOOL_DISPLAY, type ToolId, type ChatEvent, type ChatHandle, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus, type RateLimit } from "./types";
 
 // The last usage windows each tool reported in a reply. Claude Code reports them only while it
 // answers, so the window shows the latest values with their time; Codex can also be asked directly.
+
+// How long a connection (an API key or the person's own server) waits after a limit that named no end: a minute. Its
+// 429 is mostly a rate limit of seconds, and a block with no end would stop it for good, since a blocked connection is
+// never asked and connections report no usage windows that could lift it.
+export const CONNECTION_WAIT_S = 60;
 
 export class LimitsStore {
   private metered = false;
@@ -48,6 +53,8 @@ export class LimitsStore {
       const prefs = saved as unknown as { __metered?: boolean; __routes?: Record<string, number | null> };
       this.metered = prefs.__metered === true;
       this.routes = new Map(Object.entries(prefs.__routes ?? {}));
+      // Older versions kept a connection's limit with no end, which blocked it for good: such a block is dropped.
+      for (const [key, until] of this.routes) if (until == null && isConnectionId(key.split("/")[0])) this.routes.delete(key);
       const blocks = (saved as unknown as { __blocked?: Record<string, unknown> }).__blocked;
       for (const id of PROVIDER_IDS) {
         const until = blocks?.[id];
@@ -81,9 +88,16 @@ export class LimitsStore {
 
   exhausted(provider: ToolId, resetsAt?: number | null, model?: string): void {
     const key = model ? provider + "/" + model : provider;
-    const until = resetsAt && resetsAt * 1000 > this.now() ? resetsAt : null;
+    const until = resetsAt && resetsAt * 1000 > this.now() ? resetsAt : isConnectionId(provider) ? Math.ceil(this.now() / 1000) + CONNECTION_WAIT_S : null;
     this.routes.set(key, until);
     this.flush();
+  }
+
+  // A connection answered: whatever limit it had is over.
+  confirm(tool: ToolId): void {
+    const keys = [...this.routes.keys()].filter((key) => key === tool || key.startsWith(tool + "/"));
+    for (const key of keys) this.routes.delete(key);
+    if (keys.length) this.flush();
   }
 
   private flush(): void {
@@ -155,7 +169,7 @@ export function recordLimits<T extends ProviderAdapter>(adapter: T, store: Limit
     const handle = chat(request);
     async function* events(): AsyncGenerator<ChatEvent> {
       for await (const event of handle.events) {
-        if (event.type === "completed" && isProviderId(adapter.id)) store.record(adapter.id, event.limits);
+        if (event.type === "completed") { if (isProviderId(adapter.id)) store.record(adapter.id, event.limits); else store.confirm(adapter.id); }
         if (event.type === "failed" && event.reason === "usage_limit") store.exhausted(adapter.id, event.resetsAt, event.limitModel);
         yield event;
       }

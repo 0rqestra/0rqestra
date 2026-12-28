@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { HELP_SHORTCUTS, TOUCH_ONLY, appShortcut, focusesMessageOnOpen, isDictateShortcut, sendsOnEnter, shortcutKeys, shortcutLabel, touchOnly, typesIntoMessage } from './shortcuts.mjs';
+import { appShortcut, focusesMessageOnOpen, HELP_SHORTCUTS, isDictateShortcut, nextMenuRow, recallsLast, sendsOnEnter, shortcutKeys, shortcutLabel, TOUCH_ONLY, touchOnly, typesIntoMessage } from './shortcuts.mjs';
 
 const key = (k, mods = {}) => ({ key: k, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...mods });
 
@@ -10,6 +10,18 @@ describe('keyboard shortcuts', () => {
     expect(appShortcut(key('K', { metaKey: true }))).toBe('search');
     expect(appShortcut(key('O', { ctrlKey: true, shiftKey: true }))).toBe('newChat');
     expect(appShortcut(key('b', { ctrlKey: true }))).toBe('sidebar');
+  });
+  it('opens Settings with Ctrl+, or Cmd+, as most desktop apps do', () => {
+    expect(appShortcut(key(',', { ctrlKey: true }))).toBe('settings');
+    expect(appShortcut(key(',', { metaKey: true }))).toBe('settings');
+    expect(appShortcut(key(','))).toBeNull();
+    expect(appShortcut(key(',', { ctrlKey: true, altKey: true }))).toBeNull();
+    expect(shortcutLabel('settings', false)).toBe('Ctrl+,');
+    expect(shortcutLabel('settings', true)).toBe('⌘,');
+    expect(HELP_SHORTCUTS.map(([name]) => name)).toContain('settings');
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain("else if(shortcut==='settings')setShellDialog({kind:'settings',tab:'general'});");
+    expect(app).toContain("words:'preferences options account',keys:shortcutLabel('settings')}");
   });
   it('leaves ordinary typing and other shortcuts alone', () => {
     expect(appShortcut(key('k'))).toBeNull();
@@ -31,9 +43,39 @@ describe('keyboard shortcuts', () => {
   });
 });
 
+describe('↑ in an empty message box', () => {
+  it('brings back the last message only from an empty box, without modifiers or a composing input method', () => {
+    expect(recallsLast(key('ArrowUp'), '')).toBe(true);
+    expect(recallsLast(key('ArrowUp'), 'half a message')).toBe(false);
+    // A new line in the box: ↑ moves the cursor up.
+    expect(recallsLast(key('ArrowUp'), '\n')).toBe(false);
+    expect(recallsLast(key('ArrowUp', { shiftKey: true }), '')).toBe(false);
+    expect(recallsLast(key('ArrowUp', { ctrlKey: true }), '')).toBe(false);
+    expect(recallsLast(key('ArrowUp', { metaKey: true }), '')).toBe(false);
+    expect(recallsLast(key('ArrowUp', { altKey: true }), '')).toBe(false);
+    expect(recallsLast(key('ArrowUp', { isComposing: true }), '')).toBe(false);
+    expect(recallsLast(key('ArrowUp', { keyCode: 229 }), '')).toBe(false);
+    expect(recallsLast(key('ArrowDown'), '')).toBe(false);
+    expect(recallsLast(null, '')).toBe(false);
+  });
+
+  it('is wired into the message box: the last queued message first, then the last message you wrote', () => {
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    expect(app).toContain("onKeyDown={e=>{if(sendsOnEnter(e)){e.preventDefault();sendMessage(e);}else if(recallsLast(e,e.currentTarget.value)&&recallLast())e.preventDefault();}}");
+    expect(app).toContain("function recallLast(){const q=(queued[queueKey(project)]||[]).at(-1);if(q){editQueued(q);return true;}const m=project.messages.findLast(x=>x.kind==='user'&&!x.auto&&!x.readOnly);if(!m)return false;editUserMessage(m);return true;}");
+  });
+  it('gives the focus back to the message box when the edit is cancelled or sent, so you can type on', () => {
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    expect(app).toContain('<MessageRewrite text={m.text} onCancel={()=>{setRewriting(null);focusComposer();}}');
+    expect(app).toContain('sendLive(text,from.history,from.attachments,keepVersions(project.messages,from.history.length));focusComposer();}');
+  });
+});
+
 describe('shortcuts in Help and menus', () => {
   it('names every shortcut Help lists, with the right key for the platform', () => {
-    for (const [name] of HELP_SHORTCUTS) expect(shortcutKeys(name, false).length).toBeGreaterThan(1);
+    // Every entry has keys: Ctrl (Cmd on a Mac) and a key, or a key pressed alone (↑ in an empty message box).
+    for (const [name] of HELP_SHORTCUTS) expect(shortcutKeys(name, false).length).toBeGreaterThan(name === 'recall' ? 0 : 1);
+    expect(shortcutKeys('recall', true)).toEqual(['↑']);
     expect(shortcutKeys('attach', false)).toEqual(['Ctrl', 'U']);
     expect(shortcutLabel('attach', true)).toBe('⌘U');
     expect(shortcutLabel('newChat', false)).toBe('Ctrl+Shift+O');
@@ -137,5 +179,36 @@ describe('typing starts a message, as in ChatGPT and Claude', () => {
     expect(app).toContain("useEffect(()=>{const who=teamsView?.userId||'signed-out';if(openFocus.current===who||!composerRef.current||dialog||modalShown())return;openFocus.current=who;if(focusesMessageOnOpen({active:document.activeElement}))composerRef.current.focus();});");
     expect(app).toContain("else if(typesIntoMessage(e,document.activeElement,Boolean(dialog)||modalShown()))composerRef.current?.focus();");
     expect(app).toContain("const modalShown=()=>Boolean(document.querySelector('[aria-modal=\"true\"],dialog[open]'));");
+  });
+});
+
+describe('arrow keys in a menu', () => {
+  const rows = ['add', 'project file', 'new chat', 'memory'];
+  it('moves down and up with wrapping, and Home and End go to the ends', () => {
+    expect(nextMenuRow(rows, 'add', 'ArrowDown')).toBe('project file');
+    expect(nextMenuRow(rows, 'memory', 'ArrowDown')).toBe('add');
+    expect(nextMenuRow(rows, 'project file', 'ArrowUp')).toBe('add');
+    expect(nextMenuRow(rows, 'add', 'ArrowUp')).toBe('memory');
+    expect(nextMenuRow(rows, 'new chat', 'Home')).toBe('add');
+    expect(nextMenuRow(rows, 'add', 'End')).toBe('memory');
+  });
+  it('starts at the first row going down and the last going up when focus is outside the rows', () => {
+    expect(nextMenuRow(rows, null, 'ArrowDown')).toBe('add');
+    expect(nextMenuRow(rows, null, 'ArrowUp')).toBe('memory');
+  });
+  it('leaves other keys and empty menus alone', () => {
+    expect(nextMenuRow(rows, 'add', 'Enter')).toBe(null);
+    expect(nextMenuRow(rows, 'add', 'Tab')).toBe(null);
+    expect(nextMenuRow([], null, 'ArrowDown')).toBe(null);
+    expect(nextMenuRow(null, null, 'ArrowDown')).toBe(null);
+  });
+  it('is what the + menu and the answer picker use, with focus going in on open and back to the button on Escape', () => {
+    const attach = readFileSync(new URL('./Attachments.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    expect(attach).toContain('<div className="attach-menu" role="menu" ref={menu} onKeyDown={arrows}>');
+    expect(attach).toContain("useEffect(() => { if (open) menu.current?.querySelector('button')?.focus(); }, [open, files]);");
+    expect(attach).toContain("if (menu.current?.contains(document.activeElement)) box.current?.querySelector('.attach-button')?.focus();");
+    const picker = readFileSync(new URL('./LiveChat.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    expect(picker).toContain("const row = nextMenuRow([...(menu.current?.querySelectorAll('button:not([disabled])') || [])], document.activeElement, e.key);");
+    expect(picker).toContain("if (menu.current?.contains(document.activeElement)) box.current?.querySelector('.picker-button')?.focus();");
   });
 });

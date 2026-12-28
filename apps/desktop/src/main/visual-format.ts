@@ -7,7 +7,13 @@ export type VisualKind = "plot" | "plot3d" | "chart" | "figure" | "diagram";
 
 // What the person asks to see, read from the message itself (not the subject): a function or curve, a surface or 3D
 // shape, data to compare, a process with steps, or a figure of a situation. Swedish and English.
-const ASK_TO_SEE = /(?<![\p{L}\p{N}_])(visualisera\w*|visualisering\w*|visualiser\w*|visualiz\w*|visualis\w*|illustrera\w*|illustrate|åskådliggör\w*|visa (det |detta |hur )?(grafiskt|visuellt|med en bild)|rita\w*|skissa\w*|sketch|draw|plotta\w*|plot|graf\w*|graph\w*|diagram\w*|chart|figur\w*|figure|bild(?:er|en|erna)?|bidler|picture(?:s)?|images?)\b/iu;
+const ASK_TO_SEE = /(?<![\p{L}\p{N}_])(visualisera\w*|visualisering\w*|visualiser\w*|visualiz\w*|visualis\w*|illustrera\w*|illustrate|åskådliggör\w*|visa (det |detta |hur )?(grafiskt|visuellt|med en bild)|rita\w*|skissa\w*|sketch|draw|plotta\w*|plot|graf\w*|graph\w*|diagram\w*|chart|figur\w*|figure)\b/iu;
+// "bild", "picture" or "image" on its own asks for a picture to be drawn ("förklara med en bild", "generate images of
+// the proof"), but not when it points at one that exists: "this picture", "the image", "my profile picture", a Docker
+// image, or the Swedish definite form ("bilden", "på bilden"). A message that comes with a picture is about that
+// picture (withPicture): "What is in this picture?" made the app ask the AI a second time for a drawing and then add
+// "The requested visualization could not be completed." under the answer.
+const PICTURE_ASKED = /(?<![\p{L}\p{N}_])(?<!(?<![\p{L}\p{N}_])(?:this|that|the|these|those|my|your|our|his|her|their|its|attached|uploaded|above|previous|same|docker|container|base|disk|profile|denna|detta|dessa|min|mina|din|dina|vår|våra|bifogad|bifogade|uppladdad|uppladdade)\s+(?:[\p{L}-]+\s+)?)(?:bild|bilder|bidler|pictures?|images?)(?![\p{L}\p{N}_])/iu;
 const SURFACE = /\b(3d|3-d|tredimensionell\w*|three-dimensional|yta|ytan|ytor|surface|f\s*\(\s*x\s*,\s*y\s*\)|z\s*=)/i;
 const FUNCTION = /\b(funktion\w*|function|kurva\w*|curve|y\s*=|f\s*\(\s*x\s*\)|sinus\w*|cosinus\w*|sin\s*\(|cos\s*\(|exponential\w*|exponentiell\w*|parabel\w*|parabola|derivata\w*|derivative|lutning|slope|asymptot\w*|nollställe\w*|ekvation\w*|equation)\b/i;
 const PARAMETER = /\b(parameter\w*|reglage|slider|hur (ändras|påverkar|förändras)|how does .{1,40} (change|affect)|när .{1,30} (ökar|minskar|ändras))\b/i;
@@ -23,7 +29,7 @@ const MAKE = /\b(skapa|gör|bygg|rita|visa|create|make|build|draw|show|generate|
 const INTERACTIVE = /\b(interaktiv\w*|interactive|reglage|slider\w*|skjutreglage|kontroller för|controls? for|dra i|drag the)\b/i;
 // "Visa hur 100 000 kr växer", "show how the price changes over time": how a quantity behaves, asked to be shown.
 const SHOW_HOW = /\b(visa|show|illustrera|illustrate|demonstrera|demonstrate)\b[^.?!\n]{0,80}\b(hur|how)\b[^.?!\n]{0,80}(?<![\p{L}\p{N}_])(växer|ökar|minskar|sjunker|stiger|ändras|förändras|utvecklas|påverkas|påverkar|beror|fördelas|rör sig|grows|increases|decreases|falls|rises|changes|evolves|develops|depends|affects|moves|behaves)\b/iu;
-const asksToSee = (text: string) => ASK_TO_SEE.test(text) || (MAKE.test(text) && INTERACTIVE.test(text)) || SHOW_HOW.test(text) ||
+const asksToSee = (text: string, withPicture = false) => ASK_TO_SEE.test(text) || (!withPicture && PICTURE_ASKED.test(text)) || (MAKE.test(text) && INTERACTIVE.test(text)) || SHOW_HOW.test(text) ||
   (MAKE.test(text) && SURFACE.test(text) && /\b(3d|3-d|yta|ytan|surface|z\s*=)/i.test(text));
 // A quantity over a span of time or another variable: a curve, not bars of made-up data.
 const GROWTH = /\b(ränta på ränta|compound\w*|tillväxt\w*|growth|växer|grows?|avkastning|return|ränta|interest|sparande|saving\w*|inflation|avskrivning\w*|depreciation|halveringstid|half-life|förfall\w*|decay|befolkning\w*|population|under \d+ (år|månader|dagar)|over \d+ (years|months|days)|över tid|over time)\b/i;
@@ -32,13 +38,26 @@ const GROWTH = /\b(ränta på ränta|compound\w*|tillväxt\w*|growth|växer|grow
 const DYNAMICS = /\b(differentialekvation\w*|differential equations?|svängning\w*|oscillat\w*|dämpad\w*|dämpning\w*|damped|damping|harmonisk\w*|harmonic|rörelseekvation\w*|equations? of motion|tidsförlopp\w*|som funktion av tiden|as a function of time)\b/i;
 // Work on the project or by the team is never an inline answer, whatever it also asks to see.
 const PROJECT_WORK = /(?<![\p{L}\p{N}_])(med teamet|with the team|teamet ska|agenterna|the agents|(?:uppdatera|ändra|update|change|edit|bygg|build) .{0,30}(?:projekt|project)\w*)\b/iu;
-export function inlineVisualRequest(message: string): boolean {
-  return asksToSee(message) && !PROJECT_WORK.test(message) && !/\b(website|web page|webpage|web app|application|app|webbsida|hemsida|webbapp|applikation|(?:save|export|download|spara|exportera|ladda ner) .{0,30}(?:file|fil|png|pdf|svg)|(?:write|create|build|edit|update|add|skriv|skapa|bygg|ändra|uppdatera|lägg till) .{0,45}(?:report|document|rapport|dokument|presentation|repo|repository|codebase|kodbas|file|fil)(?:s|en|et|er|erna)?)\b/i.test(message);
+// A product the team builds or changes: a game, an app or a site, in its Swedish forms too ("3D-spelet", "appen").
+// "Bygg ett 3D-spel där två spelare skjuter" asks for a game, not for a rotatable surface: "3d" and "interaktiv" alone
+// made it a plot3d answer, and the correction attempt then forbade a plan (deep audit, 27 December 2026, the 3D duel).
+const PRODUCT = /(?<![\p{L}\p{N}_])(?:[\p{L}-]*(?:spel|spelet|spelen|spelets)|games?(?![\s-]+theor)|gamet|shooter\w*|multiplayer|flerspelar\w*|apps?|appen|apparna|appens|application\w*|applikation\w*|webbapp\w*|web app|websites?|web pages?|webpages?|webbsid\w*|hemsid\w*)(?![\p{L}\p{N}_])/iu;
+const PRODUCT_VERB = /(?<![\p{L}\p{N}_])(?:bygg|bygga|skapa|gör|göra|utveckla|programmera|koda|ändra|uppdatera|fixa|lägg till|förvandla|build|create|make|develop|program|code|change|update|fix|add|turn|convert)(?![\p{L}\p{N}_])/iu;
+// "Gör en graf av spelets poäng" asks for a graph about a game: the thing to make is the visual, not the game.
+const VISUAL_OBJECT = /(?<![\p{L}\p{N}_])(?:gör|skapa|rita|bygg|visa|generera|make|create|draw|build|show|generate)\s+(?:(?:en|ett|a|an|the|ny|nytt|new|enkel|enkelt|simple|interaktiv\w*|interactive|roterbar\w*|rotatable|3d)\s+){0,3}(?:graf\w*|diagram\w*|charts?|graphs?|plots?|figur\w*|figures?|yt(?:a|an|or)|surfaces?|kurv\w*|curves?|flödesschem\w*|flowcharts?|visualisering\w*|visuali[sz]ations?|illustration\w*)(?![\p{L}\p{N}_])/iu;
+// Work on a product: the team builds it, and no visual block stands in for it.
+export function productWork(message: string): boolean {
+  return PRODUCT_VERB.test(message) && PRODUCT.test(message) && !VISUAL_OBJECT.test(message);
+}
+// withPicture: the message comes with a picture, so "bild", "picture" or "image" alone is about that one.
+export function inlineVisualRequest(message: string, withPicture = false): boolean {
+  return asksToSee(message, withPicture) && !PROJECT_WORK.test(message) && !productWork(message) && !/\b(website|web page|webpage|web app|application|app|webbsida|hemsida|webbapp|applikation|(?:save|export|download|spara|exportera|ladda ner) .{0,30}(?:file|fil|png|pdf|svg)|(?:write|create|build|edit|update|add|skriv|skapa|bygg|ändra|uppdatera|lägg till) .{0,45}(?:report|document|rapport|dokument|presentation|repo|repository|codebase|kodbas|file|fil)(?:s|en|et|er|erna)?)\b/i.test(message);
 }
 
-export function presentationNeed(message: string): VisualKind[] {
+export function presentationNeed(message: string, withPicture = false): VisualKind[] {
   const text = message.slice(0, 4000);
-  const asks = asksToSee(text);
+  if (productWork(text)) return [];
+  const asks = asksToSee(text, withPicture);
   const kinds = new Set<VisualKind>();
   if (SURFACE.test(text) && (asks || FUNCTION.test(text))) kinds.add("plot3d");
   // A surface's own formula (z = sin(x)·cos(y)) is not also a 2D graph.

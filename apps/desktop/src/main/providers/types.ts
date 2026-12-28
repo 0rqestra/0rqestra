@@ -172,7 +172,8 @@ export type ChatEvent =
   | { type: "permission"; need: "web"; reason: string; sends: string[]; to: string }
   // elapsedMs: from the message being sent to the finished reply, the quick check included.
   // calls: every model call the reply made, as reported (chat replies only): who wrote it, and any switch on the way.
-  | { type: "completed"; text: string; usage: Usage | null; limits: RateLimit[]; elapsedMs?: number; calls?: ReplyCall[] }
+  // cutOff: the AI stopped at its length limit, in the middle of the answer (the chat offers to continue).
+  | { type: "completed"; text: string; usage: Usage | null; limits: RateLimit[]; elapsedMs?: number; calls?: ReplyCall[]; cutOff?: boolean }
   | { type: "cancelled"; text: string; calls?: ReplyCall[] }
   // resetsAt: when a usage limit resets (seconds since the epoch), only when the provider reported it.
   | { type: "failed"; reason: FailureReason; limitModel?: string; message: string; text: string; resetsAt?: number | null; calls?: ReplyCall[]; failureCode?: FailureCode };
@@ -345,7 +346,7 @@ export function adapterOf(set: AdapterSet, id: ToolId): ProviderAdapter {
   const found = isConnectionId(id) ? set.connections?.adapter(id) : set[id];
   if (found) return found;
   const name = isConnectionId(id) ? "This AI connection" : TOOL_DISPLAY[id];
-  const missing = isConnectionId(id) ? "This AI connection was removed. Add it again under Add AI, or choose another AI in the agent's settings." : `${name} is not available.`;
+  const missing = isConnectionId(id) ? "This AI connection was removed. Add it again in AI accounts, or choose another AI in the agent's settings." : `${name} is not available.`;
   const events = (): ChatHandle => {
     const queue = new EventQueue<ChatEvent>();
     queue.push({ type: "failed", reason: "not_installed", message: missing, text: "" });

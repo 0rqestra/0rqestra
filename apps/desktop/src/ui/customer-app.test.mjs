@@ -84,7 +84,9 @@ describe('credits in Usage left', () => {
     expect(shell).toContain('<AIModelSettings commercial={customer}');
     const chat = read('LiveChat.jsx');
     expect(chat).toContain('const customer = commercial || isCustomerApp(statuses);');
-    expect(chat).toContain("{customer ? 'Plan and usage' : 'Connect an AI'}</button>");
+    expect(chat).toContain("{customer ? 'Plan and usage' : signIn ? `Sign in to ${signIn.name || 'your AI'}` : 'Connect an AI'}</button>");
+    // The customer app never names a tool of its own to sign in to there.
+    expect(chat).toContain('const why = customer ? null : whyNoAnswer(statuses);');
     expect(app).toContain('<ChatTargetPicker target={target} statuses={chatProviders} commercial={Boolean(flavor.commercial)}');
     const runtime = read('AgentRuntime.jsx');
     expect(runtime).toContain("{customer ? 'No AI yet (cannot work)' : 'No tool yet (cannot work)'}");
@@ -162,20 +164,21 @@ describe('the customer app\u2019s words', () => {
 
     it('shows the card only once the app knows which it is and has checked the AIs, and uses the note in every toast', () => {
       const app = read('App.jsx');
-      expect(app).toContain('const aiWaiting=!toolReady&&providersLoaded&&appInfo?notReady(chatProviders,flavor.commercial):null;');
+      expect(app).toContain('const aiWaiting=!toolReady&&providersLoaded&&appInfo?notReady(chatProviders,flavor.commercial,chosenTarget?.provider):null;');
       expect(app).toContain('finally{setProvidersLoading(false);setProvidersLoaded(true);}');
       expect(app).toContain('{aiWaiting&&window.orqestra?.chat&&<div className="connect-card"><div><strong>{aiWaiting.title}</strong><span>{aiWaiting.text}</span></div>{aiWaiting.button&&');
-      expect(app).toContain("if(aiWaiting.action==='retry')void refreshProviders(true);else setPage('accounts');");
+      expect(app).toContain("if(aiWaiting.action==='retry')void refreshProviders(true);else{if(aiWaiting.focus)setAccountsFocus({provider:aiWaiting.focus,back:'Back to the chat'});setPage('accounts');}");
       expect(app).toContain('const aiNote=flavor.commercial?(providersLoaded?notReady(chatProviders,true).note:AI_STARTING):null;');
-      expect(app).toContain("setToast(aiNote?`${aiNote} Nothing was sent.`:'Connect Claude Code, Codex, Gemini, Copilot or Kimi in AI accounts, then choose it below the message box. Nothing was sent.')");
+      // Orqestra Dev says why (live-chat.mjs cannotSendText): the customer app keeps its own words first.
+      expect(app).toContain("setToast(aiNote?`${aiNote} Nothing was sent.`:`${cannotSend} Nothing was sent.`)");
       // Every toast that names the Dev tools has the customer's words first.
       // (Not the note after the old demo mode was cleaned up: only Orqestra Dev ever had demo mode.)
       const toasts = (app.match(/setToast\([^;]*?(Claude Code, Codex, Gemini, Copilot or Kimi)[^;]*?\)/g) ?? []).filter((t) => !t.startsWith("setToast('Demo mode was removed."));
-      expect(toasts.length).toBeGreaterThanOrEqual(9);
+      expect(toasts.length).toBeGreaterThanOrEqual(8);
       for (const toast of toasts) expect(toast).toMatch(/^setToast\((aiNote|flavor\.commercial|connectFirst)/);
       // And the send button's tooltip.
-      expect(app).toContain("title={toolReady?'Send message':(aiNote||'Connect Claude Code, Codex, Gemini, Copilot or Kimi first')}");
-      expect(app.match(/'Connect Claude Code, Codex, Gemini, Copilot or Kimi first'/g)).toHaveLength(1);
+      expect(app).toContain("title={toolReady?'Send message':(aiNote||cannotSend)}");
+      expect(app).toContain('const cannotSend=toolReady?null:cannotSendText(chatProviders,chosenTarget?.provider);');
       // And the Planner's failure when its AI is gone.
       expect(app).toContain("error:flavor.commercial?'No Planner has an AI that works right now. Choose Auto or an Orqestra AI model for it in the tree, or ask the Manager to plan.':'No Planner runs on Claude Code,");
     });
@@ -186,8 +189,21 @@ describe('the customer app\u2019s words', () => {
     expect(page).toContain('const pageName = accountsPageName(commercial);');
     expect(page).toContain('<div><h1>{pageName}</h1></div>');
     expect(page).toContain('{!commercial && meteredCard}');
-    expect(page).toContain('<summary>Advanced · Bring your own API keys</summary>{meteredCard}');
-    expect(page).toContain('not from your Orqestra credits.');
+    expect(page).toContain('<summary>Advanced<small>Spending limit and your own API keys</small></summary>');
+    expect(page).toContain('<section className="plan-keys" aria-label="Your own API keys">{meteredCard}');
+    expect(page).toContain('Your Orqestra credits are not used.');
+  });
+
+  it('keeps the plan page short: the plans behind one button, where the credits went behind Details, the limit under Advanced', () => {
+    const page = read('AddAI.jsx');
+    expect(page).toContain('aria-expanded={plansOpen} onClick={() => setPlansOpen((o) => !o)}');
+    expect(page).toContain('{plansOpen && <PlanChooser ');
+    expect(page).toContain("{details ? 'Hide details' : 'Details'}");
+    expect(page).toContain('{details && usage?.rows.length > 0 && <ul className="plan-usage-list"');
+    expect(page).toContain('<BudgetForm label="Monthly spending limit"');
+    // Check again only where something could not be read; the customer app's heading has Back alone.
+    expect(page).toContain("{!commercial && accountsApi && <button className=\"button\" disabled={loading} onClick={check}>");
+    expect(page).not.toContain('Where your credits went</h2>');
   });
 
   it('heads a chat with its own name, not with "Chats", the name of the list it is in', () => {

@@ -10,6 +10,29 @@ export const BILLING_TEXT = {
   local: 'Runs on your own computer · no provider bill',
 };
 
+// What a way to connect costs, before it is set up. A custom endpoint without a preset on this computer can be this
+// computer or a server elsewhere, which the main process counts as metered (connections/store.ts billingOf).
+const ON_THIS_COMPUTER = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/]/;
+export function methodBilling(method) {
+  if (method?.billing === 'local' && !ON_THIS_COMPUTER.test(method.baseUrl || '')) return 'Free on this computer · a server elsewhere may bill per use';
+  return BILLING_TEXT[method?.billing] || '';
+}
+
+// The line under an AI's name at the top of its panel: who makes it and the product, without the name again
+// ("xAI · Grok" under "xAI" is "Grok"; "Anthropic · Claude" under "Claude" is "Anthropic").
+export function sheetLine(tile) {
+  return [tile?.by, tile?.product].filter((part, i, all) => part && part !== tile.name && all.indexOf(part) === i).join(' · ');
+}
+
+// An agent in the "Use for…" menu: its name, and its role when that says something more ("Manager", not
+// "Manager (Manager)").
+export function useLabel(node) {
+  const name = String(node?.name || '').trim();
+  const role = String(node?.role || '').trim();
+  if (role === 'Manager') return name && name !== 'Manager' ? `Manager (${name})` : 'Manager';
+  return role && role !== name ? `${name} (${role})` : name;
+}
+
 export const ROLE_TEXT = {
   chat: 'Chat',
   planning: 'Planning',

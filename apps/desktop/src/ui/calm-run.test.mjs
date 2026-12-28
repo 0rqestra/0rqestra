@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { creditsStopped, fixedAfterReview, hasChangeFolder, refusedNote, runEndMessage, runFiles } from './calm-run.mjs';
+import { creditsStopped, fixedAfterReview, hasChangeFolder, refusedNote, restOfPlan, runEndMessage, runFiles } from './calm-run.mjs';
 import { readFileSync } from 'node:fs';
 
 const task = (id, status, more = {}) => ({ id, title: `Part ${id}`, role: 'Developer', status, agentId: 'dev', files: [], ...more });
@@ -7,7 +7,7 @@ const run = (status, tasks, more = {}) => ({ id: 'r', status, goal: 'Padel', tas
 
 describe('runEndMessage', () => {
   it('says done only when every part is done and checked', () => {
-    expect(runEndMessage(run('done', [task('a', 'done'), task('b', 'done')]))).toEqual({ tone: 'done', text: 'Done. All 2 parts are finished and checked.' });
+    expect(runEndMessage(run('done', [task('a', 'done'), task('b', 'done')]))).toEqual({ tone: 'done', text: 'Done. All 2 parts are written and reviewed.' });
   });
   it('never presents unverified work as finished', () => {
     const m = runEndMessage(run('done', [task('a', 'done'), task('b', 'unverified')], { autoReplan: { stopped: 'replans' } }));
@@ -89,9 +89,9 @@ describe('runEndMessage', () => {
   it('says what the reviews found and that it was fixed', () => {
     const fixed = { ...task('a', 'done'), review: { approved: true, problems: [] }, caught: ['The date input has no label.'] };
     expect(fixedAfterReview(fixed)).toBe(true);
-    expect(runEndMessage(run('done', [fixed, task('b', 'done')]))).toEqual({ tone: 'done', text: 'Done. All 2 parts are finished and checked. The review found 1 problem along the way, and it was fixed.' });
+    expect(runEndMessage(run('done', [fixed, task('b', 'done')]))).toEqual({ tone: 'done', text: 'Done. All 2 parts are written and reviewed. The review found 1 problem along the way, and it was fixed.' });
     const two = { ...fixed, caught: ['No label.', 'No alt text.'] };
-    expect(runEndMessage(run('done', [two, fixed])).text).toBe('Done. All 2 parts are finished and checked. The reviews found 3 problems along the way, and they were fixed.');
+    expect(runEndMessage(run('done', [two, fixed])).text).toBe('Done. All 2 parts are written and reviewed. The reviews found 3 problems along the way, and they were fixed.');
     // A part whose last review still did not approve was not fixed: nothing is claimed.
     expect(fixedAfterReview({ ...fixed, review: { approved: false, problems: ['No label.'] } })).toBe(false);
     expect(fixedAfterReview({ ...fixed, status: 'unverified' })).toBe(false);
@@ -112,6 +112,38 @@ describe('runEndMessage', () => {
   });
 });
 
+// Work package C (deep audit, 27 December 2026): in a shared project a plan is split when a teammate holds some files.
+// The part that could start ran and finished; the rest waited. That run said "Done. All 2 parts are written and
+// reviewed." although the goal was not finished.
+describe('a plan split while a teammate holds files', () => {
+  const queued = { plan: { goal: 'Duel', tasks: [{ id: 'c', title: 'Scoreboard' }] }, waitingFor: ['Anna'], runId: 'r-q' };
+  const finished = run('done', [task('a', 'done'), task('b', 'done')]);
+  it('says the run did its part and names what the plan still waits for, never Done', () => {
+    const m = runEndMessage(finished, { rest: restOfPlan(queued) });
+    expect(m).toEqual({ tone: 'partial', text: 'The 2 parts that could start are written and reviewed. The plan is not finished: “Scoreboard” waits for files that Anna holds, and starts by itself when they are free.' });
+    expect(m.text).not.toMatch(/\bDone\b/);
+  });
+  it('says where the rest went once it started, and what to do when it could not start', () => {
+    expect(runEndMessage(finished, { rest: restOfPlan({ ...queued, started: 'r-q' }) }).text).toBe('The 2 parts that could start are written and reviewed. The rest of the plan (“Scoreboard”) started when the files were free and runs below.');
+    const many = { ...queued, tries: 3, waitingFor: ['Anna', 'Bo'], plan: { tasks: [{ title: 'Scoreboard' }, { title: 'Sounds' }] } };
+    expect(runEndMessage(finished, { rest: restOfPlan(many) }).text).toBe('The 2 parts that could start are written and reviewed. The plan is not finished: “Scoreboard” and “Sounds” could not start. Ask the Manager to plan them again.');
+    expect(runEndMessage(finished, { rest: restOfPlan({ ...many, tries: 0 }) }).text).toContain('“Scoreboard” and “Sounds” wait for files that Anna and Bo hold, and start by themselves when they are free.');
+  });
+  it('changes nothing when nothing of the plan waited, or when the run itself is not finished', () => {
+    expect(restOfPlan(null)).toBeNull();
+    expect(restOfPlan({ plan: { tasks: [] } })).toBeNull();
+    expect(runEndMessage(finished, { rest: null }).text).toBe('Done. All 2 parts are written and reviewed.');
+    expect(runEndMessage(run('done', [task('a', 'done'), task('b', 'failed')]), { rest: restOfPlan(queued) }).text).toMatch(/^Not finished: 1 of 2 parts are done\./);
+  });
+  it('gives each run card the waiting part of the plan that started it', () => {
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain('rest={restOfPlan(project.messages.find(x=>x.planStarted===m.run.id)?.queued)}');
+    const card = readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8');
+    expect(card).toContain('<RunDone run={run} rest={rest} />');
+    expect(card).toContain("if (end?.tone === 'partial') return <p className=\"chat-work-notice run-done run-partial\"");
+  });
+});
+
 describe('runFiles', () => {
   it('lists each written file once', () => {
     expect(runFiles(run('done', [task('a', 'done', { files: [{ path: 'a.js' }, { path: 'b.js' }] })], { files: [{ path: 'a.js' }] }))).toEqual(['a.js', 'b.js']);
@@ -122,7 +154,7 @@ describe("the project's tests in the end message", () => {
   const suite = (state, passed, failed) => ({ root: 'padel', kind: 'python', state, passed, failed, note: '', output: '' });
   it('says how many tests passed when the app ran them', () => {
     const m = runEndMessage(run('done', [task('a', 'done')], { tests: { running: false, state: 'passed', note: 'padel: 14 tests passed', suites: [suite('passed', 14, 0)] } }));
-    expect(m).toEqual({ tone: 'done', text: "Done. The work is finished and checked. The project's tests pass when the app runs them (14 passed)." });
+    expect(m).toEqual({ tone: 'done', text: "Done. The work is written and reviewed. The project's tests pass when the app runs them (14 passed)." });
   });
   it('never says done while the tests fail', () => {
     const m = runEndMessage(run('failed', [task('a', 'done')], { tests: { running: false, state: 'failed', note: 'padel: 1 test failed, 13 passed', suites: [suite('failed', 13, 1)] } }));

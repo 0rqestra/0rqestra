@@ -54,7 +54,9 @@ const file = (p: string, c: string) => `Klart.\n<orqestra-file path="${p}">\n${c
 const approve = '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>';
 const reject = (why: string) => `<orqestra-review>{"approved": false, "problems": ["${why}"]}</orqestra-review>`;
 const isReview = (p: string) => p.includes("Review another agent's work");
-const deliver = (p: string) => p.includes("Deliver exactly these files: index.html") ? file("index.html", "<h1>Padel</h1>")
+// The page loads the booking logic, so the product uses every file the team made (runner.ts connect) and "done" is earned.
+const PAGE = '<h1>Padel</h1>\n<script type="module" src="booking.js"></script>';
+const deliver = (p: string) => p.includes("Deliver exactly these files: index.html") ? file("index.html", PAGE)
   : p.includes("Deliver exactly these files: booking.js") ? file("booking.js", "export const book = (slot) => ({ ...slot, booked: true });")
   : file("README.md", "# Boka en bana");
 
@@ -123,7 +125,7 @@ describe("padel acceptance (fakes)", () => {
     const good = (p: string) => (isReview(p) ? approve : deliver(p));
     const second = await runTeam(fixed, new Scripted("codex", good), new Scripted("claude", good));
     expect(second.finished.status).toBe("done");
-    expect(fs.readFileSync(path.join(dir, "index.html"), "utf8")).toBe("<h1>Padel</h1>");
+    expect(fs.readFileSync(path.join(dir, "index.html"), "utf8")).toBe(PAGE);
   });
 
   it("starts nothing new while paused, continues on Resume, and Stop ends it without success", async () => {

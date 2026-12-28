@@ -1,6 +1,6 @@
 // Plan and usage in the customer app: the line under the plan's name, its state, where this period's credits went and
 // what a yearly plan saves. Only what Orqestra's server reported (my_ai_billing); nothing is estimated here.
-import { creditsOffer, dollars, freeHoldNote } from './ai-settings.mjs';
+import { creditsOffer, dollars, freeHoldNote, planOffers } from './ai-settings.mjs';
 import { modelLabel } from './reply-facts.mjs';
 
 const PLAN_NAMES = { free: 'Free', pro: 'Pro', max: 'Max', business: 'Business', team: 'Team' };
@@ -14,14 +14,26 @@ export function dayText(iso, { year = false, locale = 'en' } = {}) {
   return new Date(at).toLocaleDateString(locale, { month: 'long', day: 'numeric', ...(year ? { year: 'numeric' } : {}), ...utc });
 }
 
-// The plan's state beside its name: what the subscription says, in one or two words. Free has none.
+// The plan's state beside its name, in one or two words, only when it is something to notice: a trial, a plan that is
+// ending, or a payment that did not go through. A plan that simply runs, and Free, have none.
 export function planState(billing) {
   const s = billing?.subscription;
   if (!s) return null;
   if (s.status === 'past_due') return { text: 'Payment due', tone: 'is-warn' };
   if (s.status !== 'active' && s.status !== 'trialing') return null;
   if (s.cancelAtPeriodEnd) return { text: 'Ending', tone: 'is-off' };
-  return s.status === 'trialing' ? { text: 'Trial', tone: 'is-ready' } : { text: 'Active', tone: 'is-ready' };
+  return s.status === 'trialing' ? { text: 'Trial', tone: 'is-ready' } : null;
+}
+
+// The button under the plan's name that shows the plans. Upgrade is the main button while a bigger plan can be bought
+// and the person has no subscription, or has used up the credits. With a subscription it is Change plan; while nothing
+// can be bought it only shows the plans. Null without an answer from Orqestra's server.
+export function planButton(billing, { canPay = true } = {}) {
+  if (!billing) return null;
+  const up = canPay && planOffers(billing).some((o) => o.primary);
+  const sub = ['active', 'trialing', 'past_due'].includes(billing.subscription?.status);
+  if (sub) return { label: 'Change plan', primary: up && !(Number(billing.balanceMicros) > 0) };
+  return up ? { label: 'Upgrade', primary: true } : { label: 'See plans', primary: false };
 }
 
 // The line under the plan's name: how it is paid and when it renews or ends, why Free credits are held back, or when

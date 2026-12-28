@@ -5,8 +5,9 @@ import { runFacts } from './reply-facts.mjs';
 import { ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 // The notice under a run that did not fully finish: what is done, unverified or open, written by code (never the model's claim).
 import { autoStep, creditsStopped, fixedAfterReview, githubLine, runEndMessage } from './calm-run.mjs';
-import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention } from './live-chat.mjs';
+import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention, holderName } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
+import { errorText } from './teams-ui.mjs';
 // The plan as a live checklist while the team works.
 import { customerFinalCheck, customerRoute, refusedNote, runChecklist } from './calm-run.mjs';
 import { Markdown } from './Markdown.jsx';
@@ -43,14 +44,16 @@ function Coordination({ coordination, onRecheck, onReplan }) {
   if (r.kind === 'clear') return <div className="plan-coord plan-coord-clear" role="status">No overlap with your team's planned or active work.</div>;
   if (r.kind === 'unavailable' || r.kind === 'not_allowed') return <div className="plan-coord plan-coord-warn" role="status"><p>{r.message}</p>{r.kind === 'unavailable' && <div className="plan-coord-actions">{recheck}</div>}</div>;
   const theirs = (xs) => [...new Set(xs.map((o) => o.theirs.replace(/^(folder|product):/, '')))].join(', ');
+  // Waiting for your own earlier run is an ordinary queue that clears by itself, not a conflict: amber and quiet, not red.
+  const ownWait = r.kind === 'blocked' && (r.blocking || []).length > 0 && r.blocking.every((b) => b.yours);
   return (
-    <div className={`plan-coord ${r.kind === 'blocked' ? 'plan-coord-blocked' : 'plan-coord-warn'}`} role="alert">
-      <strong>{r.kind === 'blocked' ? `Waits for ${[...new Set((r.blocking || []).map((b) => b.name).filter(Boolean))].join(' and ') || 'a teammate'} · starts by itself when the files are free` : 'Shares an area with your team · each file is reserved when it starts, so nobody writes the same file'}</strong>
+    <div className={`plan-coord ${r.kind === 'blocked' && !ownWait ? 'plan-coord-blocked' : 'plan-coord-warn'}`} role={ownWait ? 'status' : 'alert'}>
+      <strong>{r.kind === 'blocked' ? `Waits for ${[...new Set((r.blocking || []).map(holderName).filter(Boolean))].join(' and ') || 'a teammate'} · starts by itself when the files are free` : 'Shares an area with your team · each file is reserved when it starts, so nobody writes the same file'}</strong>
       <ul>
-        {(r.blocking || []).map((b, i) => <li key={`b-${i}`}><span className="plan-coord-kind">Reserved</span> {theirs(b.overlaps)} · <strong>{b.name}</strong>, “{b.task || 'a team run'}”{b.branch ? ` on ${b.branch}` : ''}{b.tasks?.length ? <small> Needed by {b.tasks.map((t) => `“${t.title}”`).join(', ')}</small> : null}</li>)}
+        {(r.blocking || []).map((b, i) => <li key={`b-${i}`}><span className="plan-coord-kind">Reserved</span> {theirs(b.overlaps)} · <strong>{b.yours ? 'you' : b.name}</strong>, “{b.task || 'a team run'}”{b.branch ? ` on ${b.branch}` : ''}{b.tasks?.length ? <small> Needed by {b.tasks.map((t) => `“${t.title}”`).join(', ')}</small> : null}</li>)}
         {(r.warnings || []).map((w, i) => <li key={`w-${i}`}><span className="plan-coord-kind">{w.kind === 'file' ? 'Same file' : 'Same area'}</span> {theirs(w.overlaps)} · <strong>{w.other.yours ? 'you' : w.other.name}</strong>, “{w.other.title || 'a task'}” ({w.other.status === 'active' ? 'working' : w.other.status})<small> Your task “{w.taskTitle}”</small></li>)}
       </ul>
-      <p className="plan-coord-advice">{r.kind === 'blocked' ? 'Tasks that do not need these files start now. You do not need to ask your teammate or attach anything: their files are in the shared workspace.' : 'With Start automatically on, it starts now.'}</p>
+      <p className="plan-coord-advice">{r.kind === 'blocked' ? (ownWait ? 'Tasks that do not need these files start now. Your own earlier run holds these files: let it finish, or stop it.' : 'Tasks that do not need these files start now. You do not need to ask your teammate or attach anything: their files are in the shared workspace.') : 'With Start automatically on, it starts now.'}</p>
       <div className="plan-coord-actions">{recheck}{onReplan && <button type="button" className="shell-button" onClick={onReplan}>{r.kind === 'blocked' ? 'Ask the Manager to plan around them' : 'Ask the Manager to split the work'}</button>}</div>
     </div>
   );
@@ -82,19 +85,29 @@ export function AutoStep({ m, Icon }) {
   </details>;
 }
 
-export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan, kept = [], queued = null, customer = false, refused = null }) {
+// Why a plan cannot start when no agent can do its work: the team needs an AI that can work on this computer (an API
+// key answers in the chat, and does team work only when an agent in the tree is given it), or Orqestra AI.
+export const noTeamText = (customer = false, codexOnly = false) => customer
+  ? 'The team works through Orqestra AI, and it is not available right now. Check it under Plan and usage.'
+  : codexOnly
+    ? 'Codex only is on, and Codex cannot work on this computer right now. Turn Codex only off, or check Codex under AI accounts.'
+    : 'The team works through an AI subscription on this computer: Claude, ChatGPT, Gemini, Copilot or Kimi. An API key answers in the chat; to let the team use one, give it to an agent in the tree.';
+
+export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan, kept = [], queued = null, customer = false, refused = null, noTeam = false, onAccounts = null }) {
   // Roles the app cannot create (only the plan's team roles are made automatically) and no agent has.
   const missing = [...new Set(assignments.filter((t) => !t.agent && !TEAM_ROLES.includes(t.role)).map((t) => t.role))];
   const [routing, setRouting] = useState([]);
   const key = JSON.stringify(preview);
   useEffect(() => {
-    if (startedRunId || !window.orqestra?.team?.preview) return;
+    // Without an agent the preview can only refuse ("Invalid team."): the card says why instead (noTeamText).
+    if (startedRunId || noTeam || !window.orqestra?.team?.preview) return;
     let active = true;
     setRouting(null);
     window.orqestra.team.preview(preview).then(rows => { if (active) setRouting(rows); })
-      .catch(e => { if (active) setRouting([{problem: e.message}]); });
+      // A refused preview reads as its own sentence, without Electron's "Error invoking remote method" in front.
+      .catch(e => { if (active) setRouting([{problem: errorText(e)}]); });
     return () => { active = false; };
-  }, [key, startedRunId, busy]);
+  }, [key, startedRunId, busy, noTeam]);
   const [details, setDetails] = useState(false);
   const inTeam = (name) => (plan.team || []).some((m) => m.name.toLowerCase() === String(name).toLowerCase());
   const who = (t) => (t.planned && inTeam(t.planned) ? t.planned : t.agent?.name || t.planned || (plan.team || []).find((m) => m.role === t.role)?.name || t.role);
@@ -123,14 +136,16 @@ export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, s
       {!startedRunId && (coord !== 'clear' && coord !== 'solo' || details) && <Coordination coordination={coordination} onRecheck={onRecheck} onReplan={onReplan}/>}
       {startedRunId && <Queued queued={queued}/>}
       {!startedRunId && routing?.filter(r => r.problem).map(r => <p role="alert" key={r.id || 'problem'}>{r.problem}</p>)}
+      {!startedRunId && busy && <p className="plan-coord-advice" role="status">You can start this plan when the current work is done.</p>}
       {/* The last start was refused (the cloud is off, a limit): why, until the next start. */}
       {!startedRunId && refusedNote(refused) && <div className="plan-coord plan-coord-warn" role="status"><strong>Not started</strong><p className="plan-coord-advice">{refusedNote(refused)}</p></div>}
+      {!startedRunId && noTeam && <div className="plan-coord plan-coord-warn plan-no-team" role="status"><strong>No AI for the team yet</strong><p className="plan-coord-advice">{noTeamText(customer, codexOnly)}</p>{onAccounts && <button type="button" className="shell-button" onClick={onAccounts}>{customer ? 'Open Plan and usage' : 'Open AI accounts'}</button>}</div>}
       <div className="plan-actions">
         <button type="button" className="show-more" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? 'Hide plan' : 'Plan'}</button>
         {onAutoStart && !startedRunId && <label className="plan-auto" title="Plans in this project start as soon as they are made"><input type="checkbox" checked={autoStart} onChange={(e) => onAutoStart(e.target.checked)}/> Start automatically</label>}
         {!startedRunId && onCodexOnly && <label className="plan-auto" style={{marginRight:0,marginLeft:'auto'}}><input type="checkbox" checked={codexOnly} onChange={e => onCodexOnly(e.target.checked)}/> Codex only</label>}
-        {!startedRunId && missing.length > 0 && <button type="button" className="shell-button" onClick={onTree}>Set up {missing.join(', ')}</button>}
-        {!startedRunId && <button type="button" className="shell-button primary" disabled={busy || !routing || routing.some(r => r.problem) || missing.length > 0 || coord === 'blocked'} onClick={onStart}>{coord === 'blocked' ? 'Waiting for files' : coord === 'warn' ? 'Start anyway' : refusedNote(refused) ? 'Try again' : 'Start'}</button>}
+        {!startedRunId && !noTeam && missing.length > 0 && <button type="button" className="shell-button" onClick={onTree}>Set up {missing.join(', ')}</button>}
+        {!startedRunId && <button type="button" className="shell-button primary" disabled={busy || noTeam || !routing || routing.some(r => r.problem) || missing.length > 0 || coord === 'blocked'} onClick={onStart}>{coord === 'blocked' ? 'Waiting for files' : coord === 'warn' ? 'Start anyway' : refusedNote(refused) ? 'Try again' : 'Start'}</button>}
       </div>
     </div>
   );
@@ -266,6 +281,8 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
   return (
     <div className={`task-recovery reason-${kind}`} role="group" aria-label={`What happened to ${task.title}`}>
       {kind !== 'usage_limit' && <p className="recovery-title">{check?.reason && check.reason !== reason ? <strong>Not retried: </strong> : null}{shown.title}</p>}
+      {/* What the reviewer asked for, without a click: the first finding, the rest under See findings. */}
+      {kind === 'review_rejected' && open !== 'findings' && shown.findings?.length > 0 && <p className="recovery-line recovery-finding">{shown.findings[0]}{shown.findings.length > 1 ? ` (+${shown.findings.length - 1} more)` : ''}</p>}
       {kind === 'signed_out' && <p className="recovery-line">{providerReady ? `${tool} is ready now. Retry to continue.` : `Sign in to ${tool}, then come back here.`}</p>}
       {kind === 'usage_limit' && <div className="recovery-line">
         <strong>{tool} · Out of usage</strong> {resetText(shown.resetsAt)}
@@ -325,16 +342,18 @@ function RunChecklist({ run, nameOf }) {
   );
 }
 
-// A run where everything was finished and checked says so, instead of the checklist just disappearing.
-function RunDone({ run }) {
-  const end = runEndMessage(run);
+// A run where everything was written, reviewed and (when the engine could check it) connected says so, instead of the checklist just disappearing.
+// When part of its plan still waits (rest), it says that its part is finished and what the plan still waits for.
+function RunDone({ run, rest }) {
+  const end = runEndMessage(run, { rest });
+  if (end?.tone === 'partial') return <p className="chat-work-notice run-done run-partial" role="status"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="5.8" fill="none" stroke="currentColor" strokeWidth="1.6"/><path d="M8 4.9V8l2.1 1.4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>{end.text}</p>;
   if (end?.tone !== 'done') return null;
   return <p className="chat-work-notice run-done" role="status"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>{end.text}</p>;
 }
 
 // `changes` is { pending, current } for this run (main/access): files it delivered that wait to be
 // applied, and how many of them this run's review could still apply.
-export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink, onOpenFolder, onReplan, onPreview, onUndo, onReview, onDetails, onUsage = null, changes, recovery, localOnly = null, toolOf = () => null }) {
+export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink, onOpenFolder, onReplan, onPreview, onUndo, onReview, onDetails, onUsage = null, changes, recovery, localOnly = null, toolOf = () => null, rest = null }) {
   const running = run.status === 'running';
   const attention = runNeedsAttention(run);
   // Automatic recovery already sent what is left to the Manager (the end message says another round is planned),
@@ -345,10 +364,10 @@ export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink,
     <div className={`team-card team-${run.status} chat-work-inline`} role="group" aria-label="Team work">
       {running && run.coordination && <p className="plan-coord plan-coord-warn" role="status">{run.coordination.message}</p>}
       {run.direct && <DirectReply run={run} nameOf={nameOf} />}
-      {attention && <p className="chat-work-notice" role="status">{runEndMessage(run)?.text || (run.status === 'failed' ? 'Work did not finish.' : run.status === 'stopped' ? 'Work stopped.' : 'Some work needs attention.')}</p>}
+      {attention && <p className="chat-work-notice" role="status">{runEndMessage(run, { rest })?.text || (run.status === 'failed' ? 'Work did not finish.' : run.status === 'stopped' ? 'Work stopped.' : 'Some work needs attention.')}</p>}
       <GithubLine run={run} onApprove={onGithubApprove} onOpenLink={onOpenLink}/>
       {running && <RunChecklist run={run} nameOf={nameOf} />}
-      {!running && !attention && !run.direct && !run.undone && run.status === 'done' && <RunDone run={run} />}
+      {!running && !attention && !run.direct && !run.undone && run.status === 'done' && <RunDone run={run} rest={rest} />}
       {!running && localOnly && wroteFiles && <p className="team-integration check-blocked" role="status">{localOnly}</p>}
       <div className="chat-work-toolbar">
       {running && <Working label={run.paused ? 'Paused' : 'Working'} since={run.startedAt} className="team-working" />}

@@ -35,6 +35,8 @@ export interface OverlapWarning {
 }
 
 export interface Blocker extends Conflict {
+  // Held by another run of this same account, not by a teammate.
+  yours?: boolean;
   // The plan's tasks that need the reserved files.
   tasks: { id: string; title: string }[];
 }
@@ -126,12 +128,13 @@ function parseWarnings(raw: unknown, tasks: RegistryTask[]): OverlapWarning[] {
   });
 }
 
-function parseBlockers(raw: unknown, tasks: RegistryTask[]): Blocker[] {
+function parseBlockers(raw: unknown, tasks: RegistryTask[], me: string): Blocker[] {
   return (Array.isArray(raw) ? raw : []).map((c: Record<string, unknown>) => {
     const overlaps = Array.isArray(c.overlaps) ? (c.overlaps as { yours: string; theirs: string }[]) : [];
     const mine = new Set(overlaps.map((o) => o.yours.toLowerCase()));
     return {
       name: String(c.name ?? "A teammate"),
+      ...(c.user_id === me ? { yours: true } : {}),
       task: String(c.task ?? ""),
       branch: typeof c.branch === "string" ? c.branch : null,
       overlaps,
@@ -150,7 +153,7 @@ export function warningText(w: OverlapWarning): string {
 }
 
 export function blockerText(b: Blocker): string {
-  return `${uniq(b.overlaps.map((o) => o.theirs)).join(", ")} ${b.overlaps.length === 1 ? "is" : "are"} reserved by ${b.name} for “${b.task || "a team run"}”${b.branch ? ` (branch ${b.branch})` : ""}${b.tasks.length ? `, needed by ${b.tasks.map((t) => `“${t.title}”`).join(", ")}` : ""}.`;
+  return `${uniq(b.overlaps.map((o) => o.theirs)).join(", ")} ${b.overlaps.length === 1 ? "is" : "are"} reserved by ${b.yours ? "your own earlier run" : b.name} for “${b.task || "a team run"}”${b.branch ? ` (branch ${b.branch})` : ""}${b.tasks.length ? `, needed by ${b.tasks.map((t) => `“${t.title}”`).join(", ")}` : ""}.`;
 }
 
 export interface RegistryDeps {
@@ -189,7 +192,7 @@ export class TaskRegistryClient {
     if (previous && previous.runId !== info.runId && !this.started.has(previous.runId)) void this.setStatus(previous.sharedProjectId, previous.runId, "stopped");
     const checkedAt = r.server_now ?? new Date(this.now()).toISOString();
     const warnings = parseWarnings(r.warnings, tasks);
-    const blocking = parseBlockers(r.blocking, tasks);
+    const blocking = parseBlockers(r.blocking, tasks, link.userId);
     if (blocking.length) {
       return { kind: "blocked", advice: ["wait", "replan"], blocking, warnings, checkedAt, message: `Assignment waits: ${blocking.map(blockerText).join(" ")} These tasks start by themselves when the files are free; the rest of the plan starts now.` };
     }

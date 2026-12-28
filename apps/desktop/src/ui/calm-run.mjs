@@ -68,7 +68,63 @@ export function fixedLine(tasks) {
   return n === 1 ? 'The review found 1 problem along the way, and it was fixed.' : `The reviews found ${n} problems along the way, and they were fixed.`;
 }
 
-export function runEndMessage(run) {
+// "Done" says what was checked, never more (Philip, 27 December 2026: "Done. All parts are finished and checked." while
+// the game still showed in 2D). Written and reviewed is every part; connected is the engine's check that the product uses
+// the new files (main/team/runner.ts connect); tested is the project's own tests as the app ran them.
+const CODE_FILE = /\.(m?[jt]sx?|cjs|html?|css|vue|svelte|py|rb|go|java|kt|cs|rs|swift|php)$/i;
+const plainList = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs[0] || '');
+const checkedWhat = (run) => (run.connection?.checked === true ? 'written, reviewed and connected to the product' : 'written and reviewed');
+function doneLine(total, run) {
+  return total > 1 ? `Done. All ${total} parts are ${checkedWhat(run)}.` : `Done. The work is ${checkedWhat(run)}.`;
+}
+
+// A plan split in a shared project (splitForCoordination in live-chat.mjs): the run did the tasks that could start, and
+// the rest waited for a teammate's files. From the plan message's queued part ({ plan, waitingFor, started, tries }).
+// Null when nothing of the plan waited.
+export function restOfPlan(queued) {
+  const tasks = queued?.plan?.tasks;
+  if (!Array.isArray(tasks) || !tasks.length) return null;
+  return {
+    titles: tasks.map((t) => String(t.title || 'a task')),
+    who: (queued.waitingFor || []).filter(Boolean).join(' and ') || 'a teammate',
+    started: Boolean(queued.started),
+    stuck: !queued.started && (queued.tries || 0) >= 3,
+  };
+}
+
+// The run did its part, but the plan is not finished while the rest waits: never "Done" for the whole goal.
+function partLine(total, run, rest) {
+  const first = total > 1 ? `The ${total} parts that could start are ${checkedWhat(run)}.` : `The part that could start is ${checkedWhat(run)}.`;
+  const n = rest.titles.length;
+  const named = listOf(rest.titles, 3);
+  if (rest.started) return `${first} The rest of the plan (${named}) started when the files were free and runs below.`;
+  if (rest.stuck) return `${first} The plan is not finished: ${named} could not start. Ask the Manager to plan ${n === 1 ? 'it' : 'them'} again.`;
+  return `${first} The plan is not finished: ${named} ${n === 1 ? 'waits' : 'wait'} for files that ${rest.who} ${/ and /.test(rest.who) ? 'hold' : 'holds'}, and ${n === 1 ? 'starts by itself' : 'start by themselves'} when they are free.`;
+}
+
+// Automatic recovery asked the Manager for another round (run.autoReplan 'sent' or 'decision'), so the run says one is
+// planned and offers no button. When the Manager's answer to the latest such request has ended without a plan, a brief
+// for the Planner or a question to the person (it only explained, or the answer failed), no round is coming: the run
+// then reads as what it is, not finished, with its button back, instead of promising a round that never starts.
+const ROUND = /<orqestra-(?:plan|plan-request)>[\s\S]*<\/orqestra-(?:plan|plan-request)>\s*$|<orqestra-question>/;
+export function replanAnswered(messages, runMessageId) {
+  const list = Array.isArray(messages) ? messages : [];
+  const at = list.findIndex((m) => m?.id === runMessageId);
+  const mark = at < 0 ? null : list[at].run?.autoReplan;
+  if (mark !== 'sent' && mark !== 'decision') return false;
+  // What follows this run, up to the next run (a round that came is that run).
+  const later = list.slice(at + 1);
+  const next = later.findIndex((m) => m?.kind === 'team');
+  const own = next < 0 ? later : later.slice(0, next);
+  const ask = own.map((m) => m?.kind === 'user' && (m.auto === 'replan' || m.auto === 'decision')).lastIndexOf(true);
+  if (ask < 0) return false;
+  const reply = own.slice(ask + 1).find((m) => m?.kind === 'assistant');
+  if (!reply || reply.status === 'streaming') return false;
+  return !reply.planning && !ROUND.test(String(reply.text || ''));
+}
+
+// rest: what of the run's plan still waits (restOfPlan). With it, a run that finished its own tasks is a part, not Done.
+export function runEndMessage(run, { rest = null } = {}) {
   if (!run || run.status === 'running') return null;
   const tasks = run.tasks || [];
   const done = tasks.filter((t) => t.status === 'done');
@@ -77,6 +133,8 @@ export function runEndMessage(run) {
   const titles = (list) => listOf(list.map((t) => t.title));
   const total = tasks.length;
   const mark = run.autoReplan;
+  // New files nothing in the product uses yet: built and approved, but the person does not see them.
+  const unconnected = Array.isArray(run.connection?.unconnected) ? run.connection.unconnected : [];
   if (run.status === 'stopped') {
     // A part can have written its files and still wait for its review when the person stops: those files stay too.
     return { tone: 'stopped', text: [`Stopped. ${done.length + unverified.length} of ${total} parts were finished before the stop.`, done.length + unverified.length || runFiles(run).length ? 'Files already written stay in the project folder.' : ''].filter(Boolean).join(' ') };
@@ -84,8 +142,21 @@ export function runEndMessage(run) {
   // The project's tests, as the app ran them: said plainly, and a failing test is never "done".
   const tests = run.tests && !run.tests.running ? run.tests : null;
   const testLine = !tests || !tests.suites?.length ? '' : tests.state === 'passed' ? `The project's tests pass when the app runs them (${testCount(tests)}).` : tests.state === 'failed' ? `The project's tests fail when the app runs them (${testCount(tests)}).` : `The project's tests were not run: ${tests.note.replace(/^.*?: /, '').replace(/\.$/, '')}.`;
-  if (!open.length && !unverified.length && tests?.state !== 'failed') {
-    return { tone: 'done', text: [total > 1 ? `Done. All ${total} parts are finished and checked.` : 'Done. The work is finished and checked.', fixedLine(done), testLine].filter(Boolean).join(' ') };
+  // Code with no tests the app could run is said to be untested, so nobody reads "Done" as "it works".
+  const untested = !testLine && runFiles(run).some((f) => CODE_FILE.test(f)) ? 'Not tested: the project has no tests the app could run, so try it in the preview.' : '';
+  if (!open.length && !unverified.length && !unconnected.length && tests?.state !== 'failed') {
+    if (rest) return { tone: 'partial', text: [partLine(total, run, rest), fixedLine(done), testLine || untested].filter(Boolean).join(' ') };
+    return { tone: 'done', text: [doneLine(total, run), fixedLine(done), testLine || untested].filter(Boolean).join(' ') };
+  }
+  if (!open.length && !unverified.length && unconnected.length && tests?.state !== 'failed') {
+    const shown = unconnected.slice(0, 3);
+    const files = unconnected.length > 3 ? `${shown.join(', ')} and ${unconnected.length - 3} more` : plainList(shown);
+    const it = unconnected.length === 1 ? 'it' : 'them';
+    const lead = `${total > 1 ? `All ${total} parts are written and reviewed` : 'The work is written and reviewed'}, but nothing in the product uses ${files} yet, so you will not see ${it} in the product.`;
+    if (mark === 'sent' || mark === 'decision') return { tone: 'working', text: `${lead} I am planning another round to connect ${it}.` };
+    const stoppedWhy = mark && typeof mark === 'object' ? mark.stopped : null;
+    const next = stoppedWhy === 'replans' ? `I planned two more rounds without connecting ${it}, so I stopped here. Tell me where ${it} should be used, or ask me to try again.` : stoppedWhy === 'budget' ? REASON_HELP.limit : `Ask me to connect ${it}.`;
+    return { tone: 'unverified', text: [lead, testLine, next].filter(Boolean).join(' ') };
   }
   // Orqestra is handling it: another round is planned. Not a failure (yet), so it reads as progress.
   if (mark === 'sent' || mark === 'decision') {

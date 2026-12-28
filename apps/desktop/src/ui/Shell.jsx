@@ -6,12 +6,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DockerCard, useDocker } from './DockerSetup.jsx';
 import { AILogo } from './AddAI.jsx';
 import { accountsPageName, flavorOf, isCustomerApp, noAIYet } from './flavor-ui.mjs';
-import { modelChoices, TEAM_SIZES, toggleAI, toggleModel } from './ai-settings.mjs';
+import { MAX_INSTRUCTIONS, modelChoices, TEAM_SIZES, toggleAI, toggleModel } from './ai-settings.mjs';
 import { familiesFor, familyFor } from './project-tree.mjs';
 import { modelLabel } from './reply-facts.mjs';
 import { MOTIONS, MOTION_LABEL, MOTION_HELP } from './work-pulse.mjs';
 import { browserNotificationNote, isWebApp, platformLabel, replyNoticesOn, settingsTabs, shownTab, storageNote } from './settings-ui.mjs';
-import { HELP_SHORTCUTS, shortcutKeys } from './shortcuts.mjs';
+import { helpShortcuts, shortcutKeys } from './shortcuts.mjs';
+import { copyProblemReport } from './ErrorGuard.jsx';
 
 const ISSUES_URL = 'https://github.com/0rqestra/0rqestra/issues';
 const RELEASES_URL = 'https://github.com/SEASTICK/0rqestra-realeases/releases';
@@ -96,16 +97,20 @@ export function ProfileMenu({ name, updates, onSettings, onHelp, account = null,
   </div>;
 }
 
-function AccountSettings({ profile = {} }) {
+// Not signed in, the section shows the workspace the way the sidebar does (its name and letter), and a Sign in button
+// where accounts are available, instead of pointing at a menu elsewhere.
+function AccountSettings({ profile = {}, name = '' }) {
   const file = useRef(null);
   const [error, setError] = useState('');
+  const letter = (profile.summary?.initial || name.trim().replace(/^@/, '')[0] || '?').toUpperCase();
   return <>
     <h3>Account</h3>
     {/* Who you are, with the picture and its buttons beside it, as account pages usually show it. */}
     <div className="about-head account-head">
-      <span className={`profile-avatar account-avatar ${profile.avatar ? 'has-picture' : ''}`}>{profile.avatar ? <img src={profile.avatar} alt=""/> : (profile.summary?.initial || '?')}</span>
-      <div><strong>{profile.summary?.name || 'Local workspace'}</strong><small>{profile.summary ? profile.summary.details || 'Signed in' : 'Not signed in. Sign in from the menu at the bottom left to add friends and share projects.'}</small></div>
+      <span className={`profile-avatar account-avatar ${profile.avatar ? 'has-picture' : ''}`}>{profile.avatar ? <img src={profile.avatar} alt=""/> : letter}</span>
+      <div><strong>{profile.summary?.name || name.trim() || 'Local workspace'}</strong><small>{profile.summary ? profile.summary.details || 'Signed in' : profile.onSignIn ? 'Not signed in. Sign in to add friends and share projects.' : 'Not signed in. Projects and chats stay on this computer.'}</small></div>
       <span className="account-actions">
+        {!profile.summary && profile.onSignIn && <button type="button" className="shell-button primary" onClick={profile.onSignIn}>Sign in</button>}
         <button type="button" className="shell-button" onClick={() => file.current?.click()}>{profile.avatar ? 'Change picture' : 'Add picture'}</button>
         {profile.avatar && <button type="button" className="shell-button" onClick={() => profile.onAvatar?.(null)}>Remove</button>}
       </span>
@@ -155,12 +160,12 @@ function NotificationSettings({ web = false }) {
   const browserNote = web && settings?.supported ? browserNotificationNote(browser ? permission : null) : null;
   return <>
     <h3>Notifications</h3>
-    <label className="settings-row"><span><strong>Reply ready</strong><small>{web ? 'Notify me when Orqestra finishes a reply while I am in another tab or app.' : 'Notify me when Orqestra finishes a reply while I am using another app.'}</small></span><input type="checkbox" role="switch" aria-label="Notify when a reply is ready" checked={on} disabled={!settings?.supported || saving || (web && !browser)} onChange={e => void change(e.target.checked)}/></label>
+    <label className="settings-row"><span><strong>When Orqestra is done or needs you</strong><small>{web ? 'Notify me when a reply or a team is done, or the team has a question, while I am in another tab or app.' : 'Notify me when a reply or a team is done, or Orqestra needs an answer, while I am using another app.'}</small></span><input type="checkbox" role="switch" aria-label="Notify when Orqestra is done or needs you" checked={on} disabled={!settings?.supported || saving || (web && !browser)} onChange={e => void change(e.target.checked)}/></label>
     {browserNote && <p className="settings-note" role="status">{browserNote}</p>}
     {!api && <p className="settings-note">Desktop notifications are available in the installed app.</p>}
     {api && !settings && !error && <p className="settings-note" role="status">Loading…</p>}
     {settings && !settings.supported && <p className="settings-note">Desktop notifications are not supported on this system.</p>}
-    <p className="settings-note">Your message stays private: notifications only say that a reply is ready. Click a notification to return to Orqestra. Your computer’s notification and Do Not Disturb settings also apply.</p>
+    <p className="settings-note">Your messages stay private: notifications only say that something is done or waits for you. Click a notification to return to Orqestra. Your computer’s notification and Do Not Disturb settings also apply.</p>
     {error && <p className="settings-note" role="alert">{error}</p>}
   </>;
 }
@@ -289,6 +294,10 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
             {tab === 'general' && <>
               <h3>General</h3>
               <label className="settings-row"><span><strong>Workspace name</strong><small>Shown at the bottom left.</small></span><input className="settings-input" value={name} maxLength={40} onChange={(e) => onName(e.target.value)} onBlur={(e) => { if (!e.target.value.trim()) onName('My workspace'); }}/></label>
+              <label className="settings-row settings-instructions"><span><strong>Instructions for every chat</strong><small>Orqestra follows these in every chat and project.</small></span>
+                <textarea className="settings-input" rows={4} maxLength={MAX_INSTRUCTIONS} value={aiSettings.instructions || ''} placeholder="For example: Answer in Swedish. Keep answers short. I build games in JavaScript." onChange={(e) => onAISettings?.({ ...aiSettings, instructions: e.target.value })}/>
+                {(aiSettings.instructions || '').length > MAX_INSTRUCTIONS - 200 && <small className="settings-count">{(aiSettings.instructions || '').length}/{MAX_INSTRUCTIONS}</small>}
+              </label>
               <div className="settings-row"><span><strong>Where your work is kept</strong><small>{storageNote({ web: isWebApp(appInfo), synced })}</small></span></div>
               <h4>Theme</h4>
               <div className="theme-cards" role="radiogroup" aria-label="Theme">
@@ -307,7 +316,7 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
               </div>
               <p className="settings-note">{MOTION_HELP[motion] || MOTION_HELP.system}</p>
             </>}
-            {tab === 'account' && <AccountSettings profile={profile}/>}
+            {tab === 'account' && <AccountSettings profile={profile} name={name || ''}/>}
             {tab === 'ai' && <AIModelSettings commercial={customer} statuses={statuses} aiSettings={aiSettings} onAISettings={onAISettings} onAccounts={() => { onClose(); onAccounts?.(); }}/>}
             {tab === 'permissions' && <PermissionSettings projects={projects} webApp={isWebApp(appInfo)}/>}
             {tab === 'billing' && <><h3>Usage</h3>{usage}<h4>Budgets and alerts</h4><p className="settings-note">{`Monthly budgets, project budgets and what each AI has used are on the ${accountsPageName(customer)} page. Orqestra stops a run when a budget is reached.`}</p><div className="settings-actions"><button type="button" className="shell-button primary" onClick={() => { onClose(); onAccounts?.(); }}>Open budgets and usage</button></div></>}
@@ -339,6 +348,7 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
 // `customer`: the customer app (Orqestra), where Orqestra's own AI is ready from the start and Claude Code and Codex are not
 // part of getting started.
 export function HelpDialog({ onClose, web = false, customer = false }) {
+  const [reportNote, setReportNote] = useState('');
   useEffect(() => {
     const onKey = (event) => { if (event.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -363,13 +373,17 @@ export function HelpDialog({ onClose, web = false, customer = false }) {
           <dl className="help-keys">
             <dt><kbd>Enter</kbd></dt><dd>Send a message</dd>
             <dt><kbd>Shift</kbd> + <kbd>Enter</kbd></dt><dd>New line</dd>
-            {HELP_SHORTCUTS.map(([name, what]) => <React.Fragment key={name}><dt>{shortcutKeys(name).map((k, i) => <React.Fragment key={k}>{i > 0 && ' + '}<kbd>{k}</kbd></React.Fragment>)}</dt><dd>{what}</dd></React.Fragment>)}
+            {helpShortcuts().map(([name, what]) => <React.Fragment key={name}><dt>{shortcutKeys(name).map((k, i) => <React.Fragment key={k}>{i > 0 && ' + '}<kbd>{k}</kbd></React.Fragment>)}</dt><dd>{what}</dd></React.Fragment>)}
             <dt><kbd>Esc</kbd></dt><dd>Close a dialog, menu or panel</dd>
           </dl>
           {web ? <><h3>Updates</h3><p>The web app is always the latest version: reload the page to get a new one.</p></>
             : <><h3>Updates</h3><p>New versions arrive by themselves. When one is ready you are asked to restart; nothing is lost. You can also check in <strong>Settings → Updates</strong>.</p></>}
           <h3>Report a problem</h3>
           <p><a href={ISSUES_URL} onClick={(e) => { e.preventDefault(); window.orqestra?.chat?.openLink?.(ISSUES_URL); }}>Open an issue on GitHub</a>: say what you did, what you expected and what happened.{customer && ' Issues are public, so leave out personal details and anything from your projects that should stay private.'}</p>
+          <p className="help-report">
+            <button type="button" className="button" onClick={async () => setReportNote(await copyProblemReport())}>Copy details</button>
+            <span role="status">{reportNote || 'Copies the app’s version and the errors this window has seen, for your report.'}</span>
+          </p>
         </div>
       </div>
     </div>

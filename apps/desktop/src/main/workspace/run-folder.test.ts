@@ -85,3 +85,34 @@ describe("bringing a shared project's files into the folder its team works in", 
     expect(read("ok.js")).toBe("y");
   });
 });
+
+// A teammate's file that reaches this computer while a team works here (runner.ts refreshFiles): it comes in, but the
+// files the run works on stay its own and nothing is taken away under a running task.
+describe("bringing in a teammate's files while a team works in the folder", () => {
+  const during = (keep: (rel: string) => boolean = () => false) => refreshRunFolder({ shared, run, record, during: { keep } });
+
+  it("brings in what is new or changed by others, and says which files", () => {
+    put(shared, "game.js", "one");
+    expect(refresh()).toEqual(["game.js"]);
+    put(shared, "match.js", "teammate");
+    put(shared, "game.js", "two");
+    expect(during().sort()).toEqual(["game.js", "match.js"]);
+    expect(read("match.js")).toBe("teammate");
+    expect(during()).toEqual([]);
+  });
+
+  it("never replaces a file the run works on, and removes nothing until the next start", () => {
+    put(shared, "render3d.js", "old");
+    put(shared, "gone.js", "x");
+    refresh();
+    put(shared, "render3d.js", "teammate's version");
+    fs.rmSync(path.join(shared, "gone.js"));
+    expect(during((rel) => rel === "render3d.js")).toEqual([]);
+    expect(read("render3d.js")).toBe("old");
+    expect(has("gone.js")).toBe(true);
+    // Before the next start, what others removed goes, and the teammate's version comes in.
+    refresh();
+    expect(has("gone.js")).toBe(false);
+    expect(read("render3d.js")).toBe("teammate's version");
+  });
+});

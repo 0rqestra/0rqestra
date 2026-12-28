@@ -8,7 +8,9 @@ export const ROUTING_MODES = [
   { id: 'balanced', name: 'Balanced', text: 'A light model for simple tasks, a strong one for planning, hard code and the final review.' },
   { id: 'performance', name: 'Performance', text: 'The strongest model for every task that writes or decides. Uses your limits faster.' },
 ];
-export const DEFAULT_AI_SETTINGS = { off: [], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false };
+export const DEFAULT_AI_SETTINGS = { off: [], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '' };
+// The person's own instructions for every chat (Settings → General; main/chat-service.ts takes at most as many).
+export const MAX_INSTRUCTIONS = 1500;
 // Step 4: how many builders a run uses. Auto: one builder for a small or tightly connected job, a team for 3+ largely
 // independent parts (the app decides from the plan and says why on the run card).
 export const TEAM_SIZES = [
@@ -58,7 +60,7 @@ export function planOffers(billing, interval = 'month') {
       price: price(cents, p.currency),
       per: yearly ? 'per year' : 'per month',
       saving: saved > 0 ? `Save ${price(saved, p.currency)} a year` : null,
-      credits: `${price(Math.round(p.monthlyMicros / 10_000)) || dollars(p.monthlyMicros)} in AI credits every month`,
+      credits: `${price(Math.round(p.monthlyMicros / 10_000)) || dollars(p.monthlyMicros)} AI credits a month`,
     };
   });
 }
@@ -112,7 +114,8 @@ export function cleanAISettings(raw) {
   const noRetention = v.noRetention === true;
   // Quick fixes (experimental, Orqestra Dev): a small, clear change goes straight to one Builder (main/team/quick-fix.ts).
   const quickFix = v.quickFix === true;
-  return { off, offModels, mode, teamSize, noRetention, quickFix };
+  const instructions = typeof v.instructions === 'string' ? v.instructions.slice(0, MAX_INSTRUCTIONS) : '';
+  return { off, offModels, mode, teamSize, noRetention, quickFix, instructions };
 }
 
 export function readAISettings(storage) {

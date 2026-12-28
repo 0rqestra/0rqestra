@@ -36,14 +36,21 @@ export function markWords(text, query) {
 }
 const lower = value => plain(value).normalize('NFC').toLocaleLowerCase();
 
+// A chat started with New chat is stored as a project of its own (standaloneChat), but the sidebar lists it as a chat
+// under Recent or Pinned. Search does the same: one result, under Chats, and not also a "Project" nobody made.
+const onlyChats = project => isGeneral(project) || Boolean(project.standaloneChat);
+
 // Den öppna chattens meddelanden finns på projektet; sparade chattar har egna meddelanden.
 export function searchIndex(projects) {
   return projects.flatMap(project => {
-    const projectName = isGeneral(project) ? 'Chats' : project.name;
-    const entries = isGeneral(project) ? [] : [{ key: `project:${project.id}`, kind: 'project', projectId: project.id, title: project.name, projectName, text: '' }];
+    const projectName = onlyChats(project) ? 'Chats' : project.name;
+    const entries = onlyChats(project) ? [] : [{ key: `project:${project.id}`, kind: 'project', projectId: project.id, title: project.name, projectName, text: '' }];
     for (const chat of chatList(project)) {
       const messages = chat.current ? project.messages : project.chats?.find(c => c.id === chat.id)?.messages;
-      entries.push({ key: `chat:${project.id}:${chat.id}`, kind: 'chat', projectId: project.id, chatId: chat.id, title: chat.title, projectName,
+      // A chat from New chat goes by the name the sidebar shows (one it was given or got from its plan), not by its first
+      // question: a renamed chat, or a branch of one, otherwise showed up under another name.
+      const title = project.standaloneChat && project.name ? project.name : chat.title;
+      entries.push({ key: `chat:${project.id}:${chat.id}`, kind: 'chat', projectId: project.id, chatId: chat.id, title, projectName,
         text: plain((messages || []).map(m => typeof m.text === 'string' ? readableText(m.text) : '').join(' ')) });
     }
     return entries.map(entry => ({ ...entry, titleLower: lower(entry.title), textLower: lower(entry.text), projectLower: lower(entry.projectName) }));

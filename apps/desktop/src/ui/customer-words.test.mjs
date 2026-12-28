@@ -30,6 +30,16 @@ describe('the account screens', () => {
   });
 });
 
+describe('when the Orqestra server cannot be reached', () => {
+  it('says local projects keep working only where there is a way on without an account, and says it once', () => {
+    expect(read('../main/teams/teams-service.ts')).toContain(`const SERVER_DOWN = "Can't reach the Orqestra server. Check your internet connection and try again.";`);
+    expect(src).toContain("{view.serverProblem}{onContinueLocal ? ' Local projects keep working without it.' : ''}");
+    const friends = read('./FriendsPage.jsx');
+    expect(friends).not.toContain('Could not reach the Orqestra server: {view.serverProblem}');
+    expect(friends).toContain('<span>{view.serverProblem}</span>');
+  });
+});
+
 describe('the help dialog', () => {
   const shell = read('./Shell.jsx');
   const help = shell.slice(shell.indexOf('export function HelpDialog('), shell.indexOf('export function UpdateIntro('));

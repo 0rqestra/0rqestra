@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ConnectionService, ConnectionStore, migrateFile, type SecretBox } from "./store.js";
 import { CATALOG, findMethod } from "./catalog.js";
-import { checkBaseUrl, cleanError } from "./openai-compatible.js";
+import { checkBaseUrl, cleanError, retryAt, stoppedAtLimit } from "./openai-compatible.js";
 import { ChatService, parseSend } from "../chat-service.js";
 import { parseAgents, parseTeamMembers } from "../team/team-service.js";
 import { adapterOf, EventQueue, type ChatEvent, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus } from "../providers/types.js";
@@ -48,8 +48,16 @@ beforeAll(async () => {
       }
       if (req.method === "POST" && url === "/v1/chat/completions") {
         if (body?.model === "broken:1b") { res.writeHead(500, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: { message: "model failed to load" } })); }
+        // busy:1b: a rate limit of 20 seconds, as OpenAI and Groq send it.
+        if (body?.model === "busy:1b") { res.writeHead(429, { "content-type": "application/json", "retry-after": "20" }); return res.end(JSON.stringify({ error: { message: "Rate limit reached. Please try again in 20s." } })); }
         if (body?.model === "missing") { res.writeHead(404, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: { message: "model 'missing' not found" } })); }
         res.writeHead(200, { "content-type": "text/event-stream" });
+        // long:1b: the answer stops at the model's length limit, mid-sentence (finish_reason "length").
+        if (body?.model === "long:1b") {
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "The first part of a long" }, finish_reason: null }] })}\n\n`);
+          res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "length" }] })}\n\n`);
+          return res.end("data: [DONE]\n\n");
+        }
         for (const part of ["Hello", " from ", String(body?.model)]) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: part } }] })}\n\n`);
         res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 12, completion_tokens: 4 } })}\n\n`);
         return res.end("data: [DONE]\n\n");
@@ -168,6 +176,54 @@ describe("custom model: test, assign, and use after a restart (local mock server
     expect(reply.at(-1)).toMatchObject({ type: "completed", text: "Hello from meta-llama/Llama-4-Scout" });
   });
 
+  it("says when an answer stopped at the model's length limit, and only then", async () => {
+    const service = new ConnectionService(new ConnectionStore(tmp(), box));
+    const c = service.save({ method: "custom-openai", name: "Mock", baseUrl: `${base}/v1`, model: "llama3.2:3b" });
+    const ask = async (model: string) => (await collect(service.adapter(c.id)!.chat({ provider: c.id, model, effort: null, history: [], text: "x", cwd: "", raw: true }).events)).at(-1);
+    expect(await ask("long:1b")).toMatchObject({ type: "completed", text: "The first part of a long", cutOff: true });
+    const whole = await ask("llama3.2:3b");
+    expect(whole).toMatchObject({ type: "completed", text: "Hello from llama3.2:3b" });
+    expect(whole).not.toHaveProperty("cutOff");
+    // Both formats: Chat Completions and the Responses API (a streamed event or a whole response).
+    expect(stoppedAtLimit({ choices: [{ finish_reason: "length" }] })).toBe(true);
+    expect(stoppedAtLimit({ type: "response.incomplete", response: { status: "incomplete", incomplete_details: { reason: "max_output_tokens" } } })).toBe(true);
+    expect(stoppedAtLimit({ status: "incomplete", incomplete_details: { reason: "max_output_tokens" } })).toBe(true);
+    for (const json of [{ choices: [{ finish_reason: "stop" }] }, { choices: [] }, {}, { status: "incomplete", incomplete_details: { reason: "content_filter" } }]) expect(stoppedAtLimit(json)).toBe(false);
+  });
+
+  it("gives a 429 the end the provider named, and does not ask again before it", async () => {
+    const service = new ConnectionService(new ConnectionStore(tmp(), box));
+    const c = service.save({ method: "custom-openai", name: "Mock", baseUrl: `${base}/v1`, model: "llama3.2:3b" });
+    const ask = () => collect(service.adapter(c.id)!.chat({ provider: c.id, model: "busy:1b", effort: null, history: [], text: "x", cwd: "", raw: true }).events);
+    const before = Math.floor(Date.now() / 1000);
+    const told = (await ask()).at(-1) as Extract<ChatEvent, { type: "failed" }>;
+    expect(told).toMatchObject({ type: "failed", reason: "usage_limit", message: "Rate limit reached. Please try again in 20s." });
+    expect(told.resetsAt! - before).toBeGreaterThanOrEqual(19);
+    expect(told.resetsAt! - before).toBeLessThanOrEqual(22);
+    const asked = seen.length;
+    expect((await ask()).at(-1)).toMatchObject({ type: "failed", reason: "usage_limit", resetsAt: told.resetsAt });
+    expect(seen.length).toBe(asked);
+  });
+
+  it("reads Retry-After as seconds or a date, and waits a minute without it", () => {
+    const now = Date.UTC(2026, 11, 28, 4, 0, 0);
+    const s = now / 1000;
+    expect(retryAt("20", now)).toBe(s + 20);
+    expect(retryAt(null, now)).toBe(s + 60);
+    expect(retryAt("soon", now)).toBe(s + 60);
+    expect(retryAt(new Date(now + 90_000).toUTCString(), now)).toBe(s + 90);
+    // Never at once and never more than a day away.
+    expect(retryAt("0", now)).toBe(s + 5);
+    expect(retryAt(String(7 * 24 * 3600), now)).toBe(s + 24 * 3600);
+  });
+
+  it("names the AI that answered with an error, in place of \"the provider\"", async () => {
+    const service = new ConnectionService(new ConnectionStore(tmp(), box));
+    const c = service.save({ method: "custom-openai", name: "My Llama", baseUrl: `${base}/v1`, model: "llama3.2:3b" });
+    const events = await collect(service.adapter(c.id)!.chat({ provider: c.id, model: "broken:1b", effort: null, history: [], text: "x", cwd: "", raw: true }).events);
+    expect(events.at(-1)).toMatchObject({ type: "failed", reason: "provider_error", message: "My Llama answered with an error (500). model failed to load" });
+  });
+
   it("reports a wrong model, a stopped server and a removed connection clearly", async () => {
     const service = new ConnectionService(new ConnectionStore(tmp(), box));
     const c = service.save({ method: "custom-openai", name: "Mock", baseUrl: `${base}/v1`, model: "missing" });
@@ -176,7 +232,7 @@ describe("custom model: test, assign, and use after a restart (local mock server
     expect((await service.test(down.id)).message).toMatch(/Nothing answered|Could not reach/);
     expect(service.remove(c.id)).toBe(true);
     const gone = await collect(adapterOf({ claude: new CliFake("claude"), codex: new CliFake("codex"), connections: service }, c.id).chat({ provider: c.id, model: null, effort: null, history: [], text: "x", cwd: "", raw: true }).events);
-    expect(gone[0]).toMatchObject({ type: "failed", reason: "not_installed", message: expect.stringMatching(/was removed.*Add AI/) });
+    expect(gone[0]).toMatchObject({ type: "failed", reason: "not_installed", message: expect.stringMatching(/was removed.*in AI accounts/) });
   });
 
   it("Ollama preset: works without a key, and the check tells a stopped server, no models and a failing model apart", async () => {
@@ -239,7 +295,7 @@ describe("API keys", () => {
     service.save({ id: c.id, method: "custom-openai", name: "Keyed 2", baseUrl: `${base}/keyed/v1`, model: "llama3.2:3b", key: "sk-wrong-000000000000000" });
     const refused = await service.test(c.id);
     expect(refused).toMatchObject({ ok: false });
-    expect(refused.message).toMatch(/refused the key \(401\)/);
+    expect(refused.message).toMatch(/refused the key \(401\)\. Check the key in AI accounts\./);
     expect(refused.message).not.toMatch(/sk-wrong/);
     // Removing the key, then the connection, deletes the sealed key too.
     service.remove(c.id);

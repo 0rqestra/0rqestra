@@ -1,5 +1,6 @@
+import fs from "node:fs";
 import { buildPrompt } from "../providers/history";
-import { withTextFiles } from "../attachments";
+import { withTextFiles, type Attachment } from "../attachments";
 import { EventQueue, type ChatEvent, type ChatHandle, type ChatRequest, type FailureReason, type ProviderAdapter, type ProviderStatus, type ToolId, type Usage } from "../providers/types";
 import type { Wire } from "./catalog";
 import { anthropicClient, openAIClient } from "../tool-engine/clients";
@@ -84,16 +85,30 @@ export function cleanError(text: string): string {
   return message.replace(/(sk|pk|key|xai|gsk|AIza)[-_A-Za-z0-9]{12,}/g, "[hidden]").replace(/\s+/g, " ").trim().slice(0, 300);
 }
 
-export function failureFor(status: number, message: string): { reason: FailureReason; message: string } {
-  if (status === 401 || status === 403) return { reason: "not_signed_in", message: `The provider refused the key (${status}). Check the key under Add AI.${message ? ` ${message}` : ""}` };
-  if (status === 429) return { reason: "usage_limit", message: message || "The provider's rate or usage limit is reached." };
-  if (status === 404) return { reason: "provider_error", message: `Not found (404): check the base URL and the model id.${message ? ` ${message}` : ""}` };
-  return { reason: "provider_error", message: `The provider answered ${status}.${message ? ` ${message}` : ""}` };
+// When a connection that answered 429 may be asked again, in seconds since the epoch: the provider's Retry-After (seconds
+// or a date), else in a minute, and from 5 seconds to a day away. Never "no end": a rate limit of a few seconds must not
+// stop the connection for good (limits-store.ts keeps it blocked until then, also after a restart).
+export function retryAt(header: string | null | undefined, nowMs = Date.now()): number {
+  const value = String(header ?? "").trim();
+  const ms = /^\d+(\.\d+)?$/.test(value) ? Number(value) * 1000 : value ? Date.parse(value) - nowMs : Number.NaN;
+  const wait = Number.isFinite(ms) ? Math.min(Math.max(ms, 5_000), 24 * 3_600_000) : 60_000;
+  return Math.ceil((nowMs + wait) / 1000);
 }
 
-function networkMessage(error: unknown, baseUrl: string): string {
+// name: the connection's name ("DeepSeek API key", "My Llama"), so the text says which AI answered.
+export function failureFor(status: number, message: string, name = "The AI service"): { reason: FailureReason; message: string } {
+  if (status === 401 || status === 403) return { reason: "not_signed_in", message: `${name} refused the key (${status}). Check the key in AI accounts.${message ? ` ${message}` : ""}` };
+  if (status === 429) return { reason: "usage_limit", message: message || `${name} reached its rate or usage limit.` };
+  if (status === 404) return { reason: "provider_error", message: `Not found (404): check the base URL and the model id.${message ? ` ${message}` : ""}` };
+  return { reason: "provider_error", message: `${name} answered with an error (${status}).${message ? ` ${message}` : ""}` };
+}
+
+// What a failed request says. A refused connection means the address was reached and nothing listens there: a server
+// that is not running, not the internet. Node's fetch says ECONNREFUSED and Electron's net.fetch (the app's)
+// net::ERR_CONNECTION_REFUSED. A name that could not be looked up may be the internet, so that one keeps its code.
+export function networkMessage(error: unknown, baseUrl: string): string {
   const text = error instanceof Error ? `${error.message} ${(error as { cause?: { code?: string } }).cause?.code ?? ""}` : String(error);
-  if (/ECONNREFUSED/.test(text)) return `Nothing answered at ${baseUrl}. Is the server running?`;
+  if (/ECONNREFUSED|ERR_CONNECTION_REFUSED/.test(text)) return `Nothing answered at ${baseUrl}. Is the server running?`;
   if (/ENOTFOUND|EAI_AGAIN/.test(text)) return `The address ${baseUrl} could not be found.`;
   return `Could not reach ${baseUrl} (${cleanError(text)}).`;
 }
@@ -128,6 +143,15 @@ export function responsesText(json: Record<string, unknown>): string {
   return out.join("");
 }
 
+// Whether the AI stopped at its length limit, in the middle of the answer: finish_reason "length" (Chat Completions), or
+// an incomplete response for max_output_tokens (Responses). Some services stop at 4,096 tokens unless asked otherwise.
+export function stoppedAtLimit(json: Record<string, unknown>): boolean {
+  const choice = Array.isArray(json.choices) ? (json.choices[0] as Record<string, unknown> | undefined) : undefined;
+  if (choice?.finish_reason === "length") return true;
+  const response = (json.type === "response.incomplete" ? json.response : json) as Record<string, unknown> | undefined;
+  return response?.status === "incomplete" && (response.incomplete_details as Record<string, unknown> | undefined)?.reason === "max_output_tokens";
+}
+
 // Reads server-sent events ("data: {...}" lines) from a stream.
 async function readEvents(body: ReadableStream<Uint8Array>, onData: (data: string) => void): Promise<void> {
   const reader = body.getReader();
@@ -144,14 +168,26 @@ async function readEvents(body: ReadableStream<Uint8Array>, onData: (data: strin
   if (rest.startsWith("data:")) onData(rest.slice(5).trim());
 }
 
-export function requestBody(wire: Wire, model: string, prompt: string): Record<string, unknown> {
-  return wire === "responses" ? { model, input: prompt } : { model, messages: [{ role: "user", content: prompt }], stream: true };
+// One message to the AI. On Chat Completions the pictures go along in the OpenAI format (image_url with the picture
+// inline), which OpenAI, Ollama, LM Studio, vLLM and most services read when the model can see. Responses (Perplexity)
+// takes text only (run() says so before sending).
+export function requestBody(wire: Wire, model: string, prompt: string, pictures: Attachment[] = [], read: (path: string) => Buffer = (p) => fs.readFileSync(p)): Record<string, unknown> {
+  if (wire === "responses") return { model, input: prompt };
+  const content = pictures.length
+    ? [{ type: "text", text: prompt }, ...pictures.map((a) => ({ type: "image_url", image_url: { url: `data:${a.mediaType};base64,${read(a.path).toString("base64")}` } }))]
+    : prompt;
+  return { model, messages: [{ role: "user", content }], stream: true };
 }
 
-export function promptFor(request: ChatRequest): string {
+// pdfsAsText: a PDF goes in as its text (main/pdf), for an AI that cannot take the file itself.
+export function promptFor(request: ChatRequest, pdfsAsText = false): string {
   const body = request.raw ? request.text : buildPrompt(request.history, request.text, request.team, request.teamNow, request.planMode ? "plan" : "auto", request.memory ?? [], request.manager, Boolean(request.coordinatorOnly), request);
-  return withTextFiles(body, request.attachments ?? []);
+  return withTextFiles(body, request.attachments ?? [], pdfsAsText);
 }
+
+// A server that answers a message with a picture with one of these refuses the picture: its model cannot see, or the
+// picture is too large for it.
+const PICTURE_REFUSED = new Set([400, 413, 415, 422]);
 
 // The models an endpoint lists (GET {base}/models), when it lists them. Ollama, LM Studio, vLLM and most
 // providers do; an endpoint that does not simply returns none, and the model id is typed instead.
@@ -216,10 +252,10 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       queue.end();
       return { events: queue, stop: () => {} };
     };
-    if (!status.signedIn) return failed(status.problem ?? "This connection needs a key. Add it under Add AI.", "not_signed_in");
+    if (!status.signedIn) return failed(status.problem ?? "This connection needs a key. Add it in AI accounts.", "not_signed_in");
     if (endpoint.wire !== "chat") return failed(`${status.name} cannot use tools here, so it cannot work directly in files. Turn off Work directly, or choose another AI.`);
     const models = status.models.filter((m) => MODEL_ID.test(m.id)).map((m) => ({ id: m.id, abilities: { tools: true, vision: false, pdf: false, reasoning: m.efforts.length > 0 }, outputPrice: null }));
-    if (!models.length) return failed("This connection has no model. Choose one under Add AI.");
+    if (!models.length) return failed("This connection has no model. Choose one in AI accounts.");
     const fetchImpl = this.options.fetch ?? systemFetch;
     const anthropic = (() => { try { return new URL(endpoint.baseUrl).hostname === "api.anthropic.com"; } catch { return false; } })();
     const client = anthropic && endpoint.key
@@ -253,20 +289,25 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     const status = this.options.status();
     const endpoint = this.options.endpoint();
     const model = request.model && request.model !== "auto" && request.model !== "default" ? request.model : status.models.find((m) => m.isDefault)?.id ?? status.models[0]?.id ?? null;
-    if (!status.signedIn) return fail("not_signed_in", status.problem ?? "This connection needs a key. Add it under Add AI.");
-    if (!model || !MODEL_ID.test(model)) return fail("provider_error", "This connection has no model. Choose one under Add AI.");
-    if ((request.attachments ?? []).some((a) => a.kind !== "text")) return fail("provider_error", `${status.name} cannot take pictures or PDFs here yet. Choose Claude Code for those.`);
+    if (!status.signedIn) return fail("not_signed_in", status.problem ?? "This connection needs a key. Add it in AI accounts.");
+    if (!model || !MODEL_ID.test(model)) return fail("provider_error", "This connection has no model. Choose one in AI accounts.");
+    const pictures = (request.attachments ?? []).filter((a) => a.kind === "image");
+    if (pictures.length && endpoint.wire !== "chat") return fail("provider_error", `${status.name} cannot take pictures. Send the message without them, or choose another AI.`);
     const fetchImpl = this.options.fetch ?? systemFetch;
     const path = endpoint.wire === "responses" ? "/responses" : "/chat/completions";
     try {
-      const res = await fetchImpl(`${endpoint.baseUrl}${path}`, { method: "POST", headers: headers(endpoint.key), body: JSON.stringify(requestBody(endpoint.wire, model, promptFor(request))), signal: abort.signal });
+      const res = await fetchImpl(`${endpoint.baseUrl}${path}`, { method: "POST", headers: headers(endpoint.key), body: JSON.stringify(requestBody(endpoint.wire, model, promptFor(request, true), pictures)), signal: abort.signal });
       lastData = Date.now();
       if (!res.ok) {
-        const f = failureFor(res.status, cleanError(await res.text()));
+        const said = cleanError(await res.text());
+        const f = failureFor(res.status, said, status.name);
+        if (f.reason === "usage_limit") return finish({ type: "failed", reason: f.reason, message: f.message, text, resetsAt: retryAt(res.headers?.get?.("retry-after")) });
+        if (pictures.length && PICTURE_REFUSED.has(res.status)) return fail("provider_error", `${status.name} could not take the picture. Its model may not read pictures: choose one that does, or send the message without it. (${res.status}${said ? `: ${said}` : ""})`);
         return fail(f.reason, f.message);
       }
       queue.push({ type: "started", model });
       let usage: Usage | null = null;
+      let cutOff = false;
       const type = res.headers.get("content-type") ?? "";
       if (type.includes("text/event-stream") && res.body) {
         let streamError: string | null = null;
@@ -276,6 +317,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           let json: Record<string, unknown>;
           try { json = JSON.parse(data) as Record<string, unknown>; } catch { return; }
           if (json.error) streamError = cleanError(JSON.stringify(json));
+          if (stoppedAtLimit(json)) cutOff = true;
           const delta = endpoint.wire === "responses" ? (json.type === "response.output_text.delta" && typeof json.delta === "string" ? json.delta : "") : chatText(json, true);
           if (delta) { text += delta; queue.push({ type: "delta", text: delta }); }
           if (json.usage) usage = usageOf(json.usage) ?? usage;
@@ -286,13 +328,14 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         if (streamError && !text) return fail("provider_error", streamError);
       } else {
         const json = JSON.parse(await res.text()) as Record<string, unknown>;
+        cutOff = stoppedAtLimit(json);
         const all = endpoint.wire === "responses" ? responsesText(json) : chatText(json, false);
         if (all) { text = all; queue.push({ type: "delta", text: all }); }
         usage = usageOf(json.usage);
       }
       if (control.stopped) return finish({ type: "cancelled", text });
       if (!text.trim()) return fail("provider_error", "The provider sent an empty answer.");
-      finish({ type: "completed", text: text.replace(/\s+$/, ""), usage, limits: [] });
+      finish({ type: "completed", text: text.replace(/\s+$/, ""), usage, limits: [], ...(cutOff ? { cutOff: true } : {}) });
     } catch (error) {
       if (control.stopped) return finish({ type: "cancelled", text });
       if (why) return fail((why as { reason: FailureReason }).reason, (why as { message: string }).message);

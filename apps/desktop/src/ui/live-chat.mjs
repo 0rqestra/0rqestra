@@ -2,6 +2,8 @@
 // and how streamed events change the reply. The main process does the work (main/chat-ipc.ts);
 // this module only keeps the window's state, so it is unit-tested without Electron.
 
+import { resetText } from './backup-ui.mjs';
+
 export const TARGET_KEY = 'orqestra-chat-target';
 // No tool chosen or connected: nothing answers, and the window shows how to set one up.
 export const NO_TOOL = { provider: 'none', model: null, effort: null, name: '', modelLabel: '' };
@@ -47,13 +49,21 @@ export function saveTarget(storage, target) {
 // conn_orqestraai is Orqestra AI, paid from the person's Orqestra credits: never "Own AI connection".
 export const TOOL_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', copilot: 'GitHub Copilot', kimi: 'Kimi', conn_orqestraai: 'Orqestra AI' };
 
+// Whether "Auto" (the app picks the AI per message) has an AI it may pick: main/chat-service.ts routes Auto only among
+// the tools you sign in to with a plan and Orqestra AI. A connection with an API key is never Auto's pick, so the
+// person's own key is only spent on an AI they chose. A plan that ran out still counts: its limit resets.
+export function autoCanAnswer(statuses) {
+  return (statuses || []).some((s) => s && s.installed && s.subscription && (PROVIDERS.includes(s.provider) || s.billing === 'orqestra'));
+}
+
 export function effectiveTarget(target, statuses) {
   const ready = readyProviders(statuses);
   // "Auto" as the tool: the app picks the chatbot and its level per message (main/chat-service.ts pickTool).
   if (target?.provider === 'auto') return ready.length ? { provider: 'auto', model: 'auto', effort: null, name: 'Auto', modelLabel: 'Auto' } : NO_TOOL;
-  // Nothing chosen yet: Auto when both tools are connected, else the one that is, with Auto for its level.
+  // Nothing chosen yet: Auto when more than one AI is ready and Auto may use one of them, else the first, with Auto for
+  // its level. With API keys only, Auto has nothing it may use (autoCanAnswer), so the first key answers, as with one.
   if (!target || !isToolId(target.provider)) {
-    if (ready.length > 1) return effectiveTarget({ provider: 'auto' }, statuses);
+    if (ready.length > 1 && autoCanAnswer(statuses)) return effectiveTarget({ provider: 'auto' }, statuses);
     const first = ready[0];
     return first ? effectiveTarget({ provider: first.provider, model: 'auto', effort: null }, statuses) : NO_TOOL;
   }
@@ -69,6 +79,45 @@ export function effectiveTarget(target, statuses) {
   const model = models.find((m) => m.id === target.model) || models.find((m) => m.isDefault) || models[0] || null;
   const effort = model && (model.efforts || []).includes(target.effort) ? target.effort : null;
   return { provider: status.provider, model: model ? model.id : null, effort, name: status.name, modelLabel: model ? model.label : 'Default' };
+}
+
+// Why nothing can answer in Orqestra Dev, from the AIs' statuses and the one chosen below the message box (`chosen`;
+// null or 'auto': none chosen): 'usedUp' (`tool` reached its usage limit), 'signIn' (`tool` is on this computer but
+// signed out, or signed in with an API key, which Orqestra never uses for these tools), 'keysOff' (API keys while the
+// metered switch is off), 'chosen' (the chosen AI is gone while another works) or 'none' (no AI at all). The chosen AI
+// decides first; otherwise, with no other AI working, the first AI that is held back. `others`: another AI works, so
+// the person can also choose it below the message box.
+export function whyNoAnswer(statuses, chosen = null) {
+  const list = Array.isArray(statuses) ? statuses : [];
+  const others = readyProviders(list).length > 0;
+  const picked = chosen && chosen !== 'auto' ? list.find((s) => s?.provider === chosen) || null : null;
+  const held = (s) => (s?.installed && s.subscription && s.exhausted ? 'usedUp'
+    : s?.installed && !s.subscription && !s.checkFailed && PROVIDERS.includes(s.provider) ? 'signIn'
+      : s?.meteredDisabled ? 'keysOff' : null);
+  if (held(picked)) return { reason: held(picked), tool: picked, others };
+  if (!others) {
+    for (const reason of ['usedUp', 'signIn', 'keysOff']) {
+      const tool = list.find((s) => held(s) === reason);
+      if (tool) return { reason, tool, others };
+    }
+  }
+  return { reason: others ? 'chosen' : 'none', tool: null, others };
+}
+
+// Why a message cannot go out in Orqestra Dev, for the toast when it is sent and the send button's tooltip. `chosen` is
+// the AI picked below the message box (null or 'auto': none picked). The customer app has its own words (flavor-ui.mjs).
+// It used to say "connect one, then choose it below the message box" whatever the reason, also to someone whose AI
+// had only reached its usage limit, was not signed in or whose API keys were switched off.
+export function cannotSendText(statuses, chosen = null) {
+  const { reason, tool, others } = whyNoAnswer(statuses, chosen);
+  if (reason === 'usedUp') {
+    return [`${tool.name || 'This AI'} has reached its usage limit.`, resetText(tool.exhausted?.reset),
+      others ? 'Choose another AI below the message box.' : 'Connect another AI in AI accounts, or wait until it resets.'].filter(Boolean).join(' ');
+  }
+  if (reason === 'signIn') return `Sign in to ${tool.name || 'this AI'} in AI accounts${others ? ', or choose another AI below the message box' : ' first'}.`;
+  if (reason === 'keysOff') return `Your API keys are off. Turn on Allow metered API usage in AI accounts to use them${others ? ', or choose another AI below the message box' : ''}.`;
+  if (reason === 'chosen') return 'The AI you chose is not available now. Choose another one below the message box.';
+  return 'Connect Claude Code, Codex, Gemini, Copilot or Kimi in AI accounts first.';
 }
 
 // The AI company a model belongs to, as main/quality-policy.ts upstreamFamily names it (the menu groups Orqestra AI's
@@ -107,6 +156,20 @@ export function pickerGroups(ready) {
     if (loose.length) groups.push({ key: `${t.provider}:other`, name: 'Other models', provider: t.provider, family: null, models: loose, noAuto: true });
   }
   return groups;
+}
+
+// "Try again with…" under the last answer, as in Claude: the same question to another AI the person can pick in
+// "Who answers", on that AI's Auto (its best model for the message). The new answer is kept beside the old one
+// (‹ 1/2 ›), so the two can be compared. A group without an Auto ("Other models") is left out.
+export function retryChoices(statuses) {
+  return pickerGroups(readyProviders(statuses)).filter((g) => !g.noAuto).map((g) => ({
+    key: g.key,
+    name: g.name,
+    // The logo the picker shows for the row (LiveChat.jsx: logoOf).
+    logoModel: g.models[0]?.id || null,
+    logoProvider: g.family ? null : g.provider,
+    target: { provider: g.provider, model: 'auto', effort: null, ...(g.family ? { family: g.family } : {}) },
+  }));
 }
 
 // Earlier turns sent with a new message: the user's messages and the finished real replies.
@@ -234,8 +297,9 @@ export function applyChatEvent(message, event) {
   if (message && message.permission && event && !['agent', 'route'].includes(event.type)) return applyChatEvent({ ...message, permission: null }, event);
   switch (event && event.type) {
     case 'started': return { ...message, model: event.model || message.model };
-    // Auto chose the chatbot and level for this message.
-    case 'routed': return { ...message, ...(event.restart ? { text: '', status: 'streaming', error: null, reason: null } : {}), routed: true, provider: event.provider, providerName: TOOL_NAMES[event.provider] || event.provider, model: event.restart ? event.model || null : event.model || message.model, routedReason: event.reason || null };
+    // Auto chose the chatbot and level for this message. A connection ("My server") has no fixed name, so a reply
+    // restarted on the same AI keeps the name it had, not the connection's id.
+    case 'routed': return { ...message, ...(event.restart ? { text: '', status: 'streaming', error: null, reason: null } : {}), routed: true, provider: event.provider, providerName: TOOL_NAMES[event.provider] || (event.provider === message.provider && message.providerName) || event.provider, model: event.restart ? event.model || null : event.model || message.model, routedReason: event.reason || null };
     case 'delta': return { ...message, text: message.text + event.text };
     // Who works on the reply now (a model call or the quick check starts), for the status line.
     case 'working': return { ...message, working: { activity: String(event.activity || 'answering'), provider: event.provider || null, model: event.model || null, effort: event.effort || null } };
@@ -243,7 +307,7 @@ export function applyChatEvent(message, event) {
     case 'agent': return { ...message, agents: upsertAgent(message.agents, event.agent) };
     // How Auto chose the model, shown behind "Orqestra AI" under the reply (routeInfo).
     case 'route': return { ...message, route: event.route && typeof event.route === 'object' ? event.route : null };
-    case 'completed': return { ...withCalls(message, event), text: event.text || message.text, status: 'done', usage: event.usage || null, limits: event.limits || [], ...(Number.isFinite(event.elapsedMs) && event.elapsedMs >= 0 ? { elapsedMs: event.elapsedMs } : {}) };
+    case 'completed': return { ...withCalls(message, event), text: event.text || message.text, status: 'done', usage: event.usage || null, limits: event.limits || [], ...(Number.isFinite(event.elapsedMs) && event.elapsedMs >= 0 ? { elapsedMs: event.elapsedMs } : {}), ...(event.cutOff === true ? { cutOff: true } : {}) };
     case 'cancelled': return { ...withCalls(message, event), text: event.text || message.text, status: 'stopped' };
     case 'failed': return { ...withCalls(message, event), text: event.text || message.text, status: 'failed', error: event.message, reason: event.reason, resetsAt: Number.isFinite(event.resetsAt) && event.resetsAt > 0 ? event.resetsAt : null };
     default: return message;
@@ -264,7 +328,9 @@ export function quotaNotice(message) {
   const window = /\b(\d+)[ -](hour|day|week)\b/i.exec(error);
   // A budget (the person's own, a project's or a run's) is not a usage limit of the AI: say which, in Orqestra's words.
   const budget = /\bbudget\b/i.test(error);
-  const title = budget ? 'Budget limit reached' : window ? `${window[1]}-${window[2].toLowerCase()} limit reached` : 'Usage limit reached';
+  // An API key's 429 is mostly a rate limit of seconds or minutes, not a used-up plan: say so when the provider does.
+  const rate = /\brate limit|too many requests/i.test(error);
+  const title = budget ? 'Budget limit reached' : window ? `${window[1]}-${window[2].toLowerCase()} limit reached` : rate ? 'Rate limit reached' : 'Usage limit reached';
   const resetsAt = Number.isFinite(message.resetsAt) && message.resetsAt > 0 ? message.resetsAt * 1000 : null;
   // Äldre sparade svar har bara leverantörens text, ingen maskinläsbar tid. Visa den utan att gissa en timer.
   const reportedReset = /\bresets?\s+(.+)$/i.exec(error)?.[1]?.trim();
@@ -376,8 +442,8 @@ export function runProblem(run, statuses, savedName = '') {
   const status = (Array.isArray(statuses) ? statuses : []).find((s) => s && s.provider === run.provider);
   const name = status?.name || savedName || (isConnectionId(run.provider) ? 'This AI connection' : TOOL_NAMES[run.provider] || run.provider);
   if (isConnectionId(run.provider)) {
-    if (!status) return `${name} was removed under Add AI. Add it again, or choose another AI for this agent.`;
-    if (!status.subscription) return `${name}: ${status.problem || 'needs setting up under Add AI.'}`;
+    if (!status) return `${name} was removed from AI accounts. Add it again, or choose another AI for this agent.`;
+    if (!status.subscription) return `${name}: ${status.problem || 'needs setting up in AI accounts.'}`;
     const models = (status.models || []).map((m) => m.id);
     if (run.model && run.model !== 'auto' && models.length && !models.includes(run.model)) return `${run.model} is no longer on ${name}. Choose another model, or add it back on the server.`;
     return null;
@@ -713,7 +779,7 @@ function applyTeamEventCore(run, event) {
     case 'github': return githubOf(event) ? { ...run, github: githubOf(event) } : run;
     // The project's own tests, run by the app in a locked container (main/team/test-check.ts).
     case 'tests': return event.running ? { ...run, tests: { ...(run.tests || {}), running: true } } : event.result ? { ...run, tests: testsOf(event.result) } : run;
-    case 'run-finished': return { ...run, paused: false, status: event.status, summary: event.summary, files: event.files, calls: event.calls, usage: event.usage, totals: event.totals || null, ...(Array.isArray(event.decisions) ? { decisions: event.decisions } : event.status === 'stopped' ? { decisions: [] } : {}), ...(event.starts ? { starts: event.starts } : {}), ...(event.integration ? { integration: integrationOf(event.integration) } : {}), ...(event.parallel ? { parallel: event.parallel } : {}), ...(Array.isArray(event.capacity) ? { capacity: event.capacity.slice(0, 4).map((c) => ({ kind: String(c?.kind || ''), message: String(c?.message || '').slice(0, 400) })) } : {}), ...(event.reviews ? { reviews: event.reviews } : {}), ...(typeof event.slowCalls === 'number' ? { slowCalls: event.slowCalls } : {}) };
+    case 'run-finished': return { ...run, paused: false, status: event.status, summary: event.summary, files: event.files, calls: event.calls, usage: event.usage, totals: event.totals || null, ...(Array.isArray(event.decisions) ? { decisions: event.decisions } : event.status === 'stopped' ? { decisions: [] } : {}), ...(event.starts ? { starts: event.starts } : {}), ...(event.integration ? { integration: integrationOf(event.integration) } : {}), ...(event.connection ? { connection: connectionOf(event.connection) } : {}), ...(event.parallel ? { parallel: event.parallel } : {}), ...(Array.isArray(event.capacity) ? { capacity: event.capacity.slice(0, 4).map((c) => ({ kind: String(c?.kind || ''), message: String(c?.message || '').slice(0, 400) })) } : {}), ...(event.reviews ? { reviews: event.reviews } : {}), ...(typeof event.slowCalls === 'number' ? { slowCalls: event.slowCalls } : {}) };
     // Phase 7: the run's changes checked together (main/team/execution.ts), shown on the run card.
     case 'integration': return event.result ? { ...run, integration: integrationOf(event.result) } : run;
     // Phase 7.1: a provider request with no output yet (still working when it started); the latest per task and kind.
@@ -856,10 +922,28 @@ export function plannerOf(graph) {
 // (`verify`: its files exist, but no review or test approved them). A task's deliverables are kept on it, so a new
 // plan can build on files that already exist.
 export function outstandingRequirements(run) {
-  return (run?.tasks || []).filter((t) => t.status !== 'done').map((t) => ({
+  const open = (run?.tasks || []).filter((t) => t.status !== 'done').map((t) => ({
     title: String(t.title || '').slice(0, 160), role: String(t.role || '').slice(0, 40), deliverables: (t.deliverables || []).filter((d) => typeof d === 'string').slice(0, 20),
     ...(t.goal ? { goal: String(t.goal).slice(0, 600) } : {}), ...(t.status === 'unverified' ? { verify: true } : {}),
   }));
+  // Files the run made that nothing in the product uses (a 3D view no page loads): every part can pass while the person
+  // still sees the old product, so connecting them stays open until it is done. The start files are what would load them.
+  const c = run?.connection;
+  if (!c?.unconnected?.length) return open;
+  const shown = c.unconnected.slice(0, 3);
+  const files = c.unconnected.length > 3 ? `${shown.join(', ')} and ${c.unconnected.length - 3} more` : shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0];
+  // The task that made the start file (else the feature) takes it: it knows that code, and its role is one the tree has
+  // (a plan with a role nobody in the tree has is refused, main/team/plan.ts).
+  const entries = (c.entries || []).filter(Boolean);
+  const tasks = run.tasks || [];
+  const made = (t, paths) => [...(t.deliverables || []), ...(t.files || []).map((f) => f?.path)].some((x) => paths.has(normPath(x)));
+  const owner = tasks.find((t) => made(t, new Set(entries.map(normPath)))) || tasks.find((t) => made(t, new Set(c.unconnected.map(normPath)))) || tasks[0];
+  return [...open, {
+    title: `Connect ${files} to the product`.slice(0, 160), role: String(owner?.role || 'Developer').slice(0, 40), deliverables: [entries[0] || c.unconnected[0]],
+    // Any start file will do: a next plan that changes one of them takes this on (keepRequirements).
+    ...(entries.length ? { anyOf: entries.slice(0, 3) } : {}),
+    goal: `Nothing in the product uses ${c.unconnected.join(', ')} yet, so the person does not see it. Import, link or call ${c.unconnected.length === 1 ? 'it' : 'them'} from the files the product starts from${entries.length ? ` (${entries.slice(0, 3).join(', ')})` : ''}, so the feature works in the product itself.`.slice(0, 600),
+  }];
 }
 
 // A re-plan sometimes keeps a dependency on a task of an earlier round (seen in the Commercial padel test: "t2 depends on
@@ -915,7 +999,7 @@ export function replanMessage(run, earlier = []) {
   const check = all.filter((r) => r.verify);
   const line = (r) => `- ${r.title}${r.deliverables.length ? `: ${r.deliverables.join(', ')}` : ''}`;
   return [
-    `The team run "${run.goal}" did not finish. ${run.summary || ''}`.trim(),
+    `The team run "${run.goal}" ${run.status === 'done' ? 'finished its parts, but not everything it made is used by the product yet.' : 'did not finish.'} ${run.summary || ''}`.trim(),
     'Tasks:', ...tasks,
     `Files already in the project folder: ${files.length ? files.join(', ') : 'none'}.`,
     ...(run.tests?.state === 'failed' ? [`The project's tests fail when the app runs them (${run.tests.note}). Output:`, ...run.tests.suites.filter((x) => x.state === 'failed').map((x) => `${x.root || 'project'}:\n${x.output.slice(-1200)}`), 'The new plan must make these tests pass.'] : []),
@@ -989,7 +1073,8 @@ export function keepRequirements(plan, requirements) {
   if (!plan || !Array.isArray(plan.tasks) || !Array.isArray(requirements) || !requirements.length) return { plan, added: [] };
   const covered = new Set(plan.tasks.flatMap((t) => (t.deliverables || []).map(normPath)));
   const titles = new Set(plan.tasks.map((t) => String(t.title || '').trim().toLowerCase()));
-  const missing = requirements.filter((r) => (r.deliverables.length ? r.deliverables.some((d) => !covered.has(normPath(d))) : !titles.has(r.title.trim().toLowerCase())));
+  const missing = requirements.filter((r) => (Array.isArray(r.anyOf) && r.anyOf.length ? !r.anyOf.some((d) => covered.has(normPath(d)))
+    : r.deliverables.length ? r.deliverables.some((d) => !covered.has(normPath(d))) : !titles.has(r.title.trim().toLowerCase())));
   if (!missing.length) return { plan, added: [] };
   const ids = new Set(plan.tasks.map((t) => t.id));
   const fresh = () => { let n = 0, id; do { id = `kept-${++n}`; } while (ids.has(id)); ids.add(id); return id; };
@@ -1382,6 +1467,12 @@ export function slowText(entry, now = Date.now(), since = null) {
   return `${who} has not answered for ${time}${entry.started ? '; the provider is still working on it' : '; waiting for the provider to start'}.`;
 }
 
+// The engine's check that the product uses what the run made (main/team/runner.ts connect): whether it ran, the new files
+// nothing uses yet, and the files the product starts from that would use them.
+const paths = (xs, n) => (Array.isArray(xs) ? xs : []).filter((x) => typeof x === 'string' && x).slice(0, n).map((x) => x.slice(0, 200));
+export function connectionOf(c) {
+  return { checked: c?.checked === true, unconnected: paths(c?.unconnected, 20), entries: paths(c?.entries, 3) };
+}
 export function integrationOf(r) {
   const state = ['passed', 'failed', 'blocked', 'not_run'].includes(r?.state) ? r.state : 'not_run';
   return { state, note: String(r?.note || '').slice(0, 300), problems: (Array.isArray(r?.problems) ? r.problems : []).slice(0, 5).map((p) => String(p?.text || '').slice(0, 300)) };
@@ -1520,7 +1611,8 @@ export function textParts(text) {
 // Quick fixes (Settings → AI, main/team/quick-fix.ts) are only for a new message the person typed: no files attached, no
 // access asked for, and nothing the app writes itself (a team request, a chain step, an automatic follow-up).
 export function quickFixMessage(opts = {}, attachments = []) {
-  return !opts.quickChecked && !opts.team && !opts.chain && !opts.auto && !opts.requirements?.length && !opts.permissionChecked && !opts.approvedAccess && !attachments.length;
+  // A retry with another AI (opts.target) goes to that AI, never to a Builder.
+  return !opts.quickChecked && !opts.target && !opts.team && !opts.chain && !opts.auto && !opts.requirements?.length && !opts.permissionChecked && !opts.approvedAccess && !attachments.length;
 }
 
 // A request the user gives one agent directly (from its panel). The same one-task plan the main
@@ -1889,7 +1981,7 @@ export function withLead(project, event, at) {
 export function runNeedsAttention(run) {
   return run.status === 'failed' || run.status === 'stopped' || (run.status !== 'running' && (
     (run.tasks || []).some(t => ['failed', 'blocked', 'unverified', 'stopped', 'waiting_context'].includes(t.status)) ||
-    ['failed', 'blocked'].includes(run.integration?.state) || Boolean(run.capacity?.length)
+    ['failed', 'blocked'].includes(run.integration?.state) || Boolean(run.capacity?.length) || Boolean(run.connection?.unconnected?.length)
   ));
 }
 
@@ -1914,12 +2006,30 @@ export function requestedAccess(text) {
 }
 
 // What a failed reply says, in plain words. A lost connection (net::ERR_…, "could not be reached", offline) gets a calm
-// title and what to do; the technical code is kept as a small detail. Anything else shows its own message.
+// title and what to do; the technical code is kept as a small detail. When part of the answer had already arrived, the
+// AI was reached and the connection broke on the way (net::ERR_INCOMPLETE_CHUNKED_ENCODING), so it says that instead
+// of "could not be reached". Anything else shows its own message.
 const OFFLINE = /net::ERR_|could not be reached|ENOTFOUND|ECONNRE|ETIMEDOUT|EAI_AGAIN|fetch failed|network|offline/i;
+// An answer that stopped at the AI's length limit (event.cutOff): it says so, and on the last answer Continue asks the
+// AI to go on, as ChatGPT's "Continue generating" did. The request is a short message of yours, so it is plain what was asked.
+export const CUT_OFF = { text: 'The AI stopped at its length limit, so this answer is not finished.', ask: 'Continue exactly where you stopped.' };
+
+// A connection's server that refused the request (networkMessage in connections/openai-compatible.ts): nothing listens
+// at its address, so it is not running there (Ollama or LM Studio not started) or the address is wrong. Not the internet.
+const SERVER_DOWN = /^Nothing answered at (\S+?)\. Is the server running\?/;
+// The address as the card shows it: without a user name, a password or a query, where someone may have put a key.
+const shownAddress = (url) => { try { const u = new URL(url); return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}`; } catch { return null; } };
+
 export function failureView(m) {
   const raw = String(m?.error || '').trim();
+  const down = SERVER_DOWN.exec(raw);
+  if (down) {
+    const at = shownAddress(down[1]);
+    return { kind: 'error', title: 'Your AI server is not answering', text: `Nothing answered at ${at || 'its address'}. Start the server, or check its address in AI accounts, then try again.`, detail: null, accounts: true };
+  }
   if (m?.reason === 'unreachable' || OFFLINE.test(raw)) {
     const code = /net::ERR_[A-Z_]+|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN/.exec(raw)?.[0] ?? null;
+    if (String(m?.text || '').trim()) return { kind: 'offline', title: 'Connection lost', text: 'The answer stopped before it was finished. Check your internet connection, then try again for the whole answer.', detail: code };
     return { kind: 'offline', title: 'No connection', text: 'The AI could not be reached. Check your internet connection, then try again.', detail: code };
   }
   return { kind: 'error', title: 'The reply did not finish', text: raw || 'Something went wrong. Try again.', detail: null };
@@ -1933,6 +2043,9 @@ export function failureView(m) {
 //   the rest of the plan starts now. The waiting part starts by itself once the register says the files are free.
 // Returns { now, later, waitingFor } where now and later are plans (or null) and waitingFor names who holds the files.
 export const AUTO_START_KINDS = ['clear', 'solo', 'unavailable', 'warn'];
+// Who holds reserved files, as the plan card names them.
+export const holderName = (b) => (b.yours ? 'your earlier run' : b.name);
+
 export function splitForCoordination(plan, result) {
   if (!plan || !Array.isArray(plan.tasks)) return { now: null, later: null, waitingFor: [] };
   if (!result || result.kind !== 'blocked') return { now: AUTO_START_KINDS.includes(result?.kind) ? plan : null, later: null, waitingFor: [] };
@@ -1950,5 +2063,5 @@ export function splitForCoordination(plan, result) {
     return tasks.length ? { ...plan, tasks } : null;
   };
   return { now: part((id) => !held.has(id)), later: part((id) => held.has(id)), waitingFor: names(result) };
-  function names(r) { return [...new Set((r.blocking || []).map((b) => b.name).filter(Boolean))]; }
+  function names(r) { return [...new Set((r.blocking || []).map(holderName).filter(Boolean))]; }
 }

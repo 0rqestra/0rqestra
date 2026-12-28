@@ -59,7 +59,7 @@ describe('the project menu', () => {
 describe('AI accounts', () => {
   it('shows paying per use as a switch that says what it means, and how each connected AI is paid for', () => {
     const page = read('AddAI.jsx');
-    expect(page).toMatch(/role="switch" aria-checked=\{metered === true\} disabled=\{metered === null\} aria-label="Allow metered API usage"/);
+    expect(page).toMatch(/role="switch" aria-checked=\{metered === true\} disabled=\{metered === null\} aria-label=\{commercial \? 'Use your own API keys' : 'Allow metered API usage'\}/);
     expect(page).toContain('Requests through your own API keys are billed per use by the AI company. Subscriptions are not affected.');
     expect(page).toContain("'Metered API · Off'");
     expect(page).not.toContain('<input type="checkbox" checked={metered === true}');

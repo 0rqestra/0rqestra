@@ -4,11 +4,13 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { parseBlocks, parseInline, safeLink, shareBlocks, withoutOpenMath } from './markdown.mjs';
 import { highlight } from './highlight.mjs';
+import { copyText } from './clipboard.mjs';
 import { GalleryImage } from './ImageGallery.jsx';
 import { mathFallback, renderMath } from './math.mjs';
 import { isVisualLang, minusSign } from './visuals.mjs';
 import { watchFresh } from './fresh-text.mjs';
 import { decorationMoves } from './work-pulse.mjs';
+import { blockDir, inlineDir } from './text-dir.mjs';
 import { VisualBlock } from './Visual.jsx';
 
 // An equation as readable text, for when KaTeX cannot draw it: \cdot → ·, x_{a} → x with a lowered a.
@@ -91,13 +93,12 @@ function CodeBlock({ lang, text, closed }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
     const done = () => { setCopied(true); setTimeout(() => setCopied(false), 1500); };
-    const api = window.orqestra?.chat?.copy;
-    if (api) api(text).then(done).catch(() => {});
-    else navigator.clipboard?.writeText(text).then(done).catch(() => {});
+    void copyText(text).then((ok) => { if (ok) done(); });
   };
   return <div className="md-code">
     <div className="md-code-head"><span>{lang || 'code'}</span>{closed !== false && <button type="button" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>}</div>
-    <pre><code><Code text={text} lang={lang}/></code></pre>
+    {/* Focusable, so that a line wider than the chat can be scrolled with the arrow keys (it scrolls sideways). */}
+    <pre tabIndex={0}><code><Code text={text} lang={lang}/></code></pre>
   </div>;
 }
 
@@ -135,12 +136,13 @@ function Task({ done, item, isNew, live }) {
 const cellAlign = (b, k) => (b.align?.[k] ? { textAlign: b.align[k] } : undefined);
 
 // A list. While its reply is still being written (live), the items that come after the list first appeared fade in
-// (md-new), one by one as they are written.
+// (md-new), one by one as they are written. It reads the way its first item does (text-dir.mjs): an Arabic or Hebrew
+// list has its bullets on the right.
 function List({ b, isNew, live }) {
   const Tag = b.ordered ? 'ol' : 'ul';
   const atMount = useRef(b.items.length);
   const cls = [b.checks && 'md-tasks', isNew && 'md-new'].filter(Boolean).join(' ') || undefined;
-  return <Tag className={cls} start={b.ordered && b.start !== 1 ? b.start : undefined}>{b.items.map((item, j) => {
+  return <Tag className={cls} dir={blockDir(b)} start={b.ordered && b.start !== 1 ? b.start : undefined}>{b.items.map((item, j) => {
     const fresh = live && j >= atMount.current;
     return b.checks?.[j] == null ? <li key={j} className={fresh ? 'md-new' : undefined}><Blocks blocks={item} live={live} /></li> : <Task key={j} done={b.checks[j]} item={item} isNew={fresh} live={live} />;
   })}</Tag>;
@@ -156,19 +158,20 @@ function Blocks({ blocks, fresh = Infinity, live = false }) {
 const signed = (parts) => parts.map((p) => (p.t === 'text' ? { ...p, v: minusSign(p.v) } : p));
 
 // One block. A block that did not change keeps its object (shareBlocks), so it is not drawn again while the reply grows.
+// Text blocks read the way their first letter does (text-dir.mjs), so Arabic and Hebrew read from the right.
 const Block = React.memo(function Block({ b, isNew, live }) {
   const cls = (base) => (isNew ? (base ? `${base} md-new` : 'md-new') : base);
   switch (b.type) {
-    case 'heading': { const Tag = `h${Math.min(b.level + 1, 6)}`; return <Tag className={cls(`md-h md-h${b.level}`)}><Inline parts={b.inline} /></Tag>; }
-    case 'paragraph': return <p className={cls()}><Inline parts={b.inline} /></p>;
+    case 'heading': { const Tag = `h${Math.min(b.level + 1, 6)}`; return <Tag className={cls(`md-h md-h${b.level}`)} dir={inlineDir(b.inline)}><Inline parts={b.inline} /></Tag>; }
+    case 'paragraph': return <p className={cls()} dir={inlineDir(b.inline)}><Inline parts={b.inline} /></p>;
     case 'code': return isVisualLang(b.lang) ? <VisualBlock lang={b.lang} text={b.text} closed={b.closed} live={live}/> : <CodeBlock {...b} />;
     case 'math': return <MathView src={b.text} display block open={Boolean(b.open)} />;
     case 'rule': return <hr className={cls()} />;
     case 'figure': return <Picture alt={b.alt} src={b.src} figure />;
-    case 'quote': return <blockquote className={cls()}><Blocks blocks={b.blocks} live={live} /></blockquote>;
+    case 'quote': return <blockquote className={cls()} dir={blockDir(b)}><Blocks blocks={b.blocks} live={live} /></blockquote>;
     case 'callout': return <Callout b={b} isNew={isNew} live={live} />;
     case 'list': return <List b={b} isNew={isNew} live={live} />;
-    case 'table': return <div className={cls('md-table-wrap')}><table>
+    case 'table': return <div className={cls('md-table-wrap')}><table dir={blockDir(b)}>
       <thead><tr>{b.head.map((c, j) => <th key={j} style={cellAlign(b, j)} className={b.numeric?.[j] ? 'md-num' : undefined}><Inline parts={c} /></th>)}</tr></thead>
       <tbody>{b.rows.map((r, j) => <tr key={j}>{r.map((c, k) => <td key={k} style={cellAlign(b, k)} className={b.numeric?.[k] ? 'md-num' : undefined}><Inline parts={b.numeric?.[k] ? signed(c) : c} /></td>)}</tr>)}</tbody>
     </table></div>;

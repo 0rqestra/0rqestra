@@ -1,25 +1,40 @@
 // The label under a reply or run (the model and level with its company's logo, or "Orqestra AI · 3 models · 4
 // agents") and the details it opens: which models assessed the task, wrote the answer and reviewed it, with their
 // level, tokens, cost and time, and any switch on the way. Built by reply-facts.mjs from real calls only.
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AILogo } from './AddAI.jsx';
 import { useNow } from './Activity.jsx';
 import { elapsed } from './live-chat.mjs';
-import { liveActivity } from './reply-facts.mjs';
+import { liveActivity, replyEndedText } from './reply-facts.mjs';
+
+// Text for screen readers only: in the page, but not drawn.
+const SPOKEN = { position: 'absolute', width: 1, height: 1, margin: -1, padding: 0, border: 0, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' };
 
 // While a reply is written: the model's logo and name, what it does now and the time so far, on one quiet line.
-export function LiveStatus({ status, since }) {
-  const now = useNow(true);
-  if (!status) return null;
+// A screen reader hears what it does when that changes ("Thinking", "Writing", "Still thinking"), not the clock every
+// second. When the reply ends it hears "Reply ready" (or "Reply stopped") from a region that is there from the start
+// of the reply, so the words are not lost; a reply that was already over when the chat opened says nothing.
+export function LiveStatus({ status, since, state = 'streaming' }) {
+  const streaming = state === 'streaming';
+  const now = useNow(streaming);
+  const [ended, setEnded] = useState('');
+  const was = useRef(state);
+  useEffect(() => {
+    if (was.current === 'streaming' && !streaming) setEnded(replyEndedText(state));
+    was.current = state;
+  }, [state, streaming]);
+  // The same element in the same place before and after the reply ends (null holds the place of the line).
+  const said = <span className="live-status-said" role="status" style={SPOKEN}>{ended}</span>;
+  if (!streaming || !status) return <>{null}{said}</>;
   // As on orqestra.se: what it does now in shimmering text and three pulsing dots ("Thinking", after a while "Still
   // thinking"), then who does it and the time so far.
   const activity = liveActivity(status.activity, since ? now - since : 0);
-  return <span className="live-status" role="status" aria-live="polite">
-    <span className="live-status-activity">{activity}</span>
+  return <><span className="live-status">
+    <span className="live-status-activity" role="status">{activity}</span>
     <span className="live-dots" aria-hidden="true"><i/><i/><i/></span>
     {status.name && <><span className="live-status-sep">·</span>{status.orqestra ? <span className="who-multi live-status-mark" aria-hidden="true"/> : status.vendor ? <AILogo id={status.vendor} size={12} className="live-status-logo"/> : null}<span className="live-status-name">{status.name}</span></>}
     {since ? <><span className="live-status-sep">·</span><span className="live-status-time">{elapsed(Math.max(0, now - since))}</span></> : null}
-  </span>;
+  </span>{said}</>;
 }
 
 export function WhoLabel({ label }) {

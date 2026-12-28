@@ -3,11 +3,14 @@
 // Plan facts checked 2026-12-03 (vendor pages and guides); they change, so the text says where to check.
 // The links are fixed constants: nothing from a tool or the window ever becomes a link here.
 
+// `short` is the plan in a few words (it fits the row in "My subscriptions" in a 900 px window), shown there before the
+// tool is ready.
 export const AI_PLANS = {
   claude: {
     account: 'A Claude account',
     signUp: 'https://claude.ai/login',
     plan: 'Claude Code needs Claude Pro, Max, Team or Enterprise. The free Claude plan does not include it.',
+    short: 'With Claude Pro or Max',
     free: false,
     planLink: 'https://claude.ai/upgrade',
   },
@@ -15,6 +18,7 @@ export const AI_PLANS = {
     account: 'A ChatGPT account',
     signUp: 'https://chatgpt.com/',
     plan: 'Codex comes with ChatGPT Plus, Pro, Business, Edu and Enterprise. What a free ChatGPT account may use changes: check it on chatgpt.com.',
+    short: 'With ChatGPT Plus',
     free: null,
     planLink: 'https://chatgpt.com/pricing',
   },
@@ -22,6 +26,7 @@ export const AI_PLANS = {
     account: 'A Google account',
     signUp: 'https://accounts.google.com/signup',
     plan: 'Antigravity works with a personal Google account, with usage limits.',
+    short: 'Free with Google',
     free: true,
     planLink: 'https://antigravity.google/',
   },
@@ -29,6 +34,7 @@ export const AI_PLANS = {
     account: 'A GitHub account with Copilot turned on',
     signUp: 'https://github.com/signup',
     plan: 'Copilot Free works: turn it on in your GitHub settings. It has a limited number of requests a month; Copilot Pro gives more.',
+    short: 'Free with GitHub',
     free: true,
     planLink: 'https://github.com/settings/copilot',
   },
@@ -36,6 +42,7 @@ export const AI_PLANS = {
     account: 'A Kimi account',
     signUp: 'https://www.kimi.com/',
     plan: 'Kimi Code needs a paid Kimi membership that includes Kimi Code. The free Kimi plan does not include it, so the test fails with a free account.',
+    short: 'With a paid Kimi plan',
     free: false,
     planLink: 'https://www.kimi.com/',
   },

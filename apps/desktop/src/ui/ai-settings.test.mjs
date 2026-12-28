@@ -1,23 +1,42 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { AI_SETTINGS_KEY, cleanAISettings, creditsOffer, dollars, forTeam, orqestraAIView, planOffers, readAISettings, saveAISettings, toggleAI, usageSummary, withRefillDay } from './ai-settings.mjs';
+import { AI_SETTINGS_KEY, MAX_INSTRUCTIONS, cleanAISettings, creditsOffer, dollars, forTeam, orqestraAIView, planOffers, readAISettings, saveAISettings, toggleAI, usageSummary, withRefillDay } from './ai-settings.mjs';
 import { modelLabel } from './reply-facts.mjs';
+import { MAX_INSTRUCTIONS as MAIN_MAX_INSTRUCTIONS } from '../main/chat-service.ts';
 
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) }; };
 
 describe('AI settings', () => {
   it('defaults to every AI on and Balanced, and keeps only known values', () => {
-    expect(readAISettings(memory())).toEqual({ off: [], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false });
-    expect(cleanAISettings({ off: ['kimi', 'kimi', 'evil', 3], mode: 'turbo' })).toEqual({ off: ['kimi'], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false });
+    expect(readAISettings(memory())).toEqual({ off: [], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '' });
+    expect(cleanAISettings({ off: ['kimi', 'kimi', 'evil', 3], mode: 'turbo' })).toEqual({ off: ['kimi'], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '' });
   });
   it('saves and reads back, and survives storage that throws', () => {
     const s = memory();
     expect(saveAISettings(s, { off: ['copilot'], mode: 'economy', teamSize: 'auto', noRetention: false })).toBe(true);
-    expect(JSON.parse(s.getItem(AI_SETTINGS_KEY))).toEqual({ off: ['copilot'], offModels: [], mode: 'economy', teamSize: 'auto', noRetention: false, quickFix: false });
-    expect(readAISettings(s)).toEqual({ off: ['copilot'], offModels: [], mode: 'economy', teamSize: 'auto', noRetention: false, quickFix: false });
+    expect(JSON.parse(s.getItem(AI_SETTINGS_KEY))).toEqual({ off: ['copilot'], offModels: [], mode: 'economy', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '' });
+    expect(readAISettings(s)).toEqual({ off: ['copilot'], offModels: [], mode: 'economy', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '' });
     const broken = { getItem: () => { throw new Error('no'); }, setItem: () => { throw new Error('no'); } };
-    expect(readAISettings(broken)).toEqual({ off: [], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false });
+    expect(readAISettings(broken)).toEqual({ off: [], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '' });
     expect(saveAISettings(broken, {})).toBe(false);
+  });
+  it('keeps the instructions for every chat as written, up to the limit, and nothing that is not text', () => {
+    expect(cleanAISettings({ instructions: 'Answer in Swedish.\nKeep it short.' }).instructions).toBe('Answer in Swedish.\nKeep it short.');
+    expect(cleanAISettings({ instructions: 'x'.repeat(MAX_INSTRUCTIONS + 50) }).instructions).toHaveLength(MAX_INSTRUCTIONS);
+    for (const v of [5, null, undefined, ['a'], { a: 1 }]) expect(cleanAISettings({ instructions: v }).instructions).toBe('');
+    const s = memory();
+    saveAISettings(s, { instructions: 'I build games in JavaScript.' });
+    expect(readAISettings(s).instructions).toBe('I build games in JavaScript.');
+  });
+  it('sends the instructions with each chat message, and lets the person edit them under Settings → General', () => {
+    expect(MAX_INSTRUCTIONS).toBe(MAIN_MAX_INSTRUCTIONS);
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    expect(app).toContain('notifyOnCompletion:true,...(aiSettings.instructions?.trim()?{instructions:aiSettings.instructions}:{}),');
+    const shell = readFileSync(new URL('./Shell.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    const general = shell.slice(shell.indexOf("{tab === 'general' && <>"), shell.indexOf("{tab === 'account'"));
+    expect(general).toContain('<strong>Instructions for every chat</strong>');
+    expect(general).toContain("maxLength={MAX_INSTRUCTIONS} value={aiSettings.instructions || ''}");
+    expect(general).toContain('onAISettings?.({ ...aiSettings, instructions: e.target.value })');
   });
   it('keeps quick fixes off unless they were switched on', () => {
     expect(cleanAISettings({ quickFix: true }).quickFix).toBe(true);
@@ -66,6 +85,16 @@ describe('usageSummary', () => {
   });
   it('is empty without anything this month', () => {
     expect(usageSummary([], dec)).toMatchObject({ calls: 0, tools: [], projects: [] });
+  });
+  it('shows each chat and project on a row of its own, and your own connection by its name', () => {
+    // Joined with " · ", "Chats: 4 · Branch · Plan: 2" could not be read: a branch's name has a " · " of its own.
+    const page = readFileSync(new URL('./AddAI.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    expect(page).toContain('<h3>By chat and project</h3>');
+    expect(page).toContain('<li key={p.id}><span title={p.name}>{p.name}</span><em>{number(p.calls)}</em></li>');
+    expect(page).not.toContain(".join(' · ')}</p>}");
+    expect(page).toContain("connections.find((c) => c.id === tool)?.name || (tool.startsWith('conn_') ? 'Own AI connection' : tool)");
+    expect(page.match(/<span className="billing-bar-name">[^\n]*\{toolName\(t\.tool\)\}<\/span>/g)).toHaveLength(2);
+    expect(page.match(/<UsageCard projects=\{projects\} now=\{now\} connections=\{connections\}/g)).toHaveLength(2);
   });
 });
 
@@ -159,8 +188,8 @@ describe('plans and subscription (Stripe test mode)', () => {
   it('offers Upgrade without a subscription, and the portal with one', () => {
     const free = planOffers({ plan: 'free', plans, subscription: null });
     expect(free.map((p) => [p.id, p.action, p.label, p.price, p.primary])).toEqual([['free', null, 'Current plan', '$0', false], ['pro', 'checkout', 'Upgrade to Pro', '$20', true], ['max', null, 'Not available yet', '$100', false]]);
-    expect(free[1]).toMatchObject({ credits: '$20 in AI credits every month', per: 'per month', saving: null });
-    expect(planOffers({ plan: 'free', plans: [{ ...plans[1], monthlyMicros: 1_500_000 }] })[0].credits).toBe('$1.50 in AI credits every month');
+    expect(free[1]).toMatchObject({ credits: '$20 AI credits a month', per: 'per month', saving: null });
+    expect(planOffers({ plan: 'free', plans: [{ ...plans[1], monthlyMicros: 1_500_000 }] })[0].credits).toBe('$1.50 AI credits a month');
     // A year: its price, and what it saves against twelve months. Without a yearly price there is nothing to save.
     const yearly = planOffers({ plan: 'free', plans }, 'year');
     expect(yearly[1]).toMatchObject({ price: '$200', per: 'per year', saving: 'Save $40 a year' });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHAT_WINDOW, chatList, chatTitle, earlierStart, ensureGeneral, firstShownMessage, GENERAL_ID, isGeneral, messagesEnter, removeChat, startChat, switchChat, withChats } from './chats.mjs';
+import { byActivity, CHAT_WINDOW, chatList, chatTitle, earlierStart, ensureGeneral, firstShownMessage, GENERAL_ID, isGeneral, messagesEnter, removeChat, startChat, switchChat, unsentChat, withActivity, withChats } from './chats.mjs';
 
 const user = (text) => ({ id: text, kind: 'user', text });
 const base = { id: 'p1', name: 'P', graph: { nodes: [], edges: [] }, messages: [user('Bygg en träningslogg'), { id: 'a', kind: 'assistant', text: 'Ok' }] };
@@ -121,7 +121,7 @@ describe('Leaving an empty chat', () => {
   it('names the chat when a reply is complete, not only when the app changes the project itself',()=>{
     const app=readFileSync(new URL('./App.jsx',import.meta.url),'utf8');
     expect(app).toContain("return done?withAutoChatName(next):next;}));}");
-    expect(app).toContain('function patchProject(patch) {setProjects(ps=>ps.map(p=>p.id===project.id?withAutoChatName({...p,...patch}):p));}');
+    expect(app).toContain('function patchProject(patch) {setProjects(ps=>ps.map(p=>p.id===project.id?withAutoChatName(withActivity(p,{...p,...patch})):p));}');
   });
   it('cuts a long title after a whole word',()=>{
     expect(clipTitle('Build a website for my padel club with booking and opening hours')).toBe('Build a website for my padel club with booking…');
@@ -180,7 +180,7 @@ describe('new messages easing in', () => {
   });
 });
 
-import { windowTitle } from './chats.mjs';
+import { windowTitle, openChatName } from './chats.mjs';
 import { readFileSync } from 'node:fs';
 
 describe('the window title', () => {
@@ -192,10 +192,102 @@ describe('the window title', () => {
     expect(windowTitle('Orqestra', 140)).toBe('(99+) Orqestra');
   });
 
+  it('names the open chat before the app, and only the app while the chat is new', () => {
+    expect(windowTitle('Orqestra', 0, 'A website for a padel club')).toBe('A website for a padel club – Orqestra');
+    expect(windowTitle('Orqestra', 3, 'Pong')).toBe('(3) Pong – Orqestra');
+    expect(windowTitle('Orqestra Dev', 0, 'New chat')).toBe('Orqestra Dev');
+    expect(windowTitle('Orqestra', 0, '  ')).toBe('Orqestra');
+  });
+
+  it('takes the name of the conversation open in Chats, or of the project', () => {
+    const general = { id: 'general', kind: 'general', name: 'Chats', chatId: 'c2', chats: [{ id: 'c1', title: 'Old question' }, { id: 'c2', title: 'New chat' }], messages: [{ id: 'm1', kind: 'user', text: 'How do I center a div?' }] };
+    expect(openChatName(general)).toBe('How do I center a div?');
+    expect(openChatName({ ...general, messages: [] })).toBe('');
+    expect(openChatName({ ...general, chats: [{ id: 'c1', title: 'Old question' }, { id: 'c2', title: 'Centering', named: true }] })).toBe('Centering');
+    expect(openChatName({ id: 'p1', name: 'Pong for two', messages: [] })).toBe('Pong for two');
+    expect(openChatName(undefined)).toBe('');
+  });
+
   it('follows the unread answers in the app', () => {
     const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
     expect(app).toContain('const unreadChats=Object.keys(unread).length;');
-    expect(app).toContain('useEffect(()=>{document.title=windowTitle(flavor.name,unreadChats);},[flavor.name,unreadChats]);');
+    expect(app).toContain('const titleChat=openChatName(project);');
+    expect(app).toContain('useEffect(()=>{document.title=windowTitle(flavor.name,unreadChats,titleChat);},[flavor.name,unreadChats,titleChat]);');
     expect(app).not.toContain('document.title=flavor.name;');
+  });
+});
+
+import { swapDraft } from './chats.mjs';
+
+describe('a half-written message stays with its chat, as in ChatGPT and Claude', () => {
+  it('puts the text away under the chat it was written in and gives the other chat its own', () => {
+    const drafts = new Map();
+    expect(swapDraft(drafts, 'bananas', 'half a message for Bananas', 'apples')).toBe('');
+    expect(swapDraft(drafts, 'apples', 'and one for Apples', 'bananas')).toBe('half a message for Bananas');
+    expect(swapDraft(drafts, 'bananas', 'half a message for Bananas, longer', 'apples')).toBe('and one for Apples');
+    expect(swapDraft(drafts, 'apples', '', 'bananas')).toBe('half a message for Bananas, longer');
+    // A blank box leaves nothing behind.
+    expect(drafts.has('apples')).toBe(false);
+    expect(swapDraft(drafts, 'bananas', '   ', 'new')).toBe('');
+    expect(drafts.size).toBe(0);
+  });
+  it('is wired into the message box, and New chat no longer wipes the draft of the chat you came from', async () => {
+    const fs = await import('node:fs');
+    const app = fs.readFileSync(new URL('./App.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    expect(app).toContain('setInput(swapDraft(drafts.current,before,inputText.current,draftKey));},[draftKey,setInput]);');
+    // The draft key is the chat's queue key, so each chat under General has its own.
+    expect(app).toContain('const draftKey=queueKey(project);');
+    expect(app).toContain("switchProject(p.id);setView('chat');setDialog(null);setTimeout(");
+  });
+});
+
+describe('Recent: the chat you used last first, as in Claude and ChatGPT', () => {
+  const chat = (id, more = {}) => ({ id, name: id, standaloneChat: true, messages: [], ...more });
+
+  it('notes when you send a message in a chat, and not when a reply or a card arrives', () => {
+    const before = chat('c', { messages: [user('Hi')] });
+    expect(withActivity(before, { ...before, messages: [...before.messages, user('Again')] }, 5000).lastActive).toBe(5000);
+    const replied = { ...before, messages: [...before.messages, { id: 'r', kind: 'assistant', text: 'Hello' }] };
+    expect(withActivity(before, replied, 5000)).toBe(replied);
+    // A rename or a setting changes nothing either.
+    const renamed = { ...before, name: 'Other' };
+    expect(withActivity(before, renamed, 5000)).toBe(renamed);
+    // An edited message is sent again with a new id, so it counts.
+    expect(withActivity(before, { ...before, messages: [user('Hi, edited')] }, 6000).lastActive).toBe(6000);
+  });
+
+  it('lists the most recently used first, and chats not used since then newest first, after them', () => {
+    const list = [chat('old'), chat('used-early', { lastActive: 100 }), chat('newer'), chat('used-late', { lastActive: 200 })];
+    expect(byActivity(list).map((c) => c.id)).toEqual(['used-late', 'used-early', 'newer', 'old']);
+    // Before any chat has been used, the order is the one Recent had: the newest first.
+    expect(byActivity([chat('a'), chat('b'), chat('c')]).map((c) => c.id)).toEqual(['c', 'b', 'a']);
+    expect(byActivity([chat('x', { lastActive: 'soon' }), chat('y')]).map((c) => c.id)).toEqual(['y', 'x']);
+  });
+
+  it('is what the sidebar lists under Recent, without a New chat nothing was sent in', () => {
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain('const recentProjects=byActivity(localProjects.filter(p=>!p.pinned&&p.standaloneChat&&(!unsentChat(p)||filesIn(p.id))));');
+  });
+
+  // Seen in the app 2026-12-28: New chat, then back to another chat without writing, left an empty "New chat" in Recent
+  // (one more each time). ChatGPT and Claude list a chat once something was sent in it.
+  it('knows a New chat nothing was sent in, and New chat opens that one again', () => {
+    const blank = { id: 'b', standaloneChat: true, autoTitle: true, messages: [] };
+    expect(unsentChat(blank)).toBe(true);
+    expect(unsentChat({ ...blank, messages: undefined })).toBe(true);
+    expect(unsentChat({ ...blank, messages: [{ id: 'm', kind: 'user', text: 'Hi' }] })).toBe(false);
+    // Pinned or named on purpose: kept in the list.
+    expect(unsentChat({ ...blank, pinned: true })).toBe(false);
+    expect(unsentChat({ ...blank, autoTitle: false })).toBe(false);
+    // Projects and Chats are not chats from New chat.
+    expect(unsentChat({ id: 'p', messages: [] })).toBe(false);
+    expect(unsentChat({ id: GENERAL_ID, kind: 'general', messages: [] })).toBe(false);
+    expect(unsentChat(null)).toBe(false);
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain("const unsent=!pinned&&projects.find(p=>p.id!==project.id&&unsentChat(p)&&!filesIn(p.id)&&!anyReplying(p.id));");
+    // Files and replies are kept per chat, so a project is looked up through every chat it has.
+    expect(app).toContain("const filesIn=pid=>Object.keys(pendingFiles).some(k=>k.startsWith(`${pid}:`)&&pendingFiles[k]?.length);");
+    expect(app).toContain("const anyReplying=pid=>Object.keys(replying).some(k=>k.startsWith(`${pid}:`)&&replying[k]);");
+    expect(app).toContain("if(unsent){switchProject(unsent.id);setView('chat');setDialog(null);setInput('');");
   });
 });

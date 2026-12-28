@@ -3,20 +3,23 @@ import { isCustomerApp } from './flavor-ui.mjs';
 // The parts of the real chat that are shown: the choice of tool, model and effort under the
 // message box, and a reply from a real model while it is written and after.
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { sendsOnEnter } from './shortcuts.mjs';
+import { nextMenuRow, sendsOnEnter } from './shortcuts.mjs';
 import { GalleryImage } from './ImageGallery.jsx';
 import { Markdown, MarkdownImages } from './Markdown.jsx';
 import { OpenAs, looksLikeDocument } from './OpenAs.jsx';
 import { stripNotes } from './markdown.mjs';
+import { copyText } from './clipboard.mjs';
 import { changesLabel, liveLabel, liveTeam, stepImages, stepsLabel } from './work-steps.mjs';
 import { failureView } from './live-chat.mjs';
+import { CUT_OFF } from './live-chat.mjs';
 import { replyView } from './reply-view.mjs';
 import { effortLabel, liveStatus, modelLabel, vendorOf } from './reply-facts.mjs';
 import { LiveStatus, ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 import { AILogo } from './AddAI.jsx';
 import { pickerGroups } from './live-chat.mjs';
 import { isModelOff, pickerAgents } from './chat-agents.mjs';
-import { answersFor, readyProviders } from './live-chat.mjs';
+import { answersFor, autoCanAnswer, readyProviders } from './live-chat.mjs';
+import { whyNoAnswer } from './live-chat.mjs';
 import { creditsOffer, withRefillDay } from './ai-settings.mjs';
 
 // Who answers, as a menu like the model menus of Claude and ChatGPT: Auto or one tool, then the level
@@ -51,25 +54,26 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
   useEffect(() => {
     if (!open) return undefined;
     const away = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
-    const key = (e) => { if (e.key === 'Escape') { if (view) setView(null); else setOpen(false); } };
+    const key = (e) => { if (e.key === 'Escape') { if (view) setView(null); else { if (menu.current?.contains(document.activeElement)) box.current?.querySelector('.picker-button')?.focus(); setOpen(false); } } };
     window.addEventListener('mousedown', away);
     window.addEventListener('keydown', key);
     return () => { window.removeEventListener('mousedown', away); window.removeEventListener('keydown', key); };
   }, [open, view]);
   // Keyboard: focus goes into the menu when it opens (and when a submenu opens); arrow keys move through its rows.
-  useEffect(() => { if (open) menu.current?.querySelector('button')?.focus(); }, [open, view]);
+  useEffect(() => { if (open) menu.current?.querySelector('button:not([disabled])')?.focus(); }, [open, view]);
   const arrows = (e) => {
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
-    const rows = [...(menu.current?.querySelectorAll('button:not([disabled])') || [])];
-    if (!rows.length) return;
-    e.preventDefault();
-    const at = rows.indexOf(document.activeElement);
-    const next = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : e.key === 'ArrowDown' ? (at + 1) % rows.length : (at - 1 + rows.length) % rows.length;
-    rows[next].focus();
+    const row = nextMenuRow([...(menu.current?.querySelectorAll('button:not([disabled])') || [])], document.activeElement, e.key);
+    if (row) { e.preventDefault(); row.focus(); }
   };
   const choose = (next, close = true) => { onChange(next); if (close) { setOpen(false); setView(null); } };
   const unavailable = (statuses || []).filter(t => t.exhausted || t.meteredDisabled);
-  if (!unavailable.length && ready.length === 0) return <span className="chat-target"><button type="button" className="chat-connect" onClick={onAccounts}>{customer ? 'Plan and usage' : 'Connect an AI'}</button></span>;
+  const autoOk = autoCanAnswer(statuses);
+  if (!unavailable.length && ready.length === 0) {
+    // An AI that is installed but signed out says so here too, and opens that AI's sign-in, like the empty chat's card.
+    const why = customer ? null : whyNoAnswer(statuses);
+    const signIn = why?.reason === 'signIn' ? why.tool : null;
+    return <span className="chat-target"><button type="button" className="chat-connect" onClick={() => onAccounts?.(signIn?.provider)}>{customer ? 'Plan and usage' : signIn ? `Sign in to ${signIn.name || 'your AI'}` : 'Connect an AI'}</button></span>;
+  }
   const auto = target.provider === 'auto' && !onAgent;
   // The button says what answers: "Auto", "Claude · Auto" or the model's own name ("Claude Sonnet 5.5"), or a saved agent.
   // Orqestra AI on Auto without a company is plain Auto: the person never has to think about "Orqestra AI".
@@ -81,6 +85,11 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
   const Robot = () => (Icon ? <Icon name="robot" size={16} className="picker-logo"/> : <span className="picker-logo-blank"/>);
   const inGroup = view ? groups.find((g) => g.key === view) : null;
   const short = (g, m) => { const full = modelLabel(m.id) || m.label; return full.startsWith(`${g.name} `) ? full.slice(g.name.length + 1) : full; };
+  // The open row's one model, when it has only one (a local server often has one loaded): Auto is that model.
+  const realModels = inGroup ? inGroup.models.filter((m) => m.id !== 'auto' && m.id !== 'default') : [];
+  const onlyModel = realModels.length === 1 ? realModels[0] : null;
+  // A row that is a whole AI (not one company inside Orqestra AI): turning off its only model takes the AI out of the project.
+  const wholeAI = Boolean(inGroup) && inGroup.key === inGroup.provider;
   const AgentRow = ({ row }) => <button type="button" role="menuitemradio" className="picker-agent" aria-checked={target.agentKey === row.key} onClick={() => choose({ ...row.target, agentTool: row.target.agentTool })}>
     <Robot/>
     <span className="picker-text"><strong>{row.name}</strong><small>{row.line}</small>{row.warning && <small className="picker-warning">{row.warning}</small>}</span>
@@ -99,10 +108,11 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
         <span>{label}</span><span className="picker-chevron" aria-hidden="true">⌄</span>
       </button>
       {open && !inGroup && <div className="picker-menu" role="menu" aria-label="Who answers" ref={menu} onKeyDown={arrows}>
-        <button type="button" role="menuitemradio" aria-checked={plainAuto} onClick={() => choose({ provider: 'auto', model: 'auto', effort: null })}>
+        {/* With API keys only, Auto has nothing it may pick (live-chat.mjs: autoCanAnswer): the row says why. */}
+        <button type="button" role="menuitemradio" aria-checked={plainAuto} disabled={!autoOk} onClick={() => choose({ provider: 'auto', model: 'auto', effort: null })}>
           {/* Auto has its own mark, so its words line up with the AIs and agents under it. */}
           {Icon ? <Icon name="spark" size={16} className="picker-logo picker-auto"/> : <span className="picker-logo-blank"/>}
-          <span className="picker-text" title={TOOL_INFO.auto}><strong>Auto</strong><small>Picks the best AI for each message</small></span><Check on={plainAuto} />
+          <span className="picker-text" title={TOOL_INFO.auto}><strong>Auto</strong><small>{autoOk ? 'Picks the best AI for each message' : 'Needs an AI plan, not just an API key'}</small></span><Check on={plainAuto} />
         </button>
         {unavailable.map(t => <button key={t.provider} disabled type="button" role="menuitem"><span className="picker-text"><strong>{t.name}</strong><small>{routeLabel(t)}</small></span></button>)}
         {agents.auto.length > 0 && <>
@@ -128,12 +138,13 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
       {open && inGroup && <div className="picker-menu" role="menu" aria-label={inGroup.name} ref={menu} onKeyDown={arrows}>
         <button type="button" className="picker-back" onClick={() => setView(null)}><span aria-hidden="true">‹</span>{inGroup.name}</button>
         {!inGroup.noAuto && <button type="button" role="menuitemradio" aria-checked={!onAgent && chosenGroup?.key === inGroup.key && target.model === 'auto'} onClick={() => choose({ provider: inGroup.provider, model: 'auto', effort: null, ...(inGroup.family ? { family: inGroup.family } : {}) })}>
-          <span className="picker-text"><strong>Auto</strong><small>The best {inGroup.name} model for each message</small></span><Check on={!onAgent && chosenGroup?.key === inGroup.key && target.model === 'auto'} />
+          <span className="picker-text"><strong>Auto</strong><small>{onlyModel ? `Uses ${short(inGroup, onlyModel)}, its only model` : `The best ${inGroup.name} model for each message`}</small></span><Check on={!onAgent && chosenGroup?.key === inGroup.key && target.model === 'auto'} />
         </button>}
         {inGroup.models.map((m) => {
           const off = Boolean(m.exhausted) || isModelOff(modelsOff, inGroup.provider, m.id);
           const picked = !onAgent && target.provider === inGroup.provider && target.model === m.id;
-          const switchable = !m.exhausted && onToggleModel && m.id !== 'default' && m.id !== 'auto';
+          // An AI's only model has no switch while it is on: turning it off would only take that AI out of the project.
+          const switchable = !m.exhausted && onToggleModel && m.id !== 'default' && m.id !== 'auto' && !(wholeAI && m === onlyModel && !off);
           return <div key={m.id} className={`picker-model-row ${off ? 'is-off' : ''}`}>
             <button type="button" role="menuitemradio" aria-checked={picked} aria-disabled={off || undefined} title={off ? 'Turned off in this project. Turn it on to pick it.' : modelInfo(m) || undefined} onClick={() => { if (!off) choose({ provider: inGroup.provider, model: m.id, effort: null }, !m.efforts.length); }}>
               <span className="picker-text"><strong>{short(inGroup, m)}</strong>{off && <small>{m.exhausted ? routeLabel(current,m.id) : "Off in this project"}</small>}</span><Check on={picked} />
@@ -282,7 +293,7 @@ function QuotaCard({ notice, Icon, onRetry, onUsage, busy }) {
   </section>;
 }
 
-export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy, renderPlan, renderPlanRequest, onRetry, onShare, onContinueTeam, projectId, notify, who: whoGiven = 'Manager' }) {
+export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy, renderPlan, renderPlanRequest, onRetry, retryWith = null, onBranch = null, onShare, onContinueTeam, projectId, notify, versions = null, who: whoGiven = 'Manager' }) {
   // Parsed once per version of the message (reply-view.mjs): drawing the chat again for a new word of another reply
   // does not read this one again.
   const { direct, label, usage, remembered, quota, body, question, questions, plan, brief, segments, facts, hasFacts } = replyView(m);
@@ -302,7 +313,7 @@ export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy,
         })()}
       </div>
       {m.status === 'streaming' && <LiveTeam team={liveTeam(m.agents, segments)} />}
-      {m.status === 'streaming' && <LiveStatus status={liveStatus(m, (() => { const last = segments.at(-1); return last?.kind === 'steps' ? liveLabel(last.steps.at(-1)) : null; })())} since={m.startedAt} />}
+      <LiveStatus state={m.status} status={m.status === 'streaming' ? liveStatus(m, (() => { const last = segments.at(-1); return last?.kind === 'steps' ? liveLabel(last.steps.at(-1)) : null; })()) : null} since={m.startedAt} />
       {m.status === 'stopped' && <div className="live-note">Stopped.</div>}
       {quota && <QuotaCard notice={quota} Icon={Icon} onRetry={onRetry} onUsage={onUsage || onAccounts} busy={busy}/>}
       {m.status === 'failed' && !quota && (
@@ -315,7 +326,7 @@ export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy,
               {f.detail && <small>{f.detail}</small>}
             </div>
             <div className="reply-failure-actions">
-              {['not_installed', 'not_signed_in', 'not_subscription'].includes(m.reason) && <button type="button" className="button" onClick={onAccounts}>Open AI settings</button>}
+              {(f.accounts || ['not_installed', 'not_signed_in', 'not_subscription'].includes(m.reason)) && onAccounts && <button type="button" className="button" onClick={onAccounts}>Open AI settings</button>}
               {onRetry && <button type="button" className="button" disabled={busy} onClick={onRetry}>Try again</button>}
             </div>
           </div>); })()
@@ -325,13 +336,36 @@ export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy,
       {brief && renderPlanRequest && renderPlanRequest(brief, m)}
       {question && !m.answered && <QuestionCard questions={questions} disabled={busy} onAnswer={(choices) => onAnswer(m.id, answersFor(questions, choices), answeredSummary(questions, choices))}/>}
       {question && m.answered && <div className="question-answered-list">{(m.answered.items || [{ question: question.question, answer: m.answered.kind === 'skip' ? 'Skipped — the Manager decides' : m.answered.label }]).map((item, i) => <div key={i} className="question-answered"><span>{item.question}</span><strong>{item.answer}</strong></div>)}</div>}
+      {m.status === 'done' && m.cutOff && <div className="reply-cutoff" role="status"><Icon name="info" size={14}/><span>{CUT_OFF.text}</span>{onRetry && !m.answered && <button type="button" className="button" disabled={busy} onClick={() => onAnswer(m.id, CUT_OFF.ask, { kind: 'continue', label: 'Continue' })}>Continue</button>}</div>}
       {remembered.facts.length > 0 && <div className="memory-saved" title={remembered.facts.join('\n')}><Icon name="spark" size={13}/> Remembered</div>}
       {direct && m.status === 'done' && onContinueTeam && <button type="button" className="continue-team" onClick={onContinueTeam} title="The team writes the result from the files in the project folder, and every connected AI reviews it until all approve">Continue with the team</button>}
-      {m.status !== 'streaming' && <MessageActions text={body} usage={[who, label, usage].filter(Boolean).join(' · ')} label={facts?.label ? <WhoLabel label={facts.label}/> : (m.providerName || '')} onRetry={quota ? null : onRetry} onShare={onShare} Icon={Icon} notify={notify} document={projectId && m.status === 'done' && looksLikeDocument(body) ? { projectId, text: body } : null} details={hasFacts ? { open: showRoute, toggle: () => setShowRoute((v) => !v) } : null} />}
+      {m.status !== 'streaming' && <MessageActions text={body} usage={[who, label, usage].filter(Boolean).join(' · ')} label={facts?.label ? <WhoLabel label={facts.label}/> : (m.providerName || '')} onRetry={quota ? null : onRetry} retryWith={quota ? null : retryWith} onBranch={quota ? null : onBranch} onShare={onShare} versions={versions} Icon={Icon} notify={notify} document={projectId && m.status === 'done' && looksLikeDocument(body) ? { projectId, text: body } : null} details={hasFacts ? { open: showRoute, toggle: () => setShowRoute((v) => !v) } : null} />}
       {showRoute && hasFacts && <ReplyDetails facts={facts} />}
     </div>
     </MarkdownImages.Provider>
   );
+}
+
+// A message you sent, as in Claude and Gemini: a long one (pasted logs, a long brief) shows its first lines, faded, with
+// Show more under it, so it does not push the conversation off the screen. Whether it is long is measured, not guessed
+// from its length, so a short message never gets the button, at any width. Copy and Edit still use the whole text.
+export function UserText({ text }) {
+  const body = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  useLayoutEffect(() => {
+    const el = body.current;
+    if (!el || open) return undefined;
+    const check = () => setLong(el.scrollHeight > el.clientHeight + 2);
+    check();
+    const watch = typeof ResizeObserver === 'function' ? new ResizeObserver(check) : null;
+    watch?.observe(el);
+    return () => watch?.disconnect();
+  }, [text, open]);
+  return <>
+    <div ref={body} className={`message-body${open ? '' : ' is-clamped'}${long && !open ? ' is-long' : ''}`}>{text}</div>
+    {(long || open) && <button type="button" className="message-more" aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? 'Show less' : 'Show more'}</button>}
+  </>;
 }
 
 // Under a reply, like Claude and ChatGPT: copy the answer, try it again, and who answered with which model.
@@ -357,7 +391,7 @@ export function MessageRewrite({ text, onSend, onCancel }) {
   const changed = Boolean(next) && next !== String(text || '').trim();
   const send = () => { if (changed) onSend(next); };
   return <div className="message-rewrite">
-    <textarea ref={box} value={value} rows={1} aria-label="Edit your message" onChange={(e) => setValue(e.target.value)}
+    <textarea ref={box} dir="auto" value={value} rows={1} aria-label="Edit your message" onChange={(e) => setValue(e.target.value)}
       onKeyDown={(e) => {
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel(); }
         else if (sendsOnEnter(e)) { e.preventDefault(); send(); }
@@ -369,18 +403,68 @@ export function MessageRewrite({ text, onSend, onCancel }) {
   </div>;
 }
 
-export function MessageActions({ text, usage, label, onRetry, Icon, onEdit, editTitle = 'Edit: put this message back in the box', onShare, document: doc = null, notify, details = null }) {
+// "Try again with…" beside Retry, as in Claude: the same question to another AI (live-chat.mjs: retryChoices). That AI
+// answers this time only, "Who answers" stays as it was, and the new answer is kept beside the old one (‹ 1/2 ›), so
+// the two can be compared. Arrow keys move through the rows; Escape closes the menu and gives focus back to its button.
+function RetryWith({ choices, onPick, Icon }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef(null);
+  const menu = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    menu.current?.querySelector('button')?.focus();
+    const away = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
+    const key = (e) => { if (e.key === 'Escape') { setOpen(false); box.current?.querySelector('.retry-with-button')?.focus(); } };
+    window.addEventListener('mousedown', away);
+    window.addEventListener('keydown', key);
+    return () => { window.removeEventListener('mousedown', away); window.removeEventListener('keydown', key); };
+  }, [open]);
+  const arrows = (e) => {
+    const row = nextMenuRow([...(menu.current?.querySelectorAll('button') || [])], document.activeElement, e.key);
+    if (row) { e.preventDefault(); row.focus(); }
+  };
+  return <span className="retry-with" ref={box}>
+    <button type="button" className="action-button retry-with-button" title="Try again with another AI" aria-label="Try again with another AI" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}><Icon name="chevron" size={12} style={{ transform: 'rotate(90deg)' }} /></button>
+    {open && <div className="picker-menu retry-menu" role="menu" aria-label="Try again with" ref={menu} onKeyDown={arrows}>
+      <div className="picker-heading" role="presentation">Try again with</div>
+      {choices.map((c) => {
+        const logo = vendorOf(c.logoModel, c.logoProvider);
+        return <button key={c.key} type="button" role="menuitem" onClick={() => { setOpen(false); onPick(c.target); }}>
+          {logo ? <AILogo id={logo} size={16} className="picker-logo" /> : <span className="picker-logo-blank" />}
+          <span className="picker-text"><strong>{c.name}</strong></span>
+        </button>;
+      })}
+    </div>}
+  </span>;
+}
+
+// versions: { at, count, onShow(to), disabled } for a turn that Retry or Edit gave more than one version (chat-versions.mjs).
+// The line under a branch's copied conversation (chats.mjs, branchChat): the chat it came from, as ChatGPT shows it, with
+// a link back while that chat is still here.
+export function BranchNote({ m, onOpen = null }) {
+  const name = m.from?.name || 'another chat';
+  return <div className="branch-note" role="note">
+    <span className="branch-note-text">Branched from {onOpen ? <button type="button" className="branch-note-link" onClick={onOpen}>{name}</button> : <strong>{name}</strong>}</span>
+  </div>;
+}
+
+export function MessageActions({ text, usage, label, onRetry, retryWith = null, onBranch = null, Icon, onEdit, editTitle = 'Edit: put this message back in the box', onShare, document: doc = null, notify, details = null, versions = null }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
     const done = () => { setCopied(true); setTimeout(() => setCopied(false), 1500); };
-    const api = window.orqestra?.chat?.copy;
-    const clean = stripNotes(text).trim();
-    (api ? api(clean) : navigator.clipboard?.writeText(clean) || Promise.reject()).then(done).catch(() => {});
+    void copyText(stripNotes(text).trim()).then((ok) => { if (ok) done(); });
   };
   return <div className="message-actions">
+    {versions && <span className="message-versions" role="group" aria-label={`Version ${versions.at + 1} of ${versions.count}`}>
+      <button type="button" className="action-button" title="Previous version" aria-label="Previous version" disabled={versions.disabled || versions.at <= 0} onClick={() => versions.onShow(versions.at - 1)}><Icon name="chevron" size={14} style={{ transform: 'rotate(180deg)' }} /></button>
+      <span className="message-versions-count" aria-hidden="true">{versions.at + 1}/{versions.count}</span>
+      <button type="button" className="action-button" title="Next version" aria-label="Next version" disabled={versions.disabled || versions.at >= versions.count - 1} onClick={() => versions.onShow(versions.at + 1)}><Icon name="chevron" size={14} /></button>
+    </span>}
     {text && <button type="button" className="action-button" title={copied ? 'Copied' : 'Copy'} aria-label={copied ? 'Copied' : 'Copy'} onClick={copy}><Icon name={copied ? 'check' : 'copy'} size={15} /></button>}
     {onEdit && <button type="button" className="action-button" title={editTitle} aria-label="Edit" onClick={onEdit}><Icon name="edit" size={15} /></button>}
     {onRetry && <button type="button" className="action-button" title="Retry: ask again for a new answer" aria-label="Retry" onClick={onRetry}><Icon name="retry" size={15} /></button>}
+    {onRetry && retryWith?.choices?.length > 1 && <RetryWith choices={retryWith.choices} onPick={retryWith.onPick} Icon={Icon} />}
+    {onBranch && <button type="button" className="action-button" title="Branch in new chat: go on from this answer in a new chat, and keep this one as it is" aria-label="Branch in new chat" onClick={onBranch}><Icon name="branch" size={15} /></button>}
     {onShare && <button type="button" className="action-button" title="Share with the team: post this answer in the team chat as a Manager summary" aria-label="Share with team" onClick={onShare}><Icon name="link" size={15} /></button>}
     {doc && <OpenAs source={doc} notify={notify} compact />}
     {label && (details

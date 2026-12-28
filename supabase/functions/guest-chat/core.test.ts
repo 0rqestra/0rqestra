@@ -55,7 +55,7 @@ describe("guest chat", () => {
 
   it("answers with a free model only, capped, and settles what was used", async () => {
     const f = fake();
-    expect(await handleGuest(config, { action: "chat", guest: GUEST, messages: ask }, f.deps)).toEqual({ status: 200, body: { reply: "4", messages_left: 2 } });
+    expect(await handleGuest(config, { action: "chat", guest: GUEST, messages: ask }, f.deps)).toEqual({ status: 200, body: { reply: "4", messages_left: 2, model: "mistral" } });
     const sent = JSON.parse(f.calls[0].body);
     expect(f.calls[0].url).toBe(`https://api.cloudflare.com/client/v4/accounts/${"a".repeat(32)}/ai/v1/chat/completions`);
     expect(sent).toMatchObject({ model: GUEST_MODELS[0], max_tokens: MAX_ANSWER_TOKENS, stream: false });
@@ -68,7 +68,7 @@ describe("guest chat", () => {
 
   it("tries the next free model when one is busy, and gives the message back when all are", async () => {
     const next = fake({ models: [429, { choices: [{ message: { content: "<think>hm</think>Hello" } }] }] });
-    expect((await handleGuest(config, { action: "chat", guest: GUEST, messages: ask }, next.deps)).body).toEqual({ reply: "Hello", messages_left: 2 });
+    expect((await handleGuest(config, { action: "chat", guest: GUEST, messages: ask }, next.deps)).body).toEqual({ reply: "Hello", messages_left: 2, model: "glm" });
     expect(JSON.parse(next.calls[1].body).model).toBe(GUEST_MODELS[1]);
     const none = fake({ models: [429, 503, 429] });
     expect(await handleGuest(config, { action: "chat", guest: GUEST, messages: ask }, none.deps)).toEqual({ status: 503, body: { error: "guest_busy" } });

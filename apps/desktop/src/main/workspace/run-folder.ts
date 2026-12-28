@@ -15,6 +15,9 @@ export interface RunFolderRefresh {
   record: string; // what was last copied: path -> sha256
   // "pending": delivered and waiting for review. "applied": exactly what was applied to the shared copy.
   delivery?: (rel: string) => "pending" | "applied" | null;
+  // While a team works in the folder (runner.ts refreshFiles): the files it works on stay as they are, and nothing is
+  // removed, so a task never loses a file under it. What others removed goes at the next refresh before a start.
+  during?: { keep: (rel: string) => boolean };
 }
 
 const hashOf = (file: string): string | null => {
@@ -49,7 +52,9 @@ function readRecord(file: string): Record<string, string> {
   }
 }
 
-export function refreshRunFolder(o: RunFolderRefresh): void {
+// Returns the files it brought in (new or changed by others).
+export function refreshRunFolder(o: RunFolderRefresh): string[] {
+  const brought: string[] = [];
   const before = readRecord(o.record);
   const after: Record<string, string> = {};
   // A path the folder may not hold (too deep, odd characters, through a link) is left alone.
@@ -70,7 +75,7 @@ export function refreshRunFolder(o: RunFolderRefresh): void {
     const delivery = o.delivery?.(rel) ?? null;
     if (have !== wanted) {
       const untouched = have === null || have === before[rel] || delivery === "applied";
-      if (delivery === "pending" || !untouched) {
+      if (delivery === "pending" || !untouched || o.during?.keep(rel)) {
         if (before[rel]) after[rel] = before[rel];
         continue;
       }
@@ -78,14 +83,20 @@ export function refreshRunFolder(o: RunFolderRefresh): void {
       // Written whole or not at all, so a stopped copy is never mistaken for a change made in the folder.
       fs.copyFileSync(path.join(o.shared, rel), `${to}.orqestra-tmp`);
       fs.renameSync(`${to}.orqestra-tmp`, to);
+      brought.push(rel);
     }
     after[rel] = wanted;
   }
   const present = new Set(files);
   for (const rel of Object.keys(before)) {
+    if (o.during) {
+      if (!present.has(rel)) after[rel] = before[rel]!;
+      continue;
+    }
     const to = present.has(rel) ? null : target(rel);
     if (to && hashOf(to) === before[rel] && o.delivery?.(rel) !== "pending") fs.rmSync(to, { force: true });
   }
   fs.mkdirSync(path.dirname(o.record), { recursive: true });
   fs.writeFileSync(o.record, JSON.stringify(after));
+  return brought;
 }

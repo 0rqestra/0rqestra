@@ -129,7 +129,8 @@ describe('one tab of the web app in use at a time', () => {
     expect(app).toContain("useEffect(()=>{const api=window.orqestra?.sync;if(!api||tabElsewhere)return;");
     expect(app).toContain('role="alertdialog" aria-modal="true" aria-labelledby="tab-elsewhere-title"');
     expect(app).toContain('<h2 id="tab-elsewhere-title">Orqestra is open in another tab</h2>');
-    expect(app).toContain('autoFocus onClick={()=>window.location.reload()}>Use here</button>');
+    // Use here reloads on purpose: the page's "leave this page?" question (leave-guard.ts) is not asked.
+    expect(app).toContain('autoFocus onClick={reloadOnPurpose}>Use here</button>');
     expect(read('./look.css')).toContain('.tab-elsewhere-scrim{z-index:2147483600}');
     expect(read('../../scripts/build-ui.mjs')).toContain("modules.oneTab = compile('one-tab.mjs', plain);");
   });

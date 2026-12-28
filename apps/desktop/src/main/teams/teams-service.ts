@@ -17,7 +17,7 @@ import path from "node:path";
 import { readCheckout, type CheckoutFacts, type GitRunner } from "./git-checkout";
 import type { CheckoutLink, LinkStore, SessionStore } from "./local-store";
 import { remoteMatching, resolveIdentity, type RemoteChoice } from "./repo-identity";
-import { SupabaseApi, SupabaseError, type AuthSession, type FetchLike } from "./supabase-api";
+import { NOT_ON_SERVER, SupabaseApi, SupabaseError, missingOnServer, type AuthSession, type FetchLike } from "./supabase-api";
 import type { ConfigResult } from "./teams-config";
 import type { FriendsPresence, PresenceSnapshot, PresenceTarget } from "./presence";
 import type { MyStatus } from "./friend-status";
@@ -42,7 +42,9 @@ const LOCAL_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 // Lower case letters, digits and _, 3 to 24 characters, not starting with _ (the database checks the same).
 export const USERNAME = /^[a-z0-9][a-z0-9_]{2,23}$/;
-const SERVER_DOWN = "Can't reach the Orqestra server. Check your internet connection and try again. Local projects keep working without it.";
+// Said the same way in every app: the customer app needs an account, so whether local projects keep working is for the
+// screen to say (the account screen does, where there is a way on without an account).
+const SERVER_DOWN = "Can't reach the Orqestra server. Check your internet connection and try again.";
 const REFRESH_MARGIN_MS = 60_000;
 const SELECTION_TTL_MS = 30 * 60_000;
 
@@ -269,8 +271,8 @@ interface FriendRow { request_id: string; user_id: string; username: string; dis
 interface NoteRow { id: string; project_id: string; sender_id: string; recipient_id: string; body: string; created_at: string; read_at: string | null }
 interface CandidateRow { user_id: string; username: string; display_name: string | null; relation: string; request_id: string | null }
 const cleanDisplayName = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim().slice(0, 60) : null);
-// A database function this server does not have yet (its migration is not applied).
-export const AVATARS_MISSING = "Your friends cannot see your picture yet: the Teams server does not have profile pictures. The owner of the server applies its database update (supabase/migrations/20261201130000_profile_avatars.sql). Until then the picture stays on this computer.";
+// A database function this server does not have yet (its migration, here 20261201130000_profile_avatars.sql, is not applied).
+export const AVATARS_MISSING = "Your friends cannot see your picture yet: Orqestra's server does not have profile pictures. Until then the picture stays on this computer.";
 const missingFunction = (error: unknown) => error instanceof SupabaseError && (error.code === "PGRST202" || error.code === "42883");
 interface ProjectInviteRow { invite_id: string; project_id: string; team_id: string; project_name: string; repo_owner: string | null; repo_name: string | null; user_id: string; username: string; display_name: string | null; direction: string }
 interface TeamInviteRow { invite_id: string; team_id: string; team_name: string; user_id: string; username: string; direction: string }
@@ -352,7 +354,8 @@ const LINK_MESSAGES: Record<string, string> = {
   invalid_validity: "An invite link works for 1 to 168 hours.",
   invalid_uses: "An invite link can be used by 1 to 10 people.",
 };
-export const LINKS_MISSING = "The Teams server cannot make invite links yet. The owner of the server applies its database update (supabase/migrations/20261219120000_invite_links.sql).";
+// Migration 20261219120000_invite_links.sql. An invitation to a friend does not need it.
+export const LINKS_MISSING = "Orqestra's server cannot make invite links yet. You can still invite a friend who has an account.";
 
 // Invitations to friends have no code, so their errors are worded differently.
 const FRIEND_INVITE_MESSAGES: Record<string, string> = {
@@ -407,6 +410,8 @@ export function friendlyError(error: unknown): string {
     const known = MESSAGES[error.message] ?? MESSAGES[error.code];
     if (known) return known;
     if (error.code === "42501") return "You do not have permission to do that in this team.";
+    // Not "The server refused: Could not find the function public.x(...) in the schema cache".
+    if (missingOnServer(error)) return NOT_ON_SERVER;
     if (error.code === "network") return error.message;
     // The server failed (5xx), or the web app's server could not reach it (apps/web/server.mjs): nothing the person did,
     // and "Supabase answered 502." or "backend_unreachable" means nothing to them.
@@ -418,6 +423,8 @@ export function friendlyError(error: unknown): string {
 
 interface MessageRow { id: string; project_id: string; author_id: string; author_name: string | null; kind: string; body: string; created_at: string }
 export const CHAT_LIMIT = 100;
+// Migration 20261126212421_team_chat.sql.
+const CHAT_MISSING = "Orqestra's server does not have the team chat yet.";
 const messageView = (r: MessageRow): TeamMessageView => ({ id: r.id, authorId: r.author_id, authorName: r.author_name ?? "", kind: r.kind === "summary" ? "summary" : "message", body: r.body, createdAt: r.created_at });
 
 // PostgREST says a table or function is not there (the server has not got that migration yet).
@@ -425,7 +432,8 @@ interface ChecklistRow { id: string; project_id: string; title: string; notes: s
 const CHECKLIST_COLUMNS = "id,project_id,title,notes,status,assignee_id,blocked_reason,archived,run_id,created_by,updated_by,updated_at,version";
 const CHECKLIST_LIMIT = 600;
 const RUN_ID = /^[A-Za-z0-9_-]{1,100}$/;
-const CHECKLIST_MISSING = "The Teams server does not have the shared checklist yet. The owner of the server applies its database update (supabase/migrations/20261126212521_project_checklist.sql).";
+// Migration 20261126212521_project_checklist.sql.
+const CHECKLIST_MISSING = "Orqestra's server does not have the shared checklist yet.";
 const CHECKLIST_MESSAGES: Record<string, string> = {
   checklist_item_not_found: "That checklist item is no longer there.",
   invalid_assignee: "Only someone in this shared project can be assigned.",
@@ -450,7 +458,8 @@ interface MemberTreeRow { project_id: string; user_id: string; tree: unknown; ve
 interface MemberTreeSaveRow { outcome: string; version: number; tree: unknown; updated_at: string | null }
 interface LegacyTreeRow { project_id: string; tree: unknown; version: number; updated_at: string | null }
 const legacyOf = (rows: LegacyTreeRow[], id: string): MemberTree | null => { const r = rows.find((x) => x.project_id === id); return r ? { graph: treeGraph(r.tree), version: r.version, updatedAt: r.updated_at } : null; };
-const TREE_MISSING = "The Orqestra server does not store each member's tree yet. The owner of the server applies its database update (supabase/migrations/20261201202041_member_trees.sql).";
+// Migration 20261201202041_member_trees.sql.
+const TREE_MISSING = "Orqestra's server does not store each member's tree yet.";
 const TREE_MESSAGES: Record<string, string> = {
   not_project_member: "You are not a member of this shared project.",
   invalid_tree: "The tree could not be read.",
@@ -1054,7 +1063,7 @@ export class TeamsService {
       const missing = isMissingTable(error);
       for (const id of ids) {
         const old = this.chat[id] ?? { messages: [], at: null, problem: null, needsUpdate: false };
-        this.chat = { ...this.chat, [id]: { ...old, needsUpdate: missing, problem: missing ? "The Teams server does not have the team chat yet. The owner of the server applies its database update (supabase/migrations/20261126212421_team_chat.sql)." : friendlyError(error) } };
+        this.chat = { ...this.chat, [id]: { ...old, needsUpdate: missing, problem: missing ? CHAT_MISSING : friendlyError(error) } };
       }
     }
     this.changed();
@@ -1072,7 +1081,7 @@ export class TeamsService {
     } catch (error) {
       if (isMissingTable(error)) {
         await this.refreshChat(projectId);
-        throw new Error("The Teams server does not have the team chat yet. The owner of the server applies its database update first.", { cause: error });
+        throw new Error(CHAT_MISSING, { cause: error });
       }
       throw new Error(friendlyError(error), { cause: error });
     }
@@ -2557,7 +2566,7 @@ export class TeamsService {
     try {
       await this.call((api, token) => api.rpc(token, "set_project_workspace", { p_project_id: id, p_kind: kind, p_endpoint: checked, p_quota_bytes: quota, p_retention_days: retention }));
     } catch (error) {
-      if (error instanceof SupabaseError && (error.code === "PGRST202" || error.status === 404)) throw new Error("The Orqestra server does not have remote workspaces yet (its database update is missing).", { cause: error });
+      if (error instanceof SupabaseError && (error.code === "PGRST202" || error.status === 404)) throw new Error("Orqestra's server does not have remote workspaces yet.", { cause: error });
       throw new Error(WORKSPACE_MESSAGES[error instanceof SupabaseError ? error.message : ""] ?? friendlyError(error), { cause: error });
     }
     this.tickets.delete(id);

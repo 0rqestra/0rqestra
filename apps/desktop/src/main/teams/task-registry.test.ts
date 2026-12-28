@@ -78,6 +78,17 @@ describe("checking a plan before it is assigned", () => {
     expect(r.message).toBe("Assignment waits: src/auth/ is reserved by seastick for “Session refactor” (branch main), needed by “Login form”. These tasks start by themselves when the files are free; the rest of the plan starts now.");
   });
 
+  it("says it is your own earlier run when you hold the files yourself", async () => {
+    const { c } = client(() => ({
+      status: "registered",
+      blocking: [{ user_id: "me", name: "ann", task: "Build the game", branch: null, overlaps: [{ yours: "src/auth/login.ts", theirs: "src/auth/" }] }],
+      warnings: [],
+    }));
+    const r = (await check(c)) as Extract<PlanCheck, { kind: "blocked" }>;
+    expect(r.blocking[0]).toMatchObject({ yours: true });
+    expect(r.message).toContain("src/auth/ is reserved by your own earlier run for “Build the game”");
+  });
+
   it("warns about a shared work area or a planned file, naming the other task and its owner", async () => {
     const { c } = client(() => ({
       status: "registered",

@@ -91,6 +91,15 @@ export function validateMission(plan: Plan, task: PlanTask, existing: string[]):
   return problems;
 }
 
+// The files a mission refers to that no task in the plan writes and that are not in the project folder (the reference
+// problems validateMission reports as "not in the project folder"): in a shared project, a teammate's file may still come.
+export function missingFiles(plan: Plan, task: PlanTask, existing: string[]): string[] {
+  const have = new Set(existing.map((f) => f.toLowerCase()));
+  const out = new Set<string>();
+  for (const r of task.handoff?.references ?? []) if (r.file && !fileOwner(plan, r.file) && !have.has(r.file.toLowerCase())) out.add(r.file);
+  return [...out];
+}
+
 // Known project files the task's own text names, as references it did not list (never an invented path: only files
 // that exist, and not files a later task writes). The specialist then gets them with its handoff instead of asking.
 const PATH_IN_TEXT = /[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.[A-Za-z0-9]{1,6}/g;

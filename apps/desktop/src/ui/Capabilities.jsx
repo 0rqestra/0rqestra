@@ -65,7 +65,7 @@ export function SkillPicker({ api, node, library, installed, busy, run, onAdded,
       <div className="cap-actions"><button type="button" className="cap-primary" autoFocus disabled={busy} onClick={add}>Add to {node.name}</button><button type="button" className="cap-secondary" onClick={onClose}>Cancel</button></div>
     </div>;
   }
-  return <div className={`cap-picker ${dragging ? 'is-over' : ''}`} role="dialog" aria-label={`Add a skill to ${node.name}`} onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={dropped}>
+  return <div data-drop-zone className={`cap-picker ${dragging ? 'is-over' : ''}`} role="dialog" aria-label={`Add a skill to ${node.name}`} onDragOver={(e) => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={dropped}>
     <div className="cap-picker-head"><strong>Add a skill to {node.name}</strong><button type="button" className="provider-text-link" onClick={onClose}>Close</button></div>
     <input className="cap-search" type="search" aria-label="Search skills" placeholder="Search skills on this computer" value={query} autoFocus
       aria-controls="cap-skill-options" aria-activedescendant={results[keys.active] ? `cap-skill-${results[keys.active].id}` : undefined}

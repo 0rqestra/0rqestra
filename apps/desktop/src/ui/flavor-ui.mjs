@@ -1,6 +1,9 @@
 // Which app the window belongs to (main/flavor.ts): "dev" is Orqestra Dev, the app used with one's own AI
 // subscriptions; "commercial" is Orqestra, the customer app. A browser preview (no app info) counts as Dev.
 
+import { resetText } from './backup-ui.mjs';
+import { whyNoAnswer } from './live-chat.mjs';
+
 export function flavorOf(appInfo) {
   const commercial = appInfo?.flavor === 'commercial';
   return { id: commercial ? 'commercial' : 'dev', commercial, dev: !commercial, name: commercial ? 'Orqestra' : 'Orqestra Dev' };
@@ -25,14 +28,12 @@ export function connectFirst(customer) {
 }
 
 // Why no AI can answer yet, and what to offer: the card in an empty chat, and `note` for when a message or an answer
-// cannot be sent. Orqestra Dev asks for one of the person's own AI tools (note null: each place keeps its own words).
-// The customer app has Orqestra AI from the start, so it says why that is not ready (its aiState from main/orqestra-ai)
-// or, when it is ready, that the AI chosen under the message box is not available. action: 'accounts' opens the
-// accounts page, 'retry' checks the AIs again, null offers no button.
-export function notReady(statuses, customer) {
-  if (!customer) {
-    return { title: 'Connect an AI to start', text: 'Orqestra works with the AI you already pay for: Claude, ChatGPT (Codex), Gemini, Copilot or Kimi. Sign in once and it is ready.', button: 'Connect an AI', action: 'accounts', note: null };
-  }
+// cannot be sent. Orqestra Dev says what holds the person's own AIs back (devNotReady; note null: each place keeps its
+// own words). The customer app has Orqestra AI from the start, so it says why that is not ready (its aiState from
+// main/orqestra-ai) or, when it is ready, that the AI chosen under the message box is not available. action: 'accounts'
+// opens the accounts page (at the AI named by `focus`, if any), 'retry' checks the AIs again, null offers no button.
+export function notReady(statuses, customer, chosen = null) {
+  if (!customer) return devNotReady(statuses, chosen);
   const ai = (Array.isArray(statuses) ? statuses : []).find((s) => s?.provider === ORQESTRA_AI);
   const page = accountsPageName(true);
   if (ai?.subscription) {
@@ -45,6 +46,29 @@ export function notReady(statuses, customer) {
     return { title: 'Sign in to use Orqestra AI', text: 'Orqestra AI comes with your Orqestra account.', button: `Open ${page}`, action: 'accounts', note: 'Sign in to Orqestra to use Orqestra AI.' };
   }
   return { title: 'Orqestra AI is not on yet', text: `Until it is, you can add your own API key (Anthropic, OpenAI, Google and more) under ${page}.`, button: 'Add an API key', action: 'accounts', note: `Orqestra AI is not on yet. Until it is, you can add your own API key under ${page}.` };
+}
+
+// The account each of the person's own AI tools signs in with.
+const ACCOUNT = { claude: 'Claude', codex: 'ChatGPT', gemini: 'Google', copilot: 'GitHub', kimi: 'Kimi' };
+
+// Orqestra Dev's card, for the same reasons as the message that says why nothing can be sent (live-chat.mjs). It used
+// to ask everyone to connect an AI, also someone whose Claude Code was installed but signed out, whose AI had only
+// reached its usage limit, or whose API keys were switched off.
+function devNotReady(statuses, chosen) {
+  const { reason, tool, others } = whyNoAnswer(statuses, chosen);
+  const name = tool?.name || 'Your AI';
+  if (reason === 'usedUp') {
+    return { title: `${name} has reached its usage limit`, text: [resetText(tool.exhausted?.reset), others ? 'Choose another AI below the message box.' : 'You can connect another AI in the meantime.'].filter(Boolean).join(' '),
+      button: others ? null : 'Connect another AI', action: others ? null : 'accounts', note: null };
+  }
+  if (reason === 'signIn') {
+    const account = ACCOUNT[tool.provider] || name;
+    return { title: `Sign in to ${name}`, text: tool.signedIn ? `${name} is signed in with an API key, which Orqestra does not use. Sign in with your ${account} account instead.` : `${name} is installed on this computer. Sign in once with your ${account} account and it is ready.`,
+      button: 'Sign in', action: 'accounts', focus: tool.provider, note: null };
+  }
+  if (reason === 'keysOff') return { title: 'Your API keys are off', text: 'Turn on Allow metered API usage in AI accounts to use them. The AI company bills each request.', button: 'Open AI accounts', action: 'accounts', note: null };
+  if (reason === 'chosen') return { title: 'The AI you chose is not available', text: 'Choose another one below the message box.', button: null, action: null, note: null };
+  return { title: 'Connect an AI to start', text: 'Orqestra works with the AI you already pay for: Claude, ChatGPT (Codex), Gemini, Copilot or Kimi. Sign in once and it is ready.', button: 'Connect an AI', action: 'accounts', note: null };
 }
 
 // While the app is still reading which AIs are ready (the first check after it starts).

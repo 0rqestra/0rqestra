@@ -36,6 +36,13 @@ export function retireAgents(library, project) {
   return list.slice(-LIBRARY_LIMIT);
 }
 
+// A chat started with New chat is stored as a project of its own (standaloneChat), but the sidebar lists it as a
+// chat. Removing it reads as deleting a chat, as for the chats under General, not as removing a project with a folder,
+// Git and GitHub. Once it is linked to a shared project it is a project, and says so.
+export function removesAsChat(project, link) {
+  return Boolean(project?.standaloneChat) && !link;
+}
+
 // The workspace without the project, and which project to show next (the next one in the list,
 // else the one before, else "Ask anything").
 export function withoutProject(projects, projectId, activeId, fallbackId) {

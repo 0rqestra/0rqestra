@@ -8,6 +8,7 @@ import { AccountForms, UsernameForm } from './AccountWelcome.jsx';
 import { candidateState, errorText, friendGroups, friendLabel, friendStatus, friendsLayout, incomingProjectInvites, initialsOf, onlineCount, projectInvitesWith, projectsTogether, sendOutcomeText } from './teams-ui.mjs';
 import { USERNAME_RULE, cleanUsername } from './account-ui.mjs';
 import { Pic } from './Avatars.jsx';
+import { copyText } from './clipboard.mjs';
 
 function useAction(notify) {
   const [pending, setPending] = useState(false);
@@ -257,7 +258,7 @@ export function FriendsPage({ view, onView: setView, onBack, notify, projects = 
     if (!await askConfirm(`Remove @${f.username} from your friends?\n\nPending invitations between you are cancelled. Projects you already share stay.`, { confirm: 'Remove friend', danger: true })) return;
     void run(async () => { onView(await api.removeFriend(f.userId)); if (selectedId === f.userId) { setSelectedId(null); setDetailOpen(false); } notify?.(`@${f.username} is no longer your friend.`); });
   };
-  const copy = () => navigator.clipboard?.writeText(`@${view.username}`).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }).catch(() => notify?.('Could not copy. Select the username and copy it.'));
+  const copy = () => copyText(`@${view.username}`).then((ok) => { if (!ok) { notify?.('Could not copy. Select the username and copy it.'); return; } setCopied(true); setTimeout(() => setCopied(false), 2000); });
 
   if (!api || !view || view.status !== 'signed_in' || !view.username) {
     return (
@@ -293,7 +294,7 @@ export function FriendsPage({ view, onView: setView, onBack, notify, projects = 
             </span>
           </span>
         </div>
-        {view.serverProblem && <div className="setup-error" role="alert"><span>Could not reach the Orqestra server: {view.serverProblem}</span></div>}
+        {view.serverProblem && <div className="setup-error" role="alert"><span>{view.serverProblem}</span></div>}
       </header>
 
       <div className="fr-body">

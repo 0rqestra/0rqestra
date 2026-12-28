@@ -89,6 +89,7 @@ export interface SendPayload {
   modelsOff?: ModelsOff;
 }
 
+export const MAX_INSTRUCTIONS = 1500;
 export function parseSend(value: unknown): SendPayload {
   if (!value || typeof value !== "object") throw new Error("Invalid chat request.");
   const v = value as Record<string, unknown>;
@@ -124,10 +125,14 @@ export function parseSend(value: unknown): SendPayload {
   if (!Array.isArray(attachments) || attachments.length > MAX_PER_MESSAGE || !attachments.every((a) => typeof a === "string")) throw new Error("Invalid attachments.");
   const memory = v.memory ?? [];
   if (!Array.isArray(memory) || memory.length > MAX_MEMORY || !memory.every((m) => typeof m === "string" && m.trim() && m.length <= 300)) throw new Error("Invalid project memory.");
+  // The person's own instructions for every chat (Settings → General), like custom instructions in ChatGPT. They go first in
+  // what the AI remembers, so every AI and every way of answering (chat, direct work) gets them the same way.
+  const instructions = typeof v.instructions === "string" ? v.instructions.replace(/\s+/g, " ").trim().slice(0, MAX_INSTRUCTIONS) : "";
+  const remembered = [...(instructions ? [`The person's own instructions for every chat (from Settings): ${instructions}`] : []), ...(memory as string[]).map((m) => m.trim())];
   const modelsOff = parseModelsOff(v.modelsOff);
   // A model turned off in this project is never used, also when the window still sends it: that AI's Auto answers.
   const usable = isModelOff(modelsOff, v.provider as string, model as string | null) ? AUTO : model;
-  return { requestId: v.requestId, projectId: v.projectId, ...(typeof v.chatId === "string" ? { chatId: v.chatId } : {}), ...(limit !== undefined ? { maxActiveChats: limit as number } : {}), provider: v.provider as ToolId | "auto", model: usable as string | null, effort: usable === model ? effort : null, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(memory.length ? { memory: (memory as string[]).map((m) => m.trim()) } : {}), ...(manager ? { manager } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}), ...(typeof v.sharedProjectId === "string" && SHARED_ID.test(v.sharedProjectId) ? { sharedProjectId: v.sharedProjectId } : {}), ...(team && parseCoordination(v.coordination) ? { coordination: parseCoordination(v.coordination)! } : {}), ...(team && readLead(v.lead) ? { lead: readLead(v.lead)! } : {}), ...(typeof v.family === "string" && /^[a-z0-9-]{1,30}$/.test(v.family) ? { family: v.family } : {}), ...(agent ? { agent } : {}), ...(Object.keys(modelsOff).length ? { modelsOff } : {}) };
+  return { requestId: v.requestId, projectId: v.projectId, ...(typeof v.chatId === "string" ? { chatId: v.chatId } : {}), ...(limit !== undefined ? { maxActiveChats: limit as number } : {}), provider: v.provider as ToolId | "auto", model: usable as string | null, effort: usable === model ? effort : null, history: turns, text: v.text, ...(team ? { team } : {}), ...(attachments.length ? { attachments: attachments as string[] } : {}), ...(remembered.length ? { memory: remembered } : {}), ...(manager ? { manager } : {}), ...(v.direct === true ? { direct: true, ...(v.directCommands === true ? { directCommands: true } : {}), ...(v.directBrowser === true ? { directBrowser: true } : {}) } : {}), ...(typeof v.sharedProjectId === "string" && SHARED_ID.test(v.sharedProjectId) ? { sharedProjectId: v.sharedProjectId } : {}), ...(team && parseCoordination(v.coordination) ? { coordination: parseCoordination(v.coordination)! } : {}), ...(team && readLead(v.lead) ? { lead: readLead(v.lead)! } : {}), ...(typeof v.family === "string" && /^[a-z0-9-]{1,30}$/.test(v.family) ? { family: v.family } : {}), ...(agent ? { agent } : {}), ...(Object.keys(modelsOff).length ? { modelsOff } : {}) };
 }
 
 // The prompt part for a saved agent answering in the chat: read from the profile store now (an edited agent counts from
@@ -481,8 +486,10 @@ export class ChatService {
     const model = automaticChoice ? automaticChoice.model : payload.model;
     let selectedEffort = automaticChoice ? automaticChoice.effort : payload.effort;
     const sentAt = this.now();
-    const visualKinds = presentationNeed(payload.text);
-    const needsInlineVisual = visualKinds.length > 0 && inlineVisualRequest(payload.text);
+    // A message with a picture is about that picture: "What is in this picture?" asks for no drawing.
+    const withPicture = attachments.some((a) => a.kind === "image");
+    const visualKinds = presentationNeed(payload.text, withPicture);
+    const needsInlineVisual = visualKinds.length > 0 && inlineVisualRequest(payload.text, withPicture);
     const holdIncompleteVisual = needsInlineVisual ? (text: string) => !hasInlineVisual(text, visualKinds) : undefined;
     // Hybrid assessment: Auto with Orqestra AI asks its cheapest model how hard the message is, only when the rules are
     // unsure (chatAssessment's certainty). The answer waits for it, at most a few seconds.

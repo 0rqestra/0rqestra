@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { placeMenu, pointerAnchor, showLocalProjectActions } from './menu-placement.mjs';
+import { removesAsChat } from './project-removal.mjs';
 
 // The ⋯ menu on a project in the sidebar: rename, open its folder, computer access, and removing it
 // from 0rqestra. Each removal is explained in a dialog first (ProjectActionDialog), because the words
@@ -57,6 +58,11 @@ function useRowMenu(rowSelector, width) {
 }
 
 export function ProjectMenu({ project, link, Icon, onAction, web = false }) {
+  // A chat from New chat gets the menu of a chat, as in ChatGPT and Claude. Its computer access and GitHub are under
+  // Environment in its header, whether plans start by themselves is on each plan card, and Project Settings is for a
+  // shared project.
+  const chat = removesAsChat(project, link);
+  const worked = chat && (project.messages || []).some((m) => m?.kind === 'team');
   const { open, setOpen, toggle, place, ref, button, list } = useRowMenu('.nav-project', 300);
   const pick = (kind) => () => { setOpen(false); onAction(kind); };
   return (
@@ -66,23 +72,26 @@ export function ProjectMenu({ project, link, Icon, onAction, web = false }) {
         <div ref={list} className="profile-menu project-menu-list project-menu-fixed" role="menu" aria-label={`${project.name} menu`} style={place ? { position: 'fixed', left: place.left, top: place.top, width: place.width, maxHeight: place.maxHeight, right: 'auto', bottom: 'auto' } : { position: 'fixed', visibility: 'hidden', left: 0, top: 0, width: 248 }}>
           <button type="button" role="menuitem" onClick={pick('pin')}><Icon name="pin" size={14}/> {project.pinned ? 'Unpin' : 'Pin'}</button>
           <button type="button" role="menuitem" onClick={pick('rename')}><Icon name="edit" size={14}/> Rename</button>
-          {showLocalProjectActions(web) && <>
-          <button type="button" role="menuitem" onClick={pick('open')}><Icon name="folder" size={14}/> Open folder</button>
+          {/* A chat's folder holds what its team made, so it is offered once a team has worked there. */}
+          {showLocalProjectActions(web) && (!chat || worked) && <button type="button" role="menuitem" onClick={pick('open')}><Icon name="folder" size={14}/> Open folder</button>}
+          {!chat && showLocalProjectActions(web) && <>
           <button type="button" role="menuitem" onClick={pick('access')}><Icon name="link" size={14}/> Computer access</button>
           <button type="button" role="menuitem" onClick={pick('add-repo')}><Icon name="code" size={14}/> Connect GitHub…</button>
           <button type="button" role="menuitem" onClick={pick('canvas')}><Icon name="download" size={14}/> Add from Canvas…</button>
           </>}
-          <button type="button" role="menuitem" onClick={pick('memory')}><Icon name="spark" size={14}/> Project memory{project.memory?.length ? ` (${project.memory.length})` : ''}</button>
+          <button type="button" role="menuitem" onClick={pick('memory')}><Icon name="spark" size={14}/> {chat ? 'Memory' : 'Project memory'}{project.memory?.length ? ` (${project.memory.length})` : ''}</button>
           <button type="button" role="menuitem" onClick={pick('share')}><Icon name="user" size={14}/> Add a teammate…</button>
           {link?.project?.workspace?.kind === 'managed' && <button type="button" role="menuitem" onClick={pick('live')}><Icon name="globe" size={14}/> Live view…</button>}
           <div className="project-menu-line" role="separator"/>
+          {!chat && <>
           {/* A setting, not an action: its switch shows whether it is on, as settings in menus usually do. */}
           <button type="button" role="menuitemcheckbox" className="menu-setting" aria-checked={project.autoStart === false} onClick={pick('confirm-plans')}><Icon name="check" size={14}/> <span className="menu-setting-label">Confirm plans before they start</span><span className={`menu-switch ${project.autoStart === false ? 'is-on' : ''}`} aria-hidden="true"/></button>
           <div className="project-menu-line" role="separator"/>
           <button type="button" role="menuitem" onClick={pick('settings')}><Icon name="settings" size={14}/> Project Settings…</button>
+          </>}
           {link && <button type="button" role="menuitem" onClick={pick('unlink')}>Disconnect from the shared project</button>}
           {link && !link.team.isOwner && <button type="button" role="menuitem" className="danger-button" onClick={pick('leave')}>Leave Project…</button>}
-          <button type="button" role="menuitem" className="danger-button" onClick={pick('remove')}>Remove from Orqestra…</button>
+          <button type="button" role="menuitem" className="danger-button" onClick={pick('remove')}>{removesAsChat(project, link) ? 'Delete chat…' : 'Remove from Orqestra…'}</button>
         </div>
       )}
     </div>
@@ -115,6 +124,13 @@ const TEXT = {
     kept: ['The project folder and every file in it', 'The Git working tree, including changes not yet committed', 'The GitHub repository', 'Your agents and their skills: you can add them to another project'],
     button: 'Remove from Orqestra',
   },
+  // A chat started with New chat (removesAsChat): it has no folder, Git or GitHub of its own to keep apart.
+  removeChat: {
+    title: (p) => `Delete “${p.name}”?`,
+    gone: ['The chat, with its messages and team tree'],
+    kept: ['Files the team made', 'Your agents and their skills: you can add them to another project'],
+    button: 'Delete chat',
+  },
   unlink: {
     title: (p) => `Disconnect “${p.name}” on this computer?`,
     gone: ['The connection between this project and the shared project, on this computer'],
@@ -134,7 +150,8 @@ export function ProjectActionDialog({ kind, project, link, running, Icon, onStop
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState('');
-  const t = TEXT[kind];
+  const chat = kind === 'remove' && removesAsChat(project, link);
+  const t = chat ? TEXT.removeChat : TEXT[kind];
   const gone = typeof t.gone === 'function' ? t.gone(link) : t.gone;
   const act = async (fn) => {
     setBusy(true);
@@ -143,7 +160,7 @@ export function ProjectActionDialog({ kind, project, link, running, Icon, onStop
   };
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (!running) void act(onConfirm); }}>
-      <div className="dialog-heading"><span className="dialog-icon"><Icon name="folder" size={21}/></span><button className="icon-button" type="button" aria-label="Close" onClick={onClose}><Icon name="close"/></button></div>
+      <div className="dialog-heading"><span className="dialog-icon"><Icon name={chat ? 'chat' : 'folder'} size={21}/></span><button className="icon-button" type="button" aria-label="Close" onClick={onClose}><Icon name="close"/></button></div>
       <h2 id="dialog-title">{t.title(project, link)}</h2>
       <div className="removal-lists">
         <div><strong>Removed</strong><ul>{gone.map((x) => <li key={x}>{x}</li>)}</ul></div>
@@ -167,12 +184,15 @@ export function ProjectActionDialog({ kind, project, link, running, Icon, onStop
 
 export function RenameProjectForm({ project, Icon, onSave, onClose, entity = 'project' }) {
   const [name, setName] = useState(project.name);
+  // The name is selected when the dialog opens, as in Finder and VS Code: typing replaces it, an arrow key keeps it.
+  const field = useRef(null);
+  useEffect(() => { field.current?.focus(); field.current?.select(); }, []);
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) onSave(name.trim()); }}>
       <div className="dialog-heading"><span className="dialog-icon"><Icon name="settings" size={21}/></span><button className="icon-button" type="button" aria-label="Close" onClick={onClose}><Icon name="close"/></button></div>
       <h2 id="dialog-title">Rename {entity}</h2>
       
-      <div className="form-fields"><label>{entity==='chat'?'Chat name':'Project name'}<input value={name} onChange={(e) => setName(e.target.value)} maxLength={50} required/></label></div>
+      <div className="form-fields"><label>{entity==='chat'?'Chat name':'Project name'}<input ref={field} value={name} onChange={(e) => setName(e.target.value)} maxLength={50} required/></label></div>
       <div className="dialog-footer"><button className="button" type="button" onClick={onClose}>Cancel</button><button className="button primary-button" type="submit" disabled={!name.trim() || name.trim() === project.name}>Rename</button></div>
     </form>
   );

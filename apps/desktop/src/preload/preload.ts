@@ -13,6 +13,7 @@ let liveHooked = false;
 
 contextBridge.exposeInMainWorld("orqestra", {
   getAppInfo: () => ipcRenderer.invoke("app:get-info"),
+  getProblems: () => ipcRenderer.invoke("app:problems"),
   notifications: {
     settings: () => ipcRenderer.invoke("notifications:settings"),
     save: (replies: boolean) => ipcRenderer.invoke("notifications:save", replies),
@@ -187,6 +188,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     productStill: (projectId: string, productId: string) => ipcRenderer.invoke("team:product-still", String(projectId), String(productId)),
     exportDocx: (projectId: string, rel: string) => ipcRenderer.invoke("team:export-docx", String(projectId), String(rel)),
     products: (projectId: string) => ipcRenderer.invoke("team:products", String(projectId)),
+    publishCheck: (projectId: string, productId: string) => ipcRenderer.invoke("team:publish-check", String(projectId), String(productId)),
     subscribe: (listener: (message: unknown) => void) => {
       ipcRenderer.removeAllListeners("team:event");
       ipcRenderer.on("team:event", (_event, message: unknown) => listener(message));

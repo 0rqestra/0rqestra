@@ -80,7 +80,8 @@
 .pt-fam.is-off .pt-ic{background:transparent}
 .is-compact .pt-fam{width:120px;padding:8px 8px;gap:7px}
 .is-compact .pt-fam .pt-ic{width:24px;height:24px}
-.is-compact .pt-fam .pt-name{font-size:12px}
+/* A compact box holds about 70px of name: a longer one ("Open models") takes a second line instead of an ellipsis. */
+.is-compact .pt-fam .pt-name{font-size:12px;white-space:normal;line-height:1.2;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .is-compact .pt-fam .pt-line{display:none}
 .is-compact .pt-hist{left:40px}
 /* A narrow tree: the count sits on the half of its family away from the trunk, where no line runs (project-tree.mjs). */
