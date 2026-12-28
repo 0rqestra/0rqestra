@@ -50,7 +50,7 @@ describe('accessibility', () => {
   it('keeps the name of who answered and the words "Open in" at full strength while the icons beside them rest faded (WCAG 1.4.3, 1.4.11)', () => {
     const css = read('look.css');
     expect(css).toContain('.chat-panel .messages .message-live>.message-actions{margin-top:5px;gap:4px}');
-    const faded = Number(/\.message-live>\.message-actions>:not\(\.message-who\):not\(\.open-as\)\{opacity:([\d.]+)\}/.exec(css)?.[1]);
+    const faded = Number(/\.message-live>\.message-actions>:not\(\.message-who\):not\(\.open-as\):not\(\.message-versions\)\{opacity:([\d.]+)\}/.exec(css)?.[1]);
     expect(css).not.toMatch(/\.message-live>\.message-actions\{[^}]*opacity/);
     // The faded icons still reach 3:1 against the page in both themes (an icon is not text: 3:1 is the bar).
     const [light, dark] = token(css, 'shell-muted');
@@ -60,6 +60,25 @@ describe('accessibility', () => {
     // "Open in" is text: it is not faded, and the muted colour reads at 4.5:1.
     expect(contrast(light, lightPage)).toBeGreaterThanOrEqual(4.5);
     expect(contrast(dark, darkPage)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('keeps "2/2" of a reply\'s versions at full strength, as text must be (axe: it was 3.5:1)', () => {
+    const css = read('look.css');
+    expect(css).toMatch(/\.message-live>\.message-actions>:not\(\.message-who\):not\(\.open-as\):not\(\.message-versions\)\{opacity:/);
+    expect(read('LiveChat.jsx')).toContain('<span className="message-versions-count" aria-hidden="true">');
+    const [light, dark] = token(css, 'shell-muted');
+    const [lightPage, darkPage] = token(css, 'shell-bg');
+    expect(contrast(light, lightPage)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(dark, darkPage)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('names the rows on AI accounts by the words they show, and does not repeat a name under itself', () => {
+    // axe (label-content-name-mismatch): "Claude: Not installed" as the name of a row that reads "Claude Not installed"
+    // could not be found by speech input ("click Claude Not installed").
+    const page = read('AddAI.jsx');
+    expect(page).not.toMatch(/className="billing-row-open"[^>]*aria-label=/);
+    expect(page).toContain('{t.product && t.product !== t.name && <small>{t.product}</small>}');
+    expect(page).not.toContain('<small>{t.product || t.by}</small>');
   });
 
   it('lets the keyboard scroll a code block that is wider than the chat, with a ring while it has focus', () => {
