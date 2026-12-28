@@ -2,7 +2,8 @@ import { routeLabel } from './live-chat.mjs';
 import { isCustomerApp } from './flavor-ui.mjs';
 // The parts of the real chat that are shown: the choice of tool, model and effort under the
 // message box, and a reply from a real model while it is written and after.
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { reader } from './read-aloud.mjs';
 import { nextMenuRow, sendsOnEnter } from './shortcuts.mjs';
 import { GalleryImage } from './ImageGallery.jsx';
 import { Markdown, MarkdownImages } from './Markdown.jsx';
@@ -279,7 +280,7 @@ function QuotaCard({ notice, Icon, onRetry, onUsage, busy }) {
   </section>;
 }
 
-export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy, renderPlan, renderPlanRequest, onRetry, retryWith = null, onBranch = null, onShare, onContinueTeam, projectId, notify, versions = null, who: whoGiven = 'Manager' }) {
+export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, onMemory = null, busy, renderPlan, renderPlanRequest, onRetry, retryWith = null, onBranch = null, onShare, onContinueTeam, projectId, notify, versions = null, who: whoGiven = 'Manager' }) {
   // Parsed once per version of the message (reply-view.mjs): drawing the chat again for a new word of another reply
   // does not read this one again.
   const { direct, label, usage, remembered, quota, body, question, questions, plan, brief, segments, facts, hasFacts } = replyView(m);
@@ -323,9 +324,12 @@ export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy,
       {question && !m.answered && <QuestionCard questions={questions} disabled={busy} onAnswer={(choices) => onAnswer(m.id, answersFor(questions, choices), answeredSummary(questions, choices))}/>}
       {question && m.answered && <div className="question-answered-list">{(m.answered.items || [{ question: question.question, answer: m.answered.kind === 'skip' ? 'Skipped — the Manager decides' : m.answered.label }]).map((item, i) => <div key={i} className="question-answered"><span>{item.question}</span><strong>{item.answer}</strong></div>)}</div>}
       {m.status === 'done' && m.cutOff && <div className="reply-cutoff" role="status"><Icon name="info" size={14}/><span>{CUT_OFF.text}</span>{onRetry && !m.answered && <button type="button" className="button" disabled={busy} onClick={() => onAnswer(m.id, CUT_OFF.ask, { kind: 'continue', label: 'Continue' })}>Continue</button>}</div>}
-      {remembered.facts.length > 0 && <div className="memory-saved" title={remembered.facts.join('\n')}><Icon name="spark" size={13}/> Remembered</div>}
+      {/* What the reply saved to memory. A click opens the memory, where it can be read and removed (as "Memory updated" in ChatGPT). */}
+      {remembered.facts.length > 0 && (onMemory
+        ? <button type="button" className="memory-saved memory-saved-button" title={`${remembered.facts.join('\n')}\n\nClick to see or remove what is remembered.`} onClick={onMemory}><Icon name="spark" size={13}/> Remembered</button>
+        : <div className="memory-saved" title={remembered.facts.join('\n')}><Icon name="spark" size={13}/> Remembered</div>)}
       {direct && m.status === 'done' && onContinueTeam && <button type="button" className="continue-team" onClick={onContinueTeam} title="The team writes the result from the files in the project folder, and every connected AI reviews it until all approve">Continue with the team</button>}
-      {m.status !== 'streaming' && <MessageActions text={body} usage={[who, label, usage].filter(Boolean).join(' · ')} label={facts?.label ? <WhoLabel label={facts.label}/> : (m.providerName || '')} onRetry={quota ? null : onRetry} retryWith={quota ? null : retryWith} onBranch={quota ? null : onBranch} onShare={onShare} versions={versions} Icon={Icon} notify={notify} document={projectId && m.status === 'done' && looksLikeDocument(body) ? { projectId, text: body } : null} details={hasFacts ? { open: showRoute, toggle: () => setShowRoute((v) => !v) } : null} />}
+      {m.status !== 'streaming' && <MessageActions text={body} readId={m.id} usage={[who, label, usage].filter(Boolean).join(' · ')} label={facts?.label ? <WhoLabel label={facts.label}/> : (m.providerName || '')} onRetry={quota ? null : onRetry} retryWith={quota ? null : retryWith} onBranch={quota ? null : onBranch} onShare={onShare} versions={versions} Icon={Icon} notify={notify} document={projectId && m.status === 'done' && looksLikeDocument(body) ? { projectId, text: body } : null} details={hasFacts ? { open: showRoute, toggle: () => setShowRoute((v) => !v) } : null} />}
       {showRoute && hasFacts && <ReplyDetails facts={facts} />}
     </div>
     </MarkdownImages.Provider>
@@ -434,7 +438,7 @@ export function BranchNote({ m, onOpen = null }) {
   </div>;
 }
 
-export function MessageActions({ text, usage, label, onRetry, retryWith = null, onBranch = null, Icon, onEdit, editTitle = 'Edit: put this message back in the box', onShare, document: doc = null, notify, details = null, versions = null }) {
+export function MessageActions({ text, usage, label, onRetry, retryWith = null, onBranch = null, readId = null, Icon, onEdit, editTitle = 'Edit: put this message back in the box', onShare, document: doc = null, notify, details = null, versions = null }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
     const done = () => { setCopied(true); setTimeout(() => setCopied(false), 1500); };
@@ -447,6 +451,7 @@ export function MessageActions({ text, usage, label, onRetry, retryWith = null, 
       <button type="button" className="action-button" title="Next version" aria-label="Next version" disabled={versions.disabled || versions.at >= versions.count - 1} onClick={() => versions.onShow(versions.at + 1)}><Icon name="chevron" size={14} /></button>
     </span>}
     {text && <button type="button" className="action-button" title={copied ? 'Copied' : 'Copy'} aria-label={copied ? 'Copied' : 'Copy'} onClick={copy}><Icon name={copied ? 'check' : 'copy'} size={15} /></button>}
+    {text && readId && <ReadAloud id={readId} text={text} Icon={Icon} notify={notify}/>}
     {onEdit && <button type="button" className="action-button" title={editTitle} aria-label="Edit" onClick={onEdit}><Icon name="edit" size={15} /></button>}
     {onRetry && <button type="button" className="action-button" title="Retry: ask again for a new answer" aria-label="Retry" onClick={onRetry}><Icon name="retry" size={15} /></button>}
     {onRetry && retryWith?.choices?.length > 1 && <RetryWith choices={retryWith.choices} onPick={retryWith.onPick} Icon={Icon} />}
@@ -457,6 +462,22 @@ export function MessageActions({ text, usage, label, onRetry, retryWith = null, 
       ? <button type="button" className="message-who message-who-button" aria-expanded={details.open} title="Who made this reply: models, levels, tokens, cost and time" onClick={details.toggle}>{label}</button>
       : <span className="message-who" title={usage || undefined}>{label}</span>)}
   </div>;
+}
+
+// Read aloud, as in ChatGPT: a voice on this computer reads the reply (read-aloud.mjs); a second click stops it.
+// Leaving the chat stops it too, so no voice goes on reading a chat that is no longer shown.
+function ReadAloud({ id, text, Icon, notify }) {
+  const reading = useSyncExternalStore(reader.subscribe, () => reader.current() === id);
+  useEffect(() => () => { if (reader.current() === id) reader.stop(); }, [id]);
+  if (!reader.supported) return null;
+  const toggle = () => {
+    if (reading) { reader.stop(); return; }
+    void reader.read(id, text).then((result) => {
+      if (result === 'nothing') notify?.('This reply is only code, math or pictures, so there is nothing to read aloud.');
+      else if (result === 'no-voice') notify?.("Read aloud needs a voice on this computer. Add one in your system's speech settings.");
+    });
+  };
+  return <button type="button" className="action-button" title={reading ? 'Stop reading' : 'Read aloud'} aria-label={reading ? 'Stop reading' : 'Read aloud'} onClick={toggle}><Icon name={reading ? 'stop' : 'speaker'} size={15} /></button>;
 }
 
 // What the chat shows after the questions were answered (kept on the message as `answered`).

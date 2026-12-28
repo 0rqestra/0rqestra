@@ -687,6 +687,9 @@ button.publish-row:disabled{opacity:1}
 .composer-footer>.send-button{margin-left:auto}
 /* Project memory (Memory.jsx) and the note under a reply that saved something. */
 .memory-saved{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12.5px;color:var(--shell-muted)}
+.memory-saved-button{border:0;background:none;padding:2px 4px;margin-left:-4px;border-radius:6px;font:inherit;font-size:12.5px;cursor:pointer;width:max-content}
+.memory-saved-button:hover{color:var(--shell-text);background:var(--shell-hover)}
+.memory-saved-button:focus-visible{outline:2px solid var(--shell-accent-text);outline-offset:1px}
 .memory-button{margin-right:6px}
 .memory-dialog{min-width:0}.modal:has(.memory-dialog){width:min(640px,100%)}
 .memory-empty{font-size:13.5px;color:var(--shell-muted);margin:8px 0 14px}
