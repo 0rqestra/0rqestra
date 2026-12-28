@@ -1,6 +1,6 @@
 import { ancestors, fileOwner, type Handoff, type Plan, type PlanTask } from "./plan";
 import { briefText, type ReturnBrief } from "./return-brief";
-import { listFiles, readFiles } from "./workspace";
+import { existingFiles, listFiles, readFiles } from "./workspace";
 import { WORKSPACE_FILES, type VirtualResources } from "../workspace/virtual-resources";
 
 // Turns a task's handoff into what its agent reads (Stage 1 of task-specific handoffs). The handoff
@@ -88,10 +88,8 @@ export function resolveHandoff(plan: Plan, task: PlanTask, workspace: string, ou
     ...named.filter(owned),
   ] : []);
   const resources = new Map(virtual?.listResources(mayRead ? allowed : new Set()).map((ref) => [ref.path.slice(WORKSPACE_FILES.length + 1), ref]));
-  const existing = virtual ? [...resources.keys()] : listFiles(workspace);
-  const have = new Set(existing.map((f) => virtual ? f : f.toLowerCase()));
-  const exists = (file: string) => have.has(virtual ? file : file.toLowerCase());
-  const handoff = task.handoff ?? legacyHandoff(plan, task, existing);
+  const exists = (file: string) => (virtual ? resources.has(file) : existingFiles(workspace, [file]).length > 0);
+  const handoff = task.handoff ?? legacyHandoff(plan, task, [...new Set([...listFiles(workspace), ...existingFiles(workspace, task.goal.match(PATH_IN_TEXT) ?? [])])]);
   const problems: string[] = [];
   const attachments: Attachment[] = [];
   const earlier: string[] = [];

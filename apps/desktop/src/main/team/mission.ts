@@ -103,13 +103,17 @@ export function missingFiles(plan: Plan, task: PlanTask, existing: string[]): st
 // Known project files the task's own text names, as references it did not list (never an invented path: only files
 // that exist, and not files a later task writes). The specialist then gets them with its handoff instead of asking.
 const PATH_IN_TEXT = /[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.[A-Za-z0-9]{1,6}/g;
+const missionText = (task: PlanTask) => [task.goal, task.handoff?.deliverable ?? "", ...(task.handoff?.acceptance ?? [])].join(" ");
+// Every path a plan refers to or names: what missingProjectFiles and knownReferences need to know about the project.
+export function pathsNamedIn(plan: Plan): string[] {
+  return plan.tasks.flatMap((t) => [...(t.handoff?.references ?? []).flatMap((r) => (r.file ? [r.file] : [])), ...(missionText(t).match(PATH_IN_TEXT) ?? [])]);
+}
 export function knownReferences(plan: Plan, task: PlanTask, existing: string[], max = 6): string[] {
   const byKey = new Map(existing.map((f) => [f.toLowerCase(), f]));
   const listed = new Set([...task.deliverables, ...(task.handoff?.references ?? []).flatMap((r) => (r.file ? [r.file] : []))].map((f) => f.toLowerCase()));
   const before = new Set(ancestors(plan, task).map((t) => t.id));
-  const text = [task.goal, task.handoff?.deliverable ?? "", ...(task.handoff?.acceptance ?? [])].join(" ");
   const out: string[] = [];
-  for (const [m] of text.matchAll(PATH_IN_TEXT)) {
+  for (const [m] of missionText(task).matchAll(PATH_IN_TEXT)) {
     const file = byKey.get(m.toLowerCase());
     if (!file || listed.has(file.toLowerCase()) || out.includes(file)) continue;
     const owner = fileOwner(plan, file);

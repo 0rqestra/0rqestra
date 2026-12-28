@@ -102,6 +102,50 @@ export function readFiles(root: string, paths: string[], maxChars: number): { pa
 // step 1, the workspace has a node_modules folder whose thousands of files would fill the list before the project's own).
 const ALWAYS_SKIP = new Set(["node_modules", ".git"]);
 
+// Which of these paths are files in the project, spelled as on the disk. Only the folders on their way are read, so it is
+// right in a project of any size, where a list (listFiles) stops at its limit and says nothing about the rest. The same
+// files count as in listFiles: plain paths, no links, no packages, no tool output; upper and lower case are the same.
+export function existingFiles(root: string, paths: Iterable<string>): string[] {
+  const folders = new Map<string, Map<string, fs.Dirent[]>>();
+  const entries = (dir: string): Map<string, fs.Dirent[]> => {
+    let found = folders.get(dir);
+    if (!found) {
+      found = new Map();
+      try {
+        for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+          const key = e.name.toLowerCase();
+          found.set(key, [...(found.get(key) ?? []), e]);
+        }
+      } catch {
+        // No such folder: nothing in it.
+      }
+      folders.set(dir, found);
+    }
+    return found;
+  };
+  const find = (dir: string, prefix: string, parts: string[]): string | null => {
+    const [part, ...rest] = parts;
+    const same = entries(dir).get(part!.toLowerCase()) ?? [];
+    for (const e of [...same].sort((a, b) => Number(b.name === part) - Number(a.name === part))) {
+      if (e.isSymbolicLink()) continue;
+      if (!rest.length) {
+        if (e.isFile() && !e.name.endsWith(".orqestra-tmp")) return prefix + e.name;
+      } else if (e.isDirectory() && !ALWAYS_SKIP.has(e.name) && e.name !== "graphify-out") {
+        const file = find(path.join(dir, e.name), `${prefix}${e.name}/`, rest);
+        if (file) return file;
+      }
+    }
+    return null;
+  };
+  const out = new Set<string>();
+  for (const p of paths) {
+    const safe = safeRelativePath(p);
+    const file = safe && find(root, "", safe.split("/"));
+    if (file) out.add(file);
+  }
+  return [...out];
+}
+
 export function listFiles(root: string, max = 200, options: { skip?: ReadonlySet<string>; depth?: number } = {}): string[] {
   const out: string[] = [];
   const maxDepth = options.depth ?? 6;
