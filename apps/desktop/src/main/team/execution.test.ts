@@ -140,6 +140,22 @@ describe("phase 7: what tasks hold and build on (execution.ts)", () => {
     expect(c.holder("a.js")).toBe("t2");
   });
 
+  it("sees a circle through any of the tasks a task waits for, not only the first", async () => {
+    const c = new FileClaims();
+    c.claim("t1", ["a.js"]);
+    c.claim("t2", ["b.js"]);
+    c.claim("t3", ["c.js"]);
+    // t1 waits for t2 and t3; t3 then asks for t1's file.
+    let got = false;
+    const waiting = c.whenFree("t1", ["b.js", "c.js"]).then(() => { got = true; });
+    const refused = await Promise.race([c.whenFree("t3", ["a.js"]), new Promise((r) => setTimeout(() => r("waits in a circle"), 50))]);
+    expect(refused).toBe(false);
+    c.release("t2");
+    c.release("t3");
+    await waiting;
+    expect(got).toBe(true);
+  });
+
   it("keeps each provider below its limit of requests at once, and lowers it after a refusal", async () => {
     const g = new ProviderGate({ claude: 2 });
     expect(g.tryAcquire("claude")).toBe(true);

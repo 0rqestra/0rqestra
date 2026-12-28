@@ -22,7 +22,7 @@ let version = 0;
 const file = (name: string, content = `// version ${++version}\nmodule.exports = {};`) => `Done.\n<orqestra-file path="${name}">\n${content}\n</orqestra-file>`;
 const fileOf = (p: string) => /Deliver exactly these files: ([^\s,]+)/.exec(p)?.[1] ?? "x.js";
 
-const roles = ["Developer", "Reviewer", "Security Reviewer"];
+const roles = ["Developer", "Reviewer", "Security Reviewer", "Researcher"];
 const task = (id: string, dependsOn: string[] = [], more: object = {}) => ({ id, title: `Task ${id}`, role: "Developer", goal: `Build ${id}.`, dependsOn, deliverables: [`${id}.js`], ...more });
 const agent = (id: string, role: string, tool: ProviderId, priority = 1, more: Partial<TeamAgent> = {}): TeamAgent => ({ id, name: id, role, priority, tool, model: null, effort: null, ...more });
 const rev = agent("rev", "Reviewer", "gemini");
@@ -70,6 +70,31 @@ describe("two agents that take over from each other", () => {
     void h.run.start();
     await h.until(() => Boolean(h.finished()));
     expect(h.finished()!.status).toBe("done");
+  });
+});
+
+describe("a task that waits for another task's file", () => {
+  it("does not keep the agent the file's owner needs for its fix", async () => {
+    // Approved research names shared.js, so t1 and t2 may both change it. One developer: t2 takes over the agent while t1
+    // is reviewed, answers, and waits for t1, which holds shared.js. The review rejects t1, which needs the agent again.
+    fs.mkdirSync(path.join(dir, "src"));
+    fs.writeFileSync(path.join(dir, "src", "shared.js"), "module.exports = 0;");
+    const both = (id: string) => `${file(`${id}.js`)}\n${file("src/shared.js")}`;
+    const h = team([task("r", [], { role: "Researcher", goal: "Find the code that holds the total.", deliverables: ["notes/r.md"] }), task("t1", ["r"]), task("t2", ["r"])], [agent("res", "Researcher", "codex"), agent("dev1", "Developer", "claude"), rev],
+      (c) => {
+        if (c.task === "r") return c.review ? null : file("notes/r.md", "Change src/shared.js.");
+        if (c.review) return c.task === "t1" && c.n === 1 ? "hang" : null;
+        return both(c.task);
+      }, { mode: "team" });
+    void h.run.start();
+    const waits = () => (h.run as unknown as { stats: { claimWaits: number } }).stats.claimWaits;
+    await h.until(() => waits() === 1);
+    for (const handle of (h.run as unknown as { active: Set<{ events: EventQueue<ChatEvent> }> }).active) { handle.events.push({ type: "completed", text: reject("Wrong total."), usage: null, limits: [] }); handle.events.end(); }
+    await h.until(() => Boolean(h.finished()));
+    expect(h.finished()!.status).toBe("done");
+    // One request for each version: t2's answer rested on the old shared.js, so it is made again on the new one.
+    expect(h.calls.filter((c) => !c.review && c.task === "t1")).toHaveLength(2);
+    expect(h.calls.filter((c) => !c.review && c.task === "t2")).toHaveLength(2);
   });
 });
 

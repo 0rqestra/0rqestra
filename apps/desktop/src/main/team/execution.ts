@@ -86,8 +86,6 @@ export function clashWith(task: { id: string; writes: string[]; reads: string[] 
 export class FileClaims {
   private readonly owner = new Map<string, string>();
   private readonly waiters: { paths: string[]; taskId: string; resolve: () => void }[] = [];
-  // Who waits for whom, to never wait in a circle (A for B's file while B waits for A's).
-  private readonly waitsOn = new Map<string, string>();
 
   holder(path: string): string | undefined {
     return this.owner.get(norm(path));
@@ -107,12 +105,10 @@ export class FileClaims {
   }
   release(taskId: string): void {
     for (const [p, t] of [...this.owner]) if (t === taskId) this.owner.delete(p);
-    this.waitsOn.delete(taskId);
     for (const w of [...this.waiters]) {
       if (w.paths.every((p) => { const h = this.owner.get(p); return !h || h === w.taskId; })) {
         this.waiters.splice(this.waiters.indexOf(w), 1);
         this.claim(w.taskId, w.paths);
-        this.waitsOn.delete(w.taskId);
         w.resolve();
       }
     }
@@ -123,8 +119,10 @@ export class FileClaims {
     const keys = paths.map(norm);
     const blocker = keys.map((p) => this.owner.get(p)).find((h) => h && h !== taskId);
     if (!blocker) { this.claim(taskId, keys); return true; }
-    for (let at: string | undefined = blocker, n = 0; at && n < 50; at = this.waitsOn.get(at), n += 1) if (at === taskId) return false;
-    this.waitsOn.set(taskId, blocker);
+    // Everyone these paths wait for, directly or through others: with this task among them it would wait for itself.
+    const ahead = new Set(this.holders(keys, taskId));
+    for (const id of ahead) for (const w of this.waiters) if (w.taskId === id) for (const h of this.holders(w.paths, id)) ahead.add(h);
+    if (ahead.has(taskId)) return false;
     await new Promise<void>((resolve) => this.waiters.push({ paths: keys, taskId, resolve }));
     return true;
   }
@@ -132,7 +130,9 @@ export class FileClaims {
   abort(): void {
     const all = this.waiters.splice(0);
     for (const w of all) w.resolve();
-    this.waitsOn.clear();
+  }
+  private holders(keys: string[], except: string): string[] {
+    return keys.map((p) => this.owner.get(p)).filter((h): h is string => Boolean(h) && h !== except);
   }
 }
 
