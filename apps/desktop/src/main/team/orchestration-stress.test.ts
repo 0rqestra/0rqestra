@@ -136,6 +136,16 @@ describe("what a review found, on the way to the author", () => {
     expect(h.finished()!.status).toBe("done");
   });
 
+  it("is still there after a request that failed", async () => {
+    // One agent on one AI: the attempt after the review fails, and the next one must still know what the review found.
+    const h = team([task("t1")], [dev, rev], (c) => (c.review ? (c.n === 1 ? reject(FOUND) : null) : c.n === 2 ? { fail: "provider_error" } : null));
+    await h.run.start();
+    const last = h.calls.filter((c) => !c.review).at(-1)!;
+    expect(last.n).toBe(3);
+    expect(last.prompt).toContain(FOUND);
+    expect(h.finished()!.status).toBe("done");
+  });
+
   it("is still there after the task waited for another task's file", async () => {
     const h = team([task("t1"), task("t2")], [dev, agent("dev2", "Developer", "codex", 2), rev],
       (c) => (c.task === "t2" ? (!c.review && c.n === 1 ? { fail: "provider_error" } : null) : c.review ? (c.n === 1 ? reject(FOUND) : null) : c.n === 2 ? need("file", "t2.js") : null),

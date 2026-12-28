@@ -652,7 +652,8 @@ export class TeamRun {
       this.o.checkpoints.save({
         status: Object.fromEntries(this.status),
         outputs: Object.fromEntries([...this.outputs].map(([id, o]) => [id, { title: o.title, role: o.role, summary: o.summary, files: o.files, ...(o.brief ? { brief: o.brief } : {}) }])),
-        tasks: Object.fromEntries(this.checkpoints),
+        // With what a task was sent back for and has not started on yet, so that a restart does not lose it.
+        tasks: Object.fromEntries([...this.checkpoints].map(([id, cp]) => { const back = this.carry.get(id)?.problems; return [id, back?.length ? { ...cp, findings: back } : cp]; })),
         written: [...this.written.values()],
         causes: Object.fromEntries(this.cause),
         reasons: Object.fromEntries(this.reasonOf),
@@ -1526,8 +1527,11 @@ The user answered: ${q.answer}`);
     // The AIs that failed this task for a technical reason: the next attempts go to others while any can take it.
     const failedTools = new Set<string>();
     let technical = 0;
+    let failure: string | null = null;
     const started = this.checkpoints.get(task.id);
     if (!started) this.checkpoint(task, { step: "started", pending: [task.open ? "Answer the request or change the files it needs" : `Deliver ${task.deliverables.join(", ")}`, task.quick ? "Pass the app's checks" : "Pass review"] });
+    // What it was sent back for stays saved while it is worked on, until a new version is delivered.
+    if (problems.length) this.checkpoint(task, { findings: problems });
     // The agent that continues this task: a backup after a usage limit, or the one the user chose on Retry.
     const chosen = this.pin.get(task.id);
     this.pin.delete(task.id);
@@ -1668,7 +1672,10 @@ The user answered: ${q.answer}`);
             continue;
           }
         }
-        problems = [(error as Error).message];
+        // What a review found is still to be fixed; only the last failure is named with it.
+        const message = (error as Error).message;
+        problems = [message, ...problems.filter((p) => p !== failure && p !== message)];
+        failure = message;
         lastReason = error instanceof ProviderFailure ? providerReason(error) : { kind: "unknown", title: `${worker.name} did not answer.`, detail: (error as Error).message, agentId: worker.id, agentName: worker.name };
         // Signed out or out of usage: asking the same tool again cannot help.
         if (action === "next-agent" && isStuck(error)) {
