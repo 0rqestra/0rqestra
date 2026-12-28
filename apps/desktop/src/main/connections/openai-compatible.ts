@@ -102,9 +102,12 @@ export function failureFor(status: number, message: string, name = "The AI servi
   return { reason: "provider_error", message: `${name} answered with an error (${status}).${message ? ` ${message}` : ""}` };
 }
 
-function networkMessage(error: unknown, baseUrl: string): string {
+// What a failed request says. A refused connection means the address was reached and nothing listens there: a server
+// that is not running, not the internet. Node's fetch says ECONNREFUSED and Electron's net.fetch (the app's)
+// net::ERR_CONNECTION_REFUSED. A name that could not be looked up may be the internet, so that one keeps its code.
+export function networkMessage(error: unknown, baseUrl: string): string {
   const text = error instanceof Error ? `${error.message} ${(error as { cause?: { code?: string } }).cause?.code ?? ""}` : String(error);
-  if (/ECONNREFUSED/.test(text)) return `Nothing answered at ${baseUrl}. Is the server running?`;
+  if (/ECONNREFUSED|ERR_CONNECTION_REFUSED/.test(text)) return `Nothing answered at ${baseUrl}. Is the server running?`;
   if (/ENOTFOUND|EAI_AGAIN/.test(text)) return `The address ${baseUrl} could not be found.`;
   return `Could not reach ${baseUrl} (${cleanError(text)}).`;
 }
