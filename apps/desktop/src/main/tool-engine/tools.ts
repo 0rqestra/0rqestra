@@ -1,9 +1,10 @@
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import { GITHUB_REFUSAL } from "../github/agent-guard";
 import { parseSettings, repoSettingProblem, SAFE_GIT_ARGS } from "../git-safety";
 import path from "node:path";
 import { hashOf, type WorkAreas } from "./areas";
-import { GuardError, isSecretPath, SKIP_DIRS, type WorkspaceGuard } from "./guard";
+import { GuardError, isSecretPath, readInside, SKIP_DIRS, type WorkspaceGuard } from "./guard";
 import { classifyCommand, type Approver, type CommandRunner, type Permissions } from "./permissions";
 import { parseArguments, type ToolSpec } from "./standard";
 
@@ -73,7 +74,14 @@ const S = (description: string) => ({ type: "string", description });
 const code = (s: string) => `\`${s.replace(/`/g, "'").replace(/\s+/g, " ").trim().slice(0, 120)}\``;
 const isBinary = (b: Buffer) => b.subarray(0, 4096).includes(0);
 
-function readText(full: string): { text: string; hash: string } | { problem: string } {
+// What is read is checked once more on the open file: never outside the folder, never a file that may hold secrets.
+function bytesOf(ctx: ToolContext, full: string): Buffer {
+  const { data, rel } = readInside(ctx.guard.root, full);
+  if (isSecretPath(rel)) throw new GuardError(`${rel} may hold secrets, so agents do not read it.`);
+  return data;
+}
+
+function readText(ctx: ToolContext, full: string): { text: string; hash: string } | { problem: string } {
   let st: fs.Stats;
   try {
     st = fs.statSync(full);
@@ -82,15 +90,16 @@ function readText(full: string): { text: string; hash: string } | { problem: str
   }
   if (st.isDirectory()) return { problem: "is a folder; use list_files" };
   if (st.size > 5_000_000) return { problem: `is too large to read (${Math.round(st.size / 1_000_000)} MB)` };
-  const buf = fs.readFileSync(full);
+  const buf = bytesOf(ctx, full);
   if (isBinary(buf)) return { problem: "is not a text file" };
   return { text: buf.toString("utf8"), hash: hashOf(buf) };
 }
 
-function currentHash(full: string): string | null {
+function currentHash(ctx: ToolContext, full: string): string | null {
   try {
-    return hashOf(fs.readFileSync(full));
-  } catch {
+    return hashOf(bytesOf(ctx, full));
+  } catch (error) {
+    if (error instanceof GuardError) throw error;
     return null;
   }
 }
@@ -119,13 +128,21 @@ function walk(root: string, start: string, each: (rel: string, full: string, dir
 function writeChecked(ctx: ToolContext, rel: string, full: string, content: string): string | null {
   const area = ctx.areas.writeProblem(ctx.agentId, rel);
   if (area) return area;
-  const stale = ctx.areas.staleProblem(ctx.agentId, rel, currentHash(full));
+  const stale = ctx.areas.staleProblem(ctx.agentId, rel, currentHash(ctx, full));
   if (stale) return stale;
   const existed = fs.existsSync(full);
+  // Checked again right before writing: another program may have changed the folders since.
+  ctx.guard.forWrite(rel);
   fs.mkdirSync(path.dirname(full), { recursive: true });
-  const tmp = `${full}.orq-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmp, content, "utf8");
-  fs.renameSync(tmp, full);
+  ctx.guard.forWrite(rel);
+  const tmp = `${full}.orq-${randomBytes(6).toString("hex")}`;
+  try {
+    fs.writeFileSync(tmp, content, { encoding: "utf8", flag: "wx" });
+    fs.renameSync(tmp, full);
+  } catch (error) {
+    fs.rmSync(tmp, { force: true });
+    throw error;
+  }
   ctx.areas.read(ctx.agentId, rel, hashOf(Buffer.from(content, "utf8")));
   if (!existed) ctx.created.add(rel);
   ctx.changed(rel, "write");
@@ -236,7 +253,7 @@ export const TOOLS: Tool[] = [
     spec: { name: "read_file", description: "Read a text file in the project, with line numbers. Read a file before you change it.", parameters: obj({ path: S("The file, relative to the project folder."), start_line: { type: "integer" }, end_line: { type: "integer" } }, ["path"]) },
     async run(args, ctx) {
       const { rel, full } = ctx.guard.forRead(str(args.path, 500));
-      const r = readText(full);
+      const r = readText(ctx, full);
       if ("problem" in r) return { content: `${rel} ${r.problem}.` };
       ctx.areas.read(ctx.agentId, rel, r.hash);
       const lines = r.text.split("\n");
@@ -277,7 +294,7 @@ export const TOOLS: Tool[] = [
         let buf: Buffer;
         try {
           if (fs.statSync(full).size > 1_000_000) return;
-          buf = fs.readFileSync(full);
+          buf = bytesOf(ctx, full);
         } catch {
           return;
         }
@@ -309,7 +326,7 @@ export const TOOLS: Tool[] = [
     needs: "write",
     async run(args, ctx) {
       const { rel, full } = ctx.guard.forWrite(args.path);
-      const r = readText(full);
+      const r = readText(ctx, full);
       if ("problem" in r) return { content: `${rel} ${r.problem}.` };
       const old = typeof args.old_text === "string" ? args.old_text : "";
       const next = typeof args.new_text === "string" ? args.new_text : "";
@@ -333,6 +350,8 @@ export const TOOLS: Tool[] = [
       const area = ctx.areas.writeProblem(ctx.agentId, rel);
       if (area) return { content: area };
       if (!ctx.created.has(rel) && !(await ctx.approve({ kind: "delete", agent: ctx.agentName, title: `${ctx.agentName} wants to delete a file`, detail: rel }))) return { content: "The person did not approve deleting it." };
+      // The answer may have taken a while: the path is checked again.
+      ctx.guard.forWrite(rel);
       fs.rmSync(full);
       ctx.created.delete(rel);
       ctx.changed(rel, "delete");
