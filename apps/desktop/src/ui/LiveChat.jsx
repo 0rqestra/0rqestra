@@ -19,6 +19,7 @@ import { AILogo } from './AddAI.jsx';
 import { pickerGroups } from './live-chat.mjs';
 import { isModelOff, pickerAgents } from './chat-agents.mjs';
 import { answersFor, autoCanAnswer, readyProviders } from './live-chat.mjs';
+import { whyNoAnswer } from './live-chat.mjs';
 import { creditsOffer, withRefillDay } from './ai-settings.mjs';
 
 // Who answers, as a menu like the model menus of Claude and ChatGPT: Auto or one tool, then the level
@@ -67,7 +68,12 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
   const choose = (next, close = true) => { onChange(next); if (close) { setOpen(false); setView(null); } };
   const unavailable = (statuses || []).filter(t => t.exhausted || t.meteredDisabled);
   const autoOk = autoCanAnswer(statuses);
-  if (!unavailable.length && ready.length === 0) return <span className="chat-target"><button type="button" className="chat-connect" onClick={onAccounts}>{customer ? 'Plan and usage' : 'Connect an AI'}</button></span>;
+  if (!unavailable.length && ready.length === 0) {
+    // An AI that is installed but signed out says so here too, and opens that AI's sign-in, like the empty chat's card.
+    const why = customer ? null : whyNoAnswer(statuses);
+    const signIn = why?.reason === 'signIn' ? why.tool : null;
+    return <span className="chat-target"><button type="button" className="chat-connect" onClick={() => onAccounts?.(signIn?.provider)}>{customer ? 'Plan and usage' : signIn ? `Sign in to ${signIn.name || 'your AI'}` : 'Connect an AI'}</button></span>;
+  }
   const auto = target.provider === 'auto' && !onAgent;
   // The button says what answers: "Auto", "Claude · Auto" or the model's own name ("Claude Sonnet 5.5"), or a saved agent.
   // Orqestra AI on Auto without a company is plain Auto: the person never has to think about "Orqestra AI".

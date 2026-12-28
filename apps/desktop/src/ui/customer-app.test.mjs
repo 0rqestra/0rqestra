@@ -84,7 +84,9 @@ describe('credits in Usage left', () => {
     expect(shell).toContain('<AIModelSettings commercial={customer}');
     const chat = read('LiveChat.jsx');
     expect(chat).toContain('const customer = commercial || isCustomerApp(statuses);');
-    expect(chat).toContain("{customer ? 'Plan and usage' : 'Connect an AI'}</button>");
+    expect(chat).toContain("{customer ? 'Plan and usage' : signIn ? `Sign in to ${signIn.name || 'your AI'}` : 'Connect an AI'}</button>");
+    // The customer app never names a tool of its own to sign in to there.
+    expect(chat).toContain('const why = customer ? null : whyNoAnswer(statuses);');
     expect(app).toContain('<ChatTargetPicker target={target} statuses={chatProviders} commercial={Boolean(flavor.commercial)}');
     const runtime = read('AgentRuntime.jsx');
     expect(runtime).toContain("{customer ? 'No AI yet (cannot work)' : 'No tool yet (cannot work)'}");
