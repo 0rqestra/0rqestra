@@ -701,8 +701,10 @@ describe("workspace sync between two independent clients", () => {
 
 describe("sync rules", () => {
   it("built-in exclusions are the same in the app and on the workspace server", () => {
-    const cases = [".env", ".env.production", ".env.example", "a/.env.sample", "key.pem", "x/server.key", "id_rsa", "id_rsa.pub", ".ssh/config", ".aws/credentials", "credentials.json", ".npmrc", "node_modules/a.js", "a/.venv/x.py", ".cache/x", "__pycache__/m.pyc", ".git/HEAD", ".orqestra/x", "src/app.ts", "README.md", "secrets.yaml", "terraform.tfstate", "x.tfstate.backup", "a.swp", "~$doc.docx", "file~"];
+    const cases = [".env", ".env.production", ".env.example", "a/.env.sample", "key.pem", "x/server.key", "id_rsa", "id_rsa.pub", ".ssh/config", ".aws/credentials", "credentials.json", ".npmrc", "node_modules/a.js", "a/.venv/x.py", ".cache/x", "__pycache__/m.pyc", ".git/HEAD", ".git", "lib/.GIT", ".gitignore", ".orqestra/x", "src/app.ts", "README.md", "secrets.yaml", "terraform.tfstate", "x.tfstate.backup", "a.swp", "~$doc.docx", "file~"];
     for (const c of cases) expect([c, serverExclusion(c)]).toEqual([c, builtinExclusion(c)]);
+    expect(builtinExclusion("lib/.git")).toBe("app");
+    expect(builtinExclusion(".gitignore")).toBeNull();
     expect(builtinExclusion(".env.example")).toBeNull();
     expect(builtinExclusion("id_rsa.pub")).toBeNull();
     expect(builtinExclusion("src/app.ts")).toBeNull();
