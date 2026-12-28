@@ -45,6 +45,16 @@ describe('a version that failed', () => {
     expect(s.calls.filter((c) => c[0] === 'claim')).toHaveLength(1);
   });
 
+  it('stops at the number of attempts the project chose', async () => {
+    const before = { claimed: true, recent: [{ attempt: 2, signature: 'checks:join-by-code' }, { attempt: 1, signature: 'build:other' }] };
+    const one = setup(failed(), { claim: before, ctx: { maxRepairs: 1 } });
+    expect((await one.look())[APP.id].plan).toEqual({ act: 'stop', why: 'attempts', of: 1 });
+    expect(one.sent).toEqual([]);
+    const five = setup(failed(), { claim: before, ctx: { maxRepairs: 5 } });
+    await five.look();
+    expect(five.sent[0]).toContain('repair attempt 2 of 5');
+  });
+
   it('waits while the Manager is busy, and is left to the computer of whoever asked for it', async () => {
     const busy = setup(failed(), { ctx: { canSend: false } });
     expect((await busy.look())[APP.id].plan).toEqual({ act: 'wait', why: 'busy' });

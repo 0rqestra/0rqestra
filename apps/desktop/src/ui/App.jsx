@@ -825,6 +825,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
     if(kind==='pin'){setProjects(ps=>ps.map(x=>x.id===p.id?{...x,pinned:!x.pinned}:x));return;}
     if(kind==='confirm-plans'){setProjects(ps=>ps.map(x=>x.id===p.id?{...x,autoStart:x.autoStart===false}:x));return;}
     if(kind==='auto-repair'){setProjects(ps=>ps.map(x=>x.id===p.id?{...x,autoRepair:x.autoRepair===false}:x));return;}
+    if(kind.startsWith('repair-limit-')){const repairLimit=Number(kind.slice('repair-limit-'.length));setProjects(ps=>ps.map(x=>x.id===p.id?{...x,repairLimit}:x));return;}
     if(kind==='memory'){switchProject(p.id);setPage('project');setView('chat');setDialog({kind:'memory'});return;}
     setDialog({kind:`project-${kind}`,projectId:p.id});
   }
@@ -1333,7 +1334,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   // Verified delivery: the open project's hosted apps are looked at, and a version that failed goes back to the Manager.
   const hostedApps=linkedTeam?placedProducts.map(p=>({name:p.name,hosted:hostedProduct(p)})).filter(x=>x.hosted?.shared).slice(0,3).map(x=>({id:x.hosted.projectId,name:x.name,shared:x.hosted.shared,root:x.hosted.root})):[];
   const lastRunStatus=project.messages.findLast(m=>m.kind==='team'&&m.run)?.run?.status;
-  const delivery=useVerifiedDelivery({projectId:project.id,apps:hostedApps,autoRepair:project.autoRepair!==false,startsItself:configOf(project.id)?.hosting==='cloud'&&Boolean(linkedTeam?.team.isOwner),canEdit:!linkedTeam?.team.members.some(m=>m.isYou&&m.role==='viewer'),paid:lastRunCost(project.messages),stalled:repairStalled(project.messages),canSend:!general&&toolReady&&!replying[project.id]&&lastRunStatus!=='running'&&!tabElsewhere,send:text=>sendLive(text,project.messages,[],{team:true,auto:'repair'})});
+  const delivery=useVerifiedDelivery({projectId:project.id,apps:hostedApps,autoRepair:project.autoRepair!==false,maxRepairs:project.repairLimit,startsItself:configOf(project.id)?.hosting==='cloud'&&Boolean(linkedTeam?.team.isOwner),canEdit:!linkedTeam?.team.members.some(m=>m.isYou&&m.role==='viewer'),paid:lastRunCost(project.messages),stalled:repairStalled(project.messages),canSend:!general&&toolReady&&!replying[project.id]&&lastRunStatus!=='running'&&!tabElsewhere,send:text=>sendLive(text,project.messages,[],{team:true,auto:'repair'})});
   const previewed=previewId?placedProducts.find(p=>p.id===previewId)||null:null;
   useEffect(()=>{setPreviewId(null);setAgentPanelId(null);refreshProducts(project.id,false);const team=window.orqestra?.team;if(team?.appStatus)team.appStatus(project.id).then(map=>{if(map&&typeof map==='object')setAppsByProject(all=>({...all,[project.id]:{...(all[project.id]||{}),...map}}));}).catch(()=>{});},[project.id]);
   useEffect(()=>{const team=window.orqestra?.team;if(!team?.onAppEvent)return;team.onAppEvent(message=>{if(!message||typeof message.projectId!=='string'||typeof message.productId!=='string'||!message.status)return;setAppsByProject(all=>({...all,[message.projectId]:{...(all[message.projectId]||{}),[message.productId]:{host:message.host,status:message.status}}}));});},[]);

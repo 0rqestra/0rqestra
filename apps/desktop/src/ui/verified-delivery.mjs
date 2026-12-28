@@ -2,6 +2,8 @@
 // Plain functions over the status the server reports (apps/cloud/src/hosting), so nothing here takes an agent's word for anything.
 
 export const MAX_REPAIRS = 3;
+// The project's own limit on repair attempts (ProjectMenu), when it is a sensible one.
+const limitOf = (max) => (Number.isInteger(max) && max >= 1 && max <= 5 ? max : MAX_REPAIRS);
 
 const BUSY = new Set(['queued', 'building', 'starting', 'updating']);
 // The hosting machine did not start it: nothing in the project's files would change that.
@@ -22,14 +24,15 @@ export function failureOf(view) {
 export const repairable = (failure) => !NOT_THE_CODE.has(failure.kind);
 
 // What to do with a failure, given the claim the database answered with (null: claims cannot be kept there). The newest claim is this one.
-export function repairPlan(failure, claim, max = MAX_REPAIRS) {
+export function repairPlan(failure, claim, max) {
   if (!repairable(failure)) return { act: 'stop', why: 'machine' };
   if (!claim) return { act: 'stop', why: 'unavailable' };
   if (!claim.claimed) return { act: 'skip' };
   const before = claim.recent.slice(1);
-  if (before.length >= max) return { act: 'stop', why: 'attempts' };
+  const of = limitOf(max);
+  if (before.length >= of) return { act: 'stop', why: 'attempts', of };
   if (before[0]?.signature === failure.signature && before[1]?.signature === failure.signature) return { act: 'stop', why: 'same_error' };
-  return { act: 'repair', attempt: before.length + 1, sameAsBefore: before[0]?.signature === failure.signature };
+  return { act: 'repair', attempt: before.length + 1, sameAsBefore: before[0]?.signature === failure.signature, of };
 }
 
 const PHASE = { checks: 'runtime-verification', build: 'build' };
@@ -66,7 +69,6 @@ export function repairMessage({ name, failure, log = [], attempt, max = MAX_REPA
 const LINES = {
   off: ['Automatic repair is off.', 'ask'],
   paid: ['Not repaired by itself, because it might cost money: paid API usage is on, or no earlier run shows it is free.', 'ask'],
-  attempts: [`Stopped after ${MAX_REPAIRS} repair attempts.`, 'retry'],
   same_error: ['Stopped: two repairs left the same error.', 'retry'],
   machine: ['The server could not start it; a change to the project would not help. Press Redeploy to try again.', null],
   unavailable: ['Automatic repair is not available on this server yet.', null],
@@ -80,8 +82,10 @@ const LINES = {
 // What the hosting row says about a repair, and the button it offers: 'ask' starts one, 'retry' counts from the start again.
 export function repairLine(plan) {
   if (!plan) return null;
-  if (plan.act === 'repair') return { text: `Sent to the Manager to repair (attempt ${plan.attempt} of ${MAX_REPAIRS}).`, action: null };
+  const of = plan.of ?? MAX_REPAIRS;
+  if (plan.act === 'repair') return { text: `Sent to the Manager to repair (attempt ${plan.attempt} of ${of}).`, action: null };
   if (plan.act === 'skip') return { text: 'This failure has already been taken on.', action: 'retry' };
+  if (plan.why === 'attempts') return { text: `Stopped after ${of} repair ${of === 1 ? 'attempt' : 'attempts'}.`, action: 'retry' };
   const [text, action] = LINES[plan.why] ?? ['', null];
   return text ? { text, action } : null;
 }

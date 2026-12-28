@@ -27,9 +27,9 @@ async function send(app, ctx, view, failure) {
   if (!repairable(failure)) return { act: 'stop', why: 'machine' };
   const claim = await quietly(() => ctx.api.repairClaim(app.id, app.shared, failure.attempt, failure.revision, failure.signature), undefined);
   if (claim === undefined) return null;
-  const plan = repairPlan(failure, claim);
+  const plan = repairPlan(failure, claim, ctx.maxRepairs);
   if (plan.act === 'repair') {
-    ctx.send(repairMessage({ name: app.name, failure, log: view.log, attempt: plan.attempt, sameAsBefore: plan.sameAsBefore }));
+    ctx.send(repairMessage({ name: app.name, failure, log: view.log, attempt: plan.attempt, max: plan.of, sameAsBefore: plan.sameAsBefore }));
     ctx.canSend = false;
   }
   return plan;

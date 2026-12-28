@@ -31,15 +31,18 @@ describe('whether it is repaired by itself', () => {
   const claim = (...before) => ({ claimed: true, recent: [{ attempt: 9, signature: failure.signature }, ...before.map((signature, i) => ({ attempt: 8 - i, signature }))] });
 
   it('is, for a first failure that this computer took on', () => {
-    expect(repairPlan(failure, claim())).toEqual({ act: 'repair', attempt: 1, sameAsBefore: false });
-    expect(repairPlan(failure, claim(failure.signature))).toEqual({ act: 'repair', attempt: 2, sameAsBefore: true });
+    expect(repairPlan(failure, claim())).toEqual({ act: 'repair', attempt: 1, sameAsBefore: false, of: 3 });
+    expect(repairPlan(failure, claim(failure.signature))).toEqual({ act: 'repair', attempt: 2, sameAsBefore: true, of: 3 });
   });
 
   it('stops after the limit, and earlier when two repairs left the same error', () => {
     expect(MAX_REPAIRS).toBe(3);
-    expect(repairPlan(failure, claim('a', 'b', 'c'))).toEqual({ act: 'stop', why: 'attempts' });
+    expect(repairPlan(failure, claim('a', 'b', 'c'))).toEqual({ act: 'stop', why: 'attempts', of: 3 });
     expect(repairPlan(failure, claim(failure.signature, failure.signature))).toEqual({ act: 'stop', why: 'same_error' });
-    expect(repairPlan(failure, claim('a'), 1)).toEqual({ act: 'stop', why: 'attempts' });
+    expect(repairPlan(failure, claim('a'), 1)).toEqual({ act: 'stop', why: 'attempts', of: 1 });
+    // The limit the project chose, and the usual one for anything that is not a sensible number.
+    expect(repairPlan(failure, claim('a', 'b', 'c'), 5)).toEqual({ act: 'repair', attempt: 4, sameAsBefore: false, of: 5 });
+    for (const junk of [0, 99, 2.5, '5', null]) expect(repairPlan(failure, claim('a'), junk)).toMatchObject({ act: 'repair', of: 3 });
   });
 
   it('is left to whoever has it, and to a person when the machine is at fault or claims cannot be kept', () => {
@@ -90,6 +93,9 @@ describe('what the hosting row says about it', () => {
     expect(repairLine({ act: 'stop', why: 'attempts' })).toMatchObject({ action: 'retry' });
     expect(repairLine({ act: 'stop', why: 'same_error' })).toMatchObject({ action: 'retry' });
     expect(repairLine({ act: 'skip' })).toMatchObject({ action: 'retry' });
+    expect(repairLine({ act: 'repair', attempt: 2, of: 5 }).text).toBe('Sent to the Manager to repair (attempt 2 of 5).');
+    expect(repairLine({ act: 'stop', why: 'attempts', of: 1 }).text).toBe('Stopped after 1 repair attempt.');
+    expect(repairLine({ act: 'stop', why: 'attempts', of: 5 }).text).toBe('Stopped after 5 repair attempts.');
     for (const why of ['machine', 'unavailable']) expect(repairLine({ act: 'stop', why })).toMatchObject({ action: null });
     expect(repairLine({ act: 'wait', why: 'other' })).toMatchObject({ action: null });
     expect(repairLine(null)).toBeNull();

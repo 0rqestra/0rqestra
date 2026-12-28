@@ -47,6 +47,16 @@ describe('the project menu', () => {
     expect(menu).toContain("menu-switch ${project.autoStart === false ? 'is-on' : ''}");
   });
 
+  it('lets the person choose how many repair attempts the app makes before it stops', () => {
+    const menu = read('ProjectMenu.jsx');
+    expect(menu).toContain('aria-label="Repair attempts before it stops"');
+    expect(menu).toMatch(/\[1, 3, 5\]\.map\(\(n\) => <button key=\{n\} type="button" role="menuitemradio" aria-checked=\{\(project\.repairLimit \?\? MAX_REPAIRS\) === n\}/);
+    const app = read('App.jsx');
+    expect(app).toContain("kind.startsWith('repair-limit-')");
+    expect(app).toContain('maxRepairs:project.repairLimit');
+    expect(read('verified-delivery-hook.mjs')).toContain('maxRepairs: now.maxRepairs');
+  });
+
   it('gives Rename a pencil and each item its own icon', () => {
     const file = read('ProjectMenu.jsx');
     const menu = file.slice(file.indexOf('export function ProjectMenu('), file.indexOf('export function ChatMenu('));
