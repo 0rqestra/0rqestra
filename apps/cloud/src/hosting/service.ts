@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { supabaseHeaders, type SupabaseAuth } from "../queue";
-import { HostingController, HostingError, type HostStatus, type Usage } from "./controller";
+import { HostingController, HostingError, type HostStatus, type Usage, type ProjectVerification } from "./controller";
 import type { AccessDecision } from "./gateway";
 import { detectHosting } from "./detect";
 import { PROJECT_ID, secretNameOk, type HostLimits } from "./host-box";
@@ -213,6 +213,18 @@ function newestLines(lines: string[], budget = 10_000): string[] {
   return out;
 }
 
+// What the checks found, cut so that the status stays within what the database takes (the whole lines are in the build log).
+const toldChecks = (v: ProjectVerification) => v.checks.slice(0, 15).map((c) => ({ id: c.id, title: c.title.slice(0, 80), required: c.required, status: c.status, detail: c.detail.slice(0, c.status === "passed" ? 60 : 200) }));
+
+// What a deploy that worked says about how far the version has been checked.
+function checkedNote(s: HostStatus): string {
+  const v = s.verification;
+  if (!v || v.attempt !== s.current?.version) return "";
+  if (v.state === "passed") return ` Its checks passed (${v.checks.length}).`;
+  if (v.state === "waiting") return " Something is still to be checked before it counts as verified.";
+  return v.state === "basic" ? " It has no criteria of its own, so only that it answers was checked." : "";
+}
+
 const limitsOf = (raw: unknown): Partial<HostLimits> => {
   const out: Partial<HostLimits> = {};
   if (raw && typeof raw === "object") for (const k of ["cpus", "memoryMb", "pids", "tmpMb", "diskMb"] as const) if (typeof (raw as Record<string, unknown>)[k] === "number") out[k] = (raw as Record<string, number>)[k]!;
@@ -354,7 +366,7 @@ export class HostingService {
           if (head !== null && s.lastError && s.failure) this.remember(key, s.failure.attempt, head);
           if (s.lastError) throw new HostingError(s.lastError);
           if (head !== null && s.current) this.remember(key, s.current.version, head);
-          return `Version ${s.current?.version ?? "?"} is running.${copied ? ` ${copied}` : ""}`;
+          return `Version ${s.current?.version ?? "?"} is running.${checkedNote(s)}${copied ? ` ${copied}` : ""}`;
         } finally {
           fs.rmSync(dir, { recursive: true, force: true });
         }
@@ -383,9 +395,11 @@ export class HostingService {
     const live = s.asleep || (s.current && (s.state === "running" || s.state === "updating"));
     return {
       status: {
-        state: s.asleep ? "running" : s.state, ...(s.asleep ? { asleep: true } : {}), version: s.current?.version ?? null, versions: s.versions, lastError: s.lastError?.slice(0, 600) ?? null, log: newestLines(s.buildLog), kind: s.current?.kind ?? null,
+        state: s.asleep ? "running" : s.state, ...(s.asleep ? { asleep: true } : {}), version: s.current?.version ?? null, versions: s.versions, lastError: s.lastError?.slice(0, 600) ?? null, log: newestLines(s.buildLog, s.verification ? 6_000 : 10_000), kind: s.current?.kind ?? null,
         // Why the last start or deploy failed: the cause, what to do, and which workspace version it was (null: not from a shared workspace).
         ...(s.failure ? { failure: { ...s.failure, summary: s.failure.summary.slice(0, 300), file: s.failure.file?.slice(0, 200) ?? null, revision: this.built.get(s.project)?.get(s.failure.attempt) ?? null } } : {}),
+        // What the checks of the latest started version found, and which workspace version that was.
+        ...(s.verification ? { verification: { attempt: s.verification.attempt, at: s.verification.at, state: s.verification.state, checks: toldChecks(s.verification), revision: this.built.get(s.project)?.get(s.verification.attempt) ?? null } } : {}),
         // The workspace version the running version was built from (null: it was not built from a shared workspace, or this is not known).
         workspaceVersion: s.current ? this.built.get(s.project)?.get(s.current.version) ?? null : null,
         ...(this.used.get(s.project)?.usage ? { usage: this.used.get(s.project)!.usage } : {}),
@@ -413,6 +427,15 @@ export class HostingService {
     if (!force && this.reported.get(key) === text) return;
     this.reported.set(key, text);
     await this.o.backend.report(who.owner, who.project, status, url);
+  }
+
+  // A deploy that is still going on has something to tell: its checks have begun.
+  async progress(key: string): Promise<void> {
+    try {
+      await this.report(key);
+    } catch (e) {
+      this.o.onError?.(`report ${key}`, e);
+    }
   }
 
   // Tells the database about every project whose state changed since it was last told (a crash, a restart, an idle stop).

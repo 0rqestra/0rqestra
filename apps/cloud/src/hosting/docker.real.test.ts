@@ -175,11 +175,42 @@ describe.skipIf(!enabled)("the Hosting Controller against real Docker", () => {
     expect(controller.status("secrets_1").state).toBe("stopped");
   }, 60_000);
 
-  it("runs the lobby game example in the same locked box, and two players play a round through it", async () => {
+  it("verifies the lobby game example before it takes over, and keeps it when a broken version comes", async () => {
     const dir = path.resolve(__dirname, "../../examples/lobby-game");
     const plan = detectHosting({ packageJson: JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as unknown, files: fs.readdirSync(dir) });
     const s = await controller.deploy("lobby_1", dir, plan);
     expect([s.lastError, s.state]).toEqual([null, "running"]);
+    // The example's own criteria were played against the real container before it took over, and what serves now is a fresh one.
+    expect(s.verification?.checks.map((c) => `${c.status} ${c.id}`)).toEqual(["passed app-home", "passed app-assets", "passed join-by-code", "passed play-in-sync", "passed reconnect", "passed lobbies-apart", "passed app-running"]);
+    expect(s.verification).toMatchObject({ attempt: 1, state: "passed" });
+    const url = `http://${s.current!.address}:${s.current!.port}`;
+    try {
+      const fresh = await (await fetch(`${url}/api/join`, { method: "POST", body: "{}" })).json() as { token: string };
+      const first = await fetch(`${url}/api/events`, { headers: { authorization: `Bearer ${fresh.token}` } });
+      const reader = first.body!.getReader();
+      expect(JSON.parse(Buffer.from((await reader.read()).value!).toString().split("\n")[0]!)).toMatchObject({ lobbies: [], leaderboard: [] });
+      await reader.cancel();
+
+      // A new version whose lobby codes no longer work fails the criteria, and the one that passed keeps serving.
+      const broken = path.join(tmp, "src", "lobby-broken");
+      fs.cpSync(dir, broken, { recursive: true });
+      const rooms = fs.readFileSync(path.join(broken, "rooms.mjs"), "utf8");
+      const join = 'enter: (p, a) => enter(p, lobbies.get(a.lobby) ?? no("That lobby is gone.")),';
+      expect(rooms).toContain(join);
+      fs.writeFileSync(path.join(broken, "rooms.mjs"), rooms.replace(join, "enter: () => {},"));
+      const next = await controller.deploy("lobby_1", broken, plan);
+      expect(next).toMatchObject({ state: "running", current: { version: 1 }, verification: { attempt: 2, state: "failed" }, failure: { kind: "checks" } });
+      expect(next.lastError).toMatch(/^Version 2 failed its checks, so version 1 keeps running\. A second player joins/);
+      expect(sh("ps", "-a", "--filter", "label=dev.orqestra.project=lobby_1", "--format", "{{.Names}}").stdout.trim()).toBe("orq-host-lobby_1-v1");
+    } finally {
+      await controller.purge("lobby_1");
+    }
+  }, 120_000);
+
+  it("lets two players play a round through the example in the same locked box", async () => {
+    const dir = path.resolve(__dirname, "../../examples/lobby-game");
+    const plan = detectHosting({ packageJson: JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as unknown, files: fs.readdirSync(dir) });
+    const s = await controller.deploy("lobby_2", dir, plan);
     const url = `http://${s.current!.address}:${s.current!.port}`;
     try {
       const join = async (name: string) => ((await (await fetch(`${url}/api/join`, { method: "POST", body: JSON.stringify({ name }) })).json()) as { token: string }).token;
@@ -200,7 +231,7 @@ describe.skipIf(!enabled)("the Hosting Controller against real Docker", () => {
       const end = await see(ann);
       expect([end.lobby.winner, end.leaderboard]).toEqual(["Bo", [{ name: "Bo", wins: 1 }]]);
     } finally {
-      await controller.purge("lobby_1");
+      await controller.purge("lobby_2");
     }
   }, 120_000);
 

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Docker } from "../docker";
 import { HostingController, parseStats, HostingError, type HostEvent } from "./controller";
 import { detectHosting } from "./detect";
+import type { Verification } from "./app-checks";
 
 // The controller against a scripted docker: it checks the calls and the states, not the isolation (host-box.test.ts and the
 // real-docker tests do that).
@@ -52,7 +53,9 @@ describe("the Hosting Controller", () => {
   const make = (more: Partial<ConstructorParameters<typeof HostingController>[0]> = {}) =>
     new HostingController({
       docker, root: path.join(tmp, "hosting"), user: "1000:1000", now: () => now, sleep: () => Promise.resolve(), healthAttempts: 3,
-      probe: () => Promise.resolve(script.healthy), onEvent: (e) => events.push(e), ...more,
+      probe: () => Promise.resolve(script.healthy), onEvent: (e) => events.push(e),
+      // The real checks talk to the started app; there is none here (app-checks.test.ts covers them).
+      check: () => Promise.resolve({ state: "basic", checks: [] }), ...more,
     });
   const project = (name: string, files: Record<string, string>): string => {
     const dir = path.join(tmp, "src", name);
@@ -144,6 +147,69 @@ describe("the Hosting Controller", () => {
     expect(s.failure).toMatchObject({ kind: "missing_file", file: "match.js", attempt: 2 });
     expect(s.buildLog.join("\n")).toContain("Missing required module: match.js, imported by server.js.");
     expect(calls.some((a) => a[0] === "run" && !a.includes("--rm"))).toBe(false);
+  });
+
+  describe("checking what was started, before it takes over", () => {
+    const own = (status: "passed" | "failed", id = "two-players"): Verification => ({ state: status, checks: [{ id, title: "Two players meet", required: true, status, detail: status === "failed" ? "Step 3 (bo POST /api/act): status 500" : "3 steps." }] });
+    const src = () => project("padel", { "package.json": "{}", "server.js": "x" });
+    const serves = () => calls.filter((a) => a[0] === "run" && !a.includes("--rm")).length;
+
+    it("asks about the started version, at its own address and folder", async () => {
+      const seen: unknown[] = [];
+      const s = await make({ check: (o) => (seen.push([o.target, fs.existsSync(path.join(o.dir, "server.js"))]), Promise.resolve(own("passed"))) }).deploy("padel", src(), nodePlan);
+      expect(seen).toEqual([[{ kind: "container", host: "172.30.0.2", port: 3000 }, true]]);
+      expect(s).toMatchObject({ state: "running", lastError: null, verification: { attempt: 1, state: "passed" } });
+      expect(s.buildLog).toEqual(expect.arrayContaining(["--- checks of the started app ---", "passed two-players: 3 steps."]));
+    });
+
+    it("keeps the version that passed when the next one fails its checks, and says what failed", async () => {
+      let next = own("passed");
+      const c = make({ check: () => Promise.resolve(next) });
+      await c.deploy("padel", src(), nodePlan);
+      next = own("failed");
+      calls.length = 0;
+      const s = await c.deploy("padel", src(), nodePlan);
+      expect(s).toMatchObject({ state: "running", versions: [1], current: { version: 1 }, verification: { attempt: 2, state: "failed" }, failure: { kind: "checks", attempt: 2 } });
+      expect(s.lastError).toBe("Version 2 failed its checks, so version 1 keeps running. Two players meet: Step 3 (bo POST /api/act): status 500");
+      expect(calls).toContainEqual(["rm", "-f", "orq-host-padel-v2"]);
+      expect(calls).not.toContainEqual(["rm", "-f", "orq-host-padel-v1"]);
+    });
+
+    it("puts a first version in place although it fails, and never calls it verified", async () => {
+      const s = await make({ check: () => Promise.resolve(own("failed")) }).deploy("padel", src(), nodePlan);
+      expect(s).toMatchObject({ state: "running", current: { version: 1 }, verification: { attempt: 1, state: "failed" } });
+      expect(s.lastError).toBe("Version 1 is running, but it failed its checks. Two players meet: Step 3 (bo POST /api/act): status 500");
+    });
+
+    it("starts a version afresh after the project's own criteria have played with it, and only then", async () => {
+      await make({ check: () => Promise.resolve({ state: "basic", checks: [own("passed", "app-home").checks[0]!] }) }).deploy("padel", src(), nodePlan);
+      expect(serves()).toBe(1);
+      calls.length = 0;
+      const s = await make({ check: () => Promise.resolve(own("passed")) }).deploy("other", src(), nodePlan);
+      expect(serves()).toBe(2);
+      expect(s.state).toBe("running");
+    });
+
+    it("stops calling it verified when it keeps stopping by itself", async () => {
+      const c = make({ check: () => Promise.resolve(own("passed")), restart: { maxRestarts: 1, windowMs: 60_000, baseDelayMs: 0, maxDelayMs: 0 } });
+      await c.deploy("padel", src(), nodePlan);
+      script.running = "false 1";
+      for (let i = 0; i < 4 && c.status("padel").state !== "failed"; i++) await c.tick();
+      expect(c.status("padel")).toMatchObject({ state: "failed", verification: { attempt: 1, state: "failed" } });
+    });
+
+    it("keeps what was checked across a restart of the worker", async () => {
+      let next = own("passed");
+      const first = make({ check: () => Promise.resolve(next) });
+      await first.deploy("padel", src(), nodePlan);
+      next = own("failed");
+      await first.deploy("padel", src(), nodePlan);
+      const second = make({ check: () => Promise.resolve(own("failed")) });
+      expect(second.restore(JSON.parse(JSON.stringify(first.snapshot())))).toBe(1);
+      expect(second.status("padel").verification).toMatchObject({ attempt: 2, state: "failed", checks: [{ id: "two-players", status: "failed" }] });
+      // The restored version still counts as one that passed, so a failing one does not replace it.
+      expect(await second.deploy("padel", src(), nodePlan)).toMatchObject({ current: { version: 1 }, versions: [1] });
+    });
   });
 
   it("is not deployed until it is", () => {

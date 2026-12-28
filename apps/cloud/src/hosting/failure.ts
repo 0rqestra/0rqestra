@@ -5,7 +5,7 @@
 import path from "node:path";
 import { APP_DIR } from "./host-box";
 
-export type FailureKind = "missing_file" | "missing_dependency" | "syntax_error" | "read_only" | "port_in_use" | "wrong_port" | "out_of_memory" | "crashed" | "no_answer" | "build" | "start";
+export type FailureKind = "missing_file" | "missing_dependency" | "syntax_error" | "read_only" | "port_in_use" | "wrong_port" | "out_of_memory" | "crashed" | "no_answer" | "build" | "start" | "checks";
 
 export interface ContainerEnd {
   // From docker inspect; null when the container could not be looked at.

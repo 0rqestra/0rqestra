@@ -67,7 +67,9 @@ describe("the hosting worker's loop", () => {
     },
   };
   const NODE = { "package.json": JSON.stringify({ scripts: { start: "node server.js" } }), "server.js": "x" };
-  const controllerFor = (root = path.join(tmp, "hosting")) => new HostingController({ docker, root, user: "1000:1000", now: () => now, sleep: () => Promise.resolve(), healthAttempts: 2, probe: () => Promise.resolve(true), maxProjects: 3 });
+  // What a deploy of a project without criteria of its own says.
+  const running = (version: number) => `Version ${version} is running. It has no criteria of its own, so only that it answers was checked.`;
+  const controllerFor = (root = path.join(tmp, "hosting")) => new HostingController({ docker, root, user: "1000:1000", now: () => now, sleep: () => Promise.resolve(), healthAttempts: 2, probe: () => Promise.resolve(true), maxProjects: 3, check: () => Promise.resolve({ state: "basic", checks: [] }) });
   const serviceFor = (controller = controllerFor(), more: { stateFile?: string; backend?: HostingBackend } = {}) =>
     new HostingService({ controller, backend: more.backend ?? backend, source, worker: "w1", workdir: path.join(tmp, "work"), urlOf: (k) => `https://${k.replace(/_/g, "-")}.sites.test/`, ...more });
 
@@ -93,7 +95,7 @@ describe("the hosting worker's loop", () => {
     const id = backend.add(OWNER_A, "padel", "deploy");
     expect(await s.runOnce()).toBe(true);
     expect(pulled).toEqual([{ owner: OWNER_A, project: "padel" }]);
-    expect(backend.last()).toMatchObject({ id, status: "done", message: "Version 1 is running." });
+    expect(backend.last()).toMatchObject({ id, status: "done", message: running(1) });
     const key = s.keyOf(OWNER_A, "padel");
     expect(s.ownerOf(key)).toBe(OWNER_A);
     expect(backend.reports.at(-1)).toMatchObject({ owner: OWNER_A, project: "padel", url: `https://${key.replace(/_/g, "-")}.sites.test/` });
@@ -142,7 +144,7 @@ describe("the hosting worker's loop", () => {
     it("is what runs when the request names the folder, and nothing else of the project goes to the server", async () => {
       files[`${OWNER_A}/club`] = { "index.html": "home", "notes/plan.md": "x", "padel/package.json": NODE["package.json"], "padel/server.js": "x" };
       const s = await deploy({ root: "padel" });
-      expect(backend.last()).toMatchObject({ status: "done", message: "Version 1 is running." });
+      expect(backend.last()).toMatchObject({ status: "done", message: running(1) });
       expect(start()!.slice(-3)).toEqual(["npm", "run", "start"]);
       expect(onServer(s)).toEqual(["package.json", "server.js"]);
     });
@@ -205,7 +207,7 @@ describe("the hosting worker's loop", () => {
       await s.runOnce();
       expect(backend.last().status, a).toBe("done");
     }
-    expect(backend.finished.map((f) => f.message)).toEqual(["Version 1 is running.", "Version 2 is running.", "Stopped.", "Started.", "Restarted.", "Back to version 1."]);
+    expect(backend.finished.map((f) => f.message)).toEqual([running(1), running(2), "Stopped.", "Started.", "Restarted.", "Back to version 1."]);
     expect(backend.reports.at(-1)!.status).toMatchObject({ state: "running", version: 1 });
   });
 
@@ -246,7 +248,7 @@ describe("the hosting worker's loop", () => {
     // It can go on from there: a new deploy is version 2.
     backend.add(OWNER_A, "padel", "deploy");
     await s2.runOnce();
-    expect(backend.last().message).toBe("Version 2 is running.");
+    expect(backend.last().message).toBe(running(2));
   });
 
   describe("a deleted project", () => {
@@ -453,6 +455,42 @@ describe("the hosting worker's loop", () => {
     expect(Buffer.byteLength(JSON.stringify(status))).toBeLessThan(16_000);
     expect(backend.last().message).toMatch(/^Missing required module: match\.js, imported by server\.js\./);
     expect(backend.logsPut.find((l) => l.kind === "build" && l.attempt === 1)!.lines.at(-1)).toContain("Cannot find module");
+  });
+
+  it("tells the app what the checks found, for which workspace version, within the database's size limit", async () => {
+    const withHead: HostingSource = { pull: (o, p, into, r) => source.pull(o, p, into, r).then(() => "Files from workspace version 77 (2 files, 1 KB, checked).") };
+    let status: "passed" | "failed" = "passed";
+    const many = () => Array.from({ length: 15 }, (_, i) => ({ id: `check-${i}`, title: "t".repeat(200), required: true, status, detail: "d".repeat(400) }));
+    const controller = new HostingController({ docker, root: path.join(tmp, "hosting"), user: "1000:1000", now: () => now, sleep: () => Promise.resolve(), healthAttempts: 2, probe: () => Promise.resolve(true), check: () => Promise.resolve({ state: status, checks: many() }) });
+    const s = new HostingService({ controller, backend, source: withHead, worker: "w1", workdir: path.join(tmp, "work"), urlOf: () => "https://x.test/" });
+    backend.add(OWNER_A, "padel", "deploy");
+    await s.runOnce();
+    expect(backend.last()).toMatchObject({ status: "done" });
+    expect(backend.last().message).toContain("Version 1 is running. Its checks passed (15).");
+    expect(backend.reports.at(-1)!.status).toMatchObject({ verification: { attempt: 1, state: "passed", revision: 77 } });
+    status = "failed";
+    script.logs = `${"x".repeat(390)}\n`.repeat(150);
+    backend.add(OWNER_A, "padel", "deploy");
+    await s.runOnce();
+    expect(backend.last()).toMatchObject({ status: "failed" });
+    expect(backend.last().message).toMatch(/^Version 2 failed its checks, so version 1 keeps running\./);
+    const told = backend.reports.at(-1)!.status;
+    expect(told).toMatchObject({ state: "running", version: 1, workspaceVersion: 77, verification: { attempt: 2, state: "failed", revision: 77 }, failure: { kind: "checks", revision: 77 } });
+    expect((told.verification as { checks: unknown[] }).checks).toHaveLength(15);
+    expect(Buffer.byteLength(JSON.stringify(told))).toBeLessThan(16_000);
+  });
+
+  it("says so when a project has no criteria of its own, or something still has to be checked", async () => {
+    let state: "basic" | "waiting" = "basic";
+    const controller = new HostingController({ docker, root: path.join(tmp, "hosting"), user: "1000:1000", now: () => now, sleep: () => Promise.resolve(), healthAttempts: 2, probe: () => Promise.resolve(true), check: () => Promise.resolve({ state, checks: [] }) });
+    const s = serviceFor(controller);
+    backend.add(OWNER_A, "padel", "deploy");
+    await s.runOnce();
+    expect(backend.last().message).toBe(running(1));
+    state = "waiting";
+    backend.add(OWNER_A, "padel", "deploy");
+    await s.runOnce();
+    expect(backend.last().message).toBe("Version 2 is running. Something is still to be checked before it counts as verified.");
   });
 
   it("does not let a log that cannot be saved fail the deploy", async () => {

@@ -99,6 +99,7 @@ export async function startHosting(o: HostingStartOptions): Promise<{ stop: () =
   let service: HostingService | null = null;
   const controller = new HostingController({
     secretsFor: (key) => (service ? service.secretsFor(key) : Promise.resolve(null)),
+    onProgress: (key) => void service?.progress(key),
     docker: o.docker,
     root,
     maxProjects: config.maxProjects,
