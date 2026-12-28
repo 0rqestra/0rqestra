@@ -97,6 +97,18 @@ class CliFake implements ProviderAdapter {
 }
 
 describe("upgrade: existing Claude Code and Codex assignments", () => {
+  it("a provider's models are listed only from its official endpoint, as when it is saved", async () => {
+    const calls: string[] = [];
+    const service = new ConnectionService(new ConnectionStore(tmp(), box), (async (url: string | URL) => { calls.push(String(url)); return Response.json({ data: [] }); }) as never);
+    const api = CATALOG.flatMap((v) => v.methods).find((m) => m.kind === "api" && m.baseUrl)!;
+    const saved = service.save({ method: api.id, name: "Mine", baseUrl: api.baseUrl, model: "some-model", key: "sk-test-0000000000000000" });
+    await expect(service.discover({ id: saved.id, baseUrl: "https://example.com/v1" })).rejects.toThrow(/official endpoint/);
+    expect(calls).toEqual([]);
+    await service.discover({ id: saved.id });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.startsWith(api.baseUrl!)).toBe(true);
+  });
+
   it("first start without a connections file keeps the subscription tools under their old ids", () => {
     const file = migrateFile(null);
     expect(file).toEqual({ version: 1, builtIns: ["claude", "codex", "gemini", "copilot", "kimi"], connections: [] });
