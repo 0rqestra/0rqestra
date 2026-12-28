@@ -45,6 +45,8 @@ export function builtinExclusion(rel: string): Exclusion | null {
     if (DEP_DIRS.includes(d)) return "dependency";
     if (CACHE_DIRS.includes(d)) return "cache";
   }
+  // Git's own data is a file, not a folder, in a submodule or an extra worktree.
+  if (name === ".git") return "app";
   if (SECRET_FILES.some((r) => r.test(name))) return "secret";
   if (JUNK_FILES.some((r) => r.test(name))) return "junk";
   return null;
