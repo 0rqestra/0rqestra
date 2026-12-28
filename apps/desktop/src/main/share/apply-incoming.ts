@@ -15,6 +15,7 @@ import { diffLines, type DiffLine } from "../live/live-diff";
 import { liveWithheld, WITHHELD_TEXT } from "../live/live-filter";
 import { syncablePath } from "../workspace/sync-policy";
 import type { IncomingSet } from "./transport";
+import { writeStored } from "../stored-json";
 
 const MAX_FILE = 25 * 1024 * 1024;
 const MAX_FILES = 200;
@@ -59,8 +60,7 @@ export class AppliedState {
     return this.read()[rel] ?? null;
   }
   set(entries: Record<string, string>): void {
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    fs.writeFileSync(this.file, JSON.stringify({ applied: { ...this.read(), ...entries } }));
+    writeStored(this.file, JSON.stringify({ applied: { ...this.read(), ...entries } }));
   }
 }
 

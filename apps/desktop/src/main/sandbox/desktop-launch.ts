@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ChildProcess } from "node:child_process";
 import type { AppStatus } from "./sandbox";
+import { writeStored } from "../stored-json";
 
 // Desktop apps the team built (Electron, Tauri, a built program) cannot show inside a container's window,
 // so they run on this computer, outside Docker, with the user's own permissions. That is less isolated
@@ -72,10 +73,7 @@ export class DesktopApprovals {
   approved(projectId: string, productId: string, display: string): boolean { return this.data[this.key(projectId, productId)] === display; }
   approve(projectId: string, productId: string, display: string): void {
     this.data[this.key(projectId, productId)] = display;
-    if (this.file) {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(this.file, JSON.stringify(this.data, null, 2));
-    }
+    if (this.file) writeStored(this.file, JSON.stringify(this.data, null, 2));
   }
 }
 
