@@ -131,8 +131,9 @@ main:has(.page:target) .chat-view{display:none}
 .plan .btn{align-self:stretch}
 
 /* Guest chat (start.mjs): the conversation as the app shows it, and the box that asks to log in at the limit. */
-.thread{list-style:none;margin:0;padding:24px 32px 12px;width:100%;max-width:760px;align-self:center;text-align:left}
-.thread li{overflow-wrap:anywhere;font-size:15.5px;line-height:1.65;margin-bottom:20px}
+.thread{list-style:none;margin:0;padding:24px 32px 12px;width:100%;max-width:760px;align-self:center;text-align:start}
+/* Each line reads its own way, as in the app: an Arabic or Hebrew line from the right, an English one from the left. */
+.thread li{overflow-wrap:anywhere;font-size:15.5px;line-height:1.65;margin-bottom:20px;unicode-bidi:plaintext}
 .thread .from-user{width:fit-content;max-width:84%;margin:0 0 28px auto;padding:10px 15px;border:1px solid light-dark(transparent,var(--line));border-radius:15px;background:light-dark(#f3f3f5,#1c1c1c);white-space:pre-wrap}
 .thread .from-orqestra{white-space:pre-wrap}
 .thread .waiting{color:var(--muted)}
@@ -333,6 +334,13 @@ main:has(.page:target) .chat-view{display:none}
   .chat-view.with-tree .chat-col{flex:0 0 clamp(300px,calc((100% - 14px) * .38),calc(100% - 334px));border-right:1px solid var(--line)}
   .chat-view.with-tree .conductor-figure{width:180px}
   .chat-view.with-tree .welcome h1{font-size:30px}
+}
+/* index.html has the panel and with-tree from the start, so the chat is where it stays from the first paint and does not
+   jump aside when start.mjs draws the tree. Without scripts nothing draws it: the empty panel goes, and the chat has the
+   whole width. */
+@media (scripting:none){
+  .tree-panel{display:none}
+  .chat-view.with-tree .chat-col{flex:1;border-right:0}
 }
 .tree-panel .pt-box{cursor:default}
 .project-tree{--pt-violet:#7c5cff;--pt-gold:#c9952f;--pt-card:light-dark(#ffffff,#252527);--pt-line:light-dark(#e7e7ea,#323236);--pt-rail:light-dark(#dedde6,#3a3842);--pt-ic:light-dark(#f6f6f8,#2f2f33);--pt-shadow:0 1px 2px rgba(0,0,0,.05),0 4px 14px rgba(20,10,60,.05);
