@@ -31,3 +31,9 @@ it('starts both required-check workflows for every PR, including docs/database a
     expect(settings).toEqual([]); // No paths, branches or event-type filter can suppress the required jobs.
   }
 });
+
+it('cancels the run for a pull request commit that a new push replaced, but never a running one on main', () => {
+  for (const src of workflows) {
+    expect(src).toMatch(/^concurrency:\n {2}group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.event\.pull_request\.number \|\| github\.ref \}\}\n {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m);
+  }
+});

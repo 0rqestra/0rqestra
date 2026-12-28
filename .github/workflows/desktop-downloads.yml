@@ -11,6 +11,13 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run for the commit it replaces, so runners (macOS above all, the slowest
+# to get) go to the commits that can still be merged. On main a running run is never cancelled: a newer push waits
+# for it, and replaces an older push that is still waiting.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   desktop:
     name: Build (${{ matrix.os }})
