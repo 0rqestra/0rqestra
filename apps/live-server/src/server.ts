@@ -395,6 +395,9 @@ export async function startLiveServer(opts: LiveServerOptions): Promise<LiveServ
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
 
   httpServer.on("upgrade", (req, socket, head) => {
+    // Node takes its own error listener off an upgraded socket: without this one, a client that resets its
+    // connection while it is being refused would end the whole server.
+    socket.on("error", () => socket.destroy());
     const path = (req.url ?? "").split("?")[0];
     if (hosting && path === HOSTING_PATH) return hosting.upgrade(req, socket, head);
     if (path !== LIVE_PATH) {
