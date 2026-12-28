@@ -412,6 +412,18 @@ describe("publishing many files", () => {
     await expect(publisher.publish(work, true, p.token, "Too many")).rejects.toThrow(/501 files.*at most 500/);
     expect(git("status", "--porcelain")).toBe("?? a-folder-with-a-long-name/\n");
   });
+
+  it("keeps the preview's token when git's error and answer arrive in another order", async () => {
+    const { work, dir } = setup("publish-unborn");
+    fs.writeFileSync(path.join(work, "a.txt"), "x\n");
+    const real = gitRunner(path.join(dir, "no-hooks"));
+    let n = 0;
+    const publisher = new LivePublisher(async (cwd, args, ms) => {
+      const r = await real(cwd, args, ms);
+      return args[0] === "rev-parse" && r.code !== 0 ? { ...r, out: `${r.out}${"\n".repeat(n++)}fatal` } : r;
+    });
+    expect((await publisher.preview(work)).token).toBe((await publisher.preview(work)).token);
+  });
 });
 
 describe("the live view says how this computer stands against the workspace", () => {

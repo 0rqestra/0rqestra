@@ -48,7 +48,10 @@ export class LivePublisher {
       files.push({ path: rel, status, added: c?.a ?? null, removed: c?.r ?? null });
     }
     files.sort((a, b) => (a.path < b.path ? -1 : 1));
-    const head = (await this.git(folder, ["rev-parse", "HEAD"])).out.trim();
+    // Only git's answer itself: without a first commit it also writes an error, and the two arrive in either order, which
+    // changed the token although no file had.
+    const rev = await this.git(folder, ["rev-parse", "HEAD"]);
+    const head = rev.code === 0 ? (rev.stdout ?? "").trim() : "";
     const token = files.length ? sha(JSON.stringify({ head, files })) : "";
     const n = (s: PublishFile["status"]) => files.filter((f) => f.status === s).length;
     const summary = files.length ? `${files.length} file${files.length === 1 ? "" : "s"}: ${n("new")} new, ${n("changed")} changed, ${n("deleted")} deleted${held.length ? `. ${held.length} held back (not published).` : "."}` : held.length ? `Nothing to publish. ${held.length} held back.` : "Nothing to publish: GitHub is up to date with this folder.";
