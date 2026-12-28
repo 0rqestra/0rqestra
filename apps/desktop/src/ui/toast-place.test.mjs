@@ -11,10 +11,12 @@ const read = (file) => readFileSync(join(here, file), 'utf8').replace(/\r\n/g, '
 describe('where a toast stands', () => {
   const css = read('app.css');
 
-  it('stands just above the message box while a chat is open, centred on it', () => {
-    expect(css).toContain('@supports (anchor-name:--a){.composer-wrap{anchor-name:--composer}.toast{position-anchor:--composer;bottom:calc(anchor(top,17px) + 6px);margin-inline:0;justify-self:anchor-center}}');
+  it('stands just above the message box while a chat is open, centred on it and no wider than the box', () => {
+    // With the tree beside the chat a 560 px toast reached over the sidebar and the tree; now it lines up with the box.
+    expect(css).toContain('@supports (anchor-name:--a){.composer-wrap{anchor-name:--composer}.composer{anchor-name:--composer-box}.toast{position-anchor:--composer;bottom:calc(anchor(top,17px) + 6px);margin-inline:0;justify-self:anchor-center;max-width:min(560px,calc(100vw - 32px),anchor-size(--composer-box width,100vw))}}');
     // One message box is the anchor: the chat's.
     expect(read('App.jsx').match(/className="composer-wrap"/g)).toHaveLength(1);
+    expect(read('App.jsx').match(/className="composer"/g)).toHaveLength(1);
   });
 
   it('stays where it was without a message box, or where anchor positioning is missing', () => {
@@ -23,6 +25,8 @@ describe('where a toast stands', () => {
     expect(base).not.toBeNull();
     const [, fallback, gap] = /bottom:calc\(anchor\(top,(\d+)px\) \+ (\d+)px\)/.exec(css);
     expect(Number(fallback) + Number(gap)).toBe(Number(base[1]));
+    // Without a box the width falls back to the old limit (min(560px, 100vw - 32px)).
+    expect(css).toContain('max-width:min(560px,calc(100vw - 32px));animation:toast-in');
     // Other pages replace the chat, so no message box is left to stand above.
     expect(read('App.jsx')).toMatch(/:page==='accounts'\?<AddAIPage /);
   });
