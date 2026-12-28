@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { openAIClient } from "../../desktop/src/main/tool-engine/clients";
 import type { ModelClient } from "../../desktop/src/main/tool-engine/standard";
-import { copyNames, manifestDigest, NOT_KEPT, NOT_PUBLISHED, plainFiles, runFile, type Manifest, type ProjectFiles, type Published } from "./project-files";
+import { copyNames, manifestDigest, NOT_KEPT, NOT_PUBLISHED, plainFiles, runFile, UNREADABLE, type Manifest, type ProjectFiles, type Published } from "./project-files";
 import { supabaseHeaders, type SupabaseAuth } from "./queue";
 
 // What the worker uses in production, against Orqestra's Supabase project:
@@ -256,7 +256,7 @@ export class SupabaseProjectFiles implements ProjectFiles {
     const base = raw ? (JSON.parse(raw.toString("utf8")) as Record<string, string>) : {};
     const now = plainFiles(from, NOT_PUBLISHED);
     const current = new Set((await this.store.list(prefix)).map((k) => k.slice(prefix.length + 1)));
-    const theirsOf = async (rel: string) => (current.has(rel) ? ((b) => (b ? sha(b) : null))(await this.store.get(`${prefix}/${rel}`)) : null);
+    const theirsOf = async (rel: string) => (current.has(rel) ? ((b) => (b ? sha(b) : UNREADABLE))(await this.store.get(`${prefix}/${rel}`)) : null);
     const out: Published = { written: [], deleted: [], conflicts: [] };
     for (const rel of now.keys()) {
       if (!safeRel(rel)) continue;
