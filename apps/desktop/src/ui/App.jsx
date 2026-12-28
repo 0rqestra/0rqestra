@@ -16,6 +16,7 @@ import {readTheme,applyTheme} from './theme.mjs';
 import {readMotion,decorationMoves} from './work-pulse.mjs';
 import {WorkMotion,WorkTrail,useWork,useMotionSetting,WorkAnnouncer,useLinger} from './WorkPulse.jsx';
 import {appShortcut,focusesMessageOnOpen,recallsLast,sendsOnEnter,shortcutLabel,touchOnly,typesIntoMessage} from './shortcuts.mjs';
+import {dialogFocus} from './drawer.mjs';
 import {watchVersion} from './web-version.mjs';
 import {readLaunch,dismissBoot} from './launch.mjs';
 import {TAB_CHANNEL,watchTabs,readWrite,writtenByNewer,stampWrite} from './one-tab.mjs';
@@ -1513,7 +1514,9 @@ function ChatState({busy,unread}){if(busy)return <span className="chat-state cha
 // A dialog that keeps keys to itself is open (Settings, Help, search, a confirmation).
 const modalShown=()=>Boolean(document.querySelector('[aria-modal="true"],dialog[open]'));
 
-function Modal({children,onClose}) {const ref=useRef(null);useEffect(()=>{const previous=document.activeElement;const el=ref.current;el.querySelector('input,select,button')?.focus();const trap=e=>{if(e.key!=='Tab')return;const items=[...el.querySelectorAll('button:not([disabled]),input,select,textarea')];if(e.shiftKey&&document.activeElement===items[0]){e.preventDefault();items.at(-1)?.focus();}else if(!e.shiftKey&&document.activeElement===items.at(-1)){e.preventDefault();items[0]?.focus();}};el.addEventListener('keydown',trap);return()=>{el.removeEventListener('keydown',trap);previous?.focus();};},[]);return <div className="modal-scrim" onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}><div className="modal" role="dialog" aria-modal="true" aria-labelledby="dialog-title" ref={ref}>{children}</div></div>;}
+// The opener is read while the dialog renders, before a field in it takes focus with autoFocus, so Escape gives focus back
+// to the button that opened the dialog and not to a field that is gone.
+function Modal({children,onClose}) {const ref=useRef(null);const [opener]=useState(()=>document.activeElement);useEffect(()=>{const el=ref.current;dialogFocus(el,document.activeElement)?.focus();const trap=e=>{if(e.key!=='Tab')return;const items=[...el.querySelectorAll('button:not([disabled]),input,select,textarea')];if(e.shiftKey&&document.activeElement===items[0]){e.preventDefault();items.at(-1)?.focus();}else if(!e.shiftKey&&document.activeElement===items.at(-1)){e.preventDefault();items[0]?.focus();}};el.addEventListener('keydown',trap);return()=>{el.removeEventListener('keydown',trap);opener?.focus?.();};},[]);return <div className="modal-scrim" onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}><div className="modal" role="dialog" aria-modal="true" aria-labelledby="dialog-title" ref={ref}>{children}</div></div>;}
 // Agents in other projects that can be added here with their skills (not ones already in this tree).
 // Agents of removed projects stay in the agent library, so they can still be added (with their skills).
 function existingAgents(projects,project,library=[],profiles=[]){const here=new Set([...project.graph.nodes.map(n=>n.agentKey).filter(Boolean),...profiles.map(p=>p.id)]);const seen=new Map();for(const p of projects){if(p.id===project.id)continue;for(const n of p.graph?.nodes||[]){if(n.role==='Manager'||!n.agentKey||here.has(n.agentKey)||seen.has(n.agentKey))continue;seen.set(n.agentKey,{...n,projectName:p.name});}}for(const a of library){if(!a?.agentKey||a.role==='Manager'||here.has(a.agentKey)||seen.has(a.agentKey))continue;seen.set(a.agentKey,{...a,projectName:`${a.projectName} (removed)`});}return [...seen.values()];}

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { drawerEscape, focusBackTo } from './drawer.mjs';
+import { dialogFocus, drawerEscape, focusBackTo } from './drawer.mjs';
 
 const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
 const aside = { closest: () => null };
@@ -77,5 +77,43 @@ describe('the drawers', () => {
     expect(css).toContain('.drawer-moving .task-drawer{view-transition-name:orq-drawer}');
     expect(css).toContain(':root.drawer-moving::view-transition-old(orq-drawer){animation:orq-drawer-out .17s');
     expect(css).toContain(':root.drawer-moving::view-transition-group(root),:root.drawer-moving::view-transition-old(root),:root.drawer-moving::view-transition-new(root){animation:none}');
+  });
+});
+
+describe('focus when a dialog opens', () => {
+  // A small stand-in for a dialog: elements in page order, each with a kind ('input', 'textarea', 'select', 'button').
+  const el = (kind, extra = {}) => ({ kind, disabled: false, shown: true, getClientRects() { return this.shown ? [{}] : []; }, ...extra });
+  const dialog = (items) => ({
+    items,
+    contains: (x) => items.includes(x),
+    querySelectorAll(selector) {
+      const kinds = selector.includes('input') ? ['input', 'textarea', 'select'] : ['button'];
+      return items.filter((x) => kinds.includes(x.kind) && x.type !== 'hidden');
+    },
+  });
+  it('gives the first field the focus, not the Close button above it', () => {
+    const close = el('button'); const name = el('input'); const save = el('button');
+    expect(dialogFocus(dialog([close, name, save]), null)).toBe(name);
+  });
+  it('leaves the focus on a field the dialog focused itself', () => {
+    const close = el('button'); const first = el('input'); const code = el('input');
+    expect(dialogFocus(dialog([close, first, code]), code)).toBe(null);
+  });
+  it('skips a hidden or disabled field, and falls back to the first button', () => {
+    const close = el('button'); const file = el('input', { type: 'hidden' }); const off = el('input', { disabled: true }); const gone = el('textarea', { shown: false });
+    expect(dialogFocus(dialog([close, file, off, gone]), null)).toBe(close);
+    const ok = el('button'); const notShown = el('button', { shown: false });
+    expect(dialogFocus(dialog([notShown, ok]), null)).toBe(ok);
+    expect(dialogFocus(null, null)).toBe(null);
+  });
+  it('is what the app\'s dialogs use, with the opener read before a field takes the focus', () => {
+    const app = read('./App.jsx').replace(/\r\n/g, '\n');
+    const modal = app.slice(app.indexOf('function Modal('));
+    expect(modal).toContain('const [opener]=useState(()=>document.activeElement)');
+    expect(modal).toContain('dialogFocus(el,document.activeElement)?.focus()');
+    expect(modal).toContain('opener?.focus?.()');
+    expect(modal).not.toContain("el.querySelector('input,select,button')");
+    const rename = read('./ProjectMenu.jsx').replace(/\r\n/g, '\n');
+    expect(rename).toContain('field.current?.focus(); field.current?.select();');
   });
 });
