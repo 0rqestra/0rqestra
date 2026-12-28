@@ -47,13 +47,21 @@ export function saveTarget(storage, target) {
 // conn_orqestraai is Orqestra AI, paid from the person's Orqestra credits: never "Own AI connection".
 export const TOOL_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', copilot: 'GitHub Copilot', kimi: 'Kimi', conn_orqestraai: 'Orqestra AI' };
 
+// Whether "Auto" (the app picks the AI per message) has an AI it may pick: main/chat-service.ts routes Auto only among
+// the tools you sign in to with a plan and Orqestra AI. A connection with an API key is never Auto's pick, so the
+// person's own key is only spent on an AI they chose. A plan that ran out still counts: its limit resets.
+export function autoCanAnswer(statuses) {
+  return (statuses || []).some((s) => s && s.installed && s.subscription && (PROVIDERS.includes(s.provider) || s.billing === 'orqestra'));
+}
+
 export function effectiveTarget(target, statuses) {
   const ready = readyProviders(statuses);
   // "Auto" as the tool: the app picks the chatbot and its level per message (main/chat-service.ts pickTool).
   if (target?.provider === 'auto') return ready.length ? { provider: 'auto', model: 'auto', effort: null, name: 'Auto', modelLabel: 'Auto' } : NO_TOOL;
-  // Nothing chosen yet: Auto when both tools are connected, else the one that is, with Auto for its level.
+  // Nothing chosen yet: Auto when more than one AI is ready and Auto may use one of them, else the first, with Auto for
+  // its level. With API keys only, Auto has nothing it may use (autoCanAnswer), so the first key answers, as with one.
   if (!target || !isToolId(target.provider)) {
-    if (ready.length > 1) return effectiveTarget({ provider: 'auto' }, statuses);
+    if (ready.length > 1 && autoCanAnswer(statuses)) return effectiveTarget({ provider: 'auto' }, statuses);
     const first = ready[0];
     return first ? effectiveTarget({ provider: first.provider, model: 'auto', effort: null }, statuses) : NO_TOOL;
   }
