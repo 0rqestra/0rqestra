@@ -34,7 +34,7 @@ import { isStuck, ProviderFailure, providerReason, TOOL_NAME, toolLabel, type Re
 import { checkpointPrompt, makeCheckpoint, type CheckpointStep, type RunState, type TaskCheckpoint } from "./checkpoint";
 import { codeFiles, fileReader, graphExcerpts, graphInstructions, graphQuestion, isDiscovery, isGraphSkill, relatedTests, wantsGraph, wantsTests, type GraphProvider, type GraphStatus } from "./graph";
 import { SKIP } from "../access/folder-info";
-import { DecisionLog, decisionFor, failureAction, mayAttempt, teamSignature, type DecisionRequest } from "./orchestration";
+import { DecisionLog, decisionFor, BUDGET_SPENT, failureAction, mayAttempt, teamSignature, type DecisionRequest } from "./orchestration";
 import { admitShare, fromShares, INTERFACE_TOPICS, optionsFromText, parseShares, withoutOptions, questionKey, routeQuestion, shareFormat, sharesText, type ProjectDecisions, type Share, type ShareProposal, type UserQuestion } from "./communication";
 import { readableFiles } from "./context-request";
 import { unusedFiles, type UnusedFile } from "./unused";
@@ -2175,7 +2175,7 @@ The user answered: ${q.answer}`);
         return;
       }
       this.checkpoint(task, {pendingReview: null});
-      const budget = results.find((r) => r.error && /limit of \d+ agent requests/.test(r.error.message));
+      const budget = results.find((r) => r.error && BUDGET_SPENT.test(r.error.message));
       if (budget) throw budget.error!;
       const answered = results.filter((r) => r.review);
       // No reviewer could answer for a technical reason (its provider failed, its tool crashed): the work is not sent
@@ -3932,7 +3932,7 @@ The user answered: ${q.answer}`);
               if (error instanceof Stopped) this.set(t, "stopped", null, 0);
               else {
                 const message = (error as Error).message;
-                const limit = /limit of \d+ agent requests|cost budget .* is used up/.test(message);
+                const limit = BUDGET_SPENT.test(message);
                 // Only the run's limits stop the whole run. Any other error fails this task alone: the tasks that do not
                 // depend on it go on (a dependent task waits for it as for any failed task).
                 // Nor does the extra work of connecting finished parts: they are kept as they were (keepApproved).
