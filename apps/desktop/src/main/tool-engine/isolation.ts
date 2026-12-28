@@ -102,9 +102,13 @@ export function bwrapArgs(spec: SandboxSpec, realHome: string, extraRead: string
     args.push("--tmpfs", realHome);
     for (const d of [...TOOL_DIRS.map((t) => path.posix.join(realHome, t)), ...extraRead]) args.push("--ro-bind-try", d, d);
     // Covered only when they exist: nothing can be made in a read-only folder.
+    // A link (dotfiles kept elsewhere) is covered at the file it leads to: bubblewrap cannot cover the link itself, and
+    // would not start any command.
     for (const f of TOOL_SECRETS.map((t) => path.posix.join(realHome, t))) {
       const st = fs.statSync(f, { throwIfNoEntry: false });
-      if (st) args.push(...(st.isDirectory() ? ["--tmpfs", f] : ["--ro-bind", "/dev/null", f]));
+      if (!st) continue;
+      const covered = new Set([fs.realpathSync.native(f), ...(fs.lstatSync(f).isSymbolicLink() ? [] : [f])]);
+      for (const c of covered) args.push(...(st.isDirectory() ? ["--tmpfs", c] : ["--ro-bind", "/dev/null", c]));
     }
   }
   args.push("--bind", spec.home, spec.home, "--bind", spec.folder, spec.folder, "--chdir", spec.folder, "/bin/sh", "-c", spec.command);

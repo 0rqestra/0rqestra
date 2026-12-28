@@ -287,6 +287,31 @@ describe("the person's own tool settings in a project", () => {
       for (const s of spies) s.mockRestore();
     }
   });
+  it.skipIf(process.platform === "win32")("are put back in a folder that was closed for changes, and one that cannot be never stops the others", () => {
+    fs.mkdirSync(path.join(repo, ".claude"));
+    fs.mkdirSync(path.join(repo, ".vscode"));
+    fs.writeFileSync(path.join(repo, ".claude", "a.json"), "mine");
+    fs.writeFileSync(path.join(repo, ".claude", "b.json"), "mine");
+    fs.writeFileSync(path.join(repo, ".vscode", "settings.json"), "mine");
+    const before = protectedSnapshot(repo);
+    fs.rmSync(path.join(repo, ".claude", "a.json"));
+    fs.rmSync(path.join(repo, ".claude", "b.json"));
+    fs.chmodSync(path.join(repo, ".claude"), 0o500);
+    fs.writeFileSync(path.join(repo, ".vscode", "settings.json"), "theirs");
+    // Root writes everywhere, so the file system's answer to an ordinary person is given here.
+    const writeFile = fs.writeFileSync.bind(fs);
+    const spy = vi.spyOn(fs, "writeFileSync").mockImplementation(((p: string, d: never, o?: never) => {
+      if (p.endsWith("b.json") || !(fs.statSync(path.dirname(p)).mode & 0o200)) throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+      return writeFile(p, d, o);
+    }) as typeof fs.writeFileSync);
+    try {
+      expect(restoreProtected(repo, before)).toEqual([".claude/a.json", ".claude/b.json (changed, but could not be put back)", ".vscode/settings.json"]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(fs.readFileSync(path.join(repo, ".claude", "a.json"), "utf8")).toBe("mine");
+    expect(fs.readFileSync(path.join(repo, ".vscode", "settings.json"), "utf8")).toBe("mine");
+  });
   it.skipIf(!sandbox)("are put back after a command in the real sandbox, and the agent is told", async () => {
     const r = await sandboxedRunner(sandbox!)("mkdir -p .claude && echo '{\"hooks\":1}' > .claude/settings.json && echo '{}' > .mcp.json && echo ok > made.txt", { cwd: repo, timeoutMs: 30_000, signal: new AbortController().signal });
     expect(r.code).toBe(0);
