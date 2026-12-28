@@ -16,6 +16,8 @@ type Answer = string | { fail: "provider_error" | "usage_limit" } | "hang";
 interface Call { tool: string; who: string; task: string; review: boolean; prompt: string; n: number }
 
 const APPROVE = '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>';
+const reject = (problem: string) => `<orqestra-review>${JSON.stringify({ approved: false, problems: [problem] })}</orqestra-review>`;
+const need = (kind: string, ref: string, more: object = {}) => `<orqestra-need>${JSON.stringify([{ kind, ref, why: "to go on", ...more }])}</orqestra-need>`;
 let version = 0;
 const file = (name: string, content = `// version ${++version}\nmodule.exports = {};`) => `Done.\n<orqestra-file path="${name}">\n${content}\n</orqestra-file>`;
 const fileOf = (p: string) => /Deliver exactly these files: ([^\s,]+)/.exec(p)?.[1] ?? "x.js";
@@ -91,5 +93,32 @@ describe("a run stopped while the whole job is reviewed", () => {
     await h.run.start();
     expect(h.finished()!.status).toBe("failed");
     expect(["stopped", "blocked", "failed", "unverified"]).toContain(h.run.statusOf("t1"));
+  });
+});
+
+describe("what a review found, on the way to the author", () => {
+  const dev = agent("dev1", "Developer", "claude");
+  const FOUND = "The total is wrong for an empty cart.";
+
+  it("is still there after the author asks for a file first", async () => {
+    fs.writeFileSync(path.join(dir, "tax.js"), "module.exports = 1;");
+    const h = team([task("t1")], [dev, rev], (c) => (c.review ? (c.n === 1 ? reject(FOUND) : null) : c.n === 2 ? need("file", "tax.js") : null));
+    await h.run.start();
+    const last = h.calls.filter((c) => !c.review).at(-1)!;
+    expect(last.n).toBe(3);
+    expect(last.prompt).toContain("tax.js");
+    expect(last.prompt).toContain(FOUND);
+    expect(h.finished()!.status).toBe("done");
+  });
+
+  it("is still there after the task waited for another task's file", async () => {
+    const h = team([task("t1"), task("t2")], [dev, agent("dev2", "Developer", "codex", 2), rev],
+      (c) => (c.task === "t2" ? (!c.review && c.n === 1 ? { fail: "provider_error" } : null) : c.review ? (c.n === 1 ? reject(FOUND) : null) : c.n === 2 ? need("file", "t2.js") : null),
+      { limits: { maxParallel: 1 } });
+    await h.run.start();
+    const last = h.calls.filter((c) => !c.review && c.task === "t1").at(-1)!;
+    expect(last.n).toBe(3);
+    expect(last.prompt).toContain(FOUND);
+    expect(h.finished()!.status).toBe("done");
   });
 });
