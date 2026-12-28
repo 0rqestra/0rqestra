@@ -11,7 +11,7 @@ import http from "node:http";
 import path from "node:path";
 import type { Docker } from "../docker";
 import { folderBytes, openToContainer } from "../run-box";
-import { checkApp, VERIFICATION_STATES, type AppBrowser, type AppTarget, type CheckResult, type Verification, type VerificationState } from "./app-checks";
+import { checkApp, requiredIds, VERIFICATION_STATES, type AppBrowser, type AppTarget, type CheckResult, type Verification, type VerificationState } from "./app-checks";
 import { isHostingPlan, type HostingPlan } from "./detect";
 import { diagnoseBuild, diagnoseStart, failureLine, scrubSecrets, type ContainerEnd, type Failure } from "./failure";
 import { checkIntegrity } from "./integrity";
@@ -97,6 +97,8 @@ interface Version {
   limits: HostLimits;
   // What its checks said when it was started. A version that failed them does not protect itself from being replaced.
   verification?: VerificationState;
+  // Required checks that it, or a version before it, took away and no person has accepted.
+  gone?: string[];
 }
 
 interface Entry {
@@ -237,7 +239,8 @@ export class HostingController {
     return { project, state: e?.state ?? "not_deployed", current: e?.current ?? null, lastError: e?.lastError == null ? null : this.redact(project, e.lastError), versions: (e?.versions ?? []).map((v) => v.version), buildLog: this.redactAll(project, e?.buildLog ?? []), build: e?.lastBuild ?? null, ...(e?.failure ? { failure: { ...e.failure, summary: this.redact(project, e.failure.summary) } } : {}), ...(e?.verification ? { verification: { ...e.verification, checks: e.verification.checks.map((c) => ({ ...c, detail: this.redact(project, c.detail) })) } } : {}), ...(e?.asleep ? { asleep: true } : {}) };
   }
 
-  async deploy(project: string, source: string, plan: HostingPlan, asked?: Partial<HostLimits>): Promise<HostStatus> {
+  // acceptChecks: a person accepted the checks that this running version had taken away.
+  async deploy(project: string, source: string, plan: HostingPlan, asked?: Partial<HostLimits>, o: { acceptChecks?: number | undefined } = {}): Promise<HostStatus> {
     this.assertProject(project);
     this.assertStays(project);
     if (this.busy.has(project)) this.refuse(project, "A deploy is already running for this project.");
@@ -247,7 +250,7 @@ export class HostingController {
     if (folderBytes(source, limits.diskMb * 1024 * 1024 + 1) > limits.diskMb * 1024 * 1024) this.refuse(project, `The project is over its ${limits.diskMb} MB limit.`);
     this.busy.add(project);
     try {
-      return await this.runDeploy(project, source, plan, limits);
+      return await this.runDeploy(project, source, plan, limits, o.acceptChecks);
     } finally {
       this.busy.delete(project);
     }
@@ -432,7 +435,7 @@ export class HostingController {
         const v = raw as Record<string, unknown> | null;
         const dir = v && typeof v.dir === "string" ? path.resolve(v.dir) : "";
         if (!v || !Number.isInteger(v.version) || (v.version as number) < 1 || !dir.startsWith(root + path.sep) || !isHostingPlan(v.plan) || !fs.existsSync(dir)) continue;
-        versions.push({ version: v.version as number, dir, plan: v.plan, limits: clampLimits((v.limits ?? {}) as Partial<HostLimits>), ...(isVerificationState(v.verification) ? { verification: v.verification } : {}) });
+        versions.push({ version: v.version as number, dir, plan: v.plan, limits: clampLimits((v.limits ?? {}) as Partial<HostLimits>), ...(isVerificationState(v.verification) ? { verification: v.verification } : {}), ...(Array.isArray(v.gone) ? { gone: v.gone.filter((x): x is string => typeof x === "string" && x.length <= 64).slice(0, 20) } : {}) });
       }
       const c = i.current as Record<string, unknown> | null;
       let live: Live | null = c && versions.some((v) => v.version === c.version) && (c.kind === "container" || c.kind === "files") && typeof c.port === "number"
@@ -620,7 +623,7 @@ export class HostingController {
     return { project, version: v.version, folder: v.dir, limits: v.limits, user: this.user, runtime: this.o.runtime, image: this.o.image, worker: this.o.worker, env: [...(this.secrets.get(project) ? Object.keys(this.secrets.get(project)!) : [])] };
   }
 
-  private async runDeploy(project: string, source: string, plan: HostingPlan, limits: HostLimits): Promise<HostStatus> {
+  private async runDeploy(project: string, source: string, plan: HostingPlan, limits: HostLimits, accepted?: number): Promise<HostStatus> {
     const e = this.entry(project);
     this.phase(e, "queued");
     const version = e.next++;
@@ -656,7 +659,7 @@ export class HostingController {
       let r = await this.launch(project, e, v);
       if (!r.ok) return this.failed(project, e, v, r, version, r.log ? [...log, SERVER_OUTPUT, ...r.log] : log);
       // Checked before it takes over, while the version that runs keeps serving.
-      const checked = await this.check(project, e, v, r.live);
+      const checked = await this.check(project, e, v, r.live, accepted);
       log.push(...checkLines(checked));
       if (this.leaving.has(project)) {
         await this.retire(project, r.live);
@@ -714,7 +717,7 @@ export class HostingController {
   }
 
   // What the checks say about a started version. A checker that cannot run is not the project's fault: then nothing is verified.
-  private async check(project: string, e: Entry, v: Version, live: Live): Promise<Verification> {
+  private async check(project: string, e: Entry, v: Version, live: Live, accepted?: number): Promise<Verification> {
     e.verification = { attempt: v.version, at: this.now(), state: "running", checks: [] };
     this.o.onProgress?.(project);
     const target: AppTarget = live.kind === "files" ? { kind: "files", root: live.root! } : { kind: "container", host: live.address!, port: live.port };
@@ -722,8 +725,14 @@ export class HostingController {
       ? { project, version: v.version, network: null, origin: null, root: live.root! }
       : { project, version: v.version, network: networkName(project), origin: `http://${live.address}:${live.port}`, root: null });
     let found: Verification;
+    // What the running version required, and what it had already taken away unless a person accepted that for it.
+    const cur = e.current ? e.versions.find((x) => x.version === e.current!.version) : undefined;
+    const before = cur ? [...new Set([...requiredIds(cur.dir), ...(accepted === cur.version ? [] : cur.gone ?? [])])] : [];
+    const still = new Set(requiredIds(v.dir));
+    const gone = before.filter((id) => !still.has(id));
+    if (gone.length) v.gone = gone;
     try {
-      found = await (this.o.check ?? checkApp)({ target, dir: v.dir, ...(browser ? { browser } : {}), // Only a container that docker says has ended counts as stopped; an answer docker could not give is not evidence.
+      found = await (this.o.check ?? checkApp)({ target, dir: v.dir, requiredBefore: before, ...(browser ? { browser } : {}), // Only a container that docker says has ended counts as stopped; an answer docker could not give is not evidence.
         ...(live.kind === "container" ? { alive: async () => (await this.inspectEnd(containerName(project, v.version))).running !== false } : {}) });
     } catch (error) {
       found = { state: "waiting", checks: [{ id: "app-checks", title: "The checks could run", required: true, status: "waiting", detail: scrubSecrets(error instanceof Error ? error.message : String(error)).slice(0, 200) }] };

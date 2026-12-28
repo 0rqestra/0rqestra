@@ -33,6 +33,13 @@ export interface HostingRequest {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 // A claimed row, checked before the worker acts on it.
+// What a deploy request asks for by hand. A person's acceptance of removed checks travels with it, but is not a setting.
+function askedFor(raw: unknown): { manual: unknown; acceptChecks: number | undefined } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { manual: raw, acceptChecks: undefined };
+  const { acceptChecks, ...settings } = raw as Record<string, unknown>;
+  return { manual: Object.keys(settings).length ? settings : undefined, acceptChecks: Number.isInteger(acceptChecks) ? (acceptChecks as number) : undefined };
+}
+
 export function parseHostingRequest(raw: unknown): HostingRequest | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
@@ -356,11 +363,12 @@ export class HostingService {
           const copied = await this.o.source.pull(req.ownerId, req.projectId, dir, req);
           if (this.purging.has(key)) throw new HostingError("The project was deleted.");
           const top = readProject(dir);
-          const own = ownFolder(dir, req.manual ?? top.manual);
+          const { manual, acceptChecks } = askedFor(req.manual);
+          const own = ownFolder(dir, manual ?? top.manual);
           const p = own ? readProject(own.dir) : top;
           // What was set by hand in the request wins over the project's own orqestra.json, which wins over the guess.
-          const plan = detectHosting({ packageJson: p.packageJson, files: p.files, manual: (own ? own.rest : req.manual) ?? p.manual });
-          const s = await c.deploy(key, own?.dir ?? dir, plan, limitsOf(req.limits));
+          const plan = detectHosting({ packageJson: p.packageJson, files: p.files, manual: (own ? own.rest : manual) ?? p.manual });
+          const s = await c.deploy(key, own?.dir ?? dir, plan, limitsOf(req.limits), { acceptChecks });
           const head = workspaceVersionOf(copied);
           // A failed attempt's workspace version is kept too: the app and the automatic deploy must know which files failed.
           if (head !== null && s.lastError && s.failure) this.remember(key, s.failure.attempt, head);

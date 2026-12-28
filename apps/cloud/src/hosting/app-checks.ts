@@ -285,7 +285,14 @@ function assets(html: string, page: string): { path: string; kind: "script" | "s
   return [...out].slice(0, 40).map(([p, kind]) => ({ path: p, kind }));
 }
 
-export async function checkApp(o: { target: AppTarget; dir: string; alive?: () => Promise<boolean>; browser?: AppBrowser }): Promise<Verification> {
+// The checks a version requires and runs itself (not the ones left to a person).
+export function requiredIds(dir: string): string[] {
+  const spec = readVerifySpec(dir);
+  return spec?.ok ? spec.criteria.filter((k) => k.required && k.by !== "manual").map((k) => k.id) : [];
+}
+
+// requiredBefore: the checks the running version required and had a way to run. Taking one away must not turn a failure into a pass.
+export async function checkApp(o: { target: AppTarget; dir: string; alive?: () => Promise<boolean>; browser?: AppBrowser; requiredBefore?: string[] }): Promise<Verification> {
   const checks: CheckResult[] = [];
   const add = (id: string, title: string, status: CheckResult["status"], detail: string) => checks.push({ id, title, required: true, status, detail: scrubSecrets(short(detail, 400)) });
   const hasPage = o.target.kind === "files" || ["index.html", "public/index.html", "dist/index.html"].some((f) => fs.existsSync(path.join(o.dir, f)));
@@ -350,6 +357,10 @@ export async function checkApp(o: { target: AppTarget; dir: string; alive?: () =
     const status = found ? (found.ok ? "passed" : "failed") : "waiting";
     checks.push({ id: k.id, title: k.title, required: k.required, status, detail: scrubSecrets(short(found?.detail ?? (o.browser ? playProblem : "There is no browser for checks on this server."), 400)) });
   }
+
+  const kept = new Set(requiredIds(o.dir));
+  const gone = (o.requiredBefore ?? []).filter((id) => !kept.has(id));
+  if (gone.length) add("app-criteria-kept", "The required checks are still there", "waiting", `Since the version before, these required checks were removed or made optional: ${gone.join(", ")}. A person has to agree to that.`);
 
   if (o.alive) {
     const up = await o.alive().catch(() => false);

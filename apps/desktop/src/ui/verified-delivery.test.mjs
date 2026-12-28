@@ -1,6 +1,6 @@
 // What a hosted app's state means, and when a failed version goes back to the Manager.
 import { describe, expect, it } from 'vitest';
-import { MAX_REPAIRS, checksOf, deliveryStage, failureOf, repairLine, repairMessage, repairPlan } from './verified-delivery.mjs';
+import { MAX_REPAIRS, checksOf, deliveryStage, failureOf, removedChecks, repairLine, repairMessage, repairPlan } from './verified-delivery.mjs';
 
 const check = (id, status, detail = '', required = true) => ({ id, title: `Title of ${id}`, required, status, detail });
 const running = (over = {}) => ({ state: 'running', version: 1, versions: [1], lastError: null, log: ['ok'], pending: null, verification: null, failure: null, workspaceVersion: 3, ...over });
@@ -99,5 +99,13 @@ describe('what the hosting row says about it', () => {
     expect(checksOf(failedChecks)).toMatchObject({ version: 2, running: false, rows: [{ id: 'app-home', status: 'passed', detail: '' }, { id: 'join-by-code', status: 'failed', detail: 'the answer was 409' }, { id: 'play-in-sync', status: 'failed' }] });
     expect(checksOf(running({ verification: { attempt: 1, state: 'passed', checks: [check('a', 'passed', 'seen')] } }))).toMatchObject({ running: true, rows: [{ detail: '' }] });
     expect(checksOf(running())).toBeNull();
+  });
+
+  it('offers a person to accept the checks that the running version took away, and only for that version', () => {
+    const detail = 'Since the version before, these required checks were removed or made optional: join. A person has to agree to that.';
+    const view = running({ verification: { attempt: 1, at: 5, state: 'waiting', checks: [check('app-criteria-kept', 'waiting', detail)] } });
+    expect(removedChecks(view)).toEqual({ version: 1, detail });
+    expect(removedChecks({ ...view, verification: { ...view.verification, attempt: 2 } })).toBeNull();
+    expect(removedChecks(running())).toBeNull();
   });
 });

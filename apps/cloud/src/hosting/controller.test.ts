@@ -177,6 +177,29 @@ describe("the Hosting Controller", () => {
       ]);
     });
 
+    it("tells the check which checks the running version required", async () => {
+      const seen: unknown[] = [];
+      const c = make({ check: (o) => (seen.push(o.requiredBefore), Promise.resolve(own("passed"))) });
+      const criteria = JSON.stringify({ criteria: [{ id: "join", title: "Join", steps: [{ client: "a", request: "GET /" }] }, { id: "nice", title: "Nice", required: false, manual: true }] });
+      await c.deploy("padel", project("v1", { "package.json": "{}", "server.js": "x", "orqestra.verify.json": criteria }), nodePlan);
+      await c.deploy("padel", src(), nodePlan);
+      expect(seen).toEqual([[], ["join"]]);
+    });
+
+    it("keeps asking for removed checks until a person accepts what the running version removed, also after a restart", async () => {
+      const seen: unknown[] = [];
+      const check = (o: { requiredBefore?: string[] }) => (seen.push(o.requiredBefore), Promise.resolve<Verification>({ state: "waiting", checks: [] }));
+      const files = (name: string, ids: string[]) => project(name, { "package.json": "{}", "server.js": "x", "orqestra.verify.json": JSON.stringify({ criteria: ids.map((id) => ({ id, title: id, steps: [{ client: "a", request: "GET /" }] })) }) });
+      const first = make({ check });
+      await first.deploy("padel", files("a", ["join", "home"]), nodePlan);
+      await first.deploy("padel", files("b", ["home"]), nodePlan);
+      const second = make({ check });
+      expect(second.restore(JSON.parse(JSON.stringify(first.snapshot())))).toBe(1);
+      await second.deploy("padel", files("c", ["home"]), nodePlan, undefined, { acceptChecks: 1 });
+      await second.deploy("padel", files("d", ["home"]), nodePlan, undefined, { acceptChecks: 3 });
+      expect(seen).toEqual([[], ["join", "home"], ["home", "join"], ["home"]]);
+    });
+
     it("keeps the version that passed when the next one fails its checks, and says what failed", async () => {
       let next = own("passed");
       const c = make({ check: () => Promise.resolve(next) });

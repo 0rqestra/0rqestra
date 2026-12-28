@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Docker } from "../docker";
 import { HostingController } from "./controller";
 import { HostingService, parseHostingRequest, readProject, SupabaseHostingBackend, type HostingAction, type HostingBackend, type HostingRequest, type HostingSource } from "./service";
@@ -129,6 +129,17 @@ describe("the hosting worker's loop", () => {
     const serves = calls.filter((a) => a[0] === "run" && !a.includes("--rm"));
     expect(serves.at(-1)!.slice(-2)).toEqual(["node", "request.js"]);
     expect(serves.at(-1)).toContain("PORT=4200");
+  });
+
+  it("passes a person's acceptance of removed checks on, without letting it replace the project's own settings", async () => {
+    files[`${OWNER_A}/padel`] = { ...NODE, "own.js": "x", "orqestra.json": JSON.stringify({ start: "node own.js" }) };
+    const controller = controllerFor();
+    const deploy = vi.spyOn(controller, "deploy");
+    const s = serviceFor(controller);
+    backend.add(OWNER_A, "padel", "deploy", { manual: { acceptChecks: 3 } });
+    await s.runOnce();
+    expect(calls.find((a) => a[0] === "run" && !a.includes("--rm"))!.slice(-2)).toEqual(["node", "own.js"]);
+    expect(deploy.mock.calls[0]![4]).toEqual({ acceptChecks: 3 });
   });
 
   describe("an app in a folder of its own", () => {

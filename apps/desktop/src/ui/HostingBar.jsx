@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { HOST_ACCESS_LABEL, HOST_BUSY, buildLogPanel, hostAddress, hostControls, hostLine, requestProblem, runtimeLogPanel, shareChoices, sourceNote, usageLine, startsByItself, remoteStage } from './hosting-ui.mjs';
 import { askConfirm } from './Confirm.jsx';
 import { friendGroups } from './teams-ui.mjs';
-import { checksOf, deliveryStage, repairLine } from './verified-delivery.mjs';
+import { checksOf, deliveryStage, repairLine, removedChecks } from './verified-delivery.mjs';
 
 // A project that Orqestra hosts (main/hosting): one row under the preview's header with its state, its address and the controls
 // that make sense right now. The window only asks; the hosting worker does the work and reports back. Hidden when nobody is signed in
@@ -134,11 +134,20 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
   const stage = view && where === 'remote' ? deliveryStage(view, { repairing: delivery?.plan?.act === 'repair' }) : null;
   const repair = where === 'remote' ? repairLine(delivery?.plan) : null;
   const checks = where === 'remote' ? checksOf(view) : null;
+  const removed = where === 'remote' && canEdit ? removedChecks(view) : null;
   const run = async (action, text) => {
     setWorking(true);
     try {
       await api.request(projectId, action, action === 'deploy' && root ? { root } : null, shared);
       say(text);
+      await load();
+    } catch (e) { setError(message(e)); } finally { setWorking(false); }
+  };
+  const acceptRemoved = async () => {
+    setWorking(true);
+    try {
+      await api.request(projectId, 'deploy', { ...(root ? { root } : {}), acceptChecks: removed.version }, shared);
+      say('Accepted. Deploying with the checks as they are now.');
       await load();
     } catch (e) { setError(message(e)); } finally { setWorking(false); }
   };
@@ -234,6 +243,10 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
       <span className="hosting-note">{repair.text}</span>
       {repair.action === 'ask' && <button type="button" className="preview-select" onClick={() => delivery.onRepair()}>Ask the Manager to fix it</button>}
       {repair.action === 'retry' && <button type="button" className="preview-select" onClick={() => delivery.onRetry()}>Try again</button>}
+    </div>}
+    {removed && <div className="hosting-share" role="status">
+      <span className="hosting-note">{removed.detail}</span>
+      <button type="button" className="preview-select" disabled={working || !controls.deploy} title="Starts the app again from its current files, with the checks as they are now" onClick={acceptRemoved}>Accept and deploy</button>
     </div>}
     {panel === 'checks' && checks && <ul className="hosting-checks" aria-label="Checks">
       <li className="hosting-note">{checks.running ? `Checks of the running version (${checks.version})` : `Checks of version ${checks.version}, which is not the one running`}</li>

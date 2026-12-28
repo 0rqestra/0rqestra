@@ -93,6 +93,11 @@ describe("hosted projects in the window", () => {
     await s.hosting.request("padel", "deploy", { root: "site" });
     expect(s.calls[2]!.args).toMatchObject({ p_action: "deploy", p_manual: { root: "site" } });
     await expect(s.hosting.request("padel", "stop", { root: "site" })).rejects.toThrow(/not valid/);
+    // A person's acceptance of removed checks is the number of the version that removed them, and goes with a deploy only.
+    for (const bad of ["3", 0, -1, 1.5]) await expect(s.hosting.request("padel", "deploy", { acceptChecks: bad })).rejects.toThrow(/not valid/);
+    await expect(s.hosting.request("padel", "restart", { acceptChecks: 4 })).rejects.toThrow(/not valid/);
+    await s.hosting.request("padel", "deploy", { root: "site", acceptChecks: 4 });
+    expect(s.calls[3]!.args).toMatchObject({ p_action: "deploy", p_manual: { root: "site", acceptChecks: 4 } });
   });
 
   const S = "30000000-0000-4000-8000-000000000002";

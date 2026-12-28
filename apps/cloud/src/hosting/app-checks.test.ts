@@ -103,6 +103,18 @@ describe("checking a version that has started", () => {
     expect(none.state).toBe("waiting");
   });
 
+  it("does not call a version verified when required checks were taken away since the one before", async () => {
+    const port = await listen(createServer({ scoresFile: undefined }) as http.Server);
+    const keep = { id: "home", title: "Home", steps: [{ client: "a", request: "GET /" }] };
+    const dir = project(spec(keep, { id: "join", title: "Join", required: false, steps: [{ client: "a", request: "GET /" }] }));
+    const r = await checkApp({ target: { kind: "container", host: "127.0.0.1", port }, dir, requiredBefore: ["home", "join", "score"] });
+    expect(r.checks.find((c) => c.id === "app-criteria-kept")).toMatchObject({ status: "waiting", detail: "Since the version before, these required checks were removed or made optional: join, score. A person has to agree to that." });
+    expect(r.state).toBe("waiting");
+    const same = await checkApp({ target: { kind: "container", host: "127.0.0.1", port }, dir, requiredBefore: ["home"] });
+    expect(same.checks.some((c) => c.id === "app-criteria-kept")).toBe(false);
+    expect(same.state).toBe("passed");
+  });
+
   it("does not take a project without criteria for verified", async () => {
     expect((await lobby()).state).toBe("basic");
   });

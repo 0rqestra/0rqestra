@@ -92,6 +92,13 @@ export function checksOf(view) {
   return { version: v.attempt, running: v.attempt === view.version, rows: v.checks.map((c) => ({ id: c.id, title: c.title, required: c.required !== false, status: c.status, detail: c.status === 'passed' ? '' : c.detail })) };
 }
 
+// The running version has fewer required checks than the one before it: only a person can accept that.
+export function removedChecks(view) {
+  const v = view?.verification;
+  const kept = v && v.attempt === view.version ? v.checks?.find((c) => c.id === 'app-criteria-kept') : null;
+  return kept ? { version: view.version, detail: kept.detail } : null;
+}
+
 // Where a hosted app stands, for a person. "verified" is only the running version whose own checks passed.
 export function deliveryStage(view, { repairing = false } = {}) {
   if (!view || (view.state === 'not_deployed' && !view.pending)) return null;
