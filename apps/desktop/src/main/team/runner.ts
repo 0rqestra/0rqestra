@@ -625,6 +625,20 @@ export class TeamRun {
     for (const k of r.followUps ?? []) this.followUpKeys.add(k);
     for (const s of r.shares ?? []) this.board.push(s as Share);
     for (const [id, keys] of Object.entries(r.asks ?? {})) this.asksOf.set(id, keys);
+    // Solo mode: the mode, and the tasks the one review of the whole job did not approve, with what they delivered (the
+    // review reads it again when the whole job is retried).
+    if (r.mode) this.mode = r.mode;
+    if (r.usageSeq) this.ledger.continueAfter(r.usageSeq);
+    if (r.wholeJob) {
+      this.finalRounds = r.wholeJob.rounds;
+      this.finalNotes = r.wholeJob.notes;
+      for (const [id, w] of Object.entries(r.wholeJob.rejected)) {
+        if (this.status.get(id) !== "failed") continue;
+        this.wholeJob.set(id, w);
+        const out = r.outputs[id];
+        if (out) this.outputs.set(id, out);
+      }
+    }
   }
 
   private persist(): void {
@@ -642,6 +656,9 @@ export class TeamRun {
         followUps: [...this.followUpKeys],
         shares: this.board,
         asks: Object.fromEntries(this.asksOf),
+        ...(this.mode ? { mode: this.mode } : {}),
+        ...(this.ledger.last ? { usageSeq: this.ledger.last } : {}),
+        ...(this.finalRounds ? { wholeJob: { rounds: this.finalRounds, notes: this.finalNotes, rejected: Object.fromEntries(this.wholeJob) } } : {}),
       });
     } catch {
       /* a checkpoint that cannot be written never stops the run */
