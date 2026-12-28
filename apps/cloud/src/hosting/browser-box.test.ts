@@ -91,3 +91,15 @@ describe("the browser container", () => {
     await expect(b.forApp(app)(input)).rejects.toThrow("the app cannot be reached");
   });
 });
+
+// Without the image the real browser tests are skipped, and a skipped test says nothing: every CI job that runs them fetches it.
+describe("the CI jobs that run the real container tests", () => {
+  const workflow = fs.readFileSync(path.resolve(__dirname, "../../../../.github/workflows/cloud.yml"), "utf8");
+  const jobs = workflow.split(/\r?\n(?= {2}[a-z][a-z0-9_-]*:\r?\n)/).slice(1);
+
+  it("fetch the browser image", () => {
+    const real = jobs.filter((job) => job.includes('ORQ_CLOUD_DOCKER') && /vitest run apps\/cloud\/src(\s|$|\/hosting)/m.test(job));
+    expect(real.length).toBeGreaterThan(0);
+    for (const job of real) expect(job).toContain(`docker pull ${BROWSER_IMAGE}`);
+  });
+});
