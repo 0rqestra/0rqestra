@@ -144,7 +144,7 @@ describe('the plan card in the customer app', () => {
     expect(card.replace(/\r\n/g, '\n')).toMatch(/<\/ol>\n\s*\{customer && customerFinalCheck\(routing\) && <p className="plan-final-check">\{customerFinalCheck\(routing\)\}<\/p>\}/);
     expect(card).toMatch(/\{!startedRunId && onCodexOnly && <label[^>]*>.*Codex only<\/label>\}/);
     const app = fs.readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
-    expect(app).toMatch(/\.\.\.\(flavor\.commercial\?\{customer:true\}:\{onCodexOnly:/);
+    expect(app).toMatch(/\.\.\.\(flavor\.commercial\?\{customer:true\}:codexOnly\|\|readyProviders\(forTeam\(chatProviders,aiSettings\)\)\.some\(s=>s\.provider==="codex"\)\?\{onCodexOnly:/);
     expect(app).toContain('const codexOnlyOf=m=>!flavor.commercial&&Boolean(m?.codexOnly);');
     expect(app).not.toMatch(/Boolean\((msg|source\?)\.codexOnly\)|\?\.codexOnly\)\{setToast/);
   });

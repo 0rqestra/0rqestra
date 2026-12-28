@@ -1376,6 +1376,7 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .messages .chat-work-inline .plan-actions>.shell-button:not(.primary):hover,.messages .chat-work-inline .team-actions>.shell-button:hover,.messages .chat-work-inline .show-more:hover,.chat-work-disclosure>summary:hover{color:var(--shell-text);text-decoration:underline}
 .messages .chat-work-inline .plan-actions>.shell-button.primary{padding:4px 10px;min-height:0;font-size:12px;border-radius:6px}
 .messages .chat-work-inline .plan-coord{margin:6px 0}
+.plan-no-team .shell-button{margin-top:8px}
 .chat-work-notice{margin:6px 0;font-size:13px;color:var(--shell-text)}
 /* The plan as a live checklist while the team works (TeamRun.jsx RunChecklist), like Claude's to-do list. */
 .run-checklist{margin:4px 0 8px}
