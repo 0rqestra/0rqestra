@@ -7,7 +7,7 @@ const OWNER = "00000000-0000-4000-8000-0000000000bb";
 const RUN = "10000000-0000-4000-8000-000000000001";
 const URL_OK = "https://padel-12345678.sites.test/";
 
-function setup(rows: Partial<Record<HostingTable, unknown[]>> = {}, over: { userId?: string | null; fail?: string; failSelect?: string; open?: unknown; inApp?: boolean } = {}) {
+function setup(rows: Partial<Record<HostingTable, unknown[]>> = {}, over: { userId?: string | null; fail?: string; failSelect?: string; open?: unknown; inApp?: boolean; claim?: unknown } = {}) {
   const calls: { fn: HostingRpc; args: Record<string, unknown> }[] = [];
   const selects: { table: HostingTable; query: string }[] = [];
   const opened: string[] = [];
@@ -16,6 +16,7 @@ function setup(rows: Partial<Record<HostingTable, unknown[]>> = {}, over: { user
     rpc(fn, args) {
       calls.push({ fn, args });
       if (over.fail) return Promise.reject(new Error(over.fail));
+      if (fn === "hosting_repair_claim") return Promise.resolve(over.claim);
       return Promise.resolve(fn === "hosting_request" || fn === "hosting_request_shared" ? RUN : fn === "hosting_revoke_all" ? 3 : fn === "hosting_set_access" ? 2 : fn === "hosting_secret_set" ? { name: "X", version: 2, scope: "runtime" } : fn === "hosting_secret_delete" ? true : fn === "hosting_secrets_list" ? [{ name: "STRIPE_KEY", version: 3, updated_at: "2026-12-22T10:00:00Z", scope: "runtime", vault_id: "must-not-pass" }, { name: "lower", version: 1 }, "junk"] : "link-id");
     },
     select(table, query) {
@@ -393,5 +394,48 @@ describe("the app shown in the preview panel", () => {
   it("refuses what is no place, and a version with no window of its own", async () => {
     await expect(panelSetup().hosting.showPanel("padel", { x: -1, y: 0, width: 1, height: 1 })).rejects.toThrow("no place");
     await expect(setup().hosting.showPanel("padel", at)).rejects.toThrow("cannot show");
+  });
+});
+
+describe("verified delivery, as the window is told it", () => {
+  const SHARED = "20000000-0000-4000-8000-000000000001";
+  const KEY = "0123456789abcdef";
+  const APP = `${SHARED}-${KEY}`;
+
+  it("tells what the checks found and why a version failed, cut down to what is known", async () => {
+    const v = await setup({
+      hosting_status: [{ owner_id: ME, status: { state: "running", version: 1, versions: [1], lastError: "Version 2 failed its checks.", workspaceVersion: 4,
+        verification: { attempt: 2, at: 5, state: "failed", revision: 6, checks: [{ id: "join-by-code", title: "Two players meet", required: true, status: "failed", detail: "409\u0007 wrong", extra: "x" }, { id: 5 }, null] },
+        failure: { kind: "checks", attempt: 2, at: 5, summary: "s".repeat(900), action: "Fix it.", file: null, revision: 6, secret: "no" } } }],
+      hosting_requests: [{ action: "deploy", status: "done", message: "m", requested_by: ME }],
+    }).hosting.view(APP);
+    expect(v.verification).toEqual({ attempt: 2, at: 5, state: "failed", revision: 6, checks: [{ id: "join-by-code", title: "Two players meet", required: true, status: "failed", detail: "409 wrong" }] });
+    expect(v.failure).toEqual({ kind: "checks", attempt: 2, at: 5, summary: "s".repeat(300), action: "Fix it.", file: null, revision: 6 });
+    expect(v.workspaceVersion).toBe(4);
+    expect(v.pending).toMatchObject({ mine: true });
+  });
+
+  it("has nothing to tell of a worker that reports no checks, or reports them in another shape", async () => {
+    expect(await setup(running()).hosting.view("padel")).toMatchObject({ verification: null, failure: null, workspaceVersion: null });
+    const v = await setup({ hosting_status: [{ owner_id: ME, status: { state: "failed", verification: { state: "splendid", attempt: 1, at: 1, checks: [] }, failure: { kind: "../x", attempt: "2" } } }] }).hosting.view("padel");
+    expect(v).toMatchObject({ verification: null, failure: null });
+  });
+
+  it("claims a failed version for repair, and resets the count, for the app it belongs to", async () => {
+    const claim = { claimed: true, recent: [{ attempt: 3, signature: "checks:join-by-code", at: "2026-12-28T10:00:00Z" }, { attempt: "x" }] };
+    const s = setup({}, { claim });
+    await expect(s.hosting.claimRepair(APP, { sharedProjectId: SHARED, key: KEY }, 3, 6, "checks:join-by-code")).resolves.toEqual({ claimed: true, recent: [{ attempt: 3, signature: "checks:join-by-code" }] });
+    await s.hosting.resetRepair(APP, { sharedProjectId: SHARED, key: KEY });
+    expect(s.calls).toEqual([
+      { fn: "hosting_repair_claim", args: { p_shared: SHARED, p_project: APP, p_attempt: 3, p_revision: 6, p_signature: "checks:join-by-code" } },
+      { fn: "hosting_repair_reset", args: { p_shared: SHARED, p_project: APP } },
+    ]);
+    await expect(s.hosting.claimRepair(`${SHARED}-ffffffffffffffff`, { sharedProjectId: SHARED, key: KEY }, 3, 6, "x")).rejects.toThrow("does not belong");
+    await expect(s.hosting.claimRepair(APP, { sharedProjectId: SHARED, key: KEY }, 0, 6, "x")).rejects.toThrow("not valid");
+  });
+
+  it("repairs nothing by itself where the database cannot keep the claims", async () => {
+    const s = setup({}, { fail: "PGRST202: Could not find the function public.hosting_repair_claim" });
+    await expect(s.hosting.claimRepair(APP, { sharedProjectId: SHARED, key: KEY }, 2, 6, "x")).resolves.toBeNull();
   });
 });

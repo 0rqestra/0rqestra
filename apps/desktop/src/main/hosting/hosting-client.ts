@@ -5,7 +5,7 @@ import { hostingProjectFor } from "./artifacts";
 // person's own session, under the tables' row-level security. Nothing here reaches the hosting worker directly: a request is a
 // row the worker takes, and what the project is now is a row the worker writes.
 
-export type HostingRpc = "hosting_request" | "hosting_request_shared" | "hosting_set_access" | "hosting_create_link" | "hosting_revoke_all" | "hosting_secret_set" | "hosting_secret_delete" | "hosting_secrets_list" | "hosting_add_tester" | "hosting_remove_tester" | "hosting_testing";
+export type HostingRpc = "hosting_request" | "hosting_request_shared" | "hosting_set_access" | "hosting_create_link" | "hosting_revoke_all" | "hosting_secret_set" | "hosting_secret_delete" | "hosting_secrets_list" | "hosting_repair_claim" | "hosting_repair_reset" | "hosting_add_tester" | "hosting_remove_tester" | "hosting_testing";
 export type HostingTable = "hosting_status" | "hosted_projects" | "hosting_requests" | "hosting_logs" | "hosting_testers";
 
 export interface HostingBackend {
@@ -48,13 +48,45 @@ export interface HostingView {
   owned: boolean;
   // Whose hosting it is (the owner's id), which is what opening it asks for.
   ownerId: string;
-  // The latest request, so the window can say "Deploy waiting" before the worker has taken it.
-  pending: { action: string; status: string; message: string | null } | null;
+  // The latest request, so the window can say "Deploy waiting" before the worker has taken it. mine: this person asked for it.
+  pending: { action: string; status: string; message: string | null; mine?: boolean } | null;
   updatedAt: string | null;
+  // What the server's checks of the latest started version found, why a version failed, and which workspace version runs.
+  verification: HostingVerification | null;
+  failure: HostingFailure | null;
+  workspaceVersion: number | null;
 }
+
+export interface HostingCheck { id: string; title: string; required: boolean; status: "passed" | "failed" | "waiting"; detail: string }
+export interface HostingVerification { attempt: number; at: number; state: "passed" | "failed" | "waiting" | "basic" | "running"; checks: HostingCheck[]; revision: number | null }
+export interface HostingFailure { kind: string; attempt: number; at: number; summary: string; action: string; file: string | null; revision: number | null }
+export interface RepairClaim { claimed: boolean; recent: { attempt: number; signature: string }[] }
 
 const text = (v: unknown, max: number): string => (typeof v === "string" ? v.slice(0, max) : "");
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+
+// Text that came from a checked app or its log: no control characters, and no longer than the window shows.
+// eslint-disable-next-line no-control-regex
+const plain = (v: unknown, max: number): string => text(v, max).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "");
+const count = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : null);
+
+function verificationOf(raw: unknown): HostingVerification | null {
+  const v = obj(raw);
+  const attempt = count(v.attempt);
+  const at = count(v.at);
+  if (attempt === null || at === null || !["passed", "failed", "waiting", "basic", "running"].includes(v.state as string) || !Array.isArray(v.checks)) return null;
+  const checks = v.checks.slice(0, 20).map(obj).filter((c) => typeof c.id === "string" && typeof c.title === "string" && ["passed", "failed", "waiting"].includes(c.status as string))
+    .map((c) => ({ id: plain(c.id, 64), title: plain(c.title, 120), required: c.required !== false, status: c.status as HostingCheck["status"], detail: plain(c.detail, 400) }));
+  return { attempt, at, state: v.state as HostingVerification["state"], checks, revision: count(v.revision) };
+}
+
+function failureOf(raw: unknown): HostingFailure | null {
+  const f = obj(raw);
+  const attempt = count(f.attempt);
+  const at = count(f.at);
+  if (attempt === null || at === null || typeof f.kind !== "string" || !/^[a-z_]{1,40}$/.test(f.kind)) return null;
+  return { kind: f.kind, attempt, at, summary: plain(f.summary, 300), action: plain(f.action, 300), file: plain(f.file, 200) || null, revision: count(f.revision) };
+}
 
 // What the database said to a sentence for the window. Never the raw error, which can name tables and functions.
 function friendly(error: unknown): Error {
@@ -155,7 +187,7 @@ export class Hosting {
       [status, requests, access] = await Promise.all([
         this.backend.select("hosting_status", `select=owner_id,status,url,updated_at&project_id=eq.${project}&order=updated_at.desc&limit=5`),
         // A shared app's commands carry the id of whoever deployed it first, so everyone finds the latest by the app's own name; a private project's are the person's own.
-        this.backend.select("hosting_requests", `select=action,status,message${SHARED_APP.test(project) ? "" : `&owner_id=eq.${me}`}&project_id=eq.${project}&order=created_at.desc&limit=1`),
+        this.backend.select("hosting_requests", `select=action,status,message,requested_by${SHARED_APP.test(project) ? "" : `&owner_id=eq.${me}`}&project_id=eq.${project}&order=created_at.desc&limit=1`),
         this.backend.select("hosted_projects", `select=owner_id,access&project_id=eq.${project}&limit=5`),
       ]);
     } catch (e) {
@@ -184,18 +216,56 @@ export class Hosting {
       access: a === "private" || a === "shared" || a === "public" ? a : null,
       owned: owner === me,
       ownerId: owner,
-      pending: requests.length ? { action: text(req.action, 20), status: text(req.status, 20), message: text(req.message, 500) || null } : null,
+      pending: requests.length ? { action: text(req.action, 20), status: text(req.status, 20), message: text(req.message, 500) || null, ...(typeof req.requested_by === "string" ? { mine: req.requested_by === me } : {}) } : null,
       updatedAt: typeof row?.updated_at === "string" ? row.updated_at.slice(0, 40) : null,
+      verification: verificationOf(s.verification),
+      failure: failureOf(s.failure),
+      workspaceVersion: count(s.workspaceVersion),
     };
+  }
+
+  // The shared app node a command is about (null: none); a hosting that is not that app's is refused.
+  private app(project: string, shared: unknown): { sharedProjectId: string; key: string } | null {
+    const node = shared && typeof shared === "object" ? (shared as { sharedProjectId?: unknown; key?: unknown }) : null;
+    if (shared != null && (!node || typeof node.sharedProjectId !== "string" || !UUID.test(node.sharedProjectId) || typeof node.key !== "string" || !/^[0-9a-f]{16}$/.test(node.key))) throw new Error("That is not a shared app of this project.");
+    if (node && hostingProjectFor(node.sharedProjectId as string, node.key as string) !== project) throw new Error("That hosting does not belong to this app.");
+    return node as { sharedProjectId: string; key: string } | null;
+  }
+
+  // Takes a failed version on for repair, so that one computer does it. null where the database cannot keep the claims.
+  async claimRepair(projectId: unknown, shared: unknown, attempt: unknown, revision: unknown, signature: unknown): Promise<RepairClaim | null> {
+    const project = this.project(projectId);
+    const node = this.app(project, shared);
+    if (!node || !count(attempt) || count(revision) === null || typeof signature !== "string" || !signature || signature.length > 200) throw new Error("That repair is not valid.");
+    let answer: unknown;
+    try {
+      answer = await this.backend.rpc("hosting_repair_claim", { p_shared: node.sharedProjectId, p_project: project, p_attempt: attempt, p_revision: revision, p_signature: signature });
+    } catch (e) {
+      if (missing(e)) return null;
+      throw friendly(e);
+    }
+    const a = obj(answer);
+    const recent = (Array.isArray(a.recent) ? a.recent : []).slice(0, 10).map(obj).filter((x) => count(x.attempt) !== null && typeof x.signature === "string");
+    return { claimed: a.claimed === true, recent: recent.map((x) => ({ attempt: x.attempt as number, signature: plain(x.signature, 200) })) };
+  }
+
+  // A version passed, or the person asked to try again: the attempts are counted from the start.
+  async resetRepair(projectId: unknown, shared: unknown): Promise<void> {
+    const project = this.project(projectId);
+    const node = this.app(project, shared);
+    if (!node) throw new Error("That repair is not valid.");
+    try {
+      await this.backend.rpc("hosting_repair_reset", { p_shared: node.sharedProjectId, p_project: project });
+    } catch (e) {
+      if (!missing(e)) throw friendly(e);
+    }
   }
 
   // Asks the worker to deploy, stop, start, restart or roll back. What to start is set by hand only for a deploy. For a shared app node
   // (`shared`: the project and the node's key) the hosting is the project's, and any editor of the project may ask.
   async request(projectId: unknown, action: unknown, manual?: unknown, shared?: unknown): Promise<string> {
     const project = this.project(projectId);
-    const node = shared && typeof shared === "object" ? (shared as { sharedProjectId?: unknown; key?: unknown }) : null;
-    if (shared != null && (!node || typeof node.sharedProjectId !== "string" || !UUID.test(node.sharedProjectId) || typeof node.key !== "string" || !/^[0-9a-f]{16}$/.test(node.key))) throw new Error("That is not a shared app of this project.");
-    if (node && hostingProjectFor(node.sharedProjectId as string, node.key as string) !== project) throw new Error("That hosting does not belong to this app.");
+    const node = this.app(project, shared);
     if (!HOSTING_ACTIONS.includes(action as HostingAction)) throw new Error("That is not something hosting can do.");
     let m: Record<string, unknown> | null = null;
     if (manual !== undefined && manual !== null) {
