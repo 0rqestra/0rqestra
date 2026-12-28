@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { copyText } from './clipboard.mjs';
 import { noteError, reportText } from './problem-report.mjs';
 
 // Keeps a part of the window that fails to draw from taking the whole window with it. Without it React removes
@@ -34,17 +35,11 @@ export class ErrorGuard extends React.Component {
 // Copies what this window knows about its errors, with the app's version. The person reads it before pasting it.
 export async function copyProblemReport() {
   const info = await window.orqestra?.getAppInfo?.().catch(() => null) ?? null;
-  const text = reportText({ info, userAgent: navigator.userAgent });
-  try {
-    // The desktop window may not write the clipboard itself (main.ts grants it only the preview's and the
-    // microphone's permissions), so it copies through the main process, as the chat's copy buttons do.
-    const copy = window.orqestra?.chat?.copy;
-    const copied = copy ? await copy(text) : await navigator.clipboard.writeText(text).then(() => true);
-    if (copied === false) throw new Error('Nothing was copied.');
-    return 'Copied. Read it before you paste it into your report.';
-  } catch {
-    return 'Copying did not work here. Say what you did and what happened instead.';
-  }
+  // A crash or a hang before this page loaded is only known to the app (main/problem-log.ts).
+  const events = await window.orqestra?.getProblems?.().catch(() => []) ?? [];
+  const text = reportText({ info, events, userAgent: navigator.userAgent });
+  return await copyText(text) ? 'Copied. Read it before you paste it into your report.'
+    : 'Copying did not work here. Say what you did and what happened instead.';
 }
 
 // One message that cannot be drawn: the rest of the chat stays.

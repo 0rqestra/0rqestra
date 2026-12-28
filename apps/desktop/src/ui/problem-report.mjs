@@ -75,7 +75,9 @@ const PLATFORM = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' };
 const stamp = (at) => new Date(at).toISOString().replace(/\.\d{3}Z$/, 'Z');
 
 // The text the person copies. `info` is the desktop app's getAppInfo(); the web app has none and names the browser.
-export function reportText({ info = null, list = recentErrors(), now = Date.now(), userAgent = '' } = {}) {
+// `events` are what the desktop app noticed outside this page (main/problem-log.ts): a crash before this page was
+// loaded, a hang, an error in the app itself.
+export function reportText({ info = null, list = recentErrors(), events = [], now = Date.now(), userAgent = '' } = {}) {
   const lines = [
     info ? `Orqestra ${info.appVersion}${info.flavorName ? ` (${info.flavorName})` : ''} on ${PLATFORM[info.platform] ?? info.platform}, Electron ${info.electronVersion}` : `Orqestra on the web, ${scrub(userAgent) || 'unknown browser'}`,
     `Copied ${stamp(now)}`,
@@ -87,6 +89,15 @@ export function reportText({ info = null, list = recentErrors(), now = Date.now(
     for (const e of list) {
       lines.push(`- ${stamp(e.at)} ${KIND[e.kind] ?? e.kind}${e.count > 1 ? ` (${e.count} times)` : ''}: ${e.message}`);
       if (e.where) lines.push(...e.where.split('\n').map((l) => `    ${l}`));
+    }
+  }
+  const seen = (Array.isArray(events) ? events : []).filter((e) => e && typeof e.what === 'string').slice(0, 20);
+  if (seen.length) {
+    lines.push('', `In the app around this window, newest first (${seen.length}):`);
+    for (const e of seen) {
+      const at = Number.isFinite(e.at) ? `${stamp(e.at)} ` : '';
+      lines.push(`- ${at}${scrub(e.what).slice(0, 500)}${e.count > 1 ? ` (${e.count} times)` : ''}`);
+      if (e.where) lines.push(...scrub(e.where).slice(0, 600).split('\n').map((l) => `    ${l}`));
     }
   }
   return lines.join('\n');

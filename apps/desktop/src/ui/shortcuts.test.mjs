@@ -11,6 +11,18 @@ describe('keyboard shortcuts', () => {
     expect(appShortcut(key('O', { ctrlKey: true, shiftKey: true }))).toBe('newChat');
     expect(appShortcut(key('b', { ctrlKey: true }))).toBe('sidebar');
   });
+  it('opens Settings with Ctrl+, or Cmd+, as most desktop apps do', () => {
+    expect(appShortcut(key(',', { ctrlKey: true }))).toBe('settings');
+    expect(appShortcut(key(',', { metaKey: true }))).toBe('settings');
+    expect(appShortcut(key(','))).toBeNull();
+    expect(appShortcut(key(',', { ctrlKey: true, altKey: true }))).toBeNull();
+    expect(shortcutLabel('settings', false)).toBe('Ctrl+,');
+    expect(shortcutLabel('settings', true)).toBe('⌘,');
+    expect(HELP_SHORTCUTS.map(([name]) => name)).toContain('settings');
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain("else if(shortcut==='settings')setShellDialog({kind:'settings',tab:'general'});");
+    expect(app).toContain("words:'preferences options account',keys:shortcutLabel('settings')}");
+  });
   it('leaves ordinary typing and other shortcuts alone', () => {
     expect(appShortcut(key('k'))).toBeNull();
     expect(appShortcut(key('o', { ctrlKey: true }))).toBeNull();

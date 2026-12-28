@@ -8,6 +8,7 @@ import { GalleryImage } from './ImageGallery.jsx';
 import { Markdown, MarkdownImages } from './Markdown.jsx';
 import { OpenAs, looksLikeDocument } from './OpenAs.jsx';
 import { stripNotes } from './markdown.mjs';
+import { copyText } from './clipboard.mjs';
 import { changesLabel, liveLabel, liveTeam, stepImages, stepsLabel } from './work-steps.mjs';
 import { failureView } from './live-chat.mjs';
 import { replyView } from './reply-view.mjs';
@@ -373,9 +374,7 @@ export function MessageActions({ text, usage, label, onRetry, Icon, onEdit, edit
   const [copied, setCopied] = useState(false);
   const copy = () => {
     const done = () => { setCopied(true); setTimeout(() => setCopied(false), 1500); };
-    const api = window.orqestra?.chat?.copy;
-    const clean = stripNotes(text).trim();
-    (api ? api(clean) : navigator.clipboard?.writeText(clean) || Promise.reject()).then(done).catch(() => {});
+    void copyText(stripNotes(text).trim()).then((ok) => { if (ok) done(); });
   };
   return <div className="message-actions">
     {text && <button type="button" className="action-button" title={copied ? 'Copied' : 'Copy'} aria-label={copied ? 'Copied' : 'Copy'} onClick={copy}><Icon name={copied ? 'check' : 'copy'} size={15} /></button>}
