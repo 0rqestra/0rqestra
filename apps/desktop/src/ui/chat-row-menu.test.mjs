@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 // A chat from New chat is kept as a project, so its row in the sidebar had the whole project menu: Computer access,
-// Connect GitHub, Add from Canvas, Confirm plans before they start and Project Settings, thirteen items for a chat.
+// Connect GitHub, Add from Canvas, Confirm plans before they start and Project Settings, eleven items for a chat.
 const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const file = read('./ProjectMenu.jsx');
 const menu = file.slice(file.indexOf('export function ProjectMenu('), file.indexOf('export function ChatMenu('));
