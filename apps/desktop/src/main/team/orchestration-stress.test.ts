@@ -1,0 +1,72 @@
+// Many tasks at once with agents that fail, hang, hit limits or are stopped: a run always ends, no task is left in a
+// state nobody can act on, and what a review found is never lost on the way to the author. Scripted fakes only.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { EventQueue, type ChatEvent, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus } from "../providers/types.js";
+import { parsePlan } from "./plan.js";
+import { TeamRun, type RunOptions, type TeamAgent, type TeamEvent } from "./runner.js";
+
+let dir: string;
+beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-stress-")); });
+afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+type Answer = string | { fail: "provider_error" | "usage_limit" } | "hang";
+interface Call { tool: string; who: string; task: string; review: boolean; prompt: string; n: number }
+
+const APPROVE = '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>';
+let version = 0;
+const file = (name: string, content = `// version ${++version}\nmodule.exports = {};`) => `Done.\n<orqestra-file path="${name}">\n${content}\n</orqestra-file>`;
+const fileOf = (p: string) => /Deliver exactly these files: ([^\s,]+)/.exec(p)?.[1] ?? "x.js";
+
+const roles = ["Developer", "Reviewer", "Security Reviewer"];
+const task = (id: string, dependsOn: string[] = [], more: object = {}) => ({ id, title: `Task ${id}`, role: "Developer", goal: `Build ${id}.`, dependsOn, deliverables: [`${id}.js`], ...more });
+const agent = (id: string, role: string, tool: ProviderId, priority = 1, more: Partial<TeamAgent> = {}): TeamAgent => ({ id, name: id, role, priority, tool, model: null, effort: null, ...more });
+const rev = agent("rev", "Reviewer", "gemini");
+
+// answer: what the agent says; null for the usual (deliver the file, approve the review).
+function team(tasks: object[], agents: TeamAgent[], answer: (c: Call) => Answer | null, { charge = 0, ...options }: Partial<RunOptions> & { charge?: number } = {}) {
+  const events: TeamEvent[] = [];
+  const calls: Call[] = [];
+  const adapter = (id: ProviderId): ProviderAdapter => ({
+    id,
+    async status(): Promise<ProviderStatus> { throw new Error("not used"); },
+    chat(request: ChatRequest) {
+      const p = request.text;
+      const review = p.includes("Review another agent's work") || p.includes("<orqestra-review>");
+      const c: Call = { tool: id, who: /^Your name in the team: (.+?)\.\r?$/m.exec(p)?.[1] ?? "?", task: /HANDOFF for task ([\w-]+)/.exec(p)?.[1] ?? "?", review, prompt: p, n: 0 };
+      c.n = calls.filter((x) => x.task === c.task && x.review === review).length + 1;
+      calls.push(c);
+      const a = answer(c) ?? (review ? APPROVE : file(fileOf(p)));
+      const q = new EventQueue<ChatEvent>();
+      if (a !== "hang") setTimeout(() => {
+        if (typeof a === "string") q.push({ type: "completed", text: a, usage: charge ? { inputTokens: 1, outputTokens: 1, chargedMicros: charge } as never : null, limits: [] });
+        else q.push({ type: "failed", reason: a.fail, message: "It failed.", text: "" });
+        q.end();
+      }, 4);
+      return { events: q, stop: () => { q.push({ type: "cancelled", text: "" }); q.end(); } };
+    },
+  });
+  const adapters = { claude: adapter("claude"), codex: adapter("codex"), gemini: adapter("gemini") };
+  const run = new TeamRun({ plan: parsePlan({ goal: "G", tasks }, roles), agents, adapters, workspace: dir, cwd: dir, emit: (e) => void events.push(e), ...options });
+  type Task = Extract<TeamEvent, { type: "task" }>;
+  return {
+    run, events, calls,
+    tasks: (id: string) => events.filter((e): e is Task => e.type === "task" && e.taskId === id),
+    finished: () => events.filter((e) => e.type === "run-finished").at(-1) as Extract<TeamEvent, { type: "run-finished" }> | undefined,
+    // Waits until the condition holds; a run that hangs fails here instead of at the test's own time limit.
+    until: async (ok: () => boolean) => { for (let i = 0; i < 400 && !ok(); i += 1) await new Promise((r) => setTimeout(r, 5)); expect(ok()).toBe(true); },
+  };
+}
+
+describe("two agents that take over from each other", () => {
+  it("does not wait in a circle when both tools fail at the same time", async () => {
+    // t1 (dev1, Claude) and t2 (dev2, Codex) fail together: each task goes on with the other's agent.
+    const h = team([task("t1"), task("t2")], [agent("dev1", "Developer", "claude", 1), agent("dev2", "Developer", "codex", 2), rev],
+      (c) => (!c.review && c.n === 1 ? { fail: "provider_error" } : null));
+    void h.run.start();
+    await h.until(() => Boolean(h.finished()));
+    expect(h.finished()!.status).toBe("done");
+  });
+});

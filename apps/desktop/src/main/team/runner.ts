@@ -1393,6 +1393,8 @@ The user answered: ${q.answer}`);
     const current = this.holder.get(task.id);
     if (current === agent.id) return agent;
     if (!this.locks.claim(agent.id, task.id)) {
+      // The agent it has is given back first: two tasks that take over each other's agent would wait in a circle.
+      this.release(task);
       this.set(task, "queued", agent.id, attempt, `Queued: waiting for ${agent.name} to be free.`);
       await this.locks.acquire(agent.id, task.id);
       if (this.stopped) { this.locks.release(agent.id, task.id); throw new Stopped(); }
