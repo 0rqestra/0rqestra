@@ -97,16 +97,20 @@ export function ProfileMenu({ name, updates, onSettings, onHelp, account = null,
   </div>;
 }
 
-function AccountSettings({ profile = {} }) {
+// Not signed in, the section shows the workspace the way the sidebar does (its name and letter), and a Sign in button
+// where accounts are available, instead of pointing at a menu elsewhere.
+function AccountSettings({ profile = {}, name = '' }) {
   const file = useRef(null);
   const [error, setError] = useState('');
+  const letter = (profile.summary?.initial || name.trim().replace(/^@/, '')[0] || '?').toUpperCase();
   return <>
     <h3>Account</h3>
     {/* Who you are, with the picture and its buttons beside it, as account pages usually show it. */}
     <div className="about-head account-head">
-      <span className={`profile-avatar account-avatar ${profile.avatar ? 'has-picture' : ''}`}>{profile.avatar ? <img src={profile.avatar} alt=""/> : (profile.summary?.initial || '?')}</span>
-      <div><strong>{profile.summary?.name || 'Local workspace'}</strong><small>{profile.summary ? profile.summary.details || 'Signed in' : 'Not signed in. Sign in from the menu at the bottom left to add friends and share projects.'}</small></div>
+      <span className={`profile-avatar account-avatar ${profile.avatar ? 'has-picture' : ''}`}>{profile.avatar ? <img src={profile.avatar} alt=""/> : letter}</span>
+      <div><strong>{profile.summary?.name || name.trim() || 'Local workspace'}</strong><small>{profile.summary ? profile.summary.details || 'Signed in' : profile.onSignIn ? 'Not signed in. Sign in to add friends and share projects.' : 'Not signed in. Projects and chats stay on this computer.'}</small></div>
       <span className="account-actions">
+        {!profile.summary && profile.onSignIn && <button type="button" className="shell-button primary" onClick={profile.onSignIn}>Sign in</button>}
         <button type="button" className="shell-button" onClick={() => file.current?.click()}>{profile.avatar ? 'Change picture' : 'Add picture'}</button>
         {profile.avatar && <button type="button" className="shell-button" onClick={() => profile.onAvatar?.(null)}>Remove</button>}
       </span>
@@ -308,7 +312,7 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
               </div>
               <p className="settings-note">{MOTION_HELP[motion] || MOTION_HELP.system}</p>
             </>}
-            {tab === 'account' && <AccountSettings profile={profile}/>}
+            {tab === 'account' && <AccountSettings profile={profile} name={name || ''}/>}
             {tab === 'ai' && <AIModelSettings commercial={customer} statuses={statuses} aiSettings={aiSettings} onAISettings={onAISettings} onAccounts={() => { onClose(); onAccounts?.(); }}/>}
             {tab === 'permissions' && <PermissionSettings projects={projects} webApp={isWebApp(appInfo)}/>}
             {tab === 'billing' && <><h3>Usage</h3>{usage}<h4>Budgets and alerts</h4><p className="settings-note">{`Monthly budgets, project budgets and what each AI has used are on the ${accountsPageName(customer)} page. Orqestra stops a run when a budget is reached.`}</p><div className="settings-actions"><button type="button" className="shell-button primary" onClick={() => { onClose(); onAccounts?.(); }}>Open budgets and usage</button></div></>}

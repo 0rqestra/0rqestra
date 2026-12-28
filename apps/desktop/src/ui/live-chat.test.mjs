@@ -1222,6 +1222,11 @@ describe('the card for a refused reply', () => {
     const error = 'What is left of your own monthly AI budget is not enough for this request. Raise the budget in Settings → Usage, or ask something shorter.';
     expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error, providerName: 'Orqestra AI' })).toEqual({ title: 'Budget limit reached', detail: error, resetsAt: null, service: false, upgrade: false });
   });
+  it('calls an API key’s rate limit a rate limit, with the time it ends', () => {
+    const card = quotaNotice({ status: 'failed', reason: 'usage_limit', error: 'Rate limit reached. Please try again in 20s.', providerName: 'My key', resetsAt: 1798430420 });
+    expect(card).toMatchObject({ title: 'Rate limit reached', resetsAt: 1798430420000 });
+    expect(card.detail).toMatch(/^Resets /);
+  });
   it('keeps the usage limit card for an AI’s own limit', () => {
     expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error: 'limit', providerName: 'Claude Code' })).toMatchObject({ title: 'Usage limit reached', detail: 'Claude Code has reached its usage limit. You can try another AI.' });
   });
@@ -1295,6 +1300,13 @@ describe('failureView: a calm card when a reply does not finish', () => {
     expect(v.kind).toBe('offline');
     expect(v.title).toBe('No connection');
     expect(v.detail).toBe('net::ERR_NAME_NOT_RESOLVED');
+  });
+  it('says the connection broke, not that the AI could not be reached, when part of the answer had arrived', () => {
+    const v = failureView({ error: 'The AI could not be reached (net::ERR_INCOMPLETE_CHUNKED_ENCODING)', text: 'A short answer from' });
+    expect(v).toMatchObject({ kind: 'offline', title: 'Connection lost', detail: 'net::ERR_INCOMPLETE_CHUNKED_ENCODING' });
+    expect(v.text).toContain('stopped before it was finished');
+    // Only spaces arrived: nothing to keep, so it is the usual card.
+    expect(failureView({ error: 'fetch failed', text: '  ' }).title).toBe('No connection');
   });
   it('shows any other error as it is', () => {
     const v = failureView({ error: 'The model refused the request.' });

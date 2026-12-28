@@ -4,6 +4,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { nextMenuRow, shortcutLabel } from './shortcuts.mjs';
 import { GalleryImage } from './ImageGallery.jsx';
+import { refuseBeforeReading } from './attach-limits.mjs';
 
 export const MAX_ATTACHMENTS = 6;
 const size = (n) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)} MB` : n >= 1000 ? `${Math.round(n / 1000)} kB` : `${n} B`);
@@ -33,6 +34,8 @@ export async function attachFiles(files, room) {
   const errors = [];
   if (!api) return { kept, errors: ['Attaching files works in the installed app.'] };
   for (const file of [...files].slice(0, Math.max(0, room))) {
+    const refused = refuseBeforeReading(file);
+    if (refused) { errors.push(`${file.name || 'File'}: ${refused}`); continue; }
     try {
       const data = new Uint8Array(await file.arrayBuffer());
       const meta = await api({ name: file.name || 'pasted image', data });

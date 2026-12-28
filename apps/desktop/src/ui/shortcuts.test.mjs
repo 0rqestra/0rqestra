@@ -67,7 +67,7 @@ describe('↑ in an empty message box', () => {
   it('gives the focus back to the message box when the edit is cancelled or sent, so you can type on', () => {
     const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     expect(app).toContain('<MessageRewrite text={m.text} onCancel={()=>{setRewriting(null);focusComposer();}}');
-    expect(app).toContain('sendLive(text,from.history,from.attachments);focusComposer();}');
+    expect(app).toContain('sendLive(text,from.history,from.attachments,keepVersions(project.messages,from.history.length));focusComposer();}');
   });
 });
 

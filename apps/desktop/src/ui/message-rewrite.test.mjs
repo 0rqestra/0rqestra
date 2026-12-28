@@ -47,7 +47,7 @@ describe('editing a sent message in place', () => {
     const app = read('./App.jsx');
     expect(app).toContain('function editUserMessage(m){if(canRewrite(m)){setRewriting(m.id);return;}setInput(m.text);');
     expect(app).toContain('const canRewrite=m=>!replying[project.id]&&toolReady&&!pendingPermission.current&&rewritable(project.messages,m.id);');
-    expect(app).toContain('sendLive(text,from.history,from.attachments);');
+    expect(app).toContain('sendLive(text,from.history,from.attachments,keepVersions(project.messages,from.history.length));');
     expect(app).toContain("rewriting===m.id?<MessageRewrite text={m.text} onCancel={()=>{setRewriting(null);focusComposer();}} onSend={t=>rewriteUserMessage(m,t)}/>");
     // A chat that becomes a project when it asks for a build still does, and a text that can no longer be asked again in
     // place is not lost: both go to the message box.
