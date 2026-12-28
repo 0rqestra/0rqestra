@@ -199,6 +199,7 @@ modules.errorGuard = compile('ErrorGuard.jsx', jsx);
 modules.problemReport = compile('problem-report.mjs', plain);
 modules.clipboard = compile('clipboard.mjs', plain);
 modules.windowDrop = compile('window-drop.mjs', plain);
+modules.attachLimits = compile('attach-limits.mjs', plain);
 
 const aliases = {
   './conductor.mjs': 'conductor',
@@ -211,6 +212,7 @@ const aliases = {
   './ErrorGuard.jsx': 'errorGuard', './problem-report.mjs': 'problemReport',
   './clipboard.mjs': 'clipboard',
   './window-drop.mjs': 'windowDrop',
+  './attach-limits.mjs': 'attachLimits',
   '../../../../packages/contracts/src/project-config.ts': 'projectConfig',
   'next/dist/compiled/react': 'react', 'next/dist/compiled/react-dom': 'react-dom', 'next/dist/compiled/scheduler': 'scheduler',
 };
