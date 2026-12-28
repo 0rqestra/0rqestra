@@ -627,6 +627,13 @@ export class TeamRun {
       }
     }
     for (const w of r.written) this.written.set(w.path.toLowerCase(), w);
+    // Who wrote which file: the checks of the files together and the project's tests, not made yet when the app closed,
+    // cover the work from before the restart too.
+    for (const [id, out] of Object.entries(r.outputs)) for (const f of out.files) {
+      this.writerOf.set(f.toLowerCase(), id);
+      this.testsDirty = true;
+      if (isCode(f)) { this.codeWriters.set(f.toLowerCase(), id); this.integrationDirty = true; }
+    }
     // Why the blocked tasks wait (a task blocked because an earlier one did not pass is retried with it), and the
     // decision points already raised: the Manager is not asked again about them after a restart.
     for (const [id, c] of Object.entries(r.causes ?? {})) if (this.status.get(id) === "blocked" && (c === "dependency" || c === "halted" || c === "own")) this.cause.set(id, c);
