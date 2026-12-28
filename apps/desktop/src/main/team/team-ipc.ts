@@ -30,6 +30,7 @@ import { choosePreviewSource, type Product } from "../preview/products";
 import { publishFindings } from "../preview/publish-check";
 import { rememberPreviewHost } from "../preview/preview-protocol";
 import { CheckpointStore } from "./checkpoint";
+import { reportWork } from "../quit-guard";
 import { ProjectDecisions } from "./communication";
 import { AutonomyStore, GithubBroker, realGitRun } from "../github/broker";
 import { GithubPublisher, linkedRepo } from "../github/publish";
@@ -73,6 +74,8 @@ export function registerTeamIpc(
   };
   // Team runs and direct requests write to the project's staging folder (workspace/resolver.ts, "team-run").
   const service = new TeamService(adapters, (projectId) => workspaceDir(base(), projectId, "team-run"), cwd, observe, teamNow, new CheckpointStore(path.join(base(), "team-checkpoints")), projectDecisions ?? new ProjectDecisions(path.join(base(), "team-decisions")), router, orchestration);
+  // Closing the app asks first while a team or a plan is working (quit-guard.ts).
+  reportWork(() => service.work());
   // The project's tests run in a locked container after a run's work passes its checks (test-check.ts).
   const testDocker = createDockerCli();
   service.useTests({ docker: testDocker, extraInstall: extraInstallArgs(process.env) });

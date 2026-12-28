@@ -68,6 +68,7 @@ import { registerFolderIpc } from "./folders/folders-ipc";
 import { accessService } from "./access/registry";
 import { readFlavor } from "./flavor";
 import { macAppMenuTemplate } from "./app-menu";
+import { guardQuit } from "./quit-guard";
 import { customerAdapters } from "./providers/customer";
 import { adapterOf, isConnectionId, isToolId } from "./providers/types";
 import { askOnce } from "./teams/area-proposal";
@@ -329,6 +330,21 @@ function createMainWindow(): void {
   // The hosted projects' windows go with the app.
   window.on("closed", () => hostedWindows?.closeAll());
   watchPreviewProblems(window);
+  // Closing the window while a team, a plan or a reply is working asks first: quitting stops it (quit-guard.ts).
+  if (!smoke) {
+    guardQuit(app, window, async (text) => {
+      const { response } = await dialog.showMessageBox(window, {
+        type: "question",
+        message: "Orqestra is still working",
+        detail: `${text} If you quit now, this work stops where it is. What is already done is kept.`,
+        buttons: ["Keep working", "Quit"],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      return response === 1;
+    });
+  }
   // Ctrl + / Ctrl - / Ctrl 0 zoom the whole app (the removed menu took Chromium's own zoom keys with it).
   window.webContents.on("before-input-event", (event, input) => {
     const zoom = zoomShortcut(input);
