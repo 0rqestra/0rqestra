@@ -17,6 +17,16 @@ describe('sökning i hela arbetsytan', () => {
     expect(searchWorkspace(index, 'cykel').map(r => r.projectId)).toEqual(['general']);
     expect(index.filter(r => r.kind === 'project')).toHaveLength(1);
   });
+  it('visar en chatt från New chat en gång, som chatt under Chats och inte som projekt', () => {
+    const solo = { id: 'p9', name: 'Recipe for pancakes', standaloneChat: true, autoTitle: true, chatId: 'c9', chats: [{ id: 'c9', title: 'New chat' }],
+      messages: [{ kind: 'user', text: 'Recipe for pancakes' }, { kind: 'assistant', text: 'Mix flour, milk and eggs.' }] };
+    const index = searchIndex([project, solo]);
+    const hits = searchWorkspace(index, 'pancakes');
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatchObject({ kind: 'chat', projectId: 'p9', chatId: 'c9', projectName: 'Chats' });
+    expect(searchWorkspace(index, '', 'project').map(r => r.projectId)).toEqual(['p1']);
+    expect(searchWorkspace(index, 'flour', 'chat').map(r => r.projectId)).toEqual(['p9']);
+  });
   it('söker i aktuell meddelandetext i stället för en gammal kopia', () => {
     const index = searchIndex([project]);
     expect(searchWorkspace(index, 'hemlig sökfras')[0]).toMatchObject({ chatId: 'live', snippet: expect.stringContaining('hemlig sökfras') });
