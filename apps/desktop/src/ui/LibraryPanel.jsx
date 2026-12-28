@@ -59,7 +59,7 @@ export function LibraryPanel({ project, Icon, onChanged, onClose }) {
   };
 
   return (
-    <aside {...drawer} className={`task-drawer library-panel${over ? ' is-over' : ''}`} aria-label={`Files in ${project.name}`}
+    <aside {...drawer} className={`task-drawer library-panel${over ? ' is-over' : ''}`} data-drop-zone aria-label={`Files in ${project.name}`}
       onDragOver={(e) => { if (api && e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); e.stopPropagation(); setOver(true); } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOver(false); }}
       onDrop={(e) => { if (!api || !e.dataTransfer?.files?.length) return; e.preventDefault(); e.stopPropagation(); setOver(false); void addFiles(e.dataTransfer.files); }}>

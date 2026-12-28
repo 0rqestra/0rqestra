@@ -198,6 +198,7 @@ modules.oneTab = compile('one-tab.mjs', plain);
 modules.errorGuard = compile('ErrorGuard.jsx', jsx);
 modules.problemReport = compile('problem-report.mjs', plain);
 modules.clipboard = compile('clipboard.mjs', plain);
+modules.windowDrop = compile('window-drop.mjs', plain);
 
 const aliases = {
   './conductor.mjs': 'conductor',
@@ -209,6 +210,7 @@ const aliases = {
   './preview-menu.mjs': 'previewMenu', './PublishMenu.jsx': 'publishUI', './publish-ui.mjs': 'publishText', './one-tab.mjs': 'oneTab',
   './ErrorGuard.jsx': 'errorGuard', './problem-report.mjs': 'problemReport',
   './clipboard.mjs': 'clipboard',
+  './window-drop.mjs': 'windowDrop',
   '../../../../packages/contracts/src/project-config.ts': 'projectConfig',
   'next/dist/compiled/react': 'react', 'next/dist/compiled/react-dom': 'react-dom', 'next/dist/compiled/scheduler': 'scheduler',
 };
