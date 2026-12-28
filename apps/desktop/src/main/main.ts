@@ -39,6 +39,7 @@ import { Workspaces, useWorkspaces } from "./workspace";
 import { registerWorkspaceIpc } from "./workspace/workspace-ipc";
 import { repoOf } from "./folders/local-folders";
 import fs from "node:fs";
+import { claimSingleInstance } from "./single-instance";
 
 // The zoom (Ctrl + / Ctrl -) is remembered on this computer between starts.
 const zoomFile = () => path.join(app.getPath("userData"), "zoom.json");
@@ -98,6 +99,8 @@ const caseInsensitivePaths = process.platform === "win32";
 const isRendererUrl = (url: string | undefined) => isSameFileUrl(url, rendererUrl, caseInsensitivePaths);
 
 let mainWindow: BrowserWindow | null = null;
+// A second start shows this window instead of opening a second app on the same saved data (single-instance.ts).
+const firstInstance = claimSingleInstance(app, { alone: smoke !== null, window: () => mainWindow });
 // The windows of hosted projects, where they are seen inside the app (set below).
 let hostedWindows: HostedWindows | null = null;
 
@@ -365,5 +368,7 @@ function createMainWindow(): void {
 
 app
   .whenReady()
-  .then(createMainWindow)
+  .then(() => {
+    if (firstInstance) createMainWindow();
+  })
   .catch(onStartupFailure);
