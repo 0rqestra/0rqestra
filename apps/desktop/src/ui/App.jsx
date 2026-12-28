@@ -97,7 +97,7 @@ import {GithubSetup} from './GithubSetup.jsx';
 import {GithubRepoCard} from './GithubRepoCard.jsx';
 import {REPO_NOTE, hasRepoCard, suggestRepoName, wantsNewRepo} from './github-intent.mjs';
 import {ImportChats} from './ImportChats.jsx';
-import {AGENT_LIBRARY_KEY,isRunning,readLibrary,renameProject,retireAgents,teamLinkFor,withoutProject} from './project-removal.mjs';
+import {AGENT_LIBRARY_KEY,isRunning,readLibrary,removesAsChat,renameProject,retireAgents,teamLinkFor,withoutProject} from './project-removal.mjs';
 import {ComputerAccess,ProjectEnvironment} from './ComputerAccess.jsx';
 import {AgentsPage} from './AgentsPage.jsx';
 import {PROFILES_CACHE_KEY,readProfilesCache,withProfiles,placements,profileFromNode,linkProfile,unlinkProfile,linkManager,applyRoleChange,savedSpecialists,savedManagers,profileEdits,detachNode,runsOnText,nodeFromProfile} from './agents-ui.mjs';
@@ -835,7 +835,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
     setAgentLibrary(lib=>retireAgents(lib,p));
     const next=withoutProject(projects,p.id,activeId,GENERAL_ID);
     setProjects(next.projects);if(next.activeId!==activeId)switchProject(next.activeId);
-    setDialog(null);setToast(`“${p.name}” was removed from Orqestra. Its folder and Git changes are still on this computer.`);
+    setDialog(null);setToast(removesAsChat(p,link)?`“${p.name}” was deleted.`:`“${p.name}” was removed from Orqestra. Its folder and Git changes are still on this computer.`);
   }
   function rememberDisconnect(link){
     const sharedId=link.project.id;

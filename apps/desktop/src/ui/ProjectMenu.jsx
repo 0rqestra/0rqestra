@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { placeMenu, pointerAnchor, showLocalProjectActions } from './menu-placement.mjs';
+import { removesAsChat } from './project-removal.mjs';
 
 // The ⋯ menu on a project in the sidebar: rename, open its folder, computer access, and removing it
 // from 0rqestra. Each removal is explained in a dialog first (ProjectActionDialog), because the words
@@ -82,7 +83,7 @@ export function ProjectMenu({ project, link, Icon, onAction, web = false }) {
           <button type="button" role="menuitem" onClick={pick('settings')}><Icon name="settings" size={14}/> Project Settings…</button>
           {link && <button type="button" role="menuitem" onClick={pick('unlink')}>Disconnect from the shared project</button>}
           {link && !link.team.isOwner && <button type="button" role="menuitem" className="danger-button" onClick={pick('leave')}>Leave Project…</button>}
-          <button type="button" role="menuitem" className="danger-button" onClick={pick('remove')}>Remove from Orqestra…</button>
+          <button type="button" role="menuitem" className="danger-button" onClick={pick('remove')}>{removesAsChat(project, link) ? 'Delete chat…' : 'Remove from Orqestra…'}</button>
         </div>
       )}
     </div>
@@ -115,6 +116,13 @@ const TEXT = {
     kept: ['The project folder and every file in it', 'The Git working tree, including changes not yet committed', 'The GitHub repository', 'Your agents and their skills: you can add them to another project'],
     button: 'Remove from Orqestra',
   },
+  // A chat started with New chat (removesAsChat): it has no folder, Git or GitHub of its own to keep apart.
+  removeChat: {
+    title: (p) => `Delete “${p.name}”?`,
+    gone: ['The chat, with its messages and team tree'],
+    kept: ['Files the team made', 'Your agents and their skills: you can add them to another project'],
+    button: 'Delete chat',
+  },
   unlink: {
     title: (p) => `Disconnect “${p.name}” on this computer?`,
     gone: ['The connection between this project and the shared project, on this computer'],
@@ -134,7 +142,8 @@ export function ProjectActionDialog({ kind, project, link, running, Icon, onStop
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState('');
-  const t = TEXT[kind];
+  const chat = kind === 'remove' && removesAsChat(project, link);
+  const t = chat ? TEXT.removeChat : TEXT[kind];
   const gone = typeof t.gone === 'function' ? t.gone(link) : t.gone;
   const act = async (fn) => {
     setBusy(true);
@@ -143,7 +152,7 @@ export function ProjectActionDialog({ kind, project, link, running, Icon, onStop
   };
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (!running) void act(onConfirm); }}>
-      <div className="dialog-heading"><span className="dialog-icon"><Icon name="folder" size={21}/></span><button className="icon-button" type="button" aria-label="Close" onClick={onClose}><Icon name="close"/></button></div>
+      <div className="dialog-heading"><span className="dialog-icon"><Icon name={chat ? 'chat' : 'folder'} size={21}/></span><button className="icon-button" type="button" aria-label="Close" onClick={onClose}><Icon name="close"/></button></div>
       <h2 id="dialog-title">{t.title(project, link)}</h2>
       <div className="removal-lists">
         <div><strong>Removed</strong><ul>{gone.map((x) => <li key={x}>{x}</li>)}</ul></div>

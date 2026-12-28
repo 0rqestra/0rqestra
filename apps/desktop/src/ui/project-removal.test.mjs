@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { isRunning, renameProject, retireAgents, teamLinkFor, withoutProject } from './project-removal.mjs';
+import { isRunning, removesAsChat, renameProject, retireAgents, teamLinkFor, withoutProject } from './project-removal.mjs';
+
+const read = (f) => readFileSync(new URL(`./${f}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
 const project = (id, nodes = []) => ({ id, name: id.toUpperCase(), graph: { nodes, edges: [] }, messages: [] });
 
@@ -32,5 +35,25 @@ describe('removing a project from Orqestra', () => {
     const ps = [project('a')];
     expect(renameProject(ps, 'a', '  New name ')[0].name).toBe('New name');
     expect(renameProject(ps, 'a', '   ')).toBe(ps);
+  });
+});
+
+describe('deleting a chat started with New chat', () => {
+  it('reads as deleting a chat until the chat is linked to a shared project', () => {
+    expect(removesAsChat({ id: 'c1', standaloneChat: true })).toBe(true);
+    expect(removesAsChat({ id: 'c1', standaloneChat: true }, { team: { id: 't' }, project: { id: 's' } })).toBe(false);
+    expect(removesAsChat(project('a'))).toBe(false);
+    expect(removesAsChat(null)).toBe(false);
+  });
+
+  it('says Delete chat in the menu, the dialog and the notice, without a folder, Git or GitHub', () => {
+    const menu = read('ProjectMenu.jsx');
+    expect(menu).toContain("{removesAsChat(project, link) ? 'Delete chat…' : 'Remove from Orqestra…'}");
+    const chat = menu.slice(menu.indexOf('  removeChat: {'), menu.indexOf("    button: 'Delete chat',"));
+    expect(chat).toContain('title: (p) => `Delete “${p.name}”?`');
+    expect(chat).not.toMatch(/folder|Git/);
+    expect(menu).toContain("const chat = kind === 'remove' && removesAsChat(project, link);");
+    expect(menu).toContain("<Icon name={chat ? 'chat' : 'folder'} size={21}/>");
+    expect(read('App.jsx')).toContain('setToast(removesAsChat(p,link)?`“${p.name}” was deleted.`:');
   });
 });
