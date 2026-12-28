@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { WebSocket } from "ws";
 import { contentType } from "../../../desktop/src/main/preview/products";
 import type { BrowserInput, BrowserResult } from "./browser-runner";
 import { scrubSecrets } from "./failure";
@@ -34,6 +35,10 @@ const REQUEST_MS = 5_000;
 const CRITERION_MS = 30_000;
 const ALL_MS = 90_000;
 const SETTLE_MS = 300;
+const LATEST_MS = 3_000;
+// What one client keeps of what the app sent: the newest messages, within these. The checks run inside the worker.
+const MAX_MESSAGES = 500;
+const MAX_HELD = 4 * 1024 * 1024;
 
 interface Reply { status: number; type: string; headers: http.IncomingHttpHeaders; body: string }
 
@@ -114,15 +119,35 @@ function fill(value: unknown, vars: Map<string, unknown>): unknown {
 interface Client {
   cookies: Map<string, string>;
   messages: unknown[];
+  sizes: number[];
+  held: number;
+  received: number;
   cursor: number;
   news: (() => void)[];
+  // The app sent a message larger than a check can hold: the criterion fails.
+  oversized?: boolean;
   send?: (text: string) => void;
   close?: () => void;
 }
 
-const push = (c: Client, message: unknown) => {
-  if (c.messages.length < 500) c.messages.push(message);
-  for (const f of c.news.splice(0)) f();
+const newClient = (): Client => ({ cookies: new Map(), messages: [], sizes: [], held: 0, received: 0, cursor: 0, news: [] });
+const wake = (c: Client) => { for (const f of c.news.splice(0)) f(); };
+
+const push = (c: Client, raw: string, size = raw.length) => {
+  if (size > MAX_BODY) c.oversized = true;
+  else {
+    c.messages.push(parsed(raw));
+    c.sizes.push(size);
+    c.held += size;
+    c.received++;
+    // The oldest go first: an app that keeps sending its state is judged by the newest.
+    while (c.messages.length > MAX_MESSAGES || c.held > MAX_HELD) {
+      c.messages.shift();
+      c.held -= c.sizes.shift()!;
+      if (c.cursor > 0) c.cursor--;
+    }
+  }
+  wake(c);
 };
 const cookieHeader = (c: Client): Record<string, string> => (c.cookies.size ? { cookie: [...c.cookies].map(([k, v]) => `${k}=${v}`).join("; ") } : {});
 const keepCookies = (c: Client, headers: http.IncomingHttpHeaders) => {
@@ -142,10 +167,12 @@ function openStream(target: AppTarget, c: Client, where: string, headers: Record
       let buffer = "";
       res.on("data", (chunk: Buffer) => {
         const lines = (buffer + chunk.toString("utf8")).split("\n");
-        buffer = lines.pop()!.slice(-MAX_BODY);
+        const rest = lines.pop()!;
+        if (rest.length > MAX_BODY) { c.oversized = true; wake(c); }
+        buffer = rest.slice(-MAX_BODY);
         for (const line of lines) {
           const text = line.replace(/\r$/, "").replace(/^data:\s?/, "");
-          if (text && !/^(:|event:|id:|retry:)/.test(text)) push(c, parsed(text));
+          if (text && !/^(:|event:|id:|retry:)/.test(text)) push(c, text);
         }
       });
       res.on("error", () => undefined);
@@ -162,11 +189,16 @@ function openStream(target: AppTarget, c: Client, where: string, headers: Record
 function openSocket(target: AppTarget, c: Client, where: string, headers: Record<string, string>): Promise<void> {
   if (target.kind !== "container") return Promise.reject(new Error("a page of files has no server to connect to"));
   return new Promise((resolve, reject) => {
-    const socket = new WebSocket(`ws://${target.host}:${target.port}${where}`, { headers: { ...cookieHeader(c), ...headers } } as unknown as string[]);
-    const timer = setTimeout(() => { socket.close(); reject(new Error("timed out")); }, REQUEST_MS);
-    socket.addEventListener("open", () => { clearTimeout(timer); resolve(); });
-    socket.addEventListener("error", () => { clearTimeout(timer); reject(new Error("the WebSocket could not connect")); });
-    socket.addEventListener("message", (e) => push(c, typeof e.data === "string" ? parsed(e.data) : { binary: true }));
+    // maxPayload: a message too large is refused before it is held in memory.
+    const socket = new WebSocket(`ws://${target.host}:${target.port}${where}`, { headers: { ...cookieHeader(c), ...headers }, maxPayload: MAX_BODY, perMessageDeflate: false });
+    const timer = setTimeout(() => { socket.terminate(); reject(new Error("timed out")); }, REQUEST_MS);
+    socket.on("open", () => { clearTimeout(timer); resolve(); });
+    socket.on("error", (e: Error & { code?: string }) => {
+      clearTimeout(timer);
+      if (e.code === "WS_ERR_UNSUPPORTED_MESSAGE_LENGTH") { c.oversized = true; wake(c); }
+      reject(new Error("the WebSocket could not connect"));
+    });
+    socket.on("message", (data: Buffer, binary: boolean) => push(c, binary ? '{"binary":true}' : data.toString("utf8"), data.length));
     c.send = (text) => socket.send(text);
     c.close = () => socket.close();
   });
@@ -232,7 +264,9 @@ async function run(target: AppTarget, s: Step, c: Client, vars: Map<string, unkn
     }
     case "latest": {
       // Until no message has come for a moment, then the newest one must hold: what this client is shown now.
-      for (let seen = -1; seen !== c.messages.length; ) { seen = c.messages.length; await sleep(SETTLE_MS); }
+      // An app that never falls silent is looked at after a moment all the same.
+      const until = Date.now() + LATEST_MS;
+      for (let seen = -1; seen !== c.received && Date.now() < until; ) { seen = c.received; await sleep(SETTLE_MS); }
       const wrong = c.messages.length ? unmet(c.messages.at(-1), fill(s.match, vars) as Match) : "a message, got none";
       return wrong ? `expected ${wrong}` : null;
     }
@@ -255,13 +289,14 @@ async function criterion(target: AppTarget, k: Criterion, deadline: number): Pro
     for (const [i, s] of k.steps!.entries()) {
       if (Date.now() > stop) return result("failed", `Step ${i + 1}: the checks took too long.`);
       let c = clients.get(s.client);
-      if (!c) clients.set(s.client, (c = { cookies: new Map(), messages: [], cursor: 0, news: [] }));
+      if (!c) clients.set(s.client, (c = newClient()));
       let problem: string | null;
       try {
         problem = await run(target, s, c, vars);
       } catch (e) {
         problem = why(e);
       }
+      if ([...clients.values()].some((x) => x.oversized)) problem = "the app sent a message too large to check";
       if (problem) return result("failed", `Step ${i + 1} (${s.client} ${describe(s)}): ${problem}`);
     }
     return result("passed", `${k.steps!.length} steps.`);

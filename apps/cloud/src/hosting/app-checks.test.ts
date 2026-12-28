@@ -80,6 +80,48 @@ describe("checking a version that has started", () => {
     expect(r.checks.at(-1)).toMatchObject({ id: "echo", status: "passed" });
   });
 
+  // The checks run inside the worker, on a server it shares with others: an app must not be able to fill its memory.
+  it("fails an app that sends a message too large to hold, over a socket or a stream", async () => {
+    const server = http.createServer((req, res) => {
+      if (req.url !== "/events") return void res.writeHead(200, { "content-type": "text/plain" }).end("ok");
+      res.writeHead(200, { "content-type": "text/event-stream" }).on("error", () => undefined);
+      res.write(`data: ${JSON.stringify({ ready: true, big: "x".repeat(2_000_000) })}\n`);
+    });
+    const sockets = new WebSocketServer({ server });
+    sockets.on("connection", (s) => { s.on("error", () => undefined); s.send(JSON.stringify({ ready: true, big: "x".repeat(2_000_000) })); });
+    const port = await listen(server);
+    const r = await checkApp({
+      target: { kind: "container", host: "127.0.0.1", port },
+      dir: project(spec(
+        { id: "socket", title: "A huge message", steps: [{ client: "a", socket: "/ws" }, { client: "a", wait: { ready: true }, timeoutMs: 1500 }] },
+        { id: "stream", title: "A huge line", steps: [{ client: "a", stream: "/events" }, { client: "a", wait: { ready: true }, timeoutMs: 1500 }] },
+      )),
+    });
+    for (const id of ["socket", "stream"]) expect(r.checks.find((c) => c.id === id)).toMatchObject({ status: "failed", detail: expect.stringContaining("too large to check") });
+  }, 20_000);
+
+  it("keeps the newest messages of an app that sends many, and does not wait for it to fall silent", async () => {
+    const server = http.createServer((_req, res) => res.writeHead(200, { "content-type": "text/plain" }).end("ok"));
+    const sockets = new WebSocketServer({ server });
+    const timers: NodeJS.Timeout[] = [];
+    stop.push(() => timers.forEach(clearInterval));
+    sockets.on("connection", (s) => {
+      for (let i = 0; i < 700; i++) s.send(JSON.stringify({ tick: i }));
+      s.send(JSON.stringify({ tick: 700, done: true }));
+      // Then a game loop that never pauses.
+      let tick = 700;
+      timers.push(setInterval(() => s.send(JSON.stringify({ tick: ++tick, done: true })), 40));
+    });
+    const port = await listen(server);
+    const started = Date.now();
+    const r = await checkApp({
+      target: { kind: "container", host: "127.0.0.1", port },
+      dir: project(spec({ id: "loop", title: "The state is sent all the time", steps: [{ client: "a", socket: "/ws" }, { client: "a", wait: { done: true } }, { client: "a", latest: { done: true } }] })),
+    });
+    expect(r.checks.find((c) => c.id === "loop")).toMatchObject({ status: "passed" });
+    expect(Date.now() - started).toBeLessThan(10_000);
+  }, 30_000);
+
   it("waits for a person for what it cannot check itself, and says so", async () => {
     const r = await lobby(spec({ id: "looks", title: "It looks right", manual: true }));
     expect(r.state).toBe("waiting");
