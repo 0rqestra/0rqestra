@@ -5,7 +5,7 @@
 
 ## Läget
 
-Det som finns, med PR och test:
+Det som finns, med PR och test. Alla fem är mergade (28 december):
 
 | Vad | Var | Provat |
 |---|---|---|
@@ -39,7 +39,7 @@ drifttidskontrollen var 30:e minut (`.github/workflows/uptime.yml`), och den ser
 ## Förslag (inte beslutat)
 
 1. **Nu, utan tjänst och utan kostnad:** krascher och frysningar från huvudprocessen kommer med i Copy details. Det
-   gör PR #573.
+   gör PR #573, som är mergad.
 2. **Före privat beta, väg A:** en knapp *Send to Orqestra* bredvid Copy details och i felrutorna.
    - Personen ser exakt den text som skickas.
    - Funktionen `problem-report` tar emot högst 20 fel och 10 kB. Den tar emot högst 10 rapporter per konto och dygn.
