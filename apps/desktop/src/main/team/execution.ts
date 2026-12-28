@@ -354,6 +354,42 @@ export class ProviderGate {
   }
 }
 
+// ---- Usage limits reported in this run ---------------------------------------------------------------------------
+
+// The tools whose usage limit was reported in this run, with the reset time the provider gave (seconds since the epoch;
+// null: unknown). A tool with a known reset can be used again once it has passed, never before; one without stays out
+// for the rest of the run (a retry asks it again).
+export class UsageLimits {
+  private readonly until = new Map<string, number | null>();
+  private readonly ended = new Map<string, number>();
+  constructor(private readonly now: () => number = Date.now) {}
+  has(tool: string): boolean {
+    const reset = this.until.get(tool);
+    if (reset === undefined) return false;
+    if (reset === null || reset * 1000 > this.now()) return true;
+    this.until.delete(tool);
+    this.ended.set(tool, this.now());
+    return false;
+  }
+  get(tool: string): number | null | undefined {
+    return this.has(tool) ? this.until.get(tool) : undefined;
+  }
+  // A reset time that has already passed, or a new limit right after the last one ended, says the reported time cannot
+  // be relied on: the tool stays out, so it is not asked again and again. Requests sent at the same time may report
+  // different times: the later one counts, and a known time is kept when another request got none.
+  set(tool: string, resetsAt: number | null): void {
+    const known = this.get(tool);
+    const wrong = this.now() - (this.ended.get(tool) ?? Number.NEGATIVE_INFINITY) < 60_000;
+    const reset = resetsAt !== null && resetsAt * 1000 > this.now() && !wrong ? resetsAt : null;
+    if (known === undefined) this.until.set(tool, reset);
+    else if (known !== null && reset !== null) this.until.set(tool, Math.max(known, reset));
+  }
+  clear(): void {
+    this.until.clear();
+    this.ended.clear();
+  }
+}
+
 // ---- Context reuse for a task that starts again ----------------------------------------------------------------
 
 // What an agent may reuse from an earlier start of the same task (a retry, a resume after the person answered, a redo
