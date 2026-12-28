@@ -162,6 +162,10 @@ describe.skipIf(!enabled)("from a broken version back to a verified one, in real
     expect(await look()).toMatchObject({ plan: { act: "repair", attempt: 1 }, stage: { stage: "repairing" } });
     expect(sent).toHaveLength(1);
     expect(sent[0]).toContain("join-by-code");
+    // The app is closed and opened again: the failure is read back from the server, and not sent a second time.
+    memory = newMemory();
+    expect(await look()).toMatchObject({ plan: { act: "skip" }, stage: { stage: "failed" } });
+    expect(sent).toHaveLength(1);
 
     ws.write("rooms.mjs", good);
     const repaired = await publish();
