@@ -96,6 +96,13 @@ export function chatList(project) {
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+// A chat from New chat that nothing was sent in yet, and that is not pinned or named. It is not listed, as an empty
+// conversation in Chats is not (chatList): the next New chat opens it again (App.jsx), so leaving one does not leave
+// an empty "New chat" behind in Recent.
+export function unsentChat(project) {
+  return Boolean(project?.standaloneChat && project.autoTitle && !project.pinned && !(project.messages?.length));
+}
+
 // "Ask anything" exists once, first, with only its Manager: no team, so it answers rather than plans.
 export function ensureGeneral(projects) {
   // "Ask anything" is called Chats now; a stored one keeps everything but the name.

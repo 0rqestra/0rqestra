@@ -69,6 +69,7 @@ import {swapDraft} from './chats.mjs';
 const sessionStore=()=>{try{return window.sessionStorage;}catch{return null;}};
 adoptDraft(window,sessionStore());
 import {DockerWelcome} from './DockerSetup.jsx';
+import {unsentChat} from './chats.mjs';
 import {ErrorGuard,MessageCrash,WindowCrash} from './ErrorGuard.jsx';
 import {watchErrors} from './problem-report.mjs';
 import {NewProjectWizard} from './NewProject.jsx';
@@ -1297,6 +1298,9 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   async function importChats(file){if(!file)return;try{if(file.size>300_000_000)throw new Error('The file is too large.');addImported(parseImport(await file.text(),file.name));}catch(e){setToast(`Nothing was imported: ${String(e?.message||e)}`);}}
   function newStandaloneChat(pinned=false){
     if(project.standaloneChat&&project.autoTitle&&!project.messages.length&&!pendingPermission.current&&!replying[project.id]&&!pendingFiles[project.id]?.length&&Boolean(project.pinned)===pinned){setPage('project');setDialog(null);setView('chat');focusComposer();return;}
+    // A New chat left before anything was sent is not listed (unsentChat): this one opens it again rather than making another.
+    const unsent=!pinned&&projects.find(p=>p.id!==project.id&&unsentChat(p)&&!pendingFiles[p.id]?.length&&!replying[p.id]);
+    if(unsent){switchProject(unsent.id);setView('chat');setDialog(null);setInput('');setTimeout(()=>document.querySelector('.composer textarea')?.focus(),0);return;}
     const p={...makeProject('New chat'),standaloneChat:true,autoTitle:true,pinned};
     setProjects(ps=>[...ps,p]);switchProject(p.id);setView('chat');setDialog(null);setTimeout(()=>document.querySelector('.composer textarea')?.focus(),0);
   }
@@ -1341,7 +1345,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   // The sidebar, like Codex: Pinned, Projects and Recent, a search over all of them, and a pin on every row.
   const pinnedIds=new Set(generalProject?.pinnedChats||[]);
   const localProjects=projects.filter(p=>!isGeneral(p));
-  const pinnedProjects=localProjects.filter(p=>p.pinned);const otherProjects=localProjects.filter(p=>!p.pinned&&!p.standaloneChat);const recentProjects=byActivity(localProjects.filter(p=>!p.pinned&&p.standaloneChat));
+  const pinnedProjects=localProjects.filter(p=>p.pinned);const otherProjects=localProjects.filter(p=>!p.pinned&&!p.standaloneChat);const recentProjects=byActivity(localProjects.filter(p=>!p.pinned&&p.standaloneChat&&(!unsentChat(p)||pendingFiles[p.id]?.length)));
   const shownChats=generalChats;
   const pinnedChats=shownChats.filter(c=>pinnedIds.has(c.id));const otherChats=shownChats.filter(c=>!pinnedIds.has(c.id));
   function togglePinChat(chatId){setProjects(ps=>ps.map(p=>{if(p.id!==GENERAL_ID)return p;const list=p.pinnedChats||[];return {...p,pinnedChats:list.includes(chatId)?list.filter(x=>x!==chatId):[chatId,...list].slice(0,30)};}));}
