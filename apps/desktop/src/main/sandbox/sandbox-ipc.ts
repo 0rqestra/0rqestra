@@ -212,7 +212,7 @@ export function registerSandboxIpc(isTrusted: (event: IpcMainInvokeEvent) => boo
       const st = sandbox.status(pid)[product.id];
       if (st?.state === "running" && st.port) {
         await shell.openExternal(`http://127.0.0.1:${st.port}/`);
-        return { state: "running", message: null };
+        return { state: "running", message: st.message };
       }
       if (st?.state === "failed") return { state: "failed", message: st.message ?? "The app did not start." };
     }

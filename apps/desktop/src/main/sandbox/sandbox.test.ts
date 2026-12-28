@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { appSpec, containerName, extraInstallArgs, installArgs, installKey, publishedPort, runArgs } from "./plan.js";
 import { Sandbox, type AppStatus, type DockerCli } from "./sandbox.js";
-import { sourceFiles, syncFolder } from "./sync.js";
+import { copyWarning, MAX_FILES, scanSource, sourceFiles, syncFolder } from "./sync.js";
 import { appHost, proxiedHeaders, proxyToApp } from "../preview/app-proxy.js";
 import { findProducts } from "../preview/products.js";
 
@@ -73,6 +73,24 @@ describe("the copy", () => {
     }
   });
 
+  it("says what a too large or too deep folder leaves out, and never leaves out package.json", () => {
+    write("package.json", "{}");
+    const deep = Array.from({ length: 13 }, (_, i) => `d${i}`).join("/");
+    write(`${deep.slice(0, deep.lastIndexOf("/"))}/kept.js`, "x");
+    expect(copyWarning(scanSource(dir))).toBeNull();
+    write(`${deep}/lost.js`, "x");
+    expect(copyWarning(scanSource(dir))).toContain(`more than 12 levels down were not copied, such as ${deep}.`);
+    fs.rmSync(path.join(dir, "d0"), { recursive: true });
+    fs.mkdirSync(path.join(dir, "assets"));
+    for (let i = 1; i < MAX_FILES; i++) fs.writeFileSync(path.join(dir, "assets", `${i}.txt`), "");
+    expect(copyWarning(scanSource(dir))).toBeNull();
+    write("assets/one-more.txt", "");
+    const scan = scanSource(dir);
+    expect(scan.files).toHaveLength(MAX_FILES);
+    expect(scan.files).toContain("package.json");
+    expect(copyWarning(scan)).toContain("Only the first 3,000 files were copied.");
+  });
+
   it("copies a file put back with an older date, even when its size is the same (a copied or moved file can keep its date)", () => {
     const dest = path.join(dir, "..", `${path.basename(dir)}-copy`);
     try {
@@ -93,7 +111,7 @@ describe("the copy", () => {
 
 class FakeDocker implements DockerCli {
   calls: string[][] = [];
-  constructor(private readonly opts: { available?: boolean; daemon?: boolean; installCode?: number; running?: boolean } = {}) {}
+  constructor(readonly opts: { available?: boolean; daemon?: boolean; installCode?: number; running?: boolean } = {}) {}
   available() { return this.opts.available ?? true; }
   async run(args: string[], options: { onLine?: (l: string) => void } = {}) {
     this.calls.push(args);
@@ -117,6 +135,28 @@ describe("the sandbox", () => {
     const sandbox = new Sandbox({ docker, dirFor: (p, id) => path.join(dir, "sb", p, id), emit: (_p, _id, s) => events.push(s), probe, env: {}, wait: async () => {} });
     return { sandbox, events, ws: path.join(dir, "ws") };
   };
+
+  it("tells the person while the app runs, and when it fails, that parts of it were not copied", async () => {
+    const docker = new FakeDocker();
+    const { sandbox, ws } = setup(docker);
+    const deep = `ws/app/${Array.from({ length: 13 }, (_, i) => `d${i}`).join("/")}/x.js`;
+    write(deep, "x");
+    const product = { id: "app", folder: "app" };
+    expect(await sandbox.start("p1", product, ws)).toMatchObject({ state: "running", message: expect.stringContaining("were not copied") });
+    // Moved out while the app runs: the next copy is whole, and the message goes. And the other way around.
+    fs.rmSync(path.join(dir, "ws", "app", "d0"), { recursive: true });
+    await sandbox.sync("p1", product, ws);
+    expect(sandbox.status("p1").app!.message).toBeNull();
+    write(deep, "x");
+    await sandbox.sync("p1", product, ws);
+    expect(sandbox.status("p1").app!.message).toContain("were not copied");
+    await sandbox.stop("p1", "app");
+    expect(sandbox.status("p1").app!.message).toBeNull();
+    docker.opts.installCode = 1;
+    fs.writeFileSync(path.join(ws, "app", "package.json"), JSON.stringify({ name: "logg", version: "2", scripts: { start: "node server.js" } }));
+    const failed = await sandbox.start("p1", product, ws);
+    expect(failed).toMatchObject({ state: "failed", message: expect.stringMatching(/^Installing the packages failed\..*were not copied/) });
+  });
 
   it("copies, installs once, starts, and reports the port when the app answers", async () => {
     const docker = new FakeDocker();
