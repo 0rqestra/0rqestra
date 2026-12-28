@@ -834,6 +834,7 @@ button.publish-row:disabled{opacity:1}
 .task-recovery.reason-dependency{border-color:var(--shell-line);background:transparent}
 .recovery-title{margin:0;color:var(--shell-text);line-height:1.45}
 .recovery-line{margin:0;font-size:12px;color:var(--shell-muted)}
+.recovery-line.recovery-finding{color:var(--shell-text);line-height:1.45}
 .recovery-needs{font-size:12px}
 .recovery-needs ul,.recovery-panel ul{margin:4px 0 0;padding-left:18px;line-height:1.5}
 .recovery-panel{font-size:12px;padding:8px 10px;border-radius:7px;background:light-dark(#ffffff, #2a2a2a);border:1px solid var(--shell-line)}
