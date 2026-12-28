@@ -1688,7 +1688,10 @@ The user answered: ${q.answer}`);
       if (needs.length) {
         this.finishWorkerRouting(task.id, attempt, null);
         rounds += 1;
+        // What is still to fix, for the next start of the task when it has to wait for what it asked for.
+        const waits = () => { if (problems.length || current.length) this.carry.set(task.id, { problems, files: current }); };
         const blocker = await this.answerNeeds(task, worker, needs, asked, resolved, rounds);
+        if (blocker) waits();
         if (blocker === WAIT_FOR_OWNER) {
           // Not a failed attempt: the task waits for the task that writes what it asked for, then starts again.
           this.set(task, "waiting", null, attempt - 1, this.waitNote.get(task.id));
@@ -1707,9 +1710,9 @@ The user answered: ${q.answer}`);
           this.set(task, "blocked", worker.id, attempt, blocker, { kind: "needs_context", title: `${worker.name} needs something from the Manager or you before it can continue.`, detail: blocker, needs: [asks], agentId: worker.id, agentName: worker.name, role: task.role });
           return;
         }
-        // Asking for context is not a failed attempt.
+        // Asking for context is not a failed attempt, and what a review found is still to be fixed: every request is
+        // read on its own, so the next one repeats it.
         attempt -= 1;
-        problems = [];
         continue;
       }
       const { summary, files: whole, edits } = parseFiles(text);
