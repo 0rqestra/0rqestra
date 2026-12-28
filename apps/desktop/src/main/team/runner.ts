@@ -609,7 +609,16 @@ export class TeamRun {
       this.cause.set(t.id, status === "stopped" ? "halted" : "own");
       const out = r.outputs[t.id];
       if (out && (status === "done" || status === "unverified" || r.tasks[t.id]?.pendingReview)) this.outputs.set(t.id, out);
-      const cp = r.tasks[t.id];
+      let cp = r.tasks[t.id];
+      // One builder: delivered and waiting for the one review of the whole job. Kept as after a Stop (keepForReview): a
+      // retry reviews what was delivered, without building it again.
+      if (cp && out && s === "reviewing" && r.mode?.mode === "solo" && cp.step === "delivered" && !cp.pendingReview) {
+        const versions = [...fileVersions(this.o.workspace, out.files)];
+        if (versions.length && versions.every(([, version]) => version !== null)) {
+          cp = { ...cp, pendingReview: reviewLeft(versions) };
+          this.outputs.set(t.id, out);
+        }
+      }
       if (cp) this.checkpoints.set(t.id, cp);
       if (cp && status !== "done" && status !== "unverified") {
         this.resumed.add(t.id);
@@ -674,10 +683,12 @@ export class TeamRun {
     }
   }
 
-  private checkpoint(task: PlanTask, patch: Partial<TaskCheckpoint>): TaskCheckpoint {
+  // save false: saved together with the status that follows at once (an approval), so that an app closed between the two
+  // never leaves an approved task as one still under review.
+  private checkpoint(task: PlanTask, patch: Partial<TaskCheckpoint>, save = true): TaskCheckpoint {
     const cp = makeCheckpoint(task, patch, this.checkpoints.get(task.id));
     this.checkpoints.set(task.id, cp);
-    this.persist();
+    if (save) this.persist();
     return cp;
   }
 
@@ -1964,7 +1975,7 @@ The user answered: ${q.answer}`);
       if (risk?.level === 0) {
         this.finishWorkerRouting(task.id, attempt, true);
         this.keepBrief(task, brief);
-        this.checkpoint(task, { step: "reviewed", agentId: worker.id, agentName: worker.name, attempt, files: saved.map((f) => f.path), summary: brief.summary, completed: [...(this.checkpoints.get(task.id)?.completed ?? []), `Delivered ${saved.map((f) => f.path).join(", ")}; no review needed (${risk.why}).`], pending: [], findings: [] });
+        this.checkpoint(task, { step: "reviewed", agentId: worker.id, agentName: worker.name, attempt, files: saved.map((f) => f.path), summary: brief.summary, completed: [...(this.checkpoints.get(task.id)?.completed ?? []), `Delivered ${saved.map((f) => f.path).join(", ")}; no review needed (${risk.why}).`], pending: [], findings: [] }, false);
         this.passedChecks.set(task.id, [`Delivery check: ${saved.map((f) => f.path).join(", ")} delivered, none empty`, ...(outgoing.some((f) => /\.(json|c?js)$/i.test(f.path)) ? ["Syntax check of the JSON and JavaScript files (compiled, not run)"] : []), ...(task.quick && own.ran.length ? [`The project's checks: ${own.notes.join(", ")}`] : [])]);
         this.set(task, "done", worker.id, attempt, `No review needed: ${risk.why}. The app's delivery check passed.`);
         const shares = parseShares(text);
@@ -1982,6 +1993,7 @@ The user answered: ${q.answer}`);
         this.passedChecks.set(task.id, [`Delivery check: ${saved.map((f) => f.path).join(", ")} delivered, none empty`, ...(rebasedNote ? [rebasedNote] : [])]);
         this.soloPending.add(task.id);
         this.finalDirty = true;
+        this.checkpoint(task, { step: "delivered", agentId: worker.id, agentName: worker.name, attempt, files: saved.map((f) => f.path), summary: brief.summary, pending: ["Pass review"], findings: [] });
         this.set(task, "reviewing", worker.id, attempt, "Delivered; one review at the end checks the whole job");
         this.provisional.add(task.id);
         { const w = this.wakeUp; this.wakeUp = null; w?.(); }
@@ -2201,7 +2213,7 @@ The user answered: ${q.answer}`);
         });
         return;
       }
-      this.checkpoint(task, {pendingReview: null});
+      this.checkpoint(task, {pendingReview: null}, false);
       const budget = results.find((r) => r.error && BUDGET_SPENT.test(r.error.message));
       if (budget) throw budget.error!;
       const answered = results.filter((r) => r.review);
@@ -2258,7 +2270,7 @@ The user answered: ${q.answer}`);
         this.outputs.set(task.id, { ...this.outputs.get(task.id)!, brief: reviewed });
         this.keepBrief(task, reviewed);
         if (missed.length) this.notices.push(`Task ${task.id}: not reviewed by ${missed.join(", ")}.`);
-        this.checkpoint(task, { step: "reviewed", completed: [...(this.checkpoints.get(task.id)?.completed ?? []), `Approved by ${names}.`], pending: [], findings: [] });
+        this.checkpoint(task, { step: "reviewed", completed: [...(this.checkpoints.get(task.id)?.completed ?? []), `Approved by ${names}.`], pending: [], findings: [] }, false);
         const one = approvedBy[0]!;
         this.approvedBy.set(task.id, approvedBy.map((r) => r.name));
         this.rejected.delete(task.id);
@@ -2745,9 +2757,7 @@ The user answered: ${q.answer}`);
   private keepForReview(t: PlanTask, fallback: string): void {
     this.soloPending.delete(t.id);
     const files = this.outputs.get(t.id)?.files ?? [];
-    this.checkpoint(t, { step: "delivered", agentId: this.holderOf.get(t.id) ?? fallback, files, attempt: 1, pendingReview: {
-      kinds: ["review"], versions: [...fileVersions(this.o.workspace, files)], checks: ["Delivery checks passed before the final review."],
-    } });
+    this.checkpoint(t, { step: "delivered", agentId: this.holderOf.get(t.id) ?? fallback, files, attempt: 1, pendingReview: reviewLeft([...fileVersions(this.o.workspace, files)]) });
   }
 
   // Phase 7.1: a file a reviewer may read on request (compact context): the task's own files and the files its handoff
@@ -4050,6 +4060,9 @@ The user answered: ${q.answer}`);
     return this.decisions;
   }
 }
+
+// What is left for a delivery that waited for the review of the whole job (one builder).
+const reviewLeft = (versions: [string, string | null][]): NonNullable<TaskCheckpoint["pendingReview"]> => ({ kinds: ["review"], versions, checks: ["Delivery checks passed before the final review."] });
 
 // Phase 7: where a worker prompt's characters go (execution.ts sectionSizes). Sizes only; the rest is instructions.
 const chars = (items: { path: string; content: string }[]) => items.reduce((n, f) => n + f.path.length + f.content.length + 10, 0);
