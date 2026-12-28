@@ -161,9 +161,13 @@ export function AgentsPage({ profiles, projects, statuses, modelsOff = null, Ico
   // No agent yet: one clear place to start, as empty pages usually have, instead of a search, a filter and an empty list.
   const empty = !profiles.length && !current;
   return <div className={`accounts-page agents-page ${current ? 'has-editor' : ''}`}>
-    <div className="agents-heading">
-      <div><div className="eyebrow">AGENTS</div><h1>Your agents</h1><p>Name and set up an agent once, then use it in any project. Changes reach every project that uses it from its next request.</p></div>
+    {/* The same heading as Friends and AI accounts (accounts-heading), so the title and Back stay put between the pages. */}
+    <div className="agents-top">
+    <div className="accounts-heading agents-heading">
+      <div><div className="eyebrow">AGENTS</div><h1>Your agents</h1></div>
       <div className="agents-heading-actions">{onBack && <button type="button" className="button" onClick={onBack}>Back</button>}{!(empty && api) && <button type="button" className="button primary-button agents-new" disabled={!api} onClick={startNew}><Icon name="plus" size={15}/> New agent</button>}</div>
+    </div>
+    <p className="agents-intro">Name and set up an agent once, then use it in any project. Changes reach every project that uses it from its next request.</p>
     </div>
     {!api && <p className="agents-muted">Saved agents work in the installed app.</p>}
     {empty && api && <div className="agents-empty-state">
