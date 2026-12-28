@@ -14,6 +14,9 @@ export const CONNECTION_WAIT_S = 60;
 // also after a restart. A try that is too early costs nothing: the provider refuses it and a new hour starts.
 export const UNKNOWN_WAIT_MS = 3_600_000;
 
+// Claude Code names a model's own limit by its family ("opus"); a request can name the model in full ("claude-opus-5-5").
+export const modelFamily = (model: string): string => /^claude-(opus|sonnet|haiku|fable)\b/.exec(model)?.[1] ?? model;
+
 export class LimitsStore {
   private metered = false;
   get allowMetered() { return this.metered; }
@@ -36,13 +39,13 @@ export class LimitsStore {
 
   limit(tool: ToolId, model?: string | null, nowMs = this.now()) {
     const resets: (number | null)[] = [];
-    for (const key of model ? [tool, tool + "/" + model] : [tool]) {
+    for (const key of model ? new Set([tool, tool + "/" + model, tool + "/" + modelFamily(model)]) : [tool]) {
       if (this.open(key, nowMs)) resets.push(this.routes.get(key) || null);
     }
     if (isProviderId(tool)) {
       const seen = this.latest.get(tool);
       for (const window of seen?.limits ?? []) {
-        if (window.model && window.model !== model) continue;
+        if (window.model && window.model !== model && window.model !== (model && modelFamily(model))) continue;
         if (window.usedPercent >= 100 && (window.resetsAt ? window.resetsAt * 1000 > nowMs : nowMs - seen!.at < UNKNOWN_WAIT_MS))
           resets.push(window.resetsAt ?? null);
       }

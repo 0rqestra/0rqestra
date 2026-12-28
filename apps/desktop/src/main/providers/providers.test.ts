@@ -220,6 +220,33 @@ describe("Claude Code adapter", () => {
     expect((crash as { message: string }).message).toContain("boom");
   });
 
+  // The wording is Claude Code's own (read in the program, 2.1).
+  it("tells a used-up plan from an error that only mentions a limit", async () => {
+    const failed = async (message: string, extra: Record<string, string> = {}) => (await collect(claude({ FAKE_MODE: "error", FAKE_ERROR: message, ...extra }).chat(request()))).at(-1);
+    for (const message of ["You've hit your session limit · resets 3pm (UTC)", "You've hit your limit", "You've hit your weekly limit", "5-hour limit reached ∙ resets 3pm", "You've hit your monthly spend limit",
+      "You're out of extra usage", "You're out of usage credits. Run /usage-credits to keep using Claude Code", "Usage limit reached"])
+      expect(await failed(message), message).toMatchObject({ reason: "usage_limit" });
+    for (const message of ["API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited", "API Error: 400 input length and `max_tokens` exceed context limit: 190000 + 32000 > 200000",
+      "Context limit reached · /compact or /clear to continue", "API Error: 400 image exceeds the 5 MB size limit", "API Error: Rate limit reached"])
+      expect(await failed(message), message).toMatchObject({ reason: "provider_error" });
+    // A 429 is the plan's limit when Claude Code says the window refused the request.
+    expect(await failed("API Error: Rate limit reached", { FAKE_RATE_LIMIT: JSON.stringify({ status: "rejected", rateLimitType: "five_hour", resetsAt: 1795050000 }) })).toMatchObject({ reason: "usage_limit", resetsAt: 1795050000 });
+  }, 30_000);
+
+  it("knows when a used-up plan resets: from the window that refused, or from the message", async () => {
+    const failed = async (extra: Record<string, string>, model: string | null = null) => (await collect(claude({ FAKE_MODE: "error", ...extra }).chat(request({ model })))).at(-1);
+    // Claude Code leaves out utilization in some refusals; status says that the window is full.
+    expect(await failed({ FAKE_RATE_LIMIT: JSON.stringify({ status: "rejected", rateLimitType: "seven_day", resetsAt: 1795500000 }) })).toMatchObject({ reason: "usage_limit", resetsAt: 1795500000 });
+    const told = await failed({ FAKE_ERROR: "You've hit your session limit · resets 3pm (UTC)" }) as { resetsAt: number };
+    expect(new Date(told.resetsAt * 1000).toISOString()).toMatch(/T15:00:00/);
+    expect(told.resetsAt * 1000).toBeGreaterThan(Date.now());
+    // One model's own limit leaves the others usable, whether the model was asked for by its short or its full name.
+    const opus = JSON.stringify({ status: "rejected", rateLimitType: "seven_day_opus", resetsAt: 1795500000 });
+    for (const model of ["opus", "claude-opus-5-5"]) expect(await failed({ FAKE_RATE_LIMIT: opus }, model), model).toMatchObject({ limitModel: "opus", resetsAt: 1795500000 });
+    expect(await failed({ FAKE_ERROR: "You've hit your Opus limit · resets 3pm (UTC)" }, "claude-opus-5-5")).toMatchObject({ reason: "usage_limit", limitModel: "opus" });
+    expect(await failed({ FAKE_ERROR: "You've hit your session limit" }, "opus")).not.toHaveProperty("limitModel");
+  }, 30_000);
+
   it("stops cleanly and keeps the text so far", async () => {
     const handle = claude({ FAKE_MODE: "slow" }).chat(request());
     const events = await collect(handle, (e) => { if (e.type === "delta" && e.text.startsWith("3")) handle.stop(); });
@@ -376,6 +403,9 @@ describe("Claude Code usage windows", () => {
     expect([...limitsFromClaude({ rateLimitType: "seven_day", utilization: 0.07 }).values()]).toEqual([{ label: "7-day limit", usedPercent: 7, windowMinutes: 10080, resetsAt: null }]);
     expect([...limitsFromClaude({ rateLimitType: "five_hour", utilization: 42 }).values()][0]!.usedPercent).toBe(42);
     expect(limitsFromClaude({ status: "allowed" }).size).toBe(0);
+    // A refusing window is full, also when the reply went on with paid extra usage: the next request is then not sent.
+    expect([...limitsFromClaude({ status: "rejected", rateLimitType: "five_hour", resetsAt: 100, overageStatus: "allowed", isUsingOverage: true }).values()]).toEqual([{ label: "5-hour limit", usedPercent: 100, windowMinutes: 300, resetsAt: 100 }]);
+    expect([...limitsFromClaude({ status: "rejected", rateLimitType: "five_hour", utilization: 0.99 }).values()][0]!.usedPercent).toBe(100);
     expect(limitsFromClaude({ rateLimitType: "five_hour", utilization: "high" }).size).toBe(0);
     expect(limitsFromClaude(null).size).toBe(0);
     const before = limitsFromClaude({ rateLimitType: "five_hour", utilization: 0.1 });
