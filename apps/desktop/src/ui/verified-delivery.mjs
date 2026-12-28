@@ -65,7 +65,7 @@ export function repairMessage({ name, failure, log = [], attempt, max = MAX_REPA
 
 const LINES = {
   off: ['Automatic repair is off.', 'ask'],
-  paid: ['Not repaired by itself: the last run cost money per use.', 'ask'],
+  paid: ['Not repaired by itself, because it might cost money: paid API usage is on, or no earlier run shows it is free.', 'ask'],
   attempts: [`Stopped after ${MAX_REPAIRS} repair attempts.`, 'retry'],
   same_error: ['Stopped: two repairs left the same error.', 'retry'],
   machine: ['The server could not start it; a change to the project would not help. Press Redeploy to try again.', null],

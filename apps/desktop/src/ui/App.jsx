@@ -823,6 +823,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
     if(kind==='open'){void window.orqestra?.team?.openFolder(p.id);return;}
     if(kind==='pin'){setProjects(ps=>ps.map(x=>x.id===p.id?{...x,pinned:!x.pinned}:x));return;}
     if(kind==='confirm-plans'){setProjects(ps=>ps.map(x=>x.id===p.id?{...x,autoStart:x.autoStart===false}:x));return;}
+    if(kind==='auto-repair'){setProjects(ps=>ps.map(x=>x.id===p.id?{...x,autoRepair:x.autoRepair===false}:x));return;}
     if(kind==='memory'){switchProject(p.id);setPage('project');setView('chat');setDialog({kind:'memory'});return;}
     setDialog({kind:`project-${kind}`,projectId:p.id});
   }

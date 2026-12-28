@@ -79,6 +79,7 @@ export function ProjectMenu({ project, link, Icon, onAction, web = false }) {
           <div className="project-menu-line" role="separator"/>
           {/* A setting, not an action: its switch shows whether it is on, as settings in menus usually do. */}
           <button type="button" role="menuitemcheckbox" className="menu-setting" aria-checked={project.autoStart === false} onClick={pick('confirm-plans')}><Icon name="check" size={14}/> <span className="menu-setting-label">Confirm plans before they start</span><span className={`menu-switch ${project.autoStart === false ? 'is-on' : ''}`} aria-hidden="true"/></button>
+          <button type="button" role="menuitemcheckbox" className="menu-setting" aria-checked={project.autoRepair !== false} onClick={pick('auto-repair')}><Icon name="retry" size={14}/> <span className="menu-setting-label">Repair failed versions by itself</span><span className={`menu-switch ${project.autoRepair !== false ? 'is-on' : ''}`} aria-hidden="true"/></button>
           <div className="project-menu-line" role="separator"/>
           <button type="button" role="menuitem" onClick={pick('settings')}><Icon name="settings" size={14}/> Project Settings…</button>
           {link && <button type="button" role="menuitem" onClick={pick('unlink')}>Disconnect from the shared project</button>}

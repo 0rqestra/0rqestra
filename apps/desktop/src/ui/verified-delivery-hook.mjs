@@ -4,6 +4,15 @@ import { newMemory, repairNow, watchOnce } from './verified-delivery-watch.mjs';
 
 const EVERY = 20_000;
 
+// Whether paid, metered API usage is allowed. Unknown counts as allowed: then no repair starts by itself.
+const metered = async () => {
+  try {
+    return (await globalThis.window?.orqestra?.team?.metered?.()) !== false;
+  } catch {
+    return true;
+  }
+};
+
 export function useVerifiedDelivery({ projectId, apps, ...options }) {
   const api = globalThis.window?.orqestra?.hosting;
   const live = globalThis.window?.orqestra?.teams?.live;
@@ -22,8 +31,8 @@ export function useVerifiedDelivery({ projectId, apps, ...options }) {
     now.send(text);
   }, []);
 
-  const context = useCallback((now) => ({
-    api, live, memory: memory.current, autoRepair: now.autoRepair, startsItself: now.startsItself, canEdit: now.canEdit, paid: now.paid,
+  const context = useCallback((now, payPerUse = true) => ({
+    api, live, memory: memory.current, autoRepair: now.autoRepair, startsItself: now.startsItself, canEdit: now.canEdit, paid: now.paid || payPerUse,
     canSend: now.canSend && !memory.current.outbox.has(now.projectId),
     send: (text) => { memory.current.outbox.set(now.projectId, text); flush(); },
   }), [api, live, flush]);
@@ -33,8 +42,9 @@ export function useVerifiedDelivery({ projectId, apps, ...options }) {
     looking.current = true;
     try {
       flush();
+      const payPerUse = await metered();
       const now = latest.current;
-      const seen = await watchOnce(now.apps, context(now));
+      const seen = await watchOnce(now.apps, context(now, payPerUse));
       if (latest.current.projectId === now.projectId) setState({ projectId: now.projectId, seen });
     } finally {
       looking.current = false;
