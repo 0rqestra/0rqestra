@@ -113,6 +113,8 @@ export function checkArgs(i: { project: string; version: number; folder: string;
   return [
     "run", "--rm", "--init", "--name", checkName(i.project, i.version), ...LABELS(i.project, i.worker),
     "--network", i.network ?? "none",
+    // Short of memory, the server ends this check first: it shares the machine with other services.
+    "--oom-score-adj", "800",
     ...locked(i.limits, i.user, i.runtime),
     "-v", `${i.folder}:/check:ro`,
     i.image, "node", "/check/runner.js", "/check/input.json",

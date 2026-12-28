@@ -55,7 +55,7 @@ describe("the browser container", () => {
     const run = f.calls.find((c) => c[0] === "run")!;
     const line = run.join(" ");
     expect(line).toContain("--network orq-hnet-p1-abc");
-    for (const part of ["--rm", "--read-only", "--cap-drop ALL", "--security-opt no-new-privileges", "--user 1000:1000", "--runtime runsc", "--memory 1024m", "--cpus 1", "--name orq-check-p1-abc-v3", "label=dev.orqestra.worker=dev-1"].map((p) => p.replace("label=", "--label "))) expect(line).toContain(part);
+    for (const part of ["--rm", "--read-only", "--cap-drop ALL", "--security-opt no-new-privileges", "--user 1000:1000", "--runtime runsc", "--memory 1024m", "--cpus 1", "--oom-score-adj 800", "--name orq-check-p1-abc-v3", "label=dev.orqestra.worker=dev-1"].map((p) => p.replace("label=", "--label "))) expect(line).toContain(part);
     expect(run.filter((a) => a === "-v")).toHaveLength(1);
     expect(line).toMatch(/-v [^ ]+:\/check:ro mcr\.microsoft\.com\/playwright:[^ ]+ node \/check\/runner\.js \/check\/input\.json$/);
     expect(JSON.parse(f.mounted[0]!["input.json"]!)).toMatchObject({ origin: app.origin, root: null, console: true, criteria: input.criteria });
