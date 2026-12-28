@@ -86,6 +86,16 @@ describe('usageSummary', () => {
   it('is empty without anything this month', () => {
     expect(usageSummary([], dec)).toMatchObject({ calls: 0, tools: [], projects: [] });
   });
+  it('shows each chat and project on a row of its own, and your own connection by its name', () => {
+    // Joined with " · ", "Chats: 4 · Branch · Plan: 2" could not be read: a branch's name has a " · " of its own.
+    const page = readFileSync(new URL('./AddAI.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    expect(page).toContain('<h3>By chat and project</h3>');
+    expect(page).toContain('<li key={p.id}><span title={p.name}>{p.name}</span><em>{number(p.calls)}</em></li>');
+    expect(page).not.toContain(".join(' · ')}</p>}");
+    expect(page).toContain("connections.find((c) => c.id === tool)?.name || (tool.startsWith('conn_') ? 'Own AI connection' : tool)");
+    expect(page.match(/<span className="billing-bar-name">[^\n]*\{toolName\(t\.tool\)\}<\/span>/g)).toHaveLength(2);
+    expect(page.match(/<UsageCard projects=\{projects\} now=\{now\} connections=\{connections\}/g)).toHaveLength(2);
+  });
 });
 
 describe('Orqestra AI card', () => {
