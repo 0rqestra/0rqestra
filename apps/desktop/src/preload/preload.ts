@@ -13,6 +13,7 @@ let liveHooked = false;
 
 contextBridge.exposeInMainWorld("orqestra", {
   getAppInfo: () => ipcRenderer.invoke("app:get-info"),
+  getProblems: () => ipcRenderer.invoke("app:problems"),
   notifications: {
     settings: () => ipcRenderer.invoke("notifications:settings"),
     save: (replies: boolean) => ipcRenderer.invoke("notifications:save", replies),

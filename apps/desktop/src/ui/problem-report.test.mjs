@@ -88,6 +88,32 @@ describe('the text Copy details puts on the clipboard', () => {
     ].join('\n'));
   });
 
+  it('adds what the app noticed outside the page, such as the crash before this page loaded, without keys or folders', () => {
+    const events = [
+      { at: AT + 30_000, what: 'The window stopped responding', where: '', count: 2 },
+      { at: AT, what: 'Error in the app: no access to C:\\Users\\Bertil\\secret.txt, key sk-abcdefghijklmnop', where: 'at load (file:///home/bertil/app/main.js:1:2)', count: 1 },
+      { at: AT - 60_000, what: 'The window stopped (oom, exit code 9) and was reloaded', where: '', count: 1 },
+      { nonsense: true },
+    ];
+    const text = reportText({ list: [], events, now: AT + 60_000 });
+    expect(text.split('\n').slice(3)).toEqual([
+      'This window has had no errors since it opened.',
+      '',
+      'In the app around this window, newest first (3):',
+      '- 2026-12-28T00:10:30Z The window stopped responding (2 times)',
+      '- 2026-12-28T00:10:00Z Error in the app: no access to ~\\secret.txt, key <key>',
+      '    at load (file://~/app/main.js:1:2)',
+      '- 2026-12-28T00:09:00Z The window stopped (oom, exit code 9) and was reloaded',
+    ]);
+    expect(reportText({ list: [], events: 'not a list', now: AT })).not.toContain('In the app');
+  });
+
+  it('asks the app for what it noticed before it copies, and goes on without it', () => {
+    const guard = readFileSync(new URL('./ErrorGuard.jsx', import.meta.url), 'utf8');
+    expect(guard).toContain("const events = await window.orqestra?.getProblems?.().catch(() => []) ?? [];");
+    expect(guard).toContain('reportText({ info, events, userAgent: navigator.userAgent })');
+  });
+
   it('says so when there was nothing, and names the browser on the web', () => {
     expect(reportText({ userAgent: 'Mozilla/5.0 (Macintosh) Safari/605.1.15', now: AT })).toBe('Orqestra on the web, Mozilla/5.0 (Macintosh) Safari/605.1.15\nCopied 2026-12-28T00:10:00Z\n\nThis window has had no errors since it opened.');
   });

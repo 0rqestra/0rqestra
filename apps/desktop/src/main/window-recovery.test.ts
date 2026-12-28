@@ -43,7 +43,7 @@ function fakeWindow() {
 
 function watch(options: Partial<RecoveryOptions> = {}) {
   const { window, page, asWindow } = fakeWindow();
-  const seen = { gone: 0, quits: 0, asked: 0 };
+  const seen = { gone: 0, quits: 0, asked: 0, notes: [] as string[] };
   let clock = 1_000_000;
   const tick = (ms: number) => {
     clock += ms;
@@ -62,9 +62,12 @@ function watch(options: Partial<RecoveryOptions> = {}) {
     gone: () => {
       seen.gone += 1;
     },
+    note: (what) => {
+      seen.notes.push(what);
+    },
     ...options,
   });
-  const crash = (reason = "crashed") => page.emit("render-process-gone", {}, { reason });
+  const crash = (reason = "crashed", exitCode?: number) => page.emit("render-process-gone", {}, { reason, exitCode });
   return { window, page, seen, tick, crash };
 }
 
@@ -217,6 +220,30 @@ describe("the window's page", () => {
     later.tick(20_000);
     later.window.emit("unresponsive");
     expect(earlier.asked.map((q) => q.closing)).toEqual([false]);
+  });
+
+  it("notes each crash and hang, so the report copied after the reload still names them", async () => {
+    const w = watch({ askWhenHung: async () => false });
+    w.page.emit("did-navigate");
+    w.crash("oom", 9);
+    w.crash();
+    w.crash("killed");
+    w.crash("clean-exit");
+    w.window.emit("unresponsive");
+    await settle();
+    w.window.emit("unresponsive");
+    w.window.emit("responsive");
+    w.window.emit("close");
+    w.window.emit("unresponsive");
+    expect(w.seen.notes).toEqual([
+      "The window stopped (oom, exit code 9) and was reloaded",
+      "The window stopped (crashed) and was reloaded",
+      "The window stopped (killed), for the third time in a minute: Orqestra asked whether to reload it",
+      "The window stopped responding",
+      "The window stopped responding",
+      "The window responded again",
+      "The window stopped responding while it was closing",
+    ]);
   });
 
   it("tells every service once per page, and one that fails does not stop the others", () => {
