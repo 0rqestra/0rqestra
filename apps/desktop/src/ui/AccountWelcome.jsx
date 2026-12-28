@@ -278,7 +278,7 @@ function WelcomeCard({ api, view, onView, onContinueLocal, onDismissEnded }) {
       <div className="account-card">
         <div className="account-brand"><img src="logo.png" alt="" width="56" height="56"/><span>Orqestra</span></div>
         {view?.sessionEnded && <p className="account-notice" role="status">{view.sessionEnded}</p>}
-        {view?.serverProblem && <p className="account-error" role="alert">{view.serverProblem}</p>}
+        {view?.serverProblem && <p className="account-error" role="alert">{view.serverProblem}{onContinueLocal ? ' Local projects keep working without it.' : ''}</p>}
         {view?.oauthProblem && <p className="account-error" role="alert">{view.oauthProblem}</p>}
         {!showForms ? (
           <>

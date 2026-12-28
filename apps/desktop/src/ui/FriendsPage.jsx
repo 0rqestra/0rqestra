@@ -294,7 +294,7 @@ export function FriendsPage({ view, onView: setView, onBack, notify, projects = 
             </span>
           </span>
         </div>
-        {view.serverProblem && <div className="setup-error" role="alert"><span>Could not reach the Orqestra server: {view.serverProblem}</span></div>}
+        {view.serverProblem && <div className="setup-error" role="alert"><span>{view.serverProblem}</span></div>}
       </header>
 
       <div className="fr-body">
