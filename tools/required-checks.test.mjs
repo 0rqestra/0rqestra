@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const read = p => fs.readFileSync(path.join(root, p), 'utf8');
+// Windows checks the workflows out with CRLF line endings.
+const read = p => fs.readFileSync(path.join(root, p), 'utf8').replace(/\r\n/g, '\n');
 const workflows = ['ci.yml', 'desktop-downloads.yml'].map(name => read(`.github/workflows/${name}`));
 
 it('emits every required check name from an unconditional Windows/macOS matrix job', () => {
