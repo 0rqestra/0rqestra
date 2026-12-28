@@ -65,6 +65,33 @@ describe("workspace store", () => {
     for (const bad of ["../x", "a/../b", "/abs", "a//b", "a\\b", "C:x", ".orqestra/x", "a/./b", "x\u0000", "", "trailing.", "space "]) expect(cleanPath(bad)).toBeNull();
   });
 
+  it("never starts a project over because its index cannot be read", async () => {
+    const root = path.join(tmp, `s-${crypto.randomUUID()}`);
+    const store = new WorkspaceStore(root);
+    await store.ensureProject(P1, 1024 * 1024);
+    await store.write(P1, "a.txt", Buffer.from("one"), null, ANN);
+    const file = path.join(root, P1, "index.json");
+    const good = fs.readFileSync(file);
+    // Cut short, as after a power loss.
+    fs.writeFileSync(file, good.subarray(0, 20));
+    await expect(store.ensureProject(P1, 1024 * 1024)).rejects.toThrow(/index/);
+    expect(() => store.list(P1)).toThrow(/index/);
+    expect(fs.readFileSync(file)).toEqual(good.subarray(0, 20));
+    fs.writeFileSync(file, good);
+    expect(store.list(P1).map((f) => f.path)).toEqual(["a.txt"]);
+  });
+
+  it("holds files and folders named like the parts of a JavaScript object", async () => {
+    const store = new WorkspaceStore(path.join(tmp, `s-${crypto.randomUUID()}`));
+    await store.ensureProject(P1, 1024 * 1024);
+    for (const rel of ["constructor", "toString/a.ts", "__proto__"]) {
+      const f = await store.write(P1, rel, Buffer.from(rel), null, ANN);
+      expect(store.read(P1, rel).data.toString()).toBe(rel);
+      await store.remove(P1, rel, f.sha256, ANN);
+      expect(() => store.read(P1, rel)).toThrow(/No such file/);
+    }
+  });
+
   it("keeps projects apart, enforces the quota, refuses stale writes and links", async () => {
     const store = new WorkspaceStore(path.join(tmp, `s-${crypto.randomUUID()}`));
     await store.ensureProject(P1, 1024 * 1024);
