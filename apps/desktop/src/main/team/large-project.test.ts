@@ -5,9 +5,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EventQueue, type ChatEvent, type ProviderAdapter, type ProviderId } from "../providers/types";
 import { resolveNeed } from "./context-request";
 import { parsePlan } from "./plan";
+import { plannerPrompt } from "./planner";
 import { TeamRun, type TeamAgent, type TeamEvent } from "./runner";
 import { TeamService } from "./team-service";
-import { existingFiles, listFiles } from "./workspace";
+import { existingFiles, fileListText, listFiles } from "./workspace";
 
 // A project with more files than a file list holds (200): what is in it must not depend on where in the alphabet it is.
 
@@ -38,6 +39,19 @@ describe("a project with more files than a list holds", () => {
   it("finds a file wherever it is, spelled as on the disk", () => {
     expect(listFiles(ws)).not.toContain("src/server/report.ts");
     expect(existingFiles(ws, ["SRC/server/Report.ts", "src/server/gone.ts", "docs/note259.md"])).toEqual(["src/server/report.ts", "docs/note259.md"]);
+  });
+
+  it("lists files for a prompt with each folder once, every path still there, and says when the list stops", () => {
+    const files = Array.from({ length: 40 }, (_, i) => `apps/desktop/src/part${i % 4}/file${i}.ts`).concat("README.md");
+    const text = fileListText(files);
+    expect(text.length).toBeLessThan(files.join(", ").length / 2);
+    const read = text.split("\n").slice(1).flatMap((line) => {
+      const [folder, names] = line.split(": ") as [string, string];
+      return names.split(", ").map((name) => (folder === "top folder" ? "" : folder) + name);
+    });
+    expect(read.sort()).toEqual([...files].sort());
+    expect(fileListText(["index.html", "js/app.js"])).toBe("index.html, js/app.js");
+    expect(plannerPrompt("Fix it", { id: "p", name: "Pia", role: "Planner" }, [], listFiles(ws, 201))).toContain("[More files exist than this list shows.]");
   });
 
   it("finds no more than a list would: no links, packages, hidden files, folders or paths out of the project", () => {
