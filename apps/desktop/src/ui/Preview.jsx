@@ -358,6 +358,7 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
     </div>
     {hosted && <HostingBar {...hosted} name={product.name} Icon={Icon} notify={notify} canEdit={canHost} startsItself={startsHosting} onOpenFiles={onOpenFiles} onRemote={setRemote} />}
     {!remote && isApp && appState === 'running' && inContainer(kind) && <div className="preview-address" aria-label="Address"><span className="status-dot status-dot-live" /><code>localhost:{product.app.status.port ?? ''}</code>{product.appKindReason && <span>{product.appKindReason}</span>}</div>}
+    {!remote && isApp && appState === 'running' && inContainer(kind) && product.app.status.message && <p className="app-error preview-warning" role="status">{product.app.status.message}</p>}
     <div className={`preview-stage ${remote ? 'preview-hosted' : stageClass}`}>
       {remote?.live ? <HostedStage key={hosted.projectId} projectId={hosted.projectId} version={remote.version} reloads={reloads} />
         : remote ? <div className="preview-empty"><Icon name="globe" size={22} /><strong>{remote.line}</strong><p>This is the app on Orqestra’s servers. Choose Local to see the copy on this computer.</p></div>
