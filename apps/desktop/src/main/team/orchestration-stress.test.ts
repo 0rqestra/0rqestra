@@ -175,3 +175,11 @@ describe("a question to an earlier task's agent that cannot answer", () => {
     expect(h.run.statusOf("t2")).toBe("done");
   });
 });
+
+describe("the cost budget reached by a review", () => {
+  it("is reported as the budget, not as something the reviewer found", async () => {
+    const h = team([task("t1")], [agent("dev1", "Developer", "claude"), rev], () => null, { charge: 20, limits: { maxAttempts: 1 }, budget: { maxMicros: 10, spentMicros: 0 } });
+    await h.run.start();
+    expect(h.tasks("t1").at(-1)!.reason?.kind).toBe("limit");
+  });
+});

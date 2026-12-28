@@ -169,10 +169,12 @@ export class DecisionLog {
 // - "stop": the run was stopped or its request budget is spent; nothing more starts.
 // - "retry": anything else (an error, a refused delivery, a rejected review, a file changed meanwhile), within the
 //   attempts and the budget.
+// The run's own limits (runner.ts budgetMessage): requests, or cost through Orqestra AI.
+export const BUDGET_SPENT = /limit of \d+ agent requests|cost budget .* is used up/;
 export type FailureAction = "switch" | "next-agent" | "stop" | "retry";
 export function failureAction(error: { reason?: string; message?: string } | null, stopped: boolean): FailureAction {
   if (stopped) return "stop";
-  if (error && /limit of \d+ agent requests/.test(error.message ?? "")) return "stop";
+  if (error && BUDGET_SPENT.test(error.message ?? "")) return "stop";
   if (error?.reason === "usage_limit") return "switch";
   if (error && ["not_installed", "not_signed_in", "not_subscription"].includes(error.reason ?? "")) return "next-agent";
   return "retry";
