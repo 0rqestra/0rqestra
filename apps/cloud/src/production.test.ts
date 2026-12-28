@@ -110,6 +110,29 @@ describe("project files in Supabase Storage", () => {
     expect([...s.objects.keys()].filter((k) => k.startsWith(USER))).toHaveLength(4);
   });
 
+  it("stops when a listed file cannot be read, and starts over when it was removed meanwhile", async () => {
+    const s = fakeStorage();
+    let onRead = (): boolean => true;
+    let reads = 0;
+    const store = new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: (async (input: string | URL, init?: RequestInit) => {
+      const key = decodeURIComponent(new URL(String(input)).pathname);
+      if (!init?.method && key.endsWith("/b.txt")) { reads += 1; if (!onRead()) return new Response("{}", { status: 400 }); }
+      return s.fetch(input, init);
+    }) as typeof globalThis.fetch });
+    const files = new SupabaseProjectFiles(store);
+    for (const f of ["a.txt", "b.txt"]) s.objects.set(`${USER}/p1/${f}`, Buffer.from(f));
+    onRead = () => false;
+    await expect(files.pull(USER, "p1", tmp(), "run-4")).rejects.toThrow(/b\.txt is in the project's file list but could not be read/);
+    expect(reads).toBe(3);
+    expect(s.objects.has("_runs/run-4/base.json")).toBe(false);
+    // The person removes both files while they are copied: the run gets the project as it is after that.
+    onRead = () => { for (const f of ["a.txt", "b.txt"]) s.objects.delete(`${USER}/p1/${f}`); s.objects.set(`${USER}/p1/c.txt`, Buffer.from("c")); return false; };
+    const work = tmp();
+    await files.pull(USER, "p1", work, "run-5");
+    expect(fs.readdirSync(work)).toEqual(["c.txt"]);
+    expect(Object.keys(JSON.parse(s.objects.get("_runs/run-5/base.json")!.toString()) as object)).toEqual(["c.txt"]);
+  });
+
   it("keeps only the run's own files in a checkpoint, also when the folder changes while it is made", async () => {
     const s = fakeStorage();
     const work = tmp();

@@ -165,19 +165,31 @@ export class SupabaseProjectFiles implements ProjectFiles {
 
   async pull(userId: string, projectId: string, into: string, runId: string): Promise<void> {
     const prefix = this.project(userId, projectId);
-    const base: Record<string, string> = {};
-    let bytes = 0;
-    for (const key of await this.store.list(prefix)) {
-      const rel = key.slice(prefix.length + 1);
-      if (!safeRel(rel)) continue;
-      const body = await this.store.get(key);
-      if (!body) continue;
-      bytes += body.length;
-      if (bytes > this.maxBytes) throw new Error("The project is larger than a cloud run may take.");
-      writeInside(into, rel, body);
-      base[rel] = sha(body);
+    // A listed file that cannot be read is never left out: the run would work without it, and could save a file of its
+    // own over it. It may have been removed while the files were copied, so the copy starts over from a new list (three tries).
+    let missing = "";
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const base: Record<string, string> = {};
+      let bytes = 0;
+      missing = "";
+      for (const key of await this.store.list(prefix)) {
+        const rel = key.slice(prefix.length + 1);
+        if (!safeRel(rel)) continue;
+        const body = await this.store.get(key);
+        if (!body) { missing = rel; break; }
+        bytes += body.length;
+        if (bytes > this.maxBytes) throw new Error("The project is larger than a cloud run may take.");
+        writeInside(into, rel, body);
+        base[rel] = sha(body);
+      }
+      if (!missing) {
+        await this.store.put(`${this.runKey(runId)}/base.json`, Buffer.from(JSON.stringify(base)));
+        return;
+      }
+      // Only what this copy wrote: the folder can be a disk of its own, with a lost+found that is not ours.
+      for (const top of new Set(Object.keys(base).map((rel) => rel.split("/")[0]!))) fs.rmSync(path.join(into, top), { recursive: true, force: true });
     }
-    await this.store.put(`${this.runKey(runId)}/base.json`, Buffer.from(JSON.stringify(base)));
+    throw new Error(`${missing} is in the project's file list but could not be read, so the run was not started. Try again in a moment.`);
   }
 
   async checkpoint(runId: string, attempt: number, from: string): Promise<string> {
