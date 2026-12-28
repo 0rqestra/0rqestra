@@ -3,8 +3,9 @@
 // score, strikes up when typing starts and keeps time with the keys, and the notes on its stand fill as the message
 // grows (conductor.mjs). Only decoration: hidden from screen readers, never clickable, reads nothing but where the
 // pointer is and how long the message is. It stands still for people who ask for less motion, and ignores touch.
+// While nobody uses the window it stops breathing and blinking, so an open window costs no CPU.
 import React, { useEffect, useRef } from 'react';
-import { AT_REST, boxFocus, ease, fresh, nextChange, score, settled, target, track, typed } from './conductor.mjs';
+import { AT_REST, STILL_AFTER, boxFocus, ease, fresh, nextChange, score, settled, stillIn, target, track, typed } from './conductor.mjs';
 
 const VARS = { eyeX: '--cd-eye-x', eyeY: '--cd-eye-y', headX: '--cd-head-x', headY: '--cd-head-y', baton: '--cd-baton', left: '--cd-left' };
 const VIEW = { width: 280, height: 246 };
@@ -29,6 +30,26 @@ export function ConductorFigure() {
     let timer = 0;
     let last = 0;
     let box = null; // the drawing's place on the screen, measured again after a resize or scroll
+    // Breathing and blinking (livechat.css) stop while nobody uses the window: STILL_AFTER after the last movement of
+    // the mouse or key, and at once when the window loses focus. An open window that nobody uses then costs no CPU.
+    let lastStir = 0;
+    let stillTimer = 0;
+    const still = () => {
+      const left = stillIn(lastStir, performance.now());
+      if (left > 0) { stillTimer = window.setTimeout(still, left); return; }
+      stillTimer = 0;
+      svg.setAttribute('data-still', '');
+    };
+    const stir = () => {
+      lastStir = performance.now();
+      if (svg.hasAttribute('data-still')) svg.removeAttribute('data-still');
+      if (!stillTimer) stillTimer = window.setTimeout(still, STILL_AFTER);
+    };
+    const onLeave = () => {
+      window.clearTimeout(stillTimer);
+      stillTimer = 0;
+      svg.setAttribute('data-still', '');
+    };
     const draw = (t) => {
       frame = 0;
       if (!box) box = svg.getBoundingClientRect();
@@ -54,6 +75,7 @@ export function ConductorFigure() {
       if (!frame) frame = requestAnimationFrame(draw);
     }
     const onMove = (e) => {
+      stir();
       if (e.pointerType === 'touch') return;
       state = track(state, e.clientX, e.clientY, e.timeStamp);
       wake();
@@ -77,7 +99,12 @@ export function ConductorFigure() {
       set('--cd-score', score(active.value.length));
       wake();
     }
+    if (document.hasFocus?.() === false) onLeave(); else stir();
     window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('pointerdown', stir, { passive: true });
+    document.addEventListener('keydown', stir, true);
+    window.addEventListener('focus', stir);
+    window.addEventListener('blur', onLeave);
     document.addEventListener('input', onInput, true);
     document.addEventListener('focusin', onFocus);
     document.addEventListener('focusout', onFocus);
@@ -85,6 +112,10 @@ export function ConductorFigure() {
     window.addEventListener('scroll', onMoved, { capture: true, passive: true });
     return () => {
       window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerdown', stir);
+      document.removeEventListener('keydown', stir, true);
+      window.removeEventListener('focus', stir);
+      window.removeEventListener('blur', onLeave);
       document.removeEventListener('input', onInput, true);
       document.removeEventListener('focusin', onFocus);
       document.removeEventListener('focusout', onFocus);
@@ -92,6 +123,7 @@ export function ConductorFigure() {
       window.removeEventListener('scroll', onMoved, { capture: true });
       cancelAnimationFrame(frame);
       window.clearTimeout(timer);
+      window.clearTimeout(stillTimer);
     };
   }, []);
   // Arms first, so the body covers where they join it. Each arm turns at its shoulder (livechat.css).

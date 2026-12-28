@@ -1331,6 +1331,8 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
   .conductor-figure .cf-body{animation:cf-breathe 4.2s ease-in-out infinite}
   .conductor-figure .cf-eyes circle{transform-box:fill-box;transform-origin:center;animation:cf-blink 5.6s ease-in-out infinite}
   .conductor-figure .cf-notes-on{transition:transform .25s ease}
+  /* At rest while nobody uses the window (ConductorFigure.jsx): an open window then costs no CPU. */
+  .conductor-figure[data-still] :is(.cf-body,.cf-eyes circle){animation:none}
 }
 @keyframes cf-breathe{0%,100%{translate:0 0}50%{translate:0 -1.2px}}
 @keyframes cf-blink{0%,93%,100%{scale:1 1}96%{scale:1 .12}}
