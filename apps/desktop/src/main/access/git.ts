@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 import { liveRoot, relativeParts } from "./paths";
 import { gitSettingsProblemSync, readsRepoSettings, SAFE_GIT_ARGS, safeGitEnv } from "../git-safety";
 
@@ -84,7 +85,9 @@ export async function gitCommit(run: GitRunner, folder: string, paths: unknown, 
   }
   const state = await gitState(run, folder);
   if (!state.repo) throw new Error(state.problem ?? "This folder is not a git repository.");
-  const add = await run(cwd, ["add", "--", ...files]);
+  // A deleted file is not added (git refuses one whose removal is already staged); the commit below takes its removal.
+  const there = files.filter((f) => fs.lstatSync(path.join(cwd, f), { throwIfNoEntry: false }));
+  const add = there.length ? await run(cwd, ["add", "--", ...there]) : { code: 0, out: "" };
   if (add.code !== 0) throw new Error(`git add failed: ${add.out.trim()}`);
   const commit = await run(cwd, ["commit", "-m", text, "--", ...files]);
   if (commit.code !== 0) throw new Error(/nothing to commit|no changes added/i.test(commit.out) ? "Nothing to commit: these files are already the same in git." : `git commit failed: ${commit.out.trim()}`);
