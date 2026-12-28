@@ -763,7 +763,8 @@ ul.reply-facts-plain{gap:4px}
    strength: faded, its grey fell to 2.8:1 on white (WCAG asks 4.5:1). */
 .chat-panel .messages .message-live>.message-actions{margin-top:5px;gap:4px}
 /* Faded at rest, but still readable: the icons keep 3:1 against the page and the words "Open in" are not faded (WCAG AA). */
-.chat-panel .messages .message-live>.message-actions>:not(.message-who):not(.open-as){opacity:.8}
+/* Softer until hovered, but never text: "2/2" of a reply's versions stays readable (4.5:1), like the who-line. */
+.chat-panel .messages .message-live>.message-actions>:not(.message-who):not(.open-as):not(.message-versions){opacity:.8}
 .chat-panel .messages .message-live:hover>.message-actions>*,.chat-panel .messages .message-live:focus-within>.message-actions>*{opacity:1}
 .chat-panel .messages .message-actions .message-who{font-size:11px;font-weight:400;margin-left:2px}
 .chat-panel .messages .message-actions .who-logo,.chat-panel .messages .message-actions .who-multi{display:none}

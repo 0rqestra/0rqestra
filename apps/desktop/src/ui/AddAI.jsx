@@ -204,7 +204,8 @@ function SubRow({ tile, on, last, onOpen, onToggle }) {
   const ready = tile.tone === 'is-ready';
   return (
     <li className="billing-row">
-      <button type="button" className="billing-row-open" onClick={() => onOpen(tile.id)} aria-label={`${tile.name}: ${tile.status}`}>
+      {/* Named by what it shows (name and state), so speech input finds it by the words on screen. */}
+      <button type="button" className="billing-row-open" onClick={() => onOpen(tile.id)}>
         <Mark tile={tile} size={30}/>
         <span><strong>{tile.name}</strong><small>{[tile.plan, ready ? (tile.used !== null ? `${tile.used}% used` : null) : tile.status].filter(Boolean).join(' · ')}</small></span>
       </button>
@@ -513,8 +514,9 @@ export function AddAIPage({ projects = [], sharedProjects = [], nodes = [], chat
     const n = connections.filter((c) => c.vendor === t.id).length;
     return (
       <li key={t.id} className="billing-row">
-        <button type="button" className="billing-row-open" onClick={() => setOpen(t.id)} aria-label={`${t.name}: ${t.status}`}>
-          <Mark tile={t} size={30}/><span><strong>{t.name}</strong><small>{t.product || t.by}</small></span>
+        <button type="button" className="billing-row-open" onClick={() => setOpen(t.id)}>
+          {/* "Gemini" over "Gemini" said nothing: the product only when it is another name (xAI, Grok). */}
+          <Mark tile={t} size={30}/><span><strong>{t.name}</strong>{t.product && t.product !== t.name && <small>{t.product}</small>}</span>
         </button>
         <span className={`ai-pill ${n ? 'is-ready' : 'is-off'}`}>{n ? (n > 1 ? `${n} connected` : 'Connected') : 'Add key'}</span>
       </li>
