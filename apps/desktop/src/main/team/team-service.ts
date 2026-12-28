@@ -301,6 +301,11 @@ export class TeamService {
     }
   }
 
+  // What stops if the app quits now (quit-guard.ts): the team runs, and the plans being made.
+  work(): { teams: number; plans: number } {
+    return { teams: this.runs.size, plans: this.planning.size };
+  }
+
   // Whether a team is at work in the project right now.
   working(projectId: string): boolean {
     return [...this.runs.values()].some((r) => r.projectId === projectId);

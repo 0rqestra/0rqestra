@@ -8,6 +8,7 @@ import { app, clipboard, dialog, ipcMain, nativeImage, shell, type BrowserWindow
 import type { ReplyNotifications } from "./notifications";
 import type { IntelligentRouter } from "./intelligent-routing";
 import { ChatService } from "./chat-service";
+import { reportWork } from "./quit-guard";
 import { AttachmentStore, LIMITS } from "./attachments";
 import { ChatLibrary, MAX_FILE_BYTES } from "./chat-library";
 import { fileUrls, windowsFileNames } from "./clipboard-files";
@@ -69,6 +70,8 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
   const store = new AttachmentStore(path.join(app.getPath("userData"), "attachments"));
   store.prune();
   service = new ChatService(adapters, cwd, Date.now, teamNow, (id) => store.get(id), (id) => workFolder(id), router, advisor ?? null, projectDecisions, loadOrchestration);
+  // Closing the app asks first while a reply is being written (quit-guard.ts).
+  reportWork(() => ({ replies: service?.runningCount ?? 0 }));
   const standingFile = path.join(app.getPath("userData"), "web-search-approvals.json");
   directApprovals = new DirectApprovals(Date.now, {
     load: () => { try { const v = JSON.parse(fs.readFileSync(standingFile, "utf8")) as unknown; return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []; } catch { return []; } },
