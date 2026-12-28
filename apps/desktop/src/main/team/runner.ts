@@ -3179,7 +3179,9 @@ The user answered: ${q.answer}`);
       return false;
     }
     const review = parseReview(text);
-    this.o.emit({ type: "review", taskId: last.id, reviewerId: reviewer.id, approved: review.approved, problems: review.problems });
+    // Approved, it covers every task of the job: Review changes ticks only the files of tasks a reviewer approved, so a task
+    // left out here would leave its files behind (a server.js applied without the match.js it imports).
+    for (const t of review.approved ? waiting : [last]) this.o.emit({ type: "review", taskId: t.id, reviewerId: reviewer.id, approved: review.approved, problems: review.problems });
     for (const f of files) this.finalSeen.set(f.path.toLowerCase(), f.content);
     if (review.approved) {
       for (const t of waiting) { this.soloPending.delete(t.id); this.set(t, "done", this.holderOf.get(t.id) ?? null, 0, `Approved by ${reviewer.name} in one review of the whole job.`); }
