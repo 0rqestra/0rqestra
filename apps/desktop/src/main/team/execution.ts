@@ -331,18 +331,22 @@ export class ProviderGate {
     if (this.tryAcquire(tool)) return 0;
     const at = Date.now();
     this.waits += 1;
+    // The place is taken for this request by the one that lets it go on (release, abort), before it continues.
     await new Promise<void>((resolve) => { const l = this.lines.get(tool) ?? []; l.push(resolve); this.lines.set(tool, l); });
-    this.take(tool);
     const ms = Date.now() - at;
     this.waitedMs += ms;
     return ms;
   }
   release(tool: string): void {
     this.running.set(tool, Math.max(0, this.inUse(tool) - 1));
-    if (this.inUse(tool) < this.limit(tool)) this.lines.get(tool)?.shift()?.();
+    if (this.inUse(tool) >= this.limit(tool)) return;
+    // Handed over at once: a new request in the same moment sees the place taken, not one free place for two.
+    const next = this.lines.get(tool)?.shift();
+    if (next) { this.take(tool); next(); }
   }
+  // A stopped run: everyone waiting goes on, sees the stop and gives the place back (so each one is counted here).
   abort(): void {
-    for (const l of this.lines.values()) for (const r of l.splice(0)) r();
+    for (const [tool, l] of this.lines) for (const r of l.splice(0)) { this.running.set(tool, this.inUse(tool) + 1); r(); }
   }
   private take(tool: string): void {
     this.running.set(tool, this.inUse(tool) + 1);

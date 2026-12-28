@@ -154,6 +154,32 @@ describe("phase 7: what tasks hold and build on (execution.ts)", () => {
     expect(g.limit("codex")).toBe(4);
   });
 
+  it("hands a freed place to the request that waits, so a new one arriving in the same moment does not go over the limit", async () => {
+    const g = new ProviderGate({ claude: 1 });
+    expect(g.tryAcquire("claude")).toBe(true);
+    const waiting = g.acquire("claude");
+    // The place is given back and a new request arrives before the waiting one has continued.
+    g.release("claude");
+    expect(g.tryAcquire("claude")).toBe(false);
+    await waiting;
+    expect(g.inUse("claude")).toBe(1);
+    expect(g.peak.get("claude")).toBe(1);
+    g.release("claude");
+    expect(g.inUse("claude")).toBe(0);
+  });
+
+  it("counts right again after a stop, when everyone waiting is let go and gives the place back", async () => {
+    const g = new ProviderGate({ claude: 1 });
+    g.tryAcquire("claude");
+    const waiting = [g.acquire("claude"), g.acquire("claude")];
+    g.abort();
+    await Promise.all(waiting);
+    for (let i = 0; i < 3; i += 1) g.release("claude");
+    expect(g.inUse("claude")).toBe(0);
+    expect(g.tryAcquire("claude")).toBe(true);
+    expect(g.tryAcquire("claude")).toBe(false);
+  });
+
   it("reuses context only for the same access and unchanged files", () => {
     const m = new ContextMemo();
     const a1 = accessFingerprint({ role: "Developer" }, "folders: f1");
