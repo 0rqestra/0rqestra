@@ -21,7 +21,7 @@ import { blamedFiles, countResults, findSuites, runTests, type TestDocker, type 
 import { deliveryProblems, joinPrompt, parseFiles, parseReview, reviewPromptParts, workerPromptParts, type AgentRef, type LoadedSkill, type PromptParts } from "./prompts";
 import { loadSkill, skillsFor, skillStore, type SkillSummary } from "../capabilities/registry";
 import { resolveHandoff, type ResolvedHandoff, type TaskOutput } from "./handoff";
-import { discoverableWorkspaceFiles, followUpPrompt, needKey, parseAnswer, readablePaths, researchedFiles, resolveNeed } from "./context-request";
+import { discoverableWorkspaceFiles, followUpPrompt, mentionedPaths, needKey, parseAnswer, readablePaths, researchedFiles, resolveNeed } from "./context-request";
 import { completeBrief, parseBrief, parseNeeds, type ContextNeed, type ReturnBrief } from "./return-brief";
 import { routeModel, routingNeed, type RoutingMode, type ToolModel } from "./routing";
 import { IntelligentRouter, modelTier, type RoutingCandidate, type RoutingOutcome, type RoutingTask } from "../intelligent-routing";
@@ -29,7 +29,7 @@ import { UsageLedger, type CallKind, type UsageEntry, type UsageTotals } from ".
 import { AgentLocks, capabilitiesOf, missingText, permissionsOf, qualified, qualifies, taskNeeds, type Capability, type TaskNeeds } from "./assignment";
 import { outputProblems, unifiedDiff } from "./diff";
 import { applyAnswerEdits } from "./edits";
-import { fileVersion, fileVersions, listFiles, readFiles, writeFiles } from "./workspace";
+import { existingFiles, fileVersion, fileVersions, listFiles, readFiles, writeFiles } from "./workspace";
 import { isStuck, ProviderFailure, providerReason, TOOL_NAME, toolLabel, type ReservationConflict, type TaskReason } from "./recovery";
 import { checkpointPrompt, makeCheckpoint, type CheckpointStep, type RunState, type TaskCheckpoint } from "./checkpoint";
 import { codeFiles, fileReader, graphExcerpts, graphInstructions, graphQuestion, isDiscovery, isGraphSkill, relatedTests, wantsGraph, wantsTests, type GraphProvider, type GraphStatus } from "./graph";
@@ -904,7 +904,7 @@ The user answered: ${q.answer}`);
   receiveShares(taskId: string, proposals: ShareProposal[], version: number, by: string): Share[] {
     const from = this.o.plan.tasks.find((t) => t.id === taskId);
     if (!from) return [];
-    const readable = new Set([...readableFiles(this.o.plan, from), ...listFiles(this.o.workspace).map((f) => f.toLowerCase())]);
+    const readable = new Set([...readableFiles(this.o.plan, from), ...existingFiles(this.o.workspace, proposals.flatMap((p) => p.files)).map((f) => f.toLowerCase())]);
     const added: Share[] = [];
     for (const p of proposals) {
       const a = admitShare(this.o.plan, from, p, readable, version, by);
@@ -2373,7 +2373,7 @@ The user answered: ${q.answer}`);
     const research = ancestors(plan, task).filter((t) => t.discovery && this.outputs.has(t.id));
     if (!research.length) return;
     const text = readFiles(workspace, research.flatMap((t) => this.outputs.get(t.id)!.files), Number.MAX_SAFE_INTEGER).map((f) => f.content).join("\n");
-    const extra = researchedFiles(text, listFiles(workspace), plan, task);
+    const extra = researchedFiles(text, existingFiles(workspace, mentionedPaths(text)), plan, task);
     if (!extra.length) return;
     task.extra = extra;
     this.notices.push(`Task ${task.id} may also change ${extra.join(", ")}: named by the approved research (${research.map((t) => t.id).join(", ")}).`);
@@ -2740,7 +2740,7 @@ The user answered: ${q.answer}`);
     const key = ref.replace(/\\/g, "/").toLowerCase();
     const allowed = new Set([...readableFiles(this.o.plan, task), ...writeSet(task)].map((f) => f.toLowerCase()));
     if (!allowed.has(key)) return null;
-    const real = listFiles(this.o.workspace, 2000).find((f) => f.toLowerCase() === key);
+    const real = existingFiles(this.o.workspace, [key])[0];
     return real ? readFiles(this.o.workspace, [real], this.limits.contextChars)[0]?.content ?? null : null;
   }
 
@@ -3888,12 +3888,13 @@ The user answered: ${q.answer}`);
             // Assignment, checked again right before the start (phase 3): a free qualified agent, else the queue, else
             // the person's decision. No model is asked who should do it, and the Manager is never woken for it.
             // Phase 6: the mission is validated before an agent is chosen (goal, files, dependencies, references).
-            let invalid = validateMission(plan, t, listFiles(this.o.workspace));
+            const referred = () => existingFiles(this.o.workspace, (t.handoff?.references ?? []).flatMap((r) => (r.file ? [r.file] : [])));
+            let invalid = validateMission(plan, t, referred());
             // A shared project: a file only a teammate has made may reach this computer while the run works. The task
             // waits for it (bounded, the newest shared files looked at meanwhile) instead of being given up.
-            const absent = this.o.sharedFiles ? missingFiles(plan, t, listFiles(this.o.workspace)) : [];
+            const absent = this.o.sharedFiles ? missingFiles(plan, t, referred()) : [];
             if (absent.length && invalid.length && invalid.every((x) => absent.some((f) => x === `${f} is not in the project folder.`))) {
-              if (this.pullShared().length) invalid = validateMission(plan, t, listFiles(this.o.workspace));
+              if (this.pullShared().length) invalid = validateMission(plan, t, referred());
               // A teammate's run that is making the file keeps the wait open: it ends fileWait after that run ends.
               let coming = false;
               try { coming = this.o.sharedFiles!.coming(absent); } catch { /* unknown: the time limit decides */ }
