@@ -181,8 +181,9 @@ describe.skipIf(!enabled)("the Hosting Controller against real Docker", () => {
     const s = await controller.deploy("lobby_1", dir, plan);
     expect([s.lastError, s.state]).toEqual([null, "running"]);
     // The example's own criteria were played against the real container before it took over, and what serves now is a fresh one.
-    expect(s.verification?.checks.map((c) => `${c.status} ${c.id}`)).toEqual(["passed app-home", "passed app-assets", "passed join-by-code", "passed play-in-sync", "passed reconnect", "passed lobbies-apart", "passed app-running"]);
-    expect(s.verification).toMatchObject({ attempt: 1, state: "passed" });
+    // This controller has no browser, so the criterion that needs one waits (browser-box.real.test.ts plays it).
+    expect(s.verification?.checks.map((c) => `${c.status} ${c.id}`)).toEqual(["passed app-home", "passed app-assets", "passed join-by-code", "passed play-in-sync", "passed reconnect", "passed lobbies-apart", "waiting in-the-browser", "passed app-running"]);
+    expect(s.verification).toMatchObject({ attempt: 1, state: "waiting" });
     const url = `http://${s.current!.address}:${s.current!.port}`;
     try {
       const fresh = await (await fetch(`${url}/api/join`, { method: "POST", body: "{}" })).json() as { token: string };

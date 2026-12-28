@@ -45,7 +45,7 @@ describe.skipIf(!enabled)("the browser checks against real Docker", () => {
   const summary = (s: Awaited<ReturnType<HostingController["deploy"]>>) => s.verification?.checks.map((c) => `${c.status} ${c.id}${c.status === "passed" ? "" : `: ${c.detail}`}`);
 
   it("verifies the example lobby game, then keeps it when the next version's Join button does not work", async () => {
-    const first = await controller.deploy("lobby_1", EXAMPLE, planOf(EXAMPLE));
+    const first = await controller.deploy("shownlobby_1", EXAMPLE, planOf(EXAMPLE));
     expect(summary(first)).toEqual(["passed app-home", "passed app-assets", "passed app-console", "passed join-by-code", "passed play-in-sync", "passed reconnect", "passed lobbies-apart", "passed in-the-browser", "passed app-running"]);
     expect(first.verification?.state).toBe("passed");
 
@@ -53,7 +53,7 @@ describe.skipIf(!enabled)("the browser checks against real Docker", () => {
     fs.cpSync(EXAMPLE, broken, { recursive: true });
     const page = path.join(broken, "public/app.js");
     fs.writeFileSync(page, fs.readFileSync(page, "utf8").replace('act("enter", { lobby: l.id })', 'act("join", { lobby: l.id })'));
-    const second = await controller.deploy("lobby_1", broken, planOf(broken));
+    const second = await controller.deploy("shownlobby_1", broken, planOf(broken));
     expect(second).toMatchObject({ state: "running", current: { version: 1 }, verification: { attempt: 2, state: "failed" }, failure: { kind: "checks" } });
     expect(summary(second)!.filter((l) => !l.startsWith("passed"))).toEqual(["failed in-the-browser: Step 10 (nora see #players li): expected 2 of them, there are 1"]);
   }, 300_000);
