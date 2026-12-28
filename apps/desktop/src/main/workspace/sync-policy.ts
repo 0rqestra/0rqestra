@@ -111,8 +111,11 @@ function globToRegex(glob: string): string {
 }
 
 // Parses one ignore file's text. base: the folder it is in, relative to the workspace ("" at the top).
+// Lines after each other of the same kind become one expression: every file of the project is tested against every rule.
 export function parseIgnore(text: string, base: string): Rule[] {
-  const rules: Rule[] = [];
+  const prefix = base ? `${base.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}/` : "";
+  const flags = process.platform === "win32" || process.platform === "darwin" ? "i" : "";
+  const runs: { negate: boolean; dirOnly: boolean; anchored: boolean; bodies: string[] }[] = [];
   for (let raw of text.split(/\r?\n/)) {
     raw = raw.replace(/(?<!\\)\s+$/, "");
     if (!raw || raw.startsWith("#")) continue;
@@ -129,12 +132,12 @@ export function parseIgnore(text: string, base: string): Rule[] {
     if (!raw) continue;
     const anchored = raw.includes("/");
     raw = raw.replace(/^\//, "");
-    const prefix = base ? `${base.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}/` : "";
     const body = globToRegex(raw);
-    const re = new RegExp(anchored ? `^${prefix}${body}$` : `^${prefix}(?:.*/)?${body}$`, process.platform === "win32" || process.platform === "darwin" ? "i" : "");
-    rules.push({ negate, dirOnly, re });
+    const run = runs.at(-1);
+    if (run && run.negate === negate && run.dirOnly === dirOnly && run.anchored === anchored) run.bodies.push(body);
+    else runs.push({ negate, dirOnly, anchored, bodies: [body] });
   }
-  return rules;
+  return runs.map(({ negate, dirOnly, anchored, bodies }) => ({ negate, dirOnly, re: new RegExp(`^${prefix}${anchored ? "" : "(?:.*/)?"}(?:${bodies.join("|")})$`, flags) }));
 }
 
 function ignored(rules: Rule[], rel: string, isDir: boolean): boolean | null {
