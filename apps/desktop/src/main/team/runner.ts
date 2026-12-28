@@ -2685,6 +2685,15 @@ The user answered: ${q.answer}`);
     this.set(task, was.status, this.holderOf.get(task.id) ?? null, 0, "Connecting the new files did not pass, so the version from before was kept.");
   }
 
+  // Delivered but not reviewed when the run paused or ended: a Retry reviews what was delivered, without building it again.
+  private keepForReview(t: PlanTask, fallback: string): void {
+    this.soloPending.delete(t.id);
+    const files = this.outputs.get(t.id)?.files ?? [];
+    this.checkpoint(t, { step: "delivered", agentId: this.holderOf.get(t.id) ?? fallback, files, attempt: 1, pendingReview: {
+      kinds: ["review"], versions: [...fileVersions(this.o.workspace, files)], checks: ["Delivery checks passed before the final review."],
+    } });
+  }
+
   // Phase 7.1: a file a reviewer may read on request (compact context): the task's own files and the files its handoff
   // makes readable, as they are now in the project; nothing else.
   private reviewReadable(task: PlanTask, ref: string): string | null {
@@ -3175,16 +3184,12 @@ The user answered: ${q.answer}`);
     try {
       text = await this.ask(reviewer, parts, { taskId: last.id, kind: "review", attempt: this.finalRounds + 1 });
     } catch (error) {
-      if (error instanceof Stopped) throw error;
+      // Stopped: the run ends as any stopped run, with these tasks waiting for their review (schedule).
+      if (error instanceof Stopped) return false;
       if (error instanceof ProviderFailure && error.reason === "usage_limit") {
         if (!error.limitModel) this.exhausted.set(error.provider, error.resetsAt);
         for (const t of waiting) {
-          this.soloPending.delete(t.id);
-          const delivered = this.outputs.get(t.id)?.files ?? [];
-          const author = this.holderOf.get(t.id) ?? builder.id;
-          this.checkpoint(t, {step:"delivered", agentId:author, files:delivered, attempt:1, pendingReview:{
-            kinds:["review"], versions:[...fileVersions(workspace,delivered)], checks:["Delivery checks passed before the final review."]
-          }});
+          this.keepForReview(t, builder.id);
           this.set(t, "blocked", reviewer.id, 1, "Review paused. Out of usage.", {
             ...providerReason(error), suggestions:this.replacements(t,this.team())
           });
@@ -3931,6 +3936,12 @@ The user answered: ${q.answer}`);
         await Promise.race([...running.values(), new Promise<void>((resolve) => { this.wakeUp = resolve; if (fileWaits) setTimeout(resolve, this.fileWait.pollMs).unref?.(); })]);
       }
       for (const t of plan.tasks) {
+        // One builder: delivered, and the run ended before the one review of the whole job.
+        if (this.status.get(t.id) === "reviewing" && this.soloPending.has(t.id)) {
+          this.keepForReview(t, this.soloAgent ?? "");
+          if (this.stopped) this.set(t, "stopped", this.holderOf.get(t.id) ?? null, 0, undefined, undefined, "halted");
+          else this.set(t, "blocked", this.holderOf.get(t.id) ?? null, 0, failure ?? undefined, { kind: "dependency", title: "Delivered, but the run stopped before its review.", detail: failure ?? "The run stopped.", after: [] }, "halted");
+        }
         if (this.status.get(t.id) === "waiting" || this.status.get(t.id) === "queued") {
           if (this.stopped) this.set(t, "stopped", null, 0, undefined, undefined, "halted");
           else this.set(t, "blocked", null, 0, failure ?? undefined, { kind: "dependency", title: "Not started: the run stopped before this task.", detail: failure ?? "The run stopped.", after: [] }, "halted");
