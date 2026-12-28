@@ -394,6 +394,10 @@ export function startPage(doc, win) {
 export function guestChat(doc, win, form, box, settings, client = null, tree = null) {
   const view = form.closest(".chat-view");
   const thread = doc.querySelector("[data-thread]");
+  // For screen readers. The thread is not a live region: it would read the answer from the start again for every few
+  // words that arrive. This line says what happens instead, and then the whole answer once.
+  const said = doc.querySelector("[data-said]");
+  const say = (text) => { if (said) said.textContent = text; };
   const dialog = doc.querySelector("[data-limit]");
   const note = doc.querySelector("#start-note");
   if (note) note.textContent = "Pick an idea or ask anything. Guests get a few short answers from a free model; log in to have a team of AI agents build it.";
@@ -429,7 +433,8 @@ export function guestChat(doc, win, form, box, settings, client = null, tree = n
     for (let i = 0; i < 3; i += 1) dots.append(doc.createElement("i"));
     li.append(label, dots);
     follow(li);
-    const slow = setTimeout(() => { label.textContent = "Still thinking"; step("slow"); }, 8000);
+    say("Orqestra is thinking");
+    const slow = setTimeout(() => { label.textContent = "Still thinking"; say("Still thinking"); step("slow"); }, 8000);
     return { li, slow };
   };
   // The answer appears a few words at a time (at once with reduced motion). Text only, never HTML.
@@ -437,13 +442,14 @@ export function guestChat(doc, win, form, box, settings, client = null, tree = n
     li.classList.remove("thinking");
     li.removeAttribute("aria-label");
     const words = reply.split(/(\s+)/);
-    if (calm || words.length < 4) { li.textContent = reply; follow(li); return; }
+    if (calm || words.length < 4) { li.textContent = reply; follow(li); say(reply); return; }
     li.textContent = "";
     for (let i = 0; i < words.length; i += 6) {
       li.textContent += words.slice(i, i + 6).join("");
       await new Promise((r) => win.requestAnimationFrame ? win.requestAnimationFrame(() => r()) : setTimeout(r, 16));
     }
     follow(li);
+    say(reply);
   };
   const stop = (reason) => {
     const [title, text] = stopFor(reason);
@@ -484,7 +490,7 @@ export function guestChat(doc, win, form, box, settings, client = null, tree = n
     }
     // Stopped: the question was not answered, so it goes back in the box (nothing the visitor wrote is lost).
     if (r.stop) {
-      waiting.li.remove(); asked.remove();
+      waiting.li.remove(); asked.remove(); say("");
       if (!box.value) box.value = text;
       // Nothing left in the chat: it is a new chat again, with its greeting and ideas.
       if (!thread.children.length) { thread.hidden = true; view?.classList.remove("talking"); named(""); }

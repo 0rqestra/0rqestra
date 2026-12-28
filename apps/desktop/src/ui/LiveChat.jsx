@@ -298,7 +298,7 @@ export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy,
         })()}
       </div>
       {m.status === 'streaming' && <LiveTeam team={liveTeam(m.agents, segments)} />}
-      {m.status === 'streaming' && <LiveStatus status={liveStatus(m, (() => { const last = segments.at(-1); return last?.kind === 'steps' ? liveLabel(last.steps.at(-1)) : null; })())} since={m.startedAt} />}
+      <LiveStatus state={m.status} status={m.status === 'streaming' ? liveStatus(m, (() => { const last = segments.at(-1); return last?.kind === 'steps' ? liveLabel(last.steps.at(-1)) : null; })()) : null} since={m.startedAt} />
       {m.status === 'stopped' && <div className="live-note">Stopped.</div>}
       {quota && <QuotaCard notice={quota} Icon={Icon} onRetry={onRetry} onUsage={onUsage || onAccounts} busy={busy}/>}
       {m.status === 'failed' && !quota && (

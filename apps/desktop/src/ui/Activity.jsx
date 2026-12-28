@@ -18,9 +18,10 @@ export function useNow(active, every = 1000) {
 
 export function Working({ label, since, done = false, className = '' }) {
   const now = useNow(!done);
-  return <span className={`working-line ${done ? 'is-done' : ''} ${className}`} role="status">
+  // Only the words are live for a screen reader ("Working", "Paused"): the time beside them changes every second.
+  return <span className={`working-line ${done ? 'is-done' : ''} ${className}`}>
     {!done && <span className="working-spark" aria-hidden="true" />}
-    <span className="working-label">{label}</span>
+    <span className="working-label" role="status">{label}</span>
     {since ? <span className="working-time">{elapsed(now - since)}</span> : null}
   </span>;
 }
