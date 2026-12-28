@@ -13,6 +13,7 @@ Det som finns, med PR och test:
 | Kopieringen fungerar på skrivbordet. Tidigare stoppade fönstrets behörigheter fem knappar | PR #570: `ui/clipboard.mjs` | 6 tester, och i den riktiga appen |
 | En sida som kraschar laddas om. Vid den tredje kraschen inom en minut frågar appen först. Körningar stoppas när sidan försvinner | PR #571: `main/window-recovery.ts` | 9 tester, och tre krascher i den riktiga appen |
 | Ett fönster som slutat svara går att stänga eller ladda om | PR #572 | 12 tester, och en stängning i den riktiga appen |
+| Krascher, frysningar och huvudprocessens egna fel kommer med i Copy details, även efter en omladdning | PR #573: `main/problem-log.ts` | 7 nya tester, och en krasch i den riktiga appen följd av Copy details |
 
 Inget samlas in. Orqestra får inte veta att något gått fel förrän någon säger till. Det enda automatiska är
 drifttidskontrollen var 30:e minut (`.github/workflows/uptime.yml`), och den ser bara om tjänsterna svarar. I
@@ -21,12 +22,9 @@ drifttidskontrollen var 30:e minut (`.github/workflows/uptime.yml`), och den ser
 ## Vad som saknas
 
 1. **Fel som ingen rapporterar syns inte.**
-2. **Kraschen som ledde till en omladdning saknas i Copy details.** Felen finns i sidans minne, och sidan laddades om.
-3. **Huvudprocessens fel och inbyggda krascher samlas inte**, varken huvudprocessens undantag eller minidumpar.
-4. **Webben** har samma lokala logg, men inget skickas därifrån heller.
-
-Punkt 2 kan CODE rätta utan någon tjänst. Huvudprocessen håller en lista över krascher och frysningar, och sidan tar
-med den i rapporten. Det planeras som nästa PR.
+2. **Inbyggda krascher samlas inte.** Det gäller minidumpar och huvudprocessens egna krascher. PR #573 tar med
+   huvudprocessens okända fel och sidans krascher i Copy details, men bara medan appen är igång.
+3. **Webben** har samma lokala logg, men inget skickas därifrån heller.
 
 ## Tre vägar
 
@@ -40,8 +38,8 @@ med den i rapporten. Det planeras som nästa PR.
 
 ## Förslag (inte beslutat)
 
-1. **Nu, utan tjänst och utan kostnad:** krascher och frysningar från huvudprocessen kommer med i Copy details (punkt 2
-   ovan). CODE gör det.
+1. **Nu, utan tjänst och utan kostnad:** krascher och frysningar från huvudprocessen kommer med i Copy details. Det
+   gör PR #573.
 2. **Före privat beta, väg A:** en knapp *Send to Orqestra* bredvid Copy details och i felrutorna.
    - Personen ser exakt den text som skickas.
    - Funktionen `problem-report` tar emot högst 20 fel och 10 kB. Den tar emot högst 10 rapporter per konto och dygn.
