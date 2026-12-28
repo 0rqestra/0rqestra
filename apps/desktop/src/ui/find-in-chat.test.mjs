@@ -63,7 +63,12 @@ describe('in the app', () => {
   it('is on the conversation in the desktop app, and the browser keeps its own find on the web', () => {
     const app = read('./App.jsx');
     expect(app).toContain("import {FindBar} from './FindBar.jsx';");
-    expect(app).toContain('{!window.__ORQESTRA_WEB__&&<FindBar root={chatScroll}/>}');
+    expect(app).toContain('{!window.__ORQESTRA_WEB__&&<FindBar root={chatScroll} onOpenChange={setFinding}/>}');
+    // A long chat draws only its newest messages; while Find is open it draws them all, so it finds the earlier ones too.
+    expect(app).toContain("useEffect(()=>{if(!finding||!shownFrom)return;const el=chatScroll.current;keepFromBottom.current=el?el.scrollHeight-el.scrollTop:null;setChatFrom({key:chatKey,from:0});},[finding,shownFrom,chatKey]);");
+    const bar = read('./FindBar.jsx');
+    expect(bar).toContain('if (!input.current) { back.current = document.activeElement; onOpenChange?.(true); }');
+    expect(bar).toContain('    setOpen(false);\n    onOpenChange?.(false);');
     const build = read('../../scripts/build-ui.mjs');
     expect(build).toContain("modules.findInChat = compile('find-in-chat.mjs', plain);");
     expect(build).toContain("modules.findBarUI = compile('FindBar.jsx', jsx);");

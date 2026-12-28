@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { findMatches, isFindShortcut, MAX_MATCHES, nextMatch } from './find-in-chat.mjs';
 
 // Find in this chat, as in the ChatGPT and Claude desktop apps: Ctrl+F (Cmd+F) opens a small bar over the conversation,
+// onOpenChange tells App, which then draws the whole chat (a long one shows its newest messages only, chats.mjs),
 // Enter and Shift+Enter go to the next and the previous match, and Escape closes it and gives focus back. The matches are
 // drawn with the CSS Highlight API, so the conversation's own text is never changed. The desktop app only (App.jsx): a
 // browser has a find bar of its own.
@@ -25,7 +26,7 @@ function reveal(range, root) {
   if (r.top < b.top + 56 || r.bottom > b.bottom - 24) root.scrollTop += r.top - b.top - b.height / 2;
 }
 
-export function FindBar({ root }) {
+export function FindBar({ root, onOpenChange }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [found, setFound] = useState({ count: 0, at: -1 });
@@ -53,6 +54,7 @@ export function FindBar({ root }) {
   const step = (backwards) => { if (ranges.current.length) show(nextMatch(at.current, ranges.current.length, backwards), true); };
   const close = () => {
     setOpen(false);
+    onOpenChange?.(false);
     ranges.current = [];
     at.current = -1;
     unpaint();
@@ -66,13 +68,13 @@ export function FindBar({ root }) {
       // Not over a dialog: Ctrl+F there is the dialog's own business.
       if (!isFindShortcut(e) || !root?.current || document.querySelector('[aria-modal="true"]')) return;
       e.preventDefault();
-      if (!input.current) back.current = document.activeElement;
+      if (!input.current) { back.current = document.activeElement; onOpenChange?.(true); }
       setOpen(true);
       requestAnimationFrame(() => { input.current?.focus(); input.current?.select(); });
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [root]);
+  }, [root, onOpenChange]);
   // A new word searches again from the first match, once the typing stops for a moment.
   useEffect(() => {
     if (!open) return undefined;
@@ -88,7 +90,8 @@ export function FindBar({ root }) {
     watch.observe(el, { childList: true, subtree: true, characterData: true });
     return () => { clearTimeout(t); watch.disconnect(); };
   }, [open, query, root]);
-  useEffect(() => unpaint, []);
+  // Gone with the chat (the tree alone, another page): nothing stays marked, and App stops drawing every message for it.
+  useEffect(() => () => { unpaint(); onOpenChange?.(false); }, []);
 
   if (!open) return null;
   const words = query.trim();
