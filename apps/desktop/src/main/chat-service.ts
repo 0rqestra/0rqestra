@@ -453,8 +453,10 @@ export class ChatService {
     const model = automaticChoice ? automaticChoice.model : payload.model;
     let selectedEffort = automaticChoice ? automaticChoice.effort : payload.effort;
     const sentAt = this.now();
-    const visualKinds = presentationNeed(payload.text);
-    const needsInlineVisual = visualKinds.length > 0 && inlineVisualRequest(payload.text);
+    // A message with a picture is about that picture: "What is in this picture?" asks for no drawing.
+    const withPicture = attachments.some((a) => a.kind === "image");
+    const visualKinds = presentationNeed(payload.text, withPicture);
+    const needsInlineVisual = visualKinds.length > 0 && inlineVisualRequest(payload.text, withPicture);
     const holdIncompleteVisual = needsInlineVisual ? (text: string) => !hasInlineVisual(text, visualKinds) : undefined;
     // Hybrid assessment: Auto with Orqestra AI asks its cheapest model how hard the message is, only when the rules are
     // unsure (chatAssessment's certainty). The answer waits for it, at most a few seconds.
