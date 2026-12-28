@@ -6,6 +6,10 @@ import { AgentProfileStore } from "./capabilities/profile-store";
 import { SkillStore } from "./capabilities/skill-store";
 import { ConnectionService, ConnectionStore } from "./connections/store";
 import { AutonomyStore } from "./github/broker";
+import { LimitsStore } from "./providers/limits-store";
+import { COPILOT, KIMI, TextCliAdapter } from "./providers/text-cli";
+import { DesktopApprovals } from "./sandbox/desktop-launch";
+import { AppliedState } from "./share/apply-incoming";
 import { readStored, writeStored } from "./stored-json";
 import { WorkspaceRegistry } from "./workspace/registry";
 
@@ -132,5 +136,36 @@ describe("a store whose file cannot be read right now never writes over it", () 
     release();
     expect(store.effective("p1", "a/b")).toBe(0);
     expect(store.effective("p2", "a/b")).toBe(2);
+  });
+});
+
+describe("a store stopped in the middle of a write keeps its earlier file", () => {
+  const file = () => path.join(dir, "store.json");
+  const limits = () => { const s = new LimitsStore(() => 1000); s.persistTo(file()); return s; };
+  const window = (usedPercent: number) => [{ label: "5-hour limit", usedPercent, windowMinutes: 300 }];
+  it.each([
+    ["usage limits", (n: number) => limits().record("claude", window(n))],
+    ["which command-line tools answered", (n: number) => (new TextCliAdapter(COPILOT, { stateFile: file() }) as unknown as { saveModel(m: string): void }).saveModel(`m${n}`)],
+    ["approved desktop apps", (n: number) => new DesktopApprovals(file()).approve("p", "a", `npm run ${n}`)],
+    ["what was brought in from others", (n: number) => new AppliedState(file()).set({ a: String(n) })],
+  ])("%s", (_name, write) => {
+    write(1);
+    const before = fs.readFileSync(file(), "utf8");
+    const real = fs.writeFileSync;
+    vi.spyOn(fs, "writeFileSync").mockImplementation(((to: string, data: string, options: object) => { real(to, data.slice(0, 5), options); throw new Error("ENOSPC"); }) as never);
+    try { write(2); } catch { /* some stores say so, some keep it for this session */ }
+    vi.restoreAllMocks();
+    expect(fs.readFileSync(file(), "utf8")).toBe(before);
+    write(2);
+    expect(fs.readFileSync(file(), "utf8")).not.toBe(before);
+  });
+
+  it("one tool's answer is not lost when the other's is saved while the file cannot be read", () => {
+    const tool = (spec: typeof KIMI) => new TextCliAdapter(spec, { stateFile: file() }) as unknown as { remember(on: boolean): void; verified(): boolean };
+    tool(COPILOT).remember(true);
+    const release = hold("store.json");
+    tool(KIMI).remember(true);
+    release();
+    expect(tool(COPILOT).verified()).toBe(true);
   });
 });

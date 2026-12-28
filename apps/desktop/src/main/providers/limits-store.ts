@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { writeStored } from "../stored-json";
 import { isConnectionId, isProviderId, PROVIDER_IDS, TOOL_DISPLAY, type ToolId, type ChatEvent, type ChatHandle, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus, type RateLimit } from "./types";
 
 // The last usage windows each tool reported in a reply. Claude Code reports them only while it
@@ -128,7 +129,7 @@ export class LimitsStore {
 
   private flush(): void {
     if (this.file) {
-      try { fs.writeFileSync(this.file, JSON.stringify({ ...Object.fromEntries(this.latest), __metered: this.metered, __routes: Object.fromEntries(this.routes), __since: Object.fromEntries(this.since) })); }
+      try { writeStored(this.file, JSON.stringify({ ...Object.fromEntries(this.latest), __metered: this.metered, __routes: Object.fromEntries(this.routes), __since: Object.fromEntries(this.since) })); }
       catch { /* Inställningen finns kvar i denna session. */ }
     }
   }
