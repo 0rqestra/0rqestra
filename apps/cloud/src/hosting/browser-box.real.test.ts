@@ -58,6 +58,49 @@ describe.skipIf(!enabled)("the browser checks against real Docker", () => {
     expect(summary(second)!.filter((l) => !l.startsWith("passed"))).toEqual(["failed in-the-browser: Step 10 (nora see #players li): expected 2 of them, there are 1"]);
   }, 300_000);
 
+  it("verifies an ordinary web app with a backend, and keeps it when the API loses what was saved", async () => {
+    const page = '<!doctype html><meta charset="utf-8"><title>Notes</title><form id="f"><input id="text"><button id="add">Add</button></form><ul id="list"></ul>'
+      + '<script type="module">const show = async () => { const { notes } = await (await fetch("/api/notes")).json(); document.querySelector("#list").replaceChildren(...notes.map((n) => Object.assign(document.createElement("li"), { textContent: n }))); };'
+      + 'document.querySelector("#f").addEventListener("submit", async (e) => { e.preventDefault(); await fetch("/api/notes", { method: "POST", body: JSON.stringify({ text: document.querySelector("#text").value }) }); await show(); }); await show();</script>';
+    const server = `import http from "node:http";
+const notes = [];
+const send = (res, status, type, body) => { res.writeHead(status, { "content-type": type }); res.end(body); };
+http.createServer((req, res) => {
+  if (req.url === "/api/notes" && req.method === "GET") return send(res, 200, "application/json", JSON.stringify({ notes }));
+  if (req.url === "/api/notes" && req.method === "POST") {
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    return req.on("end", () => { const { text } = JSON.parse(body || "{}"); if (!text) return send(res, 400, "text/plain", "empty"); notes.push(text); send(res, 201, "text/plain", "saved"); });
+  }
+  send(res, req.url === "/" ? 200 : 404, "text/html; charset=utf-8", req.url === "/" ? ${JSON.stringify(page)} : "no");
+}).listen(process.env.PORT);
+`;
+    const criteria = [
+      { id: "api", title: "A saved note is listed, and an empty one is refused", steps: [
+        { client: "ann", request: "POST /api/notes", body: { text: "milk" }, status: 201 },
+        { client: "ann", request: "POST /api/notes", body: { text: "" }, status: 400 },
+        { client: "ben", request: "GET /api/notes", expect: { notes: { contains: "milk" } } }] },
+      { id: "page", title: "A note typed on the page shows in the list", steps: [
+        { client: "ann", open: "/" }, { client: "ann", fill: "#text", text: "bread" }, { client: "ann", click: "#add" }, { client: "ann", see: "#list", contains: "bread" }] },
+    ];
+    const write = (dir: string, code: string) => {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "notes", type: "module", scripts: { start: "node server.js" } }));
+      fs.writeFileSync(path.join(dir, "server.js"), code);
+      fs.writeFileSync(path.join(dir, "orqestra.verify.json"), JSON.stringify({ criteria }));
+      return dir;
+    };
+    const good = write(path.join(tmp, "notes"), server);
+    const first = await controller.deploy("notes_1", good, planOf(good));
+    expect(summary(first)).toEqual(["passed app-home", "passed app-assets", "passed app-console", "passed api", "passed page", "passed app-running"]);
+    expect(first.verification?.state).toBe("passed");
+
+    const broken = write(path.join(tmp, "notes-broken"), server.replace("JSON.stringify({ notes })", "JSON.stringify({ notes: [] })"));
+    const second = await controller.deploy("notes_1", broken, planOf(broken));
+    expect(second).toMatchObject({ state: "running", current: { version: 1 }, verification: { attempt: 2, state: "failed" }, failure: { kind: "checks" } });
+    expect(summary(second)!.filter((l) => !l.startsWith("passed")).map((l) => l.split(":")[0])).toEqual(["failed api", "failed page"]);
+  }, 300_000);
+
   it("finds a script that fails on a page of files", async () => {
     const site = path.join(tmp, "site");
     fs.mkdirSync(site, { recursive: true });
