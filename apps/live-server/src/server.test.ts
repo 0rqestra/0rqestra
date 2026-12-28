@@ -5,7 +5,7 @@ import { WebSocket } from "ws";
 import { startFakeSupabase, type FakeSupabase } from "./fake-supabase.fixture.js";
 import { CLOSE, LIVE_PATH } from "./protocol.js";
 import { startLiveServer, type LiveServer, type LiveServerOptions } from "./server.js";
-import { supabaseVerifier } from "./supabase-auth.js";
+import { AuthError, supabaseVerifier, type Verifier } from "./supabase-auth.js";
 
 // The Live Event Server end to end over real sockets, with the real Supabase verifier talking HTTP to
 // a stand-in Supabase that applies the same row-level security as the real tables.
@@ -579,5 +579,30 @@ describe("Live Event Server, connections that fail halfway", () => {
       for (const l of before) process.on("uncaughtException", l);
     }
     expect(crashes.map((e) => e.message)).toEqual([]);
+  });
+
+  // The real verifier, with a say over when one token's session check is answered, and with what.
+  const held = (token: () => string | null, answer: Promise<never>): Verifier => {
+    const real = supabaseVerifier({ url: supa.url, publishableKey: "sb_publishable_test" });
+    return { ...real, verify: (t) => (t === token() ? answer : real.verify(t)) };
+  };
+
+  it("keeps a connection whose session was renewed while the old token was being checked", async () => {
+    let old: string | null = null;
+    let expire!: () => void;
+    const answer = new Promise<never>((_, reject) => { expire = () => reject(new AuthError("session_expired", "The session has expired.")); });
+    answer.catch(() => undefined);
+    await start({ sessionTtlMs: 0, verifier: held(() => old, answer) });
+    const alice = await connect(ALICE, [P1]);
+    const bob = await connect(BOB, [P1]);
+    old = bob.token;
+    // The delivery to Bob waits for the check of his old token; he hands over the renewed one meanwhile.
+    const sent = alice.publish(P1, "hello");
+    await sent.reply();
+    await wait(50);
+    expect((await bob.auth(supa.token(BOB))).type).toBe("ready");
+    expire();
+    expect(await bob.next((f) => f.type === "event")).toMatchObject({ event: { id: sent.id } });
+    expect(bob.closed).toBeNull();
   });
 });
