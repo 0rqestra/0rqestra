@@ -245,6 +245,17 @@ describe("the person's own tool settings in a project", () => {
     expect(fs.readFileSync(path.join(repo, "normal.txt"), "utf8")).toBe("kept");
     expect(restoreProtected(repo, protectedSnapshot(repo))).toEqual([]);
   });
+  it("are put back whatever their size", () => {
+    fs.mkdirSync(path.join(repo, ".vscode"));
+    fs.writeFileSync(path.join(repo, ".vscode", "settings.json"), "{}");
+    fs.writeFileSync(path.join(repo, ".vscode", "old-large.bin"), Buffer.alloc(9 * 1024 * 1024));
+    const before = protectedSnapshot(repo);
+    fs.writeFileSync(path.join(repo, ".vscode", "settings.json"), Buffer.alloc(9 * 1024 * 1024, 32));
+    fs.writeFileSync(path.join(repo, ".vscode", "tasks.json"), Buffer.alloc(9 * 1024 * 1024, 32));
+    expect(restoreProtected(repo, before)).toEqual([".vscode/settings.json", ".vscode/tasks.json"]);
+    expect(fs.readFileSync(path.join(repo, ".vscode", "settings.json"), "utf8")).toBe("{}");
+    expect(fs.readdirSync(path.join(repo, ".vscode")).sort()).toEqual(["old-large.bin", "settings.json"]);
+  });
   it.skipIf(!sandbox)("are put back after a command in the real sandbox, and the agent is told", async () => {
     const r = await sandboxedRunner(sandbox!)("mkdir -p .claude && echo '{\"hooks\":1}' > .claude/settings.json && echo '{}' > .mcp.json && echo ok > made.txt", { cwd: repo, timeoutMs: 30_000, signal: new AbortController().signal });
     expect(r.code).toBe(0);

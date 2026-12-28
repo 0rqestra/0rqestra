@@ -13,10 +13,15 @@ const SECRET_NAME = /^(\.env(\..+)?|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|d
 const SAFE_ENV = /^\.env\.(example|sample|template|defaults)$/i;
 const SECRET_DIR = new Set([".ssh", ".aws", ".gnupg", ".azure", ".kube", ".docker"]);
 
+// The name a path part has on every file system the app runs on: some ignore case, dots and spaces at the end, or what
+// follows a colon, so those spellings name the same file.
+const plainName = (part: string) => part.toLowerCase().replace(/:.*$/, "").replace(/[. ]+$/, "");
+const isGitName = (part: string) => /^(\.git|git~\d+)$/.test(plainName(part));
+
 export function isSecretPath(rel: string): boolean {
-  const parts = rel.split("/");
+  const parts = rel.split("/").map(plainName);
   const name = parts[parts.length - 1] ?? "";
-  if (parts.some((p) => SECRET_DIR.has(p.toLowerCase()))) return true;
+  if (parts.some((p) => SECRET_DIR.has(p))) return true;
   return SECRET_NAME.test(name) && !SAFE_ENV.test(name);
 }
 
@@ -28,12 +33,13 @@ export function isSecretPath(rel: string): boolean {
 export const TOOL_CONFIG = [".claude", ".mcp.json", ".codex", ".gemini", ".agent", ".agents", ".cursor", ".vscode", ".idea", ".devcontainer", ".envrc"];
 
 export function isToolConfigPath(rel: string): boolean {
-  const first = rel.replace(/\\/g, "/").split("/")[0]!.toLowerCase();
+  const first = plainName(rel.replace(/\\/g, "/").split("/")[0]!);
   return TOOL_CONFIG.includes(first);
 }
 
 // What the tool-config entries at the top of `root` hold now, to put back after a command. Links are kept as links.
-export type ProtectedSnapshot = Map<string, Buffer | { link: string } | "dir">;
+// A file over the limit is only noted (its size and times): it can be seen to be new or changed, but not put back.
+export type ProtectedSnapshot = Map<string, Buffer | { link: string } | { large: string } | "dir">;
 
 const SNAPSHOT_LIMIT = 8 * 1024 * 1024;
 
@@ -54,21 +60,29 @@ export function protectedSnapshot(root: string): ProtectedSnapshot {
     if (st.isFile() && bytes + st.size <= SNAPSHOT_LIMIT) {
       bytes += st.size;
       out.set(rel, fs.readFileSync(full));
-    }
+    } else out.set(rel, { large: `${st.size} ${st.mtimeMs} ${st.ctimeMs}` });
   };
   for (const name of fs.readdirSync(root)) if (TOOL_CONFIG.includes(name.toLowerCase())) walk(name, 0);
   return out;
 }
 
-// Puts the tool-config entries back as they were in `before`; returns what was changed (empty when nothing).
+// Puts the tool-config entries back as they were in `before`; returns what was changed (empty when nothing). A file that
+// was too large to keep a copy of is left as it is now, and said to be so when it changed.
 export function restoreProtected(root: string, before: ProtectedSnapshot): string[] {
   const after = protectedSnapshot(root);
-  const same = (a: ProtectedSnapshot extends Map<string, infer V> ? V : never, b: typeof a) =>
-    a === b || (Buffer.isBuffer(a) && Buffer.isBuffer(b) && a.equals(b)) || (typeof a === "object" && typeof b === "object" && !Buffer.isBuffer(a) && !Buffer.isBuffer(b) && a.link === b.link);
+  type Kept = ProtectedSnapshot extends Map<string, infer V> ? V : never;
+  const same = (a: Kept, b: Kept) => a === b || (Buffer.isBuffer(a) && Buffer.isBuffer(b) ? a.equals(b) : !Buffer.isBuffer(a) && !Buffer.isBuffer(b) && JSON.stringify(a) === JSON.stringify(b));
+  const large = (v: Kept | undefined) => typeof v === "object" && "large" in v;
+  const lost: string[] = [];
   const changed = new Set<string>();
   for (const [rel, now] of after) if (!before.has(rel) || !same(before.get(rel)!, now)) changed.add(rel);
   for (const rel of before.keys()) if (!after.has(rel)) changed.add(rel);
-  if (!changed.size) return [];
+  for (const rel of [...changed]) {
+    if (!large(before.get(rel))) continue;
+    changed.delete(rel);
+    lost.push(`${rel} (too large to put back)`);
+  }
+  if (!changed.size) return lost.sort();
   // Remove what is new or different (deepest first), then write back what was there.
   for (const rel of [...changed].sort((a, b) => b.length - a.length)) {
     const full = path.join(root, ...rel.split("/"));
@@ -80,9 +94,9 @@ export function restoreProtected(root: string, before: ProtectedSnapshot): strin
     const full = path.join(root, ...rel.split("/"));
     if (was === "dir") fs.mkdirSync(full, { recursive: true });
     else if (Buffer.isBuffer(was)) { if (changed.has(rel)) fs.writeFileSync(full, was); }
-    else if (changed.has(rel)) fs.symlinkSync(was.link, full);
+    else if ("link" in was && changed.has(rel)) fs.symlinkSync(was.link, full);
   }
-  return [...changed].sort();
+  return [...changed, ...lost].sort();
 }
 
 export class GuardError extends Error {}
@@ -164,10 +178,14 @@ export class WorkspaceGuard {
   forWrite(input: unknown): { rel: string; full: string } {
     const rel = this.relative(input);
     if (!rel) throw new GuardError("Name a file, not the folder itself.");
-    if (isSecretPath(rel)) throw new GuardError(`${rel} may hold secrets, so agents do not write it. Ask the person to do it.`);
-    if (rel.split("/")[0] === ".git") throw new GuardError("Use the git tool for .git.");
-    if (isToolConfigPath(rel)) throw new GuardError(`${rel.split("/")[0]} configures the person's own tools (it can make them run programs on this computer), so agents do not change it. Ask the person.`);
+    const check = (p: string) => {
+      if (isSecretPath(p)) throw new GuardError(`${p} may hold secrets, so agents do not write it. Ask the person to do it.`);
+      if (p.split("/").some(isGitName)) throw new GuardError("Use the git tool for .git.");
+      if (isToolConfigPath(p)) throw new GuardError(`${p.split("/")[0]} configures the person's own tools (it can make them run programs on this computer), so agents do not change it. Ask the person.`);
+    };
+    check(rel);
     let current = this.root;
+    let there = this.root;
     for (const part of rel.split("/")) {
       current = path.join(current, part);
       let st: fs.Stats;
@@ -178,7 +196,11 @@ export class WorkspaceGuard {
         throw error;
       }
       if (st.isSymbolicLink()) throw new GuardError(`${rel} goes through a link, so it is not written.`);
+      there = current;
     }
+    // What is there already, by its real name (a short Windows name can stand for another one).
+    const real = path.relative(this.root, fs.realpathSync.native(there));
+    if (real) check(real.split(path.sep).join("/"));
     return { rel, full: path.join(this.root, ...rel.split("/")) };
   }
 }

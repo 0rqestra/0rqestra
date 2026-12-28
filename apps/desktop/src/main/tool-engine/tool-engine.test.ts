@@ -98,6 +98,13 @@ describe("the folder guard", () => {
     expect(isSecretPath("src/keyboard.ts")).toBe(false);
     fs.rmSync(outside, { recursive: true, force: true });
   });
+  it("treats other spellings of a protected name as that name", () => {
+    const g = new WorkspaceGuard(dir);
+    for (const p of [".GIT/config", ".Git/hooks/x", "vendor/lib/.git/config", ".git./config", "git~1/config"]) expect(() => g.forWrite(p), p).toThrow(/git tool/);
+    for (const p of [".env.", ".env::$DATA", "a/.ssh./x", "certs/prod.pem."]) expect(() => g.forRead(p), p).toThrow(/secrets/);
+    for (const p of [".vscode./tasks.json", ".CLAUDE /x"]) expect(() => g.forWrite(p), p).toThrow(/configures the person's own tools/);
+    for (const p of [".gitignore", ".github/workflows/ci.yml", "src/git/config.ts", "docs/a:b.md"]) expect(g.forWrite(p).rel).toBe(p);
+  });
   it("refuses a project folder that is a link", () => {
     fs.symlinkSync(dir, `${dir}-link`);
     expect(() => new WorkspaceGuard(`${dir}-link`)).toThrow(/link/);
