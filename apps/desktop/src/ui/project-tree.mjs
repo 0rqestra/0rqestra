@@ -308,9 +308,9 @@ export function projectTree({ tools = [], catalog = [], messages = [], graph = n
     // Whom it waits for: the people's box ids (an answer to its question, see above).
     waiting: waitingFor.length > 0, waitingFor: waitingFor.map((id) => `person:${id}`),
     // What it thinks about for you comes first; "Ready" only when there is an AI to give work to (with none connected,
-    // it says so).
+    // it says so), also one whose model belongs to no family here (a custom endpoint's own model).
     line: ownPhase ? PHASE_LINE[ownPhase] : working > 1 ? `${working} models working` : working === 1 ? `${active[0].name} working` : teamPhase ? PHASE_LINE[teamPhase]
-      : handing ? 'Handing out the work' : running ? 'Conducting the team' : replying ? 'Conducting' : waitLine || (families.some((f) => f.connected) ? 'Ready' : 'No AI connected'),
+      : handing ? 'Handing out the work' : running ? 'Conducting the team' : replying ? 'Conducting' : waitLine || (families.some((f) => f.connected) || (tools || []).length ? 'Ready' : 'No AI connected'),
   };
 
   const peopleBoxes = (people || []).map((p) => {

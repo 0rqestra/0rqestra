@@ -117,6 +117,22 @@ describe('work boxes come only from real work', () => {
     expect(projectTree({ tools: [] }).orq.line).toBe('No AI connected');
   });
 
+  it('is Ready with an AI added by API key, which lights its family, and with a custom model of no family', () => {
+    const deepseek = projectTree({ tools: [{ provider: 'conn_deepseek1', name: 'DeepSeek API key', models: [{ id: 'deepseek-chat' }] }] });
+    expect(deepseek.orq.line).toBe('Ready');
+    expect(deepseek.families.find((f) => f.id === 'deepseek')).toMatchObject({ connected: true, line: 'Connected' });
+    const custom = projectTree({ tools: [{ provider: 'conn_local1', name: 'My server', models: [{ id: 'house-model-7b' }] }] });
+    expect(custom.families.some((f) => f.connected)).toBe(false);
+    expect(custom.orq.line).toBe('Ready');
+  });
+
+  it('gets every ready AI from the app, also those added by API key that the team leaves alone until picked', () => {
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    expect(app).toContain('const treeTools=readyProviders(forTeam(chatProviders,aiSettings));');
+    expect(app).toContain("customer={Boolean(flavor.commercial)} tools={treeTools} messages={project.messages}");
+    expect(app).toContain('<Orchestra key={`orch:${project.id}`} tools={treeTools} ');
+  });
+
   it('shows one box per working model, two Claude models as two boxes, and a review in gold', () => {
     const tasks = [{ id: 't1', title: 'The report', status: 'working' }, { id: 't2', title: 'The summary', status: 'working' }, { id: 't3', title: 'The chart', status: 'reviewing' }];
     const outputs = [out('t1', 'work', 'claude-sonnet-5-5'), out('t2', 'work', 'claude-haiku-5-5'), out('t3', 'work', 'gpt-6.2-sol', { done: true }), out('t3', 'review', 'gemini-3.8-flash')];
