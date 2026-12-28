@@ -97,8 +97,10 @@ export class LimitsStore {
     for (const l of limits) {
       this.routes.delete(l.model ? provider + "/" + l.model : provider);
     }
-    const old = this.latest.get(provider)?.limits ?? [];
-    // A reply can report only the window that limits right now: keep the other window's last value.
+    const seen = this.latest.get(provider);
+    // A reply can report only the window that limits right now: keep the other window's last value. Not a full one that
+    // named no end and whose hour is over: with this reply's time it would block the tool for another hour.
+    const old = (seen?.limits ?? []).filter((o) => !(o.usedPercent >= 100 && !o.resetsAt && this.now() - seen!.at >= UNKNOWN_WAIT_MS));
     const merged = [...old.filter((o) => !limits.some((l) => l.label === o.label && l.model === o.model)), ...limits];
     this.latest.set(provider, { limits: merged, at: this.now() });
     this.flush();
@@ -107,8 +109,12 @@ export class LimitsStore {
   exhausted(provider: ToolId, resetsAt?: number | null, model?: string): void {
     const key = model ? provider + "/" + model : provider;
     const until = resetsAt && resetsAt * 1000 > this.now() ? resetsAt : isConnectionId(provider) ? Math.ceil(this.now() / 1000) + CONNECTION_WAIT_S : null;
-    // The chat passes this store's own refusal back here: that is not news, so it does not start a new hour.
-    if (until === null && !(this.routes.get(key) === null && this.open(key, this.now()))) this.since.set(key, this.now());
+    if (until === null) {
+      // The chat passes this store's own refusal back here (a model's limit under the full name that was asked for): that
+      // is not news, so it does not start a new hour.
+      if (this.limit(provider, model)) return;
+      this.since.set(key, this.now());
+    }
     this.routes.set(key, until);
     this.flush();
   }

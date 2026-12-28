@@ -8,6 +8,10 @@ const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "
 const DAY = 86_400_000;
 // The longest usage window is a month; a time further away was misread.
 const MAX_AHEAD = 32 * DAY;
+// A clock time is told without its seconds, so a refusal can name a minute that has just begun. That is now, not the same
+// time tomorrow: the tool may be asked again in a minute.
+const JUST_PASSED = 2 * 60_000;
+const upcoming = (at: number, now: number): number => (at <= now && now - at < JUST_PASSED ? now + 60_000 : at);
 
 const WHEN = /(?:resets|try again)(?: at| on)? (?:([a-z]{3})[a-z]* (\d{1,2})(?:st|nd|rd|th)?(?:, (\d{4}))?(?:,| at)* )?(\d{1,2})(?::(\d{2}))? ?([ap])\.?m\b(?:\.? ?\(([A-Za-z_+\-/0-9]+)\))?/i;
 const DURATION = /(?:resets|try again) in ((?:\d+ ?(?:days?|hours?|minutes?|[dhm])\b[ ,]*(?:and )?)+)/i;
@@ -46,14 +50,14 @@ function read(message: string, now: number): number | null {
   const today = new Date(wall(now, zone));
   if (!monthName) {
     const day = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
-    const at = moment(day + time, zone);
+    const at = upcoming(moment(day + time, zone), now);
     return at > now ? at : moment(day + DAY + time, zone);
   }
   const month = MONTHS.indexOf(monthName.toLowerCase());
   if (month < 0) return null;
   const on = (year: number) => {
     const day = Date.UTC(year, month, Number(dayText));
-    return new Date(day).getUTCMonth() === month ? moment(day + time, zone) : null;
+    return new Date(day).getUTCMonth() === month ? upcoming(moment(day + time, zone), now) : null;
   };
   if (yearText) return on(Number(yearText));
   const at = on(today.getUTCFullYear());

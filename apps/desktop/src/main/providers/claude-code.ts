@@ -240,7 +240,7 @@ export function limitsFromClaude(info: unknown, known: Map<string, RateLimit> = 
 // Whether a refusal is the plan's own limit. Claude Code also writes "limit" about the context window, a file's size and
 // a busy server ("not your usage limit"): those must not take Claude out of use.
 const NOT_THE_PLAN = /not your usage limit|context (limit|window)|max_tokens/i;
-const PLAN_LIMIT = /usage limit|(hit|reached|used) your\b[^.\n]{0,40}\blimit|\b(hour|day|session|weekly|daily|monthly|spend|opus|sonnet|haiku|fable) limit (reached|exceeded)|out of (extra usage|usage credits)|requires usage credits|quota/i;
+const PLAN_LIMIT = /usage limit|(hit|reached|used) your\b[^.\n]{0,40}\blimit|\b(hour|day|session|weekly|daily|monthly|spend|opus|sonnet|haiku|fable) limit (reached|exceeded)|out of (extra )?usage\b|requires usage credits|quota/i;
 const RATE_LIMIT = /rate.?limit|\b429\b/i;
 
 function planLimit(message: string, windowFull: boolean): boolean {
@@ -521,7 +521,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
           // The window that is used up says when it resets (rate_limit_event), if Claude Code sent one.
           const full = [...windows.values()].filter((w) => w.usedPercent >= 100 && (!w.model || !request.model || modelFamily(request.model) === w.model)).sort((a, b) => Number(Boolean(a.model)) - Number(Boolean(b.model)) || (b.resetsAt ?? 0) - (a.resetsAt ?? 0))[0];
           if (!planLimit(message, Boolean(full))) return finish({ type: "failed", reason: "provider_error", message, text });
-          const limitModel = full ? full.model : /your (opus|sonnet|haiku|fable) limit/i.exec(message)?.[1]?.toLowerCase();
+          const limitModel = full ? full.model : (/your (opus|sonnet|haiku|fable) limit/i.exec(message) ?? /\b(opus|sonnet|haiku|fable)\b[^\n]{0,20} requires usage credits/i.exec(message))?.[1]?.toLowerCase();
           return finish({ type: "failed", reason: "usage_limit", message, text, resetsAt: full?.resetsAt ?? resetFromText(message), ...(limitModel ? { limitModel } : {}) });
         }
         const answer = text || (typeof event.result === "string" ? event.result : "");

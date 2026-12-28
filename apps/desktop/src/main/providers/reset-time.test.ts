@@ -31,6 +31,14 @@ describe("the reset time in a tool's own words", () => {
     expect(resetFromText(`Try again at ${h % 12 || 12}:00 ${h < 12 ? "AM" : "PM"}.`, now)).toBe(local.getTime() / 1000);
   });
 
+  it("reads a time that passed a moment ago as now, not as the same time tomorrow", () => {
+    // Codex leaves out the seconds: a limit until 15:45:40 is told as 3:45 PM, also to a request sent at 15:45:20.
+    const late = Date.UTC(2026, 9, 9, 15, 45, 20);
+    expect(resetFromText("You've hit your usage limit. Try again at 3:45 PM (UTC).", late)).toBe(late / 1000 + 60);
+    expect(resetFromText("Try again at Oct 9th, 2026 3:45 PM (UTC).", late)).toBe(late / 1000 + 60);
+    expect(resetFromText("resets 3pm (UTC)", late)).toBe(at(2026, 9, 10, 15, 0));
+  });
+
   it("gives nothing rather than a guess", () => {
     for (const text of ["", "Usage limit reached.", "resets soon", "resets 25pm", "resets 3pm (Mars/Base)", "resets Feb 31, 3pm (UTC)", "resets Mar 1, 3pm (UTC)", "Try again later", "limit reached|1000000000"])
       expect(resetFromText(text, now), text).toBeNull();

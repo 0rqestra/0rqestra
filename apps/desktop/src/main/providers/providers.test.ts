@@ -240,7 +240,7 @@ describe("Claude Code adapter", () => {
   it("tells a used-up plan from an error that only mentions a limit", async () => {
     const failed = async (message: string, extra: Record<string, string> = {}) => (await collect(claude({ FAKE_MODE: "error", FAKE_ERROR: message, ...extra }).chat(request()))).at(-1);
     for (const message of ["You've hit your session limit · resets 3pm (UTC)", "You've hit your limit", "You've hit your weekly limit", "5-hour limit reached ∙ resets 3pm", "You've hit your monthly spend limit",
-      "You're out of extra usage", "You're out of usage credits. Run /usage-credits to keep using Claude Code", "Usage limit reached"])
+      "You're out of extra usage", "Your org is out of usage · add funds to continue", "You're out of usage credits. Run /usage-credits to keep using Claude Code", "Usage limit reached"])
       expect(await failed(message), message).toMatchObject({ reason: "usage_limit" });
     for (const message of ["API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited", "API Error: 400 input length and `max_tokens` exceed context limit: 190000 + 32000 > 200000",
       "Context limit reached · /compact or /clear to continue", "API Error: 400 image exceeds the 5 MB size limit", "API Error: Rate limit reached"])
@@ -260,6 +260,7 @@ describe("Claude Code adapter", () => {
     const opus = JSON.stringify({ status: "rejected", rateLimitType: "seven_day_opus", resetsAt: 1795500000 });
     for (const model of ["opus", "claude-opus-5-5"]) expect(await failed({ FAKE_RATE_LIMIT: opus }, model), model).toMatchObject({ limitModel: "opus", resetsAt: 1795500000 });
     expect(await failed({ FAKE_ERROR: "You've hit your Opus limit · resets 3pm (UTC)" }, "claude-opus-5-5")).toMatchObject({ reason: "usage_limit", limitModel: "opus" });
+    expect(await failed({ FAKE_ERROR: "Fable 5.1 requires usage credits. /model to pick another model" }, "claude-fable-5")).toMatchObject({ reason: "usage_limit", limitModel: "fable" });
     expect(await failed({ FAKE_ERROR: "You've hit your session limit" }, "opus")).not.toHaveProperty("limitModel");
   }, 30_000);
 
