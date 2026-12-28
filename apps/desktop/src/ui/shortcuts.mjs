@@ -72,5 +72,17 @@ export function shortcutLabel(name, mac = isMac()) {
   return shortcutKeys(name, mac).join(mac ? '' : '+');
 }
 
+// Arrow keys in a menu, as in the menus of the system: Down and Up move to the next and the previous row and wrap around,
+// Home and End go to the first and the last row. Null for any other key, so that key keeps doing what it does.
+const MENU_KEYS = ['ArrowDown', 'ArrowUp', 'Home', 'End'];
+export function nextMenuRow(rows, active, key) {
+  if (!rows?.length || !MENU_KEYS.includes(key)) return null;
+  const at = rows.indexOf(active);
+  if (key === 'Home') return rows[0];
+  if (key === 'End') return rows.at(-1);
+  if (key === 'ArrowDown') return rows[(at + 1) % rows.length];
+  return rows[at <= 0 ? rows.length - 1 : at - 1];
+}
+
 // The shortcuts Help lists, in the order people need them.
 export const HELP_SHORTCUTS = [['search', 'Search chats, projects and actions'], ['newChat', 'New chat'], ['attach', 'Add files or photos'], ['queue', 'Queue a message while Orqestra replies'], ['recall', 'Edit your last message, from an empty message box'], ['sidebar', 'Show or hide the sidebar'], ['settings', 'Open settings']];
