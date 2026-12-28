@@ -187,3 +187,27 @@ it("applies one model's limit to its full name too, and to no other model", () =
   expect(windows.limit("claude", "claude-sonnet-5-5")).toEqual({ reset: 2000 });
   expect(windows.limit("claude", "opus")).toBeNull();
 });
+
+describe("a limit with no end, once its hour is over", () => {
+  const HOUR = 3_600_000;
+  it("does not come back when a finished reply reports only another window", () => {
+    let now = 1_000_000;
+    const store = new LimitsStore(() => now);
+    store.record("claude", [{ ...five, usedPercent: 100, resetsAt: null }]);
+    now += HOUR;
+    store.record("claude", [{ ...five, label: "7-day limit", usedPercent: 30, resetsAt: 99_999 }]);
+    expect(store.limit("claude")).toBeNull();
+    expect(store.left()).toEqual({ claude: 70 });
+  });
+
+  it("does not start again under the model's full name", () => {
+    let now = 1_000_000;
+    const store = new LimitsStore(() => now);
+    store.exhausted("claude", null, "opus");
+    now += HOUR - 1;
+    // The store's own refusal names the model the request asked for.
+    store.exhausted("claude", null, "claude-opus-5-5");
+    now += 1;
+    expect(store.limit("claude", "claude-opus-5-5")).toBeNull();
+  });
+});

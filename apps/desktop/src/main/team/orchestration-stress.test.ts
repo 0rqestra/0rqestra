@@ -12,7 +12,7 @@ let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-stress-")); });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-type Answer = string | { fail: "provider_error" | "usage_limit" } | "hang";
+type Answer = string | { fail: "provider_error" | "usage_limit" | "not_signed_in" } | "hang";
 interface Call { tool: string; who: string; task: string; review: boolean; prompt: string; n: number }
 
 const APPROVE = '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>';
@@ -131,6 +131,16 @@ describe("an agent out of usage", () => {
     await h.run.start();
     expect(h.finished()!.status).toBe("done");
     expect(h.calls.filter((c) => c.tool === "codex")).toHaveLength(1);
+  });
+});
+
+describe("an agent out of usage after the author's own tool stopped working", () => {
+  it("goes to the configured backup, not back to an author who is signed out", async () => {
+    const h = team([task("t1")], [agent("dev1", "Developer", "claude", 1, { backups: ["dev3"] }), agent("dev2", "Developer", "codex", 2), agent("dev3", "Developer", "gemini", 3), agent("rev", "Reviewer", "gemini")],
+      (c) => (c.tool === "claude" ? { fail: "not_signed_in" } : c.tool === "codex" ? { fail: "usage_limit" } : null));
+    await h.run.start();
+    expect(h.calls.filter((c) => !c.review).map((c) => c.who)).toEqual(["dev1", "dev2", "dev3"]);
+    expect(h.finished()!.status).toBe("done");
   });
 });
 
