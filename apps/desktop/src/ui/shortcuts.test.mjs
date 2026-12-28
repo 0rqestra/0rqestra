@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { HELP_SHORTCUTS, TOUCH_ONLY, appShortcut, focusesMessageOnOpen, isDictateShortcut, recallsLast, sendsOnEnter, shortcutKeys, shortcutLabel, touchOnly, typesIntoMessage } from './shortcuts.mjs';
+import { appShortcut, focusesMessageOnOpen, HELP_SHORTCUTS, isDictateShortcut, nextMenuRow, recallsLast, sendsOnEnter, shortcutKeys, shortcutLabel, TOUCH_ONLY, touchOnly, typesIntoMessage } from './shortcuts.mjs';
 
 const key = (k, mods = {}) => ({ key: k, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...mods });
 
@@ -179,5 +179,36 @@ describe('typing starts a message, as in ChatGPT and Claude', () => {
     expect(app).toContain("useEffect(()=>{const who=teamsView?.userId||'signed-out';if(openFocus.current===who||!composerRef.current||dialog||modalShown())return;openFocus.current=who;if(focusesMessageOnOpen({active:document.activeElement}))composerRef.current.focus();});");
     expect(app).toContain("else if(typesIntoMessage(e,document.activeElement,Boolean(dialog)||modalShown()))composerRef.current?.focus();");
     expect(app).toContain("const modalShown=()=>Boolean(document.querySelector('[aria-modal=\"true\"],dialog[open]'));");
+  });
+});
+
+describe('arrow keys in a menu', () => {
+  const rows = ['add', 'project file', 'new chat', 'memory'];
+  it('moves down and up with wrapping, and Home and End go to the ends', () => {
+    expect(nextMenuRow(rows, 'add', 'ArrowDown')).toBe('project file');
+    expect(nextMenuRow(rows, 'memory', 'ArrowDown')).toBe('add');
+    expect(nextMenuRow(rows, 'project file', 'ArrowUp')).toBe('add');
+    expect(nextMenuRow(rows, 'add', 'ArrowUp')).toBe('memory');
+    expect(nextMenuRow(rows, 'new chat', 'Home')).toBe('add');
+    expect(nextMenuRow(rows, 'add', 'End')).toBe('memory');
+  });
+  it('starts at the first row going down and the last going up when focus is outside the rows', () => {
+    expect(nextMenuRow(rows, null, 'ArrowDown')).toBe('add');
+    expect(nextMenuRow(rows, null, 'ArrowUp')).toBe('memory');
+  });
+  it('leaves other keys and empty menus alone', () => {
+    expect(nextMenuRow(rows, 'add', 'Enter')).toBe(null);
+    expect(nextMenuRow(rows, 'add', 'Tab')).toBe(null);
+    expect(nextMenuRow([], null, 'ArrowDown')).toBe(null);
+    expect(nextMenuRow(null, null, 'ArrowDown')).toBe(null);
+  });
+  it('is what the + menu and the answer picker use, with focus going in on open and back to the button on Escape', () => {
+    const attach = readFileSync(new URL('./Attachments.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    expect(attach).toContain('<div className="attach-menu" role="menu" ref={menu} onKeyDown={arrows}>');
+    expect(attach).toContain("useEffect(() => { if (open) menu.current?.querySelector('button')?.focus(); }, [open, files]);");
+    expect(attach).toContain("if (menu.current?.contains(document.activeElement)) box.current?.querySelector('.attach-button')?.focus();");
+    const picker = readFileSync(new URL('./LiveChat.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    expect(picker).toContain("const row = nextMenuRow([...(menu.current?.querySelectorAll('button:not([disabled])') || [])], document.activeElement, e.key);");
+    expect(picker).toContain("if (menu.current?.contains(document.activeElement)) box.current?.querySelector('.picker-button')?.focus();");
   });
 });

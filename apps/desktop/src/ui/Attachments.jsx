@@ -2,7 +2,7 @@
 // attachments shown in a sent message. The bytes go to the main process, which checks and keeps them
 // (main/attachments.ts); the window keeps only a small picture of each image.
 import React, { useEffect, useRef, useState } from 'react';
-import { shortcutLabel } from './shortcuts.mjs';
+import { nextMenuRow, shortcutLabel } from './shortcuts.mjs';
 import { GalleryImage } from './ImageGallery.jsx';
 
 export const MAX_ATTACHMENTS = 6;
@@ -91,12 +91,13 @@ const ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,application/pdf,text/*
 export function AttachMenu({ disabled, onFiles, onProjectFile, projectId, onNewChat, onMemory, onImport, Icon }) {
   const input = useRef(null);
   const box = useRef(null);
+  const menu = useRef(null);
   const [open, setOpen] = useState(false);
   const [files, setFiles] = useState(null);
   useEffect(() => {
     const key = (e) => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'u' && !disabled) { e.preventDefault(); setOpen(false); input.current?.click(); }
-      if (e.key === 'Escape') { setOpen(false); setFiles(null); }
+      if (e.key === 'Escape') { if (menu.current?.contains(document.activeElement)) box.current?.querySelector('.attach-button')?.focus(); setOpen(false); setFiles(null); }
     };
     const away = (e) => { if (box.current && !box.current.contains(e.target)) { setOpen(false); setFiles(null); } };
     window.addEventListener('keydown', key);
@@ -106,11 +107,15 @@ export function AttachMenu({ disabled, onFiles, onProjectFile, projectId, onNewC
   const showProjectFiles = async () => {
     try { setFiles(await window.orqestra?.chat?.projectFiles?.(projectId) || []); } catch { setFiles([]); }
   };
+  // Keyboard, as in the answer picker: focus goes into the menu when it opens (and into the list of project files), arrow
+  // keys move through its rows, and Escape gives the focus back to the + button.
+  useEffect(() => { if (open) menu.current?.querySelector('button')?.focus(); }, [open, files]);
+  const arrows = (e) => { const row = nextMenuRow([...(menu.current?.querySelectorAll('button:not([disabled])') || [])], document.activeElement, e.key); if (row) { e.preventDefault(); row.focus(); } };
   const choose = (fn) => { setOpen(false); setFiles(null); fn?.(); };
   return <span className="attach-menu-wrap" ref={box}>
     <button type="button" className={`attach-button ${open ? 'is-open' : ''}`} title="Add files and more" aria-label="Add files and more" aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => { setOpen(!open); setFiles(null); }}><Icon name="plus" size={17} /></button>
     <input ref={input} type="file" multiple hidden accept={ACCEPT} onChange={(e) => { const picked = [...(e.target.files || [])]; e.target.value = ''; if (picked.length) onFiles(picked); }} />
-    {open && <div className="attach-menu" role="menu">
+    {open && <div className="attach-menu" role="menu" ref={menu} onKeyDown={arrows}>
       {files === null ? <>
         <button type="button" role="menuitem" onClick={() => choose(() => input.current?.click())}><Icon name="clip" size={16} /><span>Add files or photos</span><kbd>{shortcutLabel('attach')}</kbd></button>
         {projectId && <button type="button" role="menuitem" onClick={showProjectFiles}><Icon name="folder" size={16} /><span>Add a file from this project</span><span className="attach-menu-more">›</span></button>}

@@ -42,7 +42,9 @@ const LOCAL_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 // Lower case letters, digits and _, 3 to 24 characters, not starting with _ (the database checks the same).
 export const USERNAME = /^[a-z0-9][a-z0-9_]{2,23}$/;
-const SERVER_DOWN = "Can't reach the Orqestra server. Check your internet connection and try again. Local projects keep working without it.";
+// Said the same way in every app: the customer app needs an account, so whether local projects keep working is for the
+// screen to say (the account screen does, where there is a way on without an account).
+const SERVER_DOWN = "Can't reach the Orqestra server. Check your internet connection and try again.";
 const REFRESH_MARGIN_MS = 60_000;
 const SELECTION_TTL_MS = 30 * 60_000;
 

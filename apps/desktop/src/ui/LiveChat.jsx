@@ -3,7 +3,7 @@ import { isCustomerApp } from './flavor-ui.mjs';
 // The parts of the real chat that are shown: the choice of tool, model and effort under the
 // message box, and a reply from a real model while it is written and after.
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { sendsOnEnter } from './shortcuts.mjs';
+import { nextMenuRow, sendsOnEnter } from './shortcuts.mjs';
 import { GalleryImage } from './ImageGallery.jsx';
 import { Markdown, MarkdownImages } from './Markdown.jsx';
 import { OpenAs, looksLikeDocument } from './OpenAs.jsx';
@@ -52,7 +52,7 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
   useEffect(() => {
     if (!open) return undefined;
     const away = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
-    const key = (e) => { if (e.key === 'Escape') { if (view) setView(null); else setOpen(false); } };
+    const key = (e) => { if (e.key === 'Escape') { if (view) setView(null); else { if (menu.current?.contains(document.activeElement)) box.current?.querySelector('.picker-button')?.focus(); setOpen(false); } } };
     window.addEventListener('mousedown', away);
     window.addEventListener('keydown', key);
     return () => { window.removeEventListener('mousedown', away); window.removeEventListener('keydown', key); };
@@ -60,13 +60,8 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
   // Keyboard: focus goes into the menu when it opens (and when a submenu opens); arrow keys move through its rows.
   useEffect(() => { if (open) menu.current?.querySelector('button')?.focus(); }, [open, view]);
   const arrows = (e) => {
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
-    const rows = [...(menu.current?.querySelectorAll('button:not([disabled])') || [])];
-    if (!rows.length) return;
-    e.preventDefault();
-    const at = rows.indexOf(document.activeElement);
-    const next = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : e.key === 'ArrowDown' ? (at + 1) % rows.length : (at - 1 + rows.length) % rows.length;
-    rows[next].focus();
+    const row = nextMenuRow([...(menu.current?.querySelectorAll('button:not([disabled])') || [])], document.activeElement, e.key);
+    if (row) { e.preventDefault(); row.focus(); }
   };
   const choose = (next, close = true) => { onChange(next); if (close) { setOpen(false); setView(null); } };
   const unavailable = (statuses || []).filter(t => t.exhausted || t.meteredDisabled);
@@ -333,6 +328,28 @@ export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy,
     </div>
     </MarkdownImages.Provider>
   );
+}
+
+// A message you sent, as in Claude and Gemini: a long one (pasted logs, a long brief) shows its first lines, faded, with
+// Show more under it, so it does not push the conversation off the screen. Whether it is long is measured, not guessed
+// from its length, so a short message never gets the button, at any width. Copy and Edit still use the whole text.
+export function UserText({ text }) {
+  const body = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  useLayoutEffect(() => {
+    const el = body.current;
+    if (!el || open) return undefined;
+    const check = () => setLong(el.scrollHeight > el.clientHeight + 2);
+    check();
+    const watch = typeof ResizeObserver === 'function' ? new ResizeObserver(check) : null;
+    watch?.observe(el);
+    return () => watch?.disconnect();
+  }, [text, open]);
+  return <>
+    <div ref={body} className={`message-body${open ? '' : ' is-clamped'}${long && !open ? ' is-long' : ''}`}>{text}</div>
+    {(long || open) && <button type="button" className="message-more" aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? 'Show less' : 'Show more'}</button>}
+  </>;
 }
 
 // Under a reply, like Claude and ChatGPT: copy the answer, try it again, and who answered with which model.
