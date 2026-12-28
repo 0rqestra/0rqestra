@@ -42,6 +42,18 @@ describe("bringing a shared project's files into the folder its team works in", 
     expect(has(".env")).toBe(false);
   });
 
+  it.skipIf(process.platform === "win32")("changes only the named file, whatever lies next to it in the folder", () => {
+    const other = path.join(root, "other.txt");
+    fs.writeFileSync(other, "untouched");
+    fs.mkdirSync(run, { recursive: true });
+    fs.symlinkSync(other, path.join(run, "a.txt.orqestra-tmp"));
+    put(shared, "a.txt", "new");
+    refresh();
+    expect(fs.readFileSync(other, "utf8")).toBe("untouched");
+    expect(read("a.txt")).toBe("new");
+    expect(fs.lstatSync(path.join(run, "a.txt")).isFile()).toBe(true);
+  });
+
   it("later changes and deletions by others follow", () => {
     put(shared, "a.js", "one");
     put(shared, "b.js", "old");
