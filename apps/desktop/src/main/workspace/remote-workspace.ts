@@ -116,6 +116,7 @@ export class RemoteWorkspaceClient implements SyncBackend {
       const t = await this.ticket(refreshed);
       const base = checkEndpoint(t.endpoint);
       let r;
+      let data: Buffer;
       try {
         r = await this.fetch(`${base}/v1/workspaces/${this.projectId}${sub}`, {
           method,
@@ -123,6 +124,8 @@ export class RemoteWorkspaceClient implements SyncBackend {
           ...(body !== undefined ? { body: typeof body === "string" ? body : new Uint8Array(body) } : {}),
           signal: AbortSignal.timeout(120_000),
         });
+        // The connection can also break in the middle of the answer.
+        data = Buffer.from(await r.arrayBuffer());
       } catch {
         if (idempotent && i < this.attempts - 1) {
           await this.sleep(Math.min(8_000, 500 * 2 ** i));
@@ -130,7 +133,6 @@ export class RemoteWorkspaceClient implements SyncBackend {
         }
         throw new RemoteWorkspaceError("unavailable", "The workspace server could not be reached. Check your connection and try again.");
       }
-      const data = Buffer.from(await r.arrayBuffer());
       let json: Record<string, unknown> = {};
       try {
         json = JSON.parse(data.toString("utf8")) as Record<string, unknown>;
