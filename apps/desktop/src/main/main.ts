@@ -39,7 +39,6 @@ import { Workspaces, useWorkspaces } from "./workspace";
 import { registerWorkspaceIpc } from "./workspace/workspace-ipc";
 import { repoOf } from "./folders/local-folders";
 import fs from "node:fs";
-import { claimSingleInstance } from "./single-instance";
 
 // The zoom (Ctrl + / Ctrl -) is remembered on this computer between starts.
 const zoomFile = () => path.join(app.getPath("userData"), "zoom.json");
@@ -65,6 +64,7 @@ const ensureDir = (dir: string): string => {
 };
 import { registerSandboxIpc, setLivePreviewDir } from "./sandbox/sandbox-ipc";
 import { registerAccessIpc } from "./access/access-ipc";
+import { claimSingleInstance } from "./single-instance";
 import { registerFolderIpc } from "./folders/folders-ipc";
 import { accessService } from "./access/registry";
 import { readFlavor } from "./flavor";
