@@ -15,6 +15,7 @@ export function noticeText(kind: NoticeKind, appName: string): string {
 
 export function registerNotificationIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, appName = "Orqestra"): ReplyNotifications {
   const notices = new Set<Notification>();
+  let flashing = false;
   const service = new ReplyNotifications(path.join(app.getPath("userData"), "notifications.json"), {
     supported: () => Notification.isSupported(),
     focused: () => {
@@ -36,6 +37,16 @@ export function registerNotificationIpc(isTrusted: (event: IpcMainInvokeEvent) =
         window.focus();
       });
       try { notice.show(); } catch { release(); }
+      // A team that is done or waits for an answer, and an agent asking for permission, also mark the app in the
+      // taskbar (Windows) or bounce its Dock icon (macOS) until the person comes back. A reply only notifies.
+      const window = getWindow();
+      if (kind === "reply" || flashing || !window || window.isDestroyed()) return;
+      flashing = true;
+      window.flashFrame(true);
+      window.once("focus", () => {
+        flashing = false;
+        if (!window.isDestroyed()) window.flashFrame(false);
+      });
     },
   });
   const guard = (event: IpcMainInvokeEvent) => { if (!isTrusted(event)) throw new Error("Rejected IPC from an untrusted sender."); };

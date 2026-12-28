@@ -24,7 +24,12 @@ import { noticeText, registerNotificationIpc } from "./notifications-ipc";
 afterEach(() => { fs.rmSync(fake.directory, { recursive: true, force: true }); fake.handlers.clear(); fake.notices.length = 0; });
 function setup() {
   fake.directory = fs.mkdtempSync(path.join(os.tmpdir(), "orq-notification-ipc-"));
-  const window = { isDestroyed: () => false, isFocused: () => false, isMinimized: () => true, restore: vi.fn(), show: vi.fn(), focus: vi.fn() };
+  const focusHandlers: (() => void)[] = [];
+  const window = {
+    isDestroyed: () => false, isFocused: () => false, isMinimized: () => true, restore: vi.fn(), show: vi.fn(), focus: vi.fn(), flashFrame: vi.fn(),
+    once: vi.fn((event: string, handler: () => void) => { if (event === "focus") focusHandlers.push(handler); }),
+    gainFocus: () => { for (const handler of focusHandlers.splice(0)) handler(); },
+  };
   const service = registerNotificationIpc(event => Boolean((event as unknown as { trusted: boolean }).trusted), () => window as never);
   return { service, window };
 }
@@ -64,6 +69,18 @@ describe("notisernas Electron-koppling", () => {
     expect(main).toMatch(/void teams\.onRunEvent\(info, event\);\n[^\n]*\n {2}replyNotifications\.teamEvent\(event\);/);
     expect(main).toMatch(/replyNotifications\.notice\("permission"\);\n {4}const r = await dialog\.showMessageBox/);
     expect(web).toMatch(/void teams\.onRunEvent\(info, event\);\n[^\n]*\n {2}replyNotifications\.teamEvent\(event\);/);
+  });
+  it("markerar appen i aktivitetsfältet när ett team är klart eller väntar, tills personen kommer tillbaka", () => {
+    const { service, window } = setup();
+    service.watch()({ type: "completed", text: "Klart", usage: null, limits: [] });
+    expect(window.flashFrame).not.toHaveBeenCalled();
+    service.teamEvent({ type: "run-finished", status: "done" });
+    service.notice("permission");
+    expect(window.flashFrame.mock.calls).toEqual([[true]]);
+    window.gainFocus();
+    expect(window.flashFrame.mock.calls).toEqual([[true], [false]]);
+    service.teamEvent({ type: "question", fresh: true });
+    expect(window.flashFrame.mock.calls).toEqual([[true], [false], [true]]);
   });
   it("visar ingen notis om appfönstret har fokus", () => {
     const { service, window } = setup(); window.isFocused = () => true; window.isMinimized = () => false;
