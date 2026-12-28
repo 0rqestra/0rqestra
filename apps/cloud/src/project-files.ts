@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { TOOL_CONFIG } from "../../desktop/src/main/tool-engine/guard";
+import { GuardError, readInside, TOOL_CONFIG } from "../../desktop/src/main/tool-engine/guard";
 
 // Where a person's project files live, and the checkpoints of a run in progress. The prototype keeps both in folders
 // on the worker (LocalProjectFiles); in production the project is the person's managed workspace in Supabase Storage
@@ -84,6 +84,17 @@ export function plainFiles(root: string, skip: Set<string>): Map<string, { size:
   return out;
 }
 
+// A file of the run as it is now; null when it is gone, or is no longer a file in the run's own folder. The run's
+// container may still be working while a checkpoint is made, so this is checked on the open file, not on its name.
+export function runFile(from: string, rel: string): Buffer | null {
+  try {
+    return readInside(from, path.join(from, rel)).data;
+  } catch (e) {
+    if (e instanceof GuardError || ["ENOENT", "ENOTDIR", "ELOOP", "ENXIO"].includes((e as NodeJS.ErrnoException).code ?? "")) return null;
+    throw e;
+  }
+}
+
 function copyFile(from: string, to: string): void {
   fs.mkdirSync(path.dirname(to), { recursive: true });
   // Never through a link that appeared at the destination.
@@ -149,10 +160,12 @@ export class LocalProjectFiles implements ProjectFiles {
         f.hash = old.hash;
         continue;
       }
-      // Copied first, then hashed: the hash is of what was kept, even if a command changes the file meanwhile.
+      // Read once, then hashed: the hash is of what was kept, even if a command changes the file meanwhile.
+      const body = runFile(from, rel);
+      if (!body) { now.delete(rel); bytes -= f.size; continue; }
       const tmp = path.join(blobs, `.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`);
-      fs.copyFileSync(path.join(from, rel), tmp);
-      const hash = hashOf(tmp)!;
+      fs.writeFileSync(tmp, body, { flag: "wx" });
+      const hash = createHash("sha256").update(body).digest("hex");
       if (fs.existsSync(path.join(blobs, hash))) fs.rmSync(tmp);
       else fs.renameSync(tmp, path.join(blobs, hash));
       f.hash = hash;
