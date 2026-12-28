@@ -4,6 +4,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { parseBlocks, parseInline, safeLink, shareBlocks, withoutOpenMath } from './markdown.mjs';
 import { highlight } from './highlight.mjs';
+import { copyText } from './clipboard.mjs';
 import { GalleryImage } from './ImageGallery.jsx';
 import { mathFallback, renderMath } from './math.mjs';
 import { isVisualLang, minusSign } from './visuals.mjs';
@@ -91,9 +92,7 @@ function CodeBlock({ lang, text, closed }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
     const done = () => { setCopied(true); setTimeout(() => setCopied(false), 1500); };
-    const api = window.orqestra?.chat?.copy;
-    if (api) api(text).then(done).catch(() => {});
-    else navigator.clipboard?.writeText(text).then(done).catch(() => {});
+    void copyText(text).then((ok) => { if (ok) done(); });
   };
   return <div className="md-code">
     <div className="md-code-head"><span>{lang || 'code'}</span>{closed !== false && <button type="button" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>}</div>

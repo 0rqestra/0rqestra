@@ -19,7 +19,7 @@ describe("notiser om färdiga svar", () => {
     const { host, service } = setup(); const watch = service.watch();
     watch({ type: "delta", text: "Privat" }); expect(host.show).not.toHaveBeenCalled();
     watch(completed); watch(completed);
-    expect(host.show.mock.calls).toEqual([[]]);
+    expect(host.show.mock.calls).toEqual([["reply"]]);
     service.watch()(completed); expect(host.show).toHaveBeenCalledTimes(2);
   });
   it("notifierar inte när användaren läser i appen och inte senare för samma svar", () => {
@@ -49,10 +49,28 @@ describe("notiser om färdiga svar", () => {
     expect(() => service.save(false)).toThrow();
     expect(service.settings().replies).toBe(true);
   });
+  it("säger när ett team är klart, inte kunde bli klart eller har en ny fråga, men inte när det stoppades", () => {
+    const { host, service } = setup();
+    service.teamEvent({ type: "run-finished", status: "done" });
+    service.teamEvent({ type: "run-finished", status: "failed" });
+    service.teamEvent({ type: "run-finished", status: "stopped" });
+    service.teamEvent({ type: "question", fresh: true });
+    service.teamEvent({ type: "question", fresh: false });
+    for (const type of ["run-started", "task", "output", "review", "decision", "usage"]) service.teamEvent({ type });
+    expect(host.show.mock.calls).toEqual([["team-done"], ["team-failed"], ["team-question"]]);
+  });
+  it("säger att en agent väntar på lov, med samma villkor som för svaren", () => {
+    const { host, service } = setup();
+    service.notice("permission");
+    host.focused.mockReturnValue(true); service.notice("permission"); service.teamEvent({ type: "run-finished", status: "done" });
+    host.focused.mockReturnValue(false); service.save(false); service.notice("permission"); service.teamEvent({ type: "question", fresh: true });
+    expect(host.show.mock.calls).toEqual([["permission"]]);
+  });
   it("hanterar system utan notiser och ett misslyckat notisanrop", () => {
     const { host, service } = setup(); host.supported.mockReturnValue(false);
     service.watch()(completed); expect(host.show).not.toHaveBeenCalled();
     host.supported.mockReturnValue(true); host.show.mockImplementation(() => { throw new Error("OS failure"); });
     expect(() => service.watch()(completed)).not.toThrow();
+    expect(() => service.teamEvent({ type: "run-finished", status: "done" })).not.toThrow();
   });
 });

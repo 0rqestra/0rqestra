@@ -156,12 +156,12 @@ function NotificationSettings({ web = false }) {
   const browserNote = web && settings?.supported ? browserNotificationNote(browser ? permission : null) : null;
   return <>
     <h3>Notifications</h3>
-    <label className="settings-row"><span><strong>Reply ready</strong><small>{web ? 'Notify me when Orqestra finishes a reply while I am in another tab or app.' : 'Notify me when Orqestra finishes a reply while I am using another app.'}</small></span><input type="checkbox" role="switch" aria-label="Notify when a reply is ready" checked={on} disabled={!settings?.supported || saving || (web && !browser)} onChange={e => void change(e.target.checked)}/></label>
+    <label className="settings-row"><span><strong>When Orqestra is done or needs you</strong><small>{web ? 'Notify me when a reply or a team is done, or the team has a question, while I am in another tab or app.' : 'Notify me when a reply or a team is done, or Orqestra needs an answer, while I am using another app.'}</small></span><input type="checkbox" role="switch" aria-label="Notify when Orqestra is done or needs you" checked={on} disabled={!settings?.supported || saving || (web && !browser)} onChange={e => void change(e.target.checked)}/></label>
     {browserNote && <p className="settings-note" role="status">{browserNote}</p>}
     {!api && <p className="settings-note">Desktop notifications are available in the installed app.</p>}
     {api && !settings && !error && <p className="settings-note" role="status">Loading…</p>}
     {settings && !settings.supported && <p className="settings-note">Desktop notifications are not supported on this system.</p>}
-    <p className="settings-note">Your message stays private: notifications only say that a reply is ready. Click a notification to return to Orqestra. Your computer’s notification and Do Not Disturb settings also apply.</p>
+    <p className="settings-note">Your messages stay private: notifications only say that something is done or waits for you. Click a notification to return to Orqestra. Your computer’s notification and Do Not Disturb settings also apply.</p>
     {error && <p className="settings-note" role="alert">{error}</p>}
   </>;
 }

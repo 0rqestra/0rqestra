@@ -1,5 +1,5 @@
 // Keyboard shortcuts like Claude's: Ctrl+K searches, Ctrl+Shift+O starts a new chat, Ctrl+B shows or hides the
-// sidebar (Cmd on a Mac). They work everywhere, also while typing, since none of them types a character.
+// sidebar and Ctrl+, opens Settings, as in most desktop apps (Cmd on a Mac). They work everywhere, also while typing, since none of them types a character.
 // Read once, when it is first needed: the app shows these labels on every render (also for every word of a reply).
 let mac = null;
 const isMac = () => (mac ??= typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || ''));
@@ -11,6 +11,7 @@ export function appShortcut(e) {
   if (key === 'k' && !e.shiftKey) return 'search';
   if (key === 'o' && e.shiftKey) return 'newChat';
   if (key === 'b' && !e.shiftKey) return 'sidebar';
+  if (key === ',' && !e.shiftKey) return 'settings';
   return null;
 }
 
@@ -52,7 +53,7 @@ export function sendsOnEnter(e, touch = touchOnly()) {
 }
 
 // queue: while Orqestra replies, Ctrl+Enter (as in Claude) or Enter puts the message in the queue (chats.mjs).
-const KEYS = { search: ['K'], newChat: ['Shift', 'O'], sidebar: ['B'], dictate: ['Shift', 'M'], attach: ['U'], queue: ['Enter'] };
+const KEYS = { search: ['K'], newChat: ['Shift', 'O'], sidebar: ['B'], settings: [','], dictate: ['Shift', 'M'], attach: ['U'], queue: ['Enter'] };
 export function shortcutKeys(name, mac = isMac()) {
   return [mac ? '⌘' : 'Ctrl', ...(KEYS[name] || [])];
 }
@@ -61,4 +62,4 @@ export function shortcutLabel(name, mac = isMac()) {
 }
 
 // The shortcuts Help lists, in the order people need them.
-export const HELP_SHORTCUTS = [['search', 'Search chats, projects and actions'], ['newChat', 'New chat'], ['attach', 'Add files or photos'], ['queue', 'Queue a message while Orqestra replies'], ['sidebar', 'Show or hide the sidebar']];
+export const HELP_SHORTCUTS = [['search', 'Search chats, projects and actions'], ['newChat', 'New chat'], ['attach', 'Add files or photos'], ['queue', 'Queue a message while Orqestra replies'], ['sidebar', 'Show or hide the sidebar'], ['settings', 'Open settings']];

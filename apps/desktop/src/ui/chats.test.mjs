@@ -180,7 +180,7 @@ describe('new messages easing in', () => {
   });
 });
 
-import { windowTitle } from './chats.mjs';
+import { windowTitle, openChatName } from './chats.mjs';
 import { readFileSync } from 'node:fs';
 
 describe('the window title', () => {
@@ -192,10 +192,27 @@ describe('the window title', () => {
     expect(windowTitle('Orqestra', 140)).toBe('(99+) Orqestra');
   });
 
+  it('names the open chat before the app, and only the app while the chat is new', () => {
+    expect(windowTitle('Orqestra', 0, 'A website for a padel club')).toBe('A website for a padel club – Orqestra');
+    expect(windowTitle('Orqestra', 3, 'Pong')).toBe('(3) Pong – Orqestra');
+    expect(windowTitle('Orqestra Dev', 0, 'New chat')).toBe('Orqestra Dev');
+    expect(windowTitle('Orqestra', 0, '  ')).toBe('Orqestra');
+  });
+
+  it('takes the name of the conversation open in Chats, or of the project', () => {
+    const general = { id: 'general', kind: 'general', name: 'Chats', chatId: 'c2', chats: [{ id: 'c1', title: 'Old question' }, { id: 'c2', title: 'New chat' }], messages: [{ id: 'm1', kind: 'user', text: 'How do I center a div?' }] };
+    expect(openChatName(general)).toBe('How do I center a div?');
+    expect(openChatName({ ...general, messages: [] })).toBe('');
+    expect(openChatName({ ...general, chats: [{ id: 'c1', title: 'Old question' }, { id: 'c2', title: 'Centering', named: true }] })).toBe('Centering');
+    expect(openChatName({ id: 'p1', name: 'Pong for two', messages: [] })).toBe('Pong for two');
+    expect(openChatName(undefined)).toBe('');
+  });
+
   it('follows the unread answers in the app', () => {
     const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
     expect(app).toContain('const unreadChats=Object.keys(unread).length;');
-    expect(app).toContain('useEffect(()=>{document.title=windowTitle(flavor.name,unreadChats);},[flavor.name,unreadChats]);');
+    expect(app).toContain('const titleChat=openChatName(project);');
+    expect(app).toContain('useEffect(()=>{document.title=windowTitle(flavor.name,unreadChats,titleChat);},[flavor.name,unreadChats,titleChat]);');
     expect(app).not.toContain('document.title=flavor.name;');
   });
 });

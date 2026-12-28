@@ -2,9 +2,10 @@ import { ProjectDecisions } from "./team/communication";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, type IpcMainEvent, type WebContents, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, screen, session, shell, type IpcMainEvent, type WebContents, type IpcMainInvokeEvent } from "electron";
 import { isDevToolsShortcut, isSameFileUrl, isTrustedSender, mainWindowOptions, microphonePermission, nextZoom, previewPermission, ZOOM_MAX, ZOOM_MIN, zoomShortcut, type MediaPermissionDetails, type SenderInfo } from "./security";
 import { runSmoke } from "./smoke";
+import { contextMenuTemplate } from "./context-menu";
 import { registerNotificationIpc } from "./notifications-ipc";
 import { registerMicrophoneIpc } from "./speech/microphone";
 import { registerSpeechIpc } from "./speech/speech-ipc";
@@ -39,6 +40,7 @@ import { Workspaces, useWorkspaces } from "./workspace";
 import { registerWorkspaceIpc } from "./workspace/workspace-ipc";
 import { repoOf } from "./folders/local-folders";
 import fs from "node:fs";
+import { parseWindowPlace, placeOnScreens, rememberPlace, type WindowPlace } from "./window-place";
 
 // The zoom (Ctrl + / Ctrl -) is remembered on this computer between starts.
 const zoomFile = () => path.join(app.getPath("userData"), "zoom.json");
@@ -47,6 +49,23 @@ function saveZoom(level: number): void {
     fs.writeFileSync(zoomFile(), JSON.stringify({ level }));
   } catch {
     /* kept for this session */
+  }
+}
+// The window's size and place, and whether it was maximized, likewise (window-place.ts).
+const placeFile = () => path.join(app.getPath("userData"), "window.json");
+function savePlace(place: WindowPlace): void {
+  try {
+    fs.writeFileSync(placeFile(), JSON.stringify(place));
+  } catch {
+    /* opens at the default place next time */
+  }
+}
+function savedPlace(): WindowPlace | null {
+  try {
+    const place = parseWindowPlace(JSON.parse(fs.readFileSync(placeFile(), "utf8")));
+    return placeOnScreens(place, screen.getAllDisplays().map((display) => display.workArea));
+  } catch {
+    return null;
   }
 }
 function savedZoom(): number {
@@ -64,6 +83,7 @@ const ensureDir = (dir: string): string => {
 };
 import { registerSandboxIpc, setLivePreviewDir } from "./sandbox/sandbox-ipc";
 import { registerAccessIpc } from "./access/access-ipc";
+import { claimSingleInstance } from "./single-instance";
 import { registerFolderIpc } from "./folders/folders-ipc";
 import { accessService } from "./access/registry";
 import { readFlavor } from "./flavor";
@@ -72,6 +92,8 @@ import { guardQuit } from "./quit-guard";
 import { customerAdapters } from "./providers/customer";
 import { adapterOf, isConnectionId, isToolId } from "./providers/types";
 import { askOnce } from "./teams/area-proposal";
+import { watchWindowPage } from "./window-recovery";
+import { noteMainError, recentProblems } from "./problem-log";
 import { handlePreviewScheme, isPreviewUrl, registerPreviewScheme, watchPreviewProblems } from "./preview/preview-protocol";
 import {
   createSmokeOutcome,
@@ -99,6 +121,8 @@ const caseInsensitivePaths = process.platform === "win32";
 const isRendererUrl = (url: string | undefined) => isSameFileUrl(url, rendererUrl, caseInsensitivePaths);
 
 let mainWindow: BrowserWindow | null = null;
+// A second start shows this window instead of opening a second app on the same saved data (single-instance.ts).
+const firstInstance = claimSingleInstance(app, { alone: smoke !== null, window: () => mainWindow });
 // The windows of hosted projects, where they are seen inside the app (set below).
 let hostedWindows: HostedWindows | null = null;
 
@@ -169,6 +193,16 @@ ipcMain.handle("app:get-info", (event) => {
     flavor: FLAVOR.flavor,
     flavorName: FLAVOR.name,
   };
+});
+
+// Crashes, hangs and the main process's own uncaught errors, for the report the person copies (problem-log.ts). The
+// monitor only listens: Electron still handles the error as before.
+process.on("uncaughtExceptionMonitor", (error) => noteMainError(error));
+ipcMain.handle("app:problems", (event) => {
+  if (!isFromMainWindow(event)) {
+    throw new Error("Rejected IPC from an untrusted sender.");
+  }
+  return recentProblems();
 });
 
 if (process.platform === "win32") app.setAppUserModelId(FLAVOR.appUserModelId);
@@ -255,6 +289,8 @@ setApprover((request: ApprovalRequest) => {
   const ask = approvals.then(async () => {
     const window = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
     if (!window) return false;
+    // The agent waits: say so while the person is in another app.
+    replyNotifications.notice("permission");
     const r = await dialog.showMessageBox(window, {
       type: "question", buttons: ["Allow", "Don't allow"], defaultId: 1, cancelId: 1, noLink: true, title: "Orqestra",
       message: request.title, detail: `${request.detail.slice(0, 1500)}\n\nThe agent waits for your answer. Allow it only if you expected it.`,
@@ -299,11 +335,20 @@ registerDocsIpc(isFromMainWindow, () => mainWindow, (id) => {
   const r = workspaces.resolver.resolve(id, "direct");
   return r.source === "app" ? null : r.dir;
 });
-registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter, projectDecisions, teams.orchestration, sharedProductsFor(sharedArtifacts, (id) => teams.service.linkFor(id), (id) => teams.service.workspaceFor(id)), orqestraAI ? (projectId) => teamWebSearch((query, context, opts) => orqestraAI.webSearch(query, context, opts), () => webSearchAllowed(projectId)) : undefined, (id) => teams.service.ownFolder(id), (id, paths) => teams.service.reservedByOthers(id, paths));
+registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => {
+  void teams.onRunEvent(info, event);
+  // A team that is done, could not finish or asks something says so while the person is in another app.
+  replyNotifications.teamEvent(event);
+}, (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter, projectDecisions, teams.orchestration, sharedProductsFor(sharedArtifacts, (id) => teams.service.linkFor(id), (id) => teams.service.workspaceFor(id)), orqestraAI ? (projectId) => teamWebSearch((query, context, opts) => orqestraAI.webSearch(query, context, opts), () => webSearchAllowed(projectId)) : undefined, (id) => teams.service.ownFolder(id), (id, paths) => teams.service.reservedByOthers(id, paths));
 
 if (!smoke) {
   app.on("window-all-closed", () => app.quit());
 }
+// A page that goes away while the app quits is not brought back (window-recovery.ts).
+let quitting = false;
+app.on("before-quit", () => {
+  quitting = true;
+});
 
 function createMainWindow(): void {
   // Refused, except pointer lock for a preview page, fullscreen for the preview panel and the microphone (audio
@@ -325,8 +370,11 @@ function createMainWindow(): void {
     app.setAboutPanelOptions({ applicationName: FLAVOR.name, applicationVersion: app.getVersion() });
     Menu.setApplicationMenu(Menu.buildFromTemplate(macAppMenuTemplate(FLAVOR.name)));
   }
-  const window = new BrowserWindow(mainWindowOptions(preloadFile, smoke !== null, iconFile, FLAVOR.name));
+  // Smoke mode always opens a fresh window at the default place.
+  const place = smoke ? null : savedPlace();
+  const window = new BrowserWindow({ ...mainWindowOptions(preloadFile, smoke !== null, iconFile, FLAVOR.name), ...place?.bounds });
   mainWindow = window;
+  if (!smoke) rememberPlace(window, savePlace);
   // The hosted projects' windows go with the app.
   window.on("closed", () => hostedWindows?.closeAll());
   watchPreviewProblems(window);
@@ -354,6 +402,16 @@ function createMainWindow(): void {
     window.webContents.setZoomLevel(level);
     saveZoom(level);
   });
+  // Right-click: cut, copy and paste, spelling suggestions, and copying a link or an image (context-menu.ts).
+  window.webContents.on("context-menu", (_event, params) => {
+    const template = contextMenuTemplate(params, {
+      replaceMisspelling: (word) => window.webContents.replaceMisspelling(word),
+      addToDictionary: (word) => window.webContents.session.addWordToSpellCheckerDictionary(word),
+      copyText: (text) => clipboard.writeText(text),
+      copyImageAt: (x, y) => window.webContents.copyImageAt(x, y),
+    });
+    if (template.length > 0) Menu.buildFromTemplate(template).popup({ window });
+  });
   if (process.platform !== "darwin") {
     window.removeMenu();
     // The menu took the developer-tools shortcut with it, and it is still needed to see a problem.
@@ -370,16 +428,53 @@ function createMainWindow(): void {
     return;
   }
 
+  // A crashed page comes back, and the work it showed stops when it goes away (window-recovery.ts).
+  watchWindowPage(window, {
+    askToReload: async () => {
+      const { response } = await dialog.showMessageBox(window, {
+        type: "warning",
+        message: "Orqestra's window keeps stopping",
+        detail: "It stopped three times in a minute. Your projects and chats are kept as they were last saved.",
+        buttons: ["Reload", "Quit"],
+        defaultId: 0,
+        cancelId: 1,
+        noLink: true,
+      });
+      return response === 0;
+    },
+    askWhenHung: async (signal, closing) => {
+      const { response } = await dialog.showMessageBox(window, {
+        type: "warning",
+        message: "Orqestra's window is not responding",
+        detail: closing
+          ? "It cannot close while it is busy. You can wait, or close it now: your projects and chats are kept as they were last saved."
+          : "It may be busy with something large. You can wait, or reload the window: your projects and chats are kept as they were last saved, and work that was going stops.",
+        buttons: ["Wait", closing ? "Close window" : "Reload window"],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+        signal,
+      });
+      return response === 1;
+    },
+    quit: () => app.quit(),
+    quitting: () => quitting,
+  });
   window.webContents.on("did-finish-load", () => {
     const level = savedZoom();
     if (level) window.webContents.setZoomLevel(level);
   });
-  window.once("ready-to-show", () => window.show());
+  window.once("ready-to-show", () => {
+    if (place?.maximized) window.maximize();
+    window.show();
+  });
   window.loadFile(rendererFile).catch(onStartupFailure);
   startUpdater(() => mainWindow, FLAVOR.name);
 }
 
 app
   .whenReady()
-  .then(createMainWindow)
+  .then(() => {
+    if (firstInstance) createMainWindow();
+  })
   .catch(onStartupFailure);

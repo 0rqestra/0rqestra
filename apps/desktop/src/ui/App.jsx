@@ -43,7 +43,7 @@ import {AgentPanel} from './AgentPanel.jsx';
 import {MemoryDialog} from './Memory.jsx';
 import {restOfPlan,runFiles} from './calm-run.mjs';
 import {START_IDEAS,isNewUser} from './onboarding.mjs';
-import {addChats,chatList,chatTitle,ensureGeneral,GENERAL_ID,isGeneral,needsProject,promoteChat,windowTitle,removeChat,switchChat,renameChat,withAutoChatName,CHAT_WINDOW,earlierStart,firstShownMessage,messagesEnter,enqueue,withoutQueued,queueStep,restoredText,restoreNote,queueKey,QUEUE_MAX,rewritable,chatWork,stopLabel,rewriteFrom,nameAfterRewrite} from './chats.mjs';
+import {addChats,chatList,chatTitle,ensureGeneral,GENERAL_ID,isGeneral,needsProject,promoteChat,windowTitle,openChatName,removeChat,switchChat,renameChat,withAutoChatName,CHAT_WINDOW,earlierStart,firstShownMessage,messagesEnter,enqueue,withoutQueued,queueStep,restoredText,restoreNote,queueKey,QUEUE_MAX,rewritable,chatWork,stopLabel,rewriteFrom,nameAfterRewrite} from './chats.mjs';
 import {chatToMarkdown,downloadText,exportFileName,exportMessages,parseImport,toAppChats} from './chat-io.mjs';
 import {AttachMenu,PendingAttachments,SentAttachments,attachFiles,handlePaste,MAX_ATTACHMENTS} from './Attachments.jsx';
 import {VoiceInput} from './VoiceInput.jsx';
@@ -578,7 +578,8 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   // A reply that finishes while you look elsewhere leaves a blue dot on its chat in the sidebar.
   const [unread,setUnread]=useState({});const viewing=useRef({page:'project',projectId:null});
   const unreadChats=Object.keys(unread).length;
-  useEffect(()=>{document.title=windowTitle(flavor.name,unreadChats);},[flavor.name,unreadChats]);
+  const titleChat=openChatName(project);
+  useEffect(()=>{document.title=windowTitle(flavor.name,unreadChats,titleChat);},[flavor.name,unreadChats,titleChat]);
   function endReply(requestId,projectId){replies.current.delete(requestId);setReplying(x=>{const n={...x};delete n[projectId];return n;});const p=projectsRef.current.find(x=>x.id===projectId);const v=viewing.current;if(p&&!(v.page==='project'&&v.projectId===projectId))setUnread(u=>({...u,[`${projectId}:${p.chatId}`]:true}));}
   function updateReply(projectId,messageId,event){setProjects(ps=>ps.map(p=>{if(p.id!==projectId)return p;const messages=p.messages.map(m=>m.id===messageId?applyChatEvent(m,event):m);const done=event.type==='completed'?messages.find(m=>m.id===messageId):null;const next=done?.route?.lead?withLead({...p,messages},{type:'route',route:done.route},Date.now()):{...p,messages};return done?withAutoChatName(next):next;}));}
   // The words of a reply are shown together once a frame (stream-batch.mjs), so a long chat is not drawn again for each piece.
@@ -895,7 +896,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   function switchProject(pid){setBridgeOpen(false);setChecklistOpen(false);setPage('project');setActiveId(pid);setSelected(null);setSelectedEdge(null);setConnecting(null);setHistory([]);}
   function undo(){if(runningTeam){setToast('Stop the team run before editing this tree.');return;}if(!history.length)return;patchProject({graph:history.at(-1)});setHistory(h=>h.slice(0,-1));setSelected(null);setSelectedEdge(null);setToast('Last tree change undone.');}
   function removeNode(nid){const n=graph.nodes.find(n=>n.id===nid);if(!n||n.role==='Manager')return;updateGraph({nodes:graph.nodes.filter(n=>n.id!==nid),edges:graph.edges.filter(e=>e.from!==nid&&e.to!==nid)});setSelected(null);setToast(`${n.name} removed. Its other agents are kept.`);}
-  useEffect(()=>{const listener=e=>{if(searchOpen)return;if(e.key==='Escape'){setDialog(null);setConnecting(null);setSelectedEdge(null);} if((e.ctrlKey||e.metaKey)&&e.key==='z'&&!['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)){e.preventDefault();undo();}const shortcut=appShortcut(e);if(shortcut){e.preventDefault();if(shortcut==='search'){setSearchOpen(true);}else if(shortcut==='newChat')newGeneralChat();else if(shortcut==='sidebar')moveNav(o=>!o);}else if(typesIntoMessage(e,document.activeElement,Boolean(dialog)||modalShown()))composerRef.current?.focus();};window.addEventListener('keydown',listener);return()=>window.removeEventListener('keydown',listener);});
+  useEffect(()=>{const listener=e=>{if(searchOpen)return;if(e.key==='Escape'){setDialog(null);setConnecting(null);setSelectedEdge(null);} if((e.ctrlKey||e.metaKey)&&e.key==='z'&&!['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)){e.preventDefault();undo();}const shortcut=appShortcut(e);if(shortcut){e.preventDefault();if(shortcut==='search'){setSearchOpen(true);}else if(shortcut==='newChat')newGeneralChat();else if(shortcut==='sidebar')moveNav(o=>!o);else if(shortcut==='settings')setShellDialog({kind:'settings',tab:'general'});}else if(typesIntoMessage(e,document.activeElement,Boolean(dialog)||modalShown()))composerRef.current?.focus();};window.addEventListener('keydown',listener);return()=>window.removeEventListener('keydown',listener);});
   function selectNode(nid) {if(connecting){const error=canConnect(graph,connecting,nid);if(error){setToast(error);return;}updateGraph({...graph,edges:[...graph.edges,{id:id(),from:connecting,to:nid}]});setConnecting(null);setToast('Agents connected.');}setSelected(nid);setSelectedEdge(null);}
   async function saveAgent(data) {
     // The Manager's setup: this project's Manager becomes a saved Manager (still one Manager per project).
@@ -1270,7 +1271,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
       {id:'new-project',label:'New project',icon:'folder',words:'create start'},
       {id:'friends',label:'Friends',icon:'user',words:'people add friend'},
       {id:'agents',label:'Agents',icon:'robot',words:'saved'},
-      {id:'settings',label:'Settings',icon:'settings',words:'preferences options account'},
+      {id:'settings',label:'Settings',icon:'settings',words:'preferences options account',keys:shortcutLabel('settings')},
       {id:'theme',label:dark?'Switch to light theme':'Switch to dark theme',icon:'sun',words:'appearance mode theme',to:dark?'light':'dark'},
       {id:'sidebar',label:navOpen?'Hide sidebar':'Show sidebar',icon:'panel',keys:shortcutLabel('sidebar')},
       {id:'help',label:'Help and keyboard shortcuts',icon:'info',words:'keys'},
