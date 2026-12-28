@@ -2,7 +2,7 @@ import { ProjectDecisions } from "./team/communication";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell, type IpcMainEvent, type WebContents, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, screen, session, shell, type IpcMainEvent, type WebContents, type IpcMainInvokeEvent } from "electron";
 import { isDevToolsShortcut, isSameFileUrl, isTrustedSender, mainWindowOptions, microphonePermission, nextZoom, previewPermission, ZOOM_MAX, ZOOM_MIN, zoomShortcut, type MediaPermissionDetails, type SenderInfo } from "./security";
 import { runSmoke } from "./smoke";
 import { registerNotificationIpc } from "./notifications-ipc";
@@ -39,6 +39,7 @@ import { Workspaces, useWorkspaces } from "./workspace";
 import { registerWorkspaceIpc } from "./workspace/workspace-ipc";
 import { repoOf } from "./folders/local-folders";
 import fs from "node:fs";
+import { parseWindowPlace, placeOnScreens, rememberPlace, type WindowPlace } from "./window-place";
 
 // The zoom (Ctrl + / Ctrl -) is remembered on this computer between starts.
 const zoomFile = () => path.join(app.getPath("userData"), "zoom.json");
@@ -47,6 +48,23 @@ function saveZoom(level: number): void {
     fs.writeFileSync(zoomFile(), JSON.stringify({ level }));
   } catch {
     /* kept for this session */
+  }
+}
+// The window's size and place, and whether it was maximized, likewise (window-place.ts).
+const placeFile = () => path.join(app.getPath("userData"), "window.json");
+function savePlace(place: WindowPlace): void {
+  try {
+    fs.writeFileSync(placeFile(), JSON.stringify(place));
+  } catch {
+    /* opens at the default place next time */
+  }
+}
+function savedPlace(): WindowPlace | null {
+  try {
+    const place = parseWindowPlace(JSON.parse(fs.readFileSync(placeFile(), "utf8")));
+    return placeOnScreens(place, screen.getAllDisplays().map((display) => display.workArea));
+  } catch {
+    return null;
   }
 }
 function savedZoom(): number {
@@ -341,8 +359,11 @@ function createMainWindow(): void {
     app.setAboutPanelOptions({ applicationName: FLAVOR.name, applicationVersion: app.getVersion() });
     Menu.setApplicationMenu(Menu.buildFromTemplate(macAppMenuTemplate(FLAVOR.name)));
   }
-  const window = new BrowserWindow(mainWindowOptions(preloadFile, smoke !== null, iconFile, FLAVOR.name));
+  // Smoke mode always opens a fresh window at the default place.
+  const place = smoke ? null : savedPlace();
+  const window = new BrowserWindow({ ...mainWindowOptions(preloadFile, smoke !== null, iconFile, FLAVOR.name), ...place?.bounds });
   mainWindow = window;
+  if (!smoke) rememberPlace(window, savePlace);
   // The hosted projects' windows go with the app.
   window.on("closed", () => hostedWindows?.closeAll());
   watchPreviewProblems(window);
@@ -407,7 +428,10 @@ function createMainWindow(): void {
     const level = savedZoom();
     if (level) window.webContents.setZoomLevel(level);
   });
-  window.once("ready-to-show", () => window.show());
+  window.once("ready-to-show", () => {
+    if (place?.maximized) window.maximize();
+    window.show();
+  });
   window.loadFile(rendererFile).catch(onStartupFailure);
   startUpdater(() => mainWindow, FLAVOR.name);
 }
