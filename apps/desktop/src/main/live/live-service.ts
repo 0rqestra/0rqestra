@@ -11,6 +11,7 @@ import { IdeaEvaluator, LiveNotes, readHolders, type LiveCalls, type LiveMode, t
 import { LivePublisher, type PublishPreview } from "./live-publish";
 import { WorkspaceSync } from "../workspace/workspace-sync";
 import { pathsOverlap } from "../teams/reservations";
+import { missingOnServer } from "../teams/supabase-api";
 
 // The live view of one shared project on this computer: what the partner sees (the change feed, files, diffs,
 // notes) and what the builder runs (the bridge from the working folder, the idea queue, publishing). It is
@@ -79,6 +80,8 @@ export interface LiveView {
 }
 
 export const MIN_EVAL_MS = 15_000;
+// How soon the mode is asked for again after a read that got no answer.
+const MODE_RETRY_MS = 30_000;
 
 interface Runtime {
   ctx: LiveContext;
@@ -86,7 +89,11 @@ interface Runtime {
   notes: LiveNotes;
   evaluator: IdeaEvaluator;
   outbox: LiveOutbox | null;
+  // The folder the bridge reads (the project can be moved to another one while the app runs).
+  outboxFrom: string | null;
   mode: LiveMode;
+  // The server has said what the mode is.
+  modeKnown: boolean;
   modeAt: number;
   noteList: LiveNote[];
   lastEvalAt: number;
@@ -121,31 +128,46 @@ export class LiveService {
     const notes = new LiveNotes(ctx.calls, id);
     const r: Runtime = {
       ctx, notes, feed: new LiveFeed({ backend: ctx.backend, dir: path.join(ctx.dir, "live"), nameOf: ctx.nameOf, now: this.now, paused: () => this.deps.paused?.(id) ?? false }),
-      evaluator: new IdeaEvaluator(ctx.calls, notes, id, this.now), outbox: null, mode: "off", modeAt: Number.NEGATIVE_INFINITY, noteList: [], lastEvalAt: Number.NEGATIVE_INFINITY, timer: null, unavailable: false, bridge: null, wantNotes: false,
+      evaluator: new IdeaEvaluator(ctx.calls, notes, id, this.now), outbox: null, outboxFrom: null, mode: "off", modeKnown: false, modeAt: Number.NEGATIVE_INFINITY, noteList: [], lastEvalAt: Number.NEGATIVE_INFINITY, timer: null, unavailable: false, bridge: null, wantNotes: false,
     };
     this.rt.set(id, r);
     return r;
   }
 
-  // Reads the project's mode (at most every modeEveryMs unless forced) and starts or stops the bridge.
-  private async readMode(r: Runtime, force = false): Promise<void> {
-    if (!force && this.now() - r.modeAt < (this.deps.modeEveryMs ?? 5 * 60_000)) return;
+  // Reads the project's mode (at most every modeEveryMs unless forced) and starts or stops the bridge. False when
+  // the server could not be asked: what was known before then stays, so a lost connection never makes a partner's
+  // copy writable or stops the builder's bridge.
+  private async readMode(r: Runtime, force = false): Promise<boolean> {
+    const every = this.deps.modeEveryMs ?? 5 * 60_000;
+    if (!force && this.now() - r.modeAt < every) return true;
     r.modeAt = this.now();
     try {
       r.mode = await r.notes.mode();
       r.unavailable = false;
-    } catch {
+    } catch (error) {
+      if (!missingOnServer(error) && !missingOnServer((error as { cause?: unknown } | null)?.cause)) {
+        r.modeAt = this.now() - every + Math.min(MODE_RETRY_MS, every);
+        r.unavailable = !r.modeKnown;
+        return false;
+      }
       // A server without the live view's database update: the project simply has no live view.
       r.mode = "off";
       r.unavailable = true;
     }
+    r.modeKnown = true;
     this.deps.onMode?.(r.ctx.sharedProjectId, r.mode, r.ctx.isBuilder);
     this.syncBridge(r);
+    return true;
   }
 
   private syncBridge(r: Runtime): void {
     const want = r.ctx.isBuilder && r.mode !== "off" && r.ctx.workDir !== null;
+    if (r.outbox && r.outboxFrom !== r.ctx.workDir) {
+      r.outbox.stop();
+      r.outbox = null;
+    }
     if (want && !r.outbox) {
+      r.outboxFrom = r.ctx.workDir;
       r.outbox = new LiveOutbox({
         workDir: r.ctx.workDir!, mirrorFiles: r.ctx.mirrorFiles, stateFile: path.join(r.ctx.dir, "live", "outbox.json"), debounceMs: this.deps.bridgeDebounceMs,
         onReport: (report) => { r.bridge = report; },
@@ -180,8 +202,7 @@ export class LiveService {
 
   private async refreshAll(r: Runtime, force = false): Promise<void> {
     this.stats.refreshes++;
-    await this.readMode(r, force);
-    if (r.mode === "off") return;
+    if (!(await this.readMode(r, force)) || r.mode === "off") return;
     if (!this.deps.paused?.(r.ctx.sharedProjectId)) await r.feed.refresh();
     r.noteList = await r.notes.list();
     // The queue: only the builder, only in Collaborate, at most every MIN_EVAL_MS, and only for ideas that wait.
@@ -266,6 +287,7 @@ export class LiveService {
     if (mode !== "off" && mode !== "watch" && mode !== "collaborate") throw new Error("Choose Watch only or Collaborate.");
     await r.notes.setMode(mode);
     r.mode = mode;
+    r.modeKnown = true;
     r.modeAt = this.now();
     this.deps.onMode?.(id, mode, true);
     this.syncBridge(r);
