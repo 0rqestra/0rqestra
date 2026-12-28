@@ -162,6 +162,21 @@ describe("the Hosting Controller", () => {
       expect(s.buildLog).toEqual(expect.arrayContaining(["--- checks of the started app ---", "passed two-players: 3 steps."]));
     });
 
+    it("gives the check a browser that looks at the started version on its own network, or at a page of files without one", async () => {
+      const targets: unknown[] = [];
+      const c = make({
+        browser: (app) => { targets.push(app); return async () => null; },
+        check: async (o) => { await o.browser?.({ console: true, criteria: [] }); return own("passed"); },
+      });
+      await c.deploy("padel", src(), nodePlan);
+      const page = project("page", { "index.html": "<h1>hi</h1>" });
+      await c.deploy("page", page, detectHosting({ packageJson: null, files: ["index.html"] }));
+      expect(targets).toEqual([
+        { project: "padel", version: 1, network: "orq-hnet-padel", origin: "http://172.30.0.2:3000", root: null },
+        { project: "page", version: 1, network: null, origin: null, root: expect.stringContaining("page") },
+      ]);
+    });
+
     it("keeps the version that passed when the next one fails its checks, and says what failed", async () => {
       let next = own("passed");
       const c = make({ check: () => Promise.resolve(next) });

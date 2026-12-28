@@ -17,9 +17,11 @@ import type { EgressProxy } from "../egress-proxy";
 import type { IptablesRun } from "../firewall";
 import { supabaseHeaders, type SupabaseAuth } from "../queue";
 import type { RegistryMirror } from "../registry-mirror";
+import { browserBox } from "./browser-box";
 import { boxBuilder } from "./builder";
 import { HostingController } from "./controller";
 import { HostingGateway } from "./gateway";
+import { hostUser } from "./host-box";
 import { serveMembers } from "./members";
 import { checkUrlConfig, routeTable, urlFor, type UrlConfig } from "./routing";
 import { HostingService, SupabaseHostingBackend } from "./service";
@@ -95,11 +97,18 @@ export async function startHosting(o: HostingStartOptions): Promise<{ stop: () =
   // A copy left by a worker that was killed half-way through a deploy is not worth keeping.
   fs.rmSync(workdir, { recursive: true, force: true });
   fs.mkdirSync(workdir, { recursive: true, mode: 0o700 });
+  // The browser the checks look at pages with, fetched ahead of the first deploy.
+  const checks = path.join(o.workRoot, "hosting-checks");
+  fs.rmSync(checks, { recursive: true, force: true });
+  fs.mkdirSync(checks, { recursive: true, mode: 0o700 });
+  const browser = browserBox({ docker: o.docker, root: checks, user: hostUser(), worker: o.worker, ...(o.runtime ? { runtime: o.runtime } : {}), log });
+  void browser.prepare().catch(() => undefined);
   // The service is made after the controller and the controller asks it for secrets, so it is reached through this.
   let service: HostingService | null = null;
   const controller = new HostingController({
     secretsFor: (key) => (service ? service.secretsFor(key) : Promise.resolve(null)),
     onProgress: (key) => void service?.progress(key),
+    browser: browser.forApp,
     docker: o.docker,
     root,
     maxProjects: config.maxProjects,

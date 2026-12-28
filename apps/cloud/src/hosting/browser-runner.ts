@@ -326,8 +326,23 @@ async function consoleCheck(cdp) {
   return { ok: !problems.length, detail: problems.slice(0, 4).join(' ') || 'No errors.' };
 }
 
+// The app must answer from here before its page is judged: a browser that cannot reach it says nothing about the app.
+async function reach() {
+  for (let i = 0; ; i++) {
+    const status = await new Promise((resolve) => {
+      const req = http.get(origin + '/', { timeout: 3000 }, (res) => { res.resume(); resolve(res.statusCode); });
+      req.on('timeout', () => req.destroy(new Error('timed out')));
+      req.on('error', (e) => resolve(e.message));
+    });
+    if (typeof status === 'number') return;
+    if (i === 4) throw new Error('the browser cannot reach the app (' + status + ')');
+    await sleep(500);
+  }
+}
+
 async function main() {
   if (!origin) origin = await serve(input.root);
+  else await reach();
   const cdp = startBrowser();
   try {
     const out = { console: null, results: [] };

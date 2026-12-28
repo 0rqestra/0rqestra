@@ -11,13 +11,14 @@ import http from "node:http";
 import path from "node:path";
 import type { Docker } from "../docker";
 import { folderBytes, openToContainer } from "../run-box";
-import { checkApp, VERIFICATION_STATES, type AppTarget, type CheckResult, type Verification, type VerificationState } from "./app-checks";
+import { checkApp, VERIFICATION_STATES, type AppBrowser, type AppTarget, type CheckResult, type Verification, type VerificationState } from "./app-checks";
 import { isHostingPlan, type HostingPlan } from "./detect";
 import { diagnoseBuild, diagnoseStart, failureLine, scrubSecrets, type ContainerEnd, type Failure } from "./failure";
 import { checkIntegrity } from "./integrity";
 import { DEFAULT_RESTART, nextRestart, type RestartPolicy } from "./restart-policy";
 import { boxId, type Builder, type BuildResult } from "./builder";
-import { secretNameOk, buildArgs, buildName, clampLimits, containerName, networkArgs, networkName, PROJECT_ID, serveArgs, type BoxInput, type HostLimits } from "./host-box";
+import { secretNameOk, buildArgs, buildName, clampLimits, containerName, hostUser, networkArgs, networkName, PROJECT_ID, serveArgs, type BoxInput, type HostLimits } from "./host-box";
+import type { BrowserTarget } from "./browser-box";
 import { publishStatic } from "./publish";
 
 export type HostState = "not_deployed" | "queued" | "building" | "starting" | "running" | "updating" | "stopped" | "failed";
@@ -155,7 +156,9 @@ export interface HostingOptions {
   idleStopMs?: number;
   onEvent?: (e: HostEvent) => void;
   // Looks at a started version before it takes over (app-checks.ts).
-  check?: (o: { target: AppTarget; dir: string; alive?: () => Promise<boolean> }) => Promise<Verification>;
+  check?: (o: Parameters<typeof checkApp>[0]) => Promise<Verification>;
+  // A browser for the checks (browser-box.ts). Without one, what needs a browser waits.
+  browser?: (app: BrowserTarget) => AppBrowser;
   // Something worth telling while a deploy is still going on: the checks have begun.
   onProgress?: (project: string) => void;
 }
@@ -226,8 +229,7 @@ export class HostingController {
 
   constructor(private readonly o: HostingOptions) {
     // The worker may run as root; the containers never do.
-    const uid = typeof process.getuid === "function" ? process.getuid() : 1000;
-    this.user = o.user ?? (uid === 0 ? "1000:1000" : `${uid}:${process.getgid?.() ?? uid}`);
+    this.user = o.user ?? hostUser();
   }
 
   status(project: string): HostStatus {
@@ -462,7 +464,7 @@ export class HostingController {
     const r = await this.o.docker.run(["ps", "-a", "--filter", "label=dev.orqestra.host=1", ...(this.o.worker ? ["--filter", `label=dev.orqestra.worker=${this.o.worker}`] : []), "--format", "{{.Names}}"]);
     if (r.code !== 0) return 0;
     let removed = 0;
-    for (const name of r.stdout.split("\n").map((n) => n.trim()).filter((n) => /^orq-host-[A-Za-z0-9_-]+-v\d+$/.test(n) && !known.has(n))) {
+    for (const name of r.stdout.split("\n").map((n) => n.trim()).filter((n) => /^orq-(host|check)-[A-Za-z0-9_-]+-v\d+$/.test(n) && !known.has(n))) {
       if ((await this.o.docker.run(["rm", "-f", name])).code === 0) removed++;
     }
     return removed;
@@ -716,9 +718,12 @@ export class HostingController {
     e.verification = { attempt: v.version, at: this.now(), state: "running", checks: [] };
     this.o.onProgress?.(project);
     const target: AppTarget = live.kind === "files" ? { kind: "files", root: live.root! } : { kind: "container", host: live.address!, port: live.port };
+    const browser = this.o.browser?.(live.kind === "files"
+      ? { project, version: v.version, network: null, origin: null, root: live.root! }
+      : { project, version: v.version, network: networkName(project), origin: `http://${live.address}:${live.port}`, root: null });
     let found: Verification;
     try {
-      found = await (this.o.check ?? checkApp)({ target, dir: v.dir, // Only a container that docker says has ended counts as stopped; an answer docker could not give is not evidence.
+      found = await (this.o.check ?? checkApp)({ target, dir: v.dir, ...(browser ? { browser } : {}), // Only a container that docker says has ended counts as stopped; an answer docker could not give is not evidence.
         ...(live.kind === "container" ? { alive: async () => (await this.inspectEnd(containerName(project, v.version))).running !== false } : {}) });
     } catch (error) {
       found = { state: "waiting", checks: [{ id: "app-checks", title: "The checks could run", required: true, status: "waiting", detail: scrubSecrets(error instanceof Error ? error.message : String(error)).slice(0, 200) }] };
