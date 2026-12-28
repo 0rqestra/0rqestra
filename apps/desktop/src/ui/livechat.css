@@ -716,6 +716,14 @@ button.publish-row:disabled{opacity:1}
 /* The top of a long chat (App.jsx renders its newest messages): earlier ones load on reaching it, or with this. */
 .messages-earlier{display:block;margin:0 auto 20px;padding:6px 14px;border:1px solid var(--shell-line);border-radius:999px;background:transparent;color:var(--shell-muted);font-size:12.5px;font-weight:500;transition:color .15s,background-color .15s}
 .messages-earlier:hover{color:var(--shell-text);background:var(--shell-hover)}
+/* "Branched from …" under a branch's copied conversation (LiveChat.jsx, BranchNote): a quiet divider, as in ChatGPT. */
+.branch-note{display:flex;align-items:center;gap:12px;margin:4px 0 8px;color:var(--shell-muted);font-size:12.5px}
+.branch-note::before,.branch-note::after{content:"";flex:1;min-width:16px;height:1px;background:var(--shell-line)}
+.branch-note-text{min-width:0;max-width:75%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.branch-note-text strong{font-weight:600}
+.branch-note-link{padding:0;border:0;background:none;color:inherit;font:inherit;font-weight:600;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+.branch-note-link:hover{color:var(--shell-text)}
+.branch-note-link:focus-visible{outline:2px solid var(--shell-accent-text);outline-offset:2px;border-radius:3px}
 .jump-latest{position:sticky;bottom:14px;left:50%;transform:translateX(-50%);display:flex;align-items:center;justify-content:center;width:36px;height:36px;margin:-36px auto 0;border-radius:50%;border:1px solid var(--shell-line);background:var(--shell-card);color:var(--shell-text);font-size:17px;box-shadow:0 4px 14px #0000001f;z-index:3}
 
 /* An agent's Capabilities tab */
