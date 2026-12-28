@@ -138,12 +138,20 @@ export class ConnectionStore {
     if (problem) throw problem;
   }
 
-  private save(): void {
-    writeStored(path.join(this.dir, "connections.json"), JSON.stringify(this.data, null, 2));
+  // On disk first: when the write fails (the file is held by another program), what the app shows and uses stays what is
+  // saved, so trying the same change again really makes it.
+  private save(data: ConnectionsFile): void {
+    writeStored(path.join(this.dir, "connections.json"), JSON.stringify(data, null, 2));
+    this.data = data;
   }
 
-  private saveKeys(): void {
-    writeStored(path.join(this.dir, "connection-keys.json"), JSON.stringify(this.keys));
+  private saveKeys(keys: Record<string, string>): void {
+    writeStored(path.join(this.dir, "connection-keys.json"), JSON.stringify(keys));
+    this.keys = keys;
+  }
+
+  private withoutKey(id: string): Record<string, string> {
+    return Object.fromEntries(Object.entries(this.keys).filter(([k]) => k !== id));
   }
 
   get builtIns(): ProviderId[] {
@@ -178,36 +186,32 @@ export class ConnectionStore {
 
   setKey(id: ConnectionId, key: string | null): void {
     this.mustRead();
-    if (key === null) {
-      delete this.keys[id];
-    } else {
-      if (!this.box.available()) throw new Error("This computer has no secure key storage available to Orqestra, so the key was not saved.");
-      this.keys[id] = this.box.encrypt(key).toString("base64");
-    }
-    this.saveKeys();
+    if (key === null) return this.saveKeys(this.withoutKey(id));
+    if (!this.box.available()) throw new Error("This computer has no secure key storage available to Orqestra, so the key was not saved.");
+    this.saveKeys({ ...this.keys, [id]: this.box.encrypt(key).toString("base64") });
   }
 
   put(connection: StoredConnection): void {
     this.mustRead();
-    const i = this.data.connections.findIndex((c) => c.id === connection.id);
-    if (i >= 0) this.data.connections[i] = connection;
-    else this.data.connections.push(connection);
-    this.save();
+    const connections = [...this.data.connections];
+    const i = connections.findIndex((c) => c.id === connection.id);
+    if (i >= 0) connections[i] = connection;
+    else connections.push(connection);
+    this.save({ ...this.data, connections });
   }
 
   remove(id: string): boolean {
     this.mustRead();
-    const before = this.data.connections.length;
-    this.data.connections = this.data.connections.filter((c) => c.id !== id);
-    if (this.keys[id]) { delete this.keys[id]; this.saveKeys(); }
-    if (this.data.connections.length === before) return false;
-    this.save();
+    if (this.keys[id]) this.saveKeys(this.withoutKey(id));
+    const connections = this.data.connections.filter((c) => c.id !== id);
+    if (connections.length === this.data.connections.length) return false;
+    this.save({ ...this.data, connections });
     return true;
   }
 
   // The file is written once on first start, so the migration is visible on disk.
   ensureWritten(): void {
-    if (!this.read() && !fs.existsSync(path.join(this.dir, "connections.json"))) this.save();
+    if (!this.read() && !fs.existsSync(path.join(this.dir, "connections.json"))) this.save(this.data);
   }
 }
 
