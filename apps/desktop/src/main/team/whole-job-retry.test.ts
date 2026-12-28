@@ -125,5 +125,9 @@ describe("a whole job the review does not approve", () => {
     expect(work[0]!.text).toContain("Reviewer reviewed the whole job and did not approve it:");
     expect(finished(events).status).toBe("done");
     for (const id of ["db", "server", "format"]) expect(lastStatus(events, id)).toBe("done");
+    // The requests after the restart are numbered on from the ones before it: the run card keeps entries by number.
+    const seqs = events.filter((e) => e.type === "usage").map((e) => (e as Extract<TeamEvent, { type: "usage" }>).entry.seq);
+    expect(new Set(seqs).size).toBe(seqs.length);
+    expect(seqs.length).toBe(claude.calls.length + codex.calls.length);
   });
 });

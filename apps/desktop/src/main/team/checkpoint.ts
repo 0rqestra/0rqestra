@@ -64,6 +64,8 @@ export interface RunState {
   // notes, and the tasks it did not approve with what the reviewer asked for. A retry after a restart then retries the
   // whole job, as one before it does.
   mode?: ModeDecision;
+  // The number of the run's last request (usage-ledger.ts), so requests after a restart are numbered on from it.
+  usageSeq?: number;
   wholeJob?: { rounds: number; notes: string[]; rejected: Record<string, { fix: boolean; problems: string[]; reviewer: string }> };
 }
 

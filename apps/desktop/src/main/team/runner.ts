@@ -628,6 +628,7 @@ export class TeamRun {
     // Solo mode: the mode, and the tasks the one review of the whole job did not approve, with what they delivered (the
     // review reads it again when the whole job is retried).
     if (r.mode) this.mode = r.mode;
+    if (r.usageSeq) this.ledger.continueAfter(r.usageSeq);
     if (r.wholeJob) {
       this.finalRounds = r.wholeJob.rounds;
       this.finalNotes = r.wholeJob.notes;
@@ -656,6 +657,7 @@ export class TeamRun {
         shares: this.board,
         asks: Object.fromEntries(this.asksOf),
         ...(this.mode ? { mode: this.mode } : {}),
+        ...(this.ledger.last ? { usageSeq: this.ledger.last } : {}),
         ...(this.finalRounds ? { wholeJob: { rounds: this.finalRounds, notes: this.finalNotes, rejected: Object.fromEntries(this.wholeJob) } } : {}),
       });
     } catch {
