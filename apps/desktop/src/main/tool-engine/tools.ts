@@ -12,7 +12,10 @@ import { parseArguments, type ToolSpec } from "./standard";
 // (guard.ts), the agent's area (areas.ts) and its permissions (permissions.ts), and answers the model in plain text.
 // Nothing here throws to the loop: a refusal is an answer the model can act on.
 
-export const READ_LIMIT = 200_000;
+// The most of one tool's answer an agent gets (engine.ts cuts there). read_file stops before it at a whole line, so the
+// agent is told which line to go on from.
+export const TOOL_OUTPUT = 20_000;
+const READ_PAGE = TOOL_OUTPUT - 1_000;
 const NOTE_LIMIT = 600;
 export const WRITE_LIMIT = 1_000_000;
 const LIST_LIMIT = 400;
@@ -265,16 +268,23 @@ export const TOOLS: Tool[] = [
       const lines = r.text.split("\n");
       const from = Math.max(1, typeof args.start_line === "number" ? Math.floor(args.start_line) : 1);
       const to = Math.min(lines.length, typeof args.end_line === "number" ? Math.floor(args.end_line) : from + 1999);
-      const key = `${rel}:${from}-${to}`;
+      let out = "";
+      let next = from;
+      for (; next <= to; next++) {
+        const line = `${String(next).padStart(5)}  ${lines[next - 1]}\n`;
+        // One line longer than a page (a minified file) is still given, and cut by the engine.
+        if (out && out.length + line.length > READ_PAGE) break;
+        out += line;
+      }
+      const last = next - 1;
+      const key = `${rel}:${from}-${last}`;
       if (ctx.seen?.get(key) === r.hash) {
         ctx.step(`› Read ${code(rel)}`);
-        return { content: `${rel} lines ${from}-${to} are unchanged since you last read them; use that earlier output.` };
+        return { content: `${rel} lines ${from}-${last} are unchanged since you last read them; use that earlier output.${last < lines.length ? ` Read on from line ${last + 1}.` : ""}` };
       }
       ctx.seen?.set(key, r.hash);
-      let out = "";
-      for (let i = from; i <= to && out.length < READ_LIMIT; i++) out += `${String(i).padStart(5)}  ${lines[i - 1]}\n`;
       ctx.step(`› Read ${code(rel)}`);
-      const more = to < lines.length ? `\n[... ${lines.length - to} more lines: read from line ${to + 1} ...]` : "";
+      const more = last >= from && last < lines.length ? `\n[... ${lines.length - last} more lines: read from line ${last + 1} ...]` : "";
       return { content: `${rel} (${lines.length} lines)\n${out}${more}` };
     },
   },
