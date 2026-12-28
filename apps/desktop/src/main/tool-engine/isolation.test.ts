@@ -68,6 +68,13 @@ describe("the sandbox's rules", () => {
     expect(a.indexOf("--ro-bind /dev/null")).toBeGreaterThan(a.indexOf(`--ro-bind-try ${home}/.cargo`));
     // Only what is there: bubblewrap cannot make a file in a read-only folder.
     expect(a).not.toContain(`/dev/null ${home}/.cargo/credentials `);
+    // A link is covered where it leads: bubblewrap refuses to start when told to cover the link.
+    if (process.platform === "win32") return;
+    fs.renameSync(path.join(home, ".cargo", "credentials.toml"), path.join(outside, "kept.toml"));
+    fs.symlinkSync(path.join(outside, "kept.toml"), path.join(home, ".cargo", "credentials.toml"));
+    const linked = bwrapArgs({ ...spec, folder: dir, home: outside }, home).join(" ");
+    expect(linked).toContain(`--ro-bind /dev/null ${fs.realpathSync.native(path.join(outside, "kept.toml"))}`);
+    expect(linked).not.toContain(`/dev/null ${home}/.cargo/credentials.toml`);
   });
 
   it("programs installed in the home folder (on PATH) stay readable, but not the home folder or folders with secrets", () => {

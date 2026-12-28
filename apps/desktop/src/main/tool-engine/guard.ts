@@ -19,10 +19,11 @@ const plainName = (part: string) => part.toLowerCase().replace(/:.*$/, "").repla
 const isGitName = (part: string) => /^(\.git|git~\d+)$/.test(plainName(part));
 
 export function isSecretPath(rel: string): boolean {
-  const parts = rel.split("/").map(plainName);
+  const parts = rel.split("/");
+  if (parts.some((p) => SECRET_DIR.has(plainName(p)))) return true;
+  // Also the name as it is written: on macOS and Linux a colon is part of it ("prod:server.pem").
   const name = parts[parts.length - 1] ?? "";
-  if (parts.some((p) => SECRET_DIR.has(p))) return true;
-  return SECRET_NAME.test(name) && !SAFE_ENV.test(name);
+  return [name, plainName(name)].some((n) => SECRET_NAME.test(n) && !SAFE_ENV.test(n));
 }
 
 // Files and folders at the top of a project that configure the person's own tools: Claude Code, Codex, agy and Gemini,
@@ -94,24 +95,33 @@ export function restoreProtected(root: string, before: ProtectedSnapshot): strin
     lost.push(`${rel} (changed, but could not be put back)`);
   }
   if (!changed.size) return lost.sort();
+  // A command may have closed the folder for changes: then it is opened first. One entry that cannot be put back never
+  // stops the others.
+  const failed = new Set<string>();
+  const attempt = (rel: string, full: string, change: () => void) => {
+    try {
+      try { change(); } catch { fs.chmodSync(path.dirname(full), 0o700); change(); }
+    } catch {
+      failed.add(rel);
+    }
+  };
   // Remove what is new or different (deepest first), then write back what was there.
   for (const rel of [...changed].sort((a, b) => b.length - a.length)) {
     const full = path.join(root, ...rel.split("/"));
     const was = before.get(rel);
     if (was === "dir" && after.get(rel) === "dir") continue;
-    try {
-      fs.rmSync(full, { recursive: true, force: true });
-    } catch {
-      // Its folder may have been closed for changes.
-      fs.chmodSync(path.dirname(full), 0o700);
-      fs.rmSync(full, { recursive: true, force: true });
-    }
+    attempt(rel, full, () => fs.rmSync(full, { recursive: true, force: true }));
   }
   for (const [rel, was] of [...before].sort((a, b) => a[0].length - b[0].length)) {
     const full = path.join(root, ...rel.split("/"));
-    if (was === "dir") fs.mkdirSync(full, { recursive: true });
-    else if (Buffer.isBuffer(was)) { if (changed.has(rel)) fs.writeFileSync(full, was); }
-    else if ("link" in was && changed.has(rel)) fs.symlinkSync(was.link, full);
+    if (was === "dir") attempt(rel, full, () => fs.mkdirSync(full, { recursive: true }));
+    else if (!changed.has(rel) || failed.has(rel)) continue;
+    else if (Buffer.isBuffer(was)) attempt(rel, full, () => fs.writeFileSync(full, was));
+    else if ("link" in was) attempt(rel, full, () => fs.symlinkSync(was.link, full));
+  }
+  for (const rel of failed) {
+    changed.delete(rel);
+    lost.push(`${rel} (changed, but could not be put back)`);
   }
   return [...changed, ...lost].sort();
 }
