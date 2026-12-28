@@ -12,6 +12,7 @@ import path from "node:path";
 import type { Docker } from "../docker";
 import { folderBytes, openToContainer } from "../run-box";
 import { isHostingPlan, type HostingPlan } from "./detect";
+import { diagnoseBuild, diagnoseStart, failureLine, scrubSecrets, type ContainerEnd, type Failure } from "./failure";
 import { DEFAULT_RESTART, nextRestart, type RestartPolicy } from "./restart-policy";
 import { boxId, type Builder, type BuildResult } from "./builder";
 import { secretNameOk, buildArgs, buildName, clampLimits, containerName, networkArgs, networkName, PROJECT_ID, serveArgs, type BoxInput, type HostLimits } from "./host-box";
@@ -70,7 +71,12 @@ export interface HostStatus {
   asleep?: boolean;
   // Which attempt the build log is of, and whether that build worked (null: no build has been made).
   build?: { attempt: number; ok: boolean } | null;
+  // Why the last start or deploy failed, or why the running one stopped. Gone once a start works again.
+  failure?: ProjectFailure;
 }
+
+// attempt: the version that failed.
+export type ProjectFailure = Failure & { attempt: number; at: number };
 
 interface Version {
   version: number;
@@ -89,6 +95,7 @@ interface Entry {
   buildLog: string[];
   // Which attempt (its version number) the build log is of, and whether it worked.
   lastBuild?: { attempt: number; ok: boolean } | null;
+  failure?: ProjectFailure | null;
   next: number;
   // When the project's container stopped on its own, newest last; and when it is due to start again.
   crashes: number[];
@@ -138,6 +145,13 @@ export interface HostingOptions {
 const BUSY: HostState[] = ["queued", "building", "starting", "running", "updating"];
 const LOG_LINES = 200;
 const DELETED = "The project was deleted.";
+const SERVER_OUTPUT = "--- the server's output ---";
+
+// One version's start: what runs, or why not (with what the container printed, when it got that far).
+type Launch = { ok: true; live: Live } | { ok: false; error: string; failure?: Failure; log?: string[] };
+
+// The hosting machine could not start it: nothing in the project's code would change that.
+const notStarted = (error: string): Launch => ({ ok: false, error, failure: { kind: "start", file: null, summary: scrubSecrets(error).slice(0, 300), action: "Try again. If it repeats, the hosting machine needs attention." } });
 
 // The last `n` lines of some output, without control characters (a project's own log is text from outside).
 const tail = (n: number, ...parts: string[]): string[] =>
@@ -186,7 +200,7 @@ export class HostingController {
 
   status(project: string): HostStatus {
     const e = this.entries.get(project);
-    return { project, state: e?.state ?? "not_deployed", current: e?.current ?? null, lastError: e?.lastError == null ? null : this.redact(project, e.lastError), versions: (e?.versions ?? []).map((v) => v.version), buildLog: this.redactAll(project, e?.buildLog ?? []), build: e?.lastBuild ?? null, ...(e?.asleep ? { asleep: true } : {}) };
+    return { project, state: e?.state ?? "not_deployed", current: e?.current ?? null, lastError: e?.lastError == null ? null : this.redact(project, e.lastError), versions: (e?.versions ?? []).map((v) => v.version), buildLog: this.redactAll(project, e?.buildLog ?? []), build: e?.lastBuild ?? null, ...(e?.failure ? { failure: { ...e.failure, summary: this.redact(project, e.failure.summary) } } : {}), ...(e?.asleep ? { asleep: true } : {}) };
   }
 
   async deploy(project: string, source: string, plan: HostingPlan, asked?: Partial<HostLimits>): Promise<HostStatus> {
@@ -219,11 +233,12 @@ export class HostingController {
       const was = e.current;
       this.phase(e, "starting");
       const r = await this.launch(project, e, target!);
-      if (!r.ok) return this.failed(project, e, null, r.error, []);
+      if (!r.ok) return this.failed(project, e, null, r, target!.version);
       await this.retire(project, was);
       e.current = r.live;
       e.lastGood = target!.version;
       e.lastError = null;
+      e.failure = null;
       e.state = "running";
       this.emit(project, "rolled_back", target!.version, `Back to version ${target!.version}.`);
       return this.status(project);
@@ -288,9 +303,10 @@ export class HostingController {
     try {
       e.state = "starting";
       const r = await this.launch(project, e, v!);
-      if (!r.ok) return this.failed(project, e, null, r.error, []);
+      if (!r.ok) return this.failed(project, e, null, r, v!.version);
       e.current = r.live;
       e.lastError = null;
+      e.failure = null;
       e.state = "running";
       e.asleep = false;
       e.lastUsed = this.now();
@@ -447,12 +463,13 @@ export class HostingController {
         continue;
       }
       const name = containerName(project, c.version);
-      const s = await this.o.docker.run(["inspect", name, "--format", "{{.State.Running}} {{.State.ExitCode}}"]);
-      if (s.code === 0 && s.stdout.trim().startsWith("true")) continue;
-      const exit = s.code === 0 ? s.stdout.trim().split(" ")[1] ?? "?" : "gone";
-      const log = await this.o.docker.run(["logs", "--tail", "20", name]);
-      e.crashLog = tail(20, log.stdout, log.stderr);
-      await this.crashed(project, e, `It stopped on its own (exit ${exit}).`);
+      if ((await this.inspectEnd(name)).running === true) continue;
+      const end = await this.containerEnd(name);
+      e.crashLog = end.log.slice(-20);
+      const port = e.versions.find((x) => x.version === c.version)?.plan.port ?? c.port;
+      const failure = diagnoseStart({ ...end, running: false }, { port, memoryMb: e.versions.find((x) => x.version === c.version)?.limits.memoryMb ?? 0 });
+      e.failure = { ...failure, attempt: c.version, at: this.now() };
+      await this.crashed(project, e, `It stopped on its own (exit ${end.exitCode ?? "gone"}). ${failure.summary}`);
     }
   }
 
@@ -499,10 +516,15 @@ export class HostingController {
       e.restartAt = null;
       if (!v) return void (await this.crashed(project, e, "The files of the running version are gone."));
       const r = await this.launch(project, e, v);
-      if (!r.ok) return void (await this.crashed(project, e, r.error));
+      if (!r.ok) {
+        if (r.log) e.crashLog = r.log;
+        if (r.failure) e.failure = { ...r.failure, attempt: v.version, at: this.now() };
+        return void (await this.crashed(project, e, r.error));
+      }
       e.current = r.live;
       e.state = "running";
       e.lastError = null;
+      e.failure = null;
       this.emit(project, "restarted", v.version, "Started again.");
     } finally {
       this.busy.delete(project);
@@ -577,17 +599,22 @@ export class HostingController {
       if (steps.length) {
         const built = await this.build(project, v, steps);
         log.push(...built.log);
-        if (!built.ok) return this.failed(project, e, v, built.error ?? "The build failed.", log);
+        if (!built.ok) {
+          const error = built.error ?? "The build failed.";
+          const failure = diagnoseBuild(built.log, error);
+          return this.failed(project, e, v, { ok: false, error: failure.kind === "build" ? error : `${failure.summary} ${error}`, failure }, version, log);
+        }
       }
       if (this.leaving.has(project)) throw new HostingError(DELETED);
       this.phase(e, "starting");
       const r = await this.launch(project, e, v);
-      if (!r.ok) return this.failed(project, e, v, r.error, log);
+      if (!r.ok) return this.failed(project, e, v, r, version, r.log ? [...log, SERVER_OUTPUT, ...r.log] : log);
       const was = e.current;
       e.versions.push(v);
       e.current = r.live;
       e.lastGood = version;
       e.lastError = null;
+      e.failure = null;
       e.buildLog = log;
       e.lastBuild = { attempt: version, ok: true };
       e.state = "running";
@@ -599,7 +626,7 @@ export class HostingController {
       return this.status(project);
     } catch (err) {
       // Whatever went wrong, the project is never left half-way in a state.
-      return this.failed(project, e, v, err instanceof Error ? err.message : String(err), log);
+      return this.failed(project, e, v, { ok: false, error: err instanceof Error ? err.message : String(err) }, version, log);
     }
   }
 
@@ -620,7 +647,7 @@ export class HostingController {
   }
 
   // Starts a version and waits until it answers. On failure nothing of it is left behind.
-  private async launch(project: string, e: Entry, v: Version): Promise<{ ok: true; live: Live } | { ok: false; error: string }> {
+  private async launch(project: string, e: Entry, v: Version): Promise<Launch> {
     const { docker } = this.o;
     const since = this.now();
     e.lastUsed = since;
@@ -632,7 +659,7 @@ export class HostingController {
     }
     if ((await docker.run(["network", "inspect", networkName(project)])).code !== 0) {
       const net = await docker.run(networkArgs(project, this.o.worker));
-      if (net.code !== 0) return { ok: false, error: `Could not create the project's network: ${net.stderr.trim()}` };
+      if (net.code !== 0) return notStarted(`Could not create the project's network: ${net.stderr.trim()}`);
     }
     const name = containerName(project, v.version);
     await docker.run(["rm", "-f", name]);
@@ -642,16 +669,16 @@ export class HostingController {
       // Only plain names the database would also have accepted ever reach a container.
       own = Object.fromEntries(Object.entries((await this.o.secretsFor?.(project)) ?? {}).filter(([k]) => secretNameOk(k)));
     } catch {
-      return { ok: false, error: "The project's secrets could not be read, so it was not started. Try again." };
+      return notStarted("The project's secrets could not be read, so it was not started. Try again.");
     }
     this.secrets.set(project, own);
     if (this.leaving.has(project)) return { ok: false, error: DELETED };
     const run = await docker.run(serveArgs(this.box(project, v), v.plan), { timeoutMs: 120_000, ...(Object.keys(own).length ? { env: own } : {}) });
-    if (run.code !== 0) return { ok: false, error: `Could not start the project: ${run.stderr.trim()}` };
+    if (run.code !== 0) return notStarted(`Could not start the project: ${run.stderr.trim()}`);
     const ip = (await docker.run(["inspect", name, "--format", `{{(index .NetworkSettings.Networks "${networkName(project)}").IPAddress}}`])).stdout.trim();
-    const fail = async (error: string) => {
+    const fail = async (error: string): Promise<Launch> => {
       await docker.run(["rm", "-f", name]);
-      return { ok: false as const, error };
+      return { ok: false, error };
     };
     if (!ip) return fail("The project has no address on its network.");
     const probe = this.o.probe ?? probeHttp;
@@ -659,9 +686,29 @@ export class HostingController {
     for (let i = 0; i < (this.o.healthAttempts ?? 30); i++) {
       if (this.leaving.has(project)) return fail(DELETED);
       if (await probe(`http://${ip}:${v.plan.port}/`)) return { ok: true, live: { version: v.version, kind: "container", address: ip, port: v.plan.port, root: null, since } };
+      // A container that has ended will never answer: no reason to keep asking.
+      if ((await this.inspectEnd(name)).running === false) break;
       await sleep(this.o.healthEveryMs ?? 1_000);
     }
-    return fail(`The project did not answer on port ${v.plan.port}. Does it listen on the PORT it is given?`);
+    // The container is read before it is removed, or what it said about the failure is gone with it.
+    const end = await this.containerEnd(name);
+    const failure = diagnoseStart(end, { port: v.plan.port, memoryMb: v.limits.memoryMb });
+    await docker.run(["rm", "-f", name]);
+    return { ok: false, error: failureLine(failure, v.plan.port), failure, log: end.log.map(scrubSecrets) };
+  }
+
+  private async inspectEnd(name: string): Promise<Omit<ContainerEnd, "log">> {
+    const r = await this.o.docker.run(["inspect", name, "--format", "{{.State.Running}} {{.State.ExitCode}}"]);
+    const [running = "", code = ""] = r.code === 0 ? r.stdout.trim().split(" ") : [];
+    return { running: running === "true" ? true : running === "false" ? false : null, exitCode: /^-?\d+$/.test(code) ? Number(code) : null, oomKilled: false };
+  }
+
+  // How a container is doing and the last lines it printed.
+  private async containerEnd(name: string): Promise<ContainerEnd> {
+    const state = await this.inspectEnd(name);
+    const oom = await this.o.docker.run(["inspect", name, "--format", "{{.State.OOMKilled}}"]);
+    const log = await this.o.docker.run(["logs", "--tail", "200", name]);
+    return { ...state, oomKilled: oom.stdout.trim() === "true", log: log.code === 0 ? tail(200, log.stdout, log.stderr) : [] };
   }
 
   private async retire(project: string, live: Live | null): Promise<void> {
@@ -669,13 +716,17 @@ export class HostingController {
   }
 
   // A failed deploy leaves the version that was serving as it was; with nothing serving, the project is failed.
-  private failed(project: string, e: Entry, v: Version | null, error: string, log: string[]): HostStatus {
-    if (v) fs.rmSync(v.dir, { recursive: true, force: true });
-    e.lastError = error;
-    e.buildLog = log;
-    if (v) e.lastBuild = { attempt: v.version, ok: false };
+  // v: the version of a deploy that failed (its files go and its log is kept); null for a start or rollback of a version that is kept.
+  private failed(project: string, e: Entry, v: Version | null, r: Extract<Launch, { ok: false }>, attempt: number, log: string[] = []): HostStatus {
+    if (v) {
+      fs.rmSync(v.dir, { recursive: true, force: true });
+      e.buildLog = log;
+      e.lastBuild = { attempt: v.version, ok: false };
+    } else if (r.log) e.crashLog = r.log;
+    e.lastError = r.error;
+    e.failure = r.failure ? { ...r.failure, attempt, at: this.now() } : null;
     e.state = e.current ? "running" : "failed";
-    this.emit(project, "deploy_failed", v?.version ?? null, error);
+    this.emit(project, "deploy_failed", v?.version ?? null, r.error);
     return this.status(project);
   }
 

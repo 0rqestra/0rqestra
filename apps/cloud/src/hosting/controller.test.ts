@@ -76,6 +76,63 @@ describe("the Hosting Controller", () => {
   });
   afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
+  const crash = "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/app/match.js' imported from /app/server.js\n    at finalizeResolution (node:internal/modules/esm/resolve:275:11)";
+
+  it("reads a container's log before removing it, and reports the cause before the closed port", async () => {
+    const src = project("padel", { "package.json": "{}", "server.js": "x" });
+    script.healthy = false;
+    script.running = "false 1";
+    script.logs = crash;
+    const s = await make().deploy("padel", src, nodePlan);
+    expect(s.state).toBe("failed");
+    expect(s.lastError).toMatch(/^Missing required module: match\.js, imported by server\.js\. The project did not answer on port 3000\./);
+    expect(s.failure).toMatchObject({ kind: "missing_file", file: "match.js", attempt: 1 });
+    // The server's own output is kept with the build log of that attempt.
+    expect(s.buildLog).toEqual(expect.arrayContaining(["built ok", "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/app/match.js' imported from /app/server.js"]));
+    const read = calls.findIndex((a) => a[0] === "logs");
+    const removed = calls.findIndex((a, i) => i > calls.findIndex((x) => x[0] === "run" && !x.includes("--rm")) && a[0] === "rm");
+    expect(read).toBeGreaterThan(-1);
+    expect(read).toBeLessThan(removed);
+  });
+
+  it("stops waiting for an answer once the container has ended", async () => {
+    const src = project("padel", { "package.json": "{}", "server.js": "x" });
+    let probes = 0;
+    script.running = "false 1";
+    await make({ healthAttempts: 30, probe: () => { probes += 1; return Promise.resolve(false); } }).deploy("padel", src, nodePlan);
+    expect(probes).toBe(1);
+  });
+
+  it("keeps the build log when a start fails, shows the server's output, and clears the failure when it works again", async () => {
+    const src = project("padel", { "package.json": "{}", "server.js": "x" });
+    const c = make();
+    await c.deploy("padel", src, nodePlan);
+    await c.stop("padel");
+    script.healthy = false;
+    script.running = "false 1";
+    script.logs = crash;
+    const failed = await c.start("padel");
+    expect(failed.failure).toMatchObject({ kind: "missing_file", file: "match.js" });
+    expect(failed.buildLog).toEqual(expect.arrayContaining(["built ok"]));
+    expect((await c.logs("padel")).join("\n")).toContain("Cannot find module");
+    script.healthy = true;
+    script.running = "true 0";
+    const again = await c.start("padel");
+    expect(again).toMatchObject({ state: "running", lastError: null });
+    expect(again.failure).toBeUndefined();
+  });
+
+  it("says why a running project stopped on its own", async () => {
+    const src = project("padel", { "package.json": "{}", "server.js": "x" });
+    const c = make();
+    await c.deploy("padel", src, nodePlan);
+    script.running = "false 1";
+    script.logs = "listening\nError: EROFS: read-only file system, open '/app/scores.json'";
+    await c.tick();
+    expect(c.status("padel").lastError).toMatch(/stopped on its own \(exit 1\).*scores\.json.*again in/);
+    expect(c.status("padel").failure).toMatchObject({ kind: "read_only" });
+  });
+
   it("is not deployed until it is", () => {
     expect(make().status("padel")).toMatchObject({ state: "not_deployed", current: null, versions: [] });
   });

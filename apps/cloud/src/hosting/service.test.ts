@@ -439,6 +439,22 @@ describe("the hosting worker's loop", () => {
     expect(backend.logsPut.filter((l) => l.kind === "build")).toHaveLength(2);
   });
 
+  it("reports why a deploy failed and which workspace version it was, in a status the database accepts", async () => {
+    const withHead: HostingSource = { pull: (o, p, into, r) => source.pull(o, p, into, r).then(() => "Files from workspace version 77 (2 files, 1 KB, checked).") };
+    const controller = new HostingController({ docker, root: path.join(tmp, "hosting"), user: "1000:1000", now: () => now, sleep: () => Promise.resolve(), healthAttempts: 2, probe: () => Promise.resolve(false) });
+    script.running = "false 1";
+    script.logs = `${`${"x".repeat(390)}\n`.repeat(150)}Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/app/match.js' imported from /app/server.js`;
+    const s = new HostingService({ controller, backend, source: withHead, worker: "w1", workdir: path.join(tmp, "work"), urlOf: () => "https://x.test/" });
+    backend.add(OWNER_A, "padel", "deploy");
+    await s.runOnce();
+    const status = backend.reports.at(-1)!.status;
+    expect(status).toMatchObject({ state: "failed", failure: { kind: "missing_file", file: "match.js", attempt: 1, revision: 77 } });
+    // The database refuses a status over 20,000 bytes (hosting_report), and then the app would hear nothing at all.
+    expect(Buffer.byteLength(JSON.stringify(status))).toBeLessThan(16_000);
+    expect(backend.last().message).toMatch(/^Missing required module: match\.js, imported by server\.js\./);
+    expect(backend.logsPut.find((l) => l.kind === "build" && l.attempt === 1)!.lines.at(-1)).toContain("Cannot find module");
+  });
+
   it("does not let a log that cannot be saved fail the deploy", async () => {
     const failing = new MemoryBackend();
     failing.putLog = () => Promise.reject(new Error("db down"));

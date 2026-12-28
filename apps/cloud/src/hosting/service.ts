@@ -200,6 +200,19 @@ function ownFolder(dir: string, config: unknown): { dir: string; rest: unknown }
   return { dir: at, rest: Object.keys(rest).length ? rest : undefined };
 }
 
+// The newest log lines that fit in the status the database takes (hosting_report refuses a status over 20,000 bytes). The whole log is saved with hosting_log_put.
+function newestLines(lines: string[], budget = 10_000): string[] {
+  const out: string[] = [];
+  let used = 0;
+  for (let i = lines.length - 1; i >= 0 && out.length < 100; i--) {
+    const line = lines[i]!.slice(0, 300);
+    used += Buffer.byteLength(line) + 3;
+    if (used > budget) break;
+    out.unshift(line);
+  }
+  return out;
+}
+
 const limitsOf = (raw: unknown): Partial<HostLimits> => {
   const out: Partial<HostLimits> = {};
   if (raw && typeof raw === "object") for (const k of ["cpus", "memoryMb", "pids", "tmpMb", "diskMb"] as const) if (typeof (raw as Record<string, unknown>)[k] === "number") out[k] = (raw as Record<string, number>)[k]!;
@@ -336,8 +349,10 @@ export class HostingService {
           // What was set by hand in the request wins over the project's own orqestra.json, which wins over the guess.
           const plan = detectHosting({ packageJson: p.packageJson, files: p.files, manual: (own ? own.rest : req.manual) ?? p.manual });
           const s = await c.deploy(key, own?.dir ?? dir, plan, limitsOf(req.limits));
-          if (s.lastError) throw new HostingError(s.lastError);
           const head = workspaceVersionOf(copied);
+          // A failed attempt's workspace version is kept too: the app and the automatic deploy must know which files failed.
+          if (head !== null && s.lastError && s.failure) this.remember(key, s.failure.attempt, head);
+          if (s.lastError) throw new HostingError(s.lastError);
           if (head !== null && s.current) this.remember(key, s.current.version, head);
           return `Version ${s.current?.version ?? "?"} is running.${copied ? ` ${copied}` : ""}`;
         } finally {
@@ -368,7 +383,9 @@ export class HostingService {
     const live = s.asleep || (s.current && (s.state === "running" || s.state === "updating"));
     return {
       status: {
-        state: s.asleep ? "running" : s.state, ...(s.asleep ? { asleep: true } : {}), version: s.current?.version ?? null, versions: s.versions, lastError: s.lastError, log: s.buildLog.slice(-100), kind: s.current?.kind ?? null,
+        state: s.asleep ? "running" : s.state, ...(s.asleep ? { asleep: true } : {}), version: s.current?.version ?? null, versions: s.versions, lastError: s.lastError?.slice(0, 600) ?? null, log: newestLines(s.buildLog), kind: s.current?.kind ?? null,
+        // Why the last start or deploy failed: the cause, what to do, and which workspace version it was (null: not from a shared workspace).
+        ...(s.failure ? { failure: { ...s.failure, summary: s.failure.summary.slice(0, 300), file: s.failure.file?.slice(0, 200) ?? null, revision: this.built.get(s.project)?.get(s.failure.attempt) ?? null } } : {}),
         // The workspace version the running version was built from (null: it was not built from a shared workspace, or this is not known).
         workspaceVersion: s.current ? this.built.get(s.project)?.get(s.current.version) ?? null : null,
         ...(this.used.get(s.project)?.usage ? { usage: this.used.get(s.project)!.usage } : {}),
