@@ -208,6 +208,29 @@ describe("modes: Watch only and Collaborate", () => {
   });
 });
 
+// Links need a special right on Windows.
+describe.skipIf(process.platform === "win32")("the live view: a proposed edit and links in the folder", () => {
+  it("is neither shown nor applied through a link out of the project folder", async () => {
+    const { clock, a, b } = await pair("edit-link", "collaborate");
+    a.write("src/ok.js", "one\n");
+    await a.syncCycle();
+    await settle();
+    await b.service.view("p");
+    await b.service.addNote("p", { kind: "edit", path: "src/ok.js", body: "change", text: "two\n" });
+    clock.t += 20_000;
+    await settle();
+    const edit = (await a.service.view("p")).notes.find((n) => n.kind === "edit")!;
+    const other = path.join(root, "edit-link", "other");
+    fs.mkdirSync(other);
+    fs.writeFileSync(path.join(other, "ok.js"), "one\n");
+    fs.rmSync(path.join(a.workDir!, "src"), { recursive: true });
+    fs.symlinkSync(other, path.join(a.workDir!, "src"));
+    expect((await a.service.proposedEdit("p", edit.id)).current).toBeNull();
+    await expect(a.service.applyEdit("p", edit.id)).rejects.toThrow();
+    expect(fs.readFileSync(path.join(other, "ok.js"), "utf8")).toBe("one\n");
+  });
+});
+
 describe("traffic", () => {
   it("200 file saves give a small number of Realtime messages, and it stops growing when A stops", { timeout: 180_000 }, async () => {
     const { server, clock, a, b } = await pair("traffic");
