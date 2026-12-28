@@ -127,6 +127,19 @@ export function byActivity(chats) {
   return chats.map((p, i) => [p, i]).sort((a, b) => at(b[0]) - at(a[0]) || b[1] - a[1]).map(([p]) => p);
 }
 
+// Recent as one list, the most recently used first: the chats from New chat (each a project of its own, by lastActive)
+// and the conversations in Chats (the open one by when a message was last sent in Chats, the others by when they were
+// put away). Before, every chat from New chat came first, so a conversation in Chats you went back to stayed below them.
+// Rows that were never used keep their order, the chats from New chat first.
+export function recentRows(chats, conversations, generalLastActive = 0) {
+  const num = (v) => (Number.isFinite(v) ? v : 0);
+  const rows = [
+    ...byActivity(chats || []).map((p) => ({ kind: 'project', item: p, at: num(p?.lastActive) })),
+    ...(conversations || []).map((c) => ({ kind: 'chat', item: c, at: c?.current ? num(generalLastActive) : num(c?.updatedAt) })),
+  ];
+  return rows.map((r, i) => [r, i]).sort((a, b) => b[0].at - a[0].at || a[1] - b[1]).map(([{ kind, item }]) => ({ kind, item }));
+}
+
 // A new standalone workspace receives a title from its first actual user message, and once more from its first team
 // plan's goal, which says in a few words what the work is (like the short titles other chat apps give). autoNamed:
 // the name is still the one taken from the message; a name the person chose is never replaced.
