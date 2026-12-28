@@ -3,9 +3,9 @@
 // Everything it does goes through the same calls a person's buttons make; it gives the Manager nothing but a message.
 import { chainOf, runCostMicros } from './live-chat.mjs';
 import { startsByItself } from './hosting-ui.mjs';
-import { deliveryStage, failureOf, repairMessage, repairPlan, repairable } from './verified-delivery.mjs';
+import { deletedFile, deliveryStage, failureOf, repairMessage, repairPlan, repairable } from './verified-delivery.mjs';
 
-export const newMemory = () => ({ plans: new Map(), reset: new Set(), started: new Set() });
+export const newMemory = () => ({ plans: new Map(), reset: new Set(), started: new Set(), lost: new Map() });
 
 // Whether the project's last run used anything charged per use. A repair never starts paid work by itself, and no run to go by counts as paid.
 export function lastRunCost(messages) {
@@ -22,12 +22,30 @@ const quietly = async (call, fallback = null) => {
   }
 };
 
-// Claims a failure and, when it is to be repaired, sends it to the Manager. The plan it settled on, or null to look again later.
-async function send(app, ctx, view, failure) {
+// The file the server lacked, when the project's history can give it back: { path, sha }, else null. Looked up once.
+async function lost(app, ctx, failure) {
+  if (failure.kind !== 'missing_file' || !failure.file || !app.shared || !ctx.files) return null;
+  const key = `${app.id}:${failure.attempt}`;
+  if (!ctx.memory.lost.has(key)) {
+    const found = await quietly(() => deletedFile(() => ctx.files.history(app.shared.sharedProjectId), app.root, failure.file), undefined);
+    if (found === undefined) return null;
+    ctx.memory.lost.set(key, found);
+  }
+  return ctx.memory.lost.get(key);
+}
+
+// Claims a failure and, when it is to be repaired, puts the lost file back or sends it to the Manager. The plan it settled on, or
+// null to look again later.
+async function send(app, ctx, view, failure, back) {
   if (!repairable(failure)) return { act: 'stop', why: 'machine' };
   const claim = await quietly(() => ctx.api.repairClaim(app.id, app.shared, failure.attempt, failure.revision, failure.signature), undefined);
   if (claim === undefined) return null;
   const plan = repairPlan(failure, claim, ctx.maxRepairs);
+  if (plan.act === 'repair' && back) {
+    // No AI for what the project already had. It goes back like any change, so a teammate's newer work is not overwritten.
+    const done = await quietly(async () => { await ctx.files.restore(app.shared.sharedProjectId, back.path, back.sha); return true; }, false);
+    return done ? { act: 'restored', file: back.path } : { act: 'ask', why: 'restore' };
+  }
   if (plan.act === 'repair') {
     ctx.send(repairMessage({ name: app.name, failure, log: view.log, attempt: plan.attempt, max: plan.of, sameAsBefore: plan.sameAsBefore }));
     ctx.canSend = false;
@@ -45,9 +63,11 @@ async function decide(app, ctx, view, failure) {
   if (view.pending?.mine !== true) return { act: 'wait', why: 'other' };
   if (!ctx.canEdit) return { act: 'wait', why: 'viewer' };
   if (!ctx.autoRepair) return { act: 'ask', why: 'off' };
-  if (ctx.paid) return { act: 'ask', why: 'paid' };
-  if (!ctx.canSend) return { act: 'wait', why: 'busy' };
-  const plan = await send(app, ctx, view, failure);
+  // Putting a file back costs nothing and needs no Manager.
+  const back = await lost(app, ctx, failure);
+  if (!back && ctx.paid) return { act: 'ask', why: 'paid' };
+  if (!back && !ctx.canSend) return { act: 'wait', why: 'busy' };
+  const plan = await send(app, ctx, view, failure, back);
   if (plan) ctx.memory.plans.set(key, plan);
   return plan ?? { act: 'wait', why: 'unreachable' };
 }
@@ -71,7 +91,7 @@ export async function watchOnce(apps, ctx) {
     }
     const failure = failureOf(view);
     const plan = failure ? await decide(app, ctx, view, failure) : null;
-    seen[app.id] = { view, plan, stage: deliveryStage(view, { repairing: plan?.act === 'repair' }) };
+    seen[app.id] = { view, plan, stage: deliveryStage(view, { repairing: plan?.act === 'repair' || plan?.act === 'restored' }) };
   }
   return seen;
 }
@@ -81,7 +101,7 @@ export async function repairNow(app, ctx) {
   const view = await quietly(() => ctx.api.view(app.id));
   const failure = view && failureOf(view);
   if (!failure || !ctx.canSend || !ctx.canEdit) return null;
-  const plan = await send(app, ctx, view, failure);
+  const plan = await send(app, ctx, view, failure, await lost(app, ctx, failure));
   if (plan) ctx.memory.plans.set(`${app.id}:${failure.attempt}`, plan);
   return plan;
 }

@@ -38,6 +38,28 @@ export function repairPlan(failure, claim, max) {
 }
 
 const PHASE = { checks: 'runtime-verification', build: 'build' };
+// A server that lacked a file: when the shared history says the file was deleted, it can be put back as it was, without an AI.
+const EXTENSIONS = ['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.json', '/index.js', '/index.ts'];
+// The path in the project of a file named from the app's folder; null when it points outside the project.
+const inProject = (root, file) => {
+  const parts = [];
+  for (const part of `${root ?? ''}/${file}`.split('/')) {
+    if (part === '..') { if (!parts.length) return null; parts.pop(); }
+    else if (part && part !== '.') parts.push(part);
+  }
+  return parts.join('/') || null;
+};
+// { path, sha } of what to put back, or null: never there, written since, renamed away, or more than one file it could be.
+// history: the shared workspace's changes, newest first. A file named without its extension is looked for with each.
+export async function deletedFile(history, root, file) {
+  const base = inProject(root, file);
+  if (!base) return null;
+  const paths = /\.[A-Za-z0-9]+$/.test(base) ? [base] : EXTENSIONS.map((e) => base + e);
+  const entries = await history();
+  const found = paths.map((p) => ({ p, last: entries.find((e) => e.path === p || e.from === p) })).filter(({ p, last }) => last?.kind === 'delete' && last.path === p && last.base);
+  return found.length === 1 ? { path: found[0].p, sha: found[0].last.base } : null;
+}
+
 const short = (text, max) => String(text ?? '').slice(0, max);
 // The app's own output, cut to what helps and kept apart from the request: the last lines, none of which can close the block early.
 const output = (lines) => {
@@ -84,6 +106,7 @@ const LINES = {
   stalled: ['The repair published nothing new: see the chat.', 'retry'],
   viewer: ['An editor of the project can have it repaired.', null],
   unreachable: ['The repair could not be started just now; it is tried again.', null],
+  restore: ['A deleted file could not be put back by itself.', 'retry'],
 };
 
 // What the hosting row says about a repair, and the button it offers: 'ask' starts one, 'retry' counts from the start again.
@@ -92,6 +115,7 @@ export function repairLine(plan) {
   const of = plan.of ?? MAX_REPAIRS;
   if (plan.act === 'repair') return { text: `Sent to the Manager to repair (attempt ${plan.attempt} of ${of}).`, action: null };
   if (plan.act === 'skip') return { text: 'This failure has already been taken on.', action: 'retry' };
+  if (plan.act === 'restored') return { text: `The deleted file ${plan.file} was put back from the project's history. It is published and checked again.`, action: null };
   if (plan.why === 'attempts') return { text: `Stopped after ${of} repair ${of === 1 ? 'attempt' : 'attempts'}.`, action: 'retry' };
   const [text, action] = LINES[plan.why] ?? ['', null];
   return text ? { text, action } : null;

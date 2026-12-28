@@ -1,6 +1,6 @@
 // What a hosted app's state means, and when a failed version goes back to the Manager.
 import { describe, expect, it } from 'vitest';
-import { MAX_REPAIRS, checksOf, deliveryStage, failureOf, removedChecks, repairLine, repairMessage, repairPlan, repairStalled } from './verified-delivery.mjs';
+import { MAX_REPAIRS, checksOf, deletedFile, deliveryStage, failureOf, removedChecks, repairLine, repairMessage, repairPlan, repairStalled } from './verified-delivery.mjs';
 
 const check = (id, status, detail = '', required = true) => ({ id, title: `Title of ${id}`, required, status, detail });
 const running = (over = {}) => ({ state: 'running', version: 1, versions: [1], lastError: null, log: ['ok'], pending: null, verification: null, failure: null, workspaceVersion: 3, ...over });
@@ -111,6 +111,8 @@ describe('what the hosting row says about it', () => {
     for (const why of ['machine', 'unavailable']) expect(repairLine({ act: 'stop', why })).toMatchObject({ action: null });
     expect(repairLine({ act: 'wait', why: 'other' })).toMatchObject({ action: null });
     expect(repairLine(null)).toBeNull();
+    expect(repairLine({ act: 'restored', file: 'game/match.js' }).text).toContain('game/match.js was put back');
+    expect(repairLine({ act: 'ask', why: 'restore' })).toMatchObject({ action: 'retry' });
     expect(repairLine({ act: 'ask', why: 'stalled' })).toMatchObject({ action: 'retry' });
   });
 
@@ -149,5 +151,25 @@ describe('what the hosting row says about it', () => {
     expect(removedChecks(view)).toEqual({ version: 1, detail });
     expect(removedChecks({ ...view, verification: { ...view.verification, attempt: 2 } })).toBeNull();
     expect(removedChecks(running())).toBeNull();
+  });
+});
+
+describe('a file the server lacked', () => {
+  const entry = (version, kind, path, base = 'a'.repeat(64), from = null) => ({ version, kind, path, from, base, sha256: kind === 'delete' ? null : 'b'.repeat(64) });
+  const history = (...entries) => async () => [...entries].sort((x, y) => y.version - x.version);
+
+  it('is found when the newest change of it was its deletion, with the content it had', async () => {
+    const h = history(entry(1, 'put', 'game/match.js', null), entry(4, 'delete', 'game/match.js', 'c'.repeat(64)), entry(5, 'put', 'game/server.js'));
+    expect(await deletedFile(h, 'game', 'match.js')).toEqual({ path: 'game/match.js', sha: 'c'.repeat(64) });
+    // A bundler names it without its extension.
+    expect(await deletedFile(history(entry(2, 'delete', 'game/src/match.js')), 'game', 'src/match')).toEqual({ path: 'game/src/match.js', sha: 'a'.repeat(64) });
+  });
+
+  it('is left alone when it was written again, renamed away, never there, or could be two files', async () => {
+    expect(await deletedFile(history(entry(4, 'delete', 'game/match.js'), entry(6, 'put', 'game/match.js')), 'game', 'match.js')).toBeNull();
+    expect(await deletedFile(history(entry(4, 'rename', 'game/duel.js', null, 'game/match.js')), 'game', 'match.js')).toBeNull();
+    expect(await deletedFile(history(entry(1, 'put', 'game/server.js')), 'game', 'match.js')).toBeNull();
+    expect(await deletedFile(history(entry(2, 'delete', 'src/match.js'), entry(3, 'delete', 'src/match.ts')), '', 'src/match')).toBeNull();
+    expect(await deletedFile(history(entry(2, 'delete', 'secret.js')), 'game', '../../secret.js')).toBeNull();
   });
 });

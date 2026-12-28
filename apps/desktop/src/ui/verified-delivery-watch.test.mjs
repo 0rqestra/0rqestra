@@ -120,3 +120,42 @@ describe('what the last run cost', () => {
     expect(lastRunCost([{ kind: 'user', text: 'hello' }])).toBe(true);
   });
 });
+
+describe('a version that lacked a file the project had', () => {
+  const SHA = 'c'.repeat(64);
+  const missing = () => failed({ failure: { kind: 'missing_file', attempt: 2, at: 5, summary: 'Missing required module: ./match.js', action: '', file: 'match.js', revision: 6 } });
+  const files = (entries, restored, fail = false) => ({
+    history: async () => entries,
+    restore: async (...a) => { if (fail) throw new Error('gone'); restored.push(a); },
+  });
+  const deleted = [{ version: 4, kind: 'delete', path: 'game/match.js', from: null, base: SHA, sha256: null }];
+
+  it('gets it back from the history, without the Manager, also when it is busy and runs cost money', async () => {
+    const restored = [];
+    const s = setup(missing(), { ctx: { files: files(deleted, restored), paid: true, canSend: false } });
+    const seen = await s.look();
+    expect(seen[APP.id]).toMatchObject({ plan: { act: 'restored', file: 'game/match.js' }, stage: { stage: 'repairing' } });
+    await s.look();
+    expect(restored).toEqual([['p1', 'game/match.js', SHA]]);
+    expect(s.sent).toEqual([]);
+    expect(s.calls.filter((c) => c[0] === 'claim')).toHaveLength(1);
+  });
+
+  it('asks the Manager when the history has no deletion of it, and a person when putting it back fails', async () => {
+    const restored = [];
+    const never = setup(missing(), { ctx: { files: files([], restored) } });
+    await never.look();
+    expect(never.sent).toHaveLength(1);
+    expect(restored).toEqual([]);
+    const gone = setup(missing(), { ctx: { files: files(deleted, restored, true) } });
+    expect((await gone.look())[APP.id].plan).toEqual({ act: 'ask', why: 'restore' });
+    expect(gone.sent).toEqual([]);
+  });
+
+  it('puts nothing back when repair is off', async () => {
+    const restored = [];
+    const off = setup(missing(), { ctx: { files: files(deleted, restored), autoRepair: false } });
+    expect((await off.look())[APP.id].plan).toEqual({ act: 'ask', why: 'off' });
+    expect(restored).toEqual([]);
+  });
+});

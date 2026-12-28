@@ -1,5 +1,5 @@
 // Keeps the open project's hosted apps in view (verified-delivery-watch.mjs), also with the preview closed.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { newMemory, repairNow, watchOnce } from './verified-delivery-watch.mjs';
 
 const EVERY = 20_000;
@@ -15,7 +15,8 @@ const metered = async () => {
 
 export function useVerifiedDelivery({ projectId, apps, ...options }) {
   const api = globalThis.window?.orqestra?.hosting;
-  const live = globalThis.window?.orqestra?.teams?.live;
+  const teams = globalThis.window?.orqestra?.teams;
+  const live = teams?.live;
   const [state, setState] = useState({ projectId: null, seen: {} });
   const memory = useRef({ ...newMemory(), outbox: new Map() });
   const latest = useRef(null);
@@ -31,11 +32,17 @@ export function useVerifiedDelivery({ projectId, apps, ...options }) {
     now.send(text);
   }, []);
 
+  // The shared workspace's history, to put back a file the server lacked (the desktop app; the web has none).
+  const files = useMemo(() => (teams?.workspaceHistory && teams?.restoreWorkspaceFile ? {
+    history: async (id) => (await teams.workspaceHistory(id)).entries,
+    restore: (id, rel, sha) => teams.restoreWorkspaceFile(id, rel, sha),
+  } : null), [teams]);
+
   const context = useCallback((now, payPerUse = true) => ({
-    api, live, memory: memory.current, autoRepair: now.autoRepair, maxRepairs: now.maxRepairs, startsItself: now.startsItself, canEdit: now.canEdit, paid: now.paid || payPerUse, stalled: now.stalled,
+    api, live, files, memory: memory.current, autoRepair: now.autoRepair, maxRepairs: now.maxRepairs, startsItself: now.startsItself, canEdit: now.canEdit, paid: now.paid || payPerUse, stalled: now.stalled,
     canSend: now.canSend && !memory.current.outbox.has(now.projectId),
     send: (text) => { memory.current.outbox.set(now.projectId, text); flush(); },
-  }), [api, live, flush]);
+  }), [api, live, files, flush]);
 
   const look = useCallback(async () => {
     if (looking.current) return;
