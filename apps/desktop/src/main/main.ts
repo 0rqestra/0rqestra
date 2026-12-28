@@ -92,6 +92,7 @@ import { customerAdapters } from "./providers/customer";
 import { adapterOf, isConnectionId, isToolId } from "./providers/types";
 import { askOnce } from "./teams/area-proposal";
 import { watchWindowPage } from "./window-recovery";
+import { noteMainError, recentProblems } from "./problem-log";
 import { handlePreviewScheme, isPreviewUrl, registerPreviewScheme, watchPreviewProblems } from "./preview/preview-protocol";
 import {
   createSmokeOutcome,
@@ -191,6 +192,16 @@ ipcMain.handle("app:get-info", (event) => {
     flavor: FLAVOR.flavor,
     flavorName: FLAVOR.name,
   };
+});
+
+// Crashes, hangs and the main process's own uncaught errors, for the report the person copies (problem-log.ts). The
+// monitor only listens: Electron still handles the error as before.
+process.on("uncaughtExceptionMonitor", (error) => noteMainError(error));
+ipcMain.handle("app:problems", (event) => {
+  if (!isFromMainWindow(event)) {
+    throw new Error("Rejected IPC from an untrusted sender.");
+  }
+  return recentProblems();
 });
 
 if (process.platform === "win32") app.setAppUserModelId(FLAVOR.appUserModelId);

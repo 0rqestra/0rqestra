@@ -57,6 +57,8 @@ ipcMain.handle("app:get-info", () => ({
   flavorName: FLAVOR.name,
   web: true,
 }));
+// The page is the whole app here: its own error list (ui/problem-report.mjs) is all there is.
+ipcMain.handle("app:problems", () => []);
 
 const replyNotifications = registerNotificationIpc(fromPage, getWindow);
 const connections = createConnectionService();

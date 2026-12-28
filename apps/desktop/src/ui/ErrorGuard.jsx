@@ -35,7 +35,9 @@ export class ErrorGuard extends React.Component {
 // Copies what this window knows about its errors, with the app's version. The person reads it before pasting it.
 export async function copyProblemReport() {
   const info = await window.orqestra?.getAppInfo?.().catch(() => null) ?? null;
-  const text = reportText({ info, userAgent: navigator.userAgent });
+  // A crash or a hang before this page loaded is only known to the app (main/problem-log.ts).
+  const events = await window.orqestra?.getProblems?.().catch(() => []) ?? [];
+  const text = reportText({ info, events, userAgent: navigator.userAgent });
   return await copyText(text) ? 'Copied. Read it before you paste it into your report.'
     : 'Copying did not work here. Say what you did and what happened instead.';
 }
