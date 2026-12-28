@@ -24,8 +24,22 @@ describe('Settings on a phone', () => {
 
   it('moves a wide control under its name and keeps a switch beside it', () => {
     expect(rules).toContain('.settings-row{flex-wrap:wrap;');
-    expect(rules).toContain('.settings-row>span{flex:1 1 160px}');
+    expect(rules).toContain('.settings-row>span:first-child{flex:1 1 160px}');
     expect(rules).toContain('.settings-input{width:100%}');
+  });
+
+  // Seen at 390 px on 2026-12-28: every span in a row grew, so the Updates pill ran the width of the screen, and the
+  // name of Instructions for every chat (a column) was 160 px tall, with an empty gap above its box.
+  it('grows only the name of a row, and not the height of a name above its box', () => {
+    expect(rules).not.toContain('.settings-row>span{');
+    const at = (rule) => rules.indexOf(rule);
+    expect(at('.settings-instructions>span:first-child{flex:none}')).toBeGreaterThan(at('.settings-row>span:first-child{flex:1 1 160px}'));
+  });
+
+  it('puts the account buttons under the name when they do not fit beside it', () => {
+    expect(css).toContain('@media (max-width:640px){.account-head{flex-wrap:wrap}.account-head>div{flex:1 1 160px}.account-actions{margin-left:0}}');
+    // After the rule it changes, so it wins at the same specificity.
+    expect(css.indexOf('.account-head>div{flex:1 1 160px}')).toBeGreaterThan(css.indexOf('.account-head>div{flex:1;min-width:0}'));
   });
 
   it('stacks the three team size choices', () => {

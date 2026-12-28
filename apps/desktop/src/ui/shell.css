@@ -78,7 +78,10 @@ a.shell-button{text-decoration:none;white-space:nowrap}
 .settings-tab{flex:none;white-space:nowrap}
 .settings-pane{padding:18px}
 .settings-row{flex-wrap:wrap;gap:10px 16px}
-.settings-row>span{flex:1 1 160px}
+/* Only a row's name grows. Every span did: the Updates pill ran the width of the screen, and Instructions for every
+   chat, a column, got a 160 px tall name with a gap above its box. */
+.settings-row>span:first-child{flex:1 1 160px}
+.settings-instructions>span:first-child{flex:none}
 .settings-input{width:100%}
 .theme-cards{gap:8px}
 .ai-team-size .motion-options{grid-template-columns:1fr}
@@ -261,6 +264,9 @@ html,body,.application>.titlebar,.workspace,.main-area{background:var(--shell-bg
 .account-avatar{width:48px;height:48px;font-size:18px}
 .account-head>div{flex:1;min-width:0}
 .account-actions{display:inline-flex;flex-wrap:wrap;gap:8px;margin-left:auto}
+/* On a phone the buttons go under the name when they do not fit beside it: beside it, "Not signed in. Sign in to add
+   friends and share projects." stood one word a line. */
+@media (max-width:640px){.account-head{flex-wrap:wrap}.account-head>div{flex:1 1 160px}.account-actions{margin-left:0}}
 .help-body a{color:var(--orq-accent-text,var(--shell-accent-text));text-decoration:underline;text-underline-offset:2px}
 .help-body a:hover{text-decoration-thickness:2px}
 /* Help on a touch screen without a mouse: no keyboard section (the return key starts a new line there, shortcuts.mjs). */
