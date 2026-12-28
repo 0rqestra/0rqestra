@@ -2,6 +2,7 @@
 
 Datum: 28 december 2026. Uppdraget ”Autonomous Verification, Deployment & Automatic Recovery”
 (alla 16 faser). Bygger på befintliga delar, i Dev. Commercial ändras inte.
+Hur det fungerar nu står i [`verifiering.md`](verifiering.md).
 
 ## Utredningen: händelsen med `match.js`
 
@@ -53,14 +54,16 @@ spelarfönster, reservplaneringen vid användningsgränser.
    `websocket`, `scenario` (flera klienter över HTTP/WebSocket), `browser` (körs av appen) och `manual`.
 4. **Status** `verification` i hosting-statusen, knuten till version och arbetsytans revision. Ny revision
    ogiltigförklarar tidigare resultat. Bara `passed` för den version som kör betyder **Verified**.
-5. **Webbläsarkontroller** körs av desktop-appen i två isolerade fönster mot den publicerade appen
-   (inget nytt på den delade servern). Kräver att appen är öppen; annars `waiting`.
+5. **Webbläsarkontroller** körs på servern i en låst container (Playwright-avbildningen, gVisor), en i
+   taget, på appens eget nätverk, så att de inte kräver att någons dator är igång. Får minnet slut
+   avslutas den före andra processer. (Först föreslogs desktop-appen; ändrat under arbetet.)
 6. **Automatisk rättning** genom Managerns omplanering: strukturerad felrapport, högst 3 försök per cykel,
    stopp vid samma fel utan framsteg, vid användningsgräns och när en människa behövs. Bara en medlems
    app agerar (den som beställde publiceringen).
 7. **Färdigt arbete förs över automatiskt** i 0rqestras egna arbetsytor, med samma spärrar som Apply.
    Kopplade egna mappar (git) ändras inte utan klick.
 8. **Automatiskt nytt deploy** även efter ett misslyckat, när filer ändrats.
+9. **Raderad fil** som servern saknar läggs tillbaka från arbetsytans historik, utan AI.
 
 ## Ordning
 
