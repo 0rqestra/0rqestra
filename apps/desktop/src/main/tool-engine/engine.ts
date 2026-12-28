@@ -12,7 +12,7 @@ import { webContext, type WebSearch } from "../web-research";
 import { upstreamFamily } from "../quality-policy";
 import { isUpstreamFailure } from "../providers/types";
 import { ModelError, type EngineMessage, type ModelClient, type ModelErrorKind, type ModelTurn } from "./standard";
-import { runTool, toolsFor, type BrowseFetch, type TeamHooks, type ToolContext } from "./tools";
+import { runTool, TOOL_OUTPUT, toolsFor, type BrowseFetch, type TeamHooks, type ToolContext } from "./tools";
 
 // The Orqestra Tool Engine: agents that work in a project folder with tools, through any AI that can call tools
 // (Orqestra AI, or the person's own API connection). Plain code decides the order, the limits and who may write
@@ -85,7 +85,6 @@ export interface EngineResult {
 
 export const DEFAULT_HOSTS = ["developer.mozilla.org", "nodejs.org", "docs.python.org", "pypi.org", "www.npmjs.com", "registry.npmjs.org", "react.dev", "vitejs.dev", "vite.dev", "docs.github.com", "learn.microsoft.com", "en.wikipedia.org", "stackoverflow.com", "github.com", "raw.githubusercontent.com"];
 
-const TOOL_OUTPUT = 20_000;
 // Old tool output is dropped above this size, down to 60 % of it in one go: the start of the conversation then stays
 // the same for many turns, so the AI company's prompt cache keeps working (a cached read costs a tenth or less).
 const CONTEXT_CHARS = 200_000;
