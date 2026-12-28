@@ -29,7 +29,7 @@ import { UsageLedger, type CallKind, type UsageEntry, type UsageTotals } from ".
 import { AgentLocks, capabilitiesOf, missingText, permissionsOf, qualified, qualifies, taskNeeds, type Capability, type TaskNeeds } from "./assignment";
 import { outputProblems, unifiedDiff } from "./diff";
 import { applyAnswerEdits } from "./edits";
-import { existingFiles, fileVersion, fileVersions, listFiles, readFiles, writeFiles } from "./workspace";
+import { existingFiles, fileListText, fileVersion, fileVersions, listFiles, readFiles, writeFiles } from "./workspace";
 import { isStuck, ProviderFailure, providerReason, TOOL_NAME, toolLabel, type ReservationConflict, type TaskReason } from "./recovery";
 import { checkpointPrompt, makeCheckpoint, type CheckpointStep, type RunState, type TaskCheckpoint } from "./checkpoint";
 import { codeFiles, fileReader, graphExcerpts, graphInstructions, graphQuestion, isDiscovery, isGraphSkill, relatedTests, wantsGraph, wantsTests, type GraphProvider, type GraphStatus } from "./graph";
@@ -2321,7 +2321,7 @@ The user answered: ${q.answer}`);
       : fileReader(root);
     const howTo = folder
       ? `Find the code yourself in the checkout (folder ${folder.id}): search with a need of kind "search" (a symbol, a word or part of a file name), then read only the lines you need with kind "computer" and ref "${folder.id}/<path>#L<from>-<to>". Put several needs in one answer. In your brief, cite each finding as path, symbol and line range, for example "${folder.id}/team/plan.ts#L40-60 parsePlan".`
-      : `You may ask for any of these project files (read-only) with <orqestra-need> kind "file". Ask once, for all you need:\n${listFiles(this.o.workspace).join(", ")}`;
+      : `You may ask for any of these project files (read-only) with <orqestra-need> kind "file". Ask once, for all you need:\n${fileListText(listFiles(this.o.workspace, 201))}`;
     this.graphNotes.set(task.id, { id: "discovery", name: "Finding the code", instructions: howTo });
     if (!graphWanted) return;
     const ctx = await this.o.graph!.context(root, graphQuestion(task), { wantTests: wantsTests(task) })

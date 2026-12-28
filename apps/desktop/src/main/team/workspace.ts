@@ -102,6 +102,21 @@ export function readFiles(root: string, paths: string[], maxChars: number): { pa
 // step 1, the workspace has a node_modules folder whose thousands of files would fill the list before the project's own).
 const ALWAYS_SKIP = new Set(["node_modules", ".git"]);
 
+// A file list for a prompt. Each folder is written once, with its files after it, when that is shorter: in a project with
+// folders their paths are most of the list. A list that stops at `max` says so, so the rest is not taken for missing.
+export function fileListText(files: string[], max = 200): string {
+  const shown = files.slice(0, max);
+  const folders = new Map<string, string[]>();
+  for (const file of shown) {
+    const at = file.lastIndexOf("/") + 1;
+    const names = folders.get(file.slice(0, at));
+    if (names) names.push(file.slice(at)); else folders.set(file.slice(0, at), [file.slice(at)]);
+  }
+  const flat = shown.join(", ");
+  const grouped = `(by folder; a file's path is its folder and its name)\n${[...folders].map(([folder, names]) => `${folder || "top folder"}: ${names.join(", ")}`).join("\n")}`;
+  return `${grouped.length < flat.length ? grouped : flat}${files.length > shown.length ? "\n[More files exist than this list shows.]" : ""}`;
+}
+
 // Which of these paths are files in the project, spelled as on the disk. Only the folders on their way are read, so it is
 // right in a project of any size, where a list (listFiles) stops at its limit and says nothing about the rest. The same
 // files count as in listFiles: plain paths, no links, no packages, no tool output; upper and lower case are the same.
