@@ -94,8 +94,18 @@ function saidPort(lines: string[]): number | null {
 const errorLine = (lines: string[]): string | null =>
   lines.find((l) => /^(?:\w+)?Error(?: \[\w+\])?: /.test(l)) ?? lines.find((l) => /^npm (?:error|ERR!) (?!code )/.test(l)) ?? null;
 
+// What a build fails on when the server, not the project, is at fault: the package registry out of reach, a full disk, no
+// build box. npm's own lines only, for the network: a build may fail to reach something of its own, and that is the project's.
+const SERVER_FAULT = [/^npm (?:error|ERR!).*\b(?:EAI_AGAIN|ENOTFOUND|ECONNRESET|ETIMEDOUT|ECONNREFUSED|socket hang up|network request)\b/, /\bENOSPC\b|no space left on device/i, /\btoomanyrequests\b/i];
+
+export const buildBoxFault = (log: string[], error: string): boolean => error.startsWith("The build box could not start") || log.some((l) => SERVER_FAULT.some((p) => p.test(l)));
+
 export function diagnoseBuild(log: string[], error: string): Failure {
   const lines = log.map(scrubSecrets);
+  if (buildBoxFault(lines, error)) {
+    const why = lines.find((l) => SERVER_FAULT.some((p) => p.test(l))) ?? scrubSecrets(error);
+    return { kind: "start", file: null, summary: `The server could not build the project: ${cut(why.trim())}`, action: "Try again. If it repeats, the hosting server needs a look; a change to the project would not help." };
+  }
   const known = fromLog(lines);
   if (known) return known;
   const why = errorLine(lines);

@@ -70,7 +70,7 @@ const LINES = {
   off: ['Automatic repair is off.', 'ask'],
   paid: ['Not repaired by itself, because it might cost money: paid API usage is on, or no earlier run shows it is free.', 'ask'],
   same_error: ['Stopped: two repairs left the same error.', 'retry'],
-  machine: ['The server could not start it; a change to the project would not help. Press Redeploy to try again.', null],
+  machine: ['The server could not build or start it; a change to the project would not help. Press Redeploy to try again.', null],
   unavailable: ['Automatic repair is not available on this server yet.', null],
   busy: ['Repaired when the Manager is free.', null],
   other: ['Whoever deployed it gets it repaired.', null],

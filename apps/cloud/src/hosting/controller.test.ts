@@ -68,6 +68,22 @@ describe("the Hosting Controller", () => {
   const nodePlan = detectHosting({ packageJson: { scripts: { start: "node server.js", build: "echo" } }, files: ["package.json", "server.js"] });
   const names = (verb: string) => calls.filter((c) => c[0] === verb).map((c) => c[c.indexOf("--name") + 1] ?? c.at(-1));
 
+  it("builds once more when the server's network failed it, and says it was the server when it fails again", async () => {
+    let builds = 0;
+    const flaky = make({ builder: () => Promise.resolve(++builds === 1 ? { ok: false, error: "npm ci failed (exit 1).", log: ["npm error code EAI_AGAIN"] } : { ok: true, error: null, log: ["built"] }) });
+    expect(await flaky.deploy("padel", project("padel", { "package.json": "{}", "server.js": "x" }), nodePlan)).toMatchObject({ state: "running", current: { version: 1 } });
+    expect(builds).toBe(2);
+    builds = 0;
+    const down = make({ builder: () => { builds++; return Promise.resolve({ ok: false, error: "npm ci failed (exit 1).", log: ["npm error code EAI_AGAIN"] }); } });
+    expect(await down.deploy("lobby", project("lobby", { "package.json": "{}", "server.js": "x" }), nodePlan)).toMatchObject({ failure: { kind: "start" } });
+    expect(builds).toBe(2);
+    // The project's own error is not tried again.
+    builds = 0;
+    const broken = make({ builder: () => { builds++; return Promise.resolve({ ok: false, error: "npm run build failed (exit 1).", log: ["SyntaxError: Unexpected token"] }); } });
+    await broken.deploy("golf", project("golf", { "package.json": "{}", "server.js": "x" }), nodePlan);
+    expect(builds).toBe(1);
+  });
+
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "orq-hosting-"));
     script = { buildCode: 0, runCode: 0, ip: "172.30.0.2", healthy: true, running: "true 0", logs: "" };

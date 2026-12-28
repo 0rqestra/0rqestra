@@ -13,7 +13,7 @@ import type { Docker } from "../docker";
 import { folderBytes, openToContainer } from "../run-box";
 import { checkApp, requiredIds, VERIFICATION_STATES, type AppBrowser, type AppTarget, type CheckResult, type Verification, type VerificationState } from "./app-checks";
 import { isHostingPlan, type HostingPlan } from "./detect";
-import { diagnoseBuild, diagnoseStart, failureLine, scrubSecrets, type ContainerEnd, type Failure } from "./failure";
+import { buildBoxFault, diagnoseBuild, diagnoseStart, failureLine, scrubSecrets, type ContainerEnd, type Failure } from "./failure";
 import { checkIntegrity } from "./integrity";
 import { DEFAULT_RESTART, nextRestart, type RestartPolicy } from "./restart-policy";
 import { boxId, type Builder, type BuildResult } from "./builder";
@@ -704,8 +704,16 @@ export class HostingController {
     }
   }
 
-  // Install and build, in the builder when there is one, else step by step in a throwaway container with no network.
+  // The server's own fault (network, disk, build box) is tried once more; the project's is not.
   private async build(project: string, v: Version, steps: string[][]): Promise<BuildResult> {
+    const first = await this.buildOnce(project, v, steps);
+    if (first.ok || !buildBoxFault(first.log, first.error ?? "") || this.leaving.has(project)) return first;
+    const second = await this.buildOnce(project, v, steps);
+    return { ...second, log: ["The first try failed on the server's side and was repeated.", ...second.log] };
+  }
+
+  // Install and build, in the builder when there is one, else step by step in a throwaway container with no network.
+  private async buildOnce(project: string, v: Version, steps: string[][]): Promise<BuildResult> {
     const timeoutMs = this.o.buildTimeoutMs ?? 10 * 60_000;
     if (this.o.builder) return this.o.builder({ project, version: v.version, dir: v.dir, steps, limits: v.limits, timeoutMs });
     const log: string[] = [];

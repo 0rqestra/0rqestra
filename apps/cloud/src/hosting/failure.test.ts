@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { diagnoseBuild, diagnoseStart, scrubSecrets, type ContainerEnd } from "./failure";
+import { buildBoxFault, diagnoseBuild, diagnoseStart, scrubSecrets, type ContainerEnd } from "./failure";
 
 // The messages below are what Node 22 (the hosting image) prints, with the project mounted at /app.
 const ended = (log: string, more: Partial<ContainerEnd> = {}): ContainerEnd => ({ running: false, exitCode: 1, oomKilled: false, log: log.split("\n").filter(Boolean), ...more });
@@ -72,6 +72,23 @@ describe("why a hosted project did not start", () => {
   it("finds a missing file that stops a build too, and otherwise quotes the build's error", () => {
     expect(diagnoseBuild(['error during build:', 'Could not resolve "./match" from "src/main.js"'], "npm run build failed (exit 1).")).toMatchObject({ kind: "missing_file", file: "src/match", summary: "Missing required module: ./match, imported by src/main.js." });
     expect(diagnoseBuild(["npm error code EUSAGE", "npm error `npm ci` can only install packages when your package.json and package-lock.json are in sync."], "npm ci failed (exit 1).")).toMatchObject({ kind: "build", summary: "npm ci failed (exit 1). npm error `npm ci` can only install packages when your package.json and package-lock.json are in sync." });
+  });
+
+  it("does not blame the project for the server's own network, disk or build box", () => {
+    for (const [log, error] of [
+      [["npm error code EAI_AGAIN", "npm error request to https://registry.npmjs.org/x failed, reason: getaddrinfo EAI_AGAIN registry.npmjs.org"], "npm ci failed (exit 1)."],
+      [["npm error network request to https://registry.npmjs.org/x failed, reason: read ECONNRESET"], "npm ci failed (exit 1)."],
+      [["Error: ENOSPC: no space left on device, write"], "npm run build failed (exit 1)."],
+      [[], "The build box could not start: docker: cannot connect to the Docker daemon."],
+    ] as [string[], string][]) {
+      expect(diagnoseBuild(log, error)).toMatchObject({ kind: "start", file: null });
+      expect(buildBoxFault(log, error)).toBe(true);
+    }
+    // A package that does not exist, or a build that tries to reach its own database, is the project's to fix.
+    for (const log of [["npm error code E404", "npm error 404 Not Found - GET https://registry.npmjs.org/nope - Not found"], ["Error: connect ECONNREFUSED 127.0.0.1:5432"]]) {
+      expect(buildBoxFault(log, "npm ci failed (exit 1).")).toBe(false);
+      expect(diagnoseBuild(log, "npm ci failed (exit 1).").kind).not.toBe("start");
+    }
   });
 
   it("takes keys, tokens and passwords out of every line it quotes", () => {
