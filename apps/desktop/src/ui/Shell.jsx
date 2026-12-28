@@ -6,7 +6,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DockerCard, useDocker } from './DockerSetup.jsx';
 import { AILogo } from './AddAI.jsx';
 import { accountsPageName, flavorOf, isCustomerApp, noAIYet } from './flavor-ui.mjs';
-import { modelChoices, TEAM_SIZES, toggleAI, toggleModel } from './ai-settings.mjs';
+import { MAX_INSTRUCTIONS, modelChoices, TEAM_SIZES, toggleAI, toggleModel } from './ai-settings.mjs';
 import { familiesFor, familyFor } from './project-tree.mjs';
 import { modelLabel } from './reply-facts.mjs';
 import { MOTIONS, MOTION_LABEL, MOTION_HELP } from './work-pulse.mjs';
@@ -294,6 +294,10 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
             {tab === 'general' && <>
               <h3>General</h3>
               <label className="settings-row"><span><strong>Workspace name</strong><small>Shown at the bottom left.</small></span><input className="settings-input" value={name} maxLength={40} onChange={(e) => onName(e.target.value)} onBlur={(e) => { if (!e.target.value.trim()) onName('My workspace'); }}/></label>
+              <label className="settings-row settings-instructions"><span><strong>Instructions for every chat</strong><small>Orqestra follows these in every chat and project.</small></span>
+                <textarea className="settings-input" rows={4} maxLength={MAX_INSTRUCTIONS} value={aiSettings.instructions || ''} placeholder="For example: Answer in Swedish. Keep answers short. I build games in JavaScript." onChange={(e) => onAISettings?.({ ...aiSettings, instructions: e.target.value })}/>
+                {(aiSettings.instructions || '').length > MAX_INSTRUCTIONS - 200 && <small className="settings-count">{(aiSettings.instructions || '').length}/{MAX_INSTRUCTIONS}</small>}
+              </label>
               <div className="settings-row"><span><strong>Where your work is kept</strong><small>{storageNote({ web: isWebApp(appInfo), synced })}</small></span></div>
               <h4>Theme</h4>
               <div className="theme-cards" role="radiogroup" aria-label="Theme">

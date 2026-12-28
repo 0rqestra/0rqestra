@@ -1,23 +1,42 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { AI_SETTINGS_KEY, cleanAISettings, creditsOffer, dollars, forTeam, orqestraAIView, planOffers, readAISettings, saveAISettings, toggleAI, usageSummary, withRefillDay } from './ai-settings.mjs';
+import { AI_SETTINGS_KEY, MAX_INSTRUCTIONS, cleanAISettings, creditsOffer, dollars, forTeam, orqestraAIView, planOffers, readAISettings, saveAISettings, toggleAI, usageSummary, withRefillDay } from './ai-settings.mjs';
 import { modelLabel } from './reply-facts.mjs';
+import { MAX_INSTRUCTIONS as MAIN_MAX_INSTRUCTIONS } from '../main/chat-service.ts';
 
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) }; };
 
 describe('AI settings', () => {
   it('defaults to every AI on and Balanced, and keeps only known values', () => {
-    expect(readAISettings(memory())).toEqual({ off: [], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false });
-    expect(cleanAISettings({ off: ['kimi', 'kimi', 'evil', 3], mode: 'turbo' })).toEqual({ off: ['kimi'], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false });
+    expect(readAISettings(memory())).toEqual({ off: [], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '' });
+    expect(cleanAISettings({ off: ['kimi', 'kimi', 'evil', 3], mode: 'turbo' })).toEqual({ off: ['kimi'], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '' });
   });
   it('saves and reads back, and survives storage that throws', () => {
     const s = memory();
     expect(saveAISettings(s, { off: ['copilot'], mode: 'economy', teamSize: 'auto', noRetention: false })).toBe(true);
-    expect(JSON.parse(s.getItem(AI_SETTINGS_KEY))).toEqual({ off: ['copilot'], offModels: [], mode: 'economy', teamSize: 'auto', noRetention: false, quickFix: false });
-    expect(readAISettings(s)).toEqual({ off: ['copilot'], offModels: [], mode: 'economy', teamSize: 'auto', noRetention: false, quickFix: false });
+    expect(JSON.parse(s.getItem(AI_SETTINGS_KEY))).toEqual({ off: ['copilot'], offModels: [], mode: 'economy', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '' });
+    expect(readAISettings(s)).toEqual({ off: ['copilot'], offModels: [], mode: 'economy', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '' });
     const broken = { getItem: () => { throw new Error('no'); }, setItem: () => { throw new Error('no'); } };
-    expect(readAISettings(broken)).toEqual({ off: [], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false });
+    expect(readAISettings(broken)).toEqual({ off: [], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '' });
     expect(saveAISettings(broken, {})).toBe(false);
+  });
+  it('keeps the instructions for every chat as written, up to the limit, and nothing that is not text', () => {
+    expect(cleanAISettings({ instructions: 'Answer in Swedish.\nKeep it short.' }).instructions).toBe('Answer in Swedish.\nKeep it short.');
+    expect(cleanAISettings({ instructions: 'x'.repeat(MAX_INSTRUCTIONS + 50) }).instructions).toHaveLength(MAX_INSTRUCTIONS);
+    for (const v of [5, null, undefined, ['a'], { a: 1 }]) expect(cleanAISettings({ instructions: v }).instructions).toBe('');
+    const s = memory();
+    saveAISettings(s, { instructions: 'I build games in JavaScript.' });
+    expect(readAISettings(s).instructions).toBe('I build games in JavaScript.');
+  });
+  it('sends the instructions with each chat message, and lets the person edit them under Settings → General', () => {
+    expect(MAX_INSTRUCTIONS).toBe(MAIN_MAX_INSTRUCTIONS);
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    expect(app).toContain('notifyOnCompletion:true,...(aiSettings.instructions?.trim()?{instructions:aiSettings.instructions}:{}),');
+    const shell = readFileSync(new URL('./Shell.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    const general = shell.slice(shell.indexOf("{tab === 'general' && <>"), shell.indexOf("{tab === 'account'"));
+    expect(general).toContain('<strong>Instructions for every chat</strong>');
+    expect(general).toContain("maxLength={MAX_INSTRUCTIONS} value={aiSettings.instructions || ''}");
+    expect(general).toContain('onAISettings?.({ ...aiSettings, instructions: e.target.value })');
   });
   it('keeps quick fixes off unless they were switched on', () => {
     expect(cleanAISettings({ quickFix: true }).quickFix).toBe(true);
