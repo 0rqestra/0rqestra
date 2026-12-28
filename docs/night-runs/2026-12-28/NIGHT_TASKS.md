@@ -9,4 +9,4 @@
 | Slut kvot och agentbyte | Kevin | 4 rättelser, granskning pågår |
 | Multiplayer, Live och arbetsyta | Edwin (Live-servern: Philip) | 10 rättelser, granskning pågår |
 | Säkerhet | Philip | 9 rättelser, granskning pågår |
-| Prestanda och tokens | Kevin | pågår |
+| Prestanda och tokens | Kevin | 8 förbättringar integrerade, inte oberoende granskade |
