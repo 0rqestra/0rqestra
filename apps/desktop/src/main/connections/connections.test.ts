@@ -196,6 +196,13 @@ describe("custom model: test, assign, and use after a restart (local mock server
     expect(retryAt(String(7 * 24 * 3600), now)).toBe(s + 24 * 3600);
   });
 
+  it("names the AI that answered with an error, in place of \"the provider\"", async () => {
+    const service = new ConnectionService(new ConnectionStore(tmp(), box));
+    const c = service.save({ method: "custom-openai", name: "My Llama", baseUrl: `${base}/v1`, model: "llama3.2:3b" });
+    const events = await collect(service.adapter(c.id)!.chat({ provider: c.id, model: "broken:1b", effort: null, history: [], text: "x", cwd: "", raw: true }).events);
+    expect(events.at(-1)).toMatchObject({ type: "failed", reason: "provider_error", message: "My Llama answered with an error (500). model failed to load" });
+  });
+
   it("reports a wrong model, a stopped server and a removed connection clearly", async () => {
     const service = new ConnectionService(new ConnectionStore(tmp(), box));
     const c = service.save({ method: "custom-openai", name: "Mock", baseUrl: `${base}/v1`, model: "missing" });
@@ -204,7 +211,7 @@ describe("custom model: test, assign, and use after a restart (local mock server
     expect((await service.test(down.id)).message).toMatch(/Nothing answered|Could not reach/);
     expect(service.remove(c.id)).toBe(true);
     const gone = await collect(adapterOf({ claude: new CliFake("claude"), codex: new CliFake("codex"), connections: service }, c.id).chat({ provider: c.id, model: null, effort: null, history: [], text: "x", cwd: "", raw: true }).events);
-    expect(gone[0]).toMatchObject({ type: "failed", reason: "not_installed", message: expect.stringMatching(/was removed.*Add AI/) });
+    expect(gone[0]).toMatchObject({ type: "failed", reason: "not_installed", message: expect.stringMatching(/was removed.*in AI accounts/) });
   });
 
   it("Ollama preset: works without a key, and the check tells a stopped server, no models and a failing model apart", async () => {
@@ -267,7 +274,7 @@ describe("API keys", () => {
     service.save({ id: c.id, method: "custom-openai", name: "Keyed 2", baseUrl: `${base}/keyed/v1`, model: "llama3.2:3b", key: "sk-wrong-000000000000000" });
     const refused = await service.test(c.id);
     expect(refused).toMatchObject({ ok: false });
-    expect(refused.message).toMatch(/refused the key \(401\)/);
+    expect(refused.message).toMatch(/refused the key \(401\)\. Check the key in AI accounts\./);
     expect(refused.message).not.toMatch(/sk-wrong/);
     // Removing the key, then the connection, deletes the sealed key too.
     service.remove(c.id);
