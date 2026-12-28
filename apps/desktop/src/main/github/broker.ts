@@ -6,6 +6,7 @@ import path from "node:path";
 import { builtinExclusion } from "../workspace/sync-policy";
 import { ghEnv, type GhRun } from "./github";
 import { gitSettingsProblemSync, readsRepoSettings, SAFE_GIT_ARGS, safeGitEnv } from "../git-safety";
+import { readStored } from "../stored-json";
 
 // The GitHub broker (docs/github-agents-plan.md). Agents never hold a GitHub credential and never run git or gh
 // themselves: the app does their git work here, with the person's own git and gh sign-in, after checking each step
@@ -146,20 +147,32 @@ export function realGitRun(env: () => NodeJS.ProcessEnv = () => ghEnv()): GitRun
 export interface AutonomySetting { level: AutonomyLevel; approvedRepo: string | null }
 export class AutonomyStore {
   private data: Record<string, AutonomySetting> = {};
+  private loaded = false;
   constructor(private readonly file: string | null) {
-    if (!file) return;
+    this.load();
+  }
+
+  // Why the file could not be read, or null. Tried again at every use until it is read.
+  private load(): Error | null {
+    if (this.loaded) return null;
     try {
-      const raw = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, AutonomySetting>;
-      for (const [k, v] of Object.entries(raw)) {
+      const raw = this.file ? readStored(this.file) : null;
+      for (const [k, v] of Object.entries((raw ?? {}) as Record<string, AutonomySetting>)) {
         if (!RUN_ID.test(k) || !v || typeof v !== "object") continue;
         const level = v.level === 0 || v.level === 2 ? v.level : 1;
         const approvedRepo = typeof v.approvedRepo === "string" && /^[a-z0-9-]+\/[a-z0-9_.-]+$/.test(v.approvedRepo) ? v.approvedRepo : null;
         this.data[k] = { level, approvedRepo };
       }
-    } catch { /* none yet */ }
+      this.loaded = true;
+      return null;
+    } catch (error) {
+      return error as Error;
+    }
   }
 
   get(projectId: string): AutonomySetting {
+    // Not known right now, and the person may have turned GitHub off: off until it is.
+    if (this.load()) return { level: 0, approvedRepo: null };
     return this.data[projectId] ?? { level: DEFAULT_LEVEL, approvedRepo: null };
   }
 
@@ -169,6 +182,8 @@ export class AutonomyStore {
     if (level !== 0 && level !== 1 && level !== 2) throw new Error("Choose level 0, 1 or 2.");
     const key = repo ? repo.toLowerCase() : null;
     if (level === 2 && (!key || !approved)) throw new Error("Level 2 needs your approval of the linked repository.");
+    const problem = this.load();
+    if (problem) throw problem;
     this.data[projectId] = { level, approvedRepo: level === 2 ? key : null };
     this.save();
     return this.data[projectId]!;
