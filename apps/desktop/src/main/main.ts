@@ -82,6 +82,7 @@ const ensureDir = (dir: string): string => {
 };
 import { registerSandboxIpc, setLivePreviewDir } from "./sandbox/sandbox-ipc";
 import { registerAccessIpc } from "./access/access-ipc";
+import { claimSingleInstance } from "./single-instance";
 import { registerFolderIpc } from "./folders/folders-ipc";
 import { accessService } from "./access/registry";
 import { readFlavor } from "./flavor";
@@ -117,6 +118,8 @@ const caseInsensitivePaths = process.platform === "win32";
 const isRendererUrl = (url: string | undefined) => isSameFileUrl(url, rendererUrl, caseInsensitivePaths);
 
 let mainWindow: BrowserWindow | null = null;
+// A second start shows this window instead of opening a second app on the same saved data (single-instance.ts).
+const firstInstance = claimSingleInstance(app, { alone: smoke !== null, window: () => mainWindow });
 // The windows of hosted projects, where they are seen inside the app (set below).
 let hostedWindows: HostedWindows | null = null;
 
@@ -427,5 +430,7 @@ function createMainWindow(): void {
 
 app
   .whenReady()
-  .then(createMainWindow)
+  .then(() => {
+    if (firstInstance) createMainWindow();
+  })
   .catch(onStartupFailure);
