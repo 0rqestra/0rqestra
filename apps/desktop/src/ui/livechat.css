@@ -1477,11 +1477,14 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .reply-failure{display:flex;align-items:flex-start;gap:10px;margin-top:6px;padding:11px 14px;border:1px solid var(--shell-line);border-radius:12px;background:var(--shell-card);color:var(--shell-text);font-size:13px;line-height:1.45}
 .reply-failure>svg{flex:none;margin-top:2px;color:var(--shell-muted)}
 .reply-failure.is-error>svg{color:light-dark(#b45309,#f0b76a)}
-.reply-failure-text{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.reply-failure{flex-wrap:wrap}
+/* The text keeps room to read: in a narrow chat (the tree beside it) the buttons go under it, to the right, instead of
+   squeezing it to a word per line. */
+.reply-failure-text{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 200px}
 .reply-failure-text strong{font-weight:600}
 .reply-failure-text span{color:var(--shell-muted)}
 .reply-failure-text small{font-size:11px;color:var(--shell-muted);opacity:.8;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
-.reply-failure-actions{display:flex;gap:6px;flex:none;align-self:center}
+.reply-failure-actions{display:flex;gap:6px;flex:none;align-self:center;margin-left:auto}
 /* The working mark: a violet dot with a ring that grows and fades, and a soft glow under the AI's logo. */
 .live-status-dot{position:relative;background:#7c6cf0;animation:live-status-pulse 1.6s ease-in-out infinite}
 .live-status-dot::after{content:"";position:absolute;inset:-3px;border-radius:50%;border:1.5px solid #7c6cf0;opacity:0;animation:live-status-ring 1.6s ease-out infinite}
@@ -1616,6 +1619,8 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .new-project-wizard .folder-option input[type=radio],.new-project-wizard .folder-option input[type=checkbox]{width:auto;height:auto;margin:2px 0 0;flex:0 0 auto}
 .new-project-wizard .folder-option>span{display:flex;flex-direction:column;gap:2px}
 .wizard-folder .button{flex:0 0 auto;width:auto}
+/* FolderMenu is a span too: without this it took half the row like the path beside it, a very wide Change folder. */
+.wizard-folder>.folder-menu{flex:none}
 /* Web search card: what would be sent, quoted on its own line. */
 .web-search-sends{display:flex;flex-direction:column;gap:4px}.web-search-sends q{display:block;padding:6px 9px;border-radius:8px;background:var(--shell-hover);color:var(--shell-text);font-size:12.5px;overflow-wrap:anywhere;max-height:72px;overflow:auto}.web-search-sends q::before,.web-search-sends q::after{content:none}
 

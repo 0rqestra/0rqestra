@@ -162,10 +162,10 @@ describe('the customer app\u2019s words', () => {
 
     it('shows the card only once the app knows which it is and has checked the AIs, and uses the note in every toast', () => {
       const app = read('App.jsx');
-      expect(app).toContain('const aiWaiting=!toolReady&&providersLoaded&&appInfo?notReady(chatProviders,flavor.commercial):null;');
+      expect(app).toContain('const aiWaiting=!toolReady&&providersLoaded&&appInfo?notReady(chatProviders,flavor.commercial,chosenTarget?.provider):null;');
       expect(app).toContain('finally{setProvidersLoading(false);setProvidersLoaded(true);}');
       expect(app).toContain('{aiWaiting&&window.orqestra?.chat&&<div className="connect-card"><div><strong>{aiWaiting.title}</strong><span>{aiWaiting.text}</span></div>{aiWaiting.button&&');
-      expect(app).toContain("if(aiWaiting.action==='retry')void refreshProviders(true);else setPage('accounts');");
+      expect(app).toContain("if(aiWaiting.action==='retry')void refreshProviders(true);else{if(aiWaiting.focus)setAccountsFocus({provider:aiWaiting.focus,back:'Back to the chat'});setPage('accounts');}");
       expect(app).toContain('const aiNote=flavor.commercial?(providersLoaded?notReady(chatProviders,true).note:AI_STARTING):null;');
       // Orqestra Dev says why (live-chat.mjs cannotSendText): the customer app keeps its own words first.
       expect(app).toContain("setToast(aiNote?`${aiNote} Nothing was sent.`:`${cannotSend} Nothing was sent.`)");
