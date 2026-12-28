@@ -7,7 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocketServer } from "ws";
-import { checkApp } from "./app-checks";
+import { checkApp, type AppBrowser } from "./app-checks";
+import { CHROME, runLocally } from "./browser-local.testing";
 // @ts-expect-error: a plain JavaScript example, shipped to projects as it is.
 import { createServer } from "../../examples/lobby-game/server.mjs";
 
@@ -29,10 +30,11 @@ const project = (files: Record<string, string>) => {
   return dir;
 };
 const spec = (...criteria: object[]) => ({ "orqestra.verify.json": JSON.stringify({ criteria }) });
-const lobby = async (files: Record<string, string> = {}) => {
+const lobby = async (files: Record<string, string> = {}, browser?: (port: number) => AppBrowser) => {
   const port = await listen(createServer({ scoresFile: undefined }) as http.Server);
-  return checkApp({ target: { kind: "container", host: "127.0.0.1", port }, dir: project(files) });
+  return checkApp({ target: { kind: "container", host: "127.0.0.1", port }, dir: project(files), ...(browser ? { browser: browser(port) } : {}) });
 };
+const chromium = (port: number): AppBrowser => (input) => runLocally({ ...input, origin: `http://127.0.0.1:${port}`, root: null, budgetMs: 60_000 });
 // The criteria the example ships with, which an agent's project can follow.
 const EXAMPLE = path.resolve(__dirname, "../../examples/lobby-game/orqestra.verify.json");
 const multiplayer = { "orqestra.verify.json": fs.readFileSync(EXAMPLE, "utf8") };
@@ -40,10 +42,18 @@ const multiplayer = { "orqestra.verify.json": fs.readFileSync(EXAMPLE, "utf8") }
 describe("checking a version that has started", () => {
   it("plays the lobby game with two players and a third, as the example's criteria say", async () => {
     const r = await lobby(multiplayer);
-    expect(r.checks.filter((c) => c.status !== "passed")).toEqual([]);
-    expect(r.state).toBe("passed");
-    expect(r.checks.map((c) => c.id)).toEqual(["app-home", "app-assets", "join-by-code", "play-in-sync", "reconnect", "lobbies-apart"]);
+    // Without a browser the criterion that needs one waits, and the version is not called verified.
+    expect(r.checks.filter((c) => c.status !== "passed").map((c) => [c.id, c.status])).toEqual([["in-the-browser", "waiting"]]);
+    expect(r.state).toBe("waiting");
+    expect(r.checks.map((c) => c.id)).toEqual(["app-home", "app-assets", "join-by-code", "play-in-sync", "reconnect", "lobbies-apart", "in-the-browser"]);
   }, 20_000);
+
+  it.skipIf(!CHROME)("plays the example in a real browser too, and finds no errors on its page", async () => {
+    const r = await lobby(multiplayer, chromium);
+    expect(r.checks.filter((c) => c.status !== "passed")).toEqual([]);
+    expect(r.checks.map((c) => c.id)).toContain("app-console");
+    expect(r.state).toBe("passed");
+  }, 100_000);
 
   it("fails a criterion at the step that went wrong, with what came back", async () => {
     const r = await lobby(spec({ id: "guests", title: "Anyone may act", steps: [{ client: "eve", request: "POST /api/act", body: { type: "create" } }] }));
@@ -70,10 +80,27 @@ describe("checking a version that has started", () => {
     expect(r.checks.at(-1)).toMatchObject({ id: "echo", status: "passed" });
   });
 
-  it("waits for a person or the app for what it cannot check itself, and says so", async () => {
-    const r = await lobby(spec({ id: "looks", title: "It looks right", manual: true }, { id: "screen", title: "Two windows see each other", browser: true }));
+  it("waits for a person for what it cannot check itself, and says so", async () => {
+    const r = await lobby(spec({ id: "looks", title: "It looks right", manual: true }));
     expect(r.state).toBe("waiting");
-    expect(r.checks.slice(-2).map((c) => c.status)).toEqual(["waiting", "waiting"]);
+    expect(r.checks.at(-1)).toMatchObject({ id: "looks", status: "waiting" });
+  });
+
+  it("gives the browser criteria to the browser, fails on page errors, and waits when there is no browser", async () => {
+    const asked: unknown[] = [];
+    const ui = spec({ id: "ui", title: "A player sees the page", steps: [{ client: "a", open: "/" }] });
+    const found = await lobby(ui, () => async (input) => {
+      asked.push(input);
+      return { console: { ok: false, detail: "TypeError: join is not a function" }, results: [{ id: "ui", ok: true, detail: "1 steps in the browser." }] };
+    });
+    expect(asked).toEqual([{ console: true, consolePath: "/", criteria: [{ id: "ui", steps: [{ client: "a", kind: "open", path: "/" }] }] }]);
+    expect(found.checks.find((c) => c.id === "app-console")).toMatchObject({ status: "failed", detail: "TypeError: join is not a function" });
+    expect(found.checks.find((c) => c.id === "ui")).toMatchObject({ status: "passed" });
+    expect(found.state).toBe("failed");
+    const none = await lobby(ui, () => async () => null);
+    expect(none.checks.find((c) => c.id === "ui")).toMatchObject({ status: "waiting" });
+    expect(none.checks.find((c) => c.id === "app-console")).toMatchObject({ status: "waiting", required: false });
+    expect(none.state).toBe("waiting");
   });
 
   it("does not take a project without criteria for verified", async () => {

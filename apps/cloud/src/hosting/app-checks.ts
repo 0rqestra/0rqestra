@@ -1,12 +1,13 @@
-// The checks of a version that has started, before it is called verified: it answers, everything its page loads is there, and the
-// project's own criteria (verify-spec.ts) hold, played by clients that share nothing but what a criterion passes between them.
-// Plain code, no AI. It talks only to the app's own address (or folder), follows no redirect elsewhere, and everything it quotes
-// from the app is cut short and has keys and passwords taken out.
+// The checks of a version that has started, before it is called verified: it answers, everything its page loads is there, its page
+// runs without errors in a browser, and the project's own criteria (verify-spec.ts) hold, played by clients that share nothing but
+// what a criterion passes between them. Plain code, no AI. It talks only to the app's own address (or folder), follows no redirect
+// elsewhere, and everything it quotes from the app is cut short and has keys and passwords taken out.
 
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { contentType } from "../../../desktop/src/main/preview/products";
+import type { BrowserInput, BrowserResult } from "./browser-runner";
 import { scrubSecrets } from "./failure";
 import { readVerifySpec, type Criterion, type Match, type Step } from "./verify-spec";
 
@@ -25,6 +26,8 @@ export type VerificationState = (typeof VERIFICATION_STATES)[number];
 export interface Verification { state: VerificationState; checks: CheckResult[] }
 
 export type AppTarget = { kind: "container"; host: string; port: number } | { kind: "files"; root: string };
+// Plays the browser checks against the same app (browser-box.ts). null: there is no browser here just now.
+export type AppBrowser = (input: Pick<BrowserInput, "console" | "consolePath" | "criteria">) => Promise<BrowserResult | null>;
 
 const MAX_BODY = 262_144;
 const REQUEST_MS = 5_000;
@@ -245,7 +248,6 @@ async function run(target: AppTarget, s: Step, c: Client, vars: Map<string, unkn
 async function criterion(target: AppTarget, k: Criterion, deadline: number): Promise<CheckResult> {
   const result = (status: CheckResult["status"], detail: string): CheckResult => ({ id: k.id, title: k.title, required: k.required, status, detail: scrubSecrets(short(detail, 400)) });
   if (k.by === "manual") return result("waiting", "For a person to check.");
-  if (k.by === "browser") return result("waiting", "To be checked in two windows by the app.");
   const clients = new Map<string, Client>();
   const vars = new Map<string, unknown>();
   const stop = Math.min(deadline, Date.now() + CRITERION_MS);
@@ -283,7 +285,7 @@ function assets(html: string, page: string): { path: string; kind: "script" | "s
   return [...out].slice(0, 40).map(([p, kind]) => ({ path: p, kind }));
 }
 
-export async function checkApp(o: { target: AppTarget; dir: string; alive?: () => Promise<boolean> }): Promise<Verification> {
+export async function checkApp(o: { target: AppTarget; dir: string; alive?: () => Promise<boolean>; browser?: AppBrowser }): Promise<Verification> {
   const checks: CheckResult[] = [];
   const add = (id: string, title: string, status: CheckResult["status"], detail: string) => checks.push({ id, title, required: true, status, detail: scrubSecrets(short(detail, 400)) });
   const hasPage = o.target.kind === "files" || ["index.html", "public/index.html", "dist/index.html"].some((f) => fs.existsSync(path.join(o.dir, f)));
@@ -322,8 +324,32 @@ export async function checkApp(o: { target: AppTarget; dir: string; alive?: () =
 
   const spec = readVerifySpec(o.dir);
   if (spec && !spec.ok) add("app-criteria", "The project's criteria can be read", "failed", spec.error);
+  const criteria = spec?.ok ? spec.criteria : [];
+  const inBrowser = criteria.filter((k) => k.by === "browser");
+
+  // The page is opened in a browser when there is one, also for a project without criteria: a script that fails shows there.
+  const page200 = home?.status === 200 && home.type.includes("html");
+  let played: BrowserResult | null = null;
+  let playProblem = "There is no browser for checks on this server.";
+  if (o.browser && (page200 || inBrowser.length)) {
+    try {
+      played = await o.browser({ console: page200, consolePath: page, criteria: inBrowser.map((k) => ({ id: k.id, steps: k.browser! })) });
+    } catch (e) {
+      playProblem = `The browser checks could not run: ${why(e)}.`;
+    }
+    if (page200) {
+      if (played?.console) add("app-console", "Its page runs without errors in a browser", played.console.ok ? "passed" : "failed", played.console.detail);
+      else checks.push({ id: "app-console", title: "Its page runs without errors in a browser", required: false, status: "waiting", detail: scrubSecrets(short(playProblem, 400)) });
+    }
+  }
+
   const deadline = Date.now() + ALL_MS;
-  for (const k of spec?.ok ? spec.criteria : []) checks.push(await criterion(o.target, k, deadline));
+  for (const k of criteria) {
+    if (k.by !== "browser") { checks.push(await criterion(o.target, k, deadline)); continue; }
+    const found = played?.results.find((r) => r.id === k.id);
+    const status = found ? (found.ok ? "passed" : "failed") : "waiting";
+    checks.push({ id: k.id, title: k.title, required: k.required, status, detail: scrubSecrets(short(found?.detail ?? (o.browser ? playProblem : "There is no browser for checks on this server."), 400)) });
+  }
 
   if (o.alive) {
     const up = await o.alive().catch(() => false);
