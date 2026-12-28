@@ -79,6 +79,11 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
   const Robot = () => (Icon ? <Icon name="robot" size={16} className="picker-logo"/> : <span className="picker-logo-blank"/>);
   const inGroup = view ? groups.find((g) => g.key === view) : null;
   const short = (g, m) => { const full = modelLabel(m.id) || m.label; return full.startsWith(`${g.name} `) ? full.slice(g.name.length + 1) : full; };
+  // The open row's one model, when it has only one (a local server often has one loaded): Auto is that model.
+  const realModels = inGroup ? inGroup.models.filter((m) => m.id !== 'auto' && m.id !== 'default') : [];
+  const onlyModel = realModels.length === 1 ? realModels[0] : null;
+  // A row that is a whole AI (not one company inside Orqestra AI): turning off its only model takes the AI out of the project.
+  const wholeAI = Boolean(inGroup) && inGroup.key === inGroup.provider;
   const AgentRow = ({ row }) => <button type="button" role="menuitemradio" className="picker-agent" aria-checked={target.agentKey === row.key} onClick={() => choose({ ...row.target, agentTool: row.target.agentTool })}>
     <Robot/>
     <span className="picker-text"><strong>{row.name}</strong><small>{row.line}</small>{row.warning && <small className="picker-warning">{row.warning}</small>}</span>
@@ -127,12 +132,13 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
       {open && inGroup && <div className="picker-menu" role="menu" aria-label={inGroup.name} ref={menu} onKeyDown={arrows}>
         <button type="button" className="picker-back" onClick={() => setView(null)}><span aria-hidden="true">‹</span>{inGroup.name}</button>
         {!inGroup.noAuto && <button type="button" role="menuitemradio" aria-checked={!onAgent && chosenGroup?.key === inGroup.key && target.model === 'auto'} onClick={() => choose({ provider: inGroup.provider, model: 'auto', effort: null, ...(inGroup.family ? { family: inGroup.family } : {}) })}>
-          <span className="picker-text"><strong>Auto</strong><small>The best {inGroup.name} model for each message</small></span><Check on={!onAgent && chosenGroup?.key === inGroup.key && target.model === 'auto'} />
+          <span className="picker-text"><strong>Auto</strong><small>{onlyModel ? `Uses ${short(inGroup, onlyModel)}, its only model` : `The best ${inGroup.name} model for each message`}</small></span><Check on={!onAgent && chosenGroup?.key === inGroup.key && target.model === 'auto'} />
         </button>}
         {inGroup.models.map((m) => {
           const off = Boolean(m.exhausted) || isModelOff(modelsOff, inGroup.provider, m.id);
           const picked = !onAgent && target.provider === inGroup.provider && target.model === m.id;
-          const switchable = !m.exhausted && onToggleModel && m.id !== 'default' && m.id !== 'auto';
+          // An AI's only model has no switch while it is on: turning it off would only take that AI out of the project.
+          const switchable = !m.exhausted && onToggleModel && m.id !== 'default' && m.id !== 'auto' && !(wholeAI && m === onlyModel && !off);
           return <div key={m.id} className={`picker-model-row ${off ? 'is-off' : ''}`}>
             <button type="button" role="menuitemradio" aria-checked={picked} aria-disabled={off || undefined} title={off ? 'Turned off in this project. Turn it on to pick it.' : modelInfo(m) || undefined} onClick={() => { if (!off) choose({ provider: inGroup.provider, model: m.id, effort: null }, !m.efforts.length); }}>
               <span className="picker-text"><strong>{short(inGroup, m)}</strong>{off && <small>{m.exhausted ? routeLabel(current,m.id) : "Off in this project"}</small>}</span><Check on={picked} />
