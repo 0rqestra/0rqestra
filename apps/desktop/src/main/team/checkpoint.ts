@@ -60,6 +60,12 @@ export interface RunState {
   // Phase 6 (communication.ts): what specialists shared, and the questions each task asked the person (keys).
   shares?: unknown[];
   asks?: Record<string, string[]>;
+  // A finished task built on another one that was not approved yet: the tasks that started so, the versions of the files
+  // each finished task read, and what changed under it that it has not checked its work against yet. A fix made after a
+  // restart then reaches the tasks built on the earlier version, as it does without one.
+  early?: string[];
+  reads?: Record<string, [string, string | null][]>;
+  rechecks?: Record<string, string[]>;
   // Step 4 (team-mode.ts): the mode the run chose and, in solo mode, the one review of the whole job: its rounds, its
   // notes, and the tasks it did not approve with what the reviewer asked for. A retry after a restart then retries the
   // whole job, as one before it does.

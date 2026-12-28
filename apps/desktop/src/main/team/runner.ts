@@ -627,6 +627,9 @@ export class TeamRun {
     for (const k of r.followUps ?? []) this.followUpKeys.add(k);
     for (const s of r.shares ?? []) this.board.push(s as Share);
     for (const [id, keys] of Object.entries(r.asks ?? {})) this.asksOf.set(id, keys);
+    for (const id of r.early ?? []) this.startedOnProvisional.add(id);
+    for (const [id, reads] of Object.entries(r.reads ?? {})) this.readSeen.set(id, new Map(reads));
+    for (const [id, notes] of Object.entries(r.rechecks ?? {})) this.recheck.set(id, notes);
     // Solo mode: the mode, and the tasks the one review of the whole job did not approve, with what they delivered (the
     // review reads it again when the whole job is retried).
     if (r.mode) this.mode = r.mode;
@@ -658,6 +661,9 @@ export class TeamRun {
         followUps: [...this.followUpKeys],
         shares: this.board,
         asks: Object.fromEntries(this.asksOf),
+        early: [...this.startedOnProvisional],
+        reads: Object.fromEntries([...this.readSeen].filter(([id]) => ["done", "unverified"].includes(this.status.get(id) ?? "")).map(([id, reads]) => [id, [...reads]])),
+        rechecks: Object.fromEntries(this.recheck),
         ...(this.mode ? { mode: this.mode } : {}),
         ...(this.ledger.last ? { usageSeq: this.ledger.last } : {}),
         ...(this.finalRounds ? { wholeJob: { rounds: this.finalRounds, notes: this.finalNotes, rejected: Object.fromEntries(this.wholeJob) } } : {}),
