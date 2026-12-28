@@ -28,7 +28,7 @@ function fake(o: { image?: boolean; output?: DockerResult; delay?: number } = {}
       if (args[0] !== "run") return ok();
       running++;
       most = Math.max(most, running);
-      const dir = args[args.indexOf("-v") + 1]!.split(":")[0]!;
+      const dir = args[args.indexOf("-v") + 1]!.replace(/:\/check:ro$/, ""); // the folder has a colon of its own on Windows
       const files: Record<string, string> = {};
       for (const name of fs.readdirSync(dir, { recursive: true }) as string[]) if (fs.statSync(path.join(dir, name)).isFile()) files[name.replaceAll("\\", "/")] = fs.readFileSync(path.join(dir, name), "utf8");
       mounted.push(files);
