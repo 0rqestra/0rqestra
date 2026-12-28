@@ -114,6 +114,33 @@ describe("the Hosting Controller", () => {
     expect(read).toBeLessThan(removed);
   });
 
+  it("keeps why the latest attempt failed across a restart of the worker", async () => {
+    const src = project("padel", { "package.json": "{}", "server.js": "x" });
+    const restarted = (c: HostingController) => {
+      const next = make();
+      next.restore(JSON.parse(JSON.stringify(c.snapshot())));
+      return next.status("padel");
+    };
+    const starts = (works: boolean) => {
+      script.healthy = works;
+      script.running = works ? "true 0" : "false 1";
+      script.logs = works ? "" : crash;
+    };
+    // A project that never got a version running is still failed afterwards, with its cause.
+    const first = make();
+    starts(false);
+    const never = await first.deploy("padel", src, nodePlan);
+    expect(restarted(first)).toMatchObject({ state: "failed", versions: [], lastError: never.lastError, failure: never.failure });
+    // So is a newer version that did not take over: the old one runs, and why the new one failed is still told.
+    starts(true);
+    await first.deploy("padel", src, nodePlan);
+    starts(false);
+    const kept = await first.deploy("padel", src, nodePlan);
+    expect(kept).toMatchObject({ state: "running", failure: { kind: "missing_file", attempt: 3 } });
+    starts(true);
+    expect(restarted(first)).toMatchObject({ state: "running", versions: [2], lastError: kept.lastError, failure: kept.failure });
+  });
+
   it("stops waiting for an answer once the container has ended", async () => {
     const src = project("padel", { "package.json": "{}", "server.js": "x" });
     let probes = 0;
@@ -631,6 +658,16 @@ describe("the Hosting Controller", () => {
       const c = withSecrets();
       await deployIt(c);
       expect(JSON.stringify(c.snapshot())).not.toMatch(/THE-SECRET-VALUE|pw-12345|STRIPE_KEY/);
+    });
+
+    it("takes them out of why a deploy failed before keeping it for a restart", async () => {
+      const c = withSecrets();
+      script.healthy = false;
+      script.running = "false 1";
+      script.logs = `Error: the key ${VALUE} was refused`;
+      const s = await deployIt(c);
+      expect(s.failure).not.toBeNull();
+      expect(JSON.stringify(c.snapshot())).not.toContain(VALUE);
     });
 
     it("takes them out of what the project prints, of the crash log, of the status and of the events", async () => {

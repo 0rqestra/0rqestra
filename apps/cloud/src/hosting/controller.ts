@@ -188,6 +188,18 @@ function savedVerification(raw: unknown): ProjectVerification | null {
   return { attempt: v.attempt!, at: v.at, state: v.state, checks };
 }
 
+// Why the latest attempt failed, taken back only when it looks like what snapshot() writes. An older snapshot has none of it.
+function savedTrouble(raw: unknown): { failed: boolean; error: string | null; failure: ProjectFailure | null } {
+  const t = raw as { failed?: unknown; error?: unknown; failure?: Partial<ProjectFailure> | null } | null | undefined;
+  const f = t?.failure;
+  const whole = f && typeof f.kind === "string" && typeof f.summary === "string" && typeof f.action === "string" && (f.file === null || typeof f.file === "string") && Number.isInteger(f.attempt) && typeof f.at === "number";
+  return {
+    failed: t?.failed === true,
+    error: typeof t?.error === "string" ? t.error.slice(0, 2000) : null,
+    failure: whole ? { kind: f.kind!, summary: f.summary!.slice(0, 2000), action: f.action!.slice(0, 2000), file: f.file!, attempt: f.attempt!, at: f.at! } : null,
+  };
+}
+
 // One version's start: what runs, or why not (with what the container printed, when it got that far).
 type Launch = { ok: true; live: Live } | { ok: false; error: string; failure?: Failure; log?: string[] };
 
@@ -421,7 +433,15 @@ export class HostingController {
 
   // What must survive a restart of the worker: which versions exist, which one runs, and where. The files are on disk already.
   snapshot(): unknown {
-    return { v: 1, entries: [...this.entries].map(([project, e]) => ({ project, versions: e.versions, current: e.current, lastGood: e.lastGood, lastError: e.lastError, next: e.next, ...(e.verification && e.verification.state !== "running" ? { verification: e.verification } : {}), ...(e.asleep ? { asleep: true } : {}) })) };
+    return { v: 1, entries: [...this.entries].map(([project, e]) => ({ project, versions: e.versions, current: e.current, lastGood: e.lastGood, next: e.next, ...this.trouble(project, e), ...(e.verification && e.verification.state !== "running" ? { verification: e.verification } : {}), ...(e.asleep ? { asleep: true } : {}) })) };
+  }
+
+  // Why the latest attempt failed, so that a restart does not turn a failed project into one never deployed. Without the
+  // project's secrets, as status() tells it.
+  private trouble(project: string, e: Entry): { trouble?: { failed: boolean; error: string | null; failure: ProjectFailure | null } } {
+    if (e.state !== "failed" && e.lastError == null && !e.failure) return {};
+    const failure = e.failure ? { ...e.failure, summary: this.redact(project, e.failure.summary) } : null;
+    return { trouble: { failed: e.state === "failed", error: e.lastError == null ? null : this.redact(project, e.lastError), failure } };
   }
 
   // Takes a snapshot back after a restart. Anything that does not look exactly like what snapshot() writes, or whose files are
@@ -452,7 +472,8 @@ export class HostingController {
         live = published.ok ? { ...live, root: published.root } : null;
       }
       const next = Math.max(Number.isInteger(i.next) ? (i.next as number) : 1, ...versions.map((v) => v.version + 1));
-      this.entries.set(i.project, { state: live ? "running" : versions.length ? "stopped" : "not_deployed", versions, current: live, lastGood: live?.version ?? (Number.isInteger(i.lastGood) ? (i.lastGood as number) : null), lastError: null, buildLog: [], next, crashes: [], restartAt: null, crashLog: [], lastUsed: this.now(), asleep: !live && i.asleep === true, verification: savedVerification(i.verification) });
+      const trouble = savedTrouble(i.trouble);
+      this.entries.set(i.project, { state: live ? "running" : trouble.failed ? "failed" : versions.length ? "stopped" : "not_deployed", versions, current: live, lastGood: live?.version ?? (Number.isInteger(i.lastGood) ? (i.lastGood as number) : null), lastError: trouble.error, failure: trouble.failure, buildLog: [], next, crashes: [], restartAt: null, crashLog: [], lastUsed: this.now(), asleep: !live && i.asleep === true, verification: savedVerification(i.verification) });
       n++;
     }
     return n;
