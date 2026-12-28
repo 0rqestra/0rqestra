@@ -1222,6 +1222,11 @@ describe('the card for a refused reply', () => {
     const error = 'What is left of your own monthly AI budget is not enough for this request. Raise the budget in Settings → Usage, or ask something shorter.';
     expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error, providerName: 'Orqestra AI' })).toEqual({ title: 'Budget limit reached', detail: error, resetsAt: null, service: false, upgrade: false });
   });
+  it('calls an API key’s rate limit a rate limit, with the time it ends', () => {
+    const card = quotaNotice({ status: 'failed', reason: 'usage_limit', error: 'Rate limit reached. Please try again in 20s.', providerName: 'My key', resetsAt: 1798430420 });
+    expect(card).toMatchObject({ title: 'Rate limit reached', resetsAt: 1798430420000 });
+    expect(card.detail).toMatch(/^Resets /);
+  });
   it('keeps the usage limit card for an AI’s own limit', () => {
     expect(quotaNotice({ status: 'failed', reason: 'usage_limit', error: 'limit', providerName: 'Claude Code' })).toMatchObject({ title: 'Usage limit reached', detail: 'Claude Code has reached its usage limit. You can try another AI.' });
   });

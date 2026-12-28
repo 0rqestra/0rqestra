@@ -84,6 +84,16 @@ export function cleanError(text: string): string {
   return message.replace(/(sk|pk|key|xai|gsk|AIza)[-_A-Za-z0-9]{12,}/g, "[hidden]").replace(/\s+/g, " ").trim().slice(0, 300);
 }
 
+// When a connection that answered 429 may be asked again, in seconds since the epoch: the provider's Retry-After (seconds
+// or a date), else in a minute, and from 5 seconds to a day away. Never "no end": a rate limit of a few seconds must not
+// stop the connection for good (limits-store.ts keeps it blocked until then, also after a restart).
+export function retryAt(header: string | null | undefined, nowMs = Date.now()): number {
+  const value = String(header ?? "").trim();
+  const ms = /^\d+(\.\d+)?$/.test(value) ? Number(value) * 1000 : value ? Date.parse(value) - nowMs : Number.NaN;
+  const wait = Number.isFinite(ms) ? Math.min(Math.max(ms, 5_000), 24 * 3_600_000) : 60_000;
+  return Math.ceil((nowMs + wait) / 1000);
+}
+
 // name: the connection's name ("DeepSeek API key", "My Llama"), so the text says which AI answered.
 export function failureFor(status: number, message: string, name = "The AI service"): { reason: FailureReason; message: string } {
   if (status === 401 || status === 403) return { reason: "not_signed_in", message: `${name} refused the key (${status}). Check the key in AI accounts.${message ? ` ${message}` : ""}` };
@@ -264,6 +274,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       lastData = Date.now();
       if (!res.ok) {
         const f = failureFor(res.status, cleanError(await res.text()), status.name);
+        if (f.reason === "usage_limit") return finish({ type: "failed", reason: f.reason, message: f.message, text, resetsAt: retryAt(res.headers?.get?.("retry-after")) });
         return fail(f.reason, f.message);
       }
       queue.push({ type: "started", model });

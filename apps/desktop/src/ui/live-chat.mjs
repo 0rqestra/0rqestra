@@ -264,7 +264,9 @@ export function quotaNotice(message) {
   const window = /\b(\d+)[ -](hour|day|week)\b/i.exec(error);
   // A budget (the person's own, a project's or a run's) is not a usage limit of the AI: say which, in Orqestra's words.
   const budget = /\bbudget\b/i.test(error);
-  const title = budget ? 'Budget limit reached' : window ? `${window[1]}-${window[2].toLowerCase()} limit reached` : 'Usage limit reached';
+  // An API key's 429 is mostly a rate limit of seconds or minutes, not a used-up plan: say so when the provider does.
+  const rate = /\brate limit|too many requests/i.test(error);
+  const title = budget ? 'Budget limit reached' : window ? `${window[1]}-${window[2].toLowerCase()} limit reached` : rate ? 'Rate limit reached' : 'Usage limit reached';
   const resetsAt = Number.isFinite(message.resetsAt) && message.resetsAt > 0 ? message.resetsAt * 1000 : null;
   // Äldre sparade svar har bara leverantörens text, ingen maskinläsbar tid. Visa den utan att gissa en timer.
   const reportedReset = /\bresets?\s+(.+)$/i.exec(error)?.[1]?.trim();
