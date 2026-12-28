@@ -49,6 +49,7 @@ export function hasChangeFolder(view) {
 export function autoStep(m) {
   if (!m || m.kind !== 'user' || !m.auto) return null;
   if (m.auto === 'decision') return { icon: 'chat', text: 'Asked the Manager to decide how to go on' };
+  if (m.auto === 'repair') return { icon: 'retry', text: 'The published version failed its checks, so the Manager got it to repair' };
   return { icon: 'retry', text: 'Sent what is left to the Manager for another round' };
 }
 
@@ -124,7 +125,8 @@ export function replanAnswered(messages, runMessageId) {
 }
 
 // rest: what of the run's plan still waits (restOfPlan). With it, a run that finished its own tasks is a part, not Done.
-export function runEndMessage(run, { rest = null } = {}) {
+// published: the project's app is published and checked by the server, so finished code is not yet a product that works.
+export function runEndMessage(run, { rest = null, published = false } = {}) {
   if (!run || run.status === 'running') return null;
   const tasks = run.tasks || [];
   const done = tasks.filter((t) => t.status === 'done');
@@ -146,6 +148,10 @@ export function runEndMessage(run, { rest = null } = {}) {
   const untested = !testLine && runFiles(run).some((f) => CODE_FILE.test(f)) ? 'Not tested: the project has no tests the app could run, so try it in the preview.' : '';
   if (!open.length && !unverified.length && !unconnected.length && tests?.state !== 'failed') {
     if (rest) return { tone: 'partial', text: [partLine(total, run, rest), fixedLine(done), testLine || untested].filter(Boolean).join(' ') };
+    if (published && runFiles(run).some((f) => CODE_FILE.test(f))) {
+      const lead = total > 1 ? `Implementation complete. All ${total} parts are ${checkedWhat(run)}.` : `Implementation complete. The work is ${checkedWhat(run)}.`;
+      return { tone: 'implemented', text: [lead, fixedLine(done), testLine, 'Not verified yet: the published app has not been checked with these files.'].filter(Boolean).join(' ') };
+    }
     return { tone: 'done', text: [doneLine(total, run), fixedLine(done), testLine || untested].filter(Boolean).join(' ') };
   }
   if (!open.length && !unverified.length && unconnected.length && tests?.state !== 'failed') {

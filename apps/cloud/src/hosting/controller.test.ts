@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Docker } from "../docker";
 import { HostingController, parseStats, HostingError, type HostEvent } from "./controller";
 import { detectHosting } from "./detect";
+import type { Verification } from "./app-checks";
 
 // The controller against a scripted docker: it checks the calls and the states, not the isolation (host-box.test.ts and the
 // real-docker tests do that).
@@ -52,7 +53,9 @@ describe("the Hosting Controller", () => {
   const make = (more: Partial<ConstructorParameters<typeof HostingController>[0]> = {}) =>
     new HostingController({
       docker, root: path.join(tmp, "hosting"), user: "1000:1000", now: () => now, sleep: () => Promise.resolve(), healthAttempts: 3,
-      probe: () => Promise.resolve(script.healthy), onEvent: (e) => events.push(e), ...more,
+      probe: () => Promise.resolve(script.healthy), onEvent: (e) => events.push(e),
+      // The real checks talk to the started app; there is none here (app-checks.test.ts covers them).
+      check: () => Promise.resolve({ state: "basic", checks: [] }), ...more,
     });
   const project = (name: string, files: Record<string, string>): string => {
     const dir = path.join(tmp, "src", name);
@@ -65,6 +68,22 @@ describe("the Hosting Controller", () => {
   const nodePlan = detectHosting({ packageJson: { scripts: { start: "node server.js", build: "echo" } }, files: ["package.json", "server.js"] });
   const names = (verb: string) => calls.filter((c) => c[0] === verb).map((c) => c[c.indexOf("--name") + 1] ?? c.at(-1));
 
+  it("builds once more when the server's network failed it, and says it was the server when it fails again", async () => {
+    let builds = 0;
+    const flaky = make({ builder: () => Promise.resolve(++builds === 1 ? { ok: false, error: "npm ci failed (exit 1).", log: ["npm error code EAI_AGAIN"] } : { ok: true, error: null, log: ["built"] }) });
+    expect(await flaky.deploy("padel", project("padel", { "package.json": "{}", "server.js": "x" }), nodePlan)).toMatchObject({ state: "running", current: { version: 1 } });
+    expect(builds).toBe(2);
+    builds = 0;
+    const down = make({ builder: () => { builds++; return Promise.resolve({ ok: false, error: "npm ci failed (exit 1).", log: ["npm error code EAI_AGAIN"] }); } });
+    expect(await down.deploy("lobby", project("lobby", { "package.json": "{}", "server.js": "x" }), nodePlan)).toMatchObject({ failure: { kind: "start" } });
+    expect(builds).toBe(2);
+    // The project's own error is not tried again.
+    builds = 0;
+    const broken = make({ builder: () => { builds++; return Promise.resolve({ ok: false, error: "npm run build failed (exit 1).", log: ["SyntaxError: Unexpected token"] }); } });
+    await broken.deploy("golf", project("golf", { "package.json": "{}", "server.js": "x" }), nodePlan);
+    expect(builds).toBe(1);
+  });
+
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "orq-hosting-"));
     script = { buildCode: 0, runCode: 0, ip: "172.30.0.2", healthy: true, running: "true 0", logs: "" };
@@ -75,6 +94,215 @@ describe("the Hosting Controller", () => {
     nets.clear();
   });
   afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const crash = "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/app/match.js' imported from /app/server.js\n    at finalizeResolution (node:internal/modules/esm/resolve:275:11)";
+
+  it("reads a container's log before removing it, and reports the cause before the closed port", async () => {
+    const src = project("padel", { "package.json": "{}", "server.js": "x" });
+    script.healthy = false;
+    script.running = "false 1";
+    script.logs = crash;
+    const s = await make().deploy("padel", src, nodePlan);
+    expect(s.state).toBe("failed");
+    expect(s.lastError).toMatch(/^Missing required module: match\.js, imported by server\.js\. The project did not answer on port 3000\./);
+    expect(s.failure).toMatchObject({ kind: "missing_file", file: "match.js", attempt: 1 });
+    // The server's own output is kept with the build log of that attempt.
+    expect(s.buildLog).toEqual(expect.arrayContaining(["built ok", "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/app/match.js' imported from /app/server.js"]));
+    const read = calls.findIndex((a) => a[0] === "logs");
+    const removed = calls.findIndex((a, i) => i > calls.findIndex((x) => x[0] === "run" && !x.includes("--rm")) && a[0] === "rm");
+    expect(read).toBeGreaterThan(-1);
+    expect(read).toBeLessThan(removed);
+  });
+
+  it("keeps why the latest attempt failed across a restart of the worker", async () => {
+    const src = project("padel", { "package.json": "{}", "server.js": "x" });
+    const restarted = (c: HostingController) => {
+      const next = make();
+      next.restore(JSON.parse(JSON.stringify(c.snapshot())));
+      return next.status("padel");
+    };
+    const starts = (works: boolean) => {
+      script.healthy = works;
+      script.running = works ? "true 0" : "false 1";
+      script.logs = works ? "" : crash;
+    };
+    // A project that never got a version running is still failed afterwards, with its cause.
+    const first = make();
+    starts(false);
+    const never = await first.deploy("padel", src, nodePlan);
+    expect(restarted(first)).toMatchObject({ state: "failed", versions: [], lastError: never.lastError, failure: never.failure });
+    // So is a newer version that did not take over: the old one runs, and why the new one failed is still told.
+    starts(true);
+    await first.deploy("padel", src, nodePlan);
+    starts(false);
+    const kept = await first.deploy("padel", src, nodePlan);
+    expect(kept).toMatchObject({ state: "running", failure: { kind: "missing_file", attempt: 3 } });
+    starts(true);
+    expect(restarted(first)).toMatchObject({ state: "running", versions: [2], lastError: kept.lastError, failure: kept.failure });
+  });
+
+  it("stops waiting for an answer once the container has ended", async () => {
+    const src = project("padel", { "package.json": "{}", "server.js": "x" });
+    let probes = 0;
+    script.running = "false 1";
+    await make({ healthAttempts: 30, probe: () => { probes += 1; return Promise.resolve(false); } }).deploy("padel", src, nodePlan);
+    expect(probes).toBe(1);
+  });
+
+  it("keeps the build log when a start fails, shows the server's output, and clears the failure when it works again", async () => {
+    const src = project("padel", { "package.json": "{}", "server.js": "x" });
+    const c = make();
+    await c.deploy("padel", src, nodePlan);
+    await c.stop("padel");
+    script.healthy = false;
+    script.running = "false 1";
+    script.logs = crash;
+    const failed = await c.start("padel");
+    expect(failed.failure).toMatchObject({ kind: "missing_file", file: "match.js" });
+    expect(failed.buildLog).toEqual(expect.arrayContaining(["built ok"]));
+    expect((await c.logs("padel")).join("\n")).toContain("Cannot find module");
+    script.healthy = true;
+    script.running = "true 0";
+    const again = await c.start("padel");
+    expect(again).toMatchObject({ state: "running", lastError: null });
+    expect(again.failure).toBeUndefined();
+  });
+
+  it("says why a running project stopped on its own", async () => {
+    const src = project("padel", { "package.json": "{}", "server.js": "x" });
+    const c = make();
+    await c.deploy("padel", src, nodePlan);
+    script.running = "false 1";
+    script.logs = "listening\nError: EROFS: read-only file system, open '/app/scores.json'";
+    await c.tick();
+    expect(c.status("padel").lastError).toMatch(/stopped on its own \(exit 1\).*scores\.json.*again in/);
+    expect(c.status("padel").failure).toMatchObject({ kind: "read_only" });
+  });
+
+  it("never starts a version that lacks a file its server imports, and keeps the one running", async () => {
+    const pkg = JSON.stringify({ type: "module", scripts: { start: "node server.js" } });
+    const c = make();
+    await c.deploy("padel", project("padel", { "package.json": pkg, "server.js": "" }), nodePlan);
+    calls.length = 0;
+    const s = await c.deploy("padel", project("broken", { "package.json": pkg, "server.js": 'import "./match.js";\n' }), nodePlan);
+    expect(s).toMatchObject({ state: "running", versions: [1] });
+    expect(s.lastError).toMatch(/^Missing required module: match\.js, imported by server\.js\./);
+    expect(s.failure).toMatchObject({ kind: "missing_file", file: "match.js", attempt: 2 });
+    expect(s.buildLog.join("\n")).toContain("Missing required module: match.js, imported by server.js.");
+    expect(calls.some((a) => a[0] === "run" && !a.includes("--rm"))).toBe(false);
+  });
+
+  describe("checking what was started, before it takes over", () => {
+    const own = (status: "passed" | "failed", id = "two-players"): Verification => ({ state: status, checks: [{ id, title: "Two players meet", required: true, status, detail: status === "failed" ? "Step 3 (bo POST /api/act): status 500" : "3 steps." }] });
+    const src = () => project("padel", { "package.json": "{}", "server.js": "x" });
+    const serves = () => calls.filter((a) => a[0] === "run" && !a.includes("--rm")).length;
+
+    it("asks about the started version, at its own address and folder", async () => {
+      const seen: unknown[] = [];
+      const s = await make({ check: (o) => (seen.push([o.target, fs.existsSync(path.join(o.dir, "server.js"))]), Promise.resolve(own("passed"))) }).deploy("padel", src(), nodePlan);
+      expect(seen).toEqual([[{ kind: "container", host: "172.30.0.2", port: 3000 }, true]]);
+      expect(s).toMatchObject({ state: "running", lastError: null, verification: { attempt: 1, state: "passed" } });
+      expect(s.buildLog).toEqual(expect.arrayContaining(["--- checks of the started app ---", "passed two-players: 3 steps."]));
+    });
+
+    it("gives the check a browser that looks at the started version on its own network, or at a page of files without one", async () => {
+      const targets: unknown[] = [];
+      const c = make({
+        browser: (app) => { targets.push(app); return async () => null; },
+        check: async (o) => { await o.browser?.({ console: true, criteria: [] }); return own("passed"); },
+      });
+      await c.deploy("padel", src(), nodePlan);
+      const page = project("page", { "index.html": "<h1>hi</h1>" });
+      await c.deploy("page", page, detectHosting({ packageJson: null, files: ["index.html"] }));
+      expect(targets).toEqual([
+        { project: "padel", version: 1, network: "orq-hnet-padel", origin: "http://172.30.0.2:3000", root: null },
+        { project: "page", version: 1, network: null, origin: null, root: expect.stringContaining("page") },
+      ]);
+    });
+
+    it("tells the check which checks the running version required", async () => {
+      const seen: unknown[] = [];
+      const c = make({ check: (o) => (seen.push(o.requiredBefore), Promise.resolve(own("passed"))) });
+      const criteria = JSON.stringify({ criteria: [{ id: "join", title: "Join", steps: [{ client: "a", request: "GET /" }] }, { id: "nice", title: "Nice", required: false, manual: true }] });
+      await c.deploy("padel", project("v1", { "package.json": "{}", "server.js": "x", "orqestra.verify.json": criteria }), nodePlan);
+      await c.deploy("padel", src(), nodePlan);
+      expect(seen).toEqual([[], ["join"]]);
+    });
+
+    it("keeps asking for removed checks until a person accepts what the running version removed, also after a restart", async () => {
+      const seen: unknown[] = [];
+      const check = (o: { requiredBefore?: string[] }) => (seen.push(o.requiredBefore), Promise.resolve<Verification>({ state: "waiting", checks: [] }));
+      const files = (name: string, ids: string[]) => project(name, { "package.json": "{}", "server.js": "x", "orqestra.verify.json": JSON.stringify({ criteria: ids.map((id) => ({ id, title: id, steps: [{ client: "a", request: "GET /" }] })) }) });
+      const first = make({ check });
+      await first.deploy("padel", files("a", ["join", "home"]), nodePlan);
+      await first.deploy("padel", files("b", ["home"]), nodePlan);
+      const second = make({ check });
+      expect(second.restore(JSON.parse(JSON.stringify(first.snapshot())))).toBe(1);
+      await second.deploy("padel", files("c", ["home"]), nodePlan, undefined, { acceptChecks: 1 });
+      await second.deploy("padel", files("d", ["home"]), nodePlan, undefined, { acceptChecks: 3 });
+      expect(seen).toEqual([[], ["join", "home"], ["home", "join"], ["home"]]);
+    });
+
+    it("keeps the last version that passed, however many unverified ones came after it, and says which it is", async () => {
+      let next = own("passed");
+      const c = make({ keepVersions: 1, check: () => Promise.resolve(next) });
+      await c.deploy("padel", src(), nodePlan);
+      next = { state: "waiting", checks: [] };
+      await c.deploy("padel", src(), nodePlan);
+      const s = await c.deploy("padel", src(), nodePlan);
+      expect(s).toMatchObject({ versions: [1, 3], current: { version: 3 }, verifiedVersion: 1 });
+      expect(fs.existsSync(path.join(tmp, "hosting", "padel", "v1"))).toBe(true);
+    });
+
+    it("keeps the version that passed when the next one fails its checks, and says what failed", async () => {
+      let next = own("passed");
+      const c = make({ check: () => Promise.resolve(next) });
+      await c.deploy("padel", src(), nodePlan);
+      next = own("failed");
+      calls.length = 0;
+      const s = await c.deploy("padel", src(), nodePlan);
+      expect(s).toMatchObject({ state: "running", versions: [1], current: { version: 1 }, verification: { attempt: 2, state: "failed" }, failure: { kind: "checks", attempt: 2 } });
+      expect(s.lastError).toBe("Version 2 failed its checks, so version 1 keeps running. Two players meet: Step 3 (bo POST /api/act): status 500");
+      expect(calls).toContainEqual(["rm", "-f", "orq-host-padel-v2"]);
+      expect(calls).not.toContainEqual(["rm", "-f", "orq-host-padel-v1"]);
+    });
+
+    it("puts a first version in place although it fails, and never calls it verified", async () => {
+      const s = await make({ check: () => Promise.resolve(own("failed")) }).deploy("padel", src(), nodePlan);
+      expect(s).toMatchObject({ state: "running", current: { version: 1 }, verification: { attempt: 1, state: "failed" } });
+      expect(s.lastError).toBe("Version 1 is running, but it failed its checks. Two players meet: Step 3 (bo POST /api/act): status 500");
+    });
+
+    it("starts a version afresh after the project's own criteria have played with it, and only then", async () => {
+      await make({ check: () => Promise.resolve({ state: "basic", checks: [own("passed", "app-home").checks[0]!] }) }).deploy("padel", src(), nodePlan);
+      expect(serves()).toBe(1);
+      calls.length = 0;
+      const s = await make({ check: () => Promise.resolve(own("passed")) }).deploy("other", src(), nodePlan);
+      expect(serves()).toBe(2);
+      expect(s.state).toBe("running");
+    });
+
+    it("stops calling it verified when it keeps stopping by itself", async () => {
+      const c = make({ check: () => Promise.resolve(own("passed")), restart: { maxRestarts: 1, windowMs: 60_000, baseDelayMs: 0, maxDelayMs: 0 } });
+      await c.deploy("padel", src(), nodePlan);
+      script.running = "false 1";
+      for (let i = 0; i < 4 && c.status("padel").state !== "failed"; i++) await c.tick();
+      expect(c.status("padel")).toMatchObject({ state: "failed", verification: { attempt: 1, state: "failed" } });
+    });
+
+    it("keeps what was checked across a restart of the worker", async () => {
+      let next = own("passed");
+      const first = make({ check: () => Promise.resolve(next) });
+      await first.deploy("padel", src(), nodePlan);
+      next = own("failed");
+      await first.deploy("padel", src(), nodePlan);
+      const second = make({ check: () => Promise.resolve(own("failed")) });
+      expect(second.restore(JSON.parse(JSON.stringify(first.snapshot())))).toBe(1);
+      expect(second.status("padel").verification).toMatchObject({ attempt: 2, state: "failed", checks: [{ id: "two-players", status: "failed" }] });
+      // The restored version still counts as one that passed, so a failing one does not replace it.
+      expect(await second.deploy("padel", src(), nodePlan)).toMatchObject({ current: { version: 1 }, versions: [1] });
+    });
+  });
 
   it("is not deployed until it is", () => {
     expect(make().status("padel")).toMatchObject({ state: "not_deployed", current: null, versions: [] });
@@ -430,6 +658,16 @@ describe("the Hosting Controller", () => {
       const c = withSecrets();
       await deployIt(c);
       expect(JSON.stringify(c.snapshot())).not.toMatch(/THE-SECRET-VALUE|pw-12345|STRIPE_KEY/);
+    });
+
+    it("takes them out of why a deploy failed before keeping it for a restart", async () => {
+      const c = withSecrets();
+      script.healthy = false;
+      script.running = "false 1";
+      script.logs = `Error: the key ${VALUE} was refused`;
+      const s = await deployIt(c);
+      expect(s.failure).not.toBeNull();
+      expect(JSON.stringify(c.snapshot())).not.toContain(VALUE);
     });
 
     it("takes them out of what the project prints, of the crash log, of the status and of the events", async () => {

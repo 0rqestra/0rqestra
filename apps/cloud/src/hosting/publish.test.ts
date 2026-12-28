@@ -56,6 +56,8 @@ describe("what a page of files shows", () => {
     expect(published()).toEqual([".well-known/security.txt", "extra.js", "index.html"]);
     write({ "dist/index.html": "d" });
     expect(published("dist")).toEqual(["index.html"]);
+    write({ "site/index.html": "s", "site/orqestra.verify.json": "{}" });
+    expect(published("site")).toEqual(["index.html"]);
   });
 
   it("follows no link: not as the folder, not inside it, and not through it", () => {

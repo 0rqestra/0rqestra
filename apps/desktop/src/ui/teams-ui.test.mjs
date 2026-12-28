@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { copyInviteNow, inviteCopyStatus, inviteCopyTarget, inviteLinkLine, linkOptions, LINK_USES, ago, briefsNotice, workLogLostNotice, unsyncedBriefs, bridgeLayout, bridgeSummary, displayName, errorText, inviteLine, linkedTeamProject, memberStatus, linkLine, localName, projectChoices, repoName, selectionMatches, signInTitle, friendGroups, onlineCount, incomingTeamInvites, invitableFriends, outgoingTeamInvites, waitingCount, friendLabel, candidateState, sendOutcomeText, togetherChoices, projectInvitesWith, incomingProjectInvites, projectsTogether, togetherStatus, bridgeBackend, checklistProgress, checklistItems, checklistRunState, planPrompt, claimText, initialsOf, friendsTabCounts, friendsLayout, friendStatus, shareOptions, visibleFriends, togglePin, lastActiveText, unreadItems, notesWith, unreadNotesFrom } from './teams-ui.mjs';
+import { copyInviteNow, inviteCopyStatus, inviteCopyTarget, inviteLinkLine, linkOptions, LINK_USES, ago, briefsNotice, workLogLostNotice, unsyncedBriefs, bridgeLayout, bridgeSummary, displayName, errorText, inviteLine, linkedTeamProject, memberStatus, linkLine, localName, projectChoices, repoName, selectionMatches, signInTitle, friendGroups, onlineCount, incomingTeamInvites, invitableFriends, outgoingTeamInvites, waitingCount, friendLabel, candidateState, sendOutcomeText, togetherChoices, projectInvitesWith, incomingProjectInvites, projectsTogether, togetherStatus, bridgeBackend, checklistProgress, checklistItems, checklistRunState, planPrompt, claimText, initialsOf, friendsTabCounts, friendsLayout, friendStatus, shareOptions, visibleFriends, togglePin, lastActiveText, unreadItems, notesWith, unreadNotesFrom, emptyTeams, isTeamLimit, removeTeamQuestion, removeEmptyTeam } from './teams-ui.mjs';
 
 describe('Teams page text', () => {
   it('says whether this computer has a linked checkout', () => {
@@ -666,5 +666,51 @@ describe('the shared mark in the sidebar', () => {
     expect(app).toContain('{isShared(p)&&<SharedMark {...sharedMarkFor(p)}/>}');
     expect(app).toContain("aria-label={label}><title>{label}</title>");
     expect(app).toContain('{live && <circle className="shared-live"');
+  });
+});
+
+describe('the 20-team limit', () => {
+  const me = { userId: 'me', name: 'ada@x.test', isYou: true };
+  const view = { teams: [
+    { id: 't1', name: 'Old', isOwner: true, members: [me], invites: [], projects: [] },
+    { id: 't2', name: 'With Ben', isOwner: true, members: [me, { userId: 'b', name: 'ben@x.test', isYou: false }], invites: [{ state: 'pending' }, { state: 'revoked' }], projects: [] },
+    { id: 't3', name: 'Has a project', isOwner: true, members: [me], invites: [], projects: [{ id: 'p' }] },
+    { id: 't4', name: 'Not mine', isOwner: false, members: [me], invites: [], projects: [] },
+  ] };
+
+  it('offers only your own teams that have no project', () => {
+    expect(emptyTeams(view)).toEqual([
+      { id: 't1', name: 'Old', others: [], invites: 0 },
+      { id: 't2', name: 'With Ben', others: [{ userId: 'b', name: 'ben' }], invites: 1 },
+    ]);
+    expect(emptyTeams(null)).toEqual([]);
+  });
+
+  it('says before removing a team who loses membership', () => {
+    const [alone, shared] = emptyTeams(view);
+    expect(removeTeamQuestion(alone)).toBe('Remove the team “Old”?\n\nIt has no projects, so no files are deleted.');
+    expect(removeTeamQuestion(shared)).toBe('Remove the team “With Ben”?\n\nIt has no projects, so no files are deleted. ben loses their membership. Invitations still waiting are withdrawn.');
+    expect(removeTeamQuestion({ ...shared, invites: 0, others: [...shared.others, { userId: 'c', name: 'cyd' }] }))
+      .toBe('Remove the team “With Ben”?\n\nIt has no projects, so no files are deleted. ben and cyd lose their membership.');
+  });
+
+  it('knows the refusal that removing a team answers', () => {
+    expect(isTeamLimit('You already have 20 teams, the most one account can own.')).toBe(true);
+    expect(isTeamLimit('That name is already used.')).toBe(false);
+    expect(isTeamLimit(undefined)).toBe(false);
+  });
+
+  it('takes out nobody the question did not name, and leaves a team that is already gone alone', async () => {
+    const shared = emptyTeams(view)[1];
+    const calls = [];
+    const api = (teams) => ({
+      status: async () => ({ teams }),
+      removeMember: async (team, user) => { calls.push(`remove ${user}`); return { teams }; },
+      deleteTeam: async () => { calls.push('delete'); return { teams: [] }; },
+    });
+    const joined = { ...view.teams[1], members: [...view.teams[1].members, { userId: 'c', name: 'cyd@x.test', isYou: false }] };
+    await expect(removeEmptyTeam(api([joined]), shared, () => {})).rejects.toThrow(/joined this team/);
+    await removeEmptyTeam(api([]), shared, () => {});
+    expect(calls).toEqual([]);
   });
 });

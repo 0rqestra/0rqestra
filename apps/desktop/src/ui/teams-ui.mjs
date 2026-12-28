@@ -762,3 +762,37 @@ export function connectionNotice({ online = true, view = null, liveSince = null,
   }
   return null;
 }
+
+// An account owns 20 teams at the most (the database's limit), and every cloud or shared project made new takes one. A team
+// whose projects are all gone still counts, and nothing else in the app shows it: these are the ones its owner can remove.
+export function emptyTeams(view) {
+  return (view?.teams || []).filter((team) => team.isOwner && !(team.projects || []).length).map((team) => ({
+    id: team.id,
+    name: team.name,
+    others: (team.members || []).filter((m) => !m.isYou).map((m) => ({ userId: m.userId, name: displayName(m.name) })),
+    invites: (team.invites || []).filter((i) => i.state === 'pending').length,
+  }));
+}
+
+export function removeTeamQuestion(team) {
+  const names = team.others.map((m) => m.name);
+  const lost = !names.length ? '' : names.length === 1 ? ` ${names[0]} loses their membership.` : ` ${names.slice(0, -1).join(', ')} and ${names.at(-1)} lose their membership.`;
+  return `Remove the team “${team.name}”?\n\nIt has no projects, so no files are deleted.${lost}${team.invites ? ' Invitations still waiting are withdrawn.' : ''}`;
+}
+
+// Anyone else in it is taken out first, because a team with other people in it is not deleted. The list is read again just
+// before: nobody is taken out of a team that got a project meanwhile, or whom the question above did not name.
+export async function removeEmptyTeam(api, team, onView) {
+  const view = await api.status(true);
+  onView(view);
+  const now = (view?.teams || []).find((t) => t.id === team.id);
+  if (!now) return;
+  if (now.projects?.length) throw new Error('This team has a project now, so it is kept.');
+  const others = emptyTeams({ teams: [now] })[0]?.others || [];
+  if (others.some((m) => !team.others.some((named) => named.userId === m.userId))) throw new Error('Someone joined this team just now. Choose Remove again to see who.');
+  for (const member of others) onView(await api.removeMember(team.id, member.userId));
+  onView(await api.deleteTeam(team.id));
+}
+
+// The refusal that removing a team answers (teams-service.ts, too_many_teams).
+export const isTeamLimit = (message) => /\b20 teams\b/.test(String(message || ''));

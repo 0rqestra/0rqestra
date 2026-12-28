@@ -84,6 +84,14 @@ const CHECK_TIMEOUT_MS = 10 * 60_000;
 const SECRET_ENV = /(key|token|secret|password|passwd|credential|auth|cookie|session)/i;
 
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
+// The sha256 of a file in a folder, or null when there is none there (or it cannot be read from inside it).
+const fileHash = (root: string, rel: string): string | null => {
+  try {
+    return sha(fs.readFileSync(resolveForRead(root, rel), "utf8"));
+  } catch {
+    return null;
+  }
+};
 
 function workspaceFileStamp(st: fs.BigIntStats): string {
   if (!st.isFile() || st.ino === 0n || st.nlink !== 1n) throw new AccessDenied("Unavailable workspace file.");
@@ -92,6 +100,7 @@ function workspaceFileStamp(st: fs.BigIntStats): string {
 
 export class AccessService {
   private readonly previews = new Map<string, Preview>();
+  private delivering: Promise<unknown> = Promise.resolve();
   private readonly log = new Map<string, AccessEvent[]>();
   private readonly ledger: ChangeLedger;
   private readonly git: GitRunner | null;
@@ -504,9 +513,10 @@ export class AccessService {
   // each workspace file right now is what this run wrote; a later change to it is noticed at review.
   recordFiles(projectId: string, runId: string, taskId: string, agentKey: string | undefined, agentName: string, paths: string[]): void {
     const workspace = this.workspaceFor(projectId);
+    const own = this.store.ownFolderFor(projectId);
     for (const p of paths) {
       const [now] = readFiles(workspace, [p], Number.MAX_SAFE_INTEGER);
-      this.ledger.deliver(projectId, { path: p, runId, taskId, agentKey, agentName, hash: now ? sha(now.content) : null });
+      this.ledger.deliver(projectId, { path: p, runId, taskId, agentKey, agentName, hash: now ? sha(now.content) : null, ...(own ? { base: fileHash(own.path, p) } : {}) });
     }
     this.onChanges(projectId);
   }
@@ -533,7 +543,37 @@ export class AccessService {
     } else if (event.type === "run-finished" && typeof event.status === "string") {
       this.ledger.finished(projectId, runId, event.status);
       this.onChanges(projectId);
+      // What the team built is what gets published: in 0rqestra's own copy nobody has to press Apply. After Stop, nothing moves.
+      if (event.status === "done" || event.status === "failed") {
+        this.delivering = this.delivering.then(() => this.deliverRun(projectId, runId)).catch((error: unknown) => {
+          this.record({ projectId, agent: "0rqestra", action: "apply", target: runId, allowed: false, detail: `The files could not be added: ${error instanceof Error ? error.message : String(error)}` });
+        });
+      }
     }
+  }
+
+  // Resolves when every finished run seen so far has been delivered.
+  async deliveries(): Promise<void> {
+    await this.delivering;
+  }
+
+  // A finished run's files into 0rqestra's own copy of the project. The same checks as Apply (the task passed, the agent may
+  // write, nobody else holds the file), and only over a file that is still as it was when the run wrote its own.
+  private async deliverRun(projectId: string, runId: string): Promise<void> {
+    const folder = this.store.ownFolderFor(projectId);
+    if (!folder) return;
+    const review = await this.reviewRun(projectId, runId, folder.id);
+    if (review.destination?.id !== folder.id) return;
+    const entries = this.ledger.entries(projectId).filter((e) => e.runId === runId && e.state === "pending");
+    const ready: string[] = [];
+    for (const file of review.files) {
+      const entry = entries.find((e) => e.path === file.path);
+      if (!entry) continue;
+      if (file.status === "same") this.ledger.settle(projectId, runId, file.path, "applied", folder.path);
+      else if (file.status === "ready" && entry.base !== undefined && fileHash(folder.path, file.path) === entry.base) ready.push(file.path);
+    }
+    if (ready.length) await this.applyRun(projectId, runId, review.previewId, ready);
+    else this.onChanges(projectId);
   }
 
   // Phase 6: a run's detailed log and compact results, for the person following up a result (this project's window

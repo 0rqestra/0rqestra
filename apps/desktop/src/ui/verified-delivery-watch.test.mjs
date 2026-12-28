@@ -1,0 +1,161 @@
+// The look the app takes at a project's hosted apps: what it claims, sends to the Manager, starts and leaves alone.
+import { describe, expect, it } from 'vitest';
+import { lastRunCost, newMemory, repairNow, watchOnce } from './verified-delivery-watch.mjs';
+
+const APP = { id: 'p1-0123456789abcdef', name: 'Lobby game', shared: { sharedProjectId: 'p1', key: '0123456789abcdef' }, root: 'game' };
+const failed = (over = {}) => ({
+  state: 'running', version: 1, versions: [1], lastError: 'Version 2 failed its checks.', log: ['--- checks of the started app ---', 'failed join-by-code: 409'],
+  pending: { action: 'deploy', status: 'done', message: null, mine: true }, workspaceVersion: 3,
+  verification: { attempt: 2, at: 5, state: 'failed', revision: 6, checks: [{ id: 'join-by-code', title: 'Two players meet', required: true, status: 'failed', detail: '409' }] },
+  failure: { kind: 'checks', attempt: 2, at: 5, summary: 'Check failed.', action: 'Fix it.', file: null, revision: 6 }, ...over,
+});
+const passed = { state: 'running', version: 3, versions: [1, 3], lastError: null, log: [], pending: { action: 'deploy', status: 'done', message: null, mine: true }, failure: null, workspaceVersion: 7, verification: { attempt: 3, at: 9, state: 'passed', revision: 7, checks: [] } };
+
+function setup(view, over = {}) {
+  const calls = [];
+  const sent = [];
+  const api = {
+    view: async () => (typeof view === 'function' ? view() : view),
+    repairClaim: async (...a) => { calls.push(['claim', ...a]); return 'claim' in over ? over.claim : { claimed: true, recent: [{ attempt: a[2], signature: a[4] }] }; },
+    repairReset: async (...a) => { calls.push(['reset', ...a]); },
+    request: async (...a) => { calls.push(['request', ...a]); },
+  };
+  const ctx = { api, live: { view: async () => ({ sync: over.sync ?? { files: 4, pending: 0, conflicts: 0 } }) }, memory: newMemory(), autoRepair: true, startsItself: true, canEdit: true, paid: false, canSend: true, send: (text) => sent.push(text), ...over.ctx };
+  return { ctx, calls, sent, look: () => watchOnce([APP], ctx) };
+}
+
+describe('a version that failed', () => {
+  it('is claimed once and sent to the Manager once', async () => {
+    const s = setup(failed());
+    const first = await s.look();
+    await s.look();
+    expect(s.calls).toEqual([['claim', APP.id, APP.shared, 2, 6, 'checks:join-by-code']]);
+    expect(s.sent).toHaveLength(1);
+    expect(s.sent[0]).toContain('repair attempt 1 of 3');
+    expect(first[APP.id]).toMatchObject({ plan: { act: 'repair', attempt: 1 }, stage: { stage: 'repairing' } });
+  });
+
+  it('says the repair did not finish instead of going on saying it is repairing, and does not send it again by itself', async () => {
+    const s = setup(failed());
+    await s.look();
+    s.ctx.stalled = true;
+    const seen = await s.look();
+    expect(seen[APP.id]).toMatchObject({ plan: { act: 'ask', why: 'stalled' }, stage: { stage: 'failed' } });
+    expect(s.sent).toHaveLength(1);
+    expect(s.calls.filter((c) => c[0] === 'claim')).toHaveLength(1);
+  });
+
+  it('stops at the number of attempts the project chose', async () => {
+    const before = { claimed: true, recent: [{ attempt: 2, signature: 'checks:join-by-code' }, { attempt: 1, signature: 'build:other' }] };
+    const one = setup(failed(), { claim: before, ctx: { maxRepairs: 1 } });
+    expect((await one.look())[APP.id].plan).toEqual({ act: 'stop', why: 'attempts', of: 1 });
+    expect(one.sent).toEqual([]);
+    const five = setup(failed(), { claim: before, ctx: { maxRepairs: 5 } });
+    await five.look();
+    expect(five.sent[0]).toContain('repair attempt 2 of 5');
+  });
+
+  it('waits while the Manager is busy, and is left to the computer of whoever asked for it', async () => {
+    const busy = setup(failed(), { ctx: { canSend: false } });
+    expect((await busy.look())[APP.id].plan).toEqual({ act: 'wait', why: 'busy' });
+    expect(busy.calls).toEqual([]);
+    busy.ctx.canSend = true;
+    await busy.look();
+    expect(busy.sent).toHaveLength(1);
+    const theirs = setup(failed({ pending: { action: 'deploy', status: 'done', message: null, mine: false } }));
+    expect((await theirs.look())[APP.id].plan).toEqual({ act: 'wait', why: 'other' });
+    expect(theirs.calls).toEqual([]);
+  });
+
+  it('is only offered when repair is off, when runs cost money, or when the machine is at fault', async () => {
+    for (const [ctx, why] of [[{ autoRepair: false }, 'off'], [{ paid: true }, 'paid']]) {
+      const s = setup(failed(), { ctx });
+      expect((await s.look())[APP.id].plan).toEqual({ act: 'ask', why });
+      expect(s.calls).toEqual([]);
+      await repairNow(APP, s.ctx);
+      expect(s.sent).toHaveLength(1);
+    }
+    const machine = setup(failed({ failure: { kind: 'start', attempt: 2, at: 5, summary: 'no room', action: '', file: null, revision: 6 } }));
+    expect((await machine.look())[APP.id].plan).toEqual({ act: 'stop', why: 'machine' });
+    expect(machine.calls).toEqual([]);
+  });
+
+  it('stays unsent when another computer took it, or the database cannot keep claims', async () => {
+    const taken = setup(failed(), { claim: { claimed: false, recent: [] } });
+    expect((await taken.look())[APP.id].plan).toEqual({ act: 'skip' });
+    const none = setup(failed(), { claim: null });
+    expect((await none.look())[APP.id].plan).toEqual({ act: 'stop', why: 'unavailable' });
+    expect([...taken.sent, ...none.sent]).toEqual([]);
+  });
+});
+
+describe('a version that passed, and a new app', () => {
+  it('starts the count of attempts again, once', async () => {
+    const s = setup(passed);
+    await s.look();
+    await s.look();
+    expect(s.calls).toEqual([['reset', APP.id, APP.shared]]);
+  });
+
+  it('is deployed by itself once its files are synced, and only then', async () => {
+    const fresh = { state: 'not_deployed', version: null, versions: [], lastError: null, log: [], pending: null, verification: null, failure: null };
+    const waiting = setup(fresh, { sync: { files: 4, pending: 2, conflicts: 0 } });
+    await waiting.look();
+    expect(waiting.calls).toEqual([]);
+    const ready = setup(fresh);
+    await ready.look();
+    await ready.look();
+    expect(ready.calls).toEqual([['request', APP.id, 'deploy', { root: 'game' }, APP.shared]]);
+    const guest = setup(fresh, { ctx: { startsItself: false } });
+    await guest.look();
+    expect(guest.calls).toEqual([]);
+  });
+});
+
+describe('what the last run cost', () => {
+  it('is paid when anything in it or its chain was charged, and unknown counts as paid', () => {
+    expect(lastRunCost([{ kind: 'team', run: { id: 'a', usageEntries: [{ costMicros: null }] } }])).toBe(false);
+    expect(lastRunCost([{ kind: 'team', run: { id: 'a', usageEntries: [{ costMicros: 12 }] } }])).toBe(true);
+    expect(lastRunCost([{ kind: 'team', run: { id: 'a', usageEntries: [], chain: { id: 'a', spentMicros: 5 } } }])).toBe(true);
+    expect(lastRunCost([{ kind: 'user', text: 'hello' }])).toBe(true);
+  });
+});
+
+describe('a version that lacked a file the project had', () => {
+  const SHA = 'c'.repeat(64);
+  const missing = () => failed({ failure: { kind: 'missing_file', attempt: 2, at: 5, summary: 'Missing required module: ./match.js', action: '', file: 'match.js', revision: 6 } });
+  const files = (entries, restored, fail = false) => ({
+    history: async () => entries,
+    restore: async (...a) => { if (fail) throw new Error('gone'); restored.push(a); },
+  });
+  const deleted = [{ version: 4, kind: 'delete', path: 'game/match.js', from: null, base: SHA, sha256: null }];
+
+  it('gets it back from the history, without the Manager, also when it is busy and runs cost money', async () => {
+    const restored = [];
+    const s = setup(missing(), { ctx: { files: files(deleted, restored), paid: true, canSend: false } });
+    const seen = await s.look();
+    expect(seen[APP.id]).toMatchObject({ plan: { act: 'restored', file: 'game/match.js' }, stage: { stage: 'repairing' } });
+    await s.look();
+    expect(restored).toEqual([['p1', 'game/match.js', SHA]]);
+    expect(s.sent).toEqual([]);
+    expect(s.calls.filter((c) => c[0] === 'claim')).toHaveLength(1);
+  });
+
+  it('asks the Manager when the history has no deletion of it, and a person when putting it back fails', async () => {
+    const restored = [];
+    const never = setup(missing(), { ctx: { files: files([], restored) } });
+    await never.look();
+    expect(never.sent).toHaveLength(1);
+    expect(restored).toEqual([]);
+    const gone = setup(missing(), { ctx: { files: files(deleted, restored, true) } });
+    expect((await gone.look())[APP.id].plan).toEqual({ act: 'ask', why: 'restore' });
+    expect(gone.sent).toEqual([]);
+  });
+
+  it('puts nothing back when repair is off', async () => {
+    const restored = [];
+    const off = setup(missing(), { ctx: { files: files(deleted, restored), autoRepair: false } });
+    expect((await off.look())[APP.id].plan).toEqual({ act: 'ask', why: 'off' });
+    expect(restored).toEqual([]);
+  });
+});

@@ -120,6 +120,36 @@ describe.skipIf(!enabled)("the Hosting Controller against real Docker", () => {
     expect(sh("ps", "-a", "--filter", `label=dev.orqestra.worker=${WORKER}`, "--format", "{{.Names}}").stdout.trim().split("\n")).toEqual([`orq-host-secrets_1-v${before.version}`]);
   }, 120_000);
 
+  // A temporary project with a server of its own, and no packages to install.
+  const serverProject = (name: string, server: string) => {
+    const dir = path.join(tmp, "src", name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ type: "module", scripts: { start: "node server.js" } }));
+    fs.writeFileSync(path.join(dir, "server.js"), server);
+    return { dir, plan: detectHosting({ packageJson: { scripts: { start: "node server.js" } }, files: ["package.json", "server.js"], manual: { install: null } }) };
+  };
+
+  it("keeps what a server printed when it crashed before it answered, names the cause, and does not wait out the probes", async () => {
+    // import() is left to run time, so only the container's own output can say what went wrong.
+    const { dir, plan } = serverProject("crash_1", 'await import("./missing.js");\n');
+    const started = Date.now();
+    const s = await controller.deploy("crash_1", dir, plan);
+    expect(s.state).toBe("failed");
+    expect(s.failure).toMatchObject({ kind: "missing_file", file: "missing.js" });
+    expect(s.lastError).toMatch(/^Missing required module: missing\.js, imported by server\.js\. The project did not answer on port 3000\./);
+    expect(s.buildLog.join("\n")).toContain("ERR_MODULE_NOT_FOUND");
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(sh("ps", "-a", "--filter", "label=dev.orqestra.project=crash_1", "--format", "{{.Names}}").stdout.trim()).toBe("");
+  }, 60_000);
+
+  it("never starts a container for a server whose imported file is missing", async () => {
+    const { dir, plan } = serverProject("lacking_1", 'import "./match.js";\n');
+    const before = argv.filter((a) => a[0] === "run").length;
+    const s = await controller.deploy("lacking_1", dir, plan);
+    expect(s.lastError).toMatch(/^Missing required module: match\.js, imported by server\.js\. It was not started\./);
+    expect(argv.filter((a) => a[0] === "run")).toHaveLength(before);
+  }, 60_000);
+
   it("notices when the memory limit kills the project, and starts it again", async () => {
     const live = controller.status("secrets_1").current!;
     await get(live.address!, live.port, "/hog").catch(() => undefined);
@@ -145,11 +175,43 @@ describe.skipIf(!enabled)("the Hosting Controller against real Docker", () => {
     expect(controller.status("secrets_1").state).toBe("stopped");
   }, 60_000);
 
-  it("runs the lobby game example in the same locked box, and two players play a round through it", async () => {
+  it("verifies the lobby game example before it takes over, and keeps it when a broken version comes", async () => {
     const dir = path.resolve(__dirname, "../../examples/lobby-game");
     const plan = detectHosting({ packageJson: JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as unknown, files: fs.readdirSync(dir) });
     const s = await controller.deploy("lobby_1", dir, plan);
     expect([s.lastError, s.state]).toEqual([null, "running"]);
+    // The example's own criteria were played against the real container before it took over, and what serves now is a fresh one.
+    // This controller has no browser, so the criterion that needs one waits (browser-box.real.test.ts plays it).
+    expect(s.verification?.checks.map((c) => `${c.status} ${c.id}`)).toEqual(["passed app-home", "passed app-assets", "passed join-by-code", "passed play-in-sync", "passed reconnect", "passed lobbies-apart", "waiting in-the-browser", "passed app-running"]);
+    expect(s.verification).toMatchObject({ attempt: 1, state: "waiting" });
+    const url = `http://${s.current!.address}:${s.current!.port}`;
+    try {
+      const fresh = await (await fetch(`${url}/api/join`, { method: "POST", body: "{}" })).json() as { token: string };
+      const first = await fetch(`${url}/api/events`, { headers: { authorization: `Bearer ${fresh.token}` } });
+      const reader = first.body!.getReader();
+      expect(JSON.parse(Buffer.from((await reader.read()).value!).toString().split("\n")[0]!)).toMatchObject({ lobbies: [], leaderboard: [] });
+      await reader.cancel();
+
+      // A new version whose lobby codes no longer work fails the criteria, and the one that passed keeps serving.
+      const broken = path.join(tmp, "src", "lobby-broken");
+      fs.cpSync(dir, broken, { recursive: true });
+      const rooms = fs.readFileSync(path.join(broken, "rooms.mjs"), "utf8");
+      const join = 'enter: (p, a) => enter(p, lobbies.get(a.lobby) ?? no("That lobby is gone.")),';
+      expect(rooms).toContain(join);
+      fs.writeFileSync(path.join(broken, "rooms.mjs"), rooms.replace(join, "enter: () => {},"));
+      const next = await controller.deploy("lobby_1", broken, plan);
+      expect(next).toMatchObject({ state: "running", current: { version: 1 }, verification: { attempt: 2, state: "failed" }, failure: { kind: "checks" } });
+      expect(next.lastError).toMatch(/^Version 2 failed its checks, so version 1 keeps running\. A second player joins/);
+      expect(sh("ps", "-a", "--filter", "label=dev.orqestra.project=lobby_1", "--format", "{{.Names}}").stdout.trim()).toBe("orq-host-lobby_1-v1");
+    } finally {
+      await controller.purge("lobby_1");
+    }
+  }, 120_000);
+
+  it("lets two players play a round through the example in the same locked box", async () => {
+    const dir = path.resolve(__dirname, "../../examples/lobby-game");
+    const plan = detectHosting({ packageJson: JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as unknown, files: fs.readdirSync(dir) });
+    const s = await controller.deploy("lobby_2", dir, plan);
     const url = `http://${s.current!.address}:${s.current!.port}`;
     try {
       const join = async (name: string) => ((await (await fetch(`${url}/api/join`, { method: "POST", body: JSON.stringify({ name }) })).json()) as { token: string }).token;
@@ -170,7 +232,7 @@ describe.skipIf(!enabled)("the Hosting Controller against real Docker", () => {
       const end = await see(ann);
       expect([end.lobby.winner, end.leaderboard]).toEqual(["Bo", [{ name: "Bo", wins: 1 }]]);
     } finally {
-      await controller.purge("lobby_1");
+      await controller.purge("lobby_2");
     }
   }, 120_000);
 
