@@ -12,6 +12,7 @@ import { modelLabel } from './reply-facts.mjs';
 import { MOTIONS, MOTION_LABEL, MOTION_HELP } from './work-pulse.mjs';
 import { browserNotificationNote, isWebApp, platformLabel, replyNoticesOn, settingsTabs, shownTab, storageNote } from './settings-ui.mjs';
 import { HELP_SHORTCUTS, shortcutKeys } from './shortcuts.mjs';
+import { copyProblemReport } from './ErrorGuard.jsx';
 
 const ISSUES_URL = 'https://github.com/0rqestra/0rqestra/issues';
 const RELEASES_URL = 'https://github.com/SEASTICK/0rqestra-realeases/releases';
@@ -339,6 +340,7 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
 // `customer`: the customer app (Orqestra), where Orqestra's own AI is ready from the start and Claude Code and Codex are not
 // part of getting started.
 export function HelpDialog({ onClose, web = false, customer = false }) {
+  const [reportNote, setReportNote] = useState('');
   useEffect(() => {
     const onKey = (event) => { if (event.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -370,6 +372,10 @@ export function HelpDialog({ onClose, web = false, customer = false }) {
             : <><h3>Updates</h3><p>New versions arrive by themselves. When one is ready you are asked to restart; nothing is lost. You can also check in <strong>Settings → Updates</strong>.</p></>}
           <h3>Report a problem</h3>
           <p><a href={ISSUES_URL} onClick={(e) => { e.preventDefault(); window.orqestra?.chat?.openLink?.(ISSUES_URL); }}>Open an issue on GitHub</a>: say what you did, what you expected and what happened.{customer && ' Issues are public, so leave out personal details and anything from your projects that should stay private.'}</p>
+          <p className="help-report">
+            <button type="button" className="button" onClick={async () => setReportNote(await copyProblemReport())}>Copy details</button>
+            <span role="status">{reportNote || 'Copies the app’s version and the errors this window has seen, for your report.'}</span>
+          </p>
         </div>
       </div>
     </div>

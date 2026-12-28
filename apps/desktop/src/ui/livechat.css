@@ -1833,3 +1833,15 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .new-project-wizard .wizard-platforms legend{padding:0;margin-bottom:6px;font-size:11px;font-weight:500}
 .new-project-wizard .wizard-gets{margin:0;font-size:12px;opacity:.75}
 .new-project-wizard .wizard-platforms label{display:flex;flex-direction:row;align-items:center;gap:6px}
+
+/* ErrorGuard.jsx: one message that cannot be drawn, and the whole window when nothing closer caught it. */
+.message-crash{display:flex;align-items:center;gap:10px;margin:6px 0;padding:8px 12px;border:1px dashed var(--shell-line);border-radius:10px;color:var(--shell-muted);font-size:13px}
+.message-crash .link-button,.window-crash .link-button{padding:0;border:0;background:none;font:inherit;color:var(--orq-accent-text);cursor:pointer}
+.message-crash .link-button:hover{text-decoration:underline}
+.window-crash{max-width:460px;margin:18vh auto 0;padding:0 24px;color:var(--shell-text);text-align:center}
+.window-crash h1{margin:0 0 8px;font-size:20px;font-weight:600}
+.window-crash p{margin:0 0 18px;color:var(--shell-muted)}
+.window-crash-actions{display:flex;justify-content:center;gap:10px}
+.window-crash .window-crash-note{margin-top:14px;font-size:13px}
+.help-report{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.help-report span{color:var(--shell-muted);font-size:12.5px}
