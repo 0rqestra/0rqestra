@@ -208,6 +208,24 @@ describe("modes: Watch only and Collaborate", () => {
   });
 });
 
+// Windows cannot hold these names.
+describe.skipIf(process.platform === "win32")("the live view: a proposed edit of a file whose name Windows cannot hold", () => {
+  it("is shown and applied", async () => {
+    const { clock, a, b } = await pair("edit-name", "collaborate");
+    a.write("Why?.md", "one\n");
+    await a.syncCycle();
+    await settle();
+    await b.service.view("p");
+    await b.service.addNote("p", { kind: "edit", path: "Why?.md", body: "change", text: "two\n" });
+    clock.t += 20_000;
+    await settle();
+    const edit = (await a.service.view("p")).notes.find((n) => n.kind === "edit")!;
+    expect((await a.service.proposedEdit("p", edit.id)).current).toBe("one\n");
+    await a.service.applyEdit("p", edit.id);
+    expect(a.read("Why?.md")).toBe("two\n");
+  });
+});
+
 // Links need a special right on Windows.
 describe.skipIf(process.platform === "win32")("the live view: a proposed edit and links in the folder", () => {
   it("is neither shown nor applied through a link out of the project folder", async () => {
