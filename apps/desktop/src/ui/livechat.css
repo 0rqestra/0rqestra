@@ -641,11 +641,11 @@ button.publish-row:disabled{opacity:1}
 .md p{margin:0 0 .8em}
 .md-h{font-weight:650;line-height:1.3;margin:1.1em 0 .45em;color:var(--shell-text)}
 .md-h1{font-size:1.35em}.md-h2{font-size:1.2em}.md-h3{font-size:1.08em}.md-h4,.md-h5,.md-h6{font-size:1em}
-.md ul,.md ol{margin:0 0 .8em;padding-left:1.5em}
+.md ul,.md ol{margin:0 0 .8em;padding-inline-start:1.5em}
 .md li{margin:.2em 0}
 .md li>p{margin:0}
 .md li>ul,.md li>ol{margin:.2em 0}
-.md blockquote{margin:0 0 .8em;padding:2px 0 2px 14px;border-left:3px solid var(--shell-line);color:var(--shell-muted)}
+.md blockquote{margin:0 0 .8em;padding:2px 0;padding-inline-start:14px;border-inline-start:3px solid var(--shell-line);color:var(--shell-muted)}
 .md hr{border:0;border-top:1px solid var(--shell-line);margin:1.2em 0}
 .md-inline-code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;padding:1px 5px;border-radius:5px;background:light-dark(#f0efeb, #353535);color:light-dark(#9a3b26, #f0a58c)}
 /* Math drawn by KaTeX (math.mjs). It takes the text color, so it follows the light and dark themes. A wide equation
@@ -668,7 +668,7 @@ button.publish-row:disabled{opacity:1}
 .md-code pre{margin:0;padding:12px 14px;overflow-x:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px;line-height:1.55;white-space:pre;color:var(--shell-text)}
 .md-table-wrap{overflow-x:auto;margin:0 0 1em}
 .md table{border-collapse:collapse;font-size:.94em}
-.md th,.md td{border:1px solid var(--shell-line);padding:6px 10px;text-align:left;vertical-align:top}
+.md th,.md td{border:1px solid var(--shell-line);padding:6px 10px;text-align:start;vertical-align:top}
 .md th{background:light-dark(#f4f3ef, #2a2a2a);font-weight:600}
 /* Attachments (Attachments.jsx). */
 .attach-button{width:34px;height:34px;display:inline-flex;align-items:center;justify-content:center;border-radius:10px;border:1px solid var(--shell-line);background:var(--shell-card);color:var(--shell-text);margin-right:6px;flex-shrink:0}
@@ -1339,6 +1339,8 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
   .conductor-figure .cf-body{animation:cf-breathe 4.2s ease-in-out infinite}
   .conductor-figure .cf-eyes circle{transform-box:fill-box;transform-origin:center;animation:cf-blink 5.6s ease-in-out infinite}
   .conductor-figure .cf-notes-on{transition:transform .25s ease}
+  /* At rest while nobody uses the window (ConductorFigure.jsx): an open window then costs no CPU. */
+  .conductor-figure[data-still] :is(.cf-body,.cf-eyes circle){animation:none}
 }
 @keyframes cf-breathe{0%,100%{translate:0 0}50%{translate:0 -1.2px}}
 @keyframes cf-blink{0%,93%,100%{scale:1 1}96%{scale:1 .12}}
@@ -1788,8 +1790,8 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .md .md-callout .md-callout-title{margin:0 0 .2em;font-weight:600;color:var(--md-c)}
 .md .md-callout.is-labeled .md-callout-body>p:first-child>strong:first-child{color:var(--md-c)}
 /* Tasks ("- [ ]", "- [x]") as real, read-only checkboxes. */
-.md .md-tasks,.message-live .md .md-tasks{list-style:none;padding-left:.15em}
-.md .md-tasks .md-task{display:flex;gap:.6em;align-items:flex-start;padding-left:0}
+.md .md-tasks,.message-live .md .md-tasks{list-style:none;padding-inline-start:.15em}
+.md .md-tasks .md-task{display:flex;gap:.6em;align-items:flex-start;padding-inline-start:0}
 .md .md-task>.md-check{appearance:none;flex-shrink:0;display:grid;place-content:center;width:1.05em;height:1.05em;margin:.34em 0 0;border:1.5px solid color-mix(in srgb,var(--shell-text) 34%,transparent);border-radius:.3em;background:var(--shell-card);cursor:default;opacity:1}
 .md .md-task>.md-check:checked{background:var(--orq-accent);border-color:var(--orq-accent)}
 .md .md-task>.md-check:checked::before{content:"";width:.5em;height:.27em;border:2px solid #fff;border-top:0;border-right:0;transform:translateY(-.06em) rotate(-45deg)}
