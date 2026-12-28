@@ -1,6 +1,6 @@
 // What a hosted app's state means, and when a failed version goes back to the Manager.
 import { describe, expect, it } from 'vitest';
-import { MAX_REPAIRS, checksOf, deliveryStage, failureOf, removedChecks, repairLine, repairMessage, repairPlan } from './verified-delivery.mjs';
+import { MAX_REPAIRS, checksOf, deliveryStage, failureOf, removedChecks, repairLine, repairMessage, repairPlan, repairStalled } from './verified-delivery.mjs';
 
 const check = (id, status, detail = '', required = true) => ({ id, title: `Title of ${id}`, required, status, detail });
 const running = (over = {}) => ({ state: 'running', version: 1, versions: [1], lastError: null, log: ['ok'], pending: null, verification: null, failure: null, workspaceVersion: 3, ...over });
@@ -93,6 +93,22 @@ describe('what the hosting row says about it', () => {
     for (const why of ['machine', 'unavailable']) expect(repairLine({ act: 'stop', why })).toMatchObject({ action: null });
     expect(repairLine({ act: 'wait', why: 'other' })).toMatchObject({ action: null });
     expect(repairLine(null)).toBeNull();
+    expect(repairLine({ act: 'ask', why: 'stalled' })).toMatchObject({ action: 'retry' });
+  });
+
+  it('sees that the repair asked for did not finish: a usage limit, a stop or a reply that failed', () => {
+    const asked = { kind: 'user', auto: 'repair', text: 'Repair it' };
+    const run = (status, more = {}) => ({ kind: 'team', run: { status, ...more } });
+    expect(repairStalled([asked, run('failed')])).toBe(true);
+    expect(repairStalled([asked, run('stopped')])).toBe(true);
+    expect(repairStalled([asked, { kind: 'assistant', error: 'Usage limit reached.' }])).toBe(true);
+    expect(repairStalled([asked, run('running')])).toBe(false);
+    expect(repairStalled([asked, run('done')])).toBe(false);
+    expect(repairStalled([asked])).toBe(false);
+    // Another round is already planned, or the person has taken over.
+    expect(repairStalled([asked, run('failed', { autoReplan: 'sent' })])).toBe(false);
+    expect(repairStalled([asked, run('failed'), { kind: 'user', text: 'I will fix it' }])).toBe(false);
+    expect(repairStalled([run('failed')])).toBe(false);
   });
 
   it('lists the checks with what was wrong, and whether they are of the version that runs', () => {

@@ -72,6 +72,7 @@ const LINES = {
   unavailable: ['Automatic repair is not available on this server yet.', null],
   busy: ['Repaired when the Manager is free.', null],
   other: ['Whoever deployed it gets it repaired.', null],
+  stalled: ['The repair did not finish (see the chat), so nothing new was published.', 'retry'],
   viewer: ['An editor of the project can have it repaired.', null],
   unreachable: ['The repair could not be started just now; it is tried again.', null],
 };
@@ -83,6 +84,19 @@ export function repairLine(plan) {
   if (plan.act === 'skip') return { text: 'This failure has already been taken on.', action: 'retry' };
   const [text, action] = LINES[plan.why] ?? ['', null];
   return text ? { text, action } : null;
+}
+
+// The Manager's answer to the last repair request ended without the repair: its reply failed, or its run failed or was stopped
+// (a usage limit, for example). Not when another round is planned, or when the person has written since.
+export function repairStalled(messages) {
+  const list = messages ?? [];
+  const asked = list.findLastIndex((m) => m.kind === 'user' && m.auto === 'repair');
+  if (asked < 0) return false;
+  const after = list.slice(asked + 1);
+  if (after.some((m) => m.kind === 'user' && !m.auto)) return false;
+  const run = after.findLast((m) => m.kind === 'team' && m.run)?.run;
+  if (run) return (run.status === 'failed' || run.status === 'stopped') && run.autoReplan !== 'sent' && run.autoReplan !== 'decision';
+  return after.some((m) => m.error);
 }
 
 // The checks of the latest checked version, with what was wrong. running: they are of the version that runs now.

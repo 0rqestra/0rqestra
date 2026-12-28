@@ -38,6 +38,8 @@ async function send(app, ctx, view, failure) {
 async function decide(app, ctx, view, failure) {
   const key = `${app.id}:${failure.attempt}`;
   const settled = ctx.memory.plans.get(key);
+  // Asked, and it did not finish: said so, and only the person sends it again.
+  if (settled?.act === 'repair' && ctx.stalled) return { act: 'ask', why: 'stalled' };
   if (settled) return settled;
   // Only the computer of whoever asked for the deploy repairs it, so teammates' subscriptions are not used for it.
   if (view.pending?.mine !== true) return { act: 'wait', why: 'other' };

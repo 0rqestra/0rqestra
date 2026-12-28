@@ -35,6 +35,16 @@ describe('a version that failed', () => {
     expect(first[APP.id]).toMatchObject({ plan: { act: 'repair', attempt: 1 }, stage: { stage: 'repairing' } });
   });
 
+  it('says the repair did not finish instead of going on saying it is repairing, and does not send it again by itself', async () => {
+    const s = setup(failed());
+    await s.look();
+    s.ctx.stalled = true;
+    const seen = await s.look();
+    expect(seen[APP.id]).toMatchObject({ plan: { act: 'ask', why: 'stalled' }, stage: { stage: 'failed' } });
+    expect(s.sent).toHaveLength(1);
+    expect(s.calls.filter((c) => c[0] === 'claim')).toHaveLength(1);
+  });
+
   it('waits while the Manager is busy, and is left to the computer of whoever asked for it', async () => {
     const busy = setup(failed(), { ctx: { canSend: false } });
     expect((await busy.look())[APP.id].plan).toEqual({ act: 'wait', why: 'busy' });

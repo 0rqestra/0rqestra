@@ -32,7 +32,7 @@ export function useVerifiedDelivery({ projectId, apps, ...options }) {
   }, []);
 
   const context = useCallback((now, payPerUse = true) => ({
-    api, live, memory: memory.current, autoRepair: now.autoRepair, startsItself: now.startsItself, canEdit: now.canEdit, paid: now.paid || payPerUse,
+    api, live, memory: memory.current, autoRepair: now.autoRepair, startsItself: now.startsItself, canEdit: now.canEdit, paid: now.paid || payPerUse, stalled: now.stalled,
     canSend: now.canSend && !memory.current.outbox.has(now.projectId),
     send: (text) => { memory.current.outbox.set(now.projectId, text); flush(); },
   }), [api, live, flush]);
