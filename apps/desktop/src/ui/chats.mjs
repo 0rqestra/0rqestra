@@ -314,6 +314,48 @@ export function stopLabel(work) {
 }
 
 
+// Branch in new chat, as in ChatGPT: a new chat that holds the conversation up to one answer, so the person can go
+// another way from there and keep this chat as it is. Only what was said is copied (the questions and the answers as
+// they are shown, without their other versions), so the branch is a plain chat. An answer after a team's work began is
+// not a branch point: the work, its files and its cards belong to the chat they were made in.
+const TEAM_KINDS = new Set(['team', 'cloud', 'githubRepo', 'agentQuestion']);
+const teamWork = (m) => TEAM_KINDS.has(m?.kind) || Boolean(m?.planStarted || m?.queued || m?.planning || m?.permission);
+
+// The ids of the answers a chat can be branched at: its finished answers before any team work.
+export function branchPoints(messages) {
+  const ids = new Set();
+  for (const m of Array.isArray(messages) ? messages : []) {
+    if (teamWork(m)) break;
+    if (m?.kind === 'assistant' && m.status === 'done' && typeof m.text === 'string' && m.text.trim()) ids.add(m.id);
+  }
+  return ids;
+}
+
+// The new chat, built on `base` (App's empty project with its own id and team), or null when messageId is not a branch
+// point. The copies get ids of their own from makeId; a note at the end says where the branch came from, and keeps the
+// copied answer from starting a plan by itself (App starts the plan in a chat's last answer).
+export function branchChat(project, messageId, base, makeId, now = Date.now()) {
+  const messages = Array.isArray(project?.messages) ? project.messages : [];
+  if (!base || !branchPoints(messages).has(messageId)) return null;
+  const at = messages.findIndex((m) => m.id === messageId);
+  const said = messages.slice(0, at + 1).filter((m) => m.kind === 'user' || m.kind === 'assistant').map((m) => {
+    const copy = { ...m, id: makeId() };
+    delete copy.versions;
+    delete copy.version;
+    return copy;
+  });
+  const name = clipTitle(openChatName(project) || chatTitle(messages, 'Chat'), 40);
+  // The same AI answers in the branch: the chat's chosen agent, and the Manager's own AI if one was set.
+  const lead = project.graph?.nodes?.find((n) => n.role === 'Manager')?.agent;
+  const graph = lead && base.graph?.nodes ? { ...base.graph, nodes: base.graph.nodes.map((n) => (n.role === 'Manager' ? { ...n, agent: lead } : n)) } : base.graph;
+  return {
+    ...base, graph, name: `Branch · ${name}`, standaloneChat: true, lastActive: now,
+    messages: [...said, { id: makeId(), kind: 'branchNote', from: { projectId: project.id, ...(isGeneral(project) && project.chatId ? { chatId: project.chatId } : {}), name }, at: now }],
+    ...(project.chatAgent ? { chatAgent: project.chatAgent } : {}),
+    ...(Array.isArray(project.memory) && project.memory.length ? { memory: project.memory } : {}),
+  };
+}
+
 // A half-written message stays with its chat, as in ChatGPT and Claude. Switching chats puts the box's text away under
 // the chat it was written in (a blank box leaves nothing) and gives back the new chat's own draft, or ''. Before, the
 // text followed you into every chat, and Enter sent it in the wrong one.
