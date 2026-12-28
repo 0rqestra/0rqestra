@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CHROME, runLocally } from "./browser-local.testing";
-import type { BrowserInput } from "./browser-runner";
+import type { BrowserInput, BrowserStep } from "./browser-runner";
 
 // A lobby in one file: a page that creates or joins a lobby by code and shows who is in it, and one broken page.
 const PAGE = `<!doctype html><meta charset="utf-8"><title>Lobby</title>
@@ -58,7 +58,7 @@ afterAll(() => {
 
 const run = (input: Partial<BrowserInput>) => runLocally({ origin, root: null, console: false, budgetMs: 40_000, criteria: [], ...input });
 
-const step = (client: string, kind: string, more: object = {}) => ({ client, kind, ...more });
+const step = (client: string, kind: BrowserStep["kind"], more: Partial<BrowserStep> = {}): BrowserStep => ({ client, kind, ...more });
 
 describe.skipIf(!CHROME)("the browser runner", () => {
   it("plays two players through a lobby, each with their own page and storage, and a reconnect", async () => {
