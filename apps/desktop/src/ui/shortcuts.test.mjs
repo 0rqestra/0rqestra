@@ -64,6 +64,11 @@ describe('↑ in an empty message box', () => {
     expect(app).toContain("onKeyDown={e=>{if(sendsOnEnter(e)){e.preventDefault();sendMessage(e);}else if(recallsLast(e,e.currentTarget.value)&&recallLast())e.preventDefault();}}");
     expect(app).toContain("function recallLast(){const q=(queued[queueKey(project)]||[]).at(-1);if(q){editQueued(q);return true;}const m=project.messages.findLast(x=>x.kind==='user'&&!x.auto&&!x.readOnly);if(!m)return false;editUserMessage(m);return true;}");
   });
+  it('gives the focus back to the message box when the edit is cancelled or sent, so you can type on', () => {
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    expect(app).toContain('<MessageRewrite text={m.text} onCancel={()=>{setRewriting(null);focusComposer();}}');
+    expect(app).toContain('sendLive(text,from.history,from.attachments,keepVersions(project.messages,from.history.length));focusComposer();}');
+  });
 });
 
 describe('shortcuts in Help and menus', () => {
