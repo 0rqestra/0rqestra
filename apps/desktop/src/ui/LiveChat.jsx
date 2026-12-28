@@ -11,6 +11,7 @@ import { stripNotes } from './markdown.mjs';
 import { copyText } from './clipboard.mjs';
 import { changesLabel, liveLabel, liveTeam, stepImages, stepsLabel } from './work-steps.mjs';
 import { failureView } from './live-chat.mjs';
+import { CUT_OFF } from './live-chat.mjs';
 import { replyView } from './reply-view.mjs';
 import { effortLabel, liveStatus, modelLabel, vendorOf } from './reply-facts.mjs';
 import { LiveStatus, ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
@@ -321,6 +322,7 @@ export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy,
       {brief && renderPlanRequest && renderPlanRequest(brief, m)}
       {question && !m.answered && <QuestionCard questions={questions} disabled={busy} onAnswer={(choices) => onAnswer(m.id, answersFor(questions, choices), answeredSummary(questions, choices))}/>}
       {question && m.answered && <div className="question-answered-list">{(m.answered.items || [{ question: question.question, answer: m.answered.kind === 'skip' ? 'Skipped — the Manager decides' : m.answered.label }]).map((item, i) => <div key={i} className="question-answered"><span>{item.question}</span><strong>{item.answer}</strong></div>)}</div>}
+      {m.status === 'done' && m.cutOff && <div className="reply-cutoff" role="status"><Icon name="info" size={14}/><span>{CUT_OFF.text}</span>{onRetry && !m.answered && <button type="button" className="button" disabled={busy} onClick={() => onAnswer(m.id, CUT_OFF.ask, { kind: 'continue', label: 'Continue' })}>Continue</button>}</div>}
       {remembered.facts.length > 0 && <div className="memory-saved" title={remembered.facts.join('\n')}><Icon name="spark" size={13}/> Remembered</div>}
       {direct && m.status === 'done' && onContinueTeam && <button type="button" className="continue-team" onClick={onContinueTeam} title="The team writes the result from the files in the project folder, and every connected AI reviews it until all approve">Continue with the team</button>}
       {m.status !== 'streaming' && <MessageActions text={body} usage={[who, label, usage].filter(Boolean).join(' · ')} label={facts?.label ? <WhoLabel label={facts.label}/> : (m.providerName || '')} onRetry={quota ? null : onRetry} onShare={onShare} versions={versions} Icon={Icon} notify={notify} document={projectId && m.status === 'done' && looksLikeDocument(body) ? { projectId, text: body } : null} details={hasFacts ? { open: showRoute, toggle: () => setShowRoute((v) => !v) } : null} />}

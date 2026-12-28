@@ -899,7 +899,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   function switchProject(pid){setBridgeOpen(false);setChecklistOpen(false);setPage('project');setActiveId(pid);setSelected(null);setSelectedEdge(null);setConnecting(null);setHistory([]);}
   function undo(){if(runningTeam){setToast('Stop the team run before editing this tree.');return;}if(!history.length)return;patchProject({graph:history.at(-1)});setHistory(h=>h.slice(0,-1));setSelected(null);setSelectedEdge(null);setToast('Last tree change undone.');}
   function removeNode(nid){const n=graph.nodes.find(n=>n.id===nid);if(!n||n.role==='Manager')return;updateGraph({nodes:graph.nodes.filter(n=>n.id!==nid),edges:graph.edges.filter(e=>e.from!==nid&&e.to!==nid)});setSelected(null);setToast(`${n.name} removed. Its other agents are kept.`);}
-  useEffect(()=>{const listener=e=>{if(searchOpen)return;if(e.key==='Escape'){setDialog(null);setConnecting(null);setSelectedEdge(null);} if((e.ctrlKey||e.metaKey)&&e.key==='z'&&!['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)){e.preventDefault();undo();}const shortcut=appShortcut(e);if(shortcut){e.preventDefault();if(shortcut==='search'){setSearchOpen(true);}else if(shortcut==='newChat')newGeneralChat();else if(shortcut==='sidebar')moveNav(o=>!o);else if(shortcut==='settings')setShellDialog({kind:'settings',tab:'general'});}else if(typesIntoMessage(e,document.activeElement,Boolean(dialog)||modalShown()))composerRef.current?.focus();};window.addEventListener('keydown',listener);return()=>window.removeEventListener('keydown',listener);});
+  useEffect(()=>{const listener=e=>{if(searchOpen)return;if(e.key==='Escape'){setDialog(null);setConnecting(null);setSelectedEdge(null);} if((e.ctrlKey||e.metaKey)&&e.key==='z'&&!['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)){e.preventDefault();undo();}const shortcut=appShortcut(e);if(shortcut){e.preventDefault();if(shortcut==='search'){setSearchOpen(true);}else if(shortcut==='newChat')newGeneralChat();else if(shortcut==='sidebar')moveNav(o=>!o);else if(shortcut==='settings')setShellDialog({kind:'settings',tab:'general'});else if(shortcut==='help')setShellDialog(d=>d?.kind==='help'?null:{kind:'help'});}else if(typesIntoMessage(e,document.activeElement,Boolean(dialog)||modalShown()))composerRef.current?.focus();};window.addEventListener('keydown',listener);return()=>window.removeEventListener('keydown',listener);});
   function selectNode(nid) {if(connecting){const error=canConnect(graph,connecting,nid);if(error){setToast(error);return;}updateGraph({...graph,edges:[...graph.edges,{id:id(),from:connecting,to:nid}]});setConnecting(null);setToast('Agents connected.');}setSelected(nid);setSelectedEdge(null);}
   async function saveAgent(data) {
     // The Manager's setup: this project's Manager becomes a saved Manager (still one Manager per project).
@@ -1290,7 +1290,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
       {id:'settings',label:'Settings',icon:'settings',words:'preferences options account',keys:shortcutLabel('settings')},
       {id:'theme',label:dark?'Switch to light theme':'Switch to dark theme',icon:'sun',words:'appearance mode theme',to:dark?'light':'dark'},
       {id:'sidebar',label:navOpen?'Hide sidebar':'Show sidebar',icon:'panel',keys:shortcutLabel('sidebar')},
-      {id:'help',label:'Help and keyboard shortcuts',icon:'info',words:'keys'},
+      {id:'help',label:'Help and keyboard shortcuts',icon:'info',words:'keys',keys:shortcutLabel('help')},
     ];
   }
   function runAction(id){
