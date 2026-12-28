@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const read = p => fs.readFileSync(path.join(root, p), 'utf8');
+// Windows checks the workflows out with CRLF line endings.
+const read = p => fs.readFileSync(path.join(root, p), 'utf8').replace(/\r\n/g, '\n');
 const workflows = ['ci.yml', 'desktop-downloads.yml'].map(name => read(`.github/workflows/${name}`));
 
 it('emits every required check name from an unconditional Windows/macOS matrix job', () => {
@@ -29,5 +30,11 @@ it('starts both required-check workflows for every PR, including docs/database a
     expect(event[1].trim()).toBe('');
     const settings = event[2].split('\n').filter(l => l.trim() && !l.trim().startsWith('#'));
     expect(settings).toEqual([]); // No paths, branches or event-type filter can suppress the required jobs.
+  }
+});
+
+it('cancels the run for a pull request commit that a new push replaced, but never a running one on main', () => {
+  for (const src of workflows) {
+    expect(src).toMatch(/^concurrency:\n {2}group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.event\.pull_request\.number \|\| github\.ref \}\}\n {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m);
   }
 });
