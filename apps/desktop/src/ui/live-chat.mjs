@@ -81,23 +81,42 @@ export function effectiveTarget(target, statuses) {
   return { provider: status.provider, model: model ? model.id : null, effort, name: status.name, modelLabel: model ? model.label : 'Default' };
 }
 
+// Why nothing can answer in Orqestra Dev, from the AIs' statuses and the one chosen below the message box (`chosen`;
+// null or 'auto': none chosen): 'usedUp' (`tool` reached its usage limit), 'signIn' (`tool` is on this computer but
+// signed out, or signed in with an API key, which Orqestra never uses for these tools), 'keysOff' (API keys while the
+// metered switch is off), 'chosen' (the chosen AI is gone while another works) or 'none' (no AI at all). The chosen AI
+// decides first; otherwise, with no other AI working, the first AI that is held back. `others`: another AI works, so
+// the person can also choose it below the message box.
+export function whyNoAnswer(statuses, chosen = null) {
+  const list = Array.isArray(statuses) ? statuses : [];
+  const others = readyProviders(list).length > 0;
+  const picked = chosen && chosen !== 'auto' ? list.find((s) => s?.provider === chosen) || null : null;
+  const held = (s) => (s?.installed && s.subscription && s.exhausted ? 'usedUp'
+    : s?.installed && !s.subscription && !s.checkFailed && PROVIDERS.includes(s.provider) ? 'signIn'
+      : s?.meteredDisabled ? 'keysOff' : null);
+  if (held(picked)) return { reason: held(picked), tool: picked, others };
+  if (!others) {
+    for (const reason of ['usedUp', 'signIn', 'keysOff']) {
+      const tool = list.find((s) => held(s) === reason);
+      if (tool) return { reason, tool, others };
+    }
+  }
+  return { reason: others ? 'chosen' : 'none', tool: null, others };
+}
+
 // Why a message cannot go out in Orqestra Dev, for the toast when it is sent and the send button's tooltip. `chosen` is
 // the AI picked below the message box (null or 'auto': none picked). The customer app has its own words (flavor-ui.mjs).
 // It used to say "connect one, then choose it below the message box" whatever the reason, also to someone whose AI
-// had only reached its usage limit or whose API keys were switched off.
+// had only reached its usage limit, was not signed in or whose API keys were switched off.
 export function cannotSendText(statuses, chosen = null) {
-  const list = Array.isArray(statuses) ? statuses : [];
-  const ready = readyProviders(list);
-  const picked = chosen && chosen !== 'auto' ? list.find((s) => s?.provider === chosen) || null : null;
-  const usedUp = picked?.exhausted ? picked : ready.length ? null : list.find((s) => s?.installed && s.subscription && s.exhausted);
-  if (usedUp) {
-    return [`${usedUp.name || 'This AI'} has reached its usage limit.`, resetText(usedUp.exhausted?.reset),
-      ready.length ? 'Choose another AI below the message box.' : 'Connect another AI in AI accounts, or wait until it resets.'].filter(Boolean).join(' ');
+  const { reason, tool, others } = whyNoAnswer(statuses, chosen);
+  if (reason === 'usedUp') {
+    return [`${tool.name || 'This AI'} has reached its usage limit.`, resetText(tool.exhausted?.reset),
+      others ? 'Choose another AI below the message box.' : 'Connect another AI in AI accounts, or wait until it resets.'].filter(Boolean).join(' ');
   }
-  if (picked?.meteredDisabled || (!ready.length && list.some((s) => s?.meteredDisabled))) {
-    return `Your API keys are off. Turn on Allow metered API usage in AI accounts to use them${ready.length ? ', or choose another AI below the message box' : ''}.`;
-  }
-  if (ready.length) return 'The AI you chose is not available now. Choose another one below the message box.';
+  if (reason === 'signIn') return `Sign in to ${tool.name || 'this AI'} in AI accounts${others ? ', or choose another AI below the message box' : ' first'}.`;
+  if (reason === 'keysOff') return `Your API keys are off. Turn on Allow metered API usage in AI accounts to use them${others ? ', or choose another AI below the message box' : ''}.`;
+  if (reason === 'chosen') return 'The AI you chose is not available now. Choose another one below the message box.';
   return 'Connect Claude Code, Codex, Gemini, Copilot or Kimi in AI accounts first.';
 }
 
