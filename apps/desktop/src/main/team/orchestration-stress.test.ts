@@ -133,3 +133,35 @@ describe("an agent out of usage", () => {
     expect(h.calls.filter((c) => c.tool === "codex")).toHaveLength(1);
   });
 });
+
+describe("one builder and the project's own tests", () => {
+  const checks = (ok: () => boolean) => ({ mode: "local" as const, run: async (id: string) => ({ id, ok: ok(), code: ok() ? 0 : 1, note: ok() ? "2 test pass" : "1 test fail", output: ok() ? "ok" : "not ok: t1.js adds wrong" }) });
+  beforeEach(() => fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "x", scripts: { test: "node --test" } })));
+
+  it("sends a failing test back to the task before the whole job is reviewed", async () => {
+    let fixed = false;
+    const h = team([task("t1"), task("t2", ["t1"])], [agent("dev1", "Developer", "claude"), rev],
+      (c) => { if (!c.review && c.task === "t1" && c.n === 2) fixed = true; return null; }, { mode: "solo", checks: checks(() => fixed) as never });
+    await h.run.start();
+    expect(h.calls.filter((c) => !c.review && c.task === "t1")).toHaveLength(2);
+    expect(h.calls.filter((c) => !c.review && c.task === "t1")[1]!.prompt).toContain("t1.js adds wrong");
+    expect(h.calls.some((c) => c.review)).toBe(true);
+    expect(h.finished()!.status).toBe("done");
+  });
+
+  it("ends with a task that can be retried when the tests keep failing", async () => {
+    const h = team([task("t1"), task("t2", ["t1"])], [agent("dev1", "Developer", "claude"), rev], () => null, { mode: "solo", checks: checks(() => false) as never });
+    await h.run.start();
+    expect(h.finished()!.status).toBe("failed");
+    expect(h.run.statusOf("t1")).toBe("failed");
+  });
+
+  it("sends files that do not fit together back too", async () => {
+    const h = team([task("t1"), task("t2", ["t1"])], [agent("dev1", "Developer", "claude"), rev],
+      (c) => (c.review ? null : c.task === "t1" ? file("t1.js", "export const total = 1;") : file("t2.js", `import { ${c.n === 1 ? "sum" : "total"} } from "./t1.js";\nexport const x = 1;`)), { mode: "solo" });
+    await h.run.start();
+    expect(h.calls.filter((c) => !c.review && c.task === "t2")).toHaveLength(2);
+    expect(h.finished()!.integration?.state).toBe("passed");
+    expect(h.finished()!.status).toBe("done");
+  });
+});

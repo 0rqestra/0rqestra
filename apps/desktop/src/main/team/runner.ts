@@ -2461,6 +2461,12 @@ The user answered: ${q.answer}`);
     return reopened;
   }
 
+  // One builder: delivered, and waiting for the one review of the whole job. The app's checks run before that review, so
+  // what they find goes back to the task like in a team, not only to the reviewer as a note.
+  private beforeWholeReview(id: string): boolean {
+    return this.soloPending.has(id) && this.status.get(id) === "reviewing";
+  }
+
   // Phase 7: the run's code changes checked together (execution.ts integrationCheck), once the run has nothing running.
   // A problem goes back to the task that should fix it (once per task, within the budget, and reviewed again); with no
   // redo left the task fails with the problem. Returns true when a task was reopened.
@@ -2499,15 +2505,18 @@ The user answered: ${q.answer}`);
     const owners = [...new Set(blamed.length ? blamed : testWriters.length ? testWriters : [...this.codeWriters.values()])];
     const output = result.suites.filter((s) => s.state === "failed").map((s) => `${s.root || "project"}:\n${s.output.slice(-1800)}`).join("\n\n");
     let reopened = false;
+    let again = false;
     for (const id of owners) {
       const t = plan.tasks.find((x) => x.id === id);
-      if (!t || !["done", "unverified"].includes(this.status.get(id) ?? "")) continue;
+      const solo = this.beforeWholeReview(id);
+      if (!t || (!solo && !["done", "unverified"].includes(this.status.get(id) ?? ""))) continue;
       const problems = [`The project's tests fail when the app runs them (${result.note}). Output:\n${output}`, "Fix your files so the tests pass. Change a test only if it is yours and it is wrong; keep the rest as it is."];
       this.failedChecks.set(id, problems.slice(0, 1));
       if (this.active_ && !this.testsRedone.has(id) && !this.outOfBudget() && !this.stopped) {
         this.testsRedone.add(id);
-        this.followUpRedo.add(id);
-        if (!this.reviewedFiles.has(id)) this.reviewedFiles.set(id, readFiles(workspace, this.outputs.get(id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content })));
+        if (solo) this.soloPending.delete(id);
+        else this.followUpRedo.add(id);
+        if (!solo && !this.reviewedFiles.has(id)) this.reviewedFiles.set(id, readFiles(workspace, this.outputs.get(id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content })));
         const files = readFiles(workspace, this.outputs.get(id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
         this.carry.set(id, { problems, files });
         this.set(t, "waiting", null, 0, `The project's tests fail: ${result.note}`.slice(0, 300));
@@ -2515,9 +2524,10 @@ The user answered: ${q.answer}`);
         continue;
       }
       // No redo left: the task does not pass. A failing test is never shown as finished.
+      if (solo) { this.soloPending.delete(id); again = true; }
       this.set(t, "failed", null, 0, `The project's tests fail: ${result.note}`.slice(0, 300), { kind: "review_rejected", title: "The project's tests fail when the app runs them.", detail: output.slice(-1500), findings: [result.note.slice(0, 300)], reviewer: "The project's tests" });
     }
-    return reopened;
+    return reopened || again;
   }
 
   private integrate(): boolean {
@@ -2538,12 +2548,16 @@ The user answered: ${q.answer}`);
       else this.notices.push(`Integration check: ${p.text}`);
     }
     let reopened = false;
+    // A failed task of a one-builder run: the scheduler looks again, so what builds on it is not reviewed as finished.
+    let again = false;
     for (const id of writers) {
       const t = plan.tasks.find((x) => x.id === id);
       if (!t) continue;
       const status = this.status.get(id) ?? "";
-      if (!["done", "unverified"].includes(status)) continue;
+      const solo = this.beforeWholeReview(id);
+      if (!solo && !["done", "unverified"].includes(status)) continue;
       const mine = owners.get(id);
+      if (solo && !mine) continue;
       const label = `Integration check of the run's files together (${result.checked} import${result.checked === 1 ? "" : "s"})`;
       const keep = (this.passedChecks.get(id) ?? []).filter((c) => !c.startsWith("Integration check"));
       this.blockedChecks.set(id, (this.blockedChecks.get(id) ?? []).filter((c) => !c.startsWith("Integration check")));
@@ -2557,8 +2571,10 @@ The user answered: ${q.answer}`);
       const problems = mine.map((m) => `The app's integration check: ${m}`);
       if (this.active_ && !this.integrationRedone.has(id) && !this.outOfBudget() && !this.stopped) {
         this.integrationRedone.add(id);
-        this.followUpRedo.add(id);
-        if (!this.reviewedFiles.has(id)) this.reviewedFiles.set(id, readFiles(workspace, this.outputs.get(id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content })));
+        // With one builder nothing has been reviewed yet, so the fix does not count as a small change to reviewed work.
+        if (solo) this.soloPending.delete(id);
+        else this.followUpRedo.add(id);
+        if (!solo && !this.reviewedFiles.has(id)) this.reviewedFiles.set(id, readFiles(workspace, this.outputs.get(id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content })));
         this.integrationPending.add(id);
         this.stats.integrationRedos += 1;
         const files = readFiles(workspace, this.outputs.get(id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
@@ -2569,9 +2585,10 @@ The user answered: ${q.answer}`);
         continue;
       }
       this.failedChecks.set(id, problems);
+      if (solo) { this.soloPending.delete(id); again = true; }
       this.set(t, "failed", null, 0, mine[0], { kind: "review_rejected", title: "The app's integration check found that this task's files do not fit the project's other files.", detail: mine.join(" "), findings: mine, reviewer: "The app's integration check" });
     }
-    return reopened;
+    return reopened || again;
   }
 
   // New files that nothing in the product uses (unused.ts): a feature built, approved and never connected. Once per run
@@ -3816,8 +3833,9 @@ The user answered: ${q.answer}`);
           }
           // A dependent that finished on a version still under review, whose review then never passed: its work rests on
           // rejected work, so it is not done either (it waits for that task, like one that never started).
-          if (!this.stopped && failedDeps.length && !running.has(t.id) && this.startedOnProvisional.has(t.id) && ["done", "unverified", "failed"].includes(this.status.get(t.id) ?? "") && this.cause.get(t.id) !== "dependency") {
+          if (!this.stopped && failedDeps.length && !running.has(t.id) && this.startedOnProvisional.has(t.id) && (["done", "unverified", "failed"].includes(this.status.get(t.id) ?? "") || this.beforeWholeReview(t.id)) && this.cause.get(t.id) !== "dependency") {
             const names = failedDeps.map((d) => plan.tasks.find((x) => x.id === d)?.title ?? d);
+            this.soloPending.delete(t.id);
             this.set(t, "blocked", null, 0, `Built on ${names.join(", ")}, which did not pass review.`, { kind: "dependency", title: `Built on ${names.join(", ")}, which did not pass review. Retry that task first.`, detail: `Depends on ${failedDeps.join(", ")}.`, after: failedDeps }, "dependency");
           }
         }
