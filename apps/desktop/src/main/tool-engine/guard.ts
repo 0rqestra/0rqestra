@@ -87,6 +87,30 @@ export function restoreProtected(root: string, before: ProtectedSnapshot): strin
 
 export class GuardError extends Error {}
 
+// The bytes of a plain file, only when the file that was opened lies inside `root` (its real path). The check is made on
+// the open file, not on the name, so it holds also when something else changes the folder at the same time.
+// `rel` is where the file really is, relative to the folder.
+export function readInside(root: string, full: string): { data: Buffer; rel: string } {
+  const fd = fs.openSync(full, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
+  try {
+    const opened = fs.fstatSync(fd, { bigint: true });
+    let real: string;
+    if (process.platform === "linux") real = fs.readlinkSync(`/proc/self/fd/${fd}`);
+    else {
+      real = fs.realpathSync.native(full);
+      const named = fs.lstatSync(real, { bigint: true });
+      // Windows does not report the same numbers for a file by name and by handle in every version.
+      if (process.platform !== "win32" && (named.ino !== opened.ino || named.dev !== opened.dev)) throw new GuardError("The file changed while it was read. Try again.");
+    }
+    const rel = path.relative(fs.realpathSync.native(root), real);
+    if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) throw new GuardError("The file leads outside the project folder.");
+    if (!opened.isFile()) throw new GuardError("That is not a plain file.");
+    return { data: fs.readFileSync(fd), rel: rel.split(path.sep).join("/") };
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 export class WorkspaceGuard {
   readonly root: string;
 
