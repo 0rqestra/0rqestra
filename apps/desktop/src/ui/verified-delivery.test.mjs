@@ -1,6 +1,6 @@
 // What a hosted app's state means, and when a failed version goes back to the Manager.
 import { describe, expect, it } from 'vitest';
-import { MAX_REPAIRS, deliveryStage, failureOf, repairMessage, repairPlan } from './verified-delivery.mjs';
+import { MAX_REPAIRS, checksOf, deliveryStage, failureOf, repairLine, repairMessage, repairPlan } from './verified-delivery.mjs';
 
 const check = (id, status, detail = '', required = true) => ({ id, title: `Title of ${id}`, required, status, detail });
 const running = (over = {}) => ({ state: 'running', version: 1, versions: [1], lastError: null, log: ['ok'], pending: null, verification: null, failure: null, workspaceVersion: 3, ...over });
@@ -79,5 +79,25 @@ describe('what a person is told', () => {
     expect(deliveryStage(failedChecks, { repairing: true })).toMatchObject({ stage: 'repairing' });
     expect(deliveryStage({ state: 'not_deployed', pending: null })).toBeNull();
     expect(deliveryStage(null)).toBeNull();
+  });
+});
+
+describe('what the hosting row says about it', () => {
+  it('says what happens next, with the button that fits', () => {
+    expect(repairLine({ act: 'repair', attempt: 2 })).toEqual({ text: 'Sent to the Manager to repair (attempt 2 of 3).', action: null });
+    expect(repairLine({ act: 'ask', why: 'off' })).toMatchObject({ action: 'ask' });
+    expect(repairLine({ act: 'ask', why: 'paid' }).text).toContain('cost money');
+    expect(repairLine({ act: 'stop', why: 'attempts' })).toMatchObject({ action: 'retry' });
+    expect(repairLine({ act: 'stop', why: 'same_error' })).toMatchObject({ action: 'retry' });
+    expect(repairLine({ act: 'skip' })).toMatchObject({ action: 'retry' });
+    for (const why of ['machine', 'unavailable']) expect(repairLine({ act: 'stop', why })).toMatchObject({ action: null });
+    expect(repairLine({ act: 'wait', why: 'other' })).toMatchObject({ action: null });
+    expect(repairLine(null)).toBeNull();
+  });
+
+  it('lists the checks with what was wrong, and whether they are of the version that runs', () => {
+    expect(checksOf(failedChecks)).toMatchObject({ version: 2, running: false, rows: [{ id: 'app-home', status: 'passed', detail: '' }, { id: 'join-by-code', status: 'failed', detail: 'the answer was 409' }, { id: 'play-in-sync', status: 'failed' }] });
+    expect(checksOf(running({ verification: { attempt: 1, state: 'passed', checks: [check('a', 'passed', 'seen')] } }))).toMatchObject({ running: true, rows: [{ detail: '' }] });
+    expect(checksOf(running())).toBeNull();
   });
 });

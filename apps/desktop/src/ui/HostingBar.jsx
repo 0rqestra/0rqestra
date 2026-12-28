@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { HOST_ACCESS_LABEL, HOST_BUSY, buildLogPanel, hostAddress, hostControls, hostLine, requestProblem, runtimeLogPanel, shareChoices, sourceNote, usageLine, startsByItself, remoteStage } from './hosting-ui.mjs';
 import { askConfirm } from './Confirm.jsx';
 import { friendGroups } from './teams-ui.mjs';
+import { checksOf, deliveryStage, repairLine } from './verified-delivery.mjs';
 
 // A project that Orqestra hosts (main/hosting): one row under the preview's header with its state, its address and the controls
 // that make sense right now. The window only asks; the hosting worker does the work and reports back. Hidden when nobody is signed in
@@ -15,7 +16,9 @@ const where_key = (projectId) => `orqestra.hosting.where.${projectId}`;
 // `root`: the folder the product lies in, when it is not the whole project (hosting-ui.mjs, hostedProduct).
 // `onOpenFiles`: opens the shared project's own file view (the same one as the project's header), for a shared app; the row never shows a folder of its own.
 // `name`: what the project is called, for the title of its window.
-export function HostingBar({ projectId, name = '', Icon, notify, shared = null, root = null, canEdit = true, onOpenFiles = null, startsItself = false, onRemote = null }) {
+const CHECK_MARK = { passed: '✓', failed: '✗', waiting: '○' };
+
+export function HostingBar({ projectId, name = '', Icon, notify, shared = null, root = null, canEdit = true, onOpenFiles = null, startsItself = false, onRemote = null, delivery = null }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.hosting : null;
   const [ok, setOk] = useState(false);
   const [view, setView] = useState(null);
@@ -128,6 +131,9 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
   const controls = hostControls(view, { where, canEdit, hasFiles: Boolean(onOpenFiles && shared) });
   const togglePanel = (name) => { setPanel(panel === name ? null : name); setLogError(''); if (name === 'secrets' && panel !== 'secrets') void loadSecrets(); if (name === 'testers' && panel !== 'testers') void loadTesters(); };
   const address = hostAddress(view, view?.url);
+  const stage = view && where === 'remote' ? deliveryStage(view, { repairing: delivery?.plan?.act === 'repair' }) : null;
+  const repair = where === 'remote' ? repairLine(delivery?.plan) : null;
+  const checks = where === 'remote' ? checksOf(view) : null;
   const run = async (action, text) => {
     setWorking(true);
     try {
@@ -195,6 +201,7 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
     <div className="hosting-row">
       <span className={`status-dot ${view?.state === 'running' ? 'status-dot-live' : ''}`} />
       <strong>{view ? hostLine(view) : 'Hosting…'}</strong>
+      {stage && <span className={`hosting-stage hosting-stage-${stage.stage}`}>{stage.label}</span>}
       {(shared && view ? sourceNote(view, files) : []).map((n, i) => <span key={i} className={`hosting-note hosting-source hosting-source-${n.level}`} role={n.level === 'warn' ? 'status' : undefined}>{n.text}</span>)}
       {where === 'remote' && usageLine(view) && <span className="hosting-note">{usageLine(view)}</span>}
       {waiting && <span className="hosting-note">{view.pending.status === 'queued' ? 'Waiting for the hosting worker' : `${view.pending.action} in progress`}</span>}
@@ -210,6 +217,7 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
         {controls.restart && <button type="button" className="preview-select" disabled={working} onClick={() => run('restart', 'Restarting.')}>Restart</button>}
         {controls.deploy && <button type="button" className="preview-select" disabled={working} title="Put the project's current files on Orqestra's servers" onClick={() => run('deploy', `${controls.deployLabel} requested.`)}>{controls.deployLabel}</button>}
         {controls.rollback && <button type="button" className="preview-select" disabled={working} onClick={rollback}>Previous version</button>}
+        {checks && <button type="button" className={`preview-select ${panel === 'checks' ? 'is-active' : ''}`} aria-expanded={panel === 'checks'} onClick={() => togglePanel('checks')}>Checks</button>}
         {controls.buildLog && <button type="button" className={`preview-select ${panel === 'build' ? 'is-active' : ''}`} aria-expanded={panel === 'build'} onClick={() => togglePanel('build')}>Build log</button>}
         {controls.runtimeLog && <button type="button" className={`preview-select ${panel === 'runtime' ? 'is-active' : ''}`} aria-expanded={panel === 'runtime'} onClick={() => togglePanel('runtime')}>Runtime log</button>}
         {controls.secrets && <button type="button" className={`preview-select ${panel === 'secrets' ? 'is-active' : ''}`} aria-expanded={panel === 'secrets'} title="Environment variables the project needs and must not keep in its files" onClick={() => togglePanel('secrets')}>Secrets</button>}
@@ -222,6 +230,15 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
     </div>
     {error && <div className="hosting-error" role="alert">{error}</div>}
     {refused && where === 'remote' && <div className="hosting-error" role="status">{refused}</div>}
+    {repair && <div className="hosting-share" role="status">
+      <span className="hosting-note">{repair.text}</span>
+      {repair.action === 'ask' && <button type="button" className="preview-select" onClick={() => delivery.onRepair()}>Ask the Manager to fix it</button>}
+      {repair.action === 'retry' && <button type="button" className="preview-select" onClick={() => delivery.onRetry()}>Try again</button>}
+    </div>}
+    {panel === 'checks' && checks && <ul className="hosting-checks" aria-label="Checks">
+      <li className="hosting-note">{checks.running ? `Checks of the running version (${checks.version})` : `Checks of version ${checks.version}, which is not the one running`}</li>
+      {checks.rows.map((c) => <li key={c.id} className={`hosting-check hosting-check-${c.status}`}><span aria-label={c.status}>{CHECK_MARK[c.status]}</span> {c.title}{c.required ? '' : ' (optional)'}{c.detail && <small>{c.detail}</small>}</li>)}
+    </ul>}
     {where === 'remote' && panel === 'share' && controls.share && <div className="hosting-share">
       <div className="preview-devices" role="group" aria-label="Who can open it">
         {shareChoices(view?.access).filter((c) => c.id !== 'shared').map((c) => <button key={c.id} type="button" className={`preview-select ${c.current ? 'is-active' : ''}`} aria-pressed={c.current} disabled={working} onClick={() => setAccess(c)}>{c.label}</button>)}

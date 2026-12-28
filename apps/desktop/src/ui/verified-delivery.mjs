@@ -63,6 +63,35 @@ export function repairMessage({ name, failure, log = [], attempt, max = MAX_REPA
   ].join('\n');
 }
 
+const LINES = {
+  off: ['Automatic repair is off.', 'ask'],
+  paid: ['Not repaired by itself: the last run cost money per use.', 'ask'],
+  attempts: [`Stopped after ${MAX_REPAIRS} repair attempts.`, 'retry'],
+  same_error: ['Stopped: two repairs left the same error.', 'retry'],
+  machine: ['The server could not start it; a change to the project would not help. Press Redeploy to try again.', null],
+  unavailable: ['Automatic repair is not available on this server yet.', null],
+  busy: ['Repaired when the Manager is free.', null],
+  other: ['Whoever deployed it gets it repaired.', null],
+  viewer: ['An editor of the project can have it repaired.', null],
+  unreachable: ['The repair could not be started just now; it is tried again.', null],
+};
+
+// What the hosting row says about a repair, and the button it offers: 'ask' starts one, 'retry' counts from the start again.
+export function repairLine(plan) {
+  if (!plan) return null;
+  if (plan.act === 'repair') return { text: `Sent to the Manager to repair (attempt ${plan.attempt} of ${MAX_REPAIRS}).`, action: null };
+  if (plan.act === 'skip') return { text: 'This failure has already been taken on.', action: 'retry' };
+  const [text, action] = LINES[plan.why] ?? ['', null];
+  return text ? { text, action } : null;
+}
+
+// The checks of the latest checked version, with what was wrong. running: they are of the version that runs now.
+export function checksOf(view) {
+  const v = view?.verification;
+  if (!v?.checks?.length) return null;
+  return { version: v.attempt, running: v.attempt === view.version, rows: v.checks.map((c) => ({ id: c.id, title: c.title, required: c.required !== false, status: c.status, detail: c.status === 'passed' ? '' : c.detail })) };
+}
+
 // Where a hosted app stands, for a person. "verified" is only the running version whose own checks passed.
 export function deliveryStage(view, { repairing = false } = {}) {
   if (!view || (view.state === 'not_deployed' && !view.pending)) return null;
