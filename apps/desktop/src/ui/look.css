@@ -419,7 +419,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .nav-chat{display:flex;align-items:center;border-radius:8px}
 .nav-chat-open{display:flex;align-items:center;gap:6px;flex:1;min-width:0}
 .nav-chat-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
-.nav-row-pin{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;border:0;background:none;color:light-dark(#7a7a7a,#8a8a8a);opacity:0;flex:0 0 auto;cursor:pointer}
+.nav-row-pin{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:6px;border:0;background:none;color:light-dark(#7a7a7a,#8a8a8a);opacity:0;flex:0 0 auto;cursor:pointer}
 .nav-row-pin.is-pinned{opacity:.75}
 .nav-chat:hover .nav-row-pin,.nav-project>.nav-row-pin:focus-visible,.nav-project:hover>.nav-row-pin,.nav-row-pin:focus-visible{opacity:1}
 .nav-row-pin:hover{background:light-dark(#e6e6e6,#3a3a3a);color:inherit}
