@@ -296,3 +296,13 @@ export function refusedNote(refused) {
   const said = String(refused || '').replace(/\s+/g, ' ').trim().replace(/\s*\(Nothing was started\.\)$/, '');
   return said ? `${said}${/[.!?]$/.test(said) ? '' : '.'} The plan is kept.` : null;
 }
+
+// An undone run says so at the top of its card, where "Done" stood, with what Undo put back (main/team/history.ts:
+// files restored and files removed). It used to say "Changes undone." under the card's buttons, so the card read as
+// two buttons and a line below them.
+export function undoneText(undone) {
+  const n = (Array.isArray(undone?.restored) ? undone.restored.length : 0) + (Array.isArray(undone?.removed) ? undone.removed.length : 0);
+  if (n === 1) return 'Undone: 1 file is back as it was before this run.';
+  if (n > 1) return `Undone: ${n} files are back as they were before this run.`;
+  return 'Changes undone.';
+}

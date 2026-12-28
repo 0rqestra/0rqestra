@@ -1397,6 +1397,7 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .rc-sr{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .run-done{display:flex;align-items:center;gap:8px}
 .run-done>svg{flex:none;color:light-dark(#15803d,#4ade80)}
+.run-undone>svg{color:var(--shell-muted)}
 .run-partial{align-items:flex-start}
 .run-partial>svg{margin-top:2px;color:light-dark(#b45309,#fbbf24)}
 .chat-work-disclosure{margin:3px 0 0;font-size:12px}
@@ -1447,6 +1448,10 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .messages .chat-work-toolbar .working-spark{width:7px;height:7px;background:var(--shell-muted);border-radius:50%;animation:chat-quiet-pulse 2.2s ease-in-out infinite}
 .messages .chat-work-toolbar .working-spark::before{content:none}
 .messages .chat-work-inline .show-more{font-weight:400;text-decoration:none}
+/* The plan's Plan / Hide plan toggle has the same chevron as Details, so it reads as something that opens. */
+.messages .plan-actions>.show-more{display:inline-flex;align-items:center;gap:5px}
+.messages .plan-actions>.show-more::after{content:"";width:5px;height:5px;border-right:1px solid currentColor;border-bottom:1px solid currentColor;transform:rotate(-45deg);margin-right:3px}
+.messages .plan-actions>.show-more[aria-expanded="true"]::after{transform:rotate(45deg)}
 .messages .chat-work-inline .plan-head strong{font-weight:400;line-height:1.45}
 .messages .chat-work-details{border:0;padding:8px 0 4px;margin:2px 0}
 .messages .chat-team-note{margin:6px 0 12px;font-size:12px;color:var(--shell-muted)}
