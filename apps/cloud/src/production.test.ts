@@ -89,6 +89,27 @@ describe("project files in Supabase Storage", () => {
     await expect(files.checkpoint("../x", 1, work)).rejects.toThrow(/Invalid run/);
   });
 
+  it("keeps the copy of an earlier conflict, never takes a name the run itself uses, and saves the same copy once", async () => {
+    const s = fakeStorage();
+    const files = new SupabaseProjectFiles(new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: s.fetch }));
+    const at = (rel: string) => s.objects.get(`${USER}/p1/${rel}`)?.toString();
+    s.objects.set(`${USER}/p1/a.txt`, Buffer.from("base"));
+    const first = tmp();
+    const second = tmp();
+    await files.pull(USER, "p1", first, "run-1");
+    await files.pull(USER, "p1", second, "run-2");
+    s.objects.set(`${USER}/p1/a.txt`, Buffer.from("person"));
+    write(first, "a.txt", "run 1");
+    await files.publish(USER, "p1", first, "run-1");
+    // Published again after a lost answer: the copy is already there.
+    await files.publish(USER, "p1", first, "run-1");
+    write(second, "a.txt", "run 2");
+    write(second, "a.txt.from-cloud-2", "the run's own file");
+    await files.publish(USER, "p1", second, "run-2");
+    expect([at("a.txt"), at("a.txt.from-cloud"), at("a.txt.from-cloud-2"), at("a.txt.from-cloud-3")]).toEqual(["person", "run 1", "the run's own file", "run 2"]);
+    expect([...s.objects.keys()].filter((k) => k.startsWith(USER))).toHaveLength(4);
+  });
+
   it("keeps only the run's own files in a checkpoint, also when the folder changes while it is made", async () => {
     const s = fakeStorage();
     const work = tmp();
