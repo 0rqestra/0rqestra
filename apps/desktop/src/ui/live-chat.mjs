@@ -109,6 +109,20 @@ export function pickerGroups(ready) {
   return groups;
 }
 
+// "Try again with…" under the last answer, as in Claude: the same question to another AI the person can pick in
+// "Who answers", on that AI's Auto (its best model for the message). The new answer is kept beside the old one
+// (‹ 1/2 ›), so the two can be compared. A group without an Auto ("Other models") is left out.
+export function retryChoices(statuses) {
+  return pickerGroups(readyProviders(statuses)).filter((g) => !g.noAuto).map((g) => ({
+    key: g.key,
+    name: g.name,
+    // The logo the picker shows for the row (LiveChat.jsx: logoOf).
+    logoModel: g.models[0]?.id || null,
+    logoProvider: g.family ? null : g.provider,
+    target: { provider: g.provider, model: 'auto', effort: null, ...(g.family ? { family: g.family } : {}) },
+  }));
+}
+
 // Earlier turns sent with a new message: the user's messages and the finished real replies.
 // Old preview replies (kind 'manager', from before Demo mode was removed) are left out, since no
 // model wrote them.
@@ -1547,7 +1561,8 @@ export function textParts(text) {
 // Quick fixes (Settings → AI, main/team/quick-fix.ts) are only for a new message the person typed: no files attached, no
 // access asked for, and nothing the app writes itself (a team request, a chain step, an automatic follow-up).
 export function quickFixMessage(opts = {}, attachments = []) {
-  return !opts.quickChecked && !opts.team && !opts.chain && !opts.auto && !opts.requirements?.length && !opts.permissionChecked && !opts.approvedAccess && !attachments.length;
+  // A retry with another AI (opts.target) goes to that AI, never to a Builder.
+  return !opts.quickChecked && !opts.target && !opts.team && !opts.chain && !opts.auto && !opts.requirements?.length && !opts.permissionChecked && !opts.approvedAccess && !attachments.length;
 }
 
 // A request the user gives one agent directly (from its panel). The same one-task plan the main

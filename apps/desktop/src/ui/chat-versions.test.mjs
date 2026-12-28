@@ -79,7 +79,7 @@ const source = (name) => fs.readFileSync(new URL(name, import.meta.url), 'utf8')
 describe('the chat keeps and shows the versions', () => {
   const app = source('./App.jsx');
   it('Retry and Edit hand the turn they replace to the new user message', () => {
-    expect(app).toContain('sendLive(user.text,ms.slice(0,u),(user.attachments||[]).filter(a=>a.id),keepVersions(ms,u));');
+    expect(app).toContain('sendLive(user.text,ms.slice(0,u),(user.attachments||[]).filter(a=>a.id),{...keepVersions(ms,u),...(other?{target:other}:{})});');
     expect(app).toContain('sendLive(text,from.history,from.attachments,keepVersions(project.messages,from.history.length));');
     expect(app).toContain('...(opts.versions?.length?{versions:opts.versions,version:opts.version}:{})');
   });
