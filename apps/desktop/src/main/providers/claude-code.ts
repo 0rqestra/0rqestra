@@ -63,6 +63,9 @@ export function isClaudeSubscription(status: AuthStatus): boolean {
   return status.loggedIn === true && status.authMethod === "claude.ai" && (status.apiProvider ?? "firstParty") === "firstParty";
 }
 
+// The apiKeySource values of Claude Code's init event that mean pay-per-use (a subscription gives "none").
+const PAID_KEY = /ANTHROPIC_|apiKeyHelper|managed key/i;
+
 // authMethod from `claude auth status` is one of none, claude.ai, oauth_token, api_key,
 // api_key_helper, or third_party (Claude Code CLI reference, checked 2026-11-18).
 export function claudeAuthMethod(status: AuthStatus | null): AuthMethod | null {
@@ -467,6 +470,12 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
       // Any event after the answer text has begun counts as output for the stall guard.
       if (sawDelta) lastOutput = Date.now();
       if (event.type === "system" && event.subtype === "init") {
+        // Claude Code says which key it uses before it asks the model. The sign-in was checked, but up to a minute ago.
+        if (typeof event.apiKeySource === "string" && PAID_KEY.test(event.apiKeySource)) {
+          this.auth = null;
+          killTree(child);
+          return finish({ type: "failed", reason: "not_subscription", message: `Claude Code started with an API key (${event.apiKeySource}), not your Claude subscription, so the reply was stopped. Remove the key from Claude Code's settings, or sign in again with /login.`, text });
+        }
         queue.push({ type: "started", model: typeof event.model === "string" ? event.model : null });
       } else if (event.type === "stream_event") {
         const delta = (event.event as { delta?: { type?: string; text?: string } } | undefined)?.delta;

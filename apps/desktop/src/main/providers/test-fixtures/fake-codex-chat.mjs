@@ -1,5 +1,5 @@
 // Fake `codex app-server` for offline tests of the chat adapter. It never contacts a provider.
-// FAKE_AUTH: chatgpt (default) | apikey | none.  FAKE_MODE: stream | final-only | approval | slow |
+// FAKE_AUTH: chatgpt (default) | apikey | none.  FAKE_PROVIDER: the model provider the thread runs on (default openai).  FAKE_MODE: stream | final-only | approval | slow |
 // usage-limit | usage-limit-error (as the real app-server: an `error` notification before turn/completed; FAKE_LIMITS
 // is a JSON list of rate-limit snapshots sent first, FAKE_ERROR the message) | crash.  FAKE_LOG: file that receives thread/turn parameters and approval answers.
 import fs from "node:fs";
@@ -48,7 +48,7 @@ lines.on("line", (line) => {
       record.thread = m.params;
       record.apiKeyReached = "OPENAI_API_KEY" in process.env;
       log();
-      return reply({ thread: { id: "th-1" }, model: m.params.model ?? "gpt-6.1-sol" });
+      return reply({ thread: { id: "th-1" }, model: m.params.model ?? "gpt-6.1-sol", modelProvider: process.env.FAKE_PROVIDER ?? "openai" });
     case "turn/start":
       record.turn = m.params;
       log();
