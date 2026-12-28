@@ -30,7 +30,7 @@ export interface ProjectFiles {
 export interface Published {
   written: string[];
   deleted: string[];
-  // The person's file was kept; the run's version is at `<file>.from-cloud`.
+  // The person's file was kept; the run's version is at `<file>.from-cloud` (`-2`, `-3` … when an earlier copy is there).
   conflicts: string[];
 }
 
@@ -92,6 +92,15 @@ export function runFile(from: string, rel: string): Buffer | null {
   } catch (e) {
     if (e instanceof GuardError || ["ENOENT", "ENOTDIR", "ELOOP", "ENXIO"].includes((e as NodeJS.ErrnoException).code ?? "")) return null;
     throw e;
+  }
+}
+
+// Names for the run's version of a file the person changed, in the order they are tried. A name the run has, or had at
+// its start, is never used: what the run did to that file is saved to the project under the same name.
+export function* copyNames(rel: string, used: (name: string) => boolean): Generator<string, never> {
+  for (let n = 1; ; n += 1) {
+    const name = `${rel}.from-cloud${n > 1 ? `-${n}` : ""}`;
+    if (!used(name)) yield name;
   }
 }
 
@@ -240,7 +249,14 @@ export class LocalProjectFiles implements ProjectFiles {
       const theirs = hashOf(path.join(dst, rel));
       if (theirs === mine) continue;
       if (theirs !== was) {
-        copyFile(path.join(from, rel), path.join(dst, `${rel}.from-cloud`));
+        // An earlier conflict's copy is kept, unless it is this very version (a publish that is tried again).
+        for (const name of copyNames(rel, (x) => now.has(x) || x in base)) {
+          const copy = path.join(dst, name);
+          const there = fs.lstatSync(copy, { throwIfNoEntry: false });
+          if (there && !(there.isFile() && hashOf(copy) === mine)) continue;
+          if (!there) copyFile(path.join(from, rel), copy);
+          break;
+        }
         out.conflicts.push(rel);
         continue;
       }

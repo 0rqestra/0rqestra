@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { openAIClient } from "../../desktop/src/main/tool-engine/clients";
 import type { ModelClient } from "../../desktop/src/main/tool-engine/standard";
-import { manifestDigest, NOT_KEPT, NOT_PUBLISHED, plainFiles, runFile, type Manifest, type ProjectFiles, type Published } from "./project-files";
+import { copyNames, manifestDigest, NOT_KEPT, NOT_PUBLISHED, plainFiles, runFile, type Manifest, type ProjectFiles, type Published } from "./project-files";
 import { supabaseHeaders, type SupabaseAuth } from "./queue";
 
 // What the worker uses in production, against Orqestra's Supabase project:
@@ -256,7 +256,12 @@ export class SupabaseProjectFiles implements ProjectFiles {
       const theirs = await theirsOf(rel);
       if (theirs === mine) continue;
       if (theirs !== was) {
-        await this.store.put(`${prefix}/${rel}.from-cloud`, body);
+        // An earlier conflict's copy is kept, unless it is this very version (a publish that is tried again).
+        for (const name of copyNames(rel, (x) => now.has(x) || x in base)) {
+          if (current.has(name) && (await theirsOf(name)) !== mine) continue;
+          if (!current.has(name)) await this.store.put(`${prefix}/${name}`, body);
+          break;
+        }
         out.conflicts.push(rel);
         continue;
       }
