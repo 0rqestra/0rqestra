@@ -243,7 +243,7 @@ export function applyChatEvent(message, event) {
     case 'agent': return { ...message, agents: upsertAgent(message.agents, event.agent) };
     // How Auto chose the model, shown behind "Orqestra AI" under the reply (routeInfo).
     case 'route': return { ...message, route: event.route && typeof event.route === 'object' ? event.route : null };
-    case 'completed': return { ...withCalls(message, event), text: event.text || message.text, status: 'done', usage: event.usage || null, limits: event.limits || [], ...(Number.isFinite(event.elapsedMs) && event.elapsedMs >= 0 ? { elapsedMs: event.elapsedMs } : {}) };
+    case 'completed': return { ...withCalls(message, event), text: event.text || message.text, status: 'done', usage: event.usage || null, limits: event.limits || [], ...(Number.isFinite(event.elapsedMs) && event.elapsedMs >= 0 ? { elapsedMs: event.elapsedMs } : {}), ...(event.cutOff === true ? { cutOff: true } : {}) };
     case 'cancelled': return { ...withCalls(message, event), text: event.text || message.text, status: 'stopped' };
     case 'failed': return { ...withCalls(message, event), text: event.text || message.text, status: 'failed', error: event.message, reason: event.reason, resetsAt: Number.isFinite(event.resetsAt) && event.resetsAt > 0 ? event.resetsAt : null };
     default: return message;
@@ -1945,6 +1945,10 @@ export function requestedAccess(text) {
 // AI was reached and the connection broke on the way (net::ERR_INCOMPLETE_CHUNKED_ENCODING), so it says that instead
 // of "could not be reached". Anything else shows its own message.
 const OFFLINE = /net::ERR_|could not be reached|ENOTFOUND|ECONNRE|ETIMEDOUT|EAI_AGAIN|fetch failed|network|offline/i;
+// An answer that stopped at the AI's length limit (event.cutOff): it says so, and on the last answer Continue asks the
+// AI to go on, as ChatGPT's "Continue generating" did. The request is a short message of yours, so it is plain what was asked.
+export const CUT_OFF = { text: 'The AI stopped at its length limit, so this answer is not finished.', ask: 'Continue exactly where you stopped.' };
+
 export function failureView(m) {
   const raw = String(m?.error || '').trim();
   if (m?.reason === 'unreachable' || OFFLINE.test(raw)) {

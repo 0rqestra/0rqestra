@@ -1845,3 +1845,7 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .window-crash .window-crash-note{margin-top:14px;font-size:13px}
 .help-report{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .help-report span{color:var(--shell-muted);font-size:12.5px}
+/* An answer that stopped at the AI's length limit: a quiet line under it, and Continue on the last answer. */
+.reply-cutoff{display:flex;align-items:center;gap:8px;margin-top:8px;padding:8px 10px 8px 12px;border:1px solid var(--shell-line);border-radius:10px;color:var(--shell-muted);font-size:13px;line-height:1.4}
+.reply-cutoff>span{flex:1;min-width:0}
+.reply-cutoff .button{flex:none}

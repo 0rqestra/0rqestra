@@ -706,7 +706,7 @@ export class OrqestraAI {
       // No answer, often because the model's reasoning used the whole output limit: Auto tries another model (it was
       // charged for the tokens it used, so a person's own choice is not retried behind their back).
       if (!text.trim()) return fail("provider_error", emptyAnswerMessage(profileName(model), finishReason), "empty_answer");
-      finish({ type: "completed", text: text.replace(/\s+$/, ""), usage, limits: [] });
+      finish({ type: "completed", text: text.replace(/\s+$/, ""), usage, limits: [], ...(finishReason === "length" ? { cutOff: true } : {}) });
     } catch {
       if (control.stopped) return finish({ type: "cancelled", text });
       if (timedOut) return fail("timeout", "No answer within the time limit.");
