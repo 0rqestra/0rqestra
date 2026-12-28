@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { readStoredText } from "../stored-json";
 import { replaceFile } from "../team/workspace";
 import { builtinExclusion, skipDir } from "./sync-policy";
 
@@ -264,9 +265,11 @@ export class RemoteMirror {
     this.stateFile = path.join(dir, "state.json");
   }
 
+  // Throws when the record is there but cannot be read right now: taken as empty, it would be written over.
   private state(): Record<string, string> {
+    const text = readStoredText(this.stateFile);
     try {
-      const v = JSON.parse(fs.readFileSync(this.stateFile, "utf8")) as { base?: Record<string, string> };
+      const v = JSON.parse(text ?? "{}") as { base?: Record<string, string> };
       return v.base && typeof v.base === "object" ? v.base : {};
     } catch {
       return {};
@@ -278,10 +281,11 @@ export class RemoteMirror {
     // Automatic sync (workspace-sync.ts) keeps more in the same file: keep it, but its version (cursor)
     // no longer describes this copy after a whole-file pull or push, so it compares everything next time.
     let kept: Record<string, unknown> = {};
+    const text = readStoredText(this.stateFile);
     try {
-      kept = JSON.parse(fs.readFileSync(this.stateFile, "utf8")) as Record<string, unknown>;
+      kept = JSON.parse(text ?? "{}") as Record<string, unknown>;
     } catch {
-      /* first save */
+      /* damaged: written anew */
     }
     const tmp = `${this.stateFile}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify({ ...kept, version: kept.version ?? 1, base, cursor: null }, null, 1));

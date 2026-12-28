@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { readStoredText } from "../stored-json";
 import { scanWorkspace } from "../workspace/sync-policy";
 import { liveWithheld, type LiveWithheld } from "./live-filter";
 
@@ -37,9 +38,12 @@ export class LiveOutbox {
 
   constructor(private readonly o: { workDir: string; mirrorFiles: string; stateFile: string; debounceMs?: number | undefined; onReport?: (r: BridgeReport) => void }) {}
 
+  // Throws when the record is there but cannot be read right now: without it a teammate's change in the live copy would
+  // look like a file never copied before, and be written over.
   private load(): Record<string, string> {
+    const text = readStoredText(this.o.stateFile);
     try {
-      const v = JSON.parse(fs.readFileSync(this.o.stateFile, "utf8")) as { copied?: Record<string, string> };
+      const v = JSON.parse(text ?? "{}") as { copied?: Record<string, string> };
       return v.copied && typeof v.copied === "object" ? v.copied : {};
     } catch {
       return {};

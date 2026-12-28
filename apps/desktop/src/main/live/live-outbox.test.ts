@@ -68,3 +68,20 @@ describe("the bridge removes only what is gone from the working folder", () => {
     expect(shared("b.ts")).toBe(true);
   });
 });
+
+describe("what the bridge copied last time", () => {
+  it("a record that cannot be read right now never lets a teammate's change be written over", () => {
+    const { work, mirror, outbox } = bridge("held");
+    fs.writeFileSync(path.join(mirror, "b.ts"), "a teammate's");
+    fs.writeFileSync(path.join(work, "b.ts"), "mine");
+    const real = fs.readFileSync;
+    const held = vi.spyOn(fs, "readFileSync").mockImplementation(((file: string, ...rest: []) => {
+      if (String(file).endsWith("outbox.json")) throw failing("EBUSY");
+      return real(file, ...rest);
+    }) as never);
+    expect(() => outbox.copyOnce()).toThrow(/could not be read right now/);
+    held.mockRestore();
+    expect(fs.readFileSync(path.join(mirror, "b.ts"), "utf8")).toBe("a teammate's");
+    expect(outbox.copyOnce().clashes).toEqual(["b.ts"]);
+  });
+});
