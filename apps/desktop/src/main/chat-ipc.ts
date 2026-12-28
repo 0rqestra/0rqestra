@@ -20,6 +20,7 @@ import type { AdapterSet } from "./providers/types";
 import { toolEnvironment } from "./providers/tool-env";
 import { DirectApprovals } from "./access/direct-approvals";
 import { sharedLimits, recordLimits } from "./providers/limits-store";
+import { onPageGone } from "./window-recovery";
 
 // The usage windows the tools last reported (shown in the sidebar).
 export const limitsStore = sharedLimits;
@@ -325,6 +326,8 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
   });
   // Nothing keeps running in the background after the app quits.
   app.on("before-quit", () => service?.stopAll());
+  // Nor after the window's page goes away: the reloaded page shows these replies as stopped (window-recovery.ts).
+  onPageGone(() => service?.stopAll());
   return service;
 }
 

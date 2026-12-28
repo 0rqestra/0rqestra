@@ -37,6 +37,7 @@ import { GithubClient, realGhRun } from "../github/github";
 import { setGithubShare } from "../teams/teams-ipc";
 import { workspaces } from "../workspace";
 import { commandSandbox } from "../tool-engine/command-sandbox";
+import { onPageGone } from "../window-recovery";
 
 // Electron wiring for team runs: start, stop, and open the project's folder. Requests are accepted
 // only from the app's own window.
@@ -421,4 +422,6 @@ export function registerTeamIpc(
     return error === "";
   });
   app.on("before-quit", () => service.stopAll());
+  // A reloaded or crashed window shows these runs as stopped; stop them for real (window-recovery.ts).
+  onPageGone(() => service.stopAll());
 }
