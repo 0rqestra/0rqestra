@@ -143,7 +143,8 @@ describe("closing the window while work is going on", () => {
   });
 
   it("is wired in the app: the services report their work, and the window asks outside smoke mode", () => {
-    const read = (file: string) => readFileSync(path.join(__dirname, file), "utf8");
+    // Windows checks the files out with CRLF line endings.
+    const read = (file: string) => readFileSync(path.join(__dirname, file), "utf8").replace(/\r\n/g, "\n");
     expect(read("main.ts")).toMatch(/if \(!smoke\) \{\n {4}guardQuit\(app, window, async \(text\) => \{/);
     expect(read("team/team-ipc.ts")).toContain("reportWork(() => service.work());");
     expect(read("chat-ipc.ts")).toContain("reportWork(() => ({ replies: service?.runningCount ?? 0 }));");
