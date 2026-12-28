@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Plan, PlanTask } from "./plan";
 import type { ReturnBrief } from "./return-brief";
+import type { ModeDecision } from "./team-mode";
 
 // A small checkpoint per task, so a backup agent can continue where the primary stopped (for example
 // when its provider's usage limit is reached), and so a run can be resumed after the app restarts.
@@ -59,6 +60,13 @@ export interface RunState {
   // Phase 6 (communication.ts): what specialists shared, and the questions each task asked the person (keys).
   shares?: unknown[];
   asks?: Record<string, string[]>;
+  // Step 4 (team-mode.ts): the mode the run chose and, in solo mode, the one review of the whole job: its rounds, its
+  // notes, and the tasks it did not approve with what the reviewer asked for. A retry after a restart then retries the
+  // whole job, as one before it does.
+  mode?: ModeDecision;
+  // The number of the run's last request (usage-ledger.ts), so requests after a restart are numbered on from it.
+  usageSeq?: number;
+  wholeJob?: { rounds: number; notes: string[]; rejected: Record<string, { fix: boolean; problems: string[]; reviewer: string }> };
 }
 
 export interface RunCheckpoint extends RunState {

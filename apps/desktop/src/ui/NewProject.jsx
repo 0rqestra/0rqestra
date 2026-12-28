@@ -6,6 +6,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { connectFirst } from './flavor-ui.mjs';
 import { FolderMenu } from './FolderMenu.jsx';
+import { EmptyTeams } from './EmptyTeams.jsx';
+import { isTeamLimit } from './teams-ui.mjs';
 import { filterRepos } from './github-repos.mjs';
 import { NEW_STATE, PLATFORMS, PROJECT_TYPES, REPO_ONLY_STEPS, STEPS, canGoNext, createPlan, drive, moveChoice, quickChoices, quickProblem, quickState, repoChoices, repoNameFrom, repoNameProblem, retryFailed, runOutcome, skipFailed, startRun, stepProblem, storageChoices, summary, syncNote, togglePlatform, projectConfig, infrastructureSummary } from './new-project.mjs';
 
@@ -42,7 +44,7 @@ function useGithub(enabled) {
   return { api, status, waiting, fix, load };
 }
 
-export function NewProjectWizard({ mode = 'new', project = null, web = false, commercial = false, teamsStatus = null, teamReady = false, Icon, onSignIn, onBegin, onStorage, onTeam, onFinish, onClose }) {
+export function NewProjectWizard({ mode = 'new', project = null, web = false, commercial = false, teamsStatus = null, teamReady = false, Icon, onSignIn, onBegin, onStorage, onTeam, onFinish, onClose, teams = null, onTeams }) {
   const repoOnly = mode === 'repo';
   const steps = repoOnly ? REPO_ONLY_STEPS : STEPS;
   const [index, setIndex] = useState(0);
@@ -141,6 +143,7 @@ export function NewProjectWizard({ mode = 'new', project = null, web = false, co
         </li>)}
       </ol>
       {failed && <div className="setup-error" role="alert"><span>“{failed.label}” failed. Everything before it is kept{repoOnly ? '' : ': the project exists'}. Retry it, or continue without it.</span></div>}
+      {failed?.id === 'storage' && isTeamLimit(failed.message) && <EmptyTeams view={teams} onView={onTeams}/>}
       <div className="dialog-footer">
         {failed && <button className="button" type="button" onClick={() => void go(skipFailed(run))}>Continue without it</button>}
         {failed && <button className="button primary-button" type="button" onClick={() => void go(retryFailed(run))}>Retry</button>}

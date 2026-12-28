@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { placeMenu, pointerAnchor, showLocalProjectActions } from './menu-placement.mjs';
 import { removesAsChat } from './project-removal.mjs';
+import { MAX_REPAIRS } from './verified-delivery.mjs';
 
 // The ⋯ menu on a project in the sidebar: rename, open its folder, computer access, and removing it
 // from 0rqestra. Each removal is explained in a dialog first (ProjectActionDialog), because the words
@@ -86,6 +87,11 @@ export function ProjectMenu({ project, link, Icon, onAction, web = false }) {
           {!chat && <>
           {/* A setting, not an action: its switch shows whether it is on, as settings in menus usually do. */}
           <button type="button" role="menuitemcheckbox" className="menu-setting" aria-checked={project.autoStart === false} onClick={pick('confirm-plans')}><Icon name="check" size={14}/> <span className="menu-setting-label">Confirm plans before they start</span><span className={`menu-switch ${project.autoStart === false ? 'is-on' : ''}`} aria-hidden="true"/></button>
+          <button type="button" role="menuitemcheckbox" className="menu-setting" aria-checked={project.autoRepair !== false} onClick={pick('auto-repair')}><Icon name="retry" size={14}/> <span className="menu-setting-label">Repair failed versions by itself</span><span className={`menu-switch ${project.autoRepair !== false ? 'is-on' : ''}`} aria-hidden="true"/></button>
+          <div className="menu-choice" role="group" aria-label="Repair attempts before it stops">
+            <span>Attempts before it stops</span>
+            {[1, 3, 5].map((n) => <button key={n} type="button" role="menuitemradio" aria-checked={(project.repairLimit ?? MAX_REPAIRS) === n} onClick={pick(`repair-limit-${n}`)}>{n}</button>)}
+          </div>
           <div className="project-menu-line" role="separator"/>
           <button type="button" role="menuitem" onClick={pick('settings')}><Icon name="settings" size={14}/> Project Settings…</button>
           </>}

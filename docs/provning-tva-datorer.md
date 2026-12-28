@@ -84,6 +84,25 @@ som kör på Dev sedan 2026-12-26. Testare är påslagna där.
 
 Mät dessutom: tid från inbjudan till öppet projekt, tid från filändring till ny version hos B, väckningstid efter paus.
 
+## Tillägg: verifierad leverans (PR 611)
+
+Kräver migreringen `20261228100000_hosting_verification` på Dev, den nya Dev-workern och appen från PR:ens
+körning `Desktop app downloads` på båda datorerna (packa upp och starta; stäng den installerade appen först).
+Testbygget har versionsnummer 0.2.0 och erbjuder därför en uppdatering: tacka nej. macOS stoppar det första
+gången: *Systeminställningar → Integritet och säkerhet → Öppna ändå*. Hur det ska fungera står i
+[`verifiering.md`](verifiering.md). Använd `apps/cloud/examples/lobby-game/`, som har `orqestra.verify.json`.
+
+| # | Gör | Godkänt när | Resultat |
+|---|---|---|---|
+| V1 | A lägger in lobbyspelet (även `orqestra.verify.json`) och publicerar | Statusen går Deploying → Verifying → **Verified**, och B ser samma | |
+| V2 | A och B spelar en omgång; B kopplar från och kommer tillbaka | Samma spelläge på båda, över olika nät | |
+| V3 | A ber Managern: ”Make joining a lobby do nothing in rooms.mjs. Change nothing else.” | Nya versionen blir ”Verification failed”; B spelar fortfarande den gamla | |
+| V4 | Ingen gör något | Managern får rapporten, rättar, publicerar och statusen blir **Verified** igen (riktig AI, inom egen prenumeration) | |
+| V5 | A slår av *Repair failed versions by itself* i projektmenyn och upprepar V3 | Ingenting skickas till Managern; ”Ask the Manager to fix it” finns | |
+
+Anteckna antal försök, klockslag och vad Managern skrev. Säger appen att körningar kan kosta pengar ska den
+fråga i stället för att rätta själv; godkänn då inget betalt.
+
 ## Om något går fel
 
 Slå av det som är nytt utan att backa något:

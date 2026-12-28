@@ -19,6 +19,8 @@ export interface ChangeEntry {
   agentName: string;
   // sha256 of the workspace file right after this run wrote it; null when it could not be read.
   hash: string | null;
+  // Only for 0rqestra's own copy of a project: sha256 of that copy's file when the run wrote its own (null: there was none).
+  base?: string | null;
   // Order of deliveries in the project: a higher seq is a later delivery.
   seq: number;
   at: string;

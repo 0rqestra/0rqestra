@@ -8,6 +8,11 @@
 import type { HostingPlan } from "./detect";
 
 export const HOST_IMAGE = "node:22-bookworm";
+// The user every hosted container runs as: never root, so a worker that runs as root uses a plain one.
+export const hostUser = (): string => {
+  const uid = process.getuid?.() ?? 1000;
+  return uid === 0 ? "1000:1000" : `${uid}:${process.getgid?.() ?? uid}`;
+};
 export const APP_DIR = "/app";
 
 // The same shape as a cloud run's project id, so one id names a project in both places.
@@ -37,6 +42,7 @@ export function clampLimits(asked: Partial<HostLimits> = {}): HostLimits {
 
 export const containerName = (project: string, version: number): string => `orq-host-${project}-v${version}`;
 export const buildName = (project: string, version: number): string => `orq-build-${project}-v${version}`;
+export const checkName = (project: string, version: number): string => `orq-check-${project}-v${version}`;
 export const networkName = (project: string): string => `orq-hnet-${project}`;
 
 // Every container and network is labelled with the worker that made it, so two workers on one machine (Dev and Commercial) never clean up,
@@ -98,6 +104,20 @@ export function serveArgs(i: BoxInput, plan: HostingPlan): string[] {
     ...(i.env ?? []).filter((n) => secretNameOk(n)).flatMap((n) => ["-e", n]),
     "-v", `${i.folder}:${APP_DIR}:ro`,
     i.image ?? HOST_IMAGE, ...plan.start,
+  ];
+}
+
+// The browser that checks a started version (browser-box.ts): on the app's own network, or none at all for a page of files, with
+// nothing mounted but the script and its input. It is locked like any hosted container and thrown away afterwards.
+export function checkArgs(i: { project: string; version: number; folder: string; network: string | null; limits: HostLimits; user: string; image: string; runtime?: string | undefined; worker?: string | undefined }): string[] {
+  return [
+    "run", "--rm", "--init", "--name", checkName(i.project, i.version), ...LABELS(i.project, i.worker),
+    "--network", i.network ?? "none",
+    // Short of memory, the server ends this check first: it shares the machine with other services.
+    "--oom-score-adj", "800",
+    ...locked(i.limits, i.user, i.runtime),
+    "-v", `${i.folder}:/check:ro`,
+    i.image, "node", "/check/runner.js", "/check/input.json",
   ];
 }
 

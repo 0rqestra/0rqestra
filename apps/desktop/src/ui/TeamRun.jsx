@@ -4,7 +4,7 @@ import { ActivityLog, Working } from './Activity.jsx';
 import { runFacts } from './reply-facts.mjs';
 import { ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 // The notice under a run that did not fully finish: what is done, unverified or open, written by code (never the model's claim).
-import { autoStep, creditsStopped, fixedAfterReview, githubLine, runEndMessage } from './calm-run.mjs';
+import { autoStep, creditsStopped, fixedAfterReview, githubLine, runEndMessage, undoneText } from './calm-run.mjs';
 import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention, holderName } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
 import { errorText } from './teams-ui.mjs';
@@ -344,16 +344,16 @@ function RunChecklist({ run, nameOf }) {
 
 // A run where everything was written, reviewed and (when the engine could check it) connected says so, instead of the checklist just disappearing.
 // When part of its plan still waits (rest), it says that its part is finished and what the plan still waits for.
-function RunDone({ run, rest }) {
-  const end = runEndMessage(run, { rest });
-  if (end?.tone === 'partial') return <p className="chat-work-notice run-done run-partial" role="status"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="5.8" fill="none" stroke="currentColor" strokeWidth="1.6"/><path d="M8 4.9V8l2.1 1.4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>{end.text}</p>;
+function RunDone({ run, rest, published }) {
+  const end = runEndMessage(run, { rest, published });
+  if (end?.tone === 'partial' || end?.tone === 'implemented') return <p className="chat-work-notice run-done run-partial" role="status"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="5.8" fill="none" stroke="currentColor" strokeWidth="1.6"/><path d="M8 4.9V8l2.1 1.4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>{end.text}</p>;
   if (end?.tone !== 'done') return null;
   return <p className="chat-work-notice run-done" role="status"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>{end.text}</p>;
 }
 
 // `changes` is { pending, current } for this run (main/access): files it delivered that wait to be
 // applied, and how many of them this run's review could still apply.
-export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink, onOpenFolder, onReplan, onPreview, onUndo, onReview, onDetails, onUsage = null, changes, recovery, localOnly = null, toolOf = () => null, rest = null }) {
+export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink, onOpenFolder, onReplan, onPreview, onUndo, onReview, onDetails, onUsage = null, changes, recovery, localOnly = null, toolOf = () => null, rest = null, published = false }) {
   const running = run.status === 'running';
   const attention = runNeedsAttention(run);
   // Automatic recovery already sent what is left to the Manager (the end message says another round is planned),
@@ -367,7 +367,8 @@ export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink,
       {attention && <p className="chat-work-notice" role="status">{runEndMessage(run, { rest })?.text || (run.status === 'failed' ? 'Work did not finish.' : run.status === 'stopped' ? 'Work stopped.' : 'Some work needs attention.')}</p>}
       <GithubLine run={run} onApprove={onGithubApprove} onOpenLink={onOpenLink}/>
       {running && <RunChecklist run={run} nameOf={nameOf} />}
-      {!running && !attention && !run.direct && !run.undone && run.status === 'done' && <RunDone run={run} rest={rest} />}
+      {!running && !attention && !run.direct && !run.undone && run.status === 'done' && <RunDone run={run} rest={rest} published={published} />}
+      {!running && run.undone && <p className="chat-work-notice run-done run-undone" role="status"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3.5 3 6.5l3 3M3.5 6.5H10a3 3 0 0 1 0 6H8.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>{undoneText(run.undone)}</p>}
       {!running && localOnly && wroteFiles && <p className="team-integration check-blocked" role="status">{localOnly}</p>}
       <div className="chat-work-toolbar">
       {running && <Working label={run.paused ? 'Paused' : 'Working'} since={run.startedAt} className="team-working" />}
@@ -425,7 +426,6 @@ export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink,
         </div>
       </details>
       </div>
-      {run.undone && <p className="chat-work-notice" role="status">Changes undone.</p>}
     </div>
   );
 }

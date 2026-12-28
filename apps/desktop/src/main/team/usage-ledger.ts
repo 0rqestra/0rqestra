@@ -75,6 +75,15 @@ export class UsageLedger {
     return this.next++;
   }
 
+  // The last number given out, and after a restart (runner.ts restoreFrom) numbering on from there: the run card keeps
+  // a run's entries by number, so a request numbered again from 1 would replace one made before the restart.
+  get last(): number {
+    return this.next - 1;
+  }
+  continueAfter(seq: number): void {
+    if (Number.isSafeInteger(seq) && seq >= this.next) this.next = seq + 1;
+  }
+
   record(seq: number, meta: Omit<UsageEntry, "seq" | "inputTokens" | "cachedInputTokens" | "outputTokens">, usage: Usage | null): UsageEntry | null {
     if (this.entries.has(seq)) return null;
     const entry: UsageEntry = { seq, ...meta, inputTokens: usage?.inputTokens ?? null, cachedInputTokens: usage?.cachedInputTokens ?? null, outputTokens: usage?.outputTokens ?? null, costMicros: usage?.chargedMicros ?? null };

@@ -104,4 +104,30 @@ describe("a whole job the review does not approve", () => {
     expect(fixed.some((c) => c.text.includes("Reviewer reviewed the whole job and did not approve it:") && c.text.includes("src/server.js books the same day twice."))).toBe(true);
     expect(finished(events).status).toBe("done");
   });
+
+  it("after a restart, Retry on any task of a whole job still retries the whole job", async () => {
+    const claude = new Fake("claude"), codex = new Fake("codex");
+    const events: TeamEvent[] = [];
+    let saved: RunState | null = null;
+    // The plan as the service saves it with the run: in solo mode the tasks are chained one after another.
+    const first = plan();
+    await new TeamRun({ plan: first, agents: [builder, reviewer], adapters: { claude, codex }, workspace: dir, cwd: dir, mode: "solo", reviewByRisk: true, emit: (e) => void events.push(e), checkpoints: { save: (s) => { saved = s; } } }).start();
+    expect(finished(events).status).toBe("failed");
+    codex.approve = true;
+    const before = claude.calls.length;
+    const disk = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
+    const restored = new TeamRun({ plan: disk(first), agents: [builder, reviewer], adapters: { claude, codex }, workspace: dir, cwd: dir, mode: "solo", reviewByRisk: true, emit: (e) => void events.push(e), restore: disk(saved!) });
+    await restored.retry("db", [builder, reviewer]);
+    // Only server.js, the file the finding names, is worked on again, with the finding; db and format keep their work.
+    const work = claude.calls.slice(before);
+    expect(work).toHaveLength(1);
+    expect(work[0]!.text).toContain("Deliver exactly these files: src/server.js");
+    expect(work[0]!.text).toContain("Reviewer reviewed the whole job and did not approve it:");
+    expect(finished(events).status).toBe("done");
+    for (const id of ["db", "server", "format"]) expect(lastStatus(events, id)).toBe("done");
+    // The requests after the restart are numbered on from the ones before it: the run card keeps entries by number.
+    const seqs = events.filter((e) => e.type === "usage").map((e) => (e as Extract<TeamEvent, { type: "usage" }>).entry.seq);
+    expect(new Set(seqs).size).toBe(seqs.length);
+    expect(seqs.length).toBe(claude.calls.length + codex.calls.length);
+  });
 });

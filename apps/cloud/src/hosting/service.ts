@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { supabaseHeaders, type SupabaseAuth } from "../queue";
-import { HostingController, HostingError, type HostStatus, type Usage } from "./controller";
+import { HostingController, HostingError, type HostStatus, type Usage, type ProjectVerification } from "./controller";
 import type { AccessDecision } from "./gateway";
 import { detectHosting } from "./detect";
 import { PROJECT_ID, secretNameOk, type HostLimits } from "./host-box";
@@ -33,6 +33,13 @@ export interface HostingRequest {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 // A claimed row, checked before the worker acts on it.
+// What a deploy request asks for by hand. A person's acceptance of removed checks travels with it, but is not a setting.
+function askedFor(raw: unknown): { manual: unknown; acceptChecks: number | undefined } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { manual: raw, acceptChecks: undefined };
+  const { acceptChecks, ...settings } = raw as Record<string, unknown>;
+  return { manual: Object.keys(settings).length ? settings : undefined, acceptChecks: Number.isInteger(acceptChecks) ? (acceptChecks as number) : undefined };
+}
+
 export function parseHostingRequest(raw: unknown): HostingRequest | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
@@ -200,6 +207,31 @@ function ownFolder(dir: string, config: unknown): { dir: string; rest: unknown }
   return { dir: at, rest: Object.keys(rest).length ? rest : undefined };
 }
 
+// The newest log lines that fit in the status the database takes (hosting_report refuses a status over 20,000 bytes). The whole log is saved with hosting_log_put.
+function newestLines(lines: string[], budget = 10_000): string[] {
+  const out: string[] = [];
+  let used = 0;
+  for (let i = lines.length - 1; i >= 0 && out.length < 100; i--) {
+    const line = lines[i]!.slice(0, 300);
+    used += Buffer.byteLength(line) + 3;
+    if (used > budget) break;
+    out.unshift(line);
+  }
+  return out;
+}
+
+// What the checks found, cut so that the status stays within what the database takes (the whole lines are in the build log).
+const toldChecks = (v: ProjectVerification) => v.checks.slice(0, 15).map((c) => ({ id: c.id, title: c.title.slice(0, 80), required: c.required, status: c.status, detail: c.detail.slice(0, c.status === "passed" ? 60 : 200) }));
+
+// What a deploy that worked says about how far the version has been checked.
+function checkedNote(s: HostStatus): string {
+  const v = s.verification;
+  if (!v || v.attempt !== s.current?.version) return "";
+  if (v.state === "passed") return ` Its checks passed (${v.checks.length}).`;
+  if (v.state === "waiting") return " Something is still to be checked before it counts as verified.";
+  return v.state === "basic" ? " It has no criteria of its own, so only that it answers was checked." : "";
+}
+
 const limitsOf = (raw: unknown): Partial<HostLimits> => {
   const out: Partial<HostLimits> = {};
   if (raw && typeof raw === "object") for (const k of ["cpus", "memoryMb", "pids", "tmpMb", "diskMb"] as const) if (typeof (raw as Record<string, unknown>)[k] === "number") out[k] = (raw as Record<string, number>)[k]!;
@@ -331,15 +363,18 @@ export class HostingService {
           const copied = await this.o.source.pull(req.ownerId, req.projectId, dir, req);
           if (this.purging.has(key)) throw new HostingError("The project was deleted.");
           const top = readProject(dir);
-          const own = ownFolder(dir, req.manual ?? top.manual);
+          const { manual, acceptChecks } = askedFor(req.manual);
+          const own = ownFolder(dir, manual ?? top.manual);
           const p = own ? readProject(own.dir) : top;
           // What was set by hand in the request wins over the project's own orqestra.json, which wins over the guess.
-          const plan = detectHosting({ packageJson: p.packageJson, files: p.files, manual: (own ? own.rest : req.manual) ?? p.manual });
-          const s = await c.deploy(key, own?.dir ?? dir, plan, limitsOf(req.limits));
-          if (s.lastError) throw new HostingError(s.lastError);
+          const plan = detectHosting({ packageJson: p.packageJson, files: p.files, manual: (own ? own.rest : manual) ?? p.manual });
+          const s = await c.deploy(key, own?.dir ?? dir, plan, limitsOf(req.limits), { acceptChecks });
           const head = workspaceVersionOf(copied);
+          // A failed attempt's workspace version is kept too: the app and the automatic deploy must know which files failed.
+          if (head !== null && s.lastError && s.failure) this.remember(key, s.failure.attempt, head);
+          if (s.lastError) throw new HostingError(s.lastError);
           if (head !== null && s.current) this.remember(key, s.current.version, head);
-          return `Version ${s.current?.version ?? "?"} is running.${copied ? ` ${copied}` : ""}`;
+          return `Version ${s.current?.version ?? "?"} is running.${checkedNote(s)}${copied ? ` ${copied}` : ""}`;
         } finally {
           fs.rmSync(dir, { recursive: true, force: true });
         }
@@ -368,7 +403,11 @@ export class HostingService {
     const live = s.asleep || (s.current && (s.state === "running" || s.state === "updating"));
     return {
       status: {
-        state: s.asleep ? "running" : s.state, ...(s.asleep ? { asleep: true } : {}), version: s.current?.version ?? null, versions: s.versions, lastError: s.lastError, log: s.buildLog.slice(-100), kind: s.current?.kind ?? null,
+        state: s.asleep ? "running" : s.state, ...(s.asleep ? { asleep: true } : {}), version: s.current?.version ?? null, versions: s.versions, verifiedVersion: s.verifiedVersion ?? null, lastError: s.lastError?.slice(0, 600) ?? null, log: newestLines(s.buildLog, s.verification ? 6_000 : 10_000), kind: s.current?.kind ?? null,
+        // Why the last start or deploy failed: the cause, what to do, and which workspace version it was (null: not from a shared workspace).
+        ...(s.failure ? { failure: { ...s.failure, summary: s.failure.summary.slice(0, 300), file: s.failure.file?.slice(0, 200) ?? null, revision: this.built.get(s.project)?.get(s.failure.attempt) ?? null } } : {}),
+        // What the checks of the latest started version found, and which workspace version that was.
+        ...(s.verification ? { verification: { attempt: s.verification.attempt, at: s.verification.at, state: s.verification.state, checks: toldChecks(s.verification), revision: this.built.get(s.project)?.get(s.verification.attempt) ?? null } } : {}),
         // The workspace version the running version was built from (null: it was not built from a shared workspace, or this is not known).
         workspaceVersion: s.current ? this.built.get(s.project)?.get(s.current.version) ?? null : null,
         ...(this.used.get(s.project)?.usage ? { usage: this.used.get(s.project)!.usage } : {}),
@@ -396,6 +435,15 @@ export class HostingService {
     if (!force && this.reported.get(key) === text) return;
     this.reported.set(key, text);
     await this.o.backend.report(who.owner, who.project, status, url);
+  }
+
+  // A deploy that is still going on has something to tell: its checks have begun.
+  async progress(key: string): Promise<void> {
+    try {
+      await this.report(key);
+    } catch (e) {
+      this.o.onError?.(`report ${key}`, e);
+    }
   }
 
   // Tells the database about every project whose state changed since it was last told (a crash, a restart, an idle stop).

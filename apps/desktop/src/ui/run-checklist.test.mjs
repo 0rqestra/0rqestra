@@ -85,7 +85,7 @@ describe('the run card shows it while the team works', () => {
   });
 
   it('ends a run where everything was finished and checked with a clear done line', () => {
-    expect(jsx).toContain("{!running && !attention && !run.direct && !run.undone && run.status === 'done' && <RunDone run={run} rest={rest} />}");
+    expect(jsx).toContain("{!running && !attention && !run.direct && !run.undone && run.status === 'done' && <RunDone run={run} rest={rest} published={published} />}");
     expect(jsx).toContain("if (end?.tone !== 'done') return null;");
     expect(css).toContain('.run-done{display:flex;align-items:center;gap:8px}');
   });

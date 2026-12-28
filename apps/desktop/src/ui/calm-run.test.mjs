@@ -9,6 +9,13 @@ describe('runEndMessage', () => {
   it('says done only when every part is done and checked', () => {
     expect(runEndMessage(run('done', [task('a', 'done'), task('b', 'done')]))).toEqual({ tone: 'done', text: 'Done. All 2 parts are written and reviewed.' });
   });
+  it('never says Done for code whose published app still has to pass its checks', () => {
+    const coded = run('done', [task('a', 'done', { files: [{ path: 'game/server.js' }] })]);
+    expect(runEndMessage(coded, { published: true })).toEqual({ tone: 'implemented', text: 'Implementation complete. The work is written and reviewed. Not verified yet: the published app has not been checked with these files.' });
+    expect(runEndMessage(coded, { published: false }).tone).toBe('done');
+    // A document changes nothing that is published.
+    expect(runEndMessage(run('done', [task('a', 'done', { files: [{ path: 'notes/plan.md' }] })]), { published: true }).tone).toBe('done');
+  });
   it('never presents unverified work as finished', () => {
     const m = runEndMessage(run('done', [task('a', 'done'), task('b', 'unverified')], { autoReplan: { stopped: 'replans' } }));
     expect(m.tone).toBe('unverified');
@@ -139,8 +146,8 @@ describe('a plan split while a teammate holds files', () => {
     const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
     expect(app).toContain('rest={restOfPlan(project.messages.find(x=>x.planStarted===m.run.id)?.queued)}');
     const card = readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8');
-    expect(card).toContain('<RunDone run={run} rest={rest} />');
-    expect(card).toContain("if (end?.tone === 'partial') return <p className=\"chat-work-notice run-done run-partial\"");
+    expect(card).toContain('<RunDone run={run} rest={rest} published={published} />');
+    expect(card).toContain("if (end?.tone === 'partial' || end?.tone === 'implemented') return <p className=\"chat-work-notice run-done run-partial\"");
   });
 });
 

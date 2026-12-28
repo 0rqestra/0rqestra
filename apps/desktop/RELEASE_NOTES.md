@@ -1,20 +1,23 @@
 # What's new in Orqestra Dev
 
-## Fixed
-
-- Opening **Computer access** no longer cuts off the app's team updates. Before, the app could keep saving an old
-  picture of your team, so agents disappeared or came back without an AI.
-
 ## New
 
-- **Product cards you can recognise.** A document shows as a small page. An app that isn't running shows the latest
-  picture taken of it on this computer.
-- **See when Orqestra is waiting.** The tree animates while Orqestra waits for your answer, or a friend's.
+- **A published app is checked before it counts as ready.** Orqestra opens it and, where the app has a check file,
+  plays it with two players. If a check fails, the logs are kept and the Manager is asked to fix it.
+- **A team's finished files go into the project by themselves**, so publishing no longer stops because the project
+  has no saved files. A box in Computer access brings back review first. Your own folders work as before.
+- **Twenty teams is no longer a dead end.** Teams without projects can be removed in Settings, Account.
+- **More in chat:** find with Ctrl+F, branch into a new chat, retry with another AI, and instructions for each chat.
+- **Get told** when a team is done or waits for you.
+
+## Fixed
+
+- Pictures and PDFs now work with your own API keys and your own AI server.
+- Retry after a failed review redoes the whole job.
+- Arabic and Hebrew read from right to left.
 
 ## Good to know
 
-- This update does not repair a team that already lost its AI. Send the Manager your request as a new message
-  instead of pressing Retry.
-- Dev's server runs one hosted app at a time.
-- The installers are not signed by Apple or Microsoft. Windows: More info, then Run anyway. macOS: right-click,
-  then Open.
+- Publishing needs Dev's server, which runs one hosted app at a time.
+- The installers are not signed by Apple or Microsoft. Windows: More info, then Run anyway. macOS: System Settings,
+  Privacy & Security, Open Anyway.

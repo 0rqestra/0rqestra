@@ -5,6 +5,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DockerCard, useDocker } from './DockerSetup.jsx';
 import { AILogo } from './AddAI.jsx';
+import { EmptyTeams } from './EmptyTeams.jsx';
 import { accountsPageName, flavorOf, isCustomerApp, noAIYet } from './flavor-ui.mjs';
 import { MAX_INSTRUCTIONS, modelChoices, TEAM_SIZES, toggleAI, toggleModel } from './ai-settings.mjs';
 import { familiesFor, familyFor } from './project-tree.mjs';
@@ -269,7 +270,7 @@ function AIModelSettings({ statuses, aiSettings, onAISettings, onAccounts, comme
   </>;
 }
 
-export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, theme, onTheme, motion = 'system', onMotion, name, onName, updates, appInfo, profile, usage, onAccounts, statuses = [], aiSettings = { off: [], offModels: [], mode: 'balanced' }, onAISettings, projects = [] }) {
+export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, theme, onTheme, motion = 'system', onMotion, name, onName, updates, appInfo, profile, usage, onAccounts, statuses = [], aiSettings = { off: [], offModels: [], mode: 'balanced' }, onAISettings, projects = [], teams = null, onTeams }) {
   const ref = useRef(null);
   useEffect(() => {
     // Escape closes only the top window: while the update dialog is open over Settings, it closes that.
@@ -316,7 +317,7 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
               </div>
               <p className="settings-note">{MOTION_HELP[motion] || MOTION_HELP.system}</p>
             </>}
-            {tab === 'account' && <AccountSettings profile={profile} name={name || ''}/>}
+            {tab === 'account' && <><AccountSettings profile={profile} name={name || ''}/><EmptyTeams view={teams} onView={onTeams}/></>}
             {tab === 'ai' && <AIModelSettings commercial={customer} statuses={statuses} aiSettings={aiSettings} onAISettings={onAISettings} onAccounts={() => { onClose(); onAccounts?.(); }}/>}
             {tab === 'permissions' && <PermissionSettings projects={projects} webApp={isWebApp(appInfo)}/>}
             {tab === 'billing' && <><h3>Usage</h3>{usage}<h4>Budgets and alerts</h4><p className="settings-note">{`Monthly budgets, project budgets and what each AI has used are on the ${accountsPageName(customer)} page. Orqestra stops a run when a budget is reached.`}</p><div className="settings-actions"><button type="button" className="shell-button primary" onClick={() => { onClose(); onAccounts?.(); }}>Open budgets and usage</button></div></>}
