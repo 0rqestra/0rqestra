@@ -50,6 +50,9 @@ export const TOOL_DIRS = [
   ".local/share/fnm", ".local/share/mise", ".local/share/uv", ".local/pipx", "go", ".dotnet", "Library/pnpm", ".npm-global",
 ];
 
+// Sign-ins that some of those tools keep in their own folder: never readable inside the sandbox.
+const TOOL_SECRETS = [".cargo/credentials", ".cargo/credentials.toml", ".local/share/uv/credentials"];
+
 // Program folders on PATH that lie in the home folder (a node or python installed there, anywhere) stay readable.
 // A `bin` folder deep enough in (like ~/hostedtoolcache/node/22/arm64/bin) brings its tool folder with it, for the
 // tool's lib; a shallow one (~/.local/bin) only itself, so ~/.local, ~/.claude and the like stay closed. Never the
@@ -82,6 +85,7 @@ export function macProfile(spec: SandboxSpec, realHome: string, extraRead: strin
   lines.push(`(deny file-read* (subpath ${QUOTE(realHome)}))`);
   lines.push(`(allow file-read-metadata (subpath ${QUOTE(realHome)}))`);
   lines.push(`(allow file-read* ${[...TOOL_DIRS.map((d) => path.posix.join(realHome, d)), ...extraRead].map((d) => `(subpath ${QUOTE(d)})`).join(" ")})`);
+  lines.push(`(deny file-read* ${TOOL_SECRETS.map((f) => `(subpath ${QUOTE(path.posix.join(realHome, f))})`).join(" ")})`);
   // Writing: only the project and the command's own home (its TMPDIR is in there too), and the usual devices.
   lines.push("(deny file-write*)");
   const writable = [spec.folder, spec.home].map((p) => `(subpath ${QUOTE(p)})`).join(" ");
@@ -97,6 +101,11 @@ export function bwrapArgs(spec: SandboxSpec, realHome: string, extraRead: string
   if (realHome && realHome !== "/") {
     args.push("--tmpfs", realHome);
     for (const d of [...TOOL_DIRS.map((t) => path.posix.join(realHome, t)), ...extraRead]) args.push("--ro-bind-try", d, d);
+    // Covered only when they exist: nothing can be made in a read-only folder.
+    for (const f of TOOL_SECRETS.map((t) => path.posix.join(realHome, t))) {
+      const st = fs.statSync(f, { throwIfNoEntry: false });
+      if (st) args.push(...(st.isDirectory() ? ["--tmpfs", f] : ["--ro-bind", "/dev/null", f]));
+    }
   }
   args.push("--bind", spec.home, spec.home, "--bind", spec.folder, spec.folder, "--chdir", spec.folder, "/bin/sh", "-c", spec.command);
   return args;
