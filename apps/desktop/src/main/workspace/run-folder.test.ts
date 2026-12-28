@@ -178,4 +178,35 @@ describe("bringing in a teammate's files while a team works in the folder", () =
     expect(has("gone.js")).toBe(false);
     expect(read("render3d.js")).toBe("teammate's version");
   });
+
+  it("reads only the files that changed, and still sees a change that keeps a file's size and time", async () => {
+    for (let i = 0; i < 20; i++) put(shared, `src/part${i % 2}/file${i}.js`, `file ${i}`);
+    refresh();
+    await new Promise((resolve) => setTimeout(resolve, 2100));
+    during();
+    const reads = vi.spyOn(fs, "readFileSync");
+    const contentReads = () => reads.mock.calls.filter(([file]) => /file\d+\.js$/.test(String(file))).length;
+    expect(during()).toEqual([]);
+    expect(contentReads()).toBe(0);
+    const file = path.join(shared, "src/part1/file3.js");
+    const { atime, mtime } = fs.statSync(file);
+    fs.writeFileSync(file, "FILE 3");
+    fs.utimesSync(file, atime, mtime);
+    expect(during()).toEqual(["src/part1/file3.js"]);
+    expect(contentReads()).toBeLessThanOrEqual(2);
+    expect(read("src/part1/file3.js")).toBe("FILE 3");
+    reads.mockRestore();
+  });
+
+  it("leaves a folder that is a link out of the project alone", () => {
+    const outside = path.join(root, "outside");
+    put(outside, "a.js", "theirs");
+    fs.mkdirSync(run, { recursive: true });
+    fs.symlinkSync(outside, path.join(run, "linked"), "junction");
+    put(shared, "linked/a.js", "shared");
+    put(shared, "linked/new.js", "shared");
+    expect(refresh()).toEqual([]);
+    expect(fs.readFileSync(path.join(outside, "a.js"), "utf8")).toBe("theirs");
+    expect(fs.readdirSync(outside)).toEqual(["a.js"]);
+  });
 });

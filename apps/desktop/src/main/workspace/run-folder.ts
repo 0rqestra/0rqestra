@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { safeRelativePath } from "../team/plan.js";
 import { inside, replaceFile } from "../team/workspace.js";
 import { builtinExclusion, skipDir } from "./sync-policy.js";
 
@@ -27,6 +28,34 @@ const hashOf = (file: string): string | null => {
     return null;
   }
 };
+
+// While a team works this runs every few seconds, and nearly every file is as it was: a file is read again only when
+// its size, times or identity changed (ctime moves with every write, also one that puts the old mtime back). As in git's
+// own index, a file written just before it was read is not trusted by its times: a second write could look the same.
+// Only the files of the last refreshed project are remembered.
+const RECENT_NS = 2_000_000_000n;
+type Known = Map<string, { sign: string; hash: string }>;
+let last: { record: string; known: Known } | null = null;
+
+function hasher(record: string): { hash(file: string): string | null; done(): void } {
+  const before: Known = last?.record === record ? last.known : new Map();
+  const known: Known = new Map();
+  return {
+    hash(file) {
+      let st: fs.BigIntStats;
+      try { st = fs.statSync(file, { bigint: true }); } catch { return null; }
+      const sign = [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(":");
+      const same = before.get(file);
+      if (same?.sign === sign) { known.set(file, same); return same.hash; }
+      const started = BigInt(Date.now()) * 1_000_000n;
+      const hash = hashOf(file);
+      const written = st.ctimeNs > st.mtimeNs ? st.ctimeNs : st.mtimeNs;
+      if (hash && started - written > RECENT_NS) known.set(file, { sign, hash });
+      return hash;
+    },
+    done() { last = { record, known }; },
+  };
+}
 
 function sharedFiles(root: string): string[] {
   const out: string[] = [];
@@ -67,18 +96,31 @@ export function refreshRunFolder(o: RunFolderRefresh): string[] {
       return null;
     }
   };
+  // The same answer for comparing a file, with the folders on its way checked once each instead of once per file.
+  // Before anything is written or removed, target checks the whole path again.
+  const folders = new Map<string, string | null>();
+  const place = (rel: string): string | null => {
+    const at = rel.lastIndexOf("/");
+    const folder = at < 0 ? "" : rel.slice(0, at);
+    let full = folders.get(folder);
+    if (full === undefined) folders.set(folder, full = folder ? target(folder) : path.resolve(o.run));
+    if (!full || safeRelativePath(rel) !== rel) return null;
+    const file = path.join(full, rel.slice(at + 1));
+    try { return fs.lstatSync(file).isSymbolicLink() ? null : file; } catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT" ? file : null; }
+  };
   const files = sharedFiles(o.shared);
+  const hashes = hasher(o.record);
   fs.mkdirSync(o.run, { recursive: true });
   try {
     for (const rel of files) {
-      const to = target(rel);
-      const wanted = to ? hashOf(path.join(o.shared, rel)) : null;
+      const to = place(rel);
+      const wanted = to ? hashes.hash(path.join(o.shared, rel)) : null;
       if (!to || !wanted) continue;
-      const have = hashOf(to);
-      const delivery = o.delivery?.(rel) ?? null;
+      const have = hashes.hash(to);
       if (have !== wanted) {
+        const delivery = o.delivery?.(rel) ?? null;
         const untouched = have === null || have === before[rel] || delivery === "applied";
-        if (delivery === "pending" || !untouched || o.during?.keep(rel)) continue;
+        if (delivery === "pending" || !untouched || o.during?.keep(rel) || !target(rel)) continue;
         fs.mkdirSync(path.dirname(to), { recursive: true });
         // Written whole or not at all, so a stopped copy is never mistaken for a change made in the folder.
         replaceFile(to, (temp) => fs.copyFileSync(path.join(o.shared, rel), temp, fs.constants.COPYFILE_EXCL));
@@ -98,6 +140,7 @@ export function refreshRunFolder(o: RunFolderRefresh): string[] {
     fs.mkdirSync(path.dirname(o.record), { recursive: true });
     fs.writeFileSync(`${o.record}.tmp`, JSON.stringify(after));
     fs.renameSync(`${o.record}.tmp`, o.record);
+    hashes.done();
   }
   return brought;
 }
