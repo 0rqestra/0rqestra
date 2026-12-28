@@ -73,7 +73,9 @@ if (args.includes("--version")) {
       emit({ type: "result", subtype: "success", is_error: false, result: "Full answer" });
       process.exit(0);
     } else if (mode === "error") {
-      emit({ type: "result", subtype: "success", is_error: true, result: "Claude AI usage limit reached" });
+      // FAKE_RATE_LIMIT: a rate_limit_info sent first (JSON); FAKE_ERROR: the message.
+      if (process.env.FAKE_RATE_LIMIT) emit({ type: "rate_limit_event", rate_limit_info: JSON.parse(process.env.FAKE_RATE_LIMIT) });
+      emit({ type: "result", subtype: "success", is_error: true, result: process.env.FAKE_ERROR ?? "Claude AI usage limit reached" });
       process.exit(1);
     } else if (mode === "stall-fake-tool") {
       // Like Claude Code without tools wanting to open a file: the same tool call as text, forever.

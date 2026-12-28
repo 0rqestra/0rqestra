@@ -176,3 +176,14 @@ describe("a limit that named no end", () => {
     expect(store.left()).toEqual({});
   });
 });
+
+it("applies one model's limit to its full name too, and to no other model", () => {
+  const store = new LimitsStore(() => 1_000_000);
+  store.exhausted("claude", 2000, "opus");
+  expect(store.limit("claude", "claude-opus-5-5")).toEqual({ reset: 2000 });
+  expect(store.limit("claude", "claude-sonnet-5-5")).toBeNull();
+  const windows = new LimitsStore(() => 1_000_000);
+  windows.record("claude", [{ ...five, usedPercent: 100, resetsAt: 2000, model: "sonnet" }]);
+  expect(windows.limit("claude", "claude-sonnet-5-5")).toEqual({ reset: 2000 });
+  expect(windows.limit("claude", "opus")).toBeNull();
+});
