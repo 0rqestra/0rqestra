@@ -56,7 +56,9 @@ function readRecord(file: string): Record<string, string> {
 export function refreshRunFolder(o: RunFolderRefresh): string[] {
   const brought: string[] = [];
   const before = readRecord(o.record);
-  const after: Record<string, string> = {};
+  // Starts as it was: a file this refresh does not get to, or cannot read, keeps what was known about it. Without that
+  // it would look changed in the folder, and what others do to it would never come in again.
+  const after: Record<string, string> = { ...before };
   // A path the folder may not hold (too deep, odd characters, through a link) is left alone.
   const target = (rel: string): string | null => {
     try {
@@ -67,36 +69,36 @@ export function refreshRunFolder(o: RunFolderRefresh): string[] {
   };
   const files = sharedFiles(o.shared);
   fs.mkdirSync(o.run, { recursive: true });
-  for (const rel of files) {
-    const to = target(rel);
-    const wanted = to ? hashOf(path.join(o.shared, rel)) : null;
-    if (!to || !wanted) continue;
-    const have = hashOf(to);
-    const delivery = o.delivery?.(rel) ?? null;
-    if (have !== wanted) {
-      const untouched = have === null || have === before[rel] || delivery === "applied";
-      if (delivery === "pending" || !untouched || o.during?.keep(rel)) {
-        if (before[rel]) after[rel] = before[rel];
-        continue;
+  try {
+    for (const rel of files) {
+      const to = target(rel);
+      const wanted = to ? hashOf(path.join(o.shared, rel)) : null;
+      if (!to || !wanted) continue;
+      const have = hashOf(to);
+      const delivery = o.delivery?.(rel) ?? null;
+      if (have !== wanted) {
+        const untouched = have === null || have === before[rel] || delivery === "applied";
+        if (delivery === "pending" || !untouched || o.during?.keep(rel)) continue;
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        // Written whole or not at all, so a stopped copy is never mistaken for a change made in the folder.
+        fs.copyFileSync(path.join(o.shared, rel), `${to}.orqestra-tmp`);
+        fs.renameSync(`${to}.orqestra-tmp`, to);
+        brought.push(rel);
       }
-      fs.mkdirSync(path.dirname(to), { recursive: true });
-      // Written whole or not at all, so a stopped copy is never mistaken for a change made in the folder.
-      fs.copyFileSync(path.join(o.shared, rel), `${to}.orqestra-tmp`);
-      fs.renameSync(`${to}.orqestra-tmp`, to);
-      brought.push(rel);
+      after[rel] = wanted;
     }
-    after[rel] = wanted;
-  }
-  const present = new Set(files);
-  for (const rel of Object.keys(before)) {
-    if (o.during) {
-      if (!present.has(rel)) after[rel] = before[rel]!;
-      continue;
+    const present = new Set(files);
+    for (const rel of o.during ? [] : Object.keys(before)) {
+      if (present.has(rel)) continue;
+      const to = target(rel);
+      if (to && hashOf(to) === before[rel] && o.delivery?.(rel) !== "pending") fs.rmSync(to, { force: true });
+      delete after[rel];
     }
-    const to = present.has(rel) ? null : target(rel);
-    if (to && hashOf(to) === before[rel] && o.delivery?.(rel) !== "pending") fs.rmSync(to, { force: true });
+  } finally {
+    // Also when a file could not be copied: the ones that were are known. Replaced whole, never half written.
+    fs.mkdirSync(path.dirname(o.record), { recursive: true });
+    fs.writeFileSync(`${o.record}.tmp`, JSON.stringify(after));
+    fs.renameSync(`${o.record}.tmp`, o.record);
   }
-  fs.mkdirSync(path.dirname(o.record), { recursive: true });
-  fs.writeFileSync(o.record, JSON.stringify(after));
   return brought;
 }
