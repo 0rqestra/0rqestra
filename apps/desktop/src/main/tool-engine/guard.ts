@@ -38,12 +38,16 @@ export function isToolConfigPath(rel: string): boolean {
 }
 
 // What the tool-config entries at the top of `root` hold now, to put back after a command. Links are kept as links.
-// A file over the limit is only noted (its size and times): it can be seen to be new or changed, but not put back.
-export type ProtectedSnapshot = Map<string, Buffer | { link: string } | { large: string } | "dir">;
+// What is over the limit, or the person themselves cannot read, is only noted (its size and times): it can be seen to be
+// new or changed, but not put back.
+export type ProtectedSnapshot = Map<string, Buffer | { link: string } | { noted: string } | "dir">;
 
 const SNAPSHOT_LIMIT = 8 * 1024 * 1024;
+type Kept = ProtectedSnapshot extends Map<string, infer V> ? V : never;
+const isNoted = (v: Kept | undefined) => typeof v === "object" && "noted" in v;
 
-export function protectedSnapshot(root: string): ProtectedSnapshot {
+// `mayOpen`: whether something that cannot be read may be made readable first (a command may have closed it).
+export function protectedSnapshot(root: string, mayOpen: (rel: string) => boolean = () => false): ProtectedSnapshot {
   const out: ProtectedSnapshot = new Map();
   let bytes = 0;
   const walk = (rel: string, depth: number) => {
@@ -51,36 +55,43 @@ export function protectedSnapshot(root: string): ProtectedSnapshot {
     let st: fs.Stats;
     try { st = fs.lstatSync(full); } catch { return; }
     if (st.isSymbolicLink()) { out.set(rel, { link: fs.readlinkSync(full) }); return; }
+    const noted = { noted: `${st.size} ${st.mtimeMs} ${st.ctimeMs}` };
+    const read = <T>(get: () => T): T | null => {
+      try { return get(); } catch { /* below */ }
+      if (!mayOpen(rel)) return null;
+      try { fs.chmodSync(full, 0o700); return get(); } catch { return null; }
+    };
     if (st.isDirectory()) {
-      out.set(rel, "dir");
-      if (depth > 6) return;
-      for (const name of fs.readdirSync(full)) walk(`${rel}/${name}`, depth + 1);
+      const names = depth > 6 ? [] : read(() => fs.readdirSync(full));
+      out.set(rel, names ? "dir" : noted);
+      for (const name of names ?? []) walk(`${rel}/${name}`, depth + 1);
       return;
     }
     if (st.isFile() && bytes + st.size <= SNAPSHOT_LIMIT) {
-      bytes += st.size;
-      out.set(rel, fs.readFileSync(full));
-    } else out.set(rel, { large: `${st.size} ${st.mtimeMs} ${st.ctimeMs}` });
+      const data = read(() => fs.readFileSync(full));
+      bytes += data?.length ?? 0;
+      out.set(rel, data ?? noted);
+    } else out.set(rel, noted);
   };
   for (const name of fs.readdirSync(root)) if (TOOL_CONFIG.includes(name.toLowerCase())) walk(name, 0);
   return out;
 }
 
-// Puts the tool-config entries back as they were in `before`; returns what was changed (empty when nothing). A file that
-// was too large to keep a copy of is left as it is now, and said to be so when it changed.
+// Puts the tool-config entries back as they were in `before`; returns what was changed (empty when nothing). What was
+// only noted (too large, or not readable) is left as it is now, and said to be so when it changed.
 export function restoreProtected(root: string, before: ProtectedSnapshot): string[] {
-  const after = protectedSnapshot(root);
-  type Kept = ProtectedSnapshot extends Map<string, infer V> ? V : never;
+  // What was only noted, or lies in a folder that was: there is no copy of it, so it is never opened or removed.
+  const unknown = (rel: string) => rel.split("/").some((_, i, parts) => isNoted(before.get(parts.slice(0, i + 1).join("/"))));
+  const after = protectedSnapshot(root, (rel) => !unknown(rel));
   const same = (a: Kept, b: Kept) => a === b || (Buffer.isBuffer(a) && Buffer.isBuffer(b) ? a.equals(b) : !Buffer.isBuffer(a) && !Buffer.isBuffer(b) && JSON.stringify(a) === JSON.stringify(b));
-  const large = (v: Kept | undefined) => typeof v === "object" && "large" in v;
   const lost: string[] = [];
   const changed = new Set<string>();
   for (const [rel, now] of after) if (!before.has(rel) || !same(before.get(rel)!, now)) changed.add(rel);
   for (const rel of before.keys()) if (!after.has(rel)) changed.add(rel);
   for (const rel of [...changed]) {
-    if (!large(before.get(rel))) continue;
+    if (!unknown(rel)) continue;
     changed.delete(rel);
-    lost.push(`${rel} (too large to put back)`);
+    lost.push(`${rel} (changed, but could not be put back)`);
   }
   if (!changed.size) return lost.sort();
   // Remove what is new or different (deepest first), then write back what was there.
@@ -88,7 +99,13 @@ export function restoreProtected(root: string, before: ProtectedSnapshot): strin
     const full = path.join(root, ...rel.split("/"));
     const was = before.get(rel);
     if (was === "dir" && after.get(rel) === "dir") continue;
-    fs.rmSync(full, { recursive: true, force: true });
+    try {
+      fs.rmSync(full, { recursive: true, force: true });
+    } catch {
+      // Its folder may have been closed for changes.
+      fs.chmodSync(path.dirname(full), 0o700);
+      fs.rmSync(full, { recursive: true, force: true });
+    }
   }
   for (const [rel, was] of [...before].sort((a, b) => a[0].length - b[0].length)) {
     const full = path.join(root, ...rel.split("/"));
