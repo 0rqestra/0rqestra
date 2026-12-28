@@ -146,8 +146,9 @@ function totals(calls) {
 const modelKey = (c) => `${c.provider}|${c.model || ''}`;
 
 // The label under a reply or run: one model → "GPT-6.2 Sol · Medium" with its company's logo; more than one model or
-// agent → "Orqestra AI · 3 models · 4 agents". `writers` are the calls that made the content (the quick check that
-// rated the task is shown in the details, not counted here).
+// agent → "Orqestra AI · 3 models · 4 agents", or the one AI they all ran on ("Claude Code · 2 models · 2 agents").
+// `writers` are the calls that made the content (the quick check that rated the task is shown in the details, not
+// counted here).
 function labelFor(writers, agents, fallback) {
   const models = [...new Map(writers.map((c) => [modelKey(c), c])).values()];
   if (models.length === 1 && agents <= 1) {
@@ -156,7 +157,12 @@ function labelFor(writers, agents, fallback) {
     return name ? { text: [name, levelText(c)].filter(Boolean).join(' · '), vendor: vendorOf(c.model, c.provider), multi: false } : null;
   }
   if (!models.length) return fallback ? { text: fallback, vendor: null, multi: false } : null;
-  return { text: ['Orqestra AI', `${models.length} model${models.length === 1 ? '' : 's'}`, agents > 1 ? `${agents} agents` : null].filter(Boolean).join(' · '), vendor: null, multi: true };
+  const count = [`${models.length} model${models.length === 1 ? '' : 's'}`, agents > 1 ? `${agents} agents` : null];
+  // Every model on one AI (Claude Code with Haiku and Sonnet, say): that AI by name and logo. Orqestra AI is also the AI
+  // the person pays Orqestra for, so it does not name work that never ran on it.
+  const only = new Set(models.map((c) => c.provider)).size === 1 ? models[0].provider : null;
+  if (only && only !== 'conn_orqestraai' && TOOL_NAMES[only]) return { text: [TOOL_NAMES[only], ...count].filter(Boolean).join(' · '), vendor: vendorOf(null, only), multi: false };
+  return { text: ['Orqestra AI', ...count].filter(Boolean).join(' · '), vendor: null, multi: true };
 }
 
 // A chat reply: the route (how the model was chosen, with the quick check) and the calls the reply made.
