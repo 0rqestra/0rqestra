@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import net from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { startFakeSupabase, type FakeSupabase } from "./fake-supabase.fixture.js";
@@ -551,5 +552,32 @@ describe("Live Event Server, phase 8 bridge messages", () => {
     await alice.next((f) => f.type === "ack" && f.ref === m.id);
     await bob.next((f) => f.type === "event");
     await bob.none((f) => f.type === "event");
+  });
+});
+
+describe("Live Event Server, connections that fail halfway", () => {
+  const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+  it("survives a client that resets its connection while a refused upgrade is answered", async () => {
+    await start({ maxConnections: 0 });
+    const before = process.listeners("uncaughtException");
+    const crashes: Error[] = [];
+    process.removeAllListeners("uncaughtException");
+    process.on("uncaughtException", (e) => crashes.push(e));
+    try {
+      for (const path of ["/nowhere", LIVE_PATH]) {
+        for (let i = 0; i < 20; i++) {
+          const s = net.connect(server.port, "127.0.0.1");
+          s.on("error", () => undefined);
+          await new Promise<void>((r) => s.once("connect", () => r()));
+          s.write(`GET ${path} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${crypto.randomBytes(16).toString("base64")}\r\n\r\n`, () => s.resetAndDestroy());
+        }
+      }
+      await wait(200);
+    } finally {
+      process.removeAllListeners("uncaughtException");
+      for (const l of before) process.on("uncaughtException", l);
+    }
+    expect(crashes.map((e) => e.message)).toEqual([]);
   });
 });
