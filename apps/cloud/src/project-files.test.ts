@@ -89,6 +89,21 @@ describe.skipIf(process.platform === "win32")("saving a run's work to the projec
     expect(read(project, "new.txt.from-cloud")).toBe("run");
   });
 
+  it("still saves the rest when the person replaced a folder with a file and the run removed what was in it", async () => {
+    const files = new LocalProjectFiles(path.join(root, "store"));
+    const project = path.join(root, "store", "users", USER, "projects", "p");
+    write(project, "notes/a.txt", "a");
+    write(project, "edit.txt", "v1");
+    const work = path.join(root, "work");
+    await files.pull(USER, "p", work, "r1");
+    fs.rmSync(path.join(work, "notes"), { recursive: true });
+    write(work, "edit.txt", "v2");
+    fs.rmSync(path.join(project, "notes"), { recursive: true });
+    write(project, "notes", "one file now");
+    expect(await files.publish(USER, "p", work, "r1")).toEqual({ written: ["edit.txt"], deleted: [], conflicts: [] });
+    expect(read(project, "notes")).toBe("one file now");
+  });
+
   it("checkpoints only what changed, per attempt, without links or dependencies, and restores it", async () => {
     const files = new LocalProjectFiles(path.join(root, "store"));
     const work = path.join(root, "work");

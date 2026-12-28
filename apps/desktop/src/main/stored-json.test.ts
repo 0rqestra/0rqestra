@@ -77,6 +77,31 @@ describe("a store whose file cannot be read right now never writes over it", () 
     }
   });
 
+  it("connections and keys that cannot be written stay as saved, and the same change works when tried again", () => {
+    const box = { available: () => true, encrypt: (t: string) => Buffer.from(`s:${t}`), decrypt: (b: Buffer) => b.toString().slice(2) };
+    const store = new ConnectionStore(dir, box);
+    const service = new ConnectionService(store);
+    const one = service.save({ method: "custom-openai", name: "One", baseUrl: "http://127.0.0.1:1/v1", model: "m", key: "old" });
+    const real = fs.renameSync;
+    // Windows: another program has the file open, so it can be read but not replaced.
+    for (const locked of ["connections.json", "connection-keys.json"]) {
+      const spy = vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+        if (path.basename(String(to)) === locked) throw Object.assign(new Error("locked"), { code: "EPERM" });
+        real(from, to);
+      });
+      const change = locked === "connections.json" ? () => store.put({ ...store.get(one.id)!, name: "Two" }) : () => store.setKey(one.id, "new");
+      expect(change).toThrow("locked");
+      expect([store.get(one.id)?.name, store.key(one.id)]).toEqual(["One", "old"]);
+      expect(() => service.remove(one.id)).toThrow("locked");
+      expect(service.list().map((c) => c.name)).toEqual(["One"]);
+      spy.mockRestore();
+      store.setKey(one.id, "old");
+    }
+    expect(service.remove(one.id)).toBe(true);
+    expect(new ConnectionStore(dir, box).all()).toEqual([]);
+    expect(fs.readFileSync(path.join(dir, "connection-keys.json"), "utf8")).toBe("{}");
+  });
+
   it("connections written by a newer version: the app starts, and the file is left alone", () => {
     const file = path.join(dir, "connections.json");
     fs.writeFileSync(file, JSON.stringify({ version: 99, connections: ["new"] }));
