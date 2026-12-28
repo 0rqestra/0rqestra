@@ -70,3 +70,26 @@ describe("two agents that take over from each other", () => {
     expect(h.finished()!.status).toBe("done");
   });
 });
+
+describe("a run stopped while the whole job is reviewed", () => {
+  it("ends as stopped, and its tasks can be retried", async () => {
+    let hang = true;
+    const h = team([task("t1"), task("t2", ["t1"])], [agent("dev1", "Developer", "claude"), rev], (c) => (c.review && hang ? "hang" : null), { mode: "solo" });
+    const started = h.run.start();
+    await h.until(() => h.calls.some((c) => c.review));
+    h.run.stop();
+    await started;
+    expect(h.finished()!.status).toBe("stopped");
+    for (const id of ["t1", "t2"]) expect(h.run.statusOf(id)).toBe("stopped");
+    hang = false;
+    await h.run.retry("t1", [agent("dev1", "Developer", "claude"), rev]);
+    expect(h.finished()!.status).toBe("done");
+  });
+
+  it("leaves no task under review when the request limit ends the run before that review", async () => {
+    const h = team([task("t1"), task("t2", ["t1"])], [agent("dev1", "Developer", "claude"), rev], () => null, { mode: "solo", limits: { maxCalls: 1 } });
+    await h.run.start();
+    expect(h.finished()!.status).toBe("failed");
+    expect(["stopped", "blocked", "failed", "unverified"]).toContain(h.run.statusOf("t1"));
+  });
+});
