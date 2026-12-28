@@ -277,6 +277,8 @@ setApprover((request: ApprovalRequest) => {
   const ask = approvals.then(async () => {
     const window = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
     if (!window) return false;
+    // The agent waits: say so while the person is in another app.
+    replyNotifications.notice("permission");
     const r = await dialog.showMessageBox(window, {
       type: "question", buttons: ["Allow", "Don't allow"], defaultId: 1, cancelId: 1, noLink: true, title: "Orqestra",
       message: request.title, detail: `${request.detail.slice(0, 1500)}\n\nThe agent waits for your answer. Allow it only if you expected it.`,
@@ -321,7 +323,11 @@ registerDocsIpc(isFromMainWindow, () => mainWindow, (id) => {
   const r = workspaces.resolver.resolve(id, "direct");
   return r.source === "app" ? null : r.dir;
 });
-registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter, projectDecisions, teams.orchestration, sharedProductsFor(sharedArtifacts, (id) => teams.service.linkFor(id), (id) => teams.service.workspaceFor(id)), orqestraAI ? (projectId) => teamWebSearch((query, context, opts) => orqestraAI.webSearch(query, context, opts), () => webSearchAllowed(projectId)) : undefined, (id) => teams.service.ownFolder(id), (id, paths) => teams.service.reservedByOthers(id, paths));
+registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, event) => {
+  void teams.onRunEvent(info, event);
+  // A team that is done, could not finish or asks something says so while the person is in another app.
+  replyNotifications.teamEvent(event);
+}, (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter, projectDecisions, teams.orchestration, sharedProductsFor(sharedArtifacts, (id) => teams.service.linkFor(id), (id) => teams.service.workspaceFor(id)), orqestraAI ? (projectId) => teamWebSearch((query, context, opts) => orqestraAI.webSearch(query, context, opts), () => webSearchAllowed(projectId)) : undefined, (id) => teams.service.ownFolder(id), (id, paths) => teams.service.reservedByOthers(id, paths));
 
 if (!smoke) {
   app.on("window-all-closed", () => app.quit());
