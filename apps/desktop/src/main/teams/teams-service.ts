@@ -293,7 +293,7 @@ const MESSAGES: Record<string, string> = {
   email_exists: "There is already an account with that email. Sign in instead.",
   reauthentication_needed: "For your safety, ask for a new reset code and set the password right after.",
   invalid_team_name: "Give the team a name of 1 to 80 characters.",
-  too_many_teams: "You already own 20 teams.",
+  too_many_teams: "You already have 20 teams, the most one account can own. Each new cloud or shared project uses one. Remove a team without projects in Settings → Account, or delete a project you no longer need, then try again.",
   not_team_owner: "Only the team owner can do that.",
   invalid_email: "That email address does not look right.",
   already_member: "That person is already in the team.",
