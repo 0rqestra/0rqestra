@@ -353,6 +353,49 @@ describe("the live view: publishing a renamed file", () => {
   });
 });
 
+describe("publishing many files", () => {
+  const setup = (name: string) => {
+    const dir = path.join(root, name);
+    const remote = path.join(dir, "remote.git");
+    const work = path.join(dir, "work");
+    fs.mkdirSync(work, { recursive: true });
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
+    const git = (...args: string[]) => execFileSync("git", ["-C", work, ...args], { encoding: "utf8" });
+    git("init", "-q", "-b", "main");
+    for (const [k, v] of [["user.email", "a@example.test"], ["user.name", "A"], ["commit.gpgsign", "false"]] as const) git("config", k, v);
+    git("remote", "add", "origin", remote);
+    return { dir, work, remote, git, publisher: new LivePublisher(gitRunner(path.join(dir, "no-hooks"))) };
+  };
+  const names = (n: number) => Array.from({ length: n }, (_, i) => `a-folder-with-a-long-name/file-${String(i).padStart(4, "0")}.txt`);
+
+  it("lists and publishes every file, and what git warns about is not taken for a file", async () => {
+    const { work, remote, git, publisher } = setup("publish-many");
+    fs.writeFileSync(path.join(work, "seed.txt"), "seed\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "first");
+    // git warns on stderr about every changed file whose line endings it would replace.
+    git("config", "core.autocrlf", "input");
+    fs.writeFileSync(path.join(work, "seed.txt"), "seed\r\nmore\r\n");
+    fs.mkdirSync(path.join(work, "a-folder-with-a-long-name"));
+    for (const f of names(400)) fs.writeFileSync(path.join(work, f), "x\n");
+    const p = await publisher.preview(work);
+    expect(p.files.map((f) => f.path)).toEqual([...names(400), "seed.txt"]);
+    expect(p.summary).toMatch(/^401 files: 400 new, 1 changed/);
+    await publisher.publish(work, true, p.token, "Many");
+    expect(execFileSync("git", ["-C", remote, "ls-tree", "-r", "--name-only", "main"], { encoding: "utf8" }).trim().split("\n")).toHaveLength(401);
+  });
+
+  it("says so when there are more files than one publish takes, and commits nothing", async () => {
+    const { work, publisher, git } = setup("publish-too-many");
+    fs.mkdirSync(path.join(work, "a-folder-with-a-long-name"));
+    for (const f of names(501)) fs.writeFileSync(path.join(work, f), "x\n");
+    const p = await publisher.preview(work);
+    expect(p.files).toHaveLength(501);
+    await expect(publisher.publish(work, true, p.token, "Too many")).rejects.toThrow(/501 files.*at most 500/);
+    expect(git("status", "--porcelain")).toBe("?? a-folder-with-a-long-name/\n");
+  });
+});
+
 describe("the live view says how this computer stands against the workspace", () => {
   it("shows the workspace version it has read, the same one the server is at, and the sync state of a computer that has an engine", async () => {
     const { a, b } = await pair("sync-state");

@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { gitCommit, gitPush, gitState, insideGitFolder, type GitRunner, type GitState } from "../access/git";
+import { gitCommit, gitPush, gitState, insideGitFolder, MAX_COMMIT_FILES, type GitRunner, type GitState } from "../access/git";
 import { liveExclusion, WITHHELD_TEXT, type LiveWithheld } from "./live-filter";
 
 // "Publish to GitHub": the builder's own working folder is the git folder (the live copy is fed FROM it and
@@ -22,15 +22,18 @@ export class LivePublisher {
     if (!state.repo) return { state, files: [], held: [], token: "", summary: state.problem ?? "This folder is not a git repository, so there is nothing to publish." };
     // A rename is shown as one file gone and one new: with -z git would otherwise give the old name as an entry of its own.
     const st = await this.git(folder, ["status", "--porcelain=v1", "-z", "-uall", "--no-renames"]);
+    // Never a preview of only some of the files: what is approved is what is pushed.
+    if (st.code !== 0) throw new Error(`git could not list the changed files: ${st.out.trim()}`);
+    if (st.stdout === null) throw new Error("There are too many changed files to list here. Commit them with git instead.");
     const numstat = await this.git(folder, ["diff", "--numstat", "--no-renames", "HEAD"]);
     const counts = new Map<string, { a: number | null; r: number | null }>();
-    for (const line of numstat.out.split("\n")) {
+    for (const line of (numstat.stdout ?? "").split("\n")) {
       const m = /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(line);
       if (m) counts.set(m[3]!, { a: m[1] === "-" ? null : Number(m[1]), r: m[2] === "-" ? null : Number(m[2]) });
     }
     const files: PublishFile[] = [];
     const held: PublishPreview["held"] = [];
-    for (const entry of st.out.split("\0")) {
+    for (const entry of st.stdout.split("\0")) {
       if (entry.length < 4) continue;
       const code = entry.slice(0, 2);
       const rel = entry.slice(3).replace(/\\/g, "/");
@@ -58,6 +61,7 @@ export class LivePublisher {
     if (approved !== true) throw new Error("Nothing is published until you approve the summary.");
     const now = await this.preview(folder);
     if (!now.token || token !== now.token) throw new Error("The files changed since you looked. Check the summary again, then approve.");
+    if (now.files.length > MAX_COMMIT_FILES) throw new Error(`These are ${now.files.length} files, and at most ${MAX_COMMIT_FILES} can be published from here at a time. Nothing was published. Commit and push them with git instead.`);
     const c = await gitCommit(this.git, folder, now.files.map((f) => f.path), message);
     const p = await gitPush(this.git, folder);
     return { commit: c.commit, branch: c.branch, pushed: p.branch };

@@ -23,7 +23,7 @@ function setup(name: string) {
     calls: { ...calls, select: async (table, query) => { if (o.failure) throw new Error("Could not reach Orqestra.", { cause: o.failure }); return calls.select(table, query); } },
   };
   const modes: string[] = [];
-  const service = new LiveService({ context: () => ctx, git: async () => ({ code: 1, out: "no git" }), now: clock.now, onMode: (_id, mode) => modes.push(mode), bridgeDebounceMs: 3600_000 });
+  const service = new LiveService({ context: () => ctx, git: async () => ({ code: 1, out: "no git", stdout: "no git" }), now: clock.now, onMode: (_id, mode) => modes.push(mode), bridgeDebounceMs: 3600_000 });
   return { clock, server, service, ctx, o, modes, work };
 }
 
