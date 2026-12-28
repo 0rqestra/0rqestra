@@ -46,7 +46,7 @@ describe('code colors in replies', () => {
   it('renders the tokens as text in code blocks, and is part of the bundle', () => {
     const md = fs.readFileSync(new URL('./Markdown.jsx', import.meta.url), 'utf8');
     expect(md).toContain('const tokens = useMemo(() => highlight(text, lang), [text, lang]);');
-    expect(md).toContain('<pre><code><Code text={text} lang={lang}/></code></pre>');
+    expect(md).toContain('<pre tabIndex={0}><code><Code text={text} lang={lang}/></code></pre>');
     expect(md).not.toMatch(/dangerouslySetInnerHTML=\{\{ __html: (tokens|text)/);
     const build = fs.readFileSync(new URL('../../scripts/build-ui.mjs', import.meta.url), 'utf8');
     expect(build).toContain("modules.highlight = compile('highlight.mjs', plain);");

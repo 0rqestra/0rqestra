@@ -2,6 +2,8 @@
 // Claude or ChatGPT) and that 0rqestra reads back: each message starts with an invisible marker. Import
 // also takes the data exports of Claude and ChatGPT (their conversations.json), so earlier chats can be
 // continued here. Imported text is only ever text: it is shown as Markdown, never run.
+import { stripNotes } from './markdown.mjs';
+import { replyView } from './reply-view.mjs';
 
 export const MAX_IMPORT_CHATS = 100;
 export const MAX_MESSAGES = 300;
@@ -48,12 +50,27 @@ export function chatToMarkdown(title, messages, at = new Date()) {
   return `${lines.join('\n').trim()}\n`;
 }
 
+// A reply as the chat shows it. Its text also holds markup that the chat draws as cards (questions, a plan, a plan
+// request), facts to remember and notes for the app: written out as it was, an exported chat showed them as raw tags
+// and JSON. The questions and the plan are written out as text, the way they read in the chat.
+function shownReply(m) {
+  const view = replyView(m);
+  const parts = [stripNotes(view.body).trim()];
+  for (const q of view.questions) parts.push(`**${q.question}**\n\n${q.options.map((o) => `- ${o.label}${o.description ? `: ${o.description}` : ''}`).join('\n')}`);
+  const plan = view.plan || (view.brief && m.planning?.status === 'done' ? m.planning.plan : null);
+  if (plan?.tasks?.length) parts.push(`**Plan: ${plan.goal}**\n\n${plan.tasks.map((t, i) => `${i + 1}. ${t.title}${t.role ? ` (${t.role})` : ''}`).join('\n')}`);
+  else if (view.brief) parts.push(`**Plan requested:** ${view.brief}`);
+  if (view.remembered.facts.length) parts.push(`_Remembered: ${view.remembered.facts.join('; ')}_`);
+  return parts.filter(Boolean).join('\n\n');
+}
+
 // The messages of one chat in the app, as export wants them: team runs as their summary, attachments named.
 export function exportMessages(messages, teamText = () => '') {
   const out = [];
   for (const m of messages || []) {
+    const reply = m.kind === 'assistant' && m.text && m.status !== 'streaming' ? shownReply(m) : '';
     if (m.kind === 'user' && m.text) out.push({ role: 'user', text: `${m.to ? `(To ${m.to}) ` : ''}${m.text}${m.attachments?.length ? `\n\n_Attached: ${m.attachments.map((a) => a.name).join(', ')}_` : ''}` });
-    else if (m.kind === 'assistant' && m.text && m.status !== 'streaming') out.push({ role: 'assistant', text: m.text, label: [m.providerName, m.model && m.model !== 'auto' && m.model !== 'default' ? m.model : null].filter(Boolean).join(' · ') || undefined });
+    else if (reply) out.push({ role: 'assistant', text: reply, label: [m.providerName, m.model && m.model !== 'auto' && m.model !== 'default' ? m.model : null].filter(Boolean).join(' · ') || undefined });
     else if (m.kind === 'team' && m.run) out.push({ role: 'assistant', text: teamText(m.run), label: 'Team run' });
     else if ((m.kind === 'manager' || m.kind === 'teamInfo') && m.text) out.push({ role: 'assistant', text: m.text, label: m.kind === 'teamInfo' ? 'Team' : 'Manager' });
   }

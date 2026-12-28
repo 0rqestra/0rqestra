@@ -5,9 +5,15 @@ let mac = null;
 const isMac = () => (mac ??= typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || ''));
 
 export function appShortcut(e) {
+  // Shift+Esc goes to the message box from anywhere, as in ChatGPT.
+  if (e.key === 'Escape' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) return 'focusInput';
   const mod = e.ctrlKey || e.metaKey;
   if (!mod || e.altKey) return null;
   const key = String(e.key || '').toLowerCase();
+  // Ctrl+Shift+C copies the chat's last answer and Ctrl+Shift+; its last code block, as in ChatGPT (chat-copy.mjs). With
+  // Shift held, ; reads as : on a US keyboard; on a Swedish or German one ; is Shift+, already.
+  if (key === 'c' && e.shiftKey) return 'copyAnswer';
+  if ((key === ';' || key === ':') && e.shiftKey) return 'copyCode';
   if (key === 'k' && !e.shiftKey) return 'search';
   if (key === 'o' && e.shiftKey) return 'newChat';
   if (key === 'b' && !e.shiftKey) return 'sidebar';
@@ -64,9 +70,9 @@ export function recallsLast(e, text) {
 }
 
 // queue: while Orqestra replies, Ctrl+Enter (as in Claude) or Enter puts the message in the queue (chats.mjs).
-const KEYS = { search: ['K'], newChat: ['Shift', 'O'], sidebar: ['B'], settings: [','], help: ['/'], dictate: ['Shift', 'M'], attach: ['U'], queue: ['Enter'] };
+const KEYS = { search: ['K'], newChat: ['Shift', 'O'], sidebar: ['B'], settings: [','], help: ['/'], dictate: ['Shift', 'M'], attach: ['U'], queue: ['Enter'], find: ['F'], copyAnswer: ['Shift', 'C'], copyCode: ['Shift', ';'] };
 // Keys pressed alone, without Ctrl or Cmd.
-const PLAIN = { recall: ['↑'] };
+const PLAIN = { recall: ['↑'], focusInput: ['Shift', 'Esc'] };
 export function shortcutKeys(name, mac = isMac()) {
   return PLAIN[name] || [mac ? '⌘' : 'Ctrl', ...(KEYS[name] || [])];
 }
@@ -86,5 +92,9 @@ export function nextMenuRow(rows, active, key) {
   return rows[at <= 0 ? rows.length - 1 : at - 1];
 }
 
-// The shortcuts Help lists, in the order people need them.
-export const HELP_SHORTCUTS = [['search', 'Search chats, projects and actions'], ['newChat', 'New chat'], ['attach', 'Add files or photos'], ['queue', 'Queue a message while Orqestra replies'], ['recall', 'Edit your last message, from an empty message box'], ['sidebar', 'Show or hide the sidebar'], ['settings', 'Open settings'], ['help', 'Show these keyboard shortcuts']];
+// The shortcuts Help lists, in the order people need them. Find in this chat is the desktop app's own (FindBar.jsx): a
+// browser keeps its own Ctrl+F, so the web leaves it out (helpShortcuts).
+export const HELP_SHORTCUTS = [['search', 'Search chats, projects and actions'], ['newChat', 'New chat'], ['find', 'Find in this chat'], ['attach', 'Add files or photos'], ['queue', 'Queue a message while Orqestra replies'], ['recall', 'Edit your last message, from an empty message box'], ['focusInput', 'Go to the message box'], ['copyAnswer', 'Copy the last answer'], ['copyCode', 'Copy the last code block'], ['sidebar', 'Show or hide the sidebar'], ['settings', 'Open settings'], ['help', 'Show these keyboard shortcuts']];
+export function helpShortcuts(web = Boolean(globalThis.window?.__ORQESTRA_WEB__)) {
+  return web ? HELP_SHORTCUTS.filter(([name]) => name !== 'find') : HELP_SHORTCUTS;
+}

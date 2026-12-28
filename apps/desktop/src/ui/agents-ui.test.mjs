@@ -223,3 +223,14 @@ describe('Save changes on a saved agent', () => {
     expect(readFileSync(new URL('./agents.css', import.meta.url), 'utf8')).toContain('.agents-fields select:disabled,.agents-fields input:disabled{background:var(--shell-hover);color:var(--shell-muted);cursor:not-allowed}');
   });
 });
+
+describe('the heading of the Agents page', () => {
+  const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  it("is Friends' and AI accounts' heading, so the title and Back do not move between the pages", () => {
+    const page = read('./AgentsPage.jsx');
+    expect(page).toContain('<div className="accounts-heading agents-heading">\n      <div><div className="eyebrow">AGENTS</div><h1>Your agents</h1></div>');
+    // The intro is under the row, not in it, so Back stays centred on the title as on Friends.
+    expect(page).toContain('<p className="agents-intro">Name and set up an agent once');
+    expect(read('./agents.css')).not.toMatch(/\.agents-heading h1\{/);
+  });
+});
