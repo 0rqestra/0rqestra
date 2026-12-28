@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { gitRunner } from "../access/git";
 import { Clock, computer, settle, SimServer, tmpRoot } from "./live-sim.fixture";
 import { diffLines } from "./live-diff";
+import { LivePublisher } from "./live-publish";
 import { liveExclusion, liveWithheld } from "./live-filter";
 // @ts-expect-error The window's code is plain JavaScript.
 import { startsByItself } from "../../ui/hosting-ui.mjs";
@@ -300,6 +301,32 @@ describe("publish to GitHub", () => {
     // B cannot publish.
     const b = computer(dir, server, "b", { builder: false, git: gitRunner(path.join(dir, "no-hooks")) });
     await expect(b.service.publishPreview("p")).rejects.toThrow(/Only the person who builds/);
+  });
+});
+
+describe("the live view: publishing a renamed file", () => {
+  it("lists a rename that git already knows as one file gone and one new, and publishes it", async () => {
+    const dir = path.join(root, "publish-rename");
+    const remote = path.join(dir, "remote.git");
+    const work = path.join(dir, "work");
+    fs.mkdirSync(work, { recursive: true });
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
+    const git = (...args: string[]) => execFileSync("git", ["-C", work, "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" });
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "a@example.test");
+    git("config", "user.name", "A");
+    git("config", "commit.gpgsign", "false");
+    fs.writeFileSync(path.join(work, "before.txt"), "one\ntwo\nthree\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "first");
+    git("remote", "add", "origin", remote);
+    git("push", "-q", "-u", "origin", "main");
+    git("mv", "before.txt", "after.txt");
+    const publisher = new LivePublisher(gitRunner(path.join(dir, "no-hooks")));
+    const p = await publisher.preview(work);
+    expect(p.files.map((f) => [f.path, f.status])).toEqual([["after.txt", "new"], ["before.txt", "deleted"]]);
+    await publisher.publish(work, true, p.token, "Rename");
+    expect(execFileSync("git", ["-C", remote, "ls-tree", "--name-only", "main"], { encoding: "utf8" })).toBe("after.txt\n");
   });
 });
 

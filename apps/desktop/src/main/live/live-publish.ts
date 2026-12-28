@@ -20,8 +20,9 @@ export class LivePublisher {
   async preview(folder: string): Promise<PublishPreview> {
     const state = await gitState(this.git, folder);
     if (!state.repo) return { state, files: [], held: [], token: "", summary: state.problem ?? "This folder is not a git repository, so there is nothing to publish." };
-    const st = await this.git(folder, ["status", "--porcelain=v1", "-z", "-uall"]);
-    const numstat = await this.git(folder, ["diff", "--numstat", "HEAD"]);
+    // A rename is shown as one file gone and one new: with -z git would otherwise give the old name as an entry of its own.
+    const st = await this.git(folder, ["status", "--porcelain=v1", "-z", "-uall", "--no-renames"]);
+    const numstat = await this.git(folder, ["diff", "--numstat", "--no-renames", "HEAD"]);
     const counts = new Map<string, { a: number | null; r: number | null }>();
     for (const line of numstat.out.split("\n")) {
       const m = /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(line);
