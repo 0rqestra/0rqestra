@@ -375,7 +375,7 @@ export function MessageRewrite({ text, onSend, onCancel }) {
   const changed = Boolean(next) && next !== String(text || '').trim();
   const send = () => { if (changed) onSend(next); };
   return <div className="message-rewrite">
-    <textarea ref={box} value={value} rows={1} aria-label="Edit your message" onChange={(e) => setValue(e.target.value)}
+    <textarea ref={box} dir="auto" value={value} rows={1} aria-label="Edit your message" onChange={(e) => setValue(e.target.value)}
       onKeyDown={(e) => {
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel(); }
         else if (sendsOnEnter(e)) { e.preventDefault(); send(); }

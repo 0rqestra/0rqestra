@@ -180,7 +180,8 @@ function SharedMark({ live = false, label = 'Shared with friends' }) { return <s
 function ComposerBox({textRef, setterRef, onEmpty, boxRef, ...rest}) {
   const [value,setValue]=useState(textRef.current);
   useEffect(()=>{setterRef.current=setValue;setValue(textRef.current);return()=>{if(setterRef.current===setValue)setterRef.current=null;};},[setterRef,textRef]);
-  return <textarea ref={boxRef} {...rest} value={value} onChange={e=>{const v=e.target.value;textRef.current=v;setValue(v);onEmpty(!v.trim());}}/>;
+  // dir="auto": Arabic or Hebrew is written from the right, as soon as its first letter is typed.
+  return <textarea ref={boxRef} dir="auto" {...rest} value={value} onChange={e=>{const v=e.target.value;textRef.current=v;setValue(v);onEmpty(!v.trim());}}/>;
 }
 
 function Icon({name, size=18, ...rest}) { return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...rest}>{ICONS[name] || ICONS.spark}</svg>; }

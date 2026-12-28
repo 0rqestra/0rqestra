@@ -57,6 +57,8 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .message{color:var(--shell-text)}
 .message-user{width:fit-content;background:var(--look-bubble);border:1px solid light-dark(transparent,var(--shell-line));border-radius:18px;padding:10px 16px;font-size:15.5px;line-height:1.55;max-width:80%;position:relative;margin-bottom:34px}
 .message-user .message-body{font-size:15.5px}
+/* Each line of your own message reads its own way: an Arabic or Hebrew line from the right, an English one from the left. */
+.message-user .message-body{unicode-bidi:plaintext}
 .message-user>.message-actions{position:absolute;right:2px;top:calc(100% + 4px);opacity:0;transition:opacity .15s}
 .message-user:hover>.message-actions,.message-user:focus-within>.message-actions{opacity:1}
 /* A phone has no hover: Copy and Edit stay visible under the person's messages (they were there, but invisible). */
@@ -841,8 +843,8 @@ ul.reply-facts-plain{gap:4px}
 .message-live .md .md-h2{font-size:1.38em;letter-spacing:-.015em}
 .message-live .md .md-h3{font-size:1.18em}
 .message-live .md>.md-h:first-child{margin-top:0}
-.message-live .md ul,.message-live .md ol{margin:.2em 0 1.1em;padding-left:1.6em}
-.message-live .md li{margin:.45em 0;padding-left:.2em}
+.message-live .md ul,.message-live .md ol{margin:.2em 0 1.1em;padding-inline-start:1.6em}
+.message-live .md li{margin:.45em 0;padding-inline-start:.2em}
 /* An item's text ends without a paragraph's space, so the items of a list stay together. */
 .message-live .md li>p:last-child{margin-bottom:0}
 .message-live .md hr{margin:1.6em 0}
