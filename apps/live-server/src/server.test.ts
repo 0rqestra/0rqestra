@@ -605,4 +605,27 @@ describe("Live Event Server, connections that fail halfway", () => {
     expect(await bob.next((f) => f.type === "event")).toMatchObject({ event: { id: sent.id } });
     expect(bob.closed).toBeNull();
   });
+
+  it("does not pile up access checks while Supabase does not answer, so a renewed session is taken at once afterwards", async () => {
+    let old: string | null = null;
+    let checks = 0;
+    const real = supabaseVerifier({ url: supa.url, publishableKey: "sb_publishable_test" });
+    const verifier: Verifier = {
+      ...real,
+      verify: async (t) => {
+        if (t !== old) return real.verify(t);
+        checks++;
+        await wait(200);
+        throw new AuthError("auth_unavailable", "Supabase could not be reached.");
+      },
+    };
+    await start({ revalidateIntervalMs: 20, verifier });
+    const bob = await connect(BOB, [P1]);
+    old = bob.token;
+    await wait(500);
+    const began = Date.now();
+    expect((await bob.auth(supa.token(BOB))).type).toBe("ready");
+    expect(Date.now() - began).toBeLessThan(600);
+    expect(checks).toBeLessThanOrEqual(4);
+  });
 });

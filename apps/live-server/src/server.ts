@@ -82,6 +82,8 @@ interface Conn {
   roles: Map<string, { role: Role | null; at: number }>;
   verifiedAt: number;
   verifying: { token: string; done: Promise<void> } | null;
+  // A round of the regular re-check is waiting or running.
+  revalidating: boolean;
   alive: boolean;
   publishes: number[];
   errors: number;
@@ -439,6 +441,7 @@ export async function startLiveServer(opts: LiveServerOptions): Promise<LiveServ
       roles: new Map(),
       verifiedAt: 0,
       verifying: null,
+      revalidating: false,
       alive: true,
       publishes: [],
       errors: 0,
@@ -489,7 +492,10 @@ export async function startLiveServer(opts: LiveServerOptions): Promise<LiveServ
 
   const revalidate = setInterval(() => {
     for (const conn of conns) {
-      if (!conn.userId || !conn.token) continue;
+      // One round at a time: while Supabase is slow, rounds must not pile up in front of what the app sends
+      // (a renewed session among it).
+      if (!conn.userId || !conn.token || conn.revalidating) continue;
+      conn.revalidating = true;
       conn.queue = conn.queue
         .then(async () => {
           if (conn.closed || !conn.token) return;
@@ -508,7 +514,10 @@ export async function startLiveServer(opts: LiveServerOptions): Promise<LiveServ
             }
           }
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          conn.revalidating = false;
+        });
     }
   }, revalidateIntervalMs);
 
