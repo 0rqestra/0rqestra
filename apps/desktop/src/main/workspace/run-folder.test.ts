@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { refreshRunFolder } from "./run-folder.js";
 
 // A team run's agents work in the app's own folder. In a cloud project the files live in the shared copy, so a
@@ -51,6 +51,57 @@ describe("bringing a shared project's files into the folder its team works in", 
     refresh();
     expect(read("a.js")).toBe("two");
     expect(has("b.js")).toBe(false);
+  });
+
+  it("a copy that stops halfway (a locked file, a full disk) never makes the files it did bring look changed here", () => {
+    put(shared, "a.js", "one");
+    put(shared, "b.js", "one");
+    refresh();
+    put(shared, "a.js", "two");
+    put(shared, "b.js", "two");
+    const copy = fs.copyFileSync;
+    const spy = vi.spyOn(fs, "copyFileSync").mockImplementation((from, to, mode) => {
+      if (String(from).endsWith("b.js")) throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+      copy(from, to, mode);
+    });
+    expect(() => refresh()).toThrow(/EBUSY/);
+    spy.mockRestore();
+    expect(read("a.js")).toBe("two");
+    // The teammate goes on: both files still follow.
+    put(shared, "a.js", "three");
+    put(shared, "b.js", "three");
+    refresh();
+    expect([read("a.js"), read("b.js")]).toEqual(["three", "three"]);
+  });
+
+  it("a shared file that cannot be read for a moment still follows afterwards", () => {
+    put(shared, "a.js", "one");
+    refresh();
+    const real = fs.readFileSync;
+    const spy = vi.spyOn(fs, "readFileSync").mockImplementation(((file: fs.PathOrFileDescriptor, ...rest: [never]) => {
+      if (file === path.join(shared, "a.js")) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+      return real(file, ...rest);
+    }) as typeof fs.readFileSync);
+    refresh();
+    spy.mockRestore();
+    put(shared, "a.js", "two");
+    refresh();
+    expect(read("a.js")).toBe("two");
+  });
+
+  it("an interrupted write of the record keeps the one from before", () => {
+    put(shared, "a.js", "one");
+    refresh();
+    const write = fs.writeFileSync;
+    const spy = vi.spyOn(fs, "writeFileSync").mockImplementation((file, data, options) => {
+      write(file, String(data).slice(0, 5), options);
+      throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+    });
+    expect(() => refresh()).toThrow(/ENOSPC/);
+    spy.mockRestore();
+    put(shared, "a.js", "two");
+    refresh();
+    expect(read("a.js")).toBe("two");
   });
 
   it("what the folder changed itself stays, and a delivery waiting for review is never touched", () => {
