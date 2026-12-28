@@ -59,6 +59,15 @@ export function registerHostingIpc(isTrusted: (event: IpcMainInvokeEvent) => boo
     guard(event);
     return hosting.logs(projectId, kind, shared);
   });
+  // Repair of a version that failed: one computer takes it, and the count starts over when a version passes.
+  ipcMain.handle("hosting:repair-claim", (event, projectId: unknown, shared: unknown, attempt: unknown, revision: unknown, signature: unknown) => {
+    guard(event);
+    return hosting.claimRepair(projectId, shared, attempt, revision, signature);
+  });
+  ipcMain.handle("hosting:repair-reset", (event, projectId: unknown, shared: unknown) => {
+    guard(event);
+    return hosting.resetRepair(projectId, shared);
+  });
   // Secrets: names come back, values never. A value is sent once, from the window to Supabase through here, and is not kept or logged.
   ipcMain.handle("hosting:secrets", (event, projectId: unknown, shared: unknown) => {
     guard(event);

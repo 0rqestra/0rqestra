@@ -350,6 +350,11 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack, backLab
           </ul>
           {(view.defaultAccess || Object.values(view.agents).some((a) => a.read)) && <button type="button" className="button danger-button" disabled={busy} onClick={async () => { if (await askConfirm('Revoke computer access for every agent in this project?\n\nA check that is running stops.', { confirm: 'Revoke all', danger: true })) void run((a) => a.revokeAgents(project.id)); }}>Revoke all agents</button>}
         </section>
+        {view.defaultAccess && <section className="access-section">
+          <h3>Finished work</h3>
+          <label><input type="checkbox" checked={view.reviewFirst === true} disabled={busy} onChange={(e) => { const on = e.target.checked; void run((a) => a.setReviewFirst(project.id, on)); }}/> Let me review changes before they are added to the project</label>
+          <p className="agent-muted">Off: when a run finishes, the files that passed are added to this project’s own workspace by themselves, and published from there. A file changed in the meantime is kept and waits for review.</p>
+        </section>}
         <section className="access-section">
           <h3>Agents check their own work</h3>
           <label><input type="checkbox" checked={view.localChecks === true} disabled={busy} onChange={async (e) => { const on = e.target.checked; if (!on || await askConfirm('Let team agents run this project\'s install, type check and tests on this computer when Docker is not available?\n\nThese run as you, not in a sandbox: the test and type-check scripts come from package.json, which the agents write, and tests and packages are code that can read your files and use the network. Keys and tokens are kept out of their environment, install scripts are off and each check has a time limit. With Docker the checks run in a locked container instead, whatever this setting says.', { confirm: 'Turn on local checks', danger: true })) void run((a) => a.setLocalChecks(project.id, on)); }}/> Run the project's checks on this computer when Docker is not available</label>

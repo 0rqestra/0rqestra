@@ -88,6 +88,34 @@ export const APP_RULES = [
   "0.0.0.0. The app installs the packages and runs it in an isolated container with no keys; keep the build simple.",
 ].join("\n");
 
+// The checks the published app is verified with (cloud: hosting/verify-spec.ts, which reads this format strictly). Only whoever
+// writes the file gets these rules.
+export const VERIFY_RULES = [
+  "orqestra.verify.json is read by 0rqestra, which plays it against the published app: the app is only called verified when every",
+  "required check passes, and a failing one is sent back to be repaired. Write the checks from what the user asked for, not from",
+  "what the code happens to do, with the app's real paths, messages and CSS selectors. 0rqestra also checks by itself that the home",
+  "page and its files load without script errors. Plain JSON {\"criteria\": [...]}, at most 12. Each has an \"id\" (small letters,",
+  "digits, dashes), a \"title\" and \"steps\" (or \"manual\": true for what only a person can judge). Nothing else is accepted.",
+  "Each step has \"client\" (one person or device, at most 6 in a check) and one action. A check uses one kind of action, never both:",
+  "- Browser, what a person does (each client has its own browser): \"open\": path; \"click\": selector; \"fill\": selector with",
+  "  \"text\"; \"press\": key (an arrow, Enter, Space, a letter) with \"holdMs\"; \"see\": selector with \"contains\" or \"count\";",
+  "  \"read\": selector with \"save\": name; \"close\": true.",
+  "- Server, the app's API: \"request\": \"POST /path\" with \"headers\", \"body\", \"status\", \"expect\": {\"dot.path\": value},",
+  "  \"save\": {name: \"dot.path\"}; \"stream\": path (server-sent events) or \"socket\": path (WebSocket), then \"send\": message,",
+  "  \"wait\": {\"dot.path\": value, {\"contains\": text} (in a text or a list) or {\"exists\": true}} with \"save\", or \"latest\":",
+  "  the same; \"close\": true.",
+  "A saved value is used as ${name}. For multiplayer: two players meet in one lobby, each sees what the other does, one comes back",
+  "after closing, and two lobbies stay apart. When the file exists, keep its checks and add what is new: never remove or weaken one",
+  "to make it pass. Example:",
+  '{"criteria":[{"id":"join-by-code","title":"A second player joins with the code","steps":[{"client":"ann","open":"/"},{"client":"ann","click":"#create"},{"client":"ann","read":"#code","save":"code"},{"client":"bo","open":"/"},{"client":"bo","fill":"#code-input","text":"${code}"},{"client":"bo","click":"#join"},{"client":"ann","see":"#players li","count":2}]},{"id":"bad-code-refused","title":"A wrong code is refused","steps":[{"client":"bo","request":"POST /api/join","body":{"code":"no-such"},"status":404}]}]}',
+].join("\n");
+const VERIFY_PLAN_RULE = [
+  "An app that does more than show a page (a server, multiplayer, sign-in, saved data, forms or a game) also gets",
+  "orqestra.verify.json in its folder: the deliverable of a task of its own for a Tester, after the tasks that build the app",
+  "(dependsOn them). 0rqestra runs it against the published app and only then calls the app verified, so the task's goal names",
+  "what the user asked for that must work.",
+].join(" ");
+
 // The Manager chooses the team for each piece of work; the app creates the agents the plan names (ui/live-chat.mjs teamForPlan).
 // How a written document (a Markdown report) looks, so it reads cleanly in the app, in Word, in PDF and in Google Docs.
 export const DOCUMENT_RULES = [
@@ -142,6 +170,7 @@ export const PLAN_RULES = [
   WEB_RULES,
   WEB_PLAN_RULE,
   APP_RULES,
+  VERIFY_PLAN_RULE,
   "Name what the user will see in \"products\" (at most 6; a short lowercase id, a name for the user, and the folder its files",
   "go in) and set \"product\" on each task that builds it; the user sees each product in the tree while the team works.",
   "A written document the user will hand in or read (a report, an essay, a summary) is a product too: give it",
@@ -370,6 +399,7 @@ export const COMPACT_PLAN_RULES = [
   "step; a server or npm packages need a Node app (package.json with a dev script); a document is {\"kind\": \"document\"}, written",
   "as Markdown by one writer for a short document, or several Developers only for truly independent sections; one task joins and checks them.",
   WEB_PLAN_RULE,
+  VERIFY_PLAN_RULE,
   "A task's \"model\" may only be one its agent's tool offers (strong for hard work, light for simple).",
   "Size the plan to the work: a small change is one task with a short goal and its acceptance. Use complementary agents",
   "for genuinely independent parts, explicit dependencies for shared results, and a final integration check for complex work.",

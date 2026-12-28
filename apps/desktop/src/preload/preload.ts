@@ -72,6 +72,8 @@ contextBridge.exposeInMainWorld("orqestra", {
     // The last lines of a build, or of the running application (kind: "build" | "runtime").
     logs: (projectId: string, kind: string, shared?: { sharedProjectId: string; key: string } | null) => ipcRenderer.invoke("hosting:logs", String(projectId), String(kind), shared ?? null),
     // A project's secrets: the names only. A value is sent once and never comes back.
+    repairClaim: (projectId: string, shared: { sharedProjectId: string; key: string }, attempt: number, revision: number, signature: string) => ipcRenderer.invoke("hosting:repair-claim", String(projectId), { sharedProjectId: String(shared.sharedProjectId), key: String(shared.key) }, Number(attempt), Number(revision), String(signature)),
+    repairReset: (projectId: string, shared: { sharedProjectId: string; key: string }) => ipcRenderer.invoke("hosting:repair-reset", String(projectId), { sharedProjectId: String(shared.sharedProjectId), key: String(shared.key) }),
     secrets: (projectId: string, shared?: { sharedProjectId: string; key: string } | null) => ipcRenderer.invoke("hosting:secrets", String(projectId), shared ?? null),
     setSecret: (projectId: string, name: string, value: string, shared?: { sharedProjectId: string; key: string } | null) => ipcRenderer.invoke("hosting:secret-set", String(projectId), String(name), String(value), shared ?? null),
     deleteSecret: (projectId: string, name: string, shared?: { sharedProjectId: string; key: string } | null) => ipcRenderer.invoke("hosting:secret-delete", String(projectId), String(name), shared ?? null),
@@ -485,6 +487,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     addCommand: (projectId: string, command: { label: string; command: string; folderId: string; cwd: string }) => ipcRenderer.invoke("access:add-command", String(projectId), { label: String(command?.label ?? ""), command: String(command?.command ?? ""), folderId: String(command?.folderId ?? ""), cwd: String(command?.cwd ?? "") }),
     removeCommand: (projectId: string, commandId: string) => ipcRenderer.invoke("access:remove-command", String(projectId), String(commandId)),
     setLocalChecks: (projectId: string, on: boolean) => ipcRenderer.invoke("access:set-local-checks", String(projectId), on === true),
+    setReviewFirst: (projectId: string, on: boolean) => ipcRenderer.invoke("access:set-review-first", String(projectId), on === true),
     previewApply: (projectId: string, folderId: string) => ipcRenderer.invoke("access:preview-apply", String(projectId), String(folderId)),
     apply: (projectId: string, previewId: string, paths: string[]) => ipcRenderer.invoke("access:apply", String(projectId), String(previewId), Array.isArray(paths) ? paths.map(String) : []),
     pendingByRun: (projectId: string) => ipcRenderer.invoke("access:pending-by-run", String(projectId)),

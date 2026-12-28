@@ -192,6 +192,9 @@ modules.workPulseUI = compile('WorkPulse.jsx', jsx);
 modules.hostingText = compile('hosting-ui.mjs', plain);
 modules.hostingBarUI = compile('HostingBar.jsx', jsx);
 modules.hostedStageUI = compile('HostedStage.jsx', jsx);
+modules.verifiedDelivery = compile('verified-delivery.mjs', plain);
+modules.verifiedWatch = compile('verified-delivery-watch.mjs', plain);
+modules.verifiedHook = compile('verified-delivery-hook.mjs', plain);
 modules.hostedStageText = compile('hosted-stage.mjs', plain);
 modules.previewMenu = compile('preview-menu.mjs', plain);
 modules.publishUI = compile('PublishMenu.jsx', jsx);
@@ -210,6 +213,7 @@ modules.attachLimits = compile('attach-limits.mjs', plain);
 modules.findInChat = compile('find-in-chat.mjs', plain);
 modules.findBarUI = compile('FindBar.jsx', jsx);
 modules.chatCopy = compile('chat-copy.mjs', plain);
+modules.emptyTeamsUI = compile('EmptyTeams.jsx', jsx);
 
 const aliases = {
   './conductor.mjs': 'conductor',
@@ -228,6 +232,8 @@ const aliases = {
   './find-in-chat.mjs': 'findInChat', './FindBar.jsx': 'findBarUI',
   './chat-copy.mjs': 'chatCopy',
   './spaces.mjs': 'spaces', './activity.mjs': 'chatActivity', './scheduler.mjs': 'chatScheduler', './ChatTabs.jsx': 'chatTabsUI', './ActivityCenter.jsx': 'activityCenterUI',
+  './EmptyTeams.jsx': 'emptyTeamsUI',
+  './verified-delivery.mjs': 'verifiedDelivery', './verified-delivery-watch.mjs': 'verifiedWatch', './verified-delivery-hook.mjs': 'verifiedHook',
   '../../../../packages/contracts/src/project-config.ts': 'projectConfig',
   'next/dist/compiled/react': 'react', 'next/dist/compiled/react-dom': 'react-dom', 'next/dist/compiled/scheduler': 'scheduler',
 };

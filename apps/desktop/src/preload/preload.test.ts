@@ -60,7 +60,7 @@ describe("preload hosting API", () => {
     const invoke = (ipc as unknown as { invoke: ReturnType<typeof vi.fn> }).invoke;
     await import("./preload.js");
     const hosting = (exposed.orqestra as { hosting: Record<string, (...a: unknown[]) => unknown> }).hosting;
-    expect(Object.keys(hosting).sort()).toEqual(["access", "available", "deleteSecret", "link", "logs", "onChanged", "open", "openTesting", "panelClose", "panelMove", "panelReload", "panelShow", "request", "revoke", "secrets", "setSecret", "setTester", "testers", "testing", "view"]);
+    expect(Object.keys(hosting).sort()).toEqual(["access", "available", "deleteSecret", "link", "logs", "onChanged", "open", "openTesting", "panelClose", "panelMove", "panelReload", "panelShow", "repairClaim", "repairReset", "request", "revoke", "secrets", "setSecret", "setTester", "testers", "testing", "view"]);
     await hosting.setSecret!("padel", "STRIPE_KEY", 12345, { sharedProjectId: "s", key: "k" });
     expect(invoke).toHaveBeenLastCalledWith("hosting:secret-set", "padel", "STRIPE_KEY", "12345", { sharedProjectId: "s", key: "k" });
     await hosting.logs!("padel", "runtime");
@@ -69,6 +69,10 @@ describe("preload hosting API", () => {
     expect(invoke).toHaveBeenLastCalledWith("hosting:secrets", "padel", null);
     await hosting.deleteSecret!("padel", "STRIPE_KEY");
     expect(invoke).toHaveBeenLastCalledWith("hosting:secret-delete", "padel", "STRIPE_KEY", null);
+    await hosting.repairClaim!({ toString: () => "padel" }, { sharedProjectId: "s", key: "k", more: "no" }, "2", "7", 12);
+    expect(invoke).toHaveBeenLastCalledWith("hosting:repair-claim", "padel", { sharedProjectId: "s", key: "k" }, 2, 7, "12");
+    await hosting.repairReset!("padel", { sharedProjectId: "s", key: "k", more: "no" });
+    expect(invoke).toHaveBeenLastCalledWith("hosting:repair-reset", "padel", { sharedProjectId: "s", key: "k" });
     invoke.mockClear();
     await hosting.view!({ toString: () => "padel" });
     await hosting.link!("padel", "60");

@@ -289,5 +289,7 @@ describe('Recent: the chat you used last first, as in Claude and ChatGPT', () =>
     expect(app).toContain("const filesIn=pid=>Object.keys(pendingFiles).some(k=>k.startsWith(`${pid}:`)&&pendingFiles[k]?.length);");
     expect(app).toContain("const anyReplying=pid=>Object.keys(replying).some(k=>k.startsWith(`${pid}:`)&&replying[k]);");
     expect(app).toContain("if(unsent){switchProject(unsent.id);setView('chat');setDialog(null);setInput('');");
+    // Reply and file state are keyed by chat (slotKey): a lookup by project id alone is always empty.
+    expect(app).not.toMatch(/(replying|pendingFiles)\[(project\.id|p\.id|pid|projectId)\]/);
   });
 });

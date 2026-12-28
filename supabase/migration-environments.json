@@ -432,6 +432,12 @@
         "dev"
       ],
       "reason": "Fix to the automatic update added for Dev; Commercial does not have that yet."
+    },
+    "20261228100000_hosting_verification.sql": {
+      "environments": [
+        "dev"
+      ],
+      "reason": "Verified delivery, being tried in Dev; Commercial does not have the automatic update yet."
     }
   }
 }

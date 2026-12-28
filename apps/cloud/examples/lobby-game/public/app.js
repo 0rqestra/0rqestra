@@ -19,6 +19,7 @@ function draw(s) {
   $("board").replaceChildren(...s.leaderboard.map((r) => item(`${r.name}: ${r.wins}`)));
   $("lobbies").replaceChildren(...s.lobbies.map((l) => {
     const li = item(`${l.name} (${l.players}/${l.seats}${l.playing ? ", playing" : ""}) `);
+    li.dataset.lobby = l.name;
     li.append(Object.assign(document.createElement("button"), { textContent: "Join", onclick: () => act("enter", { lobby: l.id }) }));
     return li;
   }));

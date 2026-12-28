@@ -10,6 +10,8 @@ import { gitRunner, readCheckout } from "./git-checkout";
 import { LinkStore, SessionStore, type SecretBox } from "./local-store";
 import type { PresenceTarget } from "./presence";
 import { announceVersion, TeamsService, type TeamsView } from "./teams-service";
+// @ts-expect-error The window's code is plain JavaScript.
+import { emptyTeams, isTeamLimit, removeEmptyTeam } from "../../ui/teams-ui.mjs";
 import { FakeSupabase } from "./fake-supabase.fixture";
 import { gitSpawner } from "./shared-checkout";
 
@@ -1422,6 +1424,57 @@ describe("managing a team", () => {
     // A team with a project in it cannot be deleted around the project's own confirmations.
     await b.service.refresh();
     await expect(b.service.deleteTeam(team.id)).rejects.toThrow(/Delete the project first/);
+  });
+});
+
+describe("the 20-team limit", () => {
+  it("says what to do, and removing an empty team, also one with another person in it, makes room for a cloud project", async () => {
+    const server = new FakeSupabase();
+    const remote = path.join(tmp, `remote-${crypto.randomUUID()}`);
+    const a = computer("la", server, () => server.now, { workspaceDir: (id) => path.join(remote, id), autoSync: false });
+    const b = computer("lb", server);
+    await signIn(a.service, "ada@example.test");
+    await signIn(b.service, "ben@example.test");
+    for (let i = 1; i <= 20; i++) await a.service.createTeam(`Team ${i}`);
+    const first = server.teams.find((t) => t.name === "Team 1")!;
+    server.members.push({ team_id: first.id, user_id: server.users.get("ben@example.test")!, email: "ben@example.test", role: "member" });
+    const view = await a.service.refresh();
+
+    const ask = { localProjectId: "local-limit", name: "One more", kind: "managed" };
+    const refused = await a.service.createWorkspaceProject(ask).then(() => "made", (e: Error) => e.message);
+    expect(refused).toMatch(/Settings → Account/);
+    expect(isTeamLimit(refused)).toBe(true);
+
+    const team = emptyTeams(view).find((t: { name: string }) => t.name === "Team 1");
+    expect(team.others).toHaveLength(1);
+    const api = { status: () => a.service.refresh(), removeMember: (id: string, user: string) => a.service.removeMember(id, user), deleteTeam: (id: string) => a.service.deleteTeam(id) };
+    let latest = view;
+    await removeEmptyTeam(api, team, (next: TeamsView) => { latest = next; });
+    expect(latest.teams.map((t) => t.name)).not.toContain("Team 1");
+    expect(server.members.filter((m) => m.team_id === first.id)).toEqual([]);
+
+    const made = await a.service.createWorkspaceProject(ask);
+    expect(made.view.teams.flatMap((t) => t.projects).map((p) => p.name)).toContain("One more");
+  });
+
+  it("keeps a team that got a project after the list was read, and takes nobody out of it", async () => {
+    const server = new FakeSupabase();
+    const a = computer("ka", server);
+    const b = computer("kb", server);
+    await signIn(a.service, "ada@example.test");
+    await signIn(b.service, "ben@example.test");
+    const team = (await a.service.createTeam("Old")).teams[0]!;
+    server.members.push({ team_id: team.id, user_id: server.users.get("ben@example.test")!, email: "ben@example.test", role: "member" });
+    const stale = await a.service.refresh();
+    // The owner adds a project (say, from another computer) after the list on the screen was read.
+    const repo = `team-${crypto.randomUUID().slice(0, 6)}`;
+    const pick = await a.service.inspectFolder(checkout(`k-${repo}`, { origin: `https://github.com/seastick/${repo}.git` }));
+    await a.service.registerProject({ teamId: team.id, selectionId: pick.id, localProjectId: "la", name: "Added meanwhile" });
+
+    const api = { status: () => a.service.refresh(), removeMember: (id: string, user: string) => a.service.removeMember(id, user), deleteTeam: (id: string) => a.service.deleteTeam(id) };
+    await expect(removeEmptyTeam(api, emptyTeams(stale)[0], () => {})).rejects.toThrow(/has a project now/);
+    expect(server.members.filter((m) => m.team_id === team.id)).toHaveLength(2);
+    expect(server.teams.map((t) => t.id)).toContain(team.id);
   });
 });
 

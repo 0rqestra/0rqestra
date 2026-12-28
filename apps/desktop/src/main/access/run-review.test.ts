@@ -201,3 +201,72 @@ describe("reviewing one run's changes", () => {
     expect((await service.reviewRun("p1", "r1")).files).toEqual([]);
   });
 });
+
+// A project whose folder is 0rqestra's own copy of its workspace: what the team built is what gets published, so nobody has to press Apply.
+describe("a finished run in 0rqestra's own copy of a project", () => {
+  function own() {
+    const store = new AccessStore(path.join(dir, "data"), () => checkout);
+    const service = new AccessService(store, () => workspace, () => {}, () => null, { checkoutFor: () => null, branchOf: async () => null });
+    const folder = store.addFolder("p1", checkout).folders[0]!;
+    store.setFolderWrite("p1", folder.id, true);
+    return { store, service, folder };
+  }
+  function run(service: AccessService, runId: string, files: Record<string, string>, o: { task?: string; status?: string; finish?: string; meanwhile?: () => void } = {}) {
+    const taskId = o.task ?? "t1";
+    for (const [p, content] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(workspace, p)), { recursive: true });
+      fs.writeFileSync(path.join(workspace, p), content);
+    }
+    service.recordFiles("p1", runId, taskId, "builder", "Bob", Object.keys(files));
+    service.runEvent("p1", runId, { type: "task", taskId, status: o.status ?? "done" });
+    o.meanwhile?.();
+    service.runEvent("p1", runId, { type: "run-finished", status: o.finish ?? "done" });
+    return service.deliveries();
+  }
+
+  it("adds the files by themselves, with nothing left waiting", async () => {
+    const { service } = own();
+    await run(service, "r1", { "app.ts": "export const app = 2;\n", "src/new.ts": "export const n = 1;\n" });
+    expect(read("app.ts")).toBe("export const app = 2;\n");
+    expect(read("src/new.ts")).toBe("export const n = 1;\n");
+    expect(service.pendingByRun("p1")).toEqual({});
+  });
+
+  it("keeps a file that was changed after the run wrote it, and leaves that one for review", async () => {
+    const { service } = own();
+    await run(service, "r1", { "app.ts": "export const app = 2;\n", "new.ts": "export const n = 1;\n" }, {
+      meanwhile: () => fs.writeFileSync(path.join(checkout, "app.ts"), "export const app = 'a teammate';\n"),
+    });
+    expect(read("app.ts")).toBe("export const app = 'a teammate';\n");
+    expect(read("new.ts")).toBe("export const n = 1;\n");
+    expect(service.pendingByRun("p1")).toEqual({ r1: { pending: 1, current: 1 } });
+  });
+
+  it("adds what passed of a run that failed, never the files of a task that did not", async () => {
+    const { service } = own();
+    service.recordFiles("p1", "r1", "t2", "builder", "Bob", []);
+    fs.writeFileSync(path.join(workspace, "broken.ts"), "export const broken = (;\n");
+    service.recordFiles("p1", "r1", "t2", "builder", "Bob", ["broken.ts"]);
+    service.runEvent("p1", "r1", { type: "task", taskId: "t2", status: "failed" });
+    await run(service, "r1", { "new.ts": "export const n = 1;\n" }, { finish: "failed" });
+    expect(read("new.ts")).toBe("export const n = 1;\n");
+    expect(fs.existsSync(path.join(checkout, "broken.ts"))).toBe(false);
+  });
+
+  it("adds nothing after the person stopped the run, or asked to review first", async () => {
+    const { service, store } = own();
+    await run(service, "r1", { "new.ts": "export const n = 1;\n" }, { finish: "stopped" });
+    expect(fs.existsSync(path.join(checkout, "new.ts"))).toBe(false);
+    expect(store.setReviewFirst("p1", true).reviewFirst).toBe(true);
+    await run(service, "r2", { "other.ts": "export const o = 1;\n" });
+    expect(fs.existsSync(path.join(checkout, "other.ts"))).toBe(false);
+    expect(store.setReviewFirst("p1", false).reviewFirst).toBe(false);
+  });
+
+  it("leaves a folder of the person's own as it is", async () => {
+    const { service } = setup();
+    deliver(service, "r1", "t1", { "app.ts": "export const app = 2;\n" });
+    await service.deliveries();
+    expect(read("app.ts")).toBe("export const app = 1;\n");
+  });
+});
