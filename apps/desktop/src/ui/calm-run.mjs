@@ -49,6 +49,7 @@ export function hasChangeFolder(view) {
 export function autoStep(m) {
   if (!m || m.kind !== 'user' || !m.auto) return null;
   if (m.auto === 'decision') return { icon: 'chat', text: 'Asked the Manager to decide how to go on' };
+  if (m.auto === 'repair') return { icon: 'retry', text: 'The published version failed its checks, so the Manager got it to repair' };
   return { icon: 'retry', text: 'Sent what is left to the Manager for another round' };
 }
 

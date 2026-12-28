@@ -107,6 +107,9 @@ import {RunReview,useChangeFolder,useRunChanges} from './RunReview.jsx';
 import {DEFAULT_RATIO,DIVIDER,NARROW,chatWidth,fitsSplit,ratioAt,ratioForKey,readLayout,saveLayout,shownView,panelFor} from './pane-layout.mjs';
 import {catchUpDue,catchUpMessage,withCatchUp} from './team-catchup.mjs';
 import {bindWorkspace,setAside} from './account-workspace.mjs';
+import {useVerifiedDelivery} from './verified-delivery-hook.mjs';
+import {hostedProduct} from './hosting-ui.mjs';
+import {lastRunCost} from './verified-delivery-watch.mjs';
 import {applyItems} from '../main/sync/sync-items.ts';
 
 const ICONS = {
@@ -1325,6 +1328,10 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   function moveProduct(productId,x,y){patchProject({productPos:{...(project.productPos||{}),[productId]:{x,y}}});}
   function clearProblems(product){setPreviewProblems(all=>({...all,[project.id]:(all[project.id]||[]).filter(p=>!problemsFor(product,[p]).length)}));}
   function askToFix(product){if(replying[project.id]){setToast('Wait for the Manager to finish its reply.');return;}if(!toolReady){setToast(aiNote||'Connect the Manager to Claude Code, Codex, Gemini, Copilot or Kimi first.');return;}sendLive(fixMessage(product,product.problems));setToast('The Manager got the problems and will plan a fix.');}
+  // Verified delivery: the open project's hosted apps are looked at, and a version that failed goes back to the Manager.
+  const hostedApps=linkedTeam?placedProducts.map(p=>({name:p.name,hosted:hostedProduct(p)})).filter(x=>x.hosted?.shared).slice(0,3).map(x=>({id:x.hosted.projectId,name:x.name,shared:x.hosted.shared,root:x.hosted.root})):[];
+  const lastRunStatus=project.messages.findLast(m=>m.kind==='team'&&m.run)?.run?.status;
+  const delivery=useVerifiedDelivery({projectId:project.id,apps:hostedApps,autoRepair:project.autoRepair!==false,startsItself:configOf(project.id)?.hosting==='cloud'&&Boolean(linkedTeam?.team.isOwner),canEdit:!linkedTeam?.team.members.some(m=>m.isYou&&m.role==='viewer'),paid:lastRunCost(project.messages),canSend:!general&&toolReady&&!replying[project.id]&&lastRunStatus!=='running'&&!tabElsewhere,send:text=>sendLive(text,project.messages,[],{team:true,auto:'repair'})});
   const previewed=previewId?placedProducts.find(p=>p.id===previewId)||null:null;
   useEffect(()=>{setPreviewId(null);setAgentPanelId(null);refreshProducts(project.id,false);const team=window.orqestra?.team;if(team?.appStatus)team.appStatus(project.id).then(map=>{if(map&&typeof map==='object')setAppsByProject(all=>({...all,[project.id]:{...(all[project.id]||{}),...map}}));}).catch(()=>{});},[project.id]);
   useEffect(()=>{const team=window.orqestra?.team;if(!team?.onAppEvent)return;team.onAppEvent(message=>{if(!message||typeof message.projectId!=='string'||typeof message.productId!=='string'||!message.status)return;setAppsByProject(all=>({...all,[message.projectId]:{...(all[message.projectId]||{}),[message.productId]:{host:message.host,status:message.status}}}));});},[]);

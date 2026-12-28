@@ -190,6 +190,9 @@ modules.workPulseUI = compile('WorkPulse.jsx', jsx);
 modules.hostingText = compile('hosting-ui.mjs', plain);
 modules.hostingBarUI = compile('HostingBar.jsx', jsx);
 modules.hostedStageUI = compile('HostedStage.jsx', jsx);
+modules.verifiedDelivery = compile('verified-delivery.mjs', plain);
+modules.verifiedWatch = compile('verified-delivery-watch.mjs', plain);
+modules.verifiedHook = compile('verified-delivery-hook.mjs', plain);
 modules.hostedStageText = compile('hosted-stage.mjs', plain);
 modules.previewMenu = compile('preview-menu.mjs', plain);
 modules.publishUI = compile('PublishMenu.jsx', jsx);
@@ -213,6 +216,7 @@ const aliases = {
   './clipboard.mjs': 'clipboard',
   './window-drop.mjs': 'windowDrop',
   './attach-limits.mjs': 'attachLimits',
+  './verified-delivery.mjs': 'verifiedDelivery', './verified-delivery-watch.mjs': 'verifiedWatch', './verified-delivery-hook.mjs': 'verifiedHook',
   '../../../../packages/contracts/src/project-config.ts': 'projectConfig',
   'next/dist/compiled/react': 'react', 'next/dist/compiled/react-dom': 'react-dom', 'next/dist/compiled/scheduler': 'scheduler',
 };
