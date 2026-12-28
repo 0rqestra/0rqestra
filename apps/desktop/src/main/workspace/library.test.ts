@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LIBRARY_LIMITS, ProjectLibrary, safeFolder, safeName } from "./library";
 
 let root: string, outside: string, lib: ProjectLibrary;
@@ -18,6 +18,19 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(path.dirname(root), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 
 describe("Workspace Library", () => {
+  it("leaves no half-written file when an import stops, and says which files were added", () => {
+    const write = fs.writeFileSync;
+    const spy = vi.spyOn(fs, "writeFileSync").mockImplementation((file, data, options) => {
+      if ((data as Uint8Array).byteLength !== PNG.byteLength) return write(file, data, options);
+      write(file, (data as Uint8Array).subarray(0, 4), options);
+      throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+    });
+    try {
+      expect(() => lib.add("p1", "", [{ name: "notes.md", bytes: bytes("a") }, { name: "photo.png", bytes: PNG }, { name: "last.md", bytes: bytes("c") }])).toThrow(/photo\.png could not be added: ENOSPC.*Added before it: notes\.md\./);
+    } finally { spy.mockRestore(); }
+    expect(fs.readdirSync(root)).toEqual(["notes.md"]);
+  });
+
   it("adds picked or dropped files without overwriting and lists folders first", () => {
     expect(lib.list("p1", "").entries).toEqual([]);
     lib.makeFolder("p1", "", "images");
