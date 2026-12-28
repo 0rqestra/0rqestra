@@ -65,6 +65,22 @@ describe("bringing a shared project's files into the folder its team works in", 
     expect(has("b.js")).toBe(false);
   });
 
+  it("a record that cannot be read right now stops the refresh, and others' changes still come in afterwards", () => {
+    put(shared, "a.js", "one");
+    refresh();
+    const before = fs.readFileSync(record, "utf8");
+    put(shared, "a.js", "two");
+    const real = fs.readFileSync;
+    const held = vi.spyOn(fs, "readFileSync").mockImplementation(((file: string, ...rest: []) => {
+      if (String(file) === record) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      return real(file, ...rest);
+    }) as never);
+    try { expect(() => refresh()).toThrow(/could not be read right now/); } finally { held.mockRestore(); }
+    expect(fs.readFileSync(record, "utf8")).toBe(before);
+    expect(refresh()).toEqual(["a.js"]);
+    expect(read("a.js")).toBe("two");
+  });
+
   it("a copy that stops halfway (a locked file, a full disk) never makes the files it did bring look changed here", () => {
     put(shared, "a.js", "one");
     put(shared, "b.js", "one");
