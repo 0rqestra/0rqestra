@@ -318,6 +318,23 @@ describe("Codex adapter", () => {
     expect((await collect(codex({ FAKE_MODE: "crash" }).chat(request({ provider: "codex" })))).at(-1)).toMatchObject({ type: "failed", reason: "crashed" });
   });
 
+  it("keeps the reset time when the limit arrives as an error notification, before the turn ends", async () => {
+    const limited = async (extra: Record<string, string>) => (await collect(codex({ FAKE_MODE: "usage-limit-error", ...extra }).chat(request({ provider: "codex" })))).at(-1);
+    const full = { usedPercent: 100, windowDurationMins: 300, resetsAt: 1795050000 };
+    const week = { usedPercent: 100, windowDurationMins: 10080, resetsAt: 1795500000 };
+    expect(await limited({ FAKE_LIMITS: JSON.stringify([{ primary: full }]) })).toMatchObject({ type: "failed", reason: "usage_limit", resetsAt: 1795050000 });
+    // Both windows are full: Codex answers again when the last one resets.
+    expect(await limited({ FAKE_LIMITS: JSON.stringify([{ primary: full, secondary: week }]) })).toMatchObject({ resetsAt: 1795500000 });
+    // Updates are sparse: one without the weekly window does not clear it.
+    expect(await limited({ FAKE_LIMITS: JSON.stringify([{ primary: { ...full, usedPercent: 20 }, secondary: week }, { primary: { ...full, usedPercent: 21 } }]) })).toMatchObject({ resetsAt: 1795500000 });
+    // No window says it: the message does.
+    const before = Date.now() / 1000;
+    const told = await limited({ FAKE_ERROR: "You've hit your usage limit. Try again in 2 hours." }) as { resetsAt: number };
+    expect(told.resetsAt - before).toBeGreaterThan(7190);
+    expect(told.resetsAt - before).toBeLessThan(7290);
+    expect(await limited({})).toMatchObject({ reason: "usage_limit", resetsAt: null });
+  });
+
   it("stops with turn/interrupt", async () => {
     const handle = codex({ FAKE_MODE: "slow" }).chat(request({ provider: "codex" }));
     const events = await collect(handle, (e) => { if (e.type === "delta" && e.text.startsWith("3")) handle.stop(); });

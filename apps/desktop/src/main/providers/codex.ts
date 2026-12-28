@@ -4,6 +4,7 @@ import { buildPrompt } from "./history";
 import { code, stepPiece, workPrompt } from "./claude-code";
 import path from "node:path";
 import { EFFORT_NAME, findBinary, killTree, MODEL_NAME, onJsonLines, providerEnv, runShort, spawnTool, type ToolBinary } from "./process";
+import { resetFromText } from "./reset-time";
 import { toolEnvironment } from "./tool-env";
 import { withTextFiles, type Attachment } from "../attachments";
 import { EventQueue, type ChatEvent, type ChatHandle, type ChatRequest, type ModelOption, type ProviderAdapter, type ProviderStatus, type RateLimit, type Usage } from "./types";
@@ -117,6 +118,12 @@ function limitsFrom(snapshot: unknown): RateLimit[] {
   add(s?.primary);
   add(s?.secondary);
   return out;
+}
+
+// When Codex answers again after a usage limit: when the last of its full windows resets, or else what its message says.
+function limitReset(limits: RateLimit[], message: string): number | null {
+  const resets = limits.filter((l) => l.usedPercent >= 100 && l.resetsAt).map((l) => l.resetsAt!);
+  return resets.length ? Math.max(...resets) : resetFromText(message);
 }
 
 // A message with attachments for Codex: text files and the text of PDFs in the message, images as local
@@ -317,7 +324,9 @@ export class CodexAdapter implements ProviderAdapter {
         // Sent again while the turn streams, with running totals: the latest one replaces the last.
         usage = codexUsage(params.tokenUsage) ?? usage;
       } else if (method === "account/rateLimits/updated") {
-        limits = limitsFrom(params.rateLimits);
+        // A sparse update: a window it leaves out keeps its last value.
+        const update = limitsFrom(params.rateLimits);
+        limits = [...limits.filter((l) => !update.some((u) => u.label === l.label)), ...update];
       } else if (method === "turn/completed") {
         const turn = params.turn as { id?: string; status?: string; error?: { message?: string; codexErrorInfo?: unknown } } | undefined;
         if (turnId && turn?.id && turn.id !== turnId) return;
@@ -330,11 +339,13 @@ export class CodexAdapter implements ProviderAdapter {
         else {
           const info = JSON.stringify(turn?.error?.codexErrorInfo ?? "");
           const limit = /usageLimitExceeded/i.test(info);
-          finish({ type: "failed", reason: limit ? "usage_limit" : "provider_error", ...(limit ? { resetsAt: limits.find(l => l.usedPercent >= 100)?.resetsAt ?? null } : {}), message: turn?.error?.message ?? (limit ? "The ChatGPT plan's usage limit is reached." : "Codex could not finish the answer."), text });
+          finish({ type: "failed", reason: limit ? "usage_limit" : "provider_error", ...(limit ? { resetsAt: limitReset(limits, turn?.error?.message ?? "") } : {}), message: turn?.error?.message ?? (limit ? "The ChatGPT plan's usage limit is reached." : "Codex could not finish the answer."), text });
         }
       } else if (method === "error" && params.willRetry === false) {
         const message = (params.error as { message?: string } | undefined)?.message ?? "Codex reported an error.";
-        finish({ type: "failed", reason: /usageLimitExceeded|usage limit/i.test(JSON.stringify(params)) ? "usage_limit" : "provider_error", message, text });
+        // Codex sends this before turn/completed, so for a usage limit it is the event that ends the reply.
+        const limit = /usageLimitExceeded|usage limit/i.test(JSON.stringify(params));
+        finish({ type: "failed", reason: limit ? "usage_limit" : "provider_error", ...(limit ? { resetsAt: limitReset(limits, message) } : {}), message, text });
       }
     };
     control.stop = () => {
