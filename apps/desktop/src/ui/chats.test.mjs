@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { byActivity, CHAT_WINDOW, chatList, chatTitle, earlierStart, ensureGeneral, firstShownMessage, GENERAL_ID, isGeneral, messagesEnter, removeChat, startChat, switchChat, withActivity, withChats } from './chats.mjs';
+import { byActivity, CHAT_WINDOW, chatList, chatTitle, earlierStart, ensureGeneral, firstShownMessage, GENERAL_ID, isGeneral, messagesEnter, removeChat, startChat, switchChat, unsentChat, withActivity, withChats } from './chats.mjs';
 
 const user = (text) => ({ id: text, kind: 'user', text });
 const base = { id: 'p1', name: 'P', graph: { nodes: [], edges: [] }, messages: [user('Bygg en träningslogg'), { id: 'a', kind: 'assistant', text: 'Ok' }] };
@@ -240,8 +240,27 @@ describe('Recent: the chat you used last first, as in Claude and ChatGPT', () =>
     expect(byActivity([chat('x', { lastActive: 'soon' }), chat('y')]).map((c) => c.id)).toEqual(['y', 'x']);
   });
 
-  it('is what the sidebar lists under Recent', () => {
+  it('is what the sidebar lists under Recent, without a New chat nothing was sent in', () => {
     const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
-    expect(app).toContain('const recentProjects=byActivity(localProjects.filter(p=>!p.pinned&&p.standaloneChat));');
+    expect(app).toContain('const recentProjects=byActivity(localProjects.filter(p=>!p.pinned&&p.standaloneChat&&(!unsentChat(p)||pendingFiles[p.id]?.length)));');
+  });
+
+  // Seen in the app 2026-12-28: New chat, then back to another chat without writing, left an empty "New chat" in Recent
+  // (one more each time). ChatGPT and Claude list a chat once something was sent in it.
+  it('knows a New chat nothing was sent in, and New chat opens that one again', () => {
+    const blank = { id: 'b', standaloneChat: true, autoTitle: true, messages: [] };
+    expect(unsentChat(blank)).toBe(true);
+    expect(unsentChat({ ...blank, messages: undefined })).toBe(true);
+    expect(unsentChat({ ...blank, messages: [{ id: 'm', kind: 'user', text: 'Hi' }] })).toBe(false);
+    // Pinned or named on purpose: kept in the list.
+    expect(unsentChat({ ...blank, pinned: true })).toBe(false);
+    expect(unsentChat({ ...blank, autoTitle: false })).toBe(false);
+    // Projects and Chats are not chats from New chat.
+    expect(unsentChat({ id: 'p', messages: [] })).toBe(false);
+    expect(unsentChat({ id: GENERAL_ID, kind: 'general', messages: [] })).toBe(false);
+    expect(unsentChat(null)).toBe(false);
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain("const unsent=!pinned&&projects.find(p=>p.id!==project.id&&unsentChat(p)&&!pendingFiles[p.id]?.length&&!replying[p.id]);");
+    expect(app).toContain("if(unsent){switchProject(unsent.id);setView('chat');setDialog(null);setInput('');");
   });
 });
