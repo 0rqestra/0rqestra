@@ -72,7 +72,11 @@ export class ChangeLedger {
 
   private readDetails(file: string): DetailEntry[] {
     let text: string;
-    try { text = fs.readFileSync(file, "utf8"); } catch { return []; }
+    try { text = fs.readFileSync(file, "utf8"); } catch (error) {
+      // Only a log that is not there is empty: one that cannot be read right now must not be written over.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
     return text.split("\n").flatMap((line): DetailEntry[] => {
       // A line the app was stopped in the middle of is left out.
       try { return line ? [JSON.parse(line) as DetailEntry] : []; } catch { return []; }
@@ -136,7 +140,10 @@ export class ChangeLedger {
       for (const id of runIds.slice(0, runIds.length - MAX_RUNS)) if (!used.has(id)) {
         delete data.runs[id];
         const log = this.detailsFile(projectId, id);
-        if (log) { fs.rmSync(log, { force: true }); this.lines.delete(log); }
+        if (!log) continue;
+        this.lines.delete(log);
+        // A log that cannot be removed now (open in another program) never stops the project's file from being saved.
+        try { fs.rmSync(log, { force: true }); } catch { /* left behind */ }
       }
     }
     const file = this.file(projectId);
@@ -192,6 +199,8 @@ export class ChangeLedger {
     // First entry of this session: rewritten whole, so a line cut short by a crash never swallows the next one. Later
     // the oldest entries are dropped now and then, not on every entry.
     if (count === undefined || count >= 2 * MAX_DETAILS) { this.writeDetails(file, [...this.readDetails(file), kept].slice(-MAX_DETAILS)); return; }
+    // Forgotten until it is written: after a failed write the next entry rewrites the file, without the half line.
+    this.lines.delete(file);
     fs.appendFileSync(file, `${JSON.stringify(kept)}\n`, "utf8");
     this.lines.set(file, count + 1);
   }
@@ -235,7 +244,9 @@ export class ChangeLedger {
     const record = this.load(projectId).runs[runId] ?? { tasks: {}, checks: [] };
     const file = this.detailsFile(projectId, runId);
     if (!file) return record;
-    const details = [...(record.details ?? []), ...this.readDetails(file)].slice(-MAX_DETAILS);
+    let log: DetailEntry[] = [];
+    try { log = this.readDetails(file); } catch { /* cannot be read right now: the rest of the record is still shown */ }
+    const details = [...(record.details ?? []), ...log].slice(-MAX_DETAILS);
     return details.length ? { ...record, details } : record;
   }
 

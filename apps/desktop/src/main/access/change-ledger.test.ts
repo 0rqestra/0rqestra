@@ -53,6 +53,31 @@ describe("a run's detailed log", () => {
     expect(texts(new ChangeLedger(dir), "r1")).toEqual(["answer 1", "answer 2"]);
   });
 
+  it("is never written over when it cannot be read right now", () => {
+    new ChangeLedger(dir).detail("p1", "r1", entry(1));
+    const again = new ChangeLedger(dir);
+    const real = fs.readFileSync;
+    const read = vi.spyOn(fs, "readFileSync").mockImplementation(((file: string, ...rest: []) => {
+      if (String(file).endsWith(".jsonl")) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      return real(file, ...rest);
+    }) as never);
+    expect(texts(again, "r1")).toEqual([]);
+    expect(() => again.detail("p1", "r1", entry(2))).toThrow("busy");
+    read.mockRestore();
+    again.detail("p1", "r1", entry(3));
+    expect(texts(new ChangeLedger(dir), "r1")).toEqual(["answer 1", "answer 3"]);
+  });
+
+  it("never stops a delivery from being saved when an old log cannot be removed", () => {
+    const ledger = new ChangeLedger(dir);
+    for (let run = 0; run < 200; run++) ledger.detail("p1", `r${run}`, entry(run));
+    vi.spyOn(fs, "rmSync").mockImplementation(() => { throw Object.assign(new Error("busy"), { code: "EBUSY" }); });
+    ledger.deliver("p1", { path: "a.js", runId: "r199", taskId: "t1", agentKey: undefined, agentName: "A", hash: null });
+    ledger.task("p1", "new", "t1", { status: "done" });
+    vi.restoreAllMocks();
+    expect(Object.keys((JSON.parse(main()) as { runs: object }).runs)).toContain("new");
+  });
+
   it("is removed with its run and with its project", () => {
     const ledger = new ChangeLedger(dir);
     for (let run = 0; run < 203; run++) ledger.detail("p1", `r${run}`, entry(run));

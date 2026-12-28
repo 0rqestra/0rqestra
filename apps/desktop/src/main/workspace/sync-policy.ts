@@ -112,6 +112,8 @@ function globToRegex(glob: string): string {
 
 // Parses one ignore file's text. base: the folder it is in, relative to the workspace ("" at the top).
 // Lines after each other of the same kind become one expression: every file of the project is tested against every rule.
+// Not without end: V8 stops the whole app on an expression that is too large, and the file may be a teammate's.
+const MAX_JOINED = 200;
 export function parseIgnore(text: string, base: string): Rule[] {
   const prefix = base ? `${base.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}/` : "";
   const flags = process.platform === "win32" || process.platform === "darwin" ? "i" : "";
@@ -134,7 +136,7 @@ export function parseIgnore(text: string, base: string): Rule[] {
     raw = raw.replace(/^\//, "");
     const body = globToRegex(raw);
     const run = runs.at(-1);
-    if (run && run.negate === negate && run.dirOnly === dirOnly && run.anchored === anchored) run.bodies.push(body);
+    if (run && run.negate === negate && run.dirOnly === dirOnly && run.anchored === anchored && run.bodies.length < MAX_JOINED) run.bodies.push(body);
     else runs.push({ negate, dirOnly, anchored, bodies: [body] });
   }
   return runs.map(({ negate, dirOnly, anchored, bodies }) => ({ negate, dirOnly, re: new RegExp(`^${prefix}${anchored ? "" : "(?:.*/)?"}(?:${bodies.join("|")})$`, flags) }));
