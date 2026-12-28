@@ -22,11 +22,21 @@ import { readFileSync } from "node:fs";
 import { noticeText, registerNotificationIpc } from "./notifications-ipc";
 
 afterEach(() => { fs.rmSync(fake.directory, { recursive: true, force: true }); fake.handlers.clear(); fake.notices.length = 0; });
+function fakeWindow() {
+  const focusHandlers: (() => void)[] = [];
+  return {
+    isDestroyed: () => false, isFocused: () => false, isMinimized: () => true, restore: vi.fn(), show: vi.fn(), focus: vi.fn(), flashFrame: vi.fn(),
+    once: vi.fn((event: string, handler: () => void) => { if (event === "focus") focusHandlers.push(handler); }),
+    gainFocus: () => { for (const handler of focusHandlers.splice(0)) handler(); },
+  };
+}
 function setup() {
   fake.directory = fs.mkdtempSync(path.join(os.tmpdir(), "orq-notification-ipc-"));
-  const window = { isDestroyed: () => false, isFocused: () => false, isMinimized: () => true, restore: vi.fn(), show: vi.fn(), focus: vi.fn() };
-  const service = registerNotificationIpc(event => Boolean((event as unknown as { trusted: boolean }).trusted), () => window as never);
-  return { service, window };
+  let current = fakeWindow();
+  const service = registerNotificationIpc(event => Boolean((event as unknown as { trusted: boolean }).trusted), () => current as never);
+  // A new app window, as when macOS opens one again from the Dock after the last one was closed.
+  const reopen = () => { current = fakeWindow(); return current; };
+  return { service, window: current, reopen };
 }
 describe("notisernas Electron-koppling", () => {
   it("skyddar inställningskanalerna och kontrollerar värdet", () => {
@@ -64,6 +74,27 @@ describe("notisernas Electron-koppling", () => {
     expect(main).toMatch(/void teams\.onRunEvent\(info, event\);\n[^\n]*\n {2}replyNotifications\.teamEvent\(event\);/);
     expect(main).toMatch(/replyNotifications\.notice\("permission"\);\n {4}const r = await dialog\.showMessageBox/);
     expect(web).toMatch(/void teams\.onRunEvent\(info, event\);\n[^\n]*\n {2}replyNotifications\.teamEvent\(event\);/);
+  });
+  it("markerar appen i aktivitetsfältet när ett team är klart eller väntar, tills personen kommer tillbaka", () => {
+    const { service, window } = setup();
+    service.watch()({ type: "completed", text: "Klart", usage: null, limits: [] });
+    expect(window.flashFrame).not.toHaveBeenCalled();
+    service.teamEvent({ type: "run-finished", status: "done" });
+    service.notice("permission");
+    expect(window.flashFrame.mock.calls).toEqual([[true]]);
+    window.gainFocus();
+    expect(window.flashFrame.mock.calls).toEqual([[true], [false]]);
+    service.teamEvent({ type: "question", fresh: true });
+    expect(window.flashFrame.mock.calls).toEqual([[true], [false], [true]]);
+  });
+  it("markerar ett nytt fönster även om det gamla stängdes medan det var markerat", () => {
+    const { service, window, reopen } = setup();
+    service.teamEvent({ type: "run-finished", status: "failed" });
+    expect(window.flashFrame.mock.calls).toEqual([[true]]);
+    const next = reopen();
+    service.notice("permission");
+    expect(next.flashFrame.mock.calls).toEqual([[true]]);
+    expect(window.flashFrame.mock.calls).toEqual([[true]]);
   });
   it("visar ingen notis om appfönstret har fokus", () => {
     const { service, window } = setup(); window.isFocused = () => true; window.isMinimized = () => false;

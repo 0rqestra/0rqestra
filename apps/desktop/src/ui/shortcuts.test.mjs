@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { HELP_SHORTCUTS, TOUCH_ONLY, appShortcut, focusesMessageOnOpen, isDictateShortcut, sendsOnEnter, shortcutKeys, shortcutLabel, touchOnly, typesIntoMessage } from './shortcuts.mjs';
+import { HELP_SHORTCUTS, TOUCH_ONLY, appShortcut, focusesMessageOnOpen, isDictateShortcut, recallsLast, sendsOnEnter, shortcutKeys, shortcutLabel, touchOnly, typesIntoMessage } from './shortcuts.mjs';
 
 const key = (k, mods = {}) => ({ key: k, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...mods });
 
@@ -43,9 +43,34 @@ describe('keyboard shortcuts', () => {
   });
 });
 
+describe('↑ in an empty message box', () => {
+  it('brings back the last message only from an empty box, without modifiers or a composing input method', () => {
+    expect(recallsLast(key('ArrowUp'), '')).toBe(true);
+    expect(recallsLast(key('ArrowUp'), 'half a message')).toBe(false);
+    // A new line in the box: ↑ moves the cursor up.
+    expect(recallsLast(key('ArrowUp'), '\n')).toBe(false);
+    expect(recallsLast(key('ArrowUp', { shiftKey: true }), '')).toBe(false);
+    expect(recallsLast(key('ArrowUp', { ctrlKey: true }), '')).toBe(false);
+    expect(recallsLast(key('ArrowUp', { metaKey: true }), '')).toBe(false);
+    expect(recallsLast(key('ArrowUp', { altKey: true }), '')).toBe(false);
+    expect(recallsLast(key('ArrowUp', { isComposing: true }), '')).toBe(false);
+    expect(recallsLast(key('ArrowUp', { keyCode: 229 }), '')).toBe(false);
+    expect(recallsLast(key('ArrowDown'), '')).toBe(false);
+    expect(recallsLast(null, '')).toBe(false);
+  });
+
+  it('is wired into the message box: the last queued message first, then the last message you wrote', () => {
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    expect(app).toContain("onKeyDown={e=>{if(sendsOnEnter(e)){e.preventDefault();sendMessage(e);}else if(recallsLast(e,e.currentTarget.value)&&recallLast())e.preventDefault();}}");
+    expect(app).toContain("function recallLast(){const q=(queued[queueKey(project)]||[]).at(-1);if(q){editQueued(q);return true;}const m=project.messages.findLast(x=>x.kind==='user'&&!x.auto&&!x.readOnly);if(!m)return false;editUserMessage(m);return true;}");
+  });
+});
+
 describe('shortcuts in Help and menus', () => {
   it('names every shortcut Help lists, with the right key for the platform', () => {
-    for (const [name] of HELP_SHORTCUTS) expect(shortcutKeys(name, false).length).toBeGreaterThan(1);
+    // Every entry has keys: Ctrl (Cmd on a Mac) and a key, or a key pressed alone (↑ in an empty message box).
+    for (const [name] of HELP_SHORTCUTS) expect(shortcutKeys(name, false).length).toBeGreaterThan(name === 'recall' ? 0 : 1);
+    expect(shortcutKeys('recall', true)).toEqual(['↑']);
     expect(shortcutKeys('attach', false)).toEqual(['Ctrl', 'U']);
     expect(shortcutLabel('attach', true)).toBe('⌘U');
     expect(shortcutLabel('newChat', false)).toBe('Ctrl+Shift+O');
