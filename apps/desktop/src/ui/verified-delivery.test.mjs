@@ -109,8 +109,13 @@ describe('what the hosting row says about it', () => {
     expect(repairStalled([asked, run('stopped')])).toBe(true);
     expect(repairStalled([asked, { kind: 'assistant', error: 'Usage limit reached.' }])).toBe(true);
     expect(repairStalled([asked, run('running')])).toBe(false);
-    expect(repairStalled([asked, run('done')])).toBe(false);
+    expect(repairStalled([asked, run('done', { files: [{ path: 'game/server.js' }] })])).toBe(false);
     expect(repairStalled([asked])).toBe(false);
+    // Nothing new will be published: the run changed no file, or the Manager only answered (a question, or a plan to approve).
+    expect(repairStalled([asked, run('done')])).toBe(true);
+    expect(repairStalled([asked, { kind: 'assistant', status: 'done', text: 'Should the check change?' }])).toBe(true);
+    expect(repairStalled([asked, { kind: 'assistant', status: 'streaming' }])).toBe(false);
+    expect(repairStalled([asked, { kind: 'assistant', status: 'done', planning: { status: 'running' } }])).toBe(false);
     // Another round is already planned, or the person has taken over.
     expect(repairStalled([asked, run('failed', { autoReplan: 'sent' })])).toBe(false);
     expect(repairStalled([asked, run('failed'), { kind: 'user', text: 'I will fix it' }])).toBe(false);

@@ -1,6 +1,8 @@
 // Verified delivery: what a hosted app's state means for the team, what failed, and when and how the Manager is asked to repair it.
 // Plain functions over the status the server reports (apps/cloud/src/hosting), so nothing here takes an agent's word for anything.
 
+import { runFiles } from './calm-run.mjs';
+
 export const MAX_REPAIRS = 3;
 // The project's own limit on repair attempts (ProjectMenu), when it is a sensible one.
 const limitOf = (max) => (Number.isInteger(max) && max >= 1 && max <= 5 ? max : MAX_REPAIRS);
@@ -74,7 +76,7 @@ const LINES = {
   unavailable: ['Automatic repair is not available on this server yet.', null],
   busy: ['Repaired when the Manager is free.', null],
   other: ['Whoever deployed it gets it repaired.', null],
-  stalled: ['The repair did not finish (see the chat), so nothing new was published.', 'retry'],
+  stalled: ['The repair published nothing new: see the chat.', 'retry'],
   viewer: ['An editor of the project can have it repaired.', null],
   unreachable: ['The repair could not be started just now; it is tried again.', null],
 };
@@ -90,8 +92,9 @@ export function repairLine(plan) {
   return text ? { text, action } : null;
 }
 
-// The Manager's answer to the last repair request ended without the repair: its reply failed, or its run failed or was stopped
-// (a usage limit, for example). Not when another round is planned, or when the person has written since.
+// The answer to the last repair request will publish nothing new: the reply or its run failed or was stopped (a usage limit,
+// for example), the run changed no file, or the Manager only answered. Not while it works, when another round is planned, or
+// when the person has written since.
 export function repairStalled(messages) {
   const list = messages ?? [];
   const asked = list.findLastIndex((m) => m.kind === 'user' && m.auto === 'repair');
@@ -99,8 +102,12 @@ export function repairStalled(messages) {
   const after = list.slice(asked + 1);
   if (after.some((m) => m.kind === 'user' && !m.auto)) return false;
   const run = after.findLast((m) => m.kind === 'team' && m.run)?.run;
-  if (run) return (run.status === 'failed' || run.status === 'stopped') && run.autoReplan !== 'sent' && run.autoReplan !== 'decision';
-  return after.some((m) => m.error);
+  if (run) {
+    if (run.autoReplan === 'sent' || run.autoReplan === 'decision') return false;
+    return run.status === 'failed' || run.status === 'stopped' || (run.status === 'done' && runFiles(run).length === 0);
+  }
+  const reply = after.at(-1);
+  return after.some((m) => m.error) || (reply?.kind === 'assistant' && reply.status === 'done' && reply.planning?.status !== 'running');
 }
 
 // The checks of the latest checked version, with what was wrong. running: they are of the version that runs now.
