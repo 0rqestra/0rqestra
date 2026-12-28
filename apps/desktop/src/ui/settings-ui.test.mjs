@@ -115,3 +115,23 @@ describe('Permissions in the web app', () => {
     expect(shell).toContain("<PermissionSettings projects={projects} webApp={isWebApp(appInfo)}/>");
   });
 });
+
+describe('Settings → Account before signing in', () => {
+  const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+
+  it('offers Sign in there, where accounts are available, instead of pointing at the menu', () => {
+    const shell = read('./Shell.jsx');
+    expect(shell).not.toContain('Sign in from the menu at the bottom left');
+    expect(shell).toContain("{!profile.summary && profile.onSignIn && <button type=\"button\" className=\"shell-button primary\" onClick={profile.onSignIn}>Sign in</button>}");
+    expect(shell).toContain("profile.onSignIn ? 'Not signed in. Sign in to add friends and share projects.' : 'Not signed in. Projects and chats stay on this computer.'");
+    // The same accounts as the profile menu's "Sign in or create account": Settings closes and the account screen opens.
+    expect(read('./App.jsx')).toContain("onSignIn:window.orqestra?.teams&&!['unconfigured','signed_in'].includes(teamsView?.status)?()=>{setShellDialog(null);setGateOpen(true);}:null,");
+  });
+
+  it('shows the workspace with its name and letter, as the sidebar does, not a question mark', () => {
+    const shell = read('./Shell.jsx');
+    expect(shell).toContain("const letter = (profile.summary?.initial || name.trim().replace(/^@/, '')[0] || '?').toUpperCase();");
+    expect(shell).toContain("<strong>{profile.summary?.name || name.trim() || 'Local workspace'}</strong>");
+    expect(shell).toContain("<AccountSettings profile={profile} name={name || ''}/>");
+  });
+});
