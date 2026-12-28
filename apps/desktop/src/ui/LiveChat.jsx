@@ -3,7 +3,7 @@ import { isCustomerApp } from './flavor-ui.mjs';
 // The parts of the real chat that are shown: the choice of tool, model and effort under the
 // message box, and a reply from a real model while it is written and after.
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { sendsOnEnter } from './shortcuts.mjs';
+import { nextMenuRow, sendsOnEnter } from './shortcuts.mjs';
 import { GalleryImage } from './ImageGallery.jsx';
 import { Markdown, MarkdownImages } from './Markdown.jsx';
 import { OpenAs, looksLikeDocument } from './OpenAs.jsx';
@@ -52,7 +52,7 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
   useEffect(() => {
     if (!open) return undefined;
     const away = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
-    const key = (e) => { if (e.key === 'Escape') { if (view) setView(null); else setOpen(false); } };
+    const key = (e) => { if (e.key === 'Escape') { if (view) setView(null); else { if (menu.current?.contains(document.activeElement)) box.current?.querySelector('.picker-button')?.focus(); setOpen(false); } } };
     window.addEventListener('mousedown', away);
     window.addEventListener('keydown', key);
     return () => { window.removeEventListener('mousedown', away); window.removeEventListener('keydown', key); };
@@ -60,13 +60,8 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
   // Keyboard: focus goes into the menu when it opens (and when a submenu opens); arrow keys move through its rows.
   useEffect(() => { if (open) menu.current?.querySelector('button')?.focus(); }, [open, view]);
   const arrows = (e) => {
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
-    const rows = [...(menu.current?.querySelectorAll('button:not([disabled])') || [])];
-    if (!rows.length) return;
-    e.preventDefault();
-    const at = rows.indexOf(document.activeElement);
-    const next = e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : e.key === 'ArrowDown' ? (at + 1) % rows.length : (at - 1 + rows.length) % rows.length;
-    rows[next].focus();
+    const row = nextMenuRow([...(menu.current?.querySelectorAll('button:not([disabled])') || [])], document.activeElement, e.key);
+    if (row) { e.preventDefault(); row.focus(); }
   };
   const choose = (next, close = true) => { onChange(next); if (close) { setOpen(false); setView(null); } };
   const unavailable = (statuses || []).filter(t => t.exhausted || t.meteredDisabled);
