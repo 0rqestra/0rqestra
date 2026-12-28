@@ -300,7 +300,7 @@ export function assessTask(task: RoutingTask): RouteAssessment {
   if (retryLevel) { score += retryLevel; reasons.push(retryLevel === 1 ? "the last attempt did not hold up" : `${retryLevel} attempts did not hold up`); }
   const need: RoutingNeed = score <= 0 ? "light" : score >= 2 ? "strong" : "standard";
   // A visual the person asks to see needs a model that writes its block accurately: a little more than a quick answer.
-  const visual = task.surface === "chat" && presentationNeed(task.message ?? text).length > 0;
+  const visual = task.surface === "chat" && presentationNeed(task.message ?? text, (task.attachments ?? []).includes("image")).length > 0;
   if (visual) reasons.push("a visual explanation helps");
   const requiredQuality = Math.max(qualityForScore(score), visual ? VISUAL_QUALITY : 0);
   return { need, taskType, score, requiredQuality, reasons, certainty: certaintyOf(task, score, reasons), complexity: complexityOf(score) };

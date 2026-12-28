@@ -297,8 +297,9 @@ export function applyChatEvent(message, event) {
   if (message && message.permission && event && !['agent', 'route'].includes(event.type)) return applyChatEvent({ ...message, permission: null }, event);
   switch (event && event.type) {
     case 'started': return { ...message, model: event.model || message.model };
-    // Auto chose the chatbot and level for this message.
-    case 'routed': return { ...message, ...(event.restart ? { text: '', status: 'streaming', error: null, reason: null } : {}), routed: true, provider: event.provider, providerName: TOOL_NAMES[event.provider] || event.provider, model: event.restart ? event.model || null : event.model || message.model, routedReason: event.reason || null };
+    // Auto chose the chatbot and level for this message. A connection ("My server") has no fixed name, so a reply
+    // restarted on the same AI keeps the name it had, not the connection's id.
+    case 'routed': return { ...message, ...(event.restart ? { text: '', status: 'streaming', error: null, reason: null } : {}), routed: true, provider: event.provider, providerName: TOOL_NAMES[event.provider] || (event.provider === message.provider && message.providerName) || event.provider, model: event.restart ? event.model || null : event.model || message.model, routedReason: event.reason || null };
     case 'delta': return { ...message, text: message.text + event.text };
     // Who works on the reply now (a model call or the quick check starts), for the status line.
     case 'working': return { ...message, working: { activity: String(event.activity || 'answering'), provider: event.provider || null, model: event.model || null, effort: event.effort || null } };
