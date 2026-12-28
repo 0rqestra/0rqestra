@@ -38,7 +38,7 @@ export function agentProblems(graph, providers) {
     if (!isRealAgent(n)) { problems.push({ id: n.id, name: n.name, role: n.role, problem: 'needs a provider (Claude Code or Codex)' }); continue; }
     const status = (providers || []).find((s) => s.provider === n.agent.tool);
     // An Add AI connection that was removed (no status) or is missing its key.
-    if (isConnectionId(n.agent.tool) && (!status || !status.subscription)) { problems.push({ id: n.id, name: n.name, role: n.role, problem: status ? `runs on ${status.name}, which is not ready (${status.problem || 'check it under Add AI'})` : `runs on ${n.provider || 'an AI connection'}, which was removed. Choose another connection` }); continue; }
+    if (isConnectionId(n.agent.tool) && (!status || !status.subscription)) { problems.push({ id: n.id, name: n.name, role: n.role, problem: status ? `runs on ${status.name}, which is not ready (${status.problem || 'check it in AI accounts'})` : `runs on ${n.provider || 'an AI connection'}, which was removed. Choose another connection` }); continue; }
     if (!status || !status.installed || !status.subscription) { problems.push({ id: n.id, name: n.name, role: n.role, problem: `runs on ${status?.name || n.agent.tool}, which is not signed in` }); continue; }
     if (n.agent.model && Array.isArray(status.models) && status.models.length && !status.models.some((m) => m.id === n.agent.model)) {
       problems.push({ id: n.id, name: n.name, role: n.role, problem: `uses the model ${n.agent.model}, which ${status.name} does not offer` });

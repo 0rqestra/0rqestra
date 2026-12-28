@@ -296,7 +296,7 @@ export class ConnectionService implements ConnectionAdapters {
     const v = this.view(c);
     const missingKey = v.keyRequired && !v.hasKey;
     const unreadableKey = v.hasKey && this.store.key(c.id) === null;
-    const problem = missingKey ? "Add the API key under Add AI." : unreadableKey ? "The saved key could not be unlocked on this computer. Enter it again under Add AI." : null;
+    const problem = missingKey ? "Add the API key in AI accounts." : unreadableKey ? "The saved key could not be unlocked on this computer. Enter it again in AI accounts." : null;
     return {
       provider: c.id, name: c.name, installed: true, version: null, signedIn: !problem, plan: v.billing === "api" ? "API key, billed per use" : "Local model",
       // The user added this connection and was shown how it is billed; it is ready when nothing is missing.
