@@ -441,7 +441,7 @@ function UsageCard({ projects, now, commercial = false, connections = [] }) {
       <div className="billing-card-head"><h2>{commercial ? `On this computer · ${month}` : `Usage in ${month}`}</h2><span>From this app's own records</span></div>
       {!u.calls ? <p className="billing-empty">Nothing has run this month yet. When the Manager or the team answers, every request shows up here.</p> : <>
         <div className="billing-stats">
-          <div><strong>{number(u.calls)}</strong><span>AI requests</span></div>
+          <div><strong>{number(u.calls)}</strong><span>{u.calls === 1 ? 'AI request' : 'AI requests'}</span></div>
           <div><strong>{number(u.teamCalls)}</strong><span>by the team</span></div>
           {!commercial && <div><strong>{number(u.inputTokens + u.outputTokens)}</strong><span>tokens reported{u.unreported ? ` (${u.unreported} ${u.unreported === 1 ? 'request' : 'requests'} did not say)` : ''}</span></div>}
           {commercial && <div><strong>{dollars(u.chargedMicros)}</strong><span>charged by Orqestra AI{u.charged < u.calls ? ` (${u.calls - u.charged} via your own keys or without a reported cost)` : ''}</span></div>}
