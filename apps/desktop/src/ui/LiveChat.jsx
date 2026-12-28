@@ -314,7 +314,7 @@ export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy,
               {f.detail && <small>{f.detail}</small>}
             </div>
             <div className="reply-failure-actions">
-              {['not_installed', 'not_signed_in', 'not_subscription'].includes(m.reason) && <button type="button" className="button" onClick={onAccounts}>Open AI settings</button>}
+              {(f.accounts || ['not_installed', 'not_signed_in', 'not_subscription'].includes(m.reason)) && onAccounts && <button type="button" className="button" onClick={onAccounts}>Open AI settings</button>}
               {onRetry && <button type="button" className="button" disabled={busy} onClick={onRetry}>Try again</button>}
             </div>
           </div>); })()
