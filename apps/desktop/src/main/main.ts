@@ -2,7 +2,7 @@ import { ProjectDecisions } from "./team/communication";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { app, BrowserWindow, dialog, ipcMain, Menu, screen, session, shell, type IpcMainEvent, type WebContents, type IpcMainInvokeEvent } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, screen, session, shell, type IpcMainEvent, type WebContents, type IpcMainInvokeEvent } from "electron";
 import { isDevToolsShortcut, isSameFileUrl, isTrustedSender, mainWindowOptions, microphonePermission, nextZoom, previewPermission, ZOOM_MAX, ZOOM_MIN, zoomShortcut, type MediaPermissionDetails, type SenderInfo } from "./security";
 import { runSmoke } from "./smoke";
 import { registerNotificationIpc } from "./notifications-ipc";
@@ -86,6 +86,7 @@ import { registerFolderIpc } from "./folders/folders-ipc";
 import { accessService } from "./access/registry";
 import { readFlavor } from "./flavor";
 import { macAppMenuTemplate } from "./app-menu";
+import { contextMenuTemplate } from "./context-menu";
 import { customerAdapters } from "./providers/customer";
 import { adapterOf, isConnectionId, isToolId } from "./providers/types";
 import { askOnce } from "./teams/area-proposal";
@@ -364,6 +365,16 @@ function createMainWindow(): void {
     const level = nextZoom(window.webContents.getZoomLevel(), zoom);
     window.webContents.setZoomLevel(level);
     saveZoom(level);
+  });
+  // Right-click: cut, copy and paste, spelling suggestions, and copying a link or an image (context-menu.ts).
+  window.webContents.on("context-menu", (_event, params) => {
+    const template = contextMenuTemplate(params, {
+      replaceMisspelling: (word) => window.webContents.replaceMisspelling(word),
+      addToDictionary: (word) => window.webContents.session.addWordToSpellCheckerDictionary(word),
+      copyText: (text) => clipboard.writeText(text),
+      copyImageAt: (x, y) => window.webContents.copyImageAt(x, y),
+    });
+    if (template.length > 0) Menu.buildFromTemplate(template).popup({ window });
   });
   if (process.platform !== "darwin") {
     window.removeMenu();
