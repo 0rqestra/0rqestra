@@ -213,3 +213,27 @@ describe("two independent reviews", () => {
     }
   });
 });
+
+describe("many tasks with failing agents", () => {
+  it("always ends, with every task in a final state and a bounded number of requests", async () => {
+    for (let seed = 1; seed <= 25; seed += 1) {
+      fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir);
+      let x = seed * 7919;
+      const rand = () => { x = (x * 1103515245 + 12345) % 2147483648; return x / 2147483648; };
+      const tasks = Array.from({ length: 8 }, (_, i) => task(`t${i}`, Array.from({ length: i }, (_, j) => `t${j}`).filter(() => rand() < 0.15)));
+      const h = team(tasks, [agent("a", "Developer", "claude", 1, { backups: ["b"] }), agent("b", "Developer", "codex", 2), agent("c", "Developer", "gemini", 3), rev, agent("rev2", "Reviewer", "codex", 2)],
+        (c) => { const r = rand(); return r < 0.15 ? { fail: "provider_error" } : r < 0.17 ? { fail: "usage_limit" } : c.review ? (r < 0.4 ? reject(`Wrong ${r}`) : null) : r < 0.25 ? need("file", `t${Math.floor(rand() * 8)}.js`) : r < 0.3 ? "Sorry." : null; },
+        { mode: "team", reviewByRisk: seed % 2 === 0, limits: { maxCalls: 150, maxParallel: 6 } });
+      void h.run.start();
+      await h.until(() => Boolean(h.finished()));
+      for (const t of tasks) expect(["done", "unverified", "failed", "blocked"], `seed ${seed} ${t.id}`).toContain(h.run.statusOf(t.id));
+      expect(h.calls.length).toBeLessThanOrEqual(150);
+      const ok = tasks.every((t) => ["done", "unverified"].includes(h.run.statusOf(t.id)!));
+      expect(h.finished()!.status, `seed ${seed}`).toBe(ok ? "done" : "failed");
+      // Nothing is done on top of something that is not.
+      const plan = (h.run as unknown as { o: { plan: { tasks: { id: string; dependsOn: string[] }[] } } }).o.plan;
+      for (const t of plan.tasks) if (h.run.statusOf(t.id) === "done") for (const d of t.dependsOn) expect(["done", "unverified"], `seed ${seed}: ${t.id} on ${d}`).toContain(h.run.statusOf(d));
+      expect(h.finished()!.starts?.duplicates).toBe(0);
+    }
+  }, 60_000);
+});
