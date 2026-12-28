@@ -87,9 +87,11 @@ export function AutoStep({ m, Icon }) {
 
 // Why a plan cannot start when no agent can do its work: the team needs an AI that can work on this computer (an API
 // key answers in the chat, and does team work only when an agent in the tree is given it), or Orqestra AI.
-export const noTeamText = (customer = false) => customer
+export const noTeamText = (customer = false, codexOnly = false) => customer
   ? 'The team works through Orqestra AI, and it is not available right now. Check it under Plan and usage.'
-  : 'The team works through an AI subscription on this computer: Claude, ChatGPT, Gemini, Copilot or Kimi. An API key answers in the chat; to let the team use one, give it to an agent in the tree.';
+  : codexOnly
+    ? 'Codex only is on, and Codex cannot work on this computer right now. Turn Codex only off, or check Codex under AI accounts.'
+    : 'The team works through an AI subscription on this computer: Claude, ChatGPT, Gemini, Copilot or Kimi. An API key answers in the chat; to let the team use one, give it to an agent in the tree.';
 
 export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan, kept = [], queued = null, customer = false, refused = null, noTeam = false, onAccounts = null }) {
   // Roles the app cannot create (only the plan's team roles are made automatically) and no agent has.
@@ -137,7 +139,7 @@ export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, s
       {!startedRunId && busy && <p className="plan-coord-advice" role="status">You can start this plan when the current work is done.</p>}
       {/* The last start was refused (the cloud is off, a limit): why, until the next start. */}
       {!startedRunId && refusedNote(refused) && <div className="plan-coord plan-coord-warn" role="status"><strong>Not started</strong><p className="plan-coord-advice">{refusedNote(refused)}</p></div>}
-      {!startedRunId && noTeam && <div className="plan-coord plan-coord-warn plan-no-team" role="status"><strong>No AI for the team yet</strong><p className="plan-coord-advice">{noTeamText(customer)}</p>{onAccounts && <button type="button" className="shell-button" onClick={onAccounts}>{customer ? 'Open Plan and usage' : 'Open AI accounts'}</button>}</div>}
+      {!startedRunId && noTeam && <div className="plan-coord plan-coord-warn plan-no-team" role="status"><strong>No AI for the team yet</strong><p className="plan-coord-advice">{noTeamText(customer, codexOnly)}</p>{onAccounts && <button type="button" className="shell-button" onClick={onAccounts}>{customer ? 'Open Plan and usage' : 'Open AI accounts'}</button>}</div>}
       <div className="plan-actions">
         <button type="button" className="show-more" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? 'Hide plan' : 'Plan'}</button>
         {onAutoStart && !startedRunId && <label className="plan-auto" title="Plans in this project start as soon as they are made"><input type="checkbox" checked={autoStart} onChange={(e) => onAutoStart(e.target.checked)}/> Start automatically</label>}

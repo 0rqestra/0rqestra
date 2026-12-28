@@ -1207,7 +1207,8 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
       noTeam:agents.length===0&&!(flavor.commercial&&runsOn(project,cloudDefaults)==='cloud'&&window.orqestra?.cloud),
       onAccounts:()=>setPage('accounts'),
       // The customer app offers no Codex (providers/customer.ts), so it has no "Codex only" and shows a shorter route.
-      ...(flavor.commercial?{customer:true}:{onCodexOnly:on=>patchMessage(project.id,msg.id,m=>({...m,codexOnly:on}))}),
+      // "Codex only" is offered where Codex can work, and stays to be turned off if it went away while it was on.
+      ...(flavor.commercial?{customer:true}:codexOnly||readyProviders(forTeam(chatProviders,aiSettings)).some(s=>s.provider==="codex")?{onCodexOnly:on=>patchMessage(project.id,msg.id,m=>({...m,codexOnly:on}))}:{}),
       plannedBy:[msg.planning?.plannerName || 'Manager', msg.planning?.tool || msg.providerName || msg.provider].filter(Boolean).join(' · '),
       refused:msg.startRefused||null,
       preview:{projectId:project.id,runId:planRunId(msg.id),plan:shaped.plan,codexOnly,modelsOff:modelsOffFor(project.id),mode:aiSettings.teamSize||"auto",
@@ -1241,7 +1242,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
     // A stable run id per approved plan: retrying a start that was refused reuses it, so a
     // coordinated start can never hold two reservations for the same plan.
     const source=project.messages.find(m=>m.id===assistantId);
-    if(planControls(source||{id:assistantId},plan).noTeam){setToast(noTeamText(flavor.commercial));return;}
+    if(planControls(source||{id:assistantId},plan).noTeam){setToast(noTeamText(flavor.commercial,codexOnlyOf(source)));return;}
     const runId=opts.queued&&source?.queued?source.queued.runId:planRunId(assistantId);const messageId=id();const projectId=project.id;
     // One budget for the chain: earlier rounds, this plan's own planning, the run, its reviews and its tests (startChain).
     const chain=startChain(chainFor(project.messages,assistantId),runId,source);const mark=m=>opts.queued?{...m,queued:{...m.queued,started:runId}}:{...m,planStarted:runId,...(opts.queue?{queued:{plan:opts.queue.plan,waitingFor:opts.queue.waitingFor||[],runId:`${runId.slice(0,96)}-q`}}:{})};

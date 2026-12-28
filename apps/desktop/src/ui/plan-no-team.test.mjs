@@ -26,16 +26,25 @@ describe('a plan that no agent can do', () => {
     expect(app).toContain('if(!linkedTeam){autoStarted.current.add(m.id);if(!planControls(m,plan).noTeam)startPlan(m.id,plan);return;}');
     // The guard comes before the run's message is made, so the automatic re-plan never sees a failed run.
     const start = app.slice(app.indexOf('function startPlan('));
-    expect(start.indexOf('if(planControls(source||{id:assistantId},plan).noTeam){setToast(noTeamText(flavor.commercial));return;}')).toBeGreaterThan(0);
-    expect(start.indexOf('noTeamText(flavor.commercial)')).toBeLessThan(start.indexOf("kind:'team',runId"));
+    expect(start.indexOf('if(planControls(source||{id:assistantId},plan).noTeam){setToast(noTeamText(flavor.commercial,codexOnlyOf(source)));return;}')).toBeGreaterThan(0);
+    expect(start.indexOf('noTeamText(flavor.commercial,')).toBeLessThan(start.indexOf("kind:'team',runId"));
   });
 
   it('says on the plan card what the team needs, with a way to AI accounts, and asks the main process nothing', () => {
     const card = read('./TeamRun.jsx');
     expect(card).toContain('if (startedRunId || noTeam || !window.orqestra?.team?.preview) return;');
-    expect(card).toContain('<strong>No AI for the team yet</strong><p className="plan-coord-advice">{noTeamText(customer)}</p>');
+    expect(card).toContain('<strong>No AI for the team yet</strong><p className="plan-coord-advice">{noTeamText(customer, codexOnly)}</p>');
     expect(card).toContain("{customer ? 'Open Plan and usage' : 'Open AI accounts'}");
     expect(card).toContain('disabled={busy || noTeam || !routing');
     expect(card).toContain('{!startedRunId && !noTeam && missing.length > 0 &&');
+  });
+
+  it('names Codex only when that is what leaves the team without an AI, and offers it only where Codex can work', () => {
+    const card = read('./TeamRun.jsx');
+    const text = card.slice(card.indexOf('export const noTeamText'), card.indexOf('export function PlanCard'));
+    expect(text).toContain("Codex only is on, and Codex cannot work on this computer right now.");
+    expect(text.indexOf('codexOnly\n')).toBeGreaterThan(text.indexOf('customer\n'));
+    const app = read('./App.jsx');
+    expect(app).toContain('codexOnly||readyProviders(forTeam(chatProviders,aiSettings)).some(s=>s.provider==="codex")?{onCodexOnly:');
   });
 });
