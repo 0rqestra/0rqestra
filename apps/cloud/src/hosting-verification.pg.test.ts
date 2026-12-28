@@ -91,6 +91,13 @@ describe.skipIf(!enabled)("verified delivery, in PostgreSQL", () => {
     expect((await claim(B, 2)).recent).toHaveLength(1);
   });
 
+  it("keeps only the latest claims of an app", async () => {
+    await db.psql(`insert into public.hosting_repairs (project_id, shared_project_id, attempt, revision, signature, claimed_by, claimed_at)
+      select '${APP}', '${SHARED}', n, 7, 'x', '${B}', now() - ((100 - n) || ' seconds')::interval from generate_series(1, 30) n`);
+    expect((await claim(B, 31)).recent.map((r) => r.attempt).slice(0, 2)).toEqual([31, 30]);
+    expect(lines(await db.psql("select count(*) from public.hosting_repairs"))[0]).toBe("20");
+  });
+
   it("is for those who may change the project, and for that project's apps only", async () => {
     await expect(claim(h.USERS.v, 2)).rejects.toThrow(/permission|not|editor/i);
     await expect(claim(h.USERS.x, 2)).rejects.toThrow(/permission|not|editor/i);

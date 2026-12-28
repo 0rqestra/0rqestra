@@ -97,6 +97,9 @@ begin
   values (p_project, p_shared, p_attempt, p_revision, p_signature, me)
   on conflict do nothing;
   mine := found;
+  -- Only the latest claims are read (ten), so an app keeps at most twenty.
+  delete from public.hosting_repairs r where r.project_id = p_project and r.claimed_at < (
+    select k.claimed_at from public.hosting_repairs k where k.project_id = p_project order by k.claimed_at desc offset 19 limit 1);
   return jsonb_build_object('claimed', mine, 'recent', coalesce((
     select jsonb_agg(jsonb_build_object('attempt', r.attempt, 'signature', r.signature, 'at', r.claimed_at) order by r.claimed_at desc)
     from (select attempt, signature, claimed_at from public.hosting_repairs where project_id = p_project order by claimed_at desc limit 10) r), '[]'::jsonb));
