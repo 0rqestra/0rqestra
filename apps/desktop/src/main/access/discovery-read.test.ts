@@ -37,6 +37,17 @@ function setup(read = true) {
 }
 
 describe("read-only search and line ranges in the granted checkout", () => {
+  it("says so when a large checkout was only searched in part, instead of that nothing is there", () => {
+    const { gate } = setup();
+    for (let i = 0; i < 26; i++) {
+      fs.mkdirSync(path.join(granted, `a${i}`));
+      for (let j = 0; j < 200; j++) fs.writeFileSync(path.join(granted, `a${i}`, `f${j}.txt`), "x");
+    }
+    const r = gate.search("rita", "Rita", "for (const e of entries)");
+    expect(r).toMatchObject({ ok: true, content: expect.stringContaining("Only the first 5000 files were searched") });
+    expect(r.ok && r.content).not.toContain("Nothing in the readable folders");
+  }, 60_000);
+
   it("finds paths and lines, skipping dependencies, .git and .env, and says so when nothing matches", () => {
     const { gate, folder } = setup();
     const r = gate.search("rita", "Rita", "summarize");

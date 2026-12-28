@@ -379,17 +379,21 @@ export class AccessService {
           if (fs.statSync(file).size > 1_000_000) continue;
           text = fs.readFileSync(file, "utf8");
         } catch { continue; }
+        // Most files do not have the words at all: seen at once, without going through their lines.
+        if (!text.toLowerCase().includes(needle)) continue;
         for (const hit of matchingLines(text, needle, Math.min(3, SEARCH_HITS - hits.length))) {
           hits.push(`${ref}#L${hit.line}: ${hit.text}`);
         }
       }
     }
     this.record({ projectId, agent: agentName, action: "read", target: `search: ${q}`, allowed: true, detail: `${files.length} files, ${hits.length} lines` });
+    // Never "nothing" about files that were not looked at.
+    const notAll = scanned >= SEARCH_FILES ? `\n[Only the first ${scanned} files were searched, so there may be more in the rest. Ask for a file or a folder by its path when you know it.]` : "";
     const parts = [
       files.length ? `Files whose path matches:\n${files.slice(0, 20).join("\n")}` : "",
       hits.length ? `Lines that match (at most 3 per file):\n${hits.join("\n")}` : "",
     ].filter(Boolean);
-    return { ok: true, label: `the search for "${q}"`, content: parts.length ? `${parts.join("\n\n")}${hits.length >= SEARCH_HITS ? "\n[... more matches: search for something more specific ...]" : ""}` : `Nothing in the readable folders contains "${q}".` };
+    return { ok: true, label: `the search for "${q}"`, content: parts.length ? `${parts.join("\n\n")}${hits.length >= SEARCH_HITS ? "\n[... more matches: search for something more specific ...]" : ""}${notAll}` : `Nothing in ${notAll ? "the files searched" : "the readable folders"} contains "${q}".${notAll}` };
   }
 
   private *searchableFiles(root: string, max: number): Generator<{ relative: string; file: string }> {

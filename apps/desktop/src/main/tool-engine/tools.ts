@@ -16,8 +16,11 @@ export const READ_LIMIT = 200_000;
 const NOTE_LIMIT = 600;
 export const WRITE_LIMIT = 1_000_000;
 const LIST_LIMIT = 400;
-const SEARCH_FILES = 5000;
+const SEARCH_FILES = 50_000;
 const SEARCH_HITS = 100;
+// A search hands the app's main process back this often, so a large project never freezes the window.
+const SEARCH_SLICE_MS = 12;
+const nextTurn = () => new Promise<void>((resolve) => { setImmediate(resolve); });
 
 export type BrowseFetch = (url: string, init: { signal: AbortSignal; redirect: "manual"; headers: Record<string, string> }) => Promise<{ status: number; headers: { get(name: string): string | null }; text(): Promise<string> }>;
 
@@ -104,22 +107,25 @@ function currentHash(ctx: ToolContext, full: string): string | null {
   }
 }
 
-function walk(root: string, start: string, each: (rel: string, full: string, dirent: fs.Dirent) => boolean | void, depth = 12): void {
+const byName = new Intl.Collator().compare;
+
+function* walk(root: string, start: string, depth = 12): Generator<{ rel: string; full: string; entry: fs.Dirent }> {
   const stack: [string, number][] = [[start, 0]];
   while (stack.length) {
     const [dir, level] = stack.pop()!;
+    const prefix = path.relative(root, dir).split(path.sep).join("/");
     let entries: fs.Dirent[];
     try {
-      entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => b.name.localeCompare(a.name));
+      entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => byName(b.name, a.name));
     } catch {
       continue;
     }
     for (const e of entries) {
       const full = path.join(dir, e.name);
-      const rel = path.relative(root, full).split(path.sep).join("/");
+      const rel = prefix ? `${prefix}/${e.name}` : e.name;
       if (e.isSymbolicLink() || isSecretPath(rel)) continue;
       if (e.isDirectory() && SKIP_DIRS.has(e.name)) continue;
-      if (each(rel, full, e) === false) return;
+      yield { rel, full, entry: e };
       if (e.isDirectory() && level < depth) stack.push([full, level + 1]);
     }
   }
@@ -241,10 +247,10 @@ export const TOOLS: Tool[] = [
       const { rel, full } = ctx.guard.forRead(str(args.path, 500));
       const depth = Math.min(8, Math.max(1, typeof args.depth === "number" ? Math.floor(args.depth) : 3));
       const out: string[] = [];
-      walk(ctx.guard.root, full, (r, _f, e) => {
-        out.push(e.isDirectory() ? `${r}/` : r);
-        return out.length < LIST_LIMIT;
-      }, depth - 1);
+      for (const { rel: r, entry } of walk(ctx.guard.root, full, depth - 1)) {
+        out.push(entry.isDirectory() ? `${r}/` : r);
+        if (out.length >= LIST_LIMIT) break;
+      }
       ctx.step(`› Looked for ${code(rel ? `files in ${rel}` : "files")}`);
       return { content: out.length ? `${out.sort().join("\n")}${out.length >= LIST_LIMIT ? "\n[... more: list a folder ...]" : ""}` : "(empty)" };
     },
@@ -288,23 +294,48 @@ export const TOOLS: Tool[] = [
       const { full: start } = ctx.guard.forRead(str(args.path, 500));
       const hits: string[] = [];
       let files = 0;
-      walk(ctx.guard.root, start, (rel, full, e) => {
-        if (!e.isFile() || (nameRe && !nameRe.test(e.name))) return;
-        if (++files > SEARCH_FILES || hits.length >= SEARCH_HITS) return false;
+      let incomplete = false;
+      let since = performance.now();
+      let folder: string | null = null, inside = true;
+      for (const { rel, full, entry } of walk(ctx.guard.root, start)) {
+        if (hits.length >= SEARCH_HITS) break;
+        if (performance.now() - since > SEARCH_SLICE_MS) {
+          await nextTurn();
+          since = performance.now();
+          if (ctx.signal.aborted) { incomplete = true; break; }
+          folder = null;
+        }
+        // Commands run at the same time as a search, so a folder may have been swapped for a link meanwhile: each folder
+        // is checked when its files come up, and again after every pause. One that leads outside is left out.
+        const parent = path.posix.dirname(rel);
+        if (parent !== folder) {
+          folder = parent;
+          try { ctx.guard.forRead(parent === "." ? "" : parent); inside = true; } catch { inside = false; }
+        }
+        if (!inside) continue;
+        if (!entry.isFile() || (nameRe && !nameRe.test(entry.name))) continue;
+        if (files >= SEARCH_FILES) { incomplete = true; break; }
+        files += 1;
         let buf: Buffer;
         try {
-          if (fs.statSync(full).size > 1_000_000) return;
+          const st = fs.lstatSync(full);
+          if (!st.isFile() || st.size > 1_000_000) continue;
           buf = bytesOf(ctx, full);
         } catch {
-          return;
+          continue;
         }
-        if (isBinary(buf)) return;
-        buf.toString("utf8").split("\n").forEach((line, i) => {
+        if (isBinary(buf)) continue;
+        const text = buf.toString("utf8");
+        // Most files do not have the word at all: seen at once, without going through their lines.
+        if (args.regex !== true && !re.test(text)) continue;
+        text.split("\n").forEach((line, i) => {
           if (hits.length < SEARCH_HITS && re.test(line)) hits.push(`${rel}:${i + 1}: ${line.trim().slice(0, 240)}`);
         });
-      });
+      }
+      // Never "no matches" about files that were not looked at.
+      const notAll = incomplete ? `[Only the first ${files} files were searched: give a path or a glob to search the rest.]` : "";
       ctx.step(`› Searched for ${code(pattern)}`);
-      return { content: hits.length ? `${hits.join("\n")}${hits.length >= SEARCH_HITS ? "\n[... more matches: search more narrowly ...]" : ""}` : "No matches." };
+      return { content: `${hits.length ? `${hits.join("\n")}${hits.length >= SEARCH_HITS ? "\n[... more matches: search more narrowly ...]" : ""}` : notAll ? "No matches so far." : "No matches."}${notAll ? `\n${notAll}` : ""}` };
     },
   },
   {
