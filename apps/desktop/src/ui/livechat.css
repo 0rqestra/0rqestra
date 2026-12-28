@@ -837,6 +837,7 @@ button.publish-row:disabled{opacity:1}
 .task-recovery.reason-dependency{border-color:var(--shell-line);background:transparent}
 .recovery-title{margin:0;color:var(--shell-text);line-height:1.45}
 .recovery-line{margin:0;font-size:12px;color:var(--shell-muted)}
+.recovery-line.recovery-finding{color:var(--shell-text);line-height:1.45}
 .recovery-needs{font-size:12px}
 .recovery-needs ul,.recovery-panel ul{margin:4px 0 0;padding-left:18px;line-height:1.5}
 .recovery-panel{font-size:12px;padding:8px 10px;border-radius:7px;background:light-dark(#ffffff, #2a2a2a);border:1px solid var(--shell-line)}
@@ -1378,6 +1379,7 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .messages .chat-work-inline .plan-actions>.shell-button:not(.primary):hover,.messages .chat-work-inline .team-actions>.shell-button:hover,.messages .chat-work-inline .show-more:hover,.chat-work-disclosure>summary:hover{color:var(--shell-text);text-decoration:underline}
 .messages .chat-work-inline .plan-actions>.shell-button.primary{padding:4px 10px;min-height:0;font-size:12px;border-radius:6px}
 .messages .chat-work-inline .plan-coord{margin:6px 0}
+.plan-no-team .shell-button{margin-top:8px}
 .chat-work-notice{margin:6px 0;font-size:13px;color:var(--shell-text)}
 /* The plan as a live checklist while the team works (TeamRun.jsx RunChecklist), like Claude's to-do list. */
 .run-checklist{margin:4px 0 8px}
@@ -1431,6 +1433,8 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 /* Keep orchestration secondary to the conversation. All controls remain real, focusable controls. */
 .messages .chat-work-inline{margin:5px 0 12px;max-width:100%;font-size:12px}
 .messages .message-live .chat-work-inline{margin:8px 0 2px}
+/* A question, its answer and a limit card stand in the reply's column too, not one step in (from the avatar column). */
+.messages .message-live .question-card,.messages .message-live .question-answered,.messages .message-live .quota-card{margin-left:0}
 .messages .chat-work-toolbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;min-width:0}
 .messages .chat-work-toolbar>.team-foot,.messages .chat-work-toolbar>.plan-actions{margin:0;padding:0;flex:0 1 auto}
 .messages .chat-work-toolbar .team-actions{gap:12px;align-items:center}
@@ -1488,11 +1492,14 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .reply-failure{display:flex;align-items:flex-start;gap:10px;margin-top:6px;padding:11px 14px;border:1px solid var(--shell-line);border-radius:12px;background:var(--shell-card);color:var(--shell-text);font-size:13px;line-height:1.45}
 .reply-failure>svg{flex:none;margin-top:2px;color:var(--shell-muted)}
 .reply-failure.is-error>svg{color:light-dark(#b45309,#f0b76a)}
-.reply-failure-text{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.reply-failure{flex-wrap:wrap}
+/* The text keeps room to read: in a narrow chat (the tree beside it) the buttons go under it, to the right, instead of
+   squeezing it to a word per line. */
+.reply-failure-text{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 200px}
 .reply-failure-text strong{font-weight:600}
 .reply-failure-text span{color:var(--shell-muted)}
 .reply-failure-text small{font-size:11px;color:var(--shell-muted);opacity:.8;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
-.reply-failure-actions{display:flex;gap:6px;flex:none;align-self:center}
+.reply-failure-actions{display:flex;gap:6px;flex:none;align-self:center;margin-left:auto}
 /* The working mark: a violet dot with a ring that grows and fades, and a soft glow under the AI's logo. */
 .live-status-dot{position:relative;background:#7c6cf0;animation:live-status-pulse 1.6s ease-in-out infinite}
 .live-status-dot::after{content:"";position:absolute;inset:-3px;border-radius:50%;border:1.5px solid #7c6cf0;opacity:0;animation:live-status-ring 1.6s ease-out infinite}
@@ -1627,6 +1634,8 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .new-project-wizard .folder-option input[type=radio],.new-project-wizard .folder-option input[type=checkbox]{width:auto;height:auto;margin:2px 0 0;flex:0 0 auto}
 .new-project-wizard .folder-option>span{display:flex;flex-direction:column;gap:2px}
 .wizard-folder .button{flex:0 0 auto;width:auto}
+/* FolderMenu is a span too: without this it took half the row like the path beside it, a very wide Change folder. */
+.wizard-folder>.folder-menu{flex:none}
 /* Web search card: what would be sent, quoted on its own line. */
 .web-search-sends{display:flex;flex-direction:column;gap:4px}.web-search-sends q{display:block;padding:6px 9px;border-radius:8px;background:var(--shell-hover);color:var(--shell-text);font-size:12.5px;overflow-wrap:anywhere;max-height:72px;overflow:auto}.web-search-sends q::before,.web-search-sends q::after{content:none}
 

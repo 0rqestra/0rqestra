@@ -2,6 +2,8 @@
 // and how streamed events change the reply. The main process does the work (main/chat-ipc.ts);
 // this module only keeps the window's state, so it is unit-tested without Electron.
 
+import { resetText } from './backup-ui.mjs';
+
 export const TARGET_KEY = 'orqestra-chat-target';
 // No tool chosen or connected: nothing answers, and the window shows how to set one up.
 export const NO_TOOL = { provider: 'none', model: null, effort: null, name: '', modelLabel: '' };
@@ -47,13 +49,21 @@ export function saveTarget(storage, target) {
 // conn_orqestraai is Orqestra AI, paid from the person's Orqestra credits: never "Own AI connection".
 export const TOOL_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', copilot: 'GitHub Copilot', kimi: 'Kimi', conn_orqestraai: 'Orqestra AI' };
 
+// Whether "Auto" (the app picks the AI per message) has an AI it may pick: main/chat-service.ts routes Auto only among
+// the tools you sign in to with a plan and Orqestra AI. A connection with an API key is never Auto's pick, so the
+// person's own key is only spent on an AI they chose. A plan that ran out still counts: its limit resets.
+export function autoCanAnswer(statuses) {
+  return (statuses || []).some((s) => s && s.installed && s.subscription && (PROVIDERS.includes(s.provider) || s.billing === 'orqestra'));
+}
+
 export function effectiveTarget(target, statuses) {
   const ready = readyProviders(statuses);
   // "Auto" as the tool: the app picks the chatbot and its level per message (main/chat-service.ts pickTool).
   if (target?.provider === 'auto') return ready.length ? { provider: 'auto', model: 'auto', effort: null, name: 'Auto', modelLabel: 'Auto' } : NO_TOOL;
-  // Nothing chosen yet: Auto when both tools are connected, else the one that is, with Auto for its level.
+  // Nothing chosen yet: Auto when more than one AI is ready and Auto may use one of them, else the first, with Auto for
+  // its level. With API keys only, Auto has nothing it may use (autoCanAnswer), so the first key answers, as with one.
   if (!target || !isToolId(target.provider)) {
-    if (ready.length > 1) return effectiveTarget({ provider: 'auto' }, statuses);
+    if (ready.length > 1 && autoCanAnswer(statuses)) return effectiveTarget({ provider: 'auto' }, statuses);
     const first = ready[0];
     return first ? effectiveTarget({ provider: first.provider, model: 'auto', effort: null }, statuses) : NO_TOOL;
   }
@@ -69,6 +79,45 @@ export function effectiveTarget(target, statuses) {
   const model = models.find((m) => m.id === target.model) || models.find((m) => m.isDefault) || models[0] || null;
   const effort = model && (model.efforts || []).includes(target.effort) ? target.effort : null;
   return { provider: status.provider, model: model ? model.id : null, effort, name: status.name, modelLabel: model ? model.label : 'Default' };
+}
+
+// Why nothing can answer in Orqestra Dev, from the AIs' statuses and the one chosen below the message box (`chosen`;
+// null or 'auto': none chosen): 'usedUp' (`tool` reached its usage limit), 'signIn' (`tool` is on this computer but
+// signed out, or signed in with an API key, which Orqestra never uses for these tools), 'keysOff' (API keys while the
+// metered switch is off), 'chosen' (the chosen AI is gone while another works) or 'none' (no AI at all). The chosen AI
+// decides first; otherwise, with no other AI working, the first AI that is held back. `others`: another AI works, so
+// the person can also choose it below the message box.
+export function whyNoAnswer(statuses, chosen = null) {
+  const list = Array.isArray(statuses) ? statuses : [];
+  const others = readyProviders(list).length > 0;
+  const picked = chosen && chosen !== 'auto' ? list.find((s) => s?.provider === chosen) || null : null;
+  const held = (s) => (s?.installed && s.subscription && s.exhausted ? 'usedUp'
+    : s?.installed && !s.subscription && !s.checkFailed && PROVIDERS.includes(s.provider) ? 'signIn'
+      : s?.meteredDisabled ? 'keysOff' : null);
+  if (held(picked)) return { reason: held(picked), tool: picked, others };
+  if (!others) {
+    for (const reason of ['usedUp', 'signIn', 'keysOff']) {
+      const tool = list.find((s) => held(s) === reason);
+      if (tool) return { reason, tool, others };
+    }
+  }
+  return { reason: others ? 'chosen' : 'none', tool: null, others };
+}
+
+// Why a message cannot go out in Orqestra Dev, for the toast when it is sent and the send button's tooltip. `chosen` is
+// the AI picked below the message box (null or 'auto': none picked). The customer app has its own words (flavor-ui.mjs).
+// It used to say "connect one, then choose it below the message box" whatever the reason, also to someone whose AI
+// had only reached its usage limit, was not signed in or whose API keys were switched off.
+export function cannotSendText(statuses, chosen = null) {
+  const { reason, tool, others } = whyNoAnswer(statuses, chosen);
+  if (reason === 'usedUp') {
+    return [`${tool.name || 'This AI'} has reached its usage limit.`, resetText(tool.exhausted?.reset),
+      others ? 'Choose another AI below the message box.' : 'Connect another AI in AI accounts, or wait until it resets.'].filter(Boolean).join(' ');
+  }
+  if (reason === 'signIn') return `Sign in to ${tool.name || 'this AI'} in AI accounts${others ? ', or choose another AI below the message box' : ' first'}.`;
+  if (reason === 'keysOff') return `Your API keys are off. Turn on Allow metered API usage in AI accounts to use them${others ? ', or choose another AI below the message box' : ''}.`;
+  if (reason === 'chosen') return 'The AI you chose is not available now. Choose another one below the message box.';
+  return 'Connect Claude Code, Codex, Gemini, Copilot or Kimi in AI accounts first.';
 }
 
 // The AI company a model belongs to, as main/quality-policy.ts upstreamFamily names it (the menu groups Orqestra AI's
@@ -248,8 +297,9 @@ export function applyChatEvent(message, event) {
   if (message && message.permission && event && !['agent', 'route'].includes(event.type)) return applyChatEvent({ ...message, permission: null }, event);
   switch (event && event.type) {
     case 'started': return { ...message, model: event.model || message.model };
-    // Auto chose the chatbot and level for this message.
-    case 'routed': return { ...message, ...(event.restart ? { text: '', status: 'streaming', error: null, reason: null } : {}), routed: true, provider: event.provider, providerName: TOOL_NAMES[event.provider] || event.provider, model: event.restart ? event.model || null : event.model || message.model, routedReason: event.reason || null };
+    // Auto chose the chatbot and level for this message. A connection ("My server") has no fixed name, so a reply
+    // restarted on the same AI keeps the name it had, not the connection's id.
+    case 'routed': return { ...message, ...(event.restart ? { text: '', status: 'streaming', error: null, reason: null } : {}), routed: true, provider: event.provider, providerName: TOOL_NAMES[event.provider] || (event.provider === message.provider && message.providerName) || event.provider, model: event.restart ? event.model || null : event.model || message.model, routedReason: event.reason || null };
     case 'delta': return { ...message, text: message.text + event.text };
     // Who works on the reply now (a model call or the quick check starts), for the status line.
     case 'working': return { ...message, working: { activity: String(event.activity || 'answering'), provider: event.provider || null, model: event.model || null, effort: event.effort || null } };
@@ -1964,8 +2014,19 @@ const OFFLINE = /net::ERR_|could not be reached|ENOTFOUND|ECONNRE|ETIMEDOUT|EAI_
 // AI to go on, as ChatGPT's "Continue generating" did. The request is a short message of yours, so it is plain what was asked.
 export const CUT_OFF = { text: 'The AI stopped at its length limit, so this answer is not finished.', ask: 'Continue exactly where you stopped.' };
 
+// A connection's server that refused the request (networkMessage in connections/openai-compatible.ts): nothing listens
+// at its address, so it is not running there (Ollama or LM Studio not started) or the address is wrong. Not the internet.
+const SERVER_DOWN = /^Nothing answered at (\S+?)\. Is the server running\?/;
+// The address as the card shows it: without a user name, a password or a query, where someone may have put a key.
+const shownAddress = (url) => { try { const u = new URL(url); return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}`; } catch { return null; } };
+
 export function failureView(m) {
   const raw = String(m?.error || '').trim();
+  const down = SERVER_DOWN.exec(raw);
+  if (down) {
+    const at = shownAddress(down[1]);
+    return { kind: 'error', title: 'Your AI server is not answering', text: `Nothing answered at ${at || 'its address'}. Start the server, or check its address in AI accounts, then try again.`, detail: null, accounts: true };
+  }
   if (m?.reason === 'unreachable' || OFFLINE.test(raw)) {
     const code = /net::ERR_[A-Z_]+|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN/.exec(raw)?.[0] ?? null;
     if (String(m?.text || '').trim()) return { kind: 'offline', title: 'Connection lost', text: 'The answer stopped before it was finished. Check your internet connection, then try again for the whole answer.', detail: code };

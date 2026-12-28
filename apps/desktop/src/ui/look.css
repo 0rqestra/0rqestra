@@ -142,6 +142,9 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .picker-accounts .picker-text small{color:var(--shell-muted)}
 .picker-menu>button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:8px 10px;border-radius:9px;color:var(--shell-text)}
 .picker-menu>button:hover{background:var(--shell-hover);filter:none}
+/* A row that cannot be picked now (Auto with API keys only, an AI whose limit is reached) still says why, readably. */
+.picker-menu>button:disabled{opacity:.6}
+.picker-menu>button:disabled:hover{background:none}
 .picker-text{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
 .picker-text strong{font-weight:500;font-size:14px}
 .picker-text small{font-size:12px;color:var(--shell-muted)}
@@ -229,7 +232,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .nav-chat{display:flex;align-items:center;border-radius:8px}
 .nav-chat:hover,.nav-chat.is-active{background:var(--shell-hover)}
 .nav-chat.is-active{background:var(--shell-active)}
-.nav-chat-open{flex:1;min-width:0;text-align:left;padding:7px 10px;font-size:13.5px;color:var(--shell-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav-chat-open{flex:1;min-width:0;text-align:left;padding:9px 10px 9px 20px;font-size:13.5px;color:var(--shell-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .nav-chat-open:hover{filter:none}
 .nav-chat-remove{width:24px;height:24px;margin-right:4px;border-radius:6px;color:var(--shell-muted);font-size:16px;opacity:0}
 .nav-chat:hover .nav-chat-remove{opacity:1}
@@ -431,6 +434,10 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .nav-project .project-color{width:16px;height:1px;background:none;flex:0 0 auto}
 .shared-mark{--shared-mark-ring:light-dark(#f7f7f7,#262626);flex:0 0 auto;color:light-dark(#8a8a8a,#a3a3a3);margin-left:2px}
 .nav-project .project-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* A chat lines up with its section's heading in Pinned and Recent, at the same height, whether it came from New chat (a
+   project of its own, App.jsx: nav-project-chat) or lives in Chats (.nav-chat-open). Projects keep their indent. */
+.nav-project-chat .project-color{display:none}
+.nav-project-chat>.project-button{padding-left:20px}
 .nav-pinned{margin-bottom:4px}
 .nav-search-button{margin-left:auto}
 /* The project's ⋯ sits in the row's flow beside the pin, not on top of it. The menu itself still
@@ -763,7 +770,8 @@ ul.reply-facts-plain{gap:4px}
    strength: faded, its grey fell to 2.8:1 on white (WCAG asks 4.5:1). */
 .chat-panel .messages .message-live>.message-actions{margin-top:5px;gap:4px}
 /* Faded at rest, but still readable: the icons keep 3:1 against the page and the words "Open in" are not faded (WCAG AA). */
-.chat-panel .messages .message-live>.message-actions>:not(.message-who):not(.open-as){opacity:.8}
+/* Softer until hovered, but never text: "2/2" of a reply's versions stays readable (4.5:1), like the who-line. */
+.chat-panel .messages .message-live>.message-actions>:not(.message-who):not(.open-as):not(.message-versions){opacity:.8}
 .chat-panel .messages .message-live:hover>.message-actions>*,.chat-panel .messages .message-live:focus-within>.message-actions>*{opacity:1}
 .chat-panel .messages .message-actions .message-who{font-size:11px;font-weight:400;margin-left:2px}
 .chat-panel .messages .message-actions .who-logo,.chat-panel .messages .message-actions .who-multi{display:none}
@@ -779,7 +787,7 @@ ul.reply-facts-plain{gap:4px}
 .navigation :is(.nav-project,.nav-chat)>:is(.nav-row-pin,.project-menu){display:none}
 .navigation :is(.nav-project,.nav-chat):is(:hover,:focus-within)>:is(.nav-row-pin,.project-menu),
 .navigation .nav-project>.project-menu:has([aria-expanded="true"]){display:inline-flex}
-.navigation .nav-empty{margin:2px 12px 6px;font-size:12px;color:var(--shell-muted)}
+.navigation .nav-empty{margin:2px 12px 6px 20px;font-size:12px;color:var(--shell-muted)}
 /* The message box grows with what is written or pasted, like Claude and ChatGPT: from one line up to about 40% of the
    window, then it scrolls inside. */
 .composer textarea{field-sizing:content;height:auto;min-height:36px;max-height:min(40vh,420px);overflow-y:auto;resize:none}

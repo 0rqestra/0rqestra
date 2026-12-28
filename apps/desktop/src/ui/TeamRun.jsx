@@ -85,20 +85,29 @@ export function AutoStep({ m, Icon }) {
   </details>;
 }
 
-export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan, kept = [], queued = null, customer = false, refused = null }) {
+// Why a plan cannot start when no agent can do its work: the team needs an AI that can work on this computer (an API
+// key answers in the chat, and does team work only when an agent in the tree is given it), or Orqestra AI.
+export const noTeamText = (customer = false, codexOnly = false) => customer
+  ? 'The team works through Orqestra AI, and it is not available right now. Check it under Plan and usage.'
+  : codexOnly
+    ? 'Codex only is on, and Codex cannot work on this computer right now. Turn Codex only off, or check Codex under AI accounts.'
+    : 'The team works through an AI subscription on this computer: Claude, ChatGPT, Gemini, Copilot or Kimi. An API key answers in the chat; to let the team use one, give it to an agent in the tree.';
+
+export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, startedRunId, busy, onStart, onTree, plannedBy, summary, autoStart = false, onAutoStart, coordination = null, onRecheck, onReplan, kept = [], queued = null, customer = false, refused = null, noTeam = false, onAccounts = null }) {
   // Roles the app cannot create (only the plan's team roles are made automatically) and no agent has.
   const missing = [...new Set(assignments.filter((t) => !t.agent && !TEAM_ROLES.includes(t.role)).map((t) => t.role))];
   const [routing, setRouting] = useState([]);
   const key = JSON.stringify(preview);
   useEffect(() => {
-    if (startedRunId || !window.orqestra?.team?.preview) return;
+    // Without an agent the preview can only refuse ("Invalid team."): the card says why instead (noTeamText).
+    if (startedRunId || noTeam || !window.orqestra?.team?.preview) return;
     let active = true;
     setRouting(null);
     window.orqestra.team.preview(preview).then(rows => { if (active) setRouting(rows); })
       // A refused preview reads as its own sentence, without Electron's "Error invoking remote method" in front.
       .catch(e => { if (active) setRouting([{problem: errorText(e)}]); });
     return () => { active = false; };
-  }, [key, startedRunId, busy]);
+  }, [key, startedRunId, busy, noTeam]);
   const [details, setDetails] = useState(false);
   const inTeam = (name) => (plan.team || []).some((m) => m.name.toLowerCase() === String(name).toLowerCase());
   const who = (t) => (t.planned && inTeam(t.planned) ? t.planned : t.agent?.name || t.planned || (plan.team || []).find((m) => m.role === t.role)?.name || t.role);
@@ -130,12 +139,13 @@ export function PlanCard({ preview, codexOnly, onCodexOnly, plan, assignments, s
       {!startedRunId && busy && <p className="plan-coord-advice" role="status">You can start this plan when the current work is done.</p>}
       {/* The last start was refused (the cloud is off, a limit): why, until the next start. */}
       {!startedRunId && refusedNote(refused) && <div className="plan-coord plan-coord-warn" role="status"><strong>Not started</strong><p className="plan-coord-advice">{refusedNote(refused)}</p></div>}
+      {!startedRunId && noTeam && <div className="plan-coord plan-coord-warn plan-no-team" role="status"><strong>No AI for the team yet</strong><p className="plan-coord-advice">{noTeamText(customer, codexOnly)}</p>{onAccounts && <button type="button" className="shell-button" onClick={onAccounts}>{customer ? 'Open Plan and usage' : 'Open AI accounts'}</button>}</div>}
       <div className="plan-actions">
         <button type="button" className="show-more" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? 'Hide plan' : 'Plan'}</button>
         {onAutoStart && !startedRunId && <label className="plan-auto" title="Plans in this project start as soon as they are made"><input type="checkbox" checked={autoStart} onChange={(e) => onAutoStart(e.target.checked)}/> Start automatically</label>}
         {!startedRunId && onCodexOnly && <label className="plan-auto" style={{marginRight:0,marginLeft:'auto'}}><input type="checkbox" checked={codexOnly} onChange={e => onCodexOnly(e.target.checked)}/> Codex only</label>}
-        {!startedRunId && missing.length > 0 && <button type="button" className="shell-button" onClick={onTree}>Set up {missing.join(', ')}</button>}
-        {!startedRunId && <button type="button" className="shell-button primary" disabled={busy || !routing || routing.some(r => r.problem) || missing.length > 0 || coord === 'blocked'} onClick={onStart}>{coord === 'blocked' ? 'Waiting for files' : coord === 'warn' ? 'Start anyway' : refusedNote(refused) ? 'Try again' : 'Start'}</button>}
+        {!startedRunId && !noTeam && missing.length > 0 && <button type="button" className="shell-button" onClick={onTree}>Set up {missing.join(', ')}</button>}
+        {!startedRunId && <button type="button" className="shell-button primary" disabled={busy || noTeam || !routing || routing.some(r => r.problem) || missing.length > 0 || coord === 'blocked'} onClick={onStart}>{coord === 'blocked' ? 'Waiting for files' : coord === 'warn' ? 'Start anyway' : refusedNote(refused) ? 'Try again' : 'Start'}</button>}
       </div>
     </div>
   );
@@ -271,6 +281,8 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
   return (
     <div className={`task-recovery reason-${kind}`} role="group" aria-label={`What happened to ${task.title}`}>
       {kind !== 'usage_limit' && <p className="recovery-title">{check?.reason && check.reason !== reason ? <strong>Not retried: </strong> : null}{shown.title}</p>}
+      {/* What the reviewer asked for, without a click: the first finding, the rest under See findings. */}
+      {kind === 'review_rejected' && open !== 'findings' && shown.findings?.length > 0 && <p className="recovery-line recovery-finding">{shown.findings[0]}{shown.findings.length > 1 ? ` (+${shown.findings.length - 1} more)` : ''}</p>}
       {kind === 'signed_out' && <p className="recovery-line">{providerReady ? `${tool} is ready now. Retry to continue.` : `Sign in to ${tool}, then come back here.`}</p>}
       {kind === 'usage_limit' && <div className="recovery-line">
         <strong>{tool} · Out of usage</strong> {resetText(shown.resetsAt)}

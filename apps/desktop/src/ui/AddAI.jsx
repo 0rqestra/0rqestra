@@ -4,8 +4,8 @@ import { askConfirm } from './Confirm.jsx';
 // Clicking an AI opens its panel: subscription tools (Claude Code, Codex, Antigravity, Copilot, Kimi) with their guided
 // sign-in (AccountsSetup.jsx), and API providers and custom endpoints saved by the main process (main/connections): a
 // key goes there once and never comes back.
-import React, { useEffect, useMemo, useState } from 'react';
-import { BILLING_TEXT, agentsUsing, aiTiles, draftFor, draftProblem, removeQuestion, roleChips, savePayload, testLine, useTargets } from './add-ai-ui.mjs';
+import React, { useEffect, useId, useMemo, useState } from 'react';
+import { BILLING_TEXT, agentsUsing, aiTiles, draftFor, draftProblem, methodBilling, removeQuestion, roleChips, savePayload, sheetLine, testLine, useLabel, useTargets } from './add-ai-ui.mjs';
 import { AccountDetail, useAccounts } from './AccountsSetup.jsx';
 import { colorFor, logoFor } from './ai-logos.mjs';
 import { budgetMicros, budgetText, CUSTOMER_PLAN_PREVIEW, dollars, orqestraAIView, planOffers, projectBudgetView, ROUTING_MODES, toggleAI, usageSummary } from './ai-settings.mjs';
@@ -13,6 +13,7 @@ import { planButton, planLine, planState, usageRows, yearlySaving } from './plan
 import { TOOL_NAMES } from './live-chat.mjs';
 import { accountsPageName } from './flavor-ui.mjs';
 import { modelLabel } from './reply-facts.mjs';
+import { AI_PLANS } from './ai-plans.mjs';
 
 const message = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -28,7 +29,7 @@ function UseFor({ id, nodes, onUseForManager, onUseForAgent }) {
     <div className="addai-use">
       <select aria-label="Choose an agent" value={choice} onChange={(e) => setChoice(e.target.value)}>
         <option value="">Use for…</option>
-        {targets.map((n) => <option key={n.id} value={n.id}>{n.role === 'Manager' ? `Manager (${n.name})` : `${n.name} (${n.role})`}</option>)}
+        {targets.map((n) => <option key={n.id} value={n.id}>{useLabel(n)}</option>)}
       </select>
       <button type="button" className="button" disabled={!choice} onClick={() => {
         const node = targets.find((n) => n.id === choice);
@@ -165,7 +166,7 @@ function AiSheet({ tile, vendor, account, accountsApi, now, refresh, use, connec
       <section className="ai-sheet" role="dialog" aria-modal="true" aria-label={tile.name} onClick={(e) => e.stopPropagation()}>
         <header className="ai-sheet-head">
           <Mark tile={tile} size={44}/>
-          <div><h2>{tile.name}</h2><small>{tile.by} · {tile.product}</small></div>
+          <div><h2>{tile.name}</h2>{sheetLine(tile) && <small>{sheetLine(tile)}</small>}</div>
           <span className={`ai-pill ${tile.tone}`}>{tile.status}</span>
           <button type="button" className="ai-sheet-close" aria-label="Close" onClick={onClose}>×</button>
         </header>
@@ -174,12 +175,12 @@ function AiSheet({ tile, vendor, account, accountsApi, now, refresh, use, connec
         {mine.length > 0 && <div className="ai-detail-section"><h3>Your connections</h3><div className="addai-cards">{mine.map((c) => <ConnectionCard key={c.id} c={c} api={api} now={now} notify={notify} nodes={nodes} projects={projects} chatTool={chatTool} onUseForManager={onUseForManager} onUseForAgent={onUseForAgent} onEdit={edit} onChanged={changed}/>)}</div></div>}
         {methods.length > 0 && !form && (
           <details className="ai-detail-section ai-key-choice" open={!tile.tool}>
-            <summary>{tile.tool ? `Or: pay per use with ${methods.length === 1 ? 'an API key' : 'a key'} instead` : 'Connect with a key'}</summary>
+            <summary>{tile.tool ? `Or: pay per use with ${methods.length === 1 ? 'an API key' : 'a key'} instead` : methods.some((m) => m.keyRequired) ? 'Connect with a key' : 'Connect a server'}</summary>
             {tile.tool && <p className="ai-detail-hint">Not needed when you use your {tile.name} account above. A key is billed by {tile.by} for each use, outside any subscription.</p>}
             <div className="ai-methods">
               {methods.map((m) => (
                 <div key={m.id} className="ai-method">
-                  <div><strong>{m.label}</strong><small>{BILLING_TEXT[m.billing]}</small></div>
+                  <div><strong>{m.label}</strong><small>{methodBilling(m)}</small></div>
                   <button type="button" className={`button ${tile.subscription ? '' : 'primary-button'}`} onClick={() => setForm({ method: m, initial: draftFor(vendor, m) })}>Connect</button>
                 </div>
               ))}
@@ -202,15 +203,20 @@ const number = (n) => new Intl.NumberFormat('en', { notation: n >= 100000 ? 'com
 // One subscription in "My subscriptions": the row opens its panel, the switch says whether the team may use it.
 function SubRow({ tile, on, last, onOpen, onToggle }) {
   const ready = tile.tone === 'is-ready';
+  const state = useId();
+  // Before it is ready the pill says where it stands ("Not installed"), so the line under the name says which plan it
+  // needs instead of the same words again: someone new sees at once which ones are free.
+  const line = ready ? [tile.plan, tile.used !== null ? `${tile.used}% used` : null] : [AI_PLANS[tile.tool]?.short || tile.status];
   return (
     <li className="billing-row">
-      <button type="button" className="billing-row-open" onClick={() => onOpen(tile.id)} aria-label={`${tile.name}: ${tile.status}`}>
+      {/* Named by what it shows, so speech input finds it by the words on screen; the pill is read with it. */}
+      <button type="button" className="billing-row-open" onClick={() => onOpen(tile.id)} aria-describedby={ready && tile.tool ? undefined : state}>
         <Mark tile={tile} size={30}/>
-        <span><strong>{tile.name}</strong><small>{[tile.plan, ready ? (tile.used !== null ? `${tile.used}% used` : null) : tile.status].filter(Boolean).join(' · ')}</small></span>
+        <span><strong>{tile.name}</strong><small>{line.filter(Boolean).join(' · ')}</small></span>
       </button>
       {ready && tile.tool
         ? <button type="button" role="switch" aria-checked={on} disabled={on && last} title={on && last ? 'The team needs at least one AI' : on ? 'The team may use it. Click to keep it for the chat only.' : 'Chat only. Click to let the team use it.'} className={`billing-switch${on ? ' is-on' : ''}`} aria-label={`Team may use ${tile.name}`} onClick={() => onToggle(tile.tool, !on)}><i/></button>
-        : <span className={`ai-pill ${tile.tone}`}>{tile.status}</span>}
+        : <span id={state} className={`ai-pill ${tile.tone}`}>{tile.status}</span>}
     </li>
   );
 }
@@ -422,9 +428,11 @@ function ProjectBudgetsCard({ commercial, sharedProjects }) {
   );
 }
 
-function UsageCard({ projects, now, commercial = false }) {
+function UsageCard({ projects, now, commercial = false, connections = [] }) {
   const monthKey = new Date(now).toISOString().slice(0, 7);
   const u = useMemo(() => usageSummary(projects, now), [projects, monthKey]);
+  // An answer through one of your own connections is counted under its id (conn_…): it shows the name you gave it.
+  const toolName = (tool) => TOOL_NAMES[tool] || connections.find((c) => c.id === tool)?.name || (tool.startsWith('conn_') ? 'Own AI connection' : tool);
   const month = new Date(u.from).toLocaleString('en', { month: 'long', year: 'numeric' });
   // The customer app: the account's own numbers are above (every device); this is only what ran here, when anything did.
   if (commercial && !u.calls) return null;
@@ -433,15 +441,15 @@ function UsageCard({ projects, now, commercial = false }) {
       <div className="billing-card-head"><h2>{commercial ? `On this computer · ${month}` : `Usage in ${month}`}</h2><span>From this app's own records</span></div>
       {!u.calls ? <p className="billing-empty">Nothing has run this month yet. When the Manager or the team answers, every request shows up here.</p> : <>
         <div className="billing-stats">
-          <div><strong>{number(u.calls)}</strong><span>AI requests</span></div>
+          <div><strong>{number(u.calls)}</strong><span>{u.calls === 1 ? 'AI request' : 'AI requests'}</span></div>
           <div><strong>{number(u.teamCalls)}</strong><span>by the team</span></div>
-          {!commercial && <div><strong>{number(u.inputTokens + u.outputTokens)}</strong><span>tokens reported{u.unreported ? ` (${u.unreported} without)` : ''}</span></div>}
+          {!commercial && <div><strong>{number(u.inputTokens + u.outputTokens)}</strong><span>tokens reported{u.unreported ? ` (${u.unreported} ${u.unreported === 1 ? 'request' : 'requests'} did not say)` : ''}</span></div>}
           {commercial && <div><strong>{dollars(u.chargedMicros)}</strong><span>charged by Orqestra AI{u.charged < u.calls ? ` (${u.calls - u.charged} via your own keys or without a reported cost)` : ''}</span></div>}
         </div>
         {commercial ? <details className="customer-usage-details"><summary>See AI usage details</summary><ul className="billing-bars" aria-label="Requests per AI">
           {u.tools.map((t) => (
             <li key={t.tool}>
-              <span className="billing-bar-name">{logoFor(t.tool) && <AILogo id={t.tool} size={14}/>}{TOOL_NAMES[t.tool] || (t.tool.startsWith('conn_') ? 'Own AI connection' : t.tool)}</span>
+              <span className="billing-bar-name">{logoFor(t.tool) && <AILogo id={t.tool} size={14}/>}{toolName(t.tool)}</span>
               <i><b style={{ width: `${Math.max(2, Math.round(t.share * 100))}%`, background: colorFor(t.tool) || undefined }}/></i>
               <em>{t.calls}</em>
             </li>
@@ -449,13 +457,20 @@ function UsageCard({ projects, now, commercial = false }) {
         </ul></details> : <ul className="billing-bars" aria-label="Requests per AI">
           {u.tools.map((t) => (
             <li key={t.tool}>
-              <span className="billing-bar-name">{logoFor(t.tool) && <AILogo id={t.tool} size={14}/>}{TOOL_NAMES[t.tool] || (t.tool.startsWith('conn_') ? 'Own AI connection' : t.tool)}</span>
+              <span className="billing-bar-name">{logoFor(t.tool) && <AILogo id={t.tool} size={14}/>}{toolName(t.tool)}</span>
               <i><b style={{ width: `${Math.max(2, Math.round(t.share * 100))}%`, background: colorFor(t.tool) || undefined }}/></i>
               <em>{t.calls}</em>
             </li>
           ))}
         </ul>}
-        {u.projects.length > 0 && <p className="billing-projects">{u.projects.slice(0, 5).map((p) => `${p.name}: ${p.calls}`).join(' · ')}</p>}
+        {/* One row each: names like "Branch · Plan" made a line joined with " · " unreadable. */}
+        {u.projects.length > 0 && <div className="billing-projects">
+          <h3>By chat and project</h3>
+          <ul>
+            {u.projects.slice(0, 5).map((p) => <li key={p.id}><span title={p.name}>{p.name}</span><em>{number(p.calls)}</em></li>)}
+            {u.projects.length > 5 && <li className="billing-projects-more">and {u.projects.length - 5} more</li>}
+          </ul>
+        </div>}
       </>}
       {commercial && <p className="billing-note-line">Only requests from this computer. Your plan's numbers above count every device.</p>}
     </section>
@@ -492,6 +507,8 @@ export function AddAIPage({ projects = [], sharedProjects = [], nodes = [], chat
   // Every AI with an API key or an endpoint, also one that has a subscription tool (Google: Antigravity and Gemini API).
   const keyed = tiles.filter((t) => (catalog.find((v) => v.id === t.id)?.methods || []).some((m) => m.supported && m.kind !== 'cli'));
   const teamOn = subs.filter((t) => t.tone === 'is-ready' && t.tool && !aiSettings.off.includes(t.tool));
+  // The team's switch is on a row once its AI is ready; until one is, the card has no switch to explain.
+  const switches = subs.some((t) => t.tone === 'is-ready' && t.tool);
   const toggle = (tool, on) => onAISettings?.(toggleAI(aiSettings, tool, on));
   // Paying per use is a choice: a switch with what it means, and each connected AI with how it is paid for. In the
   // customer app it belongs with own API keys, under Advanced; Orqestra AI is paid from credits.
@@ -513,8 +530,9 @@ export function AddAIPage({ projects = [], sharedProjects = [], nodes = [], chat
     const n = connections.filter((c) => c.vendor === t.id).length;
     return (
       <li key={t.id} className="billing-row">
-        <button type="button" className="billing-row-open" onClick={() => setOpen(t.id)} aria-label={`${t.name}: ${t.status}`}>
-          <Mark tile={t} size={30}/><span><strong>{t.name}</strong><small>{t.product || t.by}</small></span>
+        <button type="button" className="billing-row-open" onClick={() => setOpen(t.id)}>
+          {/* "Gemini" over "Gemini" said nothing: the product only when it is another name (xAI, Grok). */}
+          <Mark tile={t} size={30}/><span><strong>{t.name}</strong>{t.product && t.product !== t.name && <small>{t.product}</small>}</span>
         </button>
         <span className={`ai-pill ${n ? 'is-ready' : 'is-off'}`}>{n ? (n > 1 ? `${n} connected` : 'Connected') : 'Add key'}</span>
       </li>
@@ -545,13 +563,13 @@ export function AddAIPage({ projects = [], sharedProjects = [], nodes = [], chat
       {commercial && <OrqestraAICard commercial refreshKey={checks} onChanged={() => setChecks((n) => n + 1)} onCheck={check} checking={loading} advanced={<>
         <section className="plan-keys" aria-label="Your own API keys">{meteredCard}{noKeys || <ul className="billing-list">{keyRows}</ul>}</section>
         <ProjectBudgetsCard commercial sharedProjects={sharedProjects}/>
-        <UsageCard projects={projects} now={now} commercial/>
+        <UsageCard projects={projects} now={now} connections={connections} commercial/>
       </>}/>}
       {!commercial && (noKeys || <div className="billing-columns">
           <section className="billing-card" aria-label="My subscriptions">
-            <div className="billing-card-head"><h2>My subscriptions</h2><span>Team may use</span></div>
+            <div className="billing-card-head"><h2>My subscriptions</h2>{switches && <span>Team may use</span>}</div>
             <ul className="billing-list">{subs.map((t) => <SubRow key={t.id} tile={t} on={!aiSettings.off.includes(t.tool)} last={teamOn.length <= 1} onOpen={setOpen} onToggle={toggle}/>)}</ul>
-            <p className="billing-note-line">Switched off: the AI still answers in the chat, but the team does not use it.</p>
+            {switches && <p className="billing-note-line">Switched off: the AI still answers in the chat, but the team does not use it.</p>}
           </section>
           <OrqestraAICard commercial={false} refreshKey={checks} onChanged={() => setChecks((n) => n + 1)}/>
           <section className="billing-card" aria-label="My API keys">
@@ -559,7 +577,7 @@ export function AddAIPage({ projects = [], sharedProjects = [], nodes = [], chat
             <ul className="billing-list">{keyRows}</ul>
           </section>
         </div>)}
-      {!commercial && <UsageCard projects={projects} now={now}/>}
+      {!commercial && <UsageCard projects={projects} now={now} connections={connections}/>}
       {tile && <AiSheet tile={tile} vendor={catalog.find((v) => v.id === tile.id)} account={tile.tool ? accounts.find((a) => a.provider === tile.tool) : null} accountsApi={accountsApi} now={now} refresh={check} use={{ managerProvider, agents, onUseForManager, onUseForAgent }} connections={connections} api={api} notify={notify} nodes={nodes} projects={projects} chatTool={chatTool} onUseForManager={onUseForManager} onUseForAgent={onUseForAgent} changed={changed} onClose={() => setOpen(null)}/>}
     </section>
   );

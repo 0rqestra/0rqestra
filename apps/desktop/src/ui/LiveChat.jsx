@@ -19,7 +19,8 @@ import { LiveStatus, ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 import { AILogo } from './AddAI.jsx';
 import { pickerGroups } from './live-chat.mjs';
 import { isModelOff, pickerAgents } from './chat-agents.mjs';
-import { answersFor, readyProviders } from './live-chat.mjs';
+import { answersFor, autoCanAnswer, readyProviders } from './live-chat.mjs';
+import { whyNoAnswer } from './live-chat.mjs';
 import { creditsOffer, withRefillDay } from './ai-settings.mjs';
 
 // Who answers, as a menu like the model menus of Claude and ChatGPT: Auto or one tool, then the level
@@ -60,14 +61,20 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
     return () => { window.removeEventListener('mousedown', away); window.removeEventListener('keydown', key); };
   }, [open, view]);
   // Keyboard: focus goes into the menu when it opens (and when a submenu opens); arrow keys move through its rows.
-  useEffect(() => { if (open) menu.current?.querySelector('button')?.focus(); }, [open, view]);
+  useEffect(() => { if (open) menu.current?.querySelector('button:not([disabled])')?.focus(); }, [open, view]);
   const arrows = (e) => {
     const row = nextMenuRow([...(menu.current?.querySelectorAll('button:not([disabled])') || [])], document.activeElement, e.key);
     if (row) { e.preventDefault(); row.focus(); }
   };
   const choose = (next, close = true) => { onChange(next); if (close) { setOpen(false); setView(null); } };
   const unavailable = (statuses || []).filter(t => t.exhausted || t.meteredDisabled);
-  if (!unavailable.length && ready.length === 0) return <span className="chat-target"><button type="button" className="chat-connect" onClick={onAccounts}>{customer ? 'Plan and usage' : 'Connect an AI'}</button></span>;
+  const autoOk = autoCanAnswer(statuses);
+  if (!unavailable.length && ready.length === 0) {
+    // An AI that is installed but signed out says so here too, and opens that AI's sign-in, like the empty chat's card.
+    const why = customer ? null : whyNoAnswer(statuses);
+    const signIn = why?.reason === 'signIn' ? why.tool : null;
+    return <span className="chat-target"><button type="button" className="chat-connect" onClick={() => onAccounts?.(signIn?.provider)}>{customer ? 'Plan and usage' : signIn ? `Sign in to ${signIn.name || 'your AI'}` : 'Connect an AI'}</button></span>;
+  }
   const auto = target.provider === 'auto' && !onAgent;
   // The button says what answers: "Auto", "Claude · Auto" or the model's own name ("Claude Sonnet 5.5"), or a saved agent.
   // Orqestra AI on Auto without a company is plain Auto: the person never has to think about "Orqestra AI".
@@ -79,6 +86,11 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
   const Robot = () => (Icon ? <Icon name="robot" size={16} className="picker-logo"/> : <span className="picker-logo-blank"/>);
   const inGroup = view ? groups.find((g) => g.key === view) : null;
   const short = (g, m) => { const full = modelLabel(m.id) || m.label; return full.startsWith(`${g.name} `) ? full.slice(g.name.length + 1) : full; };
+  // The open row's one model, when it has only one (a local server often has one loaded): Auto is that model.
+  const realModels = inGroup ? inGroup.models.filter((m) => m.id !== 'auto' && m.id !== 'default') : [];
+  const onlyModel = realModels.length === 1 ? realModels[0] : null;
+  // A row that is a whole AI (not one company inside Orqestra AI): turning off its only model takes the AI out of the project.
+  const wholeAI = Boolean(inGroup) && inGroup.key === inGroup.provider;
   const AgentRow = ({ row }) => <button type="button" role="menuitemradio" className="picker-agent" aria-checked={target.agentKey === row.key} onClick={() => choose({ ...row.target, agentTool: row.target.agentTool })}>
     <Robot/>
     <span className="picker-text"><strong>{row.name}</strong><small>{row.line}</small>{row.warning && <small className="picker-warning">{row.warning}</small>}</span>
@@ -97,10 +109,11 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
         <span>{label}</span><span className="picker-chevron" aria-hidden="true">⌄</span>
       </button>
       {open && !inGroup && <div className="picker-menu" role="menu" aria-label="Who answers" ref={menu} onKeyDown={arrows}>
-        <button type="button" role="menuitemradio" aria-checked={plainAuto} onClick={() => choose({ provider: 'auto', model: 'auto', effort: null })}>
+        {/* With API keys only, Auto has nothing it may pick (live-chat.mjs: autoCanAnswer): the row says why. */}
+        <button type="button" role="menuitemradio" aria-checked={plainAuto} disabled={!autoOk} onClick={() => choose({ provider: 'auto', model: 'auto', effort: null })}>
           {/* Auto has its own mark, so its words line up with the AIs and agents under it. */}
           {Icon ? <Icon name="spark" size={16} className="picker-logo picker-auto"/> : <span className="picker-logo-blank"/>}
-          <span className="picker-text" title={TOOL_INFO.auto}><strong>Auto</strong><small>Picks the best AI for each message</small></span><Check on={plainAuto} />
+          <span className="picker-text" title={TOOL_INFO.auto}><strong>Auto</strong><small>{autoOk ? 'Picks the best AI for each message' : 'Needs an AI plan, not just an API key'}</small></span><Check on={plainAuto} />
         </button>
         {unavailable.map(t => <button key={t.provider} disabled type="button" role="menuitem"><span className="picker-text"><strong>{t.name}</strong><small>{routeLabel(t)}</small></span></button>)}
         {agents.auto.length > 0 && <>
@@ -126,12 +139,13 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
       {open && inGroup && <div className="picker-menu" role="menu" aria-label={inGroup.name} ref={menu} onKeyDown={arrows}>
         <button type="button" className="picker-back" onClick={() => setView(null)}><span aria-hidden="true">‹</span>{inGroup.name}</button>
         {!inGroup.noAuto && <button type="button" role="menuitemradio" aria-checked={!onAgent && chosenGroup?.key === inGroup.key && target.model === 'auto'} onClick={() => choose({ provider: inGroup.provider, model: 'auto', effort: null, ...(inGroup.family ? { family: inGroup.family } : {}) })}>
-          <span className="picker-text"><strong>Auto</strong><small>The best {inGroup.name} model for each message</small></span><Check on={!onAgent && chosenGroup?.key === inGroup.key && target.model === 'auto'} />
+          <span className="picker-text"><strong>Auto</strong><small>{onlyModel ? `Uses ${short(inGroup, onlyModel)}, its only model` : `The best ${inGroup.name} model for each message`}</small></span><Check on={!onAgent && chosenGroup?.key === inGroup.key && target.model === 'auto'} />
         </button>}
         {inGroup.models.map((m) => {
           const off = Boolean(m.exhausted) || isModelOff(modelsOff, inGroup.provider, m.id);
           const picked = !onAgent && target.provider === inGroup.provider && target.model === m.id;
-          const switchable = !m.exhausted && onToggleModel && m.id !== 'default' && m.id !== 'auto';
+          // An AI's only model has no switch while it is on: turning it off would only take that AI out of the project.
+          const switchable = !m.exhausted && onToggleModel && m.id !== 'default' && m.id !== 'auto' && !(wholeAI && m === onlyModel && !off);
           return <div key={m.id} className={`picker-model-row ${off ? 'is-off' : ''}`}>
             <button type="button" role="menuitemradio" aria-checked={picked} aria-disabled={off || undefined} title={off ? 'Turned off in this project. Turn it on to pick it.' : modelInfo(m) || undefined} onClick={() => { if (!off) choose({ provider: inGroup.provider, model: m.id, effort: null }, !m.efforts.length); }}>
               <span className="picker-text"><strong>{short(inGroup, m)}</strong>{off && <small>{m.exhausted ? routeLabel(current,m.id) : "Off in this project"}</small>}</span><Check on={picked} />
@@ -313,7 +327,7 @@ export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, onMem
               {f.detail && <small>{f.detail}</small>}
             </div>
             <div className="reply-failure-actions">
-              {['not_installed', 'not_signed_in', 'not_subscription'].includes(m.reason) && <button type="button" className="button" onClick={onAccounts}>Open AI settings</button>}
+              {(f.accounts || ['not_installed', 'not_signed_in', 'not_subscription'].includes(m.reason)) && onAccounts && <button type="button" className="button" onClick={onAccounts}>Open AI settings</button>}
               {onRetry && <button type="button" className="button" disabled={busy} onClick={onRetry}>Try again</button>}
             </div>
           </div>); })()

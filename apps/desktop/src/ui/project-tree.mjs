@@ -100,7 +100,10 @@ const inProduct = (file, p) => (p.files || []).includes(file) || (p.folder && p.
 // from Live Sync ([{ userId, agentId, agentName, model?, provider?, status, title }]).
 export function projectTree({ tools = [], catalog = [], messages = [], graph = null, lead = null, people = [], products = [], partners = [], now = Date.now(), customer = false } = {}) {
   const list = familiesFor(customer);
-  const famOf = (model, provider) => familyFor(model, provider, customer);
+  // A model the families do not know, from one of your own connections, goes by the connection's company (a fine-tuned
+  // model on an xAI key is still Grok). Your own server's models, whoever made them, are open models.
+  const byConnection = new Map((tools || []).filter((t) => t?.connection?.vendor).map((t) => [t.provider, t.connection.vendor === 'custom' ? 'open' : t.connection.vendor]));
+  const famOf = (model, provider) => familyFor(model, provider, customer) || (byConnection.has(provider) ? list.find((f) => f.vendor === byConnection.get(provider))?.id || null : null);
   // Which families are connected: any tool, or any model a tool offers, from that company.
   const connected = new Set();
   // The models each family offers here, by short name, for its details ("Sonnet 5.5, Opus 5.5").
