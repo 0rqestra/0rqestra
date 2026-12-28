@@ -60,6 +60,13 @@ describe('the direction a piece of a reply reads in', () => {
     expect(ui('look.css')).toContain('.message-user .message-body{unicode-bidi:plaintext}');
   });
 
+  it('does the same in the guest chat on orqestra.se', () => {
+    const css = ui('../../../web/site/site.css');
+    expect(css).toMatch(/\.thread\{[^}]*text-align:start\}/);
+    expect(css).toMatch(/\.thread li\{[^}]*unicode-bidi:plaintext\}/);
+    expect(ui('../../../web/site/index.html')).toContain('<textarea id="start-message" dir="auto"');
+  });
+
   it('is bundled', () => {
     const build = fs.readFileSync(path.join(here, '../../scripts/build-ui.mjs'), 'utf8');
     expect(build).toContain("modules.textDir = compile('text-dir.mjs', plain);");
