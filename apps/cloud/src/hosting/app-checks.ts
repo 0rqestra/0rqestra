@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { WebSocket } from "ws";
 import { contentType } from "../../../desktop/src/main/preview/products";
 import type { BrowserInput, BrowserResult } from "./browser-runner";
@@ -88,14 +89,18 @@ const at = (value: unknown, dotted: string): unknown => {
   return v;
 };
 
+// A text holds a part of itself; a list holds an item that is the wanted one, or a text with it in it.
+const contains = (got: unknown, wanted: unknown): boolean => (typeof got === "string" ? got.includes(String(wanted))
+  : Array.isArray(got) && got.some((item) => isDeepStrictEqual(item, wanted) || (typeof item === "string" && item.includes(String(wanted)))));
+
 // The first path that does not hold, as "path = expected, got actual"; null when all do.
 function unmet(value: unknown, match: Match): string | null {
   for (const [dotted, want] of Object.entries(match)) {
     const got = at(value, dotted);
     const w = want as { contains?: unknown; exists?: unknown } | null;
-    const holds = w && typeof w === "object" && "contains" in w ? typeof got === "string" && got.includes(String(w.contains))
+    const holds = w && typeof w === "object" && "contains" in w ? contains(got, w.contains)
       : w && typeof w === "object" && "exists" in w ? (got !== undefined && got !== null) === Boolean(w.exists)
-      : got === want;
+      : isDeepStrictEqual(got, want);
     if (!holds) return `${dotted} = ${JSON.stringify(want)}, got ${short(JSON.stringify(got) ?? "nothing", 80)}`;
   }
   return null;

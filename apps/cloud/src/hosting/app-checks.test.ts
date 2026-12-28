@@ -69,6 +69,16 @@ describe("checking a version that has started", () => {
     expect(r.checks.find((c) => c.id === "app-assets")).toMatchObject({ status: "failed", detail: "style.css: status 404." });
   });
 
+  it("compares lists and objects by what they hold, and finds a text in a list", async () => {
+    const port = await listen(http.createServer((_req, res) => res.writeHead(200, { "content-type": "application/json" }).end('{"notes":["milk","rye bread"],"who":{"name":"Ann","tags":["a"]}}')));
+    const note = (id: string, expect: object) => ({ id, title: id, steps: [{ client: "ann", request: "GET /api", expect }] });
+    const r = await checkApp({ target: { kind: "container", host: "127.0.0.1", port }, dir: project(spec(
+      note("holds", { notes: { contains: "milk" } }), note("part", { notes: { contains: "bread" } }), note("same", { who: { name: "Ann", tags: ["a"] } }),
+      note("lacks", { notes: { contains: "eggs" } }), note("differs", { who: { name: "Ann", tags: [] } }),
+    )) });
+    expect(Object.fromEntries(r.checks.filter((c) => !c.id.startsWith("app-")).map((c) => [c.id, c.status]))).toEqual({ holds: "passed", part: "passed", same: "passed", lacks: "failed", differs: "failed" });
+  });
+
   it("talks to a WebSocket server", async () => {
     const server = http.createServer((_req, res) => res.writeHead(200, { "content-type": "text/plain" }).end("ok"));
     const sockets = new WebSocketServer({ server });
