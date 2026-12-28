@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ConnectionService, ConnectionStore, migrateFile, type SecretBox } from "./store.js";
 import { CATALOG, findMethod } from "./catalog.js";
-import { checkBaseUrl, cleanError } from "./openai-compatible.js";
+import { checkBaseUrl, cleanError, retryAt } from "./openai-compatible.js";
 import { ChatService, parseSend } from "../chat-service.js";
 import { parseAgents, parseTeamMembers } from "../team/team-service.js";
 import { adapterOf, EventQueue, type ChatEvent, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus } from "../providers/types.js";
@@ -48,6 +48,8 @@ beforeAll(async () => {
       }
       if (req.method === "POST" && url === "/v1/chat/completions") {
         if (body?.model === "broken:1b") { res.writeHead(500, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: { message: "model failed to load" } })); }
+        // busy:1b: a rate limit of 20 seconds, as OpenAI and Groq send it.
+        if (body?.model === "busy:1b") { res.writeHead(429, { "content-type": "application/json", "retry-after": "20" }); return res.end(JSON.stringify({ error: { message: "Rate limit reached. Please try again in 20s." } })); }
         if (body?.model === "missing") { res.writeHead(404, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: { message: "model 'missing' not found" } })); }
         res.writeHead(200, { "content-type": "text/event-stream" });
         for (const part of ["Hello", " from ", String(body?.model)]) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: part } }] })}\n\n`);
@@ -166,6 +168,32 @@ describe("custom model: test, assign, and use after a restart (local mock server
     expect(agent).toMatchObject({ tool: saved.id, toolName: "My Llama", model: "meta-llama/Llama-4-Scout" });
     const reply = await collect(adapterOf({ claude: new CliFake("claude"), codex: new CliFake("codex"), connections: second }, agent!.tool).chat({ provider: agent!.tool, model: agent!.model, effort: null, history: [], text: "Build it", cwd: "", raw: true }).events);
     expect(reply.at(-1)).toMatchObject({ type: "completed", text: "Hello from meta-llama/Llama-4-Scout" });
+  });
+
+  it("gives a 429 the end the provider named, and does not ask again before it", async () => {
+    const service = new ConnectionService(new ConnectionStore(tmp(), box));
+    const c = service.save({ method: "custom-openai", name: "Mock", baseUrl: `${base}/v1`, model: "llama3.2:3b" });
+    const ask = () => collect(service.adapter(c.id)!.chat({ provider: c.id, model: "busy:1b", effort: null, history: [], text: "x", cwd: "", raw: true }).events);
+    const before = Math.floor(Date.now() / 1000);
+    const told = (await ask()).at(-1) as Extract<ChatEvent, { type: "failed" }>;
+    expect(told).toMatchObject({ type: "failed", reason: "usage_limit", message: "Rate limit reached. Please try again in 20s." });
+    expect(told.resetsAt! - before).toBeGreaterThanOrEqual(19);
+    expect(told.resetsAt! - before).toBeLessThanOrEqual(22);
+    const asked = seen.length;
+    expect((await ask()).at(-1)).toMatchObject({ type: "failed", reason: "usage_limit", resetsAt: told.resetsAt });
+    expect(seen.length).toBe(asked);
+  });
+
+  it("reads Retry-After as seconds or a date, and waits a minute without it", () => {
+    const now = Date.UTC(2026, 11, 28, 4, 0, 0);
+    const s = now / 1000;
+    expect(retryAt("20", now)).toBe(s + 20);
+    expect(retryAt(null, now)).toBe(s + 60);
+    expect(retryAt("soon", now)).toBe(s + 60);
+    expect(retryAt(new Date(now + 90_000).toUTCString(), now)).toBe(s + 90);
+    // Never at once and never more than a day away.
+    expect(retryAt("0", now)).toBe(s + 5);
+    expect(retryAt(String(7 * 24 * 3600), now)).toBe(s + 24 * 3600);
   });
 
   it("reports a wrong model, a stopped server and a removed connection clearly", async () => {

@@ -98,3 +98,42 @@ it("guards each dispatch, isolates model limits and accepts a confirmed reset", 
   ask("sonnet");
   expect(calls).toBe(4);
 });
+
+describe("a limit of a connection (an API key or the person's own server)", () => {
+  const id = "conn_abcdefghij12";
+  it("lasts a minute without a reset, keeps a reset the provider named, and is lifted by an answer", async () => {
+    let now = 1_000_000;
+    const store = new LimitsStore(() => now);
+    let calls = 0;
+    let answer: ChatEvent = { type: "failed", reason: "usage_limit", message: "Rate limit reached.", text: "" };
+    const adapter = recordLimits<ProviderAdapter>({ id, status: async () => status("claude"),
+      chat: () => { calls++; const q = new EventQueue<ChatEvent>(); q.push(answer); q.end(); return { events: q, stop() {} }; } }, store);
+    const ask = async () => { for await (const event of adapter.chat({ provider: id, model: null, effort: null, history: [], text: "fixture", cwd: "." }).events) void event; };
+    await ask();
+    expect(store.limit(id)).toEqual({ reset: 1060 });
+    await ask();
+    expect(calls).toBe(1);
+    now += 61_000;
+    answer = { type: "completed", text: "ok", usage: null, limits: [] };
+    await ask();
+    expect(calls).toBe(2);
+    expect(store.limit(id)).toBeNull();
+    answer = { type: "failed", reason: "usage_limit", message: "", text: "", resetsAt: 1081 };
+    await ask();
+    expect(store.limit(id)).toEqual({ reset: 1081 });
+  });
+
+  it("drops a block with no end that an older version saved, but keeps the others", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-limit-conn-"));
+    try {
+      const file = path.join(dir, "limits.json");
+      fs.writeFileSync(file, JSON.stringify({ __routes: { [id]: null, [`${id}/some-model`]: null, conn_abcdefghij34: 2000, claude: null } }));
+      const store = new LimitsStore(() => 1_000_000);
+      store.persistTo(file);
+      expect(store.limit(id)).toBeNull();
+      expect(store.limit(id, "some-model")).toBeNull();
+      expect(store.limit("conn_abcdefghij34")).toEqual({ reset: 2000 });
+      expect(store.limit("claude")).toEqual({ reset: null });
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+});
