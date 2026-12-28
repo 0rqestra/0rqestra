@@ -67,6 +67,18 @@ describe("the files a finished run offers", () => {
       ? `${file("cart.js", "function cart() { return 2; }")}\n${file("index.html", '<script src="cart.js"></script>broken')}` : file("cart.js", "function cart() { return 1; }")), (p) => !p.includes("broken"), "team");
     expect(r.team.statusOf("t1")).toBe("done");
     expect(fs.readFileSync(path.join(ws, "cart.js"), "utf8")).toContain("return 1");
-    expect(r.files).toEqual({ "cart.js": "ready, reviewed", "index.html": "same, reviewed" });
+    // index.html was only lent to the task for the connection: it is put back, and nothing offers to apply it.
+    expect(r.files["cart.js"]).toBe("ready, reviewed");
+    expect(r.files["index.html"]).not.toContain("ready");
+  });
+
+  it("a start file put back after a rejected connection is not offered as reviewed", async () => {
+    fs.writeFileSync(path.join(ws, "index.html"), "<h1>Shop</h1>");
+    // The person has a newer index.html in the project folder than the team's copy.
+    fs.writeFileSync(path.join(checkout, "index.html"), "<h1>My own shop</h1>");
+    const r = await run([task("t1", ["cart.js"])], (_id, p) => (p.includes("nothing in the product uses") || p.includes("Broken page")
+      ? `${file("cart.js", "function cart() { return 2; }")}\n${file("index.html", '<script src="cart.js"></script>broken')}` : file("cart.js", "function cart() { return 1; }")), (p) => !p.includes("broken"), "team");
+    expect(r.files["cart.js"]).toBe("ready, reviewed");
+    expect(r.files["index.html"]).not.toContain("ready");
   });
 });

@@ -2669,7 +2669,10 @@ The user answered: ${q.answer}`);
     // Review changes compares the files with what was delivered last: record the version put back, and that it was
     // approved, else it says the files changed after the run and they can never be applied.
     const author = this.deliveredBy.get(task.id) ?? this.o.agents.find((a) => a.id === this.holderOf.get(task.id));
-    if (back.length) this.o.computer?.delivered(task.id, author?.agentKey, author?.name ?? "", back.map((f) => f.path));
+    // Only the task's own delivery: a start file it was also allowed to change for the connection was never reviewed.
+    const own = new Set((this.outputs.get(task.id)?.files ?? []).map((p) => p.toLowerCase()));
+    const reviewed = back.filter((f) => own.has(f.path.toLowerCase()));
+    if (reviewed.length) this.o.computer?.delivered(task.id, author?.agentKey, author?.name ?? "", reviewed.map((f) => f.path));
     for (const name of this.approvedBy.get(task.id) ?? []) {
       const reviewer = this.o.agents.find((a) => a.name === name);
       if (reviewer) this.o.emit({ type: "review", taskId: task.id, reviewerId: reviewer.id, approved: true, problems: [] });
