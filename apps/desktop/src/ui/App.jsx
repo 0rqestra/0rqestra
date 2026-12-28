@@ -43,7 +43,7 @@ import {AgentPanel} from './AgentPanel.jsx';
 import {MemoryDialog} from './Memory.jsx';
 import {restOfPlan,runFiles} from './calm-run.mjs';
 import {START_IDEAS,isNewUser} from './onboarding.mjs';
-import {addChats,chatList,chatTitle,ensureGeneral,GENERAL_ID,isGeneral,needsProject,promoteChat,windowTitle,removeChat,switchChat,renameChat,withAutoChatName,CHAT_WINDOW,earlierStart,firstShownMessage,messagesEnter,enqueue,withoutQueued,queueStep,restoredText,restoreNote,queueKey,QUEUE_MAX,rewritable,chatWork,stopLabel,rewriteFrom,nameAfterRewrite} from './chats.mjs';
+import {addChats,chatList,chatTitle,ensureGeneral,GENERAL_ID,isGeneral,needsProject,promoteChat,windowTitle,openChatName,removeChat,switchChat,renameChat,withAutoChatName,CHAT_WINDOW,earlierStart,firstShownMessage,messagesEnter,enqueue,withoutQueued,queueStep,restoredText,restoreNote,queueKey,QUEUE_MAX,rewritable,chatWork,stopLabel,rewriteFrom,nameAfterRewrite} from './chats.mjs';
 import {chatToMarkdown,downloadText,exportFileName,exportMessages,parseImport,toAppChats} from './chat-io.mjs';
 import {AttachMenu,PendingAttachments,SentAttachments,attachFiles,handlePaste,MAX_ATTACHMENTS} from './Attachments.jsx';
 import {VoiceInput} from './VoiceInput.jsx';
@@ -575,7 +575,8 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   // A reply that finishes while you look elsewhere leaves a blue dot on its chat in the sidebar.
   const [unread,setUnread]=useState({});const viewing=useRef({page:'project',projectId:null});
   const unreadChats=Object.keys(unread).length;
-  useEffect(()=>{document.title=windowTitle(flavor.name,unreadChats);},[flavor.name,unreadChats]);
+  const titleChat=openChatName(project);
+  useEffect(()=>{document.title=windowTitle(flavor.name,unreadChats,titleChat);},[flavor.name,unreadChats,titleChat]);
   function endReply(requestId,projectId){replies.current.delete(requestId);setReplying(x=>{const n={...x};delete n[projectId];return n;});const p=projectsRef.current.find(x=>x.id===projectId);const v=viewing.current;if(p&&!(v.page==='project'&&v.projectId===projectId))setUnread(u=>({...u,[`${projectId}:${p.chatId}`]:true}));}
   function updateReply(projectId,messageId,event){setProjects(ps=>ps.map(p=>{if(p.id!==projectId)return p;const messages=p.messages.map(m=>m.id===messageId?applyChatEvent(m,event):m);const done=event.type==='completed'?messages.find(m=>m.id===messageId):null;const next=done?.route?.lead?withLead({...p,messages},{type:'route',route:done.route},Date.now()):{...p,messages};return done?withAutoChatName(next):next;}));}
   // The words of a reply are shown together once a frame (stream-batch.mjs), so a long chat is not drawn again for each piece.
