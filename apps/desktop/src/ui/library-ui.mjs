@@ -28,11 +28,14 @@ export function addedText(added, folder) {
   return `Added ${names.length === 1 ? '1 file' : `${names.length} files`} to ${where}: ${list}.${renamed.length ? ` ${renamed.length === 1 ? 'One name was' : `${renamed.length} names were`} already taken, so a number was added; nothing was overwritten.` : ''}`;
 }
 
-// Files from a drop or a file input; folders dropped from the desktop have no bytes and are left out.
+// Files from a drop or a file input; folders dropped from the desktop are left out. On Windows a folder has no size; on
+// macOS and Linux it has one, and only reading it fails. What cannot be read never stops the other files.
 export async function readDropped(fileList, limit = 50) {
   const files = [...(fileList || [])].filter((f) => f && typeof f.arrayBuffer === 'function' && (f.size > 0 || f.type));
-  const skipped = (fileList?.length || 0) - files.length;
+  let skipped = (fileList?.length || 0) - files.length + Math.max(0, files.length - limit);
   const out = [];
-  for (const f of files.slice(0, limit)) out.push({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
-  return { files: out, skipped: skipped + Math.max(0, files.length - limit) };
+  for (const f of files.slice(0, limit)) {
+    try { out.push({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }); } catch { skipped += 1; }
+  }
+  return { files: out, skipped };
 }
