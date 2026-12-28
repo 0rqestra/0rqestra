@@ -153,20 +153,20 @@ const ICONS = {
   hideRight: <><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M15 3v18M8 9l3 3-3 3"/></>,
   sun: <><circle cx="12" cy="12" r="4"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></>,
 };
-// The 0rqestra app mark. Same drawings as assets/icon/icon.svg (master, used above 48 px) and
+// The Orqestra app mark. Same drawings as assets/icon/icon.svg (master, used above 48 px) and
 // icon-small.svg (heavier, used at 48 px and below), so the in-app logo matches the app icon.
 function AppMark({size=32}) {
-  // The app icon (assets/icon/icon.svg; icon-small.svg at 48 px and below): a small team tree in white on violet,
-  // the ring on top (the 0, the Manager) linked to two nodes (its team).
+  // The app icon: the mascot tile, the conductor's head (ConductorFigure.jsx) with its two eyes and a violet bow tie, on a
+  // dark tile with a faint light rim.
   const small=size<=48;
-  return <svg width={size} height={size} viewBox="0 0 1024 1024" role="img" aria-label="Orqestra"><defs><linearGradient id="orq-mark-tile" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#9b6bff"/><stop offset="1" stopColor="#5b21b6"/></linearGradient></defs>{small?<>
-    <rect x="8" y="8" width="1008" height="1008" rx="240" fill="url(#orq-mark-tile)"/>
-    <g stroke="#fff" strokeWidth="72" strokeLinecap="round" fill="none"><path d="M512 448 L290 700"/><path d="M512 448 L734 700"/></g>
-    <circle cx="512" cy="330" r="118" fill="none" stroke="#fff" strokeWidth="84"/><circle cx="290" cy="700" r="108" fill="#fff"/><circle cx="734" cy="700" r="108" fill="#fff"/>
+  return <svg width={size} height={size} viewBox="0 0 1024 1024" role="img" aria-label="Orqestra"><defs><linearGradient id="orq-mark-tile" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#212125"/><stop offset="1" stopColor="#111114"/></linearGradient></defs>{small?<>
+    <rect x="8" y="8" width="1008" height="1008" rx="240" fill="url(#orq-mark-tile)"/><rect x="20" y="20" width="984" height="984" rx="228" fill="none" stroke="#fff" strokeOpacity="0.1" strokeWidth="24"/>
+    <rect x="156" y="186" width="712" height="428" rx="130" fill="#27272c" stroke="#d4d4d8" strokeWidth="72"/><circle cx="378" cy="410" r="84" fill="#fff"/><circle cx="646" cy="410" r="84" fill="#fff"/>
+    <g fill="#8861ed" stroke="#8861ed" strokeWidth="24" strokeLinejoin="round"><path d="M332 724 L468 784 L468 828 L332 888 Z"/><path d="M692 724 L556 784 L556 828 L692 888 Z"/><rect x="484" y="764" width="56" height="84" rx="14"/></g>
   </>:<>
-    <rect x="40" y="40" width="944" height="944" rx="230" fill="url(#orq-mark-tile)"/>
-    <g stroke="#fff" strokeWidth="48" strokeLinecap="round" fill="none"><path d="M512 454 L318 688"/><path d="M512 454 L706 688"/></g>
-    <circle cx="512" cy="350" r="104" fill="none" stroke="#fff" strokeWidth="60"/><circle cx="318" cy="688" r="84" fill="#fff"/><circle cx="706" cy="688" r="84" fill="#fff"/>
+    <rect x="40" y="40" width="944" height="944" rx="230" fill="url(#orq-mark-tile)"/><rect x="50" y="50" width="924" height="924" rx="220" fill="none" stroke="#fff" strokeOpacity="0.08" strokeWidth="20"/>
+    <rect x="176" y="194" width="672" height="426" rx="132" fill="#27272c" stroke="#d4d4d8" strokeWidth="40"/><circle cx="394" cy="407" r="62" fill="#fff"/><circle cx="630" cy="407" r="62" fill="#fff"/>
+    <g fill="#8861ed" stroke="#8861ed" strokeWidth="20" strokeLinejoin="round"><path d="M358 725 L460 784 L460 804 L358 863 Z"/><path d="M666 725 L564 784 L564 804 L666 863 Z"/><rect x="492" y="758" width="40" height="72" rx="10"/></g>
   </>}</svg>;
 }
 // Two people in gray, after the name: a project shared with friends (in the sidebar, like a team in Teams). A green dot
