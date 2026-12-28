@@ -3282,7 +3282,7 @@ The user answered: ${q.answer}`);
     for (const f of files) this.finalSeen.set(f.path.toLowerCase(), f.content);
     if (review.approved) {
       for (const t of waiting) { this.soloPending.delete(t.id); this.set(t, "done", this.holderOf.get(t.id) ?? null, 0, `Approved by ${reviewer.name} in one review of the whole job.`); }
-      return false;
+      return this.unsettled();
     }
     this.finalRounds += 1;
     this.finalNotes = [...this.finalNotes, ...review.problems.map((p) => `Round ${this.finalRounds} (${reviewer.name}): ${p}`)].slice(-12);
@@ -3300,7 +3300,7 @@ The user answered: ${q.answer}`);
         if (fix.includes(t)) this.checkpoint(t, { step: "delivered", agentId: author.id, agentName: author.name, files: this.outputs.get(t.id)?.files ?? [], findings: wholeJobFindings(reviewer.name, review.problems), pending: ["Fix the review findings", "Pass review"] });
         this.set(t, "failed", author.id, 0, review.problems[0] ?? "Not approved.", { kind: "review_rejected", title: `${reviewer.name} did not approve the whole job after ${rounds}.`, detail: review.problems.join(" ") || "Not approved.", findings: review.problems, reviewer: reviewer.name, agentId: author.id, agentName: author.name });
       }
-      return false;
+      return this.unsettled();
     }
     for (const t of fix) {
       const own = readFiles(workspace, this.outputs.get(t.id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
@@ -3309,6 +3309,14 @@ The user answered: ${q.answer}`);
       this.set(t, "waiting", null, 0, `The review of the whole job found problems: ${review.problems[0] ?? "Not approved."}`.slice(0, 300));
     }
     return true;
+  }
+
+  // After the review of the whole job: tasks reviewed on their own (after a stop or a restart) that this result decides.
+  // One held back until the approval (a check of its work against a fix) starts now, and one that is done on a task that
+  // did not pass is not done either. The scheduler looks once more before the run ends.
+  private unsettled(): boolean {
+    const is = (id: string, ...states: string[]) => states.includes(this.status.get(id) ?? "");
+    return this.o.plan.tasks.some((t) => is(t.id, "waiting", "queued") || (is(t.id, "done", "unverified") && t.dependsOn.some((d) => is(d, "failed", "blocked", "stopped"))));
   }
 
   private indexHandoff(agent: TeamAgent, resolved: ResolvedHandoff, loaded: LoadedSkill[] = []): ResolvedHandoff {
