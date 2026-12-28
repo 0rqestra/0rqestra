@@ -58,8 +58,9 @@ describe("notisernas Electron-koppling", () => {
     expect(noticeText("reply", "Orqestra")).toBe("Your reply is ready. Open Orqestra to read it.");
   });
   it("kopplas till varje teamkörning och till agenternas frågor om lov, i appen och på webben", () => {
-    const main = readFileSync(path.join(__dirname, "main.ts"), "utf8");
-    const web = readFileSync(path.join(__dirname, "../../../web/src/web-main.ts"), "utf8");
+    // Windows checks the files out with CRLF line endings.
+    const main = readFileSync(path.join(__dirname, "main.ts"), "utf8").replace(/\r\n/g, "\n");
+    const web = readFileSync(path.join(__dirname, "../../../web/src/web-main.ts"), "utf8").replace(/\r\n/g, "\n");
     expect(main).toMatch(/void teams\.onRunEvent\(info, event\);\n[^\n]*\n {2}replyNotifications\.teamEvent\(event\);/);
     expect(main).toMatch(/replyNotifications\.notice\("permission"\);\n {4}const r = await dialog\.showMessageBox/);
     expect(web).toMatch(/void teams\.onRunEvent\(info, event\);\n[^\n]*\n {2}replyNotifications\.teamEvent\(event\);/);
