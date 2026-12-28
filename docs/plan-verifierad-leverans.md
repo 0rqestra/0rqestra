@@ -50,14 +50,16 @@ spelarfönster, reservplaneringen vid användningsgränser.
 2. **Orsaken sparas** (`hosting/failure.ts`): containerns logg och exitkod läses innan den tas bort, och
    felet säger orsaken först. Loggen läggs i försökets bygglogg (ingen ny tabell).
 3. **Kontroller efter start** (`hosting/app-checks.ts`), utan AI: svarar, sidan laddar, filerna sidan
-   pekar på finns, processen lever kvar. Projektets egna kriterier i `orqestra.verify.json`: `http`,
-   `websocket`, `scenario` (flera klienter över HTTP/WebSocket), `browser` (körs av appen) och `manual`.
+   pekar på finns, processen lever kvar. Projektets egna kriterier i `orqestra.verify.json`: serversteg
+   (flera klienter över HTTP, händelseström och WebSocket), webbläsarsteg och `manual`; formatet står i
+   [`verifiering.md`](verifiering.md).
 4. **Status** `verification` i hosting-statusen, knuten till version och arbetsytans revision. Ny revision
    ogiltigförklarar tidigare resultat. Bara `passed` för den version som kör betyder **Verified**.
 5. **Webbläsarkontroller** körs på servern i en låst container (Playwright-avbildningen, gVisor), en i
    taget, på appens eget nätverk, så att de inte kräver att någons dator är igång. Får minnet slut
    avslutas den före andra processer. (Först föreslogs desktop-appen; ändrat under arbetet.)
-6. **Automatisk rättning** genom Managerns omplanering: strukturerad felrapport, högst 3 försök per cykel,
+6. **Automatisk rättning** genom Managerns omplanering: strukturerad felrapport, högst 3 försök per cykel
+   (1, 3 eller 5 går att välja),
    stopp vid samma fel utan framsteg, vid användningsgräns och när en människa behövs. Bara en medlems
    app agerar (den som beställde publiceringen).
 7. **Färdigt arbete förs över automatiskt** i 0rqestras egna arbetsytor, med samma spärrar som Apply.
@@ -68,8 +70,8 @@ spelarfönster, reservplaneringen vid användningsgränser.
 ## Ordning
 
 1. Orsaken sparas. 2. Integritetskontroll. 3. Kontroller efter start och kriterier. 4. Databasen
-(kontrollresultat, rättningsanspråk, auto-deploy). 5. Appen: överföring, status, rättning, webbläsar-
-kontroller, gränssnitt, planerarens instruktion. 6. Säkerhetsgenomgång, fullständiga prov, mätningar.
+(kontrollresultat, rättningsanspråk, auto-deploy). 5. Appen: överföring, status, rättning, gränssnitt,
+planerarens instruktion, och webbläsarkontrollerna på servern. 6. Säkerhetsgenomgång, fullständiga prov, mätningar.
 7. PR, Dev-deploy och prov i Dev.
 
 ## Ansvar
