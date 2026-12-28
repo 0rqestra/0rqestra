@@ -58,6 +58,11 @@ function useRowMenu(rowSelector, width) {
 }
 
 export function ProjectMenu({ project, link, Icon, onAction, web = false }) {
+  // A chat from New chat gets the menu of a chat, as in ChatGPT and Claude. Its computer access and GitHub are under
+  // Environment in its header, whether plans start by themselves is on each plan card, and Project Settings is for a
+  // shared project.
+  const chat = removesAsChat(project, link);
+  const worked = chat && (project.messages || []).some((m) => m?.kind === 'team');
   const { open, setOpen, toggle, place, ref, button, list } = useRowMenu('.nav-project', 300);
   const pick = (kind) => () => { setOpen(false); onAction(kind); };
   return (
@@ -67,20 +72,23 @@ export function ProjectMenu({ project, link, Icon, onAction, web = false }) {
         <div ref={list} className="profile-menu project-menu-list project-menu-fixed" role="menu" aria-label={`${project.name} menu`} style={place ? { position: 'fixed', left: place.left, top: place.top, width: place.width, maxHeight: place.maxHeight, right: 'auto', bottom: 'auto' } : { position: 'fixed', visibility: 'hidden', left: 0, top: 0, width: 248 }}>
           <button type="button" role="menuitem" onClick={pick('pin')}><Icon name="pin" size={14}/> {project.pinned ? 'Unpin' : 'Pin'}</button>
           <button type="button" role="menuitem" onClick={pick('rename')}><Icon name="edit" size={14}/> Rename</button>
-          {showLocalProjectActions(web) && <>
-          <button type="button" role="menuitem" onClick={pick('open')}><Icon name="folder" size={14}/> Open folder</button>
+          {/* A chat's folder holds what its team made, so it is offered once a team has worked there. */}
+          {showLocalProjectActions(web) && (!chat || worked) && <button type="button" role="menuitem" onClick={pick('open')}><Icon name="folder" size={14}/> Open folder</button>}
+          {!chat && showLocalProjectActions(web) && <>
           <button type="button" role="menuitem" onClick={pick('access')}><Icon name="link" size={14}/> Computer access</button>
           <button type="button" role="menuitem" onClick={pick('add-repo')}><Icon name="code" size={14}/> Connect GitHub…</button>
           <button type="button" role="menuitem" onClick={pick('canvas')}><Icon name="download" size={14}/> Add from Canvas…</button>
           </>}
-          <button type="button" role="menuitem" onClick={pick('memory')}><Icon name="spark" size={14}/> Project memory{project.memory?.length ? ` (${project.memory.length})` : ''}</button>
+          <button type="button" role="menuitem" onClick={pick('memory')}><Icon name="spark" size={14}/> {chat ? 'Memory' : 'Project memory'}{project.memory?.length ? ` (${project.memory.length})` : ''}</button>
           <button type="button" role="menuitem" onClick={pick('share')}><Icon name="user" size={14}/> Add a teammate…</button>
           {link?.project?.workspace?.kind === 'managed' && <button type="button" role="menuitem" onClick={pick('live')}><Icon name="globe" size={14}/> Live view…</button>}
           <div className="project-menu-line" role="separator"/>
+          {!chat && <>
           {/* A setting, not an action: its switch shows whether it is on, as settings in menus usually do. */}
           <button type="button" role="menuitemcheckbox" className="menu-setting" aria-checked={project.autoStart === false} onClick={pick('confirm-plans')}><Icon name="check" size={14}/> <span className="menu-setting-label">Confirm plans before they start</span><span className={`menu-switch ${project.autoStart === false ? 'is-on' : ''}`} aria-hidden="true"/></button>
           <div className="project-menu-line" role="separator"/>
           <button type="button" role="menuitem" onClick={pick('settings')}><Icon name="settings" size={14}/> Project Settings…</button>
+          </>}
           {link && <button type="button" role="menuitem" onClick={pick('unlink')}>Disconnect from the shared project</button>}
           {link && !link.team.isOwner && <button type="button" role="menuitem" className="danger-button" onClick={pick('leave')}>Leave Project…</button>}
           <button type="button" role="menuitem" className="danger-button" onClick={pick('remove')}>{removesAsChat(project, link) ? 'Delete chat…' : 'Remove from Orqestra…'}</button>
