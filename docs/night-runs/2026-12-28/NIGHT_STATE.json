@@ -1,0 +1,15 @@
+{
+  "status": "RUNNING",
+  "phase": "cycle 1: parallel specialist investigation",
+  "branch": "claude/gifted-cerf-yhbmf5",
+  "latestCommit": "9f05276",
+  "completed": [],
+  "unfinished": ["integrity", "orchestration", "security", "usage-switching", "multiplayer", "performance"],
+  "pendingVerification": ["review specialist commits"],
+  "blockers": [],
+  "nextAction": "Collect specialist reports, review each diff, cherry-pick into the branch, run npm run check, push",
+  "usageResetTime": null,
+  "lastCheckpoint": "2026-12-28T22:55Z",
+  "completedCycles": 0,
+  "resumeTask": "trig_01EdiHFQLYYta91t61zwZmRp (every 3 h; created, firing not yet observed)"
+}
