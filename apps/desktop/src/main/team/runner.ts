@@ -369,6 +369,8 @@ const UNRELIABLE_AFTER = 2;
 const USER_INPUT = "orqestra:user-input";
 // Solo mode: rounds of the one review of the whole job before its tasks fail.
 export const MAX_FINAL_ROUNDS = 2;
+// What the builder gets to fix after the one review of the whole job did not approve it (solo mode).
+const wholeJobFindings = (reviewer: string, problems: string[]) => [`${reviewer} reviewed the whole job and did not approve it:`, ...problems, "Fix what concerns your files; keep the rest as it is."];
 // Step 2: an agent's conversation is started afresh past this much prompt text (about 60k tokens), and at most this much
 // of shared project documents goes into every prompt's fixed part.
 export const SESSION_MAX_CHARS = 240_000;
@@ -540,6 +542,9 @@ export class TeamRun {
   private finalDirty = false;
   private finalRounds = 0;
   private finalNotes: string[] = [];
+  // Solo mode: the tasks of a whole job the one review did not approve, with what the reviewer asked for. A retry of any
+  // of them retries the whole job (retry).
+  private readonly wholeJob = new Map<string, { fix: boolean; problems: string[]; reviewer: string }>();
   private readonly finalSeen = new Map<string, string>();
   // Step 3: who rejected a task's last reviewed version (and for which kinds of review), that version, and the tasks the
   // app itself sent back to line up with the project (a small follow-up).
@@ -3169,12 +3174,21 @@ The user answered: ${q.answer}`);
     const owners = waiting.filter(named);
     const fix = owners.length ? owners : [last];
     if (this.finalRounds > MAX_FINAL_ROUNDS || this.outOfBudget() || this.stopped) {
-      for (const t of waiting) { this.soloPending.delete(t.id); this.set(t, "failed", null, 0, review.problems[0] ?? "Not approved.", { kind: "review_rejected", title: `${reviewer.name} did not approve the whole job.`, detail: review.problems.join(" ") || "Not approved.", findings: review.problems, reviewer: reviewer.name }); }
+      const rounds = `${this.finalRounds} review${this.finalRounds === 1 ? "" : "s"}`;
+      for (const t of waiting) {
+        this.soloPending.delete(t.id);
+        // The task names who built it (not the reviewer, who held it last), as a task the review of its own rejected.
+        const author = now.find((a) => a.id === this.holderOf.get(t.id)) ?? builder;
+        this.wholeJob.set(t.id, { fix: fix.includes(t), problems: review.problems, reviewer: reviewer.name });
+        // Kept with the task's checkpoint too: after a restart, a retry of the task still gets what the reviewer asked for.
+        if (fix.includes(t)) this.checkpoint(t, { step: "delivered", agentId: author.id, agentName: author.name, files: this.outputs.get(t.id)?.files ?? [], findings: wholeJobFindings(reviewer.name, review.problems), pending: ["Fix the review findings", "Pass review"] });
+        this.set(t, "failed", author.id, 0, review.problems[0] ?? "Not approved.", { kind: "review_rejected", title: `${reviewer.name} did not approve the whole job after ${rounds}.`, detail: review.problems.join(" ") || "Not approved.", findings: review.problems, reviewer: reviewer.name, agentId: author.id, agentName: author.name });
+      }
       return false;
     }
     for (const t of fix) {
       const own = readFiles(workspace, this.outputs.get(t.id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
-      this.carry.set(t.id, { problems: [`${reviewer.name} reviewed the whole job and did not approve it:`, ...review.problems, "Fix what concerns your files; keep the rest as it is."], files: own });
+      this.carry.set(t.id, { problems: wholeJobFindings(reviewer.name, review.problems), files: own });
       this.soloPending.delete(t.id);
       this.set(t, "waiting", null, 0, `The review of the whole job found problems: ${review.problems[0] ?? "Not approved."}`.slice(0, 300));
     }
@@ -3668,9 +3682,9 @@ The user answered: ${q.answer}`);
     const { plan } = this.o;
     if (this.active_) throw new Error("The team is still working on this run.");
     // Several tasks at once: the ones an answer from the person was waiting for (phase 6).
-    const ids = Array.isArray(taskIds) ? taskIds : [taskIds];
-    const taskId = ids[0]!;
-    for (const other of ids.slice(1)) if (!["failed", "blocked", "stopped"].includes(this.status.get(other) ?? "")) throw new Error("Only a task that failed or is blocked can be retried.");
+    const asked = Array.isArray(taskIds) ? taskIds : [taskIds];
+    const taskId = asked[0]!;
+    for (const other of asked.slice(1)) if (!["failed", "blocked", "stopped"].includes(this.status.get(other) ?? "")) throw new Error("Only a task that failed or is blocked can be retried.");
     const task = plan.tasks.find((t) => t.id === taskId);
     if (!task) throw new Error("Unknown task.");
     if (!["failed", "blocked", "stopped"].includes(this.status.get(taskId) ?? "")) throw new Error("Only a task that failed or is blocked can be retried.");
@@ -3685,6 +3699,19 @@ The user answered: ${q.answer}`);
       this.resumed.add(taskId);
     }
     this.o.agents = withoutManager(agents);
+    // Solo mode: the one review did not approve the whole job, so a retry of any of its tasks retries the whole job. The
+    // tasks the findings concern get them with their files, as in a round of the review (finalReview); the others keep
+    // what they delivered and wait for the review again. Without this a retried task waited for the others, which
+    // stayed failed, so the run could not finish.
+    const whole = asked.some((id) => this.wholeJob.has(id)) ? [...this.wholeJob.entries()] : [];
+    const keep = new Set(whole.filter(([, w]) => !w.fix).map(([id]) => id));
+    const ids = [...new Set([...asked.filter((id) => !this.wholeJob.has(id)), ...whole.filter(([, w]) => w.fix).map(([id]) => id)])];
+    for (const [id, w] of whole) {
+      this.wholeJob.delete(id);
+      if (!w.fix) continue;
+      const own = readFiles(this.o.workspace, this.outputs.get(id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
+      this.carry.set(id, { problems: wholeJobFindings(w.reviewer, w.problems), files: own });
+    }
     // A retry asks the tools again: a usage limit may have reset since.
     this.exhausted.clear();
     // And waits again for a teammate's file for the full time.
@@ -3717,6 +3744,13 @@ The user answered: ${q.answer}`);
     this.notices.length = 0;
     this.o.emit({ type: "run-resumed", taskIds: [...again] });
     for (const t of plan.tasks) if (again.has(t.id)) this.set(t, "waiting", null, 0);
+    for (const t of plan.tasks) {
+      if (!keep.has(t.id)) continue;
+      this.soloPending.add(t.id);
+      this.provisional.add(t.id);
+      this.set(t, "reviewing", this.holderOf.get(t.id) ?? null, 0, "Delivered; one review at the end checks the whole job");
+    }
+    if (keep.size) this.finalDirty = true;
     await this.schedule();
   }
 

@@ -271,6 +271,8 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
   return (
     <div className={`task-recovery reason-${kind}`} role="group" aria-label={`What happened to ${task.title}`}>
       {kind !== 'usage_limit' && <p className="recovery-title">{check?.reason && check.reason !== reason ? <strong>Not retried: </strong> : null}{shown.title}</p>}
+      {/* What the reviewer asked for, without a click: the first finding, the rest under See findings. */}
+      {kind === 'review_rejected' && open !== 'findings' && shown.findings?.length > 0 && <p className="recovery-line recovery-finding">{shown.findings[0]}{shown.findings.length > 1 ? ` (+${shown.findings.length - 1} more)` : ''}</p>}
       {kind === 'signed_out' && <p className="recovery-line">{providerReady ? `${tool} is ready now. Retry to continue.` : `Sign in to ${tool}, then come back here.`}</p>}
       {kind === 'usage_limit' && <div className="recovery-line">
         <strong>{tool} · Out of usage</strong> {resetText(shown.resetsAt)}

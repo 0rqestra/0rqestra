@@ -103,6 +103,27 @@ function partLine(total, run, rest) {
   return `${first} The plan is not finished: ${named} ${n === 1 ? 'waits' : 'wait'} for files that ${rest.who} ${/ and /.test(rest.who) ? 'hold' : 'holds'}, and ${n === 1 ? 'starts by itself' : 'start by themselves'} when they are free.`;
 }
 
+// Automatic recovery asked the Manager for another round (run.autoReplan 'sent' or 'decision'), so the run says one is
+// planned and offers no button. When the Manager's answer to the latest such request has ended without a plan, a brief
+// for the Planner or a question to the person (it only explained, or the answer failed), no round is coming: the run
+// then reads as what it is, not finished, with its button back, instead of promising a round that never starts.
+const ROUND = /<orqestra-(?:plan|plan-request)>[\s\S]*<\/orqestra-(?:plan|plan-request)>\s*$|<orqestra-question>/;
+export function replanAnswered(messages, runMessageId) {
+  const list = Array.isArray(messages) ? messages : [];
+  const at = list.findIndex((m) => m?.id === runMessageId);
+  const mark = at < 0 ? null : list[at].run?.autoReplan;
+  if (mark !== 'sent' && mark !== 'decision') return false;
+  // What follows this run, up to the next run (a round that came is that run).
+  const later = list.slice(at + 1);
+  const next = later.findIndex((m) => m?.kind === 'team');
+  const own = next < 0 ? later : later.slice(0, next);
+  const ask = own.map((m) => m?.kind === 'user' && (m.auto === 'replan' || m.auto === 'decision')).lastIndexOf(true);
+  if (ask < 0) return false;
+  const reply = own.slice(ask + 1).find((m) => m?.kind === 'assistant');
+  if (!reply || reply.status === 'streaming') return false;
+  return !reply.planning && !ROUND.test(String(reply.text || ''));
+}
+
 // rest: what of the run's plan still waits (restOfPlan). With it, a run that finished its own tasks is a part, not Done.
 // published: the project's app is published and checked by the server, so finished code is not yet a product that works.
 export function runEndMessage(run, { rest = null, published = false } = {}) {

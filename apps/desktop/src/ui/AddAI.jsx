@@ -5,7 +5,7 @@ import { askConfirm } from './Confirm.jsx';
 // sign-in (AccountsSetup.jsx), and API providers and custom endpoints saved by the main process (main/connections): a
 // key goes there once and never comes back.
 import React, { useEffect, useId, useMemo, useState } from 'react';
-import { BILLING_TEXT, agentsUsing, aiTiles, draftFor, draftProblem, removeQuestion, roleChips, savePayload, testLine, useTargets } from './add-ai-ui.mjs';
+import { BILLING_TEXT, agentsUsing, aiTiles, draftFor, draftProblem, methodBilling, removeQuestion, roleChips, savePayload, sheetLine, testLine, useLabel, useTargets } from './add-ai-ui.mjs';
 import { AccountDetail, useAccounts } from './AccountsSetup.jsx';
 import { colorFor, logoFor } from './ai-logos.mjs';
 import { budgetMicros, budgetText, CUSTOMER_PLAN_PREVIEW, dollars, orqestraAIView, planOffers, projectBudgetView, ROUTING_MODES, toggleAI, usageSummary } from './ai-settings.mjs';
@@ -29,7 +29,7 @@ function UseFor({ id, nodes, onUseForManager, onUseForAgent }) {
     <div className="addai-use">
       <select aria-label="Choose an agent" value={choice} onChange={(e) => setChoice(e.target.value)}>
         <option value="">Use for…</option>
-        {targets.map((n) => <option key={n.id} value={n.id}>{n.role === 'Manager' ? `Manager (${n.name})` : `${n.name} (${n.role})`}</option>)}
+        {targets.map((n) => <option key={n.id} value={n.id}>{useLabel(n)}</option>)}
       </select>
       <button type="button" className="button" disabled={!choice} onClick={() => {
         const node = targets.find((n) => n.id === choice);
@@ -166,7 +166,7 @@ function AiSheet({ tile, vendor, account, accountsApi, now, refresh, use, connec
       <section className="ai-sheet" role="dialog" aria-modal="true" aria-label={tile.name} onClick={(e) => e.stopPropagation()}>
         <header className="ai-sheet-head">
           <Mark tile={tile} size={44}/>
-          <div><h2>{tile.name}</h2><small>{tile.by} · {tile.product}</small></div>
+          <div><h2>{tile.name}</h2>{sheetLine(tile) && <small>{sheetLine(tile)}</small>}</div>
           <span className={`ai-pill ${tile.tone}`}>{tile.status}</span>
           <button type="button" className="ai-sheet-close" aria-label="Close" onClick={onClose}>×</button>
         </header>
@@ -175,12 +175,12 @@ function AiSheet({ tile, vendor, account, accountsApi, now, refresh, use, connec
         {mine.length > 0 && <div className="ai-detail-section"><h3>Your connections</h3><div className="addai-cards">{mine.map((c) => <ConnectionCard key={c.id} c={c} api={api} now={now} notify={notify} nodes={nodes} projects={projects} chatTool={chatTool} onUseForManager={onUseForManager} onUseForAgent={onUseForAgent} onEdit={edit} onChanged={changed}/>)}</div></div>}
         {methods.length > 0 && !form && (
           <details className="ai-detail-section ai-key-choice" open={!tile.tool}>
-            <summary>{tile.tool ? `Or: pay per use with ${methods.length === 1 ? 'an API key' : 'a key'} instead` : 'Connect with a key'}</summary>
+            <summary>{tile.tool ? `Or: pay per use with ${methods.length === 1 ? 'an API key' : 'a key'} instead` : methods.some((m) => m.keyRequired) ? 'Connect with a key' : 'Connect a server'}</summary>
             {tile.tool && <p className="ai-detail-hint">Not needed when you use your {tile.name} account above. A key is billed by {tile.by} for each use, outside any subscription.</p>}
             <div className="ai-methods">
               {methods.map((m) => (
                 <div key={m.id} className="ai-method">
-                  <div><strong>{m.label}</strong><small>{BILLING_TEXT[m.billing]}</small></div>
+                  <div><strong>{m.label}</strong><small>{methodBilling(m)}</small></div>
                   <button type="button" className={`button ${tile.subscription ? '' : 'primary-button'}`} onClick={() => setForm({ method: m, initial: draftFor(vendor, m) })}>Connect</button>
                 </div>
               ))}
@@ -441,7 +441,7 @@ function UsageCard({ projects, now, commercial = false, connections = [] }) {
       <div className="billing-card-head"><h2>{commercial ? `On this computer · ${month}` : `Usage in ${month}`}</h2><span>From this app's own records</span></div>
       {!u.calls ? <p className="billing-empty">Nothing has run this month yet. When the Manager or the team answers, every request shows up here.</p> : <>
         <div className="billing-stats">
-          <div><strong>{number(u.calls)}</strong><span>AI requests</span></div>
+          <div><strong>{number(u.calls)}</strong><span>{u.calls === 1 ? 'AI request' : 'AI requests'}</span></div>
           <div><strong>{number(u.teamCalls)}</strong><span>by the team</span></div>
           {!commercial && <div><strong>{number(u.inputTokens + u.outputTokens)}</strong><span>tokens reported{u.unreported ? ` (${u.unreported} ${u.unreported === 1 ? 'request' : 'requests'} did not say)` : ''}</span></div>}
           {commercial && <div><strong>{dollars(u.chargedMicros)}</strong><span>charged by Orqestra AI{u.charged < u.calls ? ` (${u.calls - u.charged} via your own keys or without a reported cost)` : ''}</span></div>}

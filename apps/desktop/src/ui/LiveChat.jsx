@@ -19,6 +19,7 @@ import { AILogo } from './AddAI.jsx';
 import { pickerGroups } from './live-chat.mjs';
 import { isModelOff, pickerAgents } from './chat-agents.mjs';
 import { answersFor, autoCanAnswer, readyProviders } from './live-chat.mjs';
+import { whyNoAnswer } from './live-chat.mjs';
 import { creditsOffer, withRefillDay } from './ai-settings.mjs';
 
 // Who answers, as a menu like the model menus of Claude and ChatGPT: Auto or one tool, then the level
@@ -67,7 +68,12 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
   const choose = (next, close = true) => { onChange(next); if (close) { setOpen(false); setView(null); } };
   const unavailable = (statuses || []).filter(t => t.exhausted || t.meteredDisabled);
   const autoOk = autoCanAnswer(statuses);
-  if (!unavailable.length && ready.length === 0) return <span className="chat-target"><button type="button" className="chat-connect" onClick={onAccounts}>{customer ? 'Plan and usage' : 'Connect an AI'}</button></span>;
+  if (!unavailable.length && ready.length === 0) {
+    // An AI that is installed but signed out says so here too, and opens that AI's sign-in, like the empty chat's card.
+    const why = customer ? null : whyNoAnswer(statuses);
+    const signIn = why?.reason === 'signIn' ? why.tool : null;
+    return <span className="chat-target"><button type="button" className="chat-connect" onClick={() => onAccounts?.(signIn?.provider)}>{customer ? 'Plan and usage' : signIn ? `Sign in to ${signIn.name || 'your AI'}` : 'Connect an AI'}</button></span>;
+  }
   const auto = target.provider === 'auto' && !onAgent;
   // The button says what answers: "Auto", "Claude · Auto" or the model's own name ("Claude Sonnet 5.5"), or a saved agent.
   // Orqestra AI on Auto without a company is plain Auto: the person never has to think about "Orqestra AI".
@@ -281,7 +287,7 @@ function QuotaCard({ notice, Icon, onRetry, onUsage, busy }) {
   </section>;
 }
 
-export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy, renderPlan, renderPlanRequest, onRetry, retryWith = null, onShare, onContinueTeam, projectId, notify, versions = null, who: whoGiven = 'Manager' }) {
+export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy, renderPlan, renderPlanRequest, onRetry, retryWith = null, onBranch = null, onShare, onContinueTeam, projectId, notify, versions = null, who: whoGiven = 'Manager' }) {
   // Parsed once per version of the message (reply-view.mjs): drawing the chat again for a new word of another reply
   // does not read this one again.
   const { direct, label, usage, remembered, quota, body, question, questions, plan, brief, segments, facts, hasFacts } = replyView(m);
@@ -327,7 +333,7 @@ export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy,
       {m.status === 'done' && m.cutOff && <div className="reply-cutoff" role="status"><Icon name="info" size={14}/><span>{CUT_OFF.text}</span>{onRetry && !m.answered && <button type="button" className="button" disabled={busy} onClick={() => onAnswer(m.id, CUT_OFF.ask, { kind: 'continue', label: 'Continue' })}>Continue</button>}</div>}
       {remembered.facts.length > 0 && <div className="memory-saved" title={remembered.facts.join('\n')}><Icon name="spark" size={13}/> Remembered</div>}
       {direct && m.status === 'done' && onContinueTeam && <button type="button" className="continue-team" onClick={onContinueTeam} title="The team writes the result from the files in the project folder, and every connected AI reviews it until all approve">Continue with the team</button>}
-      {m.status !== 'streaming' && <MessageActions text={body} usage={[who, label, usage].filter(Boolean).join(' · ')} label={facts?.label ? <WhoLabel label={facts.label}/> : (m.providerName || '')} onRetry={quota ? null : onRetry} retryWith={quota ? null : retryWith} onShare={onShare} versions={versions} Icon={Icon} notify={notify} document={projectId && m.status === 'done' && looksLikeDocument(body) ? { projectId, text: body } : null} details={hasFacts ? { open: showRoute, toggle: () => setShowRoute((v) => !v) } : null} />}
+      {m.status !== 'streaming' && <MessageActions text={body} usage={[who, label, usage].filter(Boolean).join(' · ')} label={facts?.label ? <WhoLabel label={facts.label}/> : (m.providerName || '')} onRetry={quota ? null : onRetry} retryWith={quota ? null : retryWith} onBranch={quota ? null : onBranch} onShare={onShare} versions={versions} Icon={Icon} notify={notify} document={projectId && m.status === 'done' && looksLikeDocument(body) ? { projectId, text: body } : null} details={hasFacts ? { open: showRoute, toggle: () => setShowRoute((v) => !v) } : null} />}
       {showRoute && hasFacts && <ReplyDetails facts={facts} />}
     </div>
     </MarkdownImages.Provider>
@@ -427,7 +433,16 @@ function RetryWith({ choices, onPick, Icon }) {
 }
 
 // versions: { at, count, onShow(to), disabled } for a turn that Retry or Edit gave more than one version (chat-versions.mjs).
-export function MessageActions({ text, usage, label, onRetry, retryWith = null, Icon, onEdit, editTitle = 'Edit: put this message back in the box', onShare, document: doc = null, notify, details = null, versions = null }) {
+// The line under a branch's copied conversation (chats.mjs, branchChat): the chat it came from, as ChatGPT shows it, with
+// a link back while that chat is still here.
+export function BranchNote({ m, onOpen = null }) {
+  const name = m.from?.name || 'another chat';
+  return <div className="branch-note" role="note">
+    <span className="branch-note-text">Branched from {onOpen ? <button type="button" className="branch-note-link" onClick={onOpen}>{name}</button> : <strong>{name}</strong>}</span>
+  </div>;
+}
+
+export function MessageActions({ text, usage, label, onRetry, retryWith = null, onBranch = null, Icon, onEdit, editTitle = 'Edit: put this message back in the box', onShare, document: doc = null, notify, details = null, versions = null }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
     const done = () => { setCopied(true); setTimeout(() => setCopied(false), 1500); };
@@ -443,6 +458,7 @@ export function MessageActions({ text, usage, label, onRetry, retryWith = null, 
     {onEdit && <button type="button" className="action-button" title={editTitle} aria-label="Edit" onClick={onEdit}><Icon name="edit" size={15} /></button>}
     {onRetry && <button type="button" className="action-button" title="Retry: ask again for a new answer" aria-label="Retry" onClick={onRetry}><Icon name="retry" size={15} /></button>}
     {onRetry && retryWith?.choices?.length > 1 && <RetryWith choices={retryWith.choices} onPick={retryWith.onPick} Icon={Icon} />}
+    {onBranch && <button type="button" className="action-button" title="Branch in new chat: go on from this answer in a new chat, and keep this one as it is" aria-label="Branch in new chat" onClick={onBranch}><Icon name="branch" size={15} /></button>}
     {onShare && <button type="button" className="action-button" title="Share with the team: post this answer in the team chat as a Manager summary" aria-label="Share with team" onClick={onShare}><Icon name="link" size={15} /></button>}
     {doc && <OpenAs source={doc} notify={notify} compact />}
     {label && (details

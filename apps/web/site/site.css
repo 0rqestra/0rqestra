@@ -395,7 +395,7 @@ main:has(.page:target) .chat-view{display:none}
 .pt-fam.is-off .pt-ic{background:transparent}
 .is-compact .pt-fam{width:120px;padding:8px 8px;gap:7px}
 .is-compact .pt-fam .pt-ic{width:24px;height:24px}
-.is-compact .pt-fam .pt-name{font-size:12px}
+.is-compact .pt-fam .pt-name{font-size:12px;white-space:normal;line-height:1.2;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .is-compact .pt-fam .pt-line{display:none}
 .pt-fam.is-used{border-color:color-mix(in srgb,var(--pt-violet) 45%,var(--pt-line))}
 .pt-zoom{position:absolute;right:12px;bottom:12px;display:flex;align-items:center;gap:2px;padding:3px;background:var(--pt-card);border:1px solid var(--pt-line);border-radius:10px;box-shadow:var(--pt-shadow);z-index:2;cursor:default}
