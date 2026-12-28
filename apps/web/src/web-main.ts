@@ -57,6 +57,8 @@ ipcMain.handle("app:get-info", () => ({
   flavorName: FLAVOR.name,
   web: true,
 }));
+// The page is the whole app here: its own error list (ui/problem-report.mjs) is all there is.
+ipcMain.handle("app:problems", () => []);
 
 const replyNotifications = registerNotificationIpc(fromPage, getWindow);
 const connections = createConnectionService();
@@ -139,7 +141,11 @@ registerDocsIpc(fromPage, getWindow, (id) => {
   const r = workspaces.resolver.resolve(id, "direct");
   return r.source === "app" ? null : r.dir;
 });
-registerTeamIpc(fromPage, getWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter, projectDecisions, teams.orchestration, undefined, undefined, (id) => teams.service.ownFolder(id));
+registerTeamIpc(fromPage, getWindow, providerAdapters, (info, event) => {
+  void teams.onRunEvent(info, event);
+  // A team that is done, could not finish or asks something says so while the person is in another tab.
+  replyNotifications.teamEvent(event);
+}, (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter, projectDecisions, teams.orchestration, undefined, undefined, (id) => teams.service.ownFolder(id));
 
 // The updater's channels answer that the web app is always the newest version.
 ipcMain.handle("update:subscribe", () => ({ state: "idle", web: true }));

@@ -12,6 +12,7 @@ import { modelLabel } from './reply-facts.mjs';
 import { MOTIONS, MOTION_LABEL, MOTION_HELP } from './work-pulse.mjs';
 import { browserNotificationNote, isWebApp, platformLabel, replyNoticesOn, settingsTabs, shownTab, storageNote } from './settings-ui.mjs';
 import { HELP_SHORTCUTS, shortcutKeys } from './shortcuts.mjs';
+import { copyProblemReport } from './ErrorGuard.jsx';
 
 const ISSUES_URL = 'https://github.com/0rqestra/0rqestra/issues';
 const RELEASES_URL = 'https://github.com/SEASTICK/0rqestra-realeases/releases';
@@ -155,12 +156,12 @@ function NotificationSettings({ web = false }) {
   const browserNote = web && settings?.supported ? browserNotificationNote(browser ? permission : null) : null;
   return <>
     <h3>Notifications</h3>
-    <label className="settings-row"><span><strong>Reply ready</strong><small>{web ? 'Notify me when Orqestra finishes a reply while I am in another tab or app.' : 'Notify me when Orqestra finishes a reply while I am using another app.'}</small></span><input type="checkbox" role="switch" aria-label="Notify when a reply is ready" checked={on} disabled={!settings?.supported || saving || (web && !browser)} onChange={e => void change(e.target.checked)}/></label>
+    <label className="settings-row"><span><strong>When Orqestra is done or needs you</strong><small>{web ? 'Notify me when a reply or a team is done, or the team has a question, while I am in another tab or app.' : 'Notify me when a reply or a team is done, or Orqestra needs an answer, while I am using another app.'}</small></span><input type="checkbox" role="switch" aria-label="Notify when Orqestra is done or needs you" checked={on} disabled={!settings?.supported || saving || (web && !browser)} onChange={e => void change(e.target.checked)}/></label>
     {browserNote && <p className="settings-note" role="status">{browserNote}</p>}
     {!api && <p className="settings-note">Desktop notifications are available in the installed app.</p>}
     {api && !settings && !error && <p className="settings-note" role="status">Loading…</p>}
     {settings && !settings.supported && <p className="settings-note">Desktop notifications are not supported on this system.</p>}
-    <p className="settings-note">Your message stays private: notifications only say that a reply is ready. Click a notification to return to Orqestra. Your computer’s notification and Do Not Disturb settings also apply.</p>
+    <p className="settings-note">Your messages stay private: notifications only say that something is done or waits for you. Click a notification to return to Orqestra. Your computer’s notification and Do Not Disturb settings also apply.</p>
     {error && <p className="settings-note" role="alert">{error}</p>}
   </>;
 }
@@ -339,6 +340,7 @@ export function SettingsDialog({ tab: asked, onTab, synced = false, onClose, the
 // `customer`: the customer app (Orqestra), where Orqestra's own AI is ready from the start and Claude Code and Codex are not
 // part of getting started.
 export function HelpDialog({ onClose, web = false, customer = false }) {
+  const [reportNote, setReportNote] = useState('');
   useEffect(() => {
     const onKey = (event) => { if (event.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -370,6 +372,10 @@ export function HelpDialog({ onClose, web = false, customer = false }) {
             : <><h3>Updates</h3><p>New versions arrive by themselves. When one is ready you are asked to restart; nothing is lost. You can also check in <strong>Settings → Updates</strong>.</p></>}
           <h3>Report a problem</h3>
           <p><a href={ISSUES_URL} onClick={(e) => { e.preventDefault(); window.orqestra?.chat?.openLink?.(ISSUES_URL); }}>Open an issue on GitHub</a>: say what you did, what you expected and what happened.{customer && ' Issues are public, so leave out personal details and anything from your projects that should stay private.'}</p>
+          <p className="help-report">
+            <button type="button" className="button" onClick={async () => setReportNote(await copyProblemReport())}>Copy details</button>
+            <span role="status">{reportNote || 'Copies the app’s version and the errors this window has seen, for your report.'}</span>
+          </p>
         </div>
       </div>
     </div>
