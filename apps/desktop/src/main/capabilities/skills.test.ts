@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventQueue, type ChatEvent, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus } from "../providers/types.js";
 import { buildPrompt } from "../providers/history.js";
 import { parsePlan } from "../team/plan.js";
@@ -150,5 +150,50 @@ describe("skills in a team run", () => {
     const prompt = buildPrompt([], "Build the buttons", team);
     expect(prompt).toContain(`Skills your agents have: Bob (Builder, Codex): ${id} (Writes interface text in plain Swedish.).`);
     expect(prompt).not.toContain("SKILL-BODY-MARKER");
+  });
+});
+
+describe("importing a skill again", () => {
+  const add = (store: SkillStore, body: string) => store.install(store.stageText("SKILL.md", `# Copy\n\n${body}\n`).selectionId);
+  const folders = () => fs.readdirSync(path.join(data, "skills"));
+  // Lets renames through until the one that matches, which fails.
+  const failRename = (matches: (from: string, to: string) => boolean) => {
+    const real = fs.renameSync;
+    return vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (matches(String(from), String(to))) throw Object.assign(new Error("busy"), { code: "EPERM" });
+      real(from, to);
+    });
+  };
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([
+    ["the new copy cannot be put in place", (from: string, to: string) => from.endsWith(".tmp") && to.endsWith("copy")],
+    ["the list of skills cannot be saved", (_from: string, to: string) => to.endsWith("skills.json")],
+  ])("keeps the earlier copy when %s", (_name, matches) => {
+    const store = new SkillStore(data);
+    const { id } = add(store, "OLD");
+    const spy = failRename(matches);
+    expect(() => add(store, "NEW")).toThrow("busy");
+    spy.mockRestore();
+    expect(store.get(id)!.instructions).toContain("OLD");
+    expect(folders()).toEqual([id]);
+    add(store, "NEW");
+    expect(store.get(id)!.instructions).toContain("NEW");
+    expect(folders()).toEqual([id]);
+  });
+
+  it("puts the earlier copy back at the next start when the app stopped in between, and clears what was left", () => {
+    const { id } = add(new SkillStore(data), "OLD");
+    const at = (name: string) => path.join(data, "skills", name);
+    fs.renameSync(at(id), at(`${id}.0a1b.old`));
+    fs.mkdirSync(at(`${id}.0a1b.tmp`));
+    const store = new SkillStore(data);
+    expect(store.get(id)!.instructions).toContain("OLD");
+    expect(folders()).toEqual([id]);
+    // Stopped after the new copy was in place: that one stays.
+    fs.cpSync(at(id), at(`${id}.0a1b.old`), { recursive: true });
+    fs.writeFileSync(path.join(at(id), "SKILL.md"), "# Copy\n\nNEW\n");
+    expect(new SkillStore(data).get(id)!.instructions).toContain("NEW");
+    expect(folders()).toEqual([id]);
   });
 });
