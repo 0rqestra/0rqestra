@@ -422,9 +422,11 @@ function ProjectBudgetsCard({ commercial, sharedProjects }) {
   );
 }
 
-function UsageCard({ projects, now, commercial = false }) {
+function UsageCard({ projects, now, commercial = false, connections = [] }) {
   const monthKey = new Date(now).toISOString().slice(0, 7);
   const u = useMemo(() => usageSummary(projects, now), [projects, monthKey]);
+  // An answer through one of your own connections is counted under its id (conn_…): it shows the name you gave it.
+  const toolName = (tool) => TOOL_NAMES[tool] || connections.find((c) => c.id === tool)?.name || (tool.startsWith('conn_') ? 'Own AI connection' : tool);
   const month = new Date(u.from).toLocaleString('en', { month: 'long', year: 'numeric' });
   // The customer app: the account's own numbers are above (every device); this is only what ran here, when anything did.
   if (commercial && !u.calls) return null;
@@ -435,13 +437,13 @@ function UsageCard({ projects, now, commercial = false }) {
         <div className="billing-stats">
           <div><strong>{number(u.calls)}</strong><span>AI requests</span></div>
           <div><strong>{number(u.teamCalls)}</strong><span>by the team</span></div>
-          {!commercial && <div><strong>{number(u.inputTokens + u.outputTokens)}</strong><span>tokens reported{u.unreported ? ` (${u.unreported} without)` : ''}</span></div>}
+          {!commercial && <div><strong>{number(u.inputTokens + u.outputTokens)}</strong><span>tokens reported{u.unreported ? ` (${u.unreported} ${u.unreported === 1 ? 'request' : 'requests'} did not say)` : ''}</span></div>}
           {commercial && <div><strong>{dollars(u.chargedMicros)}</strong><span>charged by Orqestra AI{u.charged < u.calls ? ` (${u.calls - u.charged} via your own keys or without a reported cost)` : ''}</span></div>}
         </div>
         {commercial ? <details className="customer-usage-details"><summary>See AI usage details</summary><ul className="billing-bars" aria-label="Requests per AI">
           {u.tools.map((t) => (
             <li key={t.tool}>
-              <span className="billing-bar-name">{logoFor(t.tool) && <AILogo id={t.tool} size={14}/>}{TOOL_NAMES[t.tool] || (t.tool.startsWith('conn_') ? 'Own AI connection' : t.tool)}</span>
+              <span className="billing-bar-name">{logoFor(t.tool) && <AILogo id={t.tool} size={14}/>}{toolName(t.tool)}</span>
               <i><b style={{ width: `${Math.max(2, Math.round(t.share * 100))}%`, background: colorFor(t.tool) || undefined }}/></i>
               <em>{t.calls}</em>
             </li>
@@ -449,13 +451,20 @@ function UsageCard({ projects, now, commercial = false }) {
         </ul></details> : <ul className="billing-bars" aria-label="Requests per AI">
           {u.tools.map((t) => (
             <li key={t.tool}>
-              <span className="billing-bar-name">{logoFor(t.tool) && <AILogo id={t.tool} size={14}/>}{TOOL_NAMES[t.tool] || (t.tool.startsWith('conn_') ? 'Own AI connection' : t.tool)}</span>
+              <span className="billing-bar-name">{logoFor(t.tool) && <AILogo id={t.tool} size={14}/>}{toolName(t.tool)}</span>
               <i><b style={{ width: `${Math.max(2, Math.round(t.share * 100))}%`, background: colorFor(t.tool) || undefined }}/></i>
               <em>{t.calls}</em>
             </li>
           ))}
         </ul>}
-        {u.projects.length > 0 && <p className="billing-projects">{u.projects.slice(0, 5).map((p) => `${p.name}: ${p.calls}`).join(' · ')}</p>}
+        {/* One row each: names like "Branch · Plan" made a line joined with " · " unreadable. */}
+        {u.projects.length > 0 && <div className="billing-projects">
+          <h3>By chat and project</h3>
+          <ul>
+            {u.projects.slice(0, 5).map((p) => <li key={p.id}><span title={p.name}>{p.name}</span><em>{number(p.calls)}</em></li>)}
+            {u.projects.length > 5 && <li className="billing-projects-more">and {u.projects.length - 5} more</li>}
+          </ul>
+        </div>}
       </>}
       {commercial && <p className="billing-note-line">Only requests from this computer. Your plan's numbers above count every device.</p>}
     </section>
@@ -545,7 +554,7 @@ export function AddAIPage({ projects = [], sharedProjects = [], nodes = [], chat
       {commercial && <OrqestraAICard commercial refreshKey={checks} onChanged={() => setChecks((n) => n + 1)} onCheck={check} checking={loading} advanced={<>
         <section className="plan-keys" aria-label="Your own API keys">{meteredCard}{noKeys || <ul className="billing-list">{keyRows}</ul>}</section>
         <ProjectBudgetsCard commercial sharedProjects={sharedProjects}/>
-        <UsageCard projects={projects} now={now} commercial/>
+        <UsageCard projects={projects} now={now} connections={connections} commercial/>
       </>}/>}
       {!commercial && (noKeys || <div className="billing-columns">
           <section className="billing-card" aria-label="My subscriptions">
@@ -559,7 +568,7 @@ export function AddAIPage({ projects = [], sharedProjects = [], nodes = [], chat
             <ul className="billing-list">{keyRows}</ul>
           </section>
         </div>)}
-      {!commercial && <UsageCard projects={projects} now={now}/>}
+      {!commercial && <UsageCard projects={projects} now={now} connections={connections}/>}
       {tile && <AiSheet tile={tile} vendor={catalog.find((v) => v.id === tile.id)} account={tile.tool ? accounts.find((a) => a.provider === tile.tool) : null} accountsApi={accountsApi} now={now} refresh={check} use={{ managerProvider, agents, onUseForManager, onUseForAgent }} connections={connections} api={api} notify={notify} nodes={nodes} projects={projects} chatTool={chatTool} onUseForManager={onUseForManager} onUseForAgent={onUseForAgent} changed={changed} onClose={() => setOpen(null)}/>}
     </section>
   );
