@@ -72,6 +72,23 @@ describe("the copy", () => {
       fs.rmSync(dest, { recursive: true, force: true });
     }
   });
+
+  it("copies a file put back with an older date, even when its size is the same (a copied or moved file can keep its date)", () => {
+    const dest = path.join(dir, "..", `${path.basename(dir)}-copy`);
+    try {
+      write("src/match.js", "ready = 1");
+      const old = new Date(Date.now() - 3600_000);
+      write("before.js", "ready = 0");
+      syncFolder(dir, dest);
+      fs.copyFileSync(path.join(dir, "before.js"), path.join(dir, "src", "match.js"));
+      fs.utimesSync(path.join(dir, "src", "match.js"), old, old);
+      expect(syncFolder(dir, dest)).toEqual(["src/match.js"]);
+      expect(fs.readFileSync(path.join(dest, "src", "match.js"), "utf8")).toBe("ready = 0");
+      expect(syncFolder(dir, dest)).toEqual([]);
+    } finally {
+      fs.rmSync(dest, { recursive: true, force: true });
+    }
+  });
 });
 
 class FakeDocker implements DockerCli {

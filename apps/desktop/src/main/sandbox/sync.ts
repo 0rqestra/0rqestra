@@ -47,14 +47,18 @@ export function syncFolder(src: string, dest: string): string[] {
     try {
       const a = fs.statSync(from);
       const b = fs.lstatSync(to);
-      same = b.isFile() && a.size === b.size && a.mtimeMs <= b.mtimeMs;
+      // The copy gets its source's date (below), so any other date, also an older one, is another version.
+      same = b.isFile() && a.size === b.size && Math.abs(a.mtimeMs - b.mtimeMs) < 1;
     } catch {
       same = false;
     }
     if (same) continue;
     fs.mkdirSync(path.dirname(to), { recursive: true });
     fs.rmSync(to, { force: true, recursive: true });
+    // The date is read before the copy: a file changed while it is copied is then copied again next time.
+    const { atime, mtime } = fs.statSync(from);
     fs.copyFileSync(from, to);
+    fs.utimesSync(to, atime, mtime);
     copied.push(rel);
   }
   return copied;
