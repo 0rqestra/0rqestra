@@ -71,6 +71,7 @@ import { macAppMenuTemplate } from "./app-menu";
 import { customerAdapters } from "./providers/customer";
 import { adapterOf, isConnectionId, isToolId } from "./providers/types";
 import { askOnce } from "./teams/area-proposal";
+import { watchWindowPage } from "./window-recovery";
 import { handlePreviewScheme, isPreviewUrl, registerPreviewScheme, watchPreviewProblems } from "./preview/preview-protocol";
 import {
   createSmokeOutcome,
@@ -303,6 +304,11 @@ registerTeamIpc(isFromMainWindow, () => mainWindow, providerAdapters, (info, eve
 if (!smoke) {
   app.on("window-all-closed", () => app.quit());
 }
+// A page that goes away while the app quits is not brought back (window-recovery.ts).
+let quitting = false;
+app.on("before-quit", () => {
+  quitting = true;
+});
 
 function createMainWindow(): void {
   // Refused, except pointer lock for a preview page, fullscreen for the preview panel and the microphone (audio
@@ -354,6 +360,23 @@ function createMainWindow(): void {
     return;
   }
 
+  // A crashed page comes back, and the work it showed stops when it goes away (window-recovery.ts).
+  watchWindowPage(window, {
+    askToReload: async () => {
+      const { response } = await dialog.showMessageBox(window, {
+        type: "warning",
+        message: "Orqestra's window keeps stopping",
+        detail: "It stopped three times in a minute. Your projects and chats are kept as they were last saved.",
+        buttons: ["Reload", "Quit"],
+        defaultId: 0,
+        cancelId: 1,
+        noLink: true,
+      });
+      return response === 0;
+    },
+    quit: () => app.quit(),
+    quitting: () => quitting,
+  });
   window.webContents.on("did-finish-load", () => {
     const level = savedZoom();
     if (level) window.webContents.setZoomLevel(level);
