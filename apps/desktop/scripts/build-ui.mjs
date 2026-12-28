@@ -202,6 +202,9 @@ modules.problemReport = compile('problem-report.mjs', plain);
 modules.clipboard = compile('clipboard.mjs', plain);
 modules.windowDrop = compile('window-drop.mjs', plain);
 modules.attachLimits = compile('attach-limits.mjs', plain);
+modules.findInChat = compile('find-in-chat.mjs', plain);
+modules.findBarUI = compile('FindBar.jsx', jsx);
+modules.chatCopy = compile('chat-copy.mjs', plain);
 
 const aliases = {
   './conductor.mjs': 'conductor',
@@ -217,6 +220,8 @@ const aliases = {
   './clipboard.mjs': 'clipboard',
   './window-drop.mjs': 'windowDrop',
   './attach-limits.mjs': 'attachLimits',
+  './find-in-chat.mjs': 'findInChat', './FindBar.jsx': 'findBarUI',
+  './chat-copy.mjs': 'chatCopy',
   '../../../../packages/contracts/src/project-config.ts': 'projectConfig',
   'next/dist/compiled/react': 'react', 'next/dist/compiled/react-dom': 'react-dom', 'next/dist/compiled/scheduler': 'scheduler',
 };
