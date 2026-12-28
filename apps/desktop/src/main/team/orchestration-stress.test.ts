@@ -165,3 +165,13 @@ describe("one builder and the project's own tests", () => {
     expect(h.finished()!.status).toBe("done");
   });
 });
+
+describe("a question to an earlier task's agent that cannot answer", () => {
+  it("does not end the task that asked", async () => {
+    const h = team([task("t1"), { ...task("t2", ["t1"]), role: "Security Reviewer", deliverables: ["notes/t2.md"] }], [agent("dev1", "Developer", "claude"), agent("sec", "Security Reviewer", "codex"), rev],
+      (c) => (c.review ? null : c.tool === "codex" ? (c.n === 1 ? need("question", "Which rounding rule did you use?", { task: "t1" }) : null) : c.prompt.includes("Which rounding rule") ? { fail: "provider_error" } : null));
+    await h.run.start();
+    expect(h.calls.some((c) => c.tool === "claude" && c.prompt.includes("Which rounding rule"))).toBe(true);
+    expect(h.run.statusOf("t2")).toBe("done");
+  });
+});
