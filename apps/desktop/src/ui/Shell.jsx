@@ -11,7 +11,7 @@ import { familiesFor, familyFor } from './project-tree.mjs';
 import { modelLabel } from './reply-facts.mjs';
 import { MOTIONS, MOTION_LABEL, MOTION_HELP } from './work-pulse.mjs';
 import { browserNotificationNote, isWebApp, platformLabel, replyNoticesOn, settingsTabs, shownTab, storageNote } from './settings-ui.mjs';
-import { HELP_SHORTCUTS, shortcutKeys } from './shortcuts.mjs';
+import { helpShortcuts, shortcutKeys } from './shortcuts.mjs';
 import { copyProblemReport } from './ErrorGuard.jsx';
 
 const ISSUES_URL = 'https://github.com/0rqestra/0rqestra/issues';
@@ -373,7 +373,7 @@ export function HelpDialog({ onClose, web = false, customer = false }) {
           <dl className="help-keys">
             <dt><kbd>Enter</kbd></dt><dd>Send a message</dd>
             <dt><kbd>Shift</kbd> + <kbd>Enter</kbd></dt><dd>New line</dd>
-            {HELP_SHORTCUTS.map(([name, what]) => <React.Fragment key={name}><dt>{shortcutKeys(name).map((k, i) => <React.Fragment key={k}>{i > 0 && ' + '}<kbd>{k}</kbd></React.Fragment>)}</dt><dd>{what}</dd></React.Fragment>)}
+            {helpShortcuts().map(([name, what]) => <React.Fragment key={name}><dt>{shortcutKeys(name).map((k, i) => <React.Fragment key={k}>{i > 0 && ' + '}<kbd>{k}</kbd></React.Fragment>)}</dt><dd>{what}</dd></React.Fragment>)}
             <dt><kbd>Esc</kbd></dt><dd>Close a dialog, menu or panel</dd>
           </dl>
           {web ? <><h3>Updates</h3><p>The web app is always the latest version: reload the page to get a new one.</p></>
