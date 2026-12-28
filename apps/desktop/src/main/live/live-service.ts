@@ -374,7 +374,7 @@ export class LiveService {
     }
     const text = await r.notes.editText(note.id);
     if (text === null) throw new Error("The proposed text is missing.");
-    writeInside(fs.realpathSync.native(r.ctx.workDir), rel, text);
+    writeInside(fs.realpathSync.native(r.ctx.workDir), rel, text, { localNames: true });
     await r.notes.decide(note, "merged", { reason: "Applied by the builder." });
     r.noteList = await r.notes.list();
     r.outbox?.trigger();
@@ -384,7 +384,7 @@ export class LiveService {
   // A file in the project folder on this computer; null when it is not there, or a link leads out of the folder.
   private ownFile(workDir: string, rel: string): Buffer | null {
     try {
-      return fs.readFileSync(resolveForRead(fs.realpathSync.native(workDir), rel));
+      return fs.readFileSync(resolveForRead(fs.realpathSync.native(workDir), rel, { localNames: true }));
     } catch {
       return null;
     }
