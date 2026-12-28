@@ -58,4 +58,15 @@ describe("the files a finished run offers", () => {
     expect([r.team.statusOf("t1"), r.team.statusOf("t2")]).toEqual(["done", "done"]);
     expect(r.files).toEqual({ "match.js": "ready, reviewed", "match.test.js": "ready, reviewed", "server.js": "ready, reviewed" });
   });
+
+  it("a version put back after an attempt that did not pass can still be applied, as reviewed", async () => {
+    fs.writeFileSync(path.join(ws, "index.html"), "<h1>Shop</h1>");
+    fs.writeFileSync(path.join(checkout, "index.html"), "<h1>Shop</h1>");
+    // The attempt to connect cart.js changes both files and is rejected, so the approved cart.js is put back.
+    const r = await run([task("t1", ["cart.js"])], (_id, p) => (p.includes("nothing in the product uses") || p.includes("Broken page")
+      ? `${file("cart.js", "function cart() { return 2; }")}\n${file("index.html", '<script src="cart.js"></script>broken')}` : file("cart.js", "function cart() { return 1; }")), (p) => !p.includes("broken"), "team");
+    expect(r.team.statusOf("t1")).toBe("done");
+    expect(fs.readFileSync(path.join(ws, "cart.js"), "utf8")).toContain("return 1");
+    expect(r.files).toEqual({ "cart.js": "ready, reviewed", "index.html": "same, reviewed" });
+  });
 });
