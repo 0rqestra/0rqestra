@@ -2,6 +2,8 @@
 // and how streamed events change the reply. The main process does the work (main/chat-ipc.ts);
 // this module only keeps the window's state, so it is unit-tested without Electron.
 
+import { resetText } from './backup-ui.mjs';
+
 export const TARGET_KEY = 'orqestra-chat-target';
 // No tool chosen or connected: nothing answers, and the window shows how to set one up.
 export const NO_TOOL = { provider: 'none', model: null, effort: null, name: '', modelLabel: '' };
@@ -47,13 +49,21 @@ export function saveTarget(storage, target) {
 // conn_orqestraai is Orqestra AI, paid from the person's Orqestra credits: never "Own AI connection".
 export const TOOL_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', copilot: 'GitHub Copilot', kimi: 'Kimi', conn_orqestraai: 'Orqestra AI' };
 
+// Whether "Auto" (the app picks the AI per message) has an AI it may pick: main/chat-service.ts routes Auto only among
+// the tools you sign in to with a plan and Orqestra AI. A connection with an API key is never Auto's pick, so the
+// person's own key is only spent on an AI they chose. A plan that ran out still counts: its limit resets.
+export function autoCanAnswer(statuses) {
+  return (statuses || []).some((s) => s && s.installed && s.subscription && (PROVIDERS.includes(s.provider) || s.billing === 'orqestra'));
+}
+
 export function effectiveTarget(target, statuses) {
   const ready = readyProviders(statuses);
   // "Auto" as the tool: the app picks the chatbot and its level per message (main/chat-service.ts pickTool).
   if (target?.provider === 'auto') return ready.length ? { provider: 'auto', model: 'auto', effort: null, name: 'Auto', modelLabel: 'Auto' } : NO_TOOL;
-  // Nothing chosen yet: Auto when both tools are connected, else the one that is, with Auto for its level.
+  // Nothing chosen yet: Auto when more than one AI is ready and Auto may use one of them, else the first, with Auto for
+  // its level. With API keys only, Auto has nothing it may use (autoCanAnswer), so the first key answers, as with one.
   if (!target || !isToolId(target.provider)) {
-    if (ready.length > 1) return effectiveTarget({ provider: 'auto' }, statuses);
+    if (ready.length > 1 && autoCanAnswer(statuses)) return effectiveTarget({ provider: 'auto' }, statuses);
     const first = ready[0];
     return first ? effectiveTarget({ provider: first.provider, model: 'auto', effort: null }, statuses) : NO_TOOL;
   }
@@ -69,6 +79,26 @@ export function effectiveTarget(target, statuses) {
   const model = models.find((m) => m.id === target.model) || models.find((m) => m.isDefault) || models[0] || null;
   const effort = model && (model.efforts || []).includes(target.effort) ? target.effort : null;
   return { provider: status.provider, model: model ? model.id : null, effort, name: status.name, modelLabel: model ? model.label : 'Default' };
+}
+
+// Why a message cannot go out in Orqestra Dev, for the toast when it is sent and the send button's tooltip. `chosen` is
+// the AI picked below the message box (null or 'auto': none picked). The customer app has its own words (flavor-ui.mjs).
+// It used to say "connect one, then choose it below the message box" whatever the reason, also to someone whose AI
+// had only reached its usage limit or whose API keys were switched off.
+export function cannotSendText(statuses, chosen = null) {
+  const list = Array.isArray(statuses) ? statuses : [];
+  const ready = readyProviders(list);
+  const picked = chosen && chosen !== 'auto' ? list.find((s) => s?.provider === chosen) || null : null;
+  const usedUp = picked?.exhausted ? picked : ready.length ? null : list.find((s) => s?.installed && s.subscription && s.exhausted);
+  if (usedUp) {
+    return [`${usedUp.name || 'This AI'} has reached its usage limit.`, resetText(usedUp.exhausted?.reset),
+      ready.length ? 'Choose another AI below the message box.' : 'Connect another AI in AI accounts, or wait until it resets.'].filter(Boolean).join(' ');
+  }
+  if (picked?.meteredDisabled || (!ready.length && list.some((s) => s?.meteredDisabled))) {
+    return `Your API keys are off. Turn on Allow metered API usage in AI accounts to use them${ready.length ? ', or choose another AI below the message box' : ''}.`;
+  }
+  if (ready.length) return 'The AI you chose is not available now. Choose another one below the message box.';
+  return 'Connect Claude Code, Codex, Gemini, Copilot or Kimi in AI accounts first.';
 }
 
 // The AI company a model belongs to, as main/quality-policy.ts upstreamFamily names it (the menu groups Orqestra AI's
@@ -107,6 +137,20 @@ export function pickerGroups(ready) {
     if (loose.length) groups.push({ key: `${t.provider}:other`, name: 'Other models', provider: t.provider, family: null, models: loose, noAuto: true });
   }
   return groups;
+}
+
+// "Try again with…" under the last answer, as in Claude: the same question to another AI the person can pick in
+// "Who answers", on that AI's Auto (its best model for the message). The new answer is kept beside the old one
+// (‹ 1/2 ›), so the two can be compared. A group without an Auto ("Other models") is left out.
+export function retryChoices(statuses) {
+  return pickerGroups(readyProviders(statuses)).filter((g) => !g.noAuto).map((g) => ({
+    key: g.key,
+    name: g.name,
+    // The logo the picker shows for the row (LiveChat.jsx: logoOf).
+    logoModel: g.models[0]?.id || null,
+    logoProvider: g.family ? null : g.provider,
+    target: { provider: g.provider, model: 'auto', effort: null, ...(g.family ? { family: g.family } : {}) },
+  }));
 }
 
 // Earlier turns sent with a new message: the user's messages and the finished real replies.
@@ -243,7 +287,7 @@ export function applyChatEvent(message, event) {
     case 'agent': return { ...message, agents: upsertAgent(message.agents, event.agent) };
     // How Auto chose the model, shown behind "Orqestra AI" under the reply (routeInfo).
     case 'route': return { ...message, route: event.route && typeof event.route === 'object' ? event.route : null };
-    case 'completed': return { ...withCalls(message, event), text: event.text || message.text, status: 'done', usage: event.usage || null, limits: event.limits || [], ...(Number.isFinite(event.elapsedMs) && event.elapsedMs >= 0 ? { elapsedMs: event.elapsedMs } : {}) };
+    case 'completed': return { ...withCalls(message, event), text: event.text || message.text, status: 'done', usage: event.usage || null, limits: event.limits || [], ...(Number.isFinite(event.elapsedMs) && event.elapsedMs >= 0 ? { elapsedMs: event.elapsedMs } : {}), ...(event.cutOff === true ? { cutOff: true } : {}) };
     case 'cancelled': return { ...withCalls(message, event), text: event.text || message.text, status: 'stopped' };
     case 'failed': return { ...withCalls(message, event), text: event.text || message.text, status: 'failed', error: event.message, reason: event.reason, resetsAt: Number.isFinite(event.resetsAt) && event.resetsAt > 0 ? event.resetsAt : null };
     default: return message;
@@ -1547,7 +1591,8 @@ export function textParts(text) {
 // Quick fixes (Settings → AI, main/team/quick-fix.ts) are only for a new message the person typed: no files attached, no
 // access asked for, and nothing the app writes itself (a team request, a chain step, an automatic follow-up).
 export function quickFixMessage(opts = {}, attachments = []) {
-  return !opts.quickChecked && !opts.team && !opts.chain && !opts.auto && !opts.requirements?.length && !opts.permissionChecked && !opts.approvedAccess && !attachments.length;
+  // A retry with another AI (opts.target) goes to that AI, never to a Builder.
+  return !opts.quickChecked && !opts.target && !opts.team && !opts.chain && !opts.auto && !opts.requirements?.length && !opts.permissionChecked && !opts.approvedAccess && !attachments.length;
 }
 
 // A request the user gives one agent directly (from its panel). The same one-task plan the main
@@ -1945,6 +1990,10 @@ export function requestedAccess(text) {
 // AI was reached and the connection broke on the way (net::ERR_INCOMPLETE_CHUNKED_ENCODING), so it says that instead
 // of "could not be reached". Anything else shows its own message.
 const OFFLINE = /net::ERR_|could not be reached|ENOTFOUND|ECONNRE|ETIMEDOUT|EAI_AGAIN|fetch failed|network|offline/i;
+// An answer that stopped at the AI's length limit (event.cutOff): it says so, and on the last answer Continue asks the
+// AI to go on, as ChatGPT's "Continue generating" did. The request is a short message of yours, so it is plain what was asked.
+export const CUT_OFF = { text: 'The AI stopped at its length limit, so this answer is not finished.', ask: 'Continue exactly where you stopped.' };
+
 export function failureView(m) {
   const raw = String(m?.error || '').trim();
   if (m?.reason === 'unreachable' || OFFLINE.test(raw)) {

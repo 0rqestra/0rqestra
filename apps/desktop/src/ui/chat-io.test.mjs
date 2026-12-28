@@ -20,6 +20,25 @@ const gptExport = JSON.stringify([{ title: 'Matteprov', update_time: 1790000000,
 } }]);
 
 describe('Exporting a chat', () => {
+  // Seen on 2026-12-28: a reply with a plan was exported as its <orqestra-plan> tag with the plan's JSON.
+  it('writes a reply as the chat shows it, without the markup that the app reads', () => {
+    const plan = { goal: 'A padel booking page', tasks: [{ id: 't1', title: 'Build the page', role: 'Developer', goal: 'Make it' }, { id: 't2', title: 'Check it', role: 'Reviewer', goal: 'Review it' }] };
+    const question = { question: 'Which city?', options: [{ label: 'Stockholm' }, { label: 'Malmö', description: 'In the south' }] };
+    const [planned, asked, noted, requested, made] = exportMessages([
+      { kind: 'assistant', status: 'done', text: `Here is the plan.\n\n<orqestra-plan>${JSON.stringify(plan)}</orqestra-plan>` },
+      { kind: 'assistant', status: 'done', text: `One thing first.\n\n<orqestra-question>${JSON.stringify(question)}</orqestra-question>` },
+      { kind: 'assistant', status: 'done', text: 'Noted.<!-- only for the app -->\n\n<orqestra-remember>The user lives in Lund.</orqestra-remember>' },
+      { kind: 'assistant', status: 'done', text: '<orqestra-plan-request>{"brief":"A site for the bakery"}</orqestra-plan-request>' },
+      { kind: 'assistant', status: 'done', text: '<orqestra-plan-request>{"brief":"A site for the bakery"}</orqestra-plan-request>', planning: { status: 'done', plan } },
+    ]);
+    expect(planned.text).toBe('Here is the plan.\n\n**Plan: A padel booking page**\n\n1. Build the page (Developer)\n2. Check it (Reviewer)');
+    expect(asked.text).toBe('One thing first.\n\n**Which city?**\n\n- Stockholm\n- Malmö: In the south');
+    expect(noted.text).toBe('Noted.\n\n_Remembered: The user lives in Lund._');
+    expect(requested.text).toBe('**Plan requested:** A site for the bakery');
+    expect(made.text).toContain('**Plan: A padel booking page**');
+    for (const m of [planned, asked, noted, requested, made]) expect(m.text).not.toMatch(/orqestra-|<!--|\{"/);
+  });
+
   it('writes readable Markdown that Orqestra reads back exactly', () => {
     const messages = exportMessages([
       { kind: 'user', text: 'Förklara fotosyntes', attachments: [{ name: 'bild.png' }] },

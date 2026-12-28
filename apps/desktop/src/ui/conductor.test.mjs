@@ -5,8 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  AT_REST, BEAT_GAP, BEAT_LENGTH, EYE_X, EYE_Y, READ_Y, REST_AFTER, STRIKE_AFTER, STRIKE_LENGTH, TYPING_HOLD,
-  aim, beatCurve, boxFocus, ease, fresh, nextChange, score, settled, strikeCurve, target, track, typed,
+  AT_REST, BEAT_GAP, BEAT_LENGTH, EYE_X, EYE_Y, READ_Y, REST_AFTER, STILL_AFTER, STRIKE_AFTER, STRIKE_LENGTH,
+  TYPING_HOLD, aim, beatCurve, boxFocus, ease, fresh, nextChange, score, settled, stillIn, strikeCurve, target, track,
+  typed,
 } from './conductor.mjs';
 
 const EYES = { x: 500, y: 300 };
@@ -197,6 +198,33 @@ describe('the component and the stylesheet', () => {
     expect(outside).not.toMatch(/animation:|transition:/);
     expect(block.slice(motion)).toMatch(/cf-breathe[\s\S]*cf-blink[\s\S]*transition:transform/);
     for (const name of ['cf-breathe', 'cf-blink']) expect(css).toContain(`@keyframes ${name}{`);
+  });
+
+  // Breathing and blinking are the only things that cost CPU in an open window where nothing happens (about 2 % of a
+  // core, measured in the app), so they stop while nobody uses the window and start again at the next movement.
+  it('stops breathing and blinking while nobody uses the window, and starts again at the next movement', () => {
+    expect(STILL_AFTER).toBeGreaterThanOrEqual(10000);
+    expect(stillIn(5000, 5000)).toBe(STILL_AFTER);
+    expect(stillIn(5000, 5000 + STILL_AFTER - 1)).toBe(1);
+    expect(stillIn(5000, 5000 + STILL_AFTER)).toBe(0);
+    expect(stillIn(0, 10 * STILL_AFTER)).toBe(0);
+
+    const src = ui('ConductorFigure.jsx').replace(/\r\n/g, '\n');
+    // Any movement wakes it, touch too; a key anywhere, and the window coming back to the front.
+    expect(src).toMatch(/const onMove = \(e\) => \{\n\s*stir\(\);\n\s*if \(e\.pointerType === 'touch'\) return;/);
+    for (const [target, kind, handler] of [['window', 'pointerdown', 'stir'], ['document', 'keydown', 'stir'], ['window', 'focus', 'stir'], ['window', 'blur', 'onLeave']]) {
+      expect(src).toMatch(new RegExp(`${target}\\.addEventListener\\('${kind}', ${handler}`));
+      expect(src).toMatch(new RegExp(`${target}\\.removeEventListener\\('${kind}', ${handler}`));
+    }
+    // It rests at once when the window loses focus, or when it opens behind another window.
+    expect(src).toMatch(/const onLeave = \(\) => \{[^}]*svg\.setAttribute\('data-still', ''\);/);
+    expect(src).toContain("if (document.hasFocus?.() === false) onLeave(); else stir();");
+    expect(src).toContain('window.clearTimeout(stillTimer)');
+
+    const css = ui('livechat.css').replace(/\r\n/g, '\n');
+    const motion = css.indexOf('@media (prefers-reduced-motion:no-preference){', css.indexOf('/* The conductor above a new'));
+    const block = css.slice(motion, css.indexOf('}\n@keyframes cf-breathe', motion));
+    expect(block).toContain('.conductor-figure[data-still] :is(.cf-body,.cf-eyes circle){animation:none}');
   });
 
   it('draws in the theme’s colours, with the accent for the baton’s tip, the bow tie and the notes', () => {

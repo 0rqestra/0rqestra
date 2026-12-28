@@ -11,13 +11,14 @@ import { stripNotes } from './markdown.mjs';
 import { copyText } from './clipboard.mjs';
 import { changesLabel, liveLabel, liveTeam, stepImages, stepsLabel } from './work-steps.mjs';
 import { failureView } from './live-chat.mjs';
+import { CUT_OFF } from './live-chat.mjs';
 import { replyView } from './reply-view.mjs';
 import { effortLabel, liveStatus, modelLabel, vendorOf } from './reply-facts.mjs';
 import { LiveStatus, ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 import { AILogo } from './AddAI.jsx';
 import { pickerGroups } from './live-chat.mjs';
 import { isModelOff, pickerAgents } from './chat-agents.mjs';
-import { answersFor, readyProviders } from './live-chat.mjs';
+import { answersFor, autoCanAnswer, readyProviders } from './live-chat.mjs';
 import { creditsOffer, withRefillDay } from './ai-settings.mjs';
 
 // Who answers, as a menu like the model menus of Claude and ChatGPT: Auto or one tool, then the level
@@ -58,13 +59,14 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
     return () => { window.removeEventListener('mousedown', away); window.removeEventListener('keydown', key); };
   }, [open, view]);
   // Keyboard: focus goes into the menu when it opens (and when a submenu opens); arrow keys move through its rows.
-  useEffect(() => { if (open) menu.current?.querySelector('button')?.focus(); }, [open, view]);
+  useEffect(() => { if (open) menu.current?.querySelector('button:not([disabled])')?.focus(); }, [open, view]);
   const arrows = (e) => {
     const row = nextMenuRow([...(menu.current?.querySelectorAll('button:not([disabled])') || [])], document.activeElement, e.key);
     if (row) { e.preventDefault(); row.focus(); }
   };
   const choose = (next, close = true) => { onChange(next); if (close) { setOpen(false); setView(null); } };
   const unavailable = (statuses || []).filter(t => t.exhausted || t.meteredDisabled);
+  const autoOk = autoCanAnswer(statuses);
   if (!unavailable.length && ready.length === 0) return <span className="chat-target"><button type="button" className="chat-connect" onClick={onAccounts}>{customer ? 'Plan and usage' : 'Connect an AI'}</button></span>;
   const auto = target.provider === 'auto' && !onAgent;
   // The button says what answers: "Auto", "Claude · Auto" or the model's own name ("Claude Sonnet 5.5"), or a saved agent.
@@ -95,10 +97,11 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
         <span>{label}</span><span className="picker-chevron" aria-hidden="true">⌄</span>
       </button>
       {open && !inGroup && <div className="picker-menu" role="menu" aria-label="Who answers" ref={menu} onKeyDown={arrows}>
-        <button type="button" role="menuitemradio" aria-checked={plainAuto} onClick={() => choose({ provider: 'auto', model: 'auto', effort: null })}>
+        {/* With API keys only, Auto has nothing it may pick (live-chat.mjs: autoCanAnswer): the row says why. */}
+        <button type="button" role="menuitemradio" aria-checked={plainAuto} disabled={!autoOk} onClick={() => choose({ provider: 'auto', model: 'auto', effort: null })}>
           {/* Auto has its own mark, so its words line up with the AIs and agents under it. */}
           {Icon ? <Icon name="spark" size={16} className="picker-logo picker-auto"/> : <span className="picker-logo-blank"/>}
-          <span className="picker-text" title={TOOL_INFO.auto}><strong>Auto</strong><small>Picks the best AI for each message</small></span><Check on={plainAuto} />
+          <span className="picker-text" title={TOOL_INFO.auto}><strong>Auto</strong><small>{autoOk ? 'Picks the best AI for each message' : 'Needs an AI plan, not just an API key'}</small></span><Check on={plainAuto} />
         </button>
         {unavailable.map(t => <button key={t.provider} disabled type="button" role="menuitem"><span className="picker-text"><strong>{t.name}</strong><small>{routeLabel(t)}</small></span></button>)}
         {agents.auto.length > 0 && <>
@@ -278,7 +281,7 @@ function QuotaCard({ notice, Icon, onRetry, onUsage, busy }) {
   </section>;
 }
 
-export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy, renderPlan, renderPlanRequest, onRetry, onShare, onContinueTeam, projectId, notify, versions = null, who: whoGiven = 'Manager' }) {
+export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy, renderPlan, renderPlanRequest, onRetry, retryWith = null, onShare, onContinueTeam, projectId, notify, versions = null, who: whoGiven = 'Manager' }) {
   // Parsed once per version of the message (reply-view.mjs): drawing the chat again for a new word of another reply
   // does not read this one again.
   const { direct, label, usage, remembered, quota, body, question, questions, plan, brief, segments, facts, hasFacts } = replyView(m);
@@ -298,7 +301,7 @@ export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy,
         })()}
       </div>
       {m.status === 'streaming' && <LiveTeam team={liveTeam(m.agents, segments)} />}
-      {m.status === 'streaming' && <LiveStatus status={liveStatus(m, (() => { const last = segments.at(-1); return last?.kind === 'steps' ? liveLabel(last.steps.at(-1)) : null; })())} since={m.startedAt} />}
+      <LiveStatus state={m.status} status={m.status === 'streaming' ? liveStatus(m, (() => { const last = segments.at(-1); return last?.kind === 'steps' ? liveLabel(last.steps.at(-1)) : null; })()) : null} since={m.startedAt} />
       {m.status === 'stopped' && <div className="live-note">Stopped.</div>}
       {quota && <QuotaCard notice={quota} Icon={Icon} onRetry={onRetry} onUsage={onUsage || onAccounts} busy={busy}/>}
       {m.status === 'failed' && !quota && (
@@ -321,9 +324,10 @@ export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy,
       {brief && renderPlanRequest && renderPlanRequest(brief, m)}
       {question && !m.answered && <QuestionCard questions={questions} disabled={busy} onAnswer={(choices) => onAnswer(m.id, answersFor(questions, choices), answeredSummary(questions, choices))}/>}
       {question && m.answered && <div className="question-answered-list">{(m.answered.items || [{ question: question.question, answer: m.answered.kind === 'skip' ? 'Skipped — the Manager decides' : m.answered.label }]).map((item, i) => <div key={i} className="question-answered"><span>{item.question}</span><strong>{item.answer}</strong></div>)}</div>}
+      {m.status === 'done' && m.cutOff && <div className="reply-cutoff" role="status"><Icon name="info" size={14}/><span>{CUT_OFF.text}</span>{onRetry && !m.answered && <button type="button" className="button" disabled={busy} onClick={() => onAnswer(m.id, CUT_OFF.ask, { kind: 'continue', label: 'Continue' })}>Continue</button>}</div>}
       {remembered.facts.length > 0 && <div className="memory-saved" title={remembered.facts.join('\n')}><Icon name="spark" size={13}/> Remembered</div>}
       {direct && m.status === 'done' && onContinueTeam && <button type="button" className="continue-team" onClick={onContinueTeam} title="The team writes the result from the files in the project folder, and every connected AI reviews it until all approve">Continue with the team</button>}
-      {m.status !== 'streaming' && <MessageActions text={body} usage={[who, label, usage].filter(Boolean).join(' · ')} label={facts?.label ? <WhoLabel label={facts.label}/> : (m.providerName || '')} onRetry={quota ? null : onRetry} onShare={onShare} versions={versions} Icon={Icon} notify={notify} document={projectId && m.status === 'done' && looksLikeDocument(body) ? { projectId, text: body } : null} details={hasFacts ? { open: showRoute, toggle: () => setShowRoute((v) => !v) } : null} />}
+      {m.status !== 'streaming' && <MessageActions text={body} usage={[who, label, usage].filter(Boolean).join(' · ')} label={facts?.label ? <WhoLabel label={facts.label}/> : (m.providerName || '')} onRetry={quota ? null : onRetry} retryWith={quota ? null : retryWith} onShare={onShare} versions={versions} Icon={Icon} notify={notify} document={projectId && m.status === 'done' && looksLikeDocument(body) ? { projectId, text: body } : null} details={hasFacts ? { open: showRoute, toggle: () => setShowRoute((v) => !v) } : null} />}
       {showRoute && hasFacts && <ReplyDetails facts={facts} />}
     </div>
     </MarkdownImages.Provider>
@@ -375,7 +379,7 @@ export function MessageRewrite({ text, onSend, onCancel }) {
   const changed = Boolean(next) && next !== String(text || '').trim();
   const send = () => { if (changed) onSend(next); };
   return <div className="message-rewrite">
-    <textarea ref={box} value={value} rows={1} aria-label="Edit your message" onChange={(e) => setValue(e.target.value)}
+    <textarea ref={box} dir="auto" value={value} rows={1} aria-label="Edit your message" onChange={(e) => setValue(e.target.value)}
       onKeyDown={(e) => {
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onCancel(); }
         else if (sendsOnEnter(e)) { e.preventDefault(); send(); }
@@ -387,8 +391,43 @@ export function MessageRewrite({ text, onSend, onCancel }) {
   </div>;
 }
 
+// "Try again with…" beside Retry, as in Claude: the same question to another AI (live-chat.mjs: retryChoices). That AI
+// answers this time only, "Who answers" stays as it was, and the new answer is kept beside the old one (‹ 1/2 ›), so
+// the two can be compared. Arrow keys move through the rows; Escape closes the menu and gives focus back to its button.
+function RetryWith({ choices, onPick, Icon }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef(null);
+  const menu = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    menu.current?.querySelector('button')?.focus();
+    const away = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
+    const key = (e) => { if (e.key === 'Escape') { setOpen(false); box.current?.querySelector('.retry-with-button')?.focus(); } };
+    window.addEventListener('mousedown', away);
+    window.addEventListener('keydown', key);
+    return () => { window.removeEventListener('mousedown', away); window.removeEventListener('keydown', key); };
+  }, [open]);
+  const arrows = (e) => {
+    const row = nextMenuRow([...(menu.current?.querySelectorAll('button') || [])], document.activeElement, e.key);
+    if (row) { e.preventDefault(); row.focus(); }
+  };
+  return <span className="retry-with" ref={box}>
+    <button type="button" className="action-button retry-with-button" title="Try again with another AI" aria-label="Try again with another AI" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}><Icon name="chevron" size={12} style={{ transform: 'rotate(90deg)' }} /></button>
+    {open && <div className="picker-menu retry-menu" role="menu" aria-label="Try again with" ref={menu} onKeyDown={arrows}>
+      <div className="picker-heading" role="presentation">Try again with</div>
+      {choices.map((c) => {
+        const logo = vendorOf(c.logoModel, c.logoProvider);
+        return <button key={c.key} type="button" role="menuitem" onClick={() => { setOpen(false); onPick(c.target); }}>
+          {logo ? <AILogo id={logo} size={16} className="picker-logo" /> : <span className="picker-logo-blank" />}
+          <span className="picker-text"><strong>{c.name}</strong></span>
+        </button>;
+      })}
+    </div>}
+  </span>;
+}
+
 // versions: { at, count, onShow(to), disabled } for a turn that Retry or Edit gave more than one version (chat-versions.mjs).
-export function MessageActions({ text, usage, label, onRetry, Icon, onEdit, editTitle = 'Edit: put this message back in the box', onShare, document: doc = null, notify, details = null, versions = null }) {
+export function MessageActions({ text, usage, label, onRetry, retryWith = null, Icon, onEdit, editTitle = 'Edit: put this message back in the box', onShare, document: doc = null, notify, details = null, versions = null }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
     const done = () => { setCopied(true); setTimeout(() => setCopied(false), 1500); };
@@ -403,6 +442,7 @@ export function MessageActions({ text, usage, label, onRetry, Icon, onEdit, edit
     {text && <button type="button" className="action-button" title={copied ? 'Copied' : 'Copy'} aria-label={copied ? 'Copied' : 'Copy'} onClick={copy}><Icon name={copied ? 'check' : 'copy'} size={15} /></button>}
     {onEdit && <button type="button" className="action-button" title={editTitle} aria-label="Edit" onClick={onEdit}><Icon name="edit" size={15} /></button>}
     {onRetry && <button type="button" className="action-button" title="Retry: ask again for a new answer" aria-label="Retry" onClick={onRetry}><Icon name="retry" size={15} /></button>}
+    {onRetry && retryWith?.choices?.length > 1 && <RetryWith choices={retryWith.choices} onPick={retryWith.onPick} Icon={Icon} />}
     {onShare && <button type="button" className="action-button" title="Share with the team: post this answer in the team chat as a Manager summary" aria-label="Share with team" onClick={onShare}><Icon name="link" size={15} /></button>}
     {doc && <OpenAs source={doc} notify={notify} compact />}
     {label && (details

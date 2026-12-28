@@ -57,6 +57,8 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .message{color:var(--shell-text)}
 .message-user{width:fit-content;background:var(--look-bubble);border:1px solid light-dark(transparent,var(--shell-line));border-radius:18px;padding:10px 16px;font-size:15.5px;line-height:1.55;max-width:80%;position:relative;margin-bottom:34px}
 .message-user .message-body{font-size:15.5px}
+/* Each line of your own message reads its own way: an Arabic or Hebrew line from the right, an English one from the left. */
+.message-user .message-body{unicode-bidi:plaintext}
 .message-user>.message-actions{position:absolute;right:2px;top:calc(100% + 4px);opacity:0;transition:opacity .15s}
 .message-user:hover>.message-actions,.message-user:focus-within>.message-actions{opacity:1}
 /* A phone has no hover: Copy and Edit stay visible under the person's messages (they were there, but invisible). */
@@ -140,6 +142,9 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .picker-accounts .picker-text small{color:var(--shell-muted)}
 .picker-menu>button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:8px 10px;border-radius:9px;color:var(--shell-text)}
 .picker-menu>button:hover{background:var(--shell-hover);filter:none}
+/* A row that cannot be picked now (Auto with API keys only, an AI whose limit is reached) still says why, readably. */
+.picker-menu>button:disabled{opacity:.6}
+.picker-menu>button:disabled:hover{background:none}
 .picker-text{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
 .picker-text strong{font-weight:500;font-size:14px}
 .picker-text small{font-size:12px;color:var(--shell-muted)}
@@ -419,7 +424,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .nav-chat{display:flex;align-items:center;border-radius:8px}
 .nav-chat-open{display:flex;align-items:center;gap:6px;flex:1;min-width:0}
 .nav-chat-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
-.nav-row-pin{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;border:0;background:none;color:light-dark(#7a7a7a,#8a8a8a);opacity:0;flex:0 0 auto;cursor:pointer}
+.nav-row-pin{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:6px;border:0;background:none;color:light-dark(#7a7a7a,#8a8a8a);opacity:0;flex:0 0 auto;cursor:pointer}
 .nav-row-pin.is-pinned{opacity:.75}
 .nav-chat:hover .nav-row-pin,.nav-project>.nav-row-pin:focus-visible,.nav-project:hover>.nav-row-pin,.nav-row-pin:focus-visible{opacity:1}
 .nav-row-pin:hover{background:light-dark(#e6e6e6,#3a3a3a);color:inherit}
@@ -760,7 +765,8 @@ ul.reply-facts-plain{gap:4px}
 /* The buttons under a reply rest faded and come up on hover. The name of who answered is text, so it stays at full
    strength: faded, its grey fell to 2.8:1 on white (WCAG asks 4.5:1). */
 .chat-panel .messages .message-live>.message-actions{margin-top:5px;gap:4px}
-.chat-panel .messages .message-live>.message-actions>:not(.message-who){opacity:.68}
+/* Faded at rest, but still readable: the icons keep 3:1 against the page and the words "Open in" are not faded (WCAG AA). */
+.chat-panel .messages .message-live>.message-actions>:not(.message-who):not(.open-as){opacity:.8}
 .chat-panel .messages .message-live:hover>.message-actions>*,.chat-panel .messages .message-live:focus-within>.message-actions>*{opacity:1}
 .chat-panel .messages .message-actions .message-who{font-size:11px;font-weight:400;margin-left:2px}
 .chat-panel .messages .message-actions .who-logo,.chat-panel .messages .message-actions .who-multi{display:none}
@@ -841,8 +847,8 @@ ul.reply-facts-plain{gap:4px}
 .message-live .md .md-h2{font-size:1.38em;letter-spacing:-.015em}
 .message-live .md .md-h3{font-size:1.18em}
 .message-live .md>.md-h:first-child{margin-top:0}
-.message-live .md ul,.message-live .md ol{margin:.2em 0 1.1em;padding-left:1.6em}
-.message-live .md li{margin:.45em 0;padding-left:.2em}
+.message-live .md ul,.message-live .md ol{margin:.2em 0 1.1em;padding-inline-start:1.6em}
+.message-live .md li{margin:.45em 0;padding-inline-start:.2em}
 /* An item's text ends without a paragraph's space, so the items of a list stay together. */
 .message-live .md li>p:last-child{margin-bottom:0}
 .message-live .md hr{margin:1.6em 0}
@@ -1013,3 +1019,8 @@ ul.reply-facts-plain{gap:4px}
 .message-user>.message-actions:has(.message-versions){opacity:1}
 .message-user>.message-actions>.message-versions{order:9;margin:0 0 0 2px}
 .message-user:not(:hover):not(:focus-within)>.message-actions>:not(.message-versions){opacity:0}
+/* "Try again with…" beside Retry (LiveChat.jsx: RetryWith): a narrow arrow joined to Retry, and the picker's menu, opening
+   upward from the answer and lined up with its left edge so it stays in the chat. */
+.retry-with{position:relative;display:inline-flex}
+.message-actions .retry-with>.action-button.retry-with-button{width:18px;margin-left:-4px}
+.picker-menu.retry-menu{left:0;right:auto;width:240px}

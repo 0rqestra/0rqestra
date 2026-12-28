@@ -139,6 +139,15 @@ export function responsesText(json: Record<string, unknown>): string {
   return out.join("");
 }
 
+// Whether the AI stopped at its length limit, in the middle of the answer: finish_reason "length" (Chat Completions), or
+// an incomplete response for max_output_tokens (Responses). Some services stop at 4,096 tokens unless asked otherwise.
+export function stoppedAtLimit(json: Record<string, unknown>): boolean {
+  const choice = Array.isArray(json.choices) ? (json.choices[0] as Record<string, unknown> | undefined) : undefined;
+  if (choice?.finish_reason === "length") return true;
+  const response = (json.type === "response.incomplete" ? json.response : json) as Record<string, unknown> | undefined;
+  return response?.status === "incomplete" && (response.incomplete_details as Record<string, unknown> | undefined)?.reason === "max_output_tokens";
+}
+
 // Reads server-sent events ("data: {...}" lines) from a stream.
 async function readEvents(body: ReadableStream<Uint8Array>, onData: (data: string) => void): Promise<void> {
   const reader = body.getReader();
@@ -279,6 +288,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       }
       queue.push({ type: "started", model });
       let usage: Usage | null = null;
+      let cutOff = false;
       const type = res.headers.get("content-type") ?? "";
       if (type.includes("text/event-stream") && res.body) {
         let streamError: string | null = null;
@@ -288,6 +298,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           let json: Record<string, unknown>;
           try { json = JSON.parse(data) as Record<string, unknown>; } catch { return; }
           if (json.error) streamError = cleanError(JSON.stringify(json));
+          if (stoppedAtLimit(json)) cutOff = true;
           const delta = endpoint.wire === "responses" ? (json.type === "response.output_text.delta" && typeof json.delta === "string" ? json.delta : "") : chatText(json, true);
           if (delta) { text += delta; queue.push({ type: "delta", text: delta }); }
           if (json.usage) usage = usageOf(json.usage) ?? usage;
@@ -298,13 +309,14 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         if (streamError && !text) return fail("provider_error", streamError);
       } else {
         const json = JSON.parse(await res.text()) as Record<string, unknown>;
+        cutOff = stoppedAtLimit(json);
         const all = endpoint.wire === "responses" ? responsesText(json) : chatText(json, false);
         if (all) { text = all; queue.push({ type: "delta", text: all }); }
         usage = usageOf(json.usage);
       }
       if (control.stopped) return finish({ type: "cancelled", text });
       if (!text.trim()) return fail("provider_error", "The provider sent an empty answer.");
-      finish({ type: "completed", text: text.replace(/\s+$/, ""), usage, limits: [] });
+      finish({ type: "completed", text: text.replace(/\s+$/, ""), usage, limits: [], ...(cutOff ? { cutOff: true } : {}) });
     } catch (error) {
       if (control.stopped) return finish({ type: "cancelled", text });
       if (why) return fail((why as { reason: FailureReason }).reason, (why as { message: string }).message);

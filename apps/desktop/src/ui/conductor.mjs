@@ -15,6 +15,7 @@ export const EYE_X = 3.6; // how far the eyes move inside the head, in the drawi
 export const EYE_Y = 2.6;
 export const READ_Y = 6; // how far the eyes go down to read the score: further than to follow the mouse
 export const NOTES_FULL = 90; // characters that fill both lines of notes on the stand
+export const STILL_AFTER = 30000; // ms without the mouse or a key before the figure stops breathing and blinking
 const LATCH = 450; // ms a movement down is remembered while the pointer pauses at the bottom of a beat
 
 // The pose, all 0 as drawn. eyeX/eyeY and headX/headY: offsets in the drawing's units (positive is right and down).
@@ -136,4 +137,10 @@ export function settled(now, goal) {
 // How much of the notes on the stand are written, from 0 to 1: they fill as the message grows.
 export function score(length) {
   return round(Math.min(1, Math.max(0, length) / NOTES_FULL));
+}
+
+// How long until the figure stops breathing and blinking (livechat.css), given when someone last moved the mouse or
+// pressed a key: 0 means now. An open window that nobody uses then costs no CPU; the next movement wakes it.
+export function stillIn(lastStir, now) {
+  return Math.max(0, STILL_AFTER - (now - lastStir));
 }

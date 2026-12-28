@@ -23,6 +23,17 @@ describe("the tree beside the start page's chat", () => {
     expect(start).not.toMatch(/world\.append\([^)]*zoom/);
   });
 
+  it("has its place in the page from the first paint, so the chat does not jump aside when the tree is drawn", () => {
+    // Measured in Chromium before: once start.mjs had drawn the tree, the chat box moved from the middle of the page to
+    // the left column, in 4 to 8 of 8 loads at 1024 to 1920 px wide (a layout shift of up to 0.16).
+    const html = read("..", "site", "index.html");
+    expect(html).toContain('<section class="chat-view start with-tree"');
+    const panel = html.match(/<aside class="tree-panel"[^>]*>/)?.[0] ?? "";
+    expect(panel).toContain("data-tree");
+    expect(panel).not.toMatch(/\shidden[\s>]/);
+    // Without scripts nothing draws the tree: the empty panel goes, and the chat has the whole width.
+    expect(siteCss.join("\n")).toMatch(/@media \(scripting:none\)\{\n\s*\.tree-panel\{display:none\}\n\s*\.chat-view\.with-tree \.chat-col\{flex:1;border-right:0\}/);
+  });
 
   it("has the app's five AI boxes and four below, and only the models chosen for guests can answer a guest", () => {
     expect(TREE_MODELS.map((m) => m.name)).toEqual(["Claude", "OpenAI", "Gemini", "DeepSeek", "Kimi", "Mistral", "Grok", "Llama", "GLM"]);

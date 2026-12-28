@@ -270,6 +270,12 @@ export function runFacts(run) {
 // The words beside the pulsing dots: no "…" (the dots say it is still going), and "Still thinking" once the first word
 // has taken 8 seconds, as on orqestra.se.
 export const STILL_THINKING_MS = 8000;
+// What a screen reader hears once a reply it was waiting for ends: that it is ready, or that it stopped. A reply that
+// failed says why in its own alert, so nothing more is said for it.
+export function replyEndedText(state) {
+  return state === 'done' ? 'Reply ready.' : state === 'stopped' ? 'Reply stopped.' : '';
+}
+
 export function liveActivity(activity, waited = 0) {
   const text = String(activity || 'Thinking').replace(/(…|\.\.\.)$/, '');
   return text === 'Thinking' && waited >= STILL_THINKING_MS ? 'Still thinking' : text;

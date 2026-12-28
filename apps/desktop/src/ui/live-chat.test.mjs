@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { routeLabel, applyChatEvent, NO_TOOL, routeInfo, TOOL_NAMES, effectiveTarget, historyFor, newAssistant, readTarget, readyProviders, saveTarget, settleInterrupted, TARGET_KEY, usageLine } from './live-chat.mjs';
+import { routeLabel, applyChatEvent, NO_TOOL, routeInfo, TOOL_NAMES, autoCanAnswer, effectiveTarget, historyFor, newAssistant, readTarget, readyProviders, saveTarget, settleInterrupted, TARGET_KEY, usageLine } from './live-chat.mjs';
 
 const memory = (entries = {}) => ({ data: new Map(Object.entries(entries)), getItem(k) { return this.data.has(k) ? this.data.get(k) : null; }, setItem(k, v) { this.data.set(k, v); } });
 const claude = { provider: 'claude', name: 'Claude Code', installed: true, subscription: true, models: [{ id: 'default', label: 'Default', efforts: [], isDefault: true }, { id: 'opus', label: 'Opus', efforts: [], isDefault: false }] };
@@ -22,6 +22,22 @@ describe('chat target', () => {
     expect(effectiveTarget({ provider: 'none' }, [claude])).toMatchObject({ provider: 'claude', model: 'auto' });
     expect(effectiveTarget({ provider: 'auto' }, [])).toBe(NO_TOOL);
     expect(effectiveTarget({ provider: 'demo' }, [codex])).toMatchObject({ provider: 'codex', model: 'auto' });
+  });
+
+  it('starts on the first AI, not on Auto, when only API keys are connected, since Auto never spends a key', () => {
+    const key = (provider, name) => ({ provider, name, installed: true, subscription: true, billing: 'api', models: [{ id: 'fake-model', label: 'Fake Model', efforts: [], isDefault: true }] });
+    const [a, b] = [key('conn_aaaaaaaaaa', 'Key A'), key('conn_bbbbbbbbbb', 'Key B')];
+    expect(autoCanAnswer([a, b])).toBe(false);
+    expect(effectiveTarget({ provider: 'none' }, [a, b])).toMatchObject({ provider: 'conn_aaaaaaaaaa', model: 'auto', name: 'Key A' });
+    // With a plan, or Orqestra AI, Auto has an AI it may pick, and the start stays Auto.
+    expect(autoCanAnswer([a, claude])).toBe(true);
+    expect(effectiveTarget({ provider: 'none' }, [a, claude])).toMatchObject({ provider: 'auto' });
+    expect(autoCanAnswer([a, { provider: 'conn_orqestraai', name: 'Orqestra AI', installed: true, subscription: true, billing: 'orqestra', models: [] }])).toBe(true);
+    // A plan that ran out still counts (its limit resets): Auto stays, and a key is not spent unasked.
+    expect(effectiveTarget({ provider: 'none' }, [a, b, { ...claude, exhausted: true }])).toMatchObject({ provider: 'auto' });
+    // Auto that the person chose stays theirs; it is not swapped for a key.
+    expect(effectiveTarget({ provider: 'auto' }, [a, b])).toMatchObject({ provider: 'auto' });
+    expect(autoCanAnswer(undefined)).toBe(false);
   });
 
   it('keeps a model and effort that exist, and replaces ones that do not', () => {
@@ -717,7 +733,7 @@ import { quickFixMessage } from './live-chat.mjs';
 describe('quick fixes', () => {
   it('are only for a new message the person typed, without files or access asked for', () => {
     expect(quickFixMessage()).toBe(true);
-    for (const opts of [{ quickChecked: true }, { team: true }, { chain: { id: 'c' } }, { auto: 'decision' }, { requirements: ['r'] }, { permissionChecked: true }, { approvedAccess: { commands: true } }]) {
+    for (const opts of [{ quickChecked: true }, { team: true }, { chain: { id: 'c' } }, { auto: 'decision' }, { requirements: ['r'] }, { permissionChecked: true }, { approvedAccess: { commands: true } }, { target: { provider: 'codex', model: 'auto', effort: null } }]) {
       expect(quickFixMessage(opts, []), JSON.stringify(opts)).toBe(false);
     }
     expect(quickFixMessage({}, [{ id: 'a' }])).toBe(false);
@@ -1440,5 +1456,36 @@ describe('a reasoning level per task', () => {
     const [onCodex, onClaude] = teamMembers(graph, [codex, claude]);
     expect(onCodex.levels).toBe(true);
     expect(onClaude.levels).toBeUndefined();
+  });
+});
+
+import { retryChoices } from './live-chat.mjs';
+
+describe('try again with another AI', () => {
+  const orqestraAI = { provider: 'conn_orqestraai', name: 'Orqestra AI', installed: true, subscription: true, signedIn: true, billing: 'orqestra', models: [{ id: 'claude-sonnet-5', label: 'Claude Sonnet 5', efforts: [], isDefault: true }, { id: 'gpt-6.2-mini', label: 'GPT-6.2 mini', efforts: [], isDefault: false }, { id: 'gemini-3-flash', label: 'Gemini 3 Flash', efforts: [], isDefault: false }, { id: 'mystery-1', label: 'Mystery', efforts: [], isDefault: false }] };
+
+  it('offers each tool the person can pick, on its Auto', () => {
+    expect(retryChoices([claude, codex]).map(({ name, target }) => ({ name, target }))).toEqual([
+      { name: 'Claude Code', target: { provider: 'claude', model: 'auto', effort: null } },
+      { name: 'Codex', target: { provider: 'codex', model: 'auto', effort: null } },
+    ]);
+  });
+
+  it('offers Orqestra AI by company, as the picker does, and leaves out models without a company', () => {
+    const choices = retryChoices([orqestraAI]);
+    expect(choices.map((c) => c.name)).toEqual(['Claude', 'ChatGPT', 'Gemini']);
+    expect(choices[0].target).toEqual({ provider: 'conn_orqestraai', model: 'auto', effort: null, family: 'anthropic' });
+    // The picker's logo for the row: the company's first model, and no tool logo for a company row.
+    expect(choices[1]).toMatchObject({ logoModel: 'gpt-6.2-mini', logoProvider: null });
+  });
+
+  it('offers nothing when no AI can answer, and an AI that ran out of use is not offered', () => {
+    expect(retryChoices([])).toEqual([]);
+    expect(retryChoices([{ ...codex, exhausted: true }, claude]).map((c) => c.name)).toEqual(['Claude Code']);
+  });
+
+  it('answers with the AI picked, as the picker would send it', () => {
+    const [first] = retryChoices([orqestraAI]);
+    expect(effectiveTarget(first.target, [orqestraAI])).toMatchObject({ provider: 'conn_orqestraai', model: 'auto', family: 'anthropic' });
   });
 });
