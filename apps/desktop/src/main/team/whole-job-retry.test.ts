@@ -100,7 +100,8 @@ describe("a whole job the review does not approve", () => {
     const before = claude.calls.length;
     const restored = new TeamRun({ plan: one(), agents: [builder, reviewer], adapters: { claude, codex }, workspace: dir, cwd: dir, mode: "solo", reviewByRisk: true, emit: (e) => void events.push(e), restore: saved! });
     await restored.retry("page", [builder, reviewer]);
-    expect(claude.calls.slice(before).some((c) => c.text.includes("src/server.js books the same day twice."))).toBe(true);
+    const fixed = claude.calls.slice(before);
+    expect(fixed.some((c) => c.text.includes("Reviewer reviewed the whole job and did not approve it:") && c.text.includes("src/server.js books the same day twice."))).toBe(true);
     expect(finished(events).status).toBe("done");
   });
 });
