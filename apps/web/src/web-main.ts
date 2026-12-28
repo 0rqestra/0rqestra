@@ -8,6 +8,7 @@ import { ProjectDecisions } from "../../desktop/src/main/team/communication";
 import { registerNotificationIpc } from "../../desktop/src/main/notifications-ipc";
 import { setWorkFolder, createAdapters, registerChatIpc } from "../../desktop/src/main/chat-ipc";
 import { registerTeamIpc } from "../../desktop/src/main/team/team-ipc";
+import { guardLeaving, type LeavingPage } from "./leave-guard";
 import { registerDocsIpc } from "../../desktop/src/main/docs/docs-ipc";
 import { registerCapabilitiesIpc } from "../../desktop/src/main/capabilities/capabilities-ipc";
 import { createConnectionService, registerConnectionsIpc } from "../../desktop/src/main/connections/connections-ipc";
@@ -140,6 +141,9 @@ registerDocsIpc(fromPage, getWindow, (id) => {
   return r.source === "app" ? null : r.dir;
 });
 registerTeamIpc(fromPage, getWindow, providerAdapters, (info, event) => void teams.onRunEvent(info, event), (info, notify) => teams.beforeStart(info, notify), teamNow, (runId) => teams.cancelStart(runId), intelligentRouter, projectDecisions, teams.orchestration, undefined, undefined, (id) => teams.service.ownFolder(id));
+
+// Closing or reloading the tab while a team or a reply works here: the browser asks first (leave-guard.ts).
+guardLeaving(globalThis as unknown as LeavingPage);
 
 // The updater's channels answer that the web app is always the newest version.
 ipcMain.handle("update:subscribe", () => ({ state: "idle", web: true }));
