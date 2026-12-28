@@ -1,15 +1,29 @@
 {
   "status": "RUNNING",
-  "phase": "cycle 1: parallel specialist investigation",
+  "phase": "cycle 1: review and performance",
   "branch": "claude/gifted-cerf-yhbmf5",
-  "latestCommit": "9f05276",
-  "completed": [],
-  "unfinished": ["integrity", "orchestration", "security", "usage-switching", "multiplayer", "performance"],
-  "pendingVerification": ["review specialist commits"],
+  "latestCommit": "cc504c1",
+  "completed": [
+    "baseline",
+    "integrity",
+    "orchestration",
+    "usage-switching",
+    "multiplayer",
+    "security",
+    "full check + smoke + web build on cc504c1"
+  ],
+  "unfinished": [
+    "performance",
+    "review of orchestration/usage",
+    "review of multiplayer/security"
+  ],
+  "pendingVerification": [
+    "reviewer findings"
+  ],
   "blockers": [],
-  "nextAction": "Collect specialist reports, review each diff, cherry-pick into the branch, run npm run check, push",
+  "nextAction": "Apply reviewer findings and performance commits, run npm run check, push, update reports",
   "usageResetTime": null,
-  "lastCheckpoint": "2026-12-28T22:55Z",
-  "completedCycles": 0,
+  "lastCheckpoint": "2026-12-28T23:20Z",
+  "completedCycles": 1,
   "resumeTask": "trig_01EdiHFQLYYta91t61zwZmRp (every 3 h; created, firing not yet observed)"
 }

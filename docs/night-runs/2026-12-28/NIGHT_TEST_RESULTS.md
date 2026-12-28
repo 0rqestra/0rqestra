@@ -2,6 +2,10 @@
 
 | När | Commit | Kommando | Resultat |
 |---|---|---|---|
-| Baslinje | 9f05276 | `npm run check` (Linux, Node 24.24.0) | exit 0: 465 testfiler gick igenom, 37 hoppades över; 4566 tester gick igenom, 314 hoppades över |
+| Baslinje | 9f05276 | `npm run check` | 465 testfiler gick igenom, 37 överhoppade; 4566 tester gick igenom, 314 överhoppade |
+| Efter integration | cc504c1 | `npm run check` | exit 0: 475 testfiler gick igenom, 37 överhoppade; 4645 tester gick igenom, 314 överhoppade |
+| Efter integration | cc504c1 | `npm run build:web -w @0rqestra/web` | byggd |
+| Efter integration | cc504c1 | `electron . --smoke` (oprivilegierad användare, xvfb, `--no-sandbox`) | SMOKE PASSED |
 
-Överhoppade tester är inte verifierade här. macOS och Windows är inte körda.
+Allt på Linux, Node 24.24.0. `npm run smoke` som root ger SIGTRAP (Electron kräver `--no-sandbox` då).
+Inte körda: macOS, Windows, `smoke:failures`, riktig Docker, riktiga sandlådor, riktiga AI-verktyg, levande tjänster.
