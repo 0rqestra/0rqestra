@@ -370,8 +370,8 @@ export class CodexAdapter implements ProviderAdapter {
       const session = request.raw && !request.workFolder && request.session ? request.session : null;
       const kept = session?.resume ? this.threads.get(session.id) : undefined;
       const thread = kept
-        ? await rpc.request<{ thread?: { id?: string }; model?: string }>("thread/resume", { threadId: kept, cwd: request.cwd, approvalPolicy: "never", approvalsReviewer: "user", sandbox: "read-only", ...(request.model && request.model !== "default" ? { model: request.model } : {}) })
-        : await rpc.request<{ thread?: { id?: string }; model?: string }>("thread/start", {
+        ? await rpc.request<{ thread?: { id?: string }; model?: string; modelProvider?: string }>("thread/resume", { threadId: kept, cwd: request.cwd, approvalPolicy: "never", approvalsReviewer: "user", sandbox: "read-only", ...(request.model && request.model !== "default" ? { model: request.model } : {}) })
+        : await rpc.request<{ thread?: { id?: string }; model?: string; modelProvider?: string }>("thread/start", {
         // Working directly: Codex's own sandbox lets it write inside the project's folder only, with no network;
         // anything outside it would need an approval, and approvals are never granted here.
         cwd: request.workFolder ?? request.cwd, approvalPolicy: "never", approvalsReviewer: "user", sandbox: request.workFolder ? "workspace-write" : "read-only", ephemeral: !session,
@@ -381,6 +381,11 @@ export class CodexAdapter implements ProviderAdapter {
       threadId = thread?.thread?.id ?? kept ?? null;
       if (!threadId) return finish({ type: "failed", reason: "provider_error", message: "Codex did not start a conversation.", text });
       if (session) this.threads.set(session.id, threadId);
+      // Codex's config can name another model provider with its own paid key, also when the person is signed in with
+      // ChatGPT. The thread says which one it runs on; nothing has been sent to a model yet.
+      if (thread?.modelProvider && thread.modelProvider !== "openai") {
+        return finish({ type: "failed", reason: "not_subscription", message: `Codex is set up to use the model provider "${thread.modelProvider.slice(0, 60)}" instead of your ChatGPT plan, so nothing was sent. Remove model_provider from Codex's config.toml to use your plan.`, text });
+      }
       queue.push({ type: "started", model: thread?.model ?? request.model });
       const turn = await rpc.request<{ turn?: { id?: string } }>("turn/start", {
         threadId,

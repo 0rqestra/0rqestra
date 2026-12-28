@@ -6,30 +6,34 @@ import path from "node:path";
 // any API key (so a subscription login is the only way it can work), and stop it reliably.
 
 // Variables that could make a tool bill an API account instead of the user's subscription, or
-// that belong to Electron itself. They never reach a provider process.
+// that belong to Electron itself. They never reach a provider process. Any letter case: on Windows the tool would still
+// find a key named Anthropic_Api_Key.
 const BLOCKED = [
-  /^ANTHROPIC_/,
-  /^CLAUDE_CODE_USE_(BEDROCK|VERTEX|FOUNDRY)$/,
-  /^OPENAI_/,
-  /^CODEX_API_KEY$/,
-  /^AZURE_OPENAI_/,
-  /^AWS_/,
-  /^GOOGLE_APPLICATION_CREDENTIALS$/,
+  /^ANTHROPIC_/i,
+  // Claude Code through a cloud account, a gateway or a key handed over in a file (names read in Claude Code 2.1).
+  /^CLAUDE_CODE_USE_(BEDROCK|VERTEX|FOUNDRY|MANTLE|GATEWAY|GATEWAY_AUTH|ANTHROPIC_\w+)$/i,
+  /^CLAUDE_CODE_(API_KEY|GATEWAY_TOKEN)_FILE_DESCRIPTOR$/i,
+  /^CLAUDE_CODE_API_BASE_URL$/i,
+  /^OPENAI_/i,
+  /^CODEX_API_KEY$/i,
+  /^AZURE_OPENAI_/i,
+  /^AWS_/i,
+  /^GOOGLE_APPLICATION_CREDENTIALS$/i,
   // Antigravity CLI (agy): other ways to sign in or to reach a model than the Google account login: an API key,
   // Application Default Credentials (pay as you go on Google Cloud), an enterprise model gateway.
-  /^AGY_ADC_/,
-  /^AGY_LLM_GATEWAY/,
-  /^GOOGLE_GENAI_/,
-  /^GOOGLE_CLOUD_/,
-  /^GOOGLE_GEMINI_/,
-  /^GEMINI_API_/,
-  /^GEMINI_CLI_USE_/,
-  /^CLOUD_SHELL$/,
-  /_API_KEY$/,
-  /_ACCESS_TOKEN$/,
-  /^ELECTRON_/,
-  /^NODE_OPTIONS$/,
-  /^ORQESTRA_/,
+  /^AGY_ADC_/i,
+  /^AGY_LLM_GATEWAY/i,
+  /^GOOGLE_GENAI_/i,
+  /^GOOGLE_CLOUD_/i,
+  /^GOOGLE_GEMINI_/i,
+  /^GEMINI_API_/i,
+  /^GEMINI_CLI_USE_/i,
+  /^CLOUD_SHELL$/i,
+  /_API_KEY$/i,
+  /_ACCESS_TOKEN$/i,
+  /^ELECTRON_/i,
+  /^NODE_OPTIONS$/i,
+  /^ORQESTRA_/i,
 ];
 
 export function providerEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {

@@ -3,7 +3,7 @@
 // crash | slow | stubborn | stall | stall-fake-tool.  FAKE_REPLIES: file with a JSON list of replies, used in turn instead of
 // "Hej där!" (for trying the window by hand); FAKE_DELAY_MS: wait before the reply starts.  FAKE_NO_EFFORT=1: --help
 // leaves out --effort, as older versions do.  FAKE_LOG: file that receives the arguments, the prompt, and whether an
-// API key reached the process.
+// API key reached the process.  FAKE_KEY_SOURCE: the apiKeySource of the init event (default none).
 import fs from "node:fs";
 import readline from "node:readline";
 
@@ -34,7 +34,7 @@ if (args.includes("--version")) {
     }
     if (message.type !== "user") return;
     log({ args, prompt: message.message.content, apiKeyReached: "ANTHROPIC_API_KEY" in process.env, openaiKeyReached: "OPENAI_API_KEY" in process.env });
-    emit({ type: "system", subtype: "init", model: "claude-test-model", tools: [] });
+    emit({ type: "system", subtype: "init", model: "claude-test-model", tools: [], apiKeySource: process.env.FAKE_KEY_SOURCE ?? "none" });
     const delta = (text) => emit({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
     if (mode === "stream") {
       // The usage windows, as newer versions send them, then the limiting one as older versions do.

@@ -80,6 +80,13 @@ describe("provider environment", () => {
     expect(out).toEqual({ PATH: "/bin", HOME: "/h", LANG: "sv_SE" });
   });
 
+  it("removes them in any letter case (Windows ignores it) and every other way to bill an API account", () => {
+    const out = providerEnv({ Path: "C:\\bin", anthropic_api_key: "x", Anthropic_Base_Url: "x", OpenAI_Api_Key: "x", CLAUDE_CODE_USE_ANTHROPIC_AWS: "1", CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD: "1",
+      CLAUDE_CODE_USE_MANTLE: "1", CLAUDE_CODE_USE_GATEWAY: "1", CLAUDE_CODE_USE_GATEWAY_AUTH: "1", CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR: "3", CLAUDE_CODE_GATEWAY_TOKEN_FILE_DESCRIPTOR: "3", CLAUDE_CODE_API_BASE_URL: "x",
+      CLAUDE_CODE_USE_POWERSHELL_TOOL: "1", CLAUDE_CONFIG_DIR: "/c", CODEX_HOME: "/x" });
+    expect(out).toEqual({ Path: "C:\\bin", CLAUDE_CODE_USE_POWERSHELL_TOOL: "1", CLAUDE_CONFIG_DIR: "/c", CODEX_HOME: "/x" });
+  });
+
   it("finds a tool on PATH, prefers an override, and accepts only safe cmd.exe arguments", () => {
     const bin = path.join(dir, "bin");
     fs.mkdirSync(bin);
@@ -213,6 +220,15 @@ describe("Claude Code adapter", () => {
     }
   });
 
+  // The sign-in check is up to a minute old, and a key can also come from the person's Claude Code settings.
+  it("ends a reply that Claude Code starts with an API key", async () => {
+    for (const source of ["ANTHROPIC_API_KEY", "apiKeyHelper", "/login managed key"]) {
+      const events = await collect(claude({ FAKE_MODE: "slow", FAKE_KEY_SOURCE: source }).chat(request()));
+      expect(events, source).toEqual([expect.objectContaining({ type: "failed", reason: "not_subscription" })]);
+    }
+    expect((await collect(claude({}).chat(request()))).at(-1)).toMatchObject({ type: "completed" });
+  });
+
   it("reports a usage limit and a crash", async () => {
     expect((await collect(claude({ FAKE_MODE: "error" }).chat(request()))).at(-1)).toMatchObject({ type: "failed", reason: "usage_limit" });
     const crash = (await collect(claude({ FAKE_MODE: "crash" }).chat(request()))).at(-1);
@@ -337,6 +353,15 @@ describe("Codex adapter", () => {
       const events = await collect(codex({ FAKE_AUTH: auth }).chat(request({ provider: "codex" })));
       expect(events.at(-1)).toMatchObject({ type: "failed", reason });
       expect(fs.existsSync(logFile)).toBe(false);
+    }
+  });
+
+  // A person signed in with ChatGPT can still have another model_provider, with its own paid key, in Codex's config.
+  it("sends nothing when Codex's config points at another model provider", async () => {
+    for (const more of [{}, { raw: true, session: { id: "11111111-1111-4111-8111-111111111111", resume: false } }]) {
+      const events = await collect(codex({ FAKE_PROVIDER: "openrouter" }).chat(request({ provider: "codex", ...more })));
+      expect(events).toEqual([expect.objectContaining({ type: "failed", reason: "not_subscription", message: expect.stringContaining("openrouter") })]);
+      expect(readLog().turn).toBeUndefined();
     }
   });
 
