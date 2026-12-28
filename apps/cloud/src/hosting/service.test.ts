@@ -117,7 +117,7 @@ describe("the hosting worker's loop", () => {
   });
 
   it("lets what was set by hand win over the project's own config, which wins over the guess", async () => {
-    files[`${OWNER_A}/padel`] = { ...NODE, "orqestra.json": JSON.stringify({ start: "node own.js", port: 4100 }) };
+    files[`${OWNER_A}/padel`] = { ...NODE, "own.js": "x", "request.js": "x", "orqestra.json": JSON.stringify({ start: "node own.js", port: 4100 }) };
     const s = serviceFor();
     backend.add(OWNER_A, "padel", "deploy");
     await s.runOnce();
@@ -156,7 +156,7 @@ describe("the hosting worker's loop", () => {
     });
 
     it("takes its other settings from the request, else from its own config; the project's config can name the folder too", async () => {
-      files[`${OWNER_A}/club`] = { "orqestra.json": JSON.stringify({ root: "padel" }), "padel/package.json": NODE["package.json"], "padel/server.js": "x", "padel/orqestra.json": JSON.stringify({ start: "node own.js" }) };
+      files[`${OWNER_A}/club`] = { "orqestra.json": JSON.stringify({ root: "padel" }), "padel/package.json": NODE["package.json"], "padel/server.js": "x", "padel/own.js": "x", "padel/request.js": "x", "padel/orqestra.json": JSON.stringify({ start: "node own.js" }) };
       await deploy();
       expect(start()!.slice(-2)).toEqual(["node", "own.js"]);
       calls = [];

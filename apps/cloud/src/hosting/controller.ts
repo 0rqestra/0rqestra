@@ -13,6 +13,7 @@ import type { Docker } from "../docker";
 import { folderBytes, openToContainer } from "../run-box";
 import { isHostingPlan, type HostingPlan } from "./detect";
 import { diagnoseBuild, diagnoseStart, failureLine, scrubSecrets, type ContainerEnd, type Failure } from "./failure";
+import { checkIntegrity } from "./integrity";
 import { DEFAULT_RESTART, nextRestart, type RestartPolicy } from "./restart-policy";
 import { boxId, type Builder, type BuildResult } from "./builder";
 import { secretNameOk, buildArgs, buildName, clampLimits, containerName, networkArgs, networkName, PROJECT_ID, serveArgs, type BoxInput, type HostLimits } from "./host-box";
@@ -606,6 +607,12 @@ export class HostingController {
         }
       }
       if (this.leaving.has(project)) throw new HostingError(DELETED);
+      // A server that lacks a file or a package it loads at startup is never started (integrity.ts).
+      const lacking = checkIntegrity(dir, plan);
+      if (lacking) {
+        const error = `${lacking.failure.summary} It was not started. ${lacking.failure.action}`;
+        return this.failed(project, e, v, { ok: false, error, failure: lacking.failure }, version, [...log, "--- files missing before start ---", ...lacking.problems]);
+      }
       this.phase(e, "starting");
       const r = await this.launch(project, e, v);
       if (!r.ok) return this.failed(project, e, v, r, version, r.log ? [...log, SERVER_OUTPUT, ...r.log] : log);

@@ -133,6 +133,19 @@ describe("the Hosting Controller", () => {
     expect(c.status("padel").failure).toMatchObject({ kind: "read_only" });
   });
 
+  it("never starts a version that lacks a file its server imports, and keeps the one running", async () => {
+    const pkg = JSON.stringify({ type: "module", scripts: { start: "node server.js" } });
+    const c = make();
+    await c.deploy("padel", project("padel", { "package.json": pkg, "server.js": "" }), nodePlan);
+    calls.length = 0;
+    const s = await c.deploy("padel", project("broken", { "package.json": pkg, "server.js": 'import "./match.js";\n' }), nodePlan);
+    expect(s).toMatchObject({ state: "running", versions: [1] });
+    expect(s.lastError).toMatch(/^Missing required module: match\.js, imported by server\.js\./);
+    expect(s.failure).toMatchObject({ kind: "missing_file", file: "match.js", attempt: 2 });
+    expect(s.buildLog.join("\n")).toContain("Missing required module: match.js, imported by server.js.");
+    expect(calls.some((a) => a[0] === "run" && !a.includes("--rm"))).toBe(false);
+  });
+
   it("is not deployed until it is", () => {
     expect(make().status("padel")).toMatchObject({ state: "not_deployed", current: null, versions: [] });
   });
