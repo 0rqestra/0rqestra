@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventQueue, type ChatEvent, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus } from "../providers/types.js";
 import { parsePlan } from "./plan.js";
 import { TeamRun, type RunOptions, type TeamAgent, type TeamEvent } from "./runner.js";
@@ -12,7 +12,7 @@ let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-stress-")); });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-type Answer = string | { fail: "provider_error" | "usage_limit" | "not_signed_in" } | "hang";
+type Answer = string | { fail: "provider_error" | "usage_limit" | "not_signed_in"; resetsAt?: number | null } | "hang";
 interface Call { tool: string; who: string; task: string; review: boolean; prompt: string; n: number }
 
 const APPROVE = '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>';
@@ -44,7 +44,7 @@ function team(tasks: object[], agents: TeamAgent[], answer: (c: Call) => Answer 
       const q = new EventQueue<ChatEvent>();
       if (a !== "hang") setTimeout(() => {
         if (typeof a === "string") q.push({ type: "completed", text: a, usage: charge ? { inputTokens: 1, outputTokens: 1, chargedMicros: charge } as never : null, limits: [] });
-        else q.push({ type: "failed", reason: a.fail, message: "It failed.", text: "" });
+        else q.push({ type: "failed", reason: a.fail, message: "It failed.", text: "", ...(a.resetsAt === undefined ? {} : { resetsAt: a.resetsAt }) });
         q.end();
       }, 4);
       return { events: q, stop: () => { q.push({ type: "cancelled", text: "" }); q.end(); } };
@@ -156,6 +156,48 @@ describe("an agent out of usage", () => {
     await h.run.start();
     expect(h.finished()!.status).toBe("done");
     expect(h.calls.filter((c) => c.tool === "codex")).toHaveLength(1);
+  });
+});
+
+describe("a usage limit whose reset time passes during the run", () => {
+  // Three tasks after one another; the first request to Claude is refused with the given reset time.
+  const limited = (resetsAt: number | null, between: () => void) => {
+    const h = team([task("t1"), task("t2", ["t1"]), task("t3", ["t2"])], [agent("dev1", "Developer", "claude", 1, { backups: ["dev2"] }), agent("dev2", "Developer", "codex", 2), rev],
+      (c) => {
+        if (c.task === "t2" && c.review) between();
+        return c.tool === "claude" && h.calls.filter((x) => x.tool === "claude").length === 1 ? { fail: "usage_limit", resetsAt } : null;
+      }, { mode: "team" });
+    return h;
+  };
+  const authors = (h: ReturnType<typeof team>) => h.calls.filter((c) => !c.review).map((c) => `${c.task}:${c.tool}`);
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("uses the tool again after the reset, never before", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const reset = Math.ceil(Date.now() / 1000) + 3600;
+    const h = limited(reset, () => vi.setSystemTime(reset * 1000 + 1000));
+    await h.run.start();
+    expect(authors(h)).toEqual(["t1:claude", "t1:codex", "t2:codex", "t3:claude"]);
+    expect(h.finished()!.status).toBe("done");
+  });
+
+  it("keeps the tool out one second before the reset, and for the whole run when the reset is unknown", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const reset = Math.ceil(Date.now() / 1000) + 3600;
+    const early = limited(reset, () => vi.setSystemTime(reset * 1000 - 1000));
+    await early.run.start();
+    expect(authors(early)).toEqual(["t1:claude", "t1:codex", "t2:codex", "t3:codex"]);
+    const unknown = limited(null, () => vi.setSystemTime(Date.now() + 86_400_000));
+    await unknown.run.start();
+    expect(authors(unknown)).toEqual(["t1:claude", "t1:codex", "t2:codex", "t3:codex"]);
+  });
+
+  it("does not ask again and again when the reset time given has already passed", async () => {
+    const h = team([task("t1")], [agent("dev1", "Developer", "claude"), rev], (c) => (c.tool === "claude" ? { fail: "usage_limit", resetsAt: Math.floor(Date.now() / 1000) - 60 } : null),
+      { mode: "team", pool: ["claude", "codex"], limits: { maxCalls: 20 } });
+    await h.run.start();
+    expect(h.calls.filter((c) => c.tool === "claude")).toHaveLength(1);
+    expect(h.finished()!.status).toBe("done");
   });
 });
 

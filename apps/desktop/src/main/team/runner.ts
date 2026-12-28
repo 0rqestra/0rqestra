@@ -38,7 +38,7 @@ import { DecisionLog, decisionFor, BUDGET_SPENT, failureAction, mayAttempt, team
 import { admitShare, fromShares, INTERFACE_TOPICS, optionsFromText, parseShares, withoutOptions, questionKey, routeQuestion, shareFormat, sharesText, type ProjectDecisions, type Share, type ShareProposal, type UserQuestion } from "./communication";
 import { readableFiles } from "./context-request";
 import { unusedFiles, type UnusedFile } from "./unused";
-import { accessFingerprint, clashWith, CONCURRENCY_ERROR, ContextMemo, exportsOf, FileClaims, integrationCheck, isCode, ProviderGate, readSet, sectionSizes, writeSet, type IntegrationResult, type PromptSection } from "./execution";
+import { accessFingerprint, clashWith, CONCURRENCY_ERROR, ContextMemo, exportsOf, FileClaims, integrationCheck, isCode, ProviderGate, readSet, sectionSizes, UsageLimits, writeSet, type IntegrationResult, type PromptSection } from "./execution";
 import { applyEdits } from "./edits";
 import { changesText, neededSkills, skillsText } from "./prompts";
 import { answerReviewerNeed, bottlenecks, reviewLevel, SLOW_FIRST_OUTPUT_MS, type Bottleneck, type ReviewLevel, type ReviewRisk, type ReviewStats } from "./review";
@@ -434,9 +434,9 @@ export class TeamRun {
   private readonly o: RunOptions;
   // Each task's checkpoint (the last finished step), saved with the run's state.
   private readonly checkpoints = new Map<string, TaskCheckpoint>();
-  // Tools whose usage limit was reported in this run (one account per tool on this computer), with
-  // the reset time when the provider gave one. Backups on the same tool are skipped.
-  private readonly exhausted = new Map<ToolId, number | null>();
+  // Tools whose usage limit was reported in this run (one account per tool on this computer), until the reset time
+  // when the provider gave one. Backups on the same tool are skipped.
+  private readonly exhausted = new UsageLimits();
   // An agent the user chose to continue a task with (Retry with a backup).
   private readonly pin = new Map<string, string>();
   // Which agent each running task is with now, so a task the plan spread to a busy agent starts on an idle one.
@@ -4071,7 +4071,7 @@ function withComputer(prompt: string, access: string | null | undefined): string
 // Same-role selection (acceptance criteria AC-21): a task starts on the highest-priority agent of its role that is
 // free right now, so tasks that run at the same time go to different agents (and AIs). When every one is busy it
 // stays with the first. A task the Manager or the user gave to one agent keeps that agent.
-export function freeFirst(workers: TeamAgent[], task: PlanTask, busy: Set<string>, exhausted: Map<string, unknown>): TeamAgent[] {
+export function freeFirst(workers: TeamAgent[], task: PlanTask, busy: Set<string>, exhausted: { has(tool: string): boolean }): TeamAgent[] {
   const first = workers[0];
   if (!first || task.agent || task.open || !busy.has(first.id)) return workers;
   const free = workers.find((w) => !busy.has(w.id) && w.ready !== false && !exhausted.has(w.tool));
