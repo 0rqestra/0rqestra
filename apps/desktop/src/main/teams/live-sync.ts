@@ -10,6 +10,8 @@
 // Recovery:
 //   - Heartbeat: a ping every 15 s; no pong within 10 s means the connection is dead (also when the
 //     network drops without closing the socket), and it is replaced.
+//   - Accept deadline: a new socket the server has not accepted ("ready") within 15 s is replaced as
+//     well. The heartbeat only starts at "ready", so a network that drops before it would go unnoticed.
 //   - Reconnect with exponential backoff and jitter (1 s, 2 s, 4 s … up to 30 s), reset once the
 //     server has accepted the session again. Every reconnect authenticates afresh, and every project
 //     is joined again only through the server's membership check, so a project the user has lost
@@ -97,6 +99,7 @@ export interface LiveSyncOptions {
   clearTimer?: (id: unknown) => void;
   pingIntervalMs?: number;
   pongTimeoutMs?: number;
+  readyTimeoutMs?: number;
   backoffBaseMs?: number;
   backoffMaxMs?: number;
   publishTimeoutMs?: number;
@@ -132,6 +135,7 @@ export class LiveSyncClient {
   private reconnectTimer: unknown = null;
   private pingTimer: unknown = null;
   private pongTimer: unknown = null;
+  private readyTimer: unknown = null;
   private pending = new Map<string, { resolve: (v: { seq: number }) => void; reject: (e: Error) => void; timer: unknown }>();
   private stopped = false;
   private lastState = "";
@@ -248,6 +252,11 @@ export class LiveSyncClient {
       return this.scheduleReconnect();
     }
     this.socket = socket;
+    this.stopReadyTimer();
+    this.readyTimer = this.setTimer(() => {
+      this.readyTimer = null;
+      if (gen === this.generation && !this.ready) this.dropped();
+    }, this.opts.readyTimeoutMs ?? 15_000);
     socket.onopen = () => {
       if (gen !== this.generation) return;
       this.token = token;
@@ -274,6 +283,7 @@ export class LiveSyncClient {
     this.socket = null;
     this.generation += 1;
     this.ready = false;
+    this.stopReadyTimer();
     this.stopHeartbeat();
     try {
       socket?.close();
@@ -306,6 +316,7 @@ export class LiveSyncClient {
   private disconnect(): void {
     if (this.reconnectTimer) this.clearTimer(this.reconnectTimer);
     this.reconnectTimer = null;
+    this.stopReadyTimer();
     this.stopHeartbeat();
     const socket = this.socket;
     this.socket = null;
@@ -339,6 +350,11 @@ export class LiveSyncClient {
   private startHeartbeat(): void {
     this.stopHeartbeat();
     this.pingTimer = this.setTimer(() => void this.tick(), this.opts.pingIntervalMs ?? 15_000);
+  }
+
+  private stopReadyTimer(): void {
+    if (this.readyTimer) this.clearTimer(this.readyTimer);
+    this.readyTimer = null;
   }
 
   private stopHeartbeat(): void {
@@ -392,6 +408,7 @@ export class LiveSyncClient {
         // therefore stays live while it is joined again; the join is still sent, because it checks the membership.
         const renewed = this.ready;
         this.ready = true;
+        this.stopReadyTimer();
         this.features = new Set(Array.isArray(frame.features) ? frame.features.filter((f): f is string => typeof f === "string").slice(0, 50) : []);
         this.attempt = 0;
         this.setConnection("live");
