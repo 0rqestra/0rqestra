@@ -10,15 +10,16 @@ import { parseAgents } from "./team-service.js";
 // A tool whose answer depends on the prompt: the author writes the report, a reviewer approves or not.
 class Tool implements ProviderAdapter {
   prompts: string[] = [];
-  starts: number[] = [];
-  constructor(readonly id: ProviderId, private readonly answer: (prompt: string, n: number) => string, private readonly delay = 20) {}
+  constructor(readonly id: ProviderId, private readonly answer: (prompt: string, n: number) => string, private readonly delay = 20, private readonly hold: (prompt: string) => Promise<void> | null = () => null) {}
   async status(): Promise<ProviderStatus> { throw new Error("not used"); }
   chat(request: ChatRequest) {
     this.prompts.push(request.text);
-    this.starts.push(Date.now());
     const q = new EventQueue<ChatEvent>();
     const text = this.answer(request.text, this.prompts.length);
-    setTimeout(() => { q.push({ type: "completed", text, usage: null, limits: [] }); q.end(); }, this.delay);
+    const send = () => { q.push({ type: "completed", text, usage: null, limits: [] }); q.end(); };
+    const held = this.hold(request.text);
+    if (held) void held.then(send);
+    else setTimeout(send, this.delay);
     return { events: q, stop: () => { q.push({ type: "cancelled", text: "" }); q.end(); } };
   }
 }
@@ -33,10 +34,23 @@ const verdict = (ok: boolean, problem = "") => `<orqestra-review>${JSON.stringif
 
 describe("panel review: every connected AI reviews at once until all approve", () => {
   it("asks Claude, Codex and Gemini together, sends the author all their points, and finishes when all approve", async () => {
+    // No reviewer of a round answers before all three were asked: a review that waits for another one never gets there, and
+    // the round is let go after a second so that the check below fails instead of the test hanging.
+    const rounds: number[] = [];
+    let waiting: (() => void)[] = [];
+    const together = (p: string): Promise<void> | null => {
+      if (!isReview(p)) return null;
+      return new Promise((resolve) => {
+        const letGo = () => { const all = waiting; waiting = []; if (all.length) rounds.push(all.length); for (const f of all) f(); };
+        const timer = setTimeout(letGo, 1000);
+        waiting.push(() => { clearTimeout(timer); resolve(); });
+        if (waiting.length === 3) letGo();
+      });
+    };
     // Codex writes. Claude approves at once; Gemini wants a source list first; the Codex reviewer approves.
-    const codex = new Tool("codex", (p, n) => (isReview(p) ? verdict(true) : report(n > 1 ? "v2 med källor" : "v1")));
-    const claude = new Tool("claude", () => verdict(true));
-    const gemini = new Tool("gemini", (p) => verdict(/v2 med källor/.test(p), "Källförteckning saknas."));
+    const codex = new Tool("codex", (p, n) => (isReview(p) ? verdict(true) : report(n > 1 ? "v2 med källor" : "v1")), 20, together);
+    const claude = new Tool("claude", () => verdict(true), 20, together);
+    const gemini = new Tool("gemini", (p) => verdict(/v2 med källor/.test(p), "Källförteckning saknas."), 20, together);
     const agents = parseAgents([
       { id: "w", name: "Writer", role: "Builder", priority: 1, tool: "codex", model: null, effort: null },
       { id: "r", name: "Fresh eyes", role: "Code Reviewer", priority: 1, tool: "claude", model: null, effort: null },
@@ -53,9 +67,8 @@ describe("panel review: every connected AI reviews at once until all approve", (
     // The author's second prompt carries Gemini's point, named.
     const fix = codex.prompts.filter((p) => !isReview(p))[1]!;
     expect(fix).toContain("Gemini reviewer: Källförteckning saknas.");
-    // The three reviews of a round started together, not one after another.
-    const firstRound = [claude.starts[0]!, gemini.starts[0]!, codex.starts[1]!];
-    expect(Math.max(...firstRound) - Math.min(...firstRound)).toBeLessThan(15);
+    // The three reviews of each round were going on at the same time, not one after another.
+    expect(rounds).toEqual([3, 3]);
     const done = events.filter((e) => e.type === "task" && (e as { status: string }).status === "done").at(-1) as { note?: string };
     expect(done.note).toMatch(/Approved by all 3 reviewers/);
     expect(fs.readFileSync(path.join(dir, "ws", "rapport.md"), "utf8")).toContain("v2 med källor");
