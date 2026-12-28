@@ -278,3 +278,16 @@ export function stopLabel(work) {
   return 'Stop the reply';
 }
 
+
+// A half-written message stays with its chat, as in ChatGPT and Claude. Switching chats puts the box's text away under
+// the chat it was written in (a blank box leaves nothing) and gives back the new chat's own draft, or ''. Before, the
+// text followed you into every chat, and Enter sent it in the wrong one.
+export function swapDraft(drafts, from, text, to) {
+  if (from !== to) {
+    if (String(text ?? '').trim()) drafts.set(from, String(text));
+    else drafts.delete(from);
+  }
+  const back = drafts.get(to) ?? '';
+  drafts.delete(to);
+  return back;
+}

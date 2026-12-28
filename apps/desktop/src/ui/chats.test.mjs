@@ -216,3 +216,27 @@ describe('the window title', () => {
     expect(app).not.toContain('document.title=flavor.name;');
   });
 });
+
+import { swapDraft } from './chats.mjs';
+
+describe('a half-written message stays with its chat, as in ChatGPT and Claude', () => {
+  it('puts the text away under the chat it was written in and gives the other chat its own', () => {
+    const drafts = new Map();
+    expect(swapDraft(drafts, 'bananas', 'half a message for Bananas', 'apples')).toBe('');
+    expect(swapDraft(drafts, 'apples', 'and one for Apples', 'bananas')).toBe('half a message for Bananas');
+    expect(swapDraft(drafts, 'bananas', 'half a message for Bananas, longer', 'apples')).toBe('and one for Apples');
+    expect(swapDraft(drafts, 'apples', '', 'bananas')).toBe('half a message for Bananas, longer');
+    // A blank box leaves nothing behind.
+    expect(drafts.has('apples')).toBe(false);
+    expect(swapDraft(drafts, 'bananas', '   ', 'new')).toBe('');
+    expect(drafts.size).toBe(0);
+  });
+  it('is wired into the message box, and New chat no longer wipes the draft of the chat you came from', async () => {
+    const fs = await import('node:fs');
+    const app = fs.readFileSync(new URL('./App.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    expect(app).toContain('setInput(swapDraft(drafts.current,before,inputText.current,draftKey));},[draftKey,setInput]);');
+    // The draft key is the chat's queue key, so each chat under General has its own.
+    expect(app).toContain('const draftKey=queueKey(project);');
+    expect(app).toContain("switchProject(p.id);setView('chat');setDialog(null);setTimeout(");
+  });
+});

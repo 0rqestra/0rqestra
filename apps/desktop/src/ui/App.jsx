@@ -59,6 +59,7 @@ import {flavorOf,isCustomerApp,connectFirst,agentBillingNote,notReady,AI_STARTIN
 import {mergeStatuses} from './add-ai-ui.mjs';
 import {AccountLoading,AccountWelcome} from './AccountWelcome.jsx';
 import {adoptDraft,takeDraft} from './start-draft.mjs';
+import {swapDraft} from './chats.mjs';
 // A first message typed on the website before signing in (start-draft.mjs): kept for this tab until the chat shows.
 const sessionStore=()=>{try{return window.sessionStorage;}catch{return null;}};
 adoptDraft(window,sessionStore());
@@ -279,6 +280,9 @@ function App() {
   const [queued,setQueued]=useState({});
   const waiting=queued[queueKey(project)]||[];
   const setInput=useCallback(v=>{const next=typeof v==='function'?v(inputText.current):v;inputText.current=next;setInputEmpty(!String(next).trim());composerSetter.current?.(next);},[]);
+  // A half-written message stays with its chat (chats.mjs, swapDraft): another chat gets its own draft, or an empty box.
+  const drafts=useRef(new Map());const draftKey=queueKey(project);const draftAt=useRef(draftKey);
+  useEffect(()=>{const before=draftAt.current;if(before===draftKey)return;draftAt.current=draftKey;setInput(swapDraft(drafts.current,before,inputText.current,draftKey));},[draftKey,setInput]);
   const composerRef=useRef(null);
   // The message box takes focus once for each person signed in (and once signed out), when it first shows with no
   // dialog over it, so typing starts a message as in ChatGPT and Claude (shortcuts.mjs).
@@ -1269,7 +1273,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   function newStandaloneChat(pinned=false){
     if(project.standaloneChat&&project.autoTitle&&!project.messages.length&&!pendingPermission.current&&!replying[project.id]&&!pendingFiles[project.id]?.length&&Boolean(project.pinned)===pinned){setPage('project');setDialog(null);setView('chat');focusComposer();return;}
     const p={...makeProject('New chat'),standaloneChat:true,autoTitle:true,pinned};
-    setProjects(ps=>[...ps,p]);switchProject(p.id);setView('chat');setDialog(null);setInput('');setTimeout(()=>document.querySelector('.composer textarea')?.focus(),0);
+    setProjects(ps=>[...ps,p]);switchProject(p.id);setView('chat');setDialog(null);setTimeout(()=>document.querySelector('.composer textarea')?.focus(),0);
   }
   function newGeneralChat(){newStandaloneChat(false);}
   // Actions in Ctrl+K, as in Linear and VS Code: type "settings", "dark" or "new" and press Enter.
