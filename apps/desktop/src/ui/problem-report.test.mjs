@@ -108,11 +108,9 @@ describe('where the window uses it', () => {
     expect(build).toContain("'./ErrorGuard.jsx': 'errorGuard', './problem-report.mjs': 'problemReport'");
   });
 
-  it('copies through the main process on the desktop, where the window may not write the clipboard itself', () => {
-    // main.ts grants the window only the preview's and the microphone's permissions, so the browser's own
-    // clipboard write is refused there ("Write permission denied"). The web has no bridge and uses the browser's.
+  it('copies with the shared copyText, which says whether it worked on the desktop and the web', () => {
     const guard = readFileSync(new URL('./ErrorGuard.jsx', import.meta.url), 'utf8');
-    expect(guard).toContain('const copy = window.orqestra?.chat?.copy;');
-    expect(guard).toContain('const copied = copy ? await copy(text) : await navigator.clipboard.writeText(text).then(() => true);');
+    expect(guard).toContain("import { copyText } from './clipboard.mjs';");
+    expect(guard).toContain('return await copyText(text) ?');
   });
 });
