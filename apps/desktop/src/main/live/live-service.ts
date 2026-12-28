@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { GitRunner } from "../access/git";
+import { resolveForRead, writeInside } from "../access/paths";
 import type { SyncBackend } from "../workspace/remote-workspace";
 import { syncablePath } from "../workspace/sync-policy";
 import { LiveFeed, type LiveEntry, type LiveFile } from "./live-feed";
@@ -366,40 +367,37 @@ export class LiveService {
       await r.notes.decide(note, "blocked", { reason: `Collides with ${rel} (${hit.who}).`, paths: [rel] });
       throw new Error(`Not applied: ${rel} is being worked on by ${hit.who}. The edit waits.`);
     }
-    const file = path.join(r.ctx.workDir, ...rel.split("/"));
-    let current: Buffer | null;
-    try {
-      current = fs.readFileSync(file);
-    } catch {
-      current = null;
-    }
+    const current = this.ownFile(r.ctx.workDir, rel);
     if ((current ? sha(current) : null) !== note.sha) {
       await r.notes.decide(note, "blocked", { reason: `${rel} changed since this edit was made. Compare both versions.`, paths: [rel] });
       throw new Error(`Not applied: ${rel} changed after the edit was proposed, so nothing was overwritten.`);
     }
     const text = await r.notes.editText(note.id);
     if (text === null) throw new Error("The proposed text is missing.");
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${crypto.randomBytes(4).toString("hex")}.orqestra-tmp`;
-    fs.writeFileSync(tmp, text);
-    fs.renameSync(tmp, file);
+    writeInside(fs.realpathSync.native(r.ctx.workDir), rel, text);
     await r.notes.decide(note, "merged", { reason: "Applied by the builder." });
     r.noteList = await r.notes.list();
     r.outbox?.trigger();
     return this.view(id, { refresh: false });
   }
 
+  // A file in the project folder on this computer; null when it is not there, or a link leads out of the folder.
+  private ownFile(workDir: string, rel: string): Buffer | null {
+    try {
+      return fs.readFileSync(resolveForRead(fs.realpathSync.native(workDir), rel));
+    } catch {
+      return null;
+    }
+  }
+
   async proposedEdit(id: string, noteId: unknown): Promise<{ text: string | null; current: string | null }> {
     const r = this.builder(id);
     const note = (await r.notes.list()).find((n) => n.id === noteId);
     if (!note?.path) return { text: null, current: null };
-    let current: string | null;
-    try {
-      current = fs.readFileSync(path.join(r.ctx.workDir ?? "", ...note.path.split("/")), "utf8");
-    } catch {
-      current = null;
-    }
-    return { text: await r.notes.editText(note.id), current };
+    // Only a file that the live view shares, the same as when the edit is applied.
+    const rel = syncablePath(note.path);
+    const current = rel && !liveExclusion(rel) && r.ctx.workDir ? this.ownFile(r.ctx.workDir, rel) : null;
+    return { text: await r.notes.editText(note.id), current: current?.toString("utf8") ?? null };
   }
 
   // ---- publishing ----
