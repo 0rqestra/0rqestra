@@ -2042,6 +2042,9 @@ The user answered: ${q.answer}`);
       // Phase 7.1: the reviewer keeps the full context (phase 7). A compact context was measured in an A/B test and gave no
       // proven benefit (docs/manager-fas7-1-reviewer-optimization-performance.md), so it was not kept.
       const reviewResolved = resolved;
+      // The agents that review this version: one with several review capabilities may be an option for two of the reviews,
+      // and they are only independent when it does one of them.
+      const reviewing = new Set<string>();
       const results = await Promise.all(panel.map(async (planned) => {
         const slotKinds = chosen.kinds.get(planned.id) ?? (["review"] as Capability[]);
         let reviewer: TeamAgent = planned;
@@ -2049,7 +2052,7 @@ The user answered: ${q.answer}`);
           // Phase 7.1: a reviewer reviews one task at a time. The review goes to the first free reviewer that may do this
           // kind of review (in the team's order), or waits for whichever of them is given back first.
           const owner = `${task.id}:review`;
-          const options = task.panel ? [planned] : (chosen.options.get(planned.id) ?? [planned]);
+          const options = (task.panel ? [planned] : (chosen.options.get(planned.id) ?? [planned])).filter((o) => !reviewing.has(o.id));
           const got = this.locks.acquireAny(options.map((o) => o.id), owner);
           let id: string;
           if ("now" in got) id = got.now;
@@ -2059,12 +2062,20 @@ The user answered: ${q.answer}`);
             this.reviewStats.maxQueue = Math.max(this.reviewStats.maxQueue, ++this.reviewQueue);
             this.reviewStats.peakAuthors = Math.max(this.reviewStats.peakAuthors, [...this.status.values()].filter((x) => x === "working" || x === "waiting_context").length + 1);
             this.set(task, "reviewing", planned.id, attempt, `Review queued: waiting for ${options.map((o) => o.name).join(" or ")} to be free.`);
-            try { id = await got.wait; } finally { this.reviewQueue -= 1; }
+            try {
+              id = await got.wait;
+              while (id && reviewing.has(id) && !this.stopped) {
+                this.locks.release(id, owner);
+                const more = this.locks.acquireAny(options.filter((o) => !reviewing.has(o.id)).map((o) => o.id), owner);
+                id = "now" in more ? more.now : await more.wait;
+              }
+            } finally { this.reviewQueue -= 1; }
             const waited = Date.now() - at;
             this.reviewStats.waitMs += waited;
             if (slotKinds.includes("security-review")) this.reviewStats.securityWaitMs += waited;
           }
           if (this.stopped || !id) { if (id) this.locks.release(id, owner); throw new Stopped(); }
+          reviewing.add(id);
           const base = options.find((o) => o.id === id) ?? planned;
           reviewer = task.panel ? base : this.seat(base, [worker.tool, ...avoid], task, attempt);
           // A review that waited in the queue is active now: the card shows who reviews, without the queue note.

@@ -199,3 +199,17 @@ describe("work built on a version whose review never passes", () => {
     expect(h.run.statusOf("t3")).toBe("blocked");
   });
 });
+
+describe("two independent reviews", () => {
+  it("are never both done by the same reviewer", async () => {
+    // Both tasks need a code and a security review at the same time; sec2 may stand in for either reviewer.
+    const review = ["review", "security-review"];
+    const h = team([task("t0", [], { review }), task("t1", [], { review })], [agent("dev1", "Developer", "claude", 1), agent("dev2", "Developer", "claude", 2), rev, agent("sec1", "Security Reviewer", "gemini", 1), agent("sec2", "Security Reviewer", "gemini", 2)],
+      () => null);
+    await h.run.start();
+    for (const id of ["t0", "t1"]) {
+      const by = h.calls.filter((c) => c.review && c.task === id).map((c) => c.who);
+      expect(new Set(by).size).toBe(by.length);
+    }
+  });
+});
