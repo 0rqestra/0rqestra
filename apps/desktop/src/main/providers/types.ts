@@ -340,7 +340,7 @@ export function adapterOf(set: AdapterSet, id: ToolId): ProviderAdapter {
   const found = isConnectionId(id) ? set.connections?.adapter(id) : set[id];
   if (found) return found;
   const name = isConnectionId(id) ? "This AI connection" : TOOL_DISPLAY[id];
-  const missing = isConnectionId(id) ? "This AI connection was removed. Add it again under Add AI, or choose another AI in the agent's settings." : `${name} is not available.`;
+  const missing = isConnectionId(id) ? "This AI connection was removed. Add it again in AI accounts, or choose another AI in the agent's settings." : `${name} is not available.`;
   const events = (): ChatHandle => {
     const queue = new EventQueue<ChatEvent>();
     queue.push({ type: "failed", reason: "not_installed", message: missing, text: "" });
