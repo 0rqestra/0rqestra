@@ -183,3 +183,19 @@ describe("the cost budget reached by a review", () => {
     expect(h.tasks("t1").at(-1)!.reason?.kind).toBe("limit");
   });
 });
+
+describe("work built on a version whose review never passes", () => {
+  it("is not done either, also two steps away", async () => {
+    // One place is taken by the review of t1, so t3 starts when t2 has passed its own review.
+    const h = team([task("t1"), task("t2", ["t1"]), task("t3", ["t2"])], [agent("dev1", "Developer", "claude", 1), agent("dev2", "Developer", "codex", 2), rev, agent("rev2", "Reviewer", "gemini", 2)],
+      (c) => (c.review && c.task === "t1" ? "hang" : null), { limits: { maxAttempts: 1, maxParallel: 2 } });
+    const started = h.run.start();
+    await h.until(() => h.run.statusOf("t3") === "done");
+    // The review of t1 ends without an approval.
+    for (const handle of (h.run as unknown as { active: Set<{ events: EventQueue<ChatEvent> }> }).active) { handle.events.push({ type: "completed", text: reject("Wrong."), usage: null, limits: [] }); handle.events.end(); }
+    await started;
+    expect(h.run.statusOf("t1")).toBe("failed");
+    expect(h.run.statusOf("t2")).toBe("blocked");
+    expect(h.run.statusOf("t3")).toBe("blocked");
+  });
+});

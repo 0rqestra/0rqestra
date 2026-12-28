@@ -2422,6 +2422,11 @@ The user answered: ${q.answer}`);
     return (["done", "unverified"].includes(status) || (status === "reviewing" && this.provisional.has(id))) && !this.rejectedUnder(id);
   }
 
+  // Whether a task builds on a version still under review, directly or through finished tasks between them.
+  private onProvisional(task: PlanTask): boolean {
+    return ancestors(this.o.plan, task).some((t) => this.provisional.has(t.id));
+  }
+
   // After a task wrote a new version: every dependent that already finished on an older version of a file it read is
   // told what changed and why, and checks its own work against it (recheck). A dependent still working sees the change
   // in the version check before it writes, and redoes its answer then.
@@ -3940,7 +3945,7 @@ The user answered: ${q.answer}`);
               }
             }).then(() => this.keepApproved(t)).finally(() => { running.delete(t.id); this.workingOn.delete(t.id); this.release(t); this.locks.releaseAll(`${t.id}:review`); this.claims.release(t.id); });
             this.claims.claim(t.id, writeSet(t));
-            if (t.dependsOn.some((d) => this.provisional.has(d))) this.startedOnProvisional.add(t.id);
+            if (this.onProvisional(t)) this.startedOnProvisional.add(t.id);
             running.set(t.id, job);
             this.stats.peakTasks = Math.max(this.stats.peakTasks, running.size);
           }
