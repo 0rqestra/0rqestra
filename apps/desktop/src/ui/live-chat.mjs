@@ -1994,8 +1994,19 @@ const OFFLINE = /net::ERR_|could not be reached|ENOTFOUND|ECONNRE|ETIMEDOUT|EAI_
 // AI to go on, as ChatGPT's "Continue generating" did. The request is a short message of yours, so it is plain what was asked.
 export const CUT_OFF = { text: 'The AI stopped at its length limit, so this answer is not finished.', ask: 'Continue exactly where you stopped.' };
 
+// A connection's server that refused the request (networkMessage in connections/openai-compatible.ts): nothing listens
+// at its address, so it is not running there (Ollama or LM Studio not started) or the address is wrong. Not the internet.
+const SERVER_DOWN = /^Nothing answered at (\S+?)\. Is the server running\?/;
+// The address as the card shows it: without a user name, a password or a query, where someone may have put a key.
+const shownAddress = (url) => { try { const u = new URL(url); return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, '')}`; } catch { return null; } };
+
 export function failureView(m) {
   const raw = String(m?.error || '').trim();
+  const down = SERVER_DOWN.exec(raw);
+  if (down) {
+    const at = shownAddress(down[1]);
+    return { kind: 'error', title: 'Your AI server is not answering', text: `Nothing answered at ${at || 'its address'}. Start the server, or check its address in AI accounts, then try again.`, detail: null, accounts: true };
+  }
   if (m?.reason === 'unreachable' || OFFLINE.test(raw)) {
     const code = /net::ERR_[A-Z_]+|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN/.exec(raw)?.[0] ?? null;
     if (String(m?.text || '').trim()) return { kind: 'offline', title: 'Connection lost', text: 'The answer stopped before it was finished. Check your internet connection, then try again for the whole answer.', detail: code };
