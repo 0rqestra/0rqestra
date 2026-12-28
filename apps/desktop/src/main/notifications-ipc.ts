@@ -15,7 +15,8 @@ export function noticeText(kind: NoticeKind, appName: string): string {
 
 export function registerNotificationIpc(isTrusted: (event: IpcMainInvokeEvent) => boolean, getWindow: () => BrowserWindow | null, appName = "Orqestra"): ReplyNotifications {
   const notices = new Set<Notification>();
-  let flashing = false;
+  // The window that is marked in the taskbar now, so that one mark is set once and a new window can be marked.
+  let flashing: BrowserWindow | null = null;
   const service = new ReplyNotifications(path.join(app.getPath("userData"), "notifications.json"), {
     supported: () => Notification.isSupported(),
     focused: () => {
@@ -40,11 +41,11 @@ export function registerNotificationIpc(isTrusted: (event: IpcMainInvokeEvent) =
       // A team that is done or waits for an answer, and an agent asking for permission, also mark the app in the
       // taskbar (Windows) or bounce its Dock icon (macOS) until the person comes back. A reply only notifies.
       const window = getWindow();
-      if (kind === "reply" || flashing || !window || window.isDestroyed()) return;
-      flashing = true;
+      if (kind === "reply" || !window || window.isDestroyed() || flashing === window) return;
+      flashing = window;
       window.flashFrame(true);
       window.once("focus", () => {
-        flashing = false;
+        if (flashing === window) flashing = null;
         if (!window.isDestroyed()) window.flashFrame(false);
       });
     },

@@ -22,16 +22,21 @@ import { readFileSync } from "node:fs";
 import { noticeText, registerNotificationIpc } from "./notifications-ipc";
 
 afterEach(() => { fs.rmSync(fake.directory, { recursive: true, force: true }); fake.handlers.clear(); fake.notices.length = 0; });
-function setup() {
-  fake.directory = fs.mkdtempSync(path.join(os.tmpdir(), "orq-notification-ipc-"));
+function fakeWindow() {
   const focusHandlers: (() => void)[] = [];
-  const window = {
+  return {
     isDestroyed: () => false, isFocused: () => false, isMinimized: () => true, restore: vi.fn(), show: vi.fn(), focus: vi.fn(), flashFrame: vi.fn(),
     once: vi.fn((event: string, handler: () => void) => { if (event === "focus") focusHandlers.push(handler); }),
     gainFocus: () => { for (const handler of focusHandlers.splice(0)) handler(); },
   };
-  const service = registerNotificationIpc(event => Boolean((event as unknown as { trusted: boolean }).trusted), () => window as never);
-  return { service, window };
+}
+function setup() {
+  fake.directory = fs.mkdtempSync(path.join(os.tmpdir(), "orq-notification-ipc-"));
+  let current = fakeWindow();
+  const service = registerNotificationIpc(event => Boolean((event as unknown as { trusted: boolean }).trusted), () => current as never);
+  // A new app window, as when macOS opens one again from the Dock after the last one was closed.
+  const reopen = () => { current = fakeWindow(); return current; };
+  return { service, window: current, reopen };
 }
 describe("notisernas Electron-koppling", () => {
   it("skyddar inställningskanalerna och kontrollerar värdet", () => {
@@ -81,6 +86,15 @@ describe("notisernas Electron-koppling", () => {
     expect(window.flashFrame.mock.calls).toEqual([[true], [false]]);
     service.teamEvent({ type: "question", fresh: true });
     expect(window.flashFrame.mock.calls).toEqual([[true], [false], [true]]);
+  });
+  it("markerar ett nytt fönster även om det gamla stängdes medan det var markerat", () => {
+    const { service, window, reopen } = setup();
+    service.teamEvent({ type: "run-finished", status: "failed" });
+    expect(window.flashFrame.mock.calls).toEqual([[true]]);
+    const next = reopen();
+    service.notice("permission");
+    expect(next.flashFrame.mock.calls).toEqual([[true]]);
+    expect(window.flashFrame.mock.calls).toEqual([[true]]);
   });
   it("visar ingen notis om appfönstret har fokus", () => {
     const { service, window } = setup(); window.isFocused = () => true; window.isMinimized = () => false;
