@@ -42,6 +42,11 @@ const hashOf = (file: string): string | null => {
   }
 };
 
+// Stands in for the hash of a project file that is there but cannot be read. It equals no hash and is not null ("not
+// there"), so publish keeps that file as a conflict and never writes over it or deletes it.
+export const UNREADABLE = "unreadable";
+const projectHash = (file: string): string | null => hashOf(file) ?? (fs.lstatSync(file, { throwIfNoEntry: false }) ? UNREADABLE : null);
+
 // Rebuilt by installing or building; kept out of checkpoints and projects.
 export const NOT_KEPT = new Set(["node_modules", ".venv", "venv", "__pycache__", ".cache", ".turbo", ".next", ".nuxt", "target", ".pytest_cache", ".mypy_cache"]);
 // Also kept out of the project (but in checkpoints, so a resumed run keeps its git history): .git, and the person's
@@ -246,7 +251,7 @@ export class LocalProjectFiles implements ProjectFiles {
       const mine = hashOf(path.join(from, rel));
       const was = base[rel] ?? null;
       if (mine === was) continue;
-      const theirs = hashOf(path.join(dst, rel));
+      const theirs = projectHash(path.join(dst, rel));
       if (theirs === mine) continue;
       if (theirs !== was) {
         // An earlier conflict's copy is kept, unless it is this very version (a publish that is tried again).
@@ -266,7 +271,7 @@ export class LocalProjectFiles implements ProjectFiles {
     for (const [rel, was] of Object.entries(base)) {
       if (now.has(rel)) continue;
       const target = path.join(dst, rel);
-      const theirs = hashOf(target);
+      const theirs = projectHash(target);
       if (theirs === null) continue;
       if (theirs !== was) {
         out.conflicts.push(rel);

@@ -110,6 +110,26 @@ describe("project files in Supabase Storage", () => {
     expect([...s.objects.keys()].filter((k) => k.startsWith(USER))).toHaveLength(4);
   });
 
+  it("never overwrites or deletes a file of the person's that it cannot read", async () => {
+    const s = fakeStorage();
+    let unreadable = false;
+    const files = new SupabaseProjectFiles(new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: (async (input: string | URL, init?: RequestInit) => {
+      if (unreadable && !init?.method && /\/p1\/(new|gone)\.txt$/.test(String(input))) return new Response("{}", { status: 400 });
+      return s.fetch(input, init);
+    }) as typeof globalThis.fetch }));
+    const at = (rel: string) => s.objects.get(`${USER}/p1/${rel}`)?.toString();
+    s.objects.set(`${USER}/p1/gone.txt`, Buffer.from("base"));
+    const work = tmp();
+    await files.pull(USER, "p1", work, "run-1");
+    // Both make new.txt, and the run deletes gone.txt; the person's files cannot be read just then.
+    s.objects.set(`${USER}/p1/new.txt`, Buffer.from("person"));
+    write(work, "new.txt", "run");
+    fs.rmSync(path.join(work, "gone.txt"));
+    unreadable = true;
+    expect(await files.publish(USER, "p1", work, "run-1")).toEqual({ written: [], deleted: [], conflicts: ["gone.txt", "new.txt"] });
+    expect([at("new.txt"), at("new.txt.from-cloud"), at("gone.txt")]).toEqual(["person", "run", "base"]);
+  });
+
   it("stops when a listed file cannot be read, and starts over when it was removed meanwhile", async () => {
     const s = fakeStorage();
     let onRead = (): boolean => true;
