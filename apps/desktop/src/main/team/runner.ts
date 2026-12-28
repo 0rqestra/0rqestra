@@ -1825,6 +1825,9 @@ The user answered: ${q.answer}`);
       if (unclaimed.length) {
         const holders = [...new Set(unclaimed.map((p) => this.claims.holder(p)).filter(Boolean))];
         if (holders.length) { this.stats.claimWaits += 1; this.notices.push(`${task.title}: waited for task ${holders.join(", ")} to finish ${unclaimed.join(", ")} before writing.`); }
+        // The answer is here, so its agent is given back meanwhile: the task that holds the file may need that agent for
+        // its next attempt, and the two would wait for each other. Another attempt of this task waits for one again.
+        if (holders.length) this.release(task);
         await this.claims.whenFree(task.id, unclaimed);
         if (this.stopped) throw new Stopped();
       }
