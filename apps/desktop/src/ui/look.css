@@ -142,6 +142,9 @@ html,body,.application,.application>.titlebar,.workspace,.main-area{background:v
 .picker-accounts .picker-text small{color:var(--shell-muted)}
 .picker-menu>button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:8px 10px;border-radius:9px;color:var(--shell-text)}
 .picker-menu>button:hover{background:var(--shell-hover);filter:none}
+/* A row that cannot be picked now (Auto with API keys only, an AI whose limit is reached) still says why, readably. */
+.picker-menu>button:disabled{opacity:.6}
+.picker-menu>button:disabled:hover{background:none}
 .picker-text{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
 .picker-text strong{font-weight:500;font-size:14px}
 .picker-text small{font-size:12px;color:var(--shell-muted)}

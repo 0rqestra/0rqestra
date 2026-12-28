@@ -18,7 +18,7 @@ import { LiveStatus, ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 import { AILogo } from './AddAI.jsx';
 import { pickerGroups } from './live-chat.mjs';
 import { isModelOff, pickerAgents } from './chat-agents.mjs';
-import { answersFor, readyProviders } from './live-chat.mjs';
+import { answersFor, autoCanAnswer, readyProviders } from './live-chat.mjs';
 import { creditsOffer, withRefillDay } from './ai-settings.mjs';
 
 // Who answers, as a menu like the model menus of Claude and ChatGPT: Auto or one tool, then the level
@@ -59,13 +59,14 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
     return () => { window.removeEventListener('mousedown', away); window.removeEventListener('keydown', key); };
   }, [open, view]);
   // Keyboard: focus goes into the menu when it opens (and when a submenu opens); arrow keys move through its rows.
-  useEffect(() => { if (open) menu.current?.querySelector('button')?.focus(); }, [open, view]);
+  useEffect(() => { if (open) menu.current?.querySelector('button:not([disabled])')?.focus(); }, [open, view]);
   const arrows = (e) => {
     const row = nextMenuRow([...(menu.current?.querySelectorAll('button:not([disabled])') || [])], document.activeElement, e.key);
     if (row) { e.preventDefault(); row.focus(); }
   };
   const choose = (next, close = true) => { onChange(next); if (close) { setOpen(false); setView(null); } };
   const unavailable = (statuses || []).filter(t => t.exhausted || t.meteredDisabled);
+  const autoOk = autoCanAnswer(statuses);
   if (!unavailable.length && ready.length === 0) return <span className="chat-target"><button type="button" className="chat-connect" onClick={onAccounts}>{customer ? 'Plan and usage' : 'Connect an AI'}</button></span>;
   const auto = target.provider === 'auto' && !onAgent;
   // The button says what answers: "Auto", "Claude · Auto" or the model's own name ("Claude Sonnet 5.5"), or a saved agent.
@@ -96,10 +97,11 @@ export function ChatTargetPicker({ target, statuses, onChange, onAccounts, profi
         <span>{label}</span><span className="picker-chevron" aria-hidden="true">⌄</span>
       </button>
       {open && !inGroup && <div className="picker-menu" role="menu" aria-label="Who answers" ref={menu} onKeyDown={arrows}>
-        <button type="button" role="menuitemradio" aria-checked={plainAuto} onClick={() => choose({ provider: 'auto', model: 'auto', effort: null })}>
+        {/* With API keys only, Auto has nothing it may pick (live-chat.mjs: autoCanAnswer): the row says why. */}
+        <button type="button" role="menuitemradio" aria-checked={plainAuto} disabled={!autoOk} onClick={() => choose({ provider: 'auto', model: 'auto', effort: null })}>
           {/* Auto has its own mark, so its words line up with the AIs and agents under it. */}
           {Icon ? <Icon name="spark" size={16} className="picker-logo picker-auto"/> : <span className="picker-logo-blank"/>}
-          <span className="picker-text" title={TOOL_INFO.auto}><strong>Auto</strong><small>Picks the best AI for each message</small></span><Check on={plainAuto} />
+          <span className="picker-text" title={TOOL_INFO.auto}><strong>Auto</strong><small>{autoOk ? 'Picks the best AI for each message' : 'Needs an AI plan, not just an API key'}</small></span><Check on={plainAuto} />
         </button>
         {unavailable.map(t => <button key={t.provider} disabled type="button" role="menuitem"><span className="picker-text"><strong>{t.name}</strong><small>{routeLabel(t)}</small></span></button>)}
         {agents.auto.length > 0 && <>

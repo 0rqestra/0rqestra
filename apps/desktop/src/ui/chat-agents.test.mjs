@@ -104,4 +104,12 @@ describe('Auto in the picker', () => {
     const auto = live.slice(live.indexOf("onClick={() => choose({ provider: 'auto', model: 'auto', effort: null })}"), live.indexOf('Picks the best AI for each message'));
     expect(auto).toContain('{Icon ? <Icon name="spark" size={16} className="picker-logo picker-auto"/> : <span className="picker-logo-blank"/>}');
   });
+
+  it('cannot be picked with API keys only, and says why; the menu then opens on the first AI that can be', () => {
+    const live = fs.readFileSync(new URL('./LiveChat.jsx', import.meta.url), 'utf8');
+    expect(live).toContain('const autoOk = autoCanAnswer(statuses);');
+    expect(live).toContain("aria-checked={plainAuto} disabled={!autoOk} onClick={() => choose({ provider: 'auto', model: 'auto', effort: null })}");
+    expect(live).toContain("{autoOk ? 'Picks the best AI for each message' : 'Needs an AI plan, not just an API key'}");
+    expect(live).toContain("useEffect(() => { if (open) menu.current?.querySelector('button:not([disabled])')?.focus(); }, [open, view]);");
+  });
 });

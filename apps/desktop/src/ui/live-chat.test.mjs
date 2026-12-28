@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { routeLabel, applyChatEvent, NO_TOOL, routeInfo, TOOL_NAMES, effectiveTarget, historyFor, newAssistant, readTarget, readyProviders, saveTarget, settleInterrupted, TARGET_KEY, usageLine } from './live-chat.mjs';
+import { routeLabel, applyChatEvent, NO_TOOL, routeInfo, TOOL_NAMES, autoCanAnswer, effectiveTarget, historyFor, newAssistant, readTarget, readyProviders, saveTarget, settleInterrupted, TARGET_KEY, usageLine } from './live-chat.mjs';
 
 const memory = (entries = {}) => ({ data: new Map(Object.entries(entries)), getItem(k) { return this.data.has(k) ? this.data.get(k) : null; }, setItem(k, v) { this.data.set(k, v); } });
 const claude = { provider: 'claude', name: 'Claude Code', installed: true, subscription: true, models: [{ id: 'default', label: 'Default', efforts: [], isDefault: true }, { id: 'opus', label: 'Opus', efforts: [], isDefault: false }] };
@@ -22,6 +22,22 @@ describe('chat target', () => {
     expect(effectiveTarget({ provider: 'none' }, [claude])).toMatchObject({ provider: 'claude', model: 'auto' });
     expect(effectiveTarget({ provider: 'auto' }, [])).toBe(NO_TOOL);
     expect(effectiveTarget({ provider: 'demo' }, [codex])).toMatchObject({ provider: 'codex', model: 'auto' });
+  });
+
+  it('starts on the first AI, not on Auto, when only API keys are connected, since Auto never spends a key', () => {
+    const key = (provider, name) => ({ provider, name, installed: true, subscription: true, billing: 'api', models: [{ id: 'fake-model', label: 'Fake Model', efforts: [], isDefault: true }] });
+    const [a, b] = [key('conn_aaaaaaaaaa', 'Key A'), key('conn_bbbbbbbbbb', 'Key B')];
+    expect(autoCanAnswer([a, b])).toBe(false);
+    expect(effectiveTarget({ provider: 'none' }, [a, b])).toMatchObject({ provider: 'conn_aaaaaaaaaa', model: 'auto', name: 'Key A' });
+    // With a plan, or Orqestra AI, Auto has an AI it may pick, and the start stays Auto.
+    expect(autoCanAnswer([a, claude])).toBe(true);
+    expect(effectiveTarget({ provider: 'none' }, [a, claude])).toMatchObject({ provider: 'auto' });
+    expect(autoCanAnswer([a, { provider: 'conn_orqestraai', name: 'Orqestra AI', installed: true, subscription: true, billing: 'orqestra', models: [] }])).toBe(true);
+    // A plan that ran out still counts (its limit resets): Auto stays, and a key is not spent unasked.
+    expect(effectiveTarget({ provider: 'none' }, [a, b, { ...claude, exhausted: true }])).toMatchObject({ provider: 'auto' });
+    // Auto that the person chose stays theirs; it is not swapped for a key.
+    expect(effectiveTarget({ provider: 'auto' }, [a, b])).toMatchObject({ provider: 'auto' });
+    expect(autoCanAnswer(undefined)).toBe(false);
   });
 
   it('keeps a model and effort that exist, and replaces ones that do not', () => {
