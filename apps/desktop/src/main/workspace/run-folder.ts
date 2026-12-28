@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { safeRelativePath } from "../team/plan.js";
+import { readStored } from "../stored-json.js";
 import { inside, replaceFile } from "../team/workspace.js";
 import { builtinExclusion, skipDir } from "./sync-policy.js";
 
@@ -72,13 +73,16 @@ function sharedFiles(root: string): string[] {
   return out;
 }
 
+// Throws when the record is there but cannot be read right now. Taken as empty, every file here that differs would look
+// changed in this folder, be written down as such, and never get others' changes again.
 function readRecord(file: string): Record<string, string> {
+  let value: unknown;
   try {
-    const value = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
-    return value && typeof value === "object" ? (value as Record<string, string>) : {};
-  } catch {
-    return {};
+    value = readStored(file);
+  } catch (error) {
+    throw new Error("The record of the shared project's files could not be read right now, so none were brought in. Try again.", { cause: error });
   }
+  return value && typeof value === "object" ? (value as Record<string, string>) : {};
 }
 
 // Returns the files it brought in (new or changed by others).
