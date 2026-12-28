@@ -999,3 +999,9 @@ ul.reply-facts-plain{gap:4px}
 
 /* The conversation takes focus from Tab so the arrow keys can scroll it; a ring only from the keyboard, inside its edge. */
 .chat-scroll:focus-visible{outline:2px solid light-dark(#7c3aed99,#a78bfa99);outline-offset:-2px}
+/* A long message you sent shows its first lines, faded, with Show more under it (UserText in LiveChat.jsx). */
+.message-user .message-body.is-clamped{max-height:16em;overflow:hidden}
+.message-user .message-body.is-long{-webkit-mask-image:linear-gradient(to bottom,#000 55%,transparent);mask-image:linear-gradient(to bottom,#000 55%,transparent)}
+.message-more{display:block;margin:6px 0 0;padding:2px 0;border:0;background:none;color:var(--shell-muted);font-size:13px;font-weight:500;cursor:pointer}
+.message-more:hover{color:var(--shell-text)}
+.message-more:focus-visible{outline:2px solid var(--orq-accent-line);outline-offset:2px;border-radius:4px}

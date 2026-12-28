@@ -330,6 +330,28 @@ export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy,
   );
 }
 
+// A message you sent, as in Claude and Gemini: a long one (pasted logs, a long brief) shows its first lines, faded, with
+// Show more under it, so it does not push the conversation off the screen. Whether it is long is measured, not guessed
+// from its length, so a short message never gets the button, at any width. Copy and Edit still use the whole text.
+export function UserText({ text }) {
+  const body = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [long, setLong] = useState(false);
+  useLayoutEffect(() => {
+    const el = body.current;
+    if (!el || open) return undefined;
+    const check = () => setLong(el.scrollHeight > el.clientHeight + 2);
+    check();
+    const watch = typeof ResizeObserver === 'function' ? new ResizeObserver(check) : null;
+    watch?.observe(el);
+    return () => watch?.disconnect();
+  }, [text, open]);
+  return <>
+    <div ref={body} className={`message-body${open ? '' : ' is-clamped'}${long && !open ? ' is-long' : ''}`}>{text}</div>
+    {(long || open) && <button type="button" className="message-more" aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? 'Show less' : 'Show more'}</button>}
+  </>;
+}
+
 // Under a reply, like Claude and ChatGPT: copy the answer, try it again, and who answered with which model.
 // A sent message edited in place (chats.mjs: rewritable): its text in a box, with Cancel and Send. Send asks again from
 // this message, so the reply after it is replaced; Cancel or Esc leaves the chat as it was. Enter sends as in the
