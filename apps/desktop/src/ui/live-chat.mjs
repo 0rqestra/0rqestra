@@ -1939,12 +1939,15 @@ export function requestedAccess(text) {
 }
 
 // What a failed reply says, in plain words. A lost connection (net::ERR_…, "could not be reached", offline) gets a calm
-// title and what to do; the technical code is kept as a small detail. Anything else shows its own message.
+// title and what to do; the technical code is kept as a small detail. When part of the answer had already arrived, the
+// AI was reached and the connection broke on the way (net::ERR_INCOMPLETE_CHUNKED_ENCODING), so it says that instead
+// of "could not be reached". Anything else shows its own message.
 const OFFLINE = /net::ERR_|could not be reached|ENOTFOUND|ECONNRE|ETIMEDOUT|EAI_AGAIN|fetch failed|network|offline/i;
 export function failureView(m) {
   const raw = String(m?.error || '').trim();
   if (m?.reason === 'unreachable' || OFFLINE.test(raw)) {
     const code = /net::ERR_[A-Z_]+|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN/.exec(raw)?.[0] ?? null;
+    if (String(m?.text || '').trim()) return { kind: 'offline', title: 'Connection lost', text: 'The answer stopped before it was finished. Check your internet connection, then try again for the whole answer.', detail: code };
     return { kind: 'offline', title: 'No connection', text: 'The AI could not be reached. Check your internet connection, then try again.', detail: code };
   }
   return { kind: 'error', title: 'The reply did not finish', text: raw || 'Something went wrong. Try again.', detail: null };
