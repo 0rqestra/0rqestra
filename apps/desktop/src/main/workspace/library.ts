@@ -41,6 +41,20 @@ export function safeFolder(raw: unknown): string {
 const notAdded = (name: string, error: unknown, added: string[]): Error =>
   new Error(`${name} could not be added: ${(error as Error).message}.${added.length ? ` Added before it: ${added.join(", ")}.` : ""}`, { cause: error });
 
+// Whether another entry already has the new name (a rename would replace it). When only the letter case changes, a disk
+// that ignores case answers with the entry itself: the same file, and its folder does not list the new name.
+function taken(from: string, to: string): boolean {
+  let there: fs.BigIntStats;
+  // The entry itself: a link that leads nowhere is also in the way.
+  try { there = fs.lstatSync(to, { bigint: true }); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+  const mine = fs.lstatSync(from, { bigint: true });
+  const itself = from.toLowerCase() === to.toLowerCase() && there.dev === mine.dev && there.ino === mine.ino;
+  return !itself || fs.readdirSync(path.dirname(to)).includes(path.basename(to));
+}
+
 export class ProjectLibrary {
   constructor(private readonly folderOf: (projectId: string) => string) {}
 
@@ -141,7 +155,7 @@ export class ProjectLibrary {
     const rel = safeFolder(file), n = safeName(name);
     const abs = this.entry(projectId, rel);
     const target = path.join(path.dirname(abs), n);
-    if (target !== abs && fs.existsSync(target) && target.toLowerCase() !== abs.toLowerCase()) throw new Error(`${n} already exists here.`);
+    if (target !== abs && taken(abs, target)) throw new Error(`${n} already exists here.`);
     fs.renameSync(abs, target);
     const parent = rel.split("/").slice(0, -1).join("/");
     return { path: parent ? `${parent}/${n}` : n };

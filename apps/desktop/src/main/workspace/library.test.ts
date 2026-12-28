@@ -52,6 +52,34 @@ describe("Workspace Library", () => {
     expect(() => lib.pathToRemove("p1", "")).toThrow(/cannot be removed/);
   });
 
+  it("renames only the letter case, but never onto another file whose name differs in letter case", () => {
+    lib.add("p1", "", [{ name: "notes.md", bytes: bytes("a") }]);
+    expect(lib.rename("p1", "notes.md", "Notes.md").path).toBe("Notes.md");
+    expect(fs.readdirSync(root)).toEqual(["Notes.md"]);
+    // Only a disk that tells the two names apart can hold both.
+    if (fs.existsSync(path.join(root, "notes.md"))) return;
+    fs.writeFileSync(path.join(root, "notes.md"), "b");
+    expect(() => lib.rename("p1", "notes.md", "Notes.md")).toThrow(/already exists/);
+    expect(fs.readFileSync(path.join(root, "Notes.md"), "utf8")).toBe("a");
+    expect(fs.readFileSync(path.join(root, "notes.md"), "utf8")).toBe("b");
+  });
+
+  it("renames only the letter case on a disk that takes both names for the same file", () => {
+    lib.add("p1", "", [{ name: "notes.md", bytes: bytes("a") }]);
+    const real = fs.lstatSync;
+    const any = (file: fs.PathLike) => path.join(path.dirname(String(file)), path.basename(String(file)).toLowerCase());
+    const spy = vi.spyOn(fs, "lstatSync").mockImplementation(((file: fs.PathLike, ...rest: []) => real(any(file), ...rest)) as never);
+    try { expect(lib.rename("p1", "notes.md", "NOTES.md").path).toBe("NOTES.md"); } finally { spy.mockRestore(); }
+    expect(fs.readdirSync(root)).toEqual(["NOTES.md"]);
+  });
+
+  it("never renames onto a link, also not one that leads nowhere", () => {
+    lib.add("p1", "", [{ name: "a.txt", bytes: bytes("a") }]);
+    fs.symlinkSync(path.join(outside, "gone"), path.join(root, "link"), "junction");
+    expect(() => lib.rename("p1", "a.txt", "link")).toThrow(/already exists/);
+    expect(fs.lstatSync(path.join(root, "link")).isSymbolicLink()).toBe(true);
+  });
+
   it("never reaches outside the project's folder, also not through a link", () => {
     lib.list("p1", "");
     expect(() => lib.list("p1", "../outside")).toThrow();
