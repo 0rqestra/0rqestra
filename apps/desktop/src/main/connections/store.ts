@@ -261,11 +261,7 @@ export class ConnectionService implements ConnectionAdapters {
     const willHaveKey = key === undefined ? Boolean(existing && this.store.hasKey(existing.id)) : key !== null;
     if (found.method.keyRequired && !willHaveKey) throw new Error(`${found.vendor.name} needs an API key.`);
     const rawUrl = typeof input.baseUrl === "string" && input.baseUrl.trim() ? input.baseUrl.trim() : found.method.baseUrl ?? "";
-    // API providers use their official endpoint (or one of the official regions); only custom ones take any URL.
-    if (found.method.kind === "api") {
-      const allowed = [found.method.baseUrl, ...(found.method.baseUrls ?? []).map((b) => b.url)].filter(Boolean).map((u) => u!.replace(/\/+$/, ""));
-      if (!allowed.includes(rawUrl.replace(/\/+$/, ""))) throw new Error(`Use ${found.vendor.name}'s official endpoint.`);
-    }
+    checkOfficial(found, rawUrl);
     const baseUrl = checkBaseUrl(rawUrl, willHaveKey);
     const models = Array.isArray(input.models) ? input.models.filter((m): m is string => typeof m === "string" && MODEL_ID.test(m)) : existing?.models ?? found.method.models ?? [];
     const now = this.now();
@@ -382,11 +378,19 @@ export class ConnectionService implements ConnectionAdapters {
     const key = typeof input.key === "string" && input.key.trim() ? input.key.trim() : saved ? this.store.key(saved.id) : null;
     if (key !== null && !KEY.test(key)) throw new Error("The key has characters a key cannot have.");
     const rawUrl = typeof input.baseUrl === "string" && input.baseUrl.trim() ? input.baseUrl.trim() : saved?.baseUrl ?? found.method.baseUrl ?? "";
+    checkOfficial(found, rawUrl);
     const baseUrl = checkBaseUrl(rawUrl, key !== null);
     const result = await discoverModels({ baseUrl, wire: found.method.wire ?? "chat", key }, this.fetchImpl);
     if (saved && result.models.length) this.store.put({ ...saved, models: [...new Set([saved.model, ...result.models])].slice(0, 200) });
     return result;
   }
+}
+
+// API providers use their official endpoint (or one of the official regions); only custom ones take any URL.
+function checkOfficial(found: NonNullable<ReturnType<typeof findMethod>>, rawUrl: string): void {
+  if (found.method.kind !== "api") return;
+  const allowed = [found.method.baseUrl, ...(found.method.baseUrls ?? []).map((b) => b.url)].filter(Boolean).map((u) => u!.replace(/\/+$/, ""));
+  if (!allowed.includes(rawUrl.replace(/\/+$/, ""))) throw new Error(`Use ${found.vendor.name}'s official endpoint.`);
 }
 
 export function billingOf(method: CatalogMethod, baseUrl: string): "api" | "local" {
