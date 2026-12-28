@@ -12,6 +12,8 @@ export function appShortcut(e) {
   if (key === 'o' && e.shiftKey) return 'newChat';
   if (key === 'b' && !e.shiftKey) return 'sidebar';
   if (key === ',' && !e.shiftKey) return 'settings';
+  // Ctrl+/ shows the keyboard shortcuts, as in ChatGPT. On a Swedish or German keyboard / is Shift+7, so Shift may be held.
+  if (key === '/') return 'help';
   return null;
 }
 
@@ -62,7 +64,7 @@ export function recallsLast(e, text) {
 }
 
 // queue: while Orqestra replies, Ctrl+Enter (as in Claude) or Enter puts the message in the queue (chats.mjs).
-const KEYS = { search: ['K'], newChat: ['Shift', 'O'], sidebar: ['B'], settings: [','], dictate: ['Shift', 'M'], attach: ['U'], queue: ['Enter'] };
+const KEYS = { search: ['K'], newChat: ['Shift', 'O'], sidebar: ['B'], settings: [','], help: ['/'], dictate: ['Shift', 'M'], attach: ['U'], queue: ['Enter'] };
 // Keys pressed alone, without Ctrl or Cmd.
 const PLAIN = { recall: ['↑'] };
 export function shortcutKeys(name, mac = isMac()) {
@@ -85,4 +87,4 @@ export function nextMenuRow(rows, active, key) {
 }
 
 // The shortcuts Help lists, in the order people need them.
-export const HELP_SHORTCUTS = [['search', 'Search chats, projects and actions'], ['newChat', 'New chat'], ['attach', 'Add files or photos'], ['queue', 'Queue a message while Orqestra replies'], ['recall', 'Edit your last message, from an empty message box'], ['sidebar', 'Show or hide the sidebar'], ['settings', 'Open settings']];
+export const HELP_SHORTCUTS = [['search', 'Search chats, projects and actions'], ['newChat', 'New chat'], ['attach', 'Add files or photos'], ['queue', 'Queue a message while Orqestra replies'], ['recall', 'Edit your last message, from an empty message box'], ['sidebar', 'Show or hide the sidebar'], ['settings', 'Open settings'], ['help', 'Show these keyboard shortcuts']];
