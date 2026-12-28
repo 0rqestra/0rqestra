@@ -2998,7 +2998,17 @@ The user answered: ${q.answer}`);
           blockers.push(`Task ${from.id} would know (${need.ref}), but no agent has its role.`);
           continue;
         }
-        const reply = parseAnswer(await this.ask(answerer, followUpPrompt(plan, from, briefs.get(from.id), task, r.question), { taskId: task.id, kind: "follow-up", attempt: 0 }));
+        let answer: string;
+        try {
+          answer = await this.ask(answerer, followUpPrompt(plan, from, briefs.get(from.id), task, r.question), { taskId: task.id, kind: "follow-up", attempt: 0 });
+        } catch (error) {
+          if (error instanceof Stopped || this.outOfBudget()) throw error;
+          // The other agent's tool failed, not this task: it goes on with what it has.
+          this.noteToolFailure(error, answerer);
+          resolved.provided.push(`Not given: ${answerer.name} could not answer "${need.ref}" now. Do not ask this again: decide it yourself with the facts you have, state your assumption under "unresolved" in your brief, and deliver.`);
+          continue;
+        }
+        const reply = parseAnswer(answer);
         if (reply) resolved.provided.push(`You asked task ${from.id} (${from.title}): ${need.ref}\nAnswer from ${answerer.name}: ${reply}`);
         else blockers.push(`Task ${from.id} could not answer: ${need.ref}`);
       }
