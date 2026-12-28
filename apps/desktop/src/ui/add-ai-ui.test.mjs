@@ -140,9 +140,9 @@ describe('agent picker: a saved connection or tool that needs reconfiguring', ()
   it('says what to fix: a removed connection, a missing model, a signed-out tool; nothing while it works', () => {
     const run = agentTarget(node);
     expect(runProblem(run, [cli('claude'), connected])).toBeNull();
-    expect(runProblem(run, [cli('claude')], 'My Llama')).toMatch(/My Llama was removed under Add AI/);
+    expect(runProblem(run, [cli('claude')], 'My Llama')).toMatch(/My Llama was removed from AI accounts/);
     expect(runProblem({ ...run, model: 'deleted:7b' }, [connected])).toMatch(/deleted:7b is no longer on My Llama/);
-    expect(runProblem(run, [{ ...connected, subscription: false, problem: 'Add the API key under Add AI.' }])).toMatch(/Add the API key/);
+    expect(runProblem(run, [{ ...connected, subscription: false, problem: 'Add the API key in AI accounts.' }])).toMatch(/Add the API key/);
     expect(runProblem({ provider: 'codex', model: 'default', effort: null }, [cli('codex', false)])).toMatch(/Codex is not connected/);
     expect(runProblem({ provider: 'claude', model: 'default', effort: null }, [cli('claude')])).toBeNull();
     expect(runProblem({ provider: 'none' }, [])).toBeNull();

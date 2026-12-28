@@ -376,8 +376,8 @@ export function runProblem(run, statuses, savedName = '') {
   const status = (Array.isArray(statuses) ? statuses : []).find((s) => s && s.provider === run.provider);
   const name = status?.name || savedName || (isConnectionId(run.provider) ? 'This AI connection' : TOOL_NAMES[run.provider] || run.provider);
   if (isConnectionId(run.provider)) {
-    if (!status) return `${name} was removed under Add AI. Add it again, or choose another AI for this agent.`;
-    if (!status.subscription) return `${name}: ${status.problem || 'needs setting up under Add AI.'}`;
+    if (!status) return `${name} was removed from AI accounts. Add it again, or choose another AI for this agent.`;
+    if (!status.subscription) return `${name}: ${status.problem || 'needs setting up in AI accounts.'}`;
     const models = (status.models || []).map((m) => m.id);
     if (run.model && run.model !== 'auto' && models.length && !models.includes(run.model)) return `${run.model} is no longer on ${name}. Choose another model, or add it back on the server.`;
     return null;

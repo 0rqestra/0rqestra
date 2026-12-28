@@ -84,11 +84,12 @@ export function cleanError(text: string): string {
   return message.replace(/(sk|pk|key|xai|gsk|AIza)[-_A-Za-z0-9]{12,}/g, "[hidden]").replace(/\s+/g, " ").trim().slice(0, 300);
 }
 
-export function failureFor(status: number, message: string): { reason: FailureReason; message: string } {
-  if (status === 401 || status === 403) return { reason: "not_signed_in", message: `The provider refused the key (${status}). Check the key under Add AI.${message ? ` ${message}` : ""}` };
-  if (status === 429) return { reason: "usage_limit", message: message || "The provider's rate or usage limit is reached." };
+// name: the connection's name ("DeepSeek API key", "My Llama"), so the text says which AI answered.
+export function failureFor(status: number, message: string, name = "The AI service"): { reason: FailureReason; message: string } {
+  if (status === 401 || status === 403) return { reason: "not_signed_in", message: `${name} refused the key (${status}). Check the key in AI accounts.${message ? ` ${message}` : ""}` };
+  if (status === 429) return { reason: "usage_limit", message: message || `${name} reached its rate or usage limit.` };
   if (status === 404) return { reason: "provider_error", message: `Not found (404): check the base URL and the model id.${message ? ` ${message}` : ""}` };
-  return { reason: "provider_error", message: `The provider answered ${status}.${message ? ` ${message}` : ""}` };
+  return { reason: "provider_error", message: `${name} answered with an error (${status}).${message ? ` ${message}` : ""}` };
 }
 
 function networkMessage(error: unknown, baseUrl: string): string {
@@ -216,10 +217,10 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       queue.end();
       return { events: queue, stop: () => {} };
     };
-    if (!status.signedIn) return failed(status.problem ?? "This connection needs a key. Add it under Add AI.", "not_signed_in");
+    if (!status.signedIn) return failed(status.problem ?? "This connection needs a key. Add it in AI accounts.", "not_signed_in");
     if (endpoint.wire !== "chat") return failed(`${status.name} cannot use tools here, so it cannot work directly in files. Turn off Work directly, or choose another AI.`);
     const models = status.models.filter((m) => MODEL_ID.test(m.id)).map((m) => ({ id: m.id, abilities: { tools: true, vision: false, pdf: false, reasoning: m.efforts.length > 0 }, outputPrice: null }));
-    if (!models.length) return failed("This connection has no model. Choose one under Add AI.");
+    if (!models.length) return failed("This connection has no model. Choose one in AI accounts.");
     const fetchImpl = this.options.fetch ?? systemFetch;
     const anthropic = (() => { try { return new URL(endpoint.baseUrl).hostname === "api.anthropic.com"; } catch { return false; } })();
     const client = anthropic && endpoint.key
@@ -253,8 +254,8 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     const status = this.options.status();
     const endpoint = this.options.endpoint();
     const model = request.model && request.model !== "auto" && request.model !== "default" ? request.model : status.models.find((m) => m.isDefault)?.id ?? status.models[0]?.id ?? null;
-    if (!status.signedIn) return fail("not_signed_in", status.problem ?? "This connection needs a key. Add it under Add AI.");
-    if (!model || !MODEL_ID.test(model)) return fail("provider_error", "This connection has no model. Choose one under Add AI.");
+    if (!status.signedIn) return fail("not_signed_in", status.problem ?? "This connection needs a key. Add it in AI accounts.");
+    if (!model || !MODEL_ID.test(model)) return fail("provider_error", "This connection has no model. Choose one in AI accounts.");
     if ((request.attachments ?? []).some((a) => a.kind !== "text")) return fail("provider_error", `${status.name} cannot take pictures or PDFs here yet. Choose Claude Code for those.`);
     const fetchImpl = this.options.fetch ?? systemFetch;
     const path = endpoint.wire === "responses" ? "/responses" : "/chat/completions";
@@ -262,7 +263,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       const res = await fetchImpl(`${endpoint.baseUrl}${path}`, { method: "POST", headers: headers(endpoint.key), body: JSON.stringify(requestBody(endpoint.wire, model, promptFor(request))), signal: abort.signal });
       lastData = Date.now();
       if (!res.ok) {
-        const f = failureFor(res.status, cleanError(await res.text()));
+        const f = failureFor(res.status, cleanError(await res.text()), status.name);
         return fail(f.reason, f.message);
       }
       queue.push({ type: "started", model });
