@@ -55,6 +55,8 @@ export interface HostingView {
   verification: HostingVerification | null;
   failure: HostingFailure | null;
   workspaceVersion: number | null;
+  // The newest version whose checks passed (null: none is known to have).
+  verifiedVersion: number | null;
 }
 
 export interface HostingCheck { id: string; title: string; required: boolean; status: "passed" | "failed" | "waiting"; detail: string }
@@ -221,6 +223,7 @@ export class Hosting {
       verification: verificationOf(s.verification),
       failure: failureOf(s.failure),
       workspaceVersion: count(s.workspaceVersion),
+      verifiedVersion: count(s.verifiedVersion),
     };
   }
 

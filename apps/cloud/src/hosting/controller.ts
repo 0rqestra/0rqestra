@@ -78,6 +78,8 @@ export interface HostStatus {
   failure?: ProjectFailure;
   // What the checks of the latest started version found. It counts for the running version only when `attempt` is that version.
   verification?: ProjectVerification;
+  // The newest kept version whose checks passed, or null: the one that is known to have worked.
+  verifiedVersion?: number | null;
 }
 
 export interface ProjectVerification {
@@ -173,6 +175,8 @@ const CHECKS_OUTPUT = "--- checks of the started app ---";
 const checkLines = (v: Verification): string[] => (v.checks.length ? [CHECKS_OUTPUT, ...v.checks.map((c) => `${c.status} ${c.id}: ${c.detail}`)] : []);
 const isVerificationState = (s: unknown): s is VerificationState => (VERIFICATION_STATES as readonly unknown[]).includes(s);
 
+const lastVerified = (e: { versions: { version: number; verification?: VerificationState }[] }): number | null => e.versions.findLast((v) => v.verification === "passed")?.version ?? null;
+
 // A saved verification, taken back only when it looks like one.
 function savedVerification(raw: unknown): ProjectVerification | null {
   const v = raw as Partial<ProjectVerification> | null | undefined;
@@ -236,7 +240,7 @@ export class HostingController {
 
   status(project: string): HostStatus {
     const e = this.entries.get(project);
-    return { project, state: e?.state ?? "not_deployed", current: e?.current ?? null, lastError: e?.lastError == null ? null : this.redact(project, e.lastError), versions: (e?.versions ?? []).map((v) => v.version), buildLog: this.redactAll(project, e?.buildLog ?? []), build: e?.lastBuild ?? null, ...(e?.failure ? { failure: { ...e.failure, summary: this.redact(project, e.failure.summary) } } : {}), ...(e?.verification ? { verification: { ...e.verification, checks: e.verification.checks.map((c) => ({ ...c, detail: this.redact(project, c.detail) })) } } : {}), ...(e?.asleep ? { asleep: true } : {}) };
+    return { project, state: e?.state ?? "not_deployed", current: e?.current ?? null, lastError: e?.lastError == null ? null : this.redact(project, e.lastError), versions: (e?.versions ?? []).map((v) => v.version), verifiedVersion: e ? lastVerified(e) : null, buildLog: this.redactAll(project, e?.buildLog ?? []), build: e?.lastBuild ?? null, ...(e?.failure ? { failure: { ...e.failure, summary: this.redact(project, e.failure.summary) } } : {}), ...(e?.verification ? { verification: { ...e.verification, checks: e.verification.checks.map((c) => ({ ...c, detail: this.redact(project, c.detail) })) } } : {}), ...(e?.asleep ? { asleep: true } : {}) };
   }
 
   // acceptChecks: a person accepted the checks that this running version had taken away.
@@ -829,8 +833,10 @@ export class HostingController {
   private prune(e: Entry): void {
     const keep = this.o.keepVersions ?? 3;
     const newest = e.versions.slice(-keep).map((v) => v.version);
+    const verified = lastVerified(e);
     e.versions = e.versions.filter((v) => {
-      const stay = newest.includes(v.version) || v.version === e.current?.version;
+      // The newest version that passed its checks is kept too: it is the one known to work.
+      const stay = newest.includes(v.version) || v.version === e.current?.version || v.version === verified;
       if (!stay) fs.rmSync(v.dir, { recursive: true, force: true });
       return stay;
     });

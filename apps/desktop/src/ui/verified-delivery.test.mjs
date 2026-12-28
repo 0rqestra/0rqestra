@@ -115,6 +115,9 @@ describe('what the hosting row says about it', () => {
     expect(checksOf(failedChecks)).toMatchObject({ version: 2, running: false, rows: [{ id: 'app-home', status: 'passed', detail: '' }, { id: 'join-by-code', status: 'failed', detail: 'the answer was 409' }, { id: 'play-in-sync', status: 'failed' }] });
     expect(checksOf(running({ verification: { attempt: 1, state: 'passed', checks: [check('a', 'passed', 'seen')] } }))).toMatchObject({ running: true, rows: [{ detail: '' }] });
     expect(checksOf(running())).toBeNull();
+    const view = running({ version: 3, verifiedVersion: 1, verification: { attempt: 3, at: 5, state: 'waiting', revision: 12, checks: [check('a', 'waiting')] } });
+    expect(checksOf(view)).toMatchObject({ version: 3, revision: 12, lastVerified: 1 });
+    expect(checksOf({ ...view, verifiedVersion: 3 })).toMatchObject({ lastVerified: null });
   });
 
   it('offers a person to accept the checks that the running version took away, and only for that version', () => {

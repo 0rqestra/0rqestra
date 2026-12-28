@@ -200,6 +200,17 @@ describe("the Hosting Controller", () => {
       expect(seen).toEqual([[], ["join", "home"], ["home", "join"], ["home"]]);
     });
 
+    it("keeps the last version that passed, however many unverified ones came after it, and says which it is", async () => {
+      let next = own("passed");
+      const c = make({ keepVersions: 1, check: () => Promise.resolve(next) });
+      await c.deploy("padel", src(), nodePlan);
+      next = { state: "waiting", checks: [] };
+      await c.deploy("padel", src(), nodePlan);
+      const s = await c.deploy("padel", src(), nodePlan);
+      expect(s).toMatchObject({ versions: [1, 3], current: { version: 3 }, verifiedVersion: 1 });
+      expect(fs.existsSync(path.join(tmp, "hosting", "padel", "v1"))).toBe(true);
+    });
+
     it("keeps the version that passed when the next one fails its checks, and says what failed", async () => {
       let next = own("passed");
       const c = make({ check: () => Promise.resolve(next) });

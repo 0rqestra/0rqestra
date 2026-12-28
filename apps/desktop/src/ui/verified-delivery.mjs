@@ -103,7 +103,8 @@ export function repairStalled(messages) {
 export function checksOf(view) {
   const v = view?.verification;
   if (!v?.checks?.length) return null;
-  return { version: v.attempt, running: v.attempt === view.version, rows: v.checks.map((c) => ({ id: c.id, title: c.title, required: c.required !== false, status: c.status, detail: c.status === 'passed' ? '' : c.detail })) };
+  const known = view.verifiedVersion ?? null;
+  return { version: v.attempt, running: v.attempt === view.version, revision: v.revision ?? null, lastVerified: known === v.attempt ? null : known, rows: v.checks.map((c) => ({ id: c.id, title: c.title, required: c.required !== false, status: c.status, detail: c.status === 'passed' ? '' : c.detail })) };
 }
 
 // The running version has fewer required checks than the one before it: only a person can accept that.

@@ -249,7 +249,7 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
       <button type="button" className="preview-select" disabled={working || !controls.deploy} title="Starts the app again from its current files, with the checks as they are now" onClick={acceptRemoved}>Accept and deploy</button>
     </div>}
     {panel === 'checks' && checks && <ul className="hosting-checks" aria-label="Checks">
-      <li className="hosting-note">{checks.running ? `Checks of the running version (${checks.version})` : `Checks of version ${checks.version}, which is not the one running`}</li>
+      <li className="hosting-note">{checks.running ? `Checks of the running version (${checks.version})` : `Checks of version ${checks.version}, which is not the one running`}{checks.revision ? `, built from change ${checks.revision} of the files` : ''}.{checks.lastVerified ? ` Last version that passed: ${checks.lastVerified}.` : ''}</li>
       {checks.rows.map((c) => <li key={c.id} className={`hosting-check hosting-check-${c.status}`}><span aria-label={c.status}>{CHECK_MARK[c.status]}</span> {c.title}{c.required ? '' : ' (optional)'}{c.detail && <small>{c.detail}</small>}</li>)}
     </ul>}
     {where === 'remote' && panel === 'share' && controls.share && <div className="hosting-share">

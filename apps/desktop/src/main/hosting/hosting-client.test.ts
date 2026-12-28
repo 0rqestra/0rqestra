@@ -60,7 +60,7 @@ describe("hosted projects in the window", () => {
     const v = await setup({
       hosting_status: [{ owner_id: ME, status: { state: "exploding", version: "2", versions: [1, "x", 3], lastError: "e".repeat(1000), log: ["a\u001b[31mred\u0000", "x".repeat(900)] }, url: "http://insecure.test/" }],
     }).hosting.view("padel");
-    expect(v).toMatchObject({ state: "not_deployed", version: null, versions: [1, 3], url: null });
+    expect(v).toMatchObject({ state: "not_deployed", version: null, versions: [1, 3], url: null, verifiedVersion: null });
     expect(v.lastError!.length).toBe(300);
     expect(v.log.map((l) => l.length)).toEqual([8, 400]);
     // eslint-disable-next-line no-control-regex
