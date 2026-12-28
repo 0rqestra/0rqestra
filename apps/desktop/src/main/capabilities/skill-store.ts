@@ -2,6 +2,7 @@ import { relativeParts, resolveForRead } from "../access/paths";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { readStored } from "../stored-json";
 
 // Skills on this computer: imported copies in 0rqestra's app data, and which agent has which skill.
 // A skill is a SKILL.md (instructions with a short name and description) and, from a folder, the
@@ -75,12 +76,13 @@ export class SkillStore {
   constructor(private readonly dir: string, private readonly now: () => number = Date.now) {}
 
   private get skillsDir(): string { return path.join(this.dir, "skills"); }
+  // To show or use: the fallback when the file cannot be read right now.
   private readJson<T>(file: string, fallback: T): T {
-    try {
-      return JSON.parse(fs.readFileSync(path.join(this.dir, file), "utf8")) as T;
-    } catch {
-      return fallback;
-    }
+    try { return this.readToChange(file, fallback); } catch { return fallback; }
+  }
+  // Before a change: throws when the file cannot be read right now, so it is never written over.
+  private readToChange<T>(file: string, fallback: T): T {
+    return (readStored(path.join(this.dir, file)) ?? fallback) as T;
   }
   private writeJson(file: string, value: unknown): void {
     fs.mkdirSync(this.dir, { recursive: true });
@@ -90,8 +92,12 @@ export class SkillStore {
     fs.renameSync(tmp, target);
   }
 
+  private records(all: SkillRecord[]): SkillRecord[] {
+    return all.filter((s) => SKILL_ID.test(s.id));
+  }
+
   list(): SkillRecord[] {
-    return this.readJson<SkillRecord[]>("skills.json", []).filter((s) => SKILL_ID.test(s.id));
+    return this.records(this.readJson<SkillRecord[]>("skills.json", []));
   }
 
   get(id: string): { record: SkillRecord; instructions: string } | null {
@@ -222,7 +228,7 @@ export class SkillStore {
   install(selectionId: unknown): SkillRecord {
     const s = typeof selectionId === "string" ? this.staged.get(selectionId) : undefined;
     if (!s) throw new Error("Choose the skill again.");
-    const all = this.list();
+    const all = this.records(this.readToChange<SkillRecord[]>("skills.json", []));
     const existing = all.find((r) => r.name.toLowerCase() === s.name.toLowerCase());
     let id = existing?.id ?? skillIdFor(s.name);
     if (!existing) for (let n = 2; all.some((r) => r.id === id); n += 1) id = `${skillIdFor(s.name).slice(0, 44)}-${n}`;
@@ -247,8 +253,8 @@ export class SkillStore {
 
   // ---- Assignments, per agent --------------------------------------------------------------
 
-  private assignments(): AssignmentFile {
-    const a = this.readJson<AssignmentFile>("assignments.json", { agents: {} });
+  private assignments(change = false): AssignmentFile {
+    const a = change ? this.readToChange<AssignmentFile>("assignments.json", { agents: {} }) : this.readJson<AssignmentFile>("assignments.json", { agents: {} });
     return a && typeof a.agents === "object" ? a : { agents: {} };
   }
 
@@ -272,7 +278,7 @@ export class SkillStore {
   setEnabled(agentKey: unknown, skillId: unknown, on: boolean): string[] {
     if (typeof agentKey !== "string" || !AGENT_KEY.test(agentKey)) throw new Error("Unknown agent.");
     if (typeof skillId !== "string" || !SKILL_ID.test(skillId)) throw new Error("Unknown skill.");
-    const a = this.assignments();
+    const a = this.assignments(true);
     const current = a.agents[agentKey];
     if (!current || !current.skills.includes(skillId)) throw new Error("That skill is not on this agent.");
     const off = new Set(current.off ?? []);
@@ -286,7 +292,7 @@ export class SkillStore {
   assign(agentKey: unknown, skillId: unknown, agentName: unknown): string[] {
     if (typeof agentKey !== "string" || !AGENT_KEY.test(agentKey)) throw new Error("Unknown agent.");
     if (typeof skillId !== "string" || !this.list().some((s) => s.id === skillId)) throw new Error("Unknown skill.");
-    const a = this.assignments();
+    const a = this.assignments(true);
     const current = a.agents[agentKey] ?? { name: "", skills: [] };
     a.agents[agentKey] = { name: typeof agentName === "string" ? agentName.slice(0, 48) : current.name, skills: [...new Set([...current.skills, skillId])], off: (current.off ?? []).filter((x) => x !== skillId) };
     this.writeJson("assignments.json", a);
@@ -296,7 +302,7 @@ export class SkillStore {
   // Removes a skill from one agent only; other agents and the skill itself stay.
   unassign(agentKey: unknown, skillId: unknown): string[] {
     if (typeof agentKey !== "string" || !AGENT_KEY.test(agentKey)) throw new Error("Unknown agent.");
-    const a = this.assignments();
+    const a = this.assignments(true);
     const current = a.agents[agentKey];
     if (current) {
       a.agents[agentKey] = { ...current, skills: current.skills.filter((s) => s !== skillId), off: (current.off ?? []).filter((s) => s !== skillId) };
@@ -309,7 +315,7 @@ export class SkillStore {
   // independent afterwards.
   copyAssignments(fromKey: string, toKey: string, toName: string): string[] {
     if (!AGENT_KEY.test(fromKey) || !AGENT_KEY.test(toKey)) throw new Error("Unknown agent.");
-    const a = this.assignments();
+    const a = this.assignments(true);
     const skills = [...this.installedOn(fromKey), ...this.disabledOn(fromKey)];
     if (skills.length) {
       a.agents[toKey] = { name: String(toName).slice(0, 48), skills: [...new Set([...(a.agents[toKey]?.skills ?? []), ...skills])], off: this.disabledOn(fromKey) };
