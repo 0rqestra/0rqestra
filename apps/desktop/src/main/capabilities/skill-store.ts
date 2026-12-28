@@ -73,9 +73,27 @@ export class SkillStore {
   private staged = new Map<string, Staged>();
   private loaded = new Map<string, { stamp: string; instructions: string }>();
 
-  constructor(private readonly dir: string, private readonly now: () => number = Date.now) {}
+  constructor(private readonly dir: string, private readonly now: () => number = Date.now) {
+    this.finishInstalls();
+  }
 
   private get skillsDir(): string { return path.join(this.dir, "skills"); }
+
+  // The app stopped in the middle of an import (install below): a skill whose new copy is not in place gets its
+  // earlier one back, and what is left over is removed.
+  private finishInstalls(): void {
+    let names: string[];
+    try { names = fs.readdirSync(this.skillsDir); } catch { return; }
+    for (const name of names) {
+      const [id, , kind] = name.split(".");
+      if (!id || !SKILL_ID.test(id) || (kind !== "old" && kind !== "tmp")) continue;
+      const left = path.join(this.skillsDir, name), target = path.join(this.skillsDir, id);
+      try {
+        if (kind === "old" && !fs.existsSync(target)) fs.renameSync(left, target);
+        else fs.rmSync(left, { recursive: true, force: true });
+      } catch { /* tried again at the next start */ }
+    }
+  }
   // To show or use: the fallback when the file cannot be read right now.
   private readJson<T>(file: string, fallback: T): T {
     try { return this.readToChange(file, fallback); } catch { return fallback; }
@@ -233,20 +251,33 @@ export class SkillStore {
     let id = existing?.id ?? skillIdFor(s.name);
     if (!existing) for (let n = 2; all.some((r) => r.id === id); n += 1) id = `${skillIdFor(s.name).slice(0, 44)}-${n}`;
     const target = path.join(this.skillsDir, id);
-    const tmp = `${target}.${crypto.randomUUID()}.tmp`;
-    for (const f of s.files) {
-      const out = path.join(tmp, ...f.rel.split("/"));
-      fs.mkdirSync(path.dirname(out), { recursive: true });
-      fs.writeFileSync(out, f.data);
-    }
-    fs.rmSync(target, { recursive: true, force: true });
-    fs.renameSync(tmp, target);
     const hash = crypto.createHash("sha256");
     for (const file of s.files) hash.update(file.rel).update("\0").update(file.data).update("\0");
     this.loaded.delete(id);
     const record: SkillRecord = { id, name: s.name, description: s.description, source: s.source,
       files: s.files.length, importedAt: new Date(this.now()).toISOString(), version: hash.digest("hex") };
-    this.writeJson("skills.json", [...all.filter((r) => r.id !== id), record]);
+    // The earlier copy is moved aside and removed last, so a failure or a stop at any point leaves one whole copy.
+    const step = `${target}.${crypto.randomUUID()}`, tmp = `${step}.tmp`, old = `${step}.old`;
+    let had = false, placed = false;
+    try {
+      for (const f of s.files) {
+        const out = path.join(tmp, ...f.rel.split("/"));
+        fs.mkdirSync(path.dirname(out), { recursive: true });
+        fs.writeFileSync(out, f.data);
+      }
+      if (fs.existsSync(target)) { fs.renameSync(target, old); had = true; }
+      fs.renameSync(tmp, target);
+      placed = true;
+      this.writeJson("skills.json", [...all.filter((r) => r.id !== id), record]);
+    } catch (error) {
+      try {
+        if (placed) fs.renameSync(target, tmp);
+        if (had) fs.renameSync(old, target);
+        fs.rmSync(tmp, { recursive: true, force: true });
+      } catch { /* finishInstalls at the next start */ }
+      throw error;
+    }
+    try { fs.rmSync(old, { recursive: true, force: true }); } catch { /* finishInstalls at the next start */ }
     this.staged.delete(selectionId as string);
     return record;
   }
