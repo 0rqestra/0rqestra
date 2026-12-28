@@ -395,6 +395,21 @@ function createMainWindow(): void {
       });
       return response === 0;
     },
+    askWhenHung: async (signal, closing) => {
+      const { response } = await dialog.showMessageBox(window, {
+        type: "warning",
+        message: "Orqestra's window is not responding",
+        detail: closing
+          ? "It cannot close while it is busy. You can wait, or close it now: your projects and chats are kept as they were last saved."
+          : "It may be busy with something large. You can wait, or reload the window: your projects and chats are kept as they were last saved, and work that was going stops.",
+        buttons: ["Wait", closing ? "Close window" : "Reload window"],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+        signal,
+      });
+      return response === 1;
+    },
     quit: () => app.quit(),
     quitting: () => quitting,
   });
