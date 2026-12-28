@@ -334,6 +334,13 @@ main:has(.page:target) .chat-view{display:none}
   .chat-view.with-tree .conductor-figure{width:180px}
   .chat-view.with-tree .welcome h1{font-size:30px}
 }
+/* index.html has the panel and with-tree from the start, so the chat is where it stays from the first paint and does not
+   jump aside when start.mjs draws the tree. Without scripts nothing draws it: the empty panel goes, and the chat has the
+   whole width. */
+@media (scripting:none){
+  .tree-panel{display:none}
+  .chat-view.with-tree .chat-col{flex:1;border-right:0}
+}
 .tree-panel .pt-box{cursor:default}
 .project-tree{--pt-violet:#7c5cff;--pt-gold:#c9952f;--pt-card:light-dark(#ffffff,#252527);--pt-line:light-dark(#e7e7ea,#323236);--pt-rail:light-dark(#dedde6,#3a3842);--pt-ic:light-dark(#f6f6f8,#2f2f33);--pt-shadow:0 1px 2px rgba(0,0,0,.05),0 4px 14px rgba(20,10,60,.05);
   position:relative;flex:1;min-height:420px;overflow:hidden;background:radial-gradient(ellipse at 50% 8%,light-dark(#f7f5ff,#221f2b) 0,light-dark(#fcfcfd,#1d1d1f) 60%);user-select:none;cursor:grab;touch-action:none}
