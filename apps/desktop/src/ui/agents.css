@@ -1,8 +1,9 @@
 /* The Agents page (AgentsPage.jsx): saved agents, in the app's dark-green and light-green palette. */
 .agents-page{display:flex;flex-direction:column;gap:18px}
-.agents-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap}
-.agents-heading h1{font-size:28px;font-weight:500;letter-spacing:-1.1px;margin:8px 0 6px;color:var(--shell-text)}
-.agents-heading p{margin:0;font-size:12px;line-height:1.6;color:var(--shell-muted);max-width:560px}
+/* The heading row is Friends' and AI accounts' (connections.css: accounts-heading), so the title and Back do not move
+   between the pages; the intro sits under it, outside the row, so Back stays centred on the title as there. */
+.accounts-heading.agents-heading{margin:0;flex-wrap:wrap}
+.agents-intro{margin:0;font-size:12px;line-height:1.6;color:var(--shell-muted);max-width:560px}
 .agents-heading-actions{display:flex;gap:8px;align-items:center}
 .button.agents-new{background:var(--orq-accent);color:var(--orq-on-accent);border-color:var(--orq-accent)}
 .agents-new:hover{filter:brightness(1.08)}
@@ -80,7 +81,6 @@
   .agents-page:not(.has-editor) .agents-detail{display:none}
   .agents-back{display:inline-flex}
   .agents-editor{padding:14px}
-  .agents-heading h1{font-size:23px}
 }
 /* The Agents item in the sidebar, and saved agents in the tree's agent editor. */
 .nav-count{margin-left:auto;font-size:10.5px;padding:1px 7px;border-radius:99px;background:var(--orq-accent-soft);color:var(--orq-accent-soft-text)}
