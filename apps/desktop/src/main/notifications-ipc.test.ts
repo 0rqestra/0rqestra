@@ -18,7 +18,8 @@ vi.mock("electron", () => ({
     once(event: string, handler: () => void) { this.events.set(event, handler); }
   },
 }));
-import { registerNotificationIpc } from "./notifications-ipc";
+import { readFileSync } from "node:fs";
+import { noticeText, registerNotificationIpc } from "./notifications-ipc";
 
 afterEach(() => { fs.rmSync(fake.directory, { recursive: true, force: true }); fake.handlers.clear(); fake.notices.length = 0; });
 function setup() {
@@ -42,6 +43,26 @@ describe("notisernas Electron-koppling", () => {
     expect(fake.notices[0]!.show).toHaveBeenCalledOnce();
     fake.notices[0]!.events.get("click")!();
     expect(window.restore).toHaveBeenCalledOnce(); expect(window.show).toHaveBeenCalledOnce(); expect(window.focus).toHaveBeenCalledOnce();
+  });
+  it("säger vad som är klart eller väntar, aldrig vad som skrevs", () => {
+    const { service } = setup();
+    service.teamEvent({ type: "run-finished", status: "done", summary: "Privat sammanfattning" } as never);
+    service.teamEvent({ type: "question", fresh: true, question: { text: "Privat fråga" } } as never);
+    service.notice("permission");
+    expect(fake.notices.map((n) => (n.options as { body: string }).body)).toEqual([
+      "The team is done. Open Orqestra to see what it made.",
+      "The team has a question for you. Open Orqestra to answer it.",
+      "An agent is asking for your permission. Open Orqestra to answer it.",
+    ]);
+    expect(noticeText("team-failed", "Orqestra Dev")).toBe("The team could not finish. Open Orqestra Dev to see why.");
+    expect(noticeText("reply", "Orqestra")).toBe("Your reply is ready. Open Orqestra to read it.");
+  });
+  it("kopplas till varje teamkörning och till agenternas frågor om lov, i appen och på webben", () => {
+    const main = readFileSync(path.join(__dirname, "main.ts"), "utf8");
+    const web = readFileSync(path.join(__dirname, "../../../web/src/web-main.ts"), "utf8");
+    expect(main).toMatch(/void teams\.onRunEvent\(info, event\);\n[^\n]*\n {2}replyNotifications\.teamEvent\(event\);/);
+    expect(main).toMatch(/replyNotifications\.notice\("permission"\);\n {4}const r = await dialog\.showMessageBox/);
+    expect(web).toMatch(/void teams\.onRunEvent\(info, event\);\n[^\n]*\n {2}replyNotifications\.teamEvent\(event\);/);
   });
   it("visar ingen notis om appfönstret har fokus", () => {
     const { service, window } = setup(); window.isFocused = () => true; window.isMinimized = () => false;
