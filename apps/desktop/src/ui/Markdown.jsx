@@ -96,7 +96,8 @@ function CodeBlock({ lang, text, closed }) {
   };
   return <div className="md-code">
     <div className="md-code-head"><span>{lang || 'code'}</span>{closed !== false && <button type="button" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>}</div>
-    <pre><code><Code text={text} lang={lang}/></code></pre>
+    {/* Focusable, so that a line wider than the chat can be scrolled with the arrow keys (it scrolls sideways). */}
+    <pre tabIndex={0}><code><Code text={text} lang={lang}/></code></pre>
   </div>;
 }
 

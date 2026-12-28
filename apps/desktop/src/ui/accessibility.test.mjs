@@ -47,11 +47,24 @@ describe('accessibility', () => {
     expect(read('look.css')).toMatch(/\.chat-scroll:focus-visible\{outline:2px solid [^;]+;outline-offset:-2px\}/);
   });
 
-  it('keeps the name of who answered at full strength while the buttons beside it rest faded (WCAG 1.4.3)', () => {
+  it('keeps the name of who answered and the words "Open in" at full strength while the icons beside them rest faded (WCAG 1.4.3, 1.4.11)', () => {
     const css = read('look.css');
     expect(css).toContain('.chat-panel .messages .message-live>.message-actions{margin-top:5px;gap:4px}');
-    expect(css).toContain('.chat-panel .messages .message-live>.message-actions>:not(.message-who){opacity:.68}');
+    const faded = Number(/\.message-live>\.message-actions>:not\(\.message-who\):not\(\.open-as\)\{opacity:([\d.]+)\}/.exec(css)?.[1]);
     expect(css).not.toMatch(/\.message-live>\.message-actions\{[^}]*opacity/);
+    // The faded icons still reach 3:1 against the page in both themes (an icon is not text: 3:1 is the bar).
+    const [light, dark] = token(css, 'shell-muted');
+    const [lightPage, darkPage] = token(css, 'shell-bg');
+    expect(contrast(blend(light, lightPage, faded), lightPage)).toBeGreaterThanOrEqual(3);
+    expect(contrast(blend(dark, darkPage, faded), darkPage)).toBeGreaterThanOrEqual(3);
+    // "Open in" is text: it is not faded, and the muted colour reads at 4.5:1.
+    expect(contrast(light, lightPage)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(dark, darkPage)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('lets the keyboard scroll a code block that is wider than the chat, with a ring while it has focus', () => {
+    expect(read('Markdown.jsx')).toContain('<pre tabIndex={0}>');
+    expect(read('livechat.css')).toContain('.md-code pre:focus-visible{outline:2px solid var(--shell-accent-text);outline-offset:-2px}');
   });
 });
 
@@ -59,6 +72,8 @@ describe('accessibility', () => {
 const channel = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
 const luminance = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => channel(parseInt(hex.slice(i, i + 2), 16))); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+// A colour drawn at an opacity over another, as the screen shows it.
+const blend = (fg, bg, alpha) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(fg.slice(i, i + 2), 16) * alpha + parseInt(bg.slice(i, i + 2), 16) * (1 - alpha)).toString(16).padStart(2, '0')).join('');
 // A colour variable's [light, dark] from shell.css.
 const token = (css, name) => css.match(new RegExp(`--${name}:light-dark\\((#[0-9a-f]{6}),(#[0-9a-f]{6})\\)`)).slice(1);
 // The dark theme's surfaces as the web app draws them (look.css, orqestra.se's colours): the page and a dialog.
