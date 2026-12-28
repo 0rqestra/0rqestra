@@ -45,7 +45,7 @@ import {AgentPanel} from './AgentPanel.jsx';
 import {MemoryDialog} from './Memory.jsx';
 import {restOfPlan,runFiles} from './calm-run.mjs';
 import {START_IDEAS,isNewUser} from './onboarding.mjs';
-import {addChats,chatList,chatTitle,ensureGeneral,GENERAL_ID,isGeneral,needsProject,promoteChat,windowTitle,openChatName,removeChat,switchChat,renameChat,withAutoChatName,CHAT_WINDOW,earlierStart,firstShownMessage,messagesEnter,enqueue,withoutQueued,queueStep,restoredText,restoreNote,queueKey,QUEUE_MAX,rewritable,chatWork,stopLabel,rewriteFrom,nameAfterRewrite} from './chats.mjs';
+import {addChats,chatList,chatTitle,ensureGeneral,GENERAL_ID,isGeneral,needsProject,promoteChat,windowTitle,openChatName,removeChat,switchChat,renameChat,withAutoChatName,withActivity,byActivity,CHAT_WINDOW,earlierStart,firstShownMessage,messagesEnter,enqueue,withoutQueued,queueStep,restoredText,restoreNote,queueKey,QUEUE_MAX,rewritable,chatWork,stopLabel,rewriteFrom,nameAfterRewrite} from './chats.mjs';
 import {chatToMarkdown,downloadText,exportFileName,exportMessages,parseImport,toAppChats} from './chat-io.mjs';
 import {AttachMenu,PendingAttachments,SentAttachments,attachFiles,handlePaste,MAX_ATTACHMENTS} from './Attachments.jsx';
 import {VoiceInput} from './VoiceInput.jsx';
@@ -806,7 +806,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
     window.__orqestraPrepareUpdate=()=>prepareForUpdate({projects:storedProjects,runs:projects.flatMap(p=>p.messages.filter(m=>m.kind==='team'&&m.run).map(m=>({projectId:p.id,status:m.run.status}))),storage:localStorage});
     return ()=>{delete window.__orqestraPrepareUpdate;};
   });
-  function patchProject(patch) {setProjects(ps=>ps.map(p=>p.id===project.id?withAutoChatName({...p,...patch}):p));}
+  function patchProject(patch) {setProjects(ps=>ps.map(p=>p.id===project.id?withAutoChatName(withActivity(p,{...p,...patch})):p));}
   function updateGraph(next,remember=true) {if(runningTeam){setToast('Stop the team run before editing this tree.');return;}if(remember)setHistory(h=>[...h.slice(-29),clone(graph)]);patchProject({graph:next});}
   // The sidebar's project menu. Removing or unlinking only drops the app's entry and links; the
   // folder, its Git working tree and the GitHub repository stay (see ProjectMenu.jsx).
@@ -1309,7 +1309,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   // The sidebar, like Codex: Pinned, Projects and Recent, a search over all of them, and a pin on every row.
   const pinnedIds=new Set(generalProject?.pinnedChats||[]);
   const localProjects=projects.filter(p=>!isGeneral(p));
-  const pinnedProjects=localProjects.filter(p=>p.pinned);const otherProjects=localProjects.filter(p=>!p.pinned&&!p.standaloneChat);const recentProjects=localProjects.filter(p=>!p.pinned&&p.standaloneChat).reverse();
+  const pinnedProjects=localProjects.filter(p=>p.pinned);const otherProjects=localProjects.filter(p=>!p.pinned&&!p.standaloneChat);const recentProjects=byActivity(localProjects.filter(p=>!p.pinned&&p.standaloneChat));
   const shownChats=generalChats;
   const pinnedChats=shownChats.filter(c=>pinnedIds.has(c.id));const otherChats=shownChats.filter(c=>!pinnedIds.has(c.id));
   function togglePinChat(chatId){setProjects(ps=>ps.map(p=>{if(p.id!==GENERAL_ID)return p;const list=p.pinnedChats||[];return {...p,pinnedChats:list.includes(chatId)?list.filter(x=>x!==chatId):[chatId,...list].slice(0,30)};}));}
