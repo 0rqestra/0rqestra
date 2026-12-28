@@ -12,16 +12,18 @@ import { NEW_STATE, PLATFORMS, PROJECT_TYPES, REPO_ONLY_STEPS, STEPS, canGoNext,
 const errorText = (e) => String(e?.message || e || 'That did not work.').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
 // A group of cards to choose one from: arrow keys move the choice, unavailable cards stay visible with the reason.
+// A card that is not available says why; its fix (Sign in, Install GitHub CLI) shows once, under the cards. Two cards
+// waiting for the same thing had the same buttons twice, squeezed under each card ("Check again" on two lines).
 function Cards({ label, choices, value, onChange, Icon, renderExtra }) {
-  return <div className="project-kind project-kind-workspace wizard-cards" role="radiogroup" aria-label={label} onKeyDown={(e) => { const next = moveChoice(choices, value, e.key); if (next !== value) { e.preventDefault(); onChange(next); setTimeout(() => e.currentTarget.querySelector(`[data-choice="${next}"]`)?.focus(), 0); } }}>
+  const fixes = [...new Map(choices.filter((c) => !c.available).map((c) => [c.reason, c])).values()].map((c) => [c.reason, renderExtra?.(c)]).filter(([, fix]) => fix);
+  return <><div className="project-kind project-kind-workspace wizard-cards" role="radiogroup" aria-label={label} onKeyDown={(e) => { const next = moveChoice(choices, value, e.key); if (next !== value) { e.preventDefault(); onChange(next); setTimeout(() => e.currentTarget.querySelector(`[data-choice="${next}"]`)?.focus(), 0); } }}>
     {choices.map((c) => <div key={c.id} className="wizard-card-wrap">
       <button type="button" role="radio" data-choice={c.id} aria-checked={value === c.id} aria-disabled={!c.available} tabIndex={value === c.id || (!value && c.available && c === choices.find((x) => x.available)) ? 0 : -1} className={`${value === c.id ? 'is-on' : ''} ${c.available ? '' : 'is-off'}`} onClick={() => c.available && onChange(c.id)}>
         <strong><Icon name={c.icon} size={15}/>{c.label}</strong>
         <small>{c.available ? c.detail : c.reason}</small>
       </button>
-      {renderExtra?.(c)}
     </div>)}
-  </div>;
+  </div>{fixes.map(([reason, fix]) => <React.Fragment key={reason}>{fix}</React.Fragment>)}</>;
 }
 
 function useGithub(enabled) {
