@@ -1016,3 +1016,8 @@ ul.reply-facts-plain{gap:4px}
 .message-user>.message-actions:has(.message-versions){opacity:1}
 .message-user>.message-actions>.message-versions{order:9;margin:0 0 0 2px}
 .message-user:not(:hover):not(:focus-within)>.message-actions>:not(.message-versions){opacity:0}
+/* "Try again with…" beside Retry (LiveChat.jsx: RetryWith): a narrow arrow joined to Retry, and the picker's menu, opening
+   upward from the answer and lined up with its left edge so it stays in the chat. */
+.retry-with{position:relative;display:inline-flex}
+.message-actions .retry-with>.action-button.retry-with-button{width:18px;margin-left:-4px}
+.picker-menu.retry-menu{left:0;right:auto;width:240px}

@@ -279,7 +279,7 @@ function QuotaCard({ notice, Icon, onRetry, onUsage, busy }) {
   </section>;
 }
 
-export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy, renderPlan, renderPlanRequest, onRetry, onShare, onContinueTeam, projectId, notify, versions = null, who: whoGiven = 'Manager' }) {
+export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy, renderPlan, renderPlanRequest, onRetry, retryWith = null, onShare, onContinueTeam, projectId, notify, versions = null, who: whoGiven = 'Manager' }) {
   // Parsed once per version of the message (reply-view.mjs): drawing the chat again for a new word of another reply
   // does not read this one again.
   const { direct, label, usage, remembered, quota, body, question, questions, plan, brief, segments, facts, hasFacts } = replyView(m);
@@ -325,7 +325,7 @@ export function AssistantMessage({ m, Icon, onAccounts, onUsage, onAnswer, busy,
       {m.status === 'done' && m.cutOff && <div className="reply-cutoff" role="status"><Icon name="info" size={14}/><span>{CUT_OFF.text}</span>{onRetry && !m.answered && <button type="button" className="button" disabled={busy} onClick={() => onAnswer(m.id, CUT_OFF.ask, { kind: 'continue', label: 'Continue' })}>Continue</button>}</div>}
       {remembered.facts.length > 0 && <div className="memory-saved" title={remembered.facts.join('\n')}><Icon name="spark" size={13}/> Remembered</div>}
       {direct && m.status === 'done' && onContinueTeam && <button type="button" className="continue-team" onClick={onContinueTeam} title="The team writes the result from the files in the project folder, and every connected AI reviews it until all approve">Continue with the team</button>}
-      {m.status !== 'streaming' && <MessageActions text={body} usage={[who, label, usage].filter(Boolean).join(' · ')} label={facts?.label ? <WhoLabel label={facts.label}/> : (m.providerName || '')} onRetry={quota ? null : onRetry} onShare={onShare} versions={versions} Icon={Icon} notify={notify} document={projectId && m.status === 'done' && looksLikeDocument(body) ? { projectId, text: body } : null} details={hasFacts ? { open: showRoute, toggle: () => setShowRoute((v) => !v) } : null} />}
+      {m.status !== 'streaming' && <MessageActions text={body} usage={[who, label, usage].filter(Boolean).join(' · ')} label={facts?.label ? <WhoLabel label={facts.label}/> : (m.providerName || '')} onRetry={quota ? null : onRetry} retryWith={quota ? null : retryWith} onShare={onShare} versions={versions} Icon={Icon} notify={notify} document={projectId && m.status === 'done' && looksLikeDocument(body) ? { projectId, text: body } : null} details={hasFacts ? { open: showRoute, toggle: () => setShowRoute((v) => !v) } : null} />}
       {showRoute && hasFacts && <ReplyDetails facts={facts} />}
     </div>
     </MarkdownImages.Provider>
@@ -389,8 +389,43 @@ export function MessageRewrite({ text, onSend, onCancel }) {
   </div>;
 }
 
+// "Try again with…" beside Retry, as in Claude: the same question to another AI (live-chat.mjs: retryChoices). That AI
+// answers this time only, "Who answers" stays as it was, and the new answer is kept beside the old one (‹ 1/2 ›), so
+// the two can be compared. Arrow keys move through the rows; Escape closes the menu and gives focus back to its button.
+function RetryWith({ choices, onPick, Icon }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef(null);
+  const menu = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    menu.current?.querySelector('button')?.focus();
+    const away = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
+    const key = (e) => { if (e.key === 'Escape') { setOpen(false); box.current?.querySelector('.retry-with-button')?.focus(); } };
+    window.addEventListener('mousedown', away);
+    window.addEventListener('keydown', key);
+    return () => { window.removeEventListener('mousedown', away); window.removeEventListener('keydown', key); };
+  }, [open]);
+  const arrows = (e) => {
+    const row = nextMenuRow([...(menu.current?.querySelectorAll('button') || [])], document.activeElement, e.key);
+    if (row) { e.preventDefault(); row.focus(); }
+  };
+  return <span className="retry-with" ref={box}>
+    <button type="button" className="action-button retry-with-button" title="Try again with another AI" aria-label="Try again with another AI" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}><Icon name="chevron" size={12} style={{ transform: 'rotate(90deg)' }} /></button>
+    {open && <div className="picker-menu retry-menu" role="menu" aria-label="Try again with" ref={menu} onKeyDown={arrows}>
+      <div className="picker-heading" role="presentation">Try again with</div>
+      {choices.map((c) => {
+        const logo = vendorOf(c.logoModel, c.logoProvider);
+        return <button key={c.key} type="button" role="menuitem" onClick={() => { setOpen(false); onPick(c.target); }}>
+          {logo ? <AILogo id={logo} size={16} className="picker-logo" /> : <span className="picker-logo-blank" />}
+          <span className="picker-text"><strong>{c.name}</strong></span>
+        </button>;
+      })}
+    </div>}
+  </span>;
+}
+
 // versions: { at, count, onShow(to), disabled } for a turn that Retry or Edit gave more than one version (chat-versions.mjs).
-export function MessageActions({ text, usage, label, onRetry, Icon, onEdit, editTitle = 'Edit: put this message back in the box', onShare, document: doc = null, notify, details = null, versions = null }) {
+export function MessageActions({ text, usage, label, onRetry, retryWith = null, Icon, onEdit, editTitle = 'Edit: put this message back in the box', onShare, document: doc = null, notify, details = null, versions = null }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
     const done = () => { setCopied(true); setTimeout(() => setCopied(false), 1500); };
@@ -405,6 +440,7 @@ export function MessageActions({ text, usage, label, onRetry, Icon, onEdit, edit
     {text && <button type="button" className="action-button" title={copied ? 'Copied' : 'Copy'} aria-label={copied ? 'Copied' : 'Copy'} onClick={copy}><Icon name={copied ? 'check' : 'copy'} size={15} /></button>}
     {onEdit && <button type="button" className="action-button" title={editTitle} aria-label="Edit" onClick={onEdit}><Icon name="edit" size={15} /></button>}
     {onRetry && <button type="button" className="action-button" title="Retry: ask again for a new answer" aria-label="Retry" onClick={onRetry}><Icon name="retry" size={15} /></button>}
+    {onRetry && retryWith?.choices?.length > 1 && <RetryWith choices={retryWith.choices} onPick={retryWith.onPick} Icon={Icon} />}
     {onShare && <button type="button" className="action-button" title="Share with the team: post this answer in the team chat as a Manager summary" aria-label="Share with team" onClick={onShare}><Icon name="link" size={15} /></button>}
     {doc && <OpenAs source={doc} notify={notify} compact />}
     {label && (details
