@@ -53,10 +53,25 @@ export class LiveOutbox {
     fs.renameSync(tmp, this.o.stateFile);
   }
 
+  // Whether a file the scan did not return may still be there: it, or a folder above it, cannot be read right now.
+  private unreadable(rel: string): boolean {
+    const parts = rel.split("/");
+    try {
+      for (let i = 0; i < parts.length; i++) fs.readdirSync(path.join(this.o.workDir, ...parts.slice(0, i)));
+      fs.lstatSync(path.join(this.o.workDir, ...parts));
+      return false;
+    } catch (error) {
+      return !["ENOENT", "ENOTDIR"].includes(String((error as NodeJS.ErrnoException).code));
+    }
+  }
+
   // One pass over the working folder. Safe to run any time; idempotent.
   copyOnce(opts: CopyOptions = {}): BridgeReport {
     const { include, dry = false } = opts;
     const report: BridgeReport = { copied: [], removed: [], clashes: [], withheld: [], unchanged: 0 };
+    // The folder itself is away (a drive that is not connected, a folder being moved): that says nothing about
+    // its files, and a removal here would reach every teammate.
+    if (!fs.existsSync(this.o.workDir)) return report;
     const copied = this.load();
     const present = new Set<string>();
     const scan = scanWorkspace(this.o.workDir);
@@ -64,6 +79,8 @@ export class LiveOutbox {
     for (const f of scan.files) {
       if (include && !include(f.rel)) continue;
       if (f.size > MAX_FILE) {
+        // Not gone: the version copied before it grew stays.
+        present.add(f.rel);
         (report.tooLarge ??= []).push({ path: f.rel, size: f.size });
         continue;
       }
@@ -71,6 +88,8 @@ export class LiveOutbox {
       try {
         data = fs.readFileSync(path.join(this.o.workDir, ...f.rel.split("/")));
       } catch {
+        // Locked by another program, or removed since the scan: the next pass sees which.
+        present.add(f.rel);
         continue;
       }
       const why = liveWithheld(f.rel, data.subarray(0, 8192));
@@ -109,7 +128,7 @@ export class LiveOutbox {
       report.copied.push(f.rel);
     }
     for (const rel of Object.keys(copied)) {
-      if (present.has(rel) || (include && !include(rel))) continue;
+      if (present.has(rel) || (include && !include(rel)) || this.unreadable(rel)) continue;
       const target = path.join(this.o.mirrorFiles, ...rel.split("/"));
       try {
         // Only what this bridge wrote and nobody changed since.
