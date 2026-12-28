@@ -122,3 +122,14 @@ describe("what a review found, on the way to the author", () => {
     expect(h.finished()!.status).toBe("done");
   });
 });
+
+describe("an agent out of usage", () => {
+  it("does not end a task whose author can still work", async () => {
+    // A fix goes to the next agent with the role; that one's tool is out of usage, the author's is not.
+    const h = team([task("t1")], [agent("dev1", "Developer", "claude", 1), agent("dev2", "Developer", "codex", 2), rev],
+      (c) => (c.tool === "codex" ? { fail: "usage_limit" } : c.review && c.n === 1 ? reject("Wrong total.") : null));
+    await h.run.start();
+    expect(h.finished()!.status).toBe("done");
+    expect(h.calls.filter((c) => c.tool === "codex")).toHaveLength(1);
+  });
+});
