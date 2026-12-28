@@ -1845,6 +1845,10 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .window-crash .window-crash-note{margin-top:14px;font-size:13px}
 .help-report{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .help-report span{color:var(--shell-muted);font-size:12.5px}
+/* An answer that stopped at the AI's length limit: a quiet line under it, and Continue on the last answer. */
+.reply-cutoff{display:flex;align-items:center;gap:8px;margin-top:8px;padding:8px 10px 8px 12px;border:1px solid var(--shell-line);border-radius:10px;color:var(--shell-muted);font-size:13px;line-height:1.4}
+.reply-cutoff>span{flex:1;min-width:0}
+.reply-cutoff .button{flex:none}
 /* Find in this chat (FindBar.jsx): a small bar at the top right of the conversation, and the matches marked in the text. */
 .find-bar{position:absolute;top:10px;right:18px;z-index:30;display:flex;align-items:center;gap:2px;max-width:calc(100% - 24px);padding:4px 4px 4px 10px;border:1px solid var(--shell-line);border-radius:10px;background:var(--shell-card);box-shadow:var(--shell-pop);font-size:13px}
 .find-input{flex:0 1 190px;width:190px;min-width:40px;border:0;outline:0;background:none;color:var(--shell-text);font:inherit;padding:4px 2px}

@@ -238,7 +238,7 @@ function aiLogo(doc, id, px) {
   return logo;
 }
 // Orqestra's mark, as the app draws it in the tree.
-const ORQ_MARK = '<svg width="30" height="30" viewBox="0 0 1024 1024" aria-hidden="true"><defs><linearGradient id="orq-mark-tile" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9b6bff"/><stop offset="1" stop-color="#5b21b6"/></linearGradient></defs><rect x="8" y="8" width="1008" height="1008" rx="240" fill="url(#orq-mark-tile)"/><g stroke="#fff" stroke-width="72" stroke-linecap="round" fill="none"><path d="M512 448 L290 700"/><path d="M512 448 L734 700"/></g><circle cx="512" cy="330" r="118" fill="none" stroke="#fff" stroke-width="84"/><circle cx="290" cy="700" r="108" fill="#fff"/><circle cx="734" cy="700" r="108" fill="#fff"/></svg>';
+const ORQ_MARK = '<svg width="30" height="30" viewBox="0 0 1024 1024" aria-hidden="true"><defs><linearGradient id="orq-mark-tile" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#212125"/><stop offset="1" stop-color="#111114"/></linearGradient></defs><rect x="8" y="8" width="1008" height="1008" rx="240" fill="url(#orq-mark-tile)"/><rect x="20" y="20" width="984" height="984" rx="228" fill="none" stroke="#fff" stroke-opacity="0.1" stroke-width="24"/><rect x="156" y="186" width="712" height="428" rx="130" fill="#27272c" stroke="#d4d4d8" stroke-width="72"/><circle cx="378" cy="410" r="84" fill="#fff"/><circle cx="646" cy="410" r="84" fill="#fff"/><g fill="#8861ed" stroke="#8861ed" stroke-width="24" stroke-linejoin="round"><path d="M332 724 L468 784 L468 828 L332 888 Z"/><path d="M692 724 L556 784 L556 828 L692 888 Z"/><rect x="484" y="764" width="56" height="84" rx="14"/></g></svg>';
 
 // Builds the tree in the panel beside the chat ([data-tree]) and returns { show(view) }, or null without one. It fits
 // the panel as the app's does, until the visitor zooms or drags it; Fit brings the whole tree back.
@@ -248,9 +248,11 @@ export function chatTree(doc, win) {
   if (!panel || !view) return null;
   const el = (tag, cls = "", text = "") => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
   const stage = el("div", "project-tree");
-  stage.setAttribute("role", "img");
-  stage.setAttribute("aria-label", "Your team: you, Orqestra and nine AI models. A guest's question is answered by a simple free model; log in to have the whole team build it.");
   const world = el("div", "pt-world");
+  // The picture is one image for a screen reader. The zoom buttons sit beside it, not in it: an image's insides are
+  // hidden from a screen reader, so a button there could be reached with Tab but would have no name.
+  world.setAttribute("role", "img");
+  world.setAttribute("aria-label", "Your team: you, Orqestra and nine AI models. A guest's question is answered by a simple free model; log in to have the whole team build it.");
   world.style.width = "1440px";
   const lines = doc.createElementNS(SVG_NS, "svg");
   for (const [k, v] of [["class", "pt-edges"], ["width", "1440"], ["height", "2000"], ["aria-hidden", "true"]]) lines.setAttribute(k, v);
@@ -392,6 +394,10 @@ export function startPage(doc, win) {
 export function guestChat(doc, win, form, box, settings, client = null, tree = null) {
   const view = form.closest(".chat-view");
   const thread = doc.querySelector("[data-thread]");
+  // For screen readers. The thread is not a live region: it would read the answer from the start again for every few
+  // words that arrive. This line says what happens instead, and then the whole answer once.
+  const said = doc.querySelector("[data-said]");
+  const say = (text) => { if (said) said.textContent = text; };
   const dialog = doc.querySelector("[data-limit]");
   const note = doc.querySelector("#start-note");
   if (note) note.textContent = "Pick an idea or ask anything. Guests get a few short answers from a free model; log in to have a team of AI agents build it.";
@@ -427,7 +433,8 @@ export function guestChat(doc, win, form, box, settings, client = null, tree = n
     for (let i = 0; i < 3; i += 1) dots.append(doc.createElement("i"));
     li.append(label, dots);
     follow(li);
-    const slow = setTimeout(() => { label.textContent = "Still thinking"; step("slow"); }, 8000);
+    say("Orqestra is thinking");
+    const slow = setTimeout(() => { label.textContent = "Still thinking"; say("Still thinking"); step("slow"); }, 8000);
     return { li, slow };
   };
   // The answer appears a few words at a time (at once with reduced motion). Text only, never HTML.
@@ -435,13 +442,14 @@ export function guestChat(doc, win, form, box, settings, client = null, tree = n
     li.classList.remove("thinking");
     li.removeAttribute("aria-label");
     const words = reply.split(/(\s+)/);
-    if (calm || words.length < 4) { li.textContent = reply; follow(li); return; }
+    if (calm || words.length < 4) { li.textContent = reply; follow(li); say(reply); return; }
     li.textContent = "";
     for (let i = 0; i < words.length; i += 6) {
       li.textContent += words.slice(i, i + 6).join("");
       await new Promise((r) => win.requestAnimationFrame ? win.requestAnimationFrame(() => r()) : setTimeout(r, 16));
     }
     follow(li);
+    say(reply);
   };
   const stop = (reason) => {
     const [title, text] = stopFor(reason);
@@ -482,7 +490,7 @@ export function guestChat(doc, win, form, box, settings, client = null, tree = n
     }
     // Stopped: the question was not answered, so it goes back in the box (nothing the visitor wrote is lost).
     if (r.stop) {
-      waiting.li.remove(); asked.remove();
+      waiting.li.remove(); asked.remove(); say("");
       if (!box.value) box.value = text;
       // Nothing left in the chat: it is a new chat again, with its greeting and ideas.
       if (!thread.children.length) { thread.hidden = true; view?.classList.remove("talking"); named(""); }

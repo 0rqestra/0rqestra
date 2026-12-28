@@ -33,7 +33,8 @@ describe("the home screen icon", () => {
     expect([icon.width, icon.height, icon.depth]).toEqual([180, 180, 8]);
     expect(icon.colour).toBe(2); // RGB, no alpha channel
     expect(icon.bytes).toBeLessThan(40_000);
-    if (icon.filter <= 1) expect(icon.first[2]).toBeGreaterThan(200); // the top left corner is purple, not black
+    // The top left corner is the logo's own dark tile (render-icons.mjs draws it to the edges), not the black iOS puts there.
+    if (icon.filter <= 1) expect(icon.first.every((c) => c > 16 && c < 64)).toBe(true);
   });
 
   it("is copied into the web app and named by its page", () => {

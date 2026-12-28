@@ -1,18 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- 0rqestra app icon, small-size version (48 px and below): the same tree on a larger tile with heavier shapes, so it stays clear at 16-48 px. -->
-  <title>0rqestra</title>
+  <!-- Orqestra app icon, small-size version (48 px and below): the same mascot on a larger tile, with a heavier head, bigger eyes and a bow tie in one piece, so it stays clear at 16-48 px. -->
+  <title>Orqestra</title>
   <defs>
     <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#9b6bff"/>
-      <stop offset="1" stop-color="#5b21b6"/>
+      <stop offset="0" stop-color="#212125"/>
+      <stop offset="1" stop-color="#111114"/>
     </linearGradient>
   </defs>
-  <rect x="8" y="8" width="1008" height="1008" rx="240" fill="url(#tile)"/>
-  <g stroke="#ffffff" stroke-width="72" stroke-linecap="round" fill="none">
-    <path d="M512 448 L290 700"/>
-    <path d="M512 448 L734 700"/>
+  <rect class="tile" x="8" y="8" width="1008" height="1008" rx="240" fill="url(#tile)"/>
+  <rect class="edge" x="20" y="20" width="984" height="984" rx="228" fill="none" stroke="#ffffff" stroke-opacity="0.1" stroke-width="24"/>
+  <rect x="156" y="186" width="712" height="428" rx="130" fill="#27272c" stroke="#d4d4d8" stroke-width="72"/>
+  <circle cx="378" cy="410" r="84" fill="#ffffff"/>
+  <circle cx="646" cy="410" r="84" fill="#ffffff"/>
+  <g fill="#8861ed" stroke="#8861ed" stroke-width="24" stroke-linejoin="round">
+    <path d="M332 724 L468 784 L468 828 L332 888 Z"/>
+    <path d="M692 724 L556 784 L556 828 L692 888 Z"/>
+    <rect x="484" y="764" width="56" height="84" rx="14"/>
   </g>
-  <circle cx="512" cy="330" r="118" fill="none" stroke="#ffffff" stroke-width="84"/>
-  <circle cx="290" cy="700" r="108" fill="#ffffff"/>
-  <circle cx="734" cy="700" r="108" fill="#ffffff"/>
 </svg>
