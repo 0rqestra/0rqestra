@@ -1005,3 +1005,11 @@ ul.reply-facts-plain{gap:4px}
 .message-more{display:block;margin:6px 0 0;padding:2px 0;border:0;background:none;color:var(--shell-muted);font-size:13px;font-weight:500;cursor:pointer}
 .message-more:hover{color:var(--shell-text)}
 .message-more:focus-visible{outline:2px solid var(--orq-accent-line);outline-offset:2px;border-radius:4px}
+/* ‹ 2/2 › under a message that Retry or Edit gave more than one version (chat-versions.mjs). It stays visible under a
+   question, where the other buttons show on hover, so an earlier version is never hidden. */
+.message-versions{display:inline-flex;align-items:center;gap:0;margin-right:2px;color:var(--shell-muted);font-size:12.5px;font-variant-numeric:tabular-nums}
+.message-versions .action-button:disabled{opacity:.35;cursor:default}
+.message-versions-count{min-width:26px;text-align:center}
+.message-user>.message-actions:has(.message-versions){opacity:1}
+.message-user>.message-actions>.message-versions{order:9;margin:0 0 0 2px}
+.message-user:not(:hover):not(:focus-within)>.message-actions>:not(.message-versions){opacity:0}

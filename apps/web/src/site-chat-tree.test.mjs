@@ -12,6 +12,18 @@ const read = (...p) => fs.readFileSync(path.join(__dirname, ...p), "utf8").repla
 const siteCss = read("..", "site", "site.css").split("\n");
 
 describe("the tree beside the start page's chat", () => {
+  it("is one image for a screen reader, with the zoom buttons beside the image and not inside it", () => {
+    const start = read("..", "site", "start.mjs");
+    const built = start.slice(start.indexOf("export function chatTree("), start.indexOf("const boxes = {};"));
+    expect(built).toContain('world.setAttribute("role", "img");');
+    expect(built).toContain('world.setAttribute("aria-label", "Your team: you, Orqestra and nine AI models.');
+    expect(built).not.toContain('stage.setAttribute("role"');
+    // The zoom buttons are added to the stage, next to the world, never into it.
+    expect(start).toContain("stage.append(world, zoom);");
+    expect(start).not.toMatch(/world\.append\([^)]*zoom/);
+  });
+
+
   it("has the app's five AI boxes and four below, and only the models chosen for guests can answer a guest", () => {
     expect(TREE_MODELS.map((m) => m.name)).toEqual(["Claude", "OpenAI", "Gemini", "DeepSeek", "Kimi", "Mistral", "Grok", "Llama", "GLM"]);
     expect(TREE_MODELS.filter((m) => m.free).map((m) => m.id).sort()).toEqual(GUEST_MODELS.map((id) => GUEST_MODEL_BOX[id]).sort());

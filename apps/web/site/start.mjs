@@ -248,9 +248,11 @@ export function chatTree(doc, win) {
   if (!panel || !view) return null;
   const el = (tag, cls = "", text = "") => { const e = doc.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
   const stage = el("div", "project-tree");
-  stage.setAttribute("role", "img");
-  stage.setAttribute("aria-label", "Your team: you, Orqestra and nine AI models. A guest's question is answered by a simple free model; log in to have the whole team build it.");
   const world = el("div", "pt-world");
+  // The picture is one image for a screen reader. The zoom buttons sit beside it, not in it: an image's insides are
+  // hidden from a screen reader, so a button there could be reached with Tab but would have no name.
+  world.setAttribute("role", "img");
+  world.setAttribute("aria-label", "Your team: you, Orqestra and nine AI models. A guest's question is answered by a simple free model; log in to have the whole team build it.");
   world.style.width = "1440px";
   const lines = doc.createElementNS(SVG_NS, "svg");
   for (const [k, v] of [["class", "pt-edges"], ["width", "1440"], ["height", "2000"], ["aria-hidden", "true"]]) lines.setAttribute(k, v);
