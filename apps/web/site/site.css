@@ -131,8 +131,9 @@ main:has(.page:target) .chat-view{display:none}
 .plan .btn{align-self:stretch}
 
 /* Guest chat (start.mjs): the conversation as the app shows it, and the box that asks to log in at the limit. */
-.thread{list-style:none;margin:0;padding:24px 32px 12px;width:100%;max-width:760px;align-self:center;text-align:left}
-.thread li{overflow-wrap:anywhere;font-size:15.5px;line-height:1.65;margin-bottom:20px}
+.thread{list-style:none;margin:0;padding:24px 32px 12px;width:100%;max-width:760px;align-self:center;text-align:start}
+/* Each line reads its own way, as in the app: an Arabic or Hebrew line from the right, an English one from the left. */
+.thread li{overflow-wrap:anywhere;font-size:15.5px;line-height:1.65;margin-bottom:20px;unicode-bidi:plaintext}
 .thread .from-user{width:fit-content;max-width:84%;margin:0 0 28px auto;padding:10px 15px;border:1px solid light-dark(transparent,var(--line));border-radius:15px;background:light-dark(#f3f3f5,#1c1c1c);white-space:pre-wrap}
 .thread .from-orqestra{white-space:pre-wrap}
 .thread .waiting{color:var(--muted)}

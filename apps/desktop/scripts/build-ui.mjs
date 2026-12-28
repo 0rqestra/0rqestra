@@ -69,6 +69,7 @@ modules.memoryUI = compile('Memory.jsx', jsx);
 modules.chats = compile('chats.mjs', plain);
 modules.chatIO = compile('chat-io.mjs', plain);
 modules.markdown = compile('markdown.mjs', plain);
+modules.textDir = compile('text-dir.mjs', plain);
 modules.freshText = compile('fresh-text.mjs', plain);
 modules.highlight = compile('highlight.mjs', plain);
 modules.drawer = compile('drawer.mjs', plain);
@@ -212,6 +213,7 @@ const aliases = {
   './preview-menu.mjs': 'previewMenu', './PublishMenu.jsx': 'publishUI', './publish-ui.mjs': 'publishText', './one-tab.mjs': 'oneTab',
   './ErrorGuard.jsx': 'errorGuard', './problem-report.mjs': 'problemReport',
   './chat-versions.mjs': 'chatVersions',
+  './text-dir.mjs': 'textDir',
   './clipboard.mjs': 'clipboard',
   './window-drop.mjs': 'windowDrop',
   './attach-limits.mjs': 'attachLimits',
