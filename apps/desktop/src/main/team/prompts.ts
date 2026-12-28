@@ -1,6 +1,6 @@
 import { contractText } from "./dependencies";
 import { MAX_OPEN_FILES, safeRelativePath, type Plan, type PlanTask } from "./plan";
-import { APP_RULES, DOCUMENT_RULES, WEB_RULES } from "../providers/history";
+import { APP_RULES, DOCUMENT_RULES, VERIFY_RULES, WEB_RULES } from "../providers/history";
 import { MATH_FORMAT } from "../providers/math-format";
 import { attachmentHeader, handoffText, type ResolvedHandoff } from "./handoff";
 import { answerFormat, claimsText, splitAnswer, type AnswerEdit, type ReturnBrief } from "./return-brief";
@@ -132,11 +132,28 @@ export function workerPromptParts(plan: Plan, task: PlanTask, agent: AgentRef, r
   if (problems.length) parts.push(`Your previous attempt was not approved. Fix these problems:\n${list(problems)}`);
   if (current.length) parts.push(`Your last submitted version (change only what the problems need):\n${fileBlocks(current)}`);
   // The rules for the kind of file (web, app, document) differ per task, so they come with the task, not in the fixed part.
-  parts.push([...(task.deliverables.length > 1 ? [LONG_ANSWER] : []), answerFormat(resolved.dependents), ...(isWeb(task) ? [WEB_RULES] : []), ...(isApp(task) ? [APP_RULES] : []), ...(isDocument(task) ? [DOCUMENT_RULES] : [])].join("\n"));
+  parts.push([...(task.deliverables.length > 1 ? [LONG_ANSWER] : []), answerFormat(resolved.dependents), ...(isWeb(task) ? [WEB_RULES] : []), ...(isApp(task) ? [APP_RULES] : []), ...(isDocument(task) ? [DOCUMENT_RULES] : []), ...(isChecksFile(task) ? [VERIFY_RULES] : [])].join("\n"));
   return { stable: stable.join("\n\n"), text: parts.join("\n\n") };
 }
 
 const isDocument = (task: PlanTask) => task.deliverables.some((d) => /\.md$/i.test(d));
+const CHECKS_FILE = /(^|\/)orqestra\.verify\.json$/i;
+const isChecksFile = (task: PlanTask) => task.deliverables.some((d) => CHECKS_FILE.test(d));
+
+// What would make the published app's checks unreadable is sent back at once. The server's reader is stricter and names the rest.
+export function checksFileProblems(path: string, content: string): string[] {
+  if (!CHECKS_FILE.test(path)) return [];
+  let spec: { criteria?: unknown } | null;
+  try {
+    spec = JSON.parse(content) as { criteria?: unknown } | null;
+  } catch (e) {
+    return [`${path} is not valid JSON (${e instanceof Error ? e.message.slice(0, 120) : "unreadable"}). Plain JSON: no comments, no trailing commas.`];
+  }
+  const criteria = spec?.criteria;
+  if (!Array.isArray(criteria) || !criteria.length) return [`${path} needs {"criteria": [...]} with at least one check.`];
+  const whole = criteria.every((c: { id?: unknown; title?: unknown; manual?: unknown; steps?: unknown } | null) => typeof c?.id === "string" && typeof c.title === "string" && (c.manual === true || (Array.isArray(c.steps) && c.steps.length > 0)));
+  return whole ? [] : [`${path}: every check needs an "id", a "title" and "steps" or "manual": true.`];
+}
 
 // Writer notes and template markers left in a document: the reader sees them as strange characters.
 const DOCUMENT_LEFTOVERS = /<!--|-->|\{\{[^}]*\}\}|\[(?:fyll i|fill in|TODO)[^\]]*\]/i;
@@ -302,7 +319,7 @@ export function deliveryProblems(task: PlanTask, files: { path: string; content:
     if (!allowed.has(key)) problems.push(`${f.path} was not asked for. Deliver only: ${[...task.deliverables, ...(task.extra ?? [])].join(", ")}.`);
     else if (seen.has(key)) problems.push(`${f.path} was delivered twice.`);
     else if (!f.content.trim()) problems.push(`${f.path} is empty.`);
-    else problems.push(...documentProblems(f.path, f.content));
+    else problems.push(...documentProblems(f.path, f.content), ...checksFileProblems(f.path, f.content));
     seen.add(key);
   }
   for (const [key, name] of wanted) if (!seen.has(key)) problems.push(`${name} is missing.`);
