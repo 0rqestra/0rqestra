@@ -2274,8 +2274,12 @@ The user answered: ${q.answer}`);
     // always had (same role); when to use one is unchanged: after a usage limit, in the order the person set.
     const configured = (primary.backups ?? []).map((id) => agents.find((a) => a.id === id)).filter((a): a is TeamAgent => Boolean(a) && a!.role === task.role && a!.id !== primary.id && qualifies(a!, needsOf(task)) && this.matchesTaskCapabilities(task, a!));
     const skipped: string[] = [];
-    let next: TeamAgent | null = null;
-    for (const b of configured) {
+    // A fix had gone to another agent with the role, and that one's tool is out of usage: the task's own agent goes on
+    // while its tool works. Not after a limit of its own.
+    const own = worker.id !== primary.id && !this.exhausted.has(primary.tool) && !(this.checkpoints.get(task.id)?.switches ?? []).some((s) => s.fromId === primary.id)
+      ? agents.find((a) => a.id === primary.id && a.ready !== false && qualifies(a, needsOf(task)) && this.matchesTaskCapabilities(task, a)) ?? null : null;
+    let next: TeamAgent | null = own;
+    for (const b of own ? [] : configured) {
       if (tried.has(b.id)) continue;
       if (this.exhausted.has(b.tool)) { skipped.push(`${b.name} uses ${toolLabel(b)}, which reached its limit too (same account)`); continue; }
       if (b.ready === false) { skipped.push(`${b.name} is not ready (${toolLabel(b)} is not installed or signed out)`); continue; }
@@ -2290,7 +2294,7 @@ The user answered: ${q.answer}`);
     const prev = this.checkpoints.get(task.id);
     const cp = this.checkpoint(task, { step: "switching", ...(sw ? { switches: [...(prev?.switches ?? []), sw] } : {}), findings: problems, files: current.map((f) => f.path).length ? current.map((f) => f.path) : prev?.files ?? [] });
     const resets = resetsAt ? { resetsAt } : {};
-    if (next && this.billing(next.tool) !== "Metered API" && (primary.backupMode ?? "auto") === "auto") {
+    if (next && (own || (this.billing(next.tool) !== "Metered API" && (primary.backupMode ?? "auto") === "auto"))) {
       this.o.emit({ type: "switch", taskId: task.id, fromId: worker.id, fromName: worker.name, fromTool: worker.tool, toId: next.id, toName: next.name, toTool: next.tool, reason: why, resetsAt, step: prev?.step === "switching" ? "started" : prev?.step ?? "started" });
       this.set(task, "working", next.id, attempt, `${toolLabel(worker)} reached its usage limit. ${next.name} resumed from the last checkpoint.`);
       return { agent: next, note: checkpointPrompt(cp) };
