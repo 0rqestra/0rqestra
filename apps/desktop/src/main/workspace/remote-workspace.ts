@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { replaceFile } from "../team/workspace";
 import { builtinExclusion, skipDir } from "./sync-policy";
 
 // The desktop side of remote and managed workspaces (Universal Workspace phase 3).
@@ -295,6 +296,20 @@ export class RemoteMirror {
     return full;
   }
 
+  // Whether a folder on the way to a file is a link: such a file is not part of this copy, so it is left alone.
+  private throughLink(rel: string): boolean {
+    let current = this.filesDir;
+    for (const part of rel.split("/").slice(0, -1)) {
+      current = path.join(current, part);
+      try {
+        if (fs.lstatSync(current).isSymbolicLink()) return true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+
   private localSha(rel: string): string | null {
     try {
       const full = this.full(rel);
@@ -336,6 +351,10 @@ export class RemoteMirror {
     const seen = new Set<string>();
     for (const f of remote) {
       seen.add(f.path);
+      if (this.throughLink(f.path)) {
+        report.conflicts.push({ path: f.path, reason: "Its folder is a link on this computer, so nothing was written." });
+        continue;
+      }
       const local = this.localSha(f.path);
       if (local === f.sha256) {
         base[f.path] = f.sha256;
@@ -355,15 +374,13 @@ export class RemoteMirror {
       }
       const full = this.full(f.path);
       fs.mkdirSync(path.dirname(full), { recursive: true });
-      const tmp = `${full}.${process.pid}.orqestra-tmp`;
-      fs.writeFileSync(tmp, data);
-      fs.renameSync(tmp, full);
+      replaceFile(full, (temp) => fs.writeFileSync(temp, data, { flag: "wx" }));
       base[f.path] = f.sha256;
       report.downloaded.push(f.path);
     }
     // Removed on the server: removed here too, unless it changed here.
     for (const rel of Object.keys(base)) {
-      if (seen.has(rel)) continue;
+      if (seen.has(rel) || this.throughLink(rel)) continue;
       const local = this.localSha(rel);
       if (local === null || local === base[rel]) {
         if (local !== null) fs.rmSync(this.full(rel), { force: true });

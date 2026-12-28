@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { inside } from "./workspace";
+import { inside, replaceFile } from "./workspace";
 
 // Undo for team runs. Before a run writes a file for the first time, the file as it was (or the fact
 // that it did not exist) is kept in `<project>/history/<runId>/`. Undo puts those files back, newest
@@ -107,9 +107,8 @@ export function undoRun(workspace: string, runId: string): { restored: string[];
     const full = inside(workspace, entry.path);
     if (entry.existed && entry.copy && /^f\d+$/.test(entry.copy)) {
       fs.mkdirSync(path.dirname(full), { recursive: true });
-      const temp = `${full}.orqestra-tmp`;
-      fs.copyFileSync(path.join(dir, entry.copy), temp);
-      fs.renameSync(temp, full);
+      const copy = path.join(dir, entry.copy);
+      replaceFile(full, (temp) => fs.copyFileSync(copy, temp, fs.constants.COPYFILE_EXCL));
       restored.push(entry.path);
     } else {
       try {

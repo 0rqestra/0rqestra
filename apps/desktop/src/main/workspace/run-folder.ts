@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { inside } from "../team/workspace.js";
+import { inside, replaceFile } from "../team/workspace.js";
 import { builtinExclusion, skipDir } from "./sync-policy.js";
 
 // A team run's agents work in the app's own folder for the project (resolver.ts, "team-run"). In a project in
@@ -81,8 +81,7 @@ export function refreshRunFolder(o: RunFolderRefresh): string[] {
         if (delivery === "pending" || !untouched || o.during?.keep(rel)) continue;
         fs.mkdirSync(path.dirname(to), { recursive: true });
         // Written whole or not at all, so a stopped copy is never mistaken for a change made in the folder.
-        fs.copyFileSync(path.join(o.shared, rel), `${to}.orqestra-tmp`);
-        fs.renameSync(`${to}.orqestra-tmp`, to);
+        replaceFile(to, (temp) => fs.copyFileSync(path.join(o.shared, rel), temp, fs.constants.COPYFILE_EXCL));
         brought.push(rel);
       }
       after[rel] = wanted;
