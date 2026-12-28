@@ -52,14 +52,25 @@ export function sendsOnEnter(e, touch = touchOnly()) {
   return Boolean(e.ctrlKey || e.metaKey) || !touch;
 }
 
+// ↑ in an empty message box, as in Slack and Teams: the last queued message comes back to the box, or else the last
+// message you sent opens for editing. Not with Shift, Ctrl, Cmd or Alt, not while an input method is composing, and not
+// once the box holds anything (even a new line), where ↑ moves the cursor.
+export function recallsLast(e, text) {
+  if (e?.key !== 'ArrowUp' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return false;
+  if (e.isComposing || e.nativeEvent?.isComposing || e.keyCode === 229) return false;
+  return text === '';
+}
+
 // queue: while Orqestra replies, Ctrl+Enter (as in Claude) or Enter puts the message in the queue (chats.mjs).
 const KEYS = { search: ['K'], newChat: ['Shift', 'O'], sidebar: ['B'], settings: [','], dictate: ['Shift', 'M'], attach: ['U'], queue: ['Enter'] };
+// Keys pressed alone, without Ctrl or Cmd.
+const PLAIN = { recall: ['↑'] };
 export function shortcutKeys(name, mac = isMac()) {
-  return [mac ? '⌘' : 'Ctrl', ...(KEYS[name] || [])];
+  return PLAIN[name] || [mac ? '⌘' : 'Ctrl', ...(KEYS[name] || [])];
 }
 export function shortcutLabel(name, mac = isMac()) {
   return shortcutKeys(name, mac).join(mac ? '' : '+');
 }
 
 // The shortcuts Help lists, in the order people need them.
-export const HELP_SHORTCUTS = [['search', 'Search chats, projects and actions'], ['newChat', 'New chat'], ['attach', 'Add files or photos'], ['queue', 'Queue a message while Orqestra replies'], ['sidebar', 'Show or hide the sidebar'], ['settings', 'Open settings']];
+export const HELP_SHORTCUTS = [['search', 'Search chats, projects and actions'], ['newChat', 'New chat'], ['attach', 'Add files or photos'], ['queue', 'Queue a message while Orqestra replies'], ['recall', 'Edit your last message, from an empty message box'], ['sidebar', 'Show or hide the sidebar'], ['settings', 'Open settings']];
