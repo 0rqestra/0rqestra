@@ -38,6 +38,9 @@ export function safeFolder(raw: unknown): string {
   return parts.map((p) => safeName(p)).join("/");
 }
 
+const notAdded = (name: string, error: unknown, added: string[]): Error =>
+  new Error(`${name} could not be added: ${(error as Error).message}.${added.length ? ` Added before it: ${added.join(", ")}.` : ""}`, { cause: error });
+
 export class ProjectLibrary {
   constructor(private readonly folderOf: (projectId: string) => string) {}
 
@@ -90,14 +93,26 @@ export class ProjectLibrary {
       const ext = path.extname(f.name), stem = f.name.slice(0, f.name.length - ext.length);
       for (let i = 1; ; i++) {
         const name = i === 1 ? f.name : `${stem} (${i})${ext}`;
+        const target = path.join(abs, name);
+        let fd: number;
         try {
           // "wx": fails if anything (also a link) is already there, so a race never overwrites.
-          fs.writeFileSync(path.join(abs, name), f.bytes, { flag: "wx" });
-          added.push(rel ? `${rel}/${name}` : name);
-          break;
+          fd = fs.openSync(target, "wx");
         } catch (e) {
-          if ((e as NodeJS.ErrnoException).code !== "EEXIST" || i >= 999) throw e;
+          if ((e as NodeJS.ErrnoException).code !== "EEXIST" || i >= 999) throw notAdded(f.name, e, added);
+          continue;
         }
+        try {
+          fs.writeFileSync(fd, f.bytes);
+        } catch (e) {
+          // The disk filled up, say: a cut-off file must not look like an added one. It is ours, made just above.
+          fs.closeSync(fd);
+          fs.rmSync(target, { force: true });
+          throw notAdded(f.name, e, added);
+        }
+        fs.closeSync(fd);
+        added.push(rel ? `${rel}/${name}` : name);
+        break;
       }
     }
     return { added };
