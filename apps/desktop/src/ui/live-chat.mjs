@@ -2,6 +2,8 @@
 // and how streamed events change the reply. The main process does the work (main/chat-ipc.ts);
 // this module only keeps the window's state, so it is unit-tested without Electron.
 
+import { resetText } from './backup-ui.mjs';
+
 export const TARGET_KEY = 'orqestra-chat-target';
 // No tool chosen or connected: nothing answers, and the window shows how to set one up.
 export const NO_TOOL = { provider: 'none', model: null, effort: null, name: '', modelLabel: '' };
@@ -77,6 +79,26 @@ export function effectiveTarget(target, statuses) {
   const model = models.find((m) => m.id === target.model) || models.find((m) => m.isDefault) || models[0] || null;
   const effort = model && (model.efforts || []).includes(target.effort) ? target.effort : null;
   return { provider: status.provider, model: model ? model.id : null, effort, name: status.name, modelLabel: model ? model.label : 'Default' };
+}
+
+// Why a message cannot go out in Orqestra Dev, for the toast when it is sent and the send button's tooltip. `chosen` is
+// the AI picked below the message box (null or 'auto': none picked). The customer app has its own words (flavor-ui.mjs).
+// It used to say "connect one, then choose it below the message box" whatever the reason, also to someone whose AI
+// had only reached its usage limit or whose API keys were switched off.
+export function cannotSendText(statuses, chosen = null) {
+  const list = Array.isArray(statuses) ? statuses : [];
+  const ready = readyProviders(list);
+  const picked = chosen && chosen !== 'auto' ? list.find((s) => s?.provider === chosen) || null : null;
+  const usedUp = picked?.exhausted ? picked : ready.length ? null : list.find((s) => s?.installed && s.subscription && s.exhausted);
+  if (usedUp) {
+    return [`${usedUp.name || 'This AI'} has reached its usage limit.`, resetText(usedUp.exhausted?.reset),
+      ready.length ? 'Choose another AI below the message box.' : 'Connect another AI in AI accounts, or wait until it resets.'].filter(Boolean).join(' ');
+  }
+  if (picked?.meteredDisabled || (!ready.length && list.some((s) => s?.meteredDisabled))) {
+    return `Your API keys are off. Turn on Allow metered API usage in AI accounts to use them${ready.length ? ', or choose another AI below the message box' : ''}.`;
+  }
+  if (ready.length) return 'The AI you chose is not available now. Choose another one below the message box.';
+  return 'Connect Claude Code, Codex, Gemini, Copilot or Kimi in AI accounts first.';
 }
 
 // The AI company a model belongs to, as main/quality-policy.ts upstreamFamily names it (the menu groups Orqestra AI's
