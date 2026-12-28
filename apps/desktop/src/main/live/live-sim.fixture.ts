@@ -191,7 +191,7 @@ export function computer(root: string, server: SimServer, name: string, o: { bui
     // As the teams service does it: what the computer's own sync engine says, and nothing for a computer that has none.
     ...(o.syncState ? { syncState: o.syncState } : sync ? { syncState: () => { const st = sync.current(); return { phase: st.phase, pending: st.pending, conflicts: st.conflicts.length, readOnly: st.readOnly, lastSyncAt: st.lastSyncAt, files: st.files }; } } : {}),
   };
-  const service = new LiveService({ ...(o.paused ? { paused: o.paused } : {}), context: () => ctx, git: o.git ?? (async () => ({ code: 1, out: "no git" })), now: server.clock.now, signalDebounceMs: 0, modeEveryMs: o.modeEveryMs ?? 0, bridgeDebounceMs: 3600_000 });
+  const service = new LiveService({ ...(o.paused ? { paused: o.paused } : {}), context: () => ctx, git: o.git ?? (async () => ({ code: 1, out: "no git", stdout: "no git" })), now: server.clock.now, signalDebounceMs: 0, modeEveryMs: o.modeEveryMs ?? 0, bridgeDebounceMs: 3600_000 });
   server.listeners.push((event, from) => { void from;
     service.signal("p", event === "workspace_changed" ? "files" : "live"); });
   return {
