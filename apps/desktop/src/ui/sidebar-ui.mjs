@@ -2,6 +2,7 @@
 // Projects heading. The rows come from usageRows (live-chat.mjs), the same rows Settings → Usage
 // (UsagePanel in Activity.jsx) shows, so both places agree.
 import { usageRows } from './live-chat.mjs';
+import { ORQESTRA_AI } from './flavor-ui.mjs';
 
 // Orange under 30 % left, red under 10 % left.
 export const WARN_BELOW = 30;
@@ -16,8 +17,10 @@ export function usageLevel(left) {
   return null;
 }
 
-// The line shown for an AI whose usage is not known yet.
-export function usageUnknownText(provider) {
+// The line shown for an AI whose usage is not known yet. A connection of your own (an API key or your own server) has
+// no plan window that could ever be reported, so it says why instead of a "Not reported yet" that never changes.
+export function usageUnknownText(provider, status = null) {
+  if (status?.connection && provider !== ORQESTRA_AI) return status.connection.vendor === 'custom' ? 'Your own server: no plan limit' : 'Billed per use: no plan limit';
   if (provider === 'claude') return 'Not known yet. Claude reports it when it answers.';
   if (provider === 'gemini') return 'Not reported yet. Gemini shows it after you sign in with your Google account.';
   return 'Not reported yet';
@@ -39,7 +42,7 @@ export function usageView(statuses, now = Date.now()) {
   return usageRows(statuses, now).map((row) => ({
     ...row,
     windows: row.windows.map((w) => ({ ...w, level: usageLevel(w.left) })),
-    unknown: row.windows.length === 0 ? usageUnknownText(row.provider) : null,
+    unknown: row.windows.length === 0 ? usageUnknownText(row.provider, (statuses || []).find((s) => s.provider === row.provider)) : null,
   }));
 }
 
