@@ -5,22 +5,39 @@ import { afterCrash, onPageGone, watchWindowPage, type RecoveryOptions, type Win
 
 type Listener = (...args: unknown[]) => void;
 
-function fakeWindow() {
+function emitter() {
   const listeners = new Map<string, Listener[]>();
-  const page = {
-    reloads: 0,
+  return {
     on(event: string, listener: Listener) {
       listeners.set(event, [...(listeners.get(event) ?? []), listener]);
-      return page;
-    },
-    reload() {
-      page.reloads += 1;
     },
     emit(event: string, ...args: unknown[]) {
       for (const listener of listeners.get(event) ?? []) listener(...args);
     },
   };
-  const window = { webContents: page, destroyed: false, isDestroyed: () => window.destroyed };
+}
+
+function fakeWindow() {
+  const page = {
+    ...emitter(),
+    reloads: 0,
+    crashed: 0,
+    reload() {
+      page.reloads += 1;
+    },
+    forcefullyCrashRenderer() {
+      page.crashed += 1;
+    },
+  };
+  const window = {
+    ...emitter(),
+    webContents: page,
+    destroyed: false,
+    isDestroyed: () => window.destroyed,
+    destroy() {
+      window.destroyed = true;
+    },
+  };
   return { window, page, asWindow: window as unknown as WindowLike };
 }
 
@@ -36,6 +53,7 @@ function watch(options: Partial<RecoveryOptions> = {}) {
       seen.asked += 1;
       return true;
     },
+    askWhenHung: async () => false,
     quit: () => {
       seen.quits += 1;
     },
@@ -51,6 +69,19 @@ function watch(options: Partial<RecoveryOptions> = {}) {
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+// A question about a page that does not respond, which stays open until the test answers it.
+function openQuestion() {
+  const asked: { signal: AbortSignal; closing: boolean }[] = [];
+  let answer: (act: boolean) => void = () => {};
+  const askWhenHung = (signal: AbortSignal, closing: boolean) => {
+    asked.push({ signal, closing });
+    return new Promise<boolean>((resolve) => {
+      answer = resolve;
+    });
+  };
+  return { askWhenHung, asked, answer: (act: boolean) => answer(act) };
+}
 
 describe("afterCrash", () => {
   it("reloads after a first and a second crash, and asks at the third within a minute", () => {
@@ -128,6 +159,66 @@ describe("the window's page", () => {
     expect(quit.seen.quits).toBe(1);
   });
 
+  it("asks once while the page does not respond, and ends the stuck page when the answer is reload", async () => {
+    let asked = 0;
+    const w = watch({ askWhenHung: async () => { asked += 1; return true; } });
+    w.window.emit("unresponsive");
+    w.window.emit("unresponsive");
+    await settle();
+    expect(asked).toBe(1);
+    expect(w.page.crashed).toBe(1);
+    w.window.emit("unresponsive");
+    await settle();
+    expect(asked).toBe(2);
+  });
+
+  it("waits when asked to, and closes the question when the page responds, crashes or closes", async () => {
+    const waits = watch({ askWhenHung: async () => false });
+    waits.window.emit("unresponsive");
+    await settle();
+    expect(waits.page.crashed).toBe(0);
+
+    for (const settles of [
+      (w: ReturnType<typeof watch>) => w.window.emit("responsive"),
+      (w: ReturnType<typeof watch>) => w.crash(),
+      (w: ReturnType<typeof watch>) => w.window.emit("closed"),
+    ]) {
+      const question = openQuestion();
+      const w = watch({ askWhenHung: question.askWhenHung });
+      w.window.emit("unresponsive");
+      settles(w);
+      expect(question.asked[0]?.signal.aborted).toBe(true);
+      question.answer(true);
+      await settle();
+      expect(w.page.crashed).toBe(0);
+      expect(w.window.destroyed).toBe(false);
+    }
+  });
+
+  it("offers to close a window that does not close because its page is stuck, and closes it", async () => {
+    const question = openQuestion();
+    const w = watch({ askWhenHung: question.askWhenHung });
+    w.window.emit("close");
+    w.tick(5_000);
+    w.window.emit("unresponsive");
+    expect(question.asked.map((q) => q.closing)).toEqual([true]);
+    question.answer(true);
+    await settle();
+    expect(w.window.destroyed).toBe(true);
+    expect(w.page.crashed).toBe(0);
+
+    const quitting = openQuestion();
+    watch({ askWhenHung: quitting.askWhenHung, quitting: () => true }).window.emit("unresponsive");
+    expect(quitting.asked.map((q) => q.closing)).toEqual([true]);
+
+    const earlier = openQuestion();
+    const later = watch({ askWhenHung: earlier.askWhenHung });
+    later.window.emit("close");
+    later.tick(20_000);
+    later.window.emit("unresponsive");
+    expect(earlier.asked.map((q) => q.closing)).toEqual([false]);
+  });
+
   it("tells every service once per page, and one that fails does not stop the others", () => {
     const { page, asWindow } = fakeWindow();
     const told: string[] = [];
@@ -141,7 +232,7 @@ describe("the window's page", () => {
     const error = console.error;
     console.error = () => {};
     try {
-      watchWindowPage(asWindow, { askToReload: async () => true, quit: () => {}, quitting: () => false });
+      watchWindowPage(asWindow, { askToReload: async () => true, askWhenHung: async () => false, quit: () => {}, quitting: () => false });
       page.emit("did-navigate");
       page.emit("did-navigate");
     } finally {
