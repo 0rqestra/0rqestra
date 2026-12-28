@@ -1301,6 +1301,13 @@ describe('failureView: a calm card when a reply does not finish', () => {
     expect(v.title).toBe('No connection');
     expect(v.detail).toBe('net::ERR_NAME_NOT_RESOLVED');
   });
+  it('says the connection broke, not that the AI could not be reached, when part of the answer had arrived', () => {
+    const v = failureView({ error: 'The AI could not be reached (net::ERR_INCOMPLETE_CHUNKED_ENCODING)', text: 'A short answer from' });
+    expect(v).toMatchObject({ kind: 'offline', title: 'Connection lost', detail: 'net::ERR_INCOMPLETE_CHUNKED_ENCODING' });
+    expect(v.text).toContain('stopped before it was finished');
+    // Only spaces arrived: nothing to keep, so it is the usual card.
+    expect(failureView({ error: 'fetch failed', text: '  ' }).title).toBe('No connection');
+  });
   it('shows any other error as it is', () => {
     const v = failureView({ error: 'The model refused the request.' });
     expect(v).toMatchObject({ kind: 'error', title: 'The reply did not finish', text: 'The model refused the request.' });

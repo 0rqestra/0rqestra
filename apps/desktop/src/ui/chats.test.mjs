@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHAT_WINDOW, chatList, chatTitle, earlierStart, ensureGeneral, firstShownMessage, GENERAL_ID, isGeneral, messagesEnter, removeChat, startChat, switchChat, withChats } from './chats.mjs';
+import { byActivity, CHAT_WINDOW, chatList, chatTitle, earlierStart, ensureGeneral, firstShownMessage, GENERAL_ID, isGeneral, messagesEnter, removeChat, startChat, switchChat, withActivity, withChats } from './chats.mjs';
 
 const user = (text) => ({ id: text, kind: 'user', text });
 const base = { id: 'p1', name: 'P', graph: { nodes: [], edges: [] }, messages: [user('Bygg en träningslogg'), { id: 'a', kind: 'assistant', text: 'Ok' }] };
@@ -121,7 +121,7 @@ describe('Leaving an empty chat', () => {
   it('names the chat when a reply is complete, not only when the app changes the project itself',()=>{
     const app=readFileSync(new URL('./App.jsx',import.meta.url),'utf8');
     expect(app).toContain("return done?withAutoChatName(next):next;}));}");
-    expect(app).toContain('function patchProject(patch) {setProjects(ps=>ps.map(p=>p.id===project.id?withAutoChatName({...p,...patch}):p));}');
+    expect(app).toContain('function patchProject(patch) {setProjects(ps=>ps.map(p=>p.id===project.id?withAutoChatName(withActivity(p,{...p,...patch})):p));}');
   });
   it('cuts a long title after a whole word',()=>{
     expect(clipTitle('Build a website for my padel club with booking and opening hours')).toBe('Build a website for my padel club with booking…');
@@ -238,5 +238,34 @@ describe('a half-written message stays with its chat, as in ChatGPT and Claude',
     // The draft key is the chat's queue key, so each chat under General has its own.
     expect(app).toContain('const draftKey=queueKey(project);');
     expect(app).toContain("switchProject(p.id);setView('chat');setDialog(null);setTimeout(");
+  });
+});
+
+describe('Recent: the chat you used last first, as in Claude and ChatGPT', () => {
+  const chat = (id, more = {}) => ({ id, name: id, standaloneChat: true, messages: [], ...more });
+
+  it('notes when you send a message in a chat, and not when a reply or a card arrives', () => {
+    const before = chat('c', { messages: [user('Hi')] });
+    expect(withActivity(before, { ...before, messages: [...before.messages, user('Again')] }, 5000).lastActive).toBe(5000);
+    const replied = { ...before, messages: [...before.messages, { id: 'r', kind: 'assistant', text: 'Hello' }] };
+    expect(withActivity(before, replied, 5000)).toBe(replied);
+    // A rename or a setting changes nothing either.
+    const renamed = { ...before, name: 'Other' };
+    expect(withActivity(before, renamed, 5000)).toBe(renamed);
+    // An edited message is sent again with a new id, so it counts.
+    expect(withActivity(before, { ...before, messages: [user('Hi, edited')] }, 6000).lastActive).toBe(6000);
+  });
+
+  it('lists the most recently used first, and chats not used since then newest first, after them', () => {
+    const list = [chat('old'), chat('used-early', { lastActive: 100 }), chat('newer'), chat('used-late', { lastActive: 200 })];
+    expect(byActivity(list).map((c) => c.id)).toEqual(['used-late', 'used-early', 'newer', 'old']);
+    // Before any chat has been used, the order is the one Recent had: the newest first.
+    expect(byActivity([chat('a'), chat('b'), chat('c')]).map((c) => c.id)).toEqual(['c', 'b', 'a']);
+    expect(byActivity([chat('x', { lastActive: 'soon' }), chat('y')]).map((c) => c.id)).toEqual(['y', 'x']);
+  });
+
+  it('is what the sidebar lists under Recent', () => {
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain('const recentProjects=byActivity(localProjects.filter(p=>!p.pinned&&p.standaloneChat));');
   });
 });

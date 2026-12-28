@@ -112,6 +112,21 @@ export function addChats(project, chats, now = Date.now()) {
   return { ...p, chats: [...p.chats, ...chats] };
 }
 
+// When a chat was last used: the moment you send a message in it (lastActive, in ms). Recent lists chats by it, as
+// Claude and ChatGPT do, so a chat you go back to moves to the top. A reply, or a card the app adds, does not move it.
+export function withActivity(before, after, now = Date.now()) {
+  const lastSent = (messages) => (Array.isArray(messages) ? messages.findLast((m) => m?.kind === 'user')?.id : undefined);
+  const sent = lastSent(after?.messages);
+  return sent && sent !== lastSent(before?.messages) ? { ...after, lastActive: now } : after;
+}
+
+// Chats for Recent, the most recently used first. Chats not used since lastActive was added keep their order (the newest
+// first), after the ones that have been.
+export function byActivity(chats) {
+  const at = (p) => (Number.isFinite(p?.lastActive) ? p.lastActive : 0);
+  return chats.map((p, i) => [p, i]).sort((a, b) => at(b[0]) - at(a[0]) || b[1] - a[1]).map(([p]) => p);
+}
+
 // A new standalone workspace receives a title from its first actual user message, and once more from its first team
 // plan's goal, which says in a few words what the work is (like the short titles other chat apps give). autoNamed:
 // the name is still the one taken from the message; a name the person chose is never replaced.
