@@ -120,6 +120,36 @@ describe.skipIf(!enabled)("the Hosting Controller against real Docker", () => {
     expect(sh("ps", "-a", "--filter", `label=dev.orqestra.worker=${WORKER}`, "--format", "{{.Names}}").stdout.trim().split("\n")).toEqual([`orq-host-secrets_1-v${before.version}`]);
   }, 120_000);
 
+  // A temporary project with a server of its own, and no packages to install.
+  const serverProject = (name: string, server: string) => {
+    const dir = path.join(tmp, "src", name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ type: "module", scripts: { start: "node server.js" } }));
+    fs.writeFileSync(path.join(dir, "server.js"), server);
+    return { dir, plan: detectHosting({ packageJson: { scripts: { start: "node server.js" } }, files: ["package.json", "server.js"], manual: { install: null } }) };
+  };
+
+  it("keeps what a server printed when it crashed before it answered, names the cause, and does not wait out the probes", async () => {
+    // import() is left to run time, so only the container's own output can say what went wrong.
+    const { dir, plan } = serverProject("crash_1", 'await import("./missing.js");\n');
+    const started = Date.now();
+    const s = await controller.deploy("crash_1", dir, plan);
+    expect(s.state).toBe("failed");
+    expect(s.failure).toMatchObject({ kind: "missing_file", file: "missing.js" });
+    expect(s.lastError).toMatch(/^Missing required module: missing\.js, imported by server\.js\. The project did not answer on port 3000\./);
+    expect(s.buildLog.join("\n")).toContain("ERR_MODULE_NOT_FOUND");
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(sh("ps", "-a", "--filter", "label=dev.orqestra.project=crash_1", "--format", "{{.Names}}").stdout.trim()).toBe("");
+  }, 60_000);
+
+  it("never starts a container for a server whose imported file is missing", async () => {
+    const { dir, plan } = serverProject("lacking_1", 'import "./match.js";\n');
+    const before = argv.filter((a) => a[0] === "run").length;
+    const s = await controller.deploy("lacking_1", dir, plan);
+    expect(s.lastError).toMatch(/^Missing required module: match\.js, imported by server\.js\. It was not started\./);
+    expect(argv.filter((a) => a[0] === "run")).toHaveLength(before);
+  }, 60_000);
+
   it("notices when the memory limit kills the project, and starts it again", async () => {
     const live = controller.status("secrets_1").current!;
     await get(live.address!, live.port, "/hog").catch(() => undefined);
