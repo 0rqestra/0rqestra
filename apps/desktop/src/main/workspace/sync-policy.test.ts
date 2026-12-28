@@ -23,3 +23,9 @@ it("keeps the order of the lines: the last one that matches decides, also in a s
   // logs/ is for folders only, so the file src/logs stays; /top/only.txt is for the top folder only.
   expect(scanWorkspace(root).files.map((f) => f.rel).filter((f) => !f.endsWith(".gitignore")).sort()).toEqual(["docs/b.log", "keep.log", "src/logs", "src/top/only.txt"].sort());
 });
+
+it("never makes one expression of a very long ignore file: V8 would stop the app", () => {
+  const rules = parseIgnore(Array.from({ length: 5000 }, (_, i) => `*.tmp${i}`).join("\n"), "");
+  expect(rules).toHaveLength(25);
+  expect(rules.filter((r) => r.re.test("a/b.tmp4999"))).toHaveLength(1);
+});
