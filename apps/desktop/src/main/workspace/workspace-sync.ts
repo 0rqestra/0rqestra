@@ -267,6 +267,26 @@ export class WorkspaceSync {
     }
   }
 
+  // Whether a file was really removed here. One that is there but cannot be read now (locked, no access) was not, and
+  // nothing was when the whole folder is missing: a deletion is sent to everybody.
+  private gone(rel: string): boolean {
+    try {
+      return !fs.lstatSync(this.full(rel)).isFile();
+    } catch (error) {
+      return ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "") && fs.existsSync(this.filesDir);
+    }
+  }
+
+  // Makes the files folder. If this copy had files and the folder is gone, what was agreed is forgotten, so the next
+  // sync downloads them again instead of sending them as deleted.
+  ensureFiles(): void {
+    if (!fs.existsSync(this.filesDir)) {
+      const s = this.load();
+      if (Object.keys(s.base).length) this.save({ ...s, cursor: null, base: {}, pending: [], hashes: {}, pulled: {} });
+    }
+    fs.mkdirSync(this.filesDir, { recursive: true });
+  }
+
   // Writes a file atomically: a temporary file next to it, then one rename.
   private writeLocal(rel: string, data: Buffer, s: State): void {
     const full = this.full(rel);
@@ -617,7 +637,7 @@ export class WorkspaceSync {
     }
     this.settling = unsettled.size;
     const changed = [...local].filter(([rel, h]) => s.base[rel] !== h).map(([rel]) => rel).sort().filter((rel) => !this.staleSave(s, rel, local.get(rel)!, report));
-    const removed = Object.keys(s.base).filter((rel) => !local.has(rel) && !unsettled.has(rel) && !conflicted.has(rel) && !tooLarge.has(rel) && this.localSha(rel) === null).sort();
+    const removed = Object.keys(s.base).filter((rel) => !local.has(rel) && !unsettled.has(rel) && !conflicted.has(rel) && !tooLarge.has(rel) && this.gone(rel)).sort();
     const ops: Omit<PendingOp, "opId">[] = [];
     // A removed file whose exact content appeared under a new name is a rename (first match, sorted).
     const added = new Set(changed.filter((rel) => s.base[rel] === undefined));
@@ -729,7 +749,7 @@ export class WorkspaceSync {
   private async cycle(opts: { push?: boolean; settleMs?: number }): Promise<CycleReport> {
     const settle = opts.settleMs ?? this.o.settleMs ?? 1000;
     const report: CycleReport = { downloaded: [], uploaded: [], removed: [], renamed: [], conflicts: [], refused: [], resynced: false, version: null };
-    fs.mkdirSync(this.filesDir, { recursive: true });
+    this.ensureFiles();
     this.cleanupTemp();
     const s = this.load();
     this.status.phase = "syncing";
@@ -1018,7 +1038,7 @@ export class WorkspaceSyncController {
   start(): void {
     if (this.o.watch !== false) {
       try {
-        fs.mkdirSync(this.sync.filesDir, { recursive: true });
+        this.sync.ensureFiles();
         this.watcher = fs.watch(this.sync.filesDir, { recursive: true }, (_e, name) => {
           if (name && /\.orqestra-tmp$/.test(String(name))) return;
           this.trigger();

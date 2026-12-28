@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { RemoteWorkspaceError, type SyncBackend, type SyncChange } from "./remote-workspace";
 import { MemoryWorkspace } from "./memory-workspace.fixture";
 import { builtinExclusion, parseIgnore, scanWorkspace } from "./sync-policy";
@@ -618,6 +618,69 @@ describe("workspace sync between two independent clients", () => {
     expect(timers.some((t) => t.ms === 30_000)).toBe(true);
     expect(timers.some((t) => t.ms === 5_000 || t.ms === 10_000)).toBe(false);
     c.stop();
+  });
+
+  it("a file that cannot be read for a moment (locked by another program) is never sent as deleted", async () => {
+    const ws = new MemoryWorkspace();
+    const ann = client(ws, "ann");
+    ann.write("match.js", "one");
+    ann.write("old.js", "o");
+    await ann.sync.sync();
+    ann.write("match.js", "edited");
+    ann.rm("old.js");
+    const real = fs.readFileSync;
+    const spy = vi.spyOn(fs, "readFileSync").mockImplementation(((file: fs.PathOrFileDescriptor, ...rest: [never]) => {
+      if (file === path.join(ann.sync.filesDir, "match.js")) throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+      return real(file, ...rest);
+    }) as typeof fs.readFileSync);
+    try {
+      // What really was removed is still sent.
+      expect((await ann.sync.sync()).removed).toEqual(["old.js"]);
+    } finally { spy.mockRestore(); }
+    expect(ws.files.get("match.js")?.data.toString()).toBe("one");
+    expect((await ann.sync.sync()).uploaded).toEqual(["match.js"]);
+    expect(ws.files.get("match.js")?.data.toString()).toBe("edited");
+  });
+
+  it.each(["a sync", "the app starting"])("a files folder that is gone is downloaded again by %s, never sent as everybody's files deleted", async (how) => {
+    const ws = new MemoryWorkspace();
+    const ann = client(ws, "ann");
+    ann.write("server.js", "s");
+    ann.write("src/match.js", "m");
+    await ann.sync.sync();
+    fs.rmSync(ann.sync.filesDir, { recursive: true });
+    const again = ann.make();
+    if (how === "a sync") await again.sync();
+    else {
+      const controller = new WorkspaceSyncController(again, { watch: true, setTimer: () => 0, clearTimer: () => undefined });
+      controller.start();
+      await controller.run();
+      controller.stop();
+    }
+    expect([...ws.files.keys()].sort()).toEqual(["server.js", "src/match.js"]);
+    expect([ann.read("server.js"), ann.read("src/match.js")]).toEqual(["s", "m"]);
+    // Removing the files themselves is still a deletion.
+    ann.rm("server.js");
+    ann.rm("src/match.js");
+    expect((await again.sync()).removed.sort()).toEqual(["server.js", "src/match.js"]);
+  });
+
+  it("a files folder that disappears during a sync deletes nothing for the others", async () => {
+    const ws = new MemoryWorkspace();
+    const dir = path.join(tmp, crypto.randomUUID());
+    const backend = ws.client("ann");
+    const sync = new WorkspaceSync({ dir, backend, settleMs: 0 });
+    fs.mkdirSync(sync.filesDir, { recursive: true });
+    fs.writeFileSync(path.join(sync.filesDir, "a.js"), "a");
+    await sync.sync();
+    const changes = backend.changes.bind(backend);
+    backend.changes = async (...args) => {
+      const page = await changes(...args);
+      fs.rmSync(sync.filesDir, { recursive: true, force: true });
+      return page;
+    };
+    await sync.sync();
+    expect(ws.files.has("a.js")).toBe(true);
   });
 });
 
