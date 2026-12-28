@@ -1,0 +1,74 @@
+{
+  "criteria": [
+    {
+      "id": "join-by-code",
+      "title": "A second player joins the first one's lobby with its code, and a wrong code is refused",
+      "steps": [
+        { "client": "ann", "request": "POST /api/join", "body": { "name": "Ann" }, "save": { "ann": "token" } },
+        { "client": "bo", "request": "POST /api/join", "body": { "name": "Bo" }, "save": { "bo": "token" } },
+        { "client": "ann", "stream": "/api/events", "headers": { "authorization": "Bearer ${ann}" } },
+        { "client": "bo", "stream": "/api/events", "headers": { "authorization": "Bearer ${bo}" } },
+        { "client": "ann", "request": "POST /api/act", "headers": { "authorization": "Bearer ${ann}" }, "body": { "type": "create", "name": "Room" } },
+        { "client": "ann", "wait": { "lobby.name": "Room" }, "save": { "code": "lobby.id" } },
+        { "client": "bo", "request": "POST /api/act", "headers": { "authorization": "Bearer ${bo}" }, "body": { "type": "enter", "lobby": "no-such-code" }, "status": 409 },
+        { "client": "bo", "request": "POST /api/act", "headers": { "authorization": "Bearer ${bo}" }, "body": { "type": "enter", "lobby": "${code}" } },
+        { "client": "ann", "wait": { "lobby.players.length": 2, "lobby.players.1.name": "Bo" } },
+        { "client": "bo", "wait": { "lobby.players.length": 2, "lobby.players.0.name": "Ann" } }
+      ]
+    },
+    {
+      "id": "play-in-sync",
+      "title": "Each player sees what the other does during a round",
+      "steps": [
+        { "client": "ann", "request": "POST /api/join", "body": { "name": "Ann" }, "save": { "ann": "token" } },
+        { "client": "bo", "request": "POST /api/join", "body": { "name": "Bo" }, "save": { "bo": "token" } },
+        { "client": "ann", "stream": "/api/events", "headers": { "authorization": "Bearer ${ann}" } },
+        { "client": "bo", "stream": "/api/events", "headers": { "authorization": "Bearer ${bo}" } },
+        { "client": "ann", "request": "POST /api/act", "headers": { "authorization": "Bearer ${ann}" }, "body": { "type": "create", "name": "Round" } },
+        { "client": "ann", "wait": { "lobby.name": "Round" }, "save": { "code": "lobby.id" } },
+        { "client": "bo", "request": "POST /api/act", "headers": { "authorization": "Bearer ${bo}" }, "body": { "type": "enter", "lobby": "${code}" } },
+        { "client": "ann", "wait": { "lobby.players.length": 2 } },
+        { "client": "ann", "request": "POST /api/act", "headers": { "authorization": "Bearer ${ann}" }, "body": { "type": "start" } },
+        { "client": "bo", "wait": { "lobby.target": { "exists": true } }, "save": { "square": "lobby.target" } },
+        { "client": "ann", "request": "POST /api/act", "headers": { "authorization": "Bearer ${ann}" }, "body": { "type": "play", "square": "${square}" } },
+        { "client": "bo", "wait": { "lobby.players.0.points": 1 }, "save": { "square": "lobby.target" } },
+        { "client": "bo", "request": "POST /api/act", "headers": { "authorization": "Bearer ${bo}" }, "body": { "type": "play", "square": "${square}" } },
+        { "client": "ann", "wait": { "lobby.players.1.points": 1 } }
+      ]
+    },
+    {
+      "id": "reconnect",
+      "title": "A player who loses the connection gets the same seat back",
+      "steps": [
+        { "client": "ann", "request": "POST /api/join", "body": { "name": "Ann" }, "save": { "ann": "token" } },
+        { "client": "bo", "request": "POST /api/join", "body": { "name": "Bo" }, "save": { "bo": "token" } },
+        { "client": "ann", "stream": "/api/events", "headers": { "authorization": "Bearer ${ann}" } },
+        { "client": "bo", "stream": "/api/events", "headers": { "authorization": "Bearer ${bo}" } },
+        { "client": "ann", "request": "POST /api/act", "headers": { "authorization": "Bearer ${ann}" }, "body": { "type": "create", "name": "Line" } },
+        { "client": "ann", "wait": { "lobby.name": "Line" }, "save": { "code": "lobby.id" } },
+        { "client": "bo", "request": "POST /api/act", "headers": { "authorization": "Bearer ${bo}" }, "body": { "type": "enter", "lobby": "${code}" } },
+        { "client": "ann", "wait": { "lobby.players.length": 2 } },
+        { "client": "bo", "close": true },
+        { "client": "ann", "wait": { "lobby.players.1.connected": false } },
+        { "client": "bo", "stream": "/api/events", "headers": { "authorization": "Bearer ${bo}" } },
+        { "client": "ann", "wait": { "lobby.players.1.connected": true, "lobby.players.length": 2 } }
+      ]
+    },
+    {
+      "id": "lobbies-apart",
+      "title": "What happens in one lobby is not seen in another",
+      "steps": [
+        { "client": "ann", "request": "POST /api/join", "body": { "name": "Ann" }, "save": { "ann": "token" } },
+        { "client": "eve", "request": "POST /api/join", "body": { "name": "Eve" }, "save": { "eve": "token" } },
+        { "client": "ann", "stream": "/api/events", "headers": { "authorization": "Bearer ${ann}" } },
+        { "client": "eve", "stream": "/api/events", "headers": { "authorization": "Bearer ${eve}" } },
+        { "client": "ann", "request": "POST /api/act", "headers": { "authorization": "Bearer ${ann}" }, "body": { "type": "create", "name": "Mine" } },
+        { "client": "eve", "request": "POST /api/act", "headers": { "authorization": "Bearer ${eve}" }, "body": { "type": "create", "name": "Theirs" } },
+        { "client": "eve", "request": "POST /api/act", "headers": { "authorization": "Bearer ${eve}" }, "body": { "type": "say", "text": "only here" } },
+        { "client": "eve", "wait": { "lobby.name": "Theirs", "lobby.players.length": 1 } },
+        { "client": "ann", "latest": { "lobby.name": "Mine", "lobby.players.length": 1, "lobby.chat.length": 0 } },
+        { "client": "eve", "request": "POST /api/act", "body": { "type": "create" }, "status": 401 }
+      ]
+    }
+  ]
+}
