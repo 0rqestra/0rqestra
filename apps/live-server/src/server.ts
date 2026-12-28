@@ -81,7 +81,7 @@ interface Conn {
   projects: Set<string>;
   roles: Map<string, { role: Role | null; at: number }>;
   verifiedAt: number;
-  verifying: Promise<void> | null;
+  verifying: { token: string; done: Promise<void> } | null;
   alive: boolean;
   publishes: number[];
   errors: number;
@@ -178,27 +178,43 @@ export async function startLiveServer(opts: LiveServerOptions): Promise<LiveServ
   const roleFor = async (conn: Conn, projectId: string, fresh: boolean): Promise<Role | null> => {
     const cached = conn.roles.get(projectId);
     if (!fresh && cached && now() - cached.at < accessTtlMs) return cached.role;
-    const role = await opts.verifier.projectRole(conn.token!, conn.userId!, projectId);
+    const token = conn.token!;
+    let role: Role | null;
+    try {
+      role = await opts.verifier.projectRole(token, conn.userId!, projectId);
+    } catch (err) {
+      // A session renewed meanwhile: what was said about the old token does not matter.
+      if (conn.token !== token) return roleFor(conn, projectId, fresh);
+      throw err;
+    }
     if (!conn.closed) conn.roles.set(projectId, { role, at: now() });
     return role;
   };
 
   // Re-checks the session with Supabase Auth when the last check is older than sessionTtlMs (one
-  // check at a time per connection). Throws AuthError like verify().
+  // check at a time per connection and token). An answer about a token that was renewed meanwhile is not
+  // used. Throws AuthError like verify().
   const sessionFor = async (conn: Conn): Promise<void> => {
     if (now() - conn.verifiedAt < sessionTtlMs && conn.verifiedAt > 0) return;
-    if (!conn.verifying) {
-      const token = conn.token!;
-      conn.verifying = opts.verifier
+    const token = conn.token!;
+    if (conn.verifying?.token !== token) {
+      const check = { token, done: Promise.resolve() };
+      check.done = opts.verifier
         .verify(token)
         .then(() => {
           if (conn.token === token) conn.verifiedAt = now();
         })
         .finally(() => {
-          conn.verifying = null;
+          if (conn.verifying === check) conn.verifying = null;
         });
+      conn.verifying = check;
     }
-    await conn.verifying;
+    try {
+      await conn.verifying.done;
+    } catch (err) {
+      if (conn.token !== token) return sessionFor(conn);
+      throw err;
+    }
   };
 
   // Work on one project's channel runs in order, so events are delivered in sequence and a join's
