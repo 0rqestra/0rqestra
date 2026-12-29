@@ -150,7 +150,7 @@ export function runEndMessage(run, { rest = null, published = false } = {}) {
   }
   // The project's tests, as the app ran them: said plainly, and a failing test is never "done".
   const tests = run.tests && !run.tests.running ? run.tests : null;
-  const testLine = !tests || !tests.suites?.length ? '' : tests.state === 'passed' ? `The project's tests pass when the app runs them (${testCount(tests)}).` : tests.state === 'failed' ? `The project's tests fail when the app runs them (${testCount(tests)}).` : `The project's tests were not run: ${tests.note.replace(/^.*?: /, '').replace(/\.$/, '')}.`;
+  const testLine = !tests || !tests.suites?.length ? '' : tests.state === 'passed' ? `The project's tests pass when the app runs them (${testCount(tests)}).` : tests.state === 'failed' ? `The project's tests fail when the app runs them (${testCount(tests)}).` : tests.state === 'partial' ? `Only some of the project's tests were run (${tests.note.replace(/\.$/, '')}).` : `The project's tests were not run: ${tests.note.replace(/^.*?: /, '').replace(/\.$/, '')}.`;
   // Code with no tests the app could run is said to be untested, so nobody reads "Done" as "it works".
   const untested = !testLine && runFiles(run).some((f) => CODE_FILE.test(f)) ? 'Not tested: the project has no tests the app could run, so try it in the preview.' : '';
   if (!open.length && !unverified.length && !unconnected.length && tests?.state !== 'failed') {

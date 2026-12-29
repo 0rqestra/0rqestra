@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { creditsStopped, finalChecksLeft, fixedAfterReview, hasChangeFolder, refusedNote, restOfPlan, runEndMessage, runFiles } from './calm-run.mjs';
 import { readFileSync } from 'node:fs';
+import { applyTeamEvent } from './live-chat.mjs';
 
 const task = (id, status, more = {}) => ({ id, title: `Part ${id}`, role: 'Developer', status, agentId: 'dev', files: [], ...more });
 const run = (status, tasks, more = {}) => ({ id: 'r', status, goal: 'Padel', tasks, files: [], startedAt: 1, ...more });
@@ -176,6 +177,11 @@ describe("the project's tests in the end message", () => {
     const m = runEndMessage(run('failed', [task('a', 'done')], { tests: { running: false, state: 'failed', note: 'padel: 1 test failed, 13 passed', suites: [suite('failed', 13, 1)] } }));
     expect(m.tone).not.toBe('done');
     expect(m.text).toMatch(/The project's tests fail when the app runs them \(1 failed, 13 passed\)/);
+  });
+  it('never says that the tests pass when only some of them were run', () => {
+    const tests = applyTeamEvent(run('running', []), { type: 'tests', result: { state: 'partial', note: 'padel: 14 tests passed; not run: 1 more (api)', suites: [suite('passed', 14, 0)] } }).tests;
+    const m = runEndMessage(run('done', [task('a', 'done')], { tests }));
+    expect(m.text).toBe("Done. The work is written and reviewed. Only some of the project's tests were run (padel: 14 tests passed; not run: 1 more (api)).");
   });
   it('says plainly when the tests were not run', () => {
     const m = runEndMessage(run('done', [task('a', 'done')], { tests: { running: false, state: 'not_run', note: 'The tests were not run: they run in a locked Docker container, and Docker is not available on this computer.', suites: [suite('not_run', 0, 0)] } }));

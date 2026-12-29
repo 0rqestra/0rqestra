@@ -727,7 +727,7 @@ export function githubOf(event) {
   const url = typeof event.url === 'string' && /^https:\/\/github\.com\/[A-Za-z0-9_./-]+\/pull\/\d+$/.test(event.url) ? event.url : null;
   return { state: event.state, repo: ghText(event.repo, 140), branch: ghText(event.branch, 160), detail: ghText(event.detail || event.question, 400), ...(url ? { url } : {}) };
 }
-const TEST_STATES = new Set(['passed', 'failed', 'not_run']);
+const TEST_STATES = new Set(['passed', 'failed', 'not_run', 'partial']);
 export function testsOf(result) {
   const suites = (Array.isArray(result?.suites) ? result.suites : []).slice(0, 3).map((x) => ({ root: String(x?.root || ''), kind: x?.kind === 'node' ? 'node' : 'python', state: TEST_STATES.has(x?.state) ? x.state : 'not_run', passed: Number(x?.passed) || 0, failed: Number(x?.failed) || 0, note: String(x?.note || '').slice(0, 200), output: String(x?.output || '').slice(-1500) }));
   return { running: false, state: TEST_STATES.has(result?.state) ? result.state : 'not_run', note: String(result?.note || '').slice(0, 400), suites };

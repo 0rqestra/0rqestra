@@ -33,7 +33,8 @@ export interface SuiteResult extends TestSuite {
 }
 
 export interface TestResult {
-  state: TestState;
+  // partial: every suite that was run passed, but there are more, or may be where nobody could look (runner.ts checkTests).
+  state: TestState | "partial";
   suites: SuiteResult[];
   note: string;
 }

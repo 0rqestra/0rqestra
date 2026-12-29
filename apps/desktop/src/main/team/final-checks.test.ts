@@ -190,11 +190,27 @@ describe("the checks of the whole result in a large project", () => {
     expect(end.summary).toContain("Not everywhere was looked for tests");
   });
 
+  it("do not say that the tests pass when there may be more where nobody could look", async () => {
+    fs.mkdirSync(path.join(dir, "z"));
+    fs.writeFileSync(path.join(dir, "z", "test_z.py"), "");
+    const docker = { available: () => true, run: async () => ({ code: 0, out: "3 passed" }) };
+    for (const [files, state] of [[3, "partial"], [4, "passed"]] as const) {
+      const h = make(GOOD, { tests: { docker } as never, projectLimits: { files } });
+      await h.run.start();
+      expect(h.events.filter((e) => e.type === "tests").at(-1)).toMatchObject({ result: { state } });
+      expect(h.finished()!.summary).toContain(state === "passed" ? "The project's tests pass (" : "The project's tests were run only in part (the project: 3 tests passed; there may be more tests in what was not looked at: the files after the first 3");
+    }
+  });
+
   it("say which test suites were not run when there are more than the app runs", async () => {
     for (const n of ["p1", "p2", "p3", "p4"]) { fs.mkdirSync(path.join(dir, n)); fs.writeFileSync(path.join(dir, n, "package.json"), '{"scripts":{"test":"node --test"}}'); }
     const docker = { available: () => true, run: async () => ({ code: 0, out: "3 passed" }) };
     const h = make(GOOD, { tests: { docker } as never });
     await h.run.start();
     expect(h.finished()!.summary).toContain("not run: 2 more (p4, the project)");
+    expect(h.finished()!.summary).toContain("tests were run only in part (p1");
+    expect(h.events.filter((e) => e.type === "tests").at(-1)).toMatchObject({ result: { state: "partial" } });
+    const checks = h.events.filter((e): e is Extract<TeamEvent, { type: "result" }> => e.type === "result").at(-1)!.result.verification.filter((v) => v.check.startsWith("The project's tests"));
+    expect(checks.map((v) => v.state)).toEqual(["blocked"]);
   });
 });

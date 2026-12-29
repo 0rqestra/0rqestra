@@ -17,7 +17,7 @@ import type { VirtualResources } from "../workspace/virtual-resources";
 import type { ComputerGate } from "../access/access-service";
 import { adapterOf, isConnectionId, type AdapterSet, type ChatEvent, type ProviderAdapter, type ProviderId, type ToolId, type Usage } from "../providers/types";
 import { ancestors, CODE_FILE, DB_FILE, fileOwner, safeRelativePath, TASK_EFFORTS, type Plan, type PlanTask } from "./plan";
-import { blamedFiles, countResults, findSuites, MAX_SUITES, runTests, type TestDocker, type TestResult, type TestSuite } from "./test-check";
+import { blamedFiles, countResults, findSuites, MAX_SUITES, runTests, type TestDocker, type TestResult, type TestState, type TestSuite } from "./test-check";
 import { deliveryProblems, joinPrompt, parseFiles, parseReview, reviewPromptParts, workerPromptParts, type AgentRef, type LoadedSkill, type PromptParts } from "./prompts";
 import { loadSkill, skillsFor, skillStore, type SkillSummary } from "../capabilities/registry";
 import { resolveHandoff, type ResolvedHandoff, type TaskOutput } from "./handoff";
@@ -2677,6 +2677,11 @@ The user answered: ${q.answer}`);
     if (!local && found.length > suites.length && result.state !== "not_run") {
       const more = found.slice(MAX_SUITES).map((s) => s.root || "the project");
       result.note = `${result.note}; not run: ${more.length} more (${more.slice(0, 5).join(", ")}${more.length > 5 ? ", …" : ""})`;
+      if (result.state === "passed") result.state = "partial";
+    }
+    if (missed && result.state !== "not_run") {
+      result.note = `${result.note}; there may be more tests in what was not looked at: ${missed}`;
+      if (result.state === "passed") result.state = "partial";
     }
     this.tests = result;
     this.o.emit({ type: "tests", result });
@@ -2687,8 +2692,10 @@ The user answered: ${q.answer}`);
         const t = plan.tasks.find((x) => x.id === id);
         const status = this.status.get(id) ?? "";
         if (!t || !["done", "unverified"].includes(status)) continue;
-        if (result.state === "passed") this.passedChecks.set(id, [...(this.passedChecks.get(id) ?? []).filter((c) => !c.startsWith("The project's tests")), label]);
-        else this.blockedChecks.set(id, [...(this.blockedChecks.get(id) ?? []).filter((c) => !c.startsWith("The project's tests")), label]);
+        // Only the latest answer counts: an earlier "passed" does not stand beside a "partial" one.
+        for (const [checks, mine] of [[this.passedChecks, result.state === "passed"], [this.blockedChecks, result.state !== "passed"]] as const) {
+          checks.set(id, [...(checks.get(id) ?? []).filter((c) => !c.startsWith("The project's tests")), ...(mine ? [label] : [])]);
+        }
         this.publishResult(t, status);
       }
       return false;
@@ -3310,7 +3317,7 @@ The user answered: ${q.answer}`);
   private async localTests(suites: TestSuite[]): Promise<TestResult> {
     const r = await this.runCheck("test");
     const counts = countResults(r.output);
-    const state: TestResult["state"] = r.ok ? "passed" : r.code === null ? "not_run" : "failed";
+    const state: TestState = r.ok ? "passed" : r.code === null ? "not_run" : "failed";
     const files = suites.flatMap((s) => s.files);
     return { state, suites: [{ kind: "node", root: "", files, state, ...counts, output: r.output, note: r.note }], note: `the project: ${r.note} (run on this computer)` };
   }
@@ -4278,6 +4285,7 @@ The user answered: ${q.answer}`);
     // The project's own tests decide too: a run whose tests fail is not done, however its reviews went.
     if (this.tests?.state === "failed") parts.push(`The project's tests fail (${this.tests.note.replace(/[.\s]+$/, "")})`);
     else if (this.tests?.state === "passed") parts.push(`The project's tests pass (${this.tests.note.replace(/[.\s]+$/, "")})`);
+    else if (this.tests?.state === "partial") parts.push(`The project's tests were run only in part (${this.tests.note.replace(/[.\s]+$/, "")})`);
     else if (this.tests?.suites.length) parts.push(`The project's tests were not run (${this.tests.note.replace(/[.\s]+$/, "")})`);
     return this.finish(ok && this.tests?.state !== "failed" ? "done" : "failed", `${parts.join(". ")}.`);
   }
