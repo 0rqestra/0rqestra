@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Plan, PlanTask } from "./plan";
 import type { ReturnBrief } from "./return-brief";
+import type { MemorySource } from "./orchestration-context";
 import type { ModeDecision } from "./team-mode";
 
 // A small checkpoint per task, so a backup agent can continue where the primary stopped (for example
@@ -70,9 +71,24 @@ export interface RunState {
   // notes, and the tasks it did not approve with what the reviewer asked for. A retry after a restart then retries the
   // whole job, as one before it does.
   mode?: ModeDecision;
+  // For the checks of the whole result, when the app is closed before they ran: the files the run made, and what those
+  // checks already sent back (once per task, also across a restart); and what was verified of each finished task.
+  whole?: { created: string[]; connectTried: boolean; integrationRedone: string[]; testsRedone: string[] };
+  evidence?: Record<string, SavedEvidence>;
   // The number of the run's last request (usage-ledger.ts), so requests after a restart are numbered on from it.
   usageSeq?: number;
   wholeJob?: { rounds: number; notes: string[]; rejected: Record<string, { fix: boolean; problems: string[]; reviewer: string }> };
+}
+
+// What was verified of one finished task (runner.ts evidenceOf).
+export interface SavedEvidence {
+  approvedBy: string[];
+  passed: string[];
+  missing: string[];
+  ran: { label: string; ok: boolean }[];
+  basis?: MemorySource[];
+  decisions?: [string, number][];
+  shared?: [string, number][];
 }
 
 export interface RunCheckpoint extends RunState {

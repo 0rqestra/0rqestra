@@ -31,7 +31,7 @@ import { outputProblems, unifiedDiff } from "./diff";
 import { applyAnswerEdits } from "./edits";
 import { fileVersion, fileVersions, listFiles, readFiles, writeFiles } from "./workspace";
 import { isStuck, ProviderFailure, providerReason, TOOL_NAME, toolLabel, type ReservationConflict, type TaskReason } from "./recovery";
-import { checkpointPrompt, makeCheckpoint, type CheckpointStep, type RunState, type TaskCheckpoint } from "./checkpoint";
+import { checkpointPrompt, makeCheckpoint, type CheckpointStep, type RunState, type SavedEvidence, type TaskCheckpoint } from "./checkpoint";
 import { codeFiles, fileReader, graphExcerpts, graphInstructions, graphQuestion, isDiscovery, isGraphSkill, relatedTests, wantsGraph, wantsTests, type GraphProvider, type GraphStatus } from "./graph";
 import { SKIP } from "../access/folder-info";
 import { DecisionLog, decisionFor, BUDGET_SPENT, failureAction, mayAttempt, teamSignature, type DecisionRequest } from "./orchestration";
@@ -527,6 +527,8 @@ export class TeamRun {
   private readonly codeWriters = new Map<string, string>();
   private readonly writerOf = new Map<string, string>();
   private integrationDirty = false;
+  // The run has not come through the checks of the whole result (integrate, connect, checkTests) since it last worked.
+  private unchecked = false;
   private testsDirty = false;
   private tests: TestResult | null = null;
   private readonly testsRedone = new Set<string>();
@@ -642,6 +644,13 @@ export class TeamRun {
       this.testsDirty = true;
       if (isCode(f)) { this.codeWriters.set(f.toLowerCase(), id); this.integrationDirty = true; }
     }
+    // The files the run made, and what the checks of the whole result already sent back once.
+    for (const f of r.whole?.created ?? []) this.created.add(f);
+    this.connectDirty = this.created.size > 0;
+    this.connectTried = r.whole?.connectTried ?? false;
+    for (const id of r.whole?.integrationRedone ?? []) this.integrationRedone.add(id);
+    for (const id of r.whole?.testsRedone ?? []) this.testsRedone.add(id);
+    for (const [id, e] of Object.entries(r.evidence ?? {})) if (["done", "unverified"].includes(this.status.get(id) ?? "")) this.restoreEvidence(id, e);
     // Why the blocked tasks wait (a task blocked because an earlier one did not pass is retried with it), and the
     // decision points already raised: the Manager is not asked again about them after a restart.
     for (const [id, c] of Object.entries(r.causes ?? {})) if (this.status.get(id) === "blocked" && (c === "dependency" || c === "halted" || c === "own")) this.cause.set(id, c);
@@ -689,6 +698,8 @@ export class TeamRun {
         early: [...this.startedOnProvisional],
         reads: Object.fromEntries([...this.readSeen].filter(([id]) => ["done", "unverified"].includes(this.status.get(id) ?? "")).map(([id, reads]) => [id, [...reads]])),
         rechecks: Object.fromEntries(this.recheck),
+        whole: { created: [...this.created], connectTried: this.connectTried, integrationRedone: [...this.integrationRedone], testsRedone: [...this.testsRedone] },
+        evidence: Object.fromEntries([...this.status].filter(([, s]) => s === "done" || s === "unverified").map(([id]) => [id, this.evidenceOf(id)])),
         ...(this.mode ? { mode: this.mode } : {}),
         ...(this.ledger.last ? { usageSeq: this.ledger.last } : {}),
         ...(this.finalRounds ? { wholeJob: { rounds: this.finalRounds, notes: this.finalNotes, rejected: Object.fromEntries(this.wholeJob) } } : {}),
@@ -791,6 +802,25 @@ export class TeamRun {
       if (this.decisions.raise(decision)) this.o.emit({ type: "decision", decision });
     } else this.decisions.settle(task.id);
     this.persist();
+  }
+
+  // What the app and the reviewers verified of a finished task, so its result still says so when the checks of the whole
+  // result run after a restart.
+  private evidenceOf(id: string): SavedEvidence {
+    const shared = this.usedSharedDecisions.get(id), used = this.usedDecisions.get(id);
+    return {
+      approvedBy: this.approvedBy.get(id) ?? [], passed: this.passedChecks.get(id) ?? [], missing: this.missingReviews.get(id) ?? [], ran: this.checksRun.get(id) ?? [],
+      ...(this.reviewBasis.has(id) ? { basis: this.reviewBasis.get(id)! } : {}), ...(used ? { decisions: [...used] } : {}), ...(shared ? { shared: [...shared] } : {}),
+    };
+  }
+  private restoreEvidence(id: string, e: SavedEvidence): void {
+    this.approvedBy.set(id, e.approvedBy);
+    this.passedChecks.set(id, e.passed);
+    this.missingReviews.set(id, e.missing);
+    this.checksRun.set(id, e.ran);
+    if (e.basis) this.reviewBasis.set(id, e.basis);
+    if (e.decisions) this.usedDecisions.set(id, new Map(e.decisions));
+    if (e.shared) this.usedSharedDecisions.set(id, new Map(e.shared));
   }
 
   // Phase 6: the task's compact result, from what the runner saw (mission.ts buildResult). Sent to the window (the run
@@ -3861,6 +3891,44 @@ The user answered: ${q.answer}`);
     await this.schedule();
   }
 
+  // What every way to go on with a finished or stopped run needs first.
+  private goOn(agents: TeamAgent[], writeGuard?: { authorize(paths: string[]): Promise<void> }): void {
+    this.o.agents = withoutManager(agents);
+    // A retry asks the tools again: a usage limit may have reset since.
+    this.exhausted.clear();
+    this.backupWait.clear();
+    // And waits again for a teammate's file for the full time.
+    this.awaitingFiles.clear();
+    if (writeGuard) this.o.writeGuard = writeGuard;
+    else delete this.o.writeGuard;
+    this.stopped = false;
+    // A fresh request budget for the retry; usage keeps adding up for the whole run.
+    this.callLimit = this.calls + this.limits.maxCalls;
+    // Likewise a fresh cost budget, counted from what the run has spent so far (the person asked for the retry).
+    if (this.o.budget) this.o.budget = { maxMicros: this.o.budget.maxMicros, spentMicros: -this.micros };
+    // Stopped (or out of budget) before the checks of the whole result were through: they run for all of it again.
+    if (this.unchecked) {
+      this.integrationDirty = this.codeWriters.size > 0;
+      this.testsDirty = this.writerOf.size > 0;
+      this.connectDirty = this.created.size > 0;
+    }
+  }
+
+  // Every task is finished, but the run ended (the app was closed, or Stop) before the checks of the whole result: the
+  // files together, the project's tests and whether the product uses what was made. They run now. No agent is asked
+  // unless a check finds a problem, which then goes back to its task as in any run.
+  async check(agents: TeamAgent[], writeGuard?: { authorize(paths: string[]): Promise<void> }): Promise<void> {
+    if (this.active_) throw new Error("The team is still working on this run.");
+    if (!this.finishedAll) throw new Error("Some tasks are not finished. Retry them first; the final checks follow.");
+    this.goOn(agents, writeGuard);
+    this.notices.length = 0;
+    this.o.emit({ type: "run-resumed", taskIds: [] });
+    await this.schedule();
+  }
+  get finishedAll(): boolean {
+    return this.o.plan.tasks.every((t) => ["done", "unverified"].includes(this.status.get(t.id) ?? ""));
+  }
+
   // Retry (run card): runs one failed or blocked task again, with the agents as they are now, and
   // then the tasks that were waiting for it. Finished tasks keep their output and never run again.
   async retry(taskIds: string | string[], agents: TeamAgent[], writeGuard?: { authorize(paths: string[]): Promise<void> }, options: { switchTo?: string } = {}): Promise<void> {
@@ -3883,7 +3951,6 @@ The user answered: ${q.answer}`);
       this.selected.set(taskId, to.id);
       this.resumed.add(taskId);
     }
-    this.o.agents = withoutManager(agents);
     // Solo mode: the one review did not approve the whole job, so a retry of any of its tasks retries the whole job. The
     // tasks the findings concern get them with their files, as in a round of the review (finalReview); the others keep
     // what they delivered and wait for the review again. Without this a retried task waited for the others, which
@@ -3897,21 +3964,10 @@ The user answered: ${q.answer}`);
       const own = readFiles(this.o.workspace, this.outputs.get(id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
       this.carry.set(id, { problems: wholeJobFindings(w.reviewer, w.problems), files: own });
     }
-    // A retry asks the tools again: a usage limit may have reset since.
-    this.exhausted.clear();
-    this.backupWait.clear();
-    // And waits again for a teammate's file for the full time.
-    this.awaitingFiles.clear();
     // The person asked for it (perhaps with another reviewer, agent or instruction): every answer is reviewed again,
     // even one that is exactly a version rejected before.
     for (const id of ids) this.rejectedVersion.delete(id);
-    if (writeGuard) this.o.writeGuard = writeGuard;
-    else delete this.o.writeGuard;
-    this.stopped = false;
-    // A fresh request budget for the retry; usage keeps adding up for the whole run.
-    this.callLimit = this.calls + this.limits.maxCalls;
-    // Likewise a fresh cost budget, counted from what the run has spent so far (the person asked for the retry).
-    if (this.o.budget) this.o.budget = { maxMicros: this.o.budget.maxMicros, spentMicros: -this.micros };
+    this.goOn(agents, writeGuard);
     // The task, and every task that waited for it (directly or through others) or never started
     // because the run halted. Tasks blocked for their own reasons stay as they are.
     const again = new Set(ids);
@@ -3943,6 +3999,7 @@ The user answered: ${q.answer}`);
   private async schedule(): Promise<void> {
     const { plan } = this.o;
     this.active_ = true;
+    this.unchecked = true;
     const running = new Map<string, Promise<void>>();
     let failure: string | null = null;
     try {
@@ -4107,6 +4164,7 @@ The user answered: ${q.answer}`);
     } finally {
       this.active_ = false;
     }
+    this.unchecked = this.stopped || Boolean(failure);
     if (this.stopped) return this.finish("stopped", "Stopped. Files already written stay in the project folder.");
     const all = plan.tasks.map((t) => this.status.get(t.id));
     const ok = all.every((s) => s === "done" || s === "unverified");

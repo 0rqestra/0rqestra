@@ -124,6 +124,12 @@ export function replanAnswered(messages, runMessageId) {
   return !reply.planning && !ROUND.test(String(reply.text || ''));
 }
 
+// Every part is finished, but the run was stopped (or the app closed) before the app checked the whole result: the files
+// together and the project's tests. The run card offers to run those checks (main/team/runner.ts check).
+export function finalChecksLeft(run) {
+  return run?.status === 'stopped' && !run.undone && (run.tasks || []).length > 0 && !run.tasks.some(openTask);
+}
+
 // rest: what of the run's plan still waits (restOfPlan). With it, a run that finished its own tasks is a part, not Done.
 // published: the project's app is published and checked by the server, so finished code is not yet a product that works.
 export function runEndMessage(run, { rest = null, published = false } = {}) {
@@ -137,6 +143,7 @@ export function runEndMessage(run, { rest = null, published = false } = {}) {
   const mark = run.autoReplan;
   // New files nothing in the product uses yet: built and approved, but the person does not see them.
   const unconnected = Array.isArray(run.connection?.unconnected) ? run.connection.unconnected : [];
+  if (finalChecksLeft(run)) return { tone: 'stopped', text: 'Every part is finished, but the final checks of the whole result did not run before the work stopped, so it is not verified yet. Run the final checks to finish.' };
   if (run.status === 'stopped') {
     // A part can have written its files and still wait for its review when the person stops: those files stay too.
     return { tone: 'stopped', text: [`Stopped. ${done.length + unverified.length} of ${total} parts were finished before the stop.`, done.length + unverified.length || runFiles(run).length ? 'Files already written stay in the project folder.' : ''].filter(Boolean).join(' ') };
