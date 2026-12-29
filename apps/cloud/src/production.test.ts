@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { gatewayClient, RunTokens, StorageClient, SupabaseProjectFiles } from "./production";
 
 // The production adapters against stand-ins: Supabase Storage's REST API in memory, and the gateway.
@@ -89,6 +89,70 @@ describe("project files in Supabase Storage", () => {
     await expect(files.checkpoint("../x", 1, work)).rejects.toThrow(/Invalid run/);
   });
 
+  it("keeps the copy of an earlier conflict, never takes a name the run itself uses, and saves the same copy once", async () => {
+    const s = fakeStorage();
+    const files = new SupabaseProjectFiles(new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: s.fetch }));
+    const at = (rel: string) => s.objects.get(`${USER}/p1/${rel}`)?.toString();
+    s.objects.set(`${USER}/p1/a.txt`, Buffer.from("base"));
+    const first = tmp();
+    const second = tmp();
+    await files.pull(USER, "p1", first, "run-1");
+    await files.pull(USER, "p1", second, "run-2");
+    s.objects.set(`${USER}/p1/a.txt`, Buffer.from("person"));
+    write(first, "a.txt", "run 1");
+    await files.publish(USER, "p1", first, "run-1");
+    // Published again after a lost answer: the copy is already there.
+    await files.publish(USER, "p1", first, "run-1");
+    write(second, "a.txt", "run 2");
+    write(second, "a.txt.from-cloud-2", "the run's own file");
+    await files.publish(USER, "p1", second, "run-2");
+    expect([at("a.txt"), at("a.txt.from-cloud"), at("a.txt.from-cloud-2"), at("a.txt.from-cloud-3")]).toEqual(["person", "run 1", "the run's own file", "run 2"]);
+    expect([...s.objects.keys()].filter((k) => k.startsWith(USER))).toHaveLength(4);
+  });
+
+  it("never overwrites or deletes a file of the person's that it cannot read", async () => {
+    const s = fakeStorage();
+    let unreadable = false;
+    const files = new SupabaseProjectFiles(new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: (async (input: string | URL, init?: RequestInit) => {
+      if (unreadable && !init?.method && /\/p1\/(new|gone)\.txt$/.test(String(input))) return new Response("{}", { status: 400 });
+      return s.fetch(input, init);
+    }) as typeof globalThis.fetch }));
+    const at = (rel: string) => s.objects.get(`${USER}/p1/${rel}`)?.toString();
+    s.objects.set(`${USER}/p1/gone.txt`, Buffer.from("base"));
+    const work = tmp();
+    await files.pull(USER, "p1", work, "run-1");
+    // Both make new.txt, and the run deletes gone.txt; the person's files cannot be read just then.
+    s.objects.set(`${USER}/p1/new.txt`, Buffer.from("person"));
+    write(work, "new.txt", "run");
+    fs.rmSync(path.join(work, "gone.txt"));
+    unreadable = true;
+    expect(await files.publish(USER, "p1", work, "run-1")).toEqual({ written: [], deleted: [], conflicts: ["gone.txt", "new.txt"] });
+    expect([at("new.txt"), at("new.txt.from-cloud"), at("gone.txt")]).toEqual(["person", "run", "base"]);
+  });
+
+  it("stops when a listed file cannot be read, and starts over when it was removed meanwhile", async () => {
+    const s = fakeStorage();
+    let onRead = (): boolean => true;
+    let reads = 0;
+    const store = new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: (async (input: string | URL, init?: RequestInit) => {
+      const key = decodeURIComponent(new URL(String(input)).pathname);
+      if (!init?.method && key.endsWith("/b.txt")) { reads += 1; if (!onRead()) return new Response("{}", { status: 400 }); }
+      return s.fetch(input, init);
+    }) as typeof globalThis.fetch });
+    const files = new SupabaseProjectFiles(store);
+    for (const f of ["a.txt", "b.txt"]) s.objects.set(`${USER}/p1/${f}`, Buffer.from(f));
+    onRead = () => false;
+    await expect(files.pull(USER, "p1", tmp(), "run-4")).rejects.toThrow(/b\.txt is in the project's file list but could not be read/);
+    expect(reads).toBe(3);
+    expect(s.objects.has("_runs/run-4/base.json")).toBe(false);
+    // The person removes both files while they are copied: the run gets the project as it is after that.
+    onRead = () => { for (const f of ["a.txt", "b.txt"]) s.objects.delete(`${USER}/p1/${f}`); s.objects.set(`${USER}/p1/c.txt`, Buffer.from("c")); return false; };
+    const work = tmp();
+    await files.pull(USER, "p1", work, "run-5");
+    expect(fs.readdirSync(work)).toEqual(["c.txt"]);
+    expect(Object.keys(JSON.parse(s.objects.get("_runs/run-5/base.json")!.toString()) as object)).toEqual(["c.txt"]);
+  });
+
   it("keeps only the run's own files in a checkpoint, also when the folder changes while it is made", async () => {
     const s = fakeStorage();
     const work = tmp();
@@ -110,6 +174,98 @@ describe("project files in Supabase Storage", () => {
     expect(changed).toBe(true);
     const kept = [...s.objects].filter(([k]) => k.includes("/blobs/")).map(([, v]) => v.toString());
     expect(kept).toEqual(["first"]);
+  });
+
+  it("never deletes a file that is left out when the run's work is saved, also when the run no longer has it", async () => {
+    const s = fakeStorage();
+    const files = new SupabaseProjectFiles(new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: s.fetch }));
+    const kept = [".claude/settings.json", ".mcp.json", "app/.VSCode/tasks.json", "app/target/notes.txt", "node_modules/a.js"];
+    for (const f of [...kept, "old.txt"]) s.objects.set(`${USER}/p1/${f}`, Buffer.from("person"));
+    const work = tmp();
+    await files.pull(USER, "p1", work, "run-1");
+    fs.rmSync(path.join(work, "old.txt"));
+    const expected = { written: [], deleted: ["old.txt"], conflicts: [] };
+    expect(await files.publish(USER, "p1", work, "run-1")).toEqual(expected);
+    // A resumed run comes from a checkpoint, which has no dependencies or build output.
+    s.objects.set(`${USER}/p1/old.txt`, Buffer.from("person"));
+    const digest = await files.checkpoint("run-1", 1, work);
+    const resumed = tmp();
+    expect(await files.restore("run-1", 1, resumed, digest)).toBe(true);
+    expect(fs.existsSync(path.join(resumed, "app/target"))).toBe(false);
+    expect(await files.publish(USER, "p1", resumed, "run-1")).toEqual(expected);
+    expect([...s.objects.keys()].filter((k) => k.startsWith(USER)).sort()).toEqual(kept.map((f) => `${USER}/p1/${f}`).sort());
+  });
+
+  it("keeps the person's files, as conflicts, where the run left a link or a folder that cannot be read", async () => {
+    const s = fakeStorage();
+    const files = new SupabaseProjectFiles(new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: s.fetch }));
+    for (const f of ["file.txt", "linked/a.txt", "closed/b.txt", "gone/c.txt", "folder"]) s.objects.set(`${USER}/p1/${f}`, Buffer.from("person"));
+    const work = tmp();
+    await files.pull(USER, "p1", work, "r1");
+    for (const f of ["file.txt", "linked", "gone", "folder"]) fs.rmSync(path.join(work, f), { recursive: true });
+    fs.symlinkSync("nowhere", path.join(work, "file.txt"));
+    // Also a link to a folder without the file: what is behind a link says nothing about the person's file.
+    fs.symlinkSync("closed", path.join(work, "linked"));
+    fs.mkdirSync(path.join(work, "folder"));
+    // Closed the way the system does it (a test run as root can read any folder).
+    const closed = path.join(work, "closed");
+    const refuse = (p: fs.PathLike, below: string) => { if (String(p).startsWith(below)) throw Object.assign(new Error("EACCES"), { code: "EACCES" }); };
+    const { readdirSync, lstatSync } = fs;
+    const spies = [
+      vi.spyOn(fs, "readdirSync").mockImplementation(((p: fs.PathLike, o: never) => { refuse(p, closed); return readdirSync(p, o); }) as never),
+      vi.spyOn(fs, "lstatSync").mockImplementation(((p: fs.PathLike, o: never) => { refuse(p, closed + path.sep); return lstatSync(p, o); }) as never),
+    ];
+    try {
+      expect(await files.publish(USER, "p1", work, "r1")).toEqual({ written: [], deleted: ["folder", "gone/c.txt"], conflicts: ["closed/b.txt", "file.txt", "linked/a.txt"] });
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    for (const f of ["file.txt", "linked/a.txt", "closed/b.txt"]) expect(s.objects.get(`${USER}/p1/${f}`)?.toString()).toBe("person");
+  });
+
+  it("keeps those files also when the run goes on from a checkpoint, which has no links or closed folders", async () => {
+    const given = ["file.txt", "linked/a.txt", "closed/b.txt", "gone/c.txt", "again/d.txt"];
+    const s = fakeStorage();
+    const store = new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: s.fetch });
+    for (const f of given) s.objects.set(`${USER}/p1/${f}`, Buffer.from("person"));
+    // Every attempt is a worker of its own, that knows only what is stored.
+    const worker = () => new SupabaseProjectFiles(store);
+    const work = tmp();
+    const first = worker();
+    await first.pull(USER, "p1", work, "r1");
+    for (const f of ["file.txt", "linked", "gone", "again"]) fs.rmSync(path.join(work, f), { recursive: true });
+    fs.symlinkSync("nowhere", path.join(work, "file.txt"));
+    fs.symlinkSync("closed", path.join(work, "linked"));
+    fs.symlinkSync("closed", path.join(work, "again"));
+    // Closed the way the system does it (a test run as root can read any folder).
+    const closed = path.join(work, "closed");
+    const refuse = (p: fs.PathLike, below: string) => { if (String(p).startsWith(below)) throw Object.assign(new Error("EACCES"), { code: "EACCES" }); };
+    const { readdirSync, lstatSync } = fs;
+    const spies = [
+      vi.spyOn(fs, "readdirSync").mockImplementation(((p: fs.PathLike, o: never) => { refuse(p, closed); return readdirSync(p, o); }) as never),
+      vi.spyOn(fs, "lstatSync").mockImplementation(((p: fs.PathLike, o: never) => { refuse(p, closed + path.sep); return lstatSync(p, o); }) as never),
+    ];
+    let digest: string;
+    try {
+      digest = await first.checkpoint("r1", 1, work);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    const work2 = tmp();
+    const second = worker();
+    expect(await second.restore("r1", 1, work2, digest)).toBe(true);
+    expect(fs.readdirSync(work2)).toEqual([]);
+    // Written again and then removed: that the run really did remove.
+    write(work2, "again/d.txt", "run");
+    await second.checkpoint("r1", 2, work2);
+    fs.rmSync(path.join(work2, "again"), { recursive: true });
+    // Restarted once more: the second checkpoint still knows what the first one could not see.
+    digest = await second.checkpoint("r1", 2, work2);
+    const work3 = tmp();
+    const third = worker();
+    expect(await third.restore("r1", 2, work3, digest)).toBe(true);
+    expect(await third.publish(USER, "p1", work3, "r1")).toEqual({ written: [], deleted: ["again/d.txt", "gone/c.txt"], conflicts: ["closed/b.txt", "file.txt", "linked/a.txt"] });
+    for (const f of ["file.txt", "linked/a.txt", "closed/b.txt"]) expect(s.objects.get(`${USER}/p1/${f}`)?.toString()).toBe("person");
   });
 
   it("never writes outside the run's folder, whatever names are in storage", async () => {

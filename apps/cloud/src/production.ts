@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { openAIClient } from "../../desktop/src/main/tool-engine/clients";
 import type { ModelClient } from "../../desktop/src/main/tool-engine/standard";
-import { manifestDigest, NOT_KEPT, NOT_PUBLISHED, plainFiles, runFile, type Manifest, type ProjectFiles, type Published } from "./project-files";
+import { copyNames, hiddenFiles, manifestDigest, NOT_KEPT, NOT_PUBLISHED, notPublished, plainFiles, removedByRun, runFile, UNREADABLE, type Manifest, type ProjectFiles, type Published } from "./project-files";
 import { supabaseHeaders, type SupabaseAuth } from "./queue";
 
 // What the worker uses in production, against Orqestra's Supabase project:
@@ -151,6 +151,11 @@ export function writeInside(root: string, rel: string, body: Buffer): void {
 export class SupabaseProjectFiles implements ProjectFiles {
   private readonly seen = new Map<string, Map<string, { size: number; mtimeMs: number; hash: string }>>();
 
+  // Per run: the files it was given (read once; they never change), and, for a run that goes on from a checkpoint, the
+  // files the manifest named without a hash (hiddenFiles).
+  private readonly given = new Map<string, string[]>();
+  private readonly hidden = new Map<string, Set<string>>();
+
   constructor(private readonly store: StorageClient, private readonly maxBytes = 2_000_000_000) {}
 
   private project(userId: string, projectId: string): string {
@@ -163,21 +168,41 @@ export class SupabaseProjectFiles implements ProjectFiles {
     return `_runs/${runId}`;
   }
 
+  // null: there is no base.
+  private async base(runId: string): Promise<Record<string, string> | null> {
+    const raw = await this.store.get(`${this.runKey(runId)}/base.json`);
+    return raw ? (JSON.parse(raw.toString("utf8")) as Record<string, string>) : null;
+  }
+
   async pull(userId: string, projectId: string, into: string, runId: string): Promise<void> {
+    this.given.delete(runId);
+    this.hidden.delete(runId);
     const prefix = this.project(userId, projectId);
-    const base: Record<string, string> = {};
-    let bytes = 0;
-    for (const key of await this.store.list(prefix)) {
-      const rel = key.slice(prefix.length + 1);
-      if (!safeRel(rel)) continue;
-      const body = await this.store.get(key);
-      if (!body) continue;
-      bytes += body.length;
-      if (bytes > this.maxBytes) throw new Error("The project is larger than a cloud run may take.");
-      writeInside(into, rel, body);
-      base[rel] = sha(body);
+    // A listed file that cannot be read is never left out: the run would work without it, and could save a file of its
+    // own over it. It may have been removed while the files were copied, so the copy starts over from a new list (three tries).
+    let missing = "";
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const base: Record<string, string> = {};
+      let bytes = 0;
+      missing = "";
+      for (const key of await this.store.list(prefix)) {
+        const rel = key.slice(prefix.length + 1);
+        if (!safeRel(rel)) continue;
+        const body = await this.store.get(key);
+        if (!body) { missing = rel; break; }
+        bytes += body.length;
+        if (bytes > this.maxBytes) throw new Error("The project is larger than a cloud run may take.");
+        writeInside(into, rel, body);
+        base[rel] = sha(body);
+      }
+      if (!missing) {
+        await this.store.put(`${this.runKey(runId)}/base.json`, Buffer.from(JSON.stringify(base)));
+        return;
+      }
+      // Only what this copy wrote: the folder can be a disk of its own, with a lost+found that is not ours.
+      for (const top of new Set(Object.keys(base).map((rel) => rel.split("/")[0]!))) fs.rmSync(path.join(into, top), { recursive: true, force: true });
     }
-    await this.store.put(`${this.runKey(runId)}/base.json`, Buffer.from(JSON.stringify(base)));
+    throw new Error(`${missing} is in the project's file list but could not be read, so the run was not started. Try again in a moment.`);
   }
 
   async checkpoint(runId: string, attempt: number, from: string): Promise<string> {
@@ -203,7 +228,14 @@ export class SupabaseProjectFiles implements ProjectFiles {
       now.set(rel, { size: f.size, mtimeMs: f.mtimeMs, hash });
     }
     this.seen.set(key, now);
-    const manifest: Manifest = [...now].map(([rel, f]) => [rel, f.hash] as [string, string]).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+    let given = this.given.get(runId);
+    if (!given) {
+      const base = await this.base(runId);
+      given = Object.keys(base ?? {});
+      if (base) this.given.set(runId, given);
+    }
+    const hidden = hiddenFiles(from, given, now, this.hidden.get(runId) ?? new Set());
+    const manifest: Manifest = [...[...now].map(([rel, f]): Manifest[number] => [rel, f.hash]), ...hidden.map((rel): Manifest[number] => [rel, null])].sort((a, b) => (a[0] < b[0] ? -1 : 1));
     const digest = manifestDigest(manifest);
     await this.store.put(`${run}/manifests/${digest}.json`, Buffer.from(JSON.stringify(manifest)));
     return digest;
@@ -221,30 +253,34 @@ export class SupabaseProjectFiles implements ProjectFiles {
     } catch {
       return false;
     }
-    if (!Array.isArray(manifest) || manifestDigest(manifest) !== digest || !manifest.every((e) => Array.isArray(e) && safeRel(String(e[0])) && /^[0-9a-f]{64}$/.test(String(e[1])))) return false;
+    if (!Array.isArray(manifest) || manifestDigest(manifest) !== digest || !manifest.every((e) => Array.isArray(e) && safeRel(String(e[0])) && (e[1] === null || /^[0-9a-f]{64}$/.test(String(e[1]))))) return false;
     const undo = () => { for (const e of fs.readdirSync(into)) fs.rmSync(path.join(into, e), { recursive: true, force: true }); };
     fs.mkdirSync(into, { recursive: true });
     for (const [rel, hash] of manifest) {
+      if (hash === null) continue;
       const body = await this.store.get(`${run}/blobs/${hash}`);
       if (!body || sha(body) !== hash) { undo(); return false; }
       writeInside(into, rel, body);
     }
+    this.hidden.set(runId, new Set(manifest.filter((e) => e[1] === null).map((e) => e[0])));
     return true;
   }
 
   async dropCheckpoint(runId: string): Promise<void> {
     const run = this.runKey(runId);
     await this.store.remove(await this.store.list(run));
+    this.given.delete(runId);
+    this.hidden.delete(runId);
     for (const k of this.seen.keys()) if (k.startsWith(`${runId}/`)) this.seen.delete(k);
   }
 
   async publish(userId: string, projectId: string, from: string, runId: string): Promise<Published> {
     const prefix = this.project(userId, projectId);
-    const raw = await this.store.get(`${this.runKey(runId)}/base.json`);
-    const base = raw ? (JSON.parse(raw.toString("utf8")) as Record<string, string>) : {};
+    const base = (await this.base(runId)) ?? {};
+    const hidden = this.hidden.get(runId);
     const now = plainFiles(from, NOT_PUBLISHED);
     const current = new Set((await this.store.list(prefix)).map((k) => k.slice(prefix.length + 1)));
-    const theirsOf = async (rel: string) => (current.has(rel) ? ((b) => (b ? sha(b) : null))(await this.store.get(`${prefix}/${rel}`)) : null);
+    const theirsOf = async (rel: string) => (current.has(rel) ? ((b) => (b ? sha(b) : UNREADABLE))(await this.store.get(`${prefix}/${rel}`)) : null);
     const out: Published = { written: [], deleted: [], conflicts: [] };
     for (const rel of now.keys()) {
       if (!safeRel(rel)) continue;
@@ -256,7 +292,12 @@ export class SupabaseProjectFiles implements ProjectFiles {
       const theirs = await theirsOf(rel);
       if (theirs === mine) continue;
       if (theirs !== was) {
-        await this.store.put(`${prefix}/${rel}.from-cloud`, body);
+        // An earlier conflict's copy is kept, unless it is this very version (a publish that is tried again).
+        for (const name of copyNames(rel, (x) => now.has(x) || x in base)) {
+          if (current.has(name) && (await theirsOf(name)) !== mine) continue;
+          if (!current.has(name)) await this.store.put(`${prefix}/${name}`, body);
+          break;
+        }
         out.conflicts.push(rel);
         continue;
       }
@@ -265,9 +306,9 @@ export class SupabaseProjectFiles implements ProjectFiles {
     }
     const gone: string[] = [];
     for (const [rel, was] of Object.entries(base)) {
-      if (now.has(rel) || !current.has(rel)) continue;
+      if (now.has(rel) || !current.has(rel) || notPublished(rel)) continue;
       const theirs = await theirsOf(rel);
-      if (theirs !== was) { out.conflicts.push(rel); continue; }
+      if (theirs !== was || hidden?.has(rel) || !removedByRun(from, rel)) { out.conflicts.push(rel); continue; }
       gone.push(`${prefix}/${rel}`);
       out.deleted.push(rel);
     }
