@@ -55,7 +55,8 @@ export interface CoordinatorDeps {
   rpc: Rpc;
   linkFor: (localProjectId: string) => { sharedProjectId: string; userId: string; path: string } | null;
   branchOf: (folder: string) => Promise<string | null>;
-  onChange?: () => void;
+  // Told which shared project's reservations changed.
+  onChange?: (sharedProjectId: string) => void;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => Timer;
   clearTimer?: (timer: Timer) => void;
@@ -179,12 +180,12 @@ class Lease implements WriteGuard {
       if (r.status === "renewed") {
         this.validUntil = this.deadline(r as Granted);
         this.state = "valid";
-        this.c.changed();
+        this.c.changed(this.projectId);
         return true;
       }
       // Not confirmed: never keep writing on an old lease. Check ownership before anything continues.
       this.state = "paused";
-      this.c.changed();
+      this.c.changed(this.projectId);
       const again = (await this.c.rpc("resume_reservation", { p_reservation_id: this.reservationId, p_lease_token: this.token, p_ttl_seconds: this.c.ttlSeconds })) as
         (Omit<Granted, "status"> & { status: "renewed" | "resumed" | "superseded" | "not_owner" | "released"; conflicts?: unknown });
       if (again.status === "renewed" || again.status === "resumed") {
@@ -194,20 +195,20 @@ class Lease implements WriteGuard {
         this.paths = g.paths ?? this.paths;
         this.validUntil = this.deadline(g);
         this.state = "valid";
-        this.c.changed();
+        this.c.changed(this.projectId);
         return true;
       }
       this.state = "lost";
       this.lostTo = parseConflicts((again as { conflicts?: unknown }).conflicts);
       if (this.timer) this.c.clearTimer(this.timer);
       this.timer = null;
-      this.c.changed();
+      this.c.changed(this.projectId);
       return false;
     } catch {
       // Unreachable: the lease stays usable only until its known expiry.
       if (!this.isValid() && this.state === "valid") {
         this.state = "paused";
-        this.c.changed();
+        this.c.changed(this.projectId);
       }
       return false;
     }
@@ -239,7 +240,7 @@ class Lease implements WriteGuard {
     }
     if (r.status === "expanded") {
       this.paths = (r as Granted).paths ?? [...this.paths, ...outside];
-      this.c.changed();
+      this.c.changed(this.projectId);
       return;
     }
     if (r.status === "conflict") {
@@ -247,7 +248,7 @@ class Lease implements WriteGuard {
       throw new WriteRefused(`Not written: ${conflictMessage(conflicts)}`, conflicts);
     }
     this.state = "paused";
-    this.c.changed();
+    this.c.changed(this.projectId);
     throw new WriteRefused("This run's reservation is no longer held, so writing is paused.");
   }
 
@@ -274,7 +275,7 @@ class Lease implements WriteGuard {
     } catch {
       /* it expires by itself */
     }
-    this.c.changed();
+    this.c.changed(this.projectId);
   }
 }
 
@@ -303,8 +304,8 @@ export class ReservationCoordinator {
     return this.deps.rpc(fn, args);
   }
 
-  changed(): void {
-    this.deps.onChange?.();
+  changed(sharedProjectId: string): void {
+    this.deps.onChange?.(sharedProjectId);
   }
 
   forget(lease: Lease): void {
@@ -354,7 +355,7 @@ export class ReservationCoordinator {
     const g = r as Granted;
     const lease = new Lease(this, link.sharedProjectId, info.runId, g.reservation_id!, g, summary, branch);
     this.leases.set(info.runId, lease);
-    this.changed();
+    this.changed(link.sharedProjectId);
     return { kind: "granted", guard: lease };
   }
 

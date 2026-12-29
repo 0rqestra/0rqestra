@@ -882,6 +882,8 @@ export class WorkspaceSync {
   async restoreFile(rel: string, version: string | null): Promise<void> {
     const safe = syncablePath(rel);
     if (!safe) throw new Error(`Refused path: ${rel}`);
+    // Catch up first: putting a file back over a copy that has not heard of its deletion would be undone by the next sync.
+    if (version !== null) await this.sync({ push: false });
     const s = this.load();
     if (version === null) {
       if (this.localSha(safe, s) !== null) this.removeLocal(safe, s);

@@ -485,6 +485,21 @@ describe("workspace sync between two independent clients", () => {
     await expect(bob.sync.restoreVersion(v1)).rejects.toThrow(/no longer reaches back/);
   });
 
+  it("brings back a file a teammate deleted, also when this copy has not heard of the deletion yet", async () => {
+    const ws = new MemoryWorkspace();
+    const ann = client(ws, "ann");
+    const bob = client(ws, "bob");
+    ann.write("match.js", "m1");
+    await ann.sync.sync();
+    await bob.sync.sync();
+    ann.rm("match.js");
+    await ann.sync.sync();
+    await bob.sync.restoreFile("match.js", sha("m1"));
+    await bob.sync.sync();
+    expect(bob.read("match.js")).toBe("m1");
+    expect(ws.files.get("match.js")?.data.toString()).toBe("m1");
+  });
+
   it("offline recovery: a workspace that was reset (its version went back) never makes a copy delete files; they are sent again", async () => {
     const ws = new MemoryWorkspace();
     const ann = client(ws, "ann");

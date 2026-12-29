@@ -6,9 +6,9 @@ name: Cloud
 on:
   push:
     branches: [main]
-    paths: ["apps/cloud/**", "apps/desktop/src/main/tool-engine/**", ".github/workflows/cloud.yml"]
+    paths: ["apps/cloud/**", "apps/desktop/src/main/tool-engine/**", "apps/desktop/src/main/hosting/**", "apps/desktop/src/ui/verified-delivery*", ".github/workflows/cloud.yml"]
   pull_request:
-    paths: ["apps/cloud/**", "apps/desktop/src/main/tool-engine/**", ".github/workflows/cloud.yml"]
+    paths: ["apps/cloud/**", "apps/desktop/src/main/tool-engine/**", "apps/desktop/src/main/hosting/**", "apps/desktop/src/ui/verified-delivery*", ".github/workflows/cloud.yml"]
 
 permissions:
   contents: read
@@ -17,7 +17,7 @@ jobs:
   docker:
     name: Docker
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -26,6 +26,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: docker pull node:22-bookworm
+      # Hostingens webbläsarkontroller. Utan avbildningen hoppas deras prov över tyst.
+      - run: docker pull mcr.microsoft.com/playwright:v1.63.0-noble
       - run: npx vitest run apps/cloud/src
         env:
           ORQ_CLOUD_DOCKER: "1"
@@ -64,6 +66,12 @@ jobs:
           ORQ_CLOUD_DOCKER: "1"
           ORQ_CLOUD_NETWORK: "1"
           ORQ_CLOUD_ROOT: "1"
+          ORQ_CLOUD_RUNTIME: runsc
+      # Publiceringens kontroller och återställning, på gVisor som på servern.
+      - run: docker pull mcr.microsoft.com/playwright:v1.63.0-noble
+      - run: sudo env "PATH=$PATH" ORQ_CLOUD_DOCKER="$ORQ_CLOUD_DOCKER" ORQ_CLOUD_RUNTIME="$ORQ_CLOUD_RUNTIME" npx vitest run apps/cloud/src/hosting/docker.real.test.ts apps/cloud/src/hosting/browser-box.real.test.ts apps/cloud/src/hosting/recovery-chain.real.test.ts
+        env:
+          ORQ_CLOUD_DOCKER: "1"
           ORQ_CLOUD_RUNTIME: runsc
       # Hela kedjan (cloud-e2e.pg.test.ts): PostgREST i Docker framför Postgres med alla migreringar, workern som den
       # levereras, en workerkrasch mitt i körningen och två personer. Ingen riktig AI anropas.

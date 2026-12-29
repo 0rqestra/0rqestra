@@ -293,7 +293,7 @@ const MESSAGES: Record<string, string> = {
   email_exists: "There is already an account with that email. Sign in instead.",
   reauthentication_needed: "For your safety, ask for a new reset code and set the password right after.",
   invalid_team_name: "Give the team a name of 1 to 80 characters.",
-  too_many_teams: "You already own 20 teams.",
+  too_many_teams: "You already have 20 teams, the most one account can own. Each new cloud or shared project uses one. Remove a team without projects in Settings → Account, or delete a project you no longer need, then try again.",
   not_team_owner: "Only the team owner can do that.",
   invalid_email: "That email address does not look right.",
   already_member: "That person is already in the team.",
@@ -836,7 +836,7 @@ export class TeamsService {
 
   // Hosted projects (main/hosting): requests, access and links through the person's own session, and their status under row-level security.
   hostingRpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
-    if (!["hosting_request", "hosting_request_shared", "hosting_set_access", "hosting_create_link", "hosting_revoke_all", "hosting_secret_set", "hosting_secret_delete", "hosting_secrets_list", "hosting_add_tester", "hosting_remove_tester", "hosting_testing"].includes(fn)) throw new Error("Unknown hosting call.");
+    if (!["hosting_request", "hosting_request_shared", "hosting_set_access", "hosting_create_link", "hosting_revoke_all", "hosting_secret_set", "hosting_secret_delete", "hosting_secrets_list", "hosting_repair_claim", "hosting_repair_reset", "hosting_add_tester", "hosting_remove_tester", "hosting_testing"].includes(fn)) throw new Error("Unknown hosting call.");
     return this.call((api, token) => api.rpc(token, fn, args));
   }
 

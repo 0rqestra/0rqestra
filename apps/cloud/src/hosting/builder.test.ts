@@ -86,7 +86,7 @@ describe("where a hosted project's install and build run", () => {
       start: () => { throw new Error("no"); },
     };
     const c = new HostingController({
-      docker: docker2, root: path.join(dir, "hosting"), user: "1000:1000", sleep: () => Promise.resolve(), healthAttempts: 1, probe: () => Promise.resolve(true),
+      docker: docker2, root: path.join(dir, "hosting"), user: "1000:1000", sleep: () => Promise.resolve(), healthAttempts: 1, probe: () => Promise.resolve(true), check: () => Promise.resolve({ state: "basic", checks: [] }),
       builder: (r) => (seen.push(r), Promise.resolve(ok ? { ok: true, error: null, log: ["$ npm ci", "added 3 packages"] } : { ok: false, error: "npm ci failed (exit 1).", log: ["$ npm ci", "boom"] })),
     });
     const src = path.join(dir, "src");

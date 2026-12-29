@@ -133,7 +133,8 @@ describe("hosting started on a worker", () => {
     const h = await begin();
     stop = h.stop;
     await until(() => db.finished.length === 1);
-    expect(db.finished[0]).toMatchObject({ status: "done", message: "Version 1 is running." });
+    // The real checks ran against the app: it answers, and it has no criteria of its own.
+    expect(db.finished[0]).toMatchObject({ status: "done", message: "Version 1 is running. It has no criteria of its own, so only that it answers was checked." });
     // The files came from the bucket, without node_modules, and the container was made the locked way.
     const run = dockerCalls.find((a) => a[0] === "run" && !a.includes("--rm"))!;
     expect(run).toEqual(expect.arrayContaining(["--read-only", "--cap-drop", "ALL", "--network"]));
