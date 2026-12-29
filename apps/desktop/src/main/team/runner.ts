@@ -26,6 +26,7 @@ import { completeBrief, parseBrief, parseNeeds, type ContextNeed, type ReturnBri
 import { routeModel, routingNeed, type RoutingMode, type ToolModel } from "./routing";
 import { IntelligentRouter, modelTier, type RoutingCandidate, type RoutingOutcome, type RoutingTask } from "../intelligent-routing";
 import { UsageLedger, type CallKind, type UsageEntry, type UsageTotals } from "./usage-ledger";
+import { autoResume, type AutoResume, type RunEnd, type TaskLimit } from "./auto-resume";
 import { AgentLocks, capabilitiesOf, missingText, permissionsOf, qualified, qualifies, taskNeeds, type Capability, type TaskNeeds } from "./assignment";
 import { outputProblems, unifiedDiff } from "./diff";
 import { applyAnswerEdits } from "./edits";
@@ -529,6 +530,13 @@ export class TeamRun {
   private integrationDirty = false;
   // The version of each file as the run last wrote it (lower-case path): what the reviewers and the app's checks saw.
   private readonly wroteVersion = new Map<string, string | null>();
+  // Going on by itself after a usage limit (auto-resume.ts): the limit each task stopped at, how the run ended, and how
+  // many times in a row it went on without the person. subscriptionOnly: it is doing so now, and nothing that costs
+  // money is used, whatever the person allows for work they start themselves.
+  private readonly limitOf = new Map<string, TaskLimit>();
+  private ended: RunEnd | null = null;
+  private autoResumes = 0;
+  private subscriptionOnly = false;
   // The run has not come through the checks of the whole result (integrate, connect, checkTests) since it last worked.
   private unchecked = false;
   private testsDirty = false;
@@ -655,6 +663,12 @@ export class TeamRun {
     for (const [file, version] of Object.entries(r.versionsWritten ?? {})) this.wroteVersion.set(file, version);
     // Compared with the files on disk before anything is said of it (dropStaleEvidence).
     for (const [id, e] of Object.entries(r.evidence ?? {})) if (["done", "unverified"].includes(this.status.get(id) ?? "")) this.restoreEvidence(id, e);
+    for (const [id, limit] of Object.entries(r.limits ?? {})) if (["blocked", "failed"].includes(this.status.get(id) ?? "")) this.limitOf.set(id, limit);
+    this.ended = r.ended ?? null;
+    this.autoResumes = r.autoResumes ?? 0;
+    // What the run had left of its requests and its cost budget. A Retry of the person's gets fresh ones (goOn).
+    if (r.callsLeft !== undefined) this.callLimit = Math.min(this.callLimit, r.callsLeft);
+    if (r.budget) this.o.budget = { maxMicros: this.o.budget?.maxMicros ?? r.budget.maxMicros, spentMicros: r.budget.spentMicros };
     // Why the blocked tasks wait (a task blocked because an earlier one did not pass is retried with it), and the
     // decision points already raised: the Manager is not asked again about them after a restart.
     for (const [id, c] of Object.entries(r.causes ?? {})) if (this.status.get(id) === "blocked" && (c === "dependency" || c === "halted" || c === "own")) this.cause.set(id, c);
@@ -705,6 +719,11 @@ export class TeamRun {
         whole: { created: [...this.created], connectTried: this.connectTried, integrationRedone: [...this.integrationRedone], testsRedone: [...this.testsRedone] },
         versionsWritten: Object.fromEntries(this.wroteVersion),
         evidence: Object.fromEntries([...this.status].filter(([, s]) => s === "done" || s === "unverified").map(([id]) => [id, this.evidenceOf(id)])),
+        limits: Object.fromEntries(this.limitOf),
+        ...(this.ended ? { ended: this.ended } : {}),
+        autoResumes: this.autoResumes,
+        callsLeft: Math.max(0, this.callLimit - this.calls),
+        ...(this.o.budget ? { budget: { maxMicros: this.o.budget.maxMicros, spentMicros: this.o.budget.spentMicros + this.micros } } : {}),
         ...(this.mode ? { mode: this.mode } : {}),
         ...(this.ledger.last ? { usageSeq: this.ledger.last } : {}),
         ...(this.finalRounds ? { wholeJob: { rounds: this.finalRounds, notes: this.finalNotes, rejected: Object.fromEntries(this.wholeJob) } } : {}),
@@ -796,6 +815,9 @@ export class TeamRun {
     this.cause.set(task.id, cause);
     if (reason && (status === "blocked" || status === "failed")) this.reasonOf.set(task.id, reason.kind);
     else this.reasonOf.delete(task.id);
+    if (reason?.kind === "usage_limit" && reason.provider && cause === "own" && (status === "blocked" || status === "failed")) {
+      this.limitOf.set(task.id, { provider: reason.provider, ...(reason.model ? { model: reason.model } : {}), resetsAt: reason.resetsAt && reason.resetsAt * 1000 > Date.now() ? reason.resetsAt : null });
+    } else this.limitOf.delete(task.id);
     const tool = agentId && ["working", "done", "unverified"].includes(status) ? this.toolNow.get(task.id) : undefined;
     const actor = agentId ? this.team().find((member) => member.id === agentId) : undefined;
     this.o.emit({ type: "task", taskId: task.id, status, agentId, attempt, ...(actor ? { agentName: actor.name, agentRole: actor.role } : {}), ...(note ? { note } : {}), ...(reason ? { reason } : {}), ...(tool ? { tool } : {}) });
@@ -1283,9 +1305,13 @@ The user answered: ${q.answer}`);
     return this.o.adapters.connections?.billing?.(tool) === "local" ? "Local" : "Metered API";
   }
 
+  costs(tool: ToolId): boolean {
+    return ["Metered API", "Orqestra AI"].includes(this.billing(tool));
+  }
   private allowed(tool: ToolId, model?: string | null) {
     return (!this.o.plan.codexOnly || tool === "codex") &&
       (this.billing(tool) !== "Metered API" || sharedLimits.allowMetered) &&
+      !(this.subscriptionOnly && this.costs(tool)) &&
       !sharedLimits.limit(tool, model);
   }
 
@@ -3912,7 +3938,9 @@ The user answered: ${q.answer}`);
   }
 
   // What every way to go on with a finished or stopped run needs first.
-  private goOn(agents: TeamAgent[], writeGuard?: { authorize(paths: string[]): Promise<void> }): void {
+  private goOn(agents: TeamAgent[], writeGuard?: { authorize(paths: string[]): Promise<void> }, auto = false): void {
+    this.subscriptionOnly = auto;
+    this.autoResumes = auto ? this.autoResumes + 1 : 0;
     this.o.agents = withoutManager(agents);
     // A retry asks the tools again: a usage limit may have reset since.
     this.exhausted.clear();
@@ -3922,10 +3950,12 @@ The user answered: ${q.answer}`);
     if (writeGuard) this.o.writeGuard = writeGuard;
     else delete this.o.writeGuard;
     this.stopped = false;
-    // A fresh request budget for the retry; usage keeps adding up for the whole run.
-    this.callLimit = this.calls + this.limits.maxCalls;
-    // Likewise a fresh cost budget, counted from what the run has spent so far (the person asked for the retry).
-    if (this.o.budget) this.o.budget = { maxMicros: this.o.budget.maxMicros, spentMicros: -this.micros };
+    // A fresh request budget for the retry; usage keeps adding up for the whole run. Likewise a fresh cost budget, counted
+    // from what the run has spent so far. The person asked for the retry: a run that goes on by itself keeps what is left.
+    if (!auto) {
+      this.callLimit = this.calls + this.limits.maxCalls;
+      if (this.o.budget) this.o.budget = { maxMicros: this.o.budget.maxMicros, spentMicros: -this.micros };
+    }
     // Stopped (or out of budget) before the checks of the whole result were through: they run for all of it again.
     if (this.unchecked) {
       this.integrationDirty = this.codeWriters.size > 0;
@@ -3946,13 +3976,22 @@ The user answered: ${q.answer}`);
     this.dropStaleEvidence();
     await this.schedule();
   }
+  // Whether the run may go on by itself now after a usage limit (auto-resume.ts).
+  autoResume(nowMs: number): AutoResume {
+    return autoResume({ ended: this.ended, resumes: this.autoResumes, limits: this.limitOf }, nowMs);
+  }
+  // The person took the run's files back (Undo): it never goes on by itself.
+  leaveToPerson(): void {
+    this.ended = "stopped";
+    this.persist();
+  }
   get finishedAll(): boolean {
     return this.o.plan.tasks.every((t) => ["done", "unverified"].includes(this.status.get(t.id) ?? ""));
   }
 
   // Retry (run card): runs one failed or blocked task again, with the agents as they are now, and
   // then the tasks that were waiting for it. Finished tasks keep their output and never run again.
-  async retry(taskIds: string | string[], agents: TeamAgent[], writeGuard?: { authorize(paths: string[]): Promise<void> }, options: { switchTo?: string } = {}): Promise<void> {
+  async retry(taskIds: string | string[], agents: TeamAgent[], writeGuard?: { authorize(paths: string[]): Promise<void> }, options: { switchTo?: string; auto?: boolean } = {}): Promise<void> {
     const { plan } = this.o;
     if (this.active_) throw new Error("The team is still working on this run.");
     // Several tasks at once: the ones an answer from the person was waiting for (phase 6).
@@ -3988,7 +4027,7 @@ The user answered: ${q.answer}`);
     // The person asked for it (perhaps with another reviewer, agent or instruction): every answer is reviewed again,
     // even one that is exactly a version rejected before.
     for (const id of ids) this.rejectedVersion.delete(id);
-    this.goOn(agents, writeGuard);
+    this.goOn(agents, writeGuard, options.auto);
     // The task, and every task that waited for it (directly or through others) or never started
     // because the run halted. Tasks blocked for their own reasons stay as they are.
     const again = new Set(ids);
@@ -4022,6 +4061,7 @@ The user answered: ${q.answer}`);
     const { plan } = this.o;
     this.active_ = true;
     this.unchecked = true;
+    this.ended = null;
     const running = new Map<string, Promise<void>>();
     let failure: string | null = null;
     try {
@@ -4206,6 +4246,8 @@ The user answered: ${q.answer}`);
   }
 
   private finish(status: "done" | "failed" | "stopped", summary: string): void {
+    this.ended = status === "failed" && this.unchecked ? "halted" : status;
+    this.persist();
     // Step 2: the run's conversations are removed from disk when it ends.
     for (const key of [...this.sessions.keys()]) this.endSession(key);
     const totals = this.ledger.totals();

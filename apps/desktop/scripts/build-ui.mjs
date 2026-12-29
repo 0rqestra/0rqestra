@@ -169,6 +169,7 @@ modules.shareProjectUI = compile('ShareProject.jsx', jsx);
 modules.canvasImportUI = compile('CanvasImport.jsx', jsx);
 modules.backupAgentsUI = compile('BackupAgents.jsx', jsx);
 modules.backupHelpers = compile('backup-ui.mjs', plain);
+modules.autoResume = compile('auto-resume.mjs', plain);
 modules.calmRun = compile('calm-run.mjs', plain);
 modules.capabilitiesHelpers = compile('capabilities-ui.mjs', plain);
 modules.onboarding = compile('onboarding.mjs', plain);
@@ -212,6 +213,7 @@ modules.emptyTeamsUI = compile('EmptyTeams.jsx', jsx);
 
 const aliases = {
   './conductor.mjs': 'conductor',
+  './auto-resume.mjs': 'autoResume',
   './JoinLink.jsx': 'joinLinkUI', './join-link.mjs': 'joinLinkText',
   '../main/teams/multiplayer/public-member-tree.ts': 'publicMemberTree', '../../team/assignment': 'assignment',
   './ImageGallery.jsx': 'imageGallery', './Confirm.jsx': 'confirmUI', './confirm-ui.mjs': 'confirmText',

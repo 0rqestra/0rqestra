@@ -258,6 +258,13 @@ function AIModelSettings({ statuses, aiSettings, onAISettings, onAccounts, comme
         <input type="checkbox" role="switch" aria-label="Quick fixes" checked={aiSettings.quickFix === true} onChange={(e) => onAISettings?.({ ...aiSettings, quickFix: e.target.checked })}/>
       </label>
     </section>}
+    {/* Only for the person's own subscriptions (main/team/auto-resume.ts). */}
+    {!customer && <section className="ai-model-group" aria-label="Usage limits">
+      <label className="settings-row ai-model-family">
+        <span><strong>Continue after a usage limit</strong><small>A team run that paused only because a subscription reached its limit continues by itself once the limit has reset, at most five times in a row. It never uses a paid API, and never continues a run you stopped. Orqestra must be open.</small></span>
+        <input type="checkbox" role="switch" aria-label="Continue after a usage limit" checked={aiSettings.resumeAfterLimit === true} onChange={(e) => onAISettings?.({ ...aiSettings, resumeAfterLimit: e.target.checked })}/>
+      </label>
+    </section>}
     {rows.some((r) => r.retentionDays) && <section className="ai-model-group" aria-label="Data rules">
       <label className="settings-row ai-model-family">
         <span><strong>No mandatory data retention</strong><small>Leave out models whose AI company must keep your requests (for 30 days with Claude Fable 5.2).</small></span>
