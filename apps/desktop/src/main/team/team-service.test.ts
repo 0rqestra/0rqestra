@@ -4,6 +4,10 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { EventQueue, type ChatEvent, type ProviderAdapter, type ProviderStatus } from "../providers/types.js";
 import { parseAgents, TeamService } from "./team-service.js";
+import { AccessService } from "../access/access-service.js";
+import { AccessStore } from "../access/access-store.js";
+import { useAccess } from "../access/registry.js";
+import { useWorkspaces, Workspaces } from "../workspace/index.js";
 
 const agent = { id: "b1", name: "Code builder", role: "Builder", priority: 1, tool: "codex", model: "gpt-6.1-sol", effort: "high" };
 const plan = { goal: "g", tasks: [{ id: "t1", title: "x", role: "Builder", goal: "y", dependsOn: [], deliverables: ["a.txt"] }] };
@@ -162,5 +166,47 @@ describe("the Manager fits the team to the work", () => {
     expect(TEAM_RULES).toMatch(/Security Reviewer when the work touches sign-in/);
     expect(TEAM_RULES).toMatch(/Debugger when .* last run failed/);
     expect(TEAM_RULES).toMatch(/Change the team when the work changes/);
+  });
+});
+
+describe("a Workspace Library on this computer, shared with every agent", () => {
+  it("counts for the plan's file references and for the Planner's list of project files", async () => {
+    const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "orq-service-library-")));
+    const library = path.join(dir, "library");
+    const run = path.join(dir, "run");
+    fs.mkdirSync(path.join(library, "docs"), { recursive: true });
+    fs.mkdirSync(run);
+    fs.writeFileSync(path.join(library, "docs", "api.md"), "# API");
+    fs.writeFileSync(path.join(library, ".env"), "KEY=secret");
+    const store = new AccessStore(path.join(dir, "data"));
+    const folder = store.addFolder("p1", library).folders[0]!;
+    store.setFolderWrite("p1", folder.id, true);
+    useAccess(new AccessService(store, () => run));
+    useWorkspaces(new Workspaces(path.join(dir, "app"), { checkoutFor: () => null, grantedFolders: (id) => store.project(id).folders, repoOf: () => null }));
+    try {
+      const prompts: string[] = [];
+      const planner: ProviderAdapter = {
+        id: "claude", status: async () => { throw new Error("unused"); },
+        chat: (request) => {
+          prompts.push(request.text);
+          const q = new EventQueue<ChatEvent>();
+          setTimeout(() => { q.push({ type: "completed", text: `<orqestra-plan>${JSON.stringify(plan)}</orqestra-plan>`, usage: null, limits: [] }); q.end(); }, 1);
+          return { events: q, stop: () => {} };
+        },
+      };
+      const service = new TeamService({ codex: new Hanging(), claude: planner }, () => run, () => dir);
+      const referring = { goal: "g", tasks: [{ ...plan.tasks[0], handoff: { references: [{ file: "docs/api.md", why: "the API" }], acceptance: ["ok"] } }] };
+      expect(() => service.prepare({ runId: "run-1", projectId: "p1", agents: [agent], plan: referring })).toThrow(/not in the project folder/);
+      store.setFolderShared("p1", folder.id, true);
+      expect(service.prepare({ runId: "run-1", projectId: "p1", agents: [agent], plan: referring }).plan.tasks[0]!.handoff!.references[0]).toMatchObject({ file: "docs/api.md" });
+      const lead = { ...agent, id: "p1", name: "The architect", role: "Planner", tool: "claude", model: "opus", effort: null };
+      await service.plan({ requestId: "plan-1", projectId: "p1", brief: "Build a log", planner: lead, agents: [lead, agent], team: [{ name: "Code builder", role: "Builder", ready: true }] });
+      expect(prompts.at(-1)).toContain("docs/api.md");
+      expect(prompts.at(-1)).not.toContain(".env");
+    } finally {
+      useAccess(null);
+      useWorkspaces(null);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

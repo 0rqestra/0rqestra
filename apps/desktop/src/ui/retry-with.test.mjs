@@ -24,7 +24,7 @@ describe('try again with another AI', () => {
 
   it('is offered under the last answer only, when it can be retried and more than one AI can answer', () => {
     expect(app).toContain('const againWith=useMemo(()=>retryChoices(chatProviders),[chatProviders]);');
-    expect(app).toContain("retryWith={m.id===project.messages[project.messages.length-1]?.id&&!replying[project.id]&&!m.readOnly&&againWith.length>1?{choices:againWith,onPick:(t)=>retryReply(m.id,t)}:null}");
+    expect(app).toContain("retryWith={m.id===project.messages[project.messages.length-1]?.id&&!replyingHere&&!m.readOnly&&againWith.length>1?{choices:againWith,onPick:(t)=>retryReply(m.id,t)}:null}");
     expect(chat).toContain('{onRetry && retryWith?.choices?.length > 1 && <RetryWith choices={retryWith.choices} onPick={retryWith.onPick} Icon={Icon} />}');
     // Not on an answer that stopped at a usage limit: Retry is not offered there either.
     expect(chat).toContain('retryWith={quota ? null : retryWith}');

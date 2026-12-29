@@ -33,7 +33,7 @@ function compile(file, compilerOptions) {
 
 fs.rmSync(outdir, { recursive: true, force: true });
 fs.mkdirSync(outdir, { recursive: true });
-for (const file of ['index.html', 'app.css', 'recovery.css', 'connections.css', 'tasks.css', 'live.css', 'theme.css', 'boot.css', 'boot.js', 'shell.css', 'livechat.css', 'look.css', 'add-ai.css', 'agents.css', 'tree.css', 'live-view.css', 'work-pulse.css', 'areas.css']) {
+for (const file of ['index.html', 'app.css', 'recovery.css', 'connections.css', 'tasks.css', 'live.css', 'theme.css', 'boot.css', 'boot.js', 'shell.css', 'livechat.css', 'look.css', 'add-ai.css', 'agents.css', 'tree.css', 'live-view.css', 'work-pulse.css', 'areas.css', 'spaces.css']) {
   fs.copyFileSync(path.join(src, file), path.join(outdir, file));
 }
 
@@ -201,6 +201,11 @@ modules.previewMenu = compile('preview-menu.mjs', plain);
 modules.publishUI = compile('PublishMenu.jsx', jsx);
 modules.publishText = compile('publish-ui.mjs', plain);
 modules.oneTab = compile('one-tab.mjs', plain);
+modules.spaces = compile('spaces.mjs', plain);
+modules.chatActivity = compile('activity.mjs', plain);
+modules.chatScheduler = compile('scheduler.mjs', plain);
+modules.chatTabsUI = compile('ChatTabs.jsx', jsx);
+modules.activityCenterUI = compile('ActivityCenter.jsx', jsx);
 modules.errorGuard = compile('ErrorGuard.jsx', jsx);
 modules.problemReport = compile('problem-report.mjs', plain);
 modules.clipboard = compile('clipboard.mjs', plain);
@@ -227,6 +232,7 @@ const aliases = {
   './attach-limits.mjs': 'attachLimits',
   './find-in-chat.mjs': 'findInChat', './FindBar.jsx': 'findBarUI',
   './chat-copy.mjs': 'chatCopy',
+  './spaces.mjs': 'spaces', './activity.mjs': 'chatActivity', './scheduler.mjs': 'chatScheduler', './ChatTabs.jsx': 'chatTabsUI', './ActivityCenter.jsx': 'activityCenterUI',
   './EmptyTeams.jsx': 'emptyTeamsUI',
   './verified-delivery.mjs': 'verifiedDelivery', './verified-delivery-watch.mjs': 'verifiedWatch', './verified-delivery-hook.mjs': 'verifiedHook',
   '../../../../packages/contracts/src/project-config.ts': 'projectConfig',
