@@ -18,6 +18,34 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(path.dirname(root), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 
 describe("Workspace Library", () => {
+  it("shows nothing under the file's name if the app dies while it is being written", () => {
+    const write = fs.writeFileSync;
+    const spies = [
+      vi.spyOn(fs, "writeFileSync").mockImplementation((file, data, options) => {
+        write(file, (data as Uint8Array).subarray(0, 4), options);
+        throw new Error("the process is gone");
+      }),
+      vi.spyOn(fs, "rmSync").mockImplementation(() => {}), // nothing gets to clean up
+    ];
+    try {
+      expect(() => lib.add("p1", "", [{ name: "video.bin", bytes: PNG }])).toThrow();
+    } finally { spies.forEach((spy) => spy.mockRestore()); }
+    expect(fs.existsSync(path.join(root, "video.bin"))).toBe(false);
+    expect(lib.list("p1", "").entries).toEqual([]);
+  });
+
+  it("still adds files, and replaces none, on a disk without hard links", () => {
+    fs.mkdirSync(root, { recursive: true });
+    fs.writeFileSync(path.join(root, "notes.md"), "mine");
+    const spy = vi.spyOn(fs, "linkSync").mockImplementation(() => { throw Object.assign(new Error("not supported"), { code: "ENOTSUP" }); });
+    try {
+      expect(lib.add("p1", "", [{ name: "notes.md", bytes: bytes("new") }]).added).toEqual(["notes (2).md"]);
+    } finally { spy.mockRestore(); }
+    expect(fs.readFileSync(path.join(root, "notes.md"), "utf8")).toBe("mine");
+    expect(fs.readFileSync(path.join(root, "notes (2).md"), "utf8")).toBe("new");
+    expect(fs.readdirSync(root).sort()).toEqual(["notes (2).md", "notes.md"]);
+  });
+
   it("leaves no half-written file when an import stops, and says which files were added", () => {
     const write = fs.writeFileSync;
     const spy = vi.spyOn(fs, "writeFileSync").mockImplementation((file, data, options) => {
