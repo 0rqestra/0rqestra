@@ -1,8 +1,8 @@
 {
   "status": "RUNNING",
-  "phase": "cycle 2: unfixed findings and recovery tests",
+  "phase": "resumed after usage reset: finishing review of run engine and cycle 3",
   "branch": "claude/gifted-cerf-yhbmf5",
-  "latestCommit": "409dd80",
+  "latestCommit": "cbcdd00",
   "completed": [
     "baseline",
     "integrity",
@@ -10,20 +10,22 @@
     "usage-switching",
     "multiplayer",
     "security",
-    "full check + smoke + web build on cc504c1",
     "performance",
-    "all four independent reviews applied"
+    "reviews of cycle 1",
+    "cycle2 sync, runner, recovery",
+    "review of cycle2 sync/stores"
   ],
   "unfinished": [
-    "cycle2-sync",
-    "cycle2-runner",
-    "cycle2-recovery"
+    "review of 969bf0c..cbcdd00 (run engine)",
+    "cycle 3 small findings (tests written, uncommitted in scratchpad/wt/c3)"
   ],
-  "pendingVerification": [],
+  "pendingVerification": [
+    "run engine recovery changes have no independent review yet"
+  ],
   "blockers": [],
-  "nextAction": "Integrate cycle 2 commits, review, npm run check, push, finish reports",
-  "usageResetTime": null,
-  "lastCheckpoint": "2026-12-28T23:40Z",
+  "nextAction": "Integrate the two resumed agents, npm run check, push, write final report, set COMPLETED and disable the scheduled task",
+  "usageResetTime": "2026-12-29T03:00Z (5-hour limit, passed)",
+  "lastCheckpoint": "2026-12-29T03:22Z",
   "completedCycles": 2,
-  "resumeTask": "trig_01EdiHFQLYYta91t61zwZmRp (every 3 h; created, firing not yet observed)"
+  "resumeTask": "trig_01EdiHFQLYYta91t61zwZmRp (every 3 h; observed firing 00:21Z and 03:21Z)"
 }
