@@ -566,3 +566,79 @@ describe("shared app nodes and hosting over the private briefs channel", () => {
     expect(told).toEqual([P, P]);
   });
 });
+
+describe("what was missed while the connection was down", () => {
+  const P2 = "22222222-2222-2222-2222-222222222222";
+  const start = async () => {
+    const calls: string[] = [];
+    const h = harness();
+    const deps = (h.hub as unknown as { deps: Record<string, (p: string) => void> }).deps;
+    for (const name of ["onLive", "onArtifacts", "onTeamChanged", "onWorkspace"]) deps[name] = (p) => calls.push(name === "onTeamChanged" ? name : `${name} ${p.slice(0, 1)}`);
+    h.hub.setTargets([P, P2].map((projectId) => ({ projectId, selfId: ME, memberIds: [ME] })));
+    const open = async () => {
+      const s = h.sockets.at(-1)!;
+      s.onopen?.();
+      await h.flush();
+      s.acceptJoins();
+      return s;
+    };
+    return { h, calls, open, take: () => calls.splice(0).sort() };
+  };
+
+  it("reads notes, mode, shared apps and the team again after a reconnect, the team once for all projects", async () => {
+    const { h, open, take } = await start();
+    let s = await open();
+    h.advance(5_000);
+    // The first join follows a full read: nothing was missed.
+    expect(take()).toEqual(["onWorkspace 1", "onWorkspace 2"]);
+    s.onclose?.();
+    h.advance(1_000);
+    s = await open();
+    h.advance(5_000);
+    expect(take()).toEqual(["onArtifacts 1", "onArtifacts 2", "onLive 1", "onLive 2", "onTeamChanged", "onWorkspace 1", "onWorkspace 2"]);
+    // Only one channel was closed by the server: only that project, and the team.
+    const topic = `realtime:teams:${P}:briefs`;
+    s.serverSends({ topic, event: "phx_close", payload: {}, ref: null });
+    h.advance(1_000);
+    await h.flush();
+    s.acceptJoins();
+    h.advance(5_000);
+    expect(take()).toEqual(["onArtifacts 1", "onLive 1", "onTeamChanged", "onWorkspace 1"]);
+  });
+
+  it("does the same when the first connection failed", async () => {
+    const { h, open, take } = await start();
+    h.sockets[0]!.onclose?.();
+    h.advance(1_000);
+    await open();
+    h.advance(5_000);
+    expect(take()).toContain("onLive 1");
+  });
+
+  it("holds the reads back while the connection keeps dropping", async () => {
+    const { h, open, calls } = await start();
+    await open();
+    for (let i = 0; i < 200; i++) {
+      h.sockets.at(-1)!.onclose?.();
+      h.advance(1_000);
+      await open();
+    }
+    h.advance(20_000);
+    const count = (name: string) => calls.filter((c) => c === name).length;
+    expect(count("onWorkspace 1")).toBe(201);
+    expect(count("onTeamChanged")).toBeLessThan(40);
+    expect(count("onLive 1")).toBeLessThan(40);
+  });
+
+  it("reads nothing for a connection that was closed again before the team was read", async () => {
+    const { h, open, take } = await start();
+    const s = await open();
+    s.onclose?.();
+    h.advance(1_000);
+    await open();
+    h.hub.setTargets([]);
+    take();
+    h.advance(5_000);
+    expect(take()).toEqual([]);
+  });
+});
