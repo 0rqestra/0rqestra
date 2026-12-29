@@ -29,6 +29,14 @@ describe('Workspace Library in the window', () => {
     expect(r.skipped).toBe(1);
     expect((await readDropped([file('a', 'x'), file('b', 'y')], 1)).skipped).toBe(1);
   });
+
+  it('a dropped folder with a size (macOS and Linux give it one) is left out, and the files dropped with it are still added', async () => {
+    const file = (name, text) => ({ name, size: text.length, type: 'text/plain', arrayBuffer: async () => new TextEncoder().encode(text).buffer });
+    const folder = { name: 'assets', size: 128, type: '', arrayBuffer: async () => { throw new DOMException('A requested file or directory could not be found.', 'NotFoundError'); } };
+    const r = await readDropped([file('a.txt', 'hi'), folder, file('b.txt', 'yo')]);
+    expect(r.files.map((f) => f.name)).toEqual(['a.txt', 'b.txt']);
+    expect(r.skipped).toBe(1);
+  });
 });
 
 describe('the Files button', () => {

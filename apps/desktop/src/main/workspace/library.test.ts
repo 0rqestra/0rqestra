@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LIBRARY_LIMITS, ProjectLibrary, safeFolder, safeName } from "./library";
 
 let root: string, outside: string, lib: ProjectLibrary;
@@ -18,6 +18,19 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(path.dirname(root), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 
 describe("Workspace Library", () => {
+  it("leaves no half-written file when an import stops, and says which files were added", () => {
+    const write = fs.writeFileSync;
+    const spy = vi.spyOn(fs, "writeFileSync").mockImplementation((file, data, options) => {
+      if ((data as Uint8Array).byteLength !== PNG.byteLength) return write(file, data, options);
+      write(file, (data as Uint8Array).subarray(0, 4), options);
+      throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+    });
+    try {
+      expect(() => lib.add("p1", "", [{ name: "notes.md", bytes: bytes("a") }, { name: "photo.png", bytes: PNG }, { name: "last.md", bytes: bytes("c") }])).toThrow(/photo\.png could not be added: ENOSPC.*Added before it: notes\.md\./);
+    } finally { spy.mockRestore(); }
+    expect(fs.readdirSync(root)).toEqual(["notes.md"]);
+  });
+
   it("adds picked or dropped files without overwriting and lists folders first", () => {
     expect(lib.list("p1", "").entries).toEqual([]);
     lib.makeFolder("p1", "", "images");
@@ -37,6 +50,34 @@ describe("Workspace Library", () => {
     expect(() => lib.rename("p1", "b.txt", "logo.png")).toThrow(/already exists/);
     expect(lib.pathToRemove("p1", "b.txt")).toBe(path.join(fs.realpathSync(root), "b.txt"));
     expect(() => lib.pathToRemove("p1", "")).toThrow(/cannot be removed/);
+  });
+
+  it("renames only the letter case, but never onto another file whose name differs in letter case", () => {
+    lib.add("p1", "", [{ name: "notes.md", bytes: bytes("a") }]);
+    expect(lib.rename("p1", "notes.md", "Notes.md").path).toBe("Notes.md");
+    expect(fs.readdirSync(root)).toEqual(["Notes.md"]);
+    // Only a disk that tells the two names apart can hold both.
+    if (fs.existsSync(path.join(root, "notes.md"))) return;
+    fs.writeFileSync(path.join(root, "notes.md"), "b");
+    expect(() => lib.rename("p1", "notes.md", "Notes.md")).toThrow(/already exists/);
+    expect(fs.readFileSync(path.join(root, "Notes.md"), "utf8")).toBe("a");
+    expect(fs.readFileSync(path.join(root, "notes.md"), "utf8")).toBe("b");
+  });
+
+  it("renames only the letter case on a disk that takes both names for the same file", () => {
+    lib.add("p1", "", [{ name: "notes.md", bytes: bytes("a") }]);
+    const real = fs.lstatSync;
+    const any = (file: fs.PathLike) => path.join(path.dirname(String(file)), path.basename(String(file)).toLowerCase());
+    const spy = vi.spyOn(fs, "lstatSync").mockImplementation(((file: fs.PathLike, ...rest: []) => real(any(file), ...rest)) as never);
+    try { expect(lib.rename("p1", "notes.md", "NOTES.md").path).toBe("NOTES.md"); } finally { spy.mockRestore(); }
+    expect(fs.readdirSync(root)).toEqual(["NOTES.md"]);
+  });
+
+  it("never renames onto a link, also not one that leads nowhere", () => {
+    lib.add("p1", "", [{ name: "a.txt", bytes: bytes("a") }]);
+    fs.symlinkSync(path.join(outside, "gone"), path.join(root, "link"), "junction");
+    expect(() => lib.rename("p1", "a.txt", "link")).toThrow(/already exists/);
+    expect(fs.lstatSync(path.join(root, "link")).isSymbolicLink()).toBe(true);
   });
 
   it("never reaches outside the project's folder, also not through a link", () => {
@@ -66,5 +107,20 @@ describe("Workspace Library", () => {
     fs.mkdirSync(path.join(root, "node_modules"));
     fs.writeFileSync(path.join(root, "README.md"), "x");
     expect(lib.list("p1", "").entries.map((e) => e.name)).toEqual(["README.md"]);
+  });
+});
+
+describe("version control, dependency folders and the app's own state", () => {
+  it("are hidden and refused however their names are written: Windows and macOS take .GIT for .git", () => {
+    fs.mkdirSync(path.join(root, ".GIT"), { recursive: true });
+    fs.mkdirSync(path.join(root, "Node_Modules"));
+    fs.writeFileSync(path.join(root, ".GIT", "config"), "[core]");
+    fs.writeFileSync(path.join(root, ".ds_store"), "x");
+    fs.writeFileSync(path.join(root, ".gitignore"), "x");
+    expect(lib.list("p1", "").entries.map((e) => e.name)).toEqual([".gitignore"]);
+    for (const name of [".GIT", ".Git", "NODE_MODULES", ".Orqestra", ".ds_store", "thumbs.db"]) expect(() => safeName(name), name).toThrow(/kept by Orqestra/);
+    expect(() => lib.add("p1", ".GIT/hooks", [{ name: "pre-commit", bytes: bytes("x") }])).toThrow(/kept by Orqestra/);
+    expect(() => lib.pathToRemove("p1", ".GIT/config")).toThrow(/kept by Orqestra/);
+    expect(() => lib.makeFolder("p1", "", ".Git")).toThrow(/kept by Orqestra/);
   });
 });

@@ -1561,6 +1561,7 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .preview-address{display:flex;align-items:center;gap:8px;padding:6px 14px;font-size:12px;color:var(--shell-muted);border-bottom:1px solid var(--shell-line);min-width:0}
 .preview-address code{font-size:12px;color:var(--shell-text)}
 .preview-address span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.preview-warning{margin:0;padding:8px 14px;font-size:12px;border-bottom:1px solid var(--shell-line)}
 .preview-tablet{padding:18px 0}
 .preview-tablet .preview-frame{border:1px solid light-dark(#dddddd,#444444);border-radius:14px;box-shadow:0 10px 30px #0000001a}
 .preview-phone-frame{padding:18px 0;align-items:center}
@@ -1659,7 +1660,7 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
    API is allowed, so the frame (and the game in it) keeps running. Chat, sidebar and team tree are out of view. */
 .preview-panel.preview-fullscreen{position:fixed;inset:0;z-index:2147483000;width:auto;height:auto;max-width:none;margin:0;border:0;border-radius:0;background:#000}
 .preview-panel.preview-fullscreen:fullscreen{width:100vw;height:100vh}
-.preview-fullscreen>.panel-header,.preview-fullscreen>.hosting-bar,.preview-fullscreen>.preview-address,.preview-fullscreen>.tree-footer,.preview-fullscreen>.app-log,.preview-fullscreen>.preview-problems,.preview-fullscreen>.preview-edit{display:none}
+.preview-fullscreen>.panel-header,.preview-fullscreen>.hosting-bar,.preview-fullscreen>.preview-address,.preview-fullscreen>.preview-warning,.preview-fullscreen>.tree-footer,.preview-fullscreen>.app-log,.preview-fullscreen>.preview-problems,.preview-fullscreen>.preview-edit{display:none}
 .preview-fullscreen>.preview-stage{flex:1;margin:0;padding:0;background:#000}
 .preview-fullscreen .preview-frame{width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;border:0!important;border-radius:0!important;box-shadow:none!important}
 .preview-game-bar{position:absolute;top:10px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:6px 8px 6px 14px;border-radius:999px;background:#000000b3;color:#fff;font-size:12px;opacity:.85;transition:opacity .4s}

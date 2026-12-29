@@ -10,7 +10,9 @@ import path from "node:path";
 
 export const LIBRARY_LIMITS = { fileBytes: 50_000_000, filesPerAdd: 50, addBytes: 200_000_000, previewBytes: 8_000_000, entries: 2_000 };
 // Not shown and never written: version control and dependency folders, and the app's own state.
-const HIDDEN = new Set([".git", "node_modules", ".orqestra", ".DS_Store", "Thumbs.db"]);
+// Whatever the letter case: Windows and macOS open .git when asked for .GIT.
+const HIDDEN = new Set([".git", "node_modules", ".orqestra", ".ds_store", "thumbs.db"]);
+const hidden = (name: string): boolean => HIDDEN.has(name.toLowerCase());
 const IMAGE: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
 // Windows forbids these names whatever the extension.
 const RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
@@ -26,7 +28,7 @@ export function safeName(raw: unknown): string {
   if (!name || name.length > 200) throw new Error("A name needs 1 to 200 characters.");
   if (name === "." || name === ".." || /[\\/:*?"<>|]/.test(name) || [...name].some((c) => c.charCodeAt(0) < 32)) throw new Error(`"${name}" cannot be used as a name.`);
   if (/[. ]$/.test(name) || RESERVED.test(name)) throw new Error(`"${name}" cannot be used as a name on Windows.`);
-  if (HIDDEN.has(name)) throw new Error(`"${name}" is kept by Orqestra or your tools.`);
+  if (hidden(name)) throw new Error(`"${name}" is kept by Orqestra or your tools.`);
   return name;
 }
 
@@ -36,6 +38,23 @@ export function safeFolder(raw: unknown): string {
   if (typeof raw !== "string" || raw.length > 1024) throw new Error("That folder is not in this project.");
   const parts = raw.split(/[\\/]+/).filter(Boolean);
   return parts.map((p) => safeName(p)).join("/");
+}
+
+const notAdded = (name: string, error: unknown, added: string[]): Error =>
+  new Error(`${name} could not be added: ${(error as Error).message}.${added.length ? ` Added before it: ${added.join(", ")}.` : ""}`, { cause: error });
+
+// Whether another entry already has the new name (a rename would replace it). When only the letter case changes, a disk
+// that ignores case answers with the entry itself: the same file, and its folder does not list the new name.
+function taken(from: string, to: string): boolean {
+  let there: fs.BigIntStats;
+  // The entry itself: a link that leads nowhere is also in the way.
+  try { there = fs.lstatSync(to, { bigint: true }); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+  const mine = fs.lstatSync(from, { bigint: true });
+  const itself = from.toLowerCase() === to.toLowerCase() && there.dev === mine.dev && there.ino === mine.ino;
+  return !itself || fs.readdirSync(path.dirname(to)).includes(path.basename(to));
 }
 
 export class ProjectLibrary {
@@ -59,7 +78,7 @@ export class ProjectLibrary {
     const { abs } = this.resolve(projectId, rel);
     if (!fs.statSync(abs).isDirectory()) throw new Error("That is not a folder.");
     const entries: LibraryEntry[] = [];
-    const dirents = fs.readdirSync(abs, { withFileTypes: true }).filter((d) => !HIDDEN.has(d.name) && (d.isFile() || d.isDirectory()));
+    const dirents = fs.readdirSync(abs, { withFileTypes: true }).filter((d) => !hidden(d.name) && (d.isFile() || d.isDirectory()));
     for (const d of dirents.slice(0, LIBRARY_LIMITS.entries)) {
       let st: fs.Stats;
       try { st = fs.statSync(path.join(abs, d.name)); } catch { continue; }
@@ -90,14 +109,26 @@ export class ProjectLibrary {
       const ext = path.extname(f.name), stem = f.name.slice(0, f.name.length - ext.length);
       for (let i = 1; ; i++) {
         const name = i === 1 ? f.name : `${stem} (${i})${ext}`;
+        const target = path.join(abs, name);
+        let fd: number;
         try {
           // "wx": fails if anything (also a link) is already there, so a race never overwrites.
-          fs.writeFileSync(path.join(abs, name), f.bytes, { flag: "wx" });
-          added.push(rel ? `${rel}/${name}` : name);
-          break;
+          fd = fs.openSync(target, "wx");
         } catch (e) {
-          if ((e as NodeJS.ErrnoException).code !== "EEXIST" || i >= 999) throw e;
+          if ((e as NodeJS.ErrnoException).code !== "EEXIST" || i >= 999) throw notAdded(f.name, e, added);
+          continue;
         }
+        try {
+          fs.writeFileSync(fd, f.bytes);
+        } catch (e) {
+          // The disk filled up, say: a cut-off file must not look like an added one. It is ours, made just above.
+          fs.closeSync(fd);
+          fs.rmSync(target, { force: true });
+          throw notAdded(f.name, e, added);
+        }
+        fs.closeSync(fd);
+        added.push(rel ? `${rel}/${name}` : name);
+        break;
       }
     }
     return { added };
@@ -126,7 +157,7 @@ export class ProjectLibrary {
     const rel = safeFolder(file), n = safeName(name);
     const abs = this.entry(projectId, rel);
     const target = path.join(path.dirname(abs), n);
-    if (target !== abs && fs.existsSync(target) && target.toLowerCase() !== abs.toLowerCase()) throw new Error(`${n} already exists here.`);
+    if (target !== abs && taken(abs, target)) throw new Error(`${n} already exists here.`);
     fs.renameSync(abs, target);
     const parent = rel.split("/").slice(0, -1).join("/");
     return { path: parent ? `${parent}/${n}` : n };
