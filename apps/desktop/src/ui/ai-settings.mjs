@@ -136,7 +136,9 @@ export const forTeam = (statuses, settings) => (Array.isArray(statuses) ? status
   const offModels = settings.offModels || [];
   if (!offModels.length || !Array.isArray(s?.models) || !s.models.length) return [s];
   const models = s.models.filter((m) => !offModels.includes(m?.id));
-  return models.length ? [{ ...s, models }] : [];
+  // "default" and "auto" are not models of their own: with every real model off, the tool is left out.
+  const real = (list) => list.some((m) => !['default', 'auto'].includes(m?.id));
+  return models.length && (real(models) || !real(s.models)) ? [{ ...s, models }] : [];
 });
 
 // The off-list sent with a chat and with every team request: the project's own switches plus the models switched off
