@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { AI_SETTINGS_KEY, MAX_INSTRUCTIONS, cleanAISettings, creditsOffer, dollars, forTeam, orqestraAIView, planOffers, readAISettings, saveAISettings, toggleAI, usageSummary, withRefillDay } from './ai-settings.mjs';
+import { AI_SETTINGS_KEY, MAX_INSTRUCTIONS, cleanAISettings, creditsOffer, dollars, forTeam, modelsOffWith, orqestraAIView, planOffers, readAISettings, saveAISettings, toggleAI, usageSummary, withRefillDay } from './ai-settings.mjs';
 import { modelLabel } from './reply-facts.mjs';
 import { MAX_INSTRUCTIONS as MAIN_MAX_INSTRUCTIONS } from '../main/chat-service.ts';
 
@@ -243,5 +243,32 @@ describe('model names where usage and backups are listed', () => {
   });
   it('names the model of each backup agent', () => {
     expect(read('./BackupAgents.jsx')).toContain('<small>{b.toolName} · {modelLabel(b.model) || b.model}</small>');
+  });
+});
+
+describe('the models switched off under Settings → AI reach the chat and the team', () => {
+  const statuses = [{ provider: 'claude', models: [{ id: 'sonnet' }, { id: 'haiku' }] }, { provider: 'codex', models: [{ id: 'gpt-a' }, { id: 'gpt-b' }] }];
+  const settings = { off: ['codex'], offModels: ['haiku'] };
+  it('adds them to what the project switched off itself', () => {
+    expect(modelsOffWith({ claude: ['sonnet'] }, settings, statuses)).toEqual({ claude: ['sonnet', 'haiku'] });
+  });
+  it('a tool switched off for teams has every model off in a team run, and stays usable in the chat', () => {
+    expect(modelsOffWith({}, settings, statuses, { team: true })).toEqual({ claude: ['haiku'], codex: ['gpt-a', 'gpt-b'] });
+    expect(modelsOffWith({}, settings, statuses)).toEqual({ claude: ['haiku'] });
+  });
+  it('sends nothing when nothing is off', () => {
+    expect(modelsOffWith(undefined, { off: [], offModels: [] }, statuses, { team: true })).toEqual({});
+  });
+  it('the app sends this list with the chat and with every team request', () => {
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain('const modelsOffFor=pid=>modelsOffWith(projects.find(p=>p.id===pid)?.modelsOff,aiSettings,chatProviders,{team:true});');
+    expect(app).toContain('...(Object.keys(chatModelsOff).length?{modelsOff:chatModelsOff}:{})');
+  });
+});
+
+describe('a tool whose every real model is off', () => {
+  it('leaves the team and the tree, although it also lists "default"', () => {
+    const statuses = [{ provider: 'claude', models: [{ id: 'default' }, { id: 'sonnet' }, { id: 'haiku' }] }, { provider: 'gemini', models: [{ id: 'default' }] }];
+    expect(forTeam(statuses, { off: [], offModels: ['sonnet', 'haiku'] }).map((s) => s.provider)).toEqual(['gemini']);
   });
 });
