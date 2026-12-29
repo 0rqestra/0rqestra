@@ -86,8 +86,6 @@ export function clashWith(task: { id: string; writes: string[]; reads: string[] 
 export class FileClaims {
   private readonly owner = new Map<string, string>();
   private readonly waiters: { paths: string[]; taskId: string; resolve: () => void }[] = [];
-  // Who waits for whom, to never wait in a circle (A for B's file while B waits for A's).
-  private readonly waitsOn = new Map<string, string>();
 
   holder(path: string): string | undefined {
     return this.owner.get(norm(path));
@@ -107,12 +105,10 @@ export class FileClaims {
   }
   release(taskId: string): void {
     for (const [p, t] of [...this.owner]) if (t === taskId) this.owner.delete(p);
-    this.waitsOn.delete(taskId);
     for (const w of [...this.waiters]) {
       if (w.paths.every((p) => { const h = this.owner.get(p); return !h || h === w.taskId; })) {
         this.waiters.splice(this.waiters.indexOf(w), 1);
         this.claim(w.taskId, w.paths);
-        this.waitsOn.delete(w.taskId);
         w.resolve();
       }
     }
@@ -123,8 +119,10 @@ export class FileClaims {
     const keys = paths.map(norm);
     const blocker = keys.map((p) => this.owner.get(p)).find((h) => h && h !== taskId);
     if (!blocker) { this.claim(taskId, keys); return true; }
-    for (let at: string | undefined = blocker, n = 0; at && n < 50; at = this.waitsOn.get(at), n += 1) if (at === taskId) return false;
-    this.waitsOn.set(taskId, blocker);
+    // Everyone these paths wait for, directly or through others: with this task among them it would wait for itself.
+    const ahead = new Set(this.holders(keys, taskId));
+    for (const id of ahead) for (const w of this.waiters) if (w.taskId === id) for (const h of this.holders(w.paths, id)) ahead.add(h);
+    if (ahead.has(taskId)) return false;
     await new Promise<void>((resolve) => this.waiters.push({ paths: keys, taskId, resolve }));
     return true;
   }
@@ -132,7 +130,9 @@ export class FileClaims {
   abort(): void {
     const all = this.waiters.splice(0);
     for (const w of all) w.resolve();
-    this.waitsOn.clear();
+  }
+  private holders(keys: string[], except: string): string[] {
+    return keys.map((p) => this.owner.get(p)).filter((h): h is string => Boolean(h) && h !== except);
   }
 }
 
@@ -331,22 +331,62 @@ export class ProviderGate {
     if (this.tryAcquire(tool)) return 0;
     const at = Date.now();
     this.waits += 1;
+    // The place is taken for this request by the one that lets it go on (release, abort), before it continues.
     await new Promise<void>((resolve) => { const l = this.lines.get(tool) ?? []; l.push(resolve); this.lines.set(tool, l); });
-    this.take(tool);
     const ms = Date.now() - at;
     this.waitedMs += ms;
     return ms;
   }
   release(tool: string): void {
     this.running.set(tool, Math.max(0, this.inUse(tool) - 1));
-    if (this.inUse(tool) < this.limit(tool)) this.lines.get(tool)?.shift()?.();
+    if (this.inUse(tool) >= this.limit(tool)) return;
+    // Handed over at once: a new request in the same moment sees the place taken, not one free place for two.
+    const next = this.lines.get(tool)?.shift();
+    if (next) { this.take(tool); next(); }
   }
+  // A stopped run: everyone waiting goes on, sees the stop and gives the place back (so each one is counted here).
   abort(): void {
-    for (const l of this.lines.values()) for (const r of l.splice(0)) r();
+    for (const [tool, l] of this.lines) for (const r of l.splice(0)) { this.running.set(tool, this.inUse(tool) + 1); r(); }
   }
   private take(tool: string): void {
     this.running.set(tool, this.inUse(tool) + 1);
     this.peak.set(tool, Math.max(this.peak.get(tool) ?? 0, this.inUse(tool)));
+  }
+}
+
+// ---- Usage limits reported in this run ---------------------------------------------------------------------------
+
+// The tools whose usage limit was reported in this run, with the reset time the provider gave (seconds since the epoch;
+// null: unknown). A tool with a known reset can be used again once it has passed, never before; one without stays out
+// for the rest of the run (a retry asks it again).
+export class UsageLimits {
+  private readonly until = new Map<string, number | null>();
+  private readonly ended = new Map<string, number>();
+  constructor(private readonly now: () => number = Date.now) {}
+  has(tool: string): boolean {
+    const reset = this.until.get(tool);
+    if (reset === undefined) return false;
+    if (reset === null || reset * 1000 > this.now()) return true;
+    this.until.delete(tool);
+    this.ended.set(tool, this.now());
+    return false;
+  }
+  get(tool: string): number | null | undefined {
+    return this.has(tool) ? this.until.get(tool) : undefined;
+  }
+  // A reset time that has already passed, or a new limit right after the last one ended, says the reported time cannot
+  // be relied on: the tool stays out, so it is not asked again and again. Requests sent at the same time may report
+  // different times: the later one counts, and a known time is kept when another request got none.
+  set(tool: string, resetsAt: number | null): void {
+    const known = this.get(tool);
+    const wrong = this.now() - (this.ended.get(tool) ?? Number.NEGATIVE_INFINITY) < 60_000;
+    const reset = resetsAt !== null && resetsAt * 1000 > this.now() && !wrong ? resetsAt : null;
+    if (known === undefined) this.until.set(tool, reset);
+    else if (known !== null && reset !== null) this.until.set(tool, Math.max(known, reset));
+  }
+  clear(): void {
+    this.until.clear();
+    this.ended.clear();
   }
 }
 

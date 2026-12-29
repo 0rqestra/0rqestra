@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventQueue, type ChatEvent, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus } from "../providers/types.js";
 import { parsePlan } from "./plan.js";
 import { TeamRun, type RunOptions, type TeamAgent, type TeamEvent } from "./runner.js";
@@ -12,7 +12,7 @@ let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-stress-")); });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-type Answer = string | { fail: "provider_error" | "usage_limit" | "not_signed_in" } | "hang";
+type Answer = string | { fail: "provider_error" | "usage_limit" | "not_signed_in"; resetsAt?: number | null } | "hang";
 interface Call { tool: string; who: string; task: string; review: boolean; prompt: string; n: number }
 
 const APPROVE = '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>';
@@ -22,7 +22,7 @@ let version = 0;
 const file = (name: string, content = `// version ${++version}\nmodule.exports = {};`) => `Done.\n<orqestra-file path="${name}">\n${content}\n</orqestra-file>`;
 const fileOf = (p: string) => /Deliver exactly these files: ([^\s,]+)/.exec(p)?.[1] ?? "x.js";
 
-const roles = ["Developer", "Reviewer", "Security Reviewer"];
+const roles = ["Developer", "Reviewer", "Security Reviewer", "Researcher"];
 const task = (id: string, dependsOn: string[] = [], more: object = {}) => ({ id, title: `Task ${id}`, role: "Developer", goal: `Build ${id}.`, dependsOn, deliverables: [`${id}.js`], ...more });
 const agent = (id: string, role: string, tool: ProviderId, priority = 1, more: Partial<TeamAgent> = {}): TeamAgent => ({ id, name: id, role, priority, tool, model: null, effort: null, ...more });
 const rev = agent("rev", "Reviewer", "gemini");
@@ -44,7 +44,7 @@ function team(tasks: object[], agents: TeamAgent[], answer: (c: Call) => Answer 
       const q = new EventQueue<ChatEvent>();
       if (a !== "hang") setTimeout(() => {
         if (typeof a === "string") q.push({ type: "completed", text: a, usage: charge ? { inputTokens: 1, outputTokens: 1, chargedMicros: charge } as never : null, limits: [] });
-        else q.push({ type: "failed", reason: a.fail, message: "It failed.", text: "" });
+        else q.push({ type: "failed", reason: a.fail, message: "It failed.", text: "", ...(a.resetsAt === undefined ? {} : { resetsAt: a.resetsAt }) });
         q.end();
       }, 4);
       return { events: q, stop: () => { q.push({ type: "cancelled", text: "" }); q.end(); } };
@@ -70,6 +70,31 @@ describe("two agents that take over from each other", () => {
     void h.run.start();
     await h.until(() => Boolean(h.finished()));
     expect(h.finished()!.status).toBe("done");
+  });
+});
+
+describe("a task that waits for another task's file", () => {
+  it("does not keep the agent the file's owner needs for its fix", async () => {
+    // Approved research names shared.js, so t1 and t2 may both change it. One developer: t2 takes over the agent while t1
+    // is reviewed, answers, and waits for t1, which holds shared.js. The review rejects t1, which needs the agent again.
+    fs.mkdirSync(path.join(dir, "src"));
+    fs.writeFileSync(path.join(dir, "src", "shared.js"), "module.exports = 0;");
+    const both = (id: string) => `${file(`${id}.js`)}\n${file("src/shared.js")}`;
+    const h = team([task("r", [], { role: "Researcher", goal: "Find the code that holds the total.", deliverables: ["notes/r.md"] }), task("t1", ["r"]), task("t2", ["r"])], [agent("res", "Researcher", "codex"), agent("dev1", "Developer", "claude"), rev],
+      (c) => {
+        if (c.task === "r") return c.review ? null : file("notes/r.md", "Change src/shared.js.");
+        if (c.review) return c.task === "t1" && c.n === 1 ? "hang" : null;
+        return both(c.task);
+      }, { mode: "team" });
+    void h.run.start();
+    const waits = () => (h.run as unknown as { stats: { claimWaits: number } }).stats.claimWaits;
+    await h.until(() => waits() === 1);
+    for (const handle of (h.run as unknown as { active: Set<{ events: EventQueue<ChatEvent> }> }).active) { handle.events.push({ type: "completed", text: reject("Wrong total."), usage: null, limits: [] }); handle.events.end(); }
+    await h.until(() => Boolean(h.finished()));
+    expect(h.finished()!.status).toBe("done");
+    // One request for each version: t2's answer rested on the old shared.js, so it is made again on the new one.
+    expect(h.calls.filter((c) => !c.review && c.task === "t1")).toHaveLength(2);
+    expect(h.calls.filter((c) => !c.review && c.task === "t2")).toHaveLength(2);
   });
 });
 
@@ -111,6 +136,16 @@ describe("what a review found, on the way to the author", () => {
     expect(h.finished()!.status).toBe("done");
   });
 
+  it("is still there after a request that failed", async () => {
+    // One agent on one AI: the attempt after the review fails, and the next one must still know what the review found.
+    const h = team([task("t1")], [dev, rev], (c) => (c.review ? (c.n === 1 ? reject(FOUND) : null) : c.n === 2 ? { fail: "provider_error" } : null));
+    await h.run.start();
+    const last = h.calls.filter((c) => !c.review).at(-1)!;
+    expect(last.n).toBe(3);
+    expect(last.prompt).toContain(FOUND);
+    expect(h.finished()!.status).toBe("done");
+  });
+
   it("is still there after the task waited for another task's file", async () => {
     const h = team([task("t1"), task("t2")], [dev, agent("dev2", "Developer", "codex", 2), rev],
       (c) => (c.task === "t2" ? (!c.review && c.n === 1 ? { fail: "provider_error" } : null) : c.review ? (c.n === 1 ? reject(FOUND) : null) : c.n === 2 ? need("file", "t2.js") : null),
@@ -131,6 +166,48 @@ describe("an agent out of usage", () => {
     await h.run.start();
     expect(h.finished()!.status).toBe("done");
     expect(h.calls.filter((c) => c.tool === "codex")).toHaveLength(1);
+  });
+});
+
+describe("a usage limit whose reset time passes during the run", () => {
+  // Three tasks after one another; the first request to Claude is refused with the given reset time.
+  const limited = (resetsAt: number | null, between: () => void) => {
+    const h = team([task("t1"), task("t2", ["t1"]), task("t3", ["t2"])], [agent("dev1", "Developer", "claude", 1, { backups: ["dev2"] }), agent("dev2", "Developer", "codex", 2), rev],
+      (c) => {
+        if (c.task === "t2" && c.review) between();
+        return c.tool === "claude" && h.calls.filter((x) => x.tool === "claude").length === 1 ? { fail: "usage_limit", resetsAt } : null;
+      }, { mode: "team" });
+    return h;
+  };
+  const authors = (h: ReturnType<typeof team>) => h.calls.filter((c) => !c.review).map((c) => `${c.task}:${c.tool}`);
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("uses the tool again after the reset, never before", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const reset = Math.ceil(Date.now() / 1000) + 3600;
+    const h = limited(reset, () => vi.setSystemTime(reset * 1000 + 1000));
+    await h.run.start();
+    expect(authors(h)).toEqual(["t1:claude", "t1:codex", "t2:codex", "t3:claude"]);
+    expect(h.finished()!.status).toBe("done");
+  });
+
+  it("keeps the tool out one second before the reset, and for the whole run when the reset is unknown", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const reset = Math.ceil(Date.now() / 1000) + 3600;
+    const early = limited(reset, () => vi.setSystemTime(reset * 1000 - 1000));
+    await early.run.start();
+    expect(authors(early)).toEqual(["t1:claude", "t1:codex", "t2:codex", "t3:codex"]);
+    const unknown = limited(null, () => vi.setSystemTime(Date.now() + 86_400_000));
+    await unknown.run.start();
+    expect(authors(unknown)).toEqual(["t1:claude", "t1:codex", "t2:codex", "t3:codex"]);
+  });
+
+  it("does not ask again and again when the reset time given has already passed", async () => {
+    const h = team([task("t1")], [agent("dev1", "Developer", "claude"), rev], (c) => (c.tool === "claude" ? { fail: "usage_limit", resetsAt: Math.floor(Date.now() / 1000) - 60 } : null),
+      { mode: "team", pool: ["claude", "codex"], limits: { maxCalls: 20 } });
+    await h.run.start();
+    expect(h.calls.filter((c) => c.tool === "claude")).toHaveLength(1);
+    expect(h.finished()!.status).toBe("done");
   });
 });
 

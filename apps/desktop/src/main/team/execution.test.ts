@@ -140,6 +140,22 @@ describe("phase 7: what tasks hold and build on (execution.ts)", () => {
     expect(c.holder("a.js")).toBe("t2");
   });
 
+  it("sees a circle through any of the tasks a task waits for, not only the first", async () => {
+    const c = new FileClaims();
+    c.claim("t1", ["a.js"]);
+    c.claim("t2", ["b.js"]);
+    c.claim("t3", ["c.js"]);
+    // t1 waits for t2 and t3; t3 then asks for t1's file.
+    let got = false;
+    const waiting = c.whenFree("t1", ["b.js", "c.js"]).then(() => { got = true; });
+    const refused = await Promise.race([c.whenFree("t3", ["a.js"]), new Promise((r) => setTimeout(() => r("waits in a circle"), 50))]);
+    expect(refused).toBe(false);
+    c.release("t2");
+    c.release("t3");
+    await waiting;
+    expect(got).toBe(true);
+  });
+
   it("keeps each provider below its limit of requests at once, and lowers it after a refusal", async () => {
     const g = new ProviderGate({ claude: 2 });
     expect(g.tryAcquire("claude")).toBe(true);
@@ -152,6 +168,32 @@ describe("phase 7: what tasks hold and build on (execution.ts)", () => {
     expect(g.lower("claude")).toBe(1);
     expect(g.limit("claude")).toBe(1);
     expect(g.limit("codex")).toBe(4);
+  });
+
+  it("hands a freed place to the request that waits, so a new one arriving in the same moment does not go over the limit", async () => {
+    const g = new ProviderGate({ claude: 1 });
+    expect(g.tryAcquire("claude")).toBe(true);
+    const waiting = g.acquire("claude");
+    // The place is given back and a new request arrives before the waiting one has continued.
+    g.release("claude");
+    expect(g.tryAcquire("claude")).toBe(false);
+    await waiting;
+    expect(g.inUse("claude")).toBe(1);
+    expect(g.peak.get("claude")).toBe(1);
+    g.release("claude");
+    expect(g.inUse("claude")).toBe(0);
+  });
+
+  it("counts right again after a stop, when everyone waiting is let go and gives the place back", async () => {
+    const g = new ProviderGate({ claude: 1 });
+    g.tryAcquire("claude");
+    const waiting = [g.acquire("claude"), g.acquire("claude")];
+    g.abort();
+    await Promise.all(waiting);
+    for (let i = 0; i < 3; i += 1) g.release("claude");
+    expect(g.inUse("claude")).toBe(0);
+    expect(g.tryAcquire("claude")).toBe(true);
+    expect(g.tryAcquire("claude")).toBe(false);
   });
 
   it("reuses context only for the same access and unchanged files", () => {
