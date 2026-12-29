@@ -61,7 +61,8 @@ export interface PresenceDeps {
   // A project's briefs may have changed: a "brief_changed" broadcast arrived, or the briefs channel
   // was (re)joined after a connection loss, so missed changes must be read again (phase 3).
   onBriefs?: (projectId: string) => void;
-  // Someone joined or left the team: read the team again (new members' status and Managers).
+  // Someone joined or left the team, or the project channels were joined again after a connection loss (once for all of
+  // them): read the team again (new members' status and Managers, each project's workspace and settings).
   onTeamChanged?: (projectId: string) => void;
   // The signed-in user's friends or team invitations changed (a "friends_changed" broadcast on
   // their own topic), or that topic was (re)joined after a connection loss: read them again.
@@ -76,9 +77,11 @@ export interface PresenceDeps {
   // The project's workspace log has new entries (a "workspace_changed" broadcast: files or the team's
   // work, phase 4), or the channel was (re)joined, so entries missed meanwhile must be read: catch up.
   onWorkspace?: (projectId: string) => void;
-  // The live view's notes or mode changed (a "live_changed" broadcast); it only reads on this.
+  // The live view's notes or mode changed (a "live_changed" broadcast), or the channel was joined again after a
+  // connection loss; it only reads on this.
   onLive?: (projectId: string) => void;
-  // A shared app node changed, or the hosting of a shared project changed state (an "artifact_changed" or "hosting_changed" broadcast).
+  // A shared app node changed, or the hosting of a shared project changed state (an "artifact_changed" or "hosting_changed" broadcast),
+  // or the channel was joined again after a connection loss.
   onArtifacts?: (projectId: string) => void;
   // Friends' presence changed (someone came online or left, or the connection changed).
   onFriends?: (presence: FriendsPresence) => void;
@@ -105,6 +108,8 @@ interface Channel {
   joinRef: string | null;
   state: "idle" | "joining" | "joined" | "denied";
   synced: boolean;
+  // The connection was down (or never came up) since the last join: broadcasts may have been missed.
+  missed?: boolean;
   presence: Map<string, unknown[]>;
   tracked: boolean;
   // The state last tracked on a project channel ("online" or "away").
@@ -134,6 +139,7 @@ export class PresenceHub {
   private pendingHeartbeat: string | null = null;
   private heartbeatTimer: Timer | null = null;
   private reconnectTimer: Timer | null = null;
+  private teamTimer: Timer | null = null;
   private attempts = 0;
   private downSince: number | null = null;
   private everLive = false;
@@ -277,7 +283,8 @@ export class PresenceHub {
     this.stopped = true;
     if (this.reconnectTimer) this.clearTimer(this.reconnectTimer);
     if (this.heartbeatTimer) this.clearTimer(this.heartbeatTimer);
-    this.reconnectTimer = this.heartbeatTimer = null;
+    if (this.teamTimer) this.clearTimer(this.teamTimer);
+    this.reconnectTimer = this.heartbeatTimer = this.teamTimer = null;
     const socket = this.socket;
     this.socket = null;
     this.open = false;
@@ -364,6 +371,7 @@ export class PresenceHub {
   private reset(ch: Channel): void {
     if (ch.state !== "denied") ch.state = "idle";
     ch.synced = false;
+    ch.missed = true;
     ch.joinRef = null;
     ch.tracked = false;
     ch.trackedState = undefined;
@@ -429,6 +437,20 @@ export class PresenceHub {
     }
   }
 
+  // Joined again after a connection loss: what is otherwise read only on its own broadcast. A connection that comes and
+  // goes is held back like a burst of broadcasts (traffic-guard.ts), and the team is read once however many projects
+  // there are. The live view merges its signal with the workspace's, so that is still one read per project.
+  private catchUp(projectId: string): void {
+    traffic.note("rt:rejoined");
+    this.coalesce.run(`rejoined|live|${projectId}`, () => this.deps.onLive?.(projectId));
+    this.coalesce.run(`rejoined|artifacts|${projectId}`, () => this.deps.onArtifacts?.(projectId));
+    if (this.teamTimer) return;
+    this.teamTimer = this.setTimer(() => {
+      this.teamTimer = null;
+      this.coalesce.run("rejoined|team", () => this.deps.onTeamChanged?.(projectId));
+    }, 1_000);
+  }
+
   private syncTrack(ch: Channel): void {
     if (ch.kind !== "presence" || !ch.isSelf || !this.open || ch.state !== "joined") return;
     // Friends see Online, Idle or Away from activity inside 0rqestra, so the friends topic stays
@@ -484,6 +506,8 @@ export class PresenceHub {
             this.deps.onTree?.(ch.projectId);
             this.deps.onOrchestration?.(ch.projectId);
             this.deps.onWorkspace?.(ch.projectId);
+            if (ch.missed) this.catchUp(ch.projectId);
+            ch.missed = false;
           }
           if (ch.kind === "inbox") {
             ch.synced = true;

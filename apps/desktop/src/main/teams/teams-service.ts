@@ -2875,7 +2875,8 @@ export class TeamsService {
   }
 
   // A "workspace_changed" announcement arrived for a shared project, or its channel was joined again
-  // after a connection loss: bring in what changed (files and the work log).
+  // after a connection loss: bring in what changed (files and the work log). The live view's notes and mode, the shared
+  // apps and the team have signals of their own, which the hub also gives when a channel is joined again (presence.ts).
   workspaceChanged(projectId: string): void {
     if (!UUID.test(projectId) || !this.session) return;
     // The live view reads the change feed on a file signal (it has its own debounce and only reads).

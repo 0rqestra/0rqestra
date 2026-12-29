@@ -27,6 +27,8 @@ export const DEFAULT_LIMITS: Record<string, number> = {
   "POST /rest/v1/rpc/append_work_event": 90,
   "POST /rest/v1/rpc/save_member_tree": 30,
   "rt:": 180,
+  // Project channels joined again: more than this is a connection that comes and goes.
+  "rt:rejoined": 30,
 };
 
 export interface TrafficMeterOptions {

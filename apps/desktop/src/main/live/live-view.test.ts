@@ -250,6 +250,22 @@ describe("traffic", () => {
     }
     expect({ messages: server.messages, writes: server.writes }).toEqual(base);
   });
+
+  it("after a reconnect, the signals for files and notes give one read, with the mode and comments missed offline", async () => {
+    const { server, a, b } = await pair("reconnect", "watch");
+    await b.service.view("p");
+    const listeners = server.listeners.splice(0);
+    await a.service.setMode("p", "collaborate");
+    await a.service.addNote("p", { kind: "comment", body: "written while b was offline" });
+    server.listeners.push(...listeners);
+    const before = b.service.stats.refreshes;
+    b.service.signal("p", "files");
+    b.service.signal("p", "live");
+    await settle();
+    expect(b.service.stats.refreshes - before).toBe(1);
+    const seen = await b.service.view("p", { refresh: false });
+    expect([seen.mode, seen.notes.map((x) => x.body)]).toEqual(["collaborate", ["written while b was offline"]]);
+  });
 });
 
 describe("publish to GitHub", () => {
