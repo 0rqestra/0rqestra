@@ -61,8 +61,9 @@ export const notPublished = (rel: string): boolean => rel.split("/").some((name)
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
-// A checkpoint's manifest: every file and its SHA-256, in a fixed order, and the digest of that.
-export type Manifest = [string, string][];
+// A checkpoint's manifest: every file and its SHA-256, in a fixed order, and the digest of that. null instead of a
+// hash: a file the run was given that is not in the checkpoint, though the run did not remove it (hiddenFiles).
+export type Manifest = [string, string | null][];
 export const manifestDigest = (m: Manifest): string => createHash("sha256").update(JSON.stringify(m)).digest("hex");
 
 // Plain files under `root`, relative with "/", skipping the given folder names and every link.
@@ -131,6 +132,16 @@ export function removedByRun(from: string, rel: string): boolean {
   }
 }
 
+// The run's files that a checkpoint leaves out without the run having removed them: a link stands in their place, or they
+// cannot be seen. In a folder restored from the checkpoint they are just missing, so the manifest names them. `earlier`:
+// the ones an earlier checkpoint named; one that the run has written since is an ordinary file again.
+export function hiddenFiles(from: string, base: Iterable<string>, now: { has(rel: string): boolean }, earlier: Set<string>): string[] {
+  for (const rel of earlier) if (now.has(rel)) earlier.delete(rel);
+  const out = new Set(earlier);
+  for (const rel of base) if (!now.has(rel) && !notPublished(rel) && !removedByRun(from, rel)) out.add(rel);
+  return [...out];
+}
+
 function copyFile(from: string, to: string): void {
   fs.mkdirSync(path.dirname(to), { recursive: true });
   // Never through a link that appeared at the destination.
@@ -142,6 +153,9 @@ function copyFile(from: string, to: string): void {
 export class LocalProjectFiles implements ProjectFiles {
   // What each run's last checkpoint held (size and time), so the next one copies only what changed.
   private readonly seen = new Map<string, Map<string, { size: number; mtimeMs: number; hash?: string }>>();
+
+  // Per run that goes on from a checkpoint: the files its manifest named without a hash (hiddenFiles).
+  private readonly hidden = new Map<string, Set<string>>();
 
   constructor(private readonly root: string, private readonly maxBytes = 2_000_000_000) {}
 
@@ -164,7 +178,17 @@ export class LocalProjectFiles implements ProjectFiles {
     return path.join(this.runDir(runId), "base.json");
   }
 
+  // Empty when there is none (an empty project).
+  private base(runId: string): Record<string, string> {
+    try {
+      return JSON.parse(fs.readFileSync(this.basePath(runId), "utf8")) as Record<string, string>;
+    } catch {
+      return {};
+    }
+  }
+
   async pull(userId: string, projectId: string, into: string, runId: string): Promise<void> {
+    this.hidden.delete(runId);
     const src = this.project(userId, projectId);
     const base: Record<string, string> = {};
     for (const [rel] of plainFiles(src, new Set())) {
@@ -207,7 +231,8 @@ export class LocalProjectFiles implements ProjectFiles {
       f.hash = hash;
     }
     this.seen.set(key, now);
-    const manifest: Manifest = [...now].map(([rel, f]) => [rel, f.hash!] as [string, string]).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+    const hidden = hiddenFiles(from, Object.keys(this.base(runId)), now, this.hidden.get(runId) ?? new Set());
+    const manifest: Manifest = [...[...now].map(([rel, f]): Manifest[number] => [rel, f.hash!]), ...hidden.map((rel): Manifest[number] => [rel, null])].sort((a, b) => (a[0] < b[0] ? -1 : 1));
     const digest = manifestDigest(manifest);
     const file = path.join(manifests, `${digest}.json`);
     if (!fs.existsSync(file)) fs.writeFileSync(file, JSON.stringify(manifest));
@@ -234,11 +259,12 @@ export class LocalProjectFiles implements ProjectFiles {
       return false;
     }
     const valid = Array.isArray(manifest) && manifestDigest(manifest) === d &&
-      manifest.every((e) => Array.isArray(e) && typeof e[0] === "string" && /^[0-9a-f]{64}$/.test(String(e[1])) && !e[0].split("/").some((x) => x === ".." || x === "" || x === "."));
+      manifest.every((e) => Array.isArray(e) && typeof e[0] === "string" && (e[1] === null || /^[0-9a-f]{64}$/.test(String(e[1]))) && !e[0].split("/").some((x) => x === ".." || x === "" || x === "."));
     if (!valid) return false;
     const undo = () => { for (const e of fs.readdirSync(into)) fs.rmSync(path.join(into, e), { recursive: true, force: true }); };
     fs.mkdirSync(into, { recursive: true });
     for (const [rel, hash] of manifest) {
+      if (hash === null) continue;
       const target = path.join(into, rel);
       if (path.relative(into, target).startsWith("..")) { undo(); return false; }
       try {
@@ -250,23 +276,22 @@ export class LocalProjectFiles implements ProjectFiles {
       // Checked where it landed.
       if (hashOf(target) !== hash) { undo(); return false; }
     }
+    this.hidden.set(runId, new Set(manifest.filter((e) => e[1] === null).map((e) => e[0])));
     return true;
   }
 
   async dropCheckpoint(runId: string): Promise<void> {
     fs.rmSync(this.runDir(runId), { recursive: true, force: true });
+    this.hidden.delete(runId);
     for (const k of this.seen.keys()) if (k.startsWith(`${runId}/`)) this.seen.delete(k);
   }
 
   async publish(userId: string, projectId: string, from: string, runId: string): Promise<Published> {
     const dst = this.project(userId, projectId);
     fs.mkdirSync(dst, { recursive: true });
-    let base: Record<string, string> = {};
-    try {
-      base = JSON.parse(fs.readFileSync(this.basePath(runId), "utf8")) as Record<string, string>;
-    } catch {
-      // No base (an empty project): everything the run has is new.
-    }
+    // No base (an empty project): everything the run has is new.
+    const base = this.base(runId);
+    const hidden = this.hidden.get(runId);
     const now = plainFiles(from, NOT_PUBLISHED);
     const out: Published = { written: [], deleted: [], conflicts: [] };
     for (const rel of now.keys()) {
@@ -295,7 +320,7 @@ export class LocalProjectFiles implements ProjectFiles {
       const target = path.join(dst, rel);
       const theirs = projectHash(target);
       if (theirs === null) continue;
-      if (theirs !== was || !removedByRun(from, rel)) {
+      if (theirs !== was || hidden?.has(rel) || !removedByRun(from, rel)) {
         out.conflicts.push(rel);
         continue;
       }
