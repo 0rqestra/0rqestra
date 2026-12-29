@@ -73,6 +73,15 @@ describe.skipIf(!enabled)("conditional project file writes in PostgreSQL", () =>
     expect(await remove("_runs/r/blob")).toBe("_runs/r/blob");
   });
 
+  it("forgets the mark when the content changes without new metadata", async () => {
+    await db.psql(upload("u/p/a", "v1", about("none")));
+    await db.psql(upload("u/p/a", "v1", about("v1", { orq_remove: true })));
+    // An upload that leaves the object's metadata as it was.
+    await db.psql(`update storage.objects set metadata = '{"eTag":"\\"v2\\""}' where name = 'u/p/a';`);
+    expect(await remove("u/p/a")).toBe("");
+    expect(await tag("u/p/a")).toBe("v2");
+  });
+
   it("can be taken back and applied again", async () => {
     const run = (file: string) => db.psql(fs.readFileSync(path.resolve(file), "utf8"));
     await run("supabase/deploy/rollback-20261229100000_cloud_file_conditional_write.sql");

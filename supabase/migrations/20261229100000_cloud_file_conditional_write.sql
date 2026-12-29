@@ -20,7 +20,11 @@ declare
   expected text := new.user_metadata ->> 'orq_expect';
 begin
   if tg_op = 'UPDATE' then
-    if new.user_metadata is not distinct from old.user_metadata then return new; end if;
+    if new.user_metadata is not distinct from old.user_metadata then
+      -- A save that brings no metadata of its own keeps the old one: a mark to remove is not about the new content.
+      if new.metadata ->> 'eTag' is distinct from old.metadata ->> 'eTag' then new.user_metadata := new.user_metadata - 'orq_remove'; end if;
+      return new;
+    end if;
     if expected <> 'none' and expected = btrim(regexp_replace(coalesce(old.metadata ->> 'eTag', ''), '^W/', ''), '"') then return new; end if;
   elsif expected = 'none' then
     return new;
