@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { accessLevel, accessText, agentAccessOf, connectorCatalog, folderTest, formerAuthors, providerOf, searchConnectors, searchSkills, skillRows } from './capabilities-ui.mjs';
+import { accessLevel, accessText, agentAccessOf, connectorCatalog, folderTest, formerAuthors, pluginImportText, providerOf, searchConnectors, searchSkills, skillRows } from './capabilities-ui.mjs';
 
 const library = [
   { id: 's1', name: 'Code review', description: 'Checks pull requests' },
@@ -128,5 +128,18 @@ describe('authors of waiting files who have left the team', () => {
   it('gets the author of each waiting file from the app and shows a row for it', () => {
     expect(readFileSync(new URL('../main/access/access-ipc.ts', import.meta.url), 'utf8')).toContain('agentKey: f.agentKey');
     expect(readFileSync(new URL('./ComputerAccess.jsx', import.meta.url), 'utf8')).toContain('formerAuthors(view, agents)');
+  });
+});
+
+describe('skills from a plugin in the picker', () => {
+  const plugin = { name: 'superpowers', left: ['commands', 'hooks', 'MCP servers'], skills: [{ selectionId: 'a' }, { selectionId: 'b' }] };
+  it('says what is left out and counts the ticked skills', () => {
+    expect(pluginImportText(plugin, new Set(['a', 'b']), 'Builder')).toEqual({
+      note: 'Only the skills are imported. Its commands, hooks and MCP servers are left out, so nothing in the plugin runs.',
+      add: 'Add 2 skills to Builder', count: 2,
+    });
+    expect(pluginImportText(plugin, new Set(['a']), 'Builder').add).toBe('Add 1 skill to Builder');
+    expect(pluginImportText(plugin, new Set(), 'Builder')).toMatchObject({ add: 'Choose at least one skill', count: 0 });
+    expect(pluginImportText({ ...plugin, left: [] }, new Set(['a']), 'B').note).toBe('Only the skills are imported. Skills are text, so nothing in the plugin runs.');
   });
 });

@@ -46,6 +46,17 @@ export function registerCapabilitiesIpc(isTrusted: (event: IpcMainInvokeEvent) =
     if (result.canceled || !chosen) return null;
     return store.stagePath(chosen);
   });
+  // Choose a Claude Code plugin folder; returns its skills to preview (nothing saved yet). Only the
+  // skills can be imported: the plugin's hooks, commands, agents and MCP servers are left out.
+  ipcMain.handle("capabilities:choose-plugin", async (event) => {
+    guard(event);
+    const window = getWindow();
+    const options = { title: "Choose a plugin folder (with skills/)", properties: ["openDirectory" as const] };
+    const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
+    const chosen = result.filePaths[0];
+    if (result.canceled || !chosen) return null;
+    return store.stagePlugin(chosen);
+  });
   // A SKILL.md dropped on the window, as text.
   ipcMain.handle("capabilities:preview-text", (event, fileName: unknown, text: unknown) => {
     guard(event);

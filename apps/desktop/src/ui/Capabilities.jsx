@@ -7,7 +7,7 @@
 // unavailable with the reason, and provider setup commands stay under Advanced.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessToggles } from './ComputerAccess.jsx';
-import { accessText, agentAccessOf, connectorCatalog, folderTest, providerOf, searchConnectors, searchSkills, skillRows } from './capabilities-ui.mjs';
+import { accessText, agentAccessOf, connectorCatalog, folderTest, pluginImportText, providerOf, searchConnectors, searchSkills, skillRows } from './capabilities-ui.mjs';
 
 const errorText = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const STATE_TONE = { ready: 'good', on: 'good', needs_setup: 'warn', off: 'muted', missing: 'warn', unavailable: 'muted' };
@@ -36,6 +36,7 @@ export function SkillPicker({ api, node, library, installed, busy, run, onAdded,
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState(null);
   const [dragging, setDragging] = useState(false);
+  const [plugin, setPlugin] = useState(null);
   const web = typeof window !== 'undefined' && Boolean(window.__ORQESTRA_WEB__);
   const skillFile = useRef(null);
   const results = useMemo(() => searchSkills(library, query, installed), [library, query, installed]);
@@ -55,6 +56,28 @@ export function SkillPicker({ api, node, library, installed, busy, run, onAdded,
     if (chosen.kind === 'library') onAdded(await api.assign(chosen.skill.id, node.agentKey, node.name), chosen.skill.name);
     else { const r = await api.install(chosen.preview.selectionId, node.agentKey, node.name); onAdded(r.installed, r.record.name); }
   });
+  if (plugin) {
+    const text = pluginImportText(plugin.preview, plugin.picked, node.name);
+    const toggle = (id) => setPlugin((p) => { const picked = new Set(p.picked); if (picked.has(id)) picked.delete(id); else picked.add(id); return { ...p, picked }; });
+    const addPicked = () => run(async () => {
+      let list = installed;
+      for (const s of plugin.preview.skills) if (plugin.picked.has(s.selectionId)) list = (await api.install(s.selectionId, node.agentKey, node.name)).installed;
+      onAdded(list, `${plugin.preview.name} (${text.count} ${text.count === 1 ? 'skill' : 'skills'})`);
+    });
+    return <div className="cap-picker" role="dialog" aria-label={`Skills in ${plugin.preview.name}`} onKeyDown={(e) => { if (e.key === 'Escape') setPlugin(null); }}>
+      <div className="cap-picker-head"><strong>{plugin.preview.name}{plugin.preview.version ? ` ${plugin.preview.version}` : ''}</strong><button type="button" className="provider-text-link" onClick={() => setPlugin(null)}>Back</button></div>
+      {plugin.preview.description && <p className="cap-picker-text">{plugin.preview.description}</p>}
+      <small className="cap-muted">{text.note}</small>
+      <ul className="cap-options cap-plugin-skills" aria-label={`Skills in ${plugin.preview.name}`}>
+        {plugin.preview.skills.map((s) => <li key={s.selectionId}><label>
+          <input type="checkbox" checked={plugin.picked.has(s.selectionId)} onChange={() => toggle(s.selectionId)}/>
+          <span><strong>{s.name}</strong><small>{s.existingId ? `Already on this computer: adding updates it. ${s.description}` : s.description}</small></span>
+        </label></li>)}
+      </ul>
+      {plugin.preview.problems.length > 0 && <small className="cap-muted">Not readable: {plugin.preview.problems.join('; ')}</small>}
+      <div className="cap-actions"><button type="button" className="cap-primary" disabled={busy || !text.count} onClick={addPicked}>{text.add}</button><button type="button" className="cap-secondary" onClick={onClose}>Cancel</button></div>
+    </div>;
+  }
   if (chosen) {
     const p = chosen.kind === 'library' ? { name: chosen.skill.name, description: chosen.skill.description, meta: web ? 'Imported earlier' : 'Imported on this computer', excerpt: '' } : { name: chosen.preview.name, description: chosen.preview.description, meta: `From ${chosen.preview.source} · ${chosen.preview.files.length} ${chosen.preview.files.length === 1 ? 'file' : 'files'}${chosen.preview.existingId ? ' · updates the copy already on this computer' : ''}`, excerpt: chosen.preview.excerpt || '(no instructions)' };
     return <div className="cap-picker" role="dialog" aria-label={`Preview of ${p.name}`} onKeyDown={(e) => { if (e.key === 'Escape') setChosen(null); }}>
@@ -82,6 +105,7 @@ export function SkillPicker({ api, node, library, installed, busy, run, onAdded,
       <span>Import skill: drop a SKILL.md here, or</span>
       <button type="button" className="cap-secondary" disabled={busy} onClick={() => (web ? skillFile.current?.click() : run(async () => stage(await api.chooseSkill('file'))))}>Choose SKILL.md</button>
       {!web && <button type="button" className="cap-secondary" disabled={busy} onClick={() => run(async () => stage(await api.chooseSkill('folder')))}>Choose skill folder</button>}
+      {!web && api.choosePlugin && <button type="button" className="cap-secondary" disabled={busy} onClick={() => run(async () => { const p = await api.choosePlugin(); if (p) setPlugin({ preview: p, picked: new Set(p.skills.map((x) => x.selectionId)) }); })}>Choose plugin folder</button>}
       {web && <input ref={skillFile} type="file" accept=".md,text/markdown" hidden onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; readFile(file); }}/>}
     </div>
   </div>;

@@ -32,6 +32,69 @@ export interface SkillPreview {
   existingId: string | null;
 }
 
+export interface PluginPreview {
+  name: string;
+  description: string;
+  version?: string;
+  skills: SkillPreview[];
+  // Parts of the plugin that are not imported: "commands", "agents", "hooks", "MCP servers".
+  left: string[];
+  // Skills that could not be read, with why.
+  problems: string[];
+}
+
+const MAX_PLUGIN_SKILLS = 40;
+
+function isPlainFile(file: string): boolean {
+  try { return fs.lstatSync(file).isFile(); } catch { return false; }
+}
+function isPlainDir(dir: string): boolean {
+  try { return fs.lstatSync(dir).isDirectory(); } catch { return false; }
+}
+
+// .claude-plugin/plugin.json, or nothing (a plugin may have no manifest).
+function readPluginManifest(root: string): Record<string, unknown> {
+  const file = path.join(root, ".claude-plugin", "plugin.json");
+  if (!isPlainFile(file) || fs.statSync(file).size > 200_000) return {};
+  try {
+    const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+  } catch { return {}; }
+}
+
+// The plugin's skill folders: skills/<name>/ and any extra skill paths in the manifest, kept inside
+// the plugin folder and without links.
+function pluginSkillDirs(root: string, manifest: Record<string, unknown>): string[] {
+  const extra = typeof manifest.skills === "string" ? [manifest.skills] : Array.isArray(manifest.skills) ? manifest.skills.filter((x): x is string => typeof x === "string") : [];
+  const bases = [...new Set(["skills", ...extra.map((x) => x.replace(/^\.\//, "").replace(/\/+$/, ""))])];
+  const out: string[] = [];
+  for (const base of bases) {
+    const parts = base.split("/");
+    // A manifest may point at a hidden folder such as ./.claude/skills, never at "." or "..".
+    if (!base || parts.some((p) => !/^\.?[A-Za-z0-9_][A-Za-z0-9_. -]{0,99}$/.test(p) || p.includes(".."))) continue;
+    let dir = root;
+    let ok = true;
+    for (const part of parts) { dir = path.join(dir, part); if (!isPlainDir(dir)) { ok = false; break; } }
+    if (!ok) continue;
+    if (isPlainFile(path.join(dir, "SKILL.md"))) { out.push(dir); continue; }
+    for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const sub = path.join(dir, e.name);
+      if (e.isDirectory() && !e.name.startsWith(".") && SEGMENT.test(e.name) && isPlainFile(path.join(sub, "SKILL.md"))) out.push(sub);
+    }
+  }
+  return [...new Set(out)];
+}
+
+function pluginLeftovers(root: string, manifest: Record<string, unknown>): string[] {
+  const has = (key: string, dir: string, file?: string) => key in manifest || isPlainDir(path.join(root, dir)) || (file ? isPlainFile(path.join(root, file)) : false);
+  return [
+    ...(has("commands", "commands") ? ["commands"] : []),
+    ...(has("agents", "agents") ? ["agents"] : []),
+    ...(has("hooks", "hooks", "hooks/hooks.json") ? ["hooks"] : []),
+    ...(has("mcpServers", "mcp", ".mcp.json") ? ["MCP servers"] : []),
+  ];
+}
+
 interface Staged { name: string; description: string; markdown: string; source: string; files: { rel: string; data: Buffer }[]; at: number }
 // `off`: skills assigned to the agent but switched off (kept, not given to it until switched on).
 interface AssignmentFile { agents: Record<string, { name: string; skills: string[]; off?: string[] }> }
@@ -192,29 +255,66 @@ export class SkillStore {
       return this.stageText(path.basename(chosen), fs.readFileSync(chosen, "utf8"));
     }
     if (!stat.isDirectory()) throw new Error("Choose a SKILL.md file or a skill folder.");
+    return this.stageFolder(chosen, path.basename(chosen));
+  }
+
+  // The files of a skill folder (no hidden files, links or odd names), within the size limits.
+  private readFolder(dir: string): { rel: string; data: Buffer }[] {
     const files: { rel: string; data: Buffer }[] = [];
     let bytes = 0;
-    const walk = (dir: string, prefix: string, depth: number) => {
+    const walk = (folder: string, prefix: string, depth: number) => {
       if (depth > 4) return;
-      for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      for (const e of fs.readdirSync(folder, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
         if (e.name.startsWith(".") || e.isSymbolicLink() || !SEGMENT.test(e.name)) continue;
         const rel = prefix ? `${prefix}/${e.name}` : e.name;
-        if (e.isDirectory()) walk(path.join(dir, e.name), rel, depth + 1);
+        if (e.isDirectory()) walk(path.join(folder, e.name), rel, depth + 1);
         else if (e.isFile()) {
-          const data = fs.readFileSync(path.join(dir, e.name));
+          const data = fs.readFileSync(path.join(folder, e.name));
           bytes += data.length;
           if (files.length >= MAX_FILES || bytes > MAX_FOLDER_BYTES) throw new Error(`A skill folder can have at most ${MAX_FILES} files and 2 MB.`);
           files.push({ rel, data });
         }
       }
     };
-    walk(chosen, "", 0);
+    walk(dir, "", 0);
+    return files;
+  }
+
+  private stageFolder(dir: string, source: string): SkillPreview {
+    const files = this.readFolder(dir);
     const main = files.find((f) => f.rel.toLowerCase() === "skill.md");
     if (!main) throw new Error("That folder has no SKILL.md at its top level.");
     const markdown = main.data.toString("utf8");
     if (markdown.length > MAX_SKILL_MD) throw new Error("A SKILL.md can be at most 100 KB.");
-    const parsed = parseSkill(markdown, path.basename(chosen));
-    return this.stage({ name: parsed.name, description: parsed.description, markdown, source: path.basename(chosen), files: files.map((f) => (f === main ? { rel: "SKILL.md", data: f.data } : f)) });
+    const parsed = parseSkill(markdown, path.basename(dir));
+    return this.stage({ name: parsed.name, description: parsed.description, markdown, source, files: files.map((f) => (f === main ? { rel: "SKILL.md", data: f.data } : f)) });
+  }
+
+  // A Claude Code plugin folder the user chose: only its skills are staged, one preview each. The
+  // plugin's hooks, commands, agents and MCP servers are not imported (`left` names them), so
+  // nothing in the plugin runs and no agent gets new access: a skill is text.
+  stagePlugin(chosen: string): PluginPreview {
+    const stat = fs.lstatSync(chosen);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error("Choose the plugin folder itself, not a file or a link.");
+    const manifest = readPluginManifest(chosen);
+    const skillDirs = pluginSkillDirs(chosen, manifest);
+    if (!skillDirs.length) {
+      if (isPlainFile(path.join(chosen, ".claude-plugin", "marketplace.json"))) throw new Error("That folder is a marketplace with several plugins. Choose one plugin folder inside it.");
+      if (pluginLeftovers(chosen, manifest).includes("MCP servers")) throw new Error("That plugin has no skills, only MCP servers. Orqestra imports skills only.");
+      throw new Error("That folder has no skills: a plugin keeps them in skills/<name>/SKILL.md.");
+    }
+    const name = String(manifest.name || path.basename(chosen)).slice(0, 80);
+    const skills: SkillPreview[] = [];
+    const problems: string[] = [];
+    for (const dir of skillDirs.slice(0, MAX_PLUGIN_SKILLS)) {
+      try { skills.push(this.stageFolder(dir, `${name} / ${path.basename(dir)}`)); }
+      catch (e) { problems.push(`${path.basename(dir)}: ${e instanceof Error ? e.message : String(e)}`); }
+    }
+    if (skillDirs.length > MAX_PLUGIN_SKILLS) problems.push(`Only the first ${MAX_PLUGIN_SKILLS} skills are shown.`);
+    if (!skills.length) throw new Error(problems[0] ?? "No skill in that plugin could be read.");
+    return { name, description: String(manifest.description || "").replace(/\s+/g, " ").slice(0, 400),
+      ...(typeof manifest.version === "string" ? { version: manifest.version.slice(0, 40) } : {}),
+      skills, left: pluginLeftovers(chosen, manifest), problems };
   }
 
   // Copies a staged skill into the app's own folder. Re-importing a skill with the same name
