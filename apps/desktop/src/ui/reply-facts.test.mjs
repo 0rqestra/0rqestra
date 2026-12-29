@@ -115,6 +115,15 @@ describe('a team run', () => {
     ],
   };
 
+  it('names the one AI every model ran on, and Orqestra AI only for work on it or on several AIs', () => {
+    const claude = (over) => entry({ tool: 'claude', model: 'sonnet', ...over });
+    const onClaude = { ...run, planning: { ...run.planning, by: 'Manager', tool: 'claude', model: 'haiku' }, usageEntries: [claude({}), claude({ seq: 2, agentId: 'a3', agentName: 'Cy', kind: 'review' })] };
+    expect(runFacts(onClaude).label).toEqual({ text: 'Claude Code · 2 models · 2 agents', vendor: 'anthropic', multi: false });
+    // Claude Code and Codex together: Orqestra coordinated several AIs.
+    const mixed = { ...onClaude, usageEntries: [claude({}), claude({ seq: 2, agentId: 'a3', agentName: 'Cy', kind: 'review', tool: 'codex', model: 'gpt-6.2-sol' })] };
+    expect(runFacts(mixed).label).toEqual({ text: 'Orqestra AI · 3 models · 2 agents', vendor: null, multi: true });
+  });
+
   it('counts the models and agents that really worked, and sorts them by what they did', () => {
     const f = runFacts(run);
     expect(f.label).toEqual({ text: 'Orqestra AI · 3 models · 4 agents', vendor: null, multi: true });
