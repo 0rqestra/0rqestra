@@ -171,7 +171,8 @@ export function registerTeamIpc(
   const fetchShared = (payload: unknown) => {
     const id = (payload as { projectId?: unknown } | null)?.projectId;
     if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(id) || service.working(id)) return;
-    bringShared(id);
+    if (ownFolder?.(id)) bringShared(id);
+    else service.refreshFromFolder(payload, path.join(base(), "run-folders"));
   };
   // While a team works there, the run itself asks for a teammate's newer files when a task needs one: they come in, but
   // never over a file the run works on, and nothing is removed (run-folder.ts during).

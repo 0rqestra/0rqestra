@@ -103,7 +103,10 @@ function workspaceFileStamp(st: fs.BigIntStats): string {
 
 export interface LibraryView {
   folderId: string;
-  // The names of the files every agent may read.
+  path: string;
+  // Whether every agent at work may read the folder now.
+  open(): boolean;
+  // The names of the files every agent at work may read.
   sharedFiles(max: number): string[];
   // A file that is there but no agent is given, because the folder is not shared with every agent.
   unshared(rel: string): boolean;
@@ -305,13 +308,22 @@ export class AccessService {
 
   // The project's Workspace Library when it is a folder granted on this computer (team runs work in the app's own
   // folder, so they reach it through this): the files every agent may read, and a plain path as a reference.
-  library(projectId: string, dir: string): LibraryView | null {
+  // `team`: the agents at work now. A folder each of them may read by its own ticks counts as open to all of them.
+  library(projectId: string, dir: string, team: () => (string | undefined)[] = () => []): LibraryView | null {
     const folder = this.store.project(projectId).folders.find((f) => f.path.toLowerCase() === dir.toLowerCase());
     if (!folder) return null;
+    // Asked at every use: a tick taken away, or an agent that joins without one, counts at once.
+    const open = () => {
+      if (this.store.openToAll(projectId, folder.path)) return true;
+      const keys = team();
+      return keys.length > 0 && keys.every((key) => this.store.agent(projectId, key, folder.path).read);
+    };
     return {
       folderId: folder.id,
-      sharedFiles: (max) => this.store.openToAll(projectId, folder.path) ? listLibrary(folder.path, max).files.map((f) => f.path) : [],
-      unshared: (rel) => !this.store.openToAll(projectId, folder.path) && libraryHas(folder.path, rel),
+      path: folder.path,
+      open,
+      sharedFiles: (max) => open() ? listLibrary(folder.path, max).files.map((f) => f.path) : [],
+      unshared: (rel) => !open() && libraryHas(folder.path, rel),
       ref: (agentKey, rel) => {
         const clean = relativeParts(rel)?.join("/");
         if (!clean || libraryHidden(clean) || !this.store.agent(projectId, agentKey, folder.path).read) return null;
@@ -323,7 +335,7 @@ export class AccessService {
       },
       file: (agentName, rel, maxChars) => {
         const clean = relativeParts(rel)?.join("/");
-        if (!clean || !this.store.openToAll(projectId, folder.path)) return null;
+        if (!clean || !open()) return null;
         const read = readLibraryFile(folder.path, clean, maxChars);
         if (read.kind === "refused") return null;
         this.record({ projectId, agent: agentName, action: "read", target: path.join(folder.path, clean), allowed: true, detail: read.kind === "image" ? `picture, ${read.size} bytes` : `${read.content.length} characters` });
