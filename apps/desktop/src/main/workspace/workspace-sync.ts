@@ -171,6 +171,23 @@ export interface SyncStatus {
   files: number;
 }
 
+// A removed file whose exact content appeared under a new name is a rename: the first new name with it, in the order given.
+// Each new name is used once. Every name is looked at once, however many files moved.
+export function findRenames(removed: string[], added: string[], was: (rel: string) => string | undefined, is: (rel: string) => string | undefined): { from: string; to: string }[] {
+  const names = new Map<string, string[]>();
+  for (const rel of [...added].reverse()) {
+    const hash = is(rel);
+    if (!hash) continue;
+    const same = names.get(hash);
+    if (same) same.push(rel);
+    else names.set(hash, [rel]);
+  }
+  return removed.flatMap((from) => {
+    const to = names.get(was(from) ?? "")?.pop();
+    return to ? [{ from, to }] : [];
+  });
+}
+
 const emptyReport = (): CycleReport => ({ downloaded: [], uploaded: [], removed: [], renamed: [], conflicts: [], refused: [], resynced: false, version: null });
 
 export class TransferError extends Error {}
@@ -925,23 +942,18 @@ export class WorkspaceSync {
     const changed = [...local].filter(([rel, h]) => s.base[rel] !== h).map(([rel]) => rel).sort().filter((rel) => !this.staleSave(s, rel, local.get(rel)!, report));
     const removed = Object.keys(s.base).filter((rel) => !local.has(rel) && !unsettled.has(rel) && !conflicted.has(rel) && !tooLarge.has(rel) && this.gone(rel)).sort();
     const ops: Omit<PendingOp, "opId">[] = [];
-    // A removed file whose exact content appeared under a new name is a rename (first match, sorted).
-    const added = new Set(changed.filter((rel) => s.base[rel] === undefined));
     const renamedFrom = new Set<string>();
-    for (const from of removed) {
-      const h = s.base[from]!;
-      const to = [...added].find((rel) => local.get(rel) === h);
-      if (!to) continue;
-      added.delete(to);
+    for (const { from, to } of findRenames(removed, changed.filter((rel) => s.base[rel] === undefined), (rel) => s.base[rel], (rel) => local.get(rel))) {
       renamedFrom.add(from);
-      ops.push({ kind: "rename", path: to, from, base: h, sha256: h });
+      ops.push({ kind: "rename", path: to, from, base: s.base[from]!, sha256: s.base[from]! });
     }
     const renamedTo = new Set(ops.map((o) => o.path));
     for (const rel of changed) if (!renamedTo.has(rel)) ops.push({ kind: "put", path: rel, from: null, base: s.base[rel] ?? null, sha256: local.get(rel)! });
     for (const rel of removed) if (!renamedFrom.has(rel)) ops.push({ kind: "delete", path: rel, from: null, base: s.base[rel]!, sha256: null });
     // The same operation as one already being sent keeps its id (so a retry is recognised).
-    const same = (a: Omit<PendingOp, "opId">, b: PendingOp) => a.kind === b.kind && a.path === b.path && a.from === b.from && a.base === b.base && a.sha256 === b.sha256;
-    return ops.map((op) => ({ ...op, opId: s.pending.find((p) => same(op, p))?.opId ?? this.newId() }));
+    const same = (op: Omit<PendingOp, "opId">) => JSON.stringify([op.kind, op.path, op.from, op.base, op.sha256]);
+    const sending = new Map([...s.pending].reverse().map((p) => [same(p), p.opId]));
+    return ops.map((op) => ({ ...op, opId: sending.get(same(op)) ?? this.newId() }));
   }
 
   // Our change became the next version right after ours: we are at that version (a gap means teammates'

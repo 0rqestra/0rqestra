@@ -46,6 +46,42 @@ function app(projectId = "one"): IndexSource {
 }
 
 describe("workspace resource index", () => {
+  // A project of n files in memory: what a search reads is counted.
+  const inMemory = (n: number) => {
+    const texts = new Map(Array.from({ length: n }, (_, i) => [i < 100 ? `a${i}.md` : `src/f${i}.ts`, `export const part${i} = ${i};\n`.repeat(20)] as const));
+    const read = vi.fn((ref: { path: string }) => ({ content: texts.get(ref.path.slice("/workspace/files/".length))!, version: "v" }));
+    const resources = { listResources: () => [...texts.keys()].map((f) => ({ projectId: "p", workspaceId: "w", path: `/workspace/files/${f}`, stamp: "1" })), readResource: read };
+    return { read, sources: [{ id: "app", resources: resources as unknown as VirtualResources, paths: new Set(texts.keys()) }] };
+  };
+
+  it("reads a large project in pieces, with the same answer, and does not read it again", async () => {
+    const { read, sources } = inMemory(5200);
+    for (const query of ["symbol:part4321", "part4321", "text:part4321"]) {
+      const index = new ResourceIndex(0);
+      let turns = 0;
+      let on = true;
+      const tick = () => { turns += 1; if (on) setImmediate(tick); };
+      setImmediate(tick);
+      const hits = await index.find(() => sources, query);
+      on = false;
+      expect(turns, query).toBeGreaterThan(1);
+      expect(hits, query).toEqual(new ResourceIndex().search(sources, query));
+      read.mockClear();
+      expect(await index.find(() => sources, query), query).toEqual(hits);
+      expect(read, query).not.toHaveBeenCalled();
+    }
+  });
+
+  it("gives nothing the agent lost the right to read while it was searching, and stops when asked", async () => {
+    const { read, sources } = inMemory(5200);
+    let asked = 0;
+    expect(await new ResourceIndex(0).find(() => (asked++ ? [] : sources), "symbol:part4321")).toEqual([]);
+    expect(asked).toBe(2);
+    read.mockClear();
+    expect(await new ResourceIndex(0).find(() => sources, "symbol:part4321", () => true)).toEqual([]);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
   it("looks up dependencies and tests only for the results of a broad search, not for every match", () => {
     for (let i = 0; i < 60; i++) {
       put(root, `src/part${i}/widget${i}.ts`, `import { normalize } from "../helper.js";\nexport const widget${i} = normalize("x");\n`);
