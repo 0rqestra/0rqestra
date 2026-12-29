@@ -153,7 +153,7 @@ ${MATH_FORMAT}`;
 function systemPrompt(agent: Agent, opts: EngineOptions, commandsOff: string | null, agentCap = Infinity): string {
   const commands = agent.permissions.commands
     ? opts.sandbox ? "run commands and tests (in a sandbox: they see only the project folder, and have no network unless the person approves the command)" : "run commands and tests"
-    : commandsOff ? `not run commands (${commandsOff})` : "not run commands (Run commands is off)";
+    : commandsOff ? `not run commands (${commandsOff})` : "not run commands (they were not allowed for this work)";
   const can = [agent.permissions.write ? "read and change files" : "read files", commands, agent.permissions.browse ? "read web pages" : null].filter(Boolean).join(", ");
   const team = "\nOther agents may work at the same time. When you decide something they need (an interface, a file layout, a pitfall), tell them with share_note; their notes reach you under [Notes from your team]. A file you read again unchanged is not sent twice: use your earlier read.";
   const memory = opts.memory?.length ? `\n\nThe project's saved facts and decisions:\n${opts.memory.map((m) => `- ${m}`).join("\n")}` : "";

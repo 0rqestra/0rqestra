@@ -2005,6 +2005,48 @@ export function requestedAccess(text) {
   return browser||commands||direct?{browser,commands}:null;
 }
 
+// What the permission card asks for. Codex changes files through its shell, so main lets it work directly only with
+// commands allowed (directTool in main/chat-service.ts, directSpecialists in main/manager-role.ts). When only Codex can
+// do the work, the card asks for commands as well: without that, Allow led to a chat answer or a refusal. With anyone
+// else ready, only what the message asks for. Still not a grant: main checks the approval when the request arrives.
+export function accessRequestFor(text, { graph, statuses = [], provider = 'auto' } = {}) {
+  const needs = requestedAccess(text);
+  if (!needs) return null;
+  const codex = !needs.commands && !needs.browser && onlyCodexCanWork(graph, statuses, provider);
+  return { needs: codex ? { ...needs, commands: true } : needs, codex };
+}
+
+function onlyCodexCanWork(graph, statuses, provider) {
+  const ready = readyProviders(statuses);
+  const team = (graph?.nodes || []).filter((n) => n.role !== 'Manager');
+  if (team.length) {
+    // With a team an agent that does code work and may read and change files does it, never the Manager's AI.
+    const tools = team.filter((n) => {
+      const own = specialistFields(n);
+      const permissions = own.permissions || ROLE_PERMS[n.role] || WRITERS;
+      return isRealAgent(n) && [...roleCapabilities(n.role), ...(own.capabilities || [])].includes('code') &&
+        permissions.includes('read') && permissions.includes('write') && ready.some((s) => s.provider === n.agent.tool);
+    }).map((n) => n.agent.tool);
+    return tools.length > 0 && tools.every((t) => t === 'codex');
+  }
+  if (provider !== 'auto') return provider === 'codex';
+  // Auto works directly with Claude Code, Codex or Orqestra AI.
+  return ready.some((s) => s.provider === 'codex') && !ready.some((s) => s.provider === 'claude' || s.billing === 'orqestra');
+}
+
+// The card's words. A command is not held to the file rules, so the card says what it can reach.
+export function accessRequestView({ needs, codex }) {
+  const what = [needs.browser ? 'use your Chrome session' : '', needs.commands && !codex ? 'run commands' : '', "read or edit the project's working folder"].filter(Boolean).join(' and ');
+  return {
+    text: codex
+      ? "Codex will do this work in the project's working folder. Codex changes files through commands, so Allow also allows commands. It applies only to this message."
+      : `This request needs permission to ${what}. Access applies only to this message.`,
+    warning: [needs.browser ? 'Chrome may be signed in to your accounts.' : '',
+      needs.commands ? 'Commands may change files and run tests or git operations. They can also open files that hold secrets, such as .env and keys, and the AI sees what they print.' : ''].filter(Boolean).join(' '),
+    allow: codex ? 'Allow edits and commands once' : 'Allow once',
+  };
+}
+
 // What a failed reply says, in plain words. A lost connection (net::ERR_…, "could not be reached", offline) gets a calm
 // title and what to do; the technical code is kept as a small detail. When part of the answer had already arrived, the
 // AI was reached and the connection broke on the way (net::ERR_INCOMPLETE_CHUNKED_ENCODING), so it says that instead

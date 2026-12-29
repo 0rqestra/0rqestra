@@ -142,7 +142,7 @@ async function commandCheck(ctx: ToolContext, command: string, install: boolean)
 }
 
 async function commandProblem(ctx: ToolContext, command: string, install: boolean): Promise<string | null> {
-  if (!ctx.permissions.commands) return ctx.commandsOff ?? "Running commands is off for this project. Ask the person to turn on Run commands, or do without.";
+  if (!ctx.permissions.commands) return ctx.commandsOff ?? "Commands were not allowed for this work. Do without them, and say what you could not run.";
   const kind = classifyCommand(command);
   if (kind === "never") return "This command is never run by agents (it could harm the computer or reveal secrets).";
   if (kind === "github") return GITHUB_REFUSAL;
