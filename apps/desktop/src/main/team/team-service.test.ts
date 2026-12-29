@@ -181,6 +181,7 @@ describe("a Workspace Library on this computer, shared with every agent", () => 
     const store = new AccessStore(path.join(dir, "data"));
     const folder = store.addFolder("p1", library).folders[0]!;
     store.setFolderWrite("p1", folder.id, true);
+    store.setFolderShared("p1", folder.id, false);
     useAccess(new AccessService(store, () => run));
     useWorkspaces(new Workspaces(path.join(dir, "app"), { checkoutFor: () => null, grantedFolders: (id) => store.project(id).folders, repoOf: () => null }));
     try {

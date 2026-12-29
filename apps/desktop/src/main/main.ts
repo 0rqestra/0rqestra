@@ -319,7 +319,7 @@ useWorkspaces(workspaces);
 registerWorkspaceIpc(isFromMainWindow, workspaces);
 setProjectFolders((id) => access.folderPaths(id));
 setCheckoutGrant((id, folder) => {
-  access.grantCheckout(id, folder);
+  access.grantFolder(id, folder);
   workspaces.recordCheckout(id, teams.service.checkoutFor(id));
   workspaces.recordRemoteWorkspace(id, teams.service.workspaceFor(id));
 });

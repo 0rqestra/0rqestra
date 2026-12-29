@@ -73,6 +73,7 @@ describe("a start that names a file in a folder on this computer that is not sha
     const store = new AccessStore(path.join(root, "access-data"));
     const folder = store.addFolder("p1", folderPath).folders[0]!;
     store.setFolderWrite("p1", folder.id, true);
+    store.setFolderShared("p1", folder.id, false);
     useAccess(new AccessService(store, () => path.join(root, "run")));
     useWorkspaces(new Workspaces(path.join(root, "app"), { checkoutFor: () => null, grantedFolders: (id) => store.project(id).folders, repoOf: () => null }));
     const { registerTeamIpc } = await import("./team-ipc.js");

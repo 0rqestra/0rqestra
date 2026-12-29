@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { unifiedDiff } from "../team/diff";
 import { fileVersion, inside, readFiles } from "../team/workspace";
-import { AccessStore, NO_ACCESS, type AgentAccess } from "./access-store";
+import { AccessStore, NO_ACCESS, type AgentAccess, type FolderGrant } from "./access-store";
 import { AccessDenied, liveRoot, relativeParts, resolveForRead, writeInside } from "./paths";
 import { ChangeLedger, type ChangeEntry, type TaskOutcome } from "./change-ledger";
 import { gitRunner } from "../teams/git-checkout";
@@ -194,15 +194,17 @@ export class AccessService {
     return this.store.project(projectId).folders.map((f) => f.path);
   }
 
-  // A shared project's checkout, cloned or linked by 0rqestra itself: granted with changes allowed
-  // (each change is still reviewed before it is applied) the first time. A folder the user already
-  // has, or made read-only, stays as they set it.
-  grantCheckout(projectId: string, folder: string): void {
-    const real = fs.realpathSync.native(folder).toLowerCase();
-    if (this.store.project(projectId).folders.some((f) => f.path.toLowerCase() === real)) return;
-    const view = this.store.addFolder(projectId, folder);
-    const added = view.folders.find((f) => f.path.toLowerCase() === real);
-    if (added) this.store.setFolderWrite(projectId, added.id, true);
+  // A folder the person added, or a shared project's checkout that 0rqestra cloned or linked: granted with changes
+  // allowed the first time. A folder the project already has stays as the person set it.
+  grantFolder(projectId: string, chosen: string): FolderGrant {
+    const real = fs.realpathSync.native(chosen).toLowerCase();
+    const find = (folders: FolderGrant[]) => folders.find((f) => f.path.toLowerCase() === real);
+    const had = find(this.store.project(projectId).folders);
+    if (had) return had;
+    const added = find(this.store.addFolder(projectId, chosen).folders);
+    if (!added) throw new Error("The folder could not be added.");
+    this.store.setFolderWrite(projectId, added.id, true);
+    return { ...added, write: true };
   }
 
   recent(projectId: string): AccessEvent[] {
@@ -310,15 +312,15 @@ export class AccessService {
 
   // The project's Workspace Library when it is a folder granted on this computer (team runs work in the app's own
   // folder, so they reach it through this): the files every agent may read, and a plain path as a reference.
-  // `team`: the agents at work now. A folder each of them may read by its own ticks counts as open to all of them.
+  // `team`: the agents at work now. What one of them may not read is given to none of them this way.
   library(projectId: string, dir: string, team: () => (string | undefined)[] = () => []): LibraryView | null {
     const folder = this.store.project(projectId).folders.find((f) => f.path.toLowerCase() === dir.toLowerCase());
     if (!folder) return null;
     // Asked at every use: a tick taken away, or an agent that joins without one, counts at once.
     const open = () => {
-      if (this.store.openToAll(projectId, folder.path)) return true;
+      const byDefault = this.store.openToAll(projectId, folder.path);
       const keys = team();
-      return keys.length > 0 && keys.every((key) => this.store.agent(projectId, key, folder.path).read);
+      return keys.length ? keys.every((key) => (key ? this.store.agent(projectId, key, folder.path).read : byDefault)) : byDefault;
     };
     return {
       folderId: folder.id,
