@@ -480,6 +480,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     openProjectFolder: (projectId: string) => ipcRenderer.invoke("access:open-project-folder", String(projectId)),
     defaultFolder: (projectId: string, create?: boolean) => ipcRenderer.invoke("access:default-folder", String(projectId), create === true),
     setFolderWrite: (projectId: string, folderId: string, write: boolean) => ipcRenderer.invoke("access:set-folder-write", String(projectId), String(folderId), write === true),
+    setFolderShared: (projectId: string, folderId: string, shared: boolean) => ipcRenderer.invoke("access:set-folder-shared", String(projectId), String(folderId), shared === true),
     revokeFolder: (projectId: string, folderId: string) => ipcRenderer.invoke("access:revoke-folder", String(projectId), String(folderId)),
     setAgent: (projectId: string, agentKey: string, access: { read?: boolean; write?: boolean; commands?: boolean }) => ipcRenderer.invoke("access:set-agent", String(projectId), String(agentKey), { read: access?.read === true, write: access?.write === true, commands: access?.commands === true }),
     revokeAgents: (projectId: string) => ipcRenderer.invoke("access:revoke-agents", String(projectId)),

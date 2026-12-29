@@ -54,3 +54,21 @@ describe("a chat prompt for the cache", () => {
     expect(b.text).toContain("User: Is the login page done?");
   });
 });
+
+describe("the Workspace Library in a chat prompt", () => {
+  const listing = "## Workspace Library (files the person added to this project)\n- docs/api.md (12 B)";
+  const files = "## Files from the Workspace Library you asked for\n--- docs/api.md ---\nGET /orders";
+  const team: TeamMember[] = [{ name: "Builder", role: "Builder", ready: true, tool: "claude", priority: 1 } as TeamMember];
+
+  for (const strict of [false, true]) {
+    it(`lists the files, then gives what was asked for in place of the list (${strict ? "Manager with a team" : "project chat"})`, () => {
+      const asked = buildPromptParts([], "What does the API return?", strict ? team : [], null, "auto", [], undefined, strict, { library: listing });
+      // With the rules, so the provider's cache can reuse it from one message to the next.
+      expect(asked.stable).toContain("- docs/api.md (12 B)");
+      const answered = buildPrompt([], "What does the API return?", strict ? team : [], null, "auto", [], undefined, strict, { library: listing, libraryFiles: files });
+      expect(answered).toContain("GET /orders");
+      expect(answered).not.toContain("- docs/api.md (12 B)");
+      expect(answered.indexOf("GET /orders")).toBeLessThan(answered.indexOf("User: What does the API return?"));
+    });
+  }
+});

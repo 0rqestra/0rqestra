@@ -81,6 +81,9 @@ export interface ChatRequest {
   visual?: import("../visual-format").VisualKind[];
   projectProtocol?: string;
   detail?: string;
+  // The Workspace Library's file names, and what was read from it when the reply asked (manager-library.ts).
+  library?: string;
+  libraryFiles?: string;
   // Web search results (or the rule for answering without them) for a question about current facts (web-research.ts).
   webContext?: string;
   // Shared router injected by the trusted main process; never accepted from renderer IPC.
@@ -320,6 +323,8 @@ export interface ProviderAdapter {
   readonly takesStable?: boolean;
   // Keeps a conversation across requests (ChatRequest.session), and removes it from disk when the run ends.
   readonly takesSession?: boolean;
+  // Looks at pictures sent in ChatRequest.attachments; the others refuse a request that carries one.
+  readonly takesImages?: boolean;
   endSession?(id: string, cwd: string): Promise<void>;
   readonly specialistIntegration?: SpecialistIntegration;
   status(): Promise<ProviderStatus>;

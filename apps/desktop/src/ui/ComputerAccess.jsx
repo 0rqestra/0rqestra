@@ -334,6 +334,7 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack, backLab
               <span><strong className="setup-path" title={f.path}>{f.path}</strong><small>{f.available ? (f.write ? 'Agents with permission may read, and apply changes you reviewed' : 'Read only') : f.problem}</small></span>
               <span className="access-folder-actions">
                 <label><input type="checkbox" checked={f.write} disabled={busy} onChange={(e) => run((a) => a.setFolderWrite(project.id, f.id, e.target.checked))}/> Allow changes</label>
+                <label title="The Workspace Library: documents, designs and other files every agent of the project may read"><input type="checkbox" checked={f.readAll === true} disabled={busy} onChange={(e) => run((a) => a.setFolderShared(project.id, f.id, e.target.checked))}/> Every agent may read</label>
                 <button type="button" className="provider-text-link" disabled={busy} onClick={async () => { if (await askConfirm(`Revoke access to ${f.path}?\n\nAgents can no longer read it, checks in it are removed, and a check running there stops.`, { confirm: 'Revoke', danger: true })) void run((a) => a.revokeFolder(project.id, f.id)); }}>Revoke</button>
               </span>
             </li>)}

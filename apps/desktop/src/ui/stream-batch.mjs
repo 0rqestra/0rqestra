@@ -51,7 +51,9 @@ export function deltaBatcher(apply, schedule = nextFrame) {
 // or a team run.
 export function workIsLive(projects) {
   for (const p of Array.isArray(projects) ? projects : []) {
-    for (const m of Array.isArray(p?.messages) ? p.messages : []) {
+    // Chats that are not open keep working too (spaces.mjs).
+    const lists = [p?.messages, ...(Array.isArray(p?.chats) ? p.chats.map((c) => c?.messages) : [])];
+    for (const m of lists.flatMap((l) => (Array.isArray(l) ? l : []))) {
       if (m?.status === 'streaming' || m?.planning?.status === 'running' || m?.run?.status === 'running') return true;
     }
   }

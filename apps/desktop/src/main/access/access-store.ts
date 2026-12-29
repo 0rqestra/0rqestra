@@ -11,7 +11,8 @@ import { AccessDenied, liveRoot, relativeParts, resolveForRead } from "./paths";
 // without ticks of its own may read, run approved checks and have reviewed changes applied.
 // The file is read again on every check, so a revoke takes effect at once, also during a run.
 
-export interface FolderGrant { id: string; path: string; write: boolean; addedAt: string }
+// readAll: the folder is shared with every agent of the project, to read only (the Workspace Library).
+export interface FolderGrant { id: string; path: string; write: boolean; addedAt: string; readAll?: boolean }
 export interface AgentAccess { read: boolean; write: boolean; commands: boolean }
 export interface ApprovedCommand { id: string; label: string; command: string; folderId: string; cwd: string; approvedAt: string }
 interface ProjectAccess { folders: FolderGrant[]; agents: Record<string, AgentAccess>; commands: ApprovedCommand[]; localChecks?: boolean; defaultsOff?: boolean; reviewFirst?: boolean }
@@ -156,6 +157,16 @@ export class AccessStore {
     });
   }
 
+  // Every agent of the project, ticked or not, may read this folder. It never gives write or checks.
+  setFolderShared(projectId: string, folderId: unknown, on: unknown): AccessView {
+    return this.change(projectId, (p) => {
+      const f = p.folders.find((x) => x.id === folderId);
+      if (!f) throw new Error("Unknown folder.");
+      if (on === true) f.readAll = true;
+      else delete f.readAll;
+    });
+  }
+
   setFolderWrite(projectId: string, folderId: unknown, write: unknown): AccessView {
     return this.change(projectId, (p) => {
       const f = p.folders.find((x) => x.id === folderId);
@@ -188,6 +199,7 @@ export class AccessStore {
     return this.change(projectId, (p) => {
       p.agents = {};
       p.defaultsOff = true;
+      for (const f of p.folders) delete f.readAll;
     });
   }
 
@@ -227,8 +239,29 @@ export class AccessStore {
   }
 
   // What an agent may do in a project, now: in one folder, or (without a folder) anywhere in it. An agent
-  // with ticks of its own has those in every folder; one without has the project's own workspace only.
+  // with ticks of its own has those in every folder; one without has the project's own workspace only. A
+  // folder shared with every agent can also be read, whatever the ticks say.
   agent(projectId: string, agentKey: string | undefined, folderPath?: string): AgentAccess {
+    const own = this.ownAccess(projectId, agentKey, folderPath);
+    return !own.read && agentKey && this.shared(projectId, folderPath) ? { ...own, read: true } : own;
+  }
+
+  // Whether an agent reads this folder only because it is shared with every agent (then not its secret files).
+  sharedOnly(projectId: string, agentKey: string | undefined, folderPath: string): boolean {
+    return Boolean(agentKey) && !this.ownAccess(projectId, agentKey, folderPath).read && this.shared(projectId, folderPath);
+  }
+
+  // Whether an agent without ticks of its own may read this folder: it is shared, or it is the project's own
+  // 0rqestra workspace and "Revoke all agents" was not used.
+  openToAll(projectId: string, folderPath: string): boolean {
+    return this.shared(projectId, folderPath) || (!this.project(projectId).defaultsOff && this.isOwn(projectId, folderPath));
+  }
+
+  private shared(projectId: string, folderPath?: string): boolean {
+    return this.project(projectId).folders.some((f) => f.readAll === true && (folderPath === undefined || f.path === folderPath));
+  }
+
+  private ownAccess(projectId: string, agentKey: string | undefined, folderPath?: string): AgentAccess {
     if (!agentKey) return NO_ACCESS;
     const p = this.project(projectId);
     const ticked = p.agents[agentKey];

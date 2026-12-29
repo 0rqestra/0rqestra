@@ -10,6 +10,9 @@ import { AccessStore, NO_ACCESS, type AgentAccess } from "./access-store";
 import { AccessDenied, liveRoot, relativeParts, resolveForRead, writeInside } from "./paths";
 import { ChangeLedger, type ChangeEntry, type TaskOutcome } from "./change-ledger";
 import { gitRunner } from "../teams/git-checkout";
+import { isBinary, libraryHidden, listLibrary, pictureAttachment, pictureNote, readLibraryFile } from "../workspace/library-files";
+import type { Attachment } from "../attachments";
+import { skipDir } from "../workspace/sync-policy";
 import { folderOutline, SKIP } from "./folder-info";
 import { gitCommit, gitPush, gitState, gitUpdate, insideGitFolder, type GitRunner, type GitState, type PullResult } from "./git";
 import type { Sandbox, SandboxPolicy } from "../tool-engine/isolation";
@@ -25,7 +28,7 @@ export interface ComputerGate {
   // What the agent may use, for its prompt; null when it has no access in this project.
   describe(agentKey: string | undefined): string | null;
   // A ref may end in #L<from>-<to> for numbered lines only (a bounded excerpt).
-  read(agentKey: string | undefined, agentName: string, ref: string): { ok: true; label: string; content: string } | { ok: false; message: string };
+  read(agentKey: string | undefined, agentName: string, ref: string): { ok: true; label: string; content: string; picture?: Attachment } | { ok: false; message: string };
   // Searches file names and lines in the folders the agent may read (read-only, same limits and exclusions).
   search(agentKey: string | undefined, agentName: string, query: string): { ok: true; label: string; content: string } | { ok: false; message: string };
   // The folders the agent may read, for the code graph and for refs ("<id>/<path>").
@@ -98,6 +101,16 @@ function workspaceFileStamp(st: fs.BigIntStats): string {
   return [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(":");
 }
 
+export interface LibraryView {
+  folderId: string;
+  // The names of the files every agent may read.
+  sharedFiles(max: number): string[];
+  // A plain path as a computer reference, when the agent may read that file there.
+  ref(agentKey: string | undefined, rel: string): string | null;
+  // A file's text (or its picture) for a handoff or an edit base: only what every agent may read, recorded like a read.
+  file(agentName: string, rel: string, maxChars: number): { content: string; picture?: Attachment } | null;
+}
+
 export class AccessService {
   private readonly previews = new Map<string, Preview>();
   private delivering: Promise<unknown> = Promise.resolve();
@@ -155,6 +168,14 @@ export class AccessService {
     this.onEvent(event);
   }
 
+  // What the Manager's chat (or a saved agent answering there) read from the Library: logged like other reads of a
+  // folder the person granted. The app's own project files are not logged.
+  libraryRead(projectId: string, agentName: string, dir: string, paths: string[]): void {
+    const folder = this.store.project(projectId).folders.find((f) => f.path.toLowerCase() === dir.toLowerCase());
+    if (!folder) return;
+    for (const rel of paths) this.record({ projectId, agent: agentName, action: "read", target: path.join(folder.path, rel), allowed: true, detail: "from the Workspace Library" });
+  }
+
   // The folders granted to a project (Teams reads the git repository from them).
   // Work directly: the project's first folder that allows changes and still exists, or null.
   directFolder(projectId: string): string | null {
@@ -188,10 +209,15 @@ export class AccessService {
       this.store.project(projectId).folders.some((f) => f.id === grant.folderId && f.path === workspace);
   }
 
+  private leftOutOfShare(projectId: string, workspace: string, grant: WorkspaceGrant | undefined, relative: string): boolean {
+    return Boolean(grant) && this.store.sharedOnly(projectId, grant!.agentKey, workspace) && libraryHidden(relative);
+  }
+
   grantedWorkspaceFiles(projectId: string, workspace: string, grant: WorkspaceGrant, max: number): string[] {
     if (!this.grantedWorkspace(projectId, workspace, grant)) return [];
     try {
-      return Array.from(this.searchableFiles(liveRoot(workspace), max), (item) => item.relative);
+      return Array.from(this.searchableFiles(liveRoot(workspace), max), (item) => item.relative)
+        .filter((relative) => !this.leftOutOfShare(projectId, workspace, grant, relative));
     } catch {
       return [];
     }
@@ -202,7 +228,7 @@ export class AccessService {
     const root = liveRoot(workspace);
     const file = inside(root, relative);
     const real = resolveForRead(root, relative);
-    if (real !== file) throw new AccessDenied("Unavailable workspace file.");
+    if (real !== file || this.leftOutOfShare(projectId, workspace, grant, relative)) throw new AccessDenied("Unavailable workspace file.");
     const st = fs.lstatSync(file, { bigint: true });
     return { file, stamp: workspaceFileStamp(st), size: Number(st.size) };
   }
@@ -217,7 +243,7 @@ export class AccessService {
     try { root = liveRoot(workspace); } catch { return stamps; }
     for (const relative of relatives) {
       try {
-        if (!relativeParts(relative)?.length) continue;
+        if (!relativeParts(relative)?.length || this.leftOutOfShare(projectId, workspace, grant, relative)) continue;
         const file = inside(root, relative);
         if (fs.realpathSync.native(file) !== file) continue;
         stamps.set(relative, workspaceFileStamp(fs.lstatSync(file, { bigint: true })));
@@ -267,6 +293,44 @@ export class AccessService {
     }
   }
 
+  // Whether the Manager's chat may read the Library in this folder: the app's own project folder, or a granted folder
+  // shared with every agent (with a chosen agent: one that agent may read).
+  managerMayRead(projectId: string, dir: string, agentKey?: string): boolean {
+    const folder = this.store.project(projectId).folders.find((f) => f.path.toLowerCase() === dir.toLowerCase());
+    if (!folder) return path.resolve(dir) === path.resolve(this.workspaceFor(projectId));
+    return agentKey ? this.store.agent(projectId, agentKey, folder.path).read : this.store.openToAll(projectId, folder.path);
+  }
+
+  // The project's Workspace Library when it is a folder granted on this computer (team runs work in the app's own
+  // folder, so they reach it through this): the files every agent may read, and a plain path as a reference.
+  library(projectId: string, dir: string): LibraryView | null {
+    const folder = this.store.project(projectId).folders.find((f) => f.path.toLowerCase() === dir.toLowerCase());
+    if (!folder) return null;
+    return {
+      folderId: folder.id,
+      sharedFiles: (max) => this.store.openToAll(projectId, folder.path) ? listLibrary(folder.path, max).files.map((f) => f.path) : [],
+      ref: (agentKey, rel) => {
+        const clean = relativeParts(rel)?.join("/");
+        if (!clean || libraryHidden(clean) || !this.store.agent(projectId, agentKey, folder.path).read) return null;
+        try {
+          return fs.statSync(resolveForRead(folder.path, clean)).isFile() ? `${folder.id}/${clean}` : null;
+        } catch {
+          return null;
+        }
+      },
+      file: (agentName, rel, maxChars) => {
+        const clean = relativeParts(rel)?.join("/");
+        if (!clean || !this.store.openToAll(projectId, folder.path)) return null;
+        const read = readLibraryFile(folder.path, clean, maxChars);
+        if (read.kind === "refused") return null;
+        this.record({ projectId, agent: agentName, action: "read", target: path.join(folder.path, clean), allowed: true, detail: read.kind === "image" ? `picture, ${read.size} bytes` : `${read.content.length} characters` });
+        if (read.kind === "text") return { content: read.content };
+        const picture = pictureAttachment(read.file, path.basename(read.file));
+        return picture ? { content: pictureNote(picture), picture } : null;
+      },
+    };
+  }
+
   gateFor(projectId: string, runId = ""): ComputerGate {
     return {
       delivered: (taskId, agentKey, agentName, paths) => this.recordFiles(projectId, runId, taskId, agentKey, agentName, paths),
@@ -301,7 +365,7 @@ export class AccessService {
       "Use the folder id alone to list the folder. Only paths inside these folders are given; anything else is refused.",
       `Read only the lines you need by ending the ref with #L<from>-<to> (at most ${RANGE_LINES} lines, numbered), for example "${folders[0]!.id}/README.md#L1-40".`,
       "To find code, search file names and lines with a need of kind \"search\" whose ref is a word, a symbol or part of a file name; you get matching paths with line numbers. Several needs can go in one answer.",
-      ...folders.map((f) => `- ${f.id}: ${f.path}`),
+      ...folders.map((f) => `- ${f.id}: ${f.path}${f.readAll ? " (the project's Workspace Library, shared with every agent: documents, designs and other files the person added)" : ""}`),
     ];
     if (folders.some((f) => this.store.agent(projectId, agentKey, f.path).write)) {
       const writable = folders.filter((f) => f.write && this.store.agent(projectId, agentKey, f.path).write);
@@ -316,7 +380,7 @@ export class AccessService {
     return lines.join("\n");
   }
 
-  read(projectId: string, agentKey: string | undefined, agentName: string, ref: string): { ok: true; label: string; content: string } | { ok: false; message: string } {
+  read(projectId: string, agentKey: string | undefined, agentName: string, ref: string): { ok: true; label: string; content: string; picture?: Attachment } | { ok: false; message: string } {
     const deny = (message: string, action: "read" | "list" = "read") => {
       this.record({ projectId, agent: agentName, action, target: ref, allowed: false, detail: message });
       return { ok: false as const, message };
@@ -333,16 +397,30 @@ export class AccessService {
     if (!this.store.agent(projectId, agentKey, folder.path).read) return deny(`${agentName} has no read access to "${folderId}" in this project.`);
     try {
       const real = resolveForRead(folder.path, rel);
+      const shared = this.store.sharedOnly(projectId, agentKey, folder.path);
+      if (shared && [rel, path.relative(folder.path, real)].some((p) => p && libraryHidden(p))) {
+        return deny(`Not given: the shared Library never includes ${rel} (secrets, git data, dependencies and caches are left out).`);
+      }
       const st = fs.statSync(real);
       if (st.isDirectory()) {
-        const entries = fs.readdirSync(real, { withFileTypes: true }).slice(0, LIST_MAX).map((e) => (e.isDirectory() ? `${e.name}/` : e.isSymbolicLink() ? `${e.name} (link, not followed)` : e.name));
+        const visible = fs.readdirSync(real, { withFileTypes: true })
+          .filter((e) => !shared || !(e.isDirectory() ? skipDir(e.name) : libraryHidden(rel ? `${rel}/${e.name}` : e.name)));
+        const entries = visible.slice(0, LIST_MAX).map((e) => (e.isDirectory() ? `${e.name}/` : e.isSymbolicLink() ? `${e.name} (link, not followed)` : e.name));
         this.record({ projectId, agent: agentName, action: "list", target: path.join(folder.path, rel), allowed: true, detail: `${entries.length} entries` });
         return { ok: true, label: `the folder ${ref}`, content: `--- ${ref}/ ---\n${entries.join("\n")}` };
       }
+      const picture = pictureAttachment(real, path.basename(real));
+      if (picture) {
+        this.record({ projectId, agent: agentName, action: "read", target: path.join(folder.path, rel), allowed: true, detail: `picture, ${st.size} bytes` });
+        return { ok: true, label: `the picture ${ref}`, content: `--- ${ref} ---\n${pictureNote(picture)}`, picture };
+      }
       const pdf = /\.pdf$/i.test(real);
-      if (st.size > (pdf ? 80_000_000 : 2_000_000)) return deny(`${rel} is too large to read (${st.size} bytes).`);
-      // A PDF is given as its text (main/pdf), so every agent can read course material.
-      const text = pdf ? readableFile(fs.readFileSync(real), path.basename(real)) : fs.readFileSync(real, "utf8");
+      const office = /\.(docx|pptx|xlsx)$/i.test(real);
+      if (st.size > (pdf ? 80_000_000 : office ? 20_000_000 : 2_000_000)) return deny(`${rel} is too large to read (${st.size} bytes).`);
+      const bytes = fs.readFileSync(real);
+      if (!pdf && !office && isBinary(bytes)) return deny(`${rel} is not a text file, so it cannot be read here.`);
+      // A PDF or Office file is given as its text (main/pdf), so every agent can read course material and documents.
+      const text = readableFile(bytes, path.basename(real));
       if (range) {
         const lines = text.split(/\r?\n/);
         const from = Math.max(1, Number(range[1]));
@@ -378,9 +456,11 @@ export class AccessService {
     for (const folder of this.readableFolders(projectId, agentKey)) {
       let root: string;
       try { root = liveRoot(folder.path); } catch { continue; }
+      const shared = this.store.sharedOnly(projectId, agentKey, folder.path);
       for (const { relative, file } of this.searchableFiles(root, SEARCH_FILES - scanned)) {
         if (hits.length >= SEARCH_HITS) break;
         scanned++;
+        if (shared && libraryHidden(relative)) continue;
         const ref = `${folder.id}/${relative}`;
         if (relative.toLowerCase().includes(needle)) files.push(ref);
         let text: string;
