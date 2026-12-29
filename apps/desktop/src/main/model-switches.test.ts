@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { useProfileStore, useSkillStore } from "./capabilities/registry.js";
 import { ChatService } from "./chat-service.js";
-import { agentWithModelsOff, allModelsOff, isModelOff, parseModelsOff, statusesWithModelsOff, switchModel } from "./model-switches.js";
+import { agentWithModelsOff, allModelsOff, isModelOff, parseModelsOff, statusesWithModelsOff, switchModel, toolModelsWithModelsOff } from "./model-switches.js";
 import { buildPrompt } from "./providers/history.js";
 import { EventQueue, type ChatEvent, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus } from "./providers/types.js";
 import { parsePlan } from "./team/plan.js";
@@ -176,5 +176,14 @@ describe("a saved agent in the chat", () => {
     const claude = new Tool("claude", ["opus"]);
     await chat([claude, new Tool("codex", ["gpt-x"])], { model: "auto", agent: { key: "agent-gone" } });
     expect(claude.asked[0]!.request.agent).toBeUndefined();
+  });
+});
+
+describe("every real model of a tool off", () => {
+  const off = { claude: ["opus", "sonnet", "haiku"] };
+  const listed = ["default", "opus", "sonnet", "haiku"];
+  it("leaves no model for an agent or for routing: \"default\" is not a model the person can keep on", () => {
+    expect(agentWithModelsOff({ tool: "claude", model: "default", models: listed }, off)).toMatchObject({ models: [], ready: false });
+    expect(toolModelsWithModelsOff({ claude: listed.map((id) => ({ id })) }, off).claude).toEqual([]);
   });
 });

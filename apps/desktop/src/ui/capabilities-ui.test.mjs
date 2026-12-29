@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { accessLevel, accessText, agentAccessOf, connectorCatalog, folderTest, providerOf, searchConnectors, searchSkills, skillRows, teamAccessNote } from './capabilities-ui.mjs';
+import { accessLevel, accessText, agentAccessOf, connectorCatalog, folderTest, formerAuthors, providerOf, searchConnectors, searchSkills, skillRows, teamAccessNote } from './capabilities-ui.mjs';
 
 const library = [
   { id: 's1', name: 'Code review', description: 'Checks pull requests' },
@@ -115,5 +115,28 @@ describe('what a folder the person adds means for the team', () => {
     for (const file of ['./ComputerAccess.jsx', './FolderSetup.jsx', './GithubSetup.jsx', './NewProject.jsx']) {
       expect(readFileSync(new URL(file, import.meta.url), 'utf8')).toMatch(/className="agent-muted">\{(TEAM_ACCESS_NOTE|teamAccessNote\()/);
     }
+  });
+});
+
+describe('authors of waiting files who have left the team', () => {
+  const team = [{ agentKey: 'p:one', name: 'Code builder' }];
+  const pending = [
+    { path: 'server.js', agent: 'Code builder', agentKey: 'p:one' },
+    { path: 'app.js', agent: 'Interface builder', agentKey: 'p:two' },
+    { path: 'index.html', agent: 'Interface builder', agentKey: 'p:two' },
+  ];
+
+  it('lists each one once, so their access can still be allowed', () => {
+    expect(formerAuthors({ pending }, team)).toEqual([{ agentKey: 'p:two', name: 'Interface builder', files: 2 }]);
+  });
+
+  it('lists nobody when every author is still in the team or nothing waits', () => {
+    expect(formerAuthors({ pending: pending.slice(0, 1) }, team)).toEqual([]);
+    expect(formerAuthors({}, team)).toEqual([]);
+  });
+
+  it('gets the author of each waiting file from the app and shows a row for it', () => {
+    expect(readFileSync(new URL('../main/access/access-ipc.ts', import.meta.url), 'utf8')).toContain('agentKey: f.agentKey');
+    expect(readFileSync(new URL('./ComputerAccess.jsx', import.meta.url), 'utf8')).toContain('formerAuthors(view, agents)');
   });
 });

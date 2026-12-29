@@ -61,7 +61,7 @@ export function registerAccessIpc(
     ...service.store.view(projectId),
     checkout: teams.linkFor(projectId)?.path ?? null,
     workspace: workspaceDir(base(), projectId, "team-run"),
-    pending: service.pendingFiles(projectId).map((f) => ({ path: f.path, agent: f.agentName, taskId: f.taskId, runId: f.runId })),
+    pending: service.pendingFiles(projectId).map((f) => ({ path: f.path, agent: f.agentName, agentKey: f.agentKey, taskId: f.taskId, runId: f.runId })),
     pendingByRun: service.pendingByRun(projectId),
     recent: service.recent(projectId).slice(0, 30),
   });
