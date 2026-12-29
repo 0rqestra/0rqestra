@@ -342,7 +342,9 @@ export function parsePlan(value: unknown, roles: string[]): Plan {
     const effort = taskEffort(t.effort);
     const why = str(t.why, 160);
     const requires = requiredCapabilities(role, t.requires, deliverables as string[]);
-    const review = Array.isArray(t.review) ? [...new Set(t.review.filter((c): c is Capability => c === "review" || c === "security-review"))] : [];
+    // A review is not itself sent to review: asked for, it needs a second reviewer, so a team with one could not start it.
+    const reviews = role === "Reviewer" || role === "Code Reviewer" || role === "Security Reviewer";
+    const review = !reviews && Array.isArray(t.review) ? [...new Set(t.review.filter((c): c is Capability => c === "review" || c === "security-review"))] : [];
     return { ...(requires.length ? { requires } : {}), ...(review.length ? { review } : {}), id, title, role, goal: taskGoal, dependsOn: dependsOn as string[], deliverables: deliverables as string[], ...(agent ? { agent } : {}), ...(why ? { why } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(knownProduct ? { product: knownProduct } : {}), ...(handoff ? { handoff } : {}), ...(t.panel === true ? { panel: true } : {}), ...sharedFields(t) };
   });
   const ids = new Set(tasks.map((t) => t.id));
