@@ -667,7 +667,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .confirm-dialog{width:min(440px,94vw)}
 .confirm-dialog h2{font-size:19px;letter-spacing:-.3px;margin:2px 0 10px;line-height:1.35}
 .confirm-dialog .dialog-description{font-size:13px;line-height:1.6}
-.confirm-dialog .dialog-description p{margin:0 0 10px}
+.confirm-dialog .dialog-description p{margin:0 0 10px;white-space:pre-line;overflow-wrap:anywhere}
 .confirm-dialog .dialog-description p:last-child{margin-bottom:0}
 .confirm-dialog .confirm-danger{background:var(--shell-danger,#b42318);border-color:var(--shell-danger,#b42318);color:#fff}
 .confirm-dialog .confirm-danger:hover{filter:brightness(1.08)}

@@ -204,16 +204,35 @@ describe("desktop apps on this computer", () => {
     fs.mkdirSync(path.join(dir, "app", "node_modules"));
     const plan = desktopPlan(path.join(dir, "app"), { scripts: { start: "electron ." } }, ["package.json"]);
     const { l, spawned } = launcher();
-    expect(l.launch("p1", "app", plan, undefined)).toEqual({ state: "needs_confirmation", command: "npm run start", cwd: path.join(dir, "app") });
+    expect(l.launch("p1", "app", plan, undefined)).toEqual({ state: "needs_confirmation", command: "npm run start\nstart: electron .", cwd: path.join(dir, "app") });
     expect(l.launch("p1", "app", plan, "npm run something-else")).toMatchObject({ state: "needs_confirmation" });
     expect(spawned).toEqual([]);
-    expect(l.launch("p1", "app", plan, "npm run start")).toEqual({ state: "started" });
+    expect(l.launch("p1", "app", plan, "npm run start\nstart: electron .")).toEqual({ state: "started" });
     expect(spawned).toEqual([{ command: "npm", args: ["run", "start"], cwd: path.join(dir, "app") }]);
     // The confirmation is kept for that exact command, and asked again when the command changes.
     const again = launcher();
     expect(again.l.launch("p1", "app", plan, undefined)).toEqual({ state: "started" });
     const changed = desktopPlan(path.join(dir, "app"), { scripts: { dev: "electron . --dev" } }, ["package.json"]);
-    expect(again.l.launch("p1", "app2", changed, undefined)).toMatchObject({ state: "needs_confirmation", command: "npm run dev" });
+    expect(again.l.launch("p1", "app2", changed, undefined)).toMatchObject({ state: "needs_confirmation", command: "npm run dev\ndev: electron . --dev" });
+  });
+
+  it("asks again when the script says something else, or npm would run more around it", () => {
+    write("app/package.json", "{}");
+    fs.mkdirSync(path.join(dir, "app", "node_modules"));
+    const plan = (scripts: Record<string, string>) => desktopPlan(path.join(dir, "app"), { scripts }, ["package.json"]);
+    const { l } = launcher();
+    const display = (p: ReturnType<typeof plan>) => ("display" in p ? p.display : "");
+    const first = plan({ start: "electron .", test: "vitest" });
+    expect(l.launch("p1", "app", first, display(first))).toEqual({ state: "started" });
+    l.stop("p1", "app");
+    // Another script in package.json is no reason to ask.
+    expect(l.launch("p1", "app", plan({ start: "electron .", test: "jest" }), undefined)).toEqual({ state: "started" });
+    l.stop("p1", "app");
+    expect(l.launch("p1", "app", plan({ start: "electron . --x" }), undefined)).toMatchObject({ state: "needs_confirmation", command: "npm run start\nstart: electron . --x" });
+    expect(l.launch("p1", "app", plan({ start: "electron .", prestart: "node x.js" }), undefined)).toMatchObject({ state: "needs_confirmation", command: "npm run start\nprestart: node x.js\nstart: electron ." });
+    expect(display(plan({ start: "electron .\nnode y.js" }))).toBe('npm run start\nstart: "electron .\\nnode y.js"');
+    fs.rmSync(path.join(dir, "app", "node_modules"), { recursive: true });
+    expect(display(plan({ start: "electron .", postinstall: "node z.js" }))).toBe("npm install, then npm run start\npostinstall: node z.js\nstart: electron .");
   });
 
   it("runs only the project's own start script or its built program", () => {
@@ -235,7 +254,7 @@ describe("desktop apps on this computer", () => {
     fs.mkdirSync(path.join(dir, "app", "node_modules"));
     const plan = desktopPlan(path.join(dir, "app"), { scripts: { start: "electron ." } }, ["package.json"]);
     const { l, killed, children, statuses } = launcher();
-    l.launch("p1", "app", plan, "npm run start");
+    l.launch("p1", "app", plan, "npm run start\nstart: electron .");
     l.stop("p1", "app");
     expect(killed).toEqual([children[0]]);
     expect(statuses.at(-1)!.state).toBe("stopped");
@@ -250,7 +269,7 @@ describe("desktop apps on this computer", () => {
     fs.mkdirSync(path.join(dir, "app", "node_modules"));
     const plan = desktopPlan(path.join(dir, "app"), { scripts: { start: "electron ." } }, ["package.json"]);
     const { l, children, statuses } = launcher();
-    l.launch("p1", "app", plan, "npm run start");
+    l.launch("p1", "app", plan, "npm run start\nstart: electron .");
     children[0]!.emit("exit", 1);
     await new Promise((r) => setTimeout(r, 0));
     expect(statuses.at(-1)).toMatchObject({ state: "failed", message: expect.stringMatching(/stopped \(code 1\)/) });

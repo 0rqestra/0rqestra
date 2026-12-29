@@ -8,7 +8,7 @@ import type { AppStatus } from "./sandbox";
 // than the preview, so:
 //  - before the first launch of each project's app, the user confirms the exact command;
 //  - only the project's own start script (npm run <script>) or its built executable can run, nothing else,
-//    and a changed command needs a new confirmation;
+//    and a changed command needs a new confirmation, also when the script in package.json says something else;
 //  - Stop ends the whole process tree.
 
 export interface DesktopPlan {
@@ -21,6 +21,17 @@ export interface DesktopPlan {
 
 const SCRIPT = /^[A-Za-z0-9:_.-]{1,60}$/;
 const PREFERRED = ["start", "dev", "electron:dev", "electron:start", "tauri:dev", "tauri", "desktop"];
+
+// What npm runs for these steps, as package.json has it now: the script itself, what npm runs before and after it, and
+// for an install the project's own install scripts. A script with line breaks is shown as one quoted line.
+const INSTALL_SCRIPTS = ["preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare"];
+function scriptLines(pkg: unknown, script: string, install: boolean): string[] {
+  const scripts = (pkg as { scripts: Record<string, unknown> }).scripts;
+  // eslint-disable-next-line no-control-regex
+  const shown = (text: string) => (/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/.test(text) ? JSON.stringify(text).replace(/[\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`) : text);
+  return [...(install ? INSTALL_SCRIPTS : []), `pre${script}`, script, `post${script}`]
+    .flatMap((name) => (typeof scripts[name] === "string" && scripts[name] ? [`${name}: ${shown(scripts[name] as string)}`] : []));
+}
 
 // Which script starts the desktop app: the first of the usual names whose command names Electron or Tauri;
 // else "start" or "dev".
@@ -50,7 +61,7 @@ export function desktopPlan(folder: string, pkg: unknown, files: string[], platf
     if (!script) return { error: 'package.json has no "start" or "dev" script, so there is nothing to launch.' };
     const install = !fs.existsSync(path.join(folder, "node_modules"));
     const steps: DesktopPlan["steps"] = [...(install ? [{ command: "npm" as const, args: [files.includes("package-lock.json") ? "ci" : "install"] }] : []), { command: "npm", args: ["run", script] }];
-    return { steps, cwd: folder, display: steps.map((s) => `npm ${s.args.join(" ")}`).join(", then ") };
+    return { steps, cwd: folder, display: [steps.map((s) => `npm ${s.args.join(" ")}`).join(", then "), ...scriptLines(pkg, script, install)].join("\n") };
   }
   const exe = builtExecutable(files, platform);
   if (!exe) return { error: "No start script or built program was found, so there is nothing to launch." };
