@@ -33,7 +33,8 @@ export interface SuiteResult extends TestSuite {
 }
 
 export interface TestResult {
-  state: TestState;
+  // partial: every suite that was run passed, but there are more, or may be where nobody could look (runner.ts checkTests).
+  state: TestState | "partial";
   suites: SuiteResult[];
   note: string;
 }
@@ -47,7 +48,7 @@ export const PYTHON_IMAGE = "python:3.12-slim";
 export const NODE_IMAGE = "node:22-alpine";
 export const INSTALL_TIMEOUT_MS = 10 * 60_000;
 export const TEST_TIMEOUT_MS = 5 * 60_000;
-const MAX_SUITES = 3;
+export const MAX_SUITES = 3;
 const OUTPUT_CHARS = 4000;
 
 const PY_TEST = /(^|\/)(test_[^/]+|[^/]+_test)\.py$/i;
@@ -59,7 +60,7 @@ const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 // The suites in a project's files: Python tests (test_*.py or *_test.py) run from the nearest folder above them with
 // requirements.txt or pyproject.toml (else the folder above a tests/ folder); Node.js tests where a package.json has a
 // real "test" script.
-export function findSuites(files: string[], readFile: (p: string) => string | null): TestSuite[] {
+export function findSuites(files: string[], readFile: (p: string) => string | null, max = MAX_SUITES): TestSuite[] {
   const all = files.map((f) => f.replace(/\\/g, "/")).filter((f) => !SKIP.test(f));
   const have = new Set(all.map((f) => f.toLowerCase()));
   const suites = new Map<string, TestSuite>();
@@ -84,7 +85,7 @@ export function findSuites(files: string[], readFile: (p: string) => string | nu
       continue;
     }
   }
-  return [...suites.values()].slice(0, MAX_SUITES);
+  return [...suites.values()].slice(0, max);
 }
 
 const LOCKED = ["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "1000:1000", "--label", "dev.orqestra.tests=1"];

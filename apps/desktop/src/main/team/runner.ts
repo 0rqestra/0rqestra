@@ -17,7 +17,7 @@ import type { VirtualResources } from "../workspace/virtual-resources";
 import type { ComputerGate } from "../access/access-service";
 import { adapterOf, isConnectionId, type AdapterSet, type ChatEvent, type ProviderAdapter, type ProviderId, type ToolId, type Usage } from "../providers/types";
 import { ancestors, CODE_FILE, DB_FILE, fileOwner, safeRelativePath, TASK_EFFORTS, type Plan, type PlanTask } from "./plan";
-import { blamedFiles, countResults, findSuites, runTests, type TestDocker, type TestResult, type TestSuite } from "./test-check";
+import { blamedFiles, countResults, findSuites, MAX_SUITES, runTests, type TestDocker, type TestResult, type TestState, type TestSuite } from "./test-check";
 import { deliveryProblems, joinPrompt, parseFiles, parseReview, reviewPromptParts, workerPromptParts, type AgentRef, type LoadedSkill, type PromptParts } from "./prompts";
 import { loadSkill, skillsFor, skillStore, type SkillSummary } from "../capabilities/registry";
 import { resolveHandoff, type ResolvedHandoff, type TaskOutput } from "./handoff";
@@ -38,8 +38,10 @@ import { SKIP } from "../access/folder-info";
 import { DecisionLog, decisionFor, BUDGET_SPENT, failureAction, mayAttempt, teamSignature, type DecisionRequest } from "./orchestration";
 import { admitShare, fromShares, INTERFACE_TOPICS, optionsFromText, parseShares, withoutOptions, questionKey, routeQuestion, shareFormat, sharesText, type ProjectDecisions, type Share, type ShareProposal, type UserQuestion } from "./communication";
 import { readableFiles } from "./context-request";
-import { unusedFiles, type UnusedFile } from "./unused";
-import { accessFingerprint, clashWith, CONCURRENCY_ERROR, ContextMemo, exportsOf, FileClaims, integrationCheck, isCode, ProviderGate, readSet, sectionSizes, UsageLimits, writeSet, type IntegrationResult, type PromptSection } from "./execution";
+import { makesParts, unusedSteps, type UnusedFile } from "./unused";
+import { projectFiles, PROJECT_LIMITS, type ProjectLimits } from "./project-files";
+import { inSlices } from "../slices";
+import { accessFingerprint, clashWith, CONCURRENCY_ERROR, ContextMemo, exportsOf, FileClaims, integrationSteps, isCode, ProviderGate, readSet, sectionSizes, UsageLimits, writeSet, type IntegrationResult, type PromptSection } from "./execution";
 import { applyEdits } from "./edits";
 import { changesText, neededSkills, skillsText } from "./prompts";
 import { answerReviewerNeed, bottlenecks, reviewLevel, SLOW_FIRST_OUTPUT_MS, type Bottleneck, type ReviewLevel, type ReviewRisk, type ReviewStats } from "./review";
@@ -258,6 +260,8 @@ export interface RunOptions {
   sharedFiles?: { refresh: (keep: (rel: string) => boolean) => string[]; coming: (paths: string[]) => boolean };
   // How long a task waits for such a file, and how often the shared files are looked at meanwhile.
   fileWait?: { maxMs: number; pollMs: number };
+  // How much of the project the checks of the whole result may read (project-files.ts).
+  projectLimits?: Partial<ProjectLimits>;
   memory?: (projectId: string) => MissionResult[];
   // Phase 7 (execution.ts): how many requests each provider takes from this run at once (defaults per tool).
   providerLimits?: Partial<Record<string, number>>;
@@ -2658,13 +2662,27 @@ The user answered: ${q.answer}`);
     this.testsDirty = false;
     if (!this.o.tests && !this.o.checks) return false;
     const { workspace, plan } = this.o;
-    const files = listFiles(workspace, 2000);
-    const suites = findSuites(files, (p) => readFiles(workspace, [p], 200_000)[0]?.content ?? null);
+    const project = await inSlices(projectFiles(workspace, this.projectLimits), () => this.stopped);
+    if (!project) { this.testsDirty = true; return false; }
+    const found = findSuites(project.files, (p) => project.read(p), Number.MAX_SAFE_INTEGER);
+    const suites = found.slice(0, MAX_SUITES);
+    const missed = project.left();
+    if (missed) this.noteOnce(`Not everywhere was looked for tests: ${missed}.`);
     if (!suites.length) return false;
     this.o.emit({ type: "tests", running: true });
     // Without Docker, the same runner the authors use (step 1) when the project turned local checks on; else not run.
     const local = this.o.checks?.mode === "local" && !this.o.tests?.docker?.available() && availableChecks(workspace).includes("test");
     const result = local ? await this.localTests(suites) : await runTests(this.o.tests?.docker ?? null, workspace, suites, this.o.tests?.extraInstall ?? []);
+    // On this computer the project's own test command runs, whatever suites it covers.
+    if (!local && found.length > suites.length && result.state !== "not_run") {
+      const more = found.slice(MAX_SUITES).map((s) => s.root || "the project");
+      result.note = `${result.note}; not run: ${more.length} more (${more.slice(0, 5).join(", ")}${more.length > 5 ? ", …" : ""})`;
+      if (result.state === "passed") result.state = "partial";
+    }
+    if (missed && result.state !== "not_run") {
+      result.note = `${result.note}; there may be more tests in what was not looked at: ${missed}`;
+      if (result.state === "passed") result.state = "partial";
+    }
     this.tests = result;
     this.o.emit({ type: "tests", result });
     const label = `The project's tests, run by the app ${local ? "on this computer (local checks on)" : "in a locked container without network"}: ${result.note}`.slice(0, 300);
@@ -2674,8 +2692,10 @@ The user answered: ${q.answer}`);
         const t = plan.tasks.find((x) => x.id === id);
         const status = this.status.get(id) ?? "";
         if (!t || !["done", "unverified"].includes(status)) continue;
-        if (result.state === "passed") this.passedChecks.set(id, [...(this.passedChecks.get(id) ?? []).filter((c) => !c.startsWith("The project's tests")), label]);
-        else this.blockedChecks.set(id, [...(this.blockedChecks.get(id) ?? []).filter((c) => !c.startsWith("The project's tests")), label]);
+        // Only the latest answer counts: an earlier "passed" does not stand beside a "partial" one.
+        for (const [checks, mine] of [[this.passedChecks, result.state === "passed"], [this.blockedChecks, result.state !== "passed"]] as const) {
+          checks.set(id, [...(checks.get(id) ?? []).filter((c) => !c.startsWith("The project's tests")), ...(mine ? [label] : [])]);
+        }
         this.publishResult(t, status);
       }
       return false;
@@ -2711,13 +2731,29 @@ The user answered: ${q.answer}`);
     return reopened || again;
   }
 
-  private integrate(): boolean {
+  // The limits for reading the whole project, and what a check could not look at, told once in the run's summary.
+  private get projectLimits(): ProjectLimits {
+    return { ...PROJECT_LIMITS, ...this.o.projectLimits };
+  }
+
+  private noteOnce(note: string): void {
+    if (!this.notices.includes(note)) this.notices.push(note);
+  }
+
+  private async integrate(): Promise<boolean> {
     this.integrationDirty = false;
     const { workspace, plan } = this.o;
-    const files = listFiles(workspace, 2000);
-    const real = new Map(files.map((f) => [f.toLowerCase(), f]));
-    const read = (p: string) => readFiles(workspace, [real.get(p.toLowerCase()) ?? p], Number.MAX_SAFE_INTEGER)[0]?.content ?? null;
-    let result = integrationCheck({ files, read, written: this.codeWriters });
+    const stop = () => this.stopped;
+    const project = await inSlices(projectFiles(workspace, this.projectLimits), stop);
+    // Stopped in the middle: it runs again when the run goes on.
+    if (!project) { this.integrationDirty = true; return false; }
+    const real = new Map(project.files.map((f) => [f.toLowerCase(), f]));
+    // The run's own files are always read, also when the list stopped before them.
+    const own = [...this.codeWriters.keys()].filter((f) => !real.has(f) && fileVersions(workspace, [f]).get(f));
+    const read = (p: string) => { const f = real.get(p.toLowerCase()); return f ? project.read(f) : readFiles(workspace, [p], Number.MAX_SAFE_INTEGER)[0]?.content ?? null; };
+    const combined = await inSlices(integrationSteps({ files: [...project.files, ...own], read, written: this.codeWriters, complete: project.complete, late: project.late, left: project.left }), stop);
+    if (!combined) { this.integrationDirty = true; return false; }
+    let result = combined;
     const notPassed = plan.tasks.filter((t) => ["failed", "blocked", "stopped"].includes(this.status.get(t.id) ?? "") && writeSet(t).some(isCode));
     if (result.state !== "failed" && notPassed.length && result.state !== "not_run") result = { ...result, state: "blocked", note: `${result.note} Task ${notPassed.map((t) => t.id).join(", ")} did not pass, so the combined result cannot be verified yet.` };
     this.integration = result;
@@ -2776,7 +2812,7 @@ The user answered: ${q.answer}`);
   // one task is sent back to connect them all: the one that made a file the product starts from, else the last one that
   // made an unused file, which may then change those start files too. Nothing here fails a task: what is still not
   // connected is said in the run's result. Returns true when a task was sent back.
-  private connect(): boolean {
+  private async connect(): Promise<boolean> {
     this.connectDirty = false;
     this.unconnected = [];
     this.connection = { checked: false, unconnected: [], entries: [] };
@@ -2785,19 +2821,27 @@ The user answered: ${q.answer}`);
     const settled = (t: PlanTask) => ["done", "unverified"].includes(this.status.get(t.id) ?? "") || (this.soloPending.has(t.id) && this.status.get(t.id) === "reviewing");
     // A task that did not pass may be the one that connects the rest; a direct request to one agent is the person's own.
     if (!plan.tasks.every((t) => !t.open && settled(t))) return false;
-    const files = listFiles(workspace, 5000, { skip: SKIP, depth: 12 });
-    if (files.length >= 5000) return false;
-    const read = (p: string) => readFiles(workspace, [p], 400_000)[0]?.content ?? null;
-    const { unused, entries } = unusedFiles({ files, read, created: this.created });
+    if (!makesParts(this.created)) return false;
+    const stop = () => this.stopped;
+    const project = await inSlices(projectFiles(workspace, this.projectLimits), stop);
+    const found = project && await inSlices(unusedSteps({ files: project.files, read: project.read, created: this.created, late: project.late }), stop);
+    if (!project || !found) { this.connectDirty = true; return false; }
+    // A file nobody read may be the one that uses them, so nothing is claimed either way.
+    const missed = project.left(found.unread);
+    if (missed) { this.noteOnce(`Whether the product uses this run's new files was not checked: ${missed}.`); return false; }
+    const { read } = project;
+    const { unused } = found;
+    // Only files a task can be asked to change.
+    const entries = found.entries.filter((e) => safeRelativePath(e) === e);
     // No start files: nothing to judge (no new code) or the product loads files by pattern, so "connected" is never claimed.
-    this.connection = { checked: entries.length > 0, unconnected: unused.map((u) => u.path).slice(0, 20), entries: entries.slice(0, 3) };
+    this.connection = { checked: found.entries.length > 0, unconnected: unused.map((u) => u.path).slice(0, 20), entries: entries.slice(0, 3) };
     if (!unused.length) return false;
     const makerOf = (p: string) => plan.tasks.find((t) => t.id === this.writerOf.get(p.toLowerCase()));
     const makers = unused.map((u) => makerOf(u.path)).filter((t): t is PlanTask => Boolean(t));
     const from = entries.find((e) => makerOf(e));
     const task = from ? makerOf(from) : [...plan.tasks].reverse().find((t) => makers.includes(t));
     // In a shared project a file outside the plan may be a teammate's: it is not taken here.
-    const mayAsk = task && (from || !this.o.writeGuard) && !this.connectTried && this.active_ && !this.stopped && !this.outOfBudget() && this.callLimit - this.calls >= CONNECT_RESERVE;
+    const mayAsk = task && (from || (entries.length > 0 && !this.o.writeGuard)) && !this.connectTried && this.active_ && !this.stopped && !this.outOfBudget() && this.callLimit - this.calls >= CONNECT_RESERVE;
     if (task && mayAsk) {
       this.connectTried = true;
       if (!from) {
@@ -3273,7 +3317,7 @@ The user answered: ${q.answer}`);
   private async localTests(suites: TestSuite[]): Promise<TestResult> {
     const r = await this.runCheck("test");
     const counts = countResults(r.output);
-    const state: TestResult["state"] = r.ok ? "passed" : r.code === null ? "not_run" : "failed";
+    const state: TestState = r.ok ? "passed" : r.code === null ? "not_run" : "failed";
     const files = suites.flatMap((s) => s.files);
     return { state, suites: [{ kind: "node", root: "", files, state, ...counts, output: r.output, note: r.note }], note: `the project: ${r.note} (run on this computer)` };
   }
@@ -4191,8 +4235,8 @@ The user answered: ${q.answer}`);
         if (running.size === 0) {
           if (ended) continue;
           // Phase 7: the combined result of the run's code changes, checked in code before the run ends.
-          if (!this.stopped && !failure && this.integrationDirty && this.integrate()) continue;
-          if (!this.stopped && !failure && this.connectDirty && this.connect()) continue;
+          if (!this.stopped && !failure && this.integrationDirty && await this.integrate()) continue;
+          if (!this.stopped && !failure && this.connectDirty && await this.connect()) continue;
           if (!this.stopped && !failure && this.testsDirty && await this.checkTests()) continue;
           if (!this.stopped && !failure && this.finalDirty && await this.finalReview()) continue;
           // Only a teammate's file is missing: look again in a moment (Stop ends the wait), until fileWait runs out.
@@ -4241,6 +4285,7 @@ The user answered: ${q.answer}`);
     // The project's own tests decide too: a run whose tests fail is not done, however its reviews went.
     if (this.tests?.state === "failed") parts.push(`The project's tests fail (${this.tests.note.replace(/[.\s]+$/, "")})`);
     else if (this.tests?.state === "passed") parts.push(`The project's tests pass (${this.tests.note.replace(/[.\s]+$/, "")})`);
+    else if (this.tests?.state === "partial") parts.push(`The project's tests were run only in part (${this.tests.note.replace(/[.\s]+$/, "")})`);
     else if (this.tests?.suites.length) parts.push(`The project's tests were not run (${this.tests.note.replace(/[.\s]+$/, "")})`);
     return this.finish(ok && this.tests?.state !== "failed" ? "done" : "failed", `${parts.join(". ")}.`);
   }

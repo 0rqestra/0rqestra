@@ -166,3 +166,51 @@ describe("the checks of the whole result after the app was closed", () => {
     expect(h.calls).toHaveLength(0);
   });
 });
+
+describe("the checks of the whole result in a large project", () => {
+  const fill = (n: number) => { fs.mkdirSync(path.join(dir, "lib")); for (let i = 0; i < n; i++) fs.writeFileSync(path.join(dir, "lib", `f${String(i).padStart(4, "0")}.js`), "export const x = 1;"); };
+
+  it("find a file far down the list that the run broke", async () => {
+    fill(2100);
+    fs.writeFileSync(path.join(dir, "zZ.js"), 'import { gone } from "./a.js";');
+    const h = make(GOOD);
+    await h.run.start();
+    expect(h.finished()).toMatchObject({ status: "failed", integration: { state: "failed" } });
+    expect(JSON.stringify(h.finished()!.integration!.problems)).toContain("zZ.js uses gone");
+  });
+
+  it("say what was not checked instead of passing", async () => {
+    fill(20);
+    const h = make(GOOD, { projectLimits: { files: 10 } });
+    await h.run.start();
+    const end = h.finished()!;
+    expect(end.integration).toMatchObject({ state: "blocked", problems: [], note: expect.stringContaining("Not everything was checked") });
+    expect(end.connection).toMatchObject({ checked: false, unconnected: [] });
+    expect(end.summary).toContain("Whether the product uses this run's new files was not checked: the files after the first 10");
+    expect(end.summary).toContain("Not everywhere was looked for tests");
+  });
+
+  it("do not say that the tests pass when there may be more where nobody could look", async () => {
+    fs.mkdirSync(path.join(dir, "z"));
+    fs.writeFileSync(path.join(dir, "z", "test_z.py"), "");
+    const docker = { available: () => true, run: async () => ({ code: 0, out: "3 passed" }) };
+    for (const [files, state] of [[3, "partial"], [4, "passed"]] as const) {
+      const h = make(GOOD, { tests: { docker } as never, projectLimits: { files } });
+      await h.run.start();
+      expect(h.events.filter((e) => e.type === "tests").at(-1)).toMatchObject({ result: { state } });
+      expect(h.finished()!.summary).toContain(state === "passed" ? "The project's tests pass (" : "The project's tests were run only in part (the project: 3 tests passed; there may be more tests in what was not looked at: the files after the first 3");
+    }
+  });
+
+  it("say which test suites were not run when there are more than the app runs", async () => {
+    for (const n of ["p1", "p2", "p3", "p4"]) { fs.mkdirSync(path.join(dir, n)); fs.writeFileSync(path.join(dir, n, "package.json"), '{"scripts":{"test":"node --test"}}'); }
+    const docker = { available: () => true, run: async () => ({ code: 0, out: "3 passed" }) };
+    const h = make(GOOD, { tests: { docker } as never });
+    await h.run.start();
+    expect(h.finished()!.summary).toContain("not run: 2 more (p4, the project)");
+    expect(h.finished()!.summary).toContain("tests were run only in part (p1");
+    expect(h.events.filter((e) => e.type === "tests").at(-1)).toMatchObject({ result: { state: "partial" } });
+    const checks = h.events.filter((e): e is Extract<TeamEvent, { type: "result" }> => e.type === "result").at(-1)!.result.verification.filter((v) => v.check.startsWith("The project's tests"));
+    expect(checks.map((v) => v.state)).toEqual(["blocked"]);
+  });
+});
