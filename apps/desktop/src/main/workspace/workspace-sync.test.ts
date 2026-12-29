@@ -369,6 +369,74 @@ describe("many deletions at once wait for a person's confirmation", () => {
     expect(count(bob, old)).toBe(25);
   });
 
+  // As Windows answers for a file that another program holds open.
+  const locked = (c: { sync: WorkspaceSync }, rel: string) => {
+    const real = fs.rmSync;
+    const full = path.join(c.sync.filesDir, ...rel.split("/"));
+    return vi.spyOn(fs, "rmSync").mockImplementation((p, o) => {
+      if (path.resolve(String(p)) === path.resolve(full)) throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+      real(p, o);
+    });
+  };
+
+  it("a file that is in use is not forgotten: it says so, and is removed at a later sync", async () => {
+    const { ws, bob, removeThere } = await pair(["a.txt", "b.txt", "app.js"]);
+    removeThere(["a.txt", "b.txt"]);
+    const lock = locked(bob, "a.txt");
+    try {
+      for (let i = 0; i < 2; i++) await expect(bob.sync.sync()).rejects.toThrow(/a\.txt is in use/);
+      expect(bob.sync.current()).toMatchObject({ phase: "error", message: expect.stringMatching(/a\.txt is in use/) });
+      expect([bob.exists("a.txt"), bob.exists("b.txt")]).toEqual([true, false]);
+    } finally { lock.mockRestore(); }
+    expect((await bob.sync.sync()).removed).toEqual(["a.txt"]);
+    expect(bob.exists("a.txt")).toBe(false);
+    expect([...ws.files.keys()]).toEqual(["app.js"]);
+  });
+
+  it("a confirmed list goes on past a file in use, and keeps asking about that one", async () => {
+    const old = names(25);
+    const { ws, bob, removeThere } = await pair([...old, "app.js"]);
+    removeThere(old);
+    await bob.sync.sync();
+    const ask = bob.sync.current().deletions.incoming!;
+    const lock = locked(bob, old[3]!);
+    try {
+      await expect(bob.sync.decideDeletions(ask.id, "remove")).rejects.toThrow(/in use/);
+    } finally { lock.mockRestore(); }
+    expect(old.filter((f) => bob.exists(f))).toEqual([old[3]]);
+    expect((await bob.sync.sync()).uploaded).toEqual([]);
+    expect(bob.sync.current().deletions.incoming).toMatchObject({ count: 1, paths: [old[3]] });
+    await bob.sync.decideDeletions(bob.sync.current().deletions.incoming!.id, "remove");
+    await bob.sync.sync();
+    expect([count(bob, old), ws.files.size]).toEqual([0, 1]);
+    expect(bob.sync.current().deletions.incoming).toBeNull();
+  });
+
+  it("puts the person's own tool settings back without asking, but not a version a teammate wrote since", async () => {
+    const old = names(25);
+    const mine = ".claude/settings.json";
+    const other = ".vscode/tasks.json";
+    const { ws, ann } = await pair([...old, mine, other, "app.js"]);
+    for (const f of [...old, mine, other]) ann.rm(f);
+    await ann.sync.sync();
+    const data = Buffer.from("theirs");
+    ws.inject({ opId: null, kind: "put", path: other, from: null, sha256: sha(data), base: null, size: data.length, actor: "bob" }, data);
+    await ann.sync.decideDeletions(ann.sync.current().deletions.outgoing!.id, "keep");
+    const r = await ann.sync.sync();
+    expect(r.downloaded).toHaveLength(26);
+    expect(ann.read(mine)).toBe(`text of ${mine}`);
+    expect(ann.exists(other)).toBe(false);
+    expect(ann.sync.current().held.map((h) => h.path)).toEqual([other]);
+    // That was for this one time: the same version arriving later, after it was removed for everyone, asks as usual.
+    ann.rm(mine);
+    await ann.sync.sync();
+    const again = Buffer.from(`text of ${mine}`);
+    ws.inject({ opId: null, kind: "put", path: mine, from: null, sha256: sha(again), base: null, size: again.length, actor: "bob" }, again);
+    await ann.sync.sync();
+    expect(ann.exists(mine)).toBe(false);
+    expect(ann.sync.current().held.map((h) => h.path).sort()).toEqual([mine, other]);
+  });
+
   it("a file that comes back is not removed, and one that needs the place of a waiting one waits with it", async () => {
     const old = names(25);
     const { ws, bob, removeThere } = await pair([...old, "app.js"]);

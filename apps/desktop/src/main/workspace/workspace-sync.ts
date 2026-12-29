@@ -74,6 +74,8 @@ interface State {
   outgoing: { id: string; at: number; paths: string[] } | null;
   // Deletions the person said may be sent.
   confirmed: string[];
+  // Tool settings the person removed and then wanted back, with the version they had: that version needs no approval.
+  putBack: Record<string, string>;
   // When files were removed here for a teammate's deletion, and deletions sent, without asking.
   recent: { in: number[]; out: number[] };
   sent: string[];
@@ -172,6 +174,8 @@ export interface SyncStatus {
 const emptyReport = (): CycleReport => ({ downloaded: [], uploaded: [], removed: [], renamed: [], conflicts: [], refused: [], resynced: false, version: null });
 
 export class TransferError extends Error {}
+// A file here that could not be removed (another program has it open, no access). Tried again at the next sync.
+class FileInUseError extends Error {}
 
 const sha = (data: Buffer) => crypto.createHash("sha256").update(data).digest("hex");
 const MAX_FILE = 25 * 1024 * 1024;
@@ -207,7 +211,7 @@ function waitingDeletions(s: State): DeletionStatus {
     outgoing: s.outgoing ? { id: s.outgoing.id, at: s.outgoing.at, count: s.outgoing.paths.length, paths: s.outgoing.paths.slice(0, MAX_SHOWN), by: null } : null,
   };
 }
-const nothingWaits = (): Pick<State, "incoming" | "blocked" | "askIncoming" | "outgoing" | "confirmed" | "recent"> => ({ incoming: [], blocked: [], askIncoming: null, outgoing: null, confirmed: [], recent: { in: [], out: [] } });
+const nothingWaits = (): Pick<State, "incoming" | "blocked" | "askIncoming" | "outgoing" | "confirmed" | "putBack" | "recent"> => ({ incoming: [], blocked: [], askIncoming: null, outgoing: null, confirmed: [], putBack: {}, recent: { in: [], out: [] } });
 
 export class WorkspaceSync {
   readonly filesDir: string;
@@ -250,6 +254,7 @@ export class WorkspaceSync {
         askIncoming: v.askIncoming ?? null,
         outgoing: v.outgoing && Array.isArray(v.outgoing.paths) ? v.outgoing : null,
         confirmed: Array.isArray(v.confirmed) ? v.confirmed : [],
+        putBack: v.putBack && typeof v.putBack === "object" ? v.putBack : {},
         recent: { in: Array.isArray(v.recent?.in) ? v.recent.in : [], out: Array.isArray(v.recent?.out) ? v.recent.out : [] },
         sent: Array.isArray(v.sent) ? v.sent.slice(-MAX_SENT) : [],
         hashes: v.hashes && typeof v.hashes === "object" ? v.hashes : {},
@@ -327,6 +332,18 @@ export class WorkspaceSync {
       return !fs.lstatSync(this.full(rel)).isFile();
     } catch (error) {
       return ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "") && fs.existsSync(this.filesDir);
+    }
+  }
+
+  // A file that is there but cannot be read now.
+  private unreadable(rel: string): boolean {
+    try {
+      const full = this.full(rel);
+      if (!fs.lstatSync(full).isFile()) return false;
+      fs.closeSync(fs.openSync(full, "r"));
+      return false;
+    } catch (error) {
+      return ["EBUSY", "EPERM", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "");
     }
   }
 
@@ -548,22 +565,31 @@ export class WorkspaceSync {
     return s.incoming.some((d) => rel.startsWith(`${d.path}/`) || d.path.startsWith(`${rel}/`));
   }
 
-  // Makes the deletions that wait, then the files that needed their place. A file changed here since is a conflict.
+  // Makes the deletions that wait, then the files that needed their place. A file changed here since is a conflict. One
+  // that cannot be removed now goes on waiting, and is told of when the rest is done.
   private async removeIncoming(s: State, report: CycleReport, counted: boolean): Promise<void> {
+    let failed: Error | null = null;
     for (const d of [...s.incoming]) {
-      s.incoming = s.incoming.filter((x) => x !== d);
       const local = this.localSha(d.path, s);
-      if (local === d.sha) {
-        this.removeHere(s, d.path, report);
+      if (local === d.sha || (local === null && this.unreadable(d.path))) {
+        try {
+          if (local === null) throw new Error("it cannot be read");
+          this.removeHere(s, d.path, report);
+        } catch (error) {
+          failed ??= new FileInUseError(`${d.path} is in use and could not be removed yet: ${(error as Error).message}`);
+          continue;
+        }
         if (counted && !this.o.followDeletions) s.recent.in.push(this.now());
       } else if (local === null) delete s.base[d.path];
       else await this.conflict(s, d.path, "deleted_there", local, null, d.by, null, report);
+      s.incoming = s.incoming.filter((x) => x !== d);
     }
-    s.askIncoming = null;
+    if (!s.incoming.length) s.askIncoming = null;
     for (const p of [...s.blocked]) {
       await this.applyPut(s, { path: p.path, sha256: p.sha256, size: p.size, actor: p.by }, report);
       s.blocked = s.blocked.filter((x) => x !== p);
     }
+    if (failed) throw failed;
   }
 
   // The person put the file back while a teammate's deletion of it waited: it is sent again as a new file.
@@ -610,7 +636,10 @@ export class WorkspaceSync {
       if (s.outgoing?.id === id) {
         if (choice === "remove") s.confirmed = [...s.confirmed, ...s.outgoing.paths];
         else {
-          for (const rel of s.outgoing.paths) delete s.base[rel];
+          for (const rel of s.outgoing.paths) {
+            if (needsApproval(rel) && s.base[rel]) s.putBack[rel] = s.base[rel];
+            delete s.base[rel];
+          }
           s.cursor = null; // the whole list is compared next, which downloads them again
         }
         s.outgoing = null;
@@ -621,7 +650,7 @@ export class WorkspaceSync {
           try {
             await this.removeIncoming(s, emptyReport(), false);
           } catch (error) {
-            this.save(s); // what was done is done; the rest is tried again at the next sync
+            this.save(s); // what was done is done; the rest stays in the question
             throw error;
           }
         } else {
@@ -659,7 +688,7 @@ export class WorkspaceSync {
       await this.conflict(s, rel, local === null ? "deleted_here" : "both_changed", local, e.sha256, e.actor, e.size, report);
       return;
     }
-    if (needsApproval(rel)) return this.hold(s, { path: rel, kind: "put", sha256: e.sha256, size: e.size, by: e.actor }, report);
+    if (needsApproval(rel) && !(local === null && s.putBack[rel] === e.sha256)) return this.hold(s, { path: rel, kind: "put", sha256: e.sha256, size: e.size, by: e.actor }, report);
     const known = s.base[rel] ?? null;
     if (local === known) {
       if (this.needsPlaceOf(s, rel)) {
@@ -804,6 +833,7 @@ export class WorkspaceSync {
     // A version that waited here and is no longer in the workspace.
     s.held = s.held.filter((h) => h.kind === "delete" || seen.has(h.path));
     s.blocked = s.blocked.filter((p) => seen.has(p.path));
+    s.putBack = {};
     s.cursor = head;
     report.resynced = true;
     this.save(s);
@@ -1260,6 +1290,7 @@ export function classify(error: unknown, kind: "managed" | "remote"): SyncPhase 
     return "error";
   }
   if (error instanceof TransferError) return unavailable;
+  if (error instanceof FileInUseError) return "error";
   const cause = (error as { cause?: unknown })?.cause as { status?: unknown; code?: unknown; message?: unknown } | undefined;
   const status = Number(cause?.status);
   const code = `${String(cause?.code ?? "")} ${String(cause?.message ?? "")} ${String((error as Error)?.message ?? "")}`;
