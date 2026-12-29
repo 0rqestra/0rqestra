@@ -109,3 +109,18 @@ describe("Workspace Library", () => {
     expect(lib.list("p1", "").entries.map((e) => e.name)).toEqual(["README.md"]);
   });
 });
+
+describe("version control, dependency folders and the app's own state", () => {
+  it("are hidden and refused however their names are written: Windows and macOS take .GIT for .git", () => {
+    fs.mkdirSync(path.join(root, ".GIT"), { recursive: true });
+    fs.mkdirSync(path.join(root, "Node_Modules"));
+    fs.writeFileSync(path.join(root, ".GIT", "config"), "[core]");
+    fs.writeFileSync(path.join(root, ".ds_store"), "x");
+    fs.writeFileSync(path.join(root, ".gitignore"), "x");
+    expect(lib.list("p1", "").entries.map((e) => e.name)).toEqual([".gitignore"]);
+    for (const name of [".GIT", ".Git", "NODE_MODULES", ".Orqestra", ".ds_store", "thumbs.db"]) expect(() => safeName(name), name).toThrow(/kept by Orqestra/);
+    expect(() => lib.add("p1", ".GIT/hooks", [{ name: "pre-commit", bytes: bytes("x") }])).toThrow(/kept by Orqestra/);
+    expect(() => lib.pathToRemove("p1", ".GIT/config")).toThrow(/kept by Orqestra/);
+    expect(() => lib.makeFolder("p1", "", ".Git")).toThrow(/kept by Orqestra/);
+  });
+});
