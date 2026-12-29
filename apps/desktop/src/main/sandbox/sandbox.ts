@@ -2,7 +2,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { APP_PORT, appSpec, containerName, extraInstallArgs, INSTALL_TIMEOUT_MS, installArgs, installKey, LABEL, publishedPort, READY_TIMEOUT_MS, RUN_LIMIT_MS, runArgs } from "./plan";
-import { sourceFiles, syncFolder } from "./sync";
+import { copyWarning, scanSource, syncFolder } from "./sync";
 import { inside } from "../team/workspace";
 
 // Starts and stops the apps the team built, each in its own locked container (plan.ts). One app per
@@ -126,13 +126,17 @@ export class Sandbox {
     const generation = ++e.generation;
     const check = () => { if (e.generation !== generation) throw new Stopped(); };
     const name = containerName(projectId, product.id);
+    // What the copy leaves out: said while the app runs, and with the reason when it does not start.
+    let warning: string | null = null;
     this.set(e, { state: "preparing", message: "Checking Docker…", port: null, startedAt: null, log: [] });
     try {
       const docker = await this.dockerState();
       if (docker.state !== "ready") throw new Error(docker.message ?? "Docker is not available.");
       check();
       const src = product.folder ? path.join(workspace, ...product.folder.split("/")) : workspace;
-      const files = sourceFiles(src);
+      const scan = scanSource(src);
+      const files = scan.files;
+      warning = copyWarning(scan);
       const pkgText = fs.readFileSync(inside(workspace, product.folder ? `${product.folder}/package.json` : "package.json"), "utf8");
       let pkg: unknown;
       try {
@@ -180,7 +184,7 @@ export class Sandbox {
       check();
       e.timer = setTimeout(() => void this.stop(projectId, product.id, "Stopped after an hour to save your computer's resources. Start it again when you need it."), RUN_LIMIT_MS);
       e.timer.unref?.();
-      this.set(e, { state: "running", message: null, port, startedAt: this.now() });
+      this.set(e, { state: "running", message: warning, port, startedAt: this.now() });
       return e.status;
     } catch (error) {
       if (error instanceof Stopped) return e.status;
@@ -188,7 +192,8 @@ export class Sandbox {
       e.logs?.stop();
       e.logs = null;
       await this.o.docker.run(["rm", "-f", name], { timeoutMs: 30_000 }).catch(() => undefined);
-      this.set(e, { state: "failed", message: error instanceof Error ? error.message : String(error), port: null });
+      const why = error instanceof Error ? error.message : String(error);
+      this.set(e, { state: "failed", message: warning ? `${why} ${warning}` : why, port: null });
       return e.status;
     }
   }
@@ -211,6 +216,8 @@ export class Sandbox {
     }
     syncFolder(src, path.join(base, "app"));
     openToContainer(base);
+    const warning = copyWarning(scanSource(src));
+    if (warning !== e.status.message) this.set(e, { message: warning });
     return "synced";
   }
 
