@@ -5,6 +5,7 @@ import { buildPrompt } from "./history";
 import { findBinary, killTree, MODEL_NAME, providerEnv, runShort, spawnTool, type ToolBinary } from "./process";
 import { toolEnvironment } from "./tool-env";
 import { withTextFiles } from "../attachments";
+import { readStored, writeStored } from "../stored-json";
 import { EventQueue, type ChatEvent, type ChatHandle, type ChatRequest, type ModelOption, type ProviderAdapter, type ProviderId, type ProviderStatus } from "./types";
 
 // A tool that answers one prompt in plain text and is signed in with the person's own subscription: GitHub Copilot
@@ -184,14 +185,9 @@ export class TextCliAdapter implements ProviderAdapter {
   private remember(on: boolean): void {
     if (!this.options.stateFile) return;
     try {
-      let all: Record<string, unknown> = {};
-      try {
-        all = JSON.parse(fs.readFileSync(this.options.stateFile, "utf8")) as Record<string, unknown>;
-      } catch {
-        /* first time */
-      }
+      const all = (readStored(this.options.stateFile) ?? {}) as Record<string, unknown>;
       all[this.spec.id] = on;
-      fs.writeFileSync(this.options.stateFile, JSON.stringify(all));
+      writeStored(this.options.stateFile, JSON.stringify(all));
     } catch {
       /* kept for this run only */
     }
@@ -209,15 +205,10 @@ export class TextCliAdapter implements ProviderAdapter {
   private saveModel(model: string | null): void {
     if (!this.options.stateFile) return;
     try {
-      let all: Record<string, unknown> = {};
-      try {
-        all = JSON.parse(fs.readFileSync(this.options.stateFile, "utf8")) as Record<string, unknown>;
-      } catch {
-        /* first time */
-      }
+      const all = (readStored(this.options.stateFile) ?? {}) as Record<string, unknown>;
       if (model) all[`${this.spec.id}:model`] = model;
       else delete all[`${this.spec.id}:model`];
-      fs.writeFileSync(this.options.stateFile, JSON.stringify(all));
+      writeStored(this.options.stateFile, JSON.stringify(all));
     } catch {
       /* kept for this run only */
     }

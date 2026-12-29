@@ -45,7 +45,17 @@ const hashOf = (file: string): string | null => {
 // Stands in for the hash of a project file that is there but cannot be read. It equals no hash and is not null ("not
 // there"), so publish keeps that file as a conflict and never writes over it or deletes it.
 export const UNREADABLE = "unreadable";
-const projectHash = (file: string): string | null => hashOf(file) ?? (fs.lstatSync(file, { throwIfNoEntry: false }) ? UNREADABLE : null);
+const projectHash = (file: string): string | null => {
+  const hash = hashOf(file);
+  if (hash) return hash;
+  try {
+    fs.lstatSync(file);
+    return UNREADABLE;
+  } catch (error) {
+    // ENOTDIR: a folder above it is a file now, so it is gone. Anything else says nothing about whether it is there.
+    return ["ENOENT", "ENOTDIR"].includes(String((error as NodeJS.ErrnoException).code)) ? null : UNREADABLE;
+  }
+};
 
 // Rebuilt by installing or building; kept out of checkpoints and projects.
 export const NOT_KEPT = new Set(["node_modules", ".venv", "venv", "__pycache__", ".cache", ".turbo", ".next", ".nuxt", "target", ".pytest_cache", ".mypy_cache"]);

@@ -22,6 +22,7 @@ import { toolEnvironment } from "./providers/tool-env";
 import { DirectApprovals } from "./access/direct-approvals";
 import { sharedLimits, recordLimits } from "./providers/limits-store";
 import { onPageGone } from "./window-recovery";
+import { writeStored } from "./stored-json";
 
 // The usage windows the tools last reported (shown in the sidebar).
 export const limitsStore = sharedLimits;
@@ -75,7 +76,7 @@ export function registerChatIpc(isTrusted: (event: IpcMainInvokeEvent) => boolea
   const standingFile = path.join(app.getPath("userData"), "web-search-approvals.json");
   directApprovals = new DirectApprovals(Date.now, {
     load: () => { try { const v = JSON.parse(fs.readFileSync(standingFile, "utf8")) as unknown; return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []; } catch { return []; } },
-    save: (ids) => fs.writeFileSync(standingFile, JSON.stringify(ids), { mode: 0o600 }),
+    save: (ids) => writeStored(standingFile, JSON.stringify(ids)),
   });
   service.useDirectApprovals(directApprovals);
   const guard = (event: IpcMainInvokeEvent) => {
