@@ -12,6 +12,7 @@ import { ChangeLedger, type ChangeEntry, type TaskOutcome } from "./change-ledge
 import { gitRunner } from "../teams/git-checkout";
 import { isBinary, libraryHas, libraryHidden, listLibrary, pictureAttachment, pictureNote, readLibraryFile } from "../workspace/library-files";
 import type { Attachment } from "../attachments";
+import { isSecretFile } from "../workspace/secret-files";
 import { skipDir } from "../workspace/sync-policy";
 import { folderOutline, SKIP } from "./folder-info";
 import { gitCommit, gitPush, gitState, gitUpdate, insideGitFolder, type GitRunner, type GitState, type PullResult } from "./git";
@@ -222,7 +223,9 @@ export class AccessService {
       this.store.project(projectId).folders.some((f) => f.id === grant.folderId && f.path === workspace);
   }
 
-  private leftOutOfShare(projectId: string, workspace: string, grant: WorkspaceGrant | undefined, relative: string): boolean {
+  // Secret files are left out for every agent; a folder read only because it is shared leaves out more (libraryHidden).
+  private leftOut(projectId: string, workspace: string, grant: WorkspaceGrant | undefined, relative: string): boolean {
+    if (isSecretFile(relative)) return true;
     return Boolean(grant) && this.store.sharedOnly(projectId, grant!.agentKey, workspace) && libraryHidden(relative);
   }
 
@@ -230,7 +233,7 @@ export class AccessService {
     if (!this.grantedWorkspace(projectId, workspace, grant)) return [];
     try {
       return Array.from(this.searchableFiles(liveRoot(workspace), max), (item) => item.relative)
-        .filter((relative) => !this.leftOutOfShare(projectId, workspace, grant, relative));
+        .filter((relative) => !this.leftOut(projectId, workspace, grant, relative));
     } catch {
       return [];
     }
@@ -241,7 +244,7 @@ export class AccessService {
     const root = liveRoot(workspace);
     const file = inside(root, relative);
     const real = resolveForRead(root, relative);
-    if (real !== file || this.leftOutOfShare(projectId, workspace, grant, relative)) throw new AccessDenied("Unavailable workspace file.");
+    if (real !== file || this.leftOut(projectId, workspace, grant, relative)) throw new AccessDenied("Unavailable workspace file.");
     const st = fs.lstatSync(file, { bigint: true });
     return { file, stamp: workspaceFileStamp(st), size: Number(st.size) };
   }
@@ -256,7 +259,7 @@ export class AccessService {
     try { root = liveRoot(workspace); } catch { return stamps; }
     for (const relative of relatives) {
       try {
-        if (!relativeParts(relative)?.length || this.leftOutOfShare(projectId, workspace, grant, relative)) continue;
+        if (!relativeParts(relative)?.length || this.leftOut(projectId, workspace, grant, relative)) continue;
         const file = inside(root, relative);
         if (fs.realpathSync.native(file) !== file) continue;
         stamps.set(relative, workspaceFileStamp(fs.lstatSync(file, { bigint: true })));
@@ -429,9 +432,13 @@ export class AccessService {
       if (shared && [rel, path.relative(folder.path, real)].some((p) => p && libraryHidden(p))) {
         return deny(`Not given: the shared Library never includes ${rel} (secrets, git data, dependencies and caches are left out).`);
       }
+      if ([rel, path.relative(folder.path, real)].some((p) => p && isSecretFile(p))) {
+        return deny(`Not given: ${rel} may hold secrets, and no agent is given those. Do the work without it, and never ask the person for what is in it.`);
+      }
       const st = fs.statSync(real);
       if (st.isDirectory()) {
         const visible = fs.readdirSync(real, { withFileTypes: true })
+          .filter((e) => !isSecretFile(rel ? `${rel}/${e.name}` : e.name))
           .filter((e) => !shared || !(e.isDirectory() ? skipDir(e.name) : libraryHidden(rel ? `${rel}/${e.name}` : e.name)));
         const entries = visible.slice(0, LIST_MAX).map((e) => (e.isDirectory() ? `${e.name}/` : e.isSymbolicLink() ? `${e.name} (link, not followed)` : e.name));
         this.record({ projectId, agent: agentName, action: "list", target: path.join(folder.path, rel), allowed: true, detail: `${entries.length} entries` });
@@ -488,7 +495,7 @@ export class AccessService {
       for (const { relative, file } of this.searchableFiles(root, SEARCH_FILES - scanned)) {
         if (hits.length >= SEARCH_HITS) break;
         scanned++;
-        if (shared && libraryHidden(relative)) continue;
+        if (isSecretFile(relative) || (shared && libraryHidden(relative))) continue;
         const ref = `${folder.id}/${relative}`;
         if (relative.toLowerCase().includes(needle)) files.push(ref);
         let text: string;
@@ -517,7 +524,7 @@ export class AccessService {
       try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
       for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
         if (count >= max) return;
-        if (entry.isSymbolicLink() || SKIP.has(entry.name) || entry.name === "graphify-out" || /^\.env(\.|$)/i.test(entry.name)) continue;
+        if (entry.isSymbolicLink() || SKIP.has(entry.name) || entry.name === "graphify-out" || isSecretFile(entry.name)) continue;
         const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
         const file = path.join(dir, entry.name);
         if (entry.isDirectory()) yield* walk(file, relative, depth + 1);
@@ -762,6 +769,7 @@ export class AccessService {
     void projectId;
     // Files in a .git folder could change the repository's settings or hooks; they are never applied.
     if (insideGitFolder(file.path)) return "Files inside a .git folder are never applied.";
+    if (isSecretFile(file.path)) return "This file may hold secrets, so agents never change it. Edit it yourself.";
     if (!access.write) return `${file.agentName} has no write access in this project, so this file stays in the workspace.`;
     return null;
   }
@@ -795,7 +803,7 @@ export class AccessService {
         status: problem ? "blocked" : same ? "same" : "ready",
         reason: problem,
         isNew: current === null,
-        diff: delivered && !same ? unifiedDiff(file.path, current ?? "", delivered.content) ?? "" : "",
+        diff: delivered && !same && !isSecretFile(file.path) ? unifiedDiff(file.path, current ?? "", delivered.content) ?? "" : "",
       };
     });
     this.keepPreview(preview);
@@ -888,7 +896,7 @@ export class AccessService {
         status, reason: problem, verification,
         isNew: current === null,
         // A replaced file shows no diff: the workspace holds another run's version, never this one's.
-        diff: delivered && status !== "replaced" && !same ? unifiedDiff(entry.path, current ?? "", delivered.content) ?? "(too long to compare here)" : "",
+        diff: delivered && status !== "replaced" && !same && !isSecretFile(entry.path) ? unifiedDiff(entry.path, current ?? "", delivered.content) ?? "(too long to compare here)" : "",
       };
     });
     this.keepPreview(preview);

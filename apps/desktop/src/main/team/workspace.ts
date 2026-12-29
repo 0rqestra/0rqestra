@@ -2,6 +2,7 @@ import { readableFile } from "../pdf/pdf-text";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { isSecretFile } from "../workspace/secret-files";
 import { safeRelativePath } from "./plan";
 
 // The project's folder, where agents' files are written. Only the main process writes here, only
@@ -95,7 +96,7 @@ export function readFiles(root: string, paths: string[], maxChars: number): { pa
   return out;
 }
 
-// The files in the project folder, as plain relative paths (links are skipped).
+// The files in the project folder, as plain relative paths (links and secret files are skipped).
 // options.skip leaves out folders by name (the resource index skips node_modules, .git, build output);
 // options.depth is how many folder levels deep to go (6 by default).
 // Installed packages and git's own folder are never the project's files: skipped always (with the project's checks on,
@@ -118,7 +119,7 @@ export function listFiles(root: string, max = 200, options: { skip?: ReadonlySet
       if (out.length >= max || e.isSymbolicLink() || e.name.endsWith(".orqestra-tmp") || (e.name === "graphify-out" && e.isDirectory())) continue;
       const rel = prefix ? `${prefix}/${e.name}` : e.name;
       if (e.isDirectory()) { if (!options.skip?.has(e.name) && !ALWAYS_SKIP.has(e.name)) walk(path.join(dir, e.name), rel, depth + 1); }
-      else if (e.isFile() && safeRelativePath(rel)) out.push(rel);
+      else if (e.isFile() && safeRelativePath(rel) && !isSecretFile(rel)) out.push(rel);
     }
   };
   walk(root, "", 0);
