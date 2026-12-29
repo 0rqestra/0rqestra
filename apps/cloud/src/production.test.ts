@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { gatewayClient, RunTokens, StorageClient, SupabaseProjectFiles } from "./production";
 
 // The production adapters against stand-ins: Supabase Storage's REST API in memory, and the gateway.
@@ -174,6 +174,53 @@ describe("project files in Supabase Storage", () => {
     expect(changed).toBe(true);
     const kept = [...s.objects].filter(([k]) => k.includes("/blobs/")).map(([, v]) => v.toString());
     expect(kept).toEqual(["first"]);
+  });
+
+  it("never deletes a file that is left out when the run's work is saved, also when the run no longer has it", async () => {
+    const s = fakeStorage();
+    const files = new SupabaseProjectFiles(new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: s.fetch }));
+    const kept = [".claude/settings.json", ".mcp.json", "app/.VSCode/tasks.json", "app/target/notes.txt", "node_modules/a.js"];
+    for (const f of [...kept, "old.txt"]) s.objects.set(`${USER}/p1/${f}`, Buffer.from("person"));
+    const work = tmp();
+    await files.pull(USER, "p1", work, "run-1");
+    fs.rmSync(path.join(work, "old.txt"));
+    const expected = { written: [], deleted: ["old.txt"], conflicts: [] };
+    expect(await files.publish(USER, "p1", work, "run-1")).toEqual(expected);
+    // A resumed run comes from a checkpoint, which has no dependencies or build output.
+    s.objects.set(`${USER}/p1/old.txt`, Buffer.from("person"));
+    const digest = await files.checkpoint("run-1", 1, work);
+    const resumed = tmp();
+    expect(await files.restore("run-1", 1, resumed, digest)).toBe(true);
+    expect(fs.existsSync(path.join(resumed, "app/target"))).toBe(false);
+    expect(await files.publish(USER, "p1", resumed, "run-1")).toEqual(expected);
+    expect([...s.objects.keys()].filter((k) => k.startsWith(USER)).sort()).toEqual(kept.map((f) => `${USER}/p1/${f}`).sort());
+  });
+
+  it("keeps the person's files, as conflicts, where the run left a link or a folder that cannot be read", async () => {
+    const s = fakeStorage();
+    const files = new SupabaseProjectFiles(new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: s.fetch }));
+    for (const f of ["file.txt", "linked/a.txt", "closed/b.txt", "gone/c.txt", "folder"]) s.objects.set(`${USER}/p1/${f}`, Buffer.from("person"));
+    const work = tmp();
+    await files.pull(USER, "p1", work, "r1");
+    for (const f of ["file.txt", "linked", "gone", "folder"]) fs.rmSync(path.join(work, f), { recursive: true });
+    fs.symlinkSync("nowhere", path.join(work, "file.txt"));
+    // Also a link to a folder without the file: what is behind a link says nothing about the person's file.
+    fs.symlinkSync("closed", path.join(work, "linked"));
+    fs.mkdirSync(path.join(work, "folder"));
+    // Closed the way the system does it (a test run as root can read any folder).
+    const closed = path.join(work, "closed");
+    const refuse = (p: fs.PathLike, below: string) => { if (String(p).startsWith(below)) throw Object.assign(new Error("EACCES"), { code: "EACCES" }); };
+    const { readdirSync, lstatSync } = fs;
+    const spies = [
+      vi.spyOn(fs, "readdirSync").mockImplementation(((p: fs.PathLike, o: never) => { refuse(p, closed); return readdirSync(p, o); }) as never),
+      vi.spyOn(fs, "lstatSync").mockImplementation(((p: fs.PathLike, o: never) => { refuse(p, closed + path.sep); return lstatSync(p, o); }) as never),
+    ];
+    try {
+      expect(await files.publish(USER, "p1", work, "r1")).toEqual({ written: [], deleted: ["folder", "gone/c.txt"], conflicts: ["closed/b.txt", "file.txt", "linked/a.txt"] });
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    for (const f of ["file.txt", "linked/a.txt", "closed/b.txt"]) expect(s.objects.get(`${USER}/p1/${f}`)?.toString()).toBe("person");
   });
 
   it("never writes outside the run's folder, whatever names are in storage", async () => {

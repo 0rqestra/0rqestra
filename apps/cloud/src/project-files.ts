@@ -31,6 +31,7 @@ export interface Published {
   written: string[];
   deleted: string[];
   // The person's file was kept; the run's version is at `<file>.from-cloud` (`-2`, `-3` … when an earlier copy is there).
+  // No copy when the run has no version to save: it deleted the file, or left a link or a folder that cannot be read there.
   conflicts: string[];
 }
 
@@ -53,6 +54,11 @@ export const NOT_KEPT = new Set(["node_modules", ".venv", "venv", "__pycache__",
 // own tool settings (guard.ts, TOOL_CONFIG), which could make their tools run programs on their computer once synced.
 export const NOT_PUBLISHED = new Set([...NOT_KEPT, ".git", ...TOOL_CONFIG]);
 
+const skipped = (name: string, skip: Set<string>) => skip.has(name) || skip.has(name.toLowerCase());
+// Whether a file of the project is left out when a run is saved. The run's folder says nothing about such a file: that
+// it is missing from the run's list never means that the run deleted it.
+export const notPublished = (rel: string): boolean => rel.split("/").some((name) => skipped(name, NOT_PUBLISHED));
+
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 // A checkpoint's manifest: every file and its SHA-256, in a fixed order, and the digest of that.
@@ -70,7 +76,7 @@ export function plainFiles(root: string, skip: Set<string>): Map<string, { size:
       return;
     }
     for (const e of entries) {
-      if (skip.has(e.name) || skip.has(e.name.toLowerCase())) continue;
+      if (skipped(e.name, skip)) continue;
       const p = path.join(dir, e.name);
       const r = rel ? `${rel}/${e.name}` : e.name;
       // A file a command removes while the folder is read (a test's temporary file) is simply not there.
@@ -106,6 +112,22 @@ export function* copyNames(rel: string, used: (name: string) => boolean): Genera
   for (let n = 1; ; n += 1) {
     const name = `${rel}.from-cloud${n > 1 ? `-${n}` : ""}`;
     if (!used(name)) yield name;
+  }
+}
+
+// Whether the run really removed a file it was given. Not when a link stands in its place or in place of a folder above
+// it, or when it cannot be seen (a closed folder): links and closed folders are not in the run's list either.
+export function removedByRun(from: string, rel: string): boolean {
+  let at = from;
+  try {
+    for (const name of rel.split("/")) {
+      at = path.join(at, name);
+      if (fs.lstatSync(at).isSymbolicLink()) return false;
+    }
+    // A folder there now: the file itself is gone.
+    return fs.lstatSync(at).isDirectory();
+  } catch (e) {
+    return ["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "");
   }
 }
 
@@ -269,11 +291,11 @@ export class LocalProjectFiles implements ProjectFiles {
       out.written.push(rel);
     }
     for (const [rel, was] of Object.entries(base)) {
-      if (now.has(rel)) continue;
+      if (now.has(rel) || notPublished(rel)) continue;
       const target = path.join(dst, rel);
       const theirs = projectHash(target);
       if (theirs === null) continue;
-      if (theirs !== was) {
+      if (theirs !== was || !removedByRun(from, rel)) {
         out.conflicts.push(rel);
         continue;
       }
