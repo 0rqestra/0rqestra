@@ -514,15 +514,51 @@ describe.skipIf(process.platform === "win32")("publishing a folder with names th
     expect(git("status", "--porcelain", "-z").split("\0").filter(Boolean).sort()).toEqual(["?? a:b.txt", "?? a\\b.txt", "?? line\nbreak.txt"].sort());
   });
 
-  it("keeps the old name on GitHub when a file was renamed to one that cannot be published", async () => {
-    const { work, published, publisher } = setup("publish-names-moved");
-    fs.renameSync(path.join(work, "notes.txt"), path.join(work, "notes: v2.txt"));
+  const kept = "Kept on GitHub: notes: v2.txt cannot be published, and this file may have been renamed to it. Rename that file, then publish again.";
+  it.each([["the same text", "the only copy\n"], ["also edited", "the only copy, and more\n"]])("deletes nothing on GitHub while a file is held back for its name: it can be a deleted one, renamed (%s)", async (label, text) => {
+    const { work, put, published, publisher } = setup(`publish-names-moved-${label.replace(/ /g, "-")}`);
+    fs.rmSync(path.join(work, "notes.txt"));
+    put("notes: v2.txt", text);
     fs.rmSync(path.join(work, "a/b.txt"));
+    put("ok.txt", "ok\n");
     const p = await publisher.preview(work);
-    expect(p.files.map((f) => `${f.status}:${f.path}`)).toEqual(["deleted:a/b.txt"]);
-    expect(p.held.map((h) => h.path).sort()).toEqual(["notes.txt", "notes: v2.txt"]);
-    expect(p.held.find((h) => h.path === "notes.txt")!.text).toBe("Kept on GitHub: it was renamed to notes: v2.txt, which cannot be published.");
+    expect(p.files.map((f) => `${f.status}:${f.path}`)).toEqual(["new:ok.txt"]);
+    expect(p.held.map((h) => h.path).sort()).toEqual(["a/b.txt", "notes.txt", "notes: v2.txt"]);
+    for (const f of ["a/b.txt", "notes.txt"]) expect(p.held.find((h) => h.path === f)!.text).toBe(kept);
     await publisher.publish(work, true, p.token, "Moved");
-    expect(published()).toEqual(["notes.txt"]);
+    expect(published()).toEqual(["a/b.txt", "notes.txt", "ok.txt"]);
+    // With a name that can be published, everything goes.
+    fs.renameSync(path.join(work, "notes: v2.txt"), path.join(work, "notes-v2.txt"));
+    const again = await publisher.preview(work);
+    expect(again.held).toEqual([]);
+    await publisher.publish(work, true, again.token, "Renamed");
+    expect(published()).toEqual(["notes-v2.txt", "ok.txt"]);
+  });
+
+  it("holds a link to nowhere with such a name back too, and the deletions with it", async () => {
+    const { work, put, published, publisher } = setup("publish-names-link");
+    fs.symlinkSync("nowhere", path.join(work, "notes: v2.txt"));
+    fs.rmSync(path.join(work, "notes.txt"));
+    put("ok.txt", "ok\n");
+    const p = await publisher.preview(work);
+    expect(p.files.map((f) => `${f.status}:${f.path}`)).toEqual(["new:ok.txt"]);
+    expect(p.held.map((h) => h.path).sort()).toEqual(["notes.txt", "notes: v2.txt"]);
+    await publisher.publish(work, true, p.token, "Link");
+    expect(published()).toEqual(["a/b.txt", "notes.txt", "ok.txt"]);
+  });
+
+  it("does not replace a file it keeps on GitHub with a folder of the same name, or the other way round", async () => {
+    const { work, put, published, publisher } = setup("publish-names-folder");
+    fs.renameSync(path.join(work, "notes.txt"), path.join(work, "notes: v2.txt"));
+    fs.mkdirSync(path.join(work, "notes.txt"));
+    put("notes.txt/new.txt", "new\n");
+    fs.rmSync(path.join(work, "a"), { recursive: true });
+    put("a", "now a file\n");
+    put("ok.txt", "ok\n");
+    const p = await publisher.preview(work);
+    expect(p.files.map((f) => f.path)).toEqual(["ok.txt"]);
+    expect(p.held.map((h) => h.path).sort()).toEqual(["a", "a/b.txt", "notes.txt", "notes.txt/new.txt", "notes: v2.txt"]);
+    await publisher.publish(work, true, p.token, "Folder");
+    expect(published()).toEqual(["a/b.txt", "notes.txt", "ok.txt"]);
   });
 });
