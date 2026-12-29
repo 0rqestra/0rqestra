@@ -1516,7 +1516,17 @@ The user answered: ${q.answer}`);
         reviewers.options.set(selected, [replacement]);
         reviewers.missing = reviewers.missing.filter(label => !pending.kinds.includes(label === "security review" ? "security-review" : "review"));
       }
-      if (!reviewers.reviewers.length || reviewers.missing.length) {
+      // Only a review that somebody in the team can give is waited for (out of usage or signed out now). One that nobody
+      // can give leaves the work not verified, as when it was delivered; waiting for it, the run could never finish.
+      const planned: Capability[] = task.review?.length ? task.review : ["review"];
+      const possible = (kind: Capability) => this.members().some((a) => a.id !== worker.id && capabilitiesOf(a).includes(kind));
+      if (!reviewers.reviewers.length && !planned.some(possible)) {
+        this.checkpoint(task, { pendingReview: null }, false);
+        this.release(task);
+        this.set(task, "unverified", worker.id, delivery.attempt, "No agent in the team can review this, so it was not checked.");
+        return;
+      }
+      if (!reviewers.reviewers.length || reviewers.missing.some((label) => possible(label === "security review" ? "security-review" : "review"))) {
         this.set(task, "blocked", null, 0, "Review paused", {kind:"usage_limit", title:"An independent reviewer with available usage is needed.", detail:"Review paused.", suggestions:this.replacements(task, this.team())});
         return;
       }
@@ -2468,9 +2478,10 @@ The user answered: ${q.answer}`);
     return (["done", "unverified"].includes(status) || (status === "reviewing" && this.provisional.has(id))) && !this.rejectedUnder(id);
   }
 
-  // Whether a task builds on a version still under review, directly or through finished tasks between them.
+  // Whether a task builds on work not approved yet, directly or through finished tasks between them: a version still under
+  // review or, after a stop or a restart, one being built or reviewed again under a finished task.
   private onProvisional(task: PlanTask): boolean {
-    return ancestors(this.o.plan, task).some((t) => this.provisional.has(t.id));
+    return ancestors(this.o.plan, task).some((t) => !["done", "unverified"].includes(this.status.get(t.id) ?? ""));
   }
 
   // After a task wrote a new version: every dependent that already finished on an older version of a file it read is
@@ -2936,7 +2947,7 @@ The user answered: ${q.answer}`);
     // a version still under review, this task follows that review like any dependent (startedOnProvisional).
     for (const o of adopt) {
       task.dependsOn.push(o.owner.id);
-      if (this.provisional.has(o.owner.id)) this.startedOnProvisional.add(task.id);
+      if (this.onProvisional(task)) this.startedOnProvisional.add(task.id);
       this.o.emit({ type: "dependency-added", taskId: task.id, dependsOn: o.owner.id, file: o.file, reason: `task ${task.id} asked for ${o.file} during the run, which task ${o.owner.id} has delivered` });
     }
     if (owners.length) {
@@ -3247,7 +3258,7 @@ The user answered: ${q.answer}`);
     const reviewer = this.reviewersFor(last, builder, 1).reviewers[0];
     if (!reviewer) {
       for (const t of waiting) { this.soloPending.delete(t.id); this.set(t, "unverified", null, 0, "No reviewer in the team, so the whole job was not checked."); }
-      return false;
+      return this.unsettled();
     }
     const recheck = this.finalRounds > 0;
     const changes = files.map((f) => {
@@ -3277,10 +3288,10 @@ The user answered: ${q.answer}`);
             ...providerReason(error), suggestions:this.replacements(t,this.team())
           });
         }
-        return false;
+        return this.unsettled();
       }
       for (const t of waiting) { this.soloPending.delete(t.id); this.set(t, "unverified", null, 0, `The review of the whole job could not run: ${(error as Error).message}`.slice(0, 300)); }
-      return false;
+      return this.unsettled();
     }
     const review = parseReview(text);
     // Approved, it covers every task of the job: Review changes ticks only the files of tasks a reviewer approved, so a task
