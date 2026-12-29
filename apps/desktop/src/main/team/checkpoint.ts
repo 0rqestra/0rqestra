@@ -82,6 +82,9 @@ export interface RunState {
   limits?: Record<string, TaskLimit>;
   ended?: RunEnd;
   autoResumes?: number;
+  // The agent requests the run had left, and its cost budget with what was spent of it.
+  callsLeft?: number;
+  budget?: { maxMicros: number; spentMicros: number };
   // The number of the run's last request (usage-ledger.ts), so requests after a restart are numbered on from it.
   usageSeq?: number;
   wholeJob?: { rounds: number; notes: string[]; rejected: Record<string, { fix: boolean; problems: string[]; reviewer: string }> };

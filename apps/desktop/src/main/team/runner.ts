@@ -666,6 +666,9 @@ export class TeamRun {
     for (const [id, limit] of Object.entries(r.limits ?? {})) if (["blocked", "failed"].includes(this.status.get(id) ?? "")) this.limitOf.set(id, limit);
     this.ended = r.ended ?? null;
     this.autoResumes = r.autoResumes ?? 0;
+    // What the run had left of its requests and its cost budget. A Retry of the person's gets fresh ones (goOn).
+    if (r.callsLeft !== undefined) this.callLimit = Math.min(this.callLimit, r.callsLeft);
+    if (r.budget) this.o.budget = { maxMicros: this.o.budget?.maxMicros ?? r.budget.maxMicros, spentMicros: r.budget.spentMicros };
     // Why the blocked tasks wait (a task blocked because an earlier one did not pass is retried with it), and the
     // decision points already raised: the Manager is not asked again about them after a restart.
     for (const [id, c] of Object.entries(r.causes ?? {})) if (this.status.get(id) === "blocked" && (c === "dependency" || c === "halted" || c === "own")) this.cause.set(id, c);
@@ -719,6 +722,8 @@ export class TeamRun {
         limits: Object.fromEntries(this.limitOf),
         ...(this.ended ? { ended: this.ended } : {}),
         autoResumes: this.autoResumes,
+        callsLeft: Math.max(0, this.callLimit - this.calls),
+        ...(this.o.budget ? { budget: { maxMicros: this.o.budget.maxMicros, spentMicros: this.o.budget.spentMicros + this.micros } } : {}),
         ...(this.mode ? { mode: this.mode } : {}),
         ...(this.ledger.last ? { usageSeq: this.ledger.last } : {}),
         ...(this.finalRounds ? { wholeJob: { rounds: this.finalRounds, notes: this.finalNotes, rejected: Object.fromEntries(this.wholeJob) } } : {}),

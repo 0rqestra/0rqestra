@@ -8,10 +8,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { sharedLimits } from "../providers/limits-store.js";
 import { EventQueue, type ChatEvent, type ChatRequest, type ProviderId, type ProviderStatus, type ToolId } from "../providers/types.js";
 import { autoResume, MAX_AUTO_RESUMES, RESET_MARGIN_MS } from "./auto-resume.js";
-import { CheckpointStore } from "./checkpoint.js";
+import { CheckpointStore, type RunCheckpoint } from "./checkpoint.js";
 import { parsePlan } from "./plan.js";
-import type { TeamAgent, TeamEvent } from "./runner.js";
-import { TeamService } from "./team-service.js";
+import { DEFAULT_LIMITS, type TeamAgent, type TeamEvent } from "./runner.js";
+import { TeamService, type RetryPrepared } from "./team-service.js";
 
 // The workspace is a folder inside the test's own: the undo history is kept beside it (history.ts historyRoot).
 let root: string;
@@ -132,6 +132,34 @@ describe("going on by itself after a usage limit", () => {
     expect(a.open().prepareAutoResume(a.payload, later)).toEqual({ never: expect.any(String) });
     await a.go((emit) => s.launchRetry(s.prepareRetry({ ...a.payload, taskId: "t1" }), emit));
     expect(s.prepareAutoResume(a.payload, later)).toHaveProperty("prepared");
+  });
+
+  it("goes on with the requests and the cost budget that were left, also after a restart", async () => {
+    let limited = true;
+    let resumed = 0;
+    const a = app(() => (limited ? { resetsAt: RESET } : (resumed += 1, "ok")));
+    await a.start(a.open());
+    const file = path.join(dir, ".cps", "r1.json");
+    const saved = JSON.parse(fs.readFileSync(file, "utf8")) as RunCheckpoint;
+    expect(saved.callsLeft).toBe(DEFAULT_LIMITS.maxCalls - 1);
+    limited = false;
+    const attempt = async (left: Partial<RunCheckpoint>, start: (s: TeamService) => RetryPrepared) => {
+      fs.writeFileSync(file, JSON.stringify({ ...saved, ...left }));
+      resumed = 0;
+      const s = a.open();
+      const events = await a.go((emit) => s.launchRetry(start(s), emit));
+      return { status: end(events), next: s.prepareAutoResume(a.payload, DUE), left: (JSON.parse(fs.readFileSync(file, "utf8")) as RunCheckpoint) };
+    };
+    const auto = (s: TeamService) => { const r = s.prepareAutoResume({ ...a.payload, budget: { maxMicros: 1000, spentMicros: 0 } }, DUE); if (!("prepared" in r)) throw new Error("not due"); return r.prepared; };
+    const byHand = (s: TeamService) => s.prepareRetry({ ...a.payload, taskId: "t1", budget: { maxMicros: 1000, spentMicros: 0 } });
+    // One request left: one is made, and the run ends at its own limit, which only the person can lift.
+    expect(await attempt({ callsLeft: 1 }, auto)).toMatchObject({ status: "failed", next: { never: expect.any(String) }, left: { callsLeft: 0 } });
+    expect(resumed).toBe(1);
+    // The cost budget is spent, whatever the window sends: nothing is asked.
+    expect(await attempt({ budget: { maxMicros: 1000, spentMicros: 1000 } }, auto)).toMatchObject({ status: "failed" });
+    expect(resumed).toBe(0);
+    // The person's own Retry gets a fresh budget, as before.
+    expect(await attempt({ callsLeft: 0, budget: { maxMicros: 1000, spentMicros: 1000 } }, byHand)).toMatchObject({ status: "done" });
   });
 
   it("never uses an agent that costs money, also when the person allows metered use", async () => {
