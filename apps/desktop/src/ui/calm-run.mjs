@@ -194,6 +194,7 @@ export function runEndMessage(run, { rest = null, published = false } = {}) {
   const failure = open.map(orqestraFailure).find(Boolean);
   if (stopped === 'replans') lines.push('I planned two more rounds without finishing it, so I stopped here. Tell me what to change, or ask me to try again.');
   else if (stopped === 'budget') lines.push(REASON_HELP.limit);
+  else if (run.needsPerson && run.summary) lines.push(run.summary);
   else if (refusal) lines.push(`${/[.!?]$/.test(refusal) ? refusal : `${refusal}.`} Then ask me to continue; what is finished stays in the project.`);
   else if (failure) lines.push(`${/[.!?]$/.test(failure) ? failure : `${failure}.`} Ask me to continue in a moment; what is finished stays in the project.`);
   else if (kind) lines.push(REASON_HELP[kind]);

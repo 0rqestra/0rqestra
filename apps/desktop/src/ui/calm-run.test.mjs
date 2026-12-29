@@ -22,6 +22,11 @@ describe('runEndMessage', () => {
     expect(m.text).toContain('could not be verified');
     expect(m.text).not.toMatch(/^Done/);
   });
+  it('says why a start was refused when only the person can fix it', () => {
+    const m = runEndMessage(run('failed', [task('a', 'waiting')], { needsPerson: true, summary: 'Tick the box under Files, then ask again.', autoReplan: { stopped: 'person' } }));
+    expect(m.text).toContain('Tick the box under Files, then ask again.');
+    expect(m.text).not.toContain('Ask me to continue');
+  });
   it('reads as progress while another round is planned', () => {
     const m = runEndMessage(run('failed', [task('a', 'done'), task('b', 'failed')], { autoReplan: 'sent' }));
     expect(m).toEqual({ tone: 'working', text: '1 of 2 parts are finished. I am planning another round for “Part b”.' });
