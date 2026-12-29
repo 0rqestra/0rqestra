@@ -4,9 +4,9 @@
 
 | Område | Ägare | Status |
 |---|---|---|
-| Filintegritet och driftsättningsfel | Kevin / Philip | 8 rättelser + 1 efter granskning, oberoende granskad |
-| Manager och agentorkestrering | Kevin | 9 rättelser + stresstest, granskning pågår |
-| Slut kvot och agentbyte | Kevin | 4 rättelser, granskning pågår |
-| Multiplayer, Live och arbetsyta | Edwin (Live-servern: Philip) | 10 rättelser, granskning pågår |
-| Säkerhet | Philip | 9 rättelser, granskning pågår |
-| Prestanda och tokens | Kevin | 8 förbättringar integrerade, inte oberoende granskade |
+| Filintegritet, lagring och driftsättningsfel | Kevin / Philip | klart, granskat |
+| Manager, orkestrering och återupptagning | Kevin | klart, granskat |
+| Slut kvot och agentbyte | Kevin | klart, granskat |
+| Multiplayer, Live och synk | Edwin (Live-servern: Philip) | klart, granskat |
+| Säkerhet | Philip | klart, granskat |
+| Prestanda och tokens | Kevin | klart, granskat |

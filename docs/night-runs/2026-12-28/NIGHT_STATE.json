@@ -1,31 +1,25 @@
 {
-  "status": "RUNNING",
-  "phase": "resumed after usage reset: finishing review of run engine and cycle 3",
+  "status": "COMPLETED",
+  "phase": "done",
   "branch": "claude/gifted-cerf-yhbmf5",
-  "latestCommit": "cbcdd00",
+  "latestCommit": "d57fd01",
   "completed": [
     "baseline",
-    "integrity",
-    "orchestration",
-    "usage-switching",
-    "multiplayer",
-    "security",
-    "performance",
-    "reviews of cycle 1",
-    "cycle2 sync, runner, recovery",
-    "review of cycle2 sync/stores"
+    "three development cycles",
+    "independent reviews",
+    "merge of main"
   ],
-  "unfinished": [
-    "review of 969bf0c..cbcdd00 (run engine)",
-    "cycle 3 small findings (tests written, uncommitted in scratchpad/wt/c3)"
-  ],
+  "unfinished": [],
   "pendingVerification": [
-    "run engine recovery changes have no independent review yet"
+    "macOS and Windows",
+    "real Docker, sandboxes, accounts and two computers"
   ],
-  "blockers": [],
-  "nextAction": "Integrate the two resumed agents, npm run check, push, write final report, set COMPLETED and disable the scheduled task",
+  "blockers": [
+    "items needing a Mac, live services or a decision"
+  ],
+  "nextAction": "Owner review: see NIGHT_REPORT.md",
   "usageResetTime": "2026-12-29T03:00Z (5-hour limit, passed)",
-  "lastCheckpoint": "2026-12-29T03:22Z",
-  "completedCycles": 2,
-  "resumeTask": "trig_01EdiHFQLYYta91t61zwZmRp (every 3 h; observed firing 00:21Z and 03:21Z)"
+  "lastCheckpoint": "2026-12-29T03:55Z",
+  "completedCycles": 3,
+  "resumeTask": "disabled at completion"
 }
