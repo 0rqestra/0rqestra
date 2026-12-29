@@ -393,6 +393,11 @@ export const FIX_FIRST_RESERVE = 6;
 // with fewer the run says what is not connected instead, so the limit never turns finished work into failed work.
 export const CONNECT_RESERVE = 4;
 
+const NO_BACKUP = (worker: TeamAgent) => `${toolLabel(worker)} reached its usage limit and no backup agent can continue.`;
+// A task that waits for a busy backup agent: which agents may take it, what the switch was, and how it ends when none of
+// them can work any more.
+interface BackupWait { ids: string[]; primaryId: string; from: TeamAgent; tried: Set<string>; attempt: number; why: string; resetsAt: number | null; note: string; reason: TaskReason }
+
 export class TeamRun {
   // One task per agent at a time (phase 3): a task whose qualified agents are all busy waits in line.
   private wakeUp: (() => void) | null = null;
@@ -439,6 +444,9 @@ export class TeamRun {
   private readonly exhausted = new UsageLimits();
   // An agent the user chose to continue a task with (Retry with a backup).
   private readonly pin = new Map<string, string>();
+  // Tasks waiting in the queue for a backup agent that is busy with another task (onUsageLimit). They hold no agent and
+  // no files meanwhile; assign gives them the first of these agents that is free.
+  private readonly backupWait = new Map<string, BackupWait>();
   // Which agent each running task is with now, so a task the plan spread to a busy agent starts on an idle one.
   private readonly workingOn = new Map<string, string>();
   // Tasks restored after a restart that continue from their checkpoint.
@@ -1368,7 +1376,7 @@ The user answered: ${q.answer}`);
   // Assignment, checked when a task may start (also after it waited in the queue): a free qualified agent; or the
   // queue, when every qualified agent that can work is busy; or the person's decision, when no agent qualifies or
   // none of them can work. The agent the person chose on Retry, or a named agent, is waited for when busy.
-  private assign(task: PlanTask): { agent: TeamAgent; workers: TeamAgent[] } | { queued: string } | { missing: string; unavailable: boolean } {
+  private assign(task: PlanTask): { agent: TeamAgent; workers: TeamAgent[] } | { queued: string } | { limited: BackupWait } | { missing: string; unavailable: boolean } {
     // A delivered task needs only a reviewer. The original author is attribution
     // for the handoff, and need not have remaining usage to read the saved work.
     const delivery = this.checkpoints.get(task.id);
@@ -1377,6 +1385,17 @@ The user answered: ${q.answer}`);
       if (author) return { agent: author, workers: [author] };
     }
     const workers = this.candidates(task);
+    // Waiting for a busy backup agent: only the ones the person chose, never another agent with the role.
+    const wait = this.backupWait.get(task.id);
+    if (wait) {
+      const backups = workers.filter((a) => wait.ids.includes(a.id) && a.ready !== false && !this.exhausted.has(a.tool));
+      if (!backups.length) return { limited: wait };
+      const free = backups.find((a) => this.locks.claim(a.id, task.id));
+      if (!free) return { queued: wait.note };
+      this.holder.set(task.id, free.id);
+      this.holderOf.set(task.id, free.id);
+      return { agent: free, workers: [free, ...workers.filter((a) => a !== free)] };
+    }
     if (!workers.length) return { missing: missingText(this.team(), needsOf(task)) ||
       "No qualified agent has the skills or tools required by this task.", unavailable: false };
     const able = workers.filter((a) => a.ready !== false && !this.exhausted.has(a.tool));
@@ -1570,8 +1589,18 @@ The user answered: ${q.answer}`);
     let resumeNote: string | null = this.resumed.has(task.id) || pinned ? checkpointPrompt(this.checkpoints.get(task.id)!) : null;
     this.resumed.delete(task.id);
     // Agents this task already went to after a usage limit, so it never switches back and forth.
-    const tried = new Set<string>();
-    const primary = workers[0]!;
+    const waited = this.backupWait.get(task.id);
+    this.backupWait.delete(task.id);
+    const tried = new Set<string>(waited?.tried);
+    const primary = agents.find((a) => a.id === waited?.primaryId) ?? workers[0]!;
+    // The backup this task waited for is free: it continues from the checkpoint, as one that was free at once does.
+    if (waited) {
+      pinned = assigned.agent;
+      const prev = this.checkpoints.get(task.id);
+      const sw = { fromId: waited.from.id, fromName: waited.from.name, toId: pinned.id, toName: pinned.name, reason: waited.why, at: new Date().toISOString() };
+      resumeNote = checkpointPrompt(this.checkpoint(task, { switches: [...(prev?.switches ?? []), sw] }));
+      this.o.emit({ type: "switch", taskId: task.id, fromId: waited.from.id, fromName: waited.from.name, fromTool: waited.from.tool, toId: pinned.id, toName: pinned.name, toTool: pinned.tool, reason: waited.why, resetsAt: waited.resetsAt, step: "switching" });
+    }
     const maxAttempts = task.panel ? Math.max(this.limits.maxAttempts, PANEL_ROUNDS) : this.limits.maxAttempts;
     // What the agent sees now is the version its answer is based on.
     if (!this.seen.has(task.id)) {
@@ -1592,7 +1621,7 @@ The user answered: ${q.answer}`);
     let continuations = 0;
     // Answers that changed nothing (every file exactly as it was), caught before any review.
     let unchanged = 0;
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    for (let attempt = waited?.attempt ?? 1; attempt <= maxAttempts; attempt += 1) {
       rebasedNote = null;
       // A retry goes to the next agent with the same role, if there is one (escalation by priority).
       // A retry goes to the next qualified agent when it is free (escalation by priority); otherwise the same agent
@@ -2323,7 +2352,8 @@ The user answered: ${q.answer}`);
   // A usage limit on a task's agent. Only the backups configured for the task's primary agent are
   // considered, in their order, skipping any already tried, any on a tool whose limit was reported in
   // this run (same account) and any the app knows is not ready. The checkpoint is saved first. Returns
-  // the backup to continue with (auto), or null when the task paused (ask) or failed (no backup).
+  // the backup to continue with (auto), or null when the task paused (ask), waits for a busy backup (queued: it ends
+  // here and the scheduler starts it again, so it holds no agent and no files) or failed (no backup).
   private onUsageLimit(task: PlanTask, primary: TeamAgent, worker: TeamAgent, tried: Set<string>, problems: string[], current: { path: string; content: string }[], attempt: number, resetsAt: number | null, why: string, stuck: Set<string>, error?: ProviderFailure): { agent: TeamAgent; note: string } | null {
     const agents = this.team();
     // A backup must meet the same requirements as the task (capability and permission, phase 3) besides the rule it
@@ -2335,14 +2365,20 @@ The user answered: ${q.answer}`);
     const own = worker.id !== primary.id && !stuck.has(primary.id) && !this.exhausted.has(primary.tool) && !(this.checkpoints.get(task.id)?.switches ?? []).some((s) => s.fromId === primary.id)
       ? agents.find((a) => a.id === primary.id && a.ready !== false && qualifies(a, needsOf(task)) && this.matchesTaskCapabilities(task, a)) ?? null : null;
     let next: TeamAgent | null = own;
+    const auto = (primary.backupMode ?? "auto") === "auto";
+    const busy: TeamAgent[] = [];
     for (const b of own ? [] : configured) {
       if (tried.has(b.id)) continue;
       if (this.exhausted.has(b.tool)) { skipped.push(`${b.name} uses ${toolLabel(b)}, which reached its limit too (same account)`); continue; }
       if (b.ready === false) { skipped.push(`${b.name} is not ready (${toolLabel(b)} is not installed or signed out)`); continue; }
-      if (this.locks.busy(b.id) && !this.locks.holds(b.id, task.id)) { skipped.push(`${b.name} is busy with another task`); continue; }
+      if (this.locks.busy(b.id) && !this.locks.holds(b.id, task.id)) { skipped.push(`${b.name} is busy with another task`); busy.push(b); continue; }
       next = b;
       break;
     }
+    // A busy backup is offered like a free one when the person is asked first. One that would cost money is never waited for.
+    if (!next && !auto) next = busy[0] ?? null;
+    const waitFor = auto && (!next || (next !== own && this.billing(next.tool) === "Metered API")) ? busy.filter((b) => this.billing(b.tool) !== "Metered API") : [];
+    if (waitFor.length) next = null;
     const suggestions = this.replacements(task, agents).filter(a => !tried.has(a.id));
     const base = providerReason(error ?? new ProviderFailure(why, "usage_limit", worker.tool, worker.id, worker.name, worker.model, resetsAt));
     this.carry.set(task.id, { problems, files: current });
@@ -2350,7 +2386,7 @@ The user answered: ${q.answer}`);
     const prev = this.checkpoints.get(task.id);
     const cp = this.checkpoint(task, { step: "switching", ...(sw ? { switches: [...(prev?.switches ?? []), sw] } : {}), findings: problems, files: current.map((f) => f.path).length ? current.map((f) => f.path) : prev?.files ?? [] });
     const resets = resetsAt ? { resetsAt } : {};
-    if (next && (own || (this.billing(next.tool) !== "Metered API" && (primary.backupMode ?? "auto") === "auto"))) {
+    if (next && (own || (this.billing(next.tool) !== "Metered API" && auto))) {
       this.o.emit({ type: "switch", taskId: task.id, fromId: worker.id, fromName: worker.name, fromTool: worker.tool, toId: next.id, toName: next.name, toTool: next.tool, reason: why, resetsAt, step: prev?.step === "switching" ? "started" : prev?.step ?? "started" });
       this.set(task, "working", next.id, attempt, `${toolLabel(worker)} reached its usage limit. ${next.name} resumed from the last checkpoint.`);
       return { agent: next, note: checkpointPrompt(cp) };
@@ -2362,9 +2398,16 @@ The user answered: ${q.answer}`);
       return null;
     }
     const detail = [base.detail, configured.length ? "" : "No backup agents are set for this agent.", ...skipped].filter(Boolean).join(" ");
-    this.set(task, "failed", worker.id, attempt, `${toolLabel(worker)} reached its usage limit and no backup agent can continue.`, {
+    const reason: TaskReason = {
       ...base, suggestions, ...resets, kind: "usage_limit", detail, title: configured.length ? `${toolLabel(worker)} reached its usage limit, and none of ${primary.name}'s backup agents can continue.` : `${toolLabel(worker)} reached its usage limit, and ${primary.name} has no backup agents.`,
-    });
+    };
+    if (waitFor.length) {
+      const note = `${toolLabel(worker)} reached its usage limit. Queued: waiting for ${waitFor.map((a) => a.name).join(" or ")} to be free.`;
+      this.backupWait.set(task.id, { ids: waitFor.map((a) => a.id), primaryId: primary.id, from: worker, tried: new Set(tried), attempt, why, resetsAt, note, reason: { ...reason, detail: base.detail } });
+      this.set(task, "queued", null, attempt, note);
+      return null;
+    }
+    this.set(task, "failed", worker.id, attempt, NO_BACKUP(worker), reason);
     return null;
   }
 
@@ -3856,6 +3899,7 @@ The user answered: ${q.answer}`);
     }
     // A retry asks the tools again: a usage limit may have reset since.
     this.exhausted.clear();
+    this.backupWait.clear();
     // And waits again for a teammate's file for the full time.
     this.awaitingFiles.clear();
     // The person asked for it (perhaps with another reviewer, agent or instruction): every answer is reviewed again,
@@ -3906,6 +3950,7 @@ The user answered: ${q.answer}`);
         if (this.teamDirty && !this.stopped) this.reopenForTeam();
         if (!this.stopped && !failure) this.reopenRechecks(running);
         const finished = (id: string) => this.readyForDependents(id);
+        let ended = false;
         for (const t of plan.tasks) {
           const failedDeps = t.dependsOn.filter((d) => ["failed", "blocked", "stopped"].includes(this.status.get(d) ?? ""));
           if (!this.stopped && ["waiting", "queued"].includes(this.status.get(t.id) ?? "") && failedDeps.length) {
@@ -3979,6 +4024,14 @@ The user answered: ${q.answer}`);
               if (state !== "queued") this.set(t, "queued", null, 0, pick.queued);
               continue;
             }
+            if ("limited" in pick) {
+              // The backups it waited for reached their limit too, or are no longer in the team.
+              this.backupWait.delete(t.id);
+              this.set(t, "failed", pick.limited.from.id, pick.limited.attempt, NO_BACKUP(pick.limited.from), pick.limited.reason);
+              // The tasks that build on it are looked at again before the run may end.
+              ended = true;
+              continue;
+            }
             if ("missing" in pick) {
               const exhausted = qualified(withoutManager(this.o.agentsNow?.() ?? this.o.agents), needsOf(t))
                 .find(a => (!plan.codexOnly || a.tool === "codex") && sharedLimits.limit(a.tool, a.model));
@@ -4017,6 +4070,7 @@ The user answered: ${q.answer}`);
           }
         }
         if (running.size === 0) {
+          if (ended) continue;
           // Phase 7: the combined result of the run's code changes, checked in code before the run ends.
           if (!this.stopped && !failure && this.integrationDirty && this.integrate()) continue;
           if (!this.stopped && !failure && this.connectDirty && this.connect()) continue;

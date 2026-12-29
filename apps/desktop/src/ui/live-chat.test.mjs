@@ -235,6 +235,8 @@ describe('plans and team runs', () => {
     expect(run).toMatchObject({ status: 'done', calls: 4, tasks: [{ status: 'done', review: { approved: true }, files: [{ path: 'index.html' }] }, { status: 'waiting' }] });
     expect(settleTeamRun(run)).toBe(run);
     expect(settleTeamRun({ ...run, status: 'running' })).toMatchObject({ status: 'stopped', tasks: [{ status: 'done' }, { status: 'stopped' }] });
+    // A task that waited in the queue (for a busy agent) does not wait any more either.
+    expect(settleTeamRun({ ...run, status: 'running', tasks: [{ id: 'a', status: 'queued' }] }).tasks[0].status).toBe('stopped');
   });
 
   it('keeps what a review asked to change after a later review approves', () => {
