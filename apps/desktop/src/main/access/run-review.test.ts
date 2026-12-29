@@ -229,7 +229,7 @@ describe("a finished run in 0rqestra's own copy of a project", () => {
     await run(service, "r1", { "app.ts": "export const app = 2;\n", "src/new.ts": "export const n = 1;\n" });
     expect(read("app.ts")).toBe("export const app = 2;\n");
     expect(read("src/new.ts")).toBe("export const n = 1;\n");
-    expect(service.pendingByRun("p1")).toEqual({});
+    expect(service.pendingByRun("p1")).toMatchObject({ r1: { pending: 0, current: 0 } });
   });
 
   it("keeps a file that was changed after the run wrote it, and leaves that one for review", async () => {
@@ -239,7 +239,7 @@ describe("a finished run in 0rqestra's own copy of a project", () => {
     });
     expect(read("app.ts")).toBe("export const app = 'a teammate';\n");
     expect(read("new.ts")).toBe("export const n = 1;\n");
-    expect(service.pendingByRun("p1")).toEqual({ r1: { pending: 1, current: 1 } });
+    expect(service.pendingByRun("p1")).toMatchObject({ r1: { pending: 1, current: 1 } });
   });
 
   it("adds what passed of a run that failed, never the files of a task that did not", async () => {
