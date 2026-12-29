@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { openAIClient } from "../../desktop/src/main/tool-engine/clients";
 import type { ModelClient } from "../../desktop/src/main/tool-engine/standard";
-import { copyNames, manifestDigest, NOT_KEPT, NOT_PUBLISHED, notPublished, plainFiles, removedByRun, runFile, type Manifest, type ProjectFiles, type Published } from "./project-files";
+import { copyNames, hiddenFiles, manifestDigest, NOT_KEPT, NOT_PUBLISHED, notPublished, plainFiles, removedByRun, runFile, type Manifest, type ProjectFiles, type Published } from "./project-files";
 import { supabaseHeaders, type SupabaseAuth } from "./queue";
 
 // What the worker uses in production, against Orqestra's Supabase project:
@@ -178,6 +178,11 @@ export function writeInside(root: string, rel: string, body: Buffer): void {
 export class SupabaseProjectFiles implements ProjectFiles {
   private readonly seen = new Map<string, Map<string, { size: number; mtimeMs: number; hash: string }>>();
 
+  // Per run: the files it was given (read once; they never change), and, for a run that goes on from a checkpoint, the
+  // files the manifest named without a hash (hiddenFiles).
+  private readonly given = new Map<string, string[]>();
+  private readonly hidden = new Map<string, Set<string>>();
+
   constructor(private readonly store: StorageClient, private readonly maxBytes = 2_000_000_000) {}
 
   private project(userId: string, projectId: string): string {
@@ -190,7 +195,15 @@ export class SupabaseProjectFiles implements ProjectFiles {
     return `_runs/${runId}`;
   }
 
+  // null: there is no base.
+  private async base(runId: string): Promise<Record<string, string> | null> {
+    const raw = await this.store.get(`${this.runKey(runId)}/base.json`);
+    return raw ? (JSON.parse(raw.toString("utf8")) as Record<string, string>) : null;
+  }
+
   async pull(userId: string, projectId: string, into: string, runId: string): Promise<void> {
+    this.given.delete(runId);
+    this.hidden.delete(runId);
     const prefix = this.project(userId, projectId);
     // A listed file that cannot be read is never left out: the run would work without it, and could save a file of its
     // own over it. It may have been removed while the files were copied, so the copy starts over from a new list (three tries).
@@ -242,7 +255,14 @@ export class SupabaseProjectFiles implements ProjectFiles {
       now.set(rel, { size: f.size, mtimeMs: f.mtimeMs, hash });
     }
     this.seen.set(key, now);
-    const manifest: Manifest = [...now].map(([rel, f]) => [rel, f.hash] as [string, string]).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+    let given = this.given.get(runId);
+    if (!given) {
+      const base = await this.base(runId);
+      given = Object.keys(base ?? {});
+      if (base) this.given.set(runId, given);
+    }
+    const hidden = hiddenFiles(from, given, now, this.hidden.get(runId) ?? new Set());
+    const manifest: Manifest = [...[...now].map(([rel, f]): Manifest[number] => [rel, f.hash]), ...hidden.map((rel): Manifest[number] => [rel, null])].sort((a, b) => (a[0] < b[0] ? -1 : 1));
     const digest = manifestDigest(manifest);
     await this.store.put(`${run}/manifests/${digest}.json`, Buffer.from(JSON.stringify(manifest)));
     return digest;
@@ -260,27 +280,31 @@ export class SupabaseProjectFiles implements ProjectFiles {
     } catch {
       return false;
     }
-    if (!Array.isArray(manifest) || manifestDigest(manifest) !== digest || !manifest.every((e) => Array.isArray(e) && safeRel(String(e[0])) && /^[0-9a-f]{64}$/.test(String(e[1])))) return false;
+    if (!Array.isArray(manifest) || manifestDigest(manifest) !== digest || !manifest.every((e) => Array.isArray(e) && safeRel(String(e[0])) && (e[1] === null || /^[0-9a-f]{64}$/.test(String(e[1]))))) return false;
     const undo = () => { for (const e of fs.readdirSync(into)) fs.rmSync(path.join(into, e), { recursive: true, force: true }); };
     fs.mkdirSync(into, { recursive: true });
     for (const [rel, hash] of manifest) {
+      if (hash === null) continue;
       const body = await this.store.get(`${run}/blobs/${hash}`);
       if (!body || sha(body) !== hash) { undo(); return false; }
       writeInside(into, rel, body);
     }
+    this.hidden.set(runId, new Set(manifest.filter((e) => e[1] === null).map((e) => e[0])));
     return true;
   }
 
   async dropCheckpoint(runId: string): Promise<void> {
     const run = this.runKey(runId);
     await this.store.remove(await this.store.list(run));
+    this.given.delete(runId);
+    this.hidden.delete(runId);
     for (const k of this.seen.keys()) if (k.startsWith(`${runId}/`)) this.seen.delete(k);
   }
 
   async publish(userId: string, projectId: string, from: string, runId: string): Promise<Published> {
     const prefix = this.project(userId, projectId);
-    const raw = await this.store.get(`${this.runKey(runId)}/base.json`);
-    const base = raw ? (JSON.parse(raw.toString("utf8")) as Record<string, string>) : {};
+    const base = (await this.base(runId)) ?? {};
+    const hidden = this.hidden.get(runId);
     const now = plainFiles(from, NOT_PUBLISHED);
     const current = new Set((await this.store.list(prefix)).map((k) => k.slice(prefix.length + 1)));
     // What the project has under a name now. The list is only a hint: every write below is refused by the database if the
@@ -321,7 +345,7 @@ export class SupabaseProjectFiles implements ProjectFiles {
       if (now.has(rel) || !current.has(rel) || notPublished(rel)) continue;
       const theirs = await theirsOf(rel);
       // Only what the run itself removed, and only the version it was given: marked first, so a later save stays.
-      if (theirs?.hash !== was || theirs.etag === null || !removedByRun(from, rel)) { out.conflicts.push(rel); continue; }
+      if (theirs?.hash !== was || theirs.etag === null || hidden?.has(rel) || !removedByRun(from, rel)) { out.conflicts.push(rel); continue; }
       if (await this.store.putIf(`${prefix}/${rel}`, theirs.body, theirs.etag, true)) gone.push(rel);
       else out.conflicts.push(rel);
     }
