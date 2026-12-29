@@ -518,6 +518,12 @@ workspace server, so the same inputs always give the same result.
   deleted on the other, nothing is overwritten. The local version stays in place and the teammate's is
   kept under `conflicts/`. The workspace panel lists it with **Keep mine**, **Use theirs** or **Keep both**
   (the teammate's version as "<name> (teammate's copy).<ext>").
+- **Many deletions need confirmation.** 20 files or more, or at least 5 when that is half of the project, counted over
+  ten minutes per direction (`isBulkDeletion` in `workspace/sync-policy.ts`), wait for the person: deletions made here are
+  not sent, and a teammate's are not made here. The workspace panel lists them with **Remove** or **Keep** (keeping puts
+  the files back where they are missing). Other changes go on as usual meanwhile. When files arrive removed a few at a
+  time, the ones before the limit was reached have already been removed; History brings them back. Fewer deletions go
+  through at once, and a renamed file is not one. The read-only copy for the live preview follows without asking.
 - **Tool settings need approval.** `.claude`, `.codex`, `.vscode`, `.mcp.json`, `.envrc` and the other names in
   `TOOL_CONFIG` (`tool-engine/guard.ts`), at any depth, can make a tool start programs. A teammate's version, or their
   removal of one, is only noted (`held` in `state.json`) and listed in the workspace panel: **Show**, **Approve and use**

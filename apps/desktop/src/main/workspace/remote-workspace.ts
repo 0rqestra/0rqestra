@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { readStoredText } from "../stored-json";
 import { replaceFile } from "../team/workspace";
-import { builtinExclusion, isGitName, needsApproval, skipDir } from "./sync-policy";
+import { builtinExclusion, isBulkDeletion, isGitName, needsApproval, skipDir } from "./sync-policy";
 
 // The desktop side of remote and managed workspaces (Universal Workspace phase 3).
 //
@@ -249,7 +249,9 @@ export class RemoteWorkspaceClient implements SyncBackend {
 }
 
 // full: set when uploading stopped because the workspace has no room left (the reason, for the person).
-export interface SyncReport { downloaded: string[]; uploaded: string[]; removed: string[]; conflicts: { path: string; reason: string }[]; unchanged: number; full?: string | null; renamed?: { from: string; to: string }[]; version?: number | null }
+export interface SyncReport { downloaded: string[]; uploaded: string[]; removed: string[]; conflicts: { path: string; reason: string }[]; unchanged: number; full?: string | null; renamed?: { from: string; to: string }[]; version?: number | null;
+  // Removed here, but not sent: many at once wait for the person (workspace-sync.ts).
+  waitingRemovals?: string[] }
 
 const SKIP_DIRS = new Set(["node_modules", ".orqestra-tmp"]);
 const isGitPath = (rel: string) => rel.split("/").some(isGitName);
@@ -348,7 +350,8 @@ export class RemoteMirror {
   }
 
   // Brings in the server's changes. A file changed here and there stays as it is here (conflict).
-  async pull(): Promise<SyncReport> {
+  // confirmedDeletions: a person has said yes to removing many files at once (isBulkDeletion); without it they stay.
+  async pull(o: { confirmedDeletions?: boolean } = {}): Promise<SyncReport> {
     fs.mkdirSync(this.filesDir, { recursive: true });
     const base = this.state();
     const remote = await this.client.list();
@@ -393,9 +396,15 @@ export class RemoteMirror {
       report.downloaded.push(f.path);
     }
     // Removed on the server: removed here too, unless it changed here.
+    const files = Object.keys(base).length;
+    const bulk = !o.confirmedDeletions && isBulkDeletion(Object.keys(base).filter((rel) => !seen.has(rel) && this.localSha(rel) === base[rel]).length, files);
     for (const rel of Object.keys(base)) {
       if (seen.has(rel) || isGitPath(rel) || needsApproval(rel) || this.throughLink(rel)) continue;
       const local = this.localSha(rel);
+      if (bulk && local === base[rel]) {
+        report.conflicts.push({ path: rel, reason: "Removed on the server together with many others. Kept here until you confirm it." });
+        continue;
+      }
       if (local === null || local === base[rel]) {
         if (local !== null) fs.rmSync(this.full(rel), { force: true });
         delete base[rel];
@@ -407,7 +416,7 @@ export class RemoteMirror {
   }
 
   // Sends this computer's changes. A file the server changed meanwhile is not overwritten (conflict).
-  async push(): Promise<SyncReport> {
+  async push(o: { confirmedDeletions?: boolean } = {}): Promise<SyncReport> {
     fs.mkdirSync(this.filesDir, { recursive: true });
     const base = this.state();
     const report: SyncReport = { downloaded: [], uploaded: [], removed: [], conflicts: [], unchanged: 0 };
@@ -440,8 +449,14 @@ export class RemoteMirror {
       }
     }
     const present = new Set(local);
+    const files = Object.keys(base).length;
+    const bulk = !o.confirmedDeletions && isBulkDeletion(Object.keys(base).filter((rel) => !present.has(rel)).length, files);
     for (const rel of Object.keys(base)) {
       if (present.has(rel) || isGitPath(rel) || report.full) continue;
+      if (bulk) {
+        report.conflicts.push({ path: rel, reason: "Removed here together with many others. Kept on the server until you confirm it." });
+        continue;
+      }
       try {
         await this.client.remove(rel, base[rel]!);
         delete base[rel];

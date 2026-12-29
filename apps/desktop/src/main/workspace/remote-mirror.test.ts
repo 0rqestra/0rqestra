@@ -50,6 +50,25 @@ describe("bringing a project's files into this computer's copy", () => {
     expect(fs.readdirSync(other.filesDir)).toEqual([]);
   });
 
+  it("does not remove many files here or there unless that was confirmed", async () => {
+    const sha256 = crypto.createHash("sha256").update(TEXT).digest("hex");
+    let files = Array.from({ length: 25 }, (_, i) => ({ path: `f${i}.txt`, sha256, size: TEXT.length }));
+    const remove = vi.fn(async () => undefined);
+    const client = { list: async () => files, get: async () => TEXT, remove } as unknown as WorkspaceBackend;
+    const other = new RemoteMirror(path.join(root, "other"), client);
+    await other.pull();
+    const kept = files;
+    files = [];
+    const r = await other.pull();
+    expect([r.removed, r.conflicts.length]).toEqual([[], 25]);
+    expect(other.localFiles()).toHaveLength(25);
+    files = kept;
+    for (const f of kept) fs.rmSync(path.join(other.filesDir, f.path));
+    expect((await other.push()).removed).toEqual([]);
+    expect(remove).not.toHaveBeenCalled();
+    expect((await other.push({ confirmedDeletions: true })).removed).toHaveLength(25);
+  });
+
   it("leaves its record alone when it cannot be read right now", async () => {
     await mirror.pull();
     const record = path.join(root, "copy", "state.json");

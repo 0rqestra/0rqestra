@@ -710,6 +710,10 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     guard(event);
     return service.decideHeldWorkspaceChange(sharedProjectId, heldId, choice);
   });
+  ipcMain.handle("teams:workspace-deletions", (event, sharedProjectId: unknown, listId: unknown, choice: unknown) => {
+    guard(event);
+    return service.decideWorkspaceDeletions(sharedProjectId, listId, choice);
+  });
   // Phase 6: projects created in 0rqestra Cloud or on a workspace server, workspace admins, shared
   // version history, restore and backups.
   ipcMain.handle("teams:create-workspace-project", (event, input: unknown) => {

@@ -30,6 +30,8 @@ export interface SharePlan {
 export interface ShareOutcome {
   sent: string[];
   removed: string[];
+  // Removed in this folder, but not for the others: many at once wait for the person's confirmation in the workspace panel.
+  waitingRemovals?: number;
   unchanged: number;
   withheld: { path: string; why: LiveWithheld }[];
   tooLarge: { path: string; size: number }[];

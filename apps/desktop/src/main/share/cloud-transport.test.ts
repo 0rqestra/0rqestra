@@ -143,6 +143,15 @@ describe("Share through the Cloud transport", () => {
     expect(o2.clashes).toContain("a/2.txt");
   });
 
+  it("does not say that files were removed for the others while that waits for a confirmation", async () => {
+    const s = setup();
+    put(s.work, "a/1.txt"); put(s.work, "a/2.txt");
+    await s.t.send(s.t.plan(["a/"]));
+    fs.rmSync(path.join(s.work, "a"), { recursive: true });
+    const t = new CloudTransport({ ...s.deps, upload: async () => ({ uploaded: [], conflicts: [], full: null, waitingRemovals: ["a/1.txt", "a/2.txt"] }) });
+    expect(await t.send(t.plan(["a/"]))).toMatchObject({ removed: [], waitingRemovals: 2, pending: false });
+  });
+
   it("reads Windows-style paths as the same files: a folder with backslashes, and an engine report with backslashes", async () => {
     // The engine reports forward slashes; this fake reports what a Windows directory listing looks like, so the check does not depend on the system running it.
     const s = setup({ upload: async () => ({ uploaded: ["characters\\hero.txt", "characters\\sprites\\a.png"], conflicts: [{ path: "characters\\clash.txt", reason: "both changed" }], full: null }) });

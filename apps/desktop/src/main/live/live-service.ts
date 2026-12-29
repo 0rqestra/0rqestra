@@ -435,7 +435,7 @@ export class LiveService {
     backend.changes = (...args) => guarded(() => r.ctx.backend.changes(...args));
     backend.getVersion = (...args) => guarded(() => r.ctx.backend.getVersion(...args));
     fs.rmSync(ready, { force: true });
-    const sync = new WorkspaceSync({ dir, backend, canWrite: false, settleMs: 0 });
+    const sync = new WorkspaceSync({ dir, backend, canWrite: false, settleMs: 0, followDeletions: true });
     await sync.sync({ push: false, settleMs: 0 });
     check();
     fs.writeFileSync(ready, "ready");

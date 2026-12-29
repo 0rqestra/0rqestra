@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { RemoteWorkspaceError, type SyncBackend, type SyncChange } from "./remote-workspace";
 import { MemoryWorkspace } from "./memory-workspace.fixture";
-import { builtinExclusion, needsApproval, parseIgnore, scanWorkspace } from "./sync-policy";
+import { builtinExclusion, isBulkDeletion, needsApproval, parseIgnore, scanWorkspace } from "./sync-policy";
 import { classify, staleEdit, WorkspaceSync, WorkspaceSyncController } from "./workspace-sync";
 import { builtinExclusion as serverExclusion } from "../../../../live-server/src/workspace/sync-policy";
 
@@ -235,6 +235,196 @@ describe("a teammate's tool settings wait for this person's approval", () => {
     const r = await bob.sync.restoreVersion(at);
     expect(r).toEqual({ changed: [], missing: [SETTINGS] });
     expect(bob.exists(SETTINGS)).toBe(false);
+  });
+});
+
+describe("many deletions at once wait for a person's confirmation", () => {
+  const names = (n: number, dir = "old") => Array.from({ length: n }, (_, i) => `${dir}/${String(i).padStart(2, "0")}.txt`);
+  // ann may be an older app that does not ask: her deletions are written straight into the project.
+  const pair = async (files: string[]) => {
+    const ws = new MemoryWorkspace();
+    const ann = client(ws, "ann");
+    const bob = client(ws, "bob");
+    for (const f of files) ann.write(f, `text of ${f}`);
+    await ann.sync.sync();
+    await bob.sync.sync();
+    const removeThere = (list: string[]) => { for (const f of list) { const was = ws.files.get(f)!.sha256; ws.files.delete(f); ws.inject({ opId: null, kind: "delete", path: f, from: null, sha256: null, base: was, size: null, actor: "ann" }); } };
+    return { ws, ann, bob, removeThere };
+  };
+  const count = (c: { exists(p: string): boolean }, list: string[]) => list.filter((f) => c.exists(f)).length;
+
+  it("counts as bulk from 20 files, or from 5 when that is half of the project", () => {
+    expect([isBulkDeletion(19, 1000), isBulkDeletion(20, 1000), isBulkDeletion(4, 4), isBulkDeletion(5, 10), isBulkDeletion(5, 11)]).toEqual([false, true, false, true, false]);
+  });
+
+  it("sends none of them until confirmed, and everything else as usual", async () => {
+    const old = names(25);
+    const { ws, ann, bob } = await pair([...old, "app.js"]);
+    fs.rmSync(path.join(ann.sync.filesDir, "old"), { recursive: true });
+    ann.write("app.js", "new");
+    const r = await ann.sync.sync();
+    expect([r.removed, r.uploaded]).toEqual([[], ["app.js"]]);
+    expect(r.waitingRemovals).toHaveLength(25);
+    const ask = ann.sync.current().deletions.outgoing!;
+    expect(ask).toMatchObject({ count: 25, by: null });
+    // Later cycles and a restart do not send them either.
+    expect((await ann.make().sync()).removed).toEqual([]);
+    expect(ws.files.size).toBe(26);
+    await ann.sync.decideDeletions(ask.id, "remove");
+    expect((await ann.sync.sync()).removed).toHaveLength(25);
+    expect(ws.files.size).toBe(1);
+    expect(ann.sync.current().deletions.outgoing).toBeNull();
+    void bob;
+  });
+
+  it("puts them back when the person did not mean it", async () => {
+    const old = names(25);
+    const { ws, ann } = await pair([...old, "app.js"]);
+    fs.rmSync(path.join(ann.sync.filesDir, "old"), { recursive: true });
+    await ann.sync.sync();
+    await ann.sync.decideDeletions(ann.sync.current().deletions.outgoing!.id, "keep");
+    const r = await ann.sync.sync();
+    expect([r.downloaded.length, r.removed, r.conflicts]).toEqual([25, [], []]);
+    expect(count(ann, old)).toBe(25);
+    expect(ws.files.size).toBe(26);
+  });
+
+  it("a confirmation is for the list that was shown", async () => {
+    const old = names(30);
+    const { ws, ann } = await pair([...old, "app.js"]);
+    for (const f of old.slice(0, 20)) ann.rm(f);
+    await ann.sync.sync();
+    const first = ann.sync.current().deletions.outgoing!;
+    for (const f of old.slice(20)) ann.rm(f);
+    await ann.sync.sync();
+    await expect(ann.sync.decideDeletions(first.id, "remove")).rejects.toThrow(/Look at/);
+    expect(ws.files.size).toBe(31);
+    // Bringing some back does not let the rest slip through as a small number.
+    for (const f of old.slice(0, 25)) ann.write(f, `text of ${f}`);
+    expect((await ann.sync.sync()).removed).toEqual([]);
+    expect(ann.sync.current().deletions.outgoing).toMatchObject({ count: 5 });
+  });
+
+  it("removes nothing here when a teammate removed many, and still brings in the rest", async () => {
+    const old = names(25);
+    const { ws, bob, removeThere } = await pair([...old, "app.js"]);
+    removeThere(old);
+    const data = Buffer.from("new");
+    ws.inject({ opId: null, kind: "put", path: "app.js", from: null, sha256: sha(data), base: null, size: 3, actor: "ann" }, data);
+    const r = await bob.sync.sync();
+    expect([r.removed, r.downloaded, r.uploaded, r.conflicts]).toEqual([[], ["app.js"], [], []]);
+    expect(count(bob, old)).toBe(25);
+    expect(bob.sync.current().deletions.incoming).toMatchObject({ count: 25, by: "ann" });
+    expect((await bob.make().sync()).removed).toEqual([]);
+    expect(count(bob, old)).toBe(25);
+    // One of them is changed here before the person confirms: that one is a conflict, never removed.
+    bob.write(old[0]!, "my work");
+    await bob.sync.decideDeletions(bob.sync.current().deletions.incoming!.id, "remove");
+    expect(count(bob, old)).toBe(1);
+    expect(bob.read(old[0]!)).toBe("my work");
+    expect(bob.sync.current().conflicts.map((c) => [c.path, c.kind])).toEqual([[old[0], "deleted_there"]]);
+    expect(bob.sync.backups().length).toBeGreaterThan(0);
+    expect(bob.sync.current().deletions.incoming).toBeNull();
+  });
+
+  it("keeping them puts them back for everyone", async () => {
+    const old = names(25);
+    const { ws, bob, removeThere } = await pair([...old, "app.js"]);
+    removeThere(old);
+    await bob.sync.sync();
+    await bob.sync.decideDeletions(bob.sync.current().deletions.incoming!.id, "keep");
+    expect((await bob.sync.sync()).uploaded).toHaveLength(25);
+    expect(ws.files.size).toBe(26);
+    expect(count(bob, old)).toBe(25);
+  });
+
+  it("asks also when they come a few at a time, in either direction", async () => {
+    const old = names(40);
+    const { ws, ann, bob, removeThere } = await pair([...old, ...names(60, "keep")]);
+    for (let i = 0; i < 40; i += 8) { removeThere(old.slice(i, i + 8)); await bob.sync.sync(); }
+    expect(count(bob, old)).toBe(40 - 16);
+    expect(bob.sync.current().deletions.incoming).toMatchObject({ count: 24 });
+    const mine = names(40, "keep");
+    const carl = client(ws, "carl");
+    await carl.sync.sync();
+    for (let i = 0; i < 40; i += 8) { for (const f of mine.slice(i, i + 8)) carl.rm(f); await carl.sync.sync(); }
+    expect(mine.filter((f) => ws.files.has(f))).toHaveLength(40 - 16);
+    void ann;
+  });
+
+  it("a full compare asks too, and does not turn deletions that wait here into conflicts", async () => {
+    const old = names(25);
+    const { ws, ann, bob, removeThere } = await pair([...old, "a.js", "b.js", "c.js"]);
+    fs.rmSync(path.join(ann.sync.filesDir, "old"), { recursive: true });
+    await ann.sync.sync();
+    const again = () => { const f = path.join(ann.dir, "state.json"); fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, "utf8")), cursor: null })); };
+    again();
+    const r = await ann.sync.sync();
+    expect([r.resynced, r.conflicts, r.removed, r.downloaded]).toEqual([true, [], [], []]);
+    expect(ann.sync.current().deletions.outgoing).toMatchObject({ count: 25 });
+    removeThere(old);
+    ws.prune(1);
+    const b = await bob.sync.sync();
+    expect([b.resynced, b.removed]).toEqual([true, []]);
+    expect(count(bob, old)).toBe(25);
+  });
+
+  it("a file that comes back is not removed, and one that needs the place of a waiting one waits with it", async () => {
+    const old = names(25);
+    const { ws, bob, removeThere } = await pair([...old, "app.js"]);
+    removeThere(old);
+    const put = (p: string, text: string) => ws.inject({ opId: null, kind: "put", path: p, from: null, sha256: sha(text), base: null, size: text.length, actor: "ann" }, Buffer.from(text));
+    put(old[0]!, "back again");
+    put(`${old[1]}/inside.txt`, "a folder now");
+    const r = await bob.sync.sync();
+    expect(bob.read(old[0]!)).toBe("back again");
+    expect([r.removed, r.downloaded]).toEqual([[], [old[0]]]);
+    expect(bob.sync.current().deletions.incoming).toMatchObject({ count: 24 });
+    await bob.sync.decideDeletions(bob.sync.current().deletions.incoming!.id, "remove");
+    expect(bob.read(`${old[1]}/inside.txt`)).toBe("a folder now");
+    expect(bob.exists(old[2]!)).toBe(false);
+    const quiet = await bob.sync.sync();
+    expect([quiet.downloaded, quiet.uploaded, quiet.removed, quiet.conflicts].flat()).toEqual([]);
+  });
+
+  it("restoring an earlier version answers it: the files stay and go back to everyone", async () => {
+    const old = names(25);
+    const { ws, bob, removeThere } = await pair([...old, "app.js"]);
+    const before = ws.seq;
+    removeThere(old);
+    await bob.sync.sync();
+    expect((await bob.sync.restoreVersion(before)).changed).toHaveLength(25);
+    const r = await bob.sync.sync();
+    expect([r.uploaded.length, r.removed, bob.sync.current().deletions.incoming]).toEqual([25, [], null]);
+    expect(ws.files.size).toBe(26);
+  });
+
+  it("a workspace that was reset is not a deletion: nothing waits, and the files are sent again", async () => {
+    const old = names(25);
+    const { ws, bob, removeThere } = await pair([...old, "app.js"]);
+    removeThere(old);
+    await bob.sync.sync();
+    ws.files.clear(); ws.log = []; ws.seq = 0; ws.ops.clear();
+    const r = await bob.sync.sync();
+    expect([r.removed, bob.sync.current().deletions]).toEqual([[], { incoming: null, outgoing: null }]);
+    expect(ws.files.size).toBe(26);
+  });
+
+  it("a copy nobody works in follows the project without asking", async () => {
+    const old = names(25);
+    const { ws, removeThere } = await pair([...old, "app.js"]);
+    const sync = new WorkspaceSync({ dir: path.join(tmp, crypto.randomUUID()), backend: ws.client("carl"), settleMs: 0, canWrite: false, followDeletions: true });
+    await sync.sync();
+    removeThere(old);
+    expect((await sync.sync()).removed).toHaveLength(25);
+  });
+
+  it("a small number is removed as before, also when a folder takes a file's place", async () => {
+    const { ws, bob, removeThere } = await pair(["a", ...names(12)]);
+    removeThere(["a"]);
+    ws.inject({ opId: null, kind: "put", path: "a/b.txt", from: null, sha256: sha("b"), base: null, size: 1, actor: "ann" }, Buffer.from("b"));
+    const r = await bob.sync.sync();
+    expect([r.removed, r.downloaded]).toEqual([["a"], ["a/b.txt"]]);
   });
 });
 

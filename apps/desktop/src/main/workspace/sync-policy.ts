@@ -79,6 +79,16 @@ export function builtinExclusion(rel: string): Exclusion | null {
   return null;
 }
 
+// Deletions that a person confirms before they are made here or sent to the others: 20 files or more, or at least 5 when
+// that is half of the project or more. removed counts everything removed in the same direction in the last ten minutes, so
+// many small steps count as one large one. Small everyday deletions go through at once.
+export const BULK_DELETE_FILES = 20;
+export const BULK_DELETE_SHARE = { min: 5, of: 0.5 };
+export const BULK_DELETE_WINDOW_MS = 10 * 60_000;
+export function isBulkDeletion(removed: number, files: number): boolean {
+  return removed >= BULK_DELETE_FILES || (removed >= BULK_DELETE_SHARE.min && removed >= files * BULK_DELETE_SHARE.of);
+}
+
 // Whether a folder is skipped entirely when scanning (no file below it can be synchronized).
 export function skipDir(name: string): boolean {
   const d = name.toLowerCase();

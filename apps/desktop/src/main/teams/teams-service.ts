@@ -2711,7 +2711,7 @@ export class TeamsService {
       freeBytes: ws?.usage ? Math.max(0, ws.usage.quotaBytes - ws.usage.usedBytes) : null,
       upload: async () => {
         const { report } = await this.pushWorkspace(id);
-        return { uploaded: report.uploaded, conflicts: report.conflicts, full: report.full ?? null };
+        return { uploaded: report.uploaded, conflicts: report.conflicts, full: report.full ?? null, waitingRemovals: report.waitingRemovals ?? [] };
       },
     });
     return { transport, via: "cloud", paths: area.folders, project: id, workDir, dir, refresh: async () => undefined };
@@ -2830,7 +2830,7 @@ export class TeamsService {
       const kept = this.syncs.get(id);
       if (ws.revoked.includes(me) || ws.status === "disabled") {
         kept?.controller?.stop();
-        const status: SyncStatus = { ...(kept?.status ?? { version: null, pending: 0, conflicts: [], held: [], lastSyncAt: null, readOnly: false, files: 0 }), phase: "denied", message: "Your access to this workspace has ended. Your copy on this computer is kept." };
+        const status: SyncStatus = { ...(kept?.status ?? { version: null, pending: 0, conflicts: [], held: [], deletions: { incoming: null, outgoing: null }, lastSyncAt: null, readOnly: false, files: 0 }), phase: "denied", message: "Your access to this workspace has ended. Your copy on this computer is kept." };
         this.syncs.set(id, { key: "denied", sync: kept?.sync ?? this.engine(id), controller: null, status, lastVersion: kept?.lastVersion ?? null });
         wanted.add(id);
         continue;
@@ -2910,6 +2910,15 @@ export class TeamsService {
     const held = this.uuid(rawHeld, "change");
     if (choice !== "use" && choice !== "keep") throw new Error("Choose to use it or to keep yours.");
     await (this.syncs.get(id)?.sync ?? this.engine(id)).decideHeld(held, choice);
+    return this.pushWorkspace(id);
+  }
+
+  // Many deletions that wait: make them (or send them), or keep the files.
+  async decideWorkspaceDeletions(rawProject: unknown, rawList: unknown, choice: unknown): Promise<{ report: SyncReport; view: TeamsView }> {
+    const id = this.uuid(rawProject, "shared project");
+    const list = this.uuid(rawList, "list");
+    if (choice !== "remove" && choice !== "keep") throw new Error("Choose to remove the files or to keep them.");
+    await (this.syncs.get(id)?.sync ?? this.engine(id)).decideDeletions(list, choice);
     return this.pushWorkspace(id);
   }
 
@@ -3677,6 +3686,6 @@ function toReport(r: CycleReport): SyncReport {
   return {
     downloaded: r.downloaded, uploaded: r.uploaded, removed: r.removed, unchanged: 0,
     conflicts: [...r.conflicts.map((c) => ({ path: c.path, reason: reason(c.kind) })), ...(r.held ?? []).map((h) => ({ path: h.path, reason: "A teammate's tool settings. They are used here only when you approve them." }))],
-    renamed: r.renamed, version: r.version, full: r.full ?? null,
+    renamed: r.renamed, version: r.version, full: r.full ?? null, ...(r.waitingRemovals ? { waitingRemovals: r.waitingRemovals } : {}),
   };
 }
