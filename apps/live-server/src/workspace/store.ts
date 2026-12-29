@@ -132,13 +132,26 @@ export class WorkspaceStore {
     return path.join(this.dir(projectId), "index.json");
   }
 
+  // Null only when the project has no index yet. One that cannot be read is an error, never "no workspace":
+  // the project would be started over with an empty index, and its files would be lost to everyone.
   private readIndex(projectId: string): Index | null {
+    let text: string;
     try {
-      const v = JSON.parse(fs.readFileSync(this.indexFile(projectId), "utf8")) as Index;
-      return v && v.version === 1 && v.projectId === projectId.toLowerCase() ? v : null;
-    } catch {
-      return null;
+      text = fs.readFileSync(this.indexFile(projectId), "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
     }
+    let v: Index | null = null;
+    try {
+      v = JSON.parse(text) as Index | null;
+    } catch {
+      /* refused below */
+    }
+    if (v?.version !== 1 || v.projectId !== projectId.toLowerCase() || !v.files) throw new Error(`The index of project ${projectId.toLowerCase()} is damaged.`);
+    // No inherited names: a file may be called "constructor".
+    v.files = Object.assign(Object.create(null) as Index["files"], v.files);
+    return v;
   }
 
   private writeIndex(index: Index): void {

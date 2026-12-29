@@ -81,7 +81,9 @@ interface Conn {
   projects: Set<string>;
   roles: Map<string, { role: Role | null; at: number }>;
   verifiedAt: number;
-  verifying: Promise<void> | null;
+  verifying: { token: string; done: Promise<void> } | null;
+  // A round of the regular re-check is waiting or running.
+  revalidating: boolean;
   alive: boolean;
   publishes: number[];
   errors: number;
@@ -178,27 +180,43 @@ export async function startLiveServer(opts: LiveServerOptions): Promise<LiveServ
   const roleFor = async (conn: Conn, projectId: string, fresh: boolean): Promise<Role | null> => {
     const cached = conn.roles.get(projectId);
     if (!fresh && cached && now() - cached.at < accessTtlMs) return cached.role;
-    const role = await opts.verifier.projectRole(conn.token!, conn.userId!, projectId);
+    const token = conn.token!;
+    let role: Role | null;
+    try {
+      role = await opts.verifier.projectRole(token, conn.userId!, projectId);
+    } catch (err) {
+      // A session renewed meanwhile: what was said about the old token does not matter.
+      if (conn.token !== token) return roleFor(conn, projectId, fresh);
+      throw err;
+    }
     if (!conn.closed) conn.roles.set(projectId, { role, at: now() });
     return role;
   };
 
   // Re-checks the session with Supabase Auth when the last check is older than sessionTtlMs (one
-  // check at a time per connection). Throws AuthError like verify().
+  // check at a time per connection and token). An answer about a token that was renewed meanwhile is not
+  // used. Throws AuthError like verify().
   const sessionFor = async (conn: Conn): Promise<void> => {
     if (now() - conn.verifiedAt < sessionTtlMs && conn.verifiedAt > 0) return;
-    if (!conn.verifying) {
-      const token = conn.token!;
-      conn.verifying = opts.verifier
+    const token = conn.token!;
+    if (conn.verifying?.token !== token) {
+      const check = { token, done: Promise.resolve() };
+      check.done = opts.verifier
         .verify(token)
         .then(() => {
           if (conn.token === token) conn.verifiedAt = now();
         })
         .finally(() => {
-          conn.verifying = null;
+          if (conn.verifying === check) conn.verifying = null;
         });
+      conn.verifying = check;
     }
-    await conn.verifying;
+    try {
+      await conn.verifying.done;
+    } catch (err) {
+      if (conn.token !== token) return sessionFor(conn);
+      throw err;
+    }
   };
 
   // Work on one project's channel runs in order, so events are delivered in sequence and a join's
@@ -395,6 +413,9 @@ export async function startLiveServer(opts: LiveServerOptions): Promise<LiveServ
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
 
   httpServer.on("upgrade", (req, socket, head) => {
+    // Node takes its own error listener off an upgraded socket: without this one, a client that resets its
+    // connection while it is being refused would end the whole server.
+    socket.on("error", () => socket.destroy());
     const path = (req.url ?? "").split("?")[0];
     if (hosting && path === HOSTING_PATH) return hosting.upgrade(req, socket, head);
     if (path !== LIVE_PATH) {
@@ -420,6 +441,7 @@ export async function startLiveServer(opts: LiveServerOptions): Promise<LiveServ
       roles: new Map(),
       verifiedAt: 0,
       verifying: null,
+      revalidating: false,
       alive: true,
       publishes: [],
       errors: 0,
@@ -470,7 +492,10 @@ export async function startLiveServer(opts: LiveServerOptions): Promise<LiveServ
 
   const revalidate = setInterval(() => {
     for (const conn of conns) {
-      if (!conn.userId || !conn.token) continue;
+      // One round at a time: while Supabase is slow, rounds must not pile up in front of what the app sends
+      // (a renewed session among it).
+      if (!conn.userId || !conn.token || conn.revalidating) continue;
+      conn.revalidating = true;
       conn.queue = conn.queue
         .then(async () => {
           if (conn.closed || !conn.token) return;
@@ -489,7 +514,10 @@ export async function startLiveServer(opts: LiveServerOptions): Promise<LiveServ
             }
           }
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          conn.revalidating = false;
+        });
     }
   }, revalidateIntervalMs);
 
