@@ -19,7 +19,7 @@ describe('an answer cut off at the length limit', () => {
     // Retry is only given to the last answer while nothing replies (App.jsx), so Continue is too; once used it goes.
     expect(chat).toContain("{onRetry && !m.answered && <button type=\"button\" className=\"button\" disabled={busy} onClick={() => onAnswer(m.id, CUT_OFF.ask, { kind: 'continue', label: 'Continue' })}>Continue</button>}");
     const app = read('App.jsx');
-    expect(app).toContain("onRetry={m.id===project.messages[project.messages.length-1]?.id&&!replying[project.id]&&!m.readOnly?()=>retryReply(m.id):null}");
+    expect(app).toContain("onRetry={m.id===project.messages[project.messages.length-1]?.id&&!replyingHere&&!m.readOnly?()=>retryReply(m.id):null}");
     expect(app).toMatch(/function answerQuestion\(messageId,text,choice\)\{[^\n]*answered:\{kind:choice\.kind,label:choice\.label[^\n]*sendLive\(text,messages\);\}/);
     expect(CUT_OFF.ask).toBe('Continue exactly where you stopped.');
   });

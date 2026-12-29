@@ -42,6 +42,8 @@ interface ChatEntry {
   title?: string;
   named?: boolean;
   updatedAt?: number;
+  spaceId?: string;
+  archived?: boolean;
   messages?: Json[];
 }
 export interface WindowProject extends Json {
@@ -51,6 +53,10 @@ export interface WindowProject extends Json {
   chats?: ChatEntry[];
   chatId?: string;
 }
+
+// A chat's place in the project: its workspace and whether it is archived (ui/spaces.mjs).
+const placeOf = (from: Json | ChatEntry | null | undefined): { spaceId?: string; archived?: boolean } =>
+  ({ ...(typeof from?.spaceId === "string" ? { spaceId: from.spaceId } : {}), ...(from?.archived === true ? { archived: true } : {}) });
 
 // The same rule as the server (sync_push): letters, digits and _ . : - in each part, and no part of only dots.
 const SEGMENT = /^[A-Za-z0-9_.:-]{1,100}$/;
@@ -114,6 +120,8 @@ export function flatten(projects: readonly WindowProject[]): Flattened {
     delete rest.messages;
     delete rest.chats;
     delete rest.chatId;
+    // Which tabs are open is this computer's own.
+    delete rest.tabs;
     add({ id: project.id, kind: "project", body: rest });
     for (const chat of conversations(project)) {
       if (!validSegment(chat.id)) {
@@ -124,7 +132,7 @@ export function flatten(projects: readonly WindowProject[]): Flattened {
       const messages = chat.messages ?? [];
       // An empty conversation is not synced (the window keeps one open "New chat" in every project).
       if (!messages.length && !chat.named) continue;
-      add({ id: chatId, kind: "chat", body: { title: chat.title ?? "Chat", ...(chat.named ? { named: true } : {}), ...(typeof chat.updatedAt === "number" ? { updatedAt: chat.updatedAt } : {}) } });
+      add({ id: chatId, kind: "chat", body: { title: chat.title ?? "Chat", ...(chat.named ? { named: true } : {}), ...placeOf(chat), ...(typeof chat.updatedAt === "number" ? { updatedAt: chat.updatedAt } : {}) } });
       messages.forEach((message, seq) => {
         const id = `${chatId}/${String(message.id)}`;
         if (!validSegment(message.id)) {
@@ -220,7 +228,10 @@ export function applyItems(projects: readonly WindowProject[], remote: readonly 
         if (item.deleted) chats.delete(chatId);
         else {
           const current = chats.get(chatId);
-          chats.set(chatId, { ...(current ?? { messages: [] }), id: chatId, title: String(item.body?.title ?? current?.title ?? "Chat"), ...(item.body?.named ? { named: true } : {}), ...(typeof item.body?.updatedAt === "number" ? { updatedAt: item.body.updatedAt } : {}) });
+          const kept: Partial<ChatEntry> = { ...(current ?? { messages: [] }) };
+          delete kept.spaceId;
+          delete kept.archived;
+          chats.set(chatId, { ...kept, ...placeOf(item.body), id: chatId, title: String(item.body?.title ?? current?.title ?? "Chat"), ...(item.body?.named ? { named: true } : {}), ...(typeof item.body?.updatedAt === "number" ? { updatedAt: item.body.updatedAt } : {}) });
         }
       } else if (item.kind === "message") {
         const [, chatId, messageId] = parts as [string, string, string];
@@ -240,7 +251,7 @@ export function applyItems(projects: readonly WindowProject[], remote: readonly 
       chatId: open,
       messages: (openChat?.messages ?? []).map(stripSeq),
       chats: list.length
-        ? list.map((c) => (c.id === open ? { id: c.id, title: c.title ?? "Chat", ...(c.named ? { named: true } : {}), ...(typeof c.updatedAt === "number" ? { updatedAt: c.updatedAt } : {}) } : { ...c, messages: (c.messages ?? []).map(stripSeq) }))
+        ? list.map((c) => (c.id === open ? { id: c.id, title: c.title ?? "Chat", ...(c.named ? { named: true } : {}), ...placeOf(c), ...(typeof c.updatedAt === "number" ? { updatedAt: c.updatedAt } : {}) } : { ...c, messages: (c.messages ?? []).map(stripSeq) }))
         : [{ id: open, title: "New chat" }],
     };
     if (index >= 0) out[index] = next;

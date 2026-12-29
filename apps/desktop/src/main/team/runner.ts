@@ -14,13 +14,14 @@ import { WORKSPACE_FILES } from "../workspace/virtual-resources";
 import { isAgentFolderRef, normalizeFolderRef, PROJECT_VIEW, readAgentFolder, RoleIndex } from "../workspace/agent-folders";
 import { formatIndexHits, indexableWorkspaceFiles, RESOURCE_INDEX, ResourceIndex, type IndexSource } from "../workspace/resource-index";
 import type { VirtualResources } from "../workspace/virtual-resources";
-import type { ComputerGate } from "../access/access-service";
+import type { ComputerGate, LibraryView } from "../access/access-service";
+import type { Attachment as Picture } from "../attachments";
 import { adapterOf, isConnectionId, type AdapterSet, type ChatEvent, type ProviderAdapter, type ProviderId, type ToolId, type Usage } from "../providers/types";
 import { ancestors, CODE_FILE, DB_FILE, fileOwner, safeRelativePath, TASK_EFFORTS, type Plan, type PlanTask } from "./plan";
 import { blamedFiles, countResults, findSuites, runTests, type TestDocker, type TestResult, type TestSuite } from "./test-check";
 import { deliveryProblems, joinPrompt, parseFiles, parseReview, reviewPromptParts, workerPromptParts, type AgentRef, type LoadedSkill, type PromptParts } from "./prompts";
 import { loadSkill, skillsFor, skillStore, type SkillSummary } from "../capabilities/registry";
-import { resolveHandoff, type ResolvedHandoff, type TaskOutput } from "./handoff";
+import { resolveHandoff, type LibraryReader, type ResolvedHandoff, type TaskOutput } from "./handoff";
 import { discoverableWorkspaceFiles, followUpPrompt, needKey, parseAnswer, readablePaths, researchedFiles, resolveNeed } from "./context-request";
 import { completeBrief, parseBrief, parseNeeds, type ContextNeed, type ReturnBrief } from "./return-brief";
 import { routeModel, routingNeed, type RoutingMode, type ToolModel } from "./routing";
@@ -178,6 +179,10 @@ export const DEFAULT_LIMITS: Limits = { maxCalls: 25, maxAttempts: 3, maxParalle
 export const PANEL_ROUNDS = 4;
 
 export type TeamWebSearch = (query: string, ask: { taskId: string; agentName: string; why: string }) => Promise<{ ok: true; text: string } | { ok: false; message: string }>;
+// Pictures one task's agents are shown at most: each costs tokens on every new conversation.
+const MAX_TASK_PICTURES = 4;
+// Library file names a team is told about at most (names only, never their content).
+const LIBRARY_NAMES = 200;
 // Web searches one task may make: each sends words outside this computer and costs Orqestra AI credits.
 export const WEB_SEARCHES_PER_TASK = 3;
 
@@ -215,6 +220,9 @@ export interface RunOptions {
   loadSkill?: (id: string) => { name: string; instructions: string } | null;
   // Computer access (main/access): reading granted folders and running approved checks, per agent.
   computer?: ComputerGate;
+  // The Workspace Library when it is a folder on this computer and not the run folder: the files the run folder does
+  // not have are read there (main/access library()).
+  library?: LibraryView;
   // Web search for agents (a need of kind "web"): Orqestra searches and hands back the sources. The service decides
   // whether the person allowed it for this project; without it agents are not told they can search.
   webSearch?: TeamWebSearch;
@@ -555,7 +563,9 @@ export class TeamRun {
   private readonly rejectedVersion = new Map<string, { files: Map<string, string>; reason: TaskReason | null }>();
   private readonly followUpRedo = new Set<string>();
   // Step 2: the agents' conversations (sessionFor) and the shared documents (sharedDocs).
-  private readonly sessions = new Map<string, { id: string; tool: ToolId; turns: number; chars: number; busy: boolean }>();
+  private readonly sessions = new Map<string, { id: string; tool: ToolId; turns: number; chars: number; busy: boolean; pictures: Set<string> }>();
+  // Pictures a task's agents look at: its referenced files and those they asked for.
+  private readonly pictures = new Map<string, Picture[]>();
   private shared: { path: string; content: string }[] | null = null;
   private sharedStamp = "";
   // Step 1: how often each task was sent back by its own check before review, and one check at a time (one workspace).
@@ -1087,7 +1097,10 @@ The user answered: ${q.answer}`);
       const limit = sharedLimits.limit(agent.tool, model);
       throw new ProviderFailure(limit ? "Out of usage" : "Route disabled by your provider settings", limit ? "usage_limit" : "not_subscription", agent.tool, agent.id, agent.name, model, limit?.reset ?? null, model && !sharedLimits.limit(agent.tool) ? model : undefined);
     }
-    const handle = adapter.chat({ provider: agent.tool, model, effort, history: [], text: apart ? prompt : joinPrompt({ stable, text: prompt }), ...(apart ? { stable } : {}), ...(session ? { session: { id: session.id, resume: session.resume } } : {}), cwd: this.o.cwd, raw: true });
+    const pictures = adapter.takesImages && (meta.kind === "worker" || meta.kind === "review")
+      ? (this.pictures.get(meta.taskId) ?? []).filter((p) => !session?.pictures.has(p.path)) : [];
+    for (const p of pictures) session?.pictures.add(p.path);
+    const handle = adapter.chat({ provider: agent.tool, model, effort, history: [], text: apart ? prompt : joinPrompt({ stable, text: prompt }), ...(apart ? { stable } : {}), ...(session ? { session: { id: session.id, resume: session.resume } } : {}), ...(pictures.length ? { attachments: pictures } : {}), cwd: this.o.cwd, raw: true });
     this.calls += 1;
     const seq = this.ledger.open();
     this.active.add(handle);
@@ -1430,7 +1443,7 @@ The user answered: ${q.answer}`);
     // reference that cannot be resolved stops the task here: no agent is asked without it.
     // A discovery task may get files from the code graph as references first (no model call).
     await this.useGraph(task, workers[0]);
-    let resolved = resolveHandoff(plan, task, workspace, this.outputs, budget, this.o.virtualResources, this.mayReadWorkspace(assigned.agent));
+    let resolved = resolveHandoff(plan, task, workspace, this.outputs, budget, this.o.virtualResources, this.mayReadWorkspace(assigned.agent), this.libraryReader(assigned.agent));
     this.addGraphSource(task, resolved);
     this.addResearchedFiles(task, resolved);
     this.addCommunication(task, resolved);
@@ -1438,6 +1451,7 @@ The user answered: ${q.answer}`);
     // while they are unchanged and the agent's access is the same; and the versions of what it builds on.
     this.reuseContext(task, assigned.agent, resolved);
     this.noteReads(task, resolved);
+    this.pictures.set(task.id, (resolved.pictures ?? []).slice(0, MAX_TASK_PICTURES));
     if (resolved.problems.length) {
       this.set(task, "blocked", null, 0, `Missing context: ${resolved.problems.join(" ")}`, { kind: "needs_context", title: "This task is missing context it needs before an agent can start.", detail: resolved.problems.join(" "), needs: resolved.problems, role: task.role });
       return;
@@ -1716,7 +1730,7 @@ The user answered: ${q.answer}`);
         const mine = current.find((f) => f.path.toLowerCase() === key);
         if (mine) return mine.content;
         const name = task.open ? safeRelativePath(p) : allowed.find((d) => d.toLowerCase() === key);
-        return name ? readFiles(workspace, [name], Number.MAX_SAFE_INTEGER)[0]?.content ?? null : null;
+        return name ? readFiles(workspace, [name], Number.MAX_SAFE_INTEGER)[0]?.content ?? this.libraryText(task, worker, name) : null;
       });
       const delivered = [...whole, ...patched.files];
       const files = task.open ? delivered : [...delivered, ...[...partial.entries()].filter(([key]) => !delivered.some((f) => f.path.replace(/\\/g, "/").toLowerCase() === key)).map(([, f]) => f)];
@@ -1759,6 +1773,10 @@ The user answered: ${q.answer}`);
       }
       // What the files were before this answer, so the reviewer can read the change.
       const previous = new Map(readFiles(workspace, outgoing.map((f) => f.path), Number.MAX_SAFE_INTEGER).map((f) => [f.path.toLowerCase(), f.content]));
+      for (const f of outgoing) {
+        const base = previous.has(f.path.toLowerCase()) ? null : this.libraryText(task, worker, f.path);
+        if (base !== null) previous.set(f.path.toLowerCase(), base);
+      }
       // A re-check after a dependency changed that found nothing to change: the files are exactly the reviewed ones, so
       // the task keeps the status it had, without another review.
       const recheckOf = this.rechecking.get(task.id);
@@ -1866,7 +1884,8 @@ The user answered: ${q.answer}`);
         this.notices.push(`${task.title}: ${message}`);
         lastReason = { kind: "stale_version", title: `${changed.join(", ")} changed while the agent worked, so nothing was written.`, detail: message, agentId: worker.id, agentName: worker.name };
         if (attempt < maxAttempts) {
-          resolved = resolveHandoff(plan, task, workspace, this.outputs, handoffBudget, this.o.virtualResources, this.mayReadWorkspace(worker));
+          resolved = resolveHandoff(plan, task, workspace, this.outputs, handoffBudget, this.o.virtualResources, this.mayReadWorkspace(worker), this.libraryReader(worker));
+          this.pictures.set(task.id, (resolved.pictures ?? []).slice(0, MAX_TASK_PICTURES));
           this.addGraphSource(task, resolved);
           this.addResearchedFiles(task, resolved);
           this.addCommunication(task, resolved);
@@ -2135,8 +2154,10 @@ The user answered: ${q.answer}`);
                 folderReplies.push(reply);
                 currentFolderReplies.push(reply);
               } else {
-                if (need.kind === "computer" || need.kind === "search" || GRANTED_REF.test(need.ref)) reviewResolved.externalEvidence = true;
-                answers.push(need.kind === "file" && !(this.o.computer && GRANTED_REF.test(need.ref)) ? answerReviewerNeed(need.ref, reviewContext.provided, (p) => this.reviewReadable(task, p)) : await this.computerNeed(task, reviewer, need.kind === "file" ? { ...need, kind: "computer" } : need));
+                const inLibrary = need.kind === "file" ? this.libraryRef(task, reviewer, need.ref) : null;
+                if (need.kind === "computer" || need.kind === "search" || GRANTED_REF.test(need.ref) || inLibrary) reviewResolved.externalEvidence = true;
+                answers.push(inLibrary ? await this.computerNeed(task, reviewer, { ...need, kind: "computer", ref: inLibrary })
+                  : need.kind === "file" && !(this.o.computer && GRANTED_REF.test(need.ref)) ? answerReviewerNeed(need.ref, reviewContext.provided, (p) => this.reviewReadable(task, p)) : await this.computerNeed(task, reviewer, need.kind === "file" ? { ...need, kind: "computer" } : need));
               }
             }
             if (this.indexHandoff(reviewer, reviewResolved, reviewSkills).provided.length !== reviewContext.provided.length) throw new Error(INDEX_EVIDENCE_REFUSED);
@@ -2321,7 +2342,7 @@ The user answered: ${q.answer}`);
       : fileReader(root);
     const howTo = folder
       ? `Find the code yourself in the checkout (folder ${folder.id}): search with a need of kind "search" (a symbol, a word or part of a file name), then read only the lines you need with kind "computer" and ref "${folder.id}/<path>#L<from>-<to>". Put several needs in one answer. In your brief, cite each finding as path, symbol and line range, for example "${folder.id}/team/plan.ts#L40-60 parsePlan".`
-      : `You may ask for any of these project files (read-only) with <orqestra-need> kind "file". Ask once, for all you need:\n${listFiles(this.o.workspace).join(", ")}`;
+      : `You may ask for any of these project files (read-only) with <orqestra-need> kind "file". Ask once, for all you need:\n${this.knownFiles().join(", ")}`;
     this.graphNotes.set(task.id, { id: "discovery", name: "Finding the code", instructions: howTo });
     if (!graphWanted) return;
     const ctx = await this.o.graph!.context(root, graphQuestion(task), { wantTests: wantsTests(task) })
@@ -2897,6 +2918,13 @@ The user answered: ${q.answer}`);
         resolved.provided.push(await this.computerNeed(task, worker, { ...need, kind: "computer" }));
         continue;
       }
+      // A file the run folder does not have but the shared Workspace Library does: read there, with this agent's access.
+      const inLibrary = need.kind === "file" ? this.libraryRef(task, worker, need.ref) : null;
+      if (inLibrary) {
+        resolved.externalEvidence = true;
+        resolved.provided.push(await this.computerNeed(task, worker, { ...need, kind: "computer", ref: inLibrary }));
+        continue;
+      }
       // Phase 6: first what other specialists shared that this task may see, then a still valid answer the person gave
       // earlier (no model call for either).
       if (need.kind !== "file") {
@@ -2914,6 +2942,7 @@ The user answered: ${q.answer}`);
       if (need.kind === "file" && safeRelativePath(need.ref) && fileVersions(workspace, [need.ref]).get(need.ref.toLowerCase()) == null) this.pullShared();
       const r = resolveNeed(plan, task, need, workspace, briefs, contextBudget([worker], this.limits.contextChars), this.o.virtualResources, this.mayReadWorkspace(worker));
       if (r.kind === "provided") {
+        if (r.picture) this.addPicture(task.id, r.picture);
         const given = `You asked for ${r.label}${need.why ? ` (${need.why})` : ""}:\n${r.content}`;
         resolved.provided.push(given);
         if (r.workspaceFile) {
@@ -3071,15 +3100,15 @@ The user answered: ${q.answer}`);
   // so the provider reuses the earlier turns from its cache. Never two requests of one conversation at once (Claude Code
   // docs: concurrent resumes of one session can lose messages): a busy one means this request goes without. A
   // conversation that grew past SESSION_MAX_CHARS ends and a fresh one starts (every prompt carries its whole task).
-  private sessionFor(agent: TeamAgent, kind: CallKind, adapter: ProviderAdapter, stable: string, chars: number): { key: string; id: string; resume: boolean } | null {
+  private sessionFor(agent: TeamAgent, kind: CallKind, adapter: ProviderAdapter, stable: string, chars: number): { key: string; id: string; resume: boolean; pictures: Set<string> } | null {
     if (this.o.sessions === false || !adapter.takesSession || (kind !== "worker" && kind !== "review")) return null;
     const key = `${agent.tool}:${agent.id}:${kind}:${createHash("sha256").update(stable).digest("hex").slice(0, 16)}`;
     let s = this.sessions.get(key);
     if (s?.busy) return null;
     if (s && s.chars + chars > SESSION_MAX_CHARS) { this.endSession(key); s = undefined; }
-    if (!s) { s = { id: randomUUID(), tool: agent.tool, turns: 0, chars: 0, busy: false }; this.sessions.set(key, s); }
+    if (!s) { s = { id: randomUUID(), tool: agent.tool, turns: 0, chars: 0, busy: false, pictures: new Set() }; this.sessions.set(key, s); }
     s.busy = true;
-    return { key, id: s.id, resume: s.turns > 0 };
+    return { key, id: s.id, resume: s.turns > 0, pictures: s.pictures };
   }
 
   private sessionDone(key: string, ok: boolean, chars: number): void {
@@ -3249,7 +3278,7 @@ The user answered: ${q.answer}`);
   // files; never a file a later task will write), at most 60, without installed packages.
   private projectFilesFor(task: PlanTask): string[] {
     const own = new Set(task.deliverables.map((f) => f.toLowerCase()));
-    const existing = listFiles(this.o.workspace, 2000).filter((f) => !own.has(f.toLowerCase()) && !/(^|\/)(node_modules|\.deps|\.git|__pycache__|\.venv|venv)(\/|$)/.test(f));
+    const existing = this.knownFiles(2000).filter((f) => !own.has(f.toLowerCase()) && !/(^|\/)(node_modules|\.deps|\.git|__pycache__|\.venv|venv)(\/|$)/.test(f));
     return [...discoverableWorkspaceFiles(this.o.plan, task, existing)].slice(0, 60);
   }
 
@@ -3636,9 +3665,50 @@ The user answered: ${q.answer}`);
       const code = /Exit code (-?\d+)/.exec(r.content)?.[1];
       this.checksRun.set(task.id, [...(this.checksRun.get(task.id) ?? []), { label: r.label.replace(/^the check /, ""), ok: code === "0" }].slice(-6));
     }
+    const picture = r.ok ? (r as { picture?: Picture }).picture : undefined; // only a read gives one
+    if (picture) this.addPicture(task.id, picture);
     if (r.ok) return `You asked for ${r.label}${need.why ? ` (${need.why})` : ""}:\n${r.content}`;
     this.notices.push(`Task ${task.id}: ${r.message}`);
     return `Not given: ${r.message}`;
+  }
+
+  // The files a plan may name as the project's: the run folder's, and those the shared Library adds.
+  private knownFiles(max = 200): string[] {
+    const own = listFiles(this.o.workspace, max);
+    const have = new Set(own.map((f) => f.toLowerCase()));
+    return [...own, ...(this.o.library?.sharedFiles(LIBRARY_NAMES) ?? []).filter((f) => !have.has(f.toLowerCase()))];
+  }
+
+  private addPicture(taskId: string, picture: Picture): void {
+    const list = this.pictures.get(taskId) ?? [];
+    if (list.length < MAX_TASK_PICTURES && !list.some((p) => p.path === picture.path)) this.pictures.set(taskId, [...list, picture]);
+  }
+
+  private libraryReader(agent: TeamAgent): LibraryReader | undefined {
+    const library = this.o.library;
+    return library ? (file, maxChars) => library.file(agent.name, file, maxChars) : undefined;
+  }
+
+  // A plain file name an agent asked for ("docs/spec.md", with "#L1-9" for lines) as a computer reference into the
+  // Library, when the run folder lacks it, no other task writes it and the agent may read it there.
+  private libraryRef(task: PlanTask, agent: TeamAgent, ref: string): string | null {
+    if (!this.o.library) return null;
+    const range = /#L\d{1,6}(?:-L?\d{1,6})?$/.exec(ref);
+    const file = safeRelativePath(range ? ref.slice(0, range.index) : ref);
+    const owner = file ? fileOwner(this.o.plan, file) : null;
+    if (!file || (owner && owner.id !== task.id)) return null;
+    if (listFiles(this.o.workspace, 2000).some((f) => f.toLowerCase() === file.toLowerCase())) return null;
+    const found = this.o.library.ref(agent.agentKey, file);
+    return found ? `${found}${range?.[0] ?? ""}` : null;
+  }
+
+  // The Library's version of a text file this task writes and the run folder does not have yet: what edits and the
+  // review diff start from. Office files and PDFs are read as text only, so they are no base to write back.
+  private libraryText(task: PlanTask, agent: TeamAgent, file: string): string | null {
+    const owner = fileOwner(this.o.plan, file);
+    if (!this.o.library || (owner && owner.id !== task.id) || /\.(pdf|docx|pptx|xlsx)$/i.test(file)) return null;
+    const found = this.o.library.file(agent.name, file, Number.MAX_SAFE_INTEGER);
+    return found && !found.picture ? found.content : null;
   }
 
   // Shown in the run card and the Manager chat: what the task needs from the user or the Manager.
@@ -3814,12 +3884,12 @@ The user answered: ${q.answer}`);
             // Assignment, checked again right before the start (phase 3): a free qualified agent, else the queue, else
             // the person's decision. No model is asked who should do it, and the Manager is never woken for it.
             // Phase 6: the mission is validated before an agent is chosen (goal, files, dependencies, references).
-            let invalid = validateMission(plan, t, listFiles(this.o.workspace));
+            let invalid = validateMission(plan, t, this.knownFiles());
             // A shared project: a file only a teammate has made may reach this computer while the run works. The task
             // waits for it (bounded, the newest shared files looked at meanwhile) instead of being given up.
-            const absent = this.o.sharedFiles ? missingFiles(plan, t, listFiles(this.o.workspace)) : [];
+            const absent = this.o.sharedFiles ? missingFiles(plan, t, this.knownFiles()) : [];
             if (absent.length && invalid.length && invalid.every((x) => absent.some((f) => x === `${f} is not in the project folder.`))) {
-              if (this.pullShared().length) invalid = validateMission(plan, t, listFiles(this.o.workspace));
+              if (this.pullShared().length) invalid = validateMission(plan, t, this.knownFiles());
               // A teammate's run that is making the file keeps the wait open: it ends fileWait after that run ends.
               let coming = false;
               try { coming = this.o.sharedFiles!.coming(absent); } catch { /* unknown: the time limit decides */ }

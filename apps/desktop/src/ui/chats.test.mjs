@@ -266,7 +266,7 @@ describe('Recent: the chat you used last first, as in Claude and ChatGPT', () =>
 
   it('is what the sidebar lists under Recent, without a New chat nothing was sent in', () => {
     const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
-    expect(app).toContain('const recentProjects=byActivity(localProjects.filter(p=>!p.pinned&&p.standaloneChat&&(!unsentChat(p)||pendingFiles[p.id]?.length)));');
+    expect(app).toContain('const recentProjects=byActivity(localProjects.filter(p=>!p.pinned&&p.standaloneChat&&(!unsentChat(p)||filesIn(p.id))));');
   });
 
   // Seen in the app 2026-12-28: New chat, then back to another chat without writing, left an empty "New chat" in Recent
@@ -284,7 +284,12 @@ describe('Recent: the chat you used last first, as in Claude and ChatGPT', () =>
     expect(unsentChat({ id: GENERAL_ID, kind: 'general', messages: [] })).toBe(false);
     expect(unsentChat(null)).toBe(false);
     const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
-    expect(app).toContain("const unsent=!pinned&&projects.find(p=>p.id!==project.id&&unsentChat(p)&&!pendingFiles[p.id]?.length&&!replying[p.id]);");
+    expect(app).toContain("const unsent=!pinned&&projects.find(p=>p.id!==project.id&&unsentChat(p)&&!filesIn(p.id)&&!anyReplying(p.id));");
+    // Files and replies are kept per chat, so a project is looked up through every chat it has.
+    expect(app).toContain("const filesIn=pid=>Object.keys(pendingFiles).some(k=>k.startsWith(`${pid}:`)&&pendingFiles[k]?.length);");
+    expect(app).toContain("const anyReplying=pid=>Object.keys(replying).some(k=>k.startsWith(`${pid}:`)&&replying[k]);");
     expect(app).toContain("if(unsent){switchProject(unsent.id);setView('chat');setDialog(null);setInput('');");
+    // Reply and file state are keyed by chat (slotKey): a lookup by project id alone is always empty.
+    expect(app).not.toMatch(/(replying|pendingFiles)\[(project\.id|p\.id|pid|projectId)\]/);
   });
 });

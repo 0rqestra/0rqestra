@@ -60,13 +60,16 @@ function putAway(p, now) {
   return p.chats.map((c) => (c.id === p.chatId ? { ...c, title: c.named ? c.title : chatTitle(p.messages, c.title), messages: p.messages, updatedAt: p.messages.length ? now : c.updatedAt } : c));
 }
 
+// A chat without its messages: its title, workspace and other settings.
+const withoutMessages = (chat) => { const meta = { ...chat }; delete meta.messages; return meta; };
+
 export function switchChat(project, chatId, now = Date.now()) {
   const p = withChats(project, now);
   if (chatId === p.chatId) return p;
   const target = p.chats.find((c) => c.id === chatId);
   if (!target) return p;
   // An empty open conversation is not kept when moving to another one.
-  const chats = (p.messages.length ? putAway(p, now) : p.chats.filter((c) => c.id !== p.chatId)).map((c) => (c.id === chatId ? { id: c.id, title: c.title, updatedAt: c.updatedAt, ...(c.named ? { named: true } : {}) } : c));
+  const chats = (p.messages.length ? putAway(p, now) : p.chats.filter((c) => c.id !== p.chatId)).map((c) => (c.id === chatId ? withoutMessages(c) : c));
   return { ...p, chats, chatId, messages: target.messages || [] };
 }
 
@@ -83,7 +86,7 @@ export function removeChat(project, chatId, newId, now = Date.now()) {
   const rest = p.chats.filter((c) => c.id !== chatId).sort((a, b) => b.updatedAt - a.updatedAt);
   if (!rest.length) return { ...p, chats: [{ id: newId, title: 'New chat', updatedAt: now }], chatId: newId, messages: [] };
   const next = rest[0];
-  return { ...p, chats: rest.map((c) => (c.id === next.id ? { id: c.id, title: c.title, updatedAt: c.updatedAt, ...(c.named ? { named: true } : {}) } : c)), chatId: next.id, messages: next.messages || [] };
+  return { ...p, chats: rest.map((c) => (c.id === next.id ? withoutMessages(c) : c)), chatId: next.id, messages: next.messages || [] };
 }
 
 // The conversations to list, the open one first, then the most recent.
@@ -227,7 +230,7 @@ export function needsProject(text, wantsTeam = () => false) {
 // out that the person may no longer want.
 export const QUEUE_MAX = 10;
 
-export const queueKey = (project) => `${project?.id}:${project?.chatId || ''}`;
+export const queueKey = (project) => `${project?.id}:${project?.chatId || 'c0'}`;
 
 export function enqueue(queue, key, item) {
   const list = Array.isArray(queue?.[key]) ? queue[key] : [];

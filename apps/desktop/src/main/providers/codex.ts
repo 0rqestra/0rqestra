@@ -143,6 +143,7 @@ export class CodexAdapter implements ProviderAdapter {
   // session id (thread/start with ephemeral false, then thread/resume), deleted with thread/delete when the run ends.
   readonly takesStable = true;
   readonly takesSession = true;
+  readonly takesImages = true;
   private readonly threads = new Map<string, string>();
   private readonly find: () => ToolBinary | null;
 
