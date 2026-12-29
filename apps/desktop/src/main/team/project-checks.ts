@@ -7,6 +7,7 @@ import { NODE_IMAGE, type TestDocker } from "./test-check";
 import type { Sandbox, SandboxPolicy } from "../tool-engine/isolation";
 import { sandboxedRunner, shellQuote } from "../tool-engine/permissions";
 import { putBackLine } from "../tool-engine/put-back";
+import { isSecretVariable } from "../tool-engine/secrets";
 
 // The project's own checks, which builders and testers may run on their work before it goes to review: installing the
 // packages, the type check and the tests. One fixed list, built from package.json; never a command from a model.
@@ -25,8 +26,7 @@ export const CHECK_IDS: readonly CheckId[] = ["install", "typecheck", "test"];
 export const CHECK_TIMEOUT_MS: Record<CheckId, number> = { install: 10 * 60_000, typecheck: 3 * 60_000, test: 5 * 60_000 };
 const OUTPUT_CHARS = 4000;
 // Keys, tokens and sign-ins never reach the project's code (the same rule as the app's approved checks, plus the
-// providers' own variables).
-const SECRET_ENV = /(key|token|secret|password|passwd|credential|auth|cookie|session|private)/i;
+// providers' own variables): tool-engine/secrets.ts.
 const PROVIDER_ENV = /^(ANTHROPIC|OPENAI|CODEX|CLAUDE|GEMINI|GOOGLE|AZURE|AWS|GH|GITHUB|NPM_TOKEN|NODE_AUTH)/i;
 
 export interface CheckOutcome { id: CheckId; ok: boolean; code: number | null; output: string; ms: number; note: string }
@@ -68,7 +68,7 @@ export function isCheckId(value: unknown): value is CheckId {
 
 export function cleanEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(env)) if (!SECRET_ENV.test(k) && !PROVIDER_ENV.test(k)) out[k] = v;
+  for (const [k, v] of Object.entries(env)) if (!isSecretVariable(k, v) && !PROVIDER_ENV.test(k)) out[k] = v;
   return { ...out, CI: "1", npm_config_update_notifier: "false", npm_config_fund: "false", npm_config_audit: "false", npm_config_ignore_scripts: "true" };
 }
 

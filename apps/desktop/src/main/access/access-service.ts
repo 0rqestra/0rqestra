@@ -15,6 +15,7 @@ import { gitCommit, gitPush, gitState, gitUpdate, insideGitFolder, type GitRunne
 import type { Sandbox, SandboxPolicy } from "../tool-engine/isolation";
 import { sandboxedRunner } from "../tool-engine/permissions";
 import { putBackLine } from "../tool-engine/put-back";
+import { isSecretVariable } from "../tool-engine/secrets";
 
 // The boundary where agents touch this computer. Agents never get the folders themselves: they ask
 // (a need in their answer), and this service checks the agent's permission in the project and the
@@ -81,8 +82,6 @@ const SEARCH_HITS = 40;
 const SEARCH_FILES = 5_000;
 const OUTPUT_CHARS = 20_000;
 const CHECK_TIMEOUT_MS = 10 * 60_000;
-// Credentials stay out of commands agents start: variables that look like keys or tokens are dropped.
-const SECRET_ENV = /(key|token|secret|password|passwd|credential|auth|cookie|session)/i;
 
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
 // The sha256 of a file in a folder, or null when there is none there (or it cannot be read from inside it).
@@ -439,8 +438,9 @@ export class AccessService {
     } catch (error) {
       return deny((error as Error).message);
     }
+    // Credentials stay out of commands agents start.
     const env: NodeJS.ProcessEnv = {};
-    for (const [k, v] of Object.entries(process.env)) if (!SECRET_ENV.test(k)) env[k] = v;
+    for (const [k, v] of Object.entries(process.env)) if (!isSecretVariable(k, v)) env[k] = v;
     const box = this.options.sandbox?.() ?? { sandbox: null, policy: "preferred" as const };
     if (!box.sandbox && box.policy === "required") return deny("Checks need a sandbox on this computer, and none works here.");
     this.record({ projectId, agent: agentName, action: "check", target: `${command.command} (in ${cwd})`, allowed: true, detail: box.sandbox ? `started in ${box.sandbox.label}` : "started" });
