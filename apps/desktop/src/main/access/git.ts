@@ -85,6 +85,15 @@ export async function gitState(run: GitRunner, folder: string): Promise<GitState
 
 export const MAX_COMMIT_FILES = 500;
 
+// Why a file, by its name, is never committed from here, or null when it can be. With ":" or "\\" in one name, git on
+// Windows refuses to check out the whole repository, and on this computer "a\\b" is a file and not b in the folder a.
+export function uncommittable(rel: string): string | null {
+  if (insideGitFolder(rel)) return "Git's own data is never published.";
+  if (/[:\\]/.test(rel)) return `Not published: Windows cannot hold a file name with ${rel.includes(":") ? ":" : "\\"} in it. Rename the file, then publish again.`;
+  if (!relativeParts(rel, { localNames: true, tilde: true })?.length) return "Not published: this file name cannot be used on every computer. Rename the file, then publish again.";
+  return null;
+}
+
 // Commits exactly these files (paths inside the folder), with the user's message. A name is only ever that file, never a
 // pattern (--literal-pathspecs): "Why?.md" must not also take "WhyX.md", which nobody chose.
 export async function gitCommit(run: GitRunner, folder: string, paths: unknown, message: unknown): Promise<{ commit: string; branch: string | null }> {
@@ -95,7 +104,7 @@ export async function gitCommit(run: GitRunner, folder: string, paths: unknown, 
   const files = Array.isArray(paths) ? paths.filter((p): p is string => typeof p === "string") : [];
   if (!files.length || files.length > MAX_COMMIT_FILES) throw new Error("Choose the files to commit.");
   for (const f of files) {
-    if (!relativeParts(f, { localNames: true })?.length || insideGitFolder(f)) throw new Error(`"${f}" cannot be committed.`);
+    if (uncommittable(f)) throw new Error(`"${f}" cannot be committed.`);
   }
   const state = await gitState(run, folder);
   if (!state.repo) throw new Error(state.problem ?? "This folder is not a git repository.");

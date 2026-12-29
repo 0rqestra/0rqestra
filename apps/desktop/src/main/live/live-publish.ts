@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { gitCommit, gitPush, gitState, insideGitFolder, MAX_COMMIT_FILES, type GitRunner, type GitState } from "../access/git";
+import { gitCommit, gitPush, gitState, insideGitFolder, MAX_COMMIT_FILES, uncommittable, type GitRunner, type GitState } from "../access/git";
 import { liveExclusion, WITHHELD_TEXT, type LiveWithheld } from "./live-filter";
 
 // "Publish to GitHub": the builder's own working folder is the git folder (the live copy is fed FROM it and
@@ -7,10 +7,11 @@ import { liveExclusion, WITHHELD_TEXT, type LiveWithheld } from "./live-filter";
 // Commit and Push buttons use (access/git.ts: the user's own sign-in, hooks off, never a force-push).
 // Nothing is sent without a preview the builder approved: the commit is made only with approved === true and
 // the token of the preview, and the token changes when the files change, so what is approved is what is
-// pushed. Files the live filter holds back (keys, notes, build output) are never part of it; .git never is.
+// pushed. A file whose name cannot be published is held back and named, so it never stops the
+// other files, but no deletion is sent meanwhile. Files the live filter holds back (keys, notes, build output) are never part of it; .git never is.
 
 export interface PublishFile { path: string; status: "new" | "changed" | "deleted"; added: number | null; removed: number | null }
-export interface PublishPreview { state: GitState; files: PublishFile[]; held: { path: string; why: LiveWithheld; text: string }[]; token: string; summary: string }
+export interface PublishPreview { state: GitState; files: PublishFile[]; held: { path: string; why: LiveWithheld | "name"; text: string }[]; token: string; summary: string }
 
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
 
@@ -33,10 +34,13 @@ export class LivePublisher {
     }
     const files: PublishFile[] = [];
     const held: PublishPreview["held"] = [];
+    let badName: string | null = null;
     for (const entry of st.stdout.split("\0")) {
       if (entry.length < 4) continue;
       const code = entry.slice(0, 2);
-      const rel = entry.slice(3).replace(/\\/g, "/");
+      // As git gives it ("/" between folders on every computer): a "\\" is part of the name, and changed to "/" it would be
+      // another file.
+      const rel = entry.slice(3);
       if (insideGitFolder(rel)) continue;
       const why = liveExclusion(rel);
       if (why) {
@@ -44,8 +48,26 @@ export class LivePublisher {
         continue;
       }
       const status: PublishFile["status"] = code.includes("D") ? "deleted" : code === "??" || code.includes("A") ? "new" : "changed";
+      const name = uncommittable(rel);
+      if (name) {
+        held.push({ path: rel, why: "name", text: name });
+        if (status !== "deleted") badName ??= rel;
+        continue;
+      }
       const c = counts.get(rel);
       files.push({ path: rel, status, added: c?.a ?? null, removed: c?.r ?? null });
+    }
+    // Such a file can be a deleted one that was renamed, and edited since, so nothing tells for sure. Its old name may then
+    // be the only copy on GitHub: every deletion waits until the names can be published, and so does what takes its place.
+    if (badName) {
+      const keep = files.filter((f) => f.status === "deleted").map((f) => f.path);
+      const inPlace = (p: string) => keep.find((k) => p.startsWith(`${k}/`) || k.startsWith(`${p}/`));
+      for (const f of files.splice(0)) {
+        const old = inPlace(f.path);
+        if (f.status === "deleted") held.push({ path: f.path, why: "name", text: `Kept on GitHub: ${badName} cannot be published, and this file may have been renamed to it. Rename that file, then publish again.` });
+        else if (old) held.push({ path: f.path, why: "name", text: `Not published: it takes the place of ${old}, which is kept on GitHub until ${badName} has a name that can be published.` });
+        else files.push(f);
+      }
     }
     files.sort((a, b) => (a.path < b.path ? -1 : 1));
     // Only git's answer itself: without a first commit it also writes an error, and the two arrive in either order, which

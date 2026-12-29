@@ -24,12 +24,14 @@ export function within(root: string, child: string): boolean {
 // names, no alternate data streams (":"), no control characters. Returns the parts, or null.
 // localNames: also takes a name that this computer can hold but Windows cannot, such as "Why?.md" (no difference on
 // Windows). Only for a file a person chose by its exact name; every other rule stays, and agents never get it.
-export interface PathNames { localNames?: boolean }
+// tilde: also takes a name that starts with "~", such as "~draft.md": a plain name inside the folder, never the home
+// folder (nothing here expands it). Only for a path that git gave.
+export interface PathNames { localNames?: boolean; tilde?: boolean }
 export function relativeParts(ref: string, names: PathNames = {}): string[] | null {
   if (typeof ref !== "string" || ref.length > 400) return null;
   const clean = ref.replace(/\\/g, "/").replace(/^\.\/+/, "").replace(/\/+$/, "");
   if (clean === "") return [];
-  if (clean.startsWith("/") || /^[A-Za-z]:/.test(clean) || clean.startsWith("~")) return null;
+  if (clean.startsWith("/") || /^[A-Za-z]:/.test(clean) || (!names.tilde && clean.startsWith("~"))) return null;
   const parts = clean.split("/");
   for (const p of parts) {
     if (!p || p === "." || p === ".." || p.includes(":") || ((WINDOWS || !names.localNames) && /[<>"|?*]/.test(p)) || [...p].some((c) => c.charCodeAt(0) < 32)) return null;

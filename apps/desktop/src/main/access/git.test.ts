@@ -74,6 +74,15 @@ describe("commit and push what the user applied", () => {
     for (const bad of ["../Why?.md", ".git/Why?", "a:b?.md", ":(glob)**", "/etc/x?"]) await expect(gitCommit(run, repo, [bad], "m"), bad).rejects.toThrow(/cannot be committed/);
   });
 
+  it("commits a file whose name starts with ~, as that file and not the home folder", async () => {
+    fs.mkdirSync(path.join(repo, "~"));
+    fs.writeFileSync(path.join(repo, "~draft.md"), "1\n");
+    fs.writeFileSync(path.join(repo, "~", "a.md"), "1\n");
+    await gitCommit(gitRunner(path.join(dir, "no-hooks")), repo, ["~draft.md", "~/a.md"], "tilde");
+    expect(git(repo, "show", "--name-only", "--format=", "HEAD").split("\n").sort()).toEqual(["~/a.md", "~draft.md"]);
+    for (const bad of ["~/../../x", "a\\b.md", "..\\x"]) await expect(gitCommit(gitRunner(path.join(dir, "no-hooks")), repo, [bad], "m"), bad).rejects.toThrow(/cannot be committed/);
+  });
+
   it.runIf(process.platform === "win32")("refuses a name Windows cannot hold", async () => {
     await expect(gitCommit(gitRunner(path.join(dir, "no-hooks")), repo, ["Why?.md"], "m")).rejects.toThrow(/cannot be committed/);
   });
