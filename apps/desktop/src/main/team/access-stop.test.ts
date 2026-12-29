@@ -44,7 +44,8 @@ const reviewer: TeamAgent = { id: "rv", name: "Vera", role: "Code Reviewer", pri
 const delivery = '<orqestra-file path="src/orders.js">\nfetch("/orders");\n</orqestra-file>\n<orqestra-brief>{"summary": "Built.", "verified": [], "unresolved": []}</orqestra-brief>';
 const need = (kind: string, ref: string) => `<orqestra-need>[{"kind": "${kind}", "ref": "${ref}", "why": "the API"}]</orqestra-need>`;
 
-async function run(answer: (n: number, folderId: string) => string, setup: (store: AccessStore, folderId: string) => void = () => {}) {
+// Agents read and change a project's folders unless the person says otherwise, so these start from one who did.
+async function run(answer: (n: number, folderId: string) => string, setup: (store: AccessStore, folderId: string) => void = (store) => { store.setAgent("p1", "bo", {}); }) {
   const store = new AccessStore(path.join(dir, "data"));
   const folder = store.addFolder("p1", library).folders[0]!;
   setup(store, folder.id);
@@ -54,7 +55,7 @@ async function run(answer: (n: number, folderId: string) => string, setup: (stor
   const plan = parsePlan({ goal: "Orders", tasks: [{ id: "t1", title: "Build orders", role: "Builder", goal: "Build it.", dependsOn: [], deliverables: ["src/orders.js"] }] }, ["Builder", "Code Reviewer"]);
   let shown = newTeamRun("run1", plan, 0);
   const events: TeamEvent[] = [];
-  await new TeamRun({ plan, agents: [builder, reviewer], adapters: { claude, codex }, workspace, cwd: workspace, emit: (e) => { events.push(e); shown = applyTeamEvent(shown, e); }, computer: service.gateFor("p1", "run1"), library: service.library("p1", library)! }).start();
+  await new TeamRun({ plan, agents: [builder, reviewer], adapters: { claude, codex }, workspace, cwd: workspace, emit: (e) => { events.push(e); shown = applyTeamEvent(shown, e); }, computer: service.gateFor("p1", "run1"), library: service.library("p1", library, () => [builder.agentKey, reviewer.agentKey])! }).start();
   return { calls: codex.requests.length, requests: codex.requests, shown, task: shown.tasks[0], events };
 }
 
