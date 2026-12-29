@@ -125,6 +125,23 @@ function gitIdentity(): string[] {
   return identity;
 }
 
+// On macOS /usr/bin/git only asks xcrun for the real git, and xcrun writes a cache outside what the sandbox lets it
+// write. The refusal is printed into git's output, which the git tool then reads as the repository's path, so every
+// repository is turned down. The real git is looked up once, outside the sandbox.
+let realGit: string | null = null;
+function sandboxGit(): string {
+  if (realGit) return realGit;
+  realGit = "git";
+  if (process.platform === "darwin") {
+    const found = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8", timeout: 10_000 }).stdout?.trim();
+    if (found === "/usr/bin/git") {
+      const real = spawnSync("/usr/bin/xcrun", ["-f", "git"], { encoding: "utf8", timeout: 10_000 });
+      if (real.status === 0 && real.stdout.trim()) realGit = real.stdout.trim();
+    }
+  }
+  return realGit;
+}
+
 // Runs agents' commands in the sandbox (isolation.ts), each with its own empty home folder that is removed
 // afterwards. Agents' git runs there too: it needs no sign-in, and a repository's own settings (hooks, filters,
 // fsmonitor and the like, which agents can write) then only reach what the sandbox reaches. gh (a fixed program
@@ -133,7 +150,7 @@ function gitIdentity(): string[] {
 export function sandboxedRunner(sandbox: Sandbox): CommandRunner {
   return async (command, opts) => {
     if (opts.args && command === "git") {
-      const argv = ["git", "-c", "safe.directory=*", ...gitIdentity(), ...opts.args];
+      const argv = [sandboxGit(), "-c", "safe.directory=*", ...gitIdentity(), ...opts.args];
       return sandboxedRunner(sandbox)(argv.map(shellQuote).join(" "), { cwd: opts.cwd, timeoutMs: opts.timeoutMs, signal: opts.signal });
     }
     if (opts.args) return runCommand(command, opts);
