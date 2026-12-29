@@ -1,5 +1,4 @@
-import fs from "node:fs";
-import path from "node:path";
+import { readStored, writeStored } from "../stored-json";
 import type { ShareEntry } from "./share-entries";
 
 // "Pause incoming": a switch for one person's account on one computer, for one shared project. It freezes: the news about teammates' Shares in the
@@ -43,37 +42,55 @@ export const needsReminder = (since: string | null, now: number): boolean => sin
 
 export class IncomingPauseStore {
   private readonly entries = new Map<string, PauseEntry>();
+  private loaded = false;
+  // Set while the file is there but cannot be read (another program holds it, say). Nobody knows then who paused what, so
+  // everything counts as paused: a pause that ends by itself would show and copy what a person asked to hold back.
+  private unknown: PauseEntry | null = null;
+
   constructor(private readonly file: string, private readonly now: () => number = Date.now) {
-    try {
-      const raw = JSON.parse(fs.readFileSync(file, "utf8")) as { projects?: Record<string, { since?: unknown; known?: unknown }> };
-      for (const [id, e] of Object.entries(raw.projects ?? {})) {
-        if (typeof e?.since === "string" && Number.isFinite(Date.parse(e.since))) this.entries.set(id, { since: e.since, known: Array.isArray(e.known) ? e.known.filter((k): k is string => typeof k === "string").slice(0, MAX_KNOWN) : [] });
-      }
-    } catch {
-      /* no file yet, or one that cannot be read: nothing is paused */
-    }
+    this.known();
   }
 
-  get(projectId: string): PauseEntry | null { return this.entries.get(projectId) ?? null; }
-  isPaused(projectId: string): boolean { return this.entries.has(projectId); }
+  // Read once, and tried again at every use until it can be read. Throws when it cannot. A damaged file is moved aside.
+  private load(): void {
+    if (this.loaded) return;
+    const raw = readStored(this.file) as { projects?: Record<string, { since?: unknown; known?: unknown }> } | null | undefined;
+    for (const [id, e] of Object.entries(raw?.projects ?? {})) {
+      if (typeof e?.since === "string" && Number.isFinite(Date.parse(e.since))) this.entries.set(id, { since: e.since, known: Array.isArray(e.known) ? e.known.filter((k): k is string => typeof k === "string").slice(0, MAX_KNOWN) : [] });
+    }
+    this.loaded = true;
+    this.unknown = null;
+  }
 
-  // known: the ids of the Shares that are already shown. Pausing again keeps the first pause.
+  private known(): boolean {
+    try {
+      this.load();
+    } catch {
+      this.unknown ??= { since: new Date(this.now()).toISOString(), known: [] };
+    }
+    return this.loaded;
+  }
+
+  get(projectId: string): PauseEntry | null { return this.known() ? this.entries.get(projectId) ?? null : this.unknown; }
+  isPaused(projectId: string): boolean { return this.get(projectId) !== null; }
+
+  // known: the ids of the Shares that are already shown. Pausing again keeps the first pause. Throws, like resume, when the
+  // file cannot be read right now: writing it would end every other pause.
   pause(projectId: string, known: string[]): void {
+    this.load();
     if (this.entries.has(projectId)) return;
     this.entries.set(projectId, { since: new Date(this.now()).toISOString(), known: known.slice(0, MAX_KNOWN) });
     this.save();
   }
 
   resume(projectId: string): void {
+    this.load();
     if (this.entries.delete(projectId)) this.save();
   }
 
   private save(): void {
     try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ version: 1, projects: Object.fromEntries(this.entries) }));
-      fs.renameSync(tmp, this.file);
+      writeStored(this.file, JSON.stringify({ version: 1, projects: Object.fromEntries(this.entries) }));
     } catch {
       /* the switch still works for this session */
     }
