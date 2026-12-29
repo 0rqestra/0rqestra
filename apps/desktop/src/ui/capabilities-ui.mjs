@@ -70,6 +70,20 @@ export const teamAccessNote = (view) => (view?.revoked ? 'You revoked access for
 // project's own 0rqestra workspace gives every agent (main/access/access-store.ts).
 export const agentAccessOf = (access, agentKey) => (agentKey && (access?.agents?.[agentKey] || access?.defaultAccess)) || null;
 
+// Who wrote files that are still waiting but is not in the team any more (a later plan replaced them).
+// Without a row for them nobody could allow their files to be applied.
+export function formerAuthors(view, agents) {
+  const listed = new Set(agents.map((a) => a.agentKey));
+  const out = new Map();
+  for (const f of view?.pending || []) {
+    if (!f.agentKey || listed.has(f.agentKey)) continue;
+    const row = out.get(f.agentKey) || { agentKey: f.agentKey, name: f.agent, files: 0 };
+    row.files += 1;
+    out.set(f.agentKey, row);
+  }
+  return [...out.values()];
+}
+
 // The project as a whole, in words.
 export function accessLevel(view) {
   const all = [...Object.values(view?.agents || {}), ...(view?.defaultAccess ? [view.defaultAccess] : [])];

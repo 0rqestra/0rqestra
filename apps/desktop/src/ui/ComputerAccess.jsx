@@ -3,7 +3,7 @@ import { askConfirm } from './Confirm.jsx';
 import { FolderMenu } from './FolderMenu.jsx';
 import { GithubAutonomy } from './GithubAutonomy.jsx';
 import { SharedWorkspace, WorkspaceLocations } from './Workspace.jsx';
-import { accessLevel, agentAccessOf, teamAccessNote } from './capabilities-ui.mjs';
+import { accessLevel, agentAccessOf, formerAuthors, teamAccessNote } from './capabilities-ui.mjs';
 
 // Project → Computer access: the folders on this computer that this project's agents may use, what
 // each agent may do there, the checks they may run, and reviewing agent changes before they reach a
@@ -348,6 +348,7 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack, backLab
           {view.defaultAccess && <p className="agent-muted">Every agent starts with these ticks. Untick “Apply reviewed changes” for an agent that should only read. An agent’s ticks apply to every folder listed here.</p>}
           <ul className="cap-list access-agents">
             {agents.map((n) => <li key={n.agentKey}><span><strong>{n.name}</strong><small>{n.role}</small></span><AccessToggles name={n.name} access={accessOf(view, n.agentKey)} busy={busy} onChange={(next) => run((a) => a.setAgent(project.id, n.agentKey, next))}/></li>)}
+            {formerAuthors(view, agents).map((a) => <li key={a.agentKey}><span><strong>{a.name}</strong><small>Not in the team · {a.files === 1 ? '1 file' : `${a.files} files`} waiting</small></span><AccessToggles name={a.name} access={accessOf(view, a.agentKey)} busy={busy} onChange={(next) => run((x) => x.setAgent(project.id, a.agentKey, next))}/></li>)}
           </ul>
           {(view.defaultAccess || Object.values(view.agents).some((a) => a.read)) && <button type="button" className="button danger-button" disabled={busy} onClick={async () => { if (await askConfirm('Revoke computer access for every agent in this project?\n\nA check that is running stops.', { confirm: 'Revoke all', danger: true })) void run((a) => a.revokeAgents(project.id)); }}>Revoke all agents</button>}
         </section>
