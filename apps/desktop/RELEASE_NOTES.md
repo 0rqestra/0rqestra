@@ -2,8 +2,8 @@
 
 ## New
 
-- **Folders you add are open to your whole team**, which can read and change the files. Make a folder or an agent
-  read only in Computer access. Secret files such as .env are left out.
+- **Your whole team can use your folders**, also ones added before: every agent reads them and changes those that
+  allow it. Make a folder or an agent read only in Computer access. Secret files such as .env are left out.
 - **Approved team files land in your project folder by themselves**, never over a file you changed while the team
   worked. Replaced versions are kept for 30 days, and you can choose to review first.
 - **Several chats at once** in one project, in tabs.
