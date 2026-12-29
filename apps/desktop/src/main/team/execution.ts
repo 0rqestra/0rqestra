@@ -31,7 +31,7 @@ export function importSpecifiers(content: string): string[] {
 
 // A relative specifier, resolved against the project's files (lower case); null when it names nothing there. Package
 // imports ("react", "node:fs") are not the project's and are never checked.
-export function resolveImport(from: string, spec: string, files: Set<string>): string | null {
+export function resolveImport(from: string, spec: string, files: Pick<Set<string>, "has">): string | null {
   if (!spec.startsWith("./") && !spec.startsWith("../")) return null;
   const parts = norm(from).split("/").slice(0, -1);
   for (const piece of norm(spec).split("/")) {

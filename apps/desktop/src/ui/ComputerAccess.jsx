@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
+import { MissingFiles } from './MissingFiles.jsx';
 import { askConfirm } from './Confirm.jsx';
 import { FolderMenu } from './FolderMenu.jsx';
 import { GithubAutonomy } from './GithubAutonomy.jsx';
 import { SharedWorkspace, WorkspaceLocations } from './Workspace.jsx';
-import { accessLevel, agentAccessOf, teamAccessNote } from './capabilities-ui.mjs';
+import { accessLevel, agentAccessOf, formerAuthors, teamAccessNote } from './capabilities-ui.mjs';
 
 // Project → Computer access: the folders on this computer that this project's agents may use, what
 // each agent may do there, the checks they may run, and reviewing agent changes before they reach a
@@ -114,14 +115,23 @@ function ApplyChanges({ api, projectId, view, notify, onView, suggestion }) {
   const [preview, setPreview] = useState(null);
   const [chosen, setChosen] = useState(new Set());
   const [result, setResult] = useState(null);
+  const [missing, setMissing] = useState([]);
   const [busy, setBusy] = useState(false);
   const act = async (fn) => { setBusy(true); try { await fn(); } catch (e) { notify?.(errorText(e)); } finally { setBusy(false); } };
   if (!view.pending.length && !result) return <p className="agent-muted">No changes waiting.</p>;
   const show = () => act(async () => {
     const p = await api.previewApply(projectId, folderId);
     setPreview(p);
+    setMissing([]);
     setResult(null);
     setChosen(new Set(p.items.filter((i) => i.status === 'ready').map((i) => i.path)));
+  });
+  const apply = (accept = []) => act(async () => {
+    const r = await api.apply(projectId, preview.previewId, [...chosen], accept);
+    setMissing(r.result.missing || []);
+    if (r.result.missing?.length) return;
+    setResult({ ...r.result, folderId: preview.folderId || folderId }); setPreview(null); onView(r.view);
+    notify?.(r.result.applied.length ? `Applied ${r.result.applied.length} file${r.result.applied.length === 1 ? '' : 's'} to your folder.` : 'Nothing was applied.');
   });
   return (
     <div className="access-apply">
@@ -139,7 +149,7 @@ function ApplyChanges({ api, projectId, view, notify, onView, suggestion }) {
         <ul className="access-diff-list">
           {preview.items.map((i) => <li key={i.path} className={`access-diff is-${i.status}`}>
             <label>
-              <input type="checkbox" disabled={i.status !== 'ready'} checked={chosen.has(i.path)} onChange={(e) => { const next = new Set(chosen); if (e.target.checked) next.add(i.path); else next.delete(i.path); setChosen(next); }}/>
+              <input type="checkbox" disabled={i.status !== 'ready'} checked={chosen.has(i.path)} onChange={(e) => { const next = new Set(chosen); if (e.target.checked) next.add(i.path); else next.delete(i.path); setChosen(next); setMissing([]); }}/>
               <strong>{i.path}</strong> <small>{i.isNew ? 'new file' : 'changed'} · by {i.agent}</small>
             </label>
             {i.status === 'blocked' && <div className="setup-error" role="alert"><span>Blocked: {i.reason}</span></div>}
@@ -147,12 +157,9 @@ function ApplyChanges({ api, projectId, view, notify, onView, suggestion }) {
             {i.diff && <pre className="access-diff-text">{i.diff}</pre>}
           </li>)}
         </ul>
+        {missing.length > 0 && <MissingFiles missing={missing} busy={busy} onSelect={(paths) => { setChosen(new Set([...chosen, ...paths])); setMissing([]); }} onApply={apply}/>}
         <div className="setup-actions">
-          <button type="button" className="button primary-button" disabled={busy || !chosen.size} onClick={() => act(async () => {
-            const r = await api.apply(projectId, preview.previewId, [...chosen]);
-            setResult({ ...r.result, folderId: preview.folderId || folderId }); setPreview(null); onView(r.view);
-            notify?.(r.result.applied.length ? `Applied ${r.result.applied.length} file${r.result.applied.length === 1 ? '' : 's'} to your folder.` : 'Nothing was applied.');
-          })}>Apply {chosen.size} file{chosen.size === 1 ? '' : 's'}</button>
+          <button type="button" className="button primary-button" disabled={busy || !chosen.size} onClick={() => apply()}>Apply {chosen.size} file{chosen.size === 1 ? '' : 's'}</button>
           <button type="button" className="button" onClick={() => setPreview(null)}>Cancel</button>
         </div>
       </>}
@@ -348,13 +355,14 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack, backLab
           {view.defaultAccess && <p className="agent-muted">Every agent starts with these ticks. Untick “Apply reviewed changes” for an agent that should only read. An agent’s ticks apply to every folder listed here.</p>}
           <ul className="cap-list access-agents">
             {agents.map((n) => <li key={n.agentKey}><span><strong>{n.name}</strong><small>{n.role}</small></span><AccessToggles name={n.name} access={accessOf(view, n.agentKey)} busy={busy} onChange={(next) => run((a) => a.setAgent(project.id, n.agentKey, next))}/></li>)}
+            {formerAuthors(view, agents).map((a) => <li key={a.agentKey}><span><strong>{a.name}</strong><small>Not in the team · {a.files === 1 ? '1 file' : `${a.files} files`} waiting</small></span><AccessToggles name={a.name} access={accessOf(view, a.agentKey)} busy={busy} onChange={(next) => run((x) => x.setAgent(project.id, a.agentKey, next))}/></li>)}
           </ul>
           {(view.defaultAccess || Object.values(view.agents).some((a) => a.read)) && <button type="button" className="button danger-button" disabled={busy} onClick={async () => { if (await askConfirm('Revoke computer access for every agent in this project?\n\nA check that is running stops.', { confirm: 'Revoke all', danger: true })) void run((a) => a.revokeAgents(project.id)); }}>Revoke all agents</button>}
         </section>
-        {view.ownWorkspace && !view.revoked && <section className="access-section">
+        {!view.revoked && (view.ownWorkspace || view.folders.some((f) => f.write)) && <section className="access-section">
           <h3>Finished work</h3>
           <label><input type="checkbox" checked={view.reviewFirst === true} disabled={busy} onChange={(e) => { const on = e.target.checked; void run((a) => a.setReviewFirst(project.id, on)); }}/> Let me review changes before they are added to the project</label>
-          <p className="agent-muted">Off: when a run finishes, the files that passed are added to this project’s own workspace by themselves, and published from there. A file changed in the meantime is kept and waits for review.</p>
+          <p className="agent-muted">Off: when a run finishes, the files that passed are added to the project’s main folder by themselves. In your own folder that means files that passed the run’s review, never over a file you changed, and the versions they replace are saved for 30 days (the run’s Details say where). Nothing is committed or published from your own folder. What cannot be added waits for review.</p>
         </section>}
         <section className="access-section">
           <h3>Agents check their own work</h3>

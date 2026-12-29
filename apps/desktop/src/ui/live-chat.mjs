@@ -863,6 +863,34 @@ export function autoTeam(graph, statuses) {
   return { graph: { ...graph, nodes: nodes.sort((a, b) => order.get(a.id) - order.get(b.id)) }, changed: changed.sort((a, b) => order.get(a.id) - order.get(b.id)) };
 }
 
+// The app's own agents never wait on a tool that cannot work: one that is signed out, or has every model switched
+// off, is moved to a tool that can, so a run does not stop on an agent the person did not choose. Their own agents
+// and added connections are left as they are, and the run says why one cannot work. A tool that is only out of
+// usage for now is left too: the run waits or hands over by its own rules. Targets are subscription tools only.
+export function moveStranded(graph, statuses, off = {}) {
+  const list = Array.isArray(statuses) ? statuses : [];
+  const open = (s) => (s.models || []).filter((m) => m.id !== 'default' && m.id !== 'auto' && !(off[s.provider] || []).includes(m.id));
+  const allOff = (s) => (s.models || []).some((m) => m.id !== 'default' && m.id !== 'auto') && !open(s).length;
+  const usable = teamTools(list).filter((s) => !isConnectionId(s.provider) && !allOff(s));
+  const works = (id) => list.some((s) => s.provider === id && s.installed && s.subscription && !s.meteredDisabled && !allOff(s));
+  const moved = [];
+  if (!usable.length) return { graph, moved };
+  const seen = {};
+  const nodes = (graph?.nodes || []).map((n) => {
+    if (!madeByApp(n) || !isRealAgent(n) || n.role === 'Manager' || isConnectionId(n.agent.tool) || works(n.agent.tool)) return n;
+    const status = toolFor(n.role, usable, (seen[n.role] = (seen[n.role] ?? -1) + 1));
+    moved.push({ id: n.id, name: n.name, from: n.agent.tool, to: status.provider });
+    return { ...n, ...nodeFieldsFor({ provider: status.provider, model: open(status)[0]?.id ?? null, effort: null }, status) };
+  });
+  return { graph: moved.length ? { ...graph, nodes } : graph, moved };
+}
+
+// The notice when agents were moved, naming the tools as the window does.
+export function movedText(moved, statuses) {
+  const name = (id) => (statuses || []).find((s) => s.provider === id)?.name || id;
+  return moved.map((m) => `${m.name} runs on ${name(m.to)}: ${name(m.from)} can't take work right now.`).join(' ');
+}
+
 // When both tools are connected but every agent runs on the same one: move the roles that suit the other
 // tool there (Builder and Tester to Codex, Planner, Designer and reviews to Claude), so they work together.
 export function usesOneTool(graph, statuses) {
@@ -2013,6 +2041,48 @@ export function requestedAccess(text) {
   const commands=(has(['run','execute','install','push','commit','kör','installera','pusha','committa'])&&has(['command','commands','kommando','kommandon','test','tests','tester','npm','pnpm','yarn','git','build','bygge','terminal','script','scripts','main','repo']))||/\b(npm|pnpm|yarn|git)\s+(?:run|test|install|ci|push|commit|pull|build)\b/u.test(value);
   const direct=has(['repo','repository','repot','kodbasen'])||['work directly','edit directly','direct access','directly in','jobba direkt','arbeta direkt','ändra direkt','direkt i','local folder','lokal mapp','local files','lokala filer','working tree'].some(p=>value.includes(p));
   return browser||commands||direct?{browser,commands}:null;
+}
+
+// What the permission card asks for. Codex changes files through its shell, so main lets it work directly only with
+// commands allowed (directTool in main/chat-service.ts, directSpecialists in main/manager-role.ts). When only Codex can
+// do the work, the card asks for commands as well: without that, Allow led to a chat answer or a refusal. With anyone
+// else ready, only what the message asks for. Still not a grant: main checks the approval when the request arrives.
+export function accessRequestFor(text, { graph, statuses = [], provider = 'auto' } = {}) {
+  const needs = requestedAccess(text);
+  if (!needs) return null;
+  const codex = !needs.commands && !needs.browser && onlyCodexCanWork(graph, statuses, provider);
+  return { needs: codex ? { ...needs, commands: true } : needs, codex };
+}
+
+function onlyCodexCanWork(graph, statuses, provider) {
+  const ready = readyProviders(statuses);
+  const team = (graph?.nodes || []).filter((n) => n.role !== 'Manager');
+  if (team.length) {
+    // With a team an agent that does code work and may read and change files does it, never the Manager's AI.
+    const tools = team.filter((n) => {
+      const own = specialistFields(n);
+      const permissions = own.permissions || ROLE_PERMS[n.role] || WRITERS;
+      return isRealAgent(n) && [...roleCapabilities(n.role), ...(own.capabilities || [])].includes('code') &&
+        permissions.includes('read') && permissions.includes('write') && ready.some((s) => s.provider === n.agent.tool);
+    }).map((n) => n.agent.tool);
+    return tools.length > 0 && tools.every((t) => t === 'codex');
+  }
+  if (provider !== 'auto') return provider === 'codex';
+  // Auto works directly with Claude Code, Codex or Orqestra AI.
+  return ready.some((s) => s.provider === 'codex') && !ready.some((s) => s.provider === 'claude' || s.billing === 'orqestra');
+}
+
+// The card's words. A command is not held to the file rules, so the card says what it can reach.
+export function accessRequestView({ needs, codex }) {
+  const what = [needs.browser ? 'use your Chrome session' : '', needs.commands && !codex ? 'run commands' : '', "read or edit the project's working folder"].filter(Boolean).join(' and ');
+  return {
+    text: codex
+      ? "Codex will do this work in the project's working folder. Codex changes files through commands, so Allow also allows commands. It applies only to this message."
+      : `This request needs permission to ${what}. Access applies only to this message.`,
+    warning: [needs.browser ? 'Chrome may be signed in to your accounts.' : '',
+      needs.commands ? 'Commands may change files and run tests or git operations. They can also open files that hold secrets, such as .env and keys, and the AI sees what they print.' : ''].filter(Boolean).join(' '),
+    allow: codex ? 'Allow edits and commands once' : 'Allow once',
+  };
 }
 
 // What a failed reply says, in plain words. A lost connection (net::ERR_…, "could not be reached", offline) gets a calm

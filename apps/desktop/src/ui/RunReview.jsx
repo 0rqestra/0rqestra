@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { hasChangeFolder } from './calm-run.mjs';
+import { MissingFiles } from './MissingFiles.jsx';
 
 // Review changes, from a finished run's card in Manager chat: what that run changed (and only that
 // run), what was checked, and where the changes would land; then apply the files the user chooses.
@@ -60,18 +61,23 @@ function FileRow({ file, task, chosen, onToggle, outcome }) {
       {outcome?.kind === 'blocked' && <div className="setup-error" role="alert"><span>Skipped: {outcome.reason}</span></div>}
       {!outcome && file.status === 'replaced' && <div className="setup-error" role="alert"><span>Replaced: {file.reason}</span></div>}
       {!outcome && file.status === 'blocked' && <div className="setup-error" role="alert"><span>Blocked: {file.reason}</span></div>}
+      {!outcome && file.held && file.status === 'ready' && <small className="review-note">Not added by itself: {file.held}</small>}
       {file.status === 'same' && <small className="agent-muted">Already the same in the destination folder.</small>}
       {file.diff && <pre className="access-diff-text">{file.diff}</pre>}
     </li>
   );
 }
 
-export function RunReview({ projectId, runId, run, Icon, notify, onClose, onOpenAccess, localOnly = null }) {
+export function RunReview({ projectId, runId: opened, run: openedRun, Icon, notify, onClose, onOpenAccess, localOnly = null }) {
+  // The run under review: the one it was opened for, or an earlier one that holds a file this one needs.
+  const [runId, setRunId] = useState(opened);
+  const run = runId === opened ? openedRun : null;
   const [review, setReview] = useState(null);
   const [folderId, setFolderId] = useState('');
   const [chosen, setChosen] = useState(new Set());
   const [result, setResult] = useState(null);
   const [stale, setStale] = useState(null);
+  const [missing, setMissing] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const load = async (folder = folderId, keepResult = false) => {
@@ -82,6 +88,7 @@ export function RunReview({ projectId, runId, run, Icon, notify, onClose, onOpen
       setReview(r);
       setFolderId(r.destination?.id || '');
       setStale(null);
+      setMissing([]);
       if (!keepResult) setResult(null);
       // Files a reviewer approved start selected; the user opts in to files nobody reviewed.
       setChosen(new Set(r.files.filter((f) => f.status === 'ready' && f.verification.state === 'reviewed').map((f) => f.path)));
@@ -94,10 +101,13 @@ export function RunReview({ projectId, runId, run, Icon, notify, onClose, onOpen
   useEffect(() => { if (api()?.reviewRun) void load(''); }, [projectId, runId]);
   if (!api()?.reviewRun) return <div><h2 id="dialog-title">Review changes</h2></div>;
 
-  const apply = async () => {
+  // accept: files the person was told are missing, and goes on without.
+  const apply = async (accept = []) => {
     setBusy(true);
     try {
-      const r = await api().applyRun(projectId, runId, review.previewId, [...chosen]);
+      const r = await api().applyRun(projectId, runId, review.previewId, [...chosen], accept);
+      setMissing(r.missing || []);
+      if (r.missing?.length) return;
       setResult(r);
       const skipped = r.conflicts.length + r.blocked.length;
       notify?.(r.applied.length ? `Applied ${plural(r.applied.length, 'file')}${skipped ? `, skipped ${skipped}` : ''}. Commit ${r.applied.length === 1 ? 'it' : 'them'} when you are ready.` : 'Nothing was applied.');
@@ -128,7 +138,7 @@ export function RunReview({ projectId, runId, run, Icon, notify, onClose, onOpen
     <div className="access-page run-review">
       <div className="dialog-heading"><span className="dialog-icon">{Icon ? <Icon name="code" size={21}/> : null}</span><button className="icon-button" type="button" aria-label="Close review" onClick={onClose}>{Icon ? <Icon name="close"/> : '×'}</button></div>
       <h2 id="dialog-title">Review changes</h2>
-      <p className="dialog-description">{run?.goal ? <><strong>{run.goal}</strong><br/></> : null}Only this run’s changes are shown. Nothing is written until you apply, and what you apply stays in your working tree for you to commit.</p>
+      <p className="dialog-description">{runId !== opened && <button type="button" className="button" disabled={busy} onClick={() => { setReview(null); setMissing([]); setRunId(opened); }}>Back to the run you opened</button>}{run?.goal ? <><strong>{run.goal}</strong><br/></> : null}Only this run’s changes are shown. Nothing is written until you apply, and what you apply stays in your working tree for you to commit.</p>
       {error && <div className="setup-error" role="alert"><span>{error}</span></div>}
       {!review ? <p className="agent-muted">{busy ? 'Loading…' : ''}</p> : <>
         <section className="access-section review-destination">
@@ -157,7 +167,7 @@ export function RunReview({ projectId, runId, run, Icon, notify, onClose, onOpen
           <h3>{files.length ? `Files (${files.length})` : 'Files'}</h3>
           {stale && <div className="review-stale" role="alert"><span>This review is out of date. {stale}</span><button type="button" className="button" disabled={busy} onClick={() => load(folderId, true)}>Refresh review</button></div>}
           {!files.length ? <p className="agent-muted">Nothing to apply.</p> : <ul className="access-diff-list">
-            {files.map((f) => <FileRow key={f.path} file={f} task={taskOf(f.taskId)} chosen={chosen.has(f.path)} outcome={outcomeOf(f.path)} onToggle={(on) => { const next = new Set(chosen); if (on) next.add(f.path); else next.delete(f.path); setChosen(next); }}/>)}
+            {files.map((f) => <FileRow key={f.path} file={f} task={taskOf(f.taskId)} chosen={chosen.has(f.path)} outcome={outcomeOf(f.path)} onToggle={(on) => { const next = new Set(chosen); if (on) next.add(f.path); else next.delete(f.path); setChosen(next); setMissing([]); }}/>)}
           </ul>}
         </section>
         {result && <div className="access-result review-result" role="status">
@@ -166,8 +176,9 @@ export function RunReview({ projectId, runId, run, Icon, notify, onClose, onOpen
           <p className="agent-muted">{result.remaining.pending ? `${plural(result.remaining.pending, 'file')} from this run still waiting${result.remaining.current < result.remaining.pending ? ` (${result.remaining.pending - result.remaining.current} replaced by a later run)` : ''}.` : 'Nothing from this run is waiting any more.'}</p>
         </div>}
       </>}
+      {missing.length > 0 && <MissingFiles missing={missing} runId={runId} busy={busy} onSelect={(paths) => { setChosen(new Set([...chosen, ...paths])); setMissing([]); }} onRun={(id) => { setReview(null); setMissing([]); setRunId(id); }} onApply={apply}/>}
       <div className="setup-actions review-actions">
-        <button type="button" className="button primary-button" disabled={busy || !review || Boolean(stale) || review.needsAccess || ![...chosen].some((p) => eligible.some((f) => f.path === p))} onClick={apply}>Apply selected changes{chosen.size ? ` (${[...chosen].filter((p) => eligible.some((f) => f.path === p)).length})` : ''}</button>
+        <button type="button" className="button primary-button" disabled={busy || !review || Boolean(stale) || review.needsAccess || ![...chosen].some((p) => eligible.some((f) => f.path === p))} onClick={() => apply()}>Apply selected changes{chosen.size ? ` (${[...chosen].filter((p) => eligible.some((f) => f.path === p)).length})` : ''}</button>
         <button type="button" className="button" disabled={busy} onClick={() => load(folderId, Boolean(result))}>Refresh</button>
         <button type="button" className="button" onClick={onClose}>Close</button>
       </div>

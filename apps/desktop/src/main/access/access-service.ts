@@ -8,6 +8,10 @@ import { unifiedDiff } from "../team/diff";
 import { fileVersion, inside, readFiles } from "../team/workspace";
 import { AccessStore, NO_ACCESS, type AgentAccess, type FolderGrant } from "./access-store";
 import { AccessDenied, liveRoot, relativeParts, resolveForRead, writeInside } from "./paths";
+import { NO_REVIEW_NEEDED } from "../team/review";
+import { refusedPath, secretsInContent } from "../github/broker";
+import { RunBackups, type UndoneFiles } from "./run-backups";
+import { deliverable, missingFiles, namesIn, notAccepted, type MissingFile, type Origin } from "./completeness";
 import { ChangeLedger, type ChangeEntry, type TaskOutcome } from "./change-ledger";
 import { gitRunner } from "../teams/git-checkout";
 import { isBinary, libraryHas, libraryHidden, listLibrary, pictureAttachment, pictureNote, readLibraryFile } from "../workspace/library-files";
@@ -22,7 +26,8 @@ import { sandboxedRunner } from "../tool-engine/permissions";
 // (a need in their answer), and this service checks the agent's permission in the project and the
 // real path on disk at that moment, then reads, lists or runs an approved command. Files an agent
 // delivers land in the app's project workspace as before; they reach a granted folder only through
-// apply, after the user saw the diff, with the author's write permission checked again then.
+// apply, with the author's write permission checked again then: after the user saw the diff, or, in the
+// project's main folder, by itself when a finished run's files passed every check in deliverToFolder.
 
 // A refused request. person: only the person can change it (the agent may not read a folder they granted to the project),
 // so asking again or planning again cannot help. Never set for a wrong path or a secret file.
@@ -69,6 +74,8 @@ export interface AccessOptions {
   checkoutFor?: (projectId: string) => string | null;
   // The project's primary folder (workspace/resolver.ts), when it is one on this computer: where changes land first.
   primaryFor?: (projectId: string) => string | null;
+  // Where files the app replaces are kept (run-backups.ts). Without it nothing is added to the person's own folder unasked.
+  backupDir?: string;
   // The current Git branch of a folder (null when it is not a checkout or HEAD is detached).
   branchOf?: (folder: string) => Promise<string | null>;
   // A run's waiting changes changed (delivered, applied, undone), so the window can refresh.
@@ -128,6 +135,7 @@ export class AccessService {
   private readonly log = new Map<string, AccessEvent[]>();
   private readonly ledger: ChangeLedger;
   private readonly git: GitRunner | null;
+  private readonly backups: RunBackups | null;
 
   constructor(
     readonly store: AccessStore,
@@ -138,6 +146,7 @@ export class AccessService {
     private readonly options: AccessOptions = {},
   ) {
     this.ledger = new ChangeLedger(options.ledgerDir ?? null);
+    this.backups = options.backupDir ? new RunBackups(options.backupDir) : null;
     this.git = options.git ?? null;
   }
 
@@ -629,6 +638,11 @@ export class AccessService {
     this.onChanges(projectId);
   }
 
+  // Before a run's agents read anything: what they start from (run-backups.ts), so work of the person is never overwritten.
+  runStarting(projectId: string, runId: string): void {
+    this.backups?.start(projectId, runId, this.workspaceFor(projectId));
+  }
+
   // What the window learns from a run as it goes: each task's outcome and the end of the run.
   runEvent(projectId: string, runId: string, event: { type: string; [key: string]: unknown }): void {
     if (!runId) return;
@@ -653,11 +667,93 @@ export class AccessService {
       this.onChanges(projectId);
       // What the team built is what gets published: in 0rqestra's own copy nobody has to press Apply. After Stop, nothing moves.
       if (event.status === "done" || event.status === "failed") {
-        this.delivering = this.delivering.then(() => this.deliverRun(projectId, runId)).catch((error: unknown) => {
+        this.delivering = this.delivering.then(() => (this.store.ownFolderFor(projectId) ? this.deliverRun(projectId, runId) : event.status === "done" ? this.deliverToFolder(projectId, runId) : undefined)).catch((error: unknown) => {
           this.record({ projectId, agent: "0rqestra", action: "apply", target: runId, allowed: false, detail: `The files could not be added: ${error instanceof Error ? error.message : String(error)}` });
         });
       }
     }
+  }
+
+  // A finished run's approved files into the person's own project folder, without asking. Stricter than Apply: only a run
+  // that is done, only files that passed its review (a reviewer approved them, or the app judged that they need none), only over a file that is what the run started from, nothing that holds
+  // a secret, and never half of a set. What is held back waits in Review changes with the reason. Nothing is committed.
+  private async deliverToFolder(projectId: string, runId: string): Promise<void> {
+    const { folder } = this.destination(projectId, undefined);
+    const primary = this.options.primaryFor?.(projectId)?.toLowerCase();
+    if (!this.backups || !folder?.write || folder.path.toLowerCase() !== primary || this.store.project(projectId).reviewFirst) return;
+    const review = await this.reviewRun(projectId, runId, folder.id);
+    const preview = this.previews.get(review.previewId);
+    if (!preview || review.destination?.id !== folder.id) return;
+    const tasks = this.ledger.runRecord(projectId, runId).tasks;
+    const needsNone = (id: string) => { const t = tasks[id]; return t?.status === "done" && t.approved === undefined && Boolean(t.note?.startsWith(NO_REVIEW_NEEDED)); };
+    const held: Record<string, string> = {};
+    const ready: string[] = [];
+    for (const file of review.files) {
+      if (file.status === "same") { this.ledger.settle(projectId, runId, file.path, "applied", folder.path); continue; }
+      const item = preview.items.get(file.path.toLowerCase());
+      const why = file.status !== "ready" || !item ? file.reason ?? "It cannot be applied."
+        : file.verification.state !== "reviewed" && !needsNone(file.taskId) ? "No reviewer approved it."
+        : refusedPath(file.path) ?? this.secretIn(file.path, item.content) ?? this.changedByPerson(projectId, runId, folder.path, file.path, item.hash);
+      if (why) held[file.path.toLowerCase()] = why;
+      else ready.push(file.path);
+    }
+    const whole = deliverable(ready, (paths) => this.missingFor(projectId, preview, folder.path, paths), true);
+    for (const [file, needs] of whole.held) held[file.toLowerCase()] = `It needs ${needs}, which is not in your folder.`;
+    this.ledger.held(projectId, runId, held);
+    if (!whole.ready.length) return this.onChanges(projectId);
+    const result = await this.applyRun(projectId, runId, review.previewId, whole.ready, [], true);
+    for (const b of [...result.blocked, ...result.conflicts]) held[b.path.toLowerCase()] = b.reason;
+    this.ledger.held(projectId, runId, held);
+    this.onChanges(projectId);
+  }
+
+  private secretIn(rel: string, content: string): string | null {
+    const [hit] = secretsInContent(rel, Buffer.from(content, "utf8"));
+    return hit ? `It holds what looks like ${hit.kind}.` : null;
+  }
+
+  // Why a file of the folder may be the person's own work since the run started, or null when it is what the team started
+  // from. current: the folder's file now (null: none).
+  private changedByPerson(projectId: string, runId: string, folder: string, rel: string, current: string | null): string | null {
+    const key = rel.toLowerCase();
+    const wrote = this.backups!.wrote(projectId, runId, folder, rel);
+    const others = this.ledger.entries(projectId).filter((e) => e.runId !== runId && e.path.toLowerCase() === key);
+    const start = this.backups!.startOf(projectId, runId);
+    if (!start) return "What the run started from is not known.";
+    if (current === null) {
+      const added = wrote !== null || others.some((e) => e.state === "applied" && e.appliedTo && path.resolve(e.appliedTo) === path.resolve(folder));
+      const waited = others.some((e) => e.state === "pending" && e.hash === start.files[key]);
+      return added || (start.files[key] && !waited) ? "The team had it, but it is not in your folder: you may have removed it." : null;
+    }
+    if (current === wrote) return null;
+    // An earlier run may have worked on it without its version reaching the folder: then that run's start counts.
+    const from = (id: string, seen: Set<string>): boolean => {
+      const s = this.backups!.startOf(projectId, id);
+      if (!s || seen.has(id)) return false;
+      seen.add(id);
+      const had = s.files[key];
+      if (had === current) return true;
+      if (had) return others.some((e) => e.state === "pending" && e.hash === had && e.runId !== id && from(e.runId, seen));
+      // The agents read it in the folder itself: it may not have changed since the start.
+      if (!s.complete || rel.split("/").some((part) => SKIP.has(part))) return false;
+      try { return fs.statSync(resolveForRead(folder, rel)).ctimeMs < s.at; } catch { return false; }
+    };
+    return from(runId, new Set()) ? null : "It changed in your folder after the team started from it. Your version was kept.";
+  }
+
+  // Undo of a run: takes what was added without asking out of the folder again. What the person changed since stays.
+  undoDelivered(projectId: string, runId: string): UndoneFiles {
+    const none = { restored: [], removed: [], kept: [] };
+    if (!this.backups) return none;
+    const folders = this.store.project(projectId).folders;
+    const undone = this.backups.undo(projectId, runId, (p) => folders.some((f) => f.path === p && f.write));
+    const back = [...undone.restored, ...undone.removed];
+    if (back.length) {
+      this.ledger.takenBack(projectId, runId, back);
+      this.record({ projectId, agent: "0rqestra", action: "apply", target: runId, allowed: true, detail: `undone: ${back.length} file${back.length === 1 ? "" : "s"}` });
+      this.onChanges(projectId);
+    }
+    return undone;
   }
 
   // Resolves when every finished run seen so far has been delivered.
@@ -680,8 +776,39 @@ export class AccessService {
       if (file.status === "same") this.ledger.settle(projectId, runId, file.path, "applied", folder.path);
       else if (file.status === "ready" && entry.base !== undefined && fileHash(folder.path, file.path) === entry.base) ready.push(file.path);
     }
-    if (ready.length) await this.applyRun(projectId, runId, review.previewId, ready);
+    // A file that needs one still waiting stays in the review with it: half of a change is never published by itself.
+    const preview = this.previews.get(review.previewId);
+    const missing = (paths: string[]) => (preview ? this.missingFor(projectId, preview, folder.path, paths) : []);
+    const whole = deliverable(ready, missing);
+    for (const [file, needs] of whole.held) this.record({ projectId, agent: "0rqestra", action: "apply", target: path.join(folder.path, ...file.split("/")), allowed: false, detail: `Held back: it needs ${needs}, which has not been applied.` });
+    if (whole.ready.length) await this.applyRun(projectId, runId, review.previewId, whole.ready, missing(whole.ready).map((m) => m.path));
     else this.onChanges(projectId);
+  }
+
+  // What the chosen files of a preview need that the folder would still lack (completeness.ts).
+  private missingFor(projectId: string, preview: Preview, folder: string, chosen: string[]): MissingFile[] {
+    const workspace = this.workspaceFor(projectId);
+    const latest = new Map<string, ChangeEntry>();
+    for (const e of this.ledger.entries(projectId)) {
+      const key = e.path.toLowerCase();
+      if (e.state !== "dismissed" && e.seq > (latest.get(key)?.seq ?? -1)) latest.set(key, e);
+    }
+    const inFolder = (rel: string): string | null => {
+      try { return fs.readFileSync(resolveForRead(folder, rel), "utf8"); } catch { return null; }
+    };
+    const origin = (key: string): Origin | null => {
+      const e = latest.get(key);
+      if (e?.state !== "pending") return null;
+      const here = preview.items.has(key);
+      const verification = verificationOf(this.ledger.runRecord(projectId, e.runId).tasks[e.taskId]);
+      const reason = here ? null : verification.state === "blocked" ? `Its task did not pass: ${verification.note}` : this.replacedBy(projectId, workspace, e);
+      return { path: e.path, state: reason ? "blocked" : "waiting", here, runId: e.runId, agent: e.agentName, reason };
+    };
+    return missingFiles({
+      selected: chosen.flatMap((p) => { const item = preview.items.get(p.toLowerCase()); return item ? [{ path: item.pending.path, content: item.content }] : []; }),
+      folder: namesIn(folder), team: namesIn(workspace), before: inFolder, origin,
+      differs: (key) => { const e = latest.get(key)!; const now = inFolder(e.path); return now !== null && sha(now) !== e.hash; },
+    });
   }
 
   // Phase 6: a run's detailed log and compact results, for the person following up a result (this project's window
@@ -734,13 +861,19 @@ export class AccessService {
   }
 
   // Per run: files still waiting, and how many of them this run's review could still apply (the
-  // others were changed again by a later run or in the workspace).
-  pendingByRun(projectId: string): Record<string, { pending: number; current: number }> {
+  // others were changed again by a later run or in the workspace). applied: files that are in the folder.
+  // saved: where the versions they replaced are kept.
+  pendingByRun(projectId: string): Record<string, { pending: number; current: number; applied?: number; saved?: string }> {
     const workspace = this.workspaceFor(projectId);
-    const out: Record<string, { pending: number; current: number }> = {};
+    const out: Record<string, { pending: number; current: number; applied?: number; saved?: string }> = {};
     for (const e of this.ledger.entries(projectId)) {
-      if (e.state !== "pending") continue;
+      if (e.state === "dismissed") continue;
       const row = out[e.runId] ?? { pending: 0, current: 0 };
+      if (e.state === "applied") {
+        const saved = row.applied ? row.saved : this.backups?.savedIn(projectId, e.runId);
+        out[e.runId] = { ...row, applied: (row.applied ?? 0) + 1, ...(saved ? { saved } : {}) };
+        continue;
+      }
       row.pending += 1;
       if (!this.replacedBy(projectId, workspace, e)) row.current += 1;
       out[e.runId] = row;
@@ -885,7 +1018,7 @@ export class AccessService {
       }
       return {
         path: entry.path, agent: entry.agentName, taskId: entry.taskId, target,
-        status, reason: problem, verification,
+        status, reason: problem, verification, held: record.held?.[entry.path.toLowerCase()] ?? null,
         isNew: current === null,
         // A replaced file shows no diff: the workspace holds another run's version, never this one's.
         diff: delivered && status !== "replaced" && !same ? unifiedDiff(entry.path, current ?? "", delivered.content) ?? "(too long to compare here)" : "",
@@ -908,8 +1041,9 @@ export class AccessService {
   // is this run's, the folder and its permission, the Git branch (switched since? then nothing is
   // written and the review is stale), each author's permission, teammates' reservations, that the
   // workspace still holds this run's version and no later run changed the file, and the file on
-  // disk (a local edit since the diff is kept and reported as a conflict).
-  async applyRun(projectId: string, runId: unknown, previewId: unknown, chosen: unknown) {
+  // disk (a local edit since the diff is kept and reported as a conflict). When the chosen files need others the folder
+  // would still lack, nothing is written and `missing` names them, until the person accepts exactly those (accept).
+  async applyRun(projectId: string, runId: unknown, previewId: unknown, chosen: unknown, accept?: unknown, auto = false) {
     const preview = typeof previewId === "string" ? this.previews.get(previewId) : undefined;
     if (!preview || preview.projectId !== projectId || !preview.runId || preview.runId !== runId) throw new Error("Open this run's review again before applying its changes.");
     const wanted = [...new Set(Array.isArray(chosen) ? chosen.filter((p): p is string => typeof p === "string").map((p) => p.toLowerCase()) : [])];
@@ -920,7 +1054,7 @@ export class AccessService {
       this.previews.delete(preview.id);
       this.onChanges(projectId);
       const left = this.pendingByRun(projectId)[preview.runId!] ?? { pending: 0, current: 0 };
-      return { applied, conflicts, blocked, stale, remaining: left };
+      return { applied, conflicts, blocked, stale, remaining: left, missing: [] as MissingFile[] };
     };
     const folder = this.store.project(projectId).folders.find((f) => f.id === preview.folderId);
     const refuseAll = (reason: string) => { for (const key of wanted) blocked.push({ path: preview.items.get(key)?.pending.path ?? key, reason }); };
@@ -933,6 +1067,8 @@ export class AccessService {
       refuseAll(reason);
       return done(reason);
     }
+    const missing = notAccepted(this.missingFor(projectId, preview, folder.path, wanted), accept);
+    if (missing.length) return { applied, conflicts, blocked, stale: null, remaining: this.pendingByRun(projectId)[preview.runId] ?? { pending: 0, current: 0 }, missing };
     const workspace = this.workspaceFor(projectId);
     const record = this.ledger.runRecord(projectId, preview.runId);
     const entries = this.ledger.entries(projectId).filter((e) => e.runId === preview.runId && e.state === "pending");
@@ -966,6 +1102,7 @@ export class AccessService {
           stale = stale ?? "A file changed on this computer after the diff was shown. Refresh the review.";
           continue;
         }
+        this.backups?.before(projectId, entry.runId, folder.path, rel, item.content, auto);
         writeInside(folder.path, rel, item.content);
         applied.push(rel);
         this.ledger.settle(projectId, entry.runId, rel, "applied", folder.path);
@@ -980,7 +1117,7 @@ export class AccessService {
   // Applies the chosen files of a preview. Everything is checked again: the author's permission and
   // the folder's (revoked since?), the real path, teammates' reservations, and the file on disk (if
   // it changed since the diff was shown, it is a conflict with a local edit and is not overwritten).
-  apply(projectId: string, previewId: unknown, chosen: unknown) {
+  apply(projectId: string, previewId: unknown, chosen: unknown, accept?: unknown) {
     const preview = typeof previewId === "string" ? this.previews.get(previewId) : undefined;
     if (!preview || preview.projectId !== projectId || preview.runId) throw new Error("Show the changes again before applying them.");
     const wanted = Array.isArray(chosen) ? chosen.filter((p): p is string => typeof p === "string").map((p) => p.toLowerCase()) : [];
@@ -988,6 +1125,8 @@ export class AccessService {
     const conflicts: { path: string; reason: string }[] = [];
     const blocked: { path: string; reason: string }[] = [];
     const folder = this.store.project(projectId).folders.find((f) => f.id === preview.folderId);
+    const missing = folder?.write ? notAccepted(this.missingFor(projectId, preview, folder.path, wanted), accept) : [];
+    if (missing.length) return { applied, conflicts, blocked, missing };
     const reserved = folder ? this.reservedByOthers(projectId, wanted.map((w) => preview.items.get(w)?.pending.path ?? w)) : null;
     for (const key of wanted) {
       const item = preview.items.get(key);
@@ -1010,6 +1149,7 @@ export class AccessService {
           this.record({ projectId, agent: item.pending.agentName, action: "apply", target, allowed: false, detail: "conflict with a local edit" });
           continue;
         }
+        this.backups?.before(projectId, item.pending.runId, folder.path, rel, item.content, false);
         writeInside(folder.path, rel, item.content);
         applied.push(rel);
         this.ledger.settle(projectId, item.pending.runId, rel, "applied", folder.path);
@@ -1020,7 +1160,7 @@ export class AccessService {
     }
     this.previews.delete(preview.id);
     if (applied.length) this.onChanges(projectId);
-    return { applied, conflicts, blocked };
+    return { applied, conflicts, blocked, missing };
   }
 
   // ---- Commit and push what was applied (the user's buttons, never an agent) --------------------
