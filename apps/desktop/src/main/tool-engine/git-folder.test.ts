@@ -199,6 +199,8 @@ describe.skipIf(!hasGit)("the project's .git around a command", () => {
     expect(git(lib, "status", "--porcelain")).toBe("");
     const pointer = fs.readFileSync(path.join(lib, ".git"), "utf8");
     const absorbed = gitSnapshot(repo);
+    // Removed first: Git for Windows hides this file, and a hidden file cannot be written over there.
+    fs.rmSync(path.join(lib, ".git"));
     fs.writeFileSync(path.join(lib, ".git"), "gitdir: ../elsewhere\n");
     expect(restoreGit(repo, absorbed)).toEqual(["lib/.git"]);
     expect(fs.readFileSync(path.join(lib, ".git"), "utf8")).toBe(pointer);
