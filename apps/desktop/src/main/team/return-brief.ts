@@ -208,5 +208,6 @@ export function answerFormat(dependents: { id: string; title: string }[]): strin
     `End with a brief (leave out empty lists): ${brief}`,
     ...(dependents.length ? [`Tasks that use your result: ${dependents.map((d) => `${d.id} (${d.title})`).join(", ")}. Tag each finding with the ids it matters for, or "all".`] : []),
     'Missing something this task needs? Instead of files, answer only: <orqestra-need>[{"kind": "file|finding|decision|question", "ref": "...", "task": "t1 (for a question)", "why": "..."}]</orqestra-need> (if folders on this computer are granted to you, also kind "computer" for "<folder id>/path" and "check").',
+    'Never ask the person for passwords, keys, tokens or what is in a .env or key file, or for access to your working folder: do the work without it and list what is missing under "unresolved".',
   ].join("\n");
 }

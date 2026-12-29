@@ -355,6 +355,8 @@ export class ChatService {
   // The folder a project's chat may read the Workspace Library from (workspace/manager-library.ts), with a saved
   // agent's key when one answers; null: nothing. Set in main.ts once access is wired.
   libraryFor: (projectId: string, agentKey?: string) => string | null = () => null;
+  // Why Work directly cannot change the folder the person chose (workspace/resolver.ts blocked), or null.
+  workFolderProblem: (projectId: string) => string | null = () => null;
   // Told what a reply read from it, for the access log.
   libraryRead: (projectId: string, agentName: string, dir: string, paths: string[]) => void = () => {};
 
@@ -935,16 +937,25 @@ export class ChatService {
     return payload.requestId;
   }
 
-  // Work directly with the Tool Engine (tool-engine/): an API model, with Orqestra's own tools, in the project's folder.
-  // Commands run only with Run commands on; installing, pushing and the network are asked one at a time.
-  private startEngine(payload: SendPayload, attachments: Attachment[], tool: ToolId, emit: Emit): string {
+  // The folder Work directly changes. Refused before anything runs when there is none, or when the one the person
+  // chose cannot take changes now.
+  private directFolder(projectId: string): string {
+    const problem = this.workFolderProblem(projectId);
+    if (problem) throw new Error(problem);
     let folder: string | null;
     try {
-      folder = this.workFolderFor(payload.projectId);
+      folder = this.workFolderFor(projectId);
     } catch {
       folder = null;
     }
     if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Computer access and allow changes for the project's folder.");
+    return folder;
+  }
+
+  // Work directly with the Tool Engine (tool-engine/): an API model, with Orqestra's own tools, in the project's folder.
+  // Commands run only with Run commands on; installing, pushing and the network are asked one at a time.
+  private startEngine(payload: SendPayload, attachments: Attachment[], tool: ToolId, emit: Emit): string {
+    const folder = this.directFolder(payload.projectId);
     // What this reply changes, compared with how the folder is now (work-changes.ts).
     const before = snapshotFolder(folder);
     const model = payload.provider === tool && payload.model !== AUTO ? payload.model : null;
@@ -981,13 +992,7 @@ export class ChatService {
   // Work directly: Claude Code reads and edits the project's own folder, like a developer in a terminal,
   // and the reply ends with the files that changed. No plan, no team, nothing to apply afterwards.
   private startDirect(payload: SendPayload, attachments: Attachment[], ready: ProviderId[], emit: Emit): string {
-    let folder: string | null;
-    try {
-      folder = this.workFolderFor(payload.projectId);
-    } catch {
-      folder = null;
-    }
-    if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Computer access and allow changes for the project's folder.");
+    const folder = this.directFolder(payload.projectId);
     // What this reply changes, compared with how the folder is now (work-changes.ts).
     const before = snapshotFolder(folder);
     // Chrome goes through Claude Code's extension, so with it on, Claude does the work.
@@ -1057,13 +1062,7 @@ export class ChatService {
   // (manager-role.ts directSpecialists). After a usage limit the next such Builder continues; when none can, the
   // reason is shown. The Manager's own tool and model never do the work.
   private startDelegatedDirect(payload: SendPayload, attachments: Attachment[], emit: Emit): string {
-    let folder: string | null;
-    try {
-      folder = this.workFolderFor(payload.projectId);
-    } catch {
-      folder = null;
-    }
-    if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Computer access and allow changes for the project's folder.");
+    const folder = this.directFolder(payload.projectId);
     // What this reply changes, compared with how the folder is now (work-changes.ts).
     const before = snapshotFolder(folder);
     const statuses = this.statusCache?.value ?? [];

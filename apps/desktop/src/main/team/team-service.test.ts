@@ -196,7 +196,7 @@ describe("a Workspace Library on this computer, shared with every agent", () => 
       };
       const service = new TeamService({ codex: new Hanging(), claude: planner }, () => run, () => dir);
       const referring = { goal: "g", tasks: [{ ...plan.tasks[0], handoff: { references: [{ file: "docs/api.md", why: "the API" }], acceptance: ["ok"] } }] };
-      expect(() => service.prepare({ runId: "run-1", projectId: "p1", agents: [agent], plan: referring })).toThrow(/not in the project folder/);
+      expect(() => service.prepare({ runId: "run-1", projectId: "p1", agents: [agent], plan: referring })).toThrow(/not every agent may read that folder/);
       store.setFolderShared("p1", folder.id, true);
       expect(service.prepare({ runId: "run-1", projectId: "p1", agents: [agent], plan: referring }).plan.tasks[0]!.handoff!.references[0]).toMatchObject({ file: "docs/api.md" });
       const lead = { ...agent, id: "p1", name: "The architect", role: "Planner", tool: "claude", model: "opus", effort: null };

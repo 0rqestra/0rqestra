@@ -43,6 +43,13 @@ export function hasChangeFolder(view) {
   return Boolean(view && ((Array.isArray(view.folders) && view.folders.length > 0) || view.checkout));
 }
 
+// A run's files that wait for review: the team wrote them in the app's folder, so the person's own folder is unchanged.
+export function waitingFiles(changes) {
+  const n = changes?.pending || 0;
+  if (!n) return null;
+  return n === 1 ? '1 file is waiting for your review and is not in your folder yet.' : `${n} files are waiting for your review and are not in your folder yet.`;
+}
+
 // An instruction the app sent to the Manager by itself (automatic recovery: another round, or a decision the team
 // needs). The person did not write it, so the chat shows one quiet line for it instead of their own bubble, with the
 // full text behind it. The run card above already names what is left, so the line stays short.
@@ -194,6 +201,7 @@ export function runEndMessage(run, { rest = null, published = false } = {}) {
   const failure = open.map(orqestraFailure).find(Boolean);
   if (stopped === 'replans') lines.push('I planned two more rounds without finishing it, so I stopped here. Tell me what to change, or ask me to try again.');
   else if (stopped === 'budget') lines.push(REASON_HELP.limit);
+  else if (run.needsPerson && run.summary) lines.push(run.summary);
   else if (refusal) lines.push(`${/[.!?]$/.test(refusal) ? refusal : `${refusal}.`} Then ask me to continue; what is finished stays in the project.`);
   else if (failure) lines.push(`${/[.!?]$/.test(failure) ? failure : `${failure}.`} Ask me to continue in a moment; what is finished stays in the project.`);
   else if (kind) lines.push(REASON_HELP[kind]);

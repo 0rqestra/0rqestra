@@ -336,6 +336,11 @@ describe("Auto picks the tool", () => {
     // No folder that allows changes: refused before anything runs.
     const none = new ChatService({ claude, codex: claude } as never, () => "/tmp", Date.now, () => null, () => null, () => null);
     expect(() => none.start({ ...valid, requestId: "r-none-1", text: "x", direct: true }, () => {})).toThrow(/allows changes/);
+    // The chosen folder cannot take changes: the reason is said and no other folder is used.
+    seen.length = 0;
+    service.workFolderProblem = () => "MyApp can only be read.";
+    expect(() => service.start({ ...valid, requestId: "r-stop-1", text: "x", direct: true }, () => {})).toThrow("MyApp can only be read.");
+    expect(seen).toEqual([]);
     fs.rmSync(repo, { recursive: true, force: true });
   });
 

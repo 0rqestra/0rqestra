@@ -330,6 +330,8 @@ setSeedFolder((id) => workspaces.resolver.resolve(id, "direct").dir);
 // allows changes, else the project's own folder in the app (the team's workspace), so a project without a
 // folder on this computer (a school report) can still use it (workspace/resolver.ts).
 setWorkFolder((id) => ensureDir(workspaces.dir(id, "direct")));
+// The folder the person chose is only read, or not there: Work directly says so instead of writing somewhere else.
+chatService.workFolderProblem = (id) => workspaces.resolver.resolve(id, "direct").blocked;
 // The Workspace Library for a project's chat: the same folder, when the chat may read it (Computer access).
 chatService.libraryFor = (id, agentKey) => managerLibrary(access, id, workspaces.dir(id, "direct"), agentKey);
 chatService.libraryRead = (id, agent, dir, paths) => access.libraryRead(id, agent, dir, paths);
