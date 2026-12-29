@@ -779,7 +779,7 @@ function applyTeamEventCore(run, event) {
     case 'github': return githubOf(event) ? { ...run, github: githubOf(event) } : run;
     // The project's own tests, run by the app in a locked container (main/team/test-check.ts).
     case 'tests': return event.running ? { ...run, tests: { ...(run.tests || {}), running: true } } : event.result ? { ...run, tests: testsOf(event.result) } : run;
-    case 'run-finished': return { ...run, paused: false, status: event.status, summary: event.summary, files: event.files, calls: event.calls, usage: event.usage, totals: event.totals || null, ...(Array.isArray(event.decisions) ? { decisions: event.decisions } : event.status === 'stopped' ? { decisions: [] } : {}), ...(event.starts ? { starts: event.starts } : {}), ...(event.integration ? { integration: integrationOf(event.integration) } : {}), ...(event.connection ? { connection: connectionOf(event.connection) } : {}), ...(event.parallel ? { parallel: event.parallel } : {}), ...(Array.isArray(event.capacity) ? { capacity: event.capacity.slice(0, 4).map((c) => ({ kind: String(c?.kind || ''), message: String(c?.message || '').slice(0, 400) })) } : {}), ...(event.reviews ? { reviews: event.reviews } : {}), ...(typeof event.slowCalls === 'number' ? { slowCalls: event.slowCalls } : {}) };
+    case 'run-finished': return { ...run, paused: false, ...(event.needsPerson ? { needsPerson: true } : {}), status: event.status, summary: event.summary, files: event.files, calls: event.calls, usage: event.usage, totals: event.totals || null, ...(Array.isArray(event.decisions) ? { decisions: event.decisions } : event.status === 'stopped' ? { decisions: [] } : {}), ...(event.starts ? { starts: event.starts } : {}), ...(event.integration ? { integration: integrationOf(event.integration) } : {}), ...(event.connection ? { connection: connectionOf(event.connection) } : {}), ...(event.parallel ? { parallel: event.parallel } : {}), ...(Array.isArray(event.capacity) ? { capacity: event.capacity.slice(0, 4).map((c) => ({ kind: String(c?.kind || ''), message: String(c?.message || '').slice(0, 400) })) } : {}), ...(event.reviews ? { reviews: event.reviews } : {}), ...(typeof event.slowCalls === 'number' ? { slowCalls: event.slowCalls } : {}) };
     // Phase 7: the run's changes checked together (main/team/execution.ts), shown on the run card.
     case 'integration': return event.result ? { ...run, integration: integrationOf(event.result) } : run;
     // Phase 7.1: a provider request with no output yet (still working when it started); the latest per task and kind.
@@ -1032,16 +1032,26 @@ export function startChain(chain, runId, planMessage) {
   const plan = micros(planningUsage(planMessage)?.usage?.chargedMicros);
   return { id: typeof chain?.id === 'string' && chain.id ? chain.id : String(runId), replans: chain?.replans | 0, spentCalls: chain?.spentCalls | 0, spentMicros: micros(chain?.spentMicros) + plan };
 }
-const PERSON_KINDS = new Set(['signed_out', 'usage_limit', 'limit', 'model_unavailable', 'unknown', 'user_input']);
+const PERSON_KINDS = new Set(['signed_out', 'usage_limit', 'limit', 'model_unavailable', 'unknown', 'user_input', 'access']);
 export function chainOf(run) {
   const c = run?.chain;
   return { id: typeof c?.id === 'string' && c.id ? c.id : run?.id || null, replans: Number.isInteger(c?.replans) && c.replans > 0 ? c.replans : 0, spentCalls: Number.isInteger(c?.spentCalls) && c.spentCalls > 0 ? c.spentCalls : 0, spentMicros: micros(c?.spentMicros) };
+}
+// A start main refused (team:start in main/team/team-ipc.ts), or null when it was not. needsPerson: only the person can
+// fix it, so autoRecovery asks for no new plan.
+export function startRefusal(result) {
+  if (!result || result.ok !== false) return null;
+  return result.needsPerson
+    ? { summary: `${result.message} (Nothing was started.)`, needsPerson: true }
+    : { summary: `${result.message} (Nothing was started; press Start on the plan to try again.)`, needsPerson: false };
 }
 export function autoRecovery(run) {
   if (!run || run.status === 'running') return { replan: false, why: 'running' };
   if (run.status === 'stopped') return { replan: false, why: 'stopped' };
   const requirements = outstandingRequirements(run);
   if (!requirements.length) return { replan: false, why: run.status === 'done' ? 'done' : 'nothing' };
+  // A refused start that only the person can unblock (a folder to share): a new plan would be refused again.
+  if (run.needsPerson) return { replan: false, why: 'person', task: requirements[0].title, kind: 'access' };
   const person = (run.tasks || []).find((t) => t.status !== 'done' && t.status !== 'unverified' && t.reason && PERSON_KINDS.has(t.reason.kind));
   if (person) return { replan: false, why: 'person', task: person.title, kind: person.reason.kind };
   const chain = chainOf(run);

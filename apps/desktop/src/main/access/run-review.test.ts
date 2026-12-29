@@ -193,6 +193,24 @@ describe("reviewing one run's changes", () => {
     expect(restarted.pendingByRun("p1")).toEqual({ r1: { pending: 1, current: 1 } });
   });
 
+  it("lands in the project's primary folder when it accepts changes, whatever was granted first", async () => {
+    const { store } = setup();
+    const second = path.join(dir, "second");
+    fs.mkdirSync(second);
+    let primary: string | null = second;
+    const service = new AccessService(store, () => workspace, () => {}, () => null, { checkoutFor: () => checkout, branchOf: async () => null, primaryFor: () => primary });
+    const added = store.addFolder("p1", second).folders.find((f) => f.path === second)!;
+    // The primary folder is only read: the folder that accepts changes, as before.
+    expect((await service.reviewRun("p1", "r1")).destination!.path).toBe(checkout);
+    store.setFolderWrite("p1", added.id, true);
+    expect((await service.reviewRun("p1", "r1")).destination!.path).toBe(second);
+    // Another folder chosen in the review wins.
+    const first = store.project("p1").folders[0]!.id;
+    expect((await service.reviewRun("p1", "r1", first)).destination!.path).toBe(checkout);
+    primary = null;
+    expect((await service.reviewRun("p1", "r1")).destination!.path).toBe(checkout);
+  });
+
   it("forgets a run's waiting changes after Undo", async () => {
     const { service } = setup();
     deliver(service, "r1", "t1", { "app.ts": "export const app = 2;\n" });

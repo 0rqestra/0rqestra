@@ -10,6 +10,7 @@ import { EmptyTeams } from './EmptyTeams.jsx';
 import { isTeamLimit } from './teams-ui.mjs';
 import { filterRepos } from './github-repos.mjs';
 import { NEW_STATE, PLATFORMS, PROJECT_TYPES, REPO_ONLY_STEPS, STEPS, canGoNext, createPlan, drive, moveChoice, quickChoices, quickProblem, quickState, repoChoices, repoNameFrom, repoNameProblem, retryFailed, runOutcome, skipFailed, startRun, stepProblem, storageChoices, summary, syncNote, togglePlatform, projectConfig, infrastructureSummary } from './new-project.mjs';
+import { TEAM_ACCESS_NOTE } from './capabilities-ui.mjs';
 
 const errorText = (e) => String(e?.message || e || 'That did not work.').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -191,6 +192,7 @@ export function NewProjectWizard({ mode = 'new', project = null, web = false, co
         <FolderMenu className="button" menuLabel="Choose the project's folder" onPick={(choice) => set({ folder: choice, ...(s.repo === 'new-github' && choice.repo ? { repo: null } : {}), existing: null })}>Change folder…</FolderMenu>
         {s.folder && <button type="button" className="provider-text-link" onClick={() => set({ folder: null, existing: null })}>Use the default</button>}
       </div>}
+      {s.storage === 'local' && !web && <p className="agent-muted">{TEAM_ACCESS_NOTE}</p>}
       {s.storage === 'server' && <label>Workspace server<input value={s.endpoint} onChange={(e) => set({ endpoint: e.target.value })} placeholder="https://workspace.example.com" maxLength={200}/></label>}
       {(s.storage === 'cloud' || s.storage === 'server') && <p className="agent-muted">You become the project's owner. Only you, and admins you authorize, can change where its files live. Teammates you add join it automatically.</p>}
     </div>}

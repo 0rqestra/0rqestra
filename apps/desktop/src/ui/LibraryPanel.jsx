@@ -92,7 +92,7 @@ export function LibraryPanel({ project, Icon, onChanged, onClose }) {
           </div>
           {sharing && <div className="library-share">
             <label><input type="checkbox" checked={sharing.shared} disabled={busy} onChange={(e) => void share(e.target.checked)}/> Every agent may read these files</label>
-            <p className="team-muted">{sharing.shared ? 'Agents in this project can read them without changing them. Secrets, git data and dependencies are left out.' : 'This is a folder on your computer. Only agents you allow in Computer access can read it.'}</p>
+            <p className="team-muted">{sharing.shared ? 'Every agent in this project can read these files, and change them unless you made the folder or the agent read only in Computer access. Secrets, git data and dependencies are left out.' : 'This is a folder on your computer. Only agents you allow in Computer access can read it.'}</p>
           </div>}
           {naming && <form className="library-name" onSubmit={submitName}>
             <input autoFocus value={name} maxLength={200} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setNaming(null); }} placeholder={naming.kind === 'folder' ? 'Folder name' : naming.entry.name} aria-label={naming.kind === 'folder' ? 'New folder name' : `New name for ${naming.entry.name}`}/>

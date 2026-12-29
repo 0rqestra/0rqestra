@@ -39,6 +39,10 @@ export function registerAccessIpc(
   const service = new AccessService(new AccessStore(base(), (projectId) => teams.ownFolder(projectId)), (projectId) => workspaceDir(base(), projectId, "team-run"), (event) => send("access:event", event), (projectId, paths) => teams.reservedByOthers(projectId, paths), {
     ledgerDir: path.join(base(), "access", "changes"),
     checkoutFor: (projectId) => teams.linkFor(projectId)?.path ?? null,
+    primaryFor: (projectId) => {
+      const r = workspaces()?.resolver.resolve(projectId, "direct");
+      return r?.source === "primary" ? r.dir : null;
+    },
     onChanges: (projectId) => send("access:event", { projectId, kind: "changes" }),
     git: gitRunner(path.join(base(), "git-no-hooks")),
     sandbox: commandSandbox,
@@ -61,17 +65,17 @@ export function registerAccessIpc(
     recent: service.recent(projectId).slice(0, 30),
   });
 
-  // A folder the user chose (or just cloned): granted with changes allowed (each one is still reviewed before it is
-  // applied), with the checks its own setup offers and its git state.
-  const setupAt = async (id: string, chosen: string) => {
-    const view = service.store.addFolder(id, chosen);
+  // Every folder the person adds: the whole team may read and change it until the person says otherwise (access-store.ts).
+  const grant = (id: string, chosen: string) => {
+    const folder = service.grantFolder(id, chosen);
+    workspaces()?.recordFolder(id, folder.path, folder.write, repoOf);
     // Everything that shows this project's folders (the Environment row) reads them again.
     send("access:event", { projectId: id, kind: "folders" });
-    const real = fs.realpathSync.native(chosen);
-    const folder = view.folders.find((f) => f.path.toLowerCase() === real.toLowerCase());
-    if (!folder) throw new Error("The folder could not be added.");
-    service.store.setFolderWrite(id, folder.id, true);
-    workspaces()?.recordFolder(id, folder.path, true, repoOf);
+    return folder;
+  };
+  // A folder the user chose (or just cloned), with the checks its own setup offers and its git state.
+  const setupAt = async (id: string, chosen: string) => {
+    const folder = grant(id, chosen);
     return { folderId: folder.id, folder: folder.path, checks: suggestedChecks(folder.path), git: await service.gitState(id, folder.id), view: state(id) };
   };
 
@@ -79,22 +83,11 @@ export function registerAccessIpc(
     guard(event);
     return state(project(projectId));
   });
-  // "Add folder": the system's folder picker. Granted read-only.
-  ipcMain.handle("access:add-folder", async (event, projectId: unknown, choiceId: unknown, write: unknown) => {
+  // "Add folder" and "Add repository": the folder chosen in the app's own folder menu (by id; the window never sends a path).
+  ipcMain.handle("access:add-folder", async (event, projectId: unknown, choiceId: unknown) => {
     guard(event);
     const id = project(projectId);
-    // The folder chosen in the app's own folder menu (by id; the window never sends a path).
-    const chosen = folderChoices.resolve(choiceId);
-    const view = service.store.addFolder(id, chosen);
-    // "Add repository": the project's working folder, so changes are allowed (each is still reviewed
-    // before it is applied) and the Manager and Work directly work in it.
-    if (write === true) {
-      const real = fs.realpathSync.native(chosen);
-      const folder = view.folders.find((f) => f.path.toLowerCase() === real.toLowerCase() || f.path.toLowerCase() === chosen.toLowerCase());
-      if (folder) service.store.setFolderWrite(id, folder.id, true);
-    }
-    workspaces()?.recordFolder(id, chosen, write === true, repoOf);
-    send("access:event", { projectId: id, kind: "folders" });
+    grant(id, folderChoices.resolve(choiceId));
     return state(id);
   });
   // "Work in a folder": the folder picker, then the folder is granted with changes allowed (each change is
@@ -251,8 +244,7 @@ export function registerAccessIpc(
     const id = project(projectId);
     const link = teams.linkFor(id);
     if (!link) throw new Error("This project has no linked checkout on this computer.");
-    service.store.addFolder(id, link.path);
-    workspaces()?.recordFolder(id, link.path, false, repoOf);
+    grant(id, link.path);
     return state(id);
   });
   ipcMain.handle("access:open-project-folder", async (event, projectId: unknown) => {

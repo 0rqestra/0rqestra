@@ -50,7 +50,7 @@ describe('after a change in Files', () => {
 
 describe('sharing the Library folder with every agent', () => {
   const view = (dir) => ({ direct: { dir } });
-  const access = { folders: [{ id: 'f1', path: '/home/x/Project', readAll: true }, { id: 'f2', path: '/home/x/Other' }] };
+  const access = { folders: [{ id: 'f1', path: '/home/x/Project', everyoneReads: true }, { id: 'f2', path: '/home/x/Other', everyoneReads: false }] };
   it('offers the switch for the folder the Library is in, when it is one the person granted', () => {
     expect(librarySharing(view('/home/x/Project'), access)).toEqual({ folderId: 'f1', shared: true });
     expect(librarySharing(view('/home/x/other'), access)).toEqual({ folderId: 'f2', shared: false });

@@ -23,7 +23,7 @@ export function sizeText(n) {
 export function librarySharing(workspaceView, accessView) {
   const dir = String(workspaceView?.direct?.dir || '').toLowerCase();
   const folder = dir && accessView?.folders?.find((f) => String(f.path).toLowerCase() === dir);
-  return folder ? { folderId: folder.id, shared: folder.readAll === true } : null;
+  return folder ? { folderId: folder.id, shared: folder.everyoneReads === true } : null;
 }
 
 // Says exactly what happened, with the names, so nobody has to guess what was done.

@@ -2,8 +2,8 @@
 
 ## New
 
-- **Share a library folder.** Tick "Every agent may read these files" in Files, and the Manager and your agents use
-  a folder on your computer without you attaching files again.
+- **Folders you add are open to your whole team.** The Manager and every agent, also those you add later, can read and
+  change the files. Make a folder or an agent read only in Computer access. Secret files such as .env are left out.
 - **Several chats at once** in one project, in tabs, with a list of what each chat is doing.
 - **Read aloud** under a reply reads it with a voice on your computer, and **Remembered** opens what was saved.
 - **A published app is checked before it counts as ready.** Orqestra opens it and, where the app has a check file,

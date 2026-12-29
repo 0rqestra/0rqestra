@@ -3,7 +3,7 @@ import { askConfirm } from './Confirm.jsx';
 import { FolderMenu } from './FolderMenu.jsx';
 import { GithubAutonomy } from './GithubAutonomy.jsx';
 import { SharedWorkspace, WorkspaceLocations } from './Workspace.jsx';
-import { accessLevel, agentAccessOf } from './capabilities-ui.mjs';
+import { accessLevel, agentAccessOf, teamAccessNote } from './capabilities-ui.mjs';
 
 // Project → Computer access: the folders on this computer that this project's agents may use, what
 // each agent may do there, the checks they may run, and reviewing agent changes before they reach a
@@ -314,10 +314,11 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack, backLab
       
       {onBack && <div className="review-access">{backLabel==='Review changes'&&<span>When agents may change the folder the run’s files should land in, go back to the run’s changes.</span>}<button type="button" className="button" onClick={onBack}>Back to {backLabel}</button></div>}
       <div className="setup-actions">
-        <FolderMenu className="button primary-button" disabled={busy} menuLabel="Add a folder agents may read" onPick={(choice) => run((a) => a.addFolder(project.id, choice.id))}><Icon name="plus" size={14}/> Add folder</FolderMenu>
+        <FolderMenu className="button primary-button" disabled={busy} menuLabel="Add a folder for the team" onPick={(choice) => run((a) => a.addFolder(project.id, choice.id))}><Icon name="plus" size={14}/> Add folder</FolderMenu>
         <button type="button" className="button" disabled={busy} onClick={() => run(async (a) => { await a.openProjectFolder(project.id); return null; })}><Icon name="folder" size={14}/> Open project folder</button>
         {view?.checkout && !checkoutGranted && <button type="button" className="button" disabled={busy} onClick={() => run((a) => a.addCheckout(project.id))}>Add this computer’s checkout</button>}
       </div>
+      <p className="agent-muted">{teamAccessNote(view)}</p>
       {!view ? <p className="agent-muted">Loading…</p> : <>
         <section className="access-section">
           <h3>Workspace</h3>
@@ -334,7 +335,7 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack, backLab
               <span><strong className="setup-path" title={f.path}>{f.path}</strong><small>{f.available ? (f.write ? 'Agents with permission may read, and apply changes you reviewed' : 'Read only') : f.problem}</small></span>
               <span className="access-folder-actions">
                 <label><input type="checkbox" checked={f.write} disabled={busy} onChange={(e) => run((a) => a.setFolderWrite(project.id, f.id, e.target.checked))}/> Allow changes</label>
-                <label title="The Workspace Library: documents, designs and other files every agent of the project may read"><input type="checkbox" checked={f.readAll === true} disabled={busy} onChange={(e) => run((a) => a.setFolderShared(project.id, f.id, e.target.checked))}/> Every agent may read</label>
+                <label title="The Workspace Library: documents, designs and other files every agent of the project may read"><input type="checkbox" checked={f.everyoneReads === true} disabled={busy} onChange={(e) => run((a) => a.setFolderShared(project.id, f.id, e.target.checked))}/> Every agent may read</label>
                 <button type="button" className="provider-text-link" disabled={busy} onClick={async () => { if (await askConfirm(`Revoke access to ${f.path}?\n\nAgents can no longer read it, checks in it are removed, and a check running there stops.`, { confirm: 'Revoke', danger: true })) void run((a) => a.revokeFolder(project.id, f.id)); }}>Revoke</button>
               </span>
             </li>)}
@@ -344,13 +345,13 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack, backLab
           <h3>Agents</h3>
           
           {!agents.length && <p className="agent-muted">No agents yet.</p>}
-          {view.defaultAccess && <p className="agent-muted">Every agent starts with access to this project’s own workspace only. Once you change an agent’s ticks, they apply to every folder listed here.</p>}
+          {view.defaultAccess && <p className="agent-muted">Every agent starts with these ticks. Untick “Apply reviewed changes” for an agent that should only read. An agent’s ticks apply to every folder listed here.</p>}
           <ul className="cap-list access-agents">
             {agents.map((n) => <li key={n.agentKey}><span><strong>{n.name}</strong><small>{n.role}</small></span><AccessToggles name={n.name} access={accessOf(view, n.agentKey)} busy={busy} onChange={(next) => run((a) => a.setAgent(project.id, n.agentKey, next))}/></li>)}
           </ul>
           {(view.defaultAccess || Object.values(view.agents).some((a) => a.read)) && <button type="button" className="button danger-button" disabled={busy} onClick={async () => { if (await askConfirm('Revoke computer access for every agent in this project?\n\nA check that is running stops.', { confirm: 'Revoke all', danger: true })) void run((a) => a.revokeAgents(project.id)); }}>Revoke all agents</button>}
         </section>
-        {view.defaultAccess && <section className="access-section">
+        {view.ownWorkspace && !view.revoked && <section className="access-section">
           <h3>Finished work</h3>
           <label><input type="checkbox" checked={view.reviewFirst === true} disabled={busy} onChange={(e) => { const on = e.target.checked; void run((a) => a.setReviewFirst(project.id, on)); }}/> Let me review changes before they are added to the project</label>
           <p className="agent-muted">Off: when a run finishes, the files that passed are added to this project’s own workspace by themselves, and published from there. A file changed in the meantime is kept and waits for review.</p>
@@ -454,6 +455,7 @@ export function ProjectEnvironment({ project, Icon, onOpen, onShare, onClose, on
             {onNetwork && <button type="button" className="button" onClick={onNetwork}>Network storage</button>}
           </>}
         </div>
+        {localAvailable && <p className="agent-muted">{teamAccessNote(view)}</p>}
         {localAvailable && <p className="agent-muted">{folders.length?level+'. ':''}Direct work, commands and Chrome access are requested for individual messages rather than enabled for the whole project.</p>}
       </section>
       {folders.length > 0 && <section className="access-section"><h3>Repository</h3><div className="setup-actions">

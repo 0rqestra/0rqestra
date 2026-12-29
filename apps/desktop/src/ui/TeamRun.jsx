@@ -4,7 +4,7 @@ import { ActivityLog, Working } from './Activity.jsx';
 import { runFacts } from './reply-facts.mjs';
 import { ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 // The notice under a run that did not fully finish: what is done, unverified or open, written by code (never the model's claim).
-import { autoStep, creditsStopped, fixedAfterReview, githubLine, runEndMessage, undoneText } from './calm-run.mjs';
+import { autoStep, creditsStopped, fixedAfterReview, githubLine, runEndMessage, undoneText, waitingFiles } from './calm-run.mjs';
 import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention, holderName } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
 import { errorText } from './teams-ui.mjs';
@@ -290,6 +290,7 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
         {suggestions?.length ? <><strong>Switch agent</strong>{suggestions.map(s => <div key={s.id}><button className="shell-button" disabled={!canRetry} onClick={() => retry({switchTo:s.id})}>{s.label}</button></div>)}</> :
           <p>No eligible replacement. Connect an agent with the required permissions and available usage under this run’s provider settings.</p>}
       </div>}
+      {kind === 'access' && shown.needs?.length > 0 && <p className="recovery-line">{shown.needs[0]}</p>}
       {kind === 'needs_context' && shown.needs?.length > 0 && <div className="recovery-needs"><span>What is needed from you or the Manager:</span><ul>{shown.needs.map((n) => <li key={n}>{n}</li>)}</ul></div>}
       {kind === 'dependency' && <p className="recovery-line">Nothing to do here: it runs once {shown.after?.length ? shown.after.map((id) => `“${run.tasks.find((x) => x.id === id)?.title || id}”`).join(', ') : 'the tasks before it'} pass{shown.after?.length === 1 ? 'es' : ''}.</p>}
       {open === 'conflict' && kind === 'reservation' && <div className="recovery-panel">
@@ -311,7 +312,7 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
         {kind === 'reservation' && button(open === 'conflict' ? 'Hide conflict' : 'View conflict', () => setOpen(open === 'conflict' ? null : 'conflict'), true)}
         {kind === 'review_rejected' && button(open === 'findings' ? 'Hide findings' : 'See findings', () => setOpen(open === 'findings' ? null : 'findings'), true)}
         {kind === 'needs_context' && recovery?.onTellManager && button('Answer the Manager', () => recovery.onTellManager(`For the task “${task.title}”: ${(shown.needs || []).join(' ')}\n\nHere is what you need: `), true)}
-        {kind === 'needs_context' && computerNeed && recovery?.onAccess && button('Open Computer access', () => recovery.onAccess())}
+        {(kind === 'access' || (kind === 'needs_context' && computerNeed)) && recovery?.onAccess && button('Open Computer access', () => recovery.onAccess(), kind === 'access')}
         {kind !== 'dependency' && recovery?.onRetry && button(kind === "usage_limit" ? "Retry after reset" : retryLabel, retry, false, !canRetry)}
         {['unknown', 'reservation', 'needs_context', 'limit'].includes(kind) && onReplan && button(kind === 'unknown' ? 'Ask the Manager to fix it' : 'Ask the Manager to change the plan', onReplan)}
       </div>
@@ -359,6 +360,7 @@ export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink,
   // Automatic recovery already sent what is left to the Manager (the end message says another round is planned),
   // so the card offers no second way to ask for the same thing.
   const handled = run.autoReplan === 'sent' || run.autoReplan === 'decision';
+  const waiting = running || run.undone || !onReview ? null : waitingFiles(changes);
   const wroteFiles = changes?.pending > 0 || run.files.length > 0 || run.tasks.some((t) => t.files.length > 0);
   return (
     <div className={`team-card team-${run.status} chat-work-inline`} role="group" aria-label="Team work">
@@ -370,6 +372,7 @@ export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink,
       {!running && !attention && !run.direct && !run.undone && run.status === 'done' && <RunDone run={run} rest={rest} published={published} />}
       {!running && run.undone && <p className="chat-work-notice run-done run-undone" role="status"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3.5 3 6.5l3 3M3.5 6.5H10a3 3 0 0 1 0 6H8.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>{undoneText(run.undone)}</p>}
       {!running && localOnly && wroteFiles && <p className="team-integration check-blocked" role="status">{localOnly}</p>}
+      {waiting && <p className="team-integration check-blocked" role="status">{waiting}</p>}
       <div className="chat-work-toolbar">
       {running && <Working label={run.paused ? 'Paused' : 'Working'} since={run.startedAt} className="team-working" />}
       <div className="team-foot">
@@ -421,8 +424,6 @@ export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink,
       {!running && run.slowCalls > 0 && <p className="team-integration" role="status">{run.slowCalls} request{run.slowCalls === 1 ? ' was' : 's were'} slow to answer (no output for over a minute). See the detailed log for the times.</p>}
       <RunWho run={run} />
       <div className="run-more"><More label="Activity"><ActivityLog run={run} nameOf={nameOf} /><UsageDetails run={run}/></More>{onDetails && !run.direct && <RunDetails load={onDetails} nameOf={nameOf} />}</div>
-
-      {!running && changes?.current > 0 && <p className="team-pending">Changes are ready to apply to your folder.</p>}
         </div>
       </details>
       </div>
