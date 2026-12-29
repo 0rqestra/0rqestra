@@ -15,8 +15,10 @@ export function runLocally(input: BrowserInput): Promise<BrowserResult | null> {
   return new Promise((resolve, reject) => {
     execFile(process.execPath, [path.join(dir, "runner.js"), path.join(dir, "input.json")], { env: { ...process.env, CHROME: CHROME! }, timeout: 120_000 }, (error, stdout, stderr) => {
       fs.rmSync(dir, { recursive: true, force: true });
-      if (error && !stdout.includes("ORQ_BROWSER")) reject(new Error(`${error.message}\n${stderr}`));
-      else resolve(parseBrowserOutput(stdout));
+      const found = parseBrowserOutput(stdout);
+      // Say why, as the worker does (browser-box.ts): a run that failed must not read as "there is no browser".
+      if (found) resolve(found);
+      else reject(new Error(/ORQ_BROWSER \{"fatal":"([^"]*)"/.exec(stdout)?.[1] ?? (stderr.trim().split("\n").pop()?.slice(-200) || error?.message || "the browser runner gave no answer")));
     });
   });
 }
