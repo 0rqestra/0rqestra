@@ -1,7 +1,7 @@
 {
   "mission": "Split the night branch into draft pull requests, verify, then fix remaining Cloud-compatible issues",
-  "status": "RUNNING",
-  "updated_at": "2026-12-29T09:40Z",
+  "status": "COMPLETED",
+  "updated_at": "2026-12-29T11:12Z",
   "backup_branch": "claude/gifted-cerf-yhbmf5 (code head d57fd01; only documents are added after it)",
   "pull_requests_open": {
     "live-server": 655,
@@ -21,27 +21,28 @@
     "teams-ateranslutning": 669,
     "moln-radering": 670,
     "moln": 671,
-    "moln-skrivskydd": 672
+    "moln-skrivskydd": 672,
+    "synk-gitnamn": 673,
+    "synk-verktygsval": 674,
+    "auto-aterupptagning": 675,
+    "lagring-rest": 676,
+    "beroenden": 677,
+    "sakerhet-filverktyg": 678,
+    "git-anrop": 679,
+    "sandlada-git": 680,
+    "hemligheter": 681,
+    "godkannande": 682,
+    "synk-massradering": 683,
+    "filnamn": 684,
+    "prestanda-sok": 685,
+    "slutkontroll-hela-projektet": 686
   },
-  "pull_requests_to_open_after_checks": [
-    "synk-gitnamn (base live-vy, new migration, not applied)",
-    "synk-verktygsval",
-    "synk-massradering",
-    "auto-aterupptagning (base slutkontroll)",
-    "lagring-rest (helper base claude/dela-bas-lagring)",
-    "security follow-ups (6 commits on claude/sakerhet-hardning, dependency bump on main)",
-    "performance: resource index and rename detection",
-    "performance: final checks read the whole project",
-    "filenames in publishing"
-  ],
-  "in_progress": [
-    "independent review of the security follow-ups, cloud fixes, review fixes and performance commits"
-  ],
+  "pull_requests_to_open_after_checks": [],
+  "in_progress": [],
   "remaining": [
-    "act on the review",
-    "verification on the integrated code: check, web build, smoke, failure smoke, benchmarks",
-    "read macOS/Windows CI on every pull request",
-    "final report"
+    "macOS CI jobs still queued on some pull requests",
+    "human review and merge in the order in NIGHT_REPORT.md",
+    "local and live follow-ups in NIGHT_LOCAL_FOLLOWUP.md"
   ],
   "rules": [
     "never merge, release or deploy",
@@ -50,5 +51,11 @@
     "unfixed security details stay out of the repository"
   ],
   "usage_reset_time": "a 5-hour limit was hit about 07:45-08:20 UTC on 2026-12-29 and work resumed at 09:21 UTC",
-  "completed_cycles": 2
+  "completed_cycles": 2,
+  "phase": "split into pull requests finished",
+  "known_blockers": [
+    "needs a Mac, another computer or live infrastructure: see NIGHT_LOCAL_FOLLOWUP.md",
+    "two migrations and the Live server deploy wait for approval"
+  ],
+  "next_action": "none: the mission is complete"
 }
