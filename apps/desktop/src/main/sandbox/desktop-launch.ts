@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { ChildProcess } from "node:child_process";
@@ -8,7 +9,7 @@ import type { AppStatus } from "./sandbox";
 // than the preview, so:
 //  - before the first launch of each project's app, the user confirms the exact command;
 //  - only the project's own start script (npm run <script>) or its built executable can run, nothing else,
-//    and a changed command needs a new confirmation, also when the script in package.json says something else;
+//    and a changed command needs a new confirmation, also when any script in package.json says something else;
 //  - Stop ends the whole process tree.
 
 export interface DesktopPlan {
@@ -22,15 +23,35 @@ export interface DesktopPlan {
 const SCRIPT = /^[A-Za-z0-9:_.-]{1,60}$/;
 const PREFERRED = ["start", "dev", "electron:dev", "electron:start", "tauri:dev", "tauri", "desktop"];
 
-// What npm runs for these steps, as package.json has it now: the script itself, what npm runs before and after it, and
-// for an install the project's own install scripts. A script with line breaks is shown as one quoted line.
+// What npm runs for these steps, as package.json has it now: the script itself, what npm runs before and after it, the
+// project's scripts that these name (a word of the command that is another script's name, or a pattern such as dev:*),
+// and for an install the project's own install scripts. A script with line breaks is shown as one quoted line.
+// The last line stands for every script in package.json: a script can start another in ways that are not seen here, so
+// the approval holds only while none of them changes.
 const INSTALL_SCRIPTS = ["preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare"];
+const MAX_SHOWN = 20;
 function scriptLines(pkg: unknown, script: string, install: boolean): string[] {
-  const scripts = (pkg as { scripts: Record<string, unknown> }).scripts;
+  const all = new Map(Object.entries((pkg as { scripts: Record<string, unknown> }).scripts).filter((e): e is [string, string] => typeof e[1] === "string" && e[1] !== ""));
   // eslint-disable-next-line no-control-regex
   const shown = (text: string) => (/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/.test(text) ? JSON.stringify(text).replace(/[\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`) : text);
-  return [...(install ? INSTALL_SCRIPTS : []), `pre${script}`, script, `post${script}`]
-    .flatMap((name) => (typeof scripts[name] === "string" && scripts[name] ? [`${name}: ${shown(scripts[name] as string)}`] : []));
+  const around = (name: string) => [`pre${name}`, name, `post${name}`];
+  const run = new Set([...(install ? INSTALL_SCRIPTS : []), ...around(script)].filter((n) => all.has(n)));
+  // A set grows while it is walked, so what the called scripts call is found too.
+  for (const name of run) for (const called of namedIn(all.get(name)!, [...all.keys()])) for (const n of around(called)) if (all.has(n)) run.add(n);
+  const names = [...run];
+  const sum = createHash("sha256").update(JSON.stringify([...all].sort((a, b) => (a[0] < b[0] ? -1 : 1)))).digest("hex").slice(0, 16);
+  return [
+    ...names.slice(0, MAX_SHOWN).map((n) => `${shown(n)}: ${shown(all.get(n)!)}`),
+    ...(names.length > MAX_SHOWN ? [`and ${names.length - MAX_SHOWN} more scripts that these call`] : []),
+    `${all.size} ${all.size === 1 ? "script" : "scripts"} in package.json (${sum})`,
+  ];
+}
+
+function namedIn(command: string, names: string[]): string[] {
+  const words = new Set(command.split(/[\s"'`;&|()<>=,\\]+/).filter(Boolean));
+  if (words.has("t") || words.has("tst")) words.add("test");
+  const patterns = [...words].filter((w) => /^[^*]*(\*+[^*]*){1,3}$/.test(w) && /[^*]/.test(w)).map((w) => new RegExp(`^${w.split(/\*+/).map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`));
+  return names.filter((n) => words.has(n) || patterns.some((p) => p.test(n)));
 }
 
 // Which script starts the desktop app: the first of the usual names whose command names Electron or Tauri;
