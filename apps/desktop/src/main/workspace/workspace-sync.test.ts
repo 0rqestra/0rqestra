@@ -289,6 +289,31 @@ describe("many deletions at once wait for a person's confirmation", () => {
     expect(ws.files.size).toBe(26);
   });
 
+  it("putting them back does not make this person's own unsent changes a conflict, or a teammate's tool settings", async () => {
+    const old = names(25);
+    const { ws, ann, bob } = await pair([...old, "app.js", ".vscode/settings.json"]);
+    fs.rmSync(path.join(ann.sync.filesDir, "old"), { recursive: true });
+    await ann.sync.sync();
+    ann.write("app.js", "not sent yet");
+    ann.write(".vscode/settings.json", "mine");
+    await ann.sync.decideDeletions(ann.sync.current().deletions.outgoing!.id, "keep");
+    const r = await ann.sync.sync();
+    expect([r.resynced, r.downloaded.length, r.conflicts, r.held ?? []]).toEqual([true, 25, [], []]);
+    expect([...r.uploaded].sort()).toEqual([".vscode/settings.json", "app.js"]);
+    expect(ann.read("app.js")).toBe("not sent yet");
+    expect(ws.files.get("app.js")!.data.toString()).toBe("not sent yet");
+    // A teammate's change of the same file in the meantime is still a conflict.
+    await bob.sync.sync();
+    fs.rmSync(path.join(ann.sync.filesDir, "old"), { recursive: true });
+    await ann.sync.sync();
+    ann.write("app.js", "ann's");
+    bob.write("app.js", "bob's");
+    await bob.sync.sync();
+    await ann.sync.decideDeletions(ann.sync.current().deletions.outgoing!.id, "keep");
+    await ann.sync.sync();
+    expect(ann.sync.current().conflicts.map((c) => [c.path, c.kind])).toEqual([["app.js", "both_changed"]]);
+  });
+
   it("a confirmation is for the list that was shown", async () => {
     const old = names(30);
     const { ws, ann } = await pair([...old, "app.js"]);

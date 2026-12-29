@@ -688,6 +688,12 @@ export class WorkspaceSync {
       await this.conflict(s, rel, local === null ? "deleted_here" : "both_changed", local, e.sha256, e.actor, e.size, report);
       return;
     }
+    // The workspace still has the version this copy started from: only this person has changed it (a full compare lists
+    // every file). Theirs to send, and nothing of a teammate's to decide about.
+    if (local !== null && s.base[rel] === e.sha256) {
+      this.unhold(s, rel);
+      return;
+    }
     if (needsApproval(rel) && !(local === null && s.putBack[rel] === e.sha256)) return this.hold(s, { path: rel, kind: "put", sha256: e.sha256, size: e.size, by: e.actor }, report);
     const known = s.base[rel] ?? null;
     if (local === known) {
