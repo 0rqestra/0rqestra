@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { askConfirm } from './Confirm.jsx';
 import { FolderMenu } from './FolderMenu.jsx';
-import { conflictText, directSummary, findSharedProject, kindLabel, locationDetail, networkFormProblem, networkProtocol, remoteFormProblem, RETENTION_CHOICES, safeLocationsView, safeSharedWorkspace, splitAddress, syncLine, syncReportSummary, usageLine, usageWarning, workLine } from './workspace-ui.mjs';
+import { conflictText, directSummary, findSharedProject, heldText, kindLabel, locationDetail, networkFormProblem, networkProtocol, remoteFormProblem, RETENTION_CHOICES, safeLocationsView, safeSharedWorkspace, splitAddress, syncLine, syncReportSummary, usageLine, usageWarning, workLine } from './workspace-ui.mjs';
 
 // Project → Computer access → Workspace: the places this project's files can be (its folder in
 // 0rqestra, folders on this computer, GitHub checkouts, a server or a network share) and which one is
@@ -194,6 +194,26 @@ function WorkspaceHistory({ api, sp, nameOf, readOnly, busy, run, notify }) {
   );
 }
 
+// A teammate's tool settings (.claude, .vscode, .mcp.json and the like), one by one: read it, then use it or keep what is here.
+function HeldSettings({ api, sp, held, nameOf, busy, run, notify }) {
+  const [shown, setShown] = useState(null);
+  const show = async (h) => {
+    if (shown?.id === h.id) { setShown(null); return; }
+    try { setShown({ id: h.id, ...(await api.heldWorkspaceText(sp.id, h.id)) }); } catch (e) { notify?.(errorText(e)); }
+  };
+  return (
+    <ul className="cap-list workspace-conflicts" aria-label="Tool settings from teammates">
+      {held.map((h) => <li key={h.id} className={h.declined ? 'is-off' : ''}><span><strong className="setup-path">{h.path}</strong><small>{heldText(h, nameOf)}</small>
+        {shown?.id === h.id && <pre className="apply-diff" aria-label={`Contents of ${h.path}`}>{shown.text === null ? 'Not a text file.' : shown.text}{shown.cut ? '\n… more not shown' : ''}</pre>}</span>
+        <span className="access-folder-actions">
+          {h.kind === 'put' && <button type="button" className="provider-text-link" aria-expanded={shown?.id === h.id} onClick={() => void show(h)}>{shown?.id === h.id ? 'Hide' : 'Show'}</button>}
+          <button type="button" className="provider-text-link" disabled={busy} onClick={() => run(() => api.decideHeldWorkspaceChange(sp.id, h.id, 'use'))}>{h.kind === 'delete' ? 'Remove it here too' : 'Approve and use'}</button>
+          {!h.declined && <button type="button" className="provider-text-link" disabled={busy} onClick={() => run(() => api.decideHeldWorkspaceChange(sp.id, h.id, 'keep'))}>{h.kind === 'delete' ? 'Keep it' : 'Do not use'}</button>}
+        </span></li>)}
+    </ul>
+  );
+}
+
 export function SharedWorkspace({ project, notify }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.teams : null;
   const [view, setView] = useState(null);
@@ -259,6 +279,7 @@ export function SharedWorkspace({ project, notify }) {
             <button type="button" className="provider-text-link" disabled={busy} onClick={() => run(() => api.resolveWorkspaceConflict(sp.id, c.id, 'theirs'))}>{c.remoteSha ? 'Use theirs' : 'Remove it'}</button>
           </span></li>)}
       </ul>}
+      {status?.held?.length > 0 && <HeldSettings api={api} sp={sp} held={status.held} nameOf={nameOf} busy={busy} run={run} notify={notify}/>}
       <div className="workspace-mount">
         <button type="button" className="button" disabled={busy || ws.status !== 'ready'} onClick={() => run(() => (api.syncWorkspace || api.pushWorkspace)(sp.id))}>Sync now</button>
         {configures && ws.status !== 'ready' && <button type="button" className="button" disabled={busy} onClick={() => run(() => api.setupWorkspace({ sharedProjectId: sp.id, kind: ws.kind, endpoint: ws.endpoint, localProjectId: project.id }))}>Set up again</button>}

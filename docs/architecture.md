@@ -518,6 +518,12 @@ workspace server, so the same inputs always give the same result.
   deleted on the other, nothing is overwritten. The local version stays in place and the teammate's is
   kept under `conflicts/`. The workspace panel lists it with **Keep mine**, **Use theirs** or **Keep both**
   (the teammate's version as "<name> (teammate's copy).<ext>").
+- **Tool settings need approval.** `.claude`, `.codex`, `.vscode`, `.mcp.json`, `.envrc` and the other names in
+  `TOOL_CONFIG` (`tool-engine/guard.ts`), at any depth, can make a tool start programs. A teammate's version, or their
+  removal of one, is only noted (`held` in `state.json`) and listed in the workspace panel: **Show**, **Approve and use**
+  or **Do not use**. An approval is for that exact version. While one waits or was declined, this computer's own version
+  is not sent either. "Bring into my folder" marks such files and never picks them, and a proposed edit of one in the
+  live view is not applied. Files that were already here stay.
 - **What never syncs.** `.env` files (except `.env.example` and similar), private keys and certificates,
   credential files (`.npmrc`, `.netrc`, `credentials.json`, …), `.ssh`/`.aws`/`.gnupg`, dependencies
   (`node_modules`, virtual environments), caches and build caches, git's own data (`.git` as a folder or a file, in any spelling) and app folders, and paths in

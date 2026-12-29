@@ -13,7 +13,7 @@ import path from "node:path";
 import { resolveForWrite, writeInside } from "../access/paths";
 import { diffLines, type DiffLine } from "../live/live-diff";
 import { liveWithheld, WITHHELD_TEXT } from "../live/live-filter";
-import { syncablePath } from "../workspace/sync-policy";
+import { needsApproval, SETTINGS_WARNING, syncablePath } from "../workspace/sync-policy";
 import type { IncomingSet } from "./transport";
 
 const MAX_FILE = 25 * 1024 * 1024;
@@ -29,8 +29,10 @@ export type Choice = "theirs" | "mine" | "both";
 export interface PreviewFile {
   path: string;
   state: FileState;
-  // Why a file is refused, in words.
+  // Why a file is refused, or what to look out for, in words.
   why?: string;
+  // Settings of the person's own tools: never picked for them, only by them.
+  settings?: true;
   size: number;
   diff?: { lines: DiffLine[]; added: number; removed: number; binary: boolean; cut: boolean };
   theirsHash?: string;
@@ -109,6 +111,7 @@ export async function previewIncoming(rawFolder: string, set: IncomingSet, appli
     const state: FileState = localHash === theirsHash ? "same" : localHash === null ? "new" : base !== null && localHash === base ? "changed" : "conflict";
     const d = state === "same" ? null : diffLines(local, theirs);
     out.push({ path: rel, state, size: theirs.length, theirsHash, localHash,
+      ...(state !== "same" && needsApproval(rel) ? { settings: true as const, why: SETTINGS_WARNING } : {}),
       ...(d ? { diff: { lines: d.lines.slice(0, MAX_DIFF_LINES), added: d.added, removed: d.removed, binary: d.binary, cut: d.lines.length > MAX_DIFF_LINES } } : {}) });
   }
   // Nothing is dropped silently: files the source did not list, or this step does not list, are counted in one line the window shows.

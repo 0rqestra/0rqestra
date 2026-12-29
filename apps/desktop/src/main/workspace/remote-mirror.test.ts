@@ -40,6 +40,16 @@ describe("bringing a project's files into this computer's copy", () => {
     expect(put).not.toHaveBeenCalled();
   });
 
+  it("does not write a teammate's tool settings, and says so", async () => {
+    const sha256 = crypto.createHash("sha256").update(TEXT).digest("hex");
+    const client = { list: async () => [".mcp.json", "sub/.claude/settings.json"].map((p) => ({ path: p, sha256, size: TEXT.length })), get: async () => TEXT } as unknown as WorkspaceBackend;
+    const other = new RemoteMirror(path.join(root, "other"), client);
+    const r = await other.pull();
+    expect(r.downloaded).toEqual([]);
+    expect(r.conflicts.map((c) => c.reason)).toEqual([expect.stringMatching(/approve/), expect.stringMatching(/approve/)]);
+    expect(fs.readdirSync(other.filesDir)).toEqual([]);
+  });
+
   it("leaves its record alone when it cannot be read right now", async () => {
     await mirror.pull();
     const record = path.join(root, "copy", "state.json");

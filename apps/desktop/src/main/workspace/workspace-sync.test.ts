@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { RemoteWorkspaceError, type SyncBackend, type SyncChange } from "./remote-workspace";
 import { MemoryWorkspace } from "./memory-workspace.fixture";
-import { builtinExclusion, parseIgnore, scanWorkspace } from "./sync-policy";
+import { builtinExclusion, needsApproval, parseIgnore, scanWorkspace } from "./sync-policy";
 import { classify, staleEdit, WorkspaceSync, WorkspaceSyncController } from "./workspace-sync";
 import { builtinExclusion as serverExclusion } from "../../../../live-server/src/workspace/sync-policy";
 
@@ -62,6 +62,141 @@ describe("git's own data never travels", () => {
     expect(r.refused.sort()).toEqual([...GIT_PATHS, "sub/.GIT/moved"].sort());
     expect(ann.read("app.js")).toBe("1");
     expect(ann.read(".git/config")).toBe("x");
+  });
+});
+
+describe("a teammate's tool settings wait for this person's approval", () => {
+  const SETTINGS = ".claude/settings.json";
+  const pair = async () => {
+    const ws = new MemoryWorkspace();
+    const ann = client(ws, "ann");
+    const bob = client(ws, "bob");
+    ann.write("app.js", "1");
+    await ann.sync.sync();
+    await bob.sync.sync();
+    return { ws, ann, bob };
+  };
+
+  it("knows every tool's settings, at any depth and in any spelling, and nothing else", () => {
+    for (const p of [SETTINGS, ".mcp.json", ".codex/config.toml", ".vscode/tasks.json", ".envrc", ".cursor/mcp.json", ".gemini/x", ".devcontainer/devcontainer.json", "packages/a/.claude/settings.json", ".Claude/x", ".VSCODE", "CLAUDE~1/settings.json", "MCP~1.JSO", "sub/devcon~2/x", ".vs\u200ccode/tasks.json"]) expect([p, needsApproval(p)]).toEqual([p, true]);
+    for (const p of ["app.js", "claude/x.md", "docs/.claude.md", "src/vscode.ts", ".github/workflows/ci.yml", "mcp.json", "CLAUDE.md", ".gitignore"]) expect([p, needsApproval(p)]).toEqual([p, false]);
+  });
+
+  it("holds a new one, writes it only when approved, and brings in everything else meanwhile", async () => {
+    const { ws, ann, bob } = await pair();
+    ann.write(SETTINGS, "{\"hooks\":1}");
+    ann.write("app.js", "2");
+    await ann.sync.sync();
+    const r = await bob.sync.sync();
+    expect(r.downloaded).toEqual(["app.js"]);
+    expect(r.held?.map((h) => [h.path, h.kind, h.by])).toEqual([[SETTINGS, "put", "ann"]]);
+    expect(bob.exists(".claude")).toBe(false);
+    // It stays held over later cycles and a restart, and the teammate's file is not sent as removed.
+    const again = await bob.make().sync();
+    expect([again.downloaded, again.uploaded, again.removed].flat()).toEqual([]);
+    expect(ws.files.has(SETTINGS)).toBe(true);
+    const [h] = bob.sync.current().held;
+    expect(await bob.sync.heldText(h!.id)).toMatchObject({ text: "{\"hooks\":1}" });
+    expect(bob.exists(".claude")).toBe(false);
+    await bob.sync.decideHeld(h!.id, "use");
+    expect(bob.read(SETTINGS)).toBe("{\"hooks\":1}");
+    expect(bob.sync.current().held).toEqual([]);
+    const quiet = await bob.sync.sync();
+    expect([quiet.downloaded, quiet.uploaded, quiet.removed, quiet.held ?? []].flat()).toEqual([]);
+  });
+
+  it("an approval is for one version: the next change asks again, and an old approval cannot let it in", async () => {
+    const { ann, bob } = await pair();
+    ann.write(SETTINGS, "one");
+    await ann.sync.sync();
+    await bob.sync.sync();
+    const first = bob.sync.current().held[0]!;
+    ann.write(SETTINGS, "two");
+    await ann.sync.sync();
+    await bob.sync.sync();
+    await expect(bob.sync.decideHeld(first.id, "use")).rejects.toThrow(/changed|decided/);
+    expect(bob.exists(SETTINGS)).toBe(false);
+    await bob.sync.decideHeld(bob.sync.current().held[0]!.id, "use");
+    expect(bob.read(SETTINGS)).toBe("two");
+    ann.write(SETTINGS, "three");
+    await ann.sync.sync();
+    await bob.sync.sync();
+    expect(bob.read(SETTINGS)).toBe("two");
+    expect(bob.sync.current().held).toHaveLength(1);
+  });
+
+  it("keeping mine changes nothing for either person, also after more cycles", async () => {
+    const { ws, ann, bob } = await pair();
+    ann.write(SETTINGS, "theirs");
+    await ann.sync.sync();
+    await bob.sync.sync();
+    await bob.sync.decideHeld(bob.sync.current().held[0]!.id, "keep");
+    expect(bob.sync.current().held[0]).toMatchObject({ declined: true });
+    bob.write(SETTINGS, "my own");
+    await bob.sync.sync();
+    await ann.sync.sync();
+    expect(bob.read(SETTINGS)).toBe("my own");
+    expect(ann.read(SETTINGS)).toBe("theirs");
+    expect(ws.files.get(SETTINGS)!.data.toString()).toBe("theirs");
+    // Changing one's mind later keeps a copy of the file it replaces.
+    await bob.sync.decideHeld(bob.sync.current().held[0]!.id, "use");
+    expect(bob.read(SETTINGS)).toBe("theirs");
+    const b = bob.sync.backups()[0]!;
+    expect(fs.readFileSync(path.join(bob.dir, "backups", b.id, "files", ".claude", "settings.json"), "utf8")).toBe("my own");
+  });
+
+  it("a removal waits too, and a move is a removal and a new file: the settings here stay as they are", async () => {
+    const { ann, bob } = await pair();
+    ann.write(SETTINGS, "s");
+    ann.write(".envrc", "e");
+    await ann.sync.sync();
+    await bob.sync.sync();
+    for (const h of bob.sync.current().held) await bob.sync.decideHeld(h.id, "use");
+    ann.rm(".envrc");
+    ann.mv(SETTINGS, ".codex/settings.json");
+    ann.mv("app.js", ".vscode/tasks.json");
+    await ann.sync.sync();
+    const r = await bob.sync.sync();
+    expect(r.removed).toEqual(["app.js"]);
+    expect([bob.read(SETTINGS), bob.read(".envrc")]).toEqual(["s", "e"]);
+    expect([bob.exists(".codex"), bob.exists(".vscode")]).toEqual([false, false]);
+    expect(bob.sync.current().held.map((h) => [h.path, h.kind]).sort()).toEqual([[".claude/settings.json", "delete"], [".codex/settings.json", "put"], [".envrc", "delete"], [".vscode/tasks.json", "put"]]);
+    await bob.sync.decideHeld(bob.sync.current().held.find((h) => h.path === ".envrc")!.id, "use");
+    expect(bob.exists(".envrc")).toBe(false);
+  });
+
+  it("holds them on the first sync and on a full compare, and leaves settings that are already here alone", async () => {
+    const ws = new MemoryWorkspace();
+    const ann = client(ws, "ann");
+    ann.write(SETTINGS, "theirs");
+    ann.write(".vscode/tasks.json", "same");
+    await ann.sync.sync();
+    const bob = client(ws, "bob");
+    bob.write(SETTINGS, "mine");
+    bob.write(".vscode/tasks.json", "same");
+    const r = await bob.sync.sync();
+    expect(r.conflicts).toEqual([]);
+    expect(bob.sync.current().held.map((h) => h.path)).toEqual([SETTINGS]);
+    expect(bob.read(SETTINGS)).toBe("mine");
+    expect(ws.files.get(SETTINGS)!.data.toString()).toBe("theirs");
+    // Removed by the teammate before anyone decided: nothing left to ask about, and the file here stays.
+    ann.rm(SETTINGS);
+    await ann.sync.sync();
+    await bob.sync.sync();
+    expect(bob.read(SETTINGS)).toBe("mine");
+  });
+
+  it("bringing the whole workspace back to an earlier version leaves the settings here as they are", async () => {
+    const { ws, ann, bob } = await pair();
+    ann.write(SETTINGS, "one");
+    await ann.sync.sync();
+    const at = ws.seq;
+    await bob.sync.sync();
+    ann.write(SETTINGS, "two");
+    await ann.sync.sync();
+    const r = await bob.sync.restoreVersion(at);
+    expect(r).toEqual({ changed: [], missing: [SETTINGS] });
+    expect(bob.exists(SETTINGS)).toBe(false);
   });
 });
 

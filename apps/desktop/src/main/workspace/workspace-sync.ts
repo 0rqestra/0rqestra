@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { RemoteWorkspaceError, type SyncBackend, type SyncChange } from "./remote-workspace";
-import { scanWorkspace, syncablePath } from "./sync-policy";
+import { needsApproval, scanWorkspace, syncablePath } from "./sync-policy";
 
 // Automatic, incremental synchronization of a shared project's files (Universal Workspace phase 4).
 //
@@ -15,6 +15,8 @@ import { scanWorkspace, syncablePath } from "./sync-policy";
 //             returns what the first attempt did (never applied twice)
 //   conflicts changes made here and there to the same file; both versions are kept (ours in files/,
 //             theirs in <dir>/conflicts/<id>) until a person chooses, and the file is not sent meanwhile
+//   held      a teammate's changes to tool settings (needsApproval), which can start programs here: only noted,
+//             never written, until the person says so for that exact version; not sent from here meanwhile
 //   sent      ids of our recent operations, so their echo in the log is recognised as ours
 //
 // One cycle (sync()):
@@ -45,6 +47,10 @@ export interface SyncConflict {
   at: number;
 }
 
+// kind "put": their version (sha256) is not here. kind "delete": they removed it, and it is still here.
+// declined: the person chose to keep what is here; a newer version from a teammate asks again.
+export interface HeldChange { id: string; path: string; kind: "put" | "delete"; sha256: string | null; size: number | null; by: string | null; at: number; declined: boolean }
+
 export interface PendingOp { opId: string; kind: "put" | "delete" | "rename"; path: string; from: string | null; base: string | null; sha256: string | null }
 
 interface State {
@@ -53,6 +59,7 @@ interface State {
   base: Record<string, string>;
   pending: PendingOp[];
   conflicts: SyncConflict[];
+  held: HeldChange[];
   sent: string[];
   hashes: Record<string, [number, number, string]>;
   // Files a teammate's version replaced while they were unchanged here: the version before (from) and
@@ -109,6 +116,8 @@ export interface CycleReport {
   removed: string[];
   renamed: { from: string; to: string }[];
   conflicts: SyncConflict[];
+  // Changes to tool settings that started waiting for the person's approval in this cycle.
+  held?: HeldChange[];
   refused: string[];
   resynced: boolean;
   // Phase 6: the workspace was reset (its version went back, e.g. an owner's server restored or replaced):
@@ -133,6 +142,7 @@ export interface SyncStatus {
   version: number | null;
   pending: number;
   conflicts: SyncConflict[];
+  held: HeldChange[];
   lastSyncAt: number | null;
   message: string | null;
   readOnly: boolean;
@@ -146,6 +156,7 @@ const sha = (data: Buffer) => crypto.createHash("sha256").update(data).digest("h
 const MAX_FILE = 25 * 1024 * 1024;
 const MAX_SENT = 500;
 const MAX_BACKUPS = 5;
+const MAX_HELD_TEXT = 64 * 1024;
 
 // One entry of a file's shared history (from the workspace's change log).
 export interface HistoryEntry { version: number; kind: "put" | "delete" | "rename"; path: string; from: string | null; sha256: string | null; base: string | null; by: string | null }
@@ -182,11 +193,11 @@ export class WorkspaceSync {
     this.now = o.now ?? Date.now;
     this.newId = o.newId ?? (() => crypto.randomUUID());
     const s = this.load();
-    this.status = { phase: "idle", version: s.cursor, pending: s.pending.length, conflicts: s.conflicts, lastSyncAt: null, message: null, readOnly: o.canWrite === false, files: Object.keys(s.base).length };
+    this.status = { phase: "idle", version: s.cursor, pending: s.pending.length, conflicts: s.conflicts, held: s.held, lastSyncAt: null, message: null, readOnly: o.canWrite === false, files: Object.keys(s.base).length };
   }
 
   current(): SyncStatus {
-    return { ...this.status, conflicts: [...this.status.conflicts] };
+    return { ...this.status, conflicts: [...this.status.conflicts], held: [...this.status.held] };
   }
 
   // ---- state ----
@@ -200,12 +211,13 @@ export class WorkspaceSync {
         base: v.base && typeof v.base === "object" ? v.base : {},
         pending: Array.isArray(v.pending) ? v.pending : [],
         conflicts: Array.isArray(v.conflicts) ? v.conflicts : [],
+        held: Array.isArray(v.held) ? v.held : [],
         sent: Array.isArray(v.sent) ? v.sent.slice(-MAX_SENT) : [],
         hashes: v.hashes && typeof v.hashes === "object" ? v.hashes : {},
         pulled: v.pulled && typeof v.pulled === "object" ? v.pulled : {},
       };
     } catch {
-      return { version: 2, cursor: null, base: {}, pending: [], conflicts: [], sent: [], hashes: {}, pulled: {} };
+      return { version: 2, cursor: null, base: {}, pending: [], conflicts: [], held: [], sent: [], hashes: {}, pulled: {} };
     }
   }
 
@@ -217,6 +229,7 @@ export class WorkspaceSync {
     this.status.version = s.cursor;
     this.status.pending = s.pending.length;
     this.status.conflicts = s.conflicts;
+    this.status.held = s.held;
     this.status.files = Object.keys(s.base).length;
   }
 
@@ -282,7 +295,7 @@ export class WorkspaceSync {
   ensureFiles(): void {
     if (!fs.existsSync(this.filesDir)) {
       const s = this.load();
-      if (Object.keys(s.base).length) this.save({ ...s, cursor: null, base: {}, pending: [], hashes: {}, pulled: {} });
+      if (Object.keys(s.base).length) this.save({ ...s, cursor: null, base: {}, pending: [], held: [], hashes: {}, pulled: {} });
     }
     fs.mkdirSync(this.filesDir, { recursive: true });
   }
@@ -417,6 +430,66 @@ export class WorkspaceSync {
     report.conflicts.push(c);
   }
 
+  // ---- tool settings that wait for approval ----
+
+  private unhold(s: State, rel: string): void {
+    s.held = s.held.filter((h) => h.path !== rel);
+  }
+
+  // Notes the change instead of making it. The same version keeps its id and the person's answer; another version is a
+  // new question.
+  private hold(s: State, h: Pick<HeldChange, "path" | "kind" | "sha256" | "size" | "by">, report: CycleReport): void {
+    if (s.held.some((x) => x.path === h.path && x.kind === h.kind && x.sha256 === h.sha256)) return;
+    const held: HeldChange = { ...h, id: this.newId(), at: this.now(), declined: false };
+    this.unhold(s, h.path);
+    s.held = [...s.held, held];
+    (report.held ??= []).push(held);
+  }
+
+  private heldChange(s: State, id: string): HeldChange {
+    const h = s.held.find((x) => x.id === id);
+    if (!h) throw new Error("That change was already decided, or a teammate has changed the file again. Look at the list again.");
+    return h;
+  }
+
+  private async heldData(h: HeldChange): Promise<Buffer> {
+    const data = await this.download(h.path, h.sha256!, h.size);
+    if (data === "superseded") throw new Error("A teammate has changed the file again. Sync, then look at the new version.");
+    return data;
+  }
+
+  // What a waiting version holds, to read before deciding (null: not text). Nothing is written.
+  async heldText(id: string): Promise<{ path: string; text: string | null; cut: boolean }> {
+    const h = this.heldChange(this.load(), id);
+    if (h.kind === "delete") return { path: h.path, text: null, cut: false };
+    const data = await this.heldData(h);
+    return { path: h.path, text: isBinary(data) ? null : data.subarray(0, MAX_HELD_TEXT).toString("utf8"), cut: data.length > MAX_HELD_TEXT };
+  }
+
+  // use: this exact change is made here. keep: what is here stays, and the teammate's file stays as it is for the others.
+  decideHeld(id: string, choice: "use" | "keep"): Promise<void> {
+    return this.exclusive(async () => {
+      const s = this.load();
+      const h = this.heldChange(s, id);
+      if (choice === "keep") s.held = s.held.map((x) => (x === h ? { ...x, declined: true } : x));
+      else {
+        const data = h.kind === "put" ? await this.heldData(h) : null;
+        const local = this.localSha(h.path);
+        // Written or changed here by the person: a copy is kept first (the file may be one the scan leaves out).
+        if (local !== null && local !== h.sha256 && local !== s.base[h.path]) this.backup(`Before using a teammate's ${h.path}`, s, [h.path]);
+        if (data) {
+          this.writeLocal(h.path, data, s);
+          s.base[h.path] = h.sha256!;
+        } else {
+          if (local !== null) this.removeLocal(h.path, s);
+          delete s.base[h.path];
+        }
+        this.unhold(s, h.path);
+      }
+      this.save(s);
+    });
+  }
+
   // ---- pull ----
 
   private async applyPut(s: State, e: { path: string; sha256: string; size: number | null; actor: string | null }, report: CycleReport): Promise<void> {
@@ -425,6 +498,7 @@ export class WorkspaceSync {
     const open = s.conflicts.find((c) => c.path === rel);
     if (local === e.sha256) {
       s.base[rel] = e.sha256;
+      this.unhold(s, rel);
       if (open) {
         this.dropTheirs(open);
         s.conflicts = s.conflicts.filter((c) => c !== open);
@@ -436,6 +510,7 @@ export class WorkspaceSync {
       await this.conflict(s, rel, local === null ? "deleted_here" : "both_changed", local, e.sha256, e.actor, e.size, report);
       return;
     }
+    if (needsApproval(rel)) return this.hold(s, { path: rel, kind: "put", sha256: e.sha256, size: e.size, by: e.actor }, report);
     const known = s.base[rel] ?? null;
     if (local === known) {
       const data = await this.download(rel, e.sha256, e.size);
@@ -476,6 +551,14 @@ export class WorkspaceSync {
       } else await this.conflict(s, rel, "deleted_there", local, null, by, null, report);
       return;
     }
+    if (needsApproval(rel)) {
+      // Theirs was never here, or it is gone here too: nothing to ask about, and a file of this person's own stays.
+      if (local === null || s.base[rel] === undefined) {
+        delete s.base[rel];
+        this.unhold(s, rel);
+      } else this.hold(s, { path: rel, kind: "delete", sha256: null, size: null, by }, report);
+      return;
+    }
     if (local === null) {
       delete s.base[rel];
       return;
@@ -513,7 +596,7 @@ export class WorkspaceSync {
       const atFrom = this.localSha(from, s);
       const atTo = this.localSha(rel, s);
       const fromUnchanged = atFrom === e.sha256 && (s.base[from] ?? null) === e.sha256;
-      if (fromUnchanged && atTo === null && !s.conflicts.some((c) => c.path === from || c.path === rel)) {
+      if (fromUnchanged && atTo === null && !needsApproval(from) && !needsApproval(rel) && !s.conflicts.some((c) => c.path === from || c.path === rel)) {
         // Moved without changes on either side: one local rename, nothing to download.
         const target = this.full(rel);
         fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -560,6 +643,8 @@ export class WorkspaceSync {
         if (this.localSha(rel, s) !== null) (report.recovered ??= []).push(rel);
       } else await this.applyDelete(s, rel, null, null, report);
     }
+    // A version that waited here and is no longer in the workspace.
+    s.held = s.held.filter((h) => h.kind === "delete" || seen.has(h.path));
     s.cursor = head;
     report.resynced = true;
     this.save(s);
@@ -621,7 +706,8 @@ export class WorkspaceSync {
   }
 
   private plan(s: State, settle: number, report: CycleReport): PendingOp[] {
-    const conflicted = new Set(s.conflicts.map((c) => c.path));
+    // Undecided, or decided as "keep mine": not sent, so nobody's tool settings go back and forth.
+    const conflicted = new Set([...s.conflicts, ...s.held].map((c) => c.path));
     const all = scanWorkspace(this.filesDir).files;
     const tooLarge = new Set(all.filter((f) => f.size > MAX_FILE).map((f) => f.rel));
     const scan = all.filter((f) => !conflicted.has(f.rel) && f.size <= MAX_FILE);
@@ -741,7 +827,11 @@ export class WorkspaceSync {
   // unreachable server, say) starts when that one ends. Each cycle loads and saves the whole state, so two
   // at once would each work from their own copy and the last to save would undo the other's progress.
   sync(opts: { push?: boolean; settleMs?: number } = {}): Promise<CycleReport> {
-    const run = this.queue.then(() => this.cycle(opts));
+    return this.exclusive(() => this.cycle(opts));
+  }
+
+  private exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(work);
     this.queue = run.catch(() => undefined);
     return run;
   }
@@ -810,14 +900,15 @@ export class WorkspaceSync {
   }
 
   // Copies this computer's workspace files into a new backup (the newest MAX_BACKUPS are kept).
-  backup(reason: string, s: State = this.load()): BackupInfo {
+  // also: files to include even if the scan leaves them out (the project's ignore files).
+  backup(reason: string, s: State = this.load(), also: string[] = []): BackupInfo {
     const id = `${new Date(this.now()).toISOString().replace(/[:.]/g, "-")}-${crypto.randomBytes(3).toString("hex")}`;
     const dir = path.join(this.backupsDir, id);
     const files = scanWorkspace(this.filesDir).files;
-    for (const f of files) {
-      const to = path.join(dir, "files", ...f.rel.split("/"));
+    for (const rel of new Set([...files.map((f) => f.rel), ...also])) {
+      const to = path.join(dir, "files", ...rel.split("/"));
       fs.mkdirSync(path.dirname(to), { recursive: true });
-      fs.copyFileSync(this.full(f.rel), to);
+      fs.copyFileSync(this.full(rel), to);
     }
     const info: BackupInfo = { id, at: this.now(), reason: reason.slice(0, 160), version: s.cursor, files: files.length };
     fs.mkdirSync(dir, { recursive: true });
@@ -893,6 +984,7 @@ export class WorkspaceSync {
       this.writeLocal(safe, data, s);
     }
     s.conflicts = s.conflicts.filter((c) => c.path !== safe);
+    this.unhold(s, safe);
     this.save(s);
   }
 
@@ -929,6 +1021,11 @@ export class WorkspaceSync {
       if (!safe) continue;
       const have = this.localSha(safe, s);
       if (have === want) continue;
+      // One click for the whole workspace is not an approval of each tool setting in it; they can be restored one by one.
+      if (needsApproval(safe)) {
+        missing.push(safe);
+        continue;
+      }
       if (want === null) {
         this.removeLocal(safe, s);
         changed.push(safe);

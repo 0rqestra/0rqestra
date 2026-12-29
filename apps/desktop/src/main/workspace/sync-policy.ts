@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { TOOL_CONFIG } from "../tool-engine/guard";
 
 // Which files of a shared workspace are synchronized (Universal Workspace phase 4).
 //
@@ -37,11 +38,28 @@ export type Exclusion = "secret" | "dependency" | "cache" | "app" | "junk";
 // Git's own data in any spelling a file system may take for it: any letter case, trailing dots and spaces (Windows),
 // its short name (git~1), and characters macOS ignores in a name. The database refuses the same names.
 const IGNORED_CHARS = "\u200c\u200d\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u206a\u206b\u206c\u206d\u206e\u206f\ufeff";
+const plainName = (segment: string) => [...segment.toLowerCase()].filter((c) => !IGNORED_CHARS.includes(c)).join("").replace(/[. ]+$/, "");
 export function isGitName(segment: string): boolean {
   // Every file of the project comes through here, and nearly every name is settled by its first letter.
   if (/^[^.g\u200c-\ufeff]/i.test(segment)) return false;
-  return /^(\.git|git~[0-9]+)[. ]*$/.test([...segment.toLowerCase()].filter((c) => !IGNORED_CHARS.includes(c)).join(""));
+  return /^(\.git|git~[0-9]+)$/.test(plainName(segment));
 }
+
+// Settings of the person's own tools (tool-engine/guard.ts, TOOL_CONFIG), which can make a tool start programs on the
+// computer. They are shared like other files, but a teammate's version is written into someone's folder only when that
+// person approves it. At any depth (a subfolder can be opened as a project of its own), and also by the short name
+// Windows gives the same file (CLAUDE~1, MCP~1.JSO).
+const SETTINGS_SHORT = new RegExp(`^(${TOOL_CONFIG.map((n) => {
+  const [base = "", ext] = n.replace(/^\./, "").split(".");
+  return `${base.slice(0, 6)}~[0-9]+${ext ? `\\.${ext.slice(0, 3)}` : ""}`;
+}).join("|")})$`);
+export function needsApproval(rel: string): boolean {
+  return rel.split(/[\\/]/).some((part) => {
+    const name = plainName(part);
+    return TOOL_CONFIG.includes(name) || SETTINGS_SHORT.test(name);
+  });
+}
+export const SETTINGS_WARNING = "Tool settings can start programs on this computer. Look at what is in the file before you use it.";
 
 // Why a path is never synchronized, or null when it may be. rel: a relative POSIX path.
 export function builtinExclusion(rel: string): Exclusion | null {

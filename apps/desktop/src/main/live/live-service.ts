@@ -4,7 +4,7 @@ import path from "node:path";
 import type { GitRunner } from "../access/git";
 import { resolveForRead, writeInside } from "../access/paths";
 import type { SyncBackend } from "../workspace/remote-workspace";
-import { syncablePath } from "../workspace/sync-policy";
+import { needsApproval, syncablePath } from "../workspace/sync-policy";
 import { LiveFeed, type LiveEntry, type LiveFile } from "./live-feed";
 import { liveExclusion, WITHHELD_TEXT } from "./live-filter";
 import { LiveOutbox, type BridgeReport } from "./live-outbox";
@@ -361,6 +361,7 @@ export class LiveService {
     if (!r.ctx.workDir) throw new Error("This project has no folder on this computer to apply it to.");
     const rel = syncablePath(note.path);
     if (!rel || liveExclusion(rel)) throw new Error("That file is not shared in the live view.");
+    if (needsApproval(rel)) throw new Error(`Not applied: ${rel} holds tool settings, which can start programs on this computer. If you want this change, make it in the file yourself.`);
     const holders = await readHolders(r.ctx.calls, id);
     const hit = holders.hard.find((h) => h.paths.some((p) => pathsOverlap(rel, p)));
     if (hit) {

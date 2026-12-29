@@ -56,10 +56,13 @@ describe('shared workspace usage', () => {
 
 describe('automatic sync lines (phase 4)', () => {
   it('describes each sync state, conflicts and the work log', async () => {
-    const { syncLine, conflictText, workLine } = await import('./workspace-ui.mjs');
+    const { heldText, syncLine, conflictText, workLine } = await import('./workspace-ui.mjs');
     expect(syncLine({ phase: 'idle', version: 12, pending: 0, conflicts: [] }, { kind: 'managed' })).toEqual({ level: 'ok', text: 'In sync · version 12' });
     expect(syncLine({ phase: 'host_unavailable', version: 3, pending: 2, conflicts: [] }, { kind: 'remote' }).text).toMatch(/owner's workspace server is unavailable.*2 changes waiting/);
     expect(syncLine({ phase: 'idle', version: 3, pending: 0, conflicts: [{}], readOnly: true }).level).toBe('warn');
+    expect(syncLine({ phase: 'idle', version: 3, pending: 0, conflicts: [], held: [{ declined: false }, { declined: true }] })).toEqual({ level: 'warn', text: 'In sync · version 3 · 1 tool setting from teammates waits for your approval' });
+    expect(heldText({ kind: 'put', by: 'u1' }, () => 'Ann')).toMatch(/^Shared by Ann\. It can start programs/);
+    expect(heldText({ kind: 'delete', by: null }, () => 'a teammate')).toBe('A teammate removed it. It is still here until you decide.');
     expect(syncLine({ phase: 'denied', message: null }).level).toBe('off');
     expect(conflictText({ kind: 'both_changed', by: 'u1' }, () => 'Ann')).toBe('Changed here and by Ann. Both versions are kept.');
     expect(workLine({ kind: 'agent.activity', actor: 'u1', info: { action: 'task_done', agentName: 'Builder', title: 'Login page' } }, () => 'Ann')).toBe('Ann (Builder) finished Login page');

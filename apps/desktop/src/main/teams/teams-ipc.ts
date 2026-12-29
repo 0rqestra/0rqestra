@@ -701,6 +701,15 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     guard(event);
     return service.resolveWorkspaceConflict(sharedProjectId, conflictId, choice);
   });
+  // A teammate's tool settings wait for the person: read the waiting version, then use it or keep what is here.
+  ipcMain.handle("teams:workspace-held-text", (event, sharedProjectId: unknown, heldId: unknown) => {
+    guard(event);
+    return service.heldWorkspaceText(sharedProjectId, heldId);
+  });
+  ipcMain.handle("teams:workspace-held-decide", (event, sharedProjectId: unknown, heldId: unknown, choice: unknown) => {
+    guard(event);
+    return service.decideHeldWorkspaceChange(sharedProjectId, heldId, choice);
+  });
   // Phase 6: projects created in 0rqestra Cloud or on a workspace server, workspace admins, shared
   // version history, restore and backups.
   ipcMain.handle("teams:create-workspace-project", (event, input: unknown) => {

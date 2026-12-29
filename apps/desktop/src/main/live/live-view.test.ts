@@ -208,6 +208,20 @@ describe("modes: Watch only and Collaborate", () => {
   });
 });
 
+it("the live view: a proposed edit of tool settings is not applied, however it is approved", async () => {
+  const { clock, a, b } = await pair("edit-settings", "collaborate");
+  a.write(".vscode/tasks.json", "{}\n");
+  await a.syncCycle();
+  await settle();
+  await b.service.view("p");
+  await b.service.addNote("p", { kind: "edit", path: ".vscode/tasks.json", body: "a task", text: "{\"tasks\":[]}\n" });
+  clock.t += 20_000;
+  await settle();
+  const edit = (await a.service.view("p")).notes.find((n) => n.kind === "edit")!;
+  for (const how of ["approve", "managers"]) await expect(a.service.decide("p", edit.id, how)).rejects.toThrow(/tool settings/);
+  expect(a.read(".vscode/tasks.json")).toBe("{}\n");
+});
+
 // Windows cannot hold these names.
 describe.skipIf(process.platform === "win32")("the live view: a proposed edit of a file whose name Windows cannot hold", () => {
   it("is shown and applied", async () => {

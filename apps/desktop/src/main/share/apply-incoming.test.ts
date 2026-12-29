@@ -129,6 +129,16 @@ describe("what is never taken", () => {
     expect(fs.readdirSync(s.folder)).toEqual(["a"]);
   });
 
+  it("marks tool settings, and writes them only when the person picked exactly that file", async () => {
+    const s = setup();
+    const set = incoming({ ".claude/settings.json": "{}", "a/ok.txt": "fine" });
+    const { preview, result } = await s.run(set, { "a/ok.txt": "theirs" });
+    expect(preview.map((f) => [f.path, f.settings === true])).toEqual([[".claude/settings.json", true], ["a/ok.txt", false]]);
+    expect(preview[0]!.why).toMatch(/start programs/);
+    expect(result.applied).toEqual(["a/ok.txt"]);
+    expect(has(s.folder, ".claude")).toBe(false);
+  });
+
   it("reads a Windows-style path (backslashes) as the same file, and refuses a folder where a file belongs", async () => {
     const s = setup();
     fs.mkdirSync(path.join(s.folder, "a", "blocked.txt"), { recursive: true });

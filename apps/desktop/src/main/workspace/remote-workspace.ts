@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { readStoredText } from "../stored-json";
 import { replaceFile } from "../team/workspace";
-import { builtinExclusion, isGitName, skipDir } from "./sync-policy";
+import { builtinExclusion, isGitName, needsApproval, skipDir } from "./sync-policy";
 
 // The desktop side of remote and managed workspaces (Universal Workspace phase 3).
 //
@@ -370,6 +370,11 @@ export class RemoteMirror {
         report.unchanged++;
         continue;
       }
+      // This copy has nobody to ask, so a teammate's tool settings are left out (workspace-sync.ts asks the person).
+      if (needsApproval(f.path)) {
+        report.conflicts.push({ path: f.path, reason: "A teammate's tool settings. They are used here only when you approve them, so nothing was written." });
+        continue;
+      }
       const known = base[f.path] ?? null;
       const changedHere = local !== null && local !== known;
       if (changedHere) {
@@ -389,7 +394,7 @@ export class RemoteMirror {
     }
     // Removed on the server: removed here too, unless it changed here.
     for (const rel of Object.keys(base)) {
-      if (seen.has(rel) || isGitPath(rel) || this.throughLink(rel)) continue;
+      if (seen.has(rel) || isGitPath(rel) || needsApproval(rel) || this.throughLink(rel)) continue;
       const local = this.localSha(rel);
       if (local === null || local === base[rel]) {
         if (local !== null) fs.rmSync(this.full(rel), { force: true });
