@@ -10,14 +10,16 @@ provkörningen visade om teamjobb som inte får läsa en fil.
 - Rättningen är committad och pushad på `claude/teamjobb-olasbar-fil`. Ingen PR är öppnad för den.
 - PR 654 klarade provkörningen (a–h, med förbehållet om Codex nedan) och är fortfarande öppen.
 - Inget är mergat, ingen release är publicerad och inget är driftsatt.
+- Repot heter nu `0rqestra/0rqestra` (publikt). Den lokala remoten `origin` använder det gamla namnet
+  `SEASTICK/0rqestra`, som GitHub skickar vidare.
 
 ## Grenar, commits och PR:er
 
 | Vad | Läge |
 |---|---|
-| `claude/teamjobb-olasbar-fil` | Pushad. Bas `b26a0cb5` (PR 654:s spets). Egna commits: `a9195c25` (rättningen) och commiten med den här rapporten. Ingen PR. |
+| `claude/teamjobb-olasbar-fil` | Pushad. Bas `b26a0cb5` (PR 654:s spets). Egna commits: `a9195c25` (rättningen) och rapportens commits. Ingen PR. |
 | `claude/library-function-testing-c700f4` | Sessionens ursprungliga gren. Inga egna commits, inte pushad. |
-| [PR 654](https://github.com/SEASTICK/0rqestra/pull/654), `claude/dazzling-allen-cnrmn3` | Öppen mot `main`, spets `b26a0cb5`, går att merga, CI grön på Windows och macOS, inget granskningsbeslut. Sessionen har inte ändrat den. |
+| [PR 654](https://github.com/0rqestra/0rqestra/pull/654), `claude/dazzling-allen-cnrmn3` | Öppen mot `main`, spets `b26a0cb5`, går att merga, CI grön på Windows och macOS, inget granskningsbeslut. Sessionen har inte ändrat den. |
 
 `main` var `ec2ce381` när rapporten skrevs.
 
