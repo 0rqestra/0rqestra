@@ -153,6 +153,9 @@ const KEEP_RUNS = 12;
 // taskIds: several tasks at once (the ones an answer from the person was waiting for, phase 6); taskId is the first.
 export type RetryPrepared = { kept: KeptRun; runId: string; taskId: string; taskIds?: string[]; agents: TeamAgent[]; coordId: string; scope: Plan; switchTo?: string };
 
+// A start that only the person can make possible: the window says so and asks the Manager for no new plan (team-ipc.ts).
+export class NeedsPerson extends Error {}
+
 export class TeamService {
   private runs = new Map<string, { projectId: string; run: TeamRun }>();
   private kept = new Map<string, KeptRun>();
@@ -239,7 +242,12 @@ export class TeamService {
     const shared = this.sharedFilesFor?.(v.projectId) ?? null;
     const missing = missingProjectFiles(plan, existing).filter((m) => !shared?.coming([m.file]));
     if (missing.length) {
-      throw new Error(`The plan refers to files that are not in the project folder: ${missing.map((m) => `${m.file} (task ${m.taskId})`).join(", ")}. Add them, or ask the Manager for a new plan.`);
+      const named = (files: typeof missing) => files.map((m) => `${m.file} (task ${m.taskId})`).join(", ");
+      // In the project folder, but the folder is not shared: planning again cannot help.
+      const library = this.libraryFor(v.projectId);
+      const unshared = missing.filter((m) => library?.unshared(m.file));
+      if (unshared.length) throw new NeedsPerson(`${named(unshared)} ${unshared.length > 1 ? "are" : "is"} in your project folder, but not every agent may read that folder. Tick “Every agent may read these files” under Files, then ask again.`);
+      throw new Error(`The plan refers to files that are not in the project folder: ${named(missing)}. Add them, or ask the Manager for a new plan.`);
     }
     // Phase 6: project files a task's own text names but its handoff does not list become references, so the
     // specialist gets them with its mission instead of asking (only files that exist; never invented paths).

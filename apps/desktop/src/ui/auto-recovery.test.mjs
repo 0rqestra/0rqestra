@@ -27,6 +27,10 @@ describe('autoRecovery', () => {
     const r = autoRecovery(finished('failed', [{ status: 'done' }, { status: 'blocked', reason: { kind: 'signed_out' } }]));
     expect(r).toMatchObject({ replan: false, why: 'person', task: 'Booking page', kind: 'signed_out' });
   });
+  it('does not re-plan a start that was refused because only the person can fix it', () => {
+    const refused = applyTeamEvent(newTeamRun('run-1', plan, 0), { type: 'run-finished', status: 'failed', summary: 'Tick the box under Files.', needsPerson: true, files: [], calls: 0, usage: null });
+    expect(autoRecovery(refused)).toMatchObject({ replan: false, why: 'person', task: 'Database' });
+  });
   it('stops after two re-plans in the same chain', () => {
     const run = finished('failed', [{ status: 'failed' }, { status: 'done' }], { chain: { id: 'run-0', replans: MAX_AUTO_REPLANS, spentCalls: 4 } });
     expect(autoRecovery(run)).toMatchObject({ replan: false, why: 'replans' });

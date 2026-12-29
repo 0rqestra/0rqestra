@@ -10,7 +10,7 @@ import { AccessStore, NO_ACCESS, type AgentAccess } from "./access-store";
 import { AccessDenied, liveRoot, relativeParts, resolveForRead, writeInside } from "./paths";
 import { ChangeLedger, type ChangeEntry, type TaskOutcome } from "./change-ledger";
 import { gitRunner } from "../teams/git-checkout";
-import { isBinary, libraryHidden, listLibrary, pictureAttachment, pictureNote, readLibraryFile } from "../workspace/library-files";
+import { isBinary, libraryHas, libraryHidden, listLibrary, pictureAttachment, pictureNote, readLibraryFile } from "../workspace/library-files";
 import type { Attachment } from "../attachments";
 import { skipDir } from "../workspace/sync-policy";
 import { folderOutline, SKIP } from "./folder-info";
@@ -105,6 +105,8 @@ export interface LibraryView {
   folderId: string;
   // The names of the files every agent may read.
   sharedFiles(max: number): string[];
+  // A file that is there but no agent is given, because the folder is not shared with every agent.
+  unshared(rel: string): boolean;
   // A plain path as a computer reference, when the agent may read that file there.
   ref(agentKey: string | undefined, rel: string): string | null;
   // A file's text (or its picture) for a handoff or an edit base: only what every agent may read, recorded like a read.
@@ -309,6 +311,7 @@ export class AccessService {
     return {
       folderId: folder.id,
       sharedFiles: (max) => this.store.openToAll(projectId, folder.path) ? listLibrary(folder.path, max).files.map((f) => f.path) : [],
+      unshared: (rel) => !this.store.openToAll(projectId, folder.path) && libraryHas(folder.path, rel),
       ref: (agentKey, rel) => {
         const clean = relativeParts(rel)?.join("/");
         if (!clean || libraryHidden(clean) || !this.store.agent(projectId, agentKey, folder.path).read) return null;

@@ -5,6 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventQueue, type ChatEvent, type ChatRequest, type ProviderAdapter } from "../providers/types.js";
 import { IntelligentRouter } from "../intelligent-routing.js";
 import { ProjectDecisions } from "./communication.js";
+import { AccessService } from "../access/access-service.js";
+import { AccessStore } from "../access/access-store.js";
+import { useAccess } from "../access/registry.js";
+import { useWorkspaces, Workspaces } from "../workspace/index.js";
 
 // The Planner is asked through the window's own handler, as the app does it. In a cloud project the files live in the
 // shared copy, so a computer that never worked on the project must still plan and work with them.
@@ -54,5 +58,33 @@ describe("a team in a cloud project", () => {
     expect(asked.map((r) => `${r.stable ?? ""}\n${r.text}`).join("\n")).toContain("game/public/game.js");
     const run = fs.readdirSync(userData, { recursive: true }).map(String).filter((f) => f.endsWith(path.join("game", "public", "game.js")) && !f.startsWith("shared-copy"));
     expect(run).toHaveLength(1);
+  });
+});
+
+describe("a start that names a file in a folder on this computer that is not shared", () => {
+  afterEach(() => { useAccess(null); useWorkspaces(null); });
+
+  it("tells the person what to tick, and asks for no new plan when only they can fix it", async () => {
+    const root = fs.realpathSync.native(userData);
+    const folderPath = path.join(root, "library");
+    fs.mkdirSync(path.join(folderPath, "docs"), { recursive: true });
+    fs.writeFileSync(path.join(folderPath, "docs", "plan.md"), "The blue jet is called Zorblax.");
+    fs.writeFileSync(path.join(folderPath, "docs", "secrets.json"), "{}");
+    const store = new AccessStore(path.join(root, "access-data"));
+    const folder = store.addFolder("p1", folderPath).folders[0]!;
+    store.setFolderWrite("p1", folder.id, true);
+    useAccess(new AccessService(store, () => path.join(root, "run")));
+    useWorkspaces(new Workspaces(path.join(root, "app"), { checkoutFor: () => null, grantedFolders: (id) => store.project(id).folders, repoOf: () => null }));
+    const { registerTeamIpc } = await import("./team-ipc.js");
+    registerTeamIpc(() => true, () => null, { codex: fake, claude: fake });
+    const start = (file: string) => handlers.get("team:start")!({ sender: {} }, { runId: "run-1", projectId: "p1", agents: [builder],
+      plan: { goal: "g", tasks: [{ ...plan.tasks[0], handoff: { references: [{ file, why: "the plan" }], acceptance: ["ok"] } }] } }) as Promise<unknown>;
+
+    await expect(start("docs/plan.md")).resolves.toEqual({ ok: false, needsPerson: true,
+      message: "docs/plan.md (task t1) is in your project folder, but not every agent may read that folder. Tick “Every agent may read these files” under Files, then ask again." });
+    // Planning again can fix a path that is simply wrong, and a secret file is never shared: both stay as before.
+    await expect(start("docs/other.md")).rejects.toThrow(/not in the project folder: docs\/other\.md/);
+    await expect(start("docs/secrets.json")).rejects.toThrow(/not in the project folder: docs\/secrets\.json/);
+    expect(asked).toHaveLength(0);
   });
 });

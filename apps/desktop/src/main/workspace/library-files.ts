@@ -34,6 +34,11 @@ export function libraryHidden(rel: string): boolean {
   return isSecretPath(clean) || builtinExclusion(clean) !== null;
 }
 
+// Whether the Library would give this file: it is there, inside the folder, and holds no secrets or app data.
+export function libraryHas(root: string, rel: string): boolean {
+  return !("reason" in libraryPath(root, rel));
+}
+
 // Shallow files first: what sits at the top of a project is usually what an agent looks for.
 export function listLibrary(root: string, max: number): { files: LibraryFile[]; more: boolean } {
   const files: LibraryFile[] = [];

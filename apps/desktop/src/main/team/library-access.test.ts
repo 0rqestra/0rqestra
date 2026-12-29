@@ -75,6 +75,11 @@ describe("a team run with a shared Library on this computer", () => {
     expect(first.text).toContain("A picture (image/png");
   });
 
+  it("tells every agent never to ask the person for secrets", async () => {
+    const { codex } = await run(true);
+    expect(codex.requests[0]!.text).toContain("Never ask the person for passwords, keys, tokens or what is in a .env or key file");
+  });
+
   it("answers a plain file request from the Library and refuses its secrets", async () => {
     const { codex, events } = await run(true, (_p, n) => n === 1
       ? '<orqestra-need>[{"kind": "file", "ref": "docs/rules.md", "why": "rules"}, {"kind": "file", "ref": ".env", "why": "config"}]</orqestra-need>'

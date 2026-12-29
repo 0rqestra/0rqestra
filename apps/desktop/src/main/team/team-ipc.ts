@@ -13,7 +13,7 @@ import type { AdapterSet } from "../providers/types";
 import type { Plan } from "./plan";
 import type { IntelligentRouter } from "../intelligent-routing";
 import type { RunOptions, TeamEvent } from "./runner";
-import { TeamService } from "./team-service";
+import { NeedsPerson, TeamService } from "./team-service";
 import { createDockerCli } from "../sandbox/docker-cli";
 import { extraInstallArgs } from "../sandbox/plan";
 
@@ -201,7 +201,13 @@ export function registerTeamIpc(
       if (context?.status === "offline") throw new Error("Refresh the shared project before starting a new team run.");
     }
     fetchShared(payload);
-    const prepared = service.prepare(payload);
+    let prepared: ReturnType<TeamService["prepare"]>;
+    try {
+      prepared = service.prepare(payload);
+    } catch (error) {
+      if (error instanceof NeedsPerson) return { ok: false, needsPerson: true, message: error.message };
+      throw error;
+    }
     const blocker = service.preview(prepared).find(row => row.problem);
     if (blocker) throw new Error(blocker.problem);
     return launch(event.sender, prepared);
