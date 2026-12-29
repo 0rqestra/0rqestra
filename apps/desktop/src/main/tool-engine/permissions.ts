@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { holdFolder } from "./held-folder";
 import type { PutBack } from "./put-back";
+import { hideSecrets, isWithheld, projectSecrets } from "./secrets";
 import type { Sandbox } from "./isolation";
 
 // What agents may do in one run, and which actions the person approves one at a time.
@@ -70,12 +71,10 @@ export function classifyCommand(command: string): CommandClass {
   return "plain";
 }
 
-// Names of environment variables that look like keys: never passed on to a command.
-export const SECRET_ENV = /(key|token|secret|password|passwd|credential|auth|cookie|session|private)/i;
-
+// Variables that hold a key, a password or a sign-in (secrets.ts) are never passed on to a command.
 export function commandEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(source)) if (!SECRET_ENV.test(k)) env[k] = v;
+  for (const [k, v] of Object.entries(source)) if (!isWithheld(k, v)) env[k] = v;
   env.CI = "1";
   env.NO_COLOR = "1";
   env.FORCE_COLOR = "0";
@@ -102,7 +101,7 @@ export type CommandRunner = (command: string, opts: { cwd: string; timeoutMs: nu
 // Agents' commands never carry the person's GitHub sign-in (github/agent-guard.ts). The one exception is gh with
 // fixed read-only arguments (tools.ts: view a pull request, its checks, an issue).
 export const runCommand: CommandRunner = (command, opts) => collect(
-  opts.args
+  () => opts.args
     ? spawn(command, opts.args, { cwd: opts.cwd, env: command === "gh" ? commandEnv() : withoutGithubSignIn(commandEnv()), shell: false, windowsHide: true })
     : spawn(command, { cwd: opts.cwd, env: withoutGithubSignIn(commandEnv()), shell: true, windowsHide: true }),
   opts,
@@ -153,7 +152,7 @@ export function sandboxedRunner(sandbox: Sandbox): CommandRunner {
       let after: ReturnType<typeof release> | undefined;
       let result: CommandResult;
       try {
-        result = await collect(spawn(w.file, w.args, { cwd: opts.cwd, env, shell: false, windowsHide: true }), opts);
+        result = await collect(() => spawn(w.file, w.args, { cwd: opts.cwd, env, shell: false, windowsHide: true }), opts);
       } finally {
         after = release();
       }
@@ -168,14 +167,18 @@ export function sandboxedRunner(sandbox: Sandbox): CommandRunner {
   };
 }
 
-function collect(child: ChildProcess, opts: { timeoutMs: number; signal: AbortSignal }): Promise<CommandResult> {
+// What a command printed, without the secret values in the project's own .env files (secrets.ts).
+function collect(start: () => ChildProcess, opts: { cwd: string; timeoutMs: number; signal: AbortSignal }): Promise<CommandResult> {
+  const secrets = projectSecrets(opts.cwd);
+  const child = start();
   return new Promise((resolve) => {
   const started = Date.now();
   let out = "";
   let ended: string | null = null;
   const add = (b: Buffer) => {
     out += b.toString("utf8");
-    if (out.length > OUTPUT_LIMIT * 2) out = out.slice(-OUTPUT_LIMIT);
+    // More than is given back, so a value cut in two here is never part of it.
+    if (out.length > OUTPUT_LIMIT * 3) out = out.slice(-OUTPUT_LIMIT * 2);
   };
   child.stdout?.on("data", add);
   child.stderr?.on("data", add);
@@ -193,6 +196,7 @@ function collect(child: ChildProcess, opts: { timeoutMs: number; signal: AbortSi
   child.on("close", (code) => {
     clearTimeout(timer);
     opts.signal.removeEventListener("abort", onAbort);
+    out = hideSecrets(out, secrets);
     resolve({ code, output: out.length > OUTPUT_LIMIT ? `[... earlier output cut ...]\n${out.slice(-OUTPUT_LIMIT)}` : out, ended, ms: Date.now() - started });
   });
   });
