@@ -446,7 +446,7 @@ describe.skipIf(!enabled)("Cloud Execution end to end (real PostgREST, Postgres,
     // claims PostgREST sets for the request.
     await psql(`
       set client_min_messages = warning;
-      do $$ begin if not exists (select 1 from pg_roles where rolname = 'authenticator') then create role authenticator login noinherit; end if; end $$;
+      do $$ begin if not exists (select 1 from pg_roles where rolname = 'authenticator') then begin create role authenticator login noinherit; exception when duplicate_object or unique_violation then null; end; end if; end $$;
       grant anon, authenticated, service_role, cloud_worker to authenticator;
       create or replace function auth.uid() returns uuid language sql stable as $$
         select coalesce(nullif(current_setting('request.jwt.claim.sub', true), ''), (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'))::uuid $$;
