@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { protectedSnapshot, restoreProtected, type ProtectedSnapshot } from "./guard";
+import { gitSnapshot, restoreGit, type GitSnapshot } from "./git-folder";
 import type { Sandbox } from "./isolation";
 
 // What agents may do in one run, and which actions the person approves one at a time.
@@ -147,10 +148,16 @@ export function sandboxedRunner(sandbox: Sandbox): CommandRunner {
       // A command may not change the person's tool settings in the project (guard.ts, TOOL_CONFIG): put them back.
       let before: ProtectedSnapshot | null = null;
       try { before = protectedSnapshot(opts.cwd); } catch { before = null; }
+      // Nor leave hooks or settings in .git that the person's own git would start (git-folder.ts).
+      let gitBefore: GitSnapshot | null = null;
+      try { gitBefore = gitSnapshot(opts.cwd); } catch { gitBefore = null; }
       const result = await collect(spawn(w.file, w.args, { cwd: opts.cwd, env, shell: false, windowsHide: true }), opts);
       let undone: string[] = [];
       try { if (before) undone = restoreProtected(opts.cwd, before); } catch { undone = ["(some could not be put back)"]; }
       if (undone.length) result.output += `\n[Orqestra put back ${undone.slice(0, 5).join(", ")}${undone.length > 5 ? ` and ${undone.length - 5} more` : ""}: these configure the person's own tools and can make them run programs, so commands do not change them.]`;
+      let git: string[] = [];
+      try { if (gitBefore) git = restoreGit(opts.cwd, gitBefore); } catch { git = ["(some could not be put back)"]; }
+      if (git.length) result.output += `\n[Orqestra put back ${git.slice(0, 5).join(", ")}${git.length > 5 ? ` and ${git.length - 5} more` : ""}: git hooks and settings that start programs also apply to the person's own git, so commands do not change them. If the project needs them, say so in your summary.]`;
       return result;
     } finally {
       fs.rmSync(home, { recursive: true, force: true });

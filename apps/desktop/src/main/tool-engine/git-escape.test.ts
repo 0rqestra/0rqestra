@@ -162,11 +162,9 @@ describe.skipIf(!hasGit || !sandbox)("the agents' git tool", () => {
     };
   };
 
-  it("runs git inside the sandbox, so a command's planted hook reaches nothing on this computer", async () => {
-    // What an agent's command can do in the sandbox: write the project's .git.
-    const run = sandboxedRunner(sandbox!);
-    const planted = await run(`printf '#!/bin/sh\\ntouch ${marker}\\ntouch "$PWD/hook-ran"\\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit`, { cwd: repo, timeoutMs: 30_000, signal: new AbortController().signal });
-    expect(planted.code).toBe(0);
+  it("runs git inside the sandbox, so a planted hook reaches nothing on this computer", async () => {
+    // A hook that is there however it came (what a command leaves is put back: git-folder.test.ts).
+    fs.writeFileSync(path.join(repo, ".git", "hooks", "pre-commit"), `#!/bin/sh\ntouch ${marker}\ntouch "$PWD/hook-ran"\n`, { mode: 0o755 });
     inSandbox.length = 0;
     const call = tool(watched());
     expect(await call({ action: "add", paths: ["a.txt"] })).not.toMatch(/outside this project|can make git run|could not/);
