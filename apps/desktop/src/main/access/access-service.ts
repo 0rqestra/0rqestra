@@ -8,6 +8,7 @@ import { unifiedDiff } from "../team/diff";
 import { fileVersion, inside, readFiles } from "../team/workspace";
 import { AccessStore, NO_ACCESS, type AgentAccess } from "./access-store";
 import { AccessDenied, liveRoot, relativeParts, resolveForRead, writeInside } from "./paths";
+import { deliverable, missingFiles, namesIn, notAccepted, type MissingFile, type Origin } from "./completeness";
 import { ChangeLedger, type ChangeEntry, type TaskOutcome } from "./change-ledger";
 import { gitRunner } from "../teams/git-checkout";
 import { isBinary, libraryHidden, listLibrary, pictureAttachment, pictureNote, readLibraryFile } from "../workspace/library-files";
@@ -652,8 +653,39 @@ export class AccessService {
       if (file.status === "same") this.ledger.settle(projectId, runId, file.path, "applied", folder.path);
       else if (file.status === "ready" && entry.base !== undefined && fileHash(folder.path, file.path) === entry.base) ready.push(file.path);
     }
-    if (ready.length) await this.applyRun(projectId, runId, review.previewId, ready);
+    // A file that needs one still waiting stays in the review with it: half of a change is never published by itself.
+    const preview = this.previews.get(review.previewId);
+    const missing = (paths: string[]) => (preview ? this.missingFor(projectId, preview, folder.path, paths) : []);
+    const whole = deliverable(ready, missing);
+    for (const [file, needs] of whole.held) this.record({ projectId, agent: "0rqestra", action: "apply", target: path.join(folder.path, ...file.split("/")), allowed: false, detail: `Held back: it needs ${needs}, which has not been applied.` });
+    if (whole.ready.length) await this.applyRun(projectId, runId, review.previewId, whole.ready, missing(whole.ready).map((m) => m.path));
     else this.onChanges(projectId);
+  }
+
+  // What the chosen files of a preview need that the folder would still lack (completeness.ts).
+  private missingFor(projectId: string, preview: Preview, folder: string, chosen: string[]): MissingFile[] {
+    const workspace = this.workspaceFor(projectId);
+    const latest = new Map<string, ChangeEntry>();
+    for (const e of this.ledger.entries(projectId)) {
+      const key = e.path.toLowerCase();
+      if (e.state !== "dismissed" && e.seq > (latest.get(key)?.seq ?? -1)) latest.set(key, e);
+    }
+    const inFolder = (rel: string): string | null => {
+      try { return fs.readFileSync(resolveForRead(folder, rel), "utf8"); } catch { return null; }
+    };
+    const origin = (key: string): Origin | null => {
+      const e = latest.get(key);
+      if (e?.state !== "pending") return null;
+      const here = preview.items.has(key);
+      const verification = verificationOf(this.ledger.runRecord(projectId, e.runId).tasks[e.taskId]);
+      const reason = here ? null : verification.state === "blocked" ? `Its task did not pass: ${verification.note}` : this.replacedBy(projectId, workspace, e);
+      return { path: e.path, state: reason ? "blocked" : "waiting", here, runId: e.runId, agent: e.agentName, reason };
+    };
+    return missingFiles({
+      selected: chosen.flatMap((p) => { const item = preview.items.get(p.toLowerCase()); return item ? [{ path: item.pending.path, content: item.content }] : []; }),
+      folder: namesIn(folder), team: namesIn(workspace), before: inFolder, origin,
+      differs: (key) => { const e = latest.get(key)!; const now = inFolder(e.path); return now !== null && sha(now) !== e.hash; },
+    });
   }
 
   // Phase 6: a run's detailed log and compact results, for the person following up a result (this project's window
@@ -877,8 +909,9 @@ export class AccessService {
   // is this run's, the folder and its permission, the Git branch (switched since? then nothing is
   // written and the review is stale), each author's permission, teammates' reservations, that the
   // workspace still holds this run's version and no later run changed the file, and the file on
-  // disk (a local edit since the diff is kept and reported as a conflict).
-  async applyRun(projectId: string, runId: unknown, previewId: unknown, chosen: unknown) {
+  // disk (a local edit since the diff is kept and reported as a conflict). When the chosen files need others the folder
+  // would still lack, nothing is written and `missing` names them, until the person accepts exactly those (accept).
+  async applyRun(projectId: string, runId: unknown, previewId: unknown, chosen: unknown, accept?: unknown) {
     const preview = typeof previewId === "string" ? this.previews.get(previewId) : undefined;
     if (!preview || preview.projectId !== projectId || !preview.runId || preview.runId !== runId) throw new Error("Open this run's review again before applying its changes.");
     const wanted = [...new Set(Array.isArray(chosen) ? chosen.filter((p): p is string => typeof p === "string").map((p) => p.toLowerCase()) : [])];
@@ -889,7 +922,7 @@ export class AccessService {
       this.previews.delete(preview.id);
       this.onChanges(projectId);
       const left = this.pendingByRun(projectId)[preview.runId!] ?? { pending: 0, current: 0 };
-      return { applied, conflicts, blocked, stale, remaining: left };
+      return { applied, conflicts, blocked, stale, remaining: left, missing: [] as MissingFile[] };
     };
     const folder = this.store.project(projectId).folders.find((f) => f.id === preview.folderId);
     const refuseAll = (reason: string) => { for (const key of wanted) blocked.push({ path: preview.items.get(key)?.pending.path ?? key, reason }); };
@@ -902,6 +935,8 @@ export class AccessService {
       refuseAll(reason);
       return done(reason);
     }
+    const missing = notAccepted(this.missingFor(projectId, preview, folder.path, wanted), accept);
+    if (missing.length) return { applied, conflicts, blocked, stale: null, remaining: this.pendingByRun(projectId)[preview.runId] ?? { pending: 0, current: 0 }, missing };
     const workspace = this.workspaceFor(projectId);
     const record = this.ledger.runRecord(projectId, preview.runId);
     const entries = this.ledger.entries(projectId).filter((e) => e.runId === preview.runId && e.state === "pending");
@@ -949,7 +984,7 @@ export class AccessService {
   // Applies the chosen files of a preview. Everything is checked again: the author's permission and
   // the folder's (revoked since?), the real path, teammates' reservations, and the file on disk (if
   // it changed since the diff was shown, it is a conflict with a local edit and is not overwritten).
-  apply(projectId: string, previewId: unknown, chosen: unknown) {
+  apply(projectId: string, previewId: unknown, chosen: unknown, accept?: unknown) {
     const preview = typeof previewId === "string" ? this.previews.get(previewId) : undefined;
     if (!preview || preview.projectId !== projectId || preview.runId) throw new Error("Show the changes again before applying them.");
     const wanted = Array.isArray(chosen) ? chosen.filter((p): p is string => typeof p === "string").map((p) => p.toLowerCase()) : [];
@@ -957,6 +992,8 @@ export class AccessService {
     const conflicts: { path: string; reason: string }[] = [];
     const blocked: { path: string; reason: string }[] = [];
     const folder = this.store.project(projectId).folders.find((f) => f.id === preview.folderId);
+    const missing = folder?.write ? notAccepted(this.missingFor(projectId, preview, folder.path, wanted), accept) : [];
+    if (missing.length) return { applied, conflicts, blocked, missing };
     const reserved = folder ? this.reservedByOthers(projectId, wanted.map((w) => preview.items.get(w)?.pending.path ?? w)) : null;
     for (const key of wanted) {
       const item = preview.items.get(key);
@@ -989,7 +1026,7 @@ export class AccessService {
     }
     this.previews.delete(preview.id);
     if (applied.length) this.onChanges(projectId);
-    return { applied, conflicts, blocked };
+    return { applied, conflicts, blocked, missing };
   }
 
   // ---- Commit and push what was applied (the user's buttons, never an agent) --------------------

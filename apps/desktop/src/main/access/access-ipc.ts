@@ -334,10 +334,10 @@ export function registerAccessIpc(
     guard(event);
     return service.previewApply(project(projectId), folderId);
   });
-  ipcMain.handle("access:apply", (event, projectId: unknown, previewId: unknown, paths: unknown) => {
+  ipcMain.handle("access:apply", (event, projectId: unknown, previewId: unknown, paths: unknown, accept: unknown) => {
     guard(event);
     const id = project(projectId);
-    return { result: service.apply(id, previewId, paths), view: state(id) };
+    return { result: service.apply(id, previewId, paths, accept), view: state(id) };
   });
   // One run's changes, from its card in Manager chat (scoped to that run in the main process).
   ipcMain.handle("access:pending-by-run", (event, projectId: unknown) => {
@@ -353,9 +353,9 @@ export function registerAccessIpc(
     guard(event);
     return service.reviewRun(project(projectId), runId, typeof folderId === "string" && folderId ? folderId : undefined);
   });
-  ipcMain.handle("access:apply-run", async (event, projectId: unknown, runId: unknown, previewId: unknown, paths: unknown) => {
+  ipcMain.handle("access:apply-run", async (event, projectId: unknown, runId: unknown, previewId: unknown, paths: unknown, accept: unknown) => {
     guard(event);
-    return service.applyRun(project(projectId), runId, previewId, paths);
+    return service.applyRun(project(projectId), runId, previewId, paths, accept);
   });
   // Commit and push what the user applied: only from these buttons, in a folder that accepts changes.
   ipcMain.handle("access:git-state", (event, projectId: unknown, folderId: unknown) => {
