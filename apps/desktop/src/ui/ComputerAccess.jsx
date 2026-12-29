@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { MissingFiles } from './MissingFiles.jsx';
 import { askConfirm } from './Confirm.jsx';
 import { FolderMenu } from './FolderMenu.jsx';
 import { GithubAutonomy } from './GithubAutonomy.jsx';
@@ -114,14 +115,23 @@ function ApplyChanges({ api, projectId, view, notify, onView, suggestion }) {
   const [preview, setPreview] = useState(null);
   const [chosen, setChosen] = useState(new Set());
   const [result, setResult] = useState(null);
+  const [missing, setMissing] = useState([]);
   const [busy, setBusy] = useState(false);
   const act = async (fn) => { setBusy(true); try { await fn(); } catch (e) { notify?.(errorText(e)); } finally { setBusy(false); } };
   if (!view.pending.length && !result) return <p className="agent-muted">No changes waiting.</p>;
   const show = () => act(async () => {
     const p = await api.previewApply(projectId, folderId);
     setPreview(p);
+    setMissing([]);
     setResult(null);
     setChosen(new Set(p.items.filter((i) => i.status === 'ready').map((i) => i.path)));
+  });
+  const apply = (accept = []) => act(async () => {
+    const r = await api.apply(projectId, preview.previewId, [...chosen], accept);
+    setMissing(r.result.missing || []);
+    if (r.result.missing?.length) return;
+    setResult({ ...r.result, folderId: preview.folderId || folderId }); setPreview(null); onView(r.view);
+    notify?.(r.result.applied.length ? `Applied ${r.result.applied.length} file${r.result.applied.length === 1 ? '' : 's'} to your folder.` : 'Nothing was applied.');
   });
   return (
     <div className="access-apply">
@@ -139,7 +149,7 @@ function ApplyChanges({ api, projectId, view, notify, onView, suggestion }) {
         <ul className="access-diff-list">
           {preview.items.map((i) => <li key={i.path} className={`access-diff is-${i.status}`}>
             <label>
-              <input type="checkbox" disabled={i.status !== 'ready'} checked={chosen.has(i.path)} onChange={(e) => { const next = new Set(chosen); if (e.target.checked) next.add(i.path); else next.delete(i.path); setChosen(next); }}/>
+              <input type="checkbox" disabled={i.status !== 'ready'} checked={chosen.has(i.path)} onChange={(e) => { const next = new Set(chosen); if (e.target.checked) next.add(i.path); else next.delete(i.path); setChosen(next); setMissing([]); }}/>
               <strong>{i.path}</strong> <small>{i.isNew ? 'new file' : 'changed'} · by {i.agent}</small>
             </label>
             {i.status === 'blocked' && <div className="setup-error" role="alert"><span>Blocked: {i.reason}</span></div>}
@@ -147,12 +157,9 @@ function ApplyChanges({ api, projectId, view, notify, onView, suggestion }) {
             {i.diff && <pre className="access-diff-text">{i.diff}</pre>}
           </li>)}
         </ul>
+        {missing.length > 0 && <MissingFiles missing={missing} busy={busy} onSelect={(paths) => { setChosen(new Set([...chosen, ...paths])); setMissing([]); }} onApply={apply}/>}
         <div className="setup-actions">
-          <button type="button" className="button primary-button" disabled={busy || !chosen.size} onClick={() => act(async () => {
-            const r = await api.apply(projectId, preview.previewId, [...chosen]);
-            setResult({ ...r.result, folderId: preview.folderId || folderId }); setPreview(null); onView(r.view);
-            notify?.(r.result.applied.length ? `Applied ${r.result.applied.length} file${r.result.applied.length === 1 ? '' : 's'} to your folder.` : 'Nothing was applied.');
-          })}>Apply {chosen.size} file{chosen.size === 1 ? '' : 's'}</button>
+          <button type="button" className="button primary-button" disabled={busy || !chosen.size} onClick={() => apply()}>Apply {chosen.size} file{chosen.size === 1 ? '' : 's'}</button>
           <button type="button" className="button" onClick={() => setPreview(null)}>Cancel</button>
         </div>
       </>}
