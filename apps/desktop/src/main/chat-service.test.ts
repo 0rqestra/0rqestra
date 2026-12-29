@@ -617,6 +617,27 @@ describe("Auto byter AI när kvoten är slut", () => {
     expect(codex.requests[1]?.workBrowser).toBeUndefined();
     codex.queues[1]!.end(); await tick();
   });
+  it("names only controls that exist when access is missing", async () => {
+    const claude = new FakeAdapter("claude"), codex = new FakeAdapter("codex");
+    const said: string[] = [];
+    const plain = new ChatService({ claude, codex }, () => "/tmp", Date.now, () => null, () => null, () => "/tmp");
+    await plain.providers(true);
+    plain.start({ ...valid, provider: "codex", direct: true }, (_id, e) => said.push(JSON.stringify(e)));
+    codex.queues[0]!.end(); await tick();
+    expect(said.join(" ")).toMatch(/Codex changes files only when commands are allowed for the message/);
+    // An Allow for something else, or none at all, never lets the commands through.
+    const { DirectApprovals } = await import("./access/direct-approvals.js");
+    const approvals = new DirectApprovals();
+    plain.useDirectApprovals(approvals);
+    await plain.providers(true);
+    const send = (requestId: string) => plain.start({ ...valid, requestId, provider: "codex", direct: true, directCommands: true }, () => {});
+    expect(() => send("req-unasked")).toThrow(/needs your approval. Send the message again and choose Allow\.$/);
+    expect(codex.requests).toHaveLength(1);
+    approvals.allow(valid.projectId, { commands: true, browser: false }, "once", "req-allowed");
+    send("req-allowed");
+    expect(codex.requests[1]).toMatchObject({ workFolder: "/tmp", workCommands: true });
+    codex.queues[1]!.end(); await tick();
+  });
 });
 
  describe("requested inline visualization",()=>{
