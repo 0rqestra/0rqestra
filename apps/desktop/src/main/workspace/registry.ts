@@ -3,10 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { currentPlatform, folderLabel, normalizeLocalPath, samePath, type PathPlatform } from "./paths";
 import type { WorkspaceConfig, WorkspaceLocation } from "./types";
+import { readStored } from "../stored-json";
 
 // The Workspace Registry: one workspace configuration per project, in userData/workspaces/registry.json.
 // Like Computer access, the file is read again on every call (a change in one window or service is
-// seen at once) and written atomically. An unreadable file is kept aside, never overwritten silently.
+// seen at once) and written atomically. A damaged file is kept aside, and one that cannot be read right now throws
+// (the resolver then uses Computer access): neither is overwritten silently.
 
 export const PROJECT_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
@@ -157,25 +159,10 @@ export class WorkspaceRegistry {
   }
 
   private read(): RegistryFile {
-    let text: string;
-    try {
-      text = fs.readFileSync(this.file, "utf8");
-    } catch {
-      return { version: 1, projects: {} };
-    }
-    try {
-      const v = JSON.parse(text) as RegistryFile;
-      if (v && v.version === 1 && v.projects && typeof v.projects === "object") return v;
-    } catch {
-      /* handled below */
-    }
-    // Unreadable: kept aside once, so the configurations can be recovered by hand.
-    try {
-      fs.copyFileSync(this.file, `${this.file}.unreadable-${Date.now()}`);
-      fs.rmSync(this.file, { force: true });
-    } catch {
-      /* the next write replaces it */
-    }
+    const v = readStored(this.file) as RegistryFile | null | undefined;
+    if (v && v.version === 1 && v.projects && typeof v.projects === "object") return v;
+    // Not a registry this version knows: kept aside once, so the configurations can be recovered by hand.
+    if (v !== undefined) fs.renameSync(this.file, `${this.file}.unreadable-${Date.now()}`);
     return { version: 1, projects: {} };
   }
 

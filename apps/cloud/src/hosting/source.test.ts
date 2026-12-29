@@ -50,6 +50,26 @@ describe("where a deploy gets its files", () => {
     await expect(new StorageHostingSource(store({})).pull(OWNER, "padel", tmp)).rejects.toBeInstanceOf(HostingError);
   });
 
+  it("never deploys a project with a listed file missing: it lists again, and otherwise stops and names the file", async () => {
+    const files = { [`${OWNER}/duel/server.js`]: "require('./match.js')", [`${OWNER}/duel/match.js`]: "m" };
+    // Storage answers "not there" for one file it listed (a refused or lost read looks the same as a removed file).
+    const lost = store(files);
+    const get = lost.get.bind(lost);
+    lost.get = (key) => (key.endsWith("match.js") ? Promise.resolve(null) : get(key));
+    await expect(new StorageHostingSource(lost).pull(OWNER, "duel", tmp)).rejects.toThrow(/match\.js is in the project's file list but could not be read/);
+
+    // Removed while the files were copied: the next list no longer has it, and nothing of the first copy is left.
+    const left: Record<string, string> = { ...files, [`${OWNER}/duel/old.js`]: "o" };
+    const moving = store(left);
+    const read = moving.get.bind(moving);
+    moving.get = (key) => {
+      if (key.endsWith("match.js")) { delete left[`${OWNER}/duel/match.js`]; delete left[`${OWNER}/duel/server.js`]; }
+      return read(key);
+    };
+    await new StorageHostingSource(moving).pull(OWNER, "duel", tmp);
+    expect(fs.readdirSync(tmp)).toEqual(["old.js"]);
+  });
+
   it("refuses names that are not an owner and a project", async () => {
     for (const [o, p] of [["x", "padel"], [OWNER, "../x"], [OWNER, ""], [`${OWNER}/..`, "p"]] as const) await expect(new StorageHostingSource(store({})).pull(o, p, tmp)).rejects.toThrow(/cannot be hosted/);
   });

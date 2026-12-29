@@ -25,6 +25,8 @@ export interface ManagedUsage {
 }
 
 const sha = (data: Buffer) => crypto.createHash("sha256").update(data).digest("hex");
+// The most rows asked for at a time. The Data API may give fewer (its own limit, usually 1000) and does not say so.
+const LIST_PAGE = 1000;
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
 
 export class ManagedWorkspaceClient implements SyncBackend {
@@ -40,10 +42,19 @@ export class ManagedWorkspaceClient implements SyncBackend {
     // Access first: row-level security shows a member without access an empty list, which a mirror must
     // never take for "every file was removed" (it would delete this computer's copies). workspace_usage
     // refuses instead when access has ended.
-    await this.usage();
-    const rows = await this.calls.select<{ path: string; sha256: string; size: number; updated_at: string; updated_by: string | null }>(
-      "workspace_files", `select=path,sha256,size,updated_at,updated_by&project_id=eq.${this.projectId}&order=path.asc`,
-    );
+    const total = Number((await this.usage()).files);
+    type Row = { path: string; sha256: string; size: number; updated_at: string; updated_by: string | null };
+    const rows: Row[] = [];
+    // Page by page, for the same reason: a file left out would be taken for removed too. Done at an answer that is
+    // not full, once every file the project says it has is here, or at an empty one.
+    for (;;) {
+      const after = rows.at(-1)?.path;
+      const page = await this.calls.select<Row>(
+        "workspace_files", `select=path,sha256,size,updated_at,updated_by&project_id=eq.${this.projectId}&order=path.asc&limit=${LIST_PAGE}${after === undefined ? "" : `&path=gt.${encodeURIComponent(after)}`}`,
+      );
+      rows.push(...page);
+      if (!page.length || (page.length < LIST_PAGE && !(rows.length < total))) break;
+    }
     return rows.map((r) => ({ path: r.path, sha256: r.sha256, size: Number(r.size), updatedAt: r.updated_at, updatedBy: r.updated_by }));
   }
 

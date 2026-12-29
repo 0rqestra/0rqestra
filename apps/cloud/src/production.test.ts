@@ -89,6 +89,93 @@ describe("project files in Supabase Storage", () => {
     await expect(files.checkpoint("../x", 1, work)).rejects.toThrow(/Invalid run/);
   });
 
+  it("keeps the copy of an earlier conflict, never takes a name the run itself uses, and saves the same copy once", async () => {
+    const s = fakeStorage();
+    const files = new SupabaseProjectFiles(new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: s.fetch }));
+    const at = (rel: string) => s.objects.get(`${USER}/p1/${rel}`)?.toString();
+    s.objects.set(`${USER}/p1/a.txt`, Buffer.from("base"));
+    const first = tmp();
+    const second = tmp();
+    await files.pull(USER, "p1", first, "run-1");
+    await files.pull(USER, "p1", second, "run-2");
+    s.objects.set(`${USER}/p1/a.txt`, Buffer.from("person"));
+    write(first, "a.txt", "run 1");
+    await files.publish(USER, "p1", first, "run-1");
+    // Published again after a lost answer: the copy is already there.
+    await files.publish(USER, "p1", first, "run-1");
+    write(second, "a.txt", "run 2");
+    write(second, "a.txt.from-cloud-2", "the run's own file");
+    await files.publish(USER, "p1", second, "run-2");
+    expect([at("a.txt"), at("a.txt.from-cloud"), at("a.txt.from-cloud-2"), at("a.txt.from-cloud-3")]).toEqual(["person", "run 1", "the run's own file", "run 2"]);
+    expect([...s.objects.keys()].filter((k) => k.startsWith(USER))).toHaveLength(4);
+  });
+
+  it("never overwrites or deletes a file of the person's that it cannot read", async () => {
+    const s = fakeStorage();
+    let unreadable = false;
+    const files = new SupabaseProjectFiles(new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: (async (input: string | URL, init?: RequestInit) => {
+      if (unreadable && !init?.method && /\/p1\/(new|gone)\.txt$/.test(String(input))) return new Response("{}", { status: 400 });
+      return s.fetch(input, init);
+    }) as typeof globalThis.fetch }));
+    const at = (rel: string) => s.objects.get(`${USER}/p1/${rel}`)?.toString();
+    s.objects.set(`${USER}/p1/gone.txt`, Buffer.from("base"));
+    const work = tmp();
+    await files.pull(USER, "p1", work, "run-1");
+    // Both make new.txt, and the run deletes gone.txt; the person's files cannot be read just then.
+    s.objects.set(`${USER}/p1/new.txt`, Buffer.from("person"));
+    write(work, "new.txt", "run");
+    fs.rmSync(path.join(work, "gone.txt"));
+    unreadable = true;
+    expect(await files.publish(USER, "p1", work, "run-1")).toEqual({ written: [], deleted: [], conflicts: ["gone.txt", "new.txt"] });
+    expect([at("new.txt"), at("new.txt.from-cloud"), at("gone.txt")]).toEqual(["person", "run", "base"]);
+  });
+
+  it("stops when a listed file cannot be read, and starts over when it was removed meanwhile", async () => {
+    const s = fakeStorage();
+    let onRead = (): boolean => true;
+    let reads = 0;
+    const store = new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: (async (input: string | URL, init?: RequestInit) => {
+      const key = decodeURIComponent(new URL(String(input)).pathname);
+      if (!init?.method && key.endsWith("/b.txt")) { reads += 1; if (!onRead()) return new Response("{}", { status: 400 }); }
+      return s.fetch(input, init);
+    }) as typeof globalThis.fetch });
+    const files = new SupabaseProjectFiles(store);
+    for (const f of ["a.txt", "b.txt"]) s.objects.set(`${USER}/p1/${f}`, Buffer.from(f));
+    onRead = () => false;
+    await expect(files.pull(USER, "p1", tmp(), "run-4")).rejects.toThrow(/b\.txt is in the project's file list but could not be read/);
+    expect(reads).toBe(3);
+    expect(s.objects.has("_runs/run-4/base.json")).toBe(false);
+    // The person removes both files while they are copied: the run gets the project as it is after that.
+    onRead = () => { for (const f of ["a.txt", "b.txt"]) s.objects.delete(`${USER}/p1/${f}`); s.objects.set(`${USER}/p1/c.txt`, Buffer.from("c")); return false; };
+    const work = tmp();
+    await files.pull(USER, "p1", work, "run-5");
+    expect(fs.readdirSync(work)).toEqual(["c.txt"]);
+    expect(Object.keys(JSON.parse(s.objects.get("_runs/run-5/base.json")!.toString()) as object)).toEqual(["c.txt"]);
+  });
+
+  it("keeps only the run's own files in a checkpoint, also when the folder changes while it is made", async () => {
+    const s = fakeStorage();
+    const work = tmp();
+    const other = tmp();
+    write(work, "a.txt", "first");
+    write(work, "sub/b.txt", "second");
+    write(other, "b.txt", "not the run's");
+    // The run's container is still working: the folder changes after the first file is saved.
+    let changed = false;
+    const store = new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: (async (input: string | URL, init?: RequestInit) => {
+      if (!changed && String(input).includes("/blobs/")) {
+        changed = true;
+        fs.renameSync(path.join(work, "sub"), path.join(work, "was-sub"));
+        fs.symlinkSync(other, path.join(work, "sub"));
+      }
+      return s.fetch(input, init);
+    }) as typeof globalThis.fetch });
+    await new SupabaseProjectFiles(store).checkpoint("run-3", 1, work);
+    expect(changed).toBe(true);
+    const kept = [...s.objects].filter(([k]) => k.includes("/blobs/")).map(([, v]) => v.toString());
+    expect(kept).toEqual(["first"]);
+  });
+
   it("never writes outside the run's folder, whatever names are in storage", async () => {
     const s = fakeStorage();
     const files = new SupabaseProjectFiles(new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: s.fetch }));

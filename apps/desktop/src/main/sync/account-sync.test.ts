@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { AccountSync } from "./account-sync";
 import { applyItems, type RemoteItem, type SyncChange, type WindowProject } from "./sync-items";
 
@@ -326,5 +326,68 @@ describe("account sync engine", () => {
     expect(texts(a)).toEqual(["Use APA", "Write in Swedish"]);
     // Messages of both devices are kept too.
     expect(a.projects[0]!.messages.map((m) => m.id).sort()).toEqual(["m-1", "m-2"]);
+  });
+});
+
+describe("the agreed state cannot be read when the app starts", () => {
+  afterEach(() => vi.restoreAllMocks());
+  // The file is there, but another program holds it.
+  const hold = () => {
+    const real = fs.readFileSync;
+    const spy = vi.spyOn(fs, "readFileSync").mockImplementation(((file: string, ...rest: []) => {
+      if (String(file).endsWith("user-a.json")) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      return real(file, ...rest);
+    }) as never);
+    return () => spy.mockRestore();
+  };
+  const synced = async () => {
+    const server = new FakeServer();
+    const clock = { t: 1000 };
+    const dir = tmp();
+    const a = device(server, dir, clock, [project("p1", "Garden", [msg("m1", "one"), msg("m2", "two")])]);
+    a.engine.start("user-a");
+    await settle(a);
+    a.engine.stop();
+    return { server, clock, dir, projects: a.projects, file: path.join(dir, "user-a.json") };
+  };
+
+  it("is not a first sync: nothing is sent, fetched or written until it is read, and edits made here are kept", async () => {
+    const { server, clock, dir, projects, file } = await synced();
+    const before = fs.readFileSync(file, "utf8");
+    // Changed and deleted here while the app was closed or offline.
+    const a = device(server, dir, clock, [{ ...projects[0]!, name: "Garden, renamed here", messages: [msg("m1", "one")] }]);
+    clock.t = 2000;
+    server.calls = [];
+    const release = hold();
+    a.engine.start("user-a");
+    await settle(a);
+    expect(a.engine.current).toMatchObject({ state: "error", problem: expect.stringMatching(/could not be read right now/) });
+    expect(server.calls).toEqual([]);
+    release();
+    expect(fs.readFileSync(file, "utf8")).toBe(before);
+    await a.engine.syncNow();
+    expect(a.engine.current.state).toBe("synced");
+    await settle(a);
+    expect(a.projects[0]!.name).toBe("Garden, renamed here");
+    expect(a.projects[0]!.messages.map((m) => m.id)).toEqual(["m1"]);
+    expect(server.rows.get("p1")!.body).toMatchObject({ name: "Garden, renamed here" });
+    expect(server.rows.get("p1/c0/m2")!.deleted).toBe(true);
+  });
+
+  it("items the window never got are sent to it when the state is read, not taken for deleted here", async () => {
+    const { server, clock, dir, projects, file } = await synced();
+    const saved = JSON.parse(fs.readFileSync(file, "utf8")) as { unacked: RemoteItem[] };
+    saved.unacked = [server.rows.get("p1/c0/m2")!];
+    fs.writeFileSync(file, JSON.stringify(saved));
+    const a = device(server, dir, clock, [{ ...projects[0]!, messages: [msg("m1", "one")] }]);
+    const release = hold();
+    a.engine.start("user-a");
+    await settle(a);
+    release();
+    await a.engine.syncNow();
+    expect(a.projects[0]!.messages.map((m) => m.id)).toEqual(["m1", "m2"]);
+    a.report();
+    await a.engine.syncNow();
+    expect(server.rows.get("p1/c0/m2")!.deleted).toBe(false);
   });
 });

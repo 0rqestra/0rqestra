@@ -15,6 +15,7 @@ import {
   type IpcMainInvokeEvent,
 } from "electron";
 import { macAppMenuTemplate } from "../app-menu";
+import { writeStored } from "../stored-json";
 import { prepareDownloadFolder } from "./files";
 import { extractWithDitto, macBundlePath, startWindowsInstaller, swapMacBundle } from "./install";
 import { downloadPageUrl, parseUpdateConfig, platformKey } from "./manifest";
@@ -305,7 +306,7 @@ export function startUpdater(getWindow: () => BrowserWindow | null, appName: str
     },
     writeSnooze(raw) {
       try {
-        fs.writeFileSync(snoozeFile, raw);
+        writeStored(snoozeFile, raw);
       } catch {
         // Not being able to remember "Later" only means asking again sooner.
       }
@@ -323,7 +324,7 @@ export function startUpdater(getWindow: () => BrowserWindow | null, appName: str
   };
   const setAutomatic = (on: boolean): boolean => {
     try {
-      fs.writeFileSync(settingsFile, serializeUpdateSettings({ automatic: on }));
+      writeStored(settingsFile, serializeUpdateSettings({ automatic: on }));
     } catch (error) {
       console.error("Could not save the update setting:", error);
       bridge.send({ enabled: true, snapshot: updater.snapshot(), automatic: bridge.automatic, notice: { kind: "error", message: "The setting could not be saved.", detail: error instanceof Error ? error.message : String(error) }, open: true });

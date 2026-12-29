@@ -1,5 +1,6 @@
 import { memoryRef } from "../team/orchestration-context";
 import type { MissionResult } from "../team/mission";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -8,6 +9,10 @@ import path from "node:path";
 // (userData/access/changes/<project>.json) so a run's "Review changes" still works after a restart.
 // Each delivery stores the hash of the workspace file right after the run wrote it, so a review can
 // tell when a later run (or Undo) changed that file since; the content itself stays in the workspace.
+//
+// A run's detailed log (up to MAX_DETAILS answers) is most of the data and is read only when a person opens a run, so
+// it is kept apart, one file per run (changes/<project>.details/<run>.jsonl), and each entry is added at its end. The
+// project's file is written whole on every event of a run: with the logs in it, that grew with every run ever made.
 
 export type ChangeState = "pending" | "applied" | "dismissed";
 
@@ -45,6 +50,8 @@ const PROJECT_ID = /^[A-Za-z0-9_-]{1,100}$/;
 
 export class ChangeLedger {
   private readonly cache = new Map<string, LedgerFile>();
+  // Lines in a run's log file, for the files this session has added to.
+  private readonly lines = new Map<string, number>();
 
   // Without a folder the ledger lives in memory only (tests).
   constructor(private readonly dir: string | null) {}
@@ -52,6 +59,56 @@ export class ChangeLedger {
   private file(projectId: string): string | null {
     if (!PROJECT_ID.test(projectId)) throw new Error("Unknown project.");
     return this.dir ? path.join(this.dir, `${projectId}.json`) : null;
+  }
+
+  private detailsDir(projectId: string): string | null {
+    const file = this.file(projectId);
+    return file ? file.replace(/\.json$/, ".details") : null;
+  }
+
+  // A hash, so a run id is never part of a path as it is.
+  private detailsFile(projectId: string, runId: string): string | null {
+    const dir = this.detailsDir(projectId);
+    return dir ? path.join(dir, `${crypto.createHash("sha256").update(runId).digest("hex").slice(0, 32)}.jsonl`) : null;
+  }
+
+  private readDetails(file: string): DetailEntry[] {
+    let text: string;
+    try { text = fs.readFileSync(file, "utf8"); } catch (error) {
+      // Only a log that is not there is empty: one that cannot be read right now must not be written over.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+    return text.split("\n").flatMap((line): DetailEntry[] => {
+      // A line the app was stopped in the middle of is left out.
+      try { return line ? [JSON.parse(line) as DetailEntry] : []; } catch { return []; }
+    });
+  }
+
+  private writeDetails(file: string, entries: DetailEntry[]): void {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(`${file}.tmp`, entries.map((e) => `${JSON.stringify(e)}\n`).join(""), "utf8");
+    fs.renameSync(`${file}.tmp`, file);
+    this.lines.set(file, entries.length);
+  }
+
+  // Logs an earlier version kept in the project's file move to their own files, once.
+  private moveDetails(projectId: string, data: LedgerFile): void {
+    let moved = false;
+    for (const [runId, run] of Object.entries(data.runs)) {
+      const file = this.detailsFile(projectId, runId);
+      if (!file || !Array.isArray(run.details)) continue;
+      try {
+        const have = this.readDetails(file);
+        const seen = new Set(have.map((e) => JSON.stringify(e)));
+        this.writeDetails(file, [...have, ...run.details.filter((e) => !seen.has(JSON.stringify(e)))].slice(-MAX_DETAILS));
+        delete run.details;
+        moved = true;
+      } catch {
+        // Not moved (a full disk): it stays where it is and is moved another time.
+      }
+    }
+    if (moved) try { this.save(projectId, data); } catch { /* saved with the next event */ }
   }
 
   private load(projectId: string): LedgerFile {
@@ -68,6 +125,7 @@ export class ChangeLedger {
       }
     }
     this.cache.set(projectId, data);
+    this.moveDetails(projectId, data);
     return data;
   }
 
@@ -81,7 +139,14 @@ export class ChangeLedger {
     const runIds = Object.keys(data.runs);
     if (runIds.length > MAX_RUNS) {
       const used = new Set(data.files.map((f) => f.runId));
-      for (const id of runIds.slice(0, runIds.length - MAX_RUNS)) if (!used.has(id)) delete data.runs[id];
+      for (const id of runIds.slice(0, runIds.length - MAX_RUNS)) if (!used.has(id)) {
+        delete data.runs[id];
+        const log = this.detailsFile(projectId, id);
+        if (!log) continue;
+        this.lines.delete(log);
+        // A log that cannot be removed now (open in another program) never stops the project's file from being saved.
+        try { fs.rmSync(log, { force: true }); } catch { /* left behind */ }
+      }
     }
     const file = this.file(projectId);
     if (!file) return;
@@ -123,9 +188,23 @@ export class ChangeLedger {
 
   detail(projectId: string, runId: string, entry: DetailEntry): void {
     const data = this.load(projectId);
-    const r = this.run(data, runId);
-    r.details = [...(r.details ?? []), { ...entry, ...(entry.text ? { text: entry.text.slice(0, DETAIL_TEXT) } : {}) }].slice(-MAX_DETAILS);
-    this.save(projectId, data);
+    const kept = { ...entry, ...(entry.text ? { text: entry.text.slice(0, DETAIL_TEXT) } : {}) };
+    const file = this.detailsFile(projectId, runId);
+    if (!file) {
+      const r = this.run(data, runId);
+      r.details = [...(r.details ?? []), kept].slice(-MAX_DETAILS);
+      return;
+    }
+    // The run is in the project's file before its log exists, so a dropped run always takes its log with it.
+    if (!data.runs[runId]) { this.run(data, runId); this.save(projectId, data); }
+    const count = this.lines.get(file);
+    // First entry of this session: rewritten whole, so a line cut short by a crash never swallows the next one. Later
+    // the oldest entries are dropped now and then, not on every entry.
+    if (count === undefined || count >= 2 * MAX_DETAILS) { this.writeDetails(file, [...this.readDetails(file), kept].slice(-MAX_DETAILS)); return; }
+    // Forgotten until it is written: after a failed write the next entry rewrites the file, without the half line.
+    this.lines.delete(file);
+    fs.appendFileSync(file, `${JSON.stringify(kept)}\n`, "utf8");
+    this.lines.set(file, count + 1);
   }
 
   result(projectId: string, runId: string, taskId: string, result: unknown): void {
@@ -164,7 +243,13 @@ export class ChangeLedger {
   }
 
   runRecord(projectId: string, runId: string): RunRecord {
-    return this.load(projectId).runs[runId] ?? { tasks: {}, checks: [] };
+    const record = this.load(projectId).runs[runId] ?? { tasks: {}, checks: [] };
+    const file = this.detailsFile(projectId, runId);
+    if (!file) return record;
+    let log: DetailEntry[] = [];
+    try { log = this.readDetails(file); } catch { /* cannot be read right now: the rest of the record is still shown */ }
+    const details = [...(record.details ?? []), ...log].slice(-MAX_DETAILS);
+    return details.length ? { ...record, details } : record;
   }
 
   entries(projectId: string): ChangeEntry[] {
@@ -204,5 +289,9 @@ export class ChangeLedger {
     this.cache.delete(projectId);
     const file = this.file(projectId);
     if (file) fs.rmSync(file, { force: true });
+    const logs = this.detailsDir(projectId);
+    if (!logs) return;
+    fs.rmSync(logs, { recursive: true, force: true });
+    for (const key of this.lines.keys()) if (path.dirname(key) === logs) this.lines.delete(key);
   }
 }

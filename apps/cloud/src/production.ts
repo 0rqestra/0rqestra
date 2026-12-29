@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { openAIClient } from "../../desktop/src/main/tool-engine/clients";
 import type { ModelClient } from "../../desktop/src/main/tool-engine/standard";
-import { manifestDigest, NOT_KEPT, NOT_PUBLISHED, plainFiles, type Manifest, type ProjectFiles, type Published } from "./project-files";
+import { copyNames, manifestDigest, NOT_KEPT, NOT_PUBLISHED, plainFiles, runFile, UNREADABLE, type Manifest, type ProjectFiles, type Published } from "./project-files";
 import { supabaseHeaders, type SupabaseAuth } from "./queue";
 
 // What the worker uses in production, against Orqestra's Supabase project:
@@ -165,19 +165,31 @@ export class SupabaseProjectFiles implements ProjectFiles {
 
   async pull(userId: string, projectId: string, into: string, runId: string): Promise<void> {
     const prefix = this.project(userId, projectId);
-    const base: Record<string, string> = {};
-    let bytes = 0;
-    for (const key of await this.store.list(prefix)) {
-      const rel = key.slice(prefix.length + 1);
-      if (!safeRel(rel)) continue;
-      const body = await this.store.get(key);
-      if (!body) continue;
-      bytes += body.length;
-      if (bytes > this.maxBytes) throw new Error("The project is larger than a cloud run may take.");
-      writeInside(into, rel, body);
-      base[rel] = sha(body);
+    // A listed file that cannot be read is never left out: the run would work without it, and could save a file of its
+    // own over it. It may have been removed while the files were copied, so the copy starts over from a new list (three tries).
+    let missing = "";
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const base: Record<string, string> = {};
+      let bytes = 0;
+      missing = "";
+      for (const key of await this.store.list(prefix)) {
+        const rel = key.slice(prefix.length + 1);
+        if (!safeRel(rel)) continue;
+        const body = await this.store.get(key);
+        if (!body) { missing = rel; break; }
+        bytes += body.length;
+        if (bytes > this.maxBytes) throw new Error("The project is larger than a cloud run may take.");
+        writeInside(into, rel, body);
+        base[rel] = sha(body);
+      }
+      if (!missing) {
+        await this.store.put(`${this.runKey(runId)}/base.json`, Buffer.from(JSON.stringify(base)));
+        return;
+      }
+      // Only what this copy wrote: the folder can be a disk of its own, with a lost+found that is not ours.
+      for (const top of new Set(Object.keys(base).map((rel) => rel.split("/")[0]!))) fs.rmSync(path.join(into, top), { recursive: true, force: true });
     }
-    await this.store.put(`${this.runKey(runId)}/base.json`, Buffer.from(JSON.stringify(base)));
+    throw new Error(`${missing} is in the project's file list but could not be read, so the run was not started. Try again in a moment.`);
   }
 
   async checkpoint(runId: string, attempt: number, from: string): Promise<string> {
@@ -195,14 +207,9 @@ export class SupabaseProjectFiles implements ProjectFiles {
         now.set(rel, old);
         continue;
       }
-      let body: Buffer;
-      try {
-        body = fs.readFileSync(path.join(from, rel));
-      } catch (e) {
-        // Removed since the folder was read: not part of this checkpoint.
-        if ((e as NodeJS.ErrnoException).code === "ENOENT") { bytes -= f.size; continue; }
-        throw e;
-      }
+      const body = runFile(from, rel);
+      // Removed or replaced since the folder was read: not part of this checkpoint.
+      if (!body) { bytes -= f.size; continue; }
       const hash = sha(body);
       if (![...before.values()].some((b) => b.hash === hash)) await this.store.put(`${run}/blobs/${hash}`, body);
       now.set(rel, { size: f.size, mtimeMs: f.mtimeMs, hash });
@@ -249,18 +256,24 @@ export class SupabaseProjectFiles implements ProjectFiles {
     const base = raw ? (JSON.parse(raw.toString("utf8")) as Record<string, string>) : {};
     const now = plainFiles(from, NOT_PUBLISHED);
     const current = new Set((await this.store.list(prefix)).map((k) => k.slice(prefix.length + 1)));
-    const theirsOf = async (rel: string) => (current.has(rel) ? ((b) => (b ? sha(b) : null))(await this.store.get(`${prefix}/${rel}`)) : null);
+    const theirsOf = async (rel: string) => (current.has(rel) ? ((b) => (b ? sha(b) : UNREADABLE))(await this.store.get(`${prefix}/${rel}`)) : null);
     const out: Published = { written: [], deleted: [], conflicts: [] };
     for (const rel of now.keys()) {
       if (!safeRel(rel)) continue;
-      const body = fs.readFileSync(path.join(from, rel));
+      const body = runFile(from, rel);
+      if (!body) continue;
       const mine = sha(body);
       const was = base[rel] ?? null;
       if (mine === was) continue;
       const theirs = await theirsOf(rel);
       if (theirs === mine) continue;
       if (theirs !== was) {
-        await this.store.put(`${prefix}/${rel}.from-cloud`, body);
+        // An earlier conflict's copy is kept, unless it is this very version (a publish that is tried again).
+        for (const name of copyNames(rel, (x) => now.has(x) || x in base)) {
+          if (current.has(name) && (await theirsOf(name)) !== mine) continue;
+          if (!current.has(name)) await this.store.put(`${prefix}/${name}`, body);
+          break;
+        }
         out.conflicts.push(rel);
         continue;
       }

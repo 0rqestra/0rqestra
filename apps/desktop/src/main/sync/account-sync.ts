@@ -16,6 +16,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { readStored } from "../stored-json";
 import { MAX_CHANGES_PER_PUSH, diff, flatten, mergeMemory, type BaseEntry, type RemoteItem, type SyncChange, type WindowProject } from "./sync-items";
 
 export type SyncRpc = (fn: "sync_push" | "sync_pull", args: Record<string, unknown>) => Promise<unknown>;
@@ -77,6 +78,9 @@ export class AccountSync {
   private after = "";
   private base = new Map<string, BaseEntry>();
   private latest: WindowProject[] | null = null;
+  // Whether the account's saved state has been read (or there is none). Until then nothing is pulled, pushed or saved:
+  // taken for a first sync, the account's copy would win over what was changed here.
+  private loaded = false;
   // Items from other devices the window has not confirmed, and the number of the latest sending. Until the
   // window confirms it, nothing is pushed: what it reports would not have them yet and would read as deleted.
   private unacked: RemoteItem[] = [];
@@ -126,16 +130,43 @@ export class AccountSync {
       this.setStatus({ state: "off", userId: null, lastSyncedAt: null, localOnly: 0, problem: null });
       return;
     }
+    this.base = new Map();
+    this.since = 0;
+    this.after = "";
+    this.unacked = [];
+    this.known = null;
+    this.loaded = false;
+    this.gen += 1;
+    // A state that cannot be read right now is tried again at every cycle, which also says so.
+    try { this.restore(userId); } catch { /* see cycle */ }
+    this.setStatus({ state: "syncing", userId, lastSyncedAt: null, localOnly: 0, problem: null });
+    this.kick();
+  }
+
+  private restore(userId: string): void {
     const saved = this.load(userId);
     this.base = new Map(saved?.base ?? []);
     this.since = saved?.since ?? 0;
     this.after = saved?.after ?? "";
     this.unacked = saved?.unacked ?? [];
     this.known = saved?.known ? new Map(saved.known) : null;
-    this.gen += 1;
     this.fresh = !saved;
-    this.setStatus({ state: "syncing", userId, lastSyncedAt: null, localOnly: 0, problem: null });
-    this.kick();
+    this.loaded = true;
+  }
+
+  // Read later than the start: the window has already been told there is nothing to apply, and may have reported.
+  private restoreLate(userId: string): void {
+    this.restore(userId);
+    if (this.unacked.length) {
+      // It gets them now, as a new sending; what it reported before does not have them.
+      this.gen += 1;
+      this.deps.emit(this.gen, [...this.unacked]);
+    } else if (this.latest && this.windowGen === this.gen) this.markDirty(this.latest);
+  }
+
+  private markDirty(projects: WindowProject[]): void {
+    const at = this.now();
+    for (const change of diff(this.base, flatten(projects), at, hashBody)) if (!this.dirtyAt.has(change.id)) this.dirtyAt.set(change.id, at);
   }
 
   // The window opened (or the account changed): what it has to apply first.
@@ -153,9 +184,7 @@ export class AccountSync {
       this.unacked = [];
       this.save(this.userId);
     }
-    const at = this.now();
-    const now = flatten(projects);
-    for (const change of diff(this.base, now, at, hashBody)) if (!this.dirtyAt.has(change.id)) this.dirtyAt.set(change.id, at);
+    if (this.loaded) this.markDirty(projects);
     if (this.pushTimer) return;
     this.pushTimer = this.setTimer(() => {
       this.pushTimer = null;
@@ -194,6 +223,7 @@ export class AccountSync {
     const user = this.userId;
     if (!user) return;
     try {
+      if (!this.loaded) this.restoreLate(user);
       await this.pull(user);
       if (this.userId !== user) return;
       await this.push(user);
@@ -310,7 +340,7 @@ export class AccountSync {
     this.pollTimer = this.setTimer(() => {
       this.pollTimer = null;
       void this.kick();
-    }, this.status.state === "error" ? (this.deps.errorPollMs ?? 300_000) : (this.deps.pollMs ?? 20_000));
+    }, this.status.state === "error" && this.loaded ? (this.deps.errorPollMs ?? 300_000) : (this.deps.pollMs ?? 20_000));
   }
 
   private stopTimers(): void {
@@ -331,13 +361,14 @@ export class AccountSync {
   }
 
   private load(userId: string): Saved | null {
+    let v: Saved | undefined;
     try {
-      const v = JSON.parse(fs.readFileSync(this.file(userId), "utf8")) as Saved;
-      if (v?.version !== 1 || v.userId !== userId || !Array.isArray(v.base) || typeof v.since !== "number") return null;
-      return { ...v, after: typeof v.after === "string" ? v.after : "", unacked: Array.isArray(v.unacked) ? v.unacked : [], ...(Array.isArray(v.known) ? { known: v.known } : {}) };
-    } catch {
-      return null;
+      v = readStored(this.file(userId)) as Saved | undefined;
+    } catch (error) {
+      throw new Error("This computer's sync state could not be read right now, so nothing was synced. It is tried again by itself.", { cause: error });
     }
+    if (v?.version !== 1 || v.userId !== userId || !Array.isArray(v.base) || typeof v.since !== "number") return null;
+    return { ...v, after: typeof v.after === "string" ? v.after : "", unacked: Array.isArray(v.unacked) ? v.unacked : [], ...(Array.isArray(v.known) ? { known: v.known } : {}) };
   }
 
   private save(userId: string): void {

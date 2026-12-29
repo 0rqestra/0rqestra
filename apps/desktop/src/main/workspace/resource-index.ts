@@ -24,6 +24,8 @@ const CACHE_LIMIT = MAX_INDEXED;
 export const INDEX_FILE_LIMIT = MAX_INDEXED;
 // The app workspace's files as the index sees them: up to INDEX_FILE_LIMIT, without dependency and build folders.
 export const indexableWorkspaceFiles = (root: string): string[] => listFiles(root, INDEX_FILE_LIMIT, { skip: SKIP, depth: 12 });
+// The same order as localeCompare, without looking up the locale's rules again for each of a large project's comparisons.
+const order = new Intl.Collator().compare;
 const WORDS = /[\p{L}\d]{3,}/gu;
 const GENERIC_WORDS = new Set("add build change code file find fix from into need only read source task test tests that the this update use using with and for".split(" "));
 
@@ -118,7 +120,7 @@ export class ResourceIndex {
     const candidates = sources.flatMap((source): Candidate[] => source.resources.listResources(source.paths).map((resource) => {
       const relative = resource.path.slice(WORKSPACE_FILES.length + 1);
       return { relative, resource, source, score: pathScore(relative, term, words) };
-    })).sort((a, b) => b.score - a.score || a.resource.path.localeCompare(b.resource.path) || a.source.id.localeCompare(b.source.id));
+    })).sort((a, b) => b.score - a.score || order(a.resource.path, b.resource.path) || order(a.source.id, b.source.id));
     const exact = candidates.filter((c) => c.score >= 100);
     if (mode === "path") {
       const best = candidates[0]?.score ?? 0;
@@ -179,7 +181,10 @@ export class ResourceIndex {
         }
       }
     }
-    return candidates.flatMap((candidate) => {
+    // Every candidate is scored, but only the few that are returned get their dependencies and tests looked up: each
+    // lookup goes through the whole project, so a broad word used to cost files x files.
+    const exactOnly = new Set(exact);
+    const ranked = candidates.flatMap((candidate) => {
       const info = this.files.get(this.key(candidate));
       const matches = info?.symbols.filter(({ name }) => name.toLowerCase().includes(term)) ?? [];
       const line = mode === "text" ? (info?.textMatch?.term === term ? info.textMatch.line : null) : matches[0]?.line;
@@ -188,7 +193,10 @@ export class ResourceIndex {
         : candidate.score + (matches.length ? 75 : 0) + (related.has(this.key(candidate)) ? 65 : 0);
       if (!score ||
           ((mode === "deps" || mode === "tests") && exact.length &&
-          !exact.includes(candidate) && !related.has(this.key(candidate)))) return [];
+          !exactOnly.has(candidate) && !related.has(this.key(candidate)))) return [];
+      return [{ candidate, info, matches, score, ref: displayRef(candidate.source, candidate.relative) + (line ? `#L${line}-${line + 8}` : "") }];
+    }).sort((a, b) => b.score - a.score || order(a.ref, b.ref)).slice(0, MAX_RESULTS);
+    return ranked.map(({ candidate, info, matches, ref }): IndexHit => {
       const files = bySource.get(this.workspaceKey(candidate))!.files;
       const keys = keysBySource.get(this.workspaceKey(candidate))!;
       const dependencies = (info?.imports ?? []).flatMap((spec) => {
@@ -197,16 +205,14 @@ export class ResourceIndex {
       });
       const relatedTests = [...files.values()].filter((item) => this.isRelatedTest(candidate, item, keys))
         .slice(0, 3).map((item) => displayRef(item.source, item.relative));
-      const hit: IndexHit = {
-        ref: displayRef(candidate.source, candidate.relative) + (line ? `#L${line}-${line + 8}` : ""),
+      return {
+        ref,
         resource: candidate.resource, fileType: path.posix.extname(candidate.relative).slice(1),
         kind: classify(candidate.relative, info?.symbols ?? []), ...(info ? { version: info.version } : {}),
         symbols: (matches.length ? matches : info?.symbols ?? []).slice(0, 4),
         imports: (info?.imports ?? []).slice(0, 8), dependencies: [...new Set(dependencies)].slice(0, 6), relatedTests,
       };
-      return [{ hit, score }];
-    }).sort((a, b) => b.score - a.score || a.hit.ref.localeCompare(b.hit.ref))
-      .slice(0, MAX_RESULTS).map(({ hit }) => hit);
+    });
   }
 
   read(sources: IndexSource[], ref: string, maxChars: number) {

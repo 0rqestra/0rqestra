@@ -59,6 +59,36 @@ describe.skipIf(process.platform === "win32")("saving a run's work to the projec
     for (const never of ["node_modules", ".git", "link.txt", ".claude", ".vscode", ".Envrc"]) expect(fs.existsSync(path.join(project, never)), never).toBe(false);
   });
 
+  it("keeps the copy of an earlier conflict when the same file conflicts again", async () => {
+    const files = new LocalProjectFiles(path.join(root, "store"));
+    const project = path.join(root, "store", "users", USER, "projects", "p");
+    write(project, "both.txt", "base");
+    for (const n of [1, 2, 3]) {
+      const work = path.join(root, `work-${n}`);
+      await files.pull(USER, "p", work, `r${n}`);
+      write(work, "both.txt", `run ${n}`);
+      write(project, "both.txt", `person ${n}`);
+      expect((await files.publish(USER, "p", work, `r${n}`)).conflicts).toEqual(["both.txt"]);
+    }
+    expect(["both.txt", "both.txt.from-cloud", "both.txt.from-cloud-2", "both.txt.from-cloud-3"].map((f) => read(project, f))).toEqual(["person 3", "run 1", "run 2", "run 3"]);
+  });
+
+  it("never replaces or passes over something in the project that it cannot read", async () => {
+    const files = new LocalProjectFiles(path.join(root, "store"));
+    const project = path.join(root, "store", "users", USER, "projects", "p");
+    write(project, "gone.txt", "base");
+    const work = path.join(root, "work");
+    await files.pull(USER, "p", work, "r1");
+    // Links that lead nowhere: there, but not readable (a test run as root can read any plain file).
+    fs.rmSync(path.join(project, "gone.txt"));
+    for (const f of ["new.txt", "gone.txt"]) fs.symlinkSync("nowhere", path.join(project, f));
+    write(work, "new.txt", "run");
+    fs.rmSync(path.join(work, "gone.txt"));
+    expect(await files.publish(USER, "p", work, "r1")).toEqual({ written: [], deleted: [], conflicts: ["gone.txt", "new.txt"] });
+    for (const f of ["new.txt", "gone.txt"]) expect(fs.readlinkSync(path.join(project, f))).toBe("nowhere");
+    expect(read(project, "new.txt.from-cloud")).toBe("run");
+  });
+
   it("checkpoints only what changed, per attempt, without links or dependencies, and restores it", async () => {
     const files = new LocalProjectFiles(path.join(root, "store"));
     const work = path.join(root, "work");

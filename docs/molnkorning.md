@@ -23,7 +23,7 @@ som modellerna kör hamnar i en egen container per körning.
 | Bygga och testa | Som ovan. `npm install`/`pip` når bara paketregistren, och bara efter godkännande |
 | GitHub | Workern klonar `repo_url` (bara github.com, bara offentliga repon i prototypen). Git körs i containern. `push` och `gh` är alltid nej |
 | Flera agenter | Motorns team: Manager och arbetsagenter delar samma mapp och container, med samma regler som på desktop |
-| Spara till projektet | Trevägssammanslagning mot läget vid start. Har personen ändrat en fil under tiden behålls deras version, och körningens version sparas som `<fil>.from-cloud` |
+| Spara till projektet | Trevägssammanslagning mot läget vid start. Har personen ändrat en fil under tiden behålls deras version, och körningens version sparas som `<fil>.from-cloud` (`-2`, `-3` … om en tidigare kopia redan finns) |
 | Förhandsvisningar | `findProducts` hittar webbprodukter. `PreviewServer` visar dem via slumpade länkar med kort livstid och desktopappens CSP. Den kan också vidarebefordra till en appserver i containern |
 | Återuppta | Journalen sparas i kön efter varje steg, tillsammans med en kontrollpunkt av mappen per försök. Tappar en worker körningen (lånet går ut) tar en annan över från journalen |
 | Frågor till personen | Det som personen har godkänt i förväg är ja. Push och GitHub är alltid nej. Resten frågas via kön, och utan svar inom 15 minuter blir svaret nej |

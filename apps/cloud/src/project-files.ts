@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { TOOL_CONFIG } from "../../desktop/src/main/tool-engine/guard";
+import { GuardError, readInside, TOOL_CONFIG } from "../../desktop/src/main/tool-engine/guard";
 
 // Where a person's project files live, and the checkpoints of a run in progress. The prototype keeps both in folders
 // on the worker (LocalProjectFiles); in production the project is the person's managed workspace in Supabase Storage
@@ -30,7 +30,7 @@ export interface ProjectFiles {
 export interface Published {
   written: string[];
   deleted: string[];
-  // The person's file was kept; the run's version is at `<file>.from-cloud`.
+  // The person's file was kept; the run's version is at `<file>.from-cloud` (`-2`, `-3` … when an earlier copy is there).
   conflicts: string[];
 }
 
@@ -41,6 +41,11 @@ const hashOf = (file: string): string | null => {
     return null;
   }
 };
+
+// Stands in for the hash of a project file that is there but cannot be read. It equals no hash and is not null ("not
+// there"), so publish keeps that file as a conflict and never writes over it or deletes it.
+export const UNREADABLE = "unreadable";
+const projectHash = (file: string): string | null => hashOf(file) ?? (fs.lstatSync(file, { throwIfNoEntry: false }) ? UNREADABLE : null);
 
 // Rebuilt by installing or building; kept out of checkpoints and projects.
 export const NOT_KEPT = new Set(["node_modules", ".venv", "venv", "__pycache__", ".cache", ".turbo", ".next", ".nuxt", "target", ".pytest_cache", ".mypy_cache"]);
@@ -82,6 +87,26 @@ export function plainFiles(root: string, skip: Set<string>): Map<string, { size:
   };
   walk(root, "");
   return out;
+}
+
+// A file of the run as it is now; null when it is gone, or is no longer a file in the run's own folder. The run's
+// container may still be working while a checkpoint is made, so this is checked on the open file, not on its name.
+export function runFile(from: string, rel: string): Buffer | null {
+  try {
+    return readInside(from, path.join(from, rel)).data;
+  } catch (e) {
+    if (e instanceof GuardError || ["ENOENT", "ENOTDIR", "ELOOP", "ENXIO"].includes((e as NodeJS.ErrnoException).code ?? "")) return null;
+    throw e;
+  }
+}
+
+// Names for the run's version of a file the person changed, in the order they are tried. A name the run has, or had at
+// its start, is never used: what the run did to that file is saved to the project under the same name.
+export function* copyNames(rel: string, used: (name: string) => boolean): Generator<string, never> {
+  for (let n = 1; ; n += 1) {
+    const name = `${rel}.from-cloud${n > 1 ? `-${n}` : ""}`;
+    if (!used(name)) yield name;
+  }
 }
 
 function copyFile(from: string, to: string): void {
@@ -149,10 +174,12 @@ export class LocalProjectFiles implements ProjectFiles {
         f.hash = old.hash;
         continue;
       }
-      // Copied first, then hashed: the hash is of what was kept, even if a command changes the file meanwhile.
+      // Read once, then hashed: the hash is of what was kept, even if a command changes the file meanwhile.
+      const body = runFile(from, rel);
+      if (!body) { now.delete(rel); bytes -= f.size; continue; }
       const tmp = path.join(blobs, `.tmp-${process.pid}-${Math.random().toString(36).slice(2)}`);
-      fs.copyFileSync(path.join(from, rel), tmp);
-      const hash = hashOf(tmp)!;
+      fs.writeFileSync(tmp, body, { flag: "wx" });
+      const hash = createHash("sha256").update(body).digest("hex");
       if (fs.existsSync(path.join(blobs, hash))) fs.rmSync(tmp);
       else fs.renameSync(tmp, path.join(blobs, hash));
       f.hash = hash;
@@ -224,10 +251,17 @@ export class LocalProjectFiles implements ProjectFiles {
       const mine = hashOf(path.join(from, rel));
       const was = base[rel] ?? null;
       if (mine === was) continue;
-      const theirs = hashOf(path.join(dst, rel));
+      const theirs = projectHash(path.join(dst, rel));
       if (theirs === mine) continue;
       if (theirs !== was) {
-        copyFile(path.join(from, rel), path.join(dst, `${rel}.from-cloud`));
+        // An earlier conflict's copy is kept, unless it is this very version (a publish that is tried again).
+        for (const name of copyNames(rel, (x) => now.has(x) || x in base)) {
+          const copy = path.join(dst, name);
+          const there = fs.lstatSync(copy, { throwIfNoEntry: false });
+          if (there && !(there.isFile() && hashOf(copy) === mine)) continue;
+          if (!there) copyFile(path.join(from, rel), copy);
+          break;
+        }
         out.conflicts.push(rel);
         continue;
       }
@@ -237,7 +271,7 @@ export class LocalProjectFiles implements ProjectFiles {
     for (const [rel, was] of Object.entries(base)) {
       if (now.has(rel)) continue;
       const target = path.join(dst, rel);
-      const theirs = hashOf(target);
+      const theirs = projectHash(target);
       if (theirs === null) continue;
       if (theirs !== was) {
         out.conflicts.push(rel);
