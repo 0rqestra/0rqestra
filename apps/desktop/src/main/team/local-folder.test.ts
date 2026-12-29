@@ -85,7 +85,13 @@ describe("reading the person's folder", () => {
     expect(codex.requests[0]!.text).toContain("SPEC-V1");
   });
 
+  it("gives them to a team without any ticks", async () => {
+    await start();
+    expect(codex.requests[0]!.text).toContain("SPEC-V1");
+  });
+
   it("refuses while one agent may not read the folder, and says so", () => {
+    store.setAgent("p1", "vera", {});
     expect(() => service.prepare(request())).toThrow(/not every agent may read that folder/);
     tick("bo");
     expect(() => service.prepare(request())).toThrow(/not every agent may read that folder/);

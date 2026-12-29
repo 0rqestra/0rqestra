@@ -4,6 +4,7 @@
 // granted through Computer access, where it can be changed or revoked later.
 import React, { useState } from 'react';
 import { FolderMenu } from './FolderMenu.jsx';
+import { teamAccessNote } from './capabilities-ui.mjs';
 
 const errorText = (e) => String(e?.message || e || 'That did not work.').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -12,7 +13,8 @@ export function FolderSetup({ project, Icon, notify, onClose, onDone, initial = 
   // `initial`: a folder that is already chosen (just cloned from GitHub).
   const [info, setInfo] = useState(initial);
   const [checks, setChecks] = useState(() => new Set((initial?.checks || []).map((c) => c.command)));
-  const [allow, setAllow] = useState(true);
+  const writeOf = (r) => r?.view?.folders?.find((f) => f.id === r.folderId)?.write !== false;
+  const [allow, setAllow] = useState(() => writeOf(initial));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const agents = (project.graph?.nodes || []).filter((n) => n.role !== 'Manager' && n.agentKey);
@@ -20,7 +22,7 @@ export function FolderSetup({ project, Icon, notify, onClose, onDone, initial = 
     setBusy(true); setError(null);
     try {
       const r = await api.setupFolder(project.id, choice.id);
-      if (r) { setInfo(r); setChecks(new Set(r.checks.map((c) => c.command))); }
+      if (r) { setInfo(r); setChecks(new Set(r.checks.map((c) => c.command))); setAllow(writeOf(r)); }
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   };
   const done = async () => {
@@ -28,8 +30,9 @@ export function FolderSetup({ project, Icon, notify, onClose, onDone, initial = 
     try {
       const chosen = info.checks.filter((c) => checks.has(c.command));
       for (const c of chosen) await api.addCommand(project.id, { label: c.label, command: c.command, folderId: info.folderId, cwd: c.cwd });
-      if (!allow) await api.setFolderWrite(project.id, info.folderId, false);
-      for (const n of agents) await api.setAgent(project.id, n.agentKey, { read: true, write: allow, commands: chosen.length > 0 });
+      if (allow !== writeOf(info)) await api.setFolderWrite(project.id, info.folderId, allow);
+      // Agents may read and change the folder already; only running checks needs a tick. Ticks the person set stay.
+      if (chosen.length && !info.view?.revoked) for (const n of agents) if (!info.view?.agents?.[n.agentKey]) await api.setAgent(project.id, n.agentKey, { read: true, write: true, commands: true });
       notify?.(`Ready. The team can now read ${info.folder}${allow ? ' and propose changes you review' : ''}.`);
       onDone?.(info);
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
@@ -54,7 +57,7 @@ export function FolderSetup({ project, Icon, notify, onClose, onDone, initial = 
         
         {info.checks.map((c) => <label key={c.command} className="folder-option"><input type="checkbox" checked={checks.has(c.command)} onChange={(e) => { const next = new Set(checks); if (e.target.checked) next.add(c.command); else next.delete(c.command); setChecks(next); }}/><span><strong>{c.label}</strong><code>{c.command}</code></span></label>)}
       </div>}
-      <p className="agent-muted">{agents.length ? `${agents.map((n) => n.name).join(', ')} get this access in this project. You can change or revoke it under the project’s ⋯ → Computer access.` : 'This project has no agents yet. Create the team, then give them access under the project’s ⋯ → Computer access.'}</p>
+      <p className="agent-muted">{teamAccessNote(info?.view)}</p>
     </>}
     {error && <div className="setup-error" role="alert"><span>{error}</span></div>}
     <div className="dialog-footer"><button className="button" type="button" onClick={onClose}>{info ? 'Later' : 'Cancel'}</button>{info && <button className="button primary-button" type="button" disabled={busy} onClick={done}>{busy ? 'Setting up…' : 'Start working'}</button>}</div>

@@ -55,7 +55,7 @@ const approve = () => '<orqestra-review>{"approved": true, "problems": []}</orqe
 async function run(shared: boolean, answer: (prompt: string, n: number) => string = () => delivery) {
   const store = new AccessStore(path.join(dir, "data"));
   const folder = store.addFolder("p1", library).folders[0]!;
-  if (shared) store.setFolderShared("p1", folder.id, true);
+  store.setFolderShared("p1", folder.id, shared);
   const service = new AccessService(store, () => workspace);
   const codex = new Tool("codex", answer);
   const claude = new Tool("claude", approve);
@@ -89,7 +89,7 @@ describe("a team run with a shared Library on this computer", () => {
     expect(codex.requests.map((r) => r.text).join("\n")).not.toContain("top-secret");
   });
 
-  it("does not reach a Library that is not shared and not ticked", async () => {
+  it("does not reach a Library the person closed to the team", async () => {
     const { codex, events } = await run(false);
     expect(events.some((e) => e.type === "task" && e.status === "blocked")).toBe(true);
     expect(codex.requests).toHaveLength(0);

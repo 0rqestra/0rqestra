@@ -31,7 +31,7 @@ afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 function setup(read = true) {
   const store = new AccessStore(path.join(dir, "data"));
   const folder = store.addFolder("p1", granted).folders[0]!;
-  if (read) store.setAgent("p1", "rita", { read: true });
+  store.setAgent("p1", "rita", { read });
   const service = new AccessService(store, () => workspace);
   return { service, gate: service.gateFor("p1", "run1"), folder };
 }

@@ -6,8 +6,8 @@ import { markdownToDocx } from "../docs/docx.js";
 import { AccessService } from "./access-service.js";
 import { AccessStore } from "./access-store.js";
 
-// The Workspace Library in a folder on this computer: off by default. When the person shares it, every agent of
-// the project may read it, never write it, and never its secret files.
+// The Workspace Library in a folder on this computer: open to every agent (team-default.test.ts) until the person
+// closes it. The switch lets every agent read it, whatever its ticks say, and never its secret files.
 
 let dir: string;
 let library: string;
@@ -27,6 +27,7 @@ afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 function setup() {
   const store = new AccessStore(path.join(dir, "data"));
   const folder = store.addFolder("p1", library).folders[0]!;
+  store.setFolderShared("p1", folder.id, false);
   const service = new AccessService(store, () => workspace);
   return { store, service, gate: service.gateFor("p1", "run1"), folder };
 }
@@ -43,17 +44,17 @@ function fileLink(target: string, at: string): boolean {
 }
 
 describe("sharing the Library folder with every agent", () => {
-  it("is off by default: an agent without ticks reads nothing", () => {
+  it("off: an agent without ticks reads nothing", () => {
     const { gate, folder } = setup();
     expect(gate.read("dev", "Dev", `${folder.id}/docs/api.md`)).toMatchObject({ ok: false });
     expect(gate.describe("dev")).toBeNull();
   });
 
-  it("lets every agent read it, never write or run", () => {
+  it("lets every agent read it, never run", () => {
     const { store, gate, folder } = setup();
     store.setFolderShared("p1", folder.id, true);
     expect(gate.read("dev", "Dev", `${folder.id}/docs/api.md`)).toMatchObject({ ok: true, content: expect.stringContaining("GET /orders") });
-    expect(store.agent("p1", "dev", folder.path)).toEqual({ read: true, write: false, commands: false });
+    expect(store.agent("p1", "dev", folder.path)).toEqual({ read: true, write: true, commands: false });
     expect(gate.folders("dev")).toEqual([{ id: folder.id, path: folder.path }]);
     expect(gate.describe("dev")).toContain("Workspace Library");
     // Something without an agent's key is not one of the project's agents.
