@@ -17,8 +17,19 @@ Slå samman med en sammanslagningscommit (som repot brukar), inte squash. Byt se
 |---|---|---|---|
 | 1 | [670](https://github.com/0rqestra/0rqestra/pull/670) | Molnkörning: filer som körningen inte fick tas inte bort | Philip / Kevin |
 | 2 | [679](https://github.com/0rqestra/0rqestra/pull/679) | Git: appens anrop går inte in i inbäddade förråd | Philip |
-| 3 | [655](https://github.com/0rqestra/0rqestra/pull/655) | Live-servern. Driftsätt först efter godkännande | Philip |
+| 3 | [655](https://github.com/0rqestra/0rqestra/pull/655) | Live-servern. **Sammanslagningen driftsätter till Dev automatiskt** | Philip |
 | 4 | [677](https://github.com/0rqestra/0rqestra/pull/677) | Beroenden (eslint) | Philip |
+
+## Vad en sammanslagning till `main` driftsätter
+
+Rättelse: att slå ihop är inte skilt från att driftsätta.
+
+| Sammanslagning av | Händer av sig själv |
+|---|---|
+| 655, 656, 673 (ändrar `apps/live-server`) | Dev:s Live-server driftsätts (`live-dev`), utan godkännandesteg |
+| alla utom 655, 670, 689 | Webbens staging driftsätts, utan godkännandesteg |
+
+Molnworkern och webbens produktion hoppades över vid senaste sammanslagningen (styrs av repovariabler). Commercial kräver en manuell körning.
 
 **Sedan fristående:** [665](https://github.com/0rqestra/0rqestra/pull/665) (säkerhet), [656](https://github.com/0rqestra/0rqestra/pull/656) (synk), [657](https://github.com/0rqestra/0rqestra/pull/657) (granskning), [658](https://github.com/0rqestra/0rqestra/pull/658) (filbibliotek), [669](https://github.com/0rqestra/0rqestra/pull/669) (Teams).
 
@@ -72,5 +83,5 @@ Flera PR:er är större än cirka 400 rader, störst 680 (cirka 1 100 rader, mes
 ## Kvar
 
 - Mac, Windows och riktig infrastruktur: se `NIGHT_LOCAL_FOLLOWUP.md`.
-- Migrationer (672, 673) och driftsättning (655) väntar på godkännande.
+- Migrationerna (672, 673) väntar på godkännande. Godkänn driftsättningen till Dev innan 655, 656 eller 673 slås ihop.
 - macOS-jobben i CI köar länge hos GitHub och avbryts ibland utan att ha startat; kör då om dem.
