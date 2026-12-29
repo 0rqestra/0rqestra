@@ -89,6 +89,26 @@ describe("project files in Supabase Storage", () => {
     await expect(files.checkpoint("../x", 1, work)).rejects.toThrow(/Invalid run/);
   });
 
+  it("never deletes a file that is left out when the run's work is saved, also when the run no longer has it", async () => {
+    const s = fakeStorage();
+    const files = new SupabaseProjectFiles(new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: s.fetch }));
+    const kept = [".claude/settings.json", ".mcp.json", "app/.VSCode/tasks.json", "app/target/notes.txt", "node_modules/a.js"];
+    for (const f of [...kept, "old.txt"]) s.objects.set(`${USER}/p1/${f}`, Buffer.from("person"));
+    const work = tmp();
+    await files.pull(USER, "p1", work, "run-1");
+    fs.rmSync(path.join(work, "old.txt"));
+    const expected = { written: [], deleted: ["old.txt"], conflicts: [] };
+    expect(await files.publish(USER, "p1", work, "run-1")).toEqual(expected);
+    // A resumed run comes from a checkpoint, which has no dependencies or build output.
+    s.objects.set(`${USER}/p1/old.txt`, Buffer.from("person"));
+    const digest = await files.checkpoint("run-1", 1, work);
+    const resumed = tmp();
+    expect(await files.restore("run-1", 1, resumed, digest)).toBe(true);
+    expect(fs.existsSync(path.join(resumed, "app/target"))).toBe(false);
+    expect(await files.publish(USER, "p1", resumed, "run-1")).toEqual(expected);
+    expect([...s.objects.keys()].filter((k) => k.startsWith(USER)).sort()).toEqual(kept.map((f) => `${USER}/p1/${f}`).sort());
+  });
+
   it("never writes outside the run's folder, whatever names are in storage", async () => {
     const s = fakeStorage();
     const files = new SupabaseProjectFiles(new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: s.fetch }));

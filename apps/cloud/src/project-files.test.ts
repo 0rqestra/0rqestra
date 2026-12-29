@@ -59,6 +59,18 @@ describe.skipIf(process.platform === "win32")("saving a run's work to the projec
     for (const never of ["node_modules", ".git", "link.txt", ".claude", ".vscode", ".Envrc"]) expect(fs.existsSync(path.join(project, never)), never).toBe(false);
   });
 
+  it("never deletes a file that is left out when the run's work is saved, however deep it is", async () => {
+    const files = new LocalProjectFiles(path.join(root, "store"));
+    const project = path.join(root, "store", "users", USER, "projects", "p");
+    const kept = [".claude/settings.json", "app/.vscode/tasks.json", "app/target/notes.txt"];
+    for (const f of [...kept, "app/old.txt"]) write(project, f, "person");
+    const work = path.join(root, "work");
+    await files.pull(USER, "p", work, "r1");
+    fs.rmSync(path.join(work, "app"), { recursive: true });
+    expect(await files.publish(USER, "p", work, "r1")).toEqual({ written: [], deleted: ["app/old.txt"], conflicts: [] });
+    for (const f of kept) expect(read(project, f)).toBe("person");
+  });
+
   it("checkpoints only what changed, per attempt, without links or dependencies, and restores it", async () => {
     const files = new LocalProjectFiles(path.join(root, "store"));
     const work = path.join(root, "work");

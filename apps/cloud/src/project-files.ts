@@ -48,6 +48,11 @@ export const NOT_KEPT = new Set(["node_modules", ".venv", "venv", "__pycache__",
 // own tool settings (guard.ts, TOOL_CONFIG), which could make their tools run programs on their computer once synced.
 export const NOT_PUBLISHED = new Set([...NOT_KEPT, ".git", ...TOOL_CONFIG]);
 
+const skipped = (name: string, skip: Set<string>) => skip.has(name) || skip.has(name.toLowerCase());
+// Whether a file of the project is left out when a run is saved. The run's folder says nothing about such a file: that
+// it is missing from the run's list never means that the run deleted it.
+export const notPublished = (rel: string): boolean => rel.split("/").some((name) => skipped(name, NOT_PUBLISHED));
+
 const SAFE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 // A checkpoint's manifest: every file and its SHA-256, in a fixed order, and the digest of that.
@@ -65,7 +70,7 @@ export function plainFiles(root: string, skip: Set<string>): Map<string, { size:
       return;
     }
     for (const e of entries) {
-      if (skip.has(e.name) || skip.has(e.name.toLowerCase())) continue;
+      if (skipped(e.name, skip)) continue;
       const p = path.join(dir, e.name);
       const r = rel ? `${rel}/${e.name}` : e.name;
       // A file a command removes while the folder is read (a test's temporary file) is simply not there.
@@ -235,7 +240,7 @@ export class LocalProjectFiles implements ProjectFiles {
       out.written.push(rel);
     }
     for (const [rel, was] of Object.entries(base)) {
-      if (now.has(rel)) continue;
+      if (now.has(rel) || notPublished(rel)) continue;
       const target = path.join(dst, rel);
       const theirs = hashOf(target);
       if (theirs === null) continue;

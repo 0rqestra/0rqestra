@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { openAIClient } from "../../desktop/src/main/tool-engine/clients";
 import type { ModelClient } from "../../desktop/src/main/tool-engine/standard";
-import { manifestDigest, NOT_KEPT, NOT_PUBLISHED, plainFiles, type Manifest, type ProjectFiles, type Published } from "./project-files";
+import { manifestDigest, NOT_KEPT, NOT_PUBLISHED, notPublished, plainFiles, type Manifest, type ProjectFiles, type Published } from "./project-files";
 import { supabaseHeaders, type SupabaseAuth } from "./queue";
 
 // What the worker uses in production, against Orqestra's Supabase project:
@@ -269,7 +269,7 @@ export class SupabaseProjectFiles implements ProjectFiles {
     }
     const gone: string[] = [];
     for (const [rel, was] of Object.entries(base)) {
-      if (now.has(rel) || !current.has(rel)) continue;
+      if (now.has(rel) || !current.has(rel) || notPublished(rel)) continue;
       const theirs = await theirsOf(rel);
       if (theirs !== was) { out.conflicts.push(rel); continue; }
       gone.push(`${prefix}/${rel}`);
