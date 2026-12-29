@@ -139,6 +139,18 @@ export const forTeam = (statuses, settings) => (Array.isArray(statuses) ? status
   return models.length ? [{ ...s, models }] : [];
 });
 
+// The off-list sent with a chat and with every team request: the project's own switches plus the models switched off
+// under Settings → AI. In a team run a tool switched off for teams has all its models off, so its agents are not used.
+export function modelsOffWith(projectOff, settings, statuses, { team = false } = {}) {
+  const out = { ...(projectOff || {}) };
+  for (const s of Array.isArray(statuses) ? statuses : []) {
+    const toolOff = team && settings.off.includes(s?.provider);
+    const ids = (s?.models || []).map((m) => m?.id).filter((id) => toolOff || (settings.offModels || []).includes(id));
+    if (ids.length) out[s.provider] = [...new Set([...(out[s.provider] || []), ...ids])];
+  }
+  return out;
+}
+
 // Settings → AI: every model the person can use, grouped by company, with whether it is switched on. Orqestra AI's
 // list comes from its server with the models switched off still in it (`listed`); other tools list their own.
 export function modelChoices(statuses, listed, settings, familyOf) {
