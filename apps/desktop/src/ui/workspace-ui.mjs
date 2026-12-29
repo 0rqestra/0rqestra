@@ -18,7 +18,7 @@ export function kindLabel(kind) {
 // The second line under a location: its folder here, or why it cannot be used from this computer.
 export function locationDetail(loc) {
   if (!loc) return '';
-  if (loc.kind === 'app') return 'Inside Orqestra. Team runs always write here first, and you review changes before they reach a real folder.';
+  if (loc.kind === 'app') return 'Inside Orqestra. Team runs always write here first, and changes are checked before they reach a real folder.';
   if (loc.available && loc.path) return loc.path;
   return loc.problem || 'Not available on this computer.';
 }

@@ -164,6 +164,7 @@ export class AccessService {
   overview(projectId: string): string | null {
     const folders = this.store.project(projectId).folders;
     const lines: string[] = [];
+    const auto = this.autoFolder(projectId)?.id;
     for (const f of folders) {
       let root: string;
       try {
@@ -171,12 +172,12 @@ export class AccessService {
       } catch {
         continue;
       }
-      lines.push(`Folder ${f.id}: ${f.path}${f.write ? " (changes are applied there after the user reviews them)" : " (read only)"}`, ...folderOutline(root).map((l) => `  ${l}`));
+      lines.push(`Folder ${f.id}: ${f.path}${!f.write ? " (read only)" : f.id === auto ? " (files that pass review are put there automatically)" : " (changes are applied there after the user reviews them)"}`, ...folderOutline(root).map((l) => `  ${l}`));
     }
     if (!lines.length) return null;
     return [
       "## The code this project works on (folders the user granted on this computer)",
-      "This project improves existing code. Plan tasks against these real files and folders, by their paths inside the folder. The agents read the files themselves through their computer access; deliver changed or new files with the same paths, and the user reviews each change before it reaches the folder. Keep each task small and focused on a few files.",
+      "This project improves existing code. Plan tasks against these real files and folders, by their paths inside the folder. The agents read the files themselves through their computer access; deliver changed or new files with the same paths" + (auto ? ". Files that pass review are put into the folder by themselves, so never tell the user they will see a change before it is there." : ", and the user reviews each change before it reaches the folder.") + " Keep each task small and focused on a few files.",
       ...lines,
     ].join("\n");
   }
@@ -685,9 +686,8 @@ export class AccessService {
   // that is done, only files that passed its review (a reviewer approved them, or the app judged that they need none), only over a file that is what the run started from, nothing that holds
   // a secret, and never half of a set. What is held back waits in Review changes with the reason. Nothing is committed.
   private async deliverToFolder(projectId: string, runId: string): Promise<void> {
-    const { folder } = this.destination(projectId, undefined);
-    const primary = this.options.primaryFor?.(projectId)?.toLowerCase();
-    if (!this.backups || !folder?.write || folder.path.toLowerCase() !== primary || this.store.project(projectId).reviewFirst) return;
+    const folder = this.autoFolder(projectId);
+    if (!folder) return;
     const review = await this.reviewRun(projectId, runId, folder.id);
     const preview = this.previews.get(review.previewId);
     if (!preview || review.destination?.id !== folder.id) return;
@@ -952,6 +952,14 @@ export class AccessService {
   // directly also works, when it accepts changes; else this computer's linked
   // checkout when agents may change it; else another folder that accepts changes; else a read-only
   // folder (so the diff still shows, with every file blocked until changes are allowed there).
+  // The folder approved files land in by themselves, or null when the user applies them.
+  private autoFolder(projectId: string) {
+    const { folder } = this.destination(projectId, undefined);
+    const primary = this.options.primaryFor?.(projectId)?.toLowerCase();
+    if (!this.backups || !folder?.write || folder.path.toLowerCase() !== primary || this.store.project(projectId).reviewFirst) return null;
+    return folder;
+  }
+
   private destination(projectId: string, folderId: unknown) {
     const folders = this.store.project(projectId).folders.map((f) => {
       let available = true;

@@ -78,6 +78,13 @@ describe("into the person's own folder", () => {
     expect(service.pendingByRun("p")).toMatchObject({ r1: { pending: 1 }, r2: { pending: 1 }, r3: { pending: 1 } });
   });
 
+  it("tells the Manager that passed files land by themselves, unless the person reviews first", () => {
+    expect(service.overview("p")).toContain("put into the folder by themselves");
+    expect(service.overview("p")).not.toContain("reviews each change");
+    store.setReviewFirst("p", true);
+    expect(service.overview("p")).toContain("the user reviews each change before it reaches the folder");
+  });
+
   it("also writes files the app judged to need no review, such as a stylesheet", async () => {
     await run("r1", { "a.css": "a{}\n" }, { approved: false, note: "No review needed: docs, styling or config. The app's delivery check passed." });
     expect(mine("a.css")).toBe("a{}\n");
