@@ -54,7 +54,7 @@ describe("Workspace Library", () => {
   });
 
   it("refuses names Windows or the tools keep, and too many or too large files", () => {
-    for (const bad of ["", "..", "a/b", "con", "nul.txt", "x.", "a:b", ".git", "node_modules"]) expect(() => safeName(bad)).toThrow();
+    for (const bad of ["", "..", "a/b", "con", "nul.txt", "x.", "a:b", ".git", ".Git", "GIT~1", "node_modules", "Node_Modules"]) expect(() => safeName(bad), bad).toThrow();
     expect(safeFolder("a\\b//c")).toBe("a/b/c");
     expect(() => lib.add("p1", "", [])).toThrow(/Choose files/);
     expect(() => lib.add("p1", "", Array.from({ length: LIBRARY_LIMITS.filesPerAdd + 1 }, (_, i) => ({ name: `${i}.txt`, bytes: bytes("x") })))).toThrow(/at most/);
@@ -66,5 +66,20 @@ describe("Workspace Library", () => {
     fs.mkdirSync(path.join(root, "node_modules"));
     fs.writeFileSync(path.join(root, "README.md"), "x");
     expect(lib.list("p1", "").entries.map((e) => e.name)).toEqual(["README.md"]);
+  });
+
+  it("reaches them through a link in the project no more than by name", () => {
+    fs.mkdirSync(path.join(root, ".git", "info"), { recursive: true });
+    fs.mkdirSync(path.join(root, "docs"));
+    fs.symlinkSync(path.join(root, ".git"), path.join(root, "g"), "junction");
+    fs.symlinkSync(path.join(root, "docs"), path.join(root, "d"), "junction");
+    for (const p of ["g", "g/info"]) {
+      expect(() => lib.list("p1", p), p).toThrow(/kept by/);
+      expect(() => lib.add("p1", p, [{ name: "x.txt", bytes: bytes("x") }]), p).toThrow(/kept by/);
+      expect(() => lib.makeFolder("p1", p, "x"), p).toThrow(/kept by/);
+    }
+    expect(() => lib.rename("p1", "g/info", "x")).toThrow(/kept by/);
+    expect(() => lib.pathToRemove("p1", "g/info")).toThrow(/kept by/);
+    expect(lib.add("p1", "d", [{ name: "x.txt", bytes: bytes("x") }]).added).toEqual(["d/x.txt"]);
   });
 });

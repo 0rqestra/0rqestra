@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isGitName } from "../tool-engine/guard";
 
 // The Workspace Library: the files in a project's working folder (the folder Work directly and the
 // Manager use: the app's own project folder, or a granted folder that allows changes). The window
@@ -10,7 +11,9 @@ import path from "node:path";
 
 export const LIBRARY_LIMITS = { fileBytes: 50_000_000, filesPerAdd: 50, addBytes: 200_000_000, previewBytes: 8_000_000, entries: 2_000 };
 // Not shown and never written: version control and dependency folders, and the app's own state.
-const HIDDEN = new Set([".git", "node_modules", ".orqestra", ".DS_Store", "Thumbs.db"]);
+// However the name is spelled: Windows and macOS see ".Git" as the same folder, and Windows also a short name for it.
+const HIDDEN = new Set(["node_modules", ".orqestra", ".ds_store", "thumbs.db"]);
+const isKept = (name: string) => isGitName(name) || HIDDEN.has(name.toLowerCase());
 const IMAGE: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
 // Windows forbids these names whatever the extension.
 const RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
@@ -26,7 +29,7 @@ export function safeName(raw: unknown): string {
   if (!name || name.length > 200) throw new Error("A name needs 1 to 200 characters.");
   if (name === "." || name === ".." || /[\\/:*?"<>|]/.test(name) || [...name].some((c) => c.charCodeAt(0) < 32)) throw new Error(`"${name}" cannot be used as a name.`);
   if (/[. ]$/.test(name) || RESERVED.test(name)) throw new Error(`"${name}" cannot be used as a name on Windows.`);
-  if (HIDDEN.has(name)) throw new Error(`"${name}" is kept by Orqestra or your tools.`);
+  if (isKept(name)) throw new Error(`"${name}" is kept by Orqestra or your tools.`);
   return name;
 }
 
@@ -41,7 +44,8 @@ export function safeFolder(raw: unknown): string {
 export class ProjectLibrary {
   constructor(private readonly folderOf: (projectId: string) => string) {}
 
-  // The project's folder and a folder inside it, both real paths. Refuses a link that leads outside.
+  // The project's folder and a folder inside it, both real paths. Refuses a link that leads outside, or to a folder
+  // that is not shown.
   private resolve(projectId: string, rel: string, mustExist = true): { root: string; abs: string } {
     const base = this.folderOf(projectId);
     fs.mkdirSync(base, { recursive: true });
@@ -50,6 +54,7 @@ export class ProjectLibrary {
     if (mustExist || fs.existsSync(abs)) {
       const real = fs.realpathSync(abs);
       if (real !== root && !real.startsWith(root + path.sep)) throw new Error("That is outside the project's folder.");
+      if (path.relative(root, real).split(path.sep).some(isKept)) throw new Error("That folder is kept by Orqestra or your tools.");
     }
     return { root, abs };
   }
@@ -59,7 +64,7 @@ export class ProjectLibrary {
     const { abs } = this.resolve(projectId, rel);
     if (!fs.statSync(abs).isDirectory()) throw new Error("That is not a folder.");
     const entries: LibraryEntry[] = [];
-    const dirents = fs.readdirSync(abs, { withFileTypes: true }).filter((d) => !HIDDEN.has(d.name) && (d.isFile() || d.isDirectory()));
+    const dirents = fs.readdirSync(abs, { withFileTypes: true }).filter((d) => !isKept(d.name) && (d.isFile() || d.isDirectory()));
     for (const d of dirents.slice(0, LIBRARY_LIMITS.entries)) {
       let st: fs.Stats;
       try { st = fs.statSync(path.join(abs, d.name)); } catch { continue; }
