@@ -33,7 +33,7 @@ export interface CheckRecord { commandId: string; label: string; command: string
 // Phase 6: the run's detailed log, by task and mission: each agent request's answer (cut), its outcome and usage, and
 // each task's compact result. For a person following up a result; never sent to the Manager.
 export interface DetailEntry { at: string; taskId: string; missionId?: string; kind: string; agent?: string; attempt?: number; outcome?: string; text?: string; tokens?: { input: number | null; output: number | null; cached?: number | null }; tool?: string; model?: string; timing?: { queueMs: number; firstOutputMs: number | null; durationMs: number } }
-export interface RunRecord { tasks: Record<string, TaskOutcome>; checks: CheckRecord[]; finished?: string; details?: DetailEntry[]; results?: Record<string, unknown> }
+export interface RunRecord { tasks: Record<string, TaskOutcome>; checks: CheckRecord[]; finished?: string; held?: Record<string, string>; details?: DetailEntry[]; results?: Record<string, unknown> }
 export const MAX_DETAILS = 300;
 export const DETAIL_TEXT = 4000;
 
@@ -143,6 +143,21 @@ export class ChangeLedger {
   finished(projectId: string, runId: string, status: string): void {
     const data = this.load(projectId);
     this.run(data, runId).finished = status;
+    this.save(projectId, data);
+  }
+
+  // Why the app did not add a finished run's file to the folder by itself (lower-case path).
+  held(projectId: string, runId: string, held: Record<string, string>): void {
+    const data = this.load(projectId);
+    this.run(data, runId).held = held;
+    this.save(projectId, data);
+  }
+
+  // Undo took these out of the folder again.
+  takenBack(projectId: string, runId: string, paths: string[]): void {
+    const data = this.load(projectId);
+    const keys = new Set(paths.map((p) => p.toLowerCase()));
+    for (const f of data.files) if (f.runId === runId && keys.has(f.path.toLowerCase())) f.state = "dismissed";
     this.save(projectId, data);
   }
 

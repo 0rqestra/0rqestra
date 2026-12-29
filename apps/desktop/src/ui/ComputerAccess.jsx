@@ -358,10 +358,10 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack, backLab
           </ul>
           {(view.defaultAccess || Object.values(view.agents).some((a) => a.read)) && <button type="button" className="button danger-button" disabled={busy} onClick={async () => { if (await askConfirm('Revoke computer access for every agent in this project?\n\nA check that is running stops.', { confirm: 'Revoke all', danger: true })) void run((a) => a.revokeAgents(project.id)); }}>Revoke all agents</button>}
         </section>
-        {view.ownWorkspace && !view.revoked && <section className="access-section">
+        {!view.revoked && (view.ownWorkspace || view.folders.some((f) => f.write)) && <section className="access-section">
           <h3>Finished work</h3>
           <label><input type="checkbox" checked={view.reviewFirst === true} disabled={busy} onChange={(e) => { const on = e.target.checked; void run((a) => a.setReviewFirst(project.id, on)); }}/> Let me review changes before they are added to the project</label>
-          <p className="agent-muted">Off: when a run finishes, the files that passed are added to this project’s own workspace by themselves, and published from there. A file changed in the meantime is kept and waits for review.</p>
+          <p className="agent-muted">Off: when a run finishes, the files that passed are added to the project’s main folder by themselves. In your own folder that means files that passed the run’s review, never over a file you changed, and the versions they replace are saved for 30 days (the run’s Details say where). Nothing is committed or published from your own folder. What cannot be added waits for review.</p>
         </section>}
         <section className="access-section">
           <h3>Agents check their own work</h3>

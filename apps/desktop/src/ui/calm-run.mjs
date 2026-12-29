@@ -51,6 +51,13 @@ export function waitingFiles(changes) {
   return n === 1 ? '1 file is waiting for your review and is not in your folder yet.' : `${n} files are waiting for your review and are not in your folder yet.`;
 }
 
+// A run's files that are in the person's folder, and where the versions they replaced are (main/access/run-backups.ts).
+export function addedFiles(changes) {
+  const n = changes?.applied || 0;
+  if (!n) return null;
+  return `${n} file${n === 1 ? ' is' : 's are'} in your folder.${changes.saved ? ` The versions they replaced are saved for 30 days in ${changes.saved}.` : ''}`;
+}
+
 // An instruction the app sent to the Manager by itself (automatic recovery: another round, or a decision the team
 // needs). The person did not write it, so the chat shows one quiet line for it instead of their own bubble, with the
 // full text behind it. The run card above already names what is left, so the line stays short.
@@ -311,7 +318,10 @@ export function refusedNote(refused) {
 // two buttons and a line below them.
 export function undoneText(undone) {
   const n = (Array.isArray(undone?.restored) ? undone.restored.length : 0) + (Array.isArray(undone?.removed) ? undone.removed.length : 0);
-  if (n === 1) return 'Undone: 1 file is back as it was before this run.';
-  if (n > 1) return `Undone: ${n} files are back as they were before this run.`;
-  return 'Changes undone.';
+  // Files in the person's folder that changed after the run: Undo leaves them.
+  const kept = Array.isArray(undone?.kept) ? undone.kept : [];
+  const left = kept.length ? ` Not changed in your folder, because you may have edited ${kept.length === 1 ? 'it' : 'them'} since: ${listOf(kept, 3)}.` : '';
+  if (n === 1) return `Undone: 1 file is back as it was before this run.${left}`;
+  if (n > 1) return `Undone: ${n} files are back as they were before this run.${left}`;
+  return `Changes undone.${left}`;
 }

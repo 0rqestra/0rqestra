@@ -38,6 +38,7 @@ export function registerAccessIpc(
   };
   const service = new AccessService(new AccessStore(base(), (projectId) => teams.ownFolder(projectId)), (projectId) => workspaceDir(base(), projectId, "team-run"), (event) => send("access:event", event), (projectId, paths) => teams.reservedByOthers(projectId, paths), {
     ledgerDir: path.join(base(), "access", "changes"),
+    backupDir: path.join(base(), "access", "replaced"),
     checkoutFor: (projectId) => teams.linkFor(projectId)?.path ?? null,
     primaryFor: (projectId) => {
       const r = workspaces()?.resolver.resolve(projectId, "direct");

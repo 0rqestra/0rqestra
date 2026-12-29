@@ -61,6 +61,7 @@ function FileRow({ file, task, chosen, onToggle, outcome }) {
       {outcome?.kind === 'blocked' && <div className="setup-error" role="alert"><span>Skipped: {outcome.reason}</span></div>}
       {!outcome && file.status === 'replaced' && <div className="setup-error" role="alert"><span>Replaced: {file.reason}</span></div>}
       {!outcome && file.status === 'blocked' && <div className="setup-error" role="alert"><span>Blocked: {file.reason}</span></div>}
+      {!outcome && file.held && file.status === 'ready' && <small className="review-note">Not added by itself: {file.held}</small>}
       {file.status === 'same' && <small className="agent-muted">Already the same in the destination folder.</small>}
       {file.diff && <pre className="access-diff-text">{file.diff}</pre>}
     </li>

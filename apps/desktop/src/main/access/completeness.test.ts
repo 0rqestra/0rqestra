@@ -125,7 +125,7 @@ describe("delivery into 0rqestra's own copy", () => {
     run("r2", "done", [{ id: "t1", files: { ...server, "main.js": "require('./server');\n", "readme.md": "hi\n" } }]);
     await service.deliveries();
     expect(inTarget()).toEqual(["readme.md"]);
-    expect(service.pendingByRun("p").r2).toEqual({ pending: 2, current: 2 });
+    expect(service.pendingByRun("p").r2).toMatchObject({ pending: 2, current: 2 });
   });
 
   it("does not move the finished half of a pair whose other task failed", async () => {
