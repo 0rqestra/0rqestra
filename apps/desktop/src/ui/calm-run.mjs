@@ -132,7 +132,8 @@ export function finalChecksLeft(run) {
 
 // rest: what of the run's plan still waits (restOfPlan). With it, a run that finished its own tasks is a part, not Done.
 // published: the project's app is published and checked by the server, so finished code is not yet a product that works.
-export function runEndMessage(run, { rest = null, published = false } = {}) {
+// changes: { pending, current, applied } files of the run (main/access pendingByRun); current: still waiting to be applied.
+export function runEndMessage(run, { rest = null, published = false, changes = null } = {}) {
   if (!run || run.status === 'running') return null;
   const tasks = run.tasks || [];
   const done = tasks.filter((t) => t.status === 'done');
@@ -155,11 +156,17 @@ export function runEndMessage(run, { rest = null, published = false } = {}) {
   const untested = !testLine && runFiles(run).some((f) => CODE_FILE.test(f)) ? 'Not tested: the project has no tests the app could run, so try it in the preview.' : '';
   if (!open.length && !unverified.length && !unconnected.length && tests?.state !== 'failed') {
     if (rest) return { tone: 'partial', text: [partLine(total, run, rest), fixedLine(done), testLine || untested].filter(Boolean).join(' ') };
+    if (changes?.current > 0) {
+      const lead = total > 1 ? `Implementation finished. All ${total} parts are ${checkedWhat(run)}.` : `Implementation finished. The work is ${checkedWhat(run)}.`;
+      const n = changes.current;
+      return { tone: 'awaiting', text: [lead, `${n} file${n === 1 ? ' is' : 's are'} not in your folder yet: press Review changes.`, fixedLine(done), testLine || untested].filter(Boolean).join(' ') };
+    }
+    const applied = changes?.applied > 0 && !published ? 'The changes are in your folder.' : '';
     if (published && runFiles(run).some((f) => CODE_FILE.test(f))) {
       const lead = total > 1 ? `Implementation complete. All ${total} parts are ${checkedWhat(run)}.` : `Implementation complete. The work is ${checkedWhat(run)}.`;
       return { tone: 'implemented', text: [lead, fixedLine(done), testLine, 'Not verified yet: the published app has not been checked with these files.'].filter(Boolean).join(' ') };
     }
-    return { tone: 'done', text: [doneLine(total, run), fixedLine(done), testLine || untested].filter(Boolean).join(' ') };
+    return { tone: 'done', text: [doneLine(total, run), applied, fixedLine(done), testLine || untested].filter(Boolean).join(' ') };
   }
   if (!open.length && !unverified.length && unconnected.length && tests?.state !== 'failed') {
     const shown = unconnected.slice(0, 3);
@@ -206,6 +213,22 @@ export function runEndMessage(run, { rest = null, published = false } = {}) {
   else if (kind) lines.push(REASON_HELP[kind]);
   else if (open.length) lines.push('Ask me to continue, or tell me what to change.');
   return { tone: open.length ? 'failed' : 'unverified', text: lines.join(' ') };
+}
+
+// Where a finished run stands, one stage at a time, so that no word stands for more than what is known. state: done, waiting,
+// failed or unknown. Tested is only what the app itself ran. Whether the published app works is said by the app's own row
+// (verified-delivery.mjs deliveryStage), never by the run.
+export function runStages(run, { published = false, changes = null } = {}) {
+  if (!run || run.status === 'running' || run.undone) return [];
+  const tasks = run.tasks || [];
+  const code = runFiles(run).some((f) => CODE_FILE.test(f));
+  const tests = run.tests && !run.tests.running && run.tests.suites?.length ? run.tests.state : null;
+  const out = [{ stage: 'implemented', label: 'Implementation finished', state: run.status !== 'stopped' && tasks.length > 0 && tasks.every((t) => t.status === 'done') ? 'done' : 'waiting' }];
+  if (changes?.current > 0) out.push({ stage: 'applied', label: 'Waiting to be added to your folder', state: 'waiting' });
+  else if (changes?.applied > 0) out.push({ stage: 'applied', label: 'In your folder', state: 'done' });
+  if (code || tests) out.push(tests === 'passed' ? { stage: 'tested', label: 'Tests passed', state: 'done' } : tests === 'failed' ? { stage: 'tested', label: 'Tests failed', state: 'failed' } : { stage: 'tested', label: tests === 'partial' ? 'Partly tested' : 'Not tested', state: 'unknown' });
+  if (published && code) out.push({ stage: 'deployed', label: 'Published version not checked yet', state: 'waiting' });
+  return out;
 }
 
 // What happened on GitHub after the run (main/github/publish.ts), in one plain sentence. ask: the person's yes is needed.

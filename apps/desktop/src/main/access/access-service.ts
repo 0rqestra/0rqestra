@@ -626,13 +626,14 @@ export class AccessService {
   }
 
   // Per run: files still waiting, and how many of them this run's review could still apply (the
-  // others were changed again by a later run or in the workspace).
-  pendingByRun(projectId: string): Record<string, { pending: number; current: number }> {
+  // others were changed again by a later run or in the workspace). applied: files that are in the folder.
+  pendingByRun(projectId: string): Record<string, { pending: number; current: number; applied?: number }> {
     const workspace = this.workspaceFor(projectId);
-    const out: Record<string, { pending: number; current: number }> = {};
+    const out: Record<string, { pending: number; current: number; applied?: number }> = {};
     for (const e of this.ledger.entries(projectId)) {
-      if (e.state !== "pending") continue;
+      if (e.state === "dismissed") continue;
       const row = out[e.runId] ?? { pending: 0, current: 0 };
+      if (e.state === "applied") { out[e.runId] = { ...row, applied: (row.applied ?? 0) + 1 }; continue; }
       row.pending += 1;
       if (!this.replacedBy(projectId, workspace, e)) row.current += 1;
       out[e.runId] = row;

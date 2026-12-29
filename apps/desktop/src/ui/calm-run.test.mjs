@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { creditsStopped, finalChecksLeft, fixedAfterReview, hasChangeFolder, refusedNote, restOfPlan, runEndMessage, runFiles } from './calm-run.mjs';
+import { creditsStopped, finalChecksLeft, fixedAfterReview, hasChangeFolder, refusedNote, restOfPlan, runEndMessage, runFiles, runStages } from './calm-run.mjs';
 import { readFileSync } from 'node:fs';
 import { applyTeamEvent } from './live-chat.mjs';
 
@@ -16,6 +16,29 @@ describe('runEndMessage', () => {
     expect(runEndMessage(coded, { published: false }).tone).toBe('done');
     // A document changes nothing that is published.
     expect(runEndMessage(run('done', [task('a', 'done', { files: [{ path: 'notes/plan.md' }] })]), { published: true }).tone).toBe('done');
+  });
+  it('never says Done while its files wait to be applied, and says when they are in the folder', () => {
+    const coded = run('done', [task('a', 'done', { files: [{ path: 'game/server.js' }] })]);
+    const waiting = runEndMessage(coded, { changes: { pending: 3, current: 2, applied: 1 } });
+    expect(waiting.tone).toBe('awaiting');
+    expect(waiting.text).toMatch(/^Implementation finished\. The work is written and reviewed\. 2 files are not in your folder yet: press Review changes\./);
+    // Files a later run replaced can never be applied from here, so they hold nothing up.
+    expect(runEndMessage(coded, { changes: { pending: 1, current: 0, applied: 1 } })).toMatchObject({ tone: 'done' });
+    expect(runEndMessage(coded, { changes: { pending: 0, current: 0, applied: 3 } }).text).toContain('The changes are in your folder.');
+    // Published or not, waiting files come first: what runs there does not have them.
+    expect(runEndMessage(coded, { published: true, changes: { pending: 1, current: 1, applied: 0 } }).tone).toBe('awaiting');
+  });
+  it('tells each stage apart: finished, in the folder, tested, published', () => {
+    const coded = (more) => run('done', [task('a', 'done', { files: [{ path: 'server.js' }] })], more);
+    const states = (...a) => Object.fromEntries(runStages(...a).map((s) => [s.stage, s.state]));
+    expect(states(coded(), { changes: { pending: 1, current: 1, applied: 0 } })).toEqual({ implemented: 'done', applied: 'waiting', tested: 'unknown' });
+    const passed = { tests: { state: 'passed', suites: [{}], note: '' } };
+    expect(states(coded(passed), { changes: { pending: 0, current: 0, applied: 2 }, published: true })).toEqual({ implemented: 'done', applied: 'done', tested: 'done', deployed: 'waiting' });
+    expect(states(coded({ tests: { state: 'failed', suites: [{}], note: '' } }), {})).toEqual({ implemented: 'done', tested: 'failed' });
+    expect(states(run('done', [task('a', 'unverified')]), {}).implemented).toBe('waiting');
+    expect(runStages(run('running', [task('a', 'working')]), {})).toEqual([]);
+    // A partly tested project is not a tested one.
+    expect(states(coded({ tests: { state: 'partial', suites: [{}], note: '' } }), {}).tested).toBe('unknown');
   });
   it('never presents unverified work as finished', () => {
     const m = runEndMessage(run('done', [task('a', 'done'), task('b', 'unverified')], { autoReplan: { stopped: 'replans' } }));
@@ -156,8 +179,9 @@ describe('a plan split while a teammate holds files', () => {
     const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
     expect(app).toContain('rest={restOfPlan(project.messages.find(x=>x.planStarted===m.run.id)?.queued)}');
     const card = readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8');
-    expect(card).toContain('<RunDone run={run} rest={rest} published={published} />');
-    expect(card).toContain("if (end?.tone === 'partial' || end?.tone === 'implemented') return <p className=\"chat-work-notice run-done run-partial\"");
+    expect(card).toContain('<RunDone run={run} rest={rest} published={published} changes={changes} />');
+    expect(card).toContain('<RunStages run={run} published={published} changes={changes} />');
+    expect(card).toContain("if (['partial', 'implemented', 'awaiting'].includes(end?.tone)) return <p className=\"chat-work-notice run-done run-partial\"");
   });
 });
 
