@@ -17,6 +17,19 @@ afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 const unused = { status: () => { throw new Error("not used"); }, chat: () => { throw new Error("not used"); } } as unknown as ProviderAdapter;
 
 describe("the plan preview", () => {
+  it("staffs a planned review task that itself asks for a review when the team has one code reviewer", () => {
+    const plan = parsePlan({ goal: "Uptime", tasks: [
+      { id: "t1", title: "Add the endpoint", role: "Builder", goal: "Add GET /uptime.", dependsOn: [], deliverables: ["server.js"] },
+      { id: "t2", title: "Review the change", role: "Reviewer", goal: "Check the endpoint.", dependsOn: ["t1"], deliverables: ["notes/t2.md"], review: ["review"] },
+    ] }, ["Builder", "Reviewer"]);
+    const agents = parseAgents([
+      { id: "b", name: "Page builder", role: "Builder", priority: 1, tool: "codex", model: null, effort: null },
+      { id: "r", name: "Fresh eyes", role: "Reviewer", priority: 1, tool: "codex", model: null, effort: null },
+    ]);
+    const team = new TeamRun({ plan, agents, adapters: { claude: unused, codex: unused }, workspace: dir, cwd: dir, emit: () => {}, reviewByRisk: true, mode: "auto" });
+    expect(team.preview().map((row) => [row.assigned, row.problem])).toEqual([["Page builder", ""], ["Fresh eyes", ""]]);
+  });
+
   it("gives the route as data next to the text: the worker's tool and model, the reviewers and the notes", () => {
     const plan = parsePlan({ goal: "Padel club", tasks: [{ id: "t1", title: "Build the page", role: "Builder", goal: "Write index.html.", dependsOn: [], deliverables: ["index.html"] }] }, ["Builder", "Code Reviewer"]);
     const agents = parseAgents([
