@@ -256,6 +256,15 @@ describe("the person's own tool settings in a project", () => {
     expect(fs.readFileSync(path.join(repo, ".vscode", "settings.json"), "utf8")).toBe("{}");
     expect(fs.readdirSync(path.join(repo, ".vscode")).sort()).toEqual(["old-large.bin", "settings.json"]);
   });
+  it("are put back also beside a large folder of other things", () => {
+    fs.mkdirSync(path.join(repo, ".claude", "cache", "deep"), { recursive: true });
+    for (let i = 0; i < 4; i++) fs.writeFileSync(path.join(repo, ".claude", "cache", "deep", `${i}.bin`), Buffer.alloc(2 * 1024 * 1024));
+    fs.writeFileSync(path.join(repo, ".claude", "settings.json"), "mine");
+    const before = protectedSnapshot(repo);
+    fs.writeFileSync(path.join(repo, ".claude", "settings.json"), "theirs");
+    expect(restoreProtected(repo, before)).toEqual([".claude/settings.json"]);
+    expect(fs.readFileSync(path.join(repo, ".claude", "settings.json"), "utf8")).toBe("mine");
+  });
   it.skipIf(process.platform === "win32")("are put back also when they cannot be read at first", () => {
     // Root reads everything, so the file system's answer to an ordinary person is given here.
     const readable = (p: unknown) => typeof p !== "string" || !p.startsWith(repo) || (fs.lstatSync(p).mode & 0o400) !== 0;

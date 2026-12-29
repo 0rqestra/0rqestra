@@ -73,6 +73,35 @@ describe.skipIf(process.platform === "win32")("the file tools when the folder ch
     expect(fs.existsSync(path.join(other, "a.txt"))).toBe(true);
   });
 
+  // The last moment there is: the folder moves inside the very call that makes or removes the file.
+  const moveDuring = (names: ("openSync" | "writeFileSync" | "unlinkSync" | "rmSync")[], when: (file: string) => boolean) => {
+    let moved = false;
+    for (const name of names) {
+      const original = fs[name].bind(fs) as (...a: unknown[]) => unknown;
+      vi.spyOn(fs, name).mockImplementation(((...a: unknown[]) => {
+        if (!moved && typeof a[0] === "string" && when(a[0])) { moved = true; moveSub(); }
+        return original(...a);
+      }) as never);
+    }
+    return () => moved;
+  };
+  it("write nothing elsewhere when the folder moves as the file is made", async () => {
+    const moved = moveDuring(["openSync", "writeFileSync"], (f) => f.includes("new.txt.orq-"));
+    await use("write_file", { path: "sub/new.txt", content: "x" }, context());
+    expect(moved()).toBe(true);
+    vi.restoreAllMocks();
+    expect(fs.readdirSync(other)).toEqual(["a.txt"]);
+  });
+  // Elsewhere than on Linux this moment stays: Node cannot delete relative to an open folder.
+  it.skipIf(process.platform !== "linux")("delete nothing elsewhere when the folder moves as the file is deleted", async () => {
+    const moved = moveDuring(["unlinkSync", "rmSync"], (f) => f.endsWith("/a.txt"));
+    await use("delete_file", { path: "sub/a.txt" }, context());
+    expect(moved()).toBe(true);
+    vi.restoreAllMocks();
+    expect(fs.existsSync(path.join(other, "a.txt"))).toBe(true);
+    expect(fs.existsSync(path.join(project, "was-sub", "a.txt"))).toBe(false);
+  });
+
   it("read and write as usual when nothing moves", async () => {
     const ctx = context();
     expect((await use("read_file", { path: "sub/a.txt" }, ctx)).content).toContain("inside");
