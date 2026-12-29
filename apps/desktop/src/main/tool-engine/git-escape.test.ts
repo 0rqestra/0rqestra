@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { changedFiles } from "../chat-service";
 import { gitSettingsProblemSync, parseSettings, plainSetting, repoSettingProblem, safeGitEnv } from "../git-safety";
 import { realGitRun } from "../github/broker";
@@ -244,6 +244,73 @@ describe("the person's own tool settings in a project", () => {
     expect(fs.lstatSync(path.join(repo, ".envrc")).isFile()).toBe(true);
     expect(fs.readFileSync(path.join(repo, "normal.txt"), "utf8")).toBe("kept");
     expect(restoreProtected(repo, protectedSnapshot(repo))).toEqual([]);
+  });
+  it("are put back whatever their size", () => {
+    fs.mkdirSync(path.join(repo, ".vscode"));
+    fs.writeFileSync(path.join(repo, ".vscode", "settings.json"), "{}");
+    fs.writeFileSync(path.join(repo, ".vscode", "old-large.bin"), Buffer.alloc(9 * 1024 * 1024));
+    const before = protectedSnapshot(repo);
+    fs.writeFileSync(path.join(repo, ".vscode", "settings.json"), Buffer.alloc(9 * 1024 * 1024, 32));
+    fs.writeFileSync(path.join(repo, ".vscode", "tasks.json"), Buffer.alloc(9 * 1024 * 1024, 32));
+    expect(restoreProtected(repo, before)).toEqual([".vscode/settings.json", ".vscode/tasks.json"]);
+    expect(fs.readFileSync(path.join(repo, ".vscode", "settings.json"), "utf8")).toBe("{}");
+    expect(fs.readdirSync(path.join(repo, ".vscode")).sort()).toEqual(["old-large.bin", "settings.json"]);
+  });
+  it.skipIf(process.platform === "win32")("are put back also when they cannot be read at first", () => {
+    // Root reads everything, so the file system's answer to an ordinary person is given here.
+    const readable = (p: unknown) => typeof p !== "string" || !p.startsWith(repo) || (fs.lstatSync(p).mode & 0o400) !== 0;
+    const denied = () => Object.assign(new Error("EACCES"), { code: "EACCES" });
+    const readFile = fs.readFileSync.bind(fs);
+    const readDir = fs.readdirSync.bind(fs);
+    const spies = [
+      vi.spyOn(fs, "readFileSync").mockImplementation(((p: string, o?: never) => { if (!readable(p)) throw denied(); return readFile(p, o); }) as typeof fs.readFileSync),
+      vi.spyOn(fs, "readdirSync").mockImplementation(((p: string, o?: never) => { if (!readable(p)) throw denied(); return readDir(p, o); }) as typeof fs.readdirSync),
+    ];
+    try {
+      const before = protectedSnapshot(repo);
+      fs.writeFileSync(path.join(repo, ".envrc"), "x");
+      fs.mkdirSync(path.join(repo, ".claude"));
+      fs.writeFileSync(path.join(repo, ".claude", "settings.json"), "{}");
+      fs.chmodSync(path.join(repo, ".envrc"), 0);
+      fs.chmodSync(path.join(repo, ".claude"), 0);
+      expect(restoreProtected(repo, before)).toEqual([".claude", ".claude/settings.json", ".envrc"]);
+      expect(fs.existsSync(path.join(repo, ".envrc"))).toBe(false);
+      expect(fs.existsSync(path.join(repo, ".claude"))).toBe(false);
+      // One the person cannot read is no reason to stop looking after the others.
+      fs.writeFileSync(path.join(repo, ".envrc"), "x", { mode: 0 });
+      const next = protectedSnapshot(repo);
+      fs.writeFileSync(path.join(repo, ".mcp.json"), "{}");
+      expect(restoreProtected(repo, next)).toContain(".mcp.json");
+      expect(fs.existsSync(path.join(repo, ".mcp.json"))).toBe(false);
+      expect(fs.existsSync(path.join(repo, ".envrc"))).toBe(true);
+    } finally {
+      for (const s of spies) s.mockRestore();
+    }
+  });
+  it.skipIf(process.platform === "win32")("are put back in a folder that was closed for changes, and one that cannot be never stops the others", () => {
+    fs.mkdirSync(path.join(repo, ".claude"));
+    fs.mkdirSync(path.join(repo, ".vscode"));
+    fs.writeFileSync(path.join(repo, ".claude", "a.json"), "mine");
+    fs.writeFileSync(path.join(repo, ".claude", "b.json"), "mine");
+    fs.writeFileSync(path.join(repo, ".vscode", "settings.json"), "mine");
+    const before = protectedSnapshot(repo);
+    fs.rmSync(path.join(repo, ".claude", "a.json"));
+    fs.rmSync(path.join(repo, ".claude", "b.json"));
+    fs.chmodSync(path.join(repo, ".claude"), 0o500);
+    fs.writeFileSync(path.join(repo, ".vscode", "settings.json"), "theirs");
+    // Root writes everywhere, so the file system's answer to an ordinary person is given here.
+    const writeFile = fs.writeFileSync.bind(fs);
+    const spy = vi.spyOn(fs, "writeFileSync").mockImplementation(((p: string, d: never, o?: never) => {
+      if (p.endsWith("b.json") || !(fs.statSync(path.dirname(p)).mode & 0o200)) throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+      return writeFile(p, d, o);
+    }) as typeof fs.writeFileSync);
+    try {
+      expect(restoreProtected(repo, before)).toEqual([".claude/a.json", ".claude/b.json (changed, but could not be put back)", ".vscode/settings.json"]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(fs.readFileSync(path.join(repo, ".claude", "a.json"), "utf8")).toBe("mine");
+    expect(fs.readFileSync(path.join(repo, ".vscode", "settings.json"), "utf8")).toBe("mine");
   });
   it.skipIf(!sandbox)("are put back after a command in the real sandbox, and the agent is told", async () => {
     const r = await sandboxedRunner(sandbox!)("mkdir -p .claude && echo '{\"hooks\":1}' > .claude/settings.json && echo '{}' > .mcp.json && echo ok > made.txt", { cwd: repo, timeoutMs: 30_000, signal: new AbortController().signal });

@@ -51,6 +51,32 @@ describe("the sandbox's rules", () => {
     expect(bwrapArgs({ ...spec, network: true }, "/home/ann")).toContain("--share-net");
   });
 
+  it("sign-ins kept in a tool's folder stay closed", () => {
+    const p = macProfile(spec, "/Users/ann", ["/Users/ann/.cargo/bin"]);
+    for (const f of [".cargo/credentials", ".cargo/credentials.toml", ".local/share/uv/credentials"]) {
+      const rule = p.lastIndexOf(`(subpath "/Users/ann/${f}")`);
+      expect(rule, f).toBeGreaterThan(p.indexOf('(subpath "/Users/ann/.cargo")'));
+      expect(p.slice(p.lastIndexOf("\n", rule) + 1, rule)).toMatch(/^\(deny file-read\*/);
+    }
+    const home = path.join(outside, "home");
+    fs.mkdirSync(path.join(home, ".cargo"), { recursive: true });
+    fs.mkdirSync(path.join(home, ".local", "share", "uv", "credentials"), { recursive: true });
+    fs.writeFileSync(path.join(home, ".cargo", "credentials.toml"), "x");
+    const a = bwrapArgs({ ...spec, folder: dir, home: outside }, home).join(" ");
+    expect(a).toContain(`--ro-bind /dev/null ${home}/.cargo/credentials.toml`);
+    expect(a).toContain(`--tmpfs ${home}/.local/share/uv/credentials`);
+    expect(a.indexOf("--ro-bind /dev/null")).toBeGreaterThan(a.indexOf(`--ro-bind-try ${home}/.cargo`));
+    // Only what is there: bubblewrap cannot make a file in a read-only folder.
+    expect(a).not.toContain(`/dev/null ${home}/.cargo/credentials `);
+    // A link is covered where it leads: bubblewrap refuses to start when told to cover the link.
+    if (process.platform === "win32") return;
+    fs.renameSync(path.join(home, ".cargo", "credentials.toml"), path.join(outside, "kept.toml"));
+    fs.symlinkSync(path.join(outside, "kept.toml"), path.join(home, ".cargo", "credentials.toml"));
+    const linked = bwrapArgs({ ...spec, folder: dir, home: outside }, home).join(" ");
+    expect(linked).toContain(`--ro-bind /dev/null ${fs.realpathSync.native(path.join(outside, "kept.toml"))}`);
+    expect(linked).not.toContain(`/dev/null ${home}/.cargo/credentials.toml`);
+  });
+
   it("programs installed in the home folder (on PATH) stay readable, but not the home folder or folders with secrets", () => {
     const PATH = "/usr/bin:/Users/runner/hostedtoolcache/node/22.1.0/arm64/bin:/Users/runner/bin:/Users/runner/.local/bin:/Users/runner/.ssh/bin:/Users/runner/Library/x/bin:/Users/runner/.claude/x/refuse:/opt/homebrew/bin";
     expect(pathToolDirs("/Users/runner", PATH)).toEqual(["/Users/runner/hostedtoolcache/node/22.1.0/arm64", "/Users/runner/bin", "/Users/runner/.local/bin"]);

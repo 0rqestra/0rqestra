@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { openAIClient } from "../../desktop/src/main/tool-engine/clients";
 import type { ModelClient } from "../../desktop/src/main/tool-engine/standard";
-import { manifestDigest, NOT_KEPT, NOT_PUBLISHED, plainFiles, type Manifest, type ProjectFiles, type Published } from "./project-files";
+import { manifestDigest, NOT_KEPT, NOT_PUBLISHED, plainFiles, runFile, type Manifest, type ProjectFiles, type Published } from "./project-files";
 import { supabaseHeaders, type SupabaseAuth } from "./queue";
 
 // What the worker uses in production, against Orqestra's Supabase project:
@@ -195,14 +195,9 @@ export class SupabaseProjectFiles implements ProjectFiles {
         now.set(rel, old);
         continue;
       }
-      let body: Buffer;
-      try {
-        body = fs.readFileSync(path.join(from, rel));
-      } catch (e) {
-        // Removed since the folder was read: not part of this checkpoint.
-        if ((e as NodeJS.ErrnoException).code === "ENOENT") { bytes -= f.size; continue; }
-        throw e;
-      }
+      const body = runFile(from, rel);
+      // Removed or replaced since the folder was read: not part of this checkpoint.
+      if (!body) { bytes -= f.size; continue; }
       const hash = sha(body);
       if (![...before.values()].some((b) => b.hash === hash)) await this.store.put(`${run}/blobs/${hash}`, body);
       now.set(rel, { size: f.size, mtimeMs: f.mtimeMs, hash });
@@ -253,7 +248,8 @@ export class SupabaseProjectFiles implements ProjectFiles {
     const out: Published = { written: [], deleted: [], conflicts: [] };
     for (const rel of now.keys()) {
       if (!safeRel(rel)) continue;
-      const body = fs.readFileSync(path.join(from, rel));
+      const body = runFile(from, rel);
+      if (!body) continue;
       const mine = sha(body);
       const was = base[rel] ?? null;
       if (mine === was) continue;

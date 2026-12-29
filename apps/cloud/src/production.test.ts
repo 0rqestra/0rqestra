@@ -89,6 +89,29 @@ describe("project files in Supabase Storage", () => {
     await expect(files.checkpoint("../x", 1, work)).rejects.toThrow(/Invalid run/);
   });
 
+  it("keeps only the run's own files in a checkpoint, also when the folder changes while it is made", async () => {
+    const s = fakeStorage();
+    const work = tmp();
+    const other = tmp();
+    write(work, "a.txt", "first");
+    write(work, "sub/b.txt", "second");
+    write(other, "b.txt", "not the run's");
+    // The run's container is still working: the folder changes after the first file is saved.
+    let changed = false;
+    const store = new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: (async (input: string | URL, init?: RequestInit) => {
+      if (!changed && String(input).includes("/blobs/")) {
+        changed = true;
+        fs.renameSync(path.join(work, "sub"), path.join(work, "was-sub"));
+        fs.symlinkSync(other, path.join(work, "sub"));
+      }
+      return s.fetch(input, init);
+    }) as typeof globalThis.fetch });
+    await new SupabaseProjectFiles(store).checkpoint("run-3", 1, work);
+    expect(changed).toBe(true);
+    const kept = [...s.objects].filter(([k]) => k.includes("/blobs/")).map(([, v]) => v.toString());
+    expect(kept).toEqual(["first"]);
+  });
+
   it("never writes outside the run's folder, whatever names are in storage", async () => {
     const s = fakeStorage();
     const files = new SupabaseProjectFiles(new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: s.fetch }));

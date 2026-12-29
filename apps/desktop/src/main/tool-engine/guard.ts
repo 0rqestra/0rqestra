@@ -13,11 +13,17 @@ const SECRET_NAME = /^(\.env(\..+)?|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|d
 const SAFE_ENV = /^\.env\.(example|sample|template|defaults)$/i;
 const SECRET_DIR = new Set([".ssh", ".aws", ".gnupg", ".azure", ".kube", ".docker"]);
 
+// The name a path part has on every file system the app runs on: some ignore case, dots and spaces at the end, or what
+// follows a colon, so those spellings name the same file.
+const plainName = (part: string) => part.toLowerCase().replace(/:.*$/, "").replace(/[. ]+$/, "");
+const isGitName = (part: string) => /^(\.git|git~\d+)$/.test(plainName(part));
+
 export function isSecretPath(rel: string): boolean {
   const parts = rel.split("/");
+  if (parts.some((p) => SECRET_DIR.has(plainName(p)))) return true;
+  // Also the name as it is written: on macOS and Linux a colon is part of it ("prod:server.pem").
   const name = parts[parts.length - 1] ?? "";
-  if (parts.some((p) => SECRET_DIR.has(p.toLowerCase()))) return true;
-  return SECRET_NAME.test(name) && !SAFE_ENV.test(name);
+  return [name, plainName(name)].some((n) => SECRET_NAME.test(n) && !SAFE_ENV.test(n));
 }
 
 // Files and folders at the top of a project that configure the person's own tools: Claude Code, Codex, agy and Gemini,
@@ -28,16 +34,21 @@ export function isSecretPath(rel: string): boolean {
 export const TOOL_CONFIG = [".claude", ".mcp.json", ".codex", ".gemini", ".agent", ".agents", ".cursor", ".vscode", ".idea", ".devcontainer", ".envrc"];
 
 export function isToolConfigPath(rel: string): boolean {
-  const first = rel.replace(/\\/g, "/").split("/")[0]!.toLowerCase();
+  const first = plainName(rel.replace(/\\/g, "/").split("/")[0]!);
   return TOOL_CONFIG.includes(first);
 }
 
 // What the tool-config entries at the top of `root` hold now, to put back after a command. Links are kept as links.
-export type ProtectedSnapshot = Map<string, Buffer | { link: string } | "dir">;
+// What is over the limit, or the person themselves cannot read, is only noted (its size and times): it can be seen to be
+// new or changed, but not put back.
+export type ProtectedSnapshot = Map<string, Buffer | { link: string } | { noted: string } | "dir">;
 
 const SNAPSHOT_LIMIT = 8 * 1024 * 1024;
+type Kept = ProtectedSnapshot extends Map<string, infer V> ? V : never;
+const isNoted = (v: Kept | undefined) => typeof v === "object" && "noted" in v;
 
-export function protectedSnapshot(root: string): ProtectedSnapshot {
+// `mayOpen`: whether something that cannot be read may be made readable first (a command may have closed it).
+export function protectedSnapshot(root: string, mayOpen: (rel: string) => boolean = () => false): ProtectedSnapshot {
   const out: ProtectedSnapshot = new Map();
   let bytes = 0;
   const walk = (rel: string, depth: number) => {
@@ -45,47 +56,101 @@ export function protectedSnapshot(root: string): ProtectedSnapshot {
     let st: fs.Stats;
     try { st = fs.lstatSync(full); } catch { return; }
     if (st.isSymbolicLink()) { out.set(rel, { link: fs.readlinkSync(full) }); return; }
+    const noted = { noted: `${st.size} ${st.mtimeMs} ${st.ctimeMs}` };
+    const read = <T>(get: () => T): T | null => {
+      try { return get(); } catch { /* below */ }
+      if (!mayOpen(rel)) return null;
+      try { fs.chmodSync(full, 0o700); return get(); } catch { return null; }
+    };
     if (st.isDirectory()) {
-      out.set(rel, "dir");
-      if (depth > 6) return;
-      for (const name of fs.readdirSync(full)) walk(`${rel}/${name}`, depth + 1);
+      const names = depth > 6 ? [] : read(() => fs.readdirSync(full));
+      out.set(rel, names ? "dir" : noted);
+      for (const name of names ?? []) walk(`${rel}/${name}`, depth + 1);
       return;
     }
     if (st.isFile() && bytes + st.size <= SNAPSHOT_LIMIT) {
-      bytes += st.size;
-      out.set(rel, fs.readFileSync(full));
-    }
+      const data = read(() => fs.readFileSync(full));
+      bytes += data?.length ?? 0;
+      out.set(rel, data ?? noted);
+    } else out.set(rel, noted);
   };
   for (const name of fs.readdirSync(root)) if (TOOL_CONFIG.includes(name.toLowerCase())) walk(name, 0);
   return out;
 }
 
-// Puts the tool-config entries back as they were in `before`; returns what was changed (empty when nothing).
+// Puts the tool-config entries back as they were in `before`; returns what was changed (empty when nothing). What was
+// only noted (too large, or not readable) is left as it is now, and said to be so when it changed.
 export function restoreProtected(root: string, before: ProtectedSnapshot): string[] {
-  const after = protectedSnapshot(root);
-  const same = (a: ProtectedSnapshot extends Map<string, infer V> ? V : never, b: typeof a) =>
-    a === b || (Buffer.isBuffer(a) && Buffer.isBuffer(b) && a.equals(b)) || (typeof a === "object" && typeof b === "object" && !Buffer.isBuffer(a) && !Buffer.isBuffer(b) && a.link === b.link);
+  // What was only noted, or lies in a folder that was: there is no copy of it, so it is never opened or removed.
+  const unknown = (rel: string) => rel.split("/").some((_, i, parts) => isNoted(before.get(parts.slice(0, i + 1).join("/"))));
+  const after = protectedSnapshot(root, (rel) => !unknown(rel));
+  const same = (a: Kept, b: Kept) => a === b || (Buffer.isBuffer(a) && Buffer.isBuffer(b) ? a.equals(b) : !Buffer.isBuffer(a) && !Buffer.isBuffer(b) && JSON.stringify(a) === JSON.stringify(b));
+  const lost: string[] = [];
   const changed = new Set<string>();
   for (const [rel, now] of after) if (!before.has(rel) || !same(before.get(rel)!, now)) changed.add(rel);
   for (const rel of before.keys()) if (!after.has(rel)) changed.add(rel);
-  if (!changed.size) return [];
+  for (const rel of [...changed]) {
+    if (!unknown(rel)) continue;
+    changed.delete(rel);
+    lost.push(`${rel} (changed, but could not be put back)`);
+  }
+  if (!changed.size) return lost.sort();
+  // A command may have closed the folder for changes: then it is opened first. One entry that cannot be put back never
+  // stops the others.
+  const failed = new Set<string>();
+  const attempt = (rel: string, full: string, change: () => void) => {
+    try {
+      try { change(); } catch { fs.chmodSync(path.dirname(full), 0o700); change(); }
+    } catch {
+      failed.add(rel);
+    }
+  };
   // Remove what is new or different (deepest first), then write back what was there.
   for (const rel of [...changed].sort((a, b) => b.length - a.length)) {
     const full = path.join(root, ...rel.split("/"));
     const was = before.get(rel);
     if (was === "dir" && after.get(rel) === "dir") continue;
-    fs.rmSync(full, { recursive: true, force: true });
+    attempt(rel, full, () => fs.rmSync(full, { recursive: true, force: true }));
   }
   for (const [rel, was] of [...before].sort((a, b) => a[0].length - b[0].length)) {
     const full = path.join(root, ...rel.split("/"));
-    if (was === "dir") fs.mkdirSync(full, { recursive: true });
-    else if (Buffer.isBuffer(was)) { if (changed.has(rel)) fs.writeFileSync(full, was); }
-    else if (changed.has(rel)) fs.symlinkSync(was.link, full);
+    if (was === "dir") attempt(rel, full, () => fs.mkdirSync(full, { recursive: true }));
+    else if (!changed.has(rel) || failed.has(rel)) continue;
+    else if (Buffer.isBuffer(was)) attempt(rel, full, () => fs.writeFileSync(full, was));
+    else if ("link" in was) attempt(rel, full, () => fs.symlinkSync(was.link, full));
   }
-  return [...changed].sort();
+  for (const rel of failed) {
+    changed.delete(rel);
+    lost.push(`${rel} (changed, but could not be put back)`);
+  }
+  return [...changed, ...lost].sort();
 }
 
 export class GuardError extends Error {}
+
+// The bytes of a plain file, only when the file that was opened lies inside `root` (its real path). The check is made on
+// the open file, not on the name, so it holds also when something else changes the folder at the same time.
+// `rel` is where the file really is, relative to the folder.
+export function readInside(root: string, full: string): { data: Buffer; rel: string } {
+  const fd = fs.openSync(full, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
+  try {
+    const opened = fs.fstatSync(fd, { bigint: true });
+    let real: string;
+    if (process.platform === "linux") real = fs.readlinkSync(`/proc/self/fd/${fd}`);
+    else {
+      real = fs.realpathSync.native(full);
+      const named = fs.lstatSync(real, { bigint: true });
+      // Windows does not report the same numbers for a file by name and by handle in every version.
+      if (process.platform !== "win32" && (named.ino !== opened.ino || named.dev !== opened.dev)) throw new GuardError("The file changed while it was read. Try again.");
+    }
+    const rel = path.relative(fs.realpathSync.native(root), real);
+    if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) throw new GuardError("The file leads outside the project folder.");
+    if (!opened.isFile()) throw new GuardError("That is not a plain file.");
+    return { data: fs.readFileSync(fd), rel: rel.split(path.sep).join("/") };
+  } finally {
+    fs.closeSync(fd);
+  }
+}
 
 export class WorkspaceGuard {
   readonly root: string;
@@ -140,10 +205,14 @@ export class WorkspaceGuard {
   forWrite(input: unknown): { rel: string; full: string } {
     const rel = this.relative(input);
     if (!rel) throw new GuardError("Name a file, not the folder itself.");
-    if (isSecretPath(rel)) throw new GuardError(`${rel} may hold secrets, so agents do not write it. Ask the person to do it.`);
-    if (rel.split("/")[0] === ".git") throw new GuardError("Use the git tool for .git.");
-    if (isToolConfigPath(rel)) throw new GuardError(`${rel.split("/")[0]} configures the person's own tools (it can make them run programs on this computer), so agents do not change it. Ask the person.`);
+    const check = (p: string) => {
+      if (isSecretPath(p)) throw new GuardError(`${p} may hold secrets, so agents do not write it. Ask the person to do it.`);
+      if (p.split("/").some(isGitName)) throw new GuardError("Use the git tool for .git.");
+      if (isToolConfigPath(p)) throw new GuardError(`${p.split("/")[0]} configures the person's own tools (it can make them run programs on this computer), so agents do not change it. Ask the person.`);
+    };
+    check(rel);
     let current = this.root;
+    let there = this.root;
     for (const part of rel.split("/")) {
       current = path.join(current, part);
       let st: fs.Stats;
@@ -154,7 +223,11 @@ export class WorkspaceGuard {
         throw error;
       }
       if (st.isSymbolicLink()) throw new GuardError(`${rel} goes through a link, so it is not written.`);
+      there = current;
     }
+    // What is there already, by its real name (a short Windows name can stand for another one).
+    const real = path.relative(this.root, fs.realpathSync.native(there));
+    if (real) check(real.split(path.sep).join("/"));
     return { rel, full: path.join(this.root, ...rel.split("/")) };
   }
 }
