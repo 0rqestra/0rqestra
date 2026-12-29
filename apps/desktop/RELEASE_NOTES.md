@@ -5,6 +5,7 @@
 - **Share a library folder.** Tick "Every agent may read these files" in Files, and the Manager and your agents use
   a folder on your computer without you attaching files again.
 - **Several chats at once** in one project, in tabs, with a list of what each chat is doing.
+- **Read aloud** under a reply reads it with a voice on your computer, and **Remembered** opens what was saved.
 - **A published app is checked before it counts as ready.** Orqestra opens it and, where the app has a check file,
   plays it with two players. If a check fails, the logs are kept and the Manager is asked to fix it.
 - **A team's finished files go into the project by themselves**, so publishing no longer stops because the project
