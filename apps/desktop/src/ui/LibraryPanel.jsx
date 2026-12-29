@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { askConfirm } from './Confirm.jsx';
 import { useDrawer } from './Drawer.jsx';
-import { addedText, crumbs, leftOutText, parentOf, readDropped, sizeText } from './library-ui.mjs';
+import { addedText, crumbs, leftOutText, librarySharing, parentOf, readDropped, sizeText } from './library-ui.mjs';
 
 // Workspace Library: the project's files in the folder Work directly and the Manager use. Add files
 // with the button or by dropping them on the panel, make folders, rename, move to the trash and
@@ -23,6 +23,20 @@ export function LibraryPanel({ project, Icon, onChanged, onClose }) {
   const input = useRef(null);
   // Escape closes an open preview first, then the panel.
   const drawer = useDrawer(() => (preview ? setPreview(null) : onClose()));
+
+  // Whether the Library's folder is one the person granted, and if every agent may read it.
+  const [sharing, setSharing] = useState(null);
+  const loadSharing = async () => {
+    try {
+      const [workspace, access] = await Promise.all([window.orqestra?.workspace?.view?.(project.id), window.orqestra?.access?.view?.(project.id)]);
+      setSharing(librarySharing(workspace, access));
+    } catch { setSharing(null); }
+  };
+  useEffect(() => { setSharing(null); void loadSharing(); return window.orqestra?.access?.subscribe?.((event) => { if (event?.projectId === project.id) void loadSharing(); }); }, [project.id]);
+  const share = async (on) => {
+    setBusy(true);
+    try { await window.orqestra.access.setFolderShared(project.id, sharing.folderId, on); await loadSharing(); setProblem(''); } catch (e) { setProblem(errorText(e)); } finally { setBusy(false); }
+  };
 
   const load = async (to = folder) => {
     if (!api) return;
@@ -76,6 +90,10 @@ export function LibraryPanel({ project, Icon, onChanged, onClose }) {
             {folder && <button type="button" className="button" disabled={busy} onClick={() => { setPreview(null); void load(parentOf(folder)); }}>Up</button>}
             <input ref={input} type="file" multiple hidden onChange={(e) => { const f = e.target.files; if (f?.length) void addFiles(f); e.target.value = ''; }}/>
           </div>
+          {sharing && <div className="library-share">
+            <label><input type="checkbox" checked={sharing.shared} disabled={busy} onChange={(e) => void share(e.target.checked)}/> Every agent may read these files</label>
+            <p className="team-muted">{sharing.shared ? 'Agents in this project can read them without changing them. Secrets, git data and dependencies are left out.' : 'This is a folder on your computer. Only agents you allow in Computer access can read it.'}</p>
+          </div>}
           {naming && <form className="library-name" onSubmit={submitName}>
             <input autoFocus value={name} maxLength={200} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setNaming(null); }} placeholder={naming.kind === 'folder' ? 'Folder name' : naming.entry.name} aria-label={naming.kind === 'folder' ? 'New folder name' : `New name for ${naming.entry.name}`}/>
             <button type="submit" className="button primary-button" disabled={busy || !name.trim()}>{naming.kind === 'folder' ? 'Make folder' : 'Rename'}</button>

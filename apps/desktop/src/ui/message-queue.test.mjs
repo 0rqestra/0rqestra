@@ -57,8 +57,8 @@ describe('the message queue', () => {
 describe('the queue in the window', () => {
   it('puts a message sent during a reply in the queue instead of dropping it', () => {
     expect(app).not.toContain('if(replying[project.id]||pendingPermission.current)return;');
-    expect(app).toContain('if(replying[project.id]){if(waiting.length>=QUEUE_MAX)');
-    expect(app).toContain('setQueued(q=>enqueue(q,queueKey(project),{id:id(),text,files}))');
+    expect(app).toContain('if(busy){if(waiting.length>=QUEUE_MAX)');
+    expect(app).toContain('setQueued(q=>enqueue(q,queueKey(project),{id:id(),text,files,at:Date.now(),reason:busy}))');
   });
 
   it('checks the queue whenever a reply ends or another chat opens', () => {
@@ -75,7 +75,7 @@ describe('the queue in the window', () => {
 
   it('says how to queue in the message box, as Claude does, and lists the keys in Help', () => {
     // A touch screen has no Ctrl+Enter: the box says what the send button does there.
-    expect(app).toContain("(replying[project.id]?(touchOnly()?'Queue a message…':`${shortcutLabel('queue')} to queue`):'Reply…')");
+    expect(app).toContain("(replyingHere?(touchOnly()?'Queue a message…':`${shortcutLabel('queue')} to queue`):'Reply…')");
     expect(shortcutLabel('queue', false)).toBe('Ctrl+Enter');
     expect(shortcutLabel('queue', true)).toBe('⌘Enter');
     expect(HELP_SHORTCUTS.map(([name]) => name)).toContain('queue');
@@ -84,7 +84,7 @@ describe('the queue in the window', () => {
   it('shows a button that queues the message while a reply runs, so a phone can queue without Ctrl+Enter', () => {
     // Stop keeps its place at the end (stop-in-composer.test.mjs); the queue button stands before it while there is text
     // in the box during a reply, and Send while a plan or team run goes on.
-    expect(app).toContain('{stoppable.any&&!inputEmpty&&replying[project.id]&&<button key="queue" className="send-button" type="submit"');
+    expect(app).toContain('{stoppable.any&&!inputEmpty&&replyingHere&&<button key="queue" className="send-button" type="submit"');
     const queue = app.indexOf('<button key="queue"'), send = app.indexOf('<button key="send"'), stop = app.indexOf('<button key="stop"');
     expect(queue).toBeGreaterThan(0);
     expect(queue < send && send < stop).toBe(true);

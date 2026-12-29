@@ -129,7 +129,7 @@ export function AttachMenu({ disabled, onFiles, onProjectFile, projectId, onNewC
       </> : <>
         <button type="button" role="menuitem" className="attach-menu-back" onClick={() => setFiles(null)}>‹ <span>Files in this project</span></button>
         <div className="attach-menu-files">
-          {files.length === 0 && <p>No files yet. The team writes them here.</p>}
+          {files.length === 0 && <p>No files yet. Add some to the Library, or the team writes them here.</p>}
           {files.map((f) => <button type="button" role="menuitem" key={f} title={f} onClick={() => choose(() => onProjectFile(f))}><Icon name="code" size={14} /><span>{f}</span></button>)}
         </div>
       </>}

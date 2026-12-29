@@ -245,6 +245,7 @@ export function claudeContent(prompt: string, attachments: Attachment[]): string
 export class ClaudeCodeAdapter implements ProviderAdapter {
   readonly id = "claude" as const;
   readonly takesStable = true;
+  readonly takesImages = true;
   private readonly find: () => ToolBinary | null;
   private auth: { at: number; value: AuthStatus } | null = null;
   private effortFlag = new Map<string, Promise<boolean>>();

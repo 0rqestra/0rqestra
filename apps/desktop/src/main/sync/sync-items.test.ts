@@ -63,3 +63,20 @@ describe("sync items", () => {
     expect(out[0]!.messages).toEqual([]);
   });
 });
+
+describe("workspaces and tabs in account sync", () => {
+  const placed = project({ tabs: ["c0"], chats: [{ id: "c0", title: "Chat", spaceId: "s1", archived: true }] } as Partial<WindowProject>);
+
+  it("carries a chat's workspace and archive state, and keeps tabs on the device", () => {
+    const f = flatten([placed]);
+    expect(f.items.get("p1/c0")!.body).toMatchObject({ spaceId: "s1", archived: true });
+    expect(f.items.get("p1")!.body).not.toHaveProperty("tabs");
+  });
+
+  it("applies a move and a restore from another device to the open chat", () => {
+    const out = applyItems([placed], [{ id: "p1/c0", kind: "chat", body: { title: "Chat", spaceId: "s2" }, deleted: false, at: 1, rev: 1 }]);
+    expect(out[0]!.chats![0]).toMatchObject({ spaceId: "s2" });
+    expect(out[0]!.chats![0]).not.toHaveProperty("archived");
+    expect((out[0] as { tabs?: string[] }).tabs).toEqual(["c0"]);
+  });
+});

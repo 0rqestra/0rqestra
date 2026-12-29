@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { addedText, crumbs, leftOutText, parentOf, readDropped, sizeText } from './library-ui.mjs';
+import { addedText, crumbs, leftOutText, librarySharing, parentOf, readDropped, sizeText } from './library-ui.mjs';
 
 describe('Workspace Library in the window', () => {
   it('builds the breadcrumb and the parent folder', () => {
@@ -66,5 +66,19 @@ describe('after a change in Files', () => {
     const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8');
     expect(read('./App.jsx')).toContain('<LibraryPanel project={project} Icon={Icon} onChanged={()=>refreshProducts(project.id,false)}');
     expect(read('./LibraryPanel.jsx')).toContain('await load(); onChanged?.(); return r;');
+  });
+});
+
+describe('sharing the Library folder with every agent', () => {
+  const view = (dir) => ({ direct: { dir } });
+  const access = { folders: [{ id: 'f1', path: '/home/x/Project', readAll: true }, { id: 'f2', path: '/home/x/Other' }] };
+  it('offers the switch for the folder the Library is in, when it is one the person granted', () => {
+    expect(librarySharing(view('/home/x/Project'), access)).toEqual({ folderId: 'f1', shared: true });
+    expect(librarySharing(view('/home/x/other'), access)).toEqual({ folderId: 'f2', shared: false });
+  });
+  it("offers nothing for the app's own project folder or before anything is read", () => {
+    expect(librarySharing(view('/data/projects/p1'), access)).toBeNull();
+    expect(librarySharing(null, access)).toBeNull();
+    expect(librarySharing(view('/home/x/Project'), null)).toBeNull();
   });
 });

@@ -1,7 +1,9 @@
 import { WORKSPACE_FILES, type VirtualResources } from "../workspace/virtual-resources";
 import { ancestors, fileOwner, safeRelativePath, type Plan, type PlanTask } from "./plan";
 import type { ContextNeed, ReturnBrief } from "./return-brief";
-import { listFiles, readFiles } from "./workspace";
+import { inside, listFiles, readFiles } from "./workspace";
+import { pictureAttachment, pictureNote } from "../workspace/library-files";
+import type { Attachment as Picture } from "../attachments";
 
 // Stage 2: an agent asked for something it is missing. The runner answers from what the approved
 // plan and the finished tasks already hold. When the detail does not exist yet but an earlier task
@@ -10,7 +12,7 @@ import { listFiles, readFiles } from "./workspace";
 // research before the task does (researchedFiles).
 
 export type Resolution =
-  | { kind: "provided"; key: string; label: string; content: string; workspaceFile?: { path: string; version: string } }
+  | { kind: "provided"; key: string; label: string; content: string; workspaceFile?: { path: string; version: string }; picture?: Picture }
   | { kind: "route"; key: string; taskId: string; question: string }
   // Outside the task's approved scope: not given; the agent is told, and the Manager chat shows it.
   | { kind: "refused"; key: string; message: string }
@@ -96,6 +98,8 @@ export function resolveNeed(plan: Plan, task: PlanTask, need: ContextNeed, works
       if (owner?.id === task.id) return { kind: "provided", key, label: `${file}`, content: "This file does not exist yet: this task creates it." };
       return { kind: "escalate", key, message: owner ? `${file} is missing: task ${owner.id} should have delivered it.` : `${file} is not in the project folder.` };
     }
+    const picture = /\.(png|jpe?g|gif|webp)$/i.test(file) ? pictureAttachment(inside(workspace, file), file.split("/").pop()!) : null;
+    if (picture) return { kind: "provided", key, label: `the picture ${file}`, content: `--- ${file} ---\n${pictureNote(picture)}`, picture };
     const [read] = readFiles(workspace, [file], maxChars);
     return { kind: "provided", key, label: `the file ${file}`, content: read ? `--- ${file} ---\n${read.content}` : `--- ${file} ---\n[Not included: this task's context limit is reached.]` };
   }

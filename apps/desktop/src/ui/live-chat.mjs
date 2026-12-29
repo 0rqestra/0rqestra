@@ -360,9 +360,9 @@ export function withoutQuotaError(text, error) {
 
 // A reply that was still being written when the app closed cannot continue.
 export function settleInterrupted(messages) {
-  return (messages || []).map((m) => (m.kind === 'assistant' && m.status === 'streaming' ? { ...m, status: 'stopped', ...(m.permission ? { permission: null } : {}) }
+  return (messages || []).map((m) => (m.kind === 'assistant' && m.status === 'streaming' ? { ...m, status: 'stopped', interrupted: true, ...(m.permission ? { permission: null } : {}) }
     : m.kind === 'team' && m.run ? { ...m, run: settleTeamRun(m.run) }
-      : m.planning && m.planning.status === 'running' ? { ...m, planning: { ...m.planning, status: 'failed', error: 'The app closed while the Planner was working.' } } : m));
+      : m.planning && m.planning.status === 'running' ? { ...m, planning: { ...m.planning, status: 'failed', interrupted: true, error: 'The app closed while the Planner was working.' } } : m));
 }
 
 export function usageLine(message) {
@@ -749,7 +749,7 @@ function applyTeamEventCore(run, event) {
     }
     case 'task': return patch(event.taskId, (t) => ({ ...t, status: event.status, agentId: event.agentId ?? t.agentId, ...(typeof event.tool === 'string' ? { tool: event.tool } : {}), attempt: event.attempt || t.attempt, note: event.note ?? null, reason: event.reason ?? null }));
     // Retry from the run card: the run works again on these tasks; finished tasks stay as they are.
-    case 'run-resumed': return { ...run, status: 'running', summary: null, endedAt: null, retriedAt: Date.now(), tasks: run.tasks.map((t) => ((event.taskIds || []).includes(t.id) ? { ...t, status: 'waiting', note: null, reason: null } : t)) };
+    case 'run-resumed': return { ...run, status: 'running', summary: null, interrupted: false, endedAt: null, retriedAt: Date.now(), tasks: run.tasks.map((t) => ((event.taskIds || []).includes(t.id) ? { ...t, status: 'waiting', note: null, reason: null } : t)) };
     case 'review': return patch(event.taskId, (t) => {
       // Several AIs can review the same task at once (a panel): the task passes when all of them approve.
       const reviews = { ...(t.reviews || {}), [event.reviewerId]: { approved: Boolean(event.approved), problems: event.problems || [] } };
@@ -807,7 +807,7 @@ export function nodeStates(run) {
 // A run that was going on when the app closed cannot continue.
 export function settleTeamRun(run) {
   if (!run || run.status !== 'running') return run;
-  return { ...run, outputs: (run.outputs || []).map((o) => (o.done ? o : { ...o, done: true, failed: 'The app closed while this agent was writing.' })), status: 'stopped', summary: 'The app closed while the team was working. Files already written stay in the project folder.', tasks: run.tasks.map((t) => (['waiting', 'working', 'waiting_context', 'reviewing'].includes(t.status) ? { ...t, status: 'stopped' } : t)) };
+  return { ...run, outputs: (run.outputs || []).map((o) => (o.done ? o : { ...o, done: true, failed: 'The app closed while this agent was writing.' })), status: 'stopped', interrupted: true, summary: 'The app closed while the team was working. Files already written stay in the project folder.', tasks: run.tasks.map((t) => (['waiting', 'working', 'waiting_context', 'reviewing'].includes(t.status) ? { ...t, status: 'stopped' } : t)) };
 }
 
 // ---- Setting up the team in one step -----------------------------------------------------------

@@ -17,7 +17,7 @@ describe('the message box', () => {
     expect(app).toContain("const setInput=useCallback(v=>{const next=typeof v==='function'?v(inputText.current):v;");
     expect(app).toContain("const text=inputText.current.trim()||");
     // The send button follows the box being empty, not every key.
-    expect(app).toContain('(inputEmpty&&!(pendingFiles[project.id]||[]).length)');
+    expect(app).toContain('(inputEmpty&&!(pendingFiles[filesKey]||[]).length)');
   });
 
   it('keeps the text when the box is not on screen (another page), and picks it up again', () => {
