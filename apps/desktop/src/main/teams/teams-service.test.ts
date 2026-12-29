@@ -1991,7 +1991,9 @@ describe("a folder of the person's own as the shared one", () => {
     expect(a.links.all()[0]!.folder).toBeUndefined();
     expect(a.service.ownFolder("local-a")).toBe(copy);
 
-    const plan = (await a.service.planSharedFolder(id, "local-a", null))!;
+    // Switching is never offered by itself: the folder has to be chosen.
+    expect(await a.service.planSharedFolder(id, "local-a", null)).toBeNull();
+    const plan = (await a.service.planSharedFolder(id, "local-a", own.folder))!;
     expect(plan).toMatchObject({ upload: 1, conflicts: 1, download: 24 });
 
     // Many files removed from the copy wait for a yes: switching now would leave that question behind.
@@ -2003,7 +2005,7 @@ describe("a folder of the person's own as the shared one", () => {
 
     for (let i = 1; i < 25; i++) fs.writeFileSync(path.join(copy, `f${i}.txt`), "team");
     await a.service.syncWorkspace(id);
-    const again = (await a.service.planSharedFolder(id, "local-a", null))!;
+    const again = (await a.service.planSharedFolder(id, "local-a", own.folder))!;
     const { report } = await a.service.shareFolder(again.token);
     expect(report.conflicts.map((c) => c.path)).toEqual(["f0.txt"]);
     expect(report.removed).toEqual([]);

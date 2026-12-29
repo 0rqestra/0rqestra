@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { askConfirm } from './Confirm.jsx';
 import { FolderMenu } from './FolderMenu.jsx';
-import { conflictText, deletionText, directSummary, findSharedProject, heldText, kindLabel, locationDetail, networkFormProblem, networkProtocol, remoteFormProblem, RETENTION_CHOICES, safeLocationsView, safeSharedWorkspace, splitAddress, syncLine, syncReportSummary, usageLine, usageWarning, workLine } from './workspace-ui.mjs';
+import { conflictText, deletionText, directSummary, findSharedProject, heldText, kindLabel, locationDetail, networkFormProblem, networkProtocol, remoteFormProblem, RETENTION_CHOICES, safeLocationsView, safeSharedWorkspace, shareQuestion, splitAddress, syncLine, syncReportSummary, usageLine, usageWarning, workLine } from './workspace-ui.mjs';
 
 // Project → Computer access → Workspace: the places this project's files can be (its folder in
 // 0rqestra, folders on this computer, GitHub checkouts, a server or a network share) and which one is
@@ -230,21 +230,61 @@ function WaitingDeletion({ api, sp, list, incoming, readOnly, nameOf, busy, run 
   );
 }
 
+// The Teams view, kept up to date while the panel is open.
+function useTeamsView(api, projectId) {
+  const [view, setView] = useState(null);
+  useEffect(() => {
+    if (!api?.setupWorkspace) return undefined;
+    let live = true;
+    api.status(false).then((v) => { if (live) setView(v); }).catch(() => {});
+    const off = api.subscribe?.((m) => { if (live && m?.view?.status) setView(m.view); });
+    return () => { live = false; off?.(); };
+  }, [projectId]);
+  return [view, setView];
+}
+
+// Which folder the team works in on this computer: the person's own, or a copy Orqestra keeps, with the button that
+// shares a folder of their own instead. Nothing is sent before the question is answered. Desktop only.
+export function TeamFolder({ project, notify }) {
+  const api = typeof window !== 'undefined' ? window.orqestra?.teams : null;
+  const [view, setView] = useTeamsView(api, project.id);
+  const [busy, setBusy] = useState(false);
+  if (!api?.shareFolder || window.__ORQESTRA_WEB__ || view?.status !== 'signed_in') return null;
+  const found = findSharedProject(view, project);
+  if (!found) return null;
+  const { team, sp } = found;
+  const folder = sp.link?.folder;
+  const ws = sp.workspace;
+  // A viewer's changes are never sent, so there is nothing for them to share.
+  const offer = ws?.status === 'ready' && !ws.revoked?.includes(view.userId) && team.members.find((m) => m.isYou)?.role !== 'viewer';
+  if (!folder && !offer) return null;
+  const share = async (choice) => {
+    setBusy(true);
+    try {
+      const plan = await api.planSharedFolder(sp.id, project.id, choice.id);
+      if (plan && await askConfirm(shareQuestion(plan), { confirm: 'Share this folder' })) setView((await api.shareFolder(plan.token)).view);
+    } catch (e) { notify?.(errorText(e)); } finally { setBusy(false); }
+  };
+  return (
+    <div className="workspace-mount">
+      <span className="workspace-direct">{folder ? <>Shared with the team: <span className="setup-path">{folder}</span></> : sp.link?.path ? 'Your Git checkout is not synced with the team’s files.' : 'The team works in a copy Orqestra keeps on this computer.'}</span>
+      {offer && <FolderMenu className="button" disabled={busy} menuLabel="Choose the folder you share with the team" onPick={share}>{folder ? 'Share another folder…' : 'Share my folder…'}</FolderMenu>}
+    </div>
+  );
+}
+
 export function SharedWorkspace({ project, notify }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.teams : null;
-  const [view, setView] = useState(null);
+  const [view, setView] = useTeamsView(api, project.id);
   const [busy, setBusy] = useState(false);
   const [managed, setManaged] = useState(false);
   const [own, setOwn] = useState('');
   const [report, setReport] = useState(null);
   const [retention, setRetention] = useState(30);
   useEffect(() => {
-    if (!api?.setupWorkspace) return undefined;
     let live = true;
-    api.status(false).then((v) => { if (live) setView(v); }).catch(() => {});
-    api.workspaceConfig?.().then((c) => { if (live) setManaged(Boolean(c?.managed)); }).catch(() => {});
-    const off = api.subscribe?.((m) => { if (live && m?.view?.status) setView(m.view); });
-    return () => { live = false; off?.(); };
+    api?.workspaceConfig?.().then((c) => { if (live) setManaged(Boolean(c?.managed)); }).catch(() => {});
+    return () => { live = false; };
   }, [project.id]);
   if (!api?.setupWorkspace || view?.status !== 'signed_in') return null;
   const found = findSharedProject(view, project);
@@ -255,6 +295,12 @@ export function SharedWorkspace({ project, notify }) {
     setBusy(true);
     try { const r = await fn(); if (r?.view?.status) setView(r.view); else if (r?.status) setView(r); if (r?.report) setReport(r.report); return r; } catch (e) { notify?.(errorText(e)); return null; } finally { setBusy(false); }
   };
+  // The project's own folder is shared only after a yes; a project without one keeps its files in Orqestra's copy.
+  const setUp = (input) => run(async () => {
+    const plan = api.planSharedFolder ? await api.planSharedFolder(sp.id, project.id) : null;
+    if (plan && !await askConfirm(shareQuestion(plan), { confirm: 'Share this folder' })) return null;
+    return api.setupWorkspace({ ...input, sharedProjectId: sp.id, localProjectId: project.id, ...(plan ? { shareFolder: plan.token } : {}) });
+  });
   // Owners, and admins the owner authorized (phase 6), configure the workspace; the server checks it again.
   const configures = team.isOwner || sp.canConfigureWorkspace === true;
   if (!ws) {
@@ -263,10 +309,10 @@ export function SharedWorkspace({ project, notify }) {
       <div className="workspace-shared">
         <p className="agent-muted">Keep this project's files on a server so everyone in it works on the same files, with or without GitHub. Members get access with their own account; you can end anyone's access.</p>
         <div className="workspace-mount">
-          {managed && <button type="button" className="button primary-button" disabled={busy} onClick={() => run(() => api.setupWorkspace({ sharedProjectId: sp.id, kind: 'managed', retentionDays: retention, localProjectId: project.id }))}>Keep files in Orqestra Cloud</button>}
+          {managed && <button type="button" className="button primary-button" disabled={busy} onClick={() => setUp({ kind: 'managed', retentionDays: retention })}>Keep files in Orqestra Cloud</button>}
           {managed && <label className="workspace-check">Keep old versions <select value={retention} onChange={(e) => setRetention(Number(e.target.value))}>{RETENTION_CHOICES.map((d) => <option key={d} value={d}>{d} days</option>)}</select></label>}
           <input className="workspace-url" value={own} onChange={(e) => setOwn(e.target.value)} placeholder="https://your-workspace-server" aria-label="Your own workspace server"/>
-          <button type="button" className="button" disabled={busy || !/^https:\/\//.test(own.trim())} onClick={() => run(() => api.setupWorkspace({ sharedProjectId: sp.id, kind: 'remote', endpoint: own.trim(), localProjectId: project.id }))}>Use my own server</button>
+          <button type="button" className="button" disabled={busy || !/^https:\/\//.test(own.trim())} onClick={() => setUp({ kind: 'remote', endpoint: own.trim() })}>Use my own server</button>
         </div>
       </div>
     );
@@ -286,6 +332,7 @@ export function SharedWorkspace({ project, notify }) {
       </p>
       {ws.usage && <p className="agent-muted">{usageLine(ws.usage)}</p>}
       {warning && <p className={`workspace-warning is-${warning.level}`} role="status">{warning.text}</p>}
+      <TeamFolder project={project} notify={notify}/>
       {line && <p className={`workspace-sync is-${line.level}`} role="status">{line.text}</p>}
       {status?.conflicts?.length > 0 && <ul className="cap-list workspace-conflicts">
         {status.conflicts.map((c) => <li key={c.id}><span><strong className="setup-path">{c.path}</strong><small>{conflictText(c, nameOf)}</small></span>
@@ -299,7 +346,7 @@ export function SharedWorkspace({ project, notify }) {
       {status?.held?.length > 0 && <HeldSettings api={api} sp={sp} held={status.held} nameOf={nameOf} busy={busy} run={run} notify={notify}/>}
       <div className="workspace-mount">
         <button type="button" className="button" disabled={busy || ws.status !== 'ready'} onClick={() => run(() => (api.syncWorkspace || api.pushWorkspace)(sp.id))}>Sync now</button>
-        {configures && ws.status !== 'ready' && <button type="button" className="button" disabled={busy} onClick={() => run(() => api.setupWorkspace({ sharedProjectId: sp.id, kind: ws.kind, endpoint: ws.endpoint, localProjectId: project.id }))}>Set up again</button>}
+        {configures && ws.status !== 'ready' && <button type="button" className="button" disabled={busy} onClick={() => setUp({ kind: ws.kind, endpoint: ws.endpoint })}>Set up again</button>}
       </div>
       {report?.full && <p className="workspace-warning is-full" role="alert">{report.full}</p>}
       {report && <p className="agent-muted">{syncReportSummary(report)}</p>}

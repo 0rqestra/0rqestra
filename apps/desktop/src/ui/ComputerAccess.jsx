@@ -3,7 +3,7 @@ import { MissingFiles } from './MissingFiles.jsx';
 import { askConfirm } from './Confirm.jsx';
 import { FolderMenu } from './FolderMenu.jsx';
 import { GithubAutonomy } from './GithubAutonomy.jsx';
-import { SharedWorkspace, WorkspaceLocations } from './Workspace.jsx';
+import { SharedWorkspace, TeamFolder, WorkspaceLocations } from './Workspace.jsx';
 import { accessLevel, agentAccessOf, formerAuthors, teamAccessNote } from './capabilities-ui.mjs';
 
 // Project → Computer access: the folders on this computer that this project's agents may use, what
@@ -454,6 +454,7 @@ export function ProjectEnvironment({ project, Icon, onOpen, onShare, onClose, on
           <label title="In an isolated cloud container; keeps going when you close the app"><input type="radio" name="runs-on" checked={runsOn === 'cloud'} onChange={() => onRunsOn('cloud')}/> Cloud</label>
         </div>}
         {runsOn === 'cloud' && <p className="agent-muted">The team works in an isolated cloud container. You can close the app and follow the work from any device.</p>}
+        <TeamFolder project={project} notify={notify}/>
         {localAvailable ? (!view ? <p className="agent-muted">Loading…</p> : folders.length ? <ul className="cap-list">{folders.map(f=><li key={f.id}><span><strong title={f.path}>{lastPart(f.path)}</strong><small>{f.path}</small></span><small>{f.write?'Changes allowed':'Read only'}</small></li>)}</ul> : <p className="agent-muted">Using this project's own folder.</p>) : (!runsOn && <p className="agent-muted">Local folders and GitHub checkouts are available in the desktop app.</p>)}
         <div className="setup-actions">
           {localAvailable && <>

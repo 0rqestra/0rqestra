@@ -2585,6 +2585,8 @@ export class TeamsService {
     const localProjectId = this.localId(rawLocal);
     const found = this.sharedProject(id);
     if (!found) throw new Error("Unknown shared project.");
+    // Without a chosen folder only for a project not yet shared from this computer: switching is always a choice.
+    if (!chosen && this.myLinks().some((l) => l.sharedProjectId === id && l.path && this.isMirror(l.path))) return null;
     const folder = chosen ?? this.deps.userFolder?.(localProjectId) ?? null;
     if (!folder || (!chosen && this.isMirror(folder))) return null;
     const real = this.checkFolder(folder, id);
@@ -3316,7 +3318,8 @@ export class TeamsService {
       set({ role, step: "workspace", projectName: found.project.name, workspace: { kind, path: null, reused: false }, message: ws ? `${found.project.name} keeps its files in ${ws.kind === "managed" ? "Orqestra Cloud" : "its owner's workspace server"}.` : kind === "github" ? `${found.project.name} uses ${repo!.owner}/${repo!.name} (${found.project.branch}).` : `${found.project.name} keeps its files in Orqestra.` });
       // 3. Connect: reuse this computer's valid copy, else clone it (never into a folder holding anything else).
       // Nothing is made on this computer until the person has said which folder of theirs is shared (desktop).
-      if (!choice && this.deps.userFolder && (kind === "managed" || kind === "remote") && ws?.status === "ready" && !this.myLinks().some((l) => l.sharedProjectId === projectId && l.path)) {
+      // A viewer's changes are never sent, so there is nothing to ask them.
+      if (!choice && role !== "viewer" && this.deps.userFolder && (kind === "managed" || kind === "remote") && ws?.status === "ready" && !this.myLinks().some((l) => l.sharedProjectId === projectId && l.path)) {
         return joinView(set({ state: "needs_folder", step: "provision", message: `Choose the folder you work in on ${found.project.name} to share it with the team, or let Orqestra keep the files.` }));
       }
       set({ step: "provision", message: kind === "github" ? `Connecting to ${repo!.owner}/${repo!.name}…` : kind === "managed" || kind === "remote" ? "Fetching the project's files…" : `Connecting ${found.project.name}…` });
