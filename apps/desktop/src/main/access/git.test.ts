@@ -56,6 +56,37 @@ describe("commit and push what the user applied", () => {
     expect(insideGitFolder("src/gitignore.md")).toBe(false);
   });
 
+  // Windows cannot hold such a name at all, so there it stays refused.
+  it.skipIf(process.platform === "win32")("commits a file whose name Windows cannot hold, and never the other files its name matches as a pattern", async () => {
+    const run = gitRunner(path.join(dir, "no-hooks"));
+    const put = (name: string, text: string) => fs.writeFileSync(path.join(repo, name), text);
+    const names = ["Why?.md", "WhyX.md", "*.txt", "[ab].js", "a.js", "gone?.md", "goneX.md"];
+    for (const n of names) put(n, "1\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "names");
+    for (const n of names) put(n, "2\n");
+    put("other.txt", "not chosen\n");
+    fs.rmSync(path.join(repo, "gone?.md"));
+    const chosen = ["*.txt", "Why?.md", "[ab].js", "gone?.md"];
+    await gitCommit(run, repo, chosen, "names");
+    expect(git(repo, "show", "--name-only", "--format=", "-z", "HEAD").split("\0").filter(Boolean).sort()).toEqual(chosen);
+    expect(git(repo, "diff", "--name-only").split("\n").sort()).toEqual(["WhyX.md", "a.js", "goneX.md", "other.txt"]);
+    for (const bad of ["../Why?.md", ".git/Why?", "a:b?.md", ":(glob)**", "/etc/x?"]) await expect(gitCommit(run, repo, [bad], "m"), bad).rejects.toThrow(/cannot be committed/);
+  });
+
+  it.runIf(process.platform === "win32")("refuses a name Windows cannot hold", async () => {
+    await expect(gitCommit(gitRunner(path.join(dir, "no-hooks")), repo, ["Why?.md"], "m")).rejects.toThrow(/cannot be committed/);
+  });
+
+  // The setting check looks at git's subcommand: the option before it must not hide that.
+  it("still refuses a repository whose own settings start a program", async () => {
+    git(repo, "config", "filter.x.clean", "touch ran");
+    fs.writeFileSync(path.join(repo, "README.md"), "# Two\n");
+    const run = gitRunner(path.join(dir, "no-hooks"));
+    expect((await run(repo, ["--literal-pathspecs", "add", "--", "README.md"])).out).toMatch(/filter\.x\.clean/);
+    await expect(gitCommit(run, repo, ["README.md"], "m")).rejects.toThrow();
+  });
+
   it("pushes to origin, then to the upstream it set", async () => {
     const run = gitRunner(path.join(dir, "no-hooks"));
     expect(await gitState(run, repo)).toMatchObject({ repo: true, branch: "main", upstream: null, remote: true });

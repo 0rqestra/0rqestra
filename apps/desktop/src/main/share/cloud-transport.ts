@@ -9,7 +9,7 @@ import { scanWorkspace } from "../workspace/sync-policy";
 import { pathsOverlap } from "../teams/reservations";
 import { SHARE_LIMITS, type IncomingSet, type ShareOutcome, type SharePlan, type ShareTransport } from "./transport";
 
-export interface UploadResult { uploaded: string[]; conflicts: { path: string; reason: string }[]; full: string | null }
+export interface UploadResult { uploaded: string[]; conflicts: { path: string; reason: string }[]; full: string | null; waitingRemovals?: string[] }
 
 export interface CloudShareDeps {
   // The person's own working folder (null: this project has none on this computer) and the Cloud copy's files/ folder.
@@ -89,7 +89,10 @@ export class CloudTransport implements ShareTransport {
       const sent = r.copied.filter((p) => uploaded.has(p));
       const clashes = [...new Set([...r.clashes, ...u.conflicts.map((c) => posix(c.path))])];
       const pending = sent.length < r.copied.length;
-      return { ...base, sent, clashes, pending, ...(u.full ? { failed: { kind: "blocked" as const, message: u.full } } : {}) };
+      // Many removals at once wait for the person's confirmation: they are not removed for the others yet.
+      const waiting = new Set((u.waitingRemovals ?? []).map(posix));
+      const removed = r.removed.filter((p) => !waiting.has(p));
+      return { ...base, removed, ...(removed.length < r.removed.length ? { waitingRemovals: r.removed.length - removed.length } : {}), sent, clashes, pending, ...(u.full ? { failed: { kind: "blocked" as const, message: u.full } } : {}) };
     } catch (error) {
       // The files are in the live copy; the engine uploads them by itself when the connection is back. Nothing is announced.
       return { ...base, sent: [], clashes: r.clashes, pending: r.copied.length > 0, failed: { kind: "offline", message: `Saved in your live copy, but not uploaded yet (${String((error as Error).message ?? error).slice(0, 120)}). It uploads when you are back online.` } };

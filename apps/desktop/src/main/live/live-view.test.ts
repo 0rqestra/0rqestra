@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { gitRunner } from "../access/git";
 import { Clock, computer, settle, SimServer, tmpRoot } from "./live-sim.fixture";
 import { diffLines } from "./live-diff";
+import { LivePublisher } from "./live-publish";
 import { liveExclusion, liveWithheld } from "./live-filter";
 // @ts-expect-error The window's code is plain JavaScript.
 import { startsByItself } from "../../ui/hosting-ui.mjs";
@@ -207,6 +208,61 @@ describe("modes: Watch only and Collaborate", () => {
   });
 });
 
+it("the live view: a proposed edit of tool settings is not applied, however it is approved", async () => {
+  const { clock, a, b } = await pair("edit-settings", "collaborate");
+  a.write(".vscode/tasks.json", "{}\n");
+  await a.syncCycle();
+  await settle();
+  await b.service.view("p");
+  await b.service.addNote("p", { kind: "edit", path: ".vscode/tasks.json", body: "a task", text: "{\"tasks\":[]}\n" });
+  clock.t += 20_000;
+  await settle();
+  const edit = (await a.service.view("p")).notes.find((n) => n.kind === "edit")!;
+  for (const how of ["approve", "managers"]) await expect(a.service.decide("p", edit.id, how)).rejects.toThrow(/tool settings/);
+  expect(a.read(".vscode/tasks.json")).toBe("{}\n");
+});
+
+// Windows cannot hold these names.
+describe.skipIf(process.platform === "win32")("the live view: a proposed edit of a file whose name Windows cannot hold", () => {
+  it("is shown and applied", async () => {
+    const { clock, a, b } = await pair("edit-name", "collaborate");
+    a.write("Why?.md", "one\n");
+    await a.syncCycle();
+    await settle();
+    await b.service.view("p");
+    await b.service.addNote("p", { kind: "edit", path: "Why?.md", body: "change", text: "two\n" });
+    clock.t += 20_000;
+    await settle();
+    const edit = (await a.service.view("p")).notes.find((n) => n.kind === "edit")!;
+    expect((await a.service.proposedEdit("p", edit.id)).current).toBe("one\n");
+    await a.service.applyEdit("p", edit.id);
+    expect(a.read("Why?.md")).toBe("two\n");
+  });
+});
+
+// Links need a special right on Windows.
+describe.skipIf(process.platform === "win32")("the live view: a proposed edit and links in the folder", () => {
+  it("is neither shown nor applied through a link out of the project folder", async () => {
+    const { clock, a, b } = await pair("edit-link", "collaborate");
+    a.write("src/ok.js", "one\n");
+    await a.syncCycle();
+    await settle();
+    await b.service.view("p");
+    await b.service.addNote("p", { kind: "edit", path: "src/ok.js", body: "change", text: "two\n" });
+    clock.t += 20_000;
+    await settle();
+    const edit = (await a.service.view("p")).notes.find((n) => n.kind === "edit")!;
+    const other = path.join(root, "edit-link", "other");
+    fs.mkdirSync(other);
+    fs.writeFileSync(path.join(other, "ok.js"), "one\n");
+    fs.rmSync(path.join(a.workDir!, "src"), { recursive: true });
+    fs.symlinkSync(other, path.join(a.workDir!, "src"));
+    expect((await a.service.proposedEdit("p", edit.id)).current).toBeNull();
+    await expect(a.service.applyEdit("p", edit.id)).rejects.toThrow();
+    expect(fs.readFileSync(path.join(other, "ok.js"), "utf8")).toBe("one\n");
+  });
+});
+
 describe("traffic", () => {
   it("200 file saves give a small number of Realtime messages, and it stops growing when A stops", { timeout: 180_000 }, async () => {
     const { server, clock, a, b } = await pair("traffic");
@@ -300,6 +356,87 @@ describe("publish to GitHub", () => {
     // B cannot publish.
     const b = computer(dir, server, "b", { builder: false, git: gitRunner(path.join(dir, "no-hooks")) });
     await expect(b.service.publishPreview("p")).rejects.toThrow(/Only the person who builds/);
+  });
+});
+
+describe("the live view: publishing a renamed file", () => {
+  it("lists a rename that git already knows as one file gone and one new, and publishes it", async () => {
+    const dir = path.join(root, "publish-rename");
+    const remote = path.join(dir, "remote.git");
+    const work = path.join(dir, "work");
+    fs.mkdirSync(work, { recursive: true });
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
+    const git = (...args: string[]) => execFileSync("git", ["-C", work, "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" });
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "a@example.test");
+    git("config", "user.name", "A");
+    git("config", "commit.gpgsign", "false");
+    fs.writeFileSync(path.join(work, "before.txt"), "one\ntwo\nthree\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "first");
+    git("remote", "add", "origin", remote);
+    git("push", "-q", "-u", "origin", "main");
+    git("mv", "before.txt", "after.txt");
+    const publisher = new LivePublisher(gitRunner(path.join(dir, "no-hooks")));
+    const p = await publisher.preview(work);
+    expect(p.files.map((f) => [f.path, f.status])).toEqual([["after.txt", "new"], ["before.txt", "deleted"]]);
+    await publisher.publish(work, true, p.token, "Rename");
+    expect(execFileSync("git", ["-C", remote, "ls-tree", "--name-only", "main"], { encoding: "utf8" })).toBe("after.txt\n");
+  });
+});
+
+describe("publishing many files", () => {
+  const setup = (name: string) => {
+    const dir = path.join(root, name);
+    const remote = path.join(dir, "remote.git");
+    const work = path.join(dir, "work");
+    fs.mkdirSync(work, { recursive: true });
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
+    const git = (...args: string[]) => execFileSync("git", ["-C", work, ...args], { encoding: "utf8" });
+    git("init", "-q", "-b", "main");
+    for (const [k, v] of [["user.email", "a@example.test"], ["user.name", "A"], ["commit.gpgsign", "false"]] as const) git("config", k, v);
+    git("remote", "add", "origin", remote);
+    return { dir, work, remote, git, publisher: new LivePublisher(gitRunner(path.join(dir, "no-hooks"))) };
+  };
+  const names = (n: number) => Array.from({ length: n }, (_, i) => `a-folder-with-a-long-name/file-${String(i).padStart(4, "0")}.txt`);
+
+  it("lists and publishes every file, and what git warns about is not taken for a file", async () => {
+    const { work, remote, git, publisher } = setup("publish-many");
+    fs.writeFileSync(path.join(work, "seed.txt"), "seed\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "first");
+    // git warns on stderr about every changed file whose line endings it would replace.
+    git("config", "core.autocrlf", "input");
+    fs.writeFileSync(path.join(work, "seed.txt"), "seed\r\nmore\r\n");
+    fs.mkdirSync(path.join(work, "a-folder-with-a-long-name"));
+    for (const f of names(400)) fs.writeFileSync(path.join(work, f), "x\n");
+    const p = await publisher.preview(work);
+    expect(p.files.map((f) => f.path)).toEqual([...names(400), "seed.txt"]);
+    expect(p.summary).toMatch(/^401 files: 400 new, 1 changed/);
+    await publisher.publish(work, true, p.token, "Many");
+    expect(execFileSync("git", ["-C", remote, "ls-tree", "-r", "--name-only", "main"], { encoding: "utf8" }).trim().split("\n")).toHaveLength(401);
+  });
+
+  it("says so when there are more files than one publish takes, and commits nothing", async () => {
+    const { work, publisher, git } = setup("publish-too-many");
+    fs.mkdirSync(path.join(work, "a-folder-with-a-long-name"));
+    for (const f of names(501)) fs.writeFileSync(path.join(work, f), "x\n");
+    const p = await publisher.preview(work);
+    expect(p.files).toHaveLength(501);
+    await expect(publisher.publish(work, true, p.token, "Too many")).rejects.toThrow(/501 files.*at most 500/);
+    expect(git("status", "--porcelain")).toBe("?? a-folder-with-a-long-name/\n");
+  });
+
+  it("keeps the preview's token when git's error and answer arrive in another order", async () => {
+    const { work, dir } = setup("publish-unborn");
+    fs.writeFileSync(path.join(work, "a.txt"), "x\n");
+    const real = gitRunner(path.join(dir, "no-hooks"));
+    let n = 0;
+    const publisher = new LivePublisher(async (cwd, args, ms) => {
+      const r = await real(cwd, args, ms);
+      return args[0] === "rev-parse" && r.code !== 0 ? { ...r, out: `${r.out}${"\n".repeat(n++)}fatal` } : r;
+    });
+    expect((await publisher.preview(work)).token).toBe((await publisher.preview(work)).token);
   });
 });
 

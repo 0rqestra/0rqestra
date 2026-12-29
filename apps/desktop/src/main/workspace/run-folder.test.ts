@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { refreshRunFolder } from "./run-folder.js";
 
 // A team run's agents work in the app's own folder. In a cloud project the files live in the shared copy, so a
@@ -42,6 +42,18 @@ describe("bringing a shared project's files into the folder its team works in", 
     expect(has(".env")).toBe(false);
   });
 
+  it.skipIf(process.platform === "win32")("changes only the named file, whatever lies next to it in the folder", () => {
+    const other = path.join(root, "other.txt");
+    fs.writeFileSync(other, "untouched");
+    fs.mkdirSync(run, { recursive: true });
+    fs.symlinkSync(other, path.join(run, "a.txt.orqestra-tmp"));
+    put(shared, "a.txt", "new");
+    refresh();
+    expect(fs.readFileSync(other, "utf8")).toBe("untouched");
+    expect(read("a.txt")).toBe("new");
+    expect(fs.lstatSync(path.join(run, "a.txt")).isFile()).toBe(true);
+  });
+
   it("later changes and deletions by others follow", () => {
     put(shared, "a.js", "one");
     put(shared, "b.js", "old");
@@ -51,6 +63,73 @@ describe("bringing a shared project's files into the folder its team works in", 
     refresh();
     expect(read("a.js")).toBe("two");
     expect(has("b.js")).toBe(false);
+  });
+
+  it("a record that cannot be read right now stops the refresh, and others' changes still come in afterwards", () => {
+    put(shared, "a.js", "one");
+    refresh();
+    const before = fs.readFileSync(record, "utf8");
+    put(shared, "a.js", "two");
+    const real = fs.readFileSync;
+    const held = vi.spyOn(fs, "readFileSync").mockImplementation(((file: string, ...rest: []) => {
+      if (String(file) === record) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      return real(file, ...rest);
+    }) as never);
+    try { expect(() => refresh()).toThrow(/could not be read right now/); } finally { held.mockRestore(); }
+    expect(fs.readFileSync(record, "utf8")).toBe(before);
+    expect(refresh()).toEqual(["a.js"]);
+    expect(read("a.js")).toBe("two");
+  });
+
+  it("a copy that stops halfway (a locked file, a full disk) never makes the files it did bring look changed here", () => {
+    put(shared, "a.js", "one");
+    put(shared, "b.js", "one");
+    refresh();
+    put(shared, "a.js", "two");
+    put(shared, "b.js", "two");
+    const copy = fs.copyFileSync;
+    const spy = vi.spyOn(fs, "copyFileSync").mockImplementation((from, to, mode) => {
+      if (String(from).endsWith("b.js")) throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+      copy(from, to, mode);
+    });
+    expect(() => refresh()).toThrow(/EBUSY/);
+    spy.mockRestore();
+    expect(read("a.js")).toBe("two");
+    // The teammate goes on: both files still follow.
+    put(shared, "a.js", "three");
+    put(shared, "b.js", "three");
+    refresh();
+    expect([read("a.js"), read("b.js")]).toEqual(["three", "three"]);
+  });
+
+  it("a shared file that cannot be read for a moment still follows afterwards", () => {
+    put(shared, "a.js", "one");
+    refresh();
+    const real = fs.readFileSync;
+    const spy = vi.spyOn(fs, "readFileSync").mockImplementation(((file: fs.PathOrFileDescriptor, ...rest: [never]) => {
+      if (file === path.join(shared, "a.js")) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+      return real(file, ...rest);
+    }) as typeof fs.readFileSync);
+    refresh();
+    spy.mockRestore();
+    put(shared, "a.js", "two");
+    refresh();
+    expect(read("a.js")).toBe("two");
+  });
+
+  it("an interrupted write of the record keeps the one from before", () => {
+    put(shared, "a.js", "one");
+    refresh();
+    const write = fs.writeFileSync;
+    const spy = vi.spyOn(fs, "writeFileSync").mockImplementation((file, data, options) => {
+      write(file, String(data).slice(0, 5), options);
+      throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+    });
+    expect(() => refresh()).toThrow(/ENOSPC/);
+    spy.mockRestore();
+    put(shared, "a.js", "two");
+    refresh();
+    expect(read("a.js")).toBe("two");
   });
 
   it("what the folder changed itself stays, and a delivery waiting for review is never touched", () => {
@@ -114,5 +193,36 @@ describe("bringing in a teammate's files while a team works in the folder", () =
     refresh();
     expect(has("gone.js")).toBe(false);
     expect(read("render3d.js")).toBe("teammate's version");
+  });
+
+  it("reads only the files that changed, and still sees a change that keeps a file's size and time", async () => {
+    for (let i = 0; i < 20; i++) put(shared, `src/part${i % 2}/file${i}.js`, `file ${i}`);
+    refresh();
+    await new Promise((resolve) => setTimeout(resolve, 2100));
+    during();
+    const reads = vi.spyOn(fs, "readFileSync");
+    const contentReads = () => reads.mock.calls.filter(([file]) => /file\d+\.js$/.test(String(file))).length;
+    expect(during()).toEqual([]);
+    expect(contentReads()).toBe(0);
+    const file = path.join(shared, "src/part1/file3.js");
+    const { atime, mtime } = fs.statSync(file);
+    fs.writeFileSync(file, "FILE 3");
+    fs.utimesSync(file, atime, mtime);
+    expect(during()).toEqual(["src/part1/file3.js"]);
+    expect(contentReads()).toBeLessThanOrEqual(2);
+    expect(read("src/part1/file3.js")).toBe("FILE 3");
+    reads.mockRestore();
+  });
+
+  it("leaves a folder that is a link out of the project alone", () => {
+    const outside = path.join(root, "outside");
+    put(outside, "a.js", "theirs");
+    fs.mkdirSync(run, { recursive: true });
+    fs.symlinkSync(outside, path.join(run, "linked"), "junction");
+    put(shared, "linked/a.js", "shared");
+    put(shared, "linked/new.js", "shared");
+    expect(refresh()).toEqual([]);
+    expect(fs.readFileSync(path.join(outside, "a.js"), "utf8")).toBe("theirs");
+    expect(fs.readdirSync(outside)).toEqual(["a.js"]);
   });
 });

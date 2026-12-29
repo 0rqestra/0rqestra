@@ -9,6 +9,12 @@ describe('what is picked to begin with', () => {
     expect(initialPicks(files)).toEqual({ 'a/new.txt': 'theirs', 'a/upd.txt': 'theirs', 'a/mine.txt': 'mine' });
   });
 
+  it('never picks tool settings by itself', () => {
+    const settings = [f('.claude/settings.json', 'new', { settings: true }), f('.mcp.json', 'changed', { settings: true }), f('.envrc', 'conflict', { settings: true })];
+    expect(initialPicks(settings)).toEqual({ '.envrc': 'mine' });
+    expect(choicesToSend(settings, { '.mcp.json': 'theirs' })).toEqual({ '.mcp.json': 'theirs' });
+  });
+
   it('sends only what the person picked, only known choices, and never a refused or unchanged file', () => {
     const picks = { ...initialPicks(files), 'a/upd.txt': null, 'a/same.txt': 'theirs', 'a/.env': 'theirs', 'a/new.txt': 'delete' };
     expect(choicesToSend(files, picks)).toEqual({ 'a/mine.txt': 'mine' });

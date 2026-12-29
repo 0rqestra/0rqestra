@@ -44,14 +44,20 @@ export class StoreError extends Error {
 
 // A relative POSIX path inside a project, or null. No "..", ".", empty parts, backslashes, drive
 // letters, colons (Windows streams), control characters or the store's own names.
-export function cleanPath(raw: unknown): string | null {
+function plainPath(raw: unknown): string | null {
   if (typeof raw !== "string" || !raw || raw.length > MAX_PATH) return null;
   if ([...raw].some((c) => c.charCodeAt(0) < 32 || c === "\\" || c === ":" || c === "\u007f")) return null;
   const parts = raw.split("/");
   if (parts.length > 30 || parts.some((p) => !p || p === "." || p === ".." || p.length > 200 || p.endsWith(" ") || p.endsWith("."))) return null;
   if (parts[0]!.toLowerCase() === ".orqestra") return null;
-  const rel = parts.join("/");
-  return builtinExclusion(rel) ? null : rel;
+  return parts.join("/");
+}
+
+// A plain path that the built-in rules also allow. Everything but a removal asks this: a file stored before a rule was
+// added must still be possible to remove.
+export function cleanPath(raw: unknown): string | null {
+  const rel = plainPath(raw);
+  return rel && !builtinExclusion(rel) ? rel : null;
 }
 
 const OP_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -299,7 +305,7 @@ export class WorkspaceStore {
   }
 
   remove(projectId: string, raw: unknown, ifMatch: string, by: string | null, opId: string | null = null): Promise<{ seq: number }> {
-    const rel = cleanPath(raw);
+    const rel = plainPath(raw);
     if (!rel) return Promise.reject(new StoreError("bad_path", "Refused path."));
     return this.serial(projectId, () => {
       const index = this.readIndex(projectId);

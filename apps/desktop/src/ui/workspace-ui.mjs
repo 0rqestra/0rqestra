@@ -117,7 +117,11 @@ export function syncLine(status, ws) {
     case 'error': return { level: 'warn', text: `Sync stopped: ${status.message || 'unknown problem'}. It is tried again automatically.` };
     default: {
       const conflicts = status.conflicts?.length ? ` · ${status.conflicts.length} file${status.conflicts.length === 1 ? '' : 's'} need${status.conflicts.length === 1 ? 's' : ''} your choice` : '';
-      return { level: status.conflicts?.length ? 'warn' : 'ok', text: `${status.readOnly ? 'Receiving changes (read only)' : 'In sync'}${version}${conflicts}${waiting}` };
+      const settings = list(status.held).filter((h) => !h.declined).length;
+      const approve = settings ? ` · ${settings} tool setting${settings === 1 ? '' : 's'} from teammates wait${settings === 1 ? 's' : ''} for your approval` : '';
+      const n = (status.deletions?.incoming?.count || 0) + (status.deletions?.outgoing?.count || 0);
+      const removals = n ? ` · ${n} deletion${n === 1 ? '' : 's'} wait${n === 1 ? 's' : ''} for your confirmation` : '';
+      return { level: status.conflicts?.length || settings || n ? 'warn' : 'ok', text: `${status.readOnly ? 'Receiving changes (read only)' : 'In sync'}${version}${conflicts}${approve}${removals}${waiting}` };
     }
   }
 }
@@ -128,6 +132,20 @@ export function conflictText(c, nameOf = (id) => id || 'a teammate') {
   if (c.kind === 'deleted_here') return `You removed it, and ${who} changed it. Their version is kept aside.`;
   if (c.kind === 'stale_edit') return `Saved here over a newer version from a teammate (an editor still had the old file open), so it was not sent. Both versions are kept.`;
   return `Changed here and by ${who}. Both versions are kept.`;
+}
+
+// Many deletions at once, before they are made: { title, detail, remove, keep } for the panel.
+export function deletionText(d, incoming, readOnly = false, nameOf = (id) => id || 'a teammate') {
+  const files = `${d.count} file${d.count === 1 ? '' : 's'}`;
+  if (!incoming) return { title: `You removed ${files}`, detail: 'Nothing has been removed for your teammates yet.', remove: `Remove ${files} for everyone`, keep: 'Put them back here' };
+  return { title: `${d.by ? nameOf(d.by).replace(/^a/, 'A') : 'Your teammates'} removed ${files}`, detail: 'They are still on this computer. A backup is made before they are removed.', remove: `Remove ${files} here too`, keep: readOnly ? 'Keep them here' : 'Keep them, and put them back for everyone' };
+}
+
+// A teammate's change to tool settings that has not been made here.
+export function heldText(h, nameOf = (id) => id || 'a teammate') {
+  const who = nameOf(h.by).replace(/^a/, 'A');
+  if (h.declined) return `You kept what is here. ${who}'s ${h.kind === 'delete' ? 'removal' : 'version'} is not used on this computer, and your changes to this file are not sent.`;
+  return h.kind === 'delete' ? `${who} removed it. It is still here until you decide.` : `Shared by ${nameOf(h.by)}. It can start programs on this computer, so it is not used until you approve it.`;
 }
 
 const ACTION_TEXT = { run_started: 'started', task_started: 'started', task_done: 'finished', task_failed: 'failed', task_blocked: 'is blocked on', task_stopped: 'stopped', run_done: 'finished', run_failed: 'failed', run_stopped: 'stopped' };

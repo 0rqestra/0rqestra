@@ -6,6 +6,7 @@ import { CATALOG, findMethod, type CatalogMethod, type Wire } from "./catalog";
 import { checkBaseUrl, discoverModels, isLocalUrl, MODEL_ID, OpenAICompatibleAdapter, type Endpoint, type FetchLike } from "./openai-compatible";
 import { isConnectionId, PROVIDER_IDS, type ConnectionAdapters, type ConnectionId, type ConnectionRole, type ProviderAdapter, type ProviderId, type ProviderStatus } from "../providers/types";
 import { systemFetch } from "../net/system-fetch";
+import { readStored, writeStored } from "../stored-json";
 
 // The connections the user added under Add AI, kept in the app's own folder on this computer.
 //
@@ -104,37 +105,45 @@ export function migrateFile(raw: unknown): ConnectionsFile {
   return { ...empty, connections };
 }
 
-function writeAtomic(file: string, data: string | Buffer): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, data, { mode: 0o600 });
-  fs.renameSync(tmp, file);
-}
-
 export class ConnectionStore {
-  private data: ConnectionsFile;
-  private keys: Record<string, string>;
+  private data: ConnectionsFile = migrateFile(null);
+  private keys: Record<string, string> = {};
+  // The files not read yet: normally none after the start. One that cannot be read right now, or that a newer version
+  // wrote, does not stop the app; it is tried again at every use, and nothing is written before both are read.
+  private readonly unread = new Set(["connections.json", "connection-keys.json"]);
 
   constructor(private readonly dir: string, private readonly box: SecretBox) {
-    this.data = migrateFile(this.readJson("connections.json"));
-    const keys = this.readJson("connection-keys.json");
-    this.keys = keys && typeof keys === "object" ? Object.fromEntries(Object.entries(keys as Record<string, unknown>).filter(([k, v]) => isConnectionId(k) && typeof v === "string")) as Record<string, string> : {};
+    this.read();
   }
 
-  private readJson(name: string): unknown {
-    try {
-      return JSON.parse(fs.readFileSync(path.join(this.dir, name), "utf8")) as unknown;
-    } catch {
-      return null;
+  // Why a file could not be read, or null when both are.
+  private read(): Error | null {
+    let problem: Error | null = null;
+    for (const name of this.unread) {
+      try {
+        const v = readStored(path.join(this.dir, name));
+        if (name === "connections.json") this.data = migrateFile(v);
+        else this.keys = v && typeof v === "object" ? Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([k, s]) => isConnectionId(k) && typeof s === "string")) as Record<string, string> : {};
+        this.unread.delete(name);
+      } catch (error) {
+        problem = error as Error;
+      }
     }
+    return problem;
+  }
+
+  // Before every change.
+  private mustRead(): void {
+    const problem = this.read();
+    if (problem) throw problem;
   }
 
   private save(): void {
-    writeAtomic(path.join(this.dir, "connections.json"), JSON.stringify(this.data, null, 2));
+    writeStored(path.join(this.dir, "connections.json"), JSON.stringify(this.data, null, 2));
   }
 
   private saveKeys(): void {
-    writeAtomic(path.join(this.dir, "connection-keys.json"), JSON.stringify(this.keys));
+    writeStored(path.join(this.dir, "connection-keys.json"), JSON.stringify(this.keys));
   }
 
   get builtIns(): ProviderId[] {
@@ -142,18 +151,22 @@ export class ConnectionStore {
   }
 
   all(): StoredConnection[] {
+    this.read();
     return this.data.connections.map((c) => ({ ...c, models: [...c.models] }));
   }
 
   get(id: string): StoredConnection | null {
+    this.read();
     return this.data.connections.find((c) => c.id === id) ?? null;
   }
 
   hasKey(id: string): boolean {
+    this.read();
     return typeof this.keys[id] === "string";
   }
 
   key(id: string): string | null {
+    this.read();
     const sealed = this.keys[id];
     if (!sealed) return null;
     try {
@@ -164,6 +177,7 @@ export class ConnectionStore {
   }
 
   setKey(id: ConnectionId, key: string | null): void {
+    this.mustRead();
     if (key === null) {
       delete this.keys[id];
     } else {
@@ -174,6 +188,7 @@ export class ConnectionStore {
   }
 
   put(connection: StoredConnection): void {
+    this.mustRead();
     const i = this.data.connections.findIndex((c) => c.id === connection.id);
     if (i >= 0) this.data.connections[i] = connection;
     else this.data.connections.push(connection);
@@ -181,6 +196,7 @@ export class ConnectionStore {
   }
 
   remove(id: string): boolean {
+    this.mustRead();
     const before = this.data.connections.length;
     this.data.connections = this.data.connections.filter((c) => c.id !== id);
     if (this.keys[id]) { delete this.keys[id]; this.saveKeys(); }
@@ -191,7 +207,7 @@ export class ConnectionStore {
 
   // The file is written once on first start, so the migration is visible on disk.
   ensureWritten(): void {
-    if (!fs.existsSync(path.join(this.dir, "connections.json"))) this.save();
+    if (!this.read() && !fs.existsSync(path.join(this.dir, "connections.json"))) this.save();
   }
 }
 

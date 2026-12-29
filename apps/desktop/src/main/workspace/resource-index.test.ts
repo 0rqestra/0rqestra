@@ -46,6 +46,21 @@ function app(projectId = "one"): IndexSource {
 }
 
 describe("workspace resource index", () => {
+  it("looks up dependencies and tests only for the results of a broad search, not for every match", () => {
+    for (let i = 0; i < 60; i++) {
+      put(root, `src/part${i}/widget${i}.ts`, `import { normalize } from "../helper.js";\nexport const widget${i} = normalize("x");\n`);
+      put(root, `src/part${i}/widget${i}.test.ts`, `import { widget${i} } from "./widget${i}.js";\n`);
+    }
+    const related = vi.spyOn(ResourceIndex.prototype as unknown as { isRelatedTest(...args: unknown[]): boolean }, "isRelatedTest");
+    const source = app();
+    const hits = new ResourceIndex().search([source], "widget");
+    expect(hits).toHaveLength(8);
+    expect(hits.find((hit) => hit.ref.startsWith("/index/app/src/part0/widget0.ts"))).toMatchObject({
+      dependencies: ["/index/app/src/helper.ts"], relatedTests: ["/index/app/src/part0/widget0.test.ts"],
+    });
+    expect(related.mock.calls.length).toBeLessThanOrEqual(8 * source.paths.size);
+  });
+
   it("finds file metadata without opening content and extracts numbered lines only when needed", () => {
     const index = new ResourceIndex();
     const read = vi.spyOn(access, "readWorkspaceFile");

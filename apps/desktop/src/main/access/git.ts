@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 import { liveRoot, relativeParts } from "./paths";
 import { gitSettingsProblemSync, readsRepoSettings, SAFE_GIT_ARGS, safeGitEnv } from "../git-safety";
 
@@ -9,7 +10,9 @@ import { gitSettingsProblemSync, readsRepoSettings, SAFE_GIT_ARGS, safeGitEnv } 
 // files that just arrived there were written by agents. Pushing uses the user's own git sign-in
 // (their credential helper), as when they push in a terminal.
 
-export interface GitResult { code: number | null; out: string }
+// out: what git said, both streams and only the end of it, for messages and short answers. stdout: all of git's own
+// output and nothing else, for lists that are read entry by entry; null when it was too large to keep.
+export interface GitResult { code: number | null; out: string; stdout: string | null }
 export type GitRunner = (cwd: string, args: string[], timeoutMs?: number) => Promise<GitResult>;
 
 export interface GitState {
@@ -23,6 +26,7 @@ export interface GitState {
 }
 
 const OUTPUT = 8000;
+const STDOUT = 32 * 1024 * 1024;
 
 // True for a path inside a .git folder (any of its parts). Such files are never applied or committed.
 export function insideGitFolder(rel: string): boolean {
@@ -35,21 +39,29 @@ export function gitRunner(noHooksDir: string): GitRunner {
     const env: NodeJS.ProcessEnv = { ...safeGitEnv(process.env), LC_ALL: "C" };
     // Hooks are off; so are the other settings in the repository that could start a program (git-safety.ts).
     const refused = readsRepoSettings(args) ? gitSettingsProblemSync(cwd, env) : null;
-    if (refused) return resolve({ code: 1, out: refused });
+    if (refused) return resolve({ code: 1, out: refused, stdout: "" });
     let out = "";
     let child;
     try {
       child = spawn("git", [...SAFE_GIT_ARGS, "-c", `core.hooksPath=${noHooksDir}`, ...args], { cwd, env, windowsHide: true, shell: false });
     } catch (error) {
-      resolve({ code: null, out: (error as Error).message });
+      resolve({ code: null, out: (error as Error).message, stdout: "" });
       return;
     }
     const add = (b: Buffer) => { if (out.length < OUTPUT * 2) out += b.toString("utf8"); };
-    child.stdout?.on("data", add);
+    // Joined before it is decoded: a letter such as "å" can be split between two pieces.
+    let kept: Buffer[] | null = [];
+    let size = 0;
+    child.stdout?.on("data", (b: Buffer) => {
+      add(b);
+      size += b.length;
+      if (size > STDOUT) kept = null;
+      else kept?.push(b);
+    });
     child.stderr?.on("data", add);
     const timer = setTimeout(() => { out += "\nStopped: git took too long."; child.kill("SIGKILL"); }, timeoutMs);
     child.on("error", (error) => { out += `\n${error.message.includes("ENOENT") ? "git is not installed on this computer." : error.message}`; });
-    child.on("close", (code) => { clearTimeout(timer); resolve({ code, out: out.length > OUTPUT ? out.slice(-OUTPUT) : out }); });
+    child.on("close", (code) => { clearTimeout(timer); resolve({ code, out: out.length > OUTPUT ? out.slice(-OUTPUT) : out, stdout: kept && Buffer.concat(kept).toString("utf8") }); });
   });
 }
 
@@ -71,22 +83,27 @@ export async function gitState(run: GitRunner, folder: string): Promise<GitState
   return { repo: true, branch: branch === "HEAD" ? null : branch, upstream, ahead, remote, problem: null };
 }
 
-// Commits exactly these files (paths inside the folder), with the user's message.
+export const MAX_COMMIT_FILES = 500;
+
+// Commits exactly these files (paths inside the folder), with the user's message. A name is only ever that file, never a
+// pattern (--literal-pathspecs): "Why?.md" must not also take "WhyX.md", which nobody chose.
 export async function gitCommit(run: GitRunner, folder: string, paths: unknown, message: unknown): Promise<{ commit: string; branch: string | null }> {
   const cwd = liveRoot(folder);
   const text = typeof message === "string" ? message.trim() : "";
   if (!text) throw new Error("Write a commit message.");
   if (text.length > 5000) throw new Error("The commit message is too long.");
   const files = Array.isArray(paths) ? paths.filter((p): p is string => typeof p === "string") : [];
-  if (!files.length || files.length > 500) throw new Error("Choose the files to commit.");
+  if (!files.length || files.length > MAX_COMMIT_FILES) throw new Error("Choose the files to commit.");
   for (const f of files) {
-    if (!relativeParts(f)?.length || insideGitFolder(f)) throw new Error(`"${f}" cannot be committed.`);
+    if (!relativeParts(f, { localNames: true })?.length || insideGitFolder(f)) throw new Error(`"${f}" cannot be committed.`);
   }
   const state = await gitState(run, folder);
   if (!state.repo) throw new Error(state.problem ?? "This folder is not a git repository.");
-  const add = await run(cwd, ["add", "--", ...files]);
+  // A deleted file is not added (git refuses one whose removal is already staged); the commit below takes its removal.
+  const there = files.filter((f) => fs.lstatSync(path.join(cwd, f), { throwIfNoEntry: false }));
+  const add = there.length ? await run(cwd, ["--literal-pathspecs", "add", "--", ...there]) : { code: 0, out: "" };
   if (add.code !== 0) throw new Error(`git add failed: ${add.out.trim()}`);
-  const commit = await run(cwd, ["commit", "-m", text, "--", ...files]);
+  const commit = await run(cwd, ["--literal-pathspecs", "commit", "-m", text, "--", ...files]);
   if (commit.code !== 0) throw new Error(/nothing to commit|no changes added/i.test(commit.out) ? "Nothing to commit: these files are already the same in git." : `git commit failed: ${commit.out.trim()}`);
   const sha = (await run(cwd, ["rev-parse", "--short", "HEAD"])).out.trim();
   return { commit: sha, branch: state.branch };

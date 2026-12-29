@@ -74,6 +74,7 @@ describe('after the click', () => {
     expect(outcomeLines(outcome({ failed: { kind: 'blocked', message: 'The live view is on, so the builder\'s changes are already shared.' } }))).toEqual(["The live view is on, so the builder's changes are already shared."]);
     expect(outcomeLines(outcome({ sent: ['a/x'], pending: true })).join(' ')).toMatch(/not confirmed as uploaded yet/);
     expect(outcomeLines(outcome({ sent: ['a/x'], clashes: ['a\\doc.txt'] })).join(' ')).toMatch(/left as they are: a\/doc\.txt/);
+    expect(outcomeLines(outcome({ waitingRemovals: 25 }))).toEqual(["25 removals wait for your confirmation in the project's Workspace settings. Nothing is removed for your teammates until then."]);
     expect(outcomeLines(outcome())).toEqual(['Nothing was shared.']);
   });
 });

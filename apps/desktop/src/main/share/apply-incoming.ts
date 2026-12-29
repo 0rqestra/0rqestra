@@ -13,12 +13,14 @@ import path from "node:path";
 import { resolveForWrite, writeInside } from "../access/paths";
 import { diffLines, type DiffLine } from "../live/live-diff";
 import { liveWithheld, WITHHELD_TEXT } from "../live/live-filter";
-import { syncablePath } from "../workspace/sync-policy";
+import { needsApproval, SETTINGS_WARNING, syncablePath } from "../workspace/sync-policy";
 import type { IncomingSet } from "./transport";
 
 const MAX_FILE = 25 * 1024 * 1024;
 const MAX_FILES = 200;
 const MAX_DIFF_LINES = 200;
+// A person chose each file by its exact name, so one that only Windows cannot hold ("Why?.md") is taken where it can be.
+const LOCAL_NAMES = { localNames: true };
 const sha = (b: Buffer) => crypto.createHash("sha256").update(b).digest("hex");
 
 export type FileState = "new" | "changed" | "same" | "conflict" | "refused";
@@ -27,8 +29,10 @@ export type Choice = "theirs" | "mine" | "both";
 export interface PreviewFile {
   path: string;
   state: FileState;
-  // Why a file is refused, in words.
+  // Why a file is refused, or what to look out for, in words.
   why?: string;
+  // Settings of the person's own tools: never picked for them, only by them.
+  settings?: true;
   size: number;
   diff?: { lines: DiffLine[]; added: number; removed: number; binary: boolean; cut: boolean };
   theirsHash?: string;
@@ -107,6 +111,7 @@ export async function previewIncoming(rawFolder: string, set: IncomingSet, appli
     const state: FileState = localHash === theirsHash ? "same" : localHash === null ? "new" : base !== null && localHash === base ? "changed" : "conflict";
     const d = state === "same" ? null : diffLines(local, theirs);
     out.push({ path: rel, state, size: theirs.length, theirsHash, localHash,
+      ...(state !== "same" && needsApproval(rel) ? { settings: true as const, why: SETTINGS_WARNING } : {}),
       ...(d ? { diff: { lines: d.lines.slice(0, MAX_DIFF_LINES), added: d.added, removed: d.removed, binary: d.binary, cut: d.lines.length > MAX_DIFF_LINES } } : {}) });
   }
   // Nothing is dropped silently: files the source did not list, or this step does not list, are counted in one line the window shows.
@@ -147,18 +152,18 @@ export async function applyIncoming(o0: { folder: string; set: IncomingSet; prev
     try {
       if (choice === "both") {
         const copy = copyName(o.folder, p.path);
-        writeInside(o.folder, copy, theirs);
+        writeInside(o.folder, copy, theirs, LOCAL_NAMES);
         result.keptBoth.push({ path: p.path, copy });
         continue;
       }
-      resolveForWrite(o.folder, p.path);
+      resolveForWrite(o.folder, p.path, LOCAL_NAMES);
       if (now) {
         const to = path.join(o.backupDir, stamp, ...p.path.split("/"));
         fs.mkdirSync(path.dirname(to), { recursive: true });
         fs.writeFileSync(to, now);
         result.backup = path.join(o.backupDir, stamp);
       }
-      writeInside(o.folder, p.path, theirs);
+      writeInside(o.folder, p.path, theirs, LOCAL_NAMES);
       written[p.path] = p.theirsHash!;
       result.applied.push(p.path);
     } catch (error) {

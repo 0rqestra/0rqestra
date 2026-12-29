@@ -37,6 +37,19 @@ export function inside(root: string, rel: string): string {
   return full;
 }
 
+// Puts a whole file in place: a new temporary file next to it (never one that is already there), then a rename.
+// `fill` must create the file itself and fail if something has its name ("wx", COPYFILE_EXCL).
+export function replaceFile(full: string, fill: (temp: string) => void): void {
+  const temp = `${full}.${crypto.randomBytes(4).toString("hex")}.orqestra-tmp`;
+  try {
+    fill(temp);
+    fs.renameSync(temp, full);
+  } catch (error) {
+    fs.rmSync(temp, { force: true });
+    throw error;
+  }
+}
+
 export function writeFiles(root: string, files: { path: string; content: string }[]): { path: string; bytes: number }[] {
   const prepared = files.map((f) => {
     const bytes = Buffer.byteLength(f.content, "utf8");
@@ -51,9 +64,7 @@ export function writeFiles(root: string, files: { path: string; content: string 
     const realDir = fs.realpathSync(path.dirname(f.full));
     if (realDir !== realRoot && !realDir.startsWith(realRoot + path.sep)) throw new Error(`Refused file path (outside the project folder): ${f.path}`);
     if (fs.existsSync(f.full) && fs.lstatSync(f.full).isSymbolicLink()) throw new Error(`Refused file path (link): ${f.path}`);
-    const temp = `${f.full}.orqestra-tmp`;
-    fs.writeFileSync(temp, f.content, "utf8");
-    fs.renameSync(temp, f.full);
+    replaceFile(f.full, (temp) => fs.writeFileSync(temp, f.content, { encoding: "utf8", flag: "wx" }));
   }
   return prepared.map((f) => ({ path: f.path, bytes: f.bytes }));
 }

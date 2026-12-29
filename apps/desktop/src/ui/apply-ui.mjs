@@ -9,11 +9,12 @@ export const CHOICE_HELP = {
   both: 'Their version is saved next to yours as a ".shared" copy. Your file stays.',
 };
 
-// What each file starts as: new and updated files are picked, a conflict is "Keep mine", the rest are left alone.
+// What each file starts as: new and updated files are picked, a conflict is "Keep mine", the rest are left alone. Tool settings
+// (.claude, .vscode and the like) can start programs, so they are never picked for the person.
 export function initialPicks(files) {
   const picks = {};
   for (const f of files) {
-    if (f.state === 'new' || f.state === 'changed') picks[f.path] = 'theirs';
+    if ((f.state === 'new' || f.state === 'changed') && !f.settings) picks[f.path] = 'theirs';
     else if (f.state === 'conflict') picks[f.path] = 'mine';
   }
   return picks;

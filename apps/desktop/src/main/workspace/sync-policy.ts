@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { TOOL_CONFIG } from "../tool-engine/guard";
 
 // Which files of a shared workspace are synchronized (Universal Workspace phase 4).
 //
@@ -34,11 +35,39 @@ const JUNK_FILES: RegExp[] = [/\.pyc$/, /^\.ds_store$/, /^thumbs\.db$/, /^deskto
 
 export type Exclusion = "secret" | "dependency" | "cache" | "app" | "junk";
 
+// Git's own data in any spelling a file system may take for it: any letter case, trailing dots and spaces (Windows),
+// its short name (git~1), and characters macOS ignores in a name. The database refuses the same names.
+const IGNORED_CHARS = "\u200c\u200d\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u206a\u206b\u206c\u206d\u206e\u206f\ufeff";
+const plainName = (segment: string) => [...segment.toLowerCase()].filter((c) => !IGNORED_CHARS.includes(c)).join("").replace(/[. ]+$/, "");
+export function isGitName(segment: string): boolean {
+  // Every file of the project comes through here, and nearly every name is settled by its first letter.
+  if (/^[^.g\u200c-\ufeff]/i.test(segment)) return false;
+  return /^(\.git|git~[0-9]+)$/.test(plainName(segment));
+}
+
+// Settings of the person's own tools (tool-engine/guard.ts, TOOL_CONFIG), which can make a tool start programs on the
+// computer. They are shared like other files, but a teammate's version is written into someone's folder only when that
+// person approves it. At any depth (a subfolder can be opened as a project of its own), and also by the short name
+// Windows gives the same file (CLAUDE~1, MCP~1.JSO).
+const SETTINGS_SHORT = new RegExp(`^(${TOOL_CONFIG.map((n) => {
+  const [base = "", ext] = n.replace(/^\./, "").split(".");
+  return `${base.slice(0, 6)}~[0-9]+${ext ? `\\.${ext.slice(0, 3)}` : ""}`;
+}).join("|")})$`);
+export function needsApproval(rel: string): boolean {
+  return rel.split(/[\\/]/).some((part) => {
+    const name = plainName(part);
+    return TOOL_CONFIG.includes(name) || SETTINGS_SHORT.test(name);
+  });
+}
+export const SETTINGS_WARNING = "Tool settings can start programs on this computer. Look at what is in the file before you use it.";
+
 // Why a path is never synchronized, or null when it may be. rel: a relative POSIX path.
 export function builtinExclusion(rel: string): Exclusion | null {
   const parts = rel.toLowerCase().split("/");
   const dirs = parts.slice(0, -1);
   const name = parts[parts.length - 1] ?? "";
+  // Also as the last name: git's own data is a file, not a folder, in a submodule or an extra worktree.
+  if (parts.some(isGitName)) return "app";
   for (const d of dirs) {
     if (APP_DIRS.includes(d)) return "app";
     if (SECRET_DIRS.includes(d)) return "secret";
@@ -50,10 +79,20 @@ export function builtinExclusion(rel: string): Exclusion | null {
   return null;
 }
 
+// Deletions that a person confirms before they are made here or sent to the others: 20 files or more, or at least 5 when
+// that is half of the project or more. removed counts everything removed in the same direction in the last ten minutes, so
+// many small steps count as one large one. Small everyday deletions go through at once.
+export const BULK_DELETE_FILES = 20;
+export const BULK_DELETE_SHARE = { min: 5, of: 0.5 };
+export const BULK_DELETE_WINDOW_MS = 10 * 60_000;
+export function isBulkDeletion(removed: number, files: number): boolean {
+  return removed >= BULK_DELETE_FILES || (removed >= BULK_DELETE_SHARE.min && removed >= files * BULK_DELETE_SHARE.of);
+}
+
 // Whether a folder is skipped entirely when scanning (no file below it can be synchronized).
 export function skipDir(name: string): boolean {
   const d = name.toLowerCase();
-  return APP_DIRS.includes(d) || SECRET_DIRS.includes(d) || DEP_DIRS.includes(d) || CACHE_DIRS.includes(d);
+  return isGitName(d) || APP_DIRS.includes(d) || SECRET_DIRS.includes(d) || DEP_DIRS.includes(d) || CACHE_DIRS.includes(d);
 }
 
 // A relative POSIX path that stays inside the workspace: no "..", ".", empty parts, backslashes, drive
@@ -109,8 +148,13 @@ function globToRegex(glob: string): string {
 }
 
 // Parses one ignore file's text. base: the folder it is in, relative to the workspace ("" at the top).
+// Lines after each other of the same kind become one expression: every file of the project is tested against every rule.
+// Not without end: V8 stops the whole app on an expression that is too large, and the file may be a teammate's.
+const MAX_JOINED = 200;
 export function parseIgnore(text: string, base: string): Rule[] {
-  const rules: Rule[] = [];
+  const prefix = base ? `${base.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}/` : "";
+  const flags = process.platform === "win32" || process.platform === "darwin" ? "i" : "";
+  const runs: { negate: boolean; dirOnly: boolean; anchored: boolean; bodies: string[] }[] = [];
   for (let raw of text.split(/\r?\n/)) {
     raw = raw.replace(/(?<!\\)\s+$/, "");
     if (!raw || raw.startsWith("#")) continue;
@@ -127,12 +171,12 @@ export function parseIgnore(text: string, base: string): Rule[] {
     if (!raw) continue;
     const anchored = raw.includes("/");
     raw = raw.replace(/^\//, "");
-    const prefix = base ? `${base.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}/` : "";
     const body = globToRegex(raw);
-    const re = new RegExp(anchored ? `^${prefix}${body}$` : `^${prefix}(?:.*/)?${body}$`, process.platform === "win32" || process.platform === "darwin" ? "i" : "");
-    rules.push({ negate, dirOnly, re });
+    const run = runs.at(-1);
+    if (run && run.negate === negate && run.dirOnly === dirOnly && run.anchored === anchored && run.bodies.length < MAX_JOINED) run.bodies.push(body);
+    else runs.push({ negate, dirOnly, anchored, bodies: [body] });
   }
-  return rules;
+  return runs.map(({ negate, dirOnly, anchored, bodies }) => ({ negate, dirOnly, re: new RegExp(`^${prefix}${anchored ? "" : "(?:.*/)?"}(?:${bodies.join("|")})$`, flags) }));
 }
 
 function ignored(rules: Rule[], rel: string, isDir: boolean): boolean | null {

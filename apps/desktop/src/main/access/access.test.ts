@@ -53,6 +53,15 @@ describe("paths inside a granted folder", () => {
     }
   });
 
+  it("takes a name only Windows cannot hold when the caller asks for it, and never on Windows", () => {
+    for (const name of ["Why?.md", 'a"b.md', "a|b", "a*b", "<x>"]) {
+      expect(relativeParts(name), name).toBeNull();
+      expect(relativeParts(name, { localNames: true }), name).toEqual(process.platform === "win32" ? null : [name]);
+    }
+    for (const bad of ["../Why?.md", "a:b?", "/Why?.md", "~/Why?.md", "a\u0001?"]) expect(relativeParts(bad, { localNames: true }), bad).toBeNull();
+    expect(() => resolveForRead(granted, "../private/secret.txt", { localNames: true })).toThrow(AccessDenied);
+  });
+
   it("reads inside and refuses .. escapes", () => {
     expect(resolveForRead(granted, "src/app.ts")).toBe(path.join(granted, "src", "app.ts"));
     expect(() => resolveForRead(granted, "../private/secret.txt")).toThrow(AccessDenied);

@@ -22,14 +22,17 @@ export function within(root: string, child: string): boolean {
 
 // A plain relative path inside a folder: forward or back slashes, no drive, no "..", no device
 // names, no alternate data streams (":"), no control characters. Returns the parts, or null.
-export function relativeParts(ref: string): string[] | null {
+// localNames: also takes a name that this computer can hold but Windows cannot, such as "Why?.md" (no difference on
+// Windows). Only for a file a person chose by its exact name; every other rule stays, and agents never get it.
+export interface PathNames { localNames?: boolean }
+export function relativeParts(ref: string, names: PathNames = {}): string[] | null {
   if (typeof ref !== "string" || ref.length > 400) return null;
   const clean = ref.replace(/\\/g, "/").replace(/^\.\/+/, "").replace(/\/+$/, "");
   if (clean === "") return [];
   if (clean.startsWith("/") || /^[A-Za-z]:/.test(clean) || clean.startsWith("~")) return null;
   const parts = clean.split("/");
   for (const p of parts) {
-    if (!p || p === "." || p === ".." || p.includes(":") || /[<>"|?*]/.test(p) || [...p].some((c) => c.charCodeAt(0) < 32)) return null;
+    if (!p || p === "." || p === ".." || p.includes(":") || ((WINDOWS || !names.localNames) && /[<>"|?*]/.test(p)) || [...p].some((c) => c.charCodeAt(0) < 32)) return null;
     if (WINDOWS && (DEVICE.test(p) || /[. ]$/.test(p))) return null;
   }
   return parts;
@@ -49,9 +52,9 @@ export function liveRoot(granted: string): string {
 }
 
 // An existing file or folder for reading. Returns its real path.
-export function resolveForRead(granted: string, ref: string): string {
+export function resolveForRead(granted: string, ref: string, names: PathNames = {}): string {
   const root = liveRoot(granted);
-  const parts = relativeParts(ref);
+  const parts = relativeParts(ref, names);
   if (!parts) throw new AccessDenied(`"${ref}" is not a plain path inside the folder.`);
   const full = path.join(root, ...parts);
   let real: string;
@@ -67,9 +70,9 @@ export function resolveForRead(granted: string, ref: string): string {
 // A file to write (it may not exist yet). The nearest existing folder must resolve inside the
 // granted folder; an existing target must be a plain file: not a link, and not a hard link that
 // another path shares (writing it would change a file elsewhere).
-export function resolveForWrite(granted: string, ref: string): string {
+export function resolveForWrite(granted: string, ref: string, names: PathNames = {}): string {
   const root = liveRoot(granted);
-  const parts = relativeParts(ref);
+  const parts = relativeParts(ref, names);
   if (!parts || !parts.length) throw new AccessDenied(`"${ref}" is not a plain file path inside the folder.`);
   const full = path.join(root, ...parts);
   let probe = path.dirname(full);
@@ -101,8 +104,8 @@ function isLink(p: string): boolean {
 
 // Writes a file checked with resolveForWrite: folders are made one at a time and each is checked
 // again (a link swapped in between is caught), then a temporary file is renamed into place.
-export function writeInside(granted: string, ref: string, content: string | Buffer): void {
-  const full = resolveForWrite(granted, ref);
+export function writeInside(granted: string, ref: string, content: string | Buffer, names: PathNames = {}): void {
+  const full = resolveForWrite(granted, ref, names);
   const root = liveRoot(granted);
   const dirs: string[] = [];
   for (let d = path.dirname(full); !fs.existsSync(d); d = path.dirname(d)) dirs.unshift(d);
@@ -117,7 +120,7 @@ export function writeInside(granted: string, ref: string, content: string | Buff
   // "wx" never follows a link planted at the temporary name: it fails if anything is there.
   fs.writeFileSync(temp, content, typeof content === "string" ? { encoding: "utf8", flag: "wx" } : { flag: "wx" });
   try {
-    resolveForWrite(granted, ref);
+    resolveForWrite(granted, ref, names);
     fs.renameSync(temp, path.join(realDir, path.basename(full)));
   } catch (error) {
     fs.rmSync(temp, { force: true });
