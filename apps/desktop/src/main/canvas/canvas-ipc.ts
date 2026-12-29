@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { app, ipcMain, safeStorage, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { writeStored } from "../stored-json";
 import { projectWorkspace } from "../team/workspace";
 import { CanvasClient, canvasBase, DEFAULT_CANVAS, validToken } from "./canvas";
 
@@ -52,7 +53,7 @@ export function registerCanvasIpc(isTrusted: (event: IpcMainInvokeEvent) => bool
     session = { base, token };
     name = me.name;
     if (safeStorage.isEncryptionAvailable()) {
-      fs.writeFileSync(file(), JSON.stringify({ base, token: safeStorage.encryptString(token).toString("base64") }), { mode: 0o600 });
+      writeStored(file(), JSON.stringify({ base, token: safeStorage.encryptString(token).toString("base64") }));
     }
     return status();
   });
