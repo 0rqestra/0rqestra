@@ -402,6 +402,11 @@ export class TeamService {
     // Computer access: what this project's agents may read or run on this computer (checked at each use).
     const access = accessService();
     const computer = access?.gateFor(projectId, runId);
+    try {
+      access?.runStarting(projectId, runId);
+    } catch {
+      /* the run works all the same; without its start its files wait for review */
+    }
     const registry = workspaces();
     const location = registry?.resolver.resolve(projectId, "team-run");
     const virtualResources = access && location?.dir === workspace ? new VirtualResources(location, access) : undefined;
@@ -832,7 +837,7 @@ export class TeamService {
   }
 
   // Undo: puts back the files a finished run changed (history.ts). Not while the team works in the project.
-  undo(raw: unknown): { restored: string[]; removed: string[] } {
+  undo(raw: unknown): { restored: string[]; removed: string[]; kept?: string[] } {
     const v = (raw ?? {}) as Record<string, unknown>;
     if (typeof v.runId !== "string" || !ID.test(v.runId)) throw new Error("Invalid run id.");
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
@@ -841,7 +846,9 @@ export class TeamService {
     const undone = undoRun(this.workspaceFor(projectId), v.runId);
     // The run's files are back as they were, so none of them waits to be applied any more.
     accessService()?.dismissRun(projectId, v.runId);
-    return undone;
+    // Files of it that were added to the person's folder go back there too, except what the person changed since.
+    const kept = accessService()?.undoDelivered(projectId, v.runId).kept ?? [];
+    return kept.length ? { ...undone, kept } : undone;
   }
 
   // Pause or resume a running run (§4.3). Returns false when the run is not running here.

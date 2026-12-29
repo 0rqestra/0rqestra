@@ -4,7 +4,7 @@ import { ActivityLog, Working } from './Activity.jsx';
 import { runFacts } from './reply-facts.mjs';
 import { ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 // The notice under a run that did not fully finish: what is done, unverified or open, written by code (never the model's claim).
-import { autoStep, creditsStopped, fixedAfterReview, githubLine, runEndMessage, undoneText, waitingFiles } from './calm-run.mjs';
+import { autoStep, creditsStopped, fixedAfterReview, githubLine, runEndMessage, undoneText, waitingFiles, addedFiles } from './calm-run.mjs';
 import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention, holderName } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
 import { errorText } from './teams-ui.mjs';
@@ -359,6 +359,7 @@ export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink,
   // Automatic recovery already sent what is left to the Manager (the end message says another round is planned),
   // so the card offers no second way to ask for the same thing.
   const handled = run.autoReplan === 'sent' || run.autoReplan === 'decision';
+  const added = running || run.undone ? null : addedFiles(changes);
   const waiting = running || run.undone || !onReview ? null : waitingFiles(changes);
   const wroteFiles = changes?.pending > 0 || run.files.length > 0 || run.tasks.some((t) => t.files.length > 0);
   return (
@@ -417,6 +418,7 @@ export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink,
           </li>
         ))}
       </ul>
+      {added && <p className="team-integration" role="status">{added}</p>}
       {run.summary && <p className="team-summary">{run.summary}</p>}
       {!running && <IntegrationLine integration={run.integration} />}
       {!running && (run.capacity || []).map((c) => <p key={c.kind} className="team-integration check-blocked" role="status"><strong>{c.kind === 'provider' ? 'Provider limit' : c.kind === 'security-review' ? 'Security review' : 'Review capacity'}:</strong> {c.message}</p>)}

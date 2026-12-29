@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { creditsStopped, fixedAfterReview, hasChangeFolder, waitingFiles, refusedNote, restOfPlan, runEndMessage, runFiles } from './calm-run.mjs';
+import { addedFiles, creditsStopped, fixedAfterReview, hasChangeFolder, refusedNote, restOfPlan, runEndMessage, runFiles, undoneText, waitingFiles } from './calm-run.mjs';
 import { readFileSync } from 'node:fs';
 
 const task = (id, status, more = {}) => ({ id, title: `Part ${id}`, role: 'Developer', status, agentId: 'dev', files: [], ...more });
@@ -209,5 +209,14 @@ describe('a plan whose start was refused', () => {
     const card = readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8');
     expect(card).toContain('<strong>Not started</strong><p className="plan-coord-advice">{refusedNote(refused)}</p>');
     expect(card).toContain("refusedNote(refused) ? 'Try again' : 'Start'");
+  });
+});
+
+describe('files in the person’s folder', () => {
+  it('says how many are there, where the replaced ones are, and what Undo left', () => {
+    expect(addedFiles({ pending: 1, current: 1 })).toBeNull();
+    expect(addedFiles({ pending: 0, current: 0, applied: 1 })).toBe('1 file is in your folder.');
+    expect(addedFiles({ applied: 2, saved: '/x/files' })).toBe('2 files are in your folder. The versions they replaced are saved for 30 days in /x/files.');
+    expect(undoneText({ restored: ['a.js'], removed: [], kept: ['b.js'] })).toBe('Undone: 1 file is back as it was before this run. Not changed in your folder, because you may have edited it since: “b.js”.');
   });
 });

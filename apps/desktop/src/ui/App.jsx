@@ -1125,7 +1125,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
     const team=window.orqestra?.team;if(!team?.undo){setToast('Undo works in the installed app.');return;}
     if(linkedTeam){setToast('In a shared project, ask the Manager to change it back, so your friends see the change.');return;}
     const projectId=project.id;
-    team.undo({projectId,runId:run.id}).then(result=>{updateTeamRun(projectId,messageId,r=>({...r,undone:{at:Date.now(),restored:result.restored,removed:result.removed}}));refreshProducts(projectId,true);const n=result.restored.length+result.removed.length;setToast(n===1?'Undone: 1 file is back as it was.':`Undone: ${n} files are back as they were.`);})
+    team.undo({projectId,runId:run.id}).then(result=>{updateTeamRun(projectId,messageId,r=>({...r,undone:{at:Date.now(),restored:result.restored,removed:result.removed,...(result.kept?{kept:result.kept}:{})}}));refreshProducts(projectId,true);const n=result.restored.length+result.removed.length;setToast(n===1?'Undone: 1 file is back as it was.':`Undone: ${n} files are back as they were.`);})
       .catch(error=>setToast(String(error?.message||error).replace(/^Error invoking remote method '[^']+': (Error: )?/,'')));
   }
   // Retry one failed or blocked task from its run card (main/team/team-service.ts prepareRetry). The

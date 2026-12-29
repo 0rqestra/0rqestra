@@ -121,13 +121,13 @@ export function missingFiles(o: {
 }
 
 // The files that can go by themselves: those that need a file still waiting or blocked are held back, and so are those
-// that need one held back. missingOf: missingFiles for a selection.
-export function deliverable(paths: string[], missingOf: (paths: string[]) => MissingFile[]): { ready: string[]; held: Map<string, string> } {
+// that need one held back. missingOf: missingFiles for a selection. strict: hold back for anything that is missing.
+export function deliverable(paths: string[], missingOf: (paths: string[]) => MissingFile[], strict = false): { ready: string[]; held: Map<string, string> } {
   const held = new Map<string, string>();
   let ready = paths;
   for (;;) {
     const before = held.size;
-    for (const m of missingOf(ready)) if ((m.state === "waiting" || m.state === "blocked") && !m.outdated) for (const by of m.neededBy) if (!held.has(by)) held.set(by, m.path);
+    for (const m of missingOf(ready)) if (strict || ((m.state === "waiting" || m.state === "blocked") && !m.outdated)) for (const by of m.neededBy) if (!held.has(by)) held.set(by, m.path);
     if (held.size === before) return { ready, held };
     ready = ready.filter((p) => !held.has(p));
   }

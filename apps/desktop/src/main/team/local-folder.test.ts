@@ -156,3 +156,33 @@ describe("what the person changed in the folder since an earlier run", () => {
     expect(fs.readFileSync(own(), "utf8")).toBe("SPEC-V2\n");
   });
 });
+
+describe("a finished run's files", () => {
+  const withFolder = () => {
+    access = new AccessService(store, () => run, undefined, undefined, { branchOf: async () => null, primaryFor: () => folder, backupDir: path.join(dir, "replaced") });
+    useAccess(access);
+    tick("bo"); tick("vera");
+  };
+  const code = { ...plan, tasks: [{ ...plan.tasks[0]!, goal: "Write out.js", deliverables: ["out.js"] }] };
+  const work = async (runId: string, text: string) => {
+    service = new TeamService({ codex: new Tool("codex", `<orqestra-file path="out.js">\n${text}\n</orqestra-file>\n<orqestra-brief>{"summary":"x","verified":[],"unresolved":[]}</orqestra-brief>`), claude: new Tool("claude", '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>') }, () => run, () => dir);
+    await new Promise<void>((done) => { service.start(request({ runId, plan: code }), (_id, e) => { if (e.type === "run-finished") done(); }); });
+    await new Promise((r) => setTimeout(r, 20));
+    await access.deliveries();
+  };
+  const out = () => path.join(folder, "out.js");
+
+  it("are in the person's folder without Apply, over an earlier run's version, and Undo takes them out", async () => {
+    withFolder();
+    await work("run-1", "export const a = 1;");
+    expect(access.pendingByRun("p1")).toMatchObject({ "run-1": { pending: 0, applied: 1 } });
+    expect(fs.readFileSync(out(), "utf8")).toContain("a = 1");
+    await work("run-2", "export const a = 2;");
+    expect(fs.readFileSync(out(), "utf8")).toContain("a = 2");
+    expect(service.undo({ projectId: "p1", runId: "run-2" })).toEqual({ restored: ["out.js"], removed: [] });
+    expect(fs.readFileSync(out(), "utf8")).toContain("a = 1");
+    fs.writeFileSync(out(), "mine\n");
+    expect(service.undo({ projectId: "p1", runId: "run-1" })).toMatchObject({ removed: ["out.js"], kept: ["out.js"] });
+    expect(fs.readFileSync(out(), "utf8")).toBe("mine\n");
+  });
+});
