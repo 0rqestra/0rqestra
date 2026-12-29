@@ -265,3 +265,10 @@ describe('the models switched off under Settings → AI reach the chat and the t
     expect(app).toContain('...(Object.keys(chatModelsOff).length?{modelsOff:chatModelsOff}:{})');
   });
 });
+
+describe('a tool whose every real model is off', () => {
+  it('leaves the team and the tree, although it also lists "default"', () => {
+    const statuses = [{ provider: 'claude', models: [{ id: 'default' }, { id: 'sonnet' }, { id: 'haiku' }] }, { provider: 'gemini', models: [{ id: 'default' }] }];
+    expect(forTeam(statuses, { off: [], offModels: ['sonnet', 'haiku'] }).map((s) => s.provider)).toEqual(['gemini']);
+  });
+});

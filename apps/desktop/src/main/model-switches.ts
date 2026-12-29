@@ -68,7 +68,7 @@ export function statusesWithModelsOff<S extends { provider: string; models: { id
 // The models each AI offers to the engine's routing, without the ones that are off.
 export function toolModelsWithModelsOff<M extends { id: string }>(toolModels: Partial<Record<string, M[]>>, off: ModelsOff | null | undefined): Partial<Record<string, M[]>> {
   if (!off || !Object.keys(off).length) return toolModels;
-  return Object.fromEntries(Object.entries(toolModels).map(([tool, models]) => [tool, modelsOn(off, tool, models ?? [])]));
+  return Object.fromEntries(Object.entries(toolModels).map(([tool, models]) => [tool, allModelsOff(off, tool, models ?? []) ? [] : modelsOn(off, tool, models ?? [])]));
 }
 
 // A team agent as the engine should use it in this project: a model that is off becomes its AI's Auto (null, so routing
@@ -77,7 +77,9 @@ export function toolModelsWithModelsOff<M extends { id: string }>(toolModels: Pa
 export function agentWithModelsOff<A extends { tool: string; model: string | null; models?: string[]; ready?: boolean }>(agent: A, off: ModelsOff | null | undefined): A {
   if (!off || !off[agent.tool]) return agent;
   const listed = agent.models ?? [];
-  const models = listed.filter((m) => !isModelOff(off, agent.tool, m));
+  // With every real model off, the tool's own "default" goes too: it would run one of the models that are off.
+  const none = allModelsOff(off, agent.tool, listed.map((id) => ({ id })));
+  const models = none ? [] : listed.filter((m) => !isModelOff(off, agent.tool, m));
   const next: A = { ...agent, model: isModelOff(off, agent.tool, agent.model) ? null : agent.model };
   if (agent.models) next.models = models;
   if (listed.length && !models.length) next.ready = false;
