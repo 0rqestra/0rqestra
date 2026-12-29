@@ -31,6 +31,7 @@ export interface Published {
   written: string[];
   deleted: string[];
   // The person's file was kept; the run's version is at `<file>.from-cloud`.
+  // No copy when the run has no version to save: it deleted the file, or left a link or a folder that cannot be read there.
   conflicts: string[];
 }
 
@@ -87,6 +88,22 @@ export function plainFiles(root: string, skip: Set<string>): Map<string, { size:
   };
   walk(root, "");
   return out;
+}
+
+// Whether the run really removed a file it was given. Not when a link stands in its place or in place of a folder above
+// it, or when it cannot be seen (a closed folder): links and closed folders are not in the run's list either.
+export function removedByRun(from: string, rel: string): boolean {
+  let at = from;
+  try {
+    for (const name of rel.split("/")) {
+      at = path.join(at, name);
+      if (fs.lstatSync(at).isSymbolicLink()) return false;
+    }
+    // A folder there now: the file itself is gone.
+    return fs.lstatSync(at).isDirectory();
+  } catch (e) {
+    return ["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "");
+  }
 }
 
 function copyFile(from: string, to: string): void {
@@ -244,7 +261,7 @@ export class LocalProjectFiles implements ProjectFiles {
       const target = path.join(dst, rel);
       const theirs = hashOf(target);
       if (theirs === null) continue;
-      if (theirs !== was) {
+      if (theirs !== was || !removedByRun(from, rel)) {
         out.conflicts.push(rel);
         continue;
       }
