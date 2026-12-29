@@ -20,6 +20,7 @@ Detta är verifierat med regressionstester. Testerna planterar krokar och instä
 |---|---|
 | Agenternas git-verktyg | git körs **i sandlådan** (`permissions.ts`), med personens namn och e-post som `-c`. Före varje anrop kontrolleras att repot ligger i projektet (inte i en mapp ovanför, inte via en `.git`-fil till ett annat repo) och att repots egna inställningar inte kan starta program |
 | All git som appen kör på datorn | Krokar och fsmonitor stängs av på kommandoraden, som går före alla filer. git-variabler som pekar om git tas bort ur miljön. Före varje kommando läser git själv sina inställningar (`git config --list --show-scope --includes`), och kommandot vägras om repots egna inställningar innehåller något utanför en kort lista över ofarliga inställningar (`git-safety.ts`). Personens egna globala inställningar och systeminställningar litar vi på |
+| Repon inuti projektet (undermoduler, eller en mapp med eget `.git` som projektets index pekar ut) | Appens git går inte in i dem för status, diff, `fetch` eller `push`; ändringslistan visar att ett sådant repo står på en annan incheckning, men inte vad som är ändrat i det. För kommandon där git inte kan hindras (`add`, `commit`, `merge`, `checkout`) kontrolleras också de inre repornas inställningar, och kommandot vägras om någon kan starta program (`safeGitCommand` och `gitCommandProblemSync` i `git-safety.ts`) |
 | gh-verktyget (läser PR och issue) | Samma kontroll av repot innan gh körs. gh körs på datorn eftersom det behöver personens inloggning |
 | Lokala projektkontroller (`npm test` med flera) och godkända kontroller i access-flödet | Körs i datorns sandlåda när en sådan finns. Kundappen kräver sandlåda och vägrar annars |
 | Inställningar för personens andra verktyg i projektet: `.claude`, `.mcp.json`, `.codex`, `.gemini`, `.agent(s)`, `.cursor`, `.vscode`, `.idea`, `.devcontainer`, `.envrc` | Filverktygen vägrar skriva dem. Ändrar ett kommando i sandlådan dem återställs de efteråt, och agenten får veta det. Molnkörningen publicerar dem aldrig |
@@ -34,6 +35,7 @@ Claude Code startas redan med `--setting-sources user` och `--strict-mcp-config`
   - att git-verktyget kör git i sandlådan;
   - att en `.git`-fil som pekar på ett annat repo, och ett repo i en mapp ovanför, vägras;
   - att verktygsinställningarna skyddas och återställs.
+- `apps/desktop/src/main/git-nested.test.ts`: att appens git inte startar något från ett repo inuti projektet.
 - `apps/cloud/src/project-files.test.ts`: att molnet inte publicerar verktygsinställningar.
 
 ## Kvarstående risker
