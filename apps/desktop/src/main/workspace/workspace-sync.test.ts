@@ -186,6 +186,44 @@ describe("a teammate's tool settings wait for this person's approval", () => {
     expect(bob.read(SETTINGS)).toBe("mine");
   });
 
+  it("restoring one file while a teammate's change waits sends it on top of their version", async () => {
+    const { ws, ann, bob } = await pair();
+    const one = sha("one");
+    ann.write(SETTINGS, "one");
+    await ann.sync.sync();
+    await bob.sync.sync();
+    await bob.sync.decideHeld(bob.sync.current().held[0]!.id, "use");
+    ann.write(SETTINGS, "two");
+    await ann.sync.sync();
+    await bob.sync.sync();
+    await bob.sync.restoreFile(SETTINGS, one);
+    expect((await bob.sync.sync()).uploaded).toEqual([SETTINGS]);
+    expect(ws.files.get(SETTINGS)!.data.toString()).toBe("one");
+    // The same when what waits is their removal.
+    ann.sync.current();
+    await ann.sync.sync();
+    await ann.sync.decideHeld(ann.sync.current().held[0]!.id, "use");
+    ann.rm(SETTINGS);
+    await ann.sync.sync();
+    await bob.sync.sync();
+    await bob.sync.restoreFile(SETTINGS, one);
+    expect((await bob.sync.sync()).uploaded).toEqual([SETTINGS]);
+    expect(ws.files.get(SETTINGS)!.data.toString()).toBe("one");
+  });
+
+  it("restoring a file that is in conflict sends it on top of the teammate's version", async () => {
+    const { ws, ann, bob } = await pair();
+    ann.write("app.js", "ann");
+    bob.write("app.js", "bob");
+    await ann.sync.sync();
+    await bob.sync.sync();
+    expect(bob.sync.current().conflicts).toHaveLength(1);
+    await bob.sync.restoreFile("app.js", sha("1"));
+    expect((await bob.sync.sync()).uploaded).toEqual(["app.js"]);
+    expect(ws.files.get("app.js")!.data.toString()).toBe("1");
+    expect(fs.readdirSync(path.join(bob.dir, "conflicts"))).toEqual([]);
+  });
+
   it("bringing the whole workspace back to an earlier version leaves the settings here as they are", async () => {
     const { ws, ann, bob } = await pair();
     ann.write(SETTINGS, "one");

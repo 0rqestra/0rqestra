@@ -983,6 +983,17 @@ export class WorkspaceSync {
       if (sha(data) !== version) throw new TransferError(`The earlier version of ${safe} arrived damaged; try again.`);
       this.writeLocal(safe, data, s);
     }
+    // The person has decided: what is here now goes on top of the teammate's version (as resolve() does). Without that
+    // the next sync would send it from the older version, and be refused every time.
+    const decide = (theirs: string | null) => {
+      if (theirs) s.base[safe] = theirs;
+      else delete s.base[safe];
+    };
+    for (const c of s.conflicts.filter((x) => x.path === safe)) {
+      decide(c.remoteSha);
+      this.dropTheirs(c);
+    }
+    for (const h of s.held.filter((x) => x.path === safe)) decide(h.sha256);
     s.conflicts = s.conflicts.filter((c) => c.path !== safe);
     this.unhold(s, safe);
     this.save(s);
