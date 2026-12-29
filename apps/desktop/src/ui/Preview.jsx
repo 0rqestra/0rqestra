@@ -321,7 +321,7 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
   // A reload starts the page over, so the problems it showed are checked again.
   const reload = () => { onClearProblems?.(); setReloads((n) => n + 1); };
   const changeKind = (next) => { setKind(next); if (storage) saveKind(storage, product.projectId, product.id, next); if (live) onStopApp?.(); };
-  // Desktop apps launch only after the user confirmed the exact command (asked once per project and command).
+  // Desktop apps launch only after the user confirmed the exact command (asked again when the command, or any script in package.json, changes).
   const start = async () => {
     const first = await onStartApp?.(kind);
     if (first?.state === 'needs_confirmation') {

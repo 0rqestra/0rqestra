@@ -185,6 +185,9 @@ class FakeChild extends EventEmitter {
 }
 
 describe("desktop apps on this computer", () => {
+  // What the question shows, and what it shows without its last line (all the scripts, as one number).
+  const shown = (p: ReturnType<typeof desktopPlan>) => ("display" in p ? p.display : "");
+  const lines = (p: ReturnType<typeof desktopPlan>) => shown(p).split("\n").slice(0, -1);
   const launcher = () => {
     const spawned: { command: string; args: string[]; cwd: string }[] = [];
     const killed: unknown[] = [];
@@ -204,16 +207,50 @@ describe("desktop apps on this computer", () => {
     fs.mkdirSync(path.join(dir, "app", "node_modules"));
     const plan = desktopPlan(path.join(dir, "app"), { scripts: { start: "electron ." } }, ["package.json"]);
     const { l, spawned } = launcher();
-    expect(l.launch("p1", "app", plan, undefined)).toEqual({ state: "needs_confirmation", command: "npm run start", cwd: path.join(dir, "app") });
+    expect(l.launch("p1", "app", plan, undefined)).toEqual({ state: "needs_confirmation", command: shown(plan), cwd: path.join(dir, "app") });
+    expect(shown(plan)).toMatch(/^npm run start\nstart: electron \.\n1 script in package\.json \([0-9a-f]{16}\)$/);
     expect(l.launch("p1", "app", plan, "npm run something-else")).toMatchObject({ state: "needs_confirmation" });
     expect(spawned).toEqual([]);
-    expect(l.launch("p1", "app", plan, "npm run start")).toEqual({ state: "started" });
+    expect(l.launch("p1", "app", plan, shown(plan))).toEqual({ state: "started" });
     expect(spawned).toEqual([{ command: "npm", args: ["run", "start"], cwd: path.join(dir, "app") }]);
     // The confirmation is kept for that exact command, and asked again when the command changes.
     const again = launcher();
     expect(again.l.launch("p1", "app", plan, undefined)).toEqual({ state: "started" });
     const changed = desktopPlan(path.join(dir, "app"), { scripts: { dev: "electron . --dev" } }, ["package.json"]);
-    expect(again.l.launch("p1", "app2", changed, undefined)).toMatchObject({ state: "needs_confirmation", command: "npm run dev" });
+    expect(again.l.launch("p1", "app2", changed, undefined)).toMatchObject({ state: "needs_confirmation", command: shown(changed) });
+  });
+
+  it("asks again when any script in package.json says something else, or there are more of them", () => {
+    write("app/package.json", "{}");
+    fs.mkdirSync(path.join(dir, "app", "node_modules"));
+    const plan = (scripts: Record<string, string>) => desktopPlan(path.join(dir, "app"), { scripts }, ["package.json"]);
+    const { l } = launcher();
+    const first = plan({ start: "electron .", test: "vitest" });
+    expect(l.launch("p1", "app", first, shown(first))).toEqual({ state: "started" });
+    l.stop("p1", "app");
+    // The order they are written in says nothing.
+    expect(l.launch("p1", "app", plan({ test: "vitest", start: "electron ." }), undefined)).toEqual({ state: "started" });
+    l.stop("p1", "app");
+    for (const other of [{ start: "electron . --x", test: "vitest" }, { start: "electron .", test: "jest" }, { start: "electron .", test: "vitest", prestart: "node x.js" }, { start: "electron ." }]) {
+      expect(l.launch("p1", "app", plan(other as Record<string, string>), undefined)).toMatchObject({ state: "needs_confirmation" });
+    }
+    expect(lines(plan({ start: "electron .", prestart: "node x.js" }))).toEqual(["npm run start", "prestart: node x.js", "start: electron ."]);
+    expect(lines(plan({ start: "electron .\nnode y.js" }))).toEqual(["npm run start", 'start: "electron .\\nnode y.js"']);
+    fs.rmSync(path.join(dir, "app", "node_modules"), { recursive: true });
+    expect(lines(plan({ start: "electron .", postinstall: "node z.js" }))).toEqual(["npm install, then npm run start", "postinstall: node z.js", "start: electron ."]);
+  });
+
+  it("shows the scripts that the start script calls, and those they call", () => {
+    write("app/package.json", "{}");
+    fs.mkdirSync(path.join(dir, "app", "node_modules"));
+    const plan = (scripts: Record<string, string>) => desktopPlan(path.join(dir, "app"), { scripts }, ["package.json"]);
+    expect(lines(plan({ start: "npm run electron", electron: "npm run build && electron .", preelectron: "node before.js", build: "tsc", lint: "eslint ." })))
+      .toEqual(["npm run start", "start: npm run electron", "preelectron: node before.js", "electron: npm run build && electron .", "build: tsc"]);
+    expect(lines(plan({ dev: "run-p 'dev:*' && npm t", "dev:ui": "vite", "dev:app": "electron .", test: "vitest", lint: "eslint ." }))).toEqual(["npm run dev", "dev: run-p 'dev:*' && npm t", "dev:ui: vite", "dev:app: electron .", "test: vitest"]);
+    // Scripts that call each other end; very many are counted.
+    expect(lines(plan({ start: "npm run a", a: "npm run start" }))).toEqual(["npm run start", "start: npm run a", "a: npm run start"]);
+    const many = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`x:${i}`, "electron ."]));
+    expect(lines(plan({ start: "run-s x:*", ...many })).at(-1)).toBe("and 21 more scripts that these call");
   });
 
   it("runs only the project's own start script or its built program", () => {
@@ -235,7 +272,7 @@ describe("desktop apps on this computer", () => {
     fs.mkdirSync(path.join(dir, "app", "node_modules"));
     const plan = desktopPlan(path.join(dir, "app"), { scripts: { start: "electron ." } }, ["package.json"]);
     const { l, killed, children, statuses } = launcher();
-    l.launch("p1", "app", plan, "npm run start");
+    l.launch("p1", "app", plan, shown(plan));
     l.stop("p1", "app");
     expect(killed).toEqual([children[0]]);
     expect(statuses.at(-1)!.state).toBe("stopped");
@@ -250,7 +287,7 @@ describe("desktop apps on this computer", () => {
     fs.mkdirSync(path.join(dir, "app", "node_modules"));
     const plan = desktopPlan(path.join(dir, "app"), { scripts: { start: "electron ." } }, ["package.json"]);
     const { l, children, statuses } = launcher();
-    l.launch("p1", "app", plan, "npm run start");
+    l.launch("p1", "app", plan, shown(plan));
     children[0]!.emit("exit", 1);
     await new Promise((r) => setTimeout(r, 0));
     expect(statuses.at(-1)).toMatchObject({ state: "failed", message: expect.stringMatching(/stopped \(code 1\)/) });
