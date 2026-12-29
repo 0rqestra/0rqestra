@@ -144,3 +144,16 @@ export function folderTest(access, agentKey) {
   if (bad.length === folders.length) return { ok: false, text: `Cannot reach ${bad.map((f) => f.path).join(', ')}.` };
   return { ok: bad.length === 0, text: `${folders.length - bad.length} of ${folders.length} ${folders.length === 1 ? 'folder' : 'folders'} reachable. Allowed: ${accessText(agent)}.${bad.length ? ` Not found: ${bad.map((f) => f.path).join(', ')}.` : ''}` };
 }
+
+// A plugin's skills in the picker: what is left out of the import, and the add button for the ticked
+// skills. Only skills come in; a skill is text, so nothing in the plugin runs.
+export function pluginImportText(plugin, picked, agentName) {
+  const left = plugin?.left || [];
+  const list = left.length > 1 ? `${left.slice(0, -1).join(', ')} and ${left[left.length - 1]}` : left[0] || '';
+  const n = (plugin?.skills || []).filter((s) => picked?.has?.(s.selectionId)).length;
+  return {
+    note: left.length ? `Only the skills are imported. Its ${list} are left out, so nothing in the plugin runs.` : 'Only the skills are imported. Skills are text, so nothing in the plugin runs.',
+    add: n ? `Add ${n} ${n === 1 ? 'skill' : 'skills'} to ${agentName}` : 'Choose at least one skill',
+    count: n,
+  };
+}

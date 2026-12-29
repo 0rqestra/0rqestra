@@ -508,6 +508,7 @@ contextBridge.exposeInMainWorld("orqestra", {
   capabilities: {
     skills: (agentKey?: string) => ipcRenderer.invoke("capabilities:skills", agentKey ? String(agentKey) : null),
     chooseSkill: (kind: "file" | "folder") => ipcRenderer.invoke("capabilities:choose-skill", kind === "folder" ? "folder" : "file"),
+    choosePlugin: () => ipcRenderer.invoke("capabilities:choose-plugin"),
     previewText: (fileName: string, text: string) => ipcRenderer.invoke("capabilities:preview-text", String(fileName), String(text).slice(0, 200_000)),
     install: (selectionId: string, agentKey: string, agentName: string) => ipcRenderer.invoke("capabilities:install", String(selectionId), String(agentKey), String(agentName)),
     assign: (skillId: string, agentKey: string, agentName: string) => ipcRenderer.invoke("capabilities:assign", String(skillId), String(agentKey), String(agentName)),
