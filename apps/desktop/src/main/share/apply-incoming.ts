@@ -19,6 +19,8 @@ import type { IncomingSet } from "./transport";
 const MAX_FILE = 25 * 1024 * 1024;
 const MAX_FILES = 200;
 const MAX_DIFF_LINES = 200;
+// A person chose each file by its exact name, so one that only Windows cannot hold ("Why?.md") is taken where it can be.
+const LOCAL_NAMES = { localNames: true };
 const sha = (b: Buffer) => crypto.createHash("sha256").update(b).digest("hex");
 
 export type FileState = "new" | "changed" | "same" | "conflict" | "refused";
@@ -147,18 +149,18 @@ export async function applyIncoming(o0: { folder: string; set: IncomingSet; prev
     try {
       if (choice === "both") {
         const copy = copyName(o.folder, p.path);
-        writeInside(o.folder, copy, theirs);
+        writeInside(o.folder, copy, theirs, LOCAL_NAMES);
         result.keptBoth.push({ path: p.path, copy });
         continue;
       }
-      resolveForWrite(o.folder, p.path);
+      resolveForWrite(o.folder, p.path, LOCAL_NAMES);
       if (now) {
         const to = path.join(o.backupDir, stamp, ...p.path.split("/"));
         fs.mkdirSync(path.dirname(to), { recursive: true });
         fs.writeFileSync(to, now);
         result.backup = path.join(o.backupDir, stamp);
       }
-      writeInside(o.folder, p.path, theirs);
+      writeInside(o.folder, p.path, theirs, LOCAL_NAMES);
       written[p.path] = p.theirsHash!;
       result.applied.push(p.path);
     } catch (error) {
