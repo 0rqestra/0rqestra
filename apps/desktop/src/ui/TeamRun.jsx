@@ -4,7 +4,7 @@ import { ActivityLog, Working } from './Activity.jsx';
 import { runFacts } from './reply-facts.mjs';
 import { ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 // The notice under a run that did not fully finish: what is done, unverified or open, written by code (never the model's claim).
-import { autoStep, creditsStopped, fixedAfterReview, githubLine, runEndMessage, undoneText, waitingFiles, addedFiles } from './calm-run.mjs';
+import { autoStep, creditsStopped, fixedAfterReview, githubLine, runEndMessage, undoneText, unfinishedFiles, addedFiles } from './calm-run.mjs';
 import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention, holderName } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
 import { errorText } from './teams-ui.mjs';
@@ -354,14 +354,14 @@ function RunDone({ run, rest, published }) {
 
 // `changes` is { pending, current } for this run (main/access): files it delivered that wait to be
 // applied, and how many of them this run's review could still apply.
-export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink, onOpenFolder, onReplan, onPreview, onUndo, onReview, onDetails, onUsage = null, changes, recovery, localOnly = null, toolOf = () => null, rest = null, published = false }) {
+export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink, onOpenFolder, onReplan, onPreview, onUndo, onFinish, onDetails, onUsage = null, changes, recovery, localOnly = null, toolOf = () => null, rest = null, published = false }) {
   const running = run.status === 'running';
   const attention = runNeedsAttention(run);
   // Automatic recovery already sent what is left to the Manager (the end message says another round is planned),
   // so the card offers no second way to ask for the same thing.
   const handled = run.autoReplan === 'sent' || run.autoReplan === 'decision';
   const added = running || run.undone ? null : addedFiles(changes);
-  const waiting = running || run.undone || !onReview ? null : waitingFiles(changes);
+  const unfinished = running || run.undone ? null : unfinishedFiles(changes);
   const wroteFiles = changes?.pending > 0 || run.files.length > 0 || run.tasks.some((t) => t.files.length > 0);
   return (
     <div className={`team-card team-${run.status} chat-work-inline`} role="group" aria-label="Team work">
@@ -370,10 +370,13 @@ export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink,
       {attention && <p className="chat-work-notice" role="status">{runEndMessage(run, { rest })?.text || (run.status === 'failed' ? 'Work did not finish.' : run.status === 'stopped' ? 'Work stopped.' : 'Some work needs attention.')}</p>}
       <GithubLine run={run} onApprove={onGithubApprove} onOpenLink={onOpenLink}/>
       {running && <RunChecklist run={run} nameOf={nameOf} />}
-      {!running && !attention && !run.direct && !run.undone && run.status === 'done' && <RunDone run={run} rest={rest} published={published} />}
+      {!running && !attention && !run.direct && !run.undone && !unfinished && run.status === 'done' && <RunDone run={run} rest={rest} published={published} />}
       {!running && run.undone && <p className="chat-work-notice run-done run-undone" role="status"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3.5 3 6.5l3 3M3.5 6.5H10a3 3 0 0 1 0 6H8.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>{undoneText(run.undone)}</p>}
       {!running && localOnly && wroteFiles && <p className="team-integration check-blocked" role="status">{localOnly}</p>}
-      {waiting && <p className="team-integration check-blocked" role="status">{waiting}</p>}
+      {unfinished && <div className="team-integration check-blocked" role="status">
+        <p>{unfinished.text}</p>
+        <ul>{unfinished.files.slice(0, 8).map((f) => <li key={f.path}><code>{f.path}</code>: {f.why}</li>)}{unfinished.files.length > 8 && <li>and {unfinished.files.length - 8} more</li>}</ul>
+      </div>}
       <div className="chat-work-toolbar">
       {running && <Working label={run.paused ? 'Paused' : 'Working'} since={run.startedAt} className="team-working" />}
       <div className="team-foot">
@@ -385,7 +388,7 @@ export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink,
           {/* After Stop: the Manager plans what is left, on top of the files the team already wrote. */}
           {run.status === 'stopped' && onReplan && !handled && !run.undone && <button type="button" className="shell-button" title="Ask the Manager to plan what is left" onClick={onReplan}>Continue</button>}
           {onUndo && !running && !run.undone ? <button type="button" className="shell-button" title="Put the files back as they were before this run" onClick={onUndo}>Undo</button> : null}
-          {onReview && !running && changes?.pending > 0 ? <button type="button" className="shell-button" onClick={onReview}>Review changes</button> : null}
+          {unfinished && onFinish && run.status === 'done' ? <button type="button" className="shell-button" onClick={onFinish}>{unfinished.needsTeam ? 'Let the team finish' : 'Save to folder'}</button> : null}
           {onPreview ? <button type="button" className="shell-button" onClick={onPreview}>Open preview</button> : null}
           {!onPreview && onOpenFolder && (run.files.length > 0 || run.tasks.some((t) => t.files.length)) ? <button type="button" className="shell-button" onClick={onOpenFolder}>Open folder</button> : null}
         </span>

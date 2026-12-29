@@ -309,12 +309,9 @@ export function registerAccessIpc(
     send("access:event", { projectId: id, kind: "folders" });
     return state(id);
   });
-  ipcMain.handle("access:set-review-first", (event, projectId: unknown, on: unknown) => {
+  ipcMain.handle("access:finish-run", (event, projectId: unknown, runId: unknown) => {
     guard(event);
-    const id = project(projectId);
-    service.store.setReviewFirst(id, on === true);
-    send("access:event", { projectId: id, kind: "folders" });
-    return state(id);
+    return service.finishRun(project(projectId), runId);
   });
   ipcMain.handle("access:remove-command", (event, projectId: unknown, commandId: unknown) => {
     guard(event);

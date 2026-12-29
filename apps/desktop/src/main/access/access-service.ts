@@ -12,7 +12,7 @@ import { NO_REVIEW_NEEDED } from "../team/review";
 import { refusedPath, secretsInContent } from "../github/broker";
 import { RunBackups, type UndoneFiles } from "./run-backups";
 import { deliverable, missingFiles, namesIn, notAccepted, type MissingFile, type Origin } from "./completeness";
-import { ChangeLedger, type ChangeEntry, type TaskOutcome } from "./change-ledger";
+import { ChangeLedger, type ChangeEntry, type TaskOutcome, type RunRecord } from "./change-ledger";
 import { gitRunner } from "../teams/git-checkout";
 import { isBinary, libraryHas, libraryHidden, listLibrary, pictureAttachment, pictureNote, readLibraryFile } from "../workspace/library-files";
 import type { Attachment } from "../attachments";
@@ -102,6 +102,11 @@ const SECRET_ENV = /(key|token|secret|password|passwd|credential|auth|cookie|ses
 
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
 // The sha256 of a file in a folder, or null when there is none there (or it cannot be read from inside it).
+const READ_ONLY = "Your folder is read only. Turn on Change in Computer access.";
+// A file of a finished run that is not in the user's folder.
+export interface HeldFile { path: string; why: string; needsTeam: boolean }
+// files and folder: what the run saved, and where (for committing exactly that).
+export interface RunChanges { pending: number; current: number; applied?: number; files?: string[]; folder?: string; saved?: string; held?: HeldFile[] }
 const fileHash = (root: string, rel: string): string | null => {
   try {
     return sha(fs.readFileSync(resolveForRead(root, rel), "utf8"));
@@ -172,12 +177,12 @@ export class AccessService {
       } catch {
         continue;
       }
-      lines.push(`Folder ${f.id}: ${f.path}${!f.write ? " (read only)" : f.id === auto ? " (files that pass review are put there automatically)" : " (changes are applied there after the user reviews them)"}`, ...folderOutline(root).map((l) => `  ${l}`));
+      lines.push(`Folder ${f.id}: ${f.path}${!f.write ? " (read only)" : f.id === auto ? " (files that pass review are put there automatically)" : " (the team's files are not put there)"}`, ...folderOutline(root).map((l) => `  ${l}`));
     }
     if (!lines.length) return null;
     return [
       "## The code this project works on (folders the user granted on this computer)",
-      "This project improves existing code. Plan tasks against these real files and folders, by their paths inside the folder. The agents read the files themselves through their computer access; deliver changed or new files with the same paths" + (auto ? ". Files that pass review are put into the folder by themselves, so never tell the user they will see a change before it is there." : ", and the user reviews each change before it reaches the folder.") + " Keep each task small and focused on a few files.",
+      "This project improves existing code. Plan tasks against these real files and folders, by their paths inside the folder. The agents read the files themselves through their computer access; deliver changed or new files with the same paths" + (auto ? ". Files that pass review are put into the folder by themselves, so never tell the user they will see a change before it is there." : ". Nothing is saved into these folders by itself, so say so if the user expects changes there.") + " Keep each task small and focused on a few files.",
       ...lines,
     ].join("\n");
   }
@@ -674,12 +679,63 @@ export class AccessService {
       this.ledger.finished(projectId, runId, event.status);
       this.onChanges(projectId);
       // What the team built is what gets published: in 0rqestra's own copy nobody has to press Apply. After Stop, nothing moves.
-      if (event.status === "done" || event.status === "failed") {
-        this.delivering = this.delivering.then(() => (this.store.ownFolderFor(projectId) ? this.deliverRun(projectId, runId) : event.status === "done" ? this.deliverToFolder(projectId, runId) : undefined)).catch((error: unknown) => {
-          this.record({ projectId, agent: "0rqestra", action: "apply", target: runId, allowed: false, detail: `The files could not be added: ${error instanceof Error ? error.message : String(error)}` });
+      const status = event.status;
+      if (status === "done" || status === "failed") {
+        void this.deliver(projectId, runId, async () => {
+          if (this.store.ownFolderFor(projectId)) return this.deliverRun(projectId, runId);
+          if (status !== "done") return;
+          await this.deliverToFolder(projectId, runId);
+          await this.deliverFollowUps(projectId, runId);
         });
       }
     }
+  }
+
+  // Deliveries go one at a time. One that fails says why on the run's files.
+  private deliver(projectId: string, runId: string, work: () => Promise<void>): Promise<unknown> {
+    this.delivering = this.delivering.then(work).catch((error: unknown) => {
+      const why = `The files could not be added: ${error instanceof Error ? error.message : String(error)}`;
+      this.record({ projectId, agent: "0rqestra", action: "apply", target: runId, allowed: false, detail: why });
+      const left = this.ledger.entries(projectId).filter((e) => e.runId === runId && e.state === "pending");
+      this.ledger.held(projectId, runId, Object.fromEntries(left.map((e) => [e.path.toLowerCase(), why])));
+      this.onChanges(projectId);
+    });
+    return this.delivering;
+  }
+
+  // What earlier runs left out may be complete now that the team finished: it is tried again, and then this run once
+  // more, in case its files needed one of them.
+  private async deliverFollowUps(projectId: string, runId: string): Promise<void> {
+    const earlier = this.ledger.followUps(projectId).filter((id) => id !== runId);
+    if (!earlier.length) return;
+    for (const id of earlier) {
+      await this.deliverToFolder(projectId, id);
+      this.ledger.followUp(projectId, id, false);
+    }
+    await this.deliverToFolder(projectId, runId);
+  }
+
+  // The user asked the team to finish a run's files: what can be saved now is saved, and where the user's own version
+  // is newer the team gets that one, so it can redo its change. Returns what is still not in the folder.
+  async finishRun(projectId: string, runId: unknown): Promise<HeldFile[]> {
+    if (typeof runId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(runId)) throw new Error("Unknown run.");
+    if (this.ledger.runRecord(projectId, runId).finished === "done") await this.deliver(projectId, runId, () => this.deliverToFolder(projectId, runId));
+    const left = this.pendingByRun(projectId)[runId]?.held ?? [];
+    const folder = this.autoFolder(projectId);
+    if (!folder || !left.length) return left;
+    const workspace = this.workspaceFor(projectId);
+    for (const { path: rel } of left) {
+      // A secret file is never saved, so it is not asked for again.
+      if (refusedPath(rel)) { this.ledger.settle(projectId, runId, rel, "dismissed"); continue; }
+      const current = fileHash(folder.path, rel);
+      if (!this.changedByPerson(projectId, runId, folder.path, rel, current)) continue;
+      if (current === null) fs.rmSync(inside(workspace, rel), { force: true });
+      else writeInside(workspace, rel, fs.readFileSync(resolveForRead(folder.path, rel)));
+      this.ledger.settle(projectId, runId, rel, "dismissed");
+    }
+    this.ledger.followUp(projectId, runId, true);
+    this.onChanges(projectId);
+    return left;
   }
 
   // A finished run's approved files into the person's own project folder, without asking. Stricter than Apply: only a run
@@ -698,8 +754,8 @@ export class AccessService {
     for (const file of review.files) {
       if (file.status === "same") { this.ledger.settle(projectId, runId, file.path, "applied", folder.path); continue; }
       const item = preview.items.get(file.path.toLowerCase());
-      const why = file.status !== "ready" || !item ? file.reason ?? "It cannot be applied."
-        : file.verification.state !== "reviewed" && !needsNone(file.taskId) ? "No reviewer approved it."
+      const why = file.status !== "ready" || !item ? file.reason ?? "It cannot be saved."
+        : file.verification.state !== "reviewed" && !needsNone(file.taskId) ? (tasks[file.taskId]?.note ? `No reviewer approved it: ${tasks[file.taskId]!.note}` : "No reviewer approved it.")
         : refusedPath(file.path) ?? this.secretIn(file.path, item.content) ?? this.changedByPerson(projectId, runId, folder.path, file.path, item.hash);
       if (why) held[file.path.toLowerCase()] = why;
       else ready.push(file.path);
@@ -754,6 +810,9 @@ export class AccessService {
     if (!this.backups) return none;
     const folders = this.store.project(projectId).folders;
     const undone = this.backups.undo(projectId, runId, (p) => folders.some((f) => f.path === p && f.write));
+    // Undo gives up the run's changes: what was still held back is not saved later either.
+    this.ledger.dismissRun(projectId, runId);
+    this.ledger.followUp(projectId, runId, false);
     const back = [...undone.restored, ...undone.removed];
     if (back.length) {
       this.ledger.takenBack(projectId, runId, back);
@@ -787,7 +846,7 @@ export class AccessService {
     const preview = this.previews.get(review.previewId);
     const missing = (paths: string[]) => (preview ? this.missingFor(projectId, preview, folder.path, paths) : []);
     const whole = deliverable(ready, missing);
-    for (const [file, needs] of whole.held) this.record({ projectId, agent: "0rqestra", action: "apply", target: path.join(folder.path, ...file.split("/")), allowed: false, detail: `Held back: it needs ${needs}, which has not been applied.` });
+    for (const [file, needs] of whole.held) this.record({ projectId, agent: "0rqestra", action: "apply", target: path.join(folder.path, ...file.split("/")), allowed: false, detail: `It needs ${needs}, which is not in your folder.` });
     if (whole.ready.length) await this.applyRun(projectId, runId, review.previewId, whole.ready, missing(whole.ready).map((m) => m.path));
     else this.onChanges(projectId);
   }
@@ -870,22 +929,36 @@ export class AccessService {
   // Per run: files still waiting, and how many of them this run's review could still apply (the
   // others were changed again by a later run or in the workspace). applied: files that are in the folder.
   // saved: where the versions they replaced are kept.
-  pendingByRun(projectId: string): Record<string, { pending: number; current: number; applied?: number; saved?: string }> {
+  pendingByRun(projectId: string): Record<string, RunChanges> {
     const workspace = this.workspaceFor(projectId);
-    const out: Record<string, { pending: number; current: number; applied?: number; saved?: string }> = {};
+    // In Orqestra's own copy nothing waits for the user.
+    const folder = this.store.ownFolderFor(projectId) ? null : this.folderFor(projectId);
+    const records = new Map<string, RunRecord>();
+    const out: Record<string, RunChanges> = {};
     for (const e of this.ledger.entries(projectId)) {
       if (e.state === "dismissed") continue;
       const row = out[e.runId] ?? { pending: 0, current: 0 };
       if (e.state === "applied") {
         const saved = row.applied ? row.saved : this.backups?.savedIn(projectId, e.runId);
-        out[e.runId] = { ...row, applied: (row.applied ?? 0) + 1, ...(saved ? { saved } : {}) };
+        out[e.runId] = { ...row, applied: (row.applied ?? 0) + 1, files: [...(row.files ?? []), e.path], ...(e.appliedTo ? { folder: e.appliedTo } : {}), ...(saved ? { saved } : {}) };
         continue;
       }
       row.pending += 1;
-      if (!this.replacedBy(projectId, workspace, e)) row.current += 1;
       out[e.runId] = row;
+      if (this.replacedBy(projectId, workspace, e)) continue;
+      row.current += 1;
+      const record = records.get(e.runId) ?? this.ledger.runRecord(projectId, e.runId);
+      records.set(e.runId, record);
+      const why = folder && record.finished ? this.whyHeld(folder, record, e.path) : null;
+      if (why) row.held = [...(row.held ?? []), { path: e.path, why, needsTeam: why !== READ_ONLY }];
     }
     return out;
+  }
+
+  // Why a finished run's file is not in the folder, or null while it is still being saved.
+  private whyHeld(folder: FolderGrant, record: RunRecord, file: string): string | null {
+    if (!folder.write) return READ_ONLY;
+    return record.held?.[file.toLowerCase()] ?? (record.finished === "done" ? null : "The run did not finish.");
   }
 
   // Why this run's version of a file is no longer the one in the workspace, or null when it still is.
@@ -952,12 +1025,17 @@ export class AccessService {
   // directly also works, when it accepts changes; else this computer's linked
   // checkout when agents may change it; else another folder that accepts changes; else a read-only
   // folder (so the diff still shows, with every file blocked until changes are allowed there).
-  // The folder approved files land in by themselves, or null when the user applies them.
-  private autoFolder(projectId: string) {
-    const { folder } = this.destination(projectId, undefined);
+  // The folder a run's files belong in: the project's main folder when the user granted it, else the one a review
+  // would pick. A read-only main folder is not swapped for another one.
+  private folderFor(projectId: string): FolderGrant | null {
     const primary = this.options.primaryFor?.(projectId)?.toLowerCase();
-    if (!this.backups || !folder?.write || folder.path.toLowerCase() !== primary || this.store.project(projectId).reviewFirst) return null;
-    return folder;
+    return this.store.project(projectId).folders.find((f) => f.path.toLowerCase() === primary) ?? this.destination(projectId, undefined).folder;
+  }
+
+  // The folder approved files are saved into, or null when the team may not change it.
+  private autoFolder(projectId: string): FolderGrant | null {
+    const folder = this.folderFor(projectId);
+    return this.backups && folder?.write ? folder : null;
   }
 
   private destination(projectId: string, folderId: unknown) {
@@ -1079,7 +1157,7 @@ export class AccessService {
     if (!folder.write) { refuseAll(`${folder.path} is read-only for agents now.`); return done(null); }
     const branchNow = await this.branchOf(folder.path);
     if (branchNow !== preview.branch) {
-      const reason = `The branch in ${folder.path} changed from ${preview.branch ?? "none"} to ${branchNow ?? "none"} after the diff was shown. Nothing was written; refresh the review.`;
+      const reason = `The branch in ${folder.path} changed from ${preview.branch ?? "none"} to ${branchNow ?? "none"} while the files were being saved. Nothing was written.`;
       refuseAll(reason);
       return done(reason);
     }
@@ -1100,7 +1178,7 @@ export class AccessService {
         this.record({ projectId, agent: item.pending.agentName, action: "apply", target, allowed: false, detail: reason });
       };
       const entry = entries.find((e) => e.path.toLowerCase() === key);
-      if (!entry) { fail("It is no longer waiting (applied or undone since)."); continue; }
+      if (!entry) { fail("It is no longer waiting (saved or undone since)."); continue; }
       const replaced = entry.hash !== item.delivered ? "This run delivered the file again after the diff was shown." : this.replacedBy(projectId, workspace, entry);
       if (replaced) { fail(replaced); stale = stale ?? "Some files changed in the project after the diff was shown. Refresh the review."; continue; }
       const [delivered] = readFiles(workspace, [rel], Number.MAX_SAFE_INTEGER);
@@ -1113,7 +1191,7 @@ export class AccessService {
       try {
         const now = fs.existsSync(target) ? sha(fs.readFileSync(resolveForRead(folder.path, rel), "utf8")) : null;
         if (now !== item.hash) {
-          conflicts.push({ path: rel, reason: "The file changed on this computer after the diff was shown. Your local edit was kept; refresh the review to see the new diff." });
+          conflicts.push({ path: rel, reason: "The file changed on this computer while it was being saved. Your version was kept." });
           this.record({ projectId, agent: item.pending.agentName, action: "apply", target, allowed: false, detail: "conflict with a local edit" });
           stale = stale ?? "A file changed on this computer after the diff was shown. Refresh the review.";
           continue;

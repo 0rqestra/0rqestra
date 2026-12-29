@@ -37,18 +37,12 @@ export function creditsStopped(run) {
   return (run?.tasks || []).some((t) => openTask(t) && /\bis used up\b/i.test(orqestraRefusal(t)) && !/budget/i.test(orqestraRefusal(t)));
 }
 
-// Whether a run's changes have somewhere to land on this computer: a folder shared with the project, or its linked
-// checkout (access:view in main/access/access-ipc.ts). Without one the customer app offers no Review changes: the
-// team's files are already in the project and its preview, and the review could only say that no folder accepts them.
-export function hasChangeFolder(view) {
-  return Boolean(view && ((Array.isArray(view.folders) && view.folders.length > 0) || view.checkout));
-}
-
-// A run's files that wait for review: the team wrote them in the app's folder, so the person's own folder is unchanged.
-export function waitingFiles(changes) {
-  const n = changes?.pending || 0;
-  if (!n) return null;
-  return n === 1 ? '1 file is waiting for your review and is not in your folder yet.' : `${n} files are waiting for your review and are not in your folder yet.`;
+// What a finished run did not put into the folder, for its card: one line, and each file with why.
+export function unfinishedFiles(changes) {
+  const files = changes?.held || [];
+  if (!files.length) return null;
+  const n = files.length;
+  return { text: `Not finished: ${n} file${n === 1 ? ' is' : 's are'} not in your folder.`, files, needsTeam: files.some((f) => f.needsTeam) };
 }
 
 // A run's files that are in the person's folder, and where the versions they replaced are (main/access/run-backups.ts).

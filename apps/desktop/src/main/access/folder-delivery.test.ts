@@ -69,20 +69,54 @@ describe("into the person's own folder", () => {
     expect(fs.readFileSync(path.join(row.saved!, "app.js"), "utf8")).toBe("old\n");
   });
 
-  it("writes nothing after a stopped or failed run, or when the person reviews first", async () => {
+  it("writes nothing after a stopped or failed run, and says which files are not in the folder", async () => {
     await run("r1", { "a.js": "1;\n" }, { end: "stopped" });
     await run("r2", { "b.js": "1;\n" }, { end: "failed" });
-    store.setReviewFirst("p", true);
-    await run("r3", { "c.js": "1;\n" });
     expect(fs.readdirSync(folder)).toEqual([]);
-    expect(service.pendingByRun("p")).toMatchObject({ r1: { pending: 1 }, r2: { pending: 1 }, r3: { pending: 1 } });
+    expect(service.pendingByRun("p")).toMatchObject({
+      r1: { held: [{ path: "a.js", why: "The run did not finish.", needsTeam: true }] },
+      r2: { held: [{ path: "b.js", why: "The run did not finish.", needsTeam: true }] },
+    });
   });
 
-  it("tells the Manager that passed files land by themselves, unless the person reviews first", () => {
+  it("saves what a failed run had finished once the team finished the work", async () => {
+    await run("r1", { "a.js": "1;\n" }, { end: "failed" });
+    await service.finishRun("p", "r1");
+    await run("r2", { "b.js": "2;\n" });
+    expect([mine("a.js"), mine("b.js")]).toEqual(["1;\n", "2;\n"]);
+    expect(service.pendingByRun("p").r1!.held).toBeUndefined();
+  });
+
+  it("gives the team the person's own version before it redoes a held change", async () => {
+    put(folder, { "a.js": "v0\n" });
+    await run("r1", { "a.js": "team\n" }, { meanwhile: () => put(folder, { "a.js": "mine\n" }) });
+    expect((await service.finishRun("p", "r1")).map((f) => f.path)).toEqual(["a.js"]);
+    expect(fs.readFileSync(path.join(workspace, "a.js"), "utf8")).toBe("mine\n");
+    expect(mine("a.js")).toBe("mine\n");
+    await run("r2", { "a.js": "mine and team\n" });
+    expect(mine("a.js")).toBe("mine and team\n");
+  });
+
+  it("saves into a folder that was read only without asking the team again", async () => {
+    const id = store.view("p").folders[0]!.id;
+    store.setFolderWrite("p", id, false);
+    await run("r1", { "a.js": "1;\n" });
+    expect(service.pendingByRun("p").r1!.held).toMatchObject([{ path: "a.js", needsTeam: false }]);
+    store.setFolderWrite("p", id, true);
+    expect(await service.finishRun("p", "r1")).toEqual([]);
+    expect(mine("a.js")).toBe("1;\n");
+  });
+
+  it("tells the Manager that passed files land by themselves, never that the person reviews them first", () => {
     expect(service.overview("p")).toContain("put into the folder by themselves");
     expect(service.overview("p")).not.toContain("reviews each change");
-    store.setReviewFirst("p", true);
-    expect(service.overview("p")).toContain("the user reviews each change before it reaches the folder");
+    store.setFolderWrite("p", store.view("p").folders[0]!.id, false);
+    expect(service.overview("p")).toContain("Nothing is saved into these folders by itself");
+  });
+
+  it("says which files a run saved and where, so exactly those can be committed", async () => {
+    await run("r1", { "a.js": "1;\n", "b.js": "2;\n" });
+    expect(service.pendingByRun("p").r1).toMatchObject({ applied: 2, files: ["a.js", "b.js"], folder: store.view("p").folders[0]!.path });
   });
 
   it("also writes files the app judged to need no review, such as a stylesheet", async () => {
@@ -168,7 +202,7 @@ describe("into the person's own folder", () => {
     expect(fs.readdirSync(outside)).toEqual([]);
   });
 
-  it("only writes to the project's main folder, with permission, a known start and somewhere to save", async () => {
+  it("writes only with permission, a known start and somewhere to save", async () => {
     primary = null;
     await run("r1", { "a.js": "1;\n" });
     primary = folder;
@@ -183,8 +217,17 @@ describe("into the person's own folder", () => {
     expect(() => service.runStarting("p", "r4")).toThrow();
     work("r4", { "c.js": "new\n" });
     await finish("r4");
-    expect(fs.readdirSync(folder)).toEqual(["c.js"]);
+    expect(fs.readdirSync(folder)).toEqual(["a.js", "c.js"]); // a.js: with no main folder, the one the team may change
     expect(mine("c.js")).toBe("old\n");
+  });
+
+  it("does not save somewhere else when the main folder is read only", async () => {
+    primary = path.join(dir, "main");
+    fs.mkdirSync(primary);
+    store.addFolder("p", primary);
+    await run("r1", { "a.js": "1;\n" });
+    expect([...fs.readdirSync(primary), ...fs.readdirSync(folder)]).toEqual([]);
+    expect(service.pendingByRun("p").r1!.held).toMatchObject([{ path: "a.js", needsTeam: false }]);
   });
 });
 

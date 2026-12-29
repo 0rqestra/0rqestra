@@ -57,12 +57,10 @@ describe('changes that stay on this computer', () => {
     expect(localOnlyNote(null, 'shared-sp')).toBe(null);
   });
 
-  it('is shown on the run card, outside its details, and in the review', () => {
+  it('is shown on the run card, outside its details', () => {
     const read = (file) => readFileSync(new URL(file, import.meta.url), 'utf8');
     expect(read('./TeamRun.jsx')).toContain('{!running && localOnly && wroteFiles && <p className="team-integration check-blocked" role="status">{localOnly}</p>}');
-    expect(read('./RunReview.jsx')).toContain('{localOnly && <div className="review-access" role="alert"><span>{localOnly}</span></div>}');
     const app = read('./App.jsx');
     expect(app).toContain('localOnly={localOnlyNote(teamsView,project.id)}');
-    expect(app).toContain('localOnly={localOnlyNote(teamsView,dialog.projectId)}');
   });
 });

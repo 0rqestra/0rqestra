@@ -271,14 +271,10 @@ describe("a finished run in 0rqestra's own copy of a project", () => {
     expect(fs.existsSync(path.join(checkout, "broken.ts"))).toBe(false);
   });
 
-  it("adds nothing after the person stopped the run, or asked to review first", async () => {
-    const { service, store } = own();
+  it("adds nothing after the person stopped the run", async () => {
+    const { service } = own();
     await run(service, "r1", { "new.ts": "export const n = 1;\n" }, { finish: "stopped" });
     expect(fs.existsSync(path.join(checkout, "new.ts"))).toBe(false);
-    expect(store.setReviewFirst("p1", true).reviewFirst).toBe(true);
-    await run(service, "r2", { "other.ts": "export const o = 1;\n" });
-    expect(fs.existsSync(path.join(checkout, "other.ts"))).toBe(false);
-    expect(store.setReviewFirst("p1", false).reviewFirst).toBe(false);
   });
 
   it("leaves a folder of the person's own as it is", async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addedFiles, creditsStopped, fixedAfterReview, hasChangeFolder, refusedNote, restOfPlan, runEndMessage, runFiles, undoneText, waitingFiles } from './calm-run.mjs';
+import { addedFiles, creditsStopped, fixedAfterReview, refusedNote, restOfPlan, runEndMessage, runFiles, undoneText, unfinishedFiles } from './calm-run.mjs';
 import { readFileSync } from 'node:fs';
 
 const task = (id, status, more = {}) => ({ id, title: `Part ${id}`, role: 'Developer', status, agentId: 'dev', files: [], ...more });
@@ -90,28 +90,24 @@ describe('runEndMessage', () => {
     expect(card).toContain('{!running && onUsage && creditsStopped(run) && <button type="button" className="shell-button" onClick={onUsage}>Plan and usage</button>}');
     expect(readFileSync(new URL('./App.jsx', import.meta.url), 'utf8')).toContain("onUsage={flavor.commercial?()=>setPage('accounts'):null} onDetails=");
   });
-  it('says on the card, not only under Details, that files wait and are not in the folder yet', () => {
-    expect(waitingFiles({ pending: 1 })).toBe('1 file is waiting for your review and is not in your folder yet.');
-    expect(waitingFiles({ pending: 3 })).toBe('3 files are waiting for your review and are not in your folder yet.');
-    expect(waitingFiles({ pending: 0 })).toBeNull();
-    expect(waitingFiles(undefined)).toBeNull();
+  it('says on the card, not only under Details, which files are not in the folder and why', () => {
+    const held = [{ path: 'a.js', why: 'No reviewer approved it.', needsTeam: true }];
+    expect(unfinishedFiles({ pending: 1, held })).toEqual({ text: 'Not finished: 1 file is not in your folder.', files: held, needsTeam: true });
+    expect(unfinishedFiles({ held: [...held, { path: 'b.js', why: 'x', needsTeam: false }] }).text).toBe('Not finished: 2 files are not in your folder.');
+    expect(unfinishedFiles({ held: [{ path: 'b.js', why: 'x', needsTeam: false }] }).needsTeam).toBe(false);
+    expect(unfinishedFiles({ pending: 2 })).toBeNull();
+    expect(unfinishedFiles(undefined)).toBeNull();
     const card = readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8');
-    const line = card.indexOf('{waiting}</p>');
+    const line = card.indexOf('<p>{unfinished.text}</p>');
     expect(line).toBeGreaterThan(0);
     expect(line).toBeLessThan(card.indexOf('className="chat-work-disclosure"', line));
   });
-  it('offers Review changes in the customer app only when the changes have a folder to land in', () => {
-    // access:view (main/access/access-ipc.ts): the project's shared folders and its linked checkout.
-    expect(hasChangeFolder({ folders: [], checkout: null })).toBe(false);
-    expect(hasChangeFolder({ folders: [{ id: 'f1', path: '/home/a/site', write: false }], checkout: null })).toBe(true);
-    expect(hasChangeFolder({ folders: [], checkout: '/home/a/repo' })).toBe(true);
-    expect(hasChangeFolder(null)).toBe(false);
-    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
-    expect(app).toContain('const changeFolder=useChangeFolder(project.id,Boolean(flavor.commercial));');
-    expect(app).toContain('const reviewable=!flavor.commercial||changeFolder;');
-    expect(app).toContain("changes={reviewable?runChanges[m.run.id]:undefined} recovery={recoveryFor(m)} onReview={reviewable?()=>setDialog({kind:'run-review',projectId:project.id,runId:m.run.id}):null}");
-    // Read again when the project's folders change (a folder shared in Computer access shows the button at once).
-    expect(readFileSync(new URL('./RunReview.jsx', import.meta.url), 'utf8')).toContain('const load = () => a.view(projectId).then((v) => { if (live) setHas(hasChangeFolder(v)); }).catch(() => {});');
+  it('has no Apply step: unfinished files offer to let the team finish', () => {
+    const card = readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8');
+    expect(card).toContain("{unfinished.needsTeam ? 'Let the team finish' : 'Save to folder'}");
+    for (const file of ['./TeamRun.jsx', './App.jsx', './ComputerAccess.jsx']) {
+      expect(readFileSync(new URL(file, import.meta.url), 'utf8')).not.toMatch(/Review changes|reviewFirst|Let me review/);
+    }
   });
   it('says what the reviews found and that it was fixed', () => {
     const fixed = { ...task('a', 'done'), review: { approved: true, problems: [] }, caught: ['The date input has no label.'] };

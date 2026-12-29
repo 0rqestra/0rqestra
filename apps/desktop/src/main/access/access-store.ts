@@ -18,7 +18,7 @@ import { AccessDenied, liveRoot, relativeParts, resolveForRead } from "./paths";
 export interface FolderGrant { id: string; path: string; write: boolean; addedAt: string; readAll?: boolean }
 export interface AgentAccess { read: boolean; write: boolean; commands: boolean }
 export interface ApprovedCommand { id: string; label: string; command: string; folderId: string; cwd: string; approvedAt: string }
-interface ProjectAccess { folders: FolderGrant[]; agents: Record<string, AgentAccess>; commands: ApprovedCommand[]; localChecks?: boolean; defaultsOff?: boolean; reviewFirst?: boolean }
+interface ProjectAccess { folders: FolderGrant[]; agents: Record<string, AgentAccess>; commands: ApprovedCommand[]; localChecks?: boolean; defaultsOff?: boolean }
 interface AccessFile { version: 1; projects: Record<string, ProjectAccess> }
 
 export const NO_ACCESS: AgentAccess = { read: false, write: false, commands: false };
@@ -43,7 +43,6 @@ export interface AccessView {
   // (team/project-checks.ts). Off by default; not a sandbox.
   localChecks: boolean;
   // Keep a finished run's files waiting for review, also in the project's own 0rqestra workspace. Off by default.
-  reviewFirst: boolean;
 }
 
 export class AccessStore {
@@ -120,7 +119,6 @@ export class AccessStore {
       ownWorkspace: p.folders.some((f) => this.isOwn(projectId, f.path)),
       commands: p.commands.map((c) => ({ ...c, folderPath: folderPath(c.folderId), cwdPath: c.cwd ? path.join(folderPath(c.folderId), ...c.cwd.split("/")) : folderPath(c.folderId) })),
       localChecks: p.localChecks === true,
-      reviewFirst: p.reviewFirst === true,
     };
   }
 
@@ -137,18 +135,10 @@ export class AccessStore {
   }
 
   // The project's own 0rqestra workspace, when agents may change it: where a finished run's files go by themselves.
-  // null when there is none, or the person asked to review first.
+  // null when there is none.
   ownFolderFor(projectId: string): FolderGrant | null {
     const p = this.project(projectId);
-    if (p.reviewFirst) return null;
     return p.folders.find((f) => f.write && this.isOwn(projectId, f.path)) ?? null;
-  }
-
-  setReviewFirst(projectId: string, on: unknown): AccessView {
-    return this.change(projectId, (p) => {
-      if (on === true) p.reviewFirst = true;
-      else delete p.reviewFirst;
-    });
   }
 
   // A folder the user chose in the system's folder picker. Granted read-only.

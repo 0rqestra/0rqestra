@@ -1019,17 +1019,21 @@ export function resolveDependencies(plan, earlierRuns = []) {
 // earlier: the files the project's earlier runs wrote (the window passes them). Without them a re-plan after a run that
 // wrote nothing read "Files already in the project folder: none" while the API, tests and README were there (Commercial
 // padel test), so the new plan never pointed the web page at the API and its agent had to ask the person.
-export function replanMessage(run, earlier = []) {
+export function replanMessage(run, earlier = [], held = []) {
   const tasks = run.tasks.map((t) => `- ${t.title} (${t.role}): ${t.status}${t.note ? ` — ${t.note}` : ''}${t.review && !t.review.approved ? `; review: ${t.review.problems.slice(0, 3).join('; ')}` : ''}${t.brief?.unresolved?.length ? `; unresolved: ${t.brief.unresolved.slice(0, 3).join('; ')}` : ''}`);
   const files = [...new Set([...(run.files || []), ...run.tasks.flatMap((t) => t.files || [])].map((f) => f.path).concat(earlier.filter((p) => typeof p === 'string' && p)))].slice(0, 60);
+  // What never reached the folder is listed by itself, never as something that is there.
+  const outside = new Set((held || []).map((f) => f.path.toLowerCase()));
+  const present = files.filter((f) => !outside.has(String(f).toLowerCase()));
   const all = outstandingRequirements(run);
   const open = all.filter((r) => !r.verify);
   const check = all.filter((r) => r.verify);
   const line = (r) => `- ${r.title}${r.deliverables.length ? `: ${r.deliverables.join(', ')}` : ''}`;
   return [
-    `The team run "${run.goal}" ${run.status === 'done' ? 'finished its parts, but not everything it made is used by the product yet.' : 'did not finish.'} ${run.summary || ''}`.trim(),
+    `The team run "${run.goal}" ${run.status !== 'done' ? 'did not finish.' : held?.length ? 'finished, but not every file is in my folder yet.' : 'finished its parts, but not everything it made is used by the product yet.'} ${run.summary || ''}`.trim(),
     'Tasks:', ...tasks,
-    `Files already in the project folder: ${files.length ? files.join(', ') : 'none'}.`,
+    `Files already in the project folder: ${present.length ? present.join(', ') : 'none'}.`,
+    ...(held?.length ? ['Not in my folder yet (a task must write each of these again, even if only to confirm it):', ...held.slice(0, 30).map((f) => `- ${f.path}: ${f.why}`)] : []),
     ...(run.tests?.state === 'failed' ? [`The project's tests fail when the app runs them (${run.tests.note}). Output:`, ...run.tests.suites.filter((x) => x.state === 'failed').map((x) => `${x.root || 'project'}:\n${x.output.slice(-1200)}`), 'The new plan must make these tests pass.'] : []),
     ...(open.length ? ['Requirements still open (every one must be in the new plan, with these deliverables):', ...open.map(line)] : []),
     ...(check.length ? ['Finished but not verified (the new plan must check and test each one, and fix what is wrong):', ...check.map(line)] : []),
