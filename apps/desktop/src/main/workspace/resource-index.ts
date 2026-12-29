@@ -4,6 +4,7 @@ import { listFiles } from "../team/workspace";
 import path from "node:path";
 import { matchingLines } from "../access/access-service";
 import { importSpecifiers, isCode, resolveImport } from "../team/execution";
+import { atOnce, inSlices, SLICE_MS } from "../slices";
 import { WORKSPACE_FILES, type VirtualResources, type WorkspaceFileRef } from "./virtual-resources";
 
 export const RESOURCE_INDEX = "/index/";
@@ -18,7 +19,9 @@ const MAX_TEXT_SCAN = 2_000;
 // The whole file is scanned: AccessService already reads it in full and refuses files over 2 MB.
 const SCAN_CHARS = 2_000_000;
 const MAX_SYMBOLS = 2_000;
-const CACHE_LIMIT = MAX_INDEXED;
+// Room for what one search of each kind looks at. With less, the first files are pushed out by the last ones and every
+// search reads the whole project again.
+const CACHE_LIMIT = MAX_INDEXED + MAX_INSPECTED + MAX_TEXT_SCAN;
 // How many files a source may offer the index. The file lists that feed it used to stop at 200 (alphabetically), so
 // most of a real project was never searchable.
 export const INDEX_FILE_LIMIT = MAX_INDEXED;
@@ -62,6 +65,8 @@ interface Candidate {
   source: IndexSource;
   score: number;
 }
+
+interface Lookup { mode: string | undefined; term: string; candidates: Candidate[]; exact: Candidate[] }
 
 const indexable = (file: string) => isCode(file) || /\.sql$/i.test(file);
 const testFile = (file: string) => isTest(file) || /(?:^|\/)(?:tests?|__tests__)\//i.test(file);
@@ -109,11 +114,33 @@ function pathScore(relative: string, query: string, words: string[]): number {
 export class ResourceIndex {
   private readonly files = new Map<string, IndexedFile>();
 
-  search(sources: IndexSource[], input: string): IndexHit[] {
+  private busy: Promise<unknown> = Promise.resolve();
+
+  constructor(private readonly sliceMs = SLICE_MS) {}
+
+  // The same search, reading the files it needs a little at a time, so the first one in a large project does not hold up
+  // the app. One at a time. When it paused, sources is asked again: what may be read, and the files, can have changed.
+  find(sources: () => IndexSource[], input: string, stop: () => boolean = () => false): Promise<IndexHit[]> {
+    const next = this.busy.then(async () => {
+      let wanted = this.lookUp(sources(), input);
+      if (!wanted) return [];
+      if (wanted.mode !== "path") {
+        let paused = false;
+        const done = await inSlices(this.fill(wanted), () => { paused = true; return stop(); }, this.sliceMs);
+        if (done === null) return [];
+        if (paused) wanted = this.lookUp(sources(), input);
+      }
+      return wanted ? this.rank(wanted) : [];
+    });
+    this.busy = next.catch(() => {});
+    return next;
+  }
+
+  private lookUp(sources: IndexSource[], input: string): Lookup | null {
     const query = input.trim().toLowerCase().slice(0, 160);
     const mode = /^(path|text|symbol|deps|tests):/.exec(query)?.[1];
     const term = mode ? query.slice(mode.length + 1).trim() : query;
-    if (term.length < 2) return [];
+    if (term.length < 2) return null;
     const original = input.trim().slice(mode ? mode.length + 1 : 0, 160);
     const words = [...new Set(original.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().match(WORDS) ?? [])]
       .filter((word) => !GENERIC_WORDS.has(word)).slice(0, 12);
@@ -121,7 +148,37 @@ export class ResourceIndex {
       const relative = resource.path.slice(WORKSPACE_FILES.length + 1);
       return { relative, resource, source, score: pathScore(relative, term, words) };
     })).sort((a, b) => b.score - a.score || order(a.resource.path, b.resource.path) || order(a.source.id, b.source.id));
-    const exact = candidates.filter((c) => c.score >= 100);
+    return { mode, term, candidates, exact: candidates.filter((c) => c.score >= 100) };
+  }
+
+  // Indexes the files a search looks into.
+  private *fill({ mode, term, candidates, exact }: Lookup): Generator<void, void> {
+    if (mode === "text") {
+      let found = 0;
+      for (const candidate of candidates.slice(0, MAX_TEXT_SCAN)) {
+        if (found >= MAX_RESULTS) break;
+        this.inspect(candidate, term);
+        if (this.files.get(this.key(candidate))?.textMatch?.line) found++;
+        yield;
+      }
+    } else {
+      const top = (exact.length && (mode === "deps" || !mode) ? exact : candidates).slice(0, MAX_INSPECTED);
+      const all = candidates.filter(({ relative }) => indexable(relative)).slice(0, MAX_INDEXED);
+      for (const candidate of new Set([...top, ...all])) {
+        if (mode !== undefined && !indexable(candidate.relative)) continue;
+        this.inspect(candidate);
+        yield;
+      }
+    }
+  }
+
+  search(sources: IndexSource[], input: string): IndexHit[] {
+    const wanted = this.lookUp(sources, input);
+    return wanted ? this.rank(wanted) : [];
+  }
+
+  private rank(wanted: Lookup): IndexHit[] {
+    const { mode, term, candidates, exact } = wanted;
     if (mode === "path") {
       const best = candidates[0]?.score ?? 0;
       const minimum = best >= 24 ? best * 0.65 : 1;
@@ -131,21 +188,7 @@ export class ResourceIndex {
           kind: classify(relative, []), symbols: [], imports: [], dependencies: [], relatedTests: [],
         }));
     }
-    if (mode === "text") {
-      let found = 0;
-      for (const candidate of candidates.slice(0, MAX_TEXT_SCAN)) {
-        if (found >= MAX_RESULTS) break;
-        this.inspect(candidate, term);
-        if (this.files.get(this.key(candidate))?.textMatch?.line) found++;
-      }
-    } else {
-      const top = (exact.length && (mode === "deps" || !mode) ? exact : candidates).slice(0, MAX_INSPECTED);
-      const all = candidates.filter(({ relative }) => indexable(relative)).slice(0, MAX_INDEXED);
-      for (const candidate of new Set([...top, ...all])) {
-        if (mode !== undefined && !indexable(candidate.relative)) continue;
-        this.inspect(candidate);
-      }
-    }
+    atOnce(this.fill(wanted));
     const current = new Map(candidates.map((candidate) => [this.key(candidate), candidate]));
     for (const [key, file] of this.files) {
       if (current.get(key)?.resource.stamp !== file.stamp) this.files.delete(key);

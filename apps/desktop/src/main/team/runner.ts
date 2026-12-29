@@ -2129,8 +2129,8 @@ The user answered: ${q.answer}`);
                 if (folderKeys.has(key)) continue;
                 folderKeys.add(key);
                 const reply: ResolvedHandoff = { handoff: reviewResolved.handoff, attachments: [], earlier: [], problems: [], provided: [], dependents: [] };
-                if (need.kind === "search" && need.ref.startsWith(RESOURCE_INDEX)) this.giveIndexResult(task, reviewer, need, reply, true);
-                else this.giveFolderResult(task, reviewer, need, reply, true);
+                if (need.kind === "search" && need.ref.startsWith(RESOURCE_INDEX)) await this.giveIndexResult(task, reviewer, need, reply, true);
+                else await this.giveFolderResult(task, reviewer, need, reply, true);
                 if (reply.virtualReads) reviewResolved.virtualReads = true;
                 folderReplies.push(reply);
                 currentFolderReplies.push(reply);
@@ -2874,11 +2874,11 @@ The user answered: ${q.answer}`);
       }
       if (!task.open && await this.answerCapabilityNeed(task, worker, need, resolved)) continue;
       if (this.o.virtualResources && !task.open && need.kind === "file" && isAgentFolderRef(need.ref) && !need.ref.startsWith(RESOURCE_INDEX)) {
-        this.giveFolderResult(task, worker, need, resolved);
+        await this.giveFolderResult(task, worker, need, resolved);
         continue;
       }
       if ((need.kind === "search" || need.kind === "file") && need.ref.startsWith(RESOURCE_INDEX)) {
-        this.giveIndexResult(task, worker, need, resolved);
+        await this.giveIndexResult(task, worker, need, resolved);
         continue;
       }
       if (need.kind === "web") {
@@ -3444,12 +3444,12 @@ The user answered: ${q.answer}`);
     const search = need.kind === "search" ? /^\/index\/(skills|tools|resources):(.*)$/.exec(need.ref) : null;
     if (search) {
       const namespace = search[1] === "resources" ? "resources/connectors" : search[1];
-      this.giveFolderResult(task, agent, { ...need, ref: `/${namespace}/search/${search[2]}` }, resolved);
+      await this.giveFolderResult(task, agent, { ...need, ref: `/${namespace}/search/${search[2]}` }, resolved);
       return true;
     }
     const ref = need.ref;
     if (need.kind === "file" && /^\/(?:skills|tools|resources\/connectors)(?:\/search\/.*)?$/.test(ref)) {
-      this.giveFolderResult(task, agent, need, resolved);
+      await this.giveFolderResult(task, agent, need, resolved);
       return true;
     }
     const schema = need.kind === "file" && ref.startsWith("/tools/") && ref.endsWith("/schema");
@@ -3493,7 +3493,7 @@ The user answered: ${q.answer}`);
     return true;
   }
 
-  private giveFolderResult(task: PlanTask, agent: TeamAgent, need: ContextNeed, resolved: ResolvedHandoff, review = false): void {
+  private async giveFolderResult(task: PlanTask, agent: TeamAgent, need: ContextNeed, resolved: ResolvedHandoff, review = false): Promise<void> {
     const current = this.team().find((member) => member.id === agent.id);
     if (!current) {
       resolved.provided.push("Not given: that folder is unavailable to this agent.");
@@ -3502,7 +3502,7 @@ The user answered: ${q.answer}`);
     const ref = need.ref;
     if (ref.startsWith(`${PROJECT_VIEW}/`) || ref.startsWith(RESOURCE_INDEX)) {
       const file = normalizeFolderRef(ref);
-      this.giveIndexResult(task, current, { ...need, ref: file }, resolved, review);
+      await this.giveIndexResult(task, current, { ...need, ref: file }, resolved, review);
       return;
     }
     (resolved.folderNotes ??= []).push({ agentId: current.id, taskId: task.id, ref, review });
@@ -3593,10 +3593,11 @@ The user answered: ${q.answer}`);
     return output === null ? "Not given: that folder is unavailable to this agent." : `${ref}\n${JSON.stringify(output)}`;
   }
 
-  private giveIndexResult(task: PlanTask, agent: TeamAgent, need: ContextNeed, resolved: ResolvedHandoff, review = false): void {
-    const sources = this.discoverySources(task, agent, review);
+  private async giveIndexResult(task: PlanTask, agent: TeamAgent, need: ContextNeed, resolved: ResolvedHandoff, review = false): Promise<void> {
+    const sources = () => this.discoverySources(task, agent, review);
     if (need.kind === "search") {
-      const hits = this.resourceIndex.search(sources, need.ref.slice(RESOURCE_INDEX.length));
+      const hits = await this.resourceIndex.find(sources, need.ref.slice(RESOURCE_INDEX.length), () => this.stopped);
+      if (this.stopped) throw new Stopped();
       if (!hits.length) resolved.provided.push("No available resource matched.");
       for (const workspaceId of new Set(hits.map((hit) => hit.resource.workspaceId))) {
         (resolved.indexNotes ??= []).push({ workspaceId,
@@ -3605,7 +3606,7 @@ The user answered: ${q.answer}`);
       if (hits.length) resolved.virtualReads = true;
       return;
     }
-    const read = this.resourceIndex.read(sources, need.ref, Math.min(12_000, contextBudget([agent], this.limits.contextChars)));
+    const read = this.resourceIndex.read(sources(), need.ref, Math.min(12_000, contextBudget([agent], this.limits.contextChars)));
     if (!read) {
       resolved.provided.push("Not given: the requested resource is unavailable to this task.");
       return;
