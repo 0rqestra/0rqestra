@@ -78,7 +78,7 @@ describe('models turned off in a project', () => {
   it('the setting is kept per project and sent with each chat message and team request', () => {
     const app = read('App.jsx');
     expect(app).toMatch(/const modelsOff=project\.modelsOff\|\|\{\};/);
-    expect(app).toMatch(/\.\.\.\(Object\.keys\(modelsOff\)\.length\?\{modelsOff\}:\{\}\)/);
+    expect(app).toMatch(/\.\.\.\(Object\.keys\(chatModelsOff\)\.length\?\{modelsOff:chatModelsOff\}:\{\}\)/);
     for (const call of ['team.plan(', 'team.direct(', 'team.retry(', 'team.start(']) {
       const at = app.indexOf(call);
       expect(app.slice(at, at + 400), call).toMatch(/modelsOff:modelsOffFor\(projectId\)/);
