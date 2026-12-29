@@ -149,7 +149,8 @@ export function parseToolModels(raw: unknown): ToolModels {
 const KEEP_RUNS = 12;
 
 // taskIds: several tasks at once (the ones an answer from the person was waiting for, phase 6); taskId is the first.
-export type RetryPrepared = { kept: KeptRun; runId: string; taskId: string; taskIds?: string[]; agents: TeamAgent[]; coordId: string; scope: Plan; switchTo?: string };
+// checks: every task is finished and only the checks of the whole result are left (runner.ts check).
+export type RetryPrepared = { kept: KeptRun; runId: string; taskId: string; taskIds?: string[]; agents: TeamAgent[]; coordId: string; scope: Plan; switchTo?: string; checks?: boolean };
 
 export class TeamService {
   private runs = new Map<string, { projectId: string; run: TeamRun }>();
@@ -429,12 +430,17 @@ export class TeamService {
     const v = (raw ?? {}) as Record<string, unknown>;
     if (typeof v.runId !== "string" || !ID.test(v.runId)) throw new Error("Invalid run id.");
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
-    if (typeof v.taskId !== "string" || !ID.test(v.taskId)) throw new Error("Invalid task id.");
+    const checks = v.checks === true;
+    if (!checks && (typeof v.taskId !== "string" || !ID.test(v.taskId))) throw new Error("Invalid task id.");
     const agentsNow = this.agentsIn(v);
     const kept = this.keptFor(v.runId, v.projectId, agentsNow, v);
     if (!kept || kept.projectId !== v.projectId) throw new Error("This run's details are no longer on this computer (the app was restarted and no checkpoint was kept), so its task cannot be retried here. Ask the Manager to fix it instead.");
     if (this.retrying.has(v.runId) || kept.run.running) throw new Error("This task is already being retried.");
     if ([...this.runs.values()].some((r) => r.projectId === v.projectId)) throw new Error("The team is already working in this project. Stop it or wait.");
+    if (checks) {
+      if (!kept.run.finishedAll) throw new Error("Some tasks are not finished. Retry them first; the final checks follow.");
+      return { ...this.retryOf(kept, v.runId), taskId: kept.plan.tasks[0]!.id, agents: agentsNow, scope: kept.plan, checks: true };
+    }
     const task = kept.plan.tasks.find((t) => t.id === v.taskId);
     if (!task) throw new Error("Unknown task.");
     if (!["failed", "blocked", "stopped"].includes(kept.run.statusOf(task.id) ?? "")) throw new Error("Only a task that failed or is blocked can be retried.");
@@ -442,17 +448,22 @@ export class TeamService {
     // Retry with a backup agent the card offered after a usage limit.
     const switchTo = typeof v.switchTo === "string" && ID.test(v.switchTo) ? v.switchTo : undefined;
     if (switchTo && !agents.some((a) => a.id === switchTo && kept.run.canReplace(task, a))) throw new Error("That backup agent is no longer in the team with this task's role.");
-    this.retrying.add(v.runId);
-    kept.retries += 1;
-    // Coordinated under a new id: the earlier attempt's reservation and brief are final.
-    const coordId = `${v.runId}-retry${kept.retries}`.slice(0, 100);
     const dependents = kept.plan.tasks.filter((t) => t.dependsOn.includes(task.id));
     const scope: Plan = { ...kept.plan, tasks: [task, ...dependents] };
-    return { kept, runId: v.runId, taskId: task.id, agents, coordId, scope, ...(switchTo ? { switchTo } : {}) };
+    return { ...this.retryOf(kept, v.runId), taskId: task.id, agents, scope, ...(switchTo ? { switchTo } : {}) };
+  }
+
+  // Marks the run as being retried, coordinated under a new id: the earlier attempt's reservation and brief are final.
+  private retryOf(kept: KeptRun, runId: string): { kept: KeptRun; runId: string; coordId: string } {
+    this.retrying.add(runId);
+    kept.retries += 1;
+    return { kept, runId, coordId: `${runId}-retry${kept.retries}`.slice(0, 100) };
   }
 
   // Whether the tools the retried task needs are signed in, as a reason the card can act on.
   async retryReadiness(p: RetryPrepared): Promise<TaskReason | null> {
+    // The app runs the checks itself; an agent is asked only for a problem they find.
+    if (p.checks) return null;
     const task = p.kept.plan.tasks.find((t) => t.id === p.taskId)!;
     // Retrying with a backup checks that backup's tool; otherwise the task's agents in priority order.
     const chosen = p.switchTo ? p.agents.filter((x) => x.id === p.switchTo) : [];
@@ -490,7 +501,8 @@ export class TeamService {
     kept.emit = emit;
     this.runs.set(runId, { projectId: kept.projectId, run: kept.run });
     this.liveAgents.set(kept.projectId, p.agents);
-    void kept.run.retry(p.taskIds?.length ? p.taskIds : p.taskId, p.agents, writeGuard, p.switchTo ? { switchTo: p.switchTo } : {}).catch((error: unknown) => {
+    const going = p.checks ? kept.run.check(p.agents, writeGuard) : kept.run.retry(p.taskIds?.length ? p.taskIds : p.taskId, p.agents, writeGuard, p.switchTo ? { switchTo: p.switchTo } : {});
+    void going.catch((error: unknown) => {
       emit(runId, { type: "run-finished", status: "failed", summary: error instanceof Error ? error.message : String(error), files: [], calls: 0, usage: { inputTokens: 0, outputTokens: 0 } });
     }).finally(() => {
       this.runs.delete(runId);
@@ -533,11 +545,8 @@ export class TeamService {
     const ids = kept.run.answered(v.key);
     if (!ids.length || this.retrying.has(q.runId) || kept.run.running) return { status: repeat ? "already" : "nothing" };
     if ([...this.runs.values()].some((r) => r.projectId === projectId)) return { status: "nothing" };
-    this.retrying.add(q.runId);
-    kept.retries += 1;
-    const coordId = `${q.runId}-retry${kept.retries}`.slice(0, 100);
     const tasks = kept.plan.tasks.filter((t) => ids.includes(t.id) || t.dependsOn.some((d) => ids.includes(d)));
-    return { status: "retry", prepared: { kept, runId: q.runId, taskId: ids[0]!, taskIds: ids, agents, coordId, scope: { ...kept.plan, tasks } } };
+    return { status: "retry", prepared: { ...this.retryOf(kept, q.runId), taskId: ids[0]!, taskIds: ids, agents, scope: { ...kept.plan, tasks } } };
   }
 
   // The person's saved decisions in a project, and a change to one: a new answer (replace) or taking it back (revoke).

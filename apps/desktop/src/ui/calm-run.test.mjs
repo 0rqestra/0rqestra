@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { creditsStopped, fixedAfterReview, hasChangeFolder, refusedNote, restOfPlan, runEndMessage, runFiles } from './calm-run.mjs';
+import { creditsStopped, finalChecksLeft, fixedAfterReview, hasChangeFolder, refusedNote, restOfPlan, runEndMessage, runFiles } from './calm-run.mjs';
 import { readFileSync } from 'node:fs';
 
 const task = (id, status, more = {}) => ({ id, title: `Part ${id}`, role: 'Developer', status, agentId: 'dev', files: [], ...more });
@@ -104,6 +104,15 @@ describe('runEndMessage', () => {
     expect(fixedAfterReview({ ...fixed, status: 'unverified' })).toBe(false);
     expect(readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8')).toContain("{fixedAfterReview(t) && <small className=\"team-brief\">Fixed after review: {t.caught.slice(0, 3).join(' · ')}</small>}");
   });
+  it('never calls a run verified that ended before its final checks, and offers to run them', () => {
+    const closed = run('stopped', [task('a', 'done'), task('b', 'done')]);
+    expect(finalChecksLeft(closed)).toBe(true);
+    expect(runEndMessage(closed)).toEqual({ tone: 'stopped', text: 'Every part is finished, but the final checks of the whole result did not run before the work stopped, so it is not verified yet. Run the final checks to finish.' });
+    for (const other of [run('stopped', [task('a', 'done'), task('b', 'stopped')]), run('done', [task('a', 'done')]), run('running', [task('a', 'done')]), run('stopped', []), run('stopped', [task('a', 'done')], { undone: { at: 1 } }), null]) expect(finalChecksLeft(other)).toBe(false);
+    const card = readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8');
+    expect(card).toMatch(/finalChecksLeft\(run\) && recovery\?\.onFinalChecks && <button[^]*?Run final checks</);
+    expect(readFileSync(new URL('./App.jsx', import.meta.url), 'utf8')).toContain("onFinalChecks:()=>{retryTask(m.id,m.run,null,{checks:true})");
+  });
   it('reports a stop with what was finished', () => {
     expect(runEndMessage(run('stopped', [task('a', 'done'), task('b', 'stopped')])).text).toBe('Stopped. 1 of 2 parts were finished before the stop. Files already written stay in the project folder.');
     // Written but still waiting for its review when the person stopped: the files stay all the same.
@@ -115,7 +124,7 @@ describe('runEndMessage', () => {
     const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
     expect(app).toContain("autoReplan:'sent'}}:x),[],{team:true,codexOnly:m.run.codexOnly,requirements:outstandingRequirements(m.run),auto:'replan'});}");
     expect(app).not.toContain('sendLive(replanMessage(m.run),');
-    expect(readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8')).toContain("{run.status === 'stopped' && onReplan && !handled && !run.undone && <button type=\"button\" className=\"shell-button\" title=\"Ask the Manager to plan what is left\" onClick={onReplan}>Continue</button>}");
+    expect(readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8')).toContain("{run.status === 'stopped' && onReplan && !handled && !run.undone && !finalChecksLeft(run) && <button type=\"button\" className=\"shell-button\" title=\"Ask the Manager to plan what is left\" onClick={onReplan}>Continue</button>}");
   });
 });
 

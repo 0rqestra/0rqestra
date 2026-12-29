@@ -4,7 +4,7 @@ import { ActivityLog, Working } from './Activity.jsx';
 import { runFacts } from './reply-facts.mjs';
 import { ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 // The notice under a run that did not fully finish: what is done, unverified or open, written by code (never the model's claim).
-import { autoStep, creditsStopped, fixedAfterReview, githubLine, runEndMessage, undoneText } from './calm-run.mjs';
+import { autoStep, creditsStopped, finalChecksLeft, fixedAfterReview, githubLine, runEndMessage, undoneText } from './calm-run.mjs';
 import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention, holderName } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
 import { errorText } from './teams-ui.mjs';
@@ -379,7 +379,8 @@ export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink,
           {!running && onUsage && creditsStopped(run) && <button type="button" className="shell-button" onClick={onUsage}>Plan and usage</button>}
           {run.status === 'failed' && onReplan && !handled && <button type="button" className="shell-button" onClick={onReplan}>Ask the Manager to fix it</button>}
           {/* After Stop: the Manager plans what is left, on top of the files the team already wrote. */}
-          {run.status === 'stopped' && onReplan && !handled && !run.undone && <button type="button" className="shell-button" title="Ask the Manager to plan what is left" onClick={onReplan}>Continue</button>}
+          {finalChecksLeft(run) && recovery?.onFinalChecks && <button type="button" className="shell-button primary" disabled={recovery.busy} title="Check the files together and run the project's tests" onClick={recovery.onFinalChecks}>Run final checks</button>}
+          {run.status === 'stopped' && onReplan && !handled && !run.undone && !finalChecksLeft(run) && <button type="button" className="shell-button" title="Ask the Manager to plan what is left" onClick={onReplan}>Continue</button>}
           {onUndo && !running && !run.undone ? <button type="button" className="shell-button" title="Put the files back as they were before this run" onClick={onUndo}>Undo</button> : null}
           {onReview && !running && changes?.pending > 0 ? <button type="button" className="shell-button" onClick={onReview}>Review changes</button> : null}
           {onPreview ? <button type="button" className="shell-button" onClick={onPreview}>Open preview</button> : null}
