@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { directSummary, kindLabel, locationDetail, networkFormProblem, networkProtocol, remoteFormProblem, splitAddress } from './workspace-ui.mjs';
+import { directSummary, kindLabel, locationDetail, networkFormProblem, networkProtocol, remoteFormProblem, shareQuestion, splitAddress } from './workspace-ui.mjs';
 
 describe('workspace in the window', () => {
   it('names every kind and explains unavailable locations', () => {
@@ -119,5 +119,23 @@ describe('partial answers never crash the workspace settings', () => {
     const found = findSharedProject({ teams: [{ id: 't', projects: [{ id: 's', link: { localProjectId: 'p' } }] }] }, { id: 'p' });
     expect(found.sp.id).toBe('s');
     expect(found.team.members).toEqual([]);
+  });
+});
+
+describe('the question before a folder is shared', () => {
+  it('says what is sent, added, kept on both sides and never sent', () => {
+    const q = shareQuestion({ folder: '/code/site', upload: 12, download: 1, conflicts: 2, secrets: 1, ignored: 4, tooLarge: 1, git: true });
+    expect(q.split('\n\n')[0]).toBe('Share this folder with the team?');
+    expect(q).toContain('/code/site');
+    expect(q).toContain('12 files will be sent to the team. 1 file of the team’s will be added to the folder. 2 files differ: both versions are kept and you choose.');
+    expect(q).toContain('Never sent: 1 secret file, node_modules, .git and caches, 4 files your ignore files name, 1 file over 25 MB.');
+    expect(q).toContain('switching branches');
+  });
+
+  it('stays short when there is nothing to move', () => {
+    const q = shareQuestion({ folder: '/code/site', upload: 0, download: 0, conflicts: 0, secrets: 0, ignored: 0, tooLarge: 0, git: false });
+    expect(q).toContain('already match');
+    expect(q).toContain('Never sent: secret files, node_modules, .git and caches.');
+    expect(q).not.toContain('Git folder');
   });
 });

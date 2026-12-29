@@ -100,6 +100,31 @@ export function usageWarning(usage) {
   return null;
 }
 
+// The question before a folder of the person's own is shared (main/teams/shared-folder.ts counts; the confirm dialog
+// shows the first paragraph as its heading).
+export function shareQuestion(plan) {
+  const files = (n) => (n === 1 ? '1 file' : `${n} files`);
+  const moved = [
+    plan.upload ? `${files(plan.upload)} will be sent to the team.` : '',
+    plan.download ? `${files(plan.download)} of the team’s will be added to the folder.` : '',
+    plan.conflicts ? `${files(plan.conflicts)} ${plan.conflicts === 1 ? 'differs: both versions are' : 'differ: both versions are'} kept and you choose.` : '',
+  ].filter(Boolean).join(' ') || 'The folder and the team’s files already match.';
+  const kept = [
+    plan.secrets ? `${plan.secrets === 1 ? '1 secret file' : `${plan.secrets} secret files`}` : 'secret files',
+    'node_modules, .git and caches',
+    plan.ignored ? `${files(plan.ignored)} your ignore files name` : '',
+    plan.tooLarge ? `${files(plan.tooLarge)} over 25 MB` : '',
+  ].filter(Boolean).join(', ');
+  return [
+    'Share this folder with the team?',
+    plan.folder,
+    moved,
+    `Never sent: ${kept}.`,
+    'From then on, what you save there is sent to the team, and what teammates change or remove changes it too. Many removals at once wait for your yes.',
+    plan.git ? 'This is a Git folder: switching branches changes the team’s files too.' : '',
+  ].filter(Boolean).join('\n\n');
+}
+
 export const RETENTION_CHOICES = [7, 30, 90];
 
 // ---- Automatic sync (phase 4): its state in one line, conflicts, and the team's work log ----

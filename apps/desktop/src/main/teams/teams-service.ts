@@ -553,6 +553,9 @@ export interface TeamsDeps {
 // cycle that really moved files: the version also counts the team's work entries, and the announcement is
 // itself such an entry. Announcing every new version made each announcement start the next one (an endless
 // loop of database writes and Realtime broadcasts, millions a day).
+// What the person answered to a join that waited for a folder.
+type JoinChoice = "copy" | { sharedProjectId: string; localProjectId: string; folder: string };
+
 export function announceVersion(last: number | null, status: { version: number | null }, report: { downloaded: unknown[]; uploaded: unknown[]; removed: unknown[]; renamed: unknown[] }): boolean {
   if (status.version === null || status.version === last) return false;
   if (last === null) return true;
@@ -3231,6 +3234,17 @@ export class TeamsService {
     return { join, view: this.changed() };
   }
 
+  // The answer to "needs_folder": a folder of the person's own, confirmed (its plan's token), or null to have 0rqestra
+  // keep the files.
+  async joinFolder(rawInvite: unknown, token: string | null): Promise<{ join: JoinView; view: TeamsView }> {
+    const inviteId = this.uuid(rawInvite, "invitation");
+    const r = this.joinStore.get(inviteId);
+    if (r?.state !== "needs_folder" || !r.sharedProjectId) throw new Error("That join is not waiting for a folder.");
+    const choice = token === null ? "copy" : this.takeFolderPlan(token, r.sharedProjectId);
+    const join = await this.runJoinOnce(inviteId, choice);
+    return { join, view: this.changed() };
+  }
+
   // The window opened the joined project (or the person dismissed a join that cannot go on).
   finishJoin(rawInvite: unknown): TeamsView {
     const inviteId = this.uuid(rawInvite, "invitation");
@@ -3257,10 +3271,10 @@ export class TeamsService {
     return Boolean(me) && this.joinStore.all().some((r) => r.state === "needs_github" && (!r.userId || r.userId === me));
   }
 
-  private runJoinOnce(inviteId: string): Promise<JoinView> {
+  private runJoinOnce(inviteId: string, choice?: JoinChoice): Promise<JoinView> {
     let run = this.joinRuns.get(inviteId);
     if (!run) {
-      run = this.runJoin(inviteId);
+      run = this.runJoin(inviteId, choice);
       this.joinRuns.set(inviteId, run);
       const forget = () => this.joinRuns.delete(inviteId);
       run.then(forget, forget);
@@ -3268,7 +3282,7 @@ export class TeamsService {
     return run;
   }
 
-  private async runJoin(inviteId: string): Promise<JoinView> {
+  private async runJoin(inviteId: string, choice?: JoinChoice): Promise<JoinView> {
     let r = this.joinStore.get(inviteId)!;
     const set = (patch: Partial<JoinRecord>): JoinRecord => {
       r = this.joinStore.put({ ...r, ...patch });
@@ -3301,11 +3315,19 @@ export class TeamsService {
       const repo = found.project.repo;
       set({ role, step: "workspace", projectName: found.project.name, workspace: { kind, path: null, reused: false }, message: ws ? `${found.project.name} keeps its files in ${ws.kind === "managed" ? "Orqestra Cloud" : "its owner's workspace server"}.` : kind === "github" ? `${found.project.name} uses ${repo!.owner}/${repo!.name} (${found.project.branch}).` : `${found.project.name} keeps its files in Orqestra.` });
       // 3. Connect: reuse this computer's valid copy, else clone it (never into a folder holding anything else).
+      // Nothing is made on this computer until the person has said which folder of theirs is shared (desktop).
+      if (!choice && this.deps.userFolder && (kind === "managed" || kind === "remote") && ws?.status === "ready" && !this.myLinks().some((l) => l.sharedProjectId === projectId && l.path)) {
+        return joinView(set({ state: "needs_folder", step: "provision", message: `Choose the folder you work in on ${found.project.name} to share it with the team, or let Orqestra keep the files.` }));
+      }
       set({ step: "provision", message: kind === "github" ? `Connecting to ${repo!.owner}/${repo!.name}…` : kind === "managed" || kind === "remote" ? "Fetching the project's files…" : `Connecting ${found.project.name}…` });
       let localProjectId: string;
       let folder: string | null = null;
       let reused = false;
-      if (kind === "managed" || kind === "remote") {
+      if ((kind === "managed" || kind === "remote") && choice && choice !== "copy") {
+        localProjectId = `shared-${projectId}`;
+        folder = choice.folder;
+        await this.useFolder({ ...choice, localProjectId });
+      } else if (kind === "managed" || kind === "remote") {
         const c = await this.connectWorkspace(found);
         localProjectId = c.localProjectId;
         folder = c.folder;

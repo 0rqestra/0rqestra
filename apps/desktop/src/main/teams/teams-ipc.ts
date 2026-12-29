@@ -706,6 +706,11 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     guard(event);
     return service.shareFolder(token);
   });
+  // A join that asked for a folder: the confirmed plan's token, or null to keep the files in 0rqestra.
+  ipcMain.handle("teams:join-folder", (event, inviteId: unknown, token: unknown) => {
+    guard(event);
+    return service.joinFolder(inviteId, typeof token === "string" && token ? token : null);
+  });
   ipcMain.handle("teams:workspace-pull", (event, sharedProjectId: unknown) => {
     guard(event);
     return service.pullWorkspace(sharedProjectId);

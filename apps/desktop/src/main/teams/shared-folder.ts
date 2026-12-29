@@ -20,6 +20,8 @@ export interface FolderComparison {
   secrets: number;
   ignored: number;
   tooLarge: number;
+  // A Git checkout: switching branches then changes the team's files too.
+  git: boolean;
 }
 
 export interface Places {
@@ -64,7 +66,7 @@ export function shareableFolder(folder: string, places: Places): string {
 export function compareFolder(folder: string, team: { path: string; sha256: string }[]): FolderComparison {
   const { files, skipped } = scanWorkspace(folder);
   const theirs = new Map(team.flatMap((f) => (syncablePath(f.path) ? [[f.path, f.sha256] as const] : [])));
-  const out: FolderComparison = { upload: 0, download: 0, conflicts: 0, same: 0, secrets: skipped.filter((s) => s.reason === "secret").length, ignored: skipped.filter((s) => s.reason === "ignored").length, tooLarge: 0 };
+  const out: FolderComparison = { upload: 0, download: 0, conflicts: 0, same: 0, secrets: skipped.filter((s) => s.reason === "secret").length, ignored: skipped.filter((s) => s.reason === "ignored").length, tooLarge: 0, git: fs.existsSync(path.join(folder, ".git")) };
   const differs = (rel: string, sha: string) => {
     try {
       return crypto.createHash("sha256").update(fs.readFileSync(path.join(folder, ...rel.split("/")))).digest("hex") !== sha;

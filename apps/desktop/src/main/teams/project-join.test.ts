@@ -319,3 +319,65 @@ describe("Accept & Join a Cloud project", () => {
     expect(text(path.join(mine, "game.js"))).toBe("fighter jets\n");
   });
 });
+
+describe("joining asks which folder of the person's own is shared", () => {
+  async function cloudInvite(extra: Partial<ConstructorParameters<typeof TeamsService>[0]>) {
+    const server = new FakeSupabase();
+    const mirrors = (who: string) => ({ workspaceDir: (id: string) => path.join(tmp, `pick-copies-${who}`, id), autoSync: false });
+    const a = computer("pa", server, mirrors("a"));
+    const b = computer("pb", server, { ...mirrors("b"), ...extra });
+    await signIn(a.service, "ann@example.test");
+    await signIn(b.service, "bob@example.test");
+    await a.service.sendFriendRequest("bob_user");
+    await b.service.refreshSocial();
+    await b.service.respondFriend(b.service.view().friends[0]!.requestId, true);
+    await a.service.refreshSocial();
+    const made = await a.service.createWorkspaceProject({ localProjectId: "local-a", name: "Pick", kind: "managed" });
+    const mine = a.service.workspaceFor("local-a")!.path;
+    fs.writeFileSync(path.join(mine, "index.html"), "team\n");
+    await a.service.pushWorkspace(made.sharedProjectId);
+    await a.service.startProjectTogether({ friendUserId: server.users.get("bob@example.test")!, sharedProjectId: made.sharedProjectId });
+    await b.service.refreshSocial();
+    const invite = b.service.view().projectInvites.find((i) => i.direction === "incoming")!;
+    const copy = path.join(tmp, "pick-copies-b", made.sharedProjectId, "files");
+    return { b, id: made.sharedProjectId, invite, copy, a };
+  }
+
+  it("makes nothing before the answer, then shares the chosen folder once confirmed", async () => {
+    const folder = path.join(tmp, `bob-folder-${crypto.randomUUID()}`);
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, "mine.txt"), "mine\n");
+    const granted: string[] = [];
+    const t = await cloudInvite({ userFolder: () => null, grantCheckout: (_id, f) => granted.push(f) });
+    const { join } = await t.b.service.joinProject(t.invite.id);
+    expect(join).toMatchObject({ state: "needs_folder", workspace: { kind: "managed" } });
+    expect(t.b.service.view().teams[0]!.projects[0]!.link).toBeNull();
+    expect(fs.existsSync(t.copy)).toBe(false);
+    expect(granted).toEqual([]);
+    // It waits across a restart, without being tried again by itself.
+    const again = t.b.restart();
+    await again.refresh();
+    again.resumeJoins("sign_in");
+    expect(again.view().joins[0]).toMatchObject({ state: "needs_folder" });
+
+    const plan = (await again.planSharedFolder(t.id, `shared-${t.id}`, folder))!;
+    expect(plan).toMatchObject({ upload: 1, download: 1, conflicts: 0 });
+    const done = await again.joinFolder(t.invite.id, plan.token);
+    expect(done.join).toMatchObject({ state: "joined", localProjectId: `shared-${t.id}`, workspace: { path: fs.realpathSync.native(folder) } });
+    expect(text(path.join(folder, "index.html"))).toBe("team\n");
+    expect(granted).toEqual([fs.realpathSync.native(folder)]);
+    expect(fs.existsSync(t.copy)).toBe(false);
+    await t.a.service.syncWorkspace(t.id);
+    expect(text(path.join(t.a.service.workspaceFor("local-a")!.path, "mine.txt"))).toBe("mine\n");
+  });
+
+  it("keeps the files in 0rqestra when the person says so", async () => {
+    const t = await cloudInvite({ userFolder: () => null });
+    await t.b.service.joinProject(t.invite.id);
+    const { join } = await t.b.service.joinFolder(t.invite.id, null);
+    expect(join).toMatchObject({ state: "joined", workspace: { path: t.copy } });
+    expect(text(path.join(t.copy, "index.html"))).toBe("team\n");
+    expect(t.b.service.ownFolder(`shared-${t.id}`)).toBe(t.copy);
+    await expect(t.b.service.joinFolder(t.invite.id, null)).rejects.toThrow(/not waiting/);
+  });
+});

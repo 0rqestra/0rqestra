@@ -2,7 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 // Automatic project joining (Universal Workspace). When the invited person presses Accept & Join
-// Project, 0rqestra does the rest without asking for a folder, repository, branch or server:
+// Project, 0rqestra does the rest without asking for a repository, branch or server. The one question (desktop, for a
+// project whose files are in a workspace): which folder of their own they share with the team, or none.
 //
 //   membership  accept the invitation (idempotent) and confirm the membership and role on the server
 //   workspace   read how the project keeps its files (a GitHub repository, or files in 0rqestra only)
@@ -15,7 +16,7 @@ import path from "node:path";
 // ready: a failed connection leaves no empty project, link or folder behind. Joins are kept in a small
 // file, so a join that waited for a sign-in, or was interrupted by quitting, resumes after a restart.
 
-export type JoinState = "working" | "needs_sign_in" | "needs_github" | "failed" | "joined";
+export type JoinState = "working" | "needs_sign_in" | "needs_github" | "needs_folder" | "failed" | "joined";
 export type JoinStep = "membership" | "workspace" | "provision" | "open";
 
 export interface JoinRecord {
@@ -42,7 +43,7 @@ export interface JoinRecord {
 export type JoinView = Omit<JoinRecord, "userId">;
 
 const KEY = /^[0-9a-f-]{36}$/i;
-const STATES: JoinState[] = ["working", "needs_sign_in", "needs_github", "failed", "joined"];
+const STATES: JoinState[] = ["working", "needs_sign_in", "needs_github", "needs_folder", "failed", "joined"];
 const STEPS: JoinStep[] = ["membership", "workspace", "provision", "open"];
 
 function parse(raw: unknown): JoinRecord | null {

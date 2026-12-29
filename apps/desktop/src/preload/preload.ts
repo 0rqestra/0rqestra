@@ -297,6 +297,7 @@ contextBridge.exposeInMainWorld("orqestra", {
     joinProject: (inviteId: string) => ipcRenderer.invoke("teams:join-project", String(inviteId)),
     retryJoin: (inviteId: string) => ipcRenderer.invoke("teams:retry-join", String(inviteId)),
     finishJoin: (inviteId: string) => ipcRenderer.invoke("teams:finish-join", String(inviteId)),
+    joinFolder: (inviteId: string, token: string | null) => ipcRenderer.invoke("teams:join-folder", String(inviteId), token ? String(token) : null),
     // Remote and managed workspaces (phase 3).
     workspaceConfig: () => ipcRenderer.invoke("teams:workspace-config"),
     // shareFolder: the confirmed plan's token (planSharedFolder), so the project's own folder is shared, not a copy.

@@ -29,11 +29,13 @@ export function joinLine(join, checkout) {
   return join.message || '';
 }
 
-// Which buttons a join offers: never a folder, repository, branch or server choice.
+// Which buttons a join offers: never a repository, branch or server choice. The one folder question: which folder of
+// the person's own is shared with the team, or none (desktop, for files kept in a workspace).
 export function joinActions(join) {
   if (!join) return [];
   if (join.state === 'needs_sign_in') return ['sign_in'];
   if (join.state === 'needs_github') return ['github', 'retry'];
+  if (join.state === 'needs_folder') return ['folder', 'copy'];
   if (join.state === 'failed') return join.retryable ? ['retry', 'dismiss'] : ['dismiss'];
   return [];
 }
@@ -44,6 +46,7 @@ export function joinTitle(join) {
     case 'working': return `Joining ${name}`;
     case 'needs_sign_in': return `Sign in to finish joining ${name}`;
     case 'needs_github': return `GitHub sign-in needed for ${name}`;
+    case 'needs_folder': return `Choose your folder for ${name}`;
     case 'failed': return `Could not join ${name}`;
     default: return name;
   }
