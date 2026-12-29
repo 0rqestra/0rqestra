@@ -84,7 +84,7 @@ describe("reviewing one run's changes", () => {
     expect(oldApp.status).toBe("replaced");
     expect(oldApp.reason).toMatch(/later run/);
     expect(oldApp.diff).toBe("");
-    expect(service.pendingByRun("p1")).toEqual({ r1: { pending: 2, current: 1 }, r2: { pending: 2, current: 2 } });
+    expect(service.pendingByRun("p1")).toMatchObject({ r1: { pending: 2, current: 1 }, r2: { pending: 2, current: 2 } });
     // Even when asked for directly, r1's review refuses app.ts and another run's file.
     const r = await service.applyRun("p1", "r1", one.previewId, ["app.ts", "only-r2.ts", "only-r1.ts"]);
     expect(r.applied).toEqual(["only-r1.ts"]);
@@ -190,7 +190,7 @@ describe("reviewing one run's changes", () => {
     const review = await restarted.reviewRun("p1", "r1");
     expect(review.files.map((f) => f.path)).toEqual(["app.ts"]);
     expect(review.checks).toMatchObject([{ label: "Tests", exitCode: 0, passed: true, agent: "Tess" }]);
-    expect(restarted.pendingByRun("p1")).toEqual({ r1: { pending: 1, current: 1 } });
+    expect(restarted.pendingByRun("p1")).toMatchObject({ r1: { pending: 1, current: 1, held: [{ path: "app.ts", needsTeam: false }] } });
   });
 
   it("lands in the project's primary folder when it accepts changes, whatever was granted first", async () => {

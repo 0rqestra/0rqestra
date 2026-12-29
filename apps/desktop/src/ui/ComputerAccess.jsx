@@ -44,7 +44,7 @@ export function AccessToggles({ access, busy, onChange, name }) {
   return (
     <span className="access-toggles" role="group" aria-label={`Computer access for ${name}`}>
       <label><input type="checkbox" checked={access.read} disabled={busy} onChange={(e) => set({ read: e.target.checked })}/> Read</label>
-      <label><input type="checkbox" checked={access.write} disabled={busy} onChange={(e) => set({ write: e.target.checked })}/> Apply reviewed changes</label>
+      <label><input type="checkbox" checked={access.write} disabled={busy} onChange={(e) => set({ write: e.target.checked })}/> Change files</label>
       <label><input type="checkbox" checked={access.commands} disabled={busy} onChange={(e) => set({ commands: e.target.checked })}/> Run approved checks</label>
     </span>
   );
@@ -282,7 +282,7 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack, backLab
           {!view.folders.length && <p className="agent-muted">No folders yet.</p>}
           <ul className="cap-list">
             {view.folders.map((f) => <li key={f.id} className={f.available ? '' : 'is-off'}>
-              <span><strong className="setup-path" title={f.path}>{f.path}</strong><small>{f.available ? (f.write ? 'Agents with permission may read, and apply changes you reviewed' : 'Read only') : f.problem}</small></span>
+              <span><strong className="setup-path" title={f.path}>{f.path}</strong><small>{f.available ? (f.write ? 'Agents with permission may read, and what the team finishes is saved here' : 'Read only') : f.problem}</small></span>
               <span className="access-folder-actions">
                 <label><input type="checkbox" checked={f.write} disabled={busy} onChange={(e) => run((a) => a.setFolderWrite(project.id, f.id, e.target.checked))}/> Allow changes</label>
                 <label title="The Workspace Library: documents, designs and other files every agent of the project may read"><input type="checkbox" checked={f.everyoneReads === true} disabled={busy} onChange={(e) => run((a) => a.setFolderShared(project.id, f.id, e.target.checked))}/> Every agent may read</label>
@@ -295,7 +295,7 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack, backLab
           <h3>Agents</h3>
           
           {!agents.length && <p className="agent-muted">No agents yet.</p>}
-          {view.defaultAccess && <p className="agent-muted">Every agent starts with these ticks. Untick “Apply reviewed changes” for an agent that should only read. An agent’s ticks apply to every folder listed here.</p>}
+          {view.defaultAccess && <p className="agent-muted">Every agent starts with these ticks. Untick “Change files” for an agent that should only read. An agent’s ticks apply to every folder listed here.</p>}
           <ul className="cap-list access-agents">
             {agents.map((n) => <li key={n.agentKey}><span><strong>{n.name}</strong><small>{n.role}</small></span><AccessToggles name={n.name} access={accessOf(view, n.agentKey)} busy={busy} onChange={(next) => run((a) => a.setAgent(project.id, n.agentKey, next))}/></li>)}
             {formerAuthors(view, agents).map((a) => <li key={a.agentKey}><span><strong>{a.name}</strong><small>Not in the team · {a.files === 1 ? '1 file' : `${a.files} files`} waiting</small></span><AccessToggles name={a.name} access={accessOf(view, a.agentKey)} busy={busy} onChange={(next) => run((x) => x.setAgent(project.id, a.agentKey, next))}/></li>)}

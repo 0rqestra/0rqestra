@@ -91,8 +91,8 @@ export function registerAccessIpc(
     grant(id, folderChoices.resolve(choiceId));
     return state(id);
   });
-  // "Work in a folder": the folder picker, then the folder is granted with changes allowed (each change is
-  // still reviewed before it is applied). Returns the checks the folder's own setup offers, for the user
+  // "Work in a folder": the folder picker, then the folder is granted with changes allowed (the team's finished
+  // work is saved there). Returns the checks the folder's own setup offers, for the user
   // to approve or not; nothing runs until they do.
   ipcMain.handle("access:setup-folder", async (event, projectId: unknown, choiceId: unknown) => {
     guard(event);

@@ -103,6 +103,7 @@ const SECRET_ENV = /(key|token|secret|password|passwd|credential|auth|cookie|ses
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
 // The sha256 of a file in a folder, or null when there is none there (or it cannot be read from inside it).
 const READ_ONLY = "Your folder is read only. Turn on Change in Computer access.";
+const NOT_SAVED = "It has not been saved to your folder yet.";
 // A file of a finished run that is not in the user's folder.
 export interface HeldFile { path: string; why: string; needsTeam: boolean }
 // files and folder: what the run saved, and where (for committing exactly that).
@@ -138,6 +139,7 @@ export interface LibraryView {
 export class AccessService {
   private readonly previews = new Map<string, Preview>();
   private delivering: Promise<unknown> = Promise.resolve();
+  private readonly saving = new Set<string>(); // runs whose files are being saved now
   private readonly log = new Map<string, AccessEvent[]>();
   private readonly ledger: ChangeLedger;
   private readonly git: GitRunner | null;
@@ -693,11 +695,15 @@ export class AccessService {
 
   // Deliveries go one at a time. One that fails says why on the run's files.
   private deliver(projectId: string, runId: string, work: () => Promise<void>): Promise<unknown> {
+    const key = `${projectId}/${runId}`;
+    this.saving.add(key);
     this.delivering = this.delivering.then(work).catch((error: unknown) => {
       const why = `The files could not be added: ${error instanceof Error ? error.message : String(error)}`;
       this.record({ projectId, agent: "0rqestra", action: "apply", target: runId, allowed: false, detail: why });
       const left = this.ledger.entries(projectId).filter((e) => e.runId === runId && e.state === "pending");
       this.ledger.held(projectId, runId, Object.fromEntries(left.map((e) => [e.path.toLowerCase(), why])));
+    }).finally(() => {
+      this.saving.delete(key);
       this.onChanges(projectId);
     });
     return this.delivering;
@@ -949,16 +955,20 @@ export class AccessService {
       row.current += 1;
       const record = records.get(e.runId) ?? this.ledger.runRecord(projectId, e.runId);
       records.set(e.runId, record);
-      const why = folder && record.finished ? this.whyHeld(folder, record, e.path) : null;
-      if (why) row.held = [...(row.held ?? []), { path: e.path, why, needsTeam: why !== READ_ONLY }];
+      const why = folder && record.finished ? this.whyHeld(folder, record, e.path, this.saving.has(`${projectId}/${e.runId}`)) : null;
+      if (why) row.held = [...(row.held ?? []), { path: e.path, why, needsTeam: why !== READ_ONLY && why !== NOT_SAVED }];
     }
     return out;
   }
 
-  // Why a finished run's file is not in the folder, or null while it is still being saved.
-  private whyHeld(folder: FolderGrant, record: RunRecord, file: string): string | null {
+  // Why a finished run's file is not in the folder, or null while it is being saved. A done run whose file has no
+  // reason was never saved: the folder was read only then, or the run is from before files were saved by themselves.
+  private whyHeld(folder: FolderGrant, record: RunRecord, file: string, saving: boolean): string | null {
     if (!folder.write) return READ_ONLY;
-    return record.held?.[file.toLowerCase()] ?? (record.finished === "done" ? null : "The run did not finish.");
+    const held = record.held?.[file.toLowerCase()];
+    if (held) return held;
+    if (record.finished !== "done") return "The run did not finish.";
+    return saving ? null : NOT_SAVED;
   }
 
   // Why this run's version of a file is no longer the one in the workspace, or null when it still is.

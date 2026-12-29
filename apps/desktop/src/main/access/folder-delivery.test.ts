@@ -103,8 +103,11 @@ describe("into the person's own folder", () => {
     await run("r1", { "a.js": "1;\n" });
     expect(service.pendingByRun("p").r1!.held).toMatchObject([{ path: "a.js", needsTeam: false }]);
     store.setFolderWrite("p", id, true);
+    // Still offered: nothing has saved it yet.
+    expect(service.pendingByRun("p").r1!.held).toEqual([{ path: "a.js", why: "It has not been saved to your folder yet.", needsTeam: false }]);
     expect(await service.finishRun("p", "r1")).toEqual([]);
     expect(mine("a.js")).toBe("1;\n");
+    expect(service.pendingByRun("p").r1!.held).toBeUndefined();
   });
 
   it("tells the Manager that passed files land by themselves, never that the person reviews them first", () => {
