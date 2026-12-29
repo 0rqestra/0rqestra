@@ -7,6 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { buildPromptParts } from "./history";
 import { findBinary, killTree, MODEL_NAME, onJsonLines, providerEnv, runShort, spawnTool, type ToolBinary } from "./process";
+import { modelFamily } from "./limits-store";
+import { resetFromText } from "./reset-time";
 import { toolEnvironment } from "./tool-env";
 import { withTextFiles, type Attachment } from "../attachments";
 import { EventQueue, type AuthMethod, type ChatEvent, type ChatHandle, type ChatRequest, type ChatTurn, type ModelOption, type ProviderAdapter, type ProviderStatus, type RateLimit } from "./types";
@@ -60,6 +62,9 @@ interface AuthStatus {
 export function isClaudeSubscription(status: AuthStatus): boolean {
   return status.loggedIn === true && status.authMethod === "claude.ai" && (status.apiProvider ?? "firstParty") === "firstParty";
 }
+
+// The apiKeySource values of Claude Code's init event that mean pay-per-use (a subscription gives "none").
+const PAID_KEY = /ANTHROPIC_|apiKeyHelper|managed key/i;
 
 // authMethod from `claude auth status` is one of none, claude.ai, oauth_token, api_key,
 // api_key_helper, or third_party (Claude Code CLI reference, checked 2026-11-18).
@@ -226,8 +231,20 @@ export function limitsFromClaude(info: unknown, known: Map<string, RateLimit> = 
     if (!holder || typeof holder !== "object") continue;
     for (const kind of Object.keys(CLAUDE_WINDOWS)) record(kind, (holder as Record<string, unknown>)[kind]);
   }
-  if (typeof i.rateLimitType === "string") record(i.rateLimitType, i);
+  // A window that refuses is full, also when Claude Code leaves out how much of it is used.
+  const used = typeof i.utilization === "number" ? i.utilization : 0;
+  if (typeof i.rateLimitType === "string") record(i.rateLimitType, i.status === "rejected" ? { ...i, utilization: used > 5 ? Math.max(used, 100) : Math.max(used, 1) } : i);
   return next;
+}
+
+// Whether a refusal is the plan's own limit. Claude Code also writes "limit" about the context window, a file's size and
+// a busy server ("not your usage limit"): those must not take Claude out of use.
+const NOT_THE_PLAN = /not your usage limit|context (limit|window)|max_tokens/i;
+const PLAN_LIMIT = /usage limit|(hit|reached|used) your\b[^.\n]{0,40}\blimit|\b(hour|day|session|weekly|daily|monthly|spend|opus|sonnet|haiku|fable) limit (reached|exceeded)|out of (extra )?usage\b|requires usage credits|quota/i;
+const RATE_LIMIT = /rate.?limit|\b429\b/i;
+
+function planLimit(message: string, windowFull: boolean): boolean {
+  return !NOT_THE_PLAN.test(message) && (PLAN_LIMIT.test(message) || (windowFull && RATE_LIMIT.test(message)));
 }
 
 // A message with attachments: text files go into the text; images and PDFs go in as their own blocks.
@@ -453,6 +470,12 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
       // Any event after the answer text has begun counts as output for the stall guard.
       if (sawDelta) lastOutput = Date.now();
       if (event.type === "system" && event.subtype === "init") {
+        // Claude Code says which key it uses before it asks the model. The sign-in was checked, but up to a minute ago.
+        if (typeof event.apiKeySource === "string" && PAID_KEY.test(event.apiKeySource)) {
+          this.auth = null;
+          killTree(child);
+          return finish({ type: "failed", reason: "not_subscription", message: `Claude Code started with an API key (${event.apiKeySource}), not your Claude subscription, so the reply was stopped. Remove the key from Claude Code's settings, or sign in again with /login.`, text });
+        }
         queue.push({ type: "started", model: typeof event.model === "string" ? event.model : null });
       } else if (event.type === "stream_event") {
         const delta = (event.event as { delta?: { type?: string; text?: string } } | undefined)?.delta;
@@ -495,10 +518,11 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
         if (control.stopped) return finish({ type: "cancelled", text });
         if (event.is_error === true || event.subtype !== "success") {
           const message = typeof event.result === "string" && event.result ? event.result : `Claude Code ended with ${String(event.subtype)}.`;
-          const limit = /limit|quota|usage/i.test(message);
           // The window that is used up says when it resets (rate_limit_event), if Claude Code sent one.
-          const full = [...windows.values()].filter((w) => w.usedPercent >= 100 && (!w.model || !request.model || request.model === w.model)).sort((a, b) => Number(Boolean(a.model)) - Number(Boolean(b.model)) || (b.resetsAt ?? 0) - (a.resetsAt ?? 0))[0];
-          return finish({ type: "failed", reason: limit ? "usage_limit" : "provider_error", message, text, ...(limit && full ? { resetsAt: full.resetsAt ?? null, ...(full.model ? {limitModel: full.model} : {}) } : {}) });
+          const full = [...windows.values()].filter((w) => w.usedPercent >= 100 && (!w.model || !request.model || modelFamily(request.model) === w.model)).sort((a, b) => Number(Boolean(a.model)) - Number(Boolean(b.model)) || (b.resetsAt ?? 0) - (a.resetsAt ?? 0))[0];
+          if (!planLimit(message, Boolean(full))) return finish({ type: "failed", reason: "provider_error", message, text });
+          const limitModel = full ? full.model : (/your (opus|sonnet|haiku|fable) limit/i.exec(message) ?? /\b(opus|sonnet|haiku|fable)\b[^\n]{0,20} requires usage credits/i.exec(message))?.[1]?.toLowerCase();
+          return finish({ type: "failed", reason: "usage_limit", message, text, resetsAt: full?.resetsAt ?? resetFromText(message), ...(limitModel ? { limitModel } : {}) });
         }
         const answer = text || (typeof event.result === "string" ? event.result : "");
         finish({ type: "completed", text: answer, usage: claudeUsage(event), limits: [...windows.values()] });

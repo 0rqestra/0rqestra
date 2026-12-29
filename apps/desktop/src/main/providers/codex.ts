@@ -4,6 +4,7 @@ import { buildPrompt } from "./history";
 import { code, stepPiece, workPrompt } from "./claude-code";
 import path from "node:path";
 import { EFFORT_NAME, findBinary, killTree, MODEL_NAME, onJsonLines, providerEnv, runShort, spawnTool, type ToolBinary } from "./process";
+import { resetFromText } from "./reset-time";
 import { toolEnvironment } from "./tool-env";
 import { withTextFiles, type Attachment } from "../attachments";
 import { EventQueue, type ChatEvent, type ChatHandle, type ChatRequest, type ModelOption, type ProviderAdapter, type ProviderStatus, type RateLimit, type Usage } from "./types";
@@ -117,6 +118,12 @@ function limitsFrom(snapshot: unknown): RateLimit[] {
   add(s?.primary);
   add(s?.secondary);
   return out;
+}
+
+// When Codex answers again after a usage limit: when the last of its full windows resets, or else what its message says.
+function limitReset(limits: RateLimit[], message: string): number | null {
+  const resets = limits.filter((l) => l.usedPercent >= 100 && l.resetsAt).map((l) => l.resetsAt!);
+  return resets.length ? Math.max(...resets) : resetFromText(message);
 }
 
 // A message with attachments for Codex: text files and the text of PDFs in the message, images as local
@@ -317,7 +324,9 @@ export class CodexAdapter implements ProviderAdapter {
         // Sent again while the turn streams, with running totals: the latest one replaces the last.
         usage = codexUsage(params.tokenUsage) ?? usage;
       } else if (method === "account/rateLimits/updated") {
-        limits = limitsFrom(params.rateLimits);
+        // A sparse update: a window it leaves out keeps its last value.
+        const update = limitsFrom(params.rateLimits);
+        limits = [...limits.filter((l) => !update.some((u) => u.label === l.label)), ...update];
       } else if (method === "turn/completed") {
         const turn = params.turn as { id?: string; status?: string; error?: { message?: string; codexErrorInfo?: unknown } } | undefined;
         if (turnId && turn?.id && turn.id !== turnId) return;
@@ -330,11 +339,13 @@ export class CodexAdapter implements ProviderAdapter {
         else {
           const info = JSON.stringify(turn?.error?.codexErrorInfo ?? "");
           const limit = /usageLimitExceeded/i.test(info);
-          finish({ type: "failed", reason: limit ? "usage_limit" : "provider_error", ...(limit ? { resetsAt: limits.find(l => l.usedPercent >= 100)?.resetsAt ?? null } : {}), message: turn?.error?.message ?? (limit ? "The ChatGPT plan's usage limit is reached." : "Codex could not finish the answer."), text });
+          finish({ type: "failed", reason: limit ? "usage_limit" : "provider_error", ...(limit ? { resetsAt: limitReset(limits, turn?.error?.message ?? "") } : {}), message: turn?.error?.message ?? (limit ? "The ChatGPT plan's usage limit is reached." : "Codex could not finish the answer."), text });
         }
       } else if (method === "error" && params.willRetry === false) {
         const message = (params.error as { message?: string } | undefined)?.message ?? "Codex reported an error.";
-        finish({ type: "failed", reason: /usageLimitExceeded|usage limit/i.test(JSON.stringify(params)) ? "usage_limit" : "provider_error", message, text });
+        // Codex sends this before turn/completed, so for a usage limit it is the event that ends the reply.
+        const limit = /usageLimitExceeded|usage limit/i.test(JSON.stringify(params));
+        finish({ type: "failed", reason: limit ? "usage_limit" : "provider_error", ...(limit ? { resetsAt: limitReset(limits, message) } : {}), message, text });
       }
     };
     control.stop = () => {
@@ -359,8 +370,8 @@ export class CodexAdapter implements ProviderAdapter {
       const session = request.raw && !request.workFolder && request.session ? request.session : null;
       const kept = session?.resume ? this.threads.get(session.id) : undefined;
       const thread = kept
-        ? await rpc.request<{ thread?: { id?: string }; model?: string }>("thread/resume", { threadId: kept, cwd: request.cwd, approvalPolicy: "never", approvalsReviewer: "user", sandbox: "read-only", ...(request.model && request.model !== "default" ? { model: request.model } : {}) })
-        : await rpc.request<{ thread?: { id?: string }; model?: string }>("thread/start", {
+        ? await rpc.request<{ thread?: { id?: string }; model?: string; modelProvider?: string }>("thread/resume", { threadId: kept, cwd: request.cwd, approvalPolicy: "never", approvalsReviewer: "user", sandbox: "read-only", ...(request.model && request.model !== "default" ? { model: request.model } : {}) })
+        : await rpc.request<{ thread?: { id?: string }; model?: string; modelProvider?: string }>("thread/start", {
         // Working directly: Codex's own sandbox lets it write inside the project's folder only, with no network;
         // anything outside it would need an approval, and approvals are never granted here.
         cwd: request.workFolder ?? request.cwd, approvalPolicy: "never", approvalsReviewer: "user", sandbox: request.workFolder ? "workspace-write" : "read-only", ephemeral: !session,
@@ -370,6 +381,11 @@ export class CodexAdapter implements ProviderAdapter {
       threadId = thread?.thread?.id ?? kept ?? null;
       if (!threadId) return finish({ type: "failed", reason: "provider_error", message: "Codex did not start a conversation.", text });
       if (session) this.threads.set(session.id, threadId);
+      // Codex's config can name another model provider with its own paid key, also when the person is signed in with
+      // ChatGPT. The thread says which one it runs on; nothing has been sent to a model yet.
+      if (thread?.modelProvider && thread.modelProvider !== "openai") {
+        return finish({ type: "failed", reason: "not_subscription", message: `Codex is set up to use the model provider "${thread.modelProvider.slice(0, 60)}" instead of your ChatGPT plan, so nothing was sent. Remove model_provider from Codex's config.toml to use your plan.`, text });
+      }
       queue.push({ type: "started", model: thread?.model ?? request.model });
       const turn = await rpc.request<{ turn?: { id?: string } }>("turn/start", {
         threadId,

@@ -9,6 +9,14 @@ import { isConnectionId, isProviderId, PROVIDER_IDS, TOOL_DISPLAY, type ToolId, 
 // never asked and connections report no usage windows that could lift it.
 export const CONNECTION_WAIT_S = 60;
 
+// How long a subscription tool waits after a limit that named no end: an hour. Claude Code, Copilot and Kimi report no
+// usage windows in their status check, and a blocked tool is never asked, so a block with no end would stay for good,
+// also after a restart. A try that is too early costs nothing: the provider refuses it and a new hour starts.
+export const UNKNOWN_WAIT_MS = 3_600_000;
+
+// Claude Code names a model's own limit by its family ("opus"); a request can name the model in full ("claude-opus-5-5").
+export const modelFamily = (model: string): string => /^claude-(opus|sonnet|haiku|fable)\b/.exec(model)?.[1] ?? model;
+
 export class LimitsStore {
   private metered = false;
   get allowMetered() { return this.metered; }
@@ -20,17 +28,25 @@ export class LimitsStore {
   // Explicit failures and measured usage windows are independent evidence. A narrow
   // window must never disable a sibling model, even if they share a subscription.
   private routes = new Map<string, number | null>();
+  // When a limit that named no end was first reported (milliseconds), by the same key.
+  private since = new Map<string, number>();
+
+  private open(key: string, nowMs: number): boolean {
+    const reset = this.routes.get(key);
+    if (reset === undefined) return false;
+    return reset ? reset * 1000 > nowMs : nowMs - (this.since.get(key) ?? nowMs) < UNKNOWN_WAIT_MS;
+  }
 
   limit(tool: ToolId, model?: string | null, nowMs = this.now()) {
     const resets: (number | null)[] = [];
-    for (const key of model ? [tool, tool + "/" + model] : [tool]) {
-      const reset = this.routes.get(key);
-      if (reset !== undefined && (!reset || reset * 1000 > nowMs)) resets.push(reset);
+    for (const key of model ? new Set([tool, tool + "/" + model, tool + "/" + modelFamily(model)]) : [tool]) {
+      if (this.open(key, nowMs)) resets.push(this.routes.get(key) || null);
     }
     if (isProviderId(tool)) {
-      for (const window of this.latest.get(tool)?.limits ?? []) {
-        if (window.model && window.model !== model) continue;
-        if (window.usedPercent >= 100 && (!window.resetsAt || window.resetsAt * 1000 > nowMs))
+      const seen = this.latest.get(tool);
+      for (const window of seen?.limits ?? []) {
+        if (window.model && window.model !== model && window.model !== (model && modelFamily(model))) continue;
+        if (window.usedPercent >= 100 && (window.resetsAt ? window.resetsAt * 1000 > nowMs : nowMs - seen!.at < UNKNOWN_WAIT_MS))
           resets.push(window.resetsAt ?? null);
       }
     }
@@ -50,9 +66,11 @@ export class LimitsStore {
     this.file = file;
     try {
       const saved = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, { limits?: unknown; at?: unknown }>;
-      const prefs = saved as unknown as { __metered?: boolean; __routes?: Record<string, number | null> };
+      const prefs = saved as unknown as { __metered?: boolean; __routes?: Record<string, number | null>; __since?: Record<string, number> };
       this.metered = prefs.__metered === true;
       this.routes = new Map(Object.entries(prefs.__routes ?? {}));
+      // A block saved by an older version has no start time: its hour starts now.
+      for (const [key, until] of this.routes) if (until == null) this.since.set(key, prefs.__since?.[key] ?? this.now());
       // Older versions kept a connection's limit with no end, which blocked it for good: such a block is dropped.
       for (const [key, until] of this.routes) if (until == null && isConnectionId(key.split("/")[0])) this.routes.delete(key);
       const blocks = (saved as unknown as { __blocked?: Record<string, unknown> }).__blocked;
@@ -79,8 +97,10 @@ export class LimitsStore {
     for (const l of limits) {
       this.routes.delete(l.model ? provider + "/" + l.model : provider);
     }
-    const old = this.latest.get(provider)?.limits ?? [];
-    // A reply can report only the window that limits right now: keep the other window's last value.
+    const seen = this.latest.get(provider);
+    // A reply can report only the window that limits right now: keep the other window's last value. Not a full one that
+    // named no end and whose hour is over: with this reply's time it would block the tool for another hour.
+    const old = (seen?.limits ?? []).filter((o) => !(o.usedPercent >= 100 && !o.resetsAt && this.now() - seen!.at >= UNKNOWN_WAIT_MS));
     const merged = [...old.filter((o) => !limits.some((l) => l.label === o.label && l.model === o.model)), ...limits];
     this.latest.set(provider, { limits: merged, at: this.now() });
     this.flush();
@@ -89,6 +109,12 @@ export class LimitsStore {
   exhausted(provider: ToolId, resetsAt?: number | null, model?: string): void {
     const key = model ? provider + "/" + model : provider;
     const until = resetsAt && resetsAt * 1000 > this.now() ? resetsAt : isConnectionId(provider) ? Math.ceil(this.now() / 1000) + CONNECTION_WAIT_S : null;
+    if (until === null) {
+      // The chat passes this store's own refusal back here (a model's limit under the full name that was asked for): that
+      // is not news, so it does not start a new hour.
+      if (this.limit(provider, model)) return;
+      this.since.set(key, this.now());
+    }
     this.routes.set(key, until);
     this.flush();
   }
@@ -102,7 +128,7 @@ export class LimitsStore {
 
   private flush(): void {
     if (this.file) {
-      try { fs.writeFileSync(this.file, JSON.stringify({ ...Object.fromEntries(this.latest), __metered: this.metered, __routes: Object.fromEntries(this.routes) })); }
+      try { fs.writeFileSync(this.file, JSON.stringify({ ...Object.fromEntries(this.latest), __metered: this.metered, __routes: Object.fromEntries(this.routes), __since: Object.fromEntries(this.since) })); }
       catch { /* Inställningen finns kvar i denna session. */ }
     }
   }
@@ -111,8 +137,8 @@ export class LimitsStore {
   // over do not count). A tool that never reported limits is missing: unknown, not empty.
   left(nowMs: number = this.now()): Partial<Record<ProviderId, number>> {
     const out: Partial<Record<ProviderId, number>> = {};
-    for (const [id, { limits }] of this.latest) {
-      const open = limits.filter((l) => !l.model && !(typeof l.resetsAt === "number" && l.resetsAt > 0 && l.resetsAt * 1000 <= nowMs));
+    for (const [id, { limits, at }] of this.latest) {
+      const open = limits.filter((l) => !l.model && !(l.usedPercent >= 100 && !l.resetsAt && nowMs - at >= UNKNOWN_WAIT_MS) && !(typeof l.resetsAt === "number" && l.resetsAt > 0 && l.resetsAt * 1000 <= nowMs));
       if (open.length) out[id] = Math.max(0, Math.min(100, Math.round(Math.min(...open.map((l) => 100 - l.usedPercent)))));
     }
     return { ...out, ...this.blockedLeft(nowMs) };

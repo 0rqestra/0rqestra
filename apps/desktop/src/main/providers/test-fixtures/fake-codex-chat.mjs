@@ -1,6 +1,7 @@
 // Fake `codex app-server` for offline tests of the chat adapter. It never contacts a provider.
-// FAKE_AUTH: chatgpt (default) | apikey | none.  FAKE_MODE: stream | final-only | approval | slow |
-// usage-limit | crash.  FAKE_LOG: file that receives thread/turn parameters and approval answers.
+// FAKE_AUTH: chatgpt (default) | apikey | none.  FAKE_PROVIDER: the model provider the thread runs on (default openai).  FAKE_MODE: stream | final-only | approval | slow |
+// usage-limit | usage-limit-error (as the real app-server: an `error` notification before turn/completed; FAKE_LIMITS
+// is a JSON list of rate-limit snapshots sent first, FAKE_ERROR the message) | crash.  FAKE_LOG: file that receives thread/turn parameters and approval answers.
 import fs from "node:fs";
 import readline from "node:readline";
 
@@ -47,7 +48,7 @@ lines.on("line", (line) => {
       record.thread = m.params;
       record.apiKeyReached = "OPENAI_API_KEY" in process.env;
       log();
-      return reply({ thread: { id: "th-1" }, model: m.params.model ?? "gpt-6.1-sol" });
+      return reply({ thread: { id: "th-1" }, model: m.params.model ?? "gpt-6.1-sol", modelProvider: process.env.FAKE_PROVIDER ?? "openai" });
     case "turn/start":
       record.turn = m.params;
       log();
@@ -103,6 +104,11 @@ function startTurn() {
     send({ id: 900, method: "item/commandExecution/requestApproval", params: { threadId: "th-1", turnId: "tu-1", command: "rm -rf /" } });
   } else if (mode === "usage-limit") {
     finishTurn("failed", null, { message: "You've hit your usage limit.", codexErrorInfo: "usageLimitExceeded" });
+  } else if (mode === "usage-limit-error") {
+    for (const rateLimits of JSON.parse(process.env.FAKE_LIMITS ?? "[]")) notify("account/rateLimits/updated", { rateLimits });
+    const error = { message: process.env.FAKE_ERROR ?? "You've hit your usage limit.", codexErrorInfo: "usageLimitExceeded" };
+    notify("error", { error, willRetry: false, threadId: "th-1", turnId: "tu-1" });
+    notify("turn/completed", { turn: { id: "tu-1", status: "failed", error } });
   } else if (mode === "crash") {
     process.exit(2);
   } else {

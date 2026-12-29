@@ -80,6 +80,13 @@ describe("provider environment", () => {
     expect(out).toEqual({ PATH: "/bin", HOME: "/h", LANG: "sv_SE" });
   });
 
+  it("removes them in any letter case (Windows ignores it) and every other way to bill an API account", () => {
+    const out = providerEnv({ Path: "C:\\bin", anthropic_api_key: "x", Anthropic_Base_Url: "x", OpenAI_Api_Key: "x", CLAUDE_CODE_USE_ANTHROPIC_AWS: "1", CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD: "1",
+      CLAUDE_CODE_USE_MANTLE: "1", CLAUDE_CODE_USE_GATEWAY: "1", CLAUDE_CODE_USE_GATEWAY_AUTH: "1", CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR: "3", CLAUDE_CODE_GATEWAY_TOKEN_FILE_DESCRIPTOR: "3", CLAUDE_CODE_API_BASE_URL: "x",
+      CLAUDE_CODE_USE_POWERSHELL_TOOL: "1", CLAUDE_CONFIG_DIR: "/c", CODEX_HOME: "/x" });
+    expect(out).toEqual({ Path: "C:\\bin", CLAUDE_CODE_USE_POWERSHELL_TOOL: "1", CLAUDE_CONFIG_DIR: "/c", CODEX_HOME: "/x" });
+  });
+
   it("finds a tool on PATH, prefers an override, and accepts only safe cmd.exe arguments", () => {
     const bin = path.join(dir, "bin");
     fs.mkdirSync(bin);
@@ -213,12 +220,49 @@ describe("Claude Code adapter", () => {
     }
   });
 
+  // The sign-in check is up to a minute old, and a key can also come from the person's Claude Code settings.
+  it("ends a reply that Claude Code starts with an API key", async () => {
+    for (const source of ["ANTHROPIC_API_KEY", "apiKeyHelper", "/login managed key"]) {
+      const events = await collect(claude({ FAKE_MODE: "slow", FAKE_KEY_SOURCE: source }).chat(request()));
+      expect(events, source).toEqual([expect.objectContaining({ type: "failed", reason: "not_subscription" })]);
+    }
+    expect((await collect(claude({}).chat(request()))).at(-1)).toMatchObject({ type: "completed" });
+  });
+
   it("reports a usage limit and a crash", async () => {
     expect((await collect(claude({ FAKE_MODE: "error" }).chat(request()))).at(-1)).toMatchObject({ type: "failed", reason: "usage_limit" });
     const crash = (await collect(claude({ FAKE_MODE: "crash" }).chat(request()))).at(-1);
     expect(crash).toMatchObject({ type: "failed", reason: "crashed" });
     expect((crash as { message: string }).message).toContain("boom");
   });
+
+  // The wording is Claude Code's own (read in the program, 2.1).
+  it("tells a used-up plan from an error that only mentions a limit", async () => {
+    const failed = async (message: string, extra: Record<string, string> = {}) => (await collect(claude({ FAKE_MODE: "error", FAKE_ERROR: message, ...extra }).chat(request()))).at(-1);
+    for (const message of ["You've hit your session limit · resets 3pm (UTC)", "You've hit your limit", "You've hit your weekly limit", "5-hour limit reached ∙ resets 3pm", "You've hit your monthly spend limit",
+      "You're out of extra usage", "Your org is out of usage · add funds to continue", "You're out of usage credits. Run /usage-credits to keep using Claude Code", "Usage limit reached"])
+      expect(await failed(message), message).toMatchObject({ reason: "usage_limit" });
+    for (const message of ["API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited", "API Error: 400 input length and `max_tokens` exceed context limit: 190000 + 32000 > 200000",
+      "Context limit reached · /compact or /clear to continue", "API Error: 400 image exceeds the 5 MB size limit", "API Error: Rate limit reached"])
+      expect(await failed(message), message).toMatchObject({ reason: "provider_error" });
+    // A 429 is the plan's limit when Claude Code says the window refused the request.
+    expect(await failed("API Error: Rate limit reached", { FAKE_RATE_LIMIT: JSON.stringify({ status: "rejected", rateLimitType: "five_hour", resetsAt: 1795050000 }) })).toMatchObject({ reason: "usage_limit", resetsAt: 1795050000 });
+  }, 30_000);
+
+  it("knows when a used-up plan resets: from the window that refused, or from the message", async () => {
+    const failed = async (extra: Record<string, string>, model: string | null = null) => (await collect(claude({ FAKE_MODE: "error", ...extra }).chat(request({ model })))).at(-1);
+    // Claude Code leaves out utilization in some refusals; status says that the window is full.
+    expect(await failed({ FAKE_RATE_LIMIT: JSON.stringify({ status: "rejected", rateLimitType: "seven_day", resetsAt: 1795500000 }) })).toMatchObject({ reason: "usage_limit", resetsAt: 1795500000 });
+    const told = await failed({ FAKE_ERROR: "You've hit your session limit · resets 3pm (UTC)" }) as { resetsAt: number };
+    expect(new Date(told.resetsAt * 1000).toISOString()).toMatch(/T15:00:00/);
+    expect(told.resetsAt * 1000).toBeGreaterThan(Date.now());
+    // One model's own limit leaves the others usable, whether the model was asked for by its short or its full name.
+    const opus = JSON.stringify({ status: "rejected", rateLimitType: "seven_day_opus", resetsAt: 1795500000 });
+    for (const model of ["opus", "claude-opus-5-5"]) expect(await failed({ FAKE_RATE_LIMIT: opus }, model), model).toMatchObject({ limitModel: "opus", resetsAt: 1795500000 });
+    expect(await failed({ FAKE_ERROR: "You've hit your Opus limit · resets 3pm (UTC)" }, "claude-opus-5-5")).toMatchObject({ reason: "usage_limit", limitModel: "opus" });
+    expect(await failed({ FAKE_ERROR: "Fable 5.1 requires usage credits. /model to pick another model" }, "claude-fable-5")).toMatchObject({ reason: "usage_limit", limitModel: "fable" });
+    expect(await failed({ FAKE_ERROR: "You've hit your session limit" }, "opus")).not.toHaveProperty("limitModel");
+  }, 30_000);
 
   it("stops cleanly and keeps the text so far", async () => {
     const handle = claude({ FAKE_MODE: "slow" }).chat(request());
@@ -313,9 +357,35 @@ describe("Codex adapter", () => {
     }
   });
 
+  // A person signed in with ChatGPT can still have another model_provider, with its own paid key, in Codex's config.
+  it("sends nothing when Codex's config points at another model provider", async () => {
+    for (const more of [{}, { raw: true, session: { id: "11111111-1111-4111-8111-111111111111", resume: false } }]) {
+      const events = await collect(codex({ FAKE_PROVIDER: "openrouter" }).chat(request({ provider: "codex", ...more })));
+      expect(events).toEqual([expect.objectContaining({ type: "failed", reason: "not_subscription", message: expect.stringContaining("openrouter") })]);
+      expect(readLog().turn).toBeUndefined();
+    }
+  });
+
   it("reports the usage limit and a crash", async () => {
     expect((await collect(codex({ FAKE_MODE: "usage-limit" }).chat(request({ provider: "codex" })))).at(-1)).toMatchObject({ type: "failed", reason: "usage_limit" });
     expect((await collect(codex({ FAKE_MODE: "crash" }).chat(request({ provider: "codex" })))).at(-1)).toMatchObject({ type: "failed", reason: "crashed" });
+  });
+
+  it("keeps the reset time when the limit arrives as an error notification, before the turn ends", async () => {
+    const limited = async (extra: Record<string, string>) => (await collect(codex({ FAKE_MODE: "usage-limit-error", ...extra }).chat(request({ provider: "codex" })))).at(-1);
+    const full = { usedPercent: 100, windowDurationMins: 300, resetsAt: 1795050000 };
+    const week = { usedPercent: 100, windowDurationMins: 10080, resetsAt: 1795500000 };
+    expect(await limited({ FAKE_LIMITS: JSON.stringify([{ primary: full }]) })).toMatchObject({ type: "failed", reason: "usage_limit", resetsAt: 1795050000 });
+    // Both windows are full: Codex answers again when the last one resets.
+    expect(await limited({ FAKE_LIMITS: JSON.stringify([{ primary: full, secondary: week }]) })).toMatchObject({ resetsAt: 1795500000 });
+    // Updates are sparse: one without the weekly window does not clear it.
+    expect(await limited({ FAKE_LIMITS: JSON.stringify([{ primary: { ...full, usedPercent: 20 }, secondary: week }, { primary: { ...full, usedPercent: 21 } }]) })).toMatchObject({ resetsAt: 1795500000 });
+    // No window says it: the message does.
+    const before = Date.now() / 1000;
+    const told = await limited({ FAKE_ERROR: "You've hit your usage limit. Try again in 2 hours." }) as { resetsAt: number };
+    expect(told.resetsAt - before).toBeGreaterThan(7190);
+    expect(told.resetsAt - before).toBeLessThan(7290);
+    expect(await limited({})).toMatchObject({ reason: "usage_limit", resetsAt: null });
   });
 
   it("stops with turn/interrupt", async () => {
@@ -359,6 +429,9 @@ describe("Claude Code usage windows", () => {
     expect([...limitsFromClaude({ rateLimitType: "seven_day", utilization: 0.07 }).values()]).toEqual([{ label: "7-day limit", usedPercent: 7, windowMinutes: 10080, resetsAt: null }]);
     expect([...limitsFromClaude({ rateLimitType: "five_hour", utilization: 42 }).values()][0]!.usedPercent).toBe(42);
     expect(limitsFromClaude({ status: "allowed" }).size).toBe(0);
+    // A refusing window is full, also when the reply went on with paid extra usage: the next request is then not sent.
+    expect([...limitsFromClaude({ status: "rejected", rateLimitType: "five_hour", resetsAt: 100, overageStatus: "allowed", isUsingOverage: true }).values()]).toEqual([{ label: "5-hour limit", usedPercent: 100, windowMinutes: 300, resetsAt: 100 }]);
+    expect([...limitsFromClaude({ status: "rejected", rateLimitType: "five_hour", utilization: 0.99 }).values()][0]!.usedPercent).toBe(100);
     expect(limitsFromClaude({ rateLimitType: "five_hour", utilization: "high" }).size).toBe(0);
     expect(limitsFromClaude(null).size).toBe(0);
     const before = limitsFromClaude({ rateLimitType: "five_hour", utilization: 0.1 });

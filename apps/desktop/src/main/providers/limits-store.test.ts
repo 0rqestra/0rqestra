@@ -137,3 +137,77 @@ describe("a limit of a connection (an API key or the person's own server)", () =
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });
+
+describe("a limit that named no end", () => {
+  const HOUR = 3_600_000;
+  it("lets the tool be asked again after an hour, and a refused try in between does not move that time", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-limit-open-"));
+    try {
+      let now = 1_000_000;
+      const file = path.join(dir, "limits.json");
+      const store = new LimitsStore(() => now);
+      store.persistTo(file);
+      store.exhausted("claude", null);
+      now += HOUR / 2;
+      expect(store.limit("claude")).toEqual({ reset: null });
+      // The chat reports the store's own refusal back to it.
+      store.exhausted("claude", null);
+      const restarted = new LimitsStore(() => now);
+      restarted.persistTo(file);
+      now += HOUR / 2;
+      for (const s of [store, restarted]) {
+        expect(s.limit("claude")).toBeNull();
+        expect(s.left()).toEqual({});
+      }
+      // Asked again and refused by the provider: a new hour.
+      store.exhausted("claude", null);
+      expect(store.limit("claude")).toEqual({ reset: null });
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("does the same for a full window without a reset time", () => {
+    let now = 1_000_000;
+    const store = new LimitsStore(() => now);
+    store.record("claude", [{ ...five, usedPercent: 100 }]);
+    expect(store.limit("claude")).toEqual({ reset: null });
+    expect(store.left()).toEqual({ claude: 0 });
+    now += HOUR;
+    expect(store.limit("claude")).toBeNull();
+    expect(store.left()).toEqual({});
+  });
+});
+
+it("applies one model's limit to its full name too, and to no other model", () => {
+  const store = new LimitsStore(() => 1_000_000);
+  store.exhausted("claude", 2000, "opus");
+  expect(store.limit("claude", "claude-opus-5-5")).toEqual({ reset: 2000 });
+  expect(store.limit("claude", "claude-sonnet-5-5")).toBeNull();
+  const windows = new LimitsStore(() => 1_000_000);
+  windows.record("claude", [{ ...five, usedPercent: 100, resetsAt: 2000, model: "sonnet" }]);
+  expect(windows.limit("claude", "claude-sonnet-5-5")).toEqual({ reset: 2000 });
+  expect(windows.limit("claude", "opus")).toBeNull();
+});
+
+describe("a limit with no end, once its hour is over", () => {
+  const HOUR = 3_600_000;
+  it("does not come back when a finished reply reports only another window", () => {
+    let now = 1_000_000;
+    const store = new LimitsStore(() => now);
+    store.record("claude", [{ ...five, usedPercent: 100, resetsAt: null }]);
+    now += HOUR;
+    store.record("claude", [{ ...five, label: "7-day limit", usedPercent: 30, resetsAt: 99_999 }]);
+    expect(store.limit("claude")).toBeNull();
+    expect(store.left()).toEqual({ claude: 70 });
+  });
+
+  it("does not start again under the model's full name", () => {
+    let now = 1_000_000;
+    const store = new LimitsStore(() => now);
+    store.exhausted("claude", null, "opus");
+    now += HOUR - 1;
+    // The store's own refusal names the model the request asked for.
+    store.exhausted("claude", null, "claude-opus-5-5");
+    now += 1;
+    expect(store.limit("claude", "claude-opus-5-5")).toBeNull();
+  });
+});

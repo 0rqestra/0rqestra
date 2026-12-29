@@ -1587,7 +1587,7 @@ The user answered: ${q.answer}`);
       tried.add(worker.id);
       // Its tool's usage limit was already reported in this run: switch without spending a request.
       if (this.exhausted.has(worker.tool)) {
-        const next = this.onUsageLimit(task, primary, worker, tried, problems, current, attempt, this.exhausted.get(worker.tool) ?? null, `${toolLabel(worker)} reached its usage limit earlier in this run`);
+        const next = this.onUsageLimit(task, primary, worker, tried, problems, current, attempt, this.exhausted.get(worker.tool) ?? null, `${toolLabel(worker)} reached its usage limit earlier in this run`, stuck);
         if (!next) return;
         pinned = next.agent;
         resumeNote = next.note;
@@ -1641,7 +1641,7 @@ The user answered: ${q.answer}`);
             attempt -= 1;
             continue;
           }
-          const next = this.onUsageLimit(task, primary, worker, tried, problems, current, attempt, error.resetsAt, `${toolLabel(worker)} reached its usage limit`, error);
+          const next = this.onUsageLimit(task, primary, worker, tried, problems, current, attempt, error.resetsAt, `${toolLabel(worker)} reached its usage limit`, stuck, error);
           if (!next) return;
           pinned = next.agent;
           resumeNote = next.note;
@@ -2279,15 +2279,15 @@ The user answered: ${q.answer}`);
   // considered, in their order, skipping any already tried, any on a tool whose limit was reported in
   // this run (same account) and any the app knows is not ready. The checkpoint is saved first. Returns
   // the backup to continue with (auto), or null when the task paused (ask) or failed (no backup).
-  private onUsageLimit(task: PlanTask, primary: TeamAgent, worker: TeamAgent, tried: Set<string>, problems: string[], current: { path: string; content: string }[], attempt: number, resetsAt: number | null, why: string, error?: ProviderFailure): { agent: TeamAgent; note: string } | null {
+  private onUsageLimit(task: PlanTask, primary: TeamAgent, worker: TeamAgent, tried: Set<string>, problems: string[], current: { path: string; content: string }[], attempt: number, resetsAt: number | null, why: string, stuck: Set<string>, error?: ProviderFailure): { agent: TeamAgent; note: string } | null {
     const agents = this.team();
     // A backup must meet the same requirements as the task (capability and permission, phase 3) besides the rule it
     // always had (same role); when to use one is unchanged: after a usage limit, in the order the person set.
     const configured = (primary.backups ?? []).map((id) => agents.find((a) => a.id === id)).filter((a): a is TeamAgent => Boolean(a) && a!.role === task.role && a!.id !== primary.id && qualifies(a!, needsOf(task)) && this.matchesTaskCapabilities(task, a!));
     const skipped: string[] = [];
     // A fix had gone to another agent with the role, and that one's tool is out of usage: the task's own agent goes on
-    // while its tool works. Not after a limit of its own.
-    const own = worker.id !== primary.id && !this.exhausted.has(primary.tool) && !(this.checkpoints.get(task.id)?.switches ?? []).some((s) => s.fromId === primary.id)
+    // while its tool works. Not after a limit of its own, nor when its tool could not work in this task (signed out).
+    const own = worker.id !== primary.id && !stuck.has(primary.id) && !this.exhausted.has(primary.tool) && !(this.checkpoints.get(task.id)?.switches ?? []).some((s) => s.fromId === primary.id)
       ? agents.find((a) => a.id === primary.id && a.ready !== false && qualifies(a, needsOf(task)) && this.matchesTaskCapabilities(task, a)) ?? null : null;
     let next: TeamAgent | null = own;
     for (const b of own ? [] : configured) {
