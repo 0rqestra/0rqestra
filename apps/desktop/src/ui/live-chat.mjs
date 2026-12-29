@@ -863,6 +863,34 @@ export function autoTeam(graph, statuses) {
   return { graph: { ...graph, nodes: nodes.sort((a, b) => order.get(a.id) - order.get(b.id)) }, changed: changed.sort((a, b) => order.get(a.id) - order.get(b.id)) };
 }
 
+// The app's own agents never wait on a tool that cannot work: one that is signed out, or has every model switched
+// off, is moved to a tool that can, so a run does not stop on an agent the person did not choose. Their own agents
+// and added connections are left as they are, and the run says why one cannot work. A tool that is only out of
+// usage for now is left too: the run waits or hands over by its own rules. Targets are subscription tools only.
+export function moveStranded(graph, statuses, off = {}) {
+  const list = Array.isArray(statuses) ? statuses : [];
+  const open = (s) => (s.models || []).filter((m) => m.id !== 'default' && m.id !== 'auto' && !(off[s.provider] || []).includes(m.id));
+  const allOff = (s) => (s.models || []).some((m) => m.id !== 'default' && m.id !== 'auto') && !open(s).length;
+  const usable = teamTools(list).filter((s) => !isConnectionId(s.provider) && !allOff(s));
+  const works = (id) => list.some((s) => s.provider === id && s.installed && s.subscription && !s.meteredDisabled && !allOff(s));
+  const moved = [];
+  if (!usable.length) return { graph, moved };
+  const seen = {};
+  const nodes = (graph?.nodes || []).map((n) => {
+    if (!madeByApp(n) || !isRealAgent(n) || n.role === 'Manager' || isConnectionId(n.agent.tool) || works(n.agent.tool)) return n;
+    const status = toolFor(n.role, usable, (seen[n.role] = (seen[n.role] ?? -1) + 1));
+    moved.push({ id: n.id, name: n.name, from: n.agent.tool, to: status.provider });
+    return { ...n, ...nodeFieldsFor({ provider: status.provider, model: open(status)[0]?.id ?? null, effort: null }, status) };
+  });
+  return { graph: moved.length ? { ...graph, nodes } : graph, moved };
+}
+
+// The notice when agents were moved, naming the tools as the window does.
+export function movedText(moved, statuses) {
+  const name = (id) => (statuses || []).find((s) => s.provider === id)?.name || id;
+  return moved.map((m) => `${m.name} runs on ${name(m.to)}: ${name(m.from)} can't take work right now.`).join(' ');
+}
+
 // When both tools are connected but every agent runs on the same one: move the roles that suit the other
 // tool there (Builder and Tester to Codex, Planner, Designer and reviews to Claude), so they work together.
 export function usesOneTool(graph, statuses) {

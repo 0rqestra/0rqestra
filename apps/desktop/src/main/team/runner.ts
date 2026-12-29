@@ -93,6 +93,8 @@ export interface TeamAgent extends AgentRef {
   backupMode?: "auto" | "ask";
   // False when the app knows this agent's tool is not ready (not installed or signed out).
   ready?: boolean;
+  // Not ready because every model of its AI is switched off in the app.
+  switchedOff?: boolean;
   // Phase 3 (assignment.ts): capabilities it declares beyond its role's, and its permissions (replacing the role's).
   capabilities?: string[];
   permissions?: string[];
@@ -1227,7 +1229,8 @@ The user answered: ${q.answer}`);
           const limit = sharedLimits.limit(a.tool, a.model);
           const why = this.o.plan.codexOnly && a.tool !== "codex" ? "Codex only" :
             limit ? "Out of usage" + (limit.reset ? " until " + new Date(limit.reset * 1000).toLocaleString() : "") :
-            this.billing(a.tool) === "Metered API" && !sharedLimits.allowMetered ? "Metered API is off" : "not connected";
+            this.billing(a.tool) === "Metered API" && !sharedLimits.allowMetered ? "Metered API is off" :
+            a.switchedOff ? "every model of it is switched off in Settings, AI" : "not connected";
           return a.name + " (" + toolLabel(a) + ") · " + why;
         });
         problem = [task.title + " needs an available " + task.role + " with the required permissions.", ...reasons].join(" ");
