@@ -15,7 +15,7 @@ import { gitCommit, gitPush, gitState, gitUpdate, insideGitFolder, type GitRunne
 import type { Sandbox, SandboxPolicy } from "../tool-engine/isolation";
 import { sandboxedRunner } from "../tool-engine/permissions";
 import { putBackLine } from "../tool-engine/put-back";
-import { isSecretVariable } from "../tool-engine/secrets";
+import { isWithheld, withheldLine } from "../tool-engine/secrets";
 
 // The boundary where agents touch this computer. Agents never get the folders themselves: they ask
 // (a need in their answer), and this service checks the agent's permission in the project and the
@@ -440,7 +440,7 @@ export class AccessService {
     }
     // Credentials stay out of commands agents start.
     const env: NodeJS.ProcessEnv = {};
-    for (const [k, v] of Object.entries(process.env)) if (!isSecretVariable(k, v)) env[k] = v;
+    for (const [k, v] of Object.entries(process.env)) if (!isWithheld(k, v)) env[k] = v;
     const box = this.options.sandbox?.() ?? { sandbox: null, policy: "preferred" as const };
     if (!box.sandbox && box.policy === "required") return deny("Checks need a sandbox on this computer, and none works here.");
     this.record({ projectId, agent: agentName, action: "check", target: `${command.command} (in ${cwd})`, allowed: true, detail: box.sandbox ? `started in ${box.sandbox.label}` : "started" });
@@ -474,7 +474,7 @@ export class AccessService {
     if (result.ended?.includes("revoked")) return { ok: false, message: `${command.label} was stopped: access was revoked.` };
     // Evidence for the run's review: this check really ran, with this result.
     if (runId) this.ledger.check(projectId, runId, { commandId, label: command.label, command: command.command, cwd, agent: agentName, exitCode: result.code, ended: result.ended, at: new Date().toISOString() });
-    return { ok: true, label: `the check ${command.label}`, content: `--- ${command.label}: ${command.command} (in ${cwd}) ---\n${result.ended ?? `Exit code ${result.code}`}\n${tail}` };
+    return { ok: true, label: `the check ${command.label}`, content: `--- ${command.label}: ${command.command} (in ${cwd}) ---\n${result.ended ?? `Exit code ${result.code}`}\n${[tail, withheldLine(process.env)].filter(Boolean).join("\n")}` };
   }
 
   // An approved check in the sandbox: no home folder, no network, writes only in its folder. Revoking access stops it.

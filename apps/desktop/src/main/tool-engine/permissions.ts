@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { holdFolder } from "./held-folder";
 import type { PutBack } from "./put-back";
-import { hideSecrets, isSecretVariable, projectSecrets } from "./secrets";
+import { hideSecrets, isWithheld, projectSecrets } from "./secrets";
 import type { Sandbox } from "./isolation";
 
 // What agents may do in one run, and which actions the person approves one at a time.
@@ -74,7 +74,7 @@ export function classifyCommand(command: string): CommandClass {
 // Variables that hold a key, a password or a sign-in (secrets.ts) are never passed on to a command.
 export function commandEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(source)) if (!isSecretVariable(k, v)) env[k] = v;
+  for (const [k, v] of Object.entries(source)) if (!isWithheld(k, v)) env[k] = v;
   env.CI = "1";
   env.NO_COLOR = "1";
   env.FORCE_COLOR = "0";

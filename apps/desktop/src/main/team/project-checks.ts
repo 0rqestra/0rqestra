@@ -7,7 +7,7 @@ import { NODE_IMAGE, type TestDocker } from "./test-check";
 import type { Sandbox, SandboxPolicy } from "../tool-engine/isolation";
 import { sandboxedRunner, shellQuote } from "../tool-engine/permissions";
 import { putBackLine } from "../tool-engine/put-back";
-import { isSecretVariable } from "../tool-engine/secrets";
+import { isWithheld, withheldLine } from "../tool-engine/secrets";
 
 // The project's own checks, which builders and testers may run on their work before it goes to review: installing the
 // packages, the type check and the tests. One fixed list, built from package.json; never a command from a model.
@@ -68,7 +68,7 @@ export function isCheckId(value: unknown): value is CheckId {
 
 export function cleanEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(env)) if (!isSecretVariable(k, v) && !PROVIDER_ENV.test(k)) out[k] = v;
+  for (const [k, v] of Object.entries(env)) if (!isWithheld(k, v) && !PROVIDER_ENV.test(k)) out[k] = v;
   return { ...out, CI: "1", npm_config_update_notifier: "false", npm_config_fund: "false", npm_config_audit: "false", npm_config_ignore_scripts: "true" };
 }
 
@@ -132,7 +132,7 @@ export function localCheckRunner(o: { enabled: () => boolean; spawn?: Spawner; e
       const run = o.spawn ?? (box.sandbox ? sandboxSpawner(box.sandbox) : spawnFixed);
       const r = await run(cmd, workspace, cleanEnv(o.env), CHECK_TIMEOUT_MS[id]);
       const ok = r.code === 0 && !r.timedOut;
-      return { id, ok, code: r.code, output: trim(r.out), ms: Date.now() - t0, note: [r.timedOut ? `${id} stopped after ${CHECK_TIMEOUT_MS[id] / 60_000} minutes` : summary(id, ok, r.out), r.also].filter(Boolean).join(". ") };
+      return { id, ok, code: r.code, output: [trim(r.out), withheldLine(o.env ?? process.env)].filter(Boolean).join("\n"), ms: Date.now() - t0, note: [r.timedOut ? `${id} stopped after ${CHECK_TIMEOUT_MS[id] / 60_000} minutes` : summary(id, ok, r.out), r.also].filter(Boolean).join(". ") };
     },
   };
 }
