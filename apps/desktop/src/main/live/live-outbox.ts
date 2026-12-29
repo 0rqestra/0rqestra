@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { readStoredText } from "../stored-json";
+import { readStoredText, writeStored } from "../stored-json";
 import { scanWorkspace } from "../workspace/sync-policy";
 import { liveWithheld, type LiveWithheld } from "./live-filter";
 
@@ -19,6 +19,8 @@ import { liveWithheld, type LiveWithheld } from "./live-filter";
 
 const sha = (b: Buffer) => crypto.createHash("sha256").update(b).digest("hex");
 const MAX_FILE = 25 * 1024 * 1024;
+// In place of a hash, for a file whose last copied version is not known: equal to no hash.
+const UNKNOWN = "unknown";
 
 // tooLarge: files over MAX_FILE, which are never copied (before Share they were skipped without a word).
 export interface BridgeReport { copied: string[]; removed: string[]; clashes: string[]; withheld: { path: string; why: LiveWithheld }[]; unchanged: number; tooLarge?: { path: string; size: number }[] }
@@ -39,22 +41,32 @@ export class LiveOutbox {
   constructor(private readonly o: { workDir: string; mirrorFiles: string; stateFile: string; debounceMs?: number | undefined; onReport?: (r: BridgeReport) => void }) {}
 
   // Throws when the record is there but cannot be read right now: without it a teammate's change in the live copy would
-  // look like a file never copied before, and be written over.
-  private load(): Record<string, string> {
+  // look like a file never copied before, and be written over. A damaged record says as little, so then every file in the
+  // live copy counts as changed there by someone else until both sides hold the same again.
+  private load(): { copied: Record<string, string>; damaged: boolean } {
     const text = readStoredText(this.o.stateFile);
+    if (text === undefined) return { copied: {}, damaged: false };
     try {
-      const v = JSON.parse(text ?? "{}") as { copied?: Record<string, string> };
-      return v.copied && typeof v.copied === "object" ? v.copied : {};
+      const copied = (JSON.parse(text) as { copied?: unknown } | null)?.copied;
+      if (copied && typeof copied === "object" && !Array.isArray(copied)) return { copied: copied as Record<string, string>, damaged: false };
     } catch {
-      return {};
+      /* damaged */
     }
+    return { copied: Object.fromEntries(this.mirrored().map((rel) => [rel, UNKNOWN])), damaged: true };
   }
 
-  private save(copied: Record<string, string>): void {
-    fs.mkdirSync(path.dirname(this.o.stateFile), { recursive: true });
-    const tmp = `${this.o.stateFile}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ copied }));
-    fs.renameSync(tmp, this.o.stateFile);
+  // Every file in the live copy, as relative paths with forward slashes.
+  private mirrored(): string[] {
+    if (!fs.existsSync(this.o.mirrorFiles)) return [];
+    return fs.readdirSync(this.o.mirrorFiles, { recursive: true, withFileTypes: true })
+      .filter((d) => d.isFile())
+      .map((d) => path.relative(this.o.mirrorFiles, path.join(d.parentPath, d.name)).split(path.sep).join("/"));
+  }
+
+  // A damaged record is kept beside the new one, and stays in place until the new one is written.
+  private save(copied: Record<string, string>, damaged: boolean): void {
+    if (damaged) fs.copyFileSync(this.o.stateFile, `${this.o.stateFile}.unreadable-${Date.now()}`);
+    writeStored(this.o.stateFile, JSON.stringify({ copied }));
   }
 
   // Whether a file the scan did not return may still be there: it, or a folder above it, cannot be read right now.
@@ -76,7 +88,7 @@ export class LiveOutbox {
     // The folder itself is away (a drive that is not connected, a folder being moved): that says nothing about
     // its files, and a removal here would reach every teammate.
     if (!fs.existsSync(this.o.workDir)) return report;
-    const copied = this.load();
+    const { copied, damaged } = this.load();
     const present = new Set<string>();
     const scan = scanWorkspace(this.o.workDir);
     for (const s of scan.skipped) if (s.reason === "secret" && (!include || include(s.rel))) report.withheld.push({ path: s.rel, why: "secret" });
@@ -146,7 +158,7 @@ export class LiveOutbox {
       delete copied[rel];
     }
     if (dry) return report;
-    this.save(copied);
+    this.save(copied, damaged);
     this.last = report;
     this.o.onReport?.(report);
     return report;
