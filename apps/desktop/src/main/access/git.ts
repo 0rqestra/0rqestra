@@ -75,12 +75,14 @@ export async function gitState(run: GitRunner, folder: string): Promise<GitState
   }
   const inside = await run(cwd, ["rev-parse", "--is-inside-work-tree"]);
   if (inside.code !== 0 || inside.out.trim() !== "true") return none(/not installed/.test(inside.out) ? "git is not installed on this computer." : null);
-  const branch = (await run(cwd, ["rev-parse", "--abbrev-ref", "HEAD"])).out.trim() || null;
+  // Also names the branch of a repository with no commit yet; empty when HEAD is detached.
+  const head = await run(cwd, ["branch", "--show-current"]);
+  const branch = head.code === 0 ? head.out.trim() || null : null;
   const up = await run(cwd, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
   const upstream = up.code === 0 ? up.out.trim() : null;
   const ahead = upstream ? Number((await run(cwd, ["rev-list", "--count", "@{u}..HEAD"])).out.trim()) || 0 : 0;
   const remote = (await run(cwd, ["remote"])).out.trim().length > 0;
-  return { repo: true, branch: branch === "HEAD" ? null : branch, upstream, ahead, remote, problem: null };
+  return { repo: true, branch, upstream, ahead, remote, problem: null };
 }
 
 export const MAX_COMMIT_FILES = 500;

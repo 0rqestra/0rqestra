@@ -4,8 +4,8 @@
 
 - **Your whole team can use your folders**, also ones added before: every agent reads them and changes those that
   allow it. Make a folder or an agent read only in Computer access. Secret files such as .env are left out.
-- **Approved team files land in your project folder by themselves**, never over a file you changed while the team
-  worked. Replaced versions are kept for 30 days, and you can choose to review first.
+- **No more Apply.** Reviewed files are saved straight into your folder, never over a file you changed meanwhile.
+  What is unfinished stays out: the run card says why, and one button lets the team finish it. Undo takes a run back.
 - **Share your own folder** in a shared project, so changes go both ways. You see what is sent first, secret files
   never are, and many removals wait for your yes.
 - **Several chats at once** in one project, in tabs.
@@ -17,10 +17,9 @@
 ## Fixed
 
 - The team reads your folder as it looks now, not an old copy.
-- Apply warns before writing files whose imports would be missing.
 - Models you switch off are no longer used.
 - The team no longer stops on a reviewer whose AI can't take work.
-- Files from an agent that left the team can be approved.
+- Files from an agent that left the team are no longer stuck.
 - Adding and renaming files no longer loses or half-writes them.
 - Pictures and PDFs work with your own API keys and AI server.
 - Retry after a failed review redoes the job. Arabic and Hebrew read right to left.

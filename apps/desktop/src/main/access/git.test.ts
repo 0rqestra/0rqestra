@@ -103,6 +103,10 @@ describe("commit and push what the user applied", () => {
     const plain = path.join(dir, "plain");
     fs.mkdirSync(plain);
     expect(await gitState(gitRunner(path.join(dir, "no-hooks")), plain)).toMatchObject({ repo: false });
+    const unborn = path.join(dir, "unborn");
+    fs.mkdirSync(unborn);
+    git(unborn, "init", "-q", "-b", "start");
+    expect(await gitState(gitRunner(path.join(dir, "no-hooks")), unborn)).toMatchObject({ repo: true, branch: "start", problem: null });
   });
 
   it("never applies an agent's file inside .git, and commits only in a folder that accepts changes", async () => {
