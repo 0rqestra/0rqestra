@@ -84,4 +84,31 @@ describe("what the bridge copied last time", () => {
     expect(fs.readFileSync(path.join(mirror, "b.ts"), "utf8")).toBe("a teammate's");
     expect(outbox.copyOnce().clashes).toEqual(["b.ts"]);
   });
+
+  it.each(["", "{\"copied\":{\"b.ts\"", "null", "[]", "{\"copied\":[]}"])("a damaged record (%j) never lets a teammate's change be written over, and is kept aside", (text) => {
+    const name = `damaged-${text.length}`;
+    const { work, mirror, outbox, shared } = bridge(name);
+    const state = path.join(root, name, "outbox.json");
+    const theirs = path.join(mirror, "b.ts");
+    fs.writeFileSync(theirs, "a teammate's");
+    fs.writeFileSync(path.join(work, "b.ts"), "mine");
+    fs.writeFileSync(path.join(work, "new.ts"), "new");
+    fs.rmSync(path.join(work, "src", "a.ts"));
+    fs.writeFileSync(state, text);
+    // A look first, as Share does: it changes nothing, also not the record.
+    expect(outbox.copyOnce({ dry: true })).toMatchObject({ copied: ["new.ts"], clashes: ["b.ts"], removed: [] });
+    expect(fs.readFileSync(state, "utf8")).toBe(text);
+    // Only a part of the folder: what is outside it is still not forgotten.
+    outbox.copyOnce({ include: (rel) => rel === "new.ts" });
+    for (let i = 0; i < 2; i++) expect(outbox.copyOnce()).toMatchObject({ copied: [], clashes: ["b.ts"], removed: [] });
+    expect(fs.readFileSync(theirs, "utf8")).toBe("a teammate's");
+    expect([shared("src/a.ts"), shared("new.ts")]).toEqual([true, true]);
+    const aside = fs.readdirSync(path.join(root, name)).filter((f) => f.includes(".unreadable-"));
+    expect(aside.map((f) => fs.readFileSync(path.join(root, name, f), "utf8"))).toEqual([text]);
+    // The same content on both sides again: the bridge goes on as before.
+    fs.writeFileSync(path.join(work, "b.ts"), "a teammate's");
+    outbox.copyOnce();
+    fs.writeFileSync(path.join(work, "b.ts"), "mine again");
+    expect(outbox.copyOnce().copied).toEqual(["b.ts"]);
+  });
 });
