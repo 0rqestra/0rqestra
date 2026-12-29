@@ -83,7 +83,12 @@ Detaljer: `NIGHT_REPORT.md` och `NIGHT_TASKS.md`.
 | Sist | 660 + 662 + 671 → 676 | Kevin |
 
 - Konflikter mellan kedjorna: tabellen i `NIGHT_REPORT.md`. Så löstes de i integrationen: `KONFLIKTLOSNINGAR.md`.
-- Andra öppna PR:er, inte öppnade av den här sessionen: **690 bygger på 658** (byt dess bas till `main` när 658 är inne), 687 och 688 krockar med 675 och 686 i `App.jsx`, och 654 krockar i fem filer. De krockarna är inte lösta.
+- Andra öppna PR:er, inte öppnade av den här sessionen. En annan session arbetade med dem när överlämningen skrevs (15:45 UTC). Provsammanslagna mot `436f09fb`; inget är löst och inget på de grenarna är rört:
+  - 687 och 688: krock i `App.jsx` (mot 675 och 686).
+  - 690: krock i `workspace/library.ts`.
+  - 691, 692, 693 och 694: ingen textkonflikt.
+  - **690 och 694 bygger på 658:** byt deras bas till `main` när 658 är inne.
+  - 654: krock i fem filer (se `NIGHT_REPORT.md`).
 
 ## Verifierat
 
