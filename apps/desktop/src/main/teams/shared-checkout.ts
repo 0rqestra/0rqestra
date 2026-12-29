@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { readCheckout, type GitRunner as ReadRunner } from "./git-checkout";
 import { remoteMatching } from "./repo-identity";
-import { gitSettingsProblemSync, readsRepoSettings, SAFE_GIT_ARGS, safeGitEnv } from "../git-safety";
+import { gitCommandProblemSync, safeGitCommand, safeGitEnv } from "../git-safety";
 
 // The local copy of a shared project's repository, managed by 0rqestra: cloned on first open into
 // the folder for repositories (no picker), reused afterwards once it is confirmed to be a clone of
@@ -24,10 +24,10 @@ export function gitSpawner(env: () => NodeJS.ProcessEnv, urlBase: string | null 
       let child;
       // Agents work in this checkout and can write its .git (git-safety.ts).
       const gitEnv = { ...safeGitEnv(env()), GIT_MERGE_AUTOEDIT: "no", LC_ALL: "C" };
-      const refused = readsRepoSettings(args) ? gitSettingsProblemSync(cwd, gitEnv) : null;
+      const refused = gitCommandProblemSync(cwd, gitEnv, args);
       if (refused) return resolve({ code: 1, out: refused });
       try {
-        child = spawn("git", [...SAFE_GIT_ARGS, ...rewrite, ...args], {
+        child = spawn("git", safeGitCommand([...rewrite, ...args]), {
           cwd,
           env: gitEnv,
           windowsHide: true,

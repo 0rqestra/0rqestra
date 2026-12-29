@@ -3,7 +3,8 @@ import { withoutGithubSignIn, writesToGithub } from "../github/agent-guard";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { protectedSnapshot, restoreProtected, type ProtectedSnapshot } from "./guard";
+import { holdFolder } from "./held-folder";
+import type { PutBack } from "./put-back";
 import type { Sandbox } from "./isolation";
 
 // What agents may do in one run, and which actions the person approves one at a time.
@@ -87,6 +88,8 @@ export interface CommandResult {
   // Why it was stopped (a time limit, or the run was stopped), when it was.
   ended: string | null;
   ms: number;
+  // What was put back in the project after it, for the person (put-back.ts).
+  putBack?: PutBack;
 }
 
 export const OUTPUT_LIMIT = 40_000;
@@ -144,13 +147,20 @@ export function sandboxedRunner(sandbox: Sandbox): CommandRunner {
       const tmp = path.join(realHome, "tmp");
       fs.mkdirSync(tmp);
       const env = { ...withoutGithubSignIn(commandEnv()), HOME: realHome, USERPROFILE: realHome, TMPDIR: tmp, TMP: tmp, TEMP: tmp, XDG_CONFIG_HOME: path.join(realHome, ".config"), XDG_CACHE_HOME: path.join(realHome, ".cache") };
-      // A command may not change the person's tool settings in the project (guard.ts, TOOL_CONFIG): put them back.
-      let before: ProtectedSnapshot | null = null;
-      try { before = protectedSnapshot(opts.cwd); } catch { before = null; }
-      const result = await collect(spawn(w.file, w.args, { cwd: opts.cwd, env, shell: false, windowsHide: true }), opts);
-      let undone: string[] = [];
-      try { if (before) undone = restoreProtected(opts.cwd, before); } catch { undone = ["(some could not be put back)"]; }
+      // A command may not change the person's tool settings in the project (guard.ts, TOOL_CONFIG), nor leave hooks or
+      // settings in .git that the person's own git would start (git-folder.ts): they are put back (held-folder.ts).
+      const release = holdFolder(opts.cwd);
+      let after: ReturnType<typeof release> | undefined;
+      let result: CommandResult;
+      try {
+        result = await collect(spawn(w.file, w.args, { cwd: opts.cwd, env, shell: false, windowsHide: true }), opts);
+      } finally {
+        after = release();
+      }
+      const { tools: undone, git, putBack } = after;
+      if (putBack) result.putBack = putBack;
       if (undone.length) result.output += `\n[Orqestra put back ${undone.slice(0, 5).join(", ")}${undone.length > 5 ? ` and ${undone.length - 5} more` : ""}: these configure the person's own tools and can make them run programs, so commands do not change them.]`;
+      if (git.length) result.output += `\n[Orqestra put back ${git.slice(0, 5).join(", ")}${git.length > 5 ? ` and ${git.length - 5} more` : ""}: git hooks and settings that start programs also apply to the person's own git, so commands do not change them. If the project needs them, say so in your summary.]`;
       return result;
     } finally {
       fs.rmSync(home, { recursive: true, force: true });

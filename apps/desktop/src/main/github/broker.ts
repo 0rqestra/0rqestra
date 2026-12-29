@@ -6,7 +6,7 @@ import path from "node:path";
 import { builtinExclusion } from "../workspace/sync-policy";
 import { ghEnv, type GhRun } from "./github";
 import { isGitName, plainName } from "../tool-engine/guard";
-import { gitSettingsProblemSync, readsRepoSettings, SAFE_GIT_ARGS, safeGitEnv } from "../git-safety";
+import { gitCommandProblemSync, safeGitCommand, safeGitEnv } from "../git-safety";
 
 // The GitHub broker (docs/github-agents-plan.md). Agents never hold a GitHub credential and never run git or gh
 // themselves: the app does their git work here, with the person's own git and gh sign-in, after checking each step
@@ -123,11 +123,11 @@ export function realGitRun(env: () => NodeJS.ProcessEnv = () => ghEnv()): GitRun
   return (args, options = {}) => new Promise((resolve) => {
     // The project's .git is written by agents; git here carries the person's GitHub sign-in (git-safety.ts).
     const gitEnv = safeGitEnv(env());
-    const refused = readsRepoSettings(args) ? gitSettingsProblemSync(options.cwd, gitEnv) : null;
+    const refused = gitCommandProblemSync(options.cwd, gitEnv, args);
     if (refused) return resolve({ code: 1, stdout: "", stderr: refused, error: refused });
     let child;
     try {
-      child = spawn("git", [...SAFE_GIT_ARGS, ...args], { cwd: options.cwd, env: gitEnv, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+      child = spawn("git", safeGitCommand(args), { cwd: options.cwd, env: gitEnv, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     } catch (error) {
       return resolve({ code: null, stdout: "", stderr: "", error: (error as Error).message });
     }
