@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import { liveRoot, relativeParts } from "./paths";
-import { gitSettingsProblemSync, readsRepoSettings, SAFE_GIT_ARGS, safeGitEnv } from "../git-safety";
+import { gitCommandProblemSync, safeGitCommand, safeGitEnv } from "../git-safety";
 
 // Commit and push what the user applied to a granted folder. Only the user starts these, with a
 // button, never an agent. git runs without a shell (arguments, not a command line), never asks in a
@@ -34,12 +34,12 @@ export function gitRunner(noHooksDir: string): GitRunner {
     fs.mkdirSync(noHooksDir, { recursive: true });
     const env: NodeJS.ProcessEnv = { ...safeGitEnv(process.env), LC_ALL: "C" };
     // Hooks are off; so are the other settings in the repository that could start a program (git-safety.ts).
-    const refused = readsRepoSettings(args) ? gitSettingsProblemSync(cwd, env) : null;
+    const refused = gitCommandProblemSync(cwd, env, args);
     if (refused) return resolve({ code: 1, out: refused });
     let out = "";
     let child;
     try {
-      child = spawn("git", [...SAFE_GIT_ARGS, "-c", `core.hooksPath=${noHooksDir}`, ...args], { cwd, env, windowsHide: true, shell: false });
+      child = spawn("git", safeGitCommand(["-c", `core.hooksPath=${noHooksDir}`, ...args]), { cwd, env, windowsHide: true, shell: false });
     } catch (error) {
       resolve({ code: null, out: (error as Error).message });
       return;

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createSign } from "node:crypto";
 import path from "node:path";
-import { gitSettingsProblemSync, safeGitEnv, SAFE_GIT_ARGS } from "../../desktop/src/main/git-safety";
+import { gitSettingsProblemSync, safeGitCommand, safeGitEnv, SAFE_GIT_ARGS } from "../../desktop/src/main/git-safety";
 
 // Private repositories in cloud runs, through Orqestra's GitHub App: the person installs the app on the repositories
 // they choose, and the worker asks GitHub for a token that works for one repository, for one hour, with only the
@@ -118,6 +118,6 @@ export async function pushRunBranch(token: string, repoUrl: string, folder: stri
   const env = tokenEnv(token);
   const problem = gitSettingsProblemSync(folder, env);
   if (problem) return { ok: false, output: problem, branch };
-  const r = await git([...SAFE_GIT_ARGS, "push", "--no-verify", "--", `https://github.com/${repo.owner}/${repo.name}.git`, `HEAD:refs/heads/${branch}`], { cwd: folder, env });
+  const r = await git(safeGitCommand(["push", "--no-verify", "--", `https://github.com/${repo.owner}/${repo.name}.git`, `HEAD:refs/heads/${branch}`]), { cwd: folder, env });
   return { ok: r.code === 0, output: r.output.split(token).join("***"), branch };
 }
