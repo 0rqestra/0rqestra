@@ -807,7 +807,7 @@ export function nodeStates(run) {
 // A run that was going on when the app closed cannot continue.
 export function settleTeamRun(run) {
   if (!run || run.status !== 'running') return run;
-  return { ...run, outputs: (run.outputs || []).map((o) => (o.done ? o : { ...o, done: true, failed: 'The app closed while this agent was writing.' })), status: 'stopped', summary: 'The app closed while the team was working. Files already written stay in the project folder.', tasks: run.tasks.map((t) => (['waiting', 'working', 'waiting_context', 'reviewing'].includes(t.status) ? { ...t, status: 'stopped' } : t)) };
+  return { ...run, outputs: (run.outputs || []).map((o) => (o.done ? o : { ...o, done: true, failed: 'The app closed while this agent was writing.' })), status: 'stopped', summary: 'The app closed while the team was working. Files already written stay in the project folder.', tasks: run.tasks.map((t) => (['waiting', 'queued', 'working', 'waiting_context', 'reviewing'].includes(t.status) ? { ...t, status: 'stopped' } : t)) };
 }
 
 // ---- Setting up the team in one step -----------------------------------------------------------

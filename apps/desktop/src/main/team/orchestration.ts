@@ -164,7 +164,8 @@ export class DecisionLog {
 }
 
 // What a failed request may lead to, decided in code before any new attempt.
-// - "switch": the provider's usage limit; a configured backup that qualifies continues (never on a busy agent).
+// - "switch": the provider's usage limit; a configured backup that qualifies continues. One that is busy with another task
+//   is waited for in the queue (never two tasks on one agent); the task holds no agent and no files while it waits.
 // - "next-agent": the tool cannot work (not installed, signed out, no subscription); asking it again cannot help.
 // - "stop": the run was stopped or its request budget is spent; nothing more starts.
 // - "retry": anything else (an error, a refused delivery, a rejected review, a file changed meanwhile), within the
