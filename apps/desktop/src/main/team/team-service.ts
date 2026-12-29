@@ -15,7 +15,7 @@ import type { ChatEvent, ChatHandle, TeamMember, Usage } from "../providers/type
 import { extractPlan, plannerPromptParts } from "./planner";
 import { chooseOrchestrator, LEVEL_PROMPT, readLevel, type OrchestratorChoice, type PlanPhase } from "../orchestrator";
 import { joinPrompt } from "./prompts";
-import { listFiles } from "./workspace";
+import { existingFiles, listFiles } from "./workspace";
 import { quickFixAgent, quickFixTriage } from "./quick-fix";
 import { adapterOf, isConnectionId, isToolId, PROVIDER_IDS, type AdapterSet, type ProviderId, type ToolId } from "../providers/types";
 
@@ -25,7 +25,7 @@ const modelPattern = (tool: unknown) => (isConnectionId(tool) ? MODEL_ID : MODEL
 import { directPlan, missingProjectFiles, parsePlan, TEAM_ROLES, type Plan } from "./plan";
 import { DEFAULT_LIMITS, needsOf, reviewerFor, TeamRun, withoutManager, type RunOptions, type TeamAgent, type TeamEvent } from "./runner";
 import { isCapability, isPermission, missingText, qualified } from "./assignment";
-import { knownReferences } from "./mission";
+import { knownReferences, pathsNamedIn } from "./mission";
 import { ProjectDecisions, type UserQuestion } from "./communication";
 import { fileVersions } from "./workspace";
 import { isRoutingMode, type RoutingMode, type ToolModel } from "./routing";
@@ -232,7 +232,7 @@ export class TeamService {
     })) }, agents);
     // A handoff that refers to a project file that is not there is refused now, before anything
     // starts, instead of sending the task without it.
-    const existing = listFiles(this.workspaceFor(v.projectId));
+    const existing = existingFiles(this.workspaceFor(v.projectId), pathsNamedIn(plan));
     // A shared project: a file a teammate's run is making right now is not refused; its task waits for it (runner.ts).
     const shared = this.sharedFilesFor?.(v.projectId) ?? null;
     const missing = missingProjectFiles(plan, existing).filter((m) => !shared?.coming([m.file]));
@@ -713,7 +713,7 @@ export class TeamService {
     const orchestration = await this.orchestrate(v, planner!, adapter, requestId, phase);
     if (orchestration) Object.assign(planner!, { model: orchestration.planner.model, effort: orchestration.planner.effort });
     phase({ phase: "planning", requestId, model: planner!.model ?? null, tool: planner!.tool });
-    const parts = plannerPromptParts(v.brief.trim(), planner!, team, listFiles(this.workspaceFor(v.projectId)), this.safeTeamNow(v.projectId), usageLeftText(sharedLimits.left()));
+    const parts = plannerPromptParts(v.brief.trim(), planner!, team, listFiles(this.workspaceFor(v.projectId), 201), this.safeTeamNow(v.projectId), usageLeftText(sharedLimits.left()));
     const text = [parts.text, protocol].filter(Boolean).join("\n\n");
     // The Planner's fixed rules and format apart when the adapter takes them so (its prompt cache), else first in the text.
     const handle = adapter.chat({ provider: planner!.tool, model: planner!.model, effort: planner!.effort, history: [], text: adapter.takesStable ? text : joinPrompt({ stable: parts.stable, text }), ...(adapter.takesStable ? { stable: parts.stable } : {}), cwd: this.cwd(), raw: true });

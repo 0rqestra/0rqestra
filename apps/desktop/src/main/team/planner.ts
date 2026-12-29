@@ -1,6 +1,7 @@
 import { COMPACT_PLAN_FORMAT, COMPACT_PLAN_RULES, teamSection } from "../providers/history";
 import type { TeamMember } from "../providers/types";
 import { instructionsText, joinPrompt, type AgentRef, type PromptParts } from "./prompts";
+import { fileListText } from "./workspace";
 
 // The Planner turns the Manager's brief into a plan (decision A6). Its answer is read like the
 // Manager's own plan used to be, and validated again before it is shown.
@@ -63,7 +64,7 @@ export function plannerPromptParts(brief: string, planner: AgentRef, team: TeamM
   const text = [
     `Your name in the team: ${planner.name}.`,
     `The Manager's brief:\n${brief}`,
-    existing.length ? `Files already in the project folder: ${existing.join(", ")}` : "The project folder is empty.",
+    existing.length ? `Files already in the project folder: ${fileListText(existing)}` : "The project folder is empty.",
     teamSection(team),
     ...(usageLeft ? [`How much each subscription has left right now: ${usageLeft}. The person wants all of them used evenly so none runs out: when two agents suit a task about equally well, give it to the one whose tool has more left, and give little to a tool with under 25% left.`] : []),
     ...(teamNow ? [teamNow] : []),

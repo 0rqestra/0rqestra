@@ -1,7 +1,7 @@
 import { WORKSPACE_FILES, type VirtualResources } from "../workspace/virtual-resources";
 import { ancestors, fileOwner, safeRelativePath, type Plan, type PlanTask } from "./plan";
 import type { ContextNeed, ReturnBrief } from "./return-brief";
-import { listFiles, readFiles } from "./workspace";
+import { existingFiles, readFiles } from "./workspace";
 
 // Stage 2: an agent asked for something it is missing. The runner answers from what the approved
 // plan and the finished tasks already hold. When the detail does not exist yet but an earlier task
@@ -42,6 +42,8 @@ export function readableFiles(plan: Plan, task: PlanTask): Set<string> {
 // files other tasks own, become files a later task may also change. At most MAX_EXTRA, in order of mention.
 export const MAX_EXTRA = 12;
 const PATH_IN_TEXT = /[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,5}/g;
+// The paths a text mentions, also without their first folder (a granted folder's id).
+export const mentionedPaths = (text: string): string[] => [...new Set((text.match(PATH_IN_TEXT) ?? []).flatMap((m) => [m, m.slice(m.indexOf("/") + 1)]))];
 export function researchedFiles(text: string, existing: string[], plan: Plan, task: PlanTask): string[] {
   const byKey = new Map(existing.map((f) => [f.toLowerCase(), f]));
   const out: string[] = [];
@@ -84,7 +86,7 @@ export function resolveNeed(plan: Plan, task: PlanTask, need: ContextNeed, works
     }
     const file = safeRelativePath(need.ref);
     if (!file) return { kind: "refused", key, message: `"${need.ref}" is not a plain relative file in the project.` };
-    const exists = listFiles(workspace).some((f) => f.toLowerCase() === file.toLowerCase());
+    const exists = existingFiles(workspace, [file]).length > 0;
     const owner = fileOwner(plan, file);
     // Reading: the task's own files, earlier tasks' files, its handoff's files, and any file that is already in the
     // project folder (course material, templates, sources). Only a file another, later task will write is refused.
