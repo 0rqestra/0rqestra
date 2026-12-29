@@ -190,3 +190,21 @@ describe("what a source cannot or will not list", () => {
     expect(preview).toHaveLength(201);
   });
 });
+
+describe("a teammate's file with a name Windows cannot hold", () => {
+  it.skipIf(process.platform === "win32")("is brought in on macOS and Linux, also over an older one and as a copy beside it", async () => {
+    const s = setup();
+    put(s.folder, "a/Old?.md", "v1"); put(s.folder, "a/Mine?.md", "mine");
+    const set = incoming({ "a/Why?.md": "why", "a/Old?.md": "v2", "a/Mine?.md": "theirs" }, { "a/Old?.md": sha("v1") });
+    const { result } = await s.run(set, { "a/Why?.md": "theirs", "a/Old?.md": "theirs", "a/Mine?.md": "both" });
+    expect(result.refused).toEqual([]);
+    expect([read(s.folder, "a/Why?.md"), read(s.folder, "a/Old?.md"), read(s.folder, "a/Mine?.md"), read(s.folder, "a/Mine?.shared.md")]).toEqual(["why", "v2", "mine", "theirs"]);
+  });
+
+  it.runIf(process.platform === "win32")("is refused on Windows, and nothing is written", async () => {
+    const s = setup();
+    const { result } = await s.run(incoming({ "Why?.md": "why" }), { "Why?.md": "theirs" });
+    expect(result.refused.map((r) => r.path)).toEqual(["Why?.md"]);
+    expect(fs.readdirSync(s.folder)).toEqual([]);
+  });
+});
