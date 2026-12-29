@@ -151,8 +151,9 @@ dessutom Dev.
   med reproduktionssteg. Utelämnad ur git med flit, eftersom den innehåller lokala sökvägar och uppgifter om
   ägarens egna projekt. **Ta inte bort worktreen, och arkivera inte sessionen, innan anteckningarna är lästa.**
 - `claude/integrationstest-lokal` är bara lokal och kan återskapas.
-- Inte den här sessionens arbete, och orört: en ospårad fil i huvudutcheckningen, och en annan sessions
-  worktree (`claude/teamjobb-olasbar-fil`) som såg ut att vara aktiv.
+- Inte den här sessionens arbete, och orört: en ospårad fil i huvudutcheckningen.
+- Biblioteksarbetet har en egen överlämning: `docs/overlamning-bibliotek-2026-12-29.md` på grenen
+  `claude/teamjobb-olasbar-fil` (ingen pull request när detta skrevs).
 
 ## Aktivt arbete vid överlämningen
 
