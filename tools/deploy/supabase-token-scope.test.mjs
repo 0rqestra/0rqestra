@@ -1,9 +1,11 @@
 // .github/scripts/supabase-token-scope.sh lets a deploy through only when the token reaches Commercial, is refused for
 // Dev and Tentify, lists no other project, and is the token Philip reviewed. A local stand-in answers as Supabase's
 // Management API would for a given token.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
+import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -39,10 +41,21 @@ beforeAll(async () => {
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   api = `http://127.0.0.1:${server.address().port}`;
 });
-afterAll(() => server.close());
+afterAll(() => {
+  server.close();
+  if (shim) fs.rmSync(shim, { recursive: true, force: true });
+});
+
+// The script runs on Linux in the deploy, which has sha256sum. macOS before 15 has only shasum, so the test lends it one.
+let shim = "";
+if (process.platform === "darwin" && spawnSync("sh", ["-c", "command -v sha256sum"]).status !== 0) {
+  shim = fs.mkdtempSync(path.join(os.tmpdir(), "orq-sha-"));
+  fs.writeFileSync(path.join(shim, "sha256sum"), '#!/bin/sh\nexec shasum -a 256 "$@"\n', { mode: 0o755 });
+}
+const PATH = [shim, process.env.PATH].filter(Boolean).join(":");
 
 const run = (token, reviewed = fp(token)) => new Promise((resolve) => {
-  const p = spawn("bash", [SCRIPT], { env: { PATH: process.env.PATH, SUPABASE_API: api, SUPABASE_ACCESS_TOKEN: token, SUPABASE_TOKEN_REVIEWED: reviewed } });
+  const p = spawn("bash", [SCRIPT], { env: { PATH, SUPABASE_API: api, SUPABASE_ACCESS_TOKEN: token, SUPABASE_TOKEN_REVIEWED: reviewed } });
   let out = "";
   p.stdout.on("data", (d) => (out += d));
   p.stderr.on("data", (d) => (out += d));

@@ -26,6 +26,8 @@ describe('Accept & Join Project in the window', () => {
   it('offers only sign-ins, Retry and Dismiss: never a folder or repository choice', () => {
     expect(joinActions(join({ state: 'needs_sign_in' }))).toEqual(['sign_in']);
     expect(joinActions(join({ state: 'needs_github' }))).toEqual(['github', 'retry']);
+    expect(joinActions(join({ state: 'needs_folder' }))).toEqual(['folder', 'copy']);
+    expect(joinTitle(join({ state: 'needs_folder' }))).toBe('Choose your folder for Site');
     expect(joinActions(join({ state: 'failed' }))).toEqual(['retry', 'dismiss']);
     expect(joinActions(join({ state: 'failed', retryable: false }))).toEqual(['dismiss']);
     expect(joinActions(join())).toEqual([]);

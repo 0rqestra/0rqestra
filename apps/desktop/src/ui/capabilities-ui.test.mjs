@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { accessLevel, accessText, agentAccessOf, connectorCatalog, folderTest, formerAuthors, providerOf, searchConnectors, searchSkills, skillRows } from './capabilities-ui.mjs';
+import { accessLevel, accessText, agentAccessOf, connectorCatalog, folderTest, formerAuthors, providerOf, searchConnectors, searchSkills, skillRows, teamAccessNote } from './capabilities-ui.mjs';
 
 const library = [
   { id: 's1', name: 'Code review', description: 'Checks pull requests' },
@@ -104,6 +104,16 @@ describe('access an agent has without ticks of its own', () => {
   it('is used by both screens with tick boxes', () => {
     for (const file of ['./ComputerAccess.jsx', './Capabilities.jsx']) {
       expect(readFileSync(new URL(file, import.meta.url), 'utf8')).toContain('agentAccessOf(');
+    }
+  });
+});
+
+describe('what a folder the person adds means for the team', () => {
+  it('is said everywhere one is added, and is not promised after Revoke all', () => {
+    expect(teamAccessNote({ revoked: false })).toMatch(/Every agent .* can read and change/);
+    expect(teamAccessNote({ revoked: true })).not.toMatch(/Every agent/);
+    for (const file of ['./ComputerAccess.jsx', './FolderSetup.jsx', './GithubSetup.jsx', './NewProject.jsx']) {
+      expect(readFileSync(new URL(file, import.meta.url), 'utf8')).toMatch(/className="agent-muted">\{(TEAM_ACCESS_NOTE|teamAccessNote\()/);
     }
   });
 });

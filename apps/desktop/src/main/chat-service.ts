@@ -355,6 +355,8 @@ export class ChatService {
   // The folder a project's chat may read the Workspace Library from (workspace/manager-library.ts), with a saved
   // agent's key when one answers; null: nothing. Set in main.ts once access is wired.
   libraryFor: (projectId: string, agentKey?: string) => string | null = () => null;
+  // Why Work directly cannot change the folder the person chose (workspace/resolver.ts blocked), or null.
+  workFolderProblem: (projectId: string) => string | null = () => null;
   // Told what a reply read from it, for the access log.
   libraryRead: (projectId: string, agentName: string, dir: string, paths: string[]) => void = () => {};
 
@@ -415,7 +417,7 @@ export class ChatService {
     const needs = directNeeds(payload);
     const statuses = (): ProviderStatus[] => familyStatuses(statusesWithModelsOff(this.statusCache?.value ?? [], payload.modelsOff), payload.family);
     if ((needs.commands || needs.browser) && this.directApprovals) {
-      if (!this.directApprovals.take(payload.projectId, needs, payload.requestId)) throw new Error(`${needs.commands && needs.browser ? "Running commands and using Chrome" : needs.commands ? "Running commands" : "Using Chrome"} needs your approval. Send the message again and choose Allow, or turn it on under Environment.`);
+      if (!this.directApprovals.take(payload.projectId, needs, payload.requestId)) throw new Error(`${needs.commands && needs.browser ? "Running commands and using Chrome" : needs.commands ? "Running commands" : "Using Chrome"} needs your approval. Send the message again and choose Allow.`);
       this.approvedRuns.set(payload.requestId, { projectId: payload.projectId, needs });
     }
     const attachments = (payload.attachments ?? []).map((id) => {
@@ -453,7 +455,7 @@ export class ChatService {
       const engineTool = isConnectionId(payload.provider) ? payload.provider : payload.provider === AUTO ? builtIn : null;
       if (engineTool) return this.startEngine(payload, attachments, engineTool, emit);
       // Fall back to the chat without granting command or browser permissions or changing the person's AI.
-      chatFallback = payload.provider === "codex" ? "Answering in chat: approve command access for this request to let Codex change files." : "Answering in chat: no available AI can work directly with the current permissions.";
+      chatFallback = payload.provider === "codex" ? "Answering in chat: Codex changes files only when commands are allowed for the message, and it cannot use your Chrome." : "Answering in chat: no available AI can work directly with the current permissions.";
       payload.direct = false;
     }
     // A project with a team and an Auto Manager: Orqestra chooses which model leads (lead.ts), among every model the
@@ -935,16 +937,25 @@ export class ChatService {
     return payload.requestId;
   }
 
-  // Work directly with the Tool Engine (tool-engine/): an API model, with Orqestra's own tools, in the project's folder.
-  // Commands run only with Run commands on; installing, pushing and the network are asked one at a time.
-  private startEngine(payload: SendPayload, attachments: Attachment[], tool: ToolId, emit: Emit): string {
+  // The folder Work directly changes. Refused before anything runs when there is none, or when the one the person
+  // chose cannot take changes now.
+  private directFolder(projectId: string): string {
+    const problem = this.workFolderProblem(projectId);
+    if (problem) throw new Error(problem);
     let folder: string | null;
     try {
-      folder = this.workFolderFor(payload.projectId);
+      folder = this.workFolderFor(projectId);
     } catch {
       folder = null;
     }
     if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Computer access and allow changes for the project's folder.");
+    return folder;
+  }
+
+  // Work directly with the Tool Engine (tool-engine/): an API model, with Orqestra's own tools, in the project's folder.
+  // Commands run only when the person allowed them for the message; installing, pushing and the network are asked one at a time.
+  private startEngine(payload: SendPayload, attachments: Attachment[], tool: ToolId, emit: Emit): string {
+    const folder = this.directFolder(payload.projectId);
     // What this reply changes, compared with how the folder is now (work-changes.ts).
     const before = snapshotFolder(folder);
     const model = payload.provider === tool && payload.model !== AUTO ? payload.model : null;
@@ -981,20 +992,14 @@ export class ChatService {
   // Work directly: Claude Code reads and edits the project's own folder, like a developer in a terminal,
   // and the reply ends with the files that changed. No plan, no team, nothing to apply afterwards.
   private startDirect(payload: SendPayload, attachments: Attachment[], ready: ProviderId[], emit: Emit): string {
-    let folder: string | null;
-    try {
-      folder = this.workFolderFor(payload.projectId);
-    } catch {
-      folder = null;
-    }
-    if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Computer access and allow changes for the project's folder.");
+    const folder = this.directFolder(payload.projectId);
     // What this reply changes, compared with how the folder is now (work-changes.ts).
     const before = snapshotFolder(folder);
     // Chrome goes through Claude Code's extension, so with it on, Claude does the work.
-    if (payload.provider === "codex" && !payload.directCommands) throw new Error("Codex needs command access to work directly. Ask to run commands and approve the request, or continue with normal chat.");
+    if (payload.provider === "codex" && !payload.directCommands) throw new Error("Codex changes files only when commands are allowed for the message. Send it again and choose Allow, or continue with normal chat.");
     if (payload.provider !== AUTO && payload.provider !== "claude" && payload.provider !== "codex") throw new Error("This AI cannot work directly in project files. Continue without direct access to chat with the selected AI.");
     const pick = directTool(ready, Boolean(this.statusCache), { ...sharedLimits.left(this.now()), ...usageLeft(this.statusCache?.value ?? [], this.now()), ...sharedLimits.blockedLeft(this.now()) }, Boolean(payload.directCommands) && (!payload.directBrowser || payload.provider === "codex"), payload.provider === "claude" || payload.provider === "codex" ? payload.provider : null);
-    if (!pick) throw new Error("Working directly uses Claude Code (or Codex, when Run commands is on). Connect one of them with your subscription in AI accounts.");
+    if (!pick) throw new Error("Working directly uses Claude Code, or Codex when commands are allowed for the message. Connect one of them with your subscription in AI accounts.");
     let tool = pick.provider;
     const model = payload.provider === tool && payload.model !== AUTO ? payload.model : null;
     emit(payload.requestId, { type: "routed", provider: tool, model, reason: `${pick.why ? `${pick.why}; ` : ""}works directly in ${path.basename(folder)}${payload.directCommands ? " and runs commands there" : ""}${payload.directBrowser && tool === "claude" ? ", with your Chrome" : ""}` });
@@ -1057,13 +1062,7 @@ export class ChatService {
   // (manager-role.ts directSpecialists). After a usage limit the next such Builder continues; when none can, the
   // reason is shown. The Manager's own tool and model never do the work.
   private startDelegatedDirect(payload: SendPayload, attachments: Attachment[], emit: Emit): string {
-    let folder: string | null;
-    try {
-      folder = this.workFolderFor(payload.projectId);
-    } catch {
-      folder = null;
-    }
-    if (!folder) throw new Error("Working directly needs a folder that allows changes. Open Environment → Computer access and allow changes for the project's folder.");
+    const folder = this.directFolder(payload.projectId);
     // What this reply changes, compared with how the folder is now (work-changes.ts).
     const before = snapshotFolder(folder);
     const statuses = this.statusCache?.value ?? [];
@@ -1079,7 +1078,7 @@ export class ChatService {
     const out = new Set<ToolId>();
     const candidates = () => directSpecialists(payload.team ?? [], (t) => usable(t, out), Boolean(payload.directCommands));
     const first = candidates()[0];
-    if (!first) return this.block(payload, emit, `${NO_SPECIALIST_BLOCKER} ${payload.directCommands ? "Give a Developer Claude Code, Codex or an API connection and the permission to change files, sign it in, or wait for its usage limit to reset." : "Give a Developer Claude Code (or turn on Run commands for one on Codex) and the permission to change files, sign it in, or wait for its usage limit to reset."}`);
+    if (!first) return this.block(payload, emit, `${NO_SPECIALIST_BLOCKER} ${payload.directCommands ? "Give a Developer Claude Code, Codex or an API connection and the permission to change files, sign it in, or wait for its usage limit to reset." : "Give a Developer Claude Code and the permission to change files, sign it in, allow commands for the message if your Developer runs on Codex, or wait for its usage limit to reset."}`);
     const root = folder;
     const ask = (who: DirectSpecialist, text: string) => adapterOf(this.adapters, who.tool).chat({
       provider: who.tool, model: who.model, effort: null, history: payload.history, text, cwd: this.cwd(), workFolder: root,
@@ -1252,7 +1251,7 @@ export async function replyChanges(folder: string, before: FolderSnapshot): Prom
 }
 
 // Working directly: Claude Code or Codex, whichever has clearly more left (or the one the person chose).
-// (5% or less) and Codex has more left, but only with Run commands on, because Codex always works with
+// (5% or less) and Codex has more left, but only with commands allowed for the message, because Codex always works with
 // its shell (inside its sandbox, in the folder, without network). Null when neither can do it.
 export function directTool(ready: ProviderId[], known: boolean, left: Partial<Record<ProviderId, number>>, commands: boolean, chosen: ProviderId | null = null): { provider: ProviderId; why: string | null } | null {
   const claudeOk = (!known || ready.includes("claude")) && (chosen === "claude" || (left.claude ?? 100) > EXHAUSTED_PERCENT);

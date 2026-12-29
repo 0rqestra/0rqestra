@@ -42,7 +42,7 @@ import { unusedFiles, type UnusedFile } from "./unused";
 import { accessFingerprint, clashWith, CONCURRENCY_ERROR, ContextMemo, exportsOf, FileClaims, integrationCheck, isCode, ProviderGate, readSet, sectionSizes, writeSet, type IntegrationResult, type PromptSection } from "./execution";
 import { applyEdits } from "./edits";
 import { changesText, neededSkills, skillsText } from "./prompts";
-import { answerReviewerNeed, bottlenecks, reviewLevel, SLOW_FIRST_OUTPUT_MS, type Bottleneck, type ReviewLevel, type ReviewRisk, type ReviewStats } from "./review";
+import { answerReviewerNeed, bottlenecks, NO_REVIEW_NEEDED, reviewLevel, SLOW_FIRST_OUTPUT_MS, type Bottleneck, type ReviewLevel, type ReviewRisk, type ReviewStats } from "./review";
 import { attachmentHeader, handoffText } from "./handoff";
 import { admitFollowUp, buildResult, isVerified, followUpFormat, missionHeader, missionIdOf, missionOf, parseFollowUps, validateMission, verificationLine, type FollowUpProposal, type MissionResult, missingFiles } from "./mission";
 
@@ -94,6 +94,8 @@ export interface TeamAgent extends AgentRef {
   backupMode?: "auto" | "ask";
   // False when the app knows this agent's tool is not ready (not installed or signed out).
   ready?: boolean;
+  // Not ready because every model of its AI is switched off in the app.
+  switchedOff?: boolean;
   // Phase 3 (assignment.ts): capabilities it declares beyond its role's, and its permissions (replacing the role's).
   capabilities?: string[];
   permissions?: string[];
@@ -395,6 +397,9 @@ const TECHNICAL_FAILURES = new Set(["provider_error", "crashed"]);
 export const NO_CHANGE = "Your last answer changed nothing:";
 // answerNeeds: the task asked for a file another, unfinished task writes; it now waits for that task (see waitForOwners).
 const WAIT_FOR_OWNER = "orqestra:wait-for-owner";
+const ONLY_PERSON = "Only the person can allow it, so do not ask again: deliver without it when you can, and list what is missing under \"unresolved\". If the task cannot be done without it, asking once more stops the task so the person can allow it.";
+// The agent asked again for a folder it may not read: only the person can allow it, so the task stops.
+const NEEDS_ACCESS = "orqestra:needs-access";
 // Requests left at which a pending integration-check fix starts before any other task (a fix and its review).
 export const FIX_FIRST_RESERVE = 6;
 // Requests that must be left before finished work is sent back to be connected (its fix, a review and a second round):
@@ -516,6 +521,8 @@ export class TeamRun {
   private readonly interfaceRedone = new Set<string>();
   // Questions a task was told to look up in the granted folders itself (phase 6): asked again, they go to the person.
   private readonly lookedUp = new Map<string, Set<string>>();
+  // Requests refused because the agent may not read the person's folder, per task and agent.
+  private readonly accessRefused = new Map<string, Set<string>>();
   // Phase 7 (execution.ts): the files each running task holds; requests per provider at once; context a restarted task
   // may reuse; the versions of the files each task builds on (not writes), so a change made meanwhile by a parallel
   // task is noticed before writing; the tasks that wrote code (the integration check), and its result.
@@ -1242,7 +1249,8 @@ The user answered: ${q.answer}`);
           const limit = sharedLimits.limit(a.tool, a.model);
           const why = this.o.plan.codexOnly && a.tool !== "codex" ? "Codex only" :
             limit ? "Out of usage" + (limit.reset ? " until " + new Date(limit.reset * 1000).toLocaleString() : "") :
-            this.billing(a.tool) === "Metered API" && !sharedLimits.allowMetered ? "Metered API is off" : "not connected";
+            this.billing(a.tool) === "Metered API" && !sharedLimits.allowMetered ? "Metered API is off" :
+            a.switchedOff ? "every model of it is switched off in Settings, AI" : "not connected";
           return a.name + " (" + toolLabel(a) + ") · " + why;
         });
         problem = [task.title + " needs an available " + task.role + " with the required permissions.", ...reasons].join(" ");
@@ -1706,6 +1714,12 @@ The user answered: ${q.answer}`);
           this.set(task, "waiting", null, attempt - 1, this.waitNote.get(task.id));
           return;
         }
+        if (blocker === NEEDS_ACCESS) {
+          const title = `${worker.name} may not read your project folder.`;
+          const what = "Allow it in Computer access (Read for this agent, or Every agent may read for the folder), then press Retry.";
+          this.set(task, "blocked", worker.id, attempt, `${title} ${what}`, { kind: "access", title, detail: `${what} Asked for: ${needs.map((n) => n.ref).join("; ")}`, needs: [what], agentId: worker.id, agentName: worker.name, role: task.role });
+          return;
+        }
         if (blocker === USER_INPUT) {
           // Phase 6: a question for the person, shown in the Manager chat without a model call. Only this task (and the
           // ones waiting for it) waits; its answer reaches it by code.
@@ -1964,7 +1978,7 @@ The user answered: ${q.answer}`);
         this.keepBrief(task, brief);
         this.checkpoint(task, { step: "reviewed", agentId: worker.id, agentName: worker.name, attempt, files: saved.map((f) => f.path), summary: brief.summary, completed: [...(this.checkpoints.get(task.id)?.completed ?? []), `Delivered ${saved.map((f) => f.path).join(", ")}; no review needed (${risk.why}).`], pending: [], findings: [] });
         this.passedChecks.set(task.id, [`Delivery check: ${saved.map((f) => f.path).join(", ")} delivered, none empty`, ...(outgoing.some((f) => /\.(json|c?js)$/i.test(f.path)) ? ["Syntax check of the JSON and JavaScript files (compiled, not run)"] : []), ...(task.quick && own.ran.length ? [`The project's checks: ${own.notes.join(", ")}`] : [])]);
-        this.set(task, "done", worker.id, attempt, `No review needed: ${risk.why}. The app's delivery check passed.`);
+        this.set(task, "done", worker.id, attempt, `${NO_REVIEW_NEEDED}${risk.why}. The app's delivery check passed.`);
         const shares = parseShares(text);
         if (shares.length) this.receiveShares(task.id, shares, this.versions.get(task.id) ?? 0, worker.name);
         const proposals = parseFollowUps(text);
@@ -2866,6 +2880,14 @@ The user answered: ${q.answer}`);
     const briefs = new Map([...this.outputs].flatMap(([id, out]) => (out.brief ? [[id, out.brief] as const] : [])));
     const blockers: string[] = [];
     const userAsks: ContextNeed[] = [];
+    const who = `${task.id}:${worker.id}`;
+    const refusedBefore = new Set(this.accessRefused.get(who));
+    let refusedAgain = false;
+    // The first refusal is told to the agent, which may deliver without; asking for more of the same stops the task.
+    const noAccess = (key: string) => {
+      this.accessRefused.set(who, new Set([...(this.accessRefused.get(who) ?? []), key]));
+      if (refusedBefore.size) refusedAgain = true;
+    };
     // A file another, unfinished task writes is not refused and not asked for again: the task waits for that task and
     // starts again with the file (benchmark quality run, B-3: a test task asked three times for code still being written).
     const { wait: owners, adopt } = this.waitForOwners(task, needs, asked);
@@ -2889,6 +2911,7 @@ The user answered: ${q.answer}`);
       const key = needKey(need.kind === "file" && this.o.virtualResources
         ? { ...need, ref: normalizeFolderRef(need.ref) } : need);
       if (asked.has(key)) {
+        if (refusedBefore.has(key)) { refusedAgain = true; continue; }
         // A question it was told to look up itself and asks again: the granted folders did not have it, so the person is asked.
         // Phase 7 (found in the real app): likewise a decision asked again after the plan's text was given as its answer
         // (the plan only said to ask): without this it went round 8 times and then to the Manager.
@@ -2922,14 +2945,14 @@ The user answered: ${q.answer}`);
       }
       if (need.kind === "computer" || need.kind === "check" || need.kind === "search") {
         if (need.kind !== "check") resolved.externalEvidence = true;
-        resolved.provided.push(await this.computerNeed(task, worker, need));
+        resolved.provided.push(await this.computerNeed(task, worker, need, () => noAccess(key)));
         continue;
       }
       // A file asked for inside a granted folder ("<folder id>/path") is a computer read, whatever kind
       // the agent wrote: agents often call it a file.
       if (this.o.computer && need.kind === "file" && GRANTED_REF.test(need.ref)) {
         resolved.externalEvidence = true;
-        resolved.provided.push(await this.computerNeed(task, worker, { ...need, kind: "computer" }));
+        resolved.provided.push(await this.computerNeed(task, worker, { ...need, kind: "computer" }, () => noAccess(key)));
         continue;
       }
       // A file the run folder does not have but the shared Workspace Library does: read there, with this agent's access.
@@ -2937,6 +2960,13 @@ The user answered: ${q.answer}`);
       if (inLibrary) {
         resolved.externalEvidence = true;
         resolved.provided.push(await this.computerNeed(task, worker, { ...need, kind: "computer", ref: inLibrary }));
+        continue;
+      }
+      // The same file when the folder is not shared and this agent may not read it.
+      const unshared = need.kind === "file" ? safeRelativePath(need.ref.replace(/#L\d.*$/, "")) : null;
+      if (unshared && !fileOwner(plan, unshared) && fileVersions(workspace, [unshared]).get(unshared.toLowerCase()) == null && this.o.library?.unshared(unshared)) {
+        noAccess(key);
+        resolved.provided.push(`Not given: ${unshared} is in the person's project folder, which ${worker.name} may not read. ${ONLY_PERSON}`);
         continue;
       }
       // Phase 6: first what other specialists shared that this task may see, then a still valid answer the person gave
@@ -3000,6 +3030,7 @@ The user answered: ${q.answer}`);
         else blockers.push(`Task ${from.id} could not answer: ${need.ref}`);
       }
     }
+    if (refusedAgain) return NEEDS_ACCESS;
     if (blockers.length) return this.escalate(task, blockers.join(" "));
     if (userAsks.length) { this.askUser(task, worker, userAsks); return USER_INPUT; }
     if (task.discovery && round === maxRounds) resolved.provided.push(`That was your last round of requests. ${FINAL_TURN}`);
@@ -3667,7 +3698,7 @@ The user answered: ${q.answer}`);
 
   // A read of a granted folder or an approved check. Without access it is refused and noted; the
   // permission is checked by main/access at this moment, so a revoke during the run applies at once.
-  private async computerNeed(task: PlanTask, agent: TeamAgent, need: ContextNeed): Promise<string> {
+  private async computerNeed(task: PlanTask, agent: TeamAgent, need: ContextNeed, noAccess: () => void = () => {}): Promise<string> {
     const gate = this.o.computer;
     const current = this.team().find((member) => member.id === agent.id);
     const r = need.kind === "check" && (!current || !permissionsOf(current).includes("run"))
@@ -3685,6 +3716,7 @@ The user answered: ${q.answer}`);
     if (picture) this.addPicture(task.id, picture);
     if (r.ok) return `You asked for ${r.label}${need.why ? ` (${need.why})` : ""}:\n${r.content}`;
     this.notices.push(`Task ${task.id}: ${r.message}`);
+    if ("person" in r && r.person) { noAccess(); return `Not given: ${r.message} ${ONLY_PERSON}`; }
     return `Not given: ${r.message}`;
   }
 

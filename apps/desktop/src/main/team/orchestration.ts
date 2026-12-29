@@ -32,6 +32,7 @@ export function blockerDisposition(reason: Pick<TaskReason, "kind" | "conflicts"
     case "model_unavailable":
     case "unknown":
     case "user_input":
+    case "access":
       return "user";
     // A Manager decision: no agent in the team may do the task (the plan has to change, or the person adds one); a
     // question no earlier task, file or earlier answer could settle; the reviewers did not approve after every attempt

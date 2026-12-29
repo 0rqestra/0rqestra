@@ -58,6 +58,14 @@ describe("the setting", () => {
   });
 });
 
+describe("an agent with every model off", () => {
+  it("is marked switched off, so the run can say why it cannot work", () => {
+    const agent = { tool: "claude", model: "opus", models: ["opus", "haiku"] };
+    expect(agentWithModelsOff(agent, { claude: ["opus", "haiku"] })).toMatchObject({ ready: false, switchedOff: true });
+    expect(agentWithModelsOff(agent, { claude: ["opus"] })).not.toHaveProperty("switchedOff");
+  });
+});
+
 describe("the team engine", () => {
   const plan = { goal: "A page", tasks: [{ id: "t1", title: "Page", role: "Builder", goal: "Write the page", dependsOn: [], deliverables: ["index.html"] }] };
   const bea = { id: "b1", name: "Bea", role: "Builder", priority: 1, tool: "claude", model: "haiku", effort: null, models: ["opus", "sonnet", "haiku"] };

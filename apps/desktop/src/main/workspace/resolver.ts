@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import { currentPlatform, samePath, type PathPlatform } from "./paths";
 import type { MigrationSeed, WorkspaceRegistry } from "./registry";
 import type { LocationStatus, ResolvedWorkspace, WorkspaceConfig, WorkspaceLocation, WorkspacePurpose, WorkspaceView } from "./types";
@@ -110,10 +111,24 @@ export class WorkspaceResolver {
   }
 
   resolve(projectId: string, purpose: WorkspacePurpose): ResolvedWorkspace {
+    const found = this.find(projectId, purpose);
+    return purpose === "direct" ? { ...found, blocked: this.blocked(projectId, found) } : found;
+  }
+
+  private blocked(projectId: string, found: ResolvedWorkspace): string | null {
+    const how = "Nothing was changed. Open Environment → Computer access to allow changes there or choose another folder.";
+    if (found.fallbackReason) return `The project's folder cannot be used: ${found.fallbackReason} ${how}`;
+    if (found.source !== "app") return null;
+    const folder = this.safeGranted(projectId)[0]?.path;
+    if (!folder) return null;
+    return `${path.basename(folder)} ${this.isDir(folder) ? "can only be read by this project" : "is not there on this computer"}. ${how}`;
+  }
+
+  private find(projectId: string, purpose: WorkspacePurpose): ResolvedWorkspace {
     const appDir = this.deps.appDir(projectId);
     const appLoc = { id: "app", kind: "app" as const, label: "Orqestra" };
     const answer = (dir: string, source: ResolvedWorkspace["source"], location: ResolvedWorkspace["location"], fallbackReason: string | null = null): ResolvedWorkspace =>
-      ({ projectId, purpose, dir, appDir, location, source, fallbackReason });
+      ({ projectId, purpose, dir, appDir, location, source, fallbackReason, blocked: null });
     // Team runs and products always use the app's own folder: changes reach the real folder only
     // after the user reviewed them.
     if (purpose === "team-run" || purpose === "preview") return answer(appDir, "app", appLoc);

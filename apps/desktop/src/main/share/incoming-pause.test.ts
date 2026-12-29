@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { IncomingPauseStore, holdBack, incomingView, needsReminder, REMIND_AFTER_MS } from "./incoming-pause";
 import type { ShareEntry } from "./share-entries";
 
@@ -61,5 +61,41 @@ describe("the pause store", () => {
     s.pause("p1", ["x"]);
     expect(new IncomingPauseStore(odd).isPaused("p1")).toBe(true);
     expect(path.win32.basename("C:\\Users\\Edwin\\AppData\\orqestra\\incoming-pause.json")).toBe("incoming-pause.json");
+  });
+
+  it("a file that cannot be read right now counts as paused, is never written over, and is read as soon as it can be", () => {
+    const file = path.join(tmp(), "incoming-pause.json");
+    new IncomingPauseStore(file, () => Date.parse("2026-12-20T13:40:00Z")).pause("p1", ["s1"]);
+    const before = fs.readFileSync(file, "utf8");
+    const real = fs.readFileSync;
+    const held = vi.spyOn(fs, "readFileSync").mockImplementation(((f: string, ...rest: []) => {
+      if (f === file) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      return real(f, ...rest);
+    }) as never);
+    const s = new IncomingPauseStore(file, () => Date.parse("2026-12-20T15:00:00Z"));
+    try {
+      expect(s.isPaused("p1")).toBe(true);
+      expect(s.get("p1")).toEqual({ since: "2026-12-20T15:00:00.000Z", known: [] });
+      expect(() => s.pause("p2", [])).toThrow(/could not be read right now/);
+      expect(() => s.resume("p1")).toThrow(/could not be read right now/);
+    } finally { held.mockRestore(); }
+    expect(fs.readFileSync(file, "utf8")).toBe(before);
+    expect(s.get("p1")).toEqual({ since: "2026-12-20T13:40:00.000Z", known: ["s1"] });
+    expect(s.isPaused("p2")).toBe(false);
+    s.pause("p2", []);
+    expect(new IncomingPauseStore(file).isPaused("p1")).toBe(true);
+  });
+
+  it("keeps a damaged file aside when a new pause is saved", () => {
+    const dir = tmp();
+    const file = path.join(dir, "incoming-pause.json");
+    for (const text of ["{not json", "null"]) {
+      fs.writeFileSync(file, text);
+      const s = new IncomingPauseStore(file);
+      expect(s.isPaused("p1")).toBe(false);
+      s.pause("p1", []);
+      expect(new IncomingPauseStore(file).isPaused("p1")).toBe(true);
+    }
+    expect(fs.readdirSync(dir).filter((f) => f.includes(".unreadable-")).map((f) => fs.readFileSync(path.join(dir, f), "utf8"))).toEqual(["{not json"]);
   });
 });

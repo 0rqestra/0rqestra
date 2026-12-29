@@ -24,7 +24,8 @@ describe("the door to a hosted project", () => {
   const ask = (path: string, headers: Record<string, string> = {}, body?: string, key = `${door.key.name}=${door.key.value}`) =>
     new Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }>((resolve, reject) => {
       const cookie = [headers.cookie, key].filter(Boolean).join("; ");
-      const r = http.request(`${door.origin}${path}`, { method: body === undefined ? "GET" : "POST", headers: { ...headers, ...(cookie ? { cookie } : {}) } }, (res) => {
+      // A connection of its own each time: every test opens the door at the same address, and a kept one would belong to the door before.
+      const r = http.request(`${door.origin}${path}`, { agent: false, method: body === undefined ? "GET" : "POST", headers: { ...headers, ...(cookie ? { cookie } : {}) } }, (res) => {
         let text = "";
         res.on("data", (d: Buffer) => (text += d.toString())).on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body: text })).on("error", reject);
       });
@@ -53,7 +54,7 @@ describe("the door to a hosted project", () => {
     expect(await ask("/", {}, undefined, `${door.key.name}=${"x".repeat(door.key.value.length)}`)).toMatchObject({ status: 403 });
     expect(await ask("/", { host: `localhost:${new URL(door.origin).port}` })).toMatchObject({ status: 403 });
     expect(await ask("/", { host: "evil.example" })).toMatchObject({ status: 403 });
-    const refused = await new Promise<number>((r) => http.get(`${door.origin}/live`, { headers: { connection: "Upgrade", upgrade: "websocket" } }, (res) => r(res.statusCode ?? 0)));
+    const refused = await new Promise<number>((r) => http.get(`${door.origin}/live`, { agent: false, headers: { connection: "Upgrade", upgrade: "websocket" } }, (res) => r(res.statusCode ?? 0)));
     expect(refused).toBe(403);
     expect(seen).toHaveLength(1);
     // Only on this computer, and with a key of its own each time.
@@ -92,7 +93,7 @@ describe("the door to a hosted project", () => {
       res.on("close", () => (closed = true));
     };
     const got = await new Promise<string>((resolve, reject) => {
-      const r = http.get(`${door.origin}/events`, { headers: { cookie: `${door.key.name}=${door.key.value}` } }, (res) => res.once("data", (d: Buffer) => (resolve(d.toString()), r.destroy())));
+      const r = http.get(`${door.origin}/events`, { agent: false, headers: { cookie: `${door.key.name}=${door.key.value}` } }, (res) => res.once("data", (d: Buffer) => (resolve(d.toString()), r.destroy())));
       r.on("error", reject);
     });
     expect(got).toBe("data: one\n\n");

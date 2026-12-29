@@ -25,7 +25,7 @@ import type { HostedPanel } from "./hosting/hosting-client";
 import { registerHostingIpc } from "./hosting/hosting-ipc";
 import { sharedProductsFor } from "./hosting/shared-products";
 import { openLoopback } from "./teams/oauth-loopback";
-import { registerTeamsIpc, setCheckoutGrant, setProjectFolders, setSeedFolder, type TeamsWiring } from "./teams/teams-ipc";
+import { registerTeamsIpc, setCheckoutGrant, setCopyRelease, setProjectFolders, setSeedFolder, setUserFolder, type TeamsWiring } from "./teams/teams-ipc";
 import { OrqestraAI, withOrqestraAI } from "./orqestra-ai/orqestra-ai";
 import { registerOrqestraAIIpc } from "./orqestra-ai/orqestra-ai-ipc";
 import { setApprover } from "./tool-engine/approvals";
@@ -40,13 +40,14 @@ import { Workspaces, useWorkspaces } from "./workspace";
 import { registerWorkspaceIpc } from "./workspace/workspace-ipc";
 import { repoOf } from "./folders/local-folders";
 import fs from "node:fs";
+import { writeStored } from "./stored-json";
 import { parseWindowPlace, placeOnScreens, rememberPlace, type WindowPlace } from "./window-place";
 
 // The zoom (Ctrl + / Ctrl -) is remembered on this computer between starts.
 const zoomFile = () => path.join(app.getPath("userData"), "zoom.json");
 function saveZoom(level: number): void {
   try {
-    fs.writeFileSync(zoomFile(), JSON.stringify({ level }));
+    writeStored(zoomFile(), JSON.stringify({ level }));
   } catch {
     /* kept for this session */
   }
@@ -55,7 +56,7 @@ function saveZoom(level: number): void {
 const placeFile = () => path.join(app.getPath("userData"), "window.json");
 function savePlace(place: WindowPlace): void {
   try {
-    fs.writeFileSync(placeFile(), JSON.stringify(place));
+    writeStored(placeFile(), JSON.stringify(place));
   } catch {
     /* opens at the default place next time */
   }
@@ -319,17 +320,30 @@ useWorkspaces(workspaces);
 registerWorkspaceIpc(isFromMainWindow, workspaces);
 setProjectFolders((id) => access.folderPaths(id));
 setCheckoutGrant((id, folder) => {
-  access.grantCheckout(id, folder);
+  access.grantFolder(id, folder);
   workspaces.recordCheckout(id, teams.service.checkoutFor(id));
   workspaces.recordRemoteWorkspace(id, teams.service.workspaceFor(id));
 });
 // A new remote workspace starts with the files of the folder the project already works in (its granted
 // folder, else its folder in the app).
 setSeedFolder((id) => workspaces.resolver.resolve(id, "direct").dir);
+// The folder the person chose for a project, which can be shared with a team instead of a copy.
+setUserFolder((id) => {
+  const found = workspaces.resolver.resolve(id, "direct");
+  return found.source === "app" ? null : found.dir;
+});
+// The copy 0rqestra kept is no longer the team's: agents stop working there.
+setCopyRelease((id, copy) => {
+  const at = path.resolve(copy).toLowerCase();
+  for (const f of access.store.project(id).folders) if (path.resolve(f.path).toLowerCase() === at) access.store.revokeFolder(id, f.id);
+  workspaces.dropFolder(id, copy);
+});
 // Work directly: the project's primary folder when changes are allowed there, else its first folder that
 // allows changes, else the project's own folder in the app (the team's workspace), so a project without a
 // folder on this computer (a school report) can still use it (workspace/resolver.ts).
 setWorkFolder((id) => ensureDir(workspaces.dir(id, "direct")));
+// The folder the person chose is only read, or not there: Work directly says so instead of writing somewhere else.
+chatService.workFolderProblem = (id) => workspaces.resolver.resolve(id, "direct").blocked;
 // The Workspace Library for a project's chat: the same folder, when the chat may read it (Computer access).
 chatService.libraryFor = (id, agentKey) => managerLibrary(access, id, workspaces.dir(id, "direct"), agentKey);
 chatService.libraryRead = (id, agent, dir, paths) => access.libraryRead(id, agent, dir, paths);

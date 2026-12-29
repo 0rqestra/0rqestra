@@ -853,7 +853,6 @@ button.publish-row:disabled{opacity:1}
 .run-review{max-height:none;overflow:visible}
 .access-page .setup-path{overflow-wrap:anywhere;min-width:0}
 .run-review .access-diff-text{max-width:100%}
-.team-pending{margin:0;padding:10px 16px;font-size:13px;color:var(--shell-text);border-top:1px solid var(--shell-line)}
 .run-review .provider-line{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .review-tag{font-size:11px;padding:2px 7px;border-radius:5px;border:1px solid var(--shell-line);color:var(--shell-muted)}
 .review-tag.is-warn{color:light-dark(#9a4a32, #e0a088);border-color:currentColor}
@@ -1406,7 +1405,7 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .chat-work-disclosure{margin:3px 0 0;font-size:12px}
 .chat-work-disclosure>summary{width:fit-content;padding:3px 0;color:var(--shell-muted);cursor:pointer}
 .chat-work-details{margin:6px 0;padding:8px 0 8px 12px;border-left:1px solid var(--shell-line);min-width:0;overflow-wrap:anywhere}
-.messages .chat-work-details .team-tasks,.messages .chat-work-details .team-summary,.messages .chat-work-details .team-integration,.messages .chat-work-details .run-more,.messages .chat-work-details .run-who,.messages .chat-work-details .team-pending{padding-left:0;padding-right:0}
+.messages .chat-work-details .team-tasks,.messages .chat-work-details .team-summary,.messages .chat-work-details .team-integration,.messages .chat-work-details .run-more,.messages .chat-work-details .run-who{padding-left:0;padding-right:0}
 .messages .chat-work-details .plan-tasks{padding:4px 0 4px 20px;gap:8px}
 .messages .chat-work-inline .direct-reply{background:none;border:0;padding:0;margin:0 0 8px}
 @media (max-width:600px){.messages .chat-work-inline{margin-left:0}}

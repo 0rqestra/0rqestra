@@ -117,8 +117,8 @@ describe('the customer app\u2019s words', () => {
 
   it('keeps Orqestra Dev\u2019s notes word for word', () => {
     expect(agentBillingNote({ real: true, isAuto: true })).toBe('Runs on your own subscriptions through the official tools. Nothing is billed per use.');
-    expect(agentBillingNote({ real: true, billing: 'api' })).toBe('Runs on an API key: the provider bills each use separately, outside your subscriptions. Orqestra still checks its work and you review it before anything is written.');
-    expect(agentBillingNote({ real: true, billing: 'local' })).toBe('Runs on your own model. Orqestra checks its work and you review it before anything is written.');
+    expect(agentBillingNote({ real: true, billing: 'api' })).toBe('Runs on an API key: the provider bills each use separately, outside your subscriptions. Orqestra still checks its work before anything reaches your folder.');
+    expect(agentBillingNote({ real: true, billing: 'local' })).toBe('Runs on your own model. Orqestra checks its work before anything reaches your folder.');
     expect(agentBillingNote({ real: true })).toBe('Runs on your own subscription through the official tool. Nothing is billed per use.');
     expect(agentBillingNote({})).toBe('Without a tool this agent cannot work yet. Connect Claude Code, Codex, Gemini, Copilot or Kimi in AI accounts to choose one.');
   });

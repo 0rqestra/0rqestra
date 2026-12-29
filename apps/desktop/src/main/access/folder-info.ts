@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isSecretFile } from "../workspace/secret-files";
 
 // What a granted folder holds, for the Manager and the Planner: the names of its files and folders (two
-// levels, never their contents), so plans name real paths. And the checks the folder's own setup offers
+// levels, never their contents, and no secret files), so plans name real paths. And the checks the folder's own setup offers
 // (package.json scripts, Cargo, pytest), which the user may approve with one click when adding it.
 
 export const SKIP = new Set([".git", "node_modules", "dist", "build", "out", ".next", ".nuxt", "target", "__pycache__", ".venv", "venv", "coverage", ".turbo", ".cache", "release"]);
@@ -10,7 +11,7 @@ const MAX_ENTRIES = 120;
 
 const list = (dir: string): fs.Dirent[] => {
   try {
-    return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => !SKIP.has(e.name) && !e.isSymbolicLink()).sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name));
+    return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => !SKIP.has(e.name) && !isSecretFile(e.name) && !e.isSymbolicLink()).sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name));
   } catch {
     return [];
   }

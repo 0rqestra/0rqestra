@@ -35,6 +35,7 @@ import { MODEL_ID } from "../connections/openai-compatible";
 import { pruneHistory, RunSnapshot, undoRun } from "./history";
 import type { CheckpointStore, RunState } from "./checkpoint";
 import { accessService } from "../access/registry";
+import { refreshKnownFiles } from "../workspace/run-folder";
 import type { LibraryView } from "../access/access-service";
 import { cliGraph } from "./graph";
 import type { ComplexityAdvice, IntelligentRouter, RoutingTask } from "../intelligent-routing";
@@ -153,6 +154,9 @@ const KEEP_RUNS = 12;
 // taskIds: several tasks at once (the ones an answer from the person was waiting for, phase 6); taskId is the first.
 export type RetryPrepared = { kept: KeptRun; runId: string; taskId: string; taskIds?: string[]; agents: TeamAgent[]; coordId: string; scope: Plan; switchTo?: string };
 
+// A start that only the person can make possible: the window says so and asks the Manager for no new plan (team-ipc.ts).
+export class NeedsPerson extends Error {}
+
 export class TeamService {
   private runs = new Map<string, { projectId: string; run: TeamRun }>();
   private kept = new Map<string, KeptRun>();
@@ -234,12 +238,17 @@ export class TeamService {
     })) }, agents);
     // A handoff that refers to a project file that is not there is refused now, before anything
     // starts, instead of sending the task without it.
-    const existing = this.projectFiles(v.projectId);
+    const existing = this.projectFiles(v.projectId, agents);
     // A shared project: a file a teammate's run is making right now is not refused; its task waits for it (runner.ts).
     const shared = this.sharedFilesFor?.(v.projectId) ?? null;
     const missing = missingProjectFiles(plan, existing).filter((m) => !shared?.coming([m.file]));
     if (missing.length) {
-      throw new Error(`The plan refers to files that are not in the project folder: ${missing.map((m) => `${m.file} (task ${m.taskId})`).join(", ")}. Add them, or ask the Manager for a new plan.`);
+      const named = (files: typeof missing) => files.map((m) => `${m.file} (task ${m.taskId})`).join(", ");
+      // In the project folder, but the folder is not shared: planning again cannot help.
+      const library = this.libraryFor(v.projectId, () => agents);
+      const unshared = missing.filter((m) => library?.unshared(m.file));
+      if (unshared.length) throw new NeedsPerson(`${named(unshared)} ${unshared.length > 1 ? "are" : "is"} in your project folder, but not every agent may read that folder. Tick “Every agent may read these files” under Files, then press Start on the plan.`);
+      throw new Error(`The plan refers to files that are not in the project folder: ${named(missing)}. Add them, or ask the Manager for a new plan.`);
     }
     // Phase 6: project files a task's own text names but its handoff does not list become references, so the
     // specialist gets them with its mission instead of asking (only files that exist; never invented paths).
@@ -346,24 +355,43 @@ export class TeamService {
 
   // The project's Workspace Library when it is a folder on this computer and not the run folder itself: team agents
   // read the files the run folder does not have there, within Computer access (main/access).
-  private libraryFor(projectId: string): LibraryView | undefined {
+  private libraryFor(projectId: string, team: () => TeamAgent[]): LibraryView | undefined {
     const access = accessService();
     const registry = workspaces();
     if (!access || !registry) return undefined;
     try {
-      const dir = registry.resolver.resolve(projectId, "direct").dir;
+      // The folder changes go to, else one that is only read.
+      const direct = registry.resolver.resolve(projectId, "direct");
+      const dir = direct.source === "app" ? registry.resolver.resolve(projectId, "access").dir : direct.dir;
       if (path.resolve(dir) === path.resolve(this.workspaceFor(projectId))) return undefined;
-      return access.library(projectId, dir) ?? undefined;
+      return access.library(projectId, dir, () => team().map((a) => a.agentKey)) ?? undefined;
     } catch {
       return undefined;
     }
   }
 
+  // Before a team plans or starts: the run folder's copies of files in the person's own folder are brought up to date
+  // with what the person changed there since (workspace/run-folder.ts). Only when every agent here may read that folder.
+  refreshFromFolder(payload: unknown, records: string): string[] {
+    const v = (payload ?? {}) as Record<string, unknown>;
+    if (typeof v.projectId !== "string" || !ID.test(v.projectId) || this.working(v.projectId)) return [];
+    const projectId = v.projectId;
+    try {
+      const agents = Array.isArray(v.agents) ? this.agentsIn(v) : this.liveAgents.get(projectId) ?? [];
+      const library = this.libraryFor(projectId, () => agents);
+      if (!library?.open()) return [];
+      return refreshKnownFiles({ shared: library.path, run: this.workspaceFor(projectId), records, projectId, delivery: (rel) => accessService()?.deliveryState(projectId, rel, library.path) ?? null });
+    } catch {
+      // Agents that are not ready, or a folder that went away: the start itself says what is wrong.
+      return [];
+    }
+  }
+
   // The project files a plan may name: the run folder's, and those the shared Library adds (names only).
-  private projectFiles(projectId: string): string[] {
+  private projectFiles(projectId: string, agents: TeamAgent[]): string[] {
     const own = listFiles(this.workspaceFor(projectId));
     const have = new Set(own.map((f) => f.toLowerCase()));
-    return [...own, ...(this.libraryFor(projectId)?.sharedFiles(200) ?? []).filter((f) => !have.has(f.toLowerCase()))];
+    return [...own, ...(this.libraryFor(projectId, () => agents)?.sharedFiles(200) ?? []).filter((f) => !have.has(f.toLowerCase()))];
   }
 
   // A run with its events wired to the window, the run review, Teams, and its checkpoint on disk.
@@ -374,10 +402,15 @@ export class TeamService {
     // Computer access: what this project's agents may read or run on this computer (checked at each use).
     const access = accessService();
     const computer = access?.gateFor(projectId, runId);
+    try {
+      access?.runStarting(projectId, runId);
+    } catch {
+      /* the run works all the same; without its start its files wait for review */
+    }
     const registry = workspaces();
     const location = registry?.resolver.resolve(projectId, "team-run");
     const virtualResources = access && location?.dir === workspace ? new VirtualResources(location, access) : undefined;
-    const library = this.libraryFor(projectId);
+    const library = this.libraryFor(projectId, () => this.liveAgents.get(projectId) ?? agents);
     const indexSources = registry && access && computer && location && virtualResources
       ? (agent: TeamAgent, metadataOnly = false): IndexSource[] => {
         const folders = computer.folders(agent.agentKey);
@@ -738,7 +771,7 @@ export class TeamService {
     const orchestration = await this.orchestrate(v, planner!, adapter, requestId, phase);
     if (orchestration) Object.assign(planner!, { model: orchestration.planner.model, effort: orchestration.planner.effort });
     phase({ phase: "planning", requestId, model: planner!.model ?? null, tool: planner!.tool });
-    const parts = plannerPromptParts(v.brief.trim(), planner!, team, this.projectFiles(v.projectId), this.safeTeamNow(v.projectId), usageLeftText(sharedLimits.left()));
+    const parts = plannerPromptParts(v.brief.trim(), planner!, team, this.projectFiles(v.projectId, agents), this.safeTeamNow(v.projectId), usageLeftText(sharedLimits.left()));
     const text = [parts.text, protocol].filter(Boolean).join("\n\n");
     // The Planner's fixed rules and format apart when the adapter takes them so (its prompt cache), else first in the text.
     const handle = adapter.chat({ provider: planner!.tool, model: planner!.model, effort: planner!.effort, history: [], text: adapter.takesStable ? text : joinPrompt({ stable: parts.stable, text }), ...(adapter.takesStable ? { stable: parts.stable } : {}), cwd: this.cwd(), raw: true });
@@ -804,7 +837,7 @@ export class TeamService {
   }
 
   // Undo: puts back the files a finished run changed (history.ts). Not while the team works in the project.
-  undo(raw: unknown): { restored: string[]; removed: string[] } {
+  undo(raw: unknown): { restored: string[]; removed: string[]; kept?: string[] } {
     const v = (raw ?? {}) as Record<string, unknown>;
     if (typeof v.runId !== "string" || !ID.test(v.runId)) throw new Error("Invalid run id.");
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
@@ -813,7 +846,9 @@ export class TeamService {
     const undone = undoRun(this.workspaceFor(projectId), v.runId);
     // The run's files are back as they were, so none of them waits to be applied any more.
     accessService()?.dismissRun(projectId, v.runId);
-    return undone;
+    // Files of it that were added to the person's folder go back there too, except what the person changed since.
+    const kept = accessService()?.undoDelivered(projectId, v.runId).kept ?? [];
+    return kept.length ? { ...undone, kept } : undone;
   }
 
   // Pause or resume a running run (§4.3). Returns false when the run is not running here.

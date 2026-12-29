@@ -334,6 +334,14 @@ describe('the Planner and re-planning', () => {
     const later = replanMessage({ goal: 'Log', summary: '', files: [], tasks: [{ title: 'Page', role: 'Builder', status: 'failed', files: [] }] }, ['padel/app/main.py', 'README.md']);
     expect(later).toContain('Files already in the project folder: padel/app/main.py, README.md.');
   });
+
+  it('asks for the files that never reached the folder, and does not count them as there', () => {
+    const run = { goal: 'Log', status: 'done', summary: '', files: [{ path: 'index.html' }, { path: 'app.js' }], tasks: [{ title: 'Page', role: 'Builder', status: 'done', files: [] }] };
+    const text = replanMessage(run, [], [{ path: 'app.js', why: 'No reviewer approved it.', needsTeam: true }]);
+    expect(text).toContain('finished, but not every file is in my folder yet.');
+    expect(text).toContain('Files already in the project folder: index.html.');
+    expect(text).toContain('- app.js: No reviewer approved it.');
+  });
 });
 
 import { madeByLine, placeProducts, previewUrl, productLinks } from './live-chat.mjs';

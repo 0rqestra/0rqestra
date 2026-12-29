@@ -116,7 +116,7 @@ describe("what is never taken", () => {
     const s = setup();
     const set = incoming({
       "a/.env": "TOKEN=abc123456789", "a/id_rsa": "-----BEGIN OPENSSH PRIVATE KEY-----\nabc", "a/credentials.json": "{}", "a/notes-secret.json": "{}",
-      "a/readme.txt": "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----", "a/.git/config": "[core]", "a/node_modules/x/i.js": "x",
+      "a/readme.txt": "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----", "a/.git/config": "[core]", "a/.GIT": "gitdir: x", "git~1/config": "[core]", "a/node_modules/x/i.js": "x",
       "../evil.txt": "x", "C:\\Users\\me\\x.txt": "x", "/home/me/y.txt": "x", "a/ok.txt": "fine",
     });
     set.files.push({ path: "a/huge.bin", theirs: async () => Buffer.alloc(26 * 1024 * 1024), base: null });
@@ -127,6 +127,16 @@ describe("what is never taken", () => {
     for (const f of [".env", "id_rsa", "credentials.json", "notes-secret.json", "readme.txt", ".git/config", "node_modules/x/i.js", "huge.bin"]) expect(has(s.folder, `a/${f}`), f).toBe(false);
     expect(has(path.dirname(s.folder), "evil.txt")).toBe(false);
     expect(fs.readdirSync(s.folder)).toEqual(["a"]);
+  });
+
+  it("marks tool settings, and writes them only when the person picked exactly that file", async () => {
+    const s = setup();
+    const set = incoming({ ".claude/settings.json": "{}", "a/ok.txt": "fine" });
+    const { preview, result } = await s.run(set, { "a/ok.txt": "theirs" });
+    expect(preview.map((f) => [f.path, f.settings === true])).toEqual([[".claude/settings.json", true], ["a/ok.txt", false]]);
+    expect(preview[0]!.why).toMatch(/start programs/);
+    expect(result.applied).toEqual(["a/ok.txt"]);
+    expect(has(s.folder, ".claude")).toBe(false);
   });
 
   it("reads a Windows-style path (backslashes) as the same file, and refuses a folder where a file belongs", async () => {
@@ -188,5 +198,23 @@ describe("what a source cannot or will not list", () => {
     // 203 files were given (the step lists 200) and 3 more were left out by the source: 6 are not listed, and the last line says so.
     expect(preview.at(-1)).toMatchObject({ path: "6 more files", state: "refused", why: expect.stringMatching(/Only the first 200 files are listed/) });
     expect(preview).toHaveLength(201);
+  });
+});
+
+describe("a teammate's file with a name Windows cannot hold", () => {
+  it.skipIf(process.platform === "win32")("is brought in on macOS and Linux, also over an older one and as a copy beside it", async () => {
+    const s = setup();
+    put(s.folder, "a/Old?.md", "v1"); put(s.folder, "a/Mine?.md", "mine");
+    const set = incoming({ "a/Why?.md": "why", "a/Old?.md": "v2", "a/Mine?.md": "theirs" }, { "a/Old?.md": sha("v1") });
+    const { result } = await s.run(set, { "a/Why?.md": "theirs", "a/Old?.md": "theirs", "a/Mine?.md": "both" });
+    expect(result.refused).toEqual([]);
+    expect([read(s.folder, "a/Why?.md"), read(s.folder, "a/Old?.md"), read(s.folder, "a/Mine?.md"), read(s.folder, "a/Mine?.shared.md")]).toEqual(["why", "v2", "mine", "theirs"]);
+  });
+
+  it.runIf(process.platform === "win32")("is refused on Windows, and nothing is written", async () => {
+    const s = setup();
+    const { result } = await s.run(incoming({ "Why?.md": "why" }), { "Why?.md": "theirs" });
+    expect(result.refused.map((r) => r.path)).toEqual(["Why?.md"]);
+    expect(fs.readdirSync(s.folder)).toEqual([]);
   });
 });

@@ -97,6 +97,41 @@ describe("LiveSyncClient", () => {
     expect(h.events).toEqual([{ projectId: P1, seq: 1, kind: "live.test", id: ev.id, message: "hi", senderId: "x", sentAt: "t" }]);
   });
 
+  it("replaces a connection that is never accepted: no answer to the socket or to the sign-in", async () => {
+    const h = harness();
+    h.client.setProjects([P1]);
+    await h.flush();
+    const silent = h.sockets[0]!;
+    silent.onopen?.(); // the network drops here: no "ready" and no close
+    expect(await h.fire()).toBe(15_000);
+    expect(silent.closed).toBe(true);
+    expect(h.client.state().connection).toBe("reconnecting");
+    // A late answer on the old socket changes nothing.
+    silent.server({ type: "ready", userId: "u", epoch: "e1", expiresAt: 0 });
+    expect(h.client.state().connection).toBe("reconnecting");
+    expect(await h.fire()).toBe(1000);
+    // The next socket never even opens: it is replaced too, after a longer wait.
+    expect(h.sockets).toHaveLength(2);
+    expect(await h.fire()).toBe(15_000);
+    expect(h.sockets[1]!.closed).toBe(true);
+    expect(await h.fire()).toBe(2000);
+    // Once accepted, only the heartbeat is left; once stopped, nothing is.
+    await h.connectReady();
+    expect(h.client.state().connection).toBe("live");
+    expect(h.timers()).toHaveLength(1);
+    h.client.stop();
+    expect(h.timers()).toEqual([]);
+  });
+
+  it("leaves no deadline behind when it is stopped before the server answers", async () => {
+    const h = harness();
+    h.client.setProjects([P1]);
+    await h.flush();
+    h.client.stop();
+    expect(h.timers()).toEqual([]);
+    expect(h.client.state().connection).toBe("off");
+  });
+
   it("detects a dead connection by a missing pong and reconnects with growing backoff, rejoining with its cursor", async () => {
     const h = harness();
     h.client.setProjects([P1]);

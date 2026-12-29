@@ -2,6 +2,7 @@ import { readableFile } from "../pdf/pdf-text";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { isSecretFile } from "../workspace/secret-files";
 import { safeRelativePath } from "./plan";
 
 // The project's folder, where agents' files are written. Only the main process writes here, only
@@ -36,6 +37,19 @@ export function inside(root: string, rel: string): string {
   return full;
 }
 
+// Puts a whole file in place: a new temporary file next to it (never one that is already there), then a rename.
+// `fill` must create the file itself and fail if something has its name ("wx", COPYFILE_EXCL).
+export function replaceFile(full: string, fill: (temp: string) => void): void {
+  const temp = `${full}.${crypto.randomBytes(4).toString("hex")}.orqestra-tmp`;
+  try {
+    fill(temp);
+    fs.renameSync(temp, full);
+  } catch (error) {
+    fs.rmSync(temp, { force: true });
+    throw error;
+  }
+}
+
 export function writeFiles(root: string, files: { path: string; content: string }[]): { path: string; bytes: number }[] {
   const prepared = files.map((f) => {
     const bytes = Buffer.byteLength(f.content, "utf8");
@@ -50,9 +64,7 @@ export function writeFiles(root: string, files: { path: string; content: string 
     const realDir = fs.realpathSync(path.dirname(f.full));
     if (realDir !== realRoot && !realDir.startsWith(realRoot + path.sep)) throw new Error(`Refused file path (outside the project folder): ${f.path}`);
     if (fs.existsSync(f.full) && fs.lstatSync(f.full).isSymbolicLink()) throw new Error(`Refused file path (link): ${f.path}`);
-    const temp = `${f.full}.orqestra-tmp`;
-    fs.writeFileSync(temp, f.content, "utf8");
-    fs.renameSync(temp, f.full);
+    replaceFile(f.full, (temp) => fs.writeFileSync(temp, f.content, { encoding: "utf8", flag: "wx" }));
   }
   return prepared.map((f) => ({ path: f.path, bytes: f.bytes }));
 }
@@ -95,7 +107,7 @@ export function readFiles(root: string, paths: string[], maxChars: number): { pa
   return out;
 }
 
-// The files in the project folder, as plain relative paths (links are skipped).
+// The files in the project folder, as plain relative paths (links and secret files are skipped).
 // options.skip leaves out folders by name (the resource index skips node_modules, .git, build output);
 // options.depth is how many folder levels deep to go (6 by default).
 // Installed packages and git's own folder are never the project's files: skipped always (with the project's checks on,
@@ -118,7 +130,7 @@ export function listFiles(root: string, max = 200, options: { skip?: ReadonlySet
       if (out.length >= max || e.isSymbolicLink() || e.name.endsWith(".orqestra-tmp") || (e.name === "graphify-out" && e.isDirectory())) continue;
       const rel = prefix ? `${prefix}/${e.name}` : e.name;
       if (e.isDirectory()) { if (!options.skip?.has(e.name) && !ALWAYS_SKIP.has(e.name)) walk(path.join(dir, e.name), rel, depth + 1); }
-      else if (e.isFile() && safeRelativePath(rel)) out.push(rel);
+      else if (e.isFile() && safeRelativePath(rel) && !isSecretFile(rel)) out.push(rel);
     }
   };
   walk(root, "", 0);

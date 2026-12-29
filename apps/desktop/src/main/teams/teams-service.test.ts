@@ -1858,3 +1858,159 @@ describe("announcing the workspace version", () => {
     expect(announceVersion(5, { version: null }, none)).toBe(false);
   });
 });
+
+describe("a folder of the person's own as the shared one", () => {
+  let server: FakeSupabase;
+  beforeEach(() => {
+    server = new FakeSupabase();
+  });
+
+  const folderWith = (name: string, files: Record<string, string>) => {
+    const dir = path.join(tmp, `${name}-${crypto.randomUUID()}`);
+    fs.mkdirSync(dir, { recursive: true });
+    for (const [rel, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), text);
+    }
+    return fs.realpathSync.native(dir);
+  };
+
+  // The owner, signed in, on a computer where the project works in `own.folder` (null: only in 0rqestra's folder).
+  async function owner(name: string, own: { folder: string | null }) {
+    const remote = path.join(tmp, `copies-${crypto.randomUUID()}`);
+    const granted: string[] = [];
+    const released: string[] = [];
+    const a = computer(name, server, () => server.now, {
+      workspaceDir: (id) => path.join(remote, id), userFolder: () => own.folder, seedFolder: () => own.folder, autoSync: false,
+      grantCheckout: (_id, folder) => granted.push(folder), releaseCopy: (_id, copy) => released.push(copy),
+    });
+    await signIn(a.service, `${name}@example.test`);
+    const team = (await a.service.createTeam("Own")).teams[0]!;
+    const links = new LinkStore(path.join(a.dir, "links.json"));
+    return { ...a, team, links, remote, granted, released };
+  }
+
+  async function project(a: Awaited<ReturnType<typeof owner>>) {
+    const id = crypto.randomUUID();
+    server.projects.push({ id, team_id: a.team.id, name: "Site", repo_owner: null, repo_name: null, repo_key: null });
+    await a.service.refresh();
+    await a.service.linkWithoutCheckout(id, "local-a");
+    return id;
+  }
+
+  async function teammate(a: Awaited<ReturnType<typeof owner>>, id: string) {
+    const remote = path.join(tmp, `copies-b-${crypto.randomUUID()}`);
+    const b = computer("own-b", server, () => server.now, { workspaceDir: (p) => path.join(remote, p), autoSync: false });
+    await signIn(b.service, "own-b@example.test");
+    const { invite } = await a.service.createInvite(a.team.id, "own-b@example.test");
+    await b.service.acceptInvite(invite.code);
+    await b.service.linkWithoutCheckout(id, "local-b");
+    await b.service.syncWorkspace(id);
+    const copy = path.join(remote, id, "files");
+    return { ...b, read: (rel: string) => (fs.existsSync(path.join(copy, rel)) ? fs.readFileSync(path.join(copy, rel), "utf8") : null), copy };
+  }
+
+  it("shares it only after confirmation, without a copy, and sends what the person saves there", async () => {
+    const own = { folder: folderWith("site", { "index.html": "one", ".env": "SECRET=1", "node_modules/x/index.js": "dep" }) };
+    const a = await owner("own-a", own);
+    const id = await project(a);
+    await expect(a.service.setupProjectWorkspace({ sharedProjectId: id, kind: "managed", localProjectId: "local-a" })).rejects.toThrow(/Check what is shared first/);
+
+    const plan = (await a.service.planSharedFolder(id, "local-a", null))!;
+    expect(plan).toMatchObject({ folder: own.folder, upload: 1, download: 0, conflicts: 0, secrets: 1 });
+    const { report } = await a.service.setupProjectWorkspace({ sharedProjectId: id, kind: "managed", localProjectId: "local-a", shareFolder: plan.token });
+    expect(report!.uploaded).toEqual(["index.html"]);
+    await expect(a.service.setupProjectWorkspace({ sharedProjectId: id, kind: "managed", localProjectId: "local-a", shareFolder: plan.token })).rejects.toThrow(/Check what is shared again/);
+
+    const copy = path.join(a.remote, id, "files");
+    expect(fs.existsSync(copy)).toBe(false);
+    expect(a.granted).toEqual([own.folder]);
+    expect(a.released).toEqual([copy]);
+    expect(a.links.all()[0]).toMatchObject({ path: copy, folder: own.folder });
+    expect(a.service.ownFolder("local-a")).toBeNull();
+    expect(a.service.linkFor("local-a")!.path).toBe(own.folder);
+    expect(a.service.workspaceFor("local-a")!.path).toBe(own.folder);
+    expect(a.service.view().teams[0]!.projects[0]!.link).toMatchObject({ state: "linked", folder: own.folder });
+
+    const b = await teammate(a, id);
+    expect(b.read("index.html")).toBe("one");
+    expect(b.read(".env")).toBeNull();
+    fs.writeFileSync(path.join(own.folder, "index.html"), "two");
+    await a.service.syncWorkspace(id);
+    await b.service.syncWorkspace(id);
+    expect(b.read("index.html")).toBe("two");
+
+    // Set up again keeps the folder; nothing is copied or granted elsewhere.
+    await a.service.setupProjectWorkspace({ sharedProjectId: id, kind: "managed", localProjectId: "local-a" });
+    expect(a.links.all()[0]).toMatchObject({ folder: own.folder });
+    expect(a.granted.at(-1)).toBe(own.folder);
+
+    // Gone (moved, or a disk that is not plugged in): sync stops and nothing is removed for the others.
+    fs.renameSync(own.folder, `${own.folder}-away`);
+    await expect(a.service.syncWorkspace(id)).rejects.toThrow(/cannot be opened/);
+    await b.service.syncWorkspace(id);
+    expect(b.read("index.html")).toBe("two");
+    expect(fs.existsSync(own.folder)).toBe(false);
+  });
+
+  it("refuses the home folder, the disk, 0rqestra's own data and a folder another project shares", async () => {
+    const own = { folder: folderWith("first", { "a.txt": "a" }) };
+    const a = await owner("own-c", own);
+    const first = await project(a);
+    const plan = (await a.service.planSharedFolder(first, "local-a", null))!;
+    await a.service.setupProjectWorkspace({ sharedProjectId: first, kind: "managed", localProjectId: "local-a", shareFolder: plan.token });
+    const second = await (async () => {
+      const id = crypto.randomUUID();
+      server.projects.push({ id, team_id: a.team.id, name: "Other", repo_owner: null, repo_name: null, repo_key: null });
+      await a.service.refresh();
+      return id;
+    })();
+    const plans = (folder: string) => a.service.planSharedFolder(second, "local-other", folder);
+    await expect(plans(os.homedir())).rejects.toThrow(/home folder/);
+    await expect(plans(path.parse(tmp).root)).rejects.toThrow(/whole disk|home folder|cannot be read and changed/);
+    fs.mkdirSync(path.join(a.remote, "inside"), { recursive: true });
+    await expect(plans(path.join(a.remote, "inside"))).rejects.toThrow(/own data/);
+    fs.mkdirSync(path.join(own.folder, "sub"));
+    await expect(plans(path.join(own.folder, "sub"))).rejects.toThrow(/another shared project/);
+    await expect(plans(tmp)).rejects.toThrow(/own data|another shared project/);
+    await expect(plans(folderWith("app", { "node_modules/a.js": "" }) + "/node_modules")).rejects.toThrow(/never shared/);
+    await expect(plans(path.join(tmp, "nowhere"))).rejects.toThrow(/missing/);
+  });
+
+  it("keeps an already shared copy until the person shares their folder, then keeps both versions of what differs", async () => {
+    const own = { folder: null as string | null };
+    const a = await owner("own-d", own);
+    const id = await project(a);
+    await a.service.setupProjectWorkspace({ sharedProjectId: id, kind: "managed", localProjectId: "local-a" });
+    const copy = path.join(a.remote, id, "files");
+    for (let i = 0; i < 25; i++) fs.writeFileSync(path.join(copy, `f${i}.txt`), "team");
+    await a.service.syncWorkspace(id);
+
+    own.folder = folderWith("mine", { "f0.txt": "mine", "new.txt": "new" });
+    await a.service.setupProjectWorkspace({ sharedProjectId: id, kind: "managed", localProjectId: "local-a" });
+    expect(a.links.all()[0]!.folder).toBeUndefined();
+    expect(a.service.ownFolder("local-a")).toBe(copy);
+
+    // Switching is never offered by itself: the folder has to be chosen.
+    expect(await a.service.planSharedFolder(id, "local-a", null)).toBeNull();
+    const plan = (await a.service.planSharedFolder(id, "local-a", own.folder))!;
+    expect(plan).toMatchObject({ upload: 1, conflicts: 1, download: 24 });
+
+    // Many files removed from the copy wait for a yes: switching now would leave that question behind.
+    for (let i = 1; i < 25; i++) fs.rmSync(path.join(copy, `f${i}.txt`));
+    await expect(a.service.shareFolder(plan.token)).rejects.toThrow(/waiting in this project/);
+    expect(a.links.all()[0]!.folder).toBeUndefined();
+    const waiting = a.service.view().teams[0]!.projects[0]!;
+    expect(waiting.link).not.toHaveProperty("folder");
+
+    for (let i = 1; i < 25; i++) fs.writeFileSync(path.join(copy, `f${i}.txt`), "team");
+    await a.service.syncWorkspace(id);
+    const again = (await a.service.planSharedFolder(id, "local-a", own.folder))!;
+    const { report } = await a.service.shareFolder(again.token);
+    expect(report.conflicts.map((c) => c.path)).toEqual(["f0.txt"]);
+    expect(report.removed).toEqual([]);
+    expect(fs.readFileSync(path.join(own.folder, "f0.txt"), "utf8")).toBe("mine");
+    expect(fs.readFileSync(path.join(own.folder, "f24.txt"), "utf8")).toBe("team");
+    expect(a.links.all()[0]!.folder).toBe(own.folder);
+  });
+});

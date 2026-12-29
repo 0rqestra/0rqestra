@@ -45,7 +45,7 @@ export function isSpecialistWork(text: string): boolean {
 
 // The specialist who does the work when the person works directly in a project that has a team: the first Builder in
 // the tree (the tree's order) that can work directly now, with its own tool and model. Claude Code always can;
-// Codex only with Run commands on (it works through its shell); an API connection through the Tool Engine.
+// Codex only with commands allowed for the message (it works through its shell); an API connection through the Tool Engine.
 // Phase 3 brings real role-based selection; this keeps the existing order (role, then the tree's order).
 export interface DirectSpecialist { name: string; role: string; tool: ToolId; model: string | null }
 // Phase 3: qualified by capability ("code") and permission (read and change files), in the order of the team's

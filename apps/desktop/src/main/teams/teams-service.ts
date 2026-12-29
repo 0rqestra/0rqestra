@@ -13,7 +13,9 @@ import type { Announcement } from "../share/share-service";
 import { areaBriefText, areaErrorText, AreasClient, type AreaInput, deriveDots, parseArea, type AreaDots, type AreaRecord, type NotesPatch } from "./areas";
 import { parseView as parseSharedTaskView, sharedTasksText, type SharedTaskView } from "./shared-tasks";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { compareFolder, shareableFolder, type FolderComparison } from "./shared-folder";
 import { readCheckout, type CheckoutFacts, type GitRunner } from "./git-checkout";
 import type { CheckoutLink, LinkStore, SessionStore } from "./local-store";
 import { remoteMatching, resolveIdentity, type RemoteChoice } from "./repo-identity";
@@ -98,7 +100,11 @@ export interface LinkView {
   // "linked": the folder is there and still points to the repository.
   state: "linked" | "missing" | "mismatch" | "unreadable";
   problem: string | null;
+  // The person's own folder synchronized with the team's workspace (without it, 0rqestra keeps the copy).
+  folder?: string;
 }
+// What sharing a folder would do, for the person to confirm; token names exactly this folder and project.
+export type SharedFolderPlan = { token: string; folder: string } & FolderComparison;
 // A brief someone published about their work (written from phase 3 on; read here).
 export interface BriefView { id: string; runId: string; title: string; status: string; authorId: string; authorName: string; branch: string | null; paths: string[]; updatedAt: string }
 // A teammate's brief for the catch-up and the "What is … working on?" button (phase 4).
@@ -524,6 +530,11 @@ export interface TeamsDeps {
   // owner's project already works in (copied into a new workspace).
   workspaceDir?: (sharedProjectId: string) => string;
   seedFolder?: (localProjectId: string) => string | null;
+  // Sharing the person's own folder instead of a copy (desktop): the project's own folder on this computer (null when
+  // it only works in 0rqestra's), 0rqestra's data folder, and told that the copy kept until now is no longer used.
+  userFolder?: (localProjectId: string) => string | null;
+  appDataDir?: string;
+  releaseCopy?: (localProjectId: string, copy: string) => void;
   // Share through GitHub (no Cloud copy needed): the linked repository, level and sign-in of a local project, set up in team-ipc.ts.
   githubShare?: (localProjectId: string) => GithubShareContext | null;
   // Phase 4: keep linked workspace copies in step automatically (default true; tests sync by hand), where
@@ -542,6 +553,9 @@ export interface TeamsDeps {
 // cycle that really moved files: the version also counts the team's work entries, and the announcement is
 // itself such an entry. Announcing every new version made each announcement start the next one (an endless
 // loop of database writes and Realtime broadcasts, millions a day).
+// What the person answered to a join that waited for a folder.
+type JoinChoice = "copy" | { sharedProjectId: string; localProjectId: string; folder: string };
+
 export function announceVersion(last: number | null, status: { version: number | null }, report: { downloaded: unknown[]; uploaded: unknown[]; removed: unknown[]; renamed: unknown[] }): boolean {
   if (status.version === null || status.version === last) return false;
   if (last === null) return true;
@@ -1093,7 +1107,7 @@ export class TeamsService {
   linkFor(localProjectId: string): { sharedProjectId: string; userId: string; path: string } | null {
     // A project shared without a folder (no repository) has no checkout to coordinate.
     const link = this.myLinks().find((l) => l.localProjectId === localProjectId && l.path);
-    return link ? { sharedProjectId: link.sharedProjectId, userId: link.userId, path: link.path } : null;
+    return link ? { sharedProjectId: link.sharedProjectId, userId: link.userId, path: link.folder ?? link.path } : null;
   }
 
   // Universal Workspace: this computer's checkout of a shared project and its GitHub repository
@@ -1101,14 +1115,14 @@ export class TeamsService {
   checkoutFor(localProjectId: string): { path: string; owner: string; name: string } | null {
     const link = this.myLinks().find((l) => l.localProjectId === localProjectId && l.path);
     const m = link ? /^github\.com\/([^/]+)\/([^/]+)$/i.exec(link.repoKey) : null;
-    return link && m ? { path: link.path, owner: m[1]!, name: m[2]! } : null;
+    return link && m ? { path: link.folder ?? link.path, owner: m[1]!, name: m[2]! } : null;
   }
 
   // The shared project a local project is linked to, with or without a folder: work briefs (the
   // loggbok) need only the project, not a checkout.
   sharedLinkFor(localProjectId: string): { sharedProjectId: string; userId: string; path: string } | null {
     const link = this.myLinks().find((l) => l.localProjectId === localProjectId);
-    return link ? { sharedProjectId: link.sharedProjectId, userId: link.userId, path: link.path } : null;
+    return link ? { sharedProjectId: link.sharedProjectId, userId: link.userId, path: link.folder ?? link.path } : null;
   }
 
   // Computer access: before agent changes are applied to a checkout, a teammate's active reservation
@@ -1984,7 +1998,7 @@ export class TeamsService {
     const link = this.myLinks().find((l) => l.sharedProjectId === sharedProjectId);
     if (!link) return null;
     // Shared without a folder, or a remote workspace's copy: there is no Git checkout to check.
-    if (!link.path || !repoKey || this.isMirror(link.path)) return { localProjectId: link.localProjectId, path: "", branch: null, state: "linked", problem: null };
+    if (!link.path || !repoKey || this.isMirror(link.path)) return { localProjectId: link.localProjectId, path: "", branch: null, state: "linked", problem: null, ...(link.folder ? { folder: link.folder } : {}) };
     const read = await readCheckout(link.path, this.deps.git);
     if (!read.ok) {
       const missing = /not a Git checkout/.test(read.problem);
@@ -2538,13 +2552,106 @@ export class TeamsService {
   workspaceFor(localProjectId: string): { sharedProjectId: string; kind: "managed" | "remote"; endpoint: string | null; path: string } | null {
     const link = this.myLinks().find((l) => l.localProjectId === localProjectId && l.path && this.isMirror(l.path));
     const ws = link ? this.sharedProject(link.sharedProjectId)?.project.workspace : null;
-    return link && ws ? { sharedProjectId: link.sharedProjectId, kind: ws.kind, endpoint: ws.endpoint, path: link.path } : null;
+    return link && ws ? { sharedProjectId: link.sharedProjectId, kind: ws.kind, endpoint: ws.endpoint, path: link.folder ?? link.path } : null;
   }
 
   // The folder that holds this computer's copy of the project's own 0rqestra workspace, or null. A folder of
   // the user's own (a linked checkout) is not one. Computer access gives agents this folder by default.
   ownFolder(localProjectId: string): string | null {
-    return this.myLinks().find((l) => l.localProjectId === localProjectId && l.path && this.isMirror(l.path))?.path ?? null;
+    return this.myLinks().find((l) => l.localProjectId === localProjectId && l.path && !l.folder && this.isMirror(l.path))?.path ?? null;
+  }
+
+  // ---- The person's own folder as the shared one -------------------------------------------------
+
+  private folderPlans = new Map<string, { sharedProjectId: string; localProjectId: string; folder: string; at: number }>();
+  private sharing = new Set<string>();
+
+  // The folder of the person's own that a shared project synchronizes on this computer, or null (0rqestra's copy).
+  private sharedFolder(sharedProjectId: string): { folder: string; state: string } | null {
+    const link = this.myLinks().find((l) => l.sharedProjectId === sharedProjectId && l.path && this.isMirror(l.path));
+    return link?.folder && link.folderState && UUID.test(link.folderState) ? { folder: link.folder, state: link.folderState } : null;
+  }
+
+  private checkFolder(folder: string, sharedProjectId: string): string {
+    const copies = this.deps.workspaceDir ? [path.dirname(this.deps.workspaceDir(sharedProjectId))] : [];
+    const shared = this.deps.links.all().filter((l) => l.sharedProjectId !== sharedProjectId).map((l) => l.folder ?? l.path).filter((f) => f && !this.isMirror(f));
+    return shareableFolder(folder, { home: os.homedir(), appData: [...copies, ...(this.deps.appDataDir ? [this.deps.appDataDir] : [])], shared, caseInsensitive: this.deps.caseInsensitivePaths ?? false });
+  }
+
+  // What sharing a folder would do, for the person to confirm. chosen null: the project's own folder on this computer,
+  // and null back when it has none (0rqestra keeps the files then). Nothing is changed or sent.
+  async planSharedFolder(rawShared: unknown, rawLocal: unknown, chosen: string | null): Promise<SharedFolderPlan | null> {
+    const id = this.uuid(rawShared, "shared project");
+    const localProjectId = this.localId(rawLocal);
+    const found = this.sharedProject(id);
+    if (!found) throw new Error("Unknown shared project.");
+    // Without a chosen folder only for a project not yet shared from this computer: switching is always a choice.
+    if (!chosen && this.myLinks().some((l) => l.sharedProjectId === id && l.path && this.isMirror(l.path))) return null;
+    const folder = chosen ?? this.deps.userFolder?.(localProjectId) ?? null;
+    if (!folder || (!chosen && this.isMirror(folder))) return null;
+    const real = this.checkFolder(folder, id);
+    const team = found.project.workspace?.status === "ready" ? await this.backend(id).list() : [];
+    for (const [token, p] of this.folderPlans) if (this.now() - p.at > SELECTION_TTL_MS) this.folderPlans.delete(token);
+    const token = crypto.randomUUID();
+    this.folderPlans.set(token, { sharedProjectId: id, localProjectId, folder: real, at: this.now() });
+    return { token, folder: real, ...compareFolder(real, team) };
+  }
+
+  private takeFolderPlan(raw: unknown, sharedProjectId?: string): { sharedProjectId: string; localProjectId: string; folder: string } {
+    const token = String(raw);
+    const plan = this.folderPlans.get(token);
+    if (!plan || (sharedProjectId && plan.sharedProjectId !== sharedProjectId) || this.now() - plan.at > SELECTION_TTL_MS) throw new Error("Check what is shared again, then confirm.");
+    this.folderPlans.delete(token);
+    return plan;
+  }
+
+  // Someone who already works in this project shares a folder of their own, after confirming the plan.
+  async shareFolder(token: unknown): Promise<{ view: TeamsView; report: SyncReport }> {
+    const plan = this.takeFolderPlan(token);
+    const ws = this.sharedProject(plan.sharedProjectId)?.project.workspace;
+    if (!ws || ws.status !== "ready" || ws.revoked.includes(this.userId())) throw new Error("This project's workspace is not available to you.");
+    return this.useFolder(plan);
+  }
+
+  // Synchronizes the person's folder from now on. A copy that was shared until now sends its changes first, and nothing
+  // may be waiting for a decision there (it would be left behind). The new folder gets records of its own, so the first
+  // run compares every file: a difference is kept on both sides, and nothing is removed.
+  private async useFolder(plan: { sharedProjectId: string; localProjectId: string; folder: string }): Promise<{ view: TeamsView; report: SyncReport }> {
+    const id = plan.sharedProjectId;
+    const found = this.sharedProject(id);
+    if (!found) throw new Error("Unknown shared project.");
+    const link = this.myLinks().find((l) => l.sharedProjectId === id);
+    const folder = this.checkFolder(plan.folder, id);
+    const kept = link?.folder === folder ? this.sharedFolder(id) : null;
+    if (!kept && link?.path && this.isMirror(link.path)) await this.settleBeforeSwitch(id);
+    this.syncs.get(id)?.controller?.stop();
+    this.syncs.delete(id);
+    const share = kept ?? { folder, state: crypto.randomUUID() };
+    let report: SyncReport;
+    try {
+      report = toReport(await this.engine(id, share).sync({ settleMs: 0 }));
+    } catch (error) {
+      this.ensureSyncs(); // what was shared before goes on syncing
+      throw error;
+    }
+    const localProjectId = link?.localProjectId ?? plan.localProjectId;
+    const copy = this.mirror(id).filesDir;
+    this.saveLink(localProjectId, id, found.team.id, found.project.repo?.key ?? "", copy, share);
+    this.deps.releaseCopy?.(localProjectId, copy);
+    this.deps.grantCheckout?.(localProjectId, share.folder);
+    await this.load();
+    return { view: this.changed(), report };
+  }
+
+  private async settleBeforeSwitch(id: string): Promise<void> {
+    const engine = this.syncs.get(id)?.sync ?? this.engine(id);
+    try {
+      await engine.sync({ settleMs: 0 });
+    } catch (error) {
+      throw new Error(`The changes in this project could not be sent first: ${engine.current().message ?? (error as Error).message}`, { cause: error });
+    }
+    const s = engine.current();
+    if (s.conflicts.length || s.deletions.incoming || s.deletions.outgoing || s.pending) throw new Error("Decide what is waiting in this project first (conflicts or removals), then share your folder.");
   }
 
   // Owner: the project's files live in a managed workspace (0rqestra Cloud) or on the owner's own
@@ -2552,6 +2659,18 @@ export class TeamsService {
   // linked to its copy (filled from the folder the project already works in, then uploaded).
   async setupProjectWorkspace(raw: unknown): Promise<{ view: TeamsView; report: SyncReport | null }> {
     const v = (raw ?? {}) as Record<string, unknown>;
+    if (typeof v.shareFolder !== "string") return this.setUpWorkspace(v);
+    // A project about to share the person's folder gets no copy of its own meanwhile (linkMirror).
+    const id = String(v.sharedProjectId);
+    this.sharing.add(id);
+    try {
+      return await this.setUpWorkspace(v);
+    } finally {
+      this.sharing.delete(id);
+    }
+  }
+
+  private async setUpWorkspace(v: Record<string, unknown>): Promise<{ view: TeamsView; report: SyncReport | null }> {
     const id = this.uuid(v.sharedProjectId, "shared project");
     const found = this.sharedProject(id);
     if (!found) throw new Error("Unknown shared project.");
@@ -2563,6 +2682,15 @@ export class TeamsService {
     const checked = endpoint ? checkEndpoint(endpoint) : null;
     const quota = Number.isFinite(Number(v.quotaBytes)) && Number(v.quotaBytes) > 0 ? Math.floor(Number(v.quotaBytes)) : null;
     const retention = Number.isInteger(Number(v.retentionDays)) && Number(v.retentionDays) >= 1 && Number(v.retentionDays) <= 365 ? Number(v.retentionDays) : null;
+    const existing = this.myLinks().find((l) => l.sharedProjectId === id);
+    const localProjectId = existing?.localProjectId ?? (typeof v.localProjectId === "string" && LOCAL_ID.test(v.localProjectId) ? v.localProjectId : `shared-${id}`);
+    // The project's own folder is shared only after the person confirmed it (planSharedFolder). A project that already
+    // shares 0rqestra's copy keeps it: nothing is switched without being asked for.
+    const plan = typeof v.shareFolder === "string" ? this.takeFolderPlan(v.shareFolder, id) : null;
+    if (!plan && !(existing?.path && this.isMirror(existing.path))) {
+      const own = this.deps.userFolder?.(localProjectId) ?? null;
+      if (own && !this.isMirror(own)) throw new Error("Check what is shared first: this project has a folder of its own on this computer.");
+    }
     try {
       await this.call((api, token) => api.rpc(token, "set_project_workspace", { p_project_id: id, p_kind: kind, p_endpoint: checked, p_quota_bytes: quota, p_retention_days: retention }));
     } catch (error) {
@@ -2582,15 +2710,16 @@ export class TeamsService {
       throw new Error(`The workspace could not be set up: ${message} Press Set up again to retry.`, { cause: error });
     }
     await this.load();
-    const localProjectId = this.myLinks().find((l) => l.sharedProjectId === id)?.localProjectId ?? (typeof v.localProjectId === "string" && LOCAL_ID.test(v.localProjectId) ? v.localProjectId : `shared-${id}`);
+    if (plan) return this.useFolder(plan);
     const mirror = this.mirror(id);
+    const own = this.sharedFolder(id);
     const engine = this.engine(id);
     await engine.sync({ push: false });
-    const seed = this.deps.seedFolder?.(localProjectId) ?? null;
+    const seed = own ? null : this.deps.seedFolder?.(localProjectId) ?? null;
     if (seed && !this.isMirror(seed)) mirror.seedFrom(seed);
     const report = toReport(await engine.sync({ settleMs: 0 }));
     this.saveLink(localProjectId, id, found.team.id, found.project.repo?.key ?? "", mirror.filesDir);
-    this.deps.grantCheckout?.(localProjectId, mirror.filesDir);
+    this.deps.grantCheckout?.(localProjectId, own?.folder ?? mirror.filesDir);
     await this.load();
     return { view: this.changed(), report };
   }
@@ -2636,10 +2765,12 @@ export class TeamsService {
     return role === "owner" || role === "viewer" ? role : "member";
   }
 
-  private engine(sharedProjectId: string): WorkspaceSync {
+  // share: the person's own folder, with records of its own beside 0rqestra's copy (which is then left as it is).
+  private engine(sharedProjectId: string, share = this.sharedFolder(sharedProjectId)): WorkspaceSync {
     if (!this.deps.workspaceDir) throw new Error("This copy of Orqestra cannot keep remote workspaces.");
     const found = this.sharedProject(sharedProjectId);
-    return new WorkspaceSync({ dir: this.deps.workspaceDir(sharedProjectId), backend: this.backend(sharedProjectId), canWrite: found ? this.myRole(found) !== "viewer" && !this.liveReadOnly(sharedProjectId) : true, now: this.now });
+    const dir = this.deps.workspaceDir(sharedProjectId);
+    return new WorkspaceSync({ ...(share ? { dir: path.join(dir, "own", share.state), filesDir: share.folder } : { dir }), backend: this.backend(sharedProjectId), canWrite: found ? this.myRole(found) !== "viewer" && !this.liveReadOnly(sharedProjectId) : true, now: this.now });
   }
 
   // ---- Live view (main/live) ------------------------------------------------------------------------
@@ -2699,19 +2830,20 @@ export class TeamsService {
         unavailable: mine?.role === "viewer" ? "You can view this project but not share changes." : null });
       return { transport, via: "github", paths: area.folders, project: id, workDir: gh.link.path, dir: gh.stateDir, refresh: gh.refresh };
     }
-    const unavailable = !cloud ? "Share needs the project's files in Orqestra Cloud, or a GitHub repository linked to this project on this computer."
+    const shared = this.sharedFolder(id);
+    const unavailable = shared ? "Your folder is shared with the team: your changes are sent as you save them." : !cloud ? "Share needs the project's files in Orqestra Cloud, or a GitHub repository linked to this project on this computer."
       : mine?.role === "viewer" ? "You can view this project but not share changes."
       : (this.liveModes.get(id) ?? "off") !== "off" ? "The live view is on, so the builder's changes are already shared."
       : null;
     const dir = this.deps.workspaceDir ? this.deps.workspaceDir(id) : "";
     const seed = link ? this.deps.seedFolder?.(link.localProjectId) ?? null : null;
-    const workDir = seed && !this.isMirror(seed) ? seed : null;
+    const workDir = !shared && seed && !this.isMirror(seed) ? seed : null;
     const transport = new CloudTransport({
-      workDir, receiveBlocked: !cloud ? "Bringing files into your folder needs the project's files in Orqestra Cloud." : null, mirrorFiles: path.join(dir, "files"), stateFile: path.join(dir, "share", "outbox.json"), unavailable,
+      workDir, receiveBlocked: shared ? "Your folder is shared with the team: their changes arrive in it by themselves." : !cloud ? "Bringing files into your folder needs the project's files in Orqestra Cloud." : null, mirrorFiles: path.join(dir, "files"), stateFile: path.join(dir, "share", "outbox.json"), unavailable,
       freeBytes: ws?.usage ? Math.max(0, ws.usage.quotaBytes - ws.usage.usedBytes) : null,
       upload: async () => {
         const { report } = await this.pushWorkspace(id);
-        return { uploaded: report.uploaded, conflicts: report.conflicts, full: report.full ?? null };
+        return { uploaded: report.uploaded, conflicts: report.conflicts, full: report.full ?? null, waitingRemovals: report.waitingRemovals ?? [] };
       },
     });
     return { transport, via: "cloud", paths: area.folders, project: id, workDir, dir, refresh: async () => undefined };
@@ -2765,11 +2897,13 @@ export class TeamsService {
     const seed = link ? this.deps.seedFolder?.(link.localProjectId) ?? null : null;
     const owner = found.team.members.find((m) => m.role === "owner");
     const names = new Map(found.team.members.map((m) => [m.userId, m.name]));
+    // A shared folder of the person's own is the live copy itself: nothing is bridged into a second one.
+    const shared = this.sharedFolder(id)?.folder;
     return {
       sharedProjectId: id, userId: me, userName: names.get(me) ?? this.username ?? "you", builderName: owner?.name ?? "The owner",
       isBuilder: found.team.isOwner || found.project.canConfigureWorkspace === true,
-      backend: this.backend(id), calls: this.managedCalls(), dir, mirrorFiles: path.join(dir, "files"),
-      workDir: seed && !this.isMirror(seed) ? seed : null,
+      backend: this.backend(id), calls: this.managedCalls(), dir, mirrorFiles: shared ?? path.join(dir, "files"),
+      workDir: shared ?? (seed && !this.isMirror(seed) ? seed : null),
       nameOf: (u) => (u ? names.get(u) ?? null : null),
       syncState: () => {
         const st = this.syncs.get(id)?.status;
@@ -2830,14 +2964,14 @@ export class TeamsService {
       const kept = this.syncs.get(id);
       if (ws.revoked.includes(me) || ws.status === "disabled") {
         kept?.controller?.stop();
-        const status: SyncStatus = { ...(kept?.status ?? { version: null, pending: 0, conflicts: [], lastSyncAt: null, readOnly: false, files: 0 }), phase: "denied", message: "Your access to this workspace has ended. Your copy on this computer is kept." };
+        const status: SyncStatus = { ...(kept?.status ?? { version: null, pending: 0, conflicts: [], held: [], deletions: { incoming: null, outgoing: null }, lastSyncAt: null, readOnly: false, files: 0 }), phase: "denied", message: "Your access to this workspace has ended. Your copy on this computer is kept." };
         this.syncs.set(id, { key: "denied", sync: kept?.sync ?? this.engine(id), controller: null, status, lastVersion: kept?.lastVersion ?? null });
         wanted.add(id);
         continue;
       }
       if (ws.status !== "ready") continue;
       wanted.add(id);
-      const key = `${ws.kind}|${ws.endpoint ?? ""}|${this.myRole(found)}|${this.liveReadOnly(id) ? "live" : ""}`;
+      const key = `${ws.kind}|${ws.endpoint ?? ""}|${this.myRole(found)}|${this.liveReadOnly(id) ? "live" : ""}|${link.folderState ?? ""}`;
       if (kept && kept.key === key) continue;
       kept?.controller?.stop();
       const sync = this.engine(id);
@@ -2856,7 +2990,7 @@ export class TeamsService {
   // workspace is ready, so automatic sync starts. The copy is filled from the workspace, not seeded.
   private linkMirror(link: CheckoutLink): CheckoutLink {
     const ws = this.sharedProject(link.sharedProjectId)?.project.workspace;
-    if (!ws || ws.status !== "ready" || ws.revoked.includes(this.session?.user.id ?? "")) return link;
+    if (!ws || ws.status !== "ready" || ws.revoked.includes(this.session?.user.id ?? "") || this.sharing.has(link.sharedProjectId)) return link;
     try {
       const folder = this.mirror(link.sharedProjectId).filesDir;
       // The grant resolves the folder on disk, and a new member has none until the first sync.
@@ -2896,6 +3030,29 @@ export class TeamsService {
     if (choice !== "mine" && choice !== "theirs" && choice !== "both") throw new Error("Choose mine, theirs or both.");
     const engine = this.syncs.get(id)?.sync ?? this.engine(id);
     engine.resolve(conflictId, choice);
+    return this.pushWorkspace(id);
+  }
+
+  // A teammate's tool settings that wait: read one, then use it or keep what is here.
+  heldWorkspaceText(rawProject: unknown, rawHeld: unknown): Promise<{ path: string; text: string | null; cut: boolean }> {
+    const id = this.uuid(rawProject, "shared project");
+    return (this.syncs.get(id)?.sync ?? this.engine(id)).heldText(this.uuid(rawHeld, "change"));
+  }
+
+  async decideHeldWorkspaceChange(rawProject: unknown, rawHeld: unknown, choice: unknown): Promise<{ report: SyncReport; view: TeamsView }> {
+    const id = this.uuid(rawProject, "shared project");
+    const held = this.uuid(rawHeld, "change");
+    if (choice !== "use" && choice !== "keep") throw new Error("Choose to use it or to keep yours.");
+    await (this.syncs.get(id)?.sync ?? this.engine(id)).decideHeld(held, choice);
+    return this.pushWorkspace(id);
+  }
+
+  // Many deletions that wait: make them (or send them), or keep the files.
+  async decideWorkspaceDeletions(rawProject: unknown, rawList: unknown, choice: unknown): Promise<{ report: SyncReport; view: TeamsView }> {
+    const id = this.uuid(rawProject, "shared project");
+    const list = this.uuid(rawList, "list");
+    if (choice !== "remove" && choice !== "keep") throw new Error("Choose to remove the files or to keep them.");
+    await (this.syncs.get(id)?.sync ?? this.engine(id)).decideDeletions(list, choice);
     return this.pushWorkspace(id);
   }
 
@@ -3038,9 +3195,10 @@ export class TeamsService {
     await this.engine(found.project.id).sync({ push: false });
     const localProjectId = existing?.localProjectId ?? `shared-${found.project.id}`;
     this.saveLink(localProjectId, found.project.id, found.team.id, found.project.repo?.key ?? "", mirror.filesDir);
-    this.deps.grantCheckout?.(localProjectId, mirror.filesDir);
+    const folder = this.sharedFolder(found.project.id)?.folder ?? mirror.filesDir;
+    this.deps.grantCheckout?.(localProjectId, folder);
     await this.load();
-    return { localProjectId, folder: mirror.filesDir, reused };
+    return { localProjectId, folder, reused };
   }
 
   // ---- Automatic project joining (project-join.ts) -----------------------------------------------
@@ -3078,6 +3236,17 @@ export class TeamsService {
     return { join, view: this.changed() };
   }
 
+  // The answer to "needs_folder": a folder of the person's own, confirmed (its plan's token), or null to have 0rqestra
+  // keep the files.
+  async joinFolder(rawInvite: unknown, token: string | null): Promise<{ join: JoinView; view: TeamsView }> {
+    const inviteId = this.uuid(rawInvite, "invitation");
+    const r = this.joinStore.get(inviteId);
+    if (r?.state !== "needs_folder" || !r.sharedProjectId) throw new Error("That join is not waiting for a folder.");
+    const choice = token === null ? "copy" : this.takeFolderPlan(token, r.sharedProjectId);
+    const join = await this.runJoinOnce(inviteId, choice);
+    return { join, view: this.changed() };
+  }
+
   // The window opened the joined project (or the person dismissed a join that cannot go on).
   finishJoin(rawInvite: unknown): TeamsView {
     const inviteId = this.uuid(rawInvite, "invitation");
@@ -3104,10 +3273,10 @@ export class TeamsService {
     return Boolean(me) && this.joinStore.all().some((r) => r.state === "needs_github" && (!r.userId || r.userId === me));
   }
 
-  private runJoinOnce(inviteId: string): Promise<JoinView> {
+  private runJoinOnce(inviteId: string, choice?: JoinChoice): Promise<JoinView> {
     let run = this.joinRuns.get(inviteId);
     if (!run) {
-      run = this.runJoin(inviteId);
+      run = this.runJoin(inviteId, choice);
       this.joinRuns.set(inviteId, run);
       const forget = () => this.joinRuns.delete(inviteId);
       run.then(forget, forget);
@@ -3115,7 +3284,7 @@ export class TeamsService {
     return run;
   }
 
-  private async runJoin(inviteId: string): Promise<JoinView> {
+  private async runJoin(inviteId: string, choice?: JoinChoice): Promise<JoinView> {
     let r = this.joinStore.get(inviteId)!;
     const set = (patch: Partial<JoinRecord>): JoinRecord => {
       r = this.joinStore.put({ ...r, ...patch });
@@ -3148,11 +3317,20 @@ export class TeamsService {
       const repo = found.project.repo;
       set({ role, step: "workspace", projectName: found.project.name, workspace: { kind, path: null, reused: false }, message: ws ? `${found.project.name} keeps its files in ${ws.kind === "managed" ? "Orqestra Cloud" : "its owner's workspace server"}.` : kind === "github" ? `${found.project.name} uses ${repo!.owner}/${repo!.name} (${found.project.branch}).` : `${found.project.name} keeps its files in Orqestra.` });
       // 3. Connect: reuse this computer's valid copy, else clone it (never into a folder holding anything else).
+      // Nothing is made on this computer until the person has said which folder of theirs is shared (desktop).
+      // A viewer's changes are never sent, so there is nothing to ask them.
+      if (!choice && role !== "viewer" && this.deps.userFolder && (kind === "managed" || kind === "remote") && ws?.status === "ready" && !this.myLinks().some((l) => l.sharedProjectId === projectId && l.path)) {
+        return joinView(set({ state: "needs_folder", step: "provision", message: `Choose the folder you work in on ${found.project.name} to share it with the team, or let Orqestra keep the files.` }));
+      }
       set({ step: "provision", message: kind === "github" ? `Connecting to ${repo!.owner}/${repo!.name}…` : kind === "managed" || kind === "remote" ? "Fetching the project's files…" : `Connecting ${found.project.name}…` });
       let localProjectId: string;
       let folder: string | null = null;
       let reused = false;
-      if (kind === "managed" || kind === "remote") {
+      if ((kind === "managed" || kind === "remote") && choice && choice !== "copy") {
+        localProjectId = `shared-${projectId}`;
+        folder = choice.folder;
+        await this.useFolder({ ...choice, localProjectId });
+      } else if (kind === "managed" || kind === "remote") {
         const c = await this.connectWorkspace(found);
         localProjectId = c.localProjectId;
         folder = c.folder;
@@ -3334,7 +3512,7 @@ export class TeamsService {
           sharedProjectId: project.id,
           read: this.deps.git,
           git: this.deps.spawnGit,
-          skip: this.myLinks().filter((l) => l.sharedProjectId !== project.id).map((l) => l.path),
+          skip: this.myLinks().filter((l) => l.sharedProjectId !== project.id).map((l) => l.folder ?? l.path),
           onProgress: (progress) => this.setCheckout(project.id, { progress }),
         });
         if (!r.ok) throw new Error(r.problem);
@@ -3343,6 +3521,7 @@ export class TeamsService {
       }
       const localProjectId = existing?.localProjectId ?? `shared-${project.id}`;
       this.saveLink(localProjectId, project.id, team.id, repo.key, folder);
+      folder = this.sharedFolder(project.id)?.folder ?? folder;
       this.deps.grantCheckout?.(localProjectId, folder);
       await this.load();
       this.setCheckout(project.id, { state: "ready", progress: null, problem: null });
@@ -3444,12 +3623,18 @@ export class TeamsService {
     return raw;
   }
 
-  private saveLink(localProjectId: string, sharedProjectId: string, teamId: string, repoKey: string, folder: string): void {
+  private saveLink(localProjectId: string, sharedProjectId: string, teamId: string, repoKey: string, folder: string, own?: { folder: string; state: string }): void {
     const config = this.configured()!;
     const me = this.userId();
-    const clash = folder ? this.myLinks().find((l) => l.localProjectId !== localProjectId && l.sharedProjectId !== sharedProjectId && l.path && sameFolder(l.path, folder, this.deps.caseInsensitivePaths ?? false)) : undefined;
+    const same = (a: string | undefined, b: string) => Boolean(a) && sameFolder(a!, b, this.deps.caseInsensitivePaths ?? false);
+    const clash = folder ? this.myLinks().find((l) => l.localProjectId !== localProjectId && l.sharedProjectId !== sharedProjectId && (same(l.path, folder) || same(l.folder, folder))) : undefined;
     if (clash) throw new Error("This folder is already linked to another shared project.");
-    this.deps.links.put({ localProjectId, sharedProjectId, teamId, repoKey, path: folder, userId: me, server: config.url, linkedAt: new Date(this.now()).toISOString() });
+    // The person's own shared folder stays with the link when it is saved again for 0rqestra's copy (set up or joined
+    // again), and linking that very folder as the checkout changes nothing about what is shared.
+    const before = this.myLinks().find((l) => l.sharedProjectId === sharedProjectId);
+    const linkedItself = Boolean(folder) && !this.isMirror(folder) && same(before?.folder, folder);
+    const share = own ?? (folder && (this.isMirror(folder) || linkedItself) && before?.folder && before.folderState ? { folder: before.folder, state: before.folderState } : undefined);
+    this.deps.links.put({ localProjectId, sharedProjectId, teamId, repoKey, path: linkedItself ? before!.path : folder, ...(share ? { folder: share.folder, folderState: share.state } : {}), userId: me, server: config.url, linkedAt: new Date(this.now()).toISOString() });
   }
 
   // After accepting a project: links it to the local project made for it, without a folder. A
@@ -3653,7 +3838,8 @@ export class TeamsService {
   // The local folder linked to a shared project, for "Open folder". Null when there is none.
   linkedFolder(sharedProjectId: unknown): string | null {
     if (typeof sharedProjectId !== "string") return null;
-    return this.myLinks().find((l) => l.sharedProjectId === sharedProjectId)?.path ?? null;
+    const link = this.myLinks().find((l) => l.sharedProjectId === sharedProjectId);
+    return link ? link.folder ?? link.path : null;
   }
 }
 
@@ -3662,7 +3848,7 @@ function toReport(r: CycleReport): SyncReport {
   const reason = (k: string) => (k === "deleted_there" ? "Removed by a teammate but changed here. Both kept: choose which stays." : k === "deleted_here" ? "Removed here but changed by a teammate. Their version is kept: choose which stays." : "Changed here and by a teammate. Both versions are kept: choose which stays.");
   return {
     downloaded: r.downloaded, uploaded: r.uploaded, removed: r.removed, unchanged: 0,
-    conflicts: r.conflicts.map((c) => ({ path: c.path, reason: reason(c.kind) })),
-    renamed: r.renamed, version: r.version, full: r.full ?? null,
+    conflicts: [...r.conflicts.map((c) => ({ path: c.path, reason: reason(c.kind) })), ...(r.held ?? []).map((h) => ({ path: h.path, reason: "A teammate's tool settings. They are used here only when you approve them." }))],
+    renamed: r.renamed, version: r.version, full: r.full ?? null, ...(r.waitingRemovals ? { waitingRemovals: r.waitingRemovals } : {}),
   };
 }

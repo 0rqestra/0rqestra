@@ -84,7 +84,7 @@ describe("reviewing one run's changes", () => {
     expect(oldApp.status).toBe("replaced");
     expect(oldApp.reason).toMatch(/later run/);
     expect(oldApp.diff).toBe("");
-    expect(service.pendingByRun("p1")).toEqual({ r1: { pending: 2, current: 1 }, r2: { pending: 2, current: 2 } });
+    expect(service.pendingByRun("p1")).toMatchObject({ r1: { pending: 2, current: 1 }, r2: { pending: 2, current: 2 } });
     // Even when asked for directly, r1's review refuses app.ts and another run's file.
     const r = await service.applyRun("p1", "r1", one.previewId, ["app.ts", "only-r2.ts", "only-r1.ts"]);
     expect(r.applied).toEqual(["only-r1.ts"]);
@@ -190,7 +190,25 @@ describe("reviewing one run's changes", () => {
     const review = await restarted.reviewRun("p1", "r1");
     expect(review.files.map((f) => f.path)).toEqual(["app.ts"]);
     expect(review.checks).toMatchObject([{ label: "Tests", exitCode: 0, passed: true, agent: "Tess" }]);
-    expect(restarted.pendingByRun("p1")).toEqual({ r1: { pending: 1, current: 1 } });
+    expect(restarted.pendingByRun("p1")).toMatchObject({ r1: { pending: 1, current: 1, held: [{ path: "app.ts", needsTeam: false }] } });
+  });
+
+  it("lands in the project's primary folder when it accepts changes, whatever was granted first", async () => {
+    const { store } = setup();
+    const second = path.join(dir, "second");
+    fs.mkdirSync(second);
+    let primary: string | null = second;
+    const service = new AccessService(store, () => workspace, () => {}, () => null, { checkoutFor: () => checkout, branchOf: async () => null, primaryFor: () => primary });
+    const added = store.addFolder("p1", second).folders.find((f) => f.path === second)!;
+    // The primary folder is only read: the folder that accepts changes, as before.
+    expect((await service.reviewRun("p1", "r1")).destination!.path).toBe(checkout);
+    store.setFolderWrite("p1", added.id, true);
+    expect((await service.reviewRun("p1", "r1")).destination!.path).toBe(second);
+    // Another folder chosen in the review wins.
+    const first = store.project("p1").folders[0]!.id;
+    expect((await service.reviewRun("p1", "r1", first)).destination!.path).toBe(checkout);
+    primary = null;
+    expect((await service.reviewRun("p1", "r1")).destination!.path).toBe(checkout);
   });
 
   it("forgets a run's waiting changes after Undo", async () => {
@@ -229,7 +247,7 @@ describe("a finished run in 0rqestra's own copy of a project", () => {
     await run(service, "r1", { "app.ts": "export const app = 2;\n", "src/new.ts": "export const n = 1;\n" });
     expect(read("app.ts")).toBe("export const app = 2;\n");
     expect(read("src/new.ts")).toBe("export const n = 1;\n");
-    expect(service.pendingByRun("p1")).toEqual({});
+    expect(service.pendingByRun("p1")).toMatchObject({ r1: { pending: 0, current: 0 } });
   });
 
   it("keeps a file that was changed after the run wrote it, and leaves that one for review", async () => {
@@ -239,7 +257,7 @@ describe("a finished run in 0rqestra's own copy of a project", () => {
     });
     expect(read("app.ts")).toBe("export const app = 'a teammate';\n");
     expect(read("new.ts")).toBe("export const n = 1;\n");
-    expect(service.pendingByRun("p1")).toEqual({ r1: { pending: 1, current: 1 } });
+    expect(service.pendingByRun("p1")).toMatchObject({ r1: { pending: 1, current: 1 } });
   });
 
   it("adds what passed of a run that failed, never the files of a task that did not", async () => {
@@ -253,14 +271,10 @@ describe("a finished run in 0rqestra's own copy of a project", () => {
     expect(fs.existsSync(path.join(checkout, "broken.ts"))).toBe(false);
   });
 
-  it("adds nothing after the person stopped the run, or asked to review first", async () => {
-    const { service, store } = own();
+  it("adds nothing after the person stopped the run", async () => {
+    const { service } = own();
     await run(service, "r1", { "new.ts": "export const n = 1;\n" }, { finish: "stopped" });
     expect(fs.existsSync(path.join(checkout, "new.ts"))).toBe(false);
-    expect(store.setReviewFirst("p1", true).reviewFirst).toBe(true);
-    await run(service, "r2", { "other.ts": "export const o = 1;\n" });
-    expect(fs.existsSync(path.join(checkout, "other.ts"))).toBe(false);
-    expect(store.setReviewFirst("p1", false).reviewFirst).toBe(false);
   });
 
   it("leaves a folder of the person's own as it is", async () => {

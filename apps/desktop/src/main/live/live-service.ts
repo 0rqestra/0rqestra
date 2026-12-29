@@ -2,8 +2,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { GitRunner } from "../access/git";
+import { resolveForRead, writeInside } from "../access/paths";
 import type { SyncBackend } from "../workspace/remote-workspace";
-import { syncablePath } from "../workspace/sync-policy";
+import { needsApproval, syncablePath } from "../workspace/sync-policy";
 import { LiveFeed, type LiveEntry, type LiveFile } from "./live-feed";
 import { liveExclusion, WITHHELD_TEXT } from "./live-filter";
 import { LiveOutbox, type BridgeReport } from "./live-outbox";
@@ -11,6 +12,7 @@ import { IdeaEvaluator, LiveNotes, readHolders, type LiveCalls, type LiveMode, t
 import { LivePublisher, type PublishPreview } from "./live-publish";
 import { WorkspaceSync } from "../workspace/workspace-sync";
 import { pathsOverlap } from "../teams/reservations";
+import { missingOnServer } from "../teams/supabase-api";
 
 // The live view of one shared project on this computer: what the partner sees (the change feed, files, diffs,
 // notes) and what the builder runs (the bridge from the working folder, the idea queue, publishing). It is
@@ -79,6 +81,8 @@ export interface LiveView {
 }
 
 export const MIN_EVAL_MS = 15_000;
+// How soon the mode is asked for again after a read that got no answer.
+const MODE_RETRY_MS = 30_000;
 
 interface Runtime {
   ctx: LiveContext;
@@ -86,7 +90,11 @@ interface Runtime {
   notes: LiveNotes;
   evaluator: IdeaEvaluator;
   outbox: LiveOutbox | null;
+  // The folder the bridge reads (the project can be moved to another one while the app runs).
+  outboxFrom: string | null;
   mode: LiveMode;
+  // The server has said what the mode is.
+  modeKnown: boolean;
   modeAt: number;
   noteList: LiveNote[];
   lastEvalAt: number;
@@ -121,31 +129,47 @@ export class LiveService {
     const notes = new LiveNotes(ctx.calls, id);
     const r: Runtime = {
       ctx, notes, feed: new LiveFeed({ backend: ctx.backend, dir: path.join(ctx.dir, "live"), nameOf: ctx.nameOf, now: this.now, paused: () => this.deps.paused?.(id) ?? false }),
-      evaluator: new IdeaEvaluator(ctx.calls, notes, id, this.now), outbox: null, mode: "off", modeAt: Number.NEGATIVE_INFINITY, noteList: [], lastEvalAt: Number.NEGATIVE_INFINITY, timer: null, unavailable: false, bridge: null, wantNotes: false,
+      evaluator: new IdeaEvaluator(ctx.calls, notes, id, this.now), outbox: null, outboxFrom: null, mode: "off", modeKnown: false, modeAt: Number.NEGATIVE_INFINITY, noteList: [], lastEvalAt: Number.NEGATIVE_INFINITY, timer: null, unavailable: false, bridge: null, wantNotes: false,
     };
     this.rt.set(id, r);
     return r;
   }
 
-  // Reads the project's mode (at most every modeEveryMs unless forced) and starts or stops the bridge.
-  private async readMode(r: Runtime, force = false): Promise<void> {
-    if (!force && this.now() - r.modeAt < (this.deps.modeEveryMs ?? 5 * 60_000)) return;
+  // Reads the project's mode (at most every modeEveryMs unless forced) and starts or stops the bridge. False when
+  // the server could not be asked: what was known before then stays, so a lost connection never makes a partner's
+  // copy writable or stops the builder's bridge.
+  private async readMode(r: Runtime, force = false): Promise<boolean> {
+    const every = this.deps.modeEveryMs ?? 5 * 60_000;
+    if (!force && this.now() - r.modeAt < every) return true;
     r.modeAt = this.now();
     try {
       r.mode = await r.notes.mode();
       r.unavailable = false;
-    } catch {
+    } catch (error) {
+      if (!missingOnServer(error) && !missingOnServer((error as { cause?: unknown } | null)?.cause)) {
+        r.modeAt = this.now() - every + Math.min(MODE_RETRY_MS, every);
+        r.unavailable = !r.modeKnown;
+        return false;
+      }
       // A server without the live view's database update: the project simply has no live view.
       r.mode = "off";
       r.unavailable = true;
     }
+    r.modeKnown = true;
     this.deps.onMode?.(r.ctx.sharedProjectId, r.mode, r.ctx.isBuilder);
     this.syncBridge(r);
+    return true;
   }
 
   private syncBridge(r: Runtime): void {
-    const want = r.ctx.isBuilder && r.mode !== "off" && r.ctx.workDir !== null;
+    // A shared folder of the builder's own is the live copy already (mirrorFiles is workDir): nothing to copy.
+    const want = r.ctx.isBuilder && r.mode !== "off" && r.ctx.workDir !== null && r.ctx.workDir !== r.ctx.mirrorFiles;
+    if (r.outbox && r.outboxFrom !== r.ctx.workDir) {
+      r.outbox.stop();
+      r.outbox = null;
+    }
     if (want && !r.outbox) {
+      r.outboxFrom = r.ctx.workDir;
       r.outbox = new LiveOutbox({
         workDir: r.ctx.workDir!, mirrorFiles: r.ctx.mirrorFiles, stateFile: path.join(r.ctx.dir, "live", "outbox.json"), debounceMs: this.deps.bridgeDebounceMs,
         onReport: (report) => { r.bridge = report; },
@@ -180,8 +204,7 @@ export class LiveService {
 
   private async refreshAll(r: Runtime, force = false): Promise<void> {
     this.stats.refreshes++;
-    await this.readMode(r, force);
-    if (r.mode === "off") return;
+    if (!(await this.readMode(r, force)) || r.mode === "off") return;
     if (!this.deps.paused?.(r.ctx.sharedProjectId)) await r.feed.refresh();
     r.noteList = await r.notes.list();
     // The queue: only the builder, only in Collaborate, at most every MIN_EVAL_MS, and only for ideas that wait.
@@ -266,6 +289,7 @@ export class LiveService {
     if (mode !== "off" && mode !== "watch" && mode !== "collaborate") throw new Error("Choose Watch only or Collaborate.");
     await r.notes.setMode(mode);
     r.mode = mode;
+    r.modeKnown = true;
     r.modeAt = this.now();
     this.deps.onMode?.(id, mode, true);
     this.syncBridge(r);
@@ -338,46 +362,44 @@ export class LiveService {
     if (!r.ctx.workDir) throw new Error("This project has no folder on this computer to apply it to.");
     const rel = syncablePath(note.path);
     if (!rel || liveExclusion(rel)) throw new Error("That file is not shared in the live view.");
+    if (needsApproval(rel)) throw new Error(`Not applied: ${rel} holds tool settings, which can start programs on this computer. If you want this change, make it in the file yourself.`);
     const holders = await readHolders(r.ctx.calls, id);
     const hit = holders.hard.find((h) => h.paths.some((p) => pathsOverlap(rel, p)));
     if (hit) {
       await r.notes.decide(note, "blocked", { reason: `Collides with ${rel} (${hit.who}).`, paths: [rel] });
       throw new Error(`Not applied: ${rel} is being worked on by ${hit.who}. The edit waits.`);
     }
-    const file = path.join(r.ctx.workDir, ...rel.split("/"));
-    let current: Buffer | null;
-    try {
-      current = fs.readFileSync(file);
-    } catch {
-      current = null;
-    }
+    const current = this.ownFile(r.ctx.workDir, rel);
     if ((current ? sha(current) : null) !== note.sha) {
       await r.notes.decide(note, "blocked", { reason: `${rel} changed since this edit was made. Compare both versions.`, paths: [rel] });
       throw new Error(`Not applied: ${rel} changed after the edit was proposed, so nothing was overwritten.`);
     }
     const text = await r.notes.editText(note.id);
     if (text === null) throw new Error("The proposed text is missing.");
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${crypto.randomBytes(4).toString("hex")}.orqestra-tmp`;
-    fs.writeFileSync(tmp, text);
-    fs.renameSync(tmp, file);
+    writeInside(fs.realpathSync.native(r.ctx.workDir), rel, text, { localNames: true });
     await r.notes.decide(note, "merged", { reason: "Applied by the builder." });
     r.noteList = await r.notes.list();
     r.outbox?.trigger();
     return this.view(id, { refresh: false });
   }
 
+  // A file in the project folder on this computer; null when it is not there, or a link leads out of the folder.
+  private ownFile(workDir: string, rel: string): Buffer | null {
+    try {
+      return fs.readFileSync(resolveForRead(fs.realpathSync.native(workDir), rel, { localNames: true }));
+    } catch {
+      return null;
+    }
+  }
+
   async proposedEdit(id: string, noteId: unknown): Promise<{ text: string | null; current: string | null }> {
     const r = this.builder(id);
     const note = (await r.notes.list()).find((n) => n.id === noteId);
     if (!note?.path) return { text: null, current: null };
-    let current: string | null;
-    try {
-      current = fs.readFileSync(path.join(r.ctx.workDir ?? "", ...note.path.split("/")), "utf8");
-    } catch {
-      current = null;
-    }
-    return { text: await r.notes.editText(note.id), current };
+    // Only a file that the live view shares, the same as when the edit is applied.
+    const rel = syncablePath(note.path);
+    const current = rel && !liveExclusion(rel) && r.ctx.workDir ? this.ownFile(r.ctx.workDir, rel) : null;
+    return { text: await r.notes.editText(note.id), current: current?.toString("utf8") ?? null };
   }
 
   // ---- publishing ----
@@ -414,7 +436,7 @@ export class LiveService {
     backend.changes = (...args) => guarded(() => r.ctx.backend.changes(...args));
     backend.getVersion = (...args) => guarded(() => r.ctx.backend.getVersion(...args));
     fs.rmSync(ready, { force: true });
-    const sync = new WorkspaceSync({ dir, backend, canWrite: false, settleMs: 0 });
+    const sync = new WorkspaceSync({ dir, backend, canWrite: false, settleMs: 0, followDeletions: true });
     await sync.sync({ push: false, settleMs: 0 });
     check();
     fs.writeFileSync(ready, "ready");

@@ -18,6 +18,10 @@ export interface CheckoutLink {
   teamId: string;
   repoKey: string;
   path: string;
+  // The person's own folder, synchronized with the team's workspace in place of the copy 0rqestra keeps (path
+  // then still names that copy, unused). folderState names the sync's own records for this choice of folder.
+  folder?: string;
+  folderState?: string;
   // The Supabase account and project the link belongs to, so another account on this computer
   // does not see it.
   userId: string;

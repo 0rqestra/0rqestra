@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { directSummary, kindLabel, locationDetail, networkFormProblem, networkProtocol, remoteFormProblem, splitAddress } from './workspace-ui.mjs';
+import { directSummary, kindLabel, locationDetail, networkFormProblem, networkProtocol, remoteFormProblem, shareQuestion, splitAddress } from './workspace-ui.mjs';
 
 describe('workspace in the window', () => {
   it('names every kind and explains unavailable locations', () => {
@@ -56,10 +56,17 @@ describe('shared workspace usage', () => {
 
 describe('automatic sync lines (phase 4)', () => {
   it('describes each sync state, conflicts and the work log', async () => {
-    const { syncLine, conflictText, workLine } = await import('./workspace-ui.mjs');
+    const { deletionText, heldText, syncLine, conflictText, workLine } = await import('./workspace-ui.mjs');
     expect(syncLine({ phase: 'idle', version: 12, pending: 0, conflicts: [] }, { kind: 'managed' })).toEqual({ level: 'ok', text: 'In sync · version 12' });
     expect(syncLine({ phase: 'host_unavailable', version: 3, pending: 2, conflicts: [] }, { kind: 'remote' }).text).toMatch(/owner's workspace server is unavailable.*2 changes waiting/);
     expect(syncLine({ phase: 'idle', version: 3, pending: 0, conflicts: [{}], readOnly: true }).level).toBe('warn');
+    expect(syncLine({ phase: 'idle', version: 3, pending: 0, conflicts: [], held: [{ declined: false }, { declined: true }] })).toEqual({ level: 'warn', text: 'In sync · version 3 · 1 tool setting from teammates waits for your approval' });
+    expect(syncLine({ phase: 'idle', version: 3, pending: 0, conflicts: [], deletions: { incoming: { count: 25 }, outgoing: null } })).toEqual({ level: 'warn', text: 'In sync · version 3 · 25 deletions wait for your confirmation' });
+    expect(deletionText({ count: 25, by: 'u1' }, true, false, () => 'Ann')).toMatchObject({ title: 'Ann removed 25 files', remove: 'Remove 25 files here too', keep: 'Keep them, and put them back for everyone' });
+    expect(deletionText({ count: 25, by: null }, true, true).keep).toBe('Keep them here');
+    expect(deletionText({ count: 25, by: null }, false)).toMatchObject({ title: 'You removed 25 files', remove: 'Remove 25 files for everyone', keep: 'Put them back here' });
+    expect(heldText({ kind: 'put', by: 'u1' }, () => 'Ann')).toMatch(/^Shared by Ann\. It can start programs/);
+    expect(heldText({ kind: 'delete', by: null }, () => 'a teammate')).toBe('A teammate removed it. It is still here until you decide.');
     expect(syncLine({ phase: 'denied', message: null }).level).toBe('off');
     expect(conflictText({ kind: 'both_changed', by: 'u1' }, () => 'Ann')).toBe('Changed here and by Ann. Both versions are kept.');
     expect(workLine({ kind: 'agent.activity', actor: 'u1', info: { action: 'task_done', agentName: 'Builder', title: 'Login page' } }, () => 'Ann')).toBe('Ann (Builder) finished Login page');
@@ -112,5 +119,23 @@ describe('partial answers never crash the workspace settings', () => {
     const found = findSharedProject({ teams: [{ id: 't', projects: [{ id: 's', link: { localProjectId: 'p' } }] }] }, { id: 'p' });
     expect(found.sp.id).toBe('s');
     expect(found.team.members).toEqual([]);
+  });
+});
+
+describe('the question before a folder is shared', () => {
+  it('says what is sent, added, kept on both sides and never sent', () => {
+    const q = shareQuestion({ folder: '/code/site', upload: 12, download: 1, conflicts: 2, secrets: 1, ignored: 4, tooLarge: 1, git: true });
+    expect(q.split('\n\n')[0]).toBe('Share this folder with the team?');
+    expect(q).toContain('/code/site');
+    expect(q).toContain('12 files will be sent to the team. 1 file of the team’s will be added to the folder. 2 files differ: both versions are kept and you choose.');
+    expect(q).toContain('Never sent: 1 secret file, node_modules, .git and caches, 4 files your ignore files name, 1 file over 25 MB.');
+    expect(q).toContain('switching branches');
+  });
+
+  it('stays short when there is nothing to move', () => {
+    const q = shareQuestion({ folder: '/code/site', upload: 0, download: 0, conflicts: 0, secrets: 0, ignored: 0, tooLarge: 0, git: false });
+    expect(q).toContain('already match');
+    expect(q).toContain('Never sent: secret files, node_modules, .git and caches.');
+    expect(q).not.toContain('Git folder');
   });
 });

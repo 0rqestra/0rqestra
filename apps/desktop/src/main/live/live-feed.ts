@@ -45,6 +45,7 @@ export class LiveFeed {
   private readonly cacheDir: string;
   private readonly now: () => number;
   private reading: Promise<void> | null = null;
+  private next: Promise<void> | null = null;
   // How many reads of the change log this feed has made (the traffic test counts them).
   reads = 0;
   contentFetches = 0;
@@ -76,10 +77,17 @@ export class LiveFeed {
     return syncablePath(p) !== null && liveExclusion(p) === null;
   }
 
-  // Reads what changed since the last read (the first time: the file list). Never downloads content.
+  // Reads what changed since the last read (the first time: the file list). Never downloads content. Asked for
+  // while a read is running, it reads once more afterwards: the running one may already have its answer, without
+  // the change this call is about.
   refresh(): Promise<void> {
     if (this.o.paused?.()) return Promise.resolve();
-    if (this.reading) return this.reading;
+    if (this.reading) {
+      return (this.next ??= this.reading.catch(() => undefined).then(() => {
+        this.next = null;
+        return this.refresh();
+      }));
+    }
     this.reading = (async () => {
       this.reads++;
       if (this.s.cursor === null) await this.initial();
@@ -92,8 +100,9 @@ export class LiveFeed {
   }
 
   private async initial(): Promise<void> {
-    const files = await this.o.backend.list();
+    // The version first: a change that comes between the two is then read again, instead of never.
     const page = await this.o.backend.changes(Number.MAX_SAFE_INTEGER, 1);
+    const files = await this.o.backend.list();
     if (this.o.paused?.()) return;
     this.s.tree = {};
     this.s.hidden = 0;

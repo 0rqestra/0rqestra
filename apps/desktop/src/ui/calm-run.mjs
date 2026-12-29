@@ -18,6 +18,7 @@ const REASON_HELP = {
   usage_limit: 'The tool reached its usage limit. Wait until it resets or choose another model, then ask me to continue.',
   model_unavailable: 'The model is not available. Choose another model for the agent, then ask me to continue.',
   limit: 'The request budget for this work is used up. Ask me to continue to give it a new budget.',
+  access: 'Allow it in Computer access (the button on the task above), then press Retry there. Nothing was planned again.',
   user_input: 'An agent needs an answer from you (above). Answer it and the work continues.',
 };
 
@@ -36,11 +37,19 @@ export function creditsStopped(run) {
   return (run?.tasks || []).some((t) => openTask(t) && /\bis used up\b/i.test(orqestraRefusal(t)) && !/budget/i.test(orqestraRefusal(t)));
 }
 
-// Whether a run's changes have somewhere to land on this computer: a folder shared with the project, or its linked
-// checkout (access:view in main/access/access-ipc.ts). Without one the customer app offers no Review changes: the
-// team's files are already in the project and its preview, and the review could only say that no folder accepts them.
-export function hasChangeFolder(view) {
-  return Boolean(view && ((Array.isArray(view.folders) && view.folders.length > 0) || view.checkout));
+// What a finished run did not put into the folder, for its card: one line, and each file with why.
+export function unfinishedFiles(changes) {
+  const files = changes?.held || [];
+  if (!files.length) return null;
+  const n = files.length;
+  return { text: `Not finished: ${n} file${n === 1 ? ' is' : 's are'} not in your folder.`, files, needsTeam: files.some((f) => f.needsTeam) };
+}
+
+// A run's files that are in the person's folder, and where the versions they replaced are (main/access/run-backups.ts).
+export function addedFiles(changes) {
+  const n = changes?.applied || 0;
+  if (!n) return null;
+  return `${n} file${n === 1 ? ' is' : 's are'} in your folder.${changes.saved ? ` The versions they replaced are saved for 30 days in ${changes.saved}.` : ''}`;
 }
 
 // An instruction the app sent to the Manager by itself (automatic recovery: another round, or a decision the team
@@ -194,6 +203,7 @@ export function runEndMessage(run, { rest = null, published = false } = {}) {
   const failure = open.map(orqestraFailure).find(Boolean);
   if (stopped === 'replans') lines.push('I planned two more rounds without finishing it, so I stopped here. Tell me what to change, or ask me to try again.');
   else if (stopped === 'budget') lines.push(REASON_HELP.limit);
+  else if (run.needsPerson && run.summary) lines.push(run.summary);
   else if (refusal) lines.push(`${/[.!?]$/.test(refusal) ? refusal : `${refusal}.`} Then ask me to continue; what is finished stays in the project.`);
   else if (failure) lines.push(`${/[.!?]$/.test(failure) ? failure : `${failure}.`} Ask me to continue in a moment; what is finished stays in the project.`);
   else if (kind) lines.push(REASON_HELP[kind]);
@@ -302,7 +312,10 @@ export function refusedNote(refused) {
 // two buttons and a line below them.
 export function undoneText(undone) {
   const n = (Array.isArray(undone?.restored) ? undone.restored.length : 0) + (Array.isArray(undone?.removed) ? undone.removed.length : 0);
-  if (n === 1) return 'Undone: 1 file is back as it was before this run.';
-  if (n > 1) return `Undone: ${n} files are back as they were before this run.`;
-  return 'Changes undone.';
+  // Files in the person's folder that changed after the run: Undo leaves them.
+  const kept = Array.isArray(undone?.kept) ? undone.kept : [];
+  const left = kept.length ? ` Not changed in your folder, because you may have edited ${kept.length === 1 ? 'it' : 'them'} since: ${listOf(kept, 3)}.` : '';
+  if (n === 1) return `Undone: 1 file is back as it was before this run.${left}`;
+  if (n > 1) return `Undone: ${n} files are back as they were before this run.${left}`;
+  return `Changes undone.${left}`;
 }

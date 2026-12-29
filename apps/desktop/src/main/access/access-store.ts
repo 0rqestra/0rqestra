@@ -6,36 +6,43 @@ import { AccessDenied, liveRoot, relativeParts, resolveForRead } from "./paths";
 // Computer access, per project, kept on this computer only (userData/access/access.json; never sent
 // to Teams or anywhere else). A project has folders the user granted, with whether agents may write
 // there; each agent (by its permanent key) has its own permissions in that project; and the project
-// has commands the user approved, each with its working folder. Nothing is allowed by default, except in
-// the project's own 0rqestra workspace (this computer's copy of a cloud project): there every agent
-// without ticks of its own may read, run approved checks and have reviewed changes applied.
+// has commands the user approved, each with its working folder. A folder the person adds is open to the whole
+// team: every agent without ticks of its own, also one hired later, may read it and deliver changes to it (the
+// folder's own "Allow changes" still decides). Secret files are left out. In the project's own 0rqestra workspace
+// (this computer's copy of a cloud project) such an agent may also run approved checks. Ticks the person set for an
+// agent, "Revoke all agents" and a folder closed to the team always win.
 // The file is read again on every check, so a revoke takes effect at once, also during a run.
 
-// readAll: the folder is shared with every agent of the project, to read only (the Workspace Library).
+// readAll: true, every agent may read the folder whatever its ticks say; false, the person closed it to agents
+// without ticks of their own; not set, the default above.
 export interface FolderGrant { id: string; path: string; write: boolean; addedAt: string; readAll?: boolean }
 export interface AgentAccess { read: boolean; write: boolean; commands: boolean }
 export interface ApprovedCommand { id: string; label: string; command: string; folderId: string; cwd: string; approvedAt: string }
-interface ProjectAccess { folders: FolderGrant[]; agents: Record<string, AgentAccess>; commands: ApprovedCommand[]; localChecks?: boolean; defaultsOff?: boolean; reviewFirst?: boolean }
+interface ProjectAccess { folders: FolderGrant[]; agents: Record<string, AgentAccess>; commands: ApprovedCommand[]; localChecks?: boolean; defaultsOff?: boolean }
 interface AccessFile { version: 1; projects: Record<string, ProjectAccess> }
 
 export const NO_ACCESS: AgentAccess = { read: false, write: false, commands: false };
 const OWN_ACCESS: AgentAccess = { read: true, write: true, commands: true };
+const FOLDER_ACCESS: AgentAccess = { read: true, write: true, commands: false };
 const PROJECT_ID = /^[A-Za-z0-9_-]{1,80}$/;
 const AGENT_KEY = /^[A-Za-z0-9_:.-]{1,160}$/;
 const MAX_FOLDERS = 20;
 const MAX_COMMANDS = 20;
 
 export interface AccessView {
-  folders: (FolderGrant & { available: boolean; problem: string | null })[];
+  folders: (FolderGrant & { available: boolean; problem: string | null; everyoneReads: boolean })[];
   agents: Record<string, AgentAccess>;
-  // What an agent with no ticks of its own may do, when the project has its own 0rqestra workspace.
+  // What an agent with no ticks of its own may do in the project's folders; null when that is nothing.
   defaultAccess: AgentAccess | null;
+  // "Revoke all agents" was used: only agents with ticks have access, also in folders added later.
+  revoked: boolean;
+  // Whether one of the folders is the project's own 0rqestra workspace.
+  ownWorkspace: boolean;
   commands: (ApprovedCommand & { folderPath: string; cwdPath: string })[];
   // Team agents may run the project's install, type check and tests on this computer when Docker is not available
   // (team/project-checks.ts). Off by default; not a sandbox.
   localChecks: boolean;
   // Keep a finished run's files waiting for review, also in the project's own 0rqestra workspace. Off by default.
-  reviewFirst: boolean;
 }
 
 export class AccessStore {
@@ -95,20 +102,23 @@ export class AccessStore {
   view(projectId: string): AccessView {
     const p = this.project(projectId);
     const folderPath = (id: string) => p.folders.find((f) => f.id === id)?.path ?? "";
+    const initial = this.defaults(projectId, p);
     return {
       folders: p.folders.map((f) => {
+        const everyoneReads = f.readAll === true || (this.defaultFor(projectId, p, f).read && Object.values(p.agents).every((a) => a.read));
         try {
           liveRoot(f.path);
-          return { ...f, available: true, problem: null };
+          return { ...f, everyoneReads, available: true, problem: null };
         } catch (error) {
-          return { ...f, available: false, problem: (error as Error).message };
+          return { ...f, everyoneReads, available: false, problem: (error as Error).message };
         }
       }),
       agents: { ...p.agents },
-      defaultAccess: !p.defaultsOff && p.folders.some((f) => this.isOwn(projectId, f.path)) ? { ...OWN_ACCESS } : null,
+      defaultAccess: initial.read ? initial : null,
+      revoked: p.defaultsOff === true,
+      ownWorkspace: p.folders.some((f) => this.isOwn(projectId, f.path)),
       commands: p.commands.map((c) => ({ ...c, folderPath: folderPath(c.folderId), cwdPath: c.cwd ? path.join(folderPath(c.folderId), ...c.cwd.split("/")) : folderPath(c.folderId) })),
       localChecks: p.localChecks === true,
-      reviewFirst: p.reviewFirst === true,
     };
   }
 
@@ -125,18 +135,10 @@ export class AccessStore {
   }
 
   // The project's own 0rqestra workspace, when agents may change it: where a finished run's files go by themselves.
-  // null when there is none, or the person asked to review first.
+  // null when there is none.
   ownFolderFor(projectId: string): FolderGrant | null {
     const p = this.project(projectId);
-    if (p.reviewFirst) return null;
     return p.folders.find((f) => f.write && this.isOwn(projectId, f.path)) ?? null;
-  }
-
-  setReviewFirst(projectId: string, on: unknown): AccessView {
-    return this.change(projectId, (p) => {
-      if (on === true) p.reviewFirst = true;
-      else delete p.reviewFirst;
-    });
   }
 
   // A folder the user chose in the system's folder picker. Granted read-only.
@@ -157,13 +159,12 @@ export class AccessStore {
     });
   }
 
-  // Every agent of the project, ticked or not, may read this folder. It never gives write or checks.
+  // On: every agent of the project, ticked or not, may read this folder. Off: only agents with ticks of their own.
   setFolderShared(projectId: string, folderId: unknown, on: unknown): AccessView {
     return this.change(projectId, (p) => {
       const f = p.folders.find((x) => x.id === folderId);
       if (!f) throw new Error("Unknown folder.");
-      if (on === true) f.readAll = true;
-      else delete f.readAll;
+      f.readAll = on === true;
     });
   }
 
@@ -239,35 +240,42 @@ export class AccessStore {
   }
 
   // What an agent may do in a project, now: in one folder, or (without a folder) anywhere in it. An agent
-  // with ticks of its own has those in every folder; one without has the project's own workspace only. A
-  // folder shared with every agent can also be read, whatever the ticks say.
+  // with ticks of its own has those in every folder; one without has the default. A folder every agent may
+  // read can also be read whatever the ticks say.
   agent(projectId: string, agentKey: string | undefined, folderPath?: string): AgentAccess {
-    const own = this.ownAccess(projectId, agentKey, folderPath);
-    return !own.read && agentKey && this.shared(projectId, folderPath) ? { ...own, read: true } : own;
+    if (!agentKey) return NO_ACCESS;
+    const p = this.project(projectId);
+    const own = p.agents[agentKey] ?? this.defaults(projectId, p, folderPath);
+    return !own.read && this.shared(projectId, folderPath) ? { ...own, read: true } : own;
   }
 
-  // Whether an agent reads this folder only because it is shared with every agent (then not its secret files).
+  // Whether an agent reads a folder the person added without a tick of its own: then what may hold secrets, git
+  // data, dependencies and caches are left out.
   sharedOnly(projectId: string, agentKey: string | undefined, folderPath: string): boolean {
-    return Boolean(agentKey) && !this.ownAccess(projectId, agentKey, folderPath).read && this.shared(projectId, folderPath);
+    if (!agentKey || !this.agent(projectId, agentKey, folderPath).read) return false;
+    const p = this.project(projectId);
+    const ticked = p.agents[agentKey];
+    return ticked ? !ticked.read : !(this.isOwn(projectId, folderPath) && this.defaults(projectId, p, folderPath).read);
   }
 
-  // Whether an agent without ticks of its own may read this folder: it is shared, or it is the project's own
-  // 0rqestra workspace and "Revoke all agents" was not used.
+  // Whether an agent without ticks of its own may read this folder.
   openToAll(projectId: string, folderPath: string): boolean {
-    return this.shared(projectId, folderPath) || (!this.project(projectId).defaultsOff && this.isOwn(projectId, folderPath));
+    return this.shared(projectId, folderPath) || this.defaults(projectId, this.project(projectId), folderPath).read;
   }
 
   private shared(projectId: string, folderPath?: string): boolean {
     return this.project(projectId).folders.some((f) => f.readAll === true && (folderPath === undefined || f.path === folderPath));
   }
 
-  private ownAccess(projectId: string, agentKey: string | undefined, folderPath?: string): AgentAccess {
-    if (!agentKey) return NO_ACCESS;
-    const p = this.project(projectId);
-    const ticked = p.agents[agentKey];
-    if (ticked) return ticked;
-    const folders = folderPath === undefined ? p.folders.map((f) => f.path) : [folderPath];
-    return !p.defaultsOff && folders.some((f) => this.isOwn(projectId, f)) ? OWN_ACCESS : NO_ACCESS;
+  private defaultFor(projectId: string, p: ProjectAccess, folder: FolderGrant): AgentAccess {
+    if (p.defaultsOff || folder.readAll === false) return NO_ACCESS;
+    return this.isOwn(projectId, folder.path) ? OWN_ACCESS : FOLDER_ACCESS;
+  }
+
+  // The default in one folder, or what it adds up to in all of them.
+  private defaults(projectId: string, p: ProjectAccess, folderPath?: string): AgentAccess {
+    const all = p.folders.filter((f) => folderPath === undefined || f.path === folderPath).map((f) => this.defaultFor(projectId, p, f));
+    return { read: all.some((a) => a.read), write: all.some((a) => a.write), commands: all.some((a) => a.commands) };
   }
 }
 

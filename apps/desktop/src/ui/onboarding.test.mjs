@@ -66,8 +66,10 @@ describe('Get started checklist', () => {
     expect(at([run('r1', 'running', [{ status: 'working' }])]).status).toBe('active');
     expect(at([run('r1', 'failed', [{ status: 'failed' }])])).toMatchObject({ status: 'warn', action: { kind: 'scroll-run', runId: 'r1' } });
     expect(at([run('r1', 'done', [{ status: 'unverified' }])])).toMatchObject({ status: 'warn', action: { kind: 'tree' } });
-    expect(at([run('r1', 'failed', [{ status: 'failed' }]), run('r2', 'done', [{ status: 'done' }])], { r2: { pending: 2, current: 2 } }, withFolder)).toMatchObject({ status: 'done', action: { kind: 'review', runId: 'r2' } });
-    // In 0rqestra's workspace the files already are where they belong: nothing to apply.
+    const left = { r2: { pending: 2, current: 2, held: [{ path: 'a.js', why: 'x', needsTeam: true }] } };
+    expect(at([run('r1', 'failed', [{ status: 'failed' }]), run('r2', 'done', [{ status: 'done' }])], left, withFolder)).toMatchObject({ status: 'warn', action: { kind: 'scroll-run', runId: 'r2' }, detail: expect.stringContaining('1 file is not in your folder') });
+    expect(at([run('r2', 'done', [{ status: 'done' }])], { r2: { pending: 0, current: 0, applied: 2 } }, withFolder)).toMatchObject({ status: 'done', action: null });
+    // In 0rqestra's workspace the files already are where they belong.
     expect(at([run('r2', 'done', [{ status: 'done' }])], { r2: { pending: 2, current: 2 } })).toMatchObject({ status: 'done', action: null, detail: expect.stringContaining('project workspace') });
     const done = state({ ...base, messages: [run('r2', 'done', [{ status: 'done' }])] }, [codex]);
     expect(done.complete).toBe(true);

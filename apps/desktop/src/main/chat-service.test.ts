@@ -336,6 +336,11 @@ describe("Auto picks the tool", () => {
     // No folder that allows changes: refused before anything runs.
     const none = new ChatService({ claude, codex: claude } as never, () => "/tmp", Date.now, () => null, () => null, () => null);
     expect(() => none.start({ ...valid, requestId: "r-none-1", text: "x", direct: true }, () => {})).toThrow(/allows changes/);
+    // The chosen folder cannot take changes: the reason is said and no other folder is used.
+    seen.length = 0;
+    service.workFolderProblem = () => "MyApp can only be read.";
+    expect(() => service.start({ ...valid, requestId: "r-stop-1", text: "x", direct: true }, () => {})).toThrow("MyApp can only be read.");
+    expect(seen).toEqual([]);
     fs.rmSync(repo, { recursive: true, force: true });
   });
 
@@ -610,6 +615,27 @@ describe("Auto byter AI när kvoten är slut", () => {
     expect(codex.requests).toHaveLength(2); expect(claude.requests).toHaveLength(0);
     expect(codex.requests[1]).toMatchObject({ provider: "codex", workCommands: true });
     expect(codex.requests[1]?.workBrowser).toBeUndefined();
+    codex.queues[1]!.end(); await tick();
+  });
+  it("names only controls that exist when access is missing", async () => {
+    const claude = new FakeAdapter("claude"), codex = new FakeAdapter("codex");
+    const said: string[] = [];
+    const plain = new ChatService({ claude, codex }, () => "/tmp", Date.now, () => null, () => null, () => "/tmp");
+    await plain.providers(true);
+    plain.start({ ...valid, provider: "codex", direct: true }, (_id, e) => said.push(JSON.stringify(e)));
+    codex.queues[0]!.end(); await tick();
+    expect(said.join(" ")).toMatch(/Codex changes files only when commands are allowed for the message/);
+    // An Allow for something else, or none at all, never lets the commands through.
+    const { DirectApprovals } = await import("./access/direct-approvals.js");
+    const approvals = new DirectApprovals();
+    plain.useDirectApprovals(approvals);
+    await plain.providers(true);
+    const send = (requestId: string) => plain.start({ ...valid, requestId, provider: "codex", direct: true, directCommands: true }, () => {});
+    expect(() => send("req-unasked")).toThrow(/needs your approval. Send the message again and choose Allow\.$/);
+    expect(codex.requests).toHaveLength(1);
+    approvals.allow(valid.projectId, { commands: true, browser: false }, "once", "req-allowed");
+    send("req-allowed");
+    expect(codex.requests[1]).toMatchObject({ workFolder: "/tmp", workCommands: true });
     codex.queues[1]!.end(); await tick();
   });
 });

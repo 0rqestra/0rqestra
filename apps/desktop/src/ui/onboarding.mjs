@@ -55,8 +55,7 @@ export function firstRunState(messages, runChanges = {}) {
   const runs = (messages || []).filter((m) => m.kind === 'team' && m.run).map((m) => m.run);
   const passed = runs.find((r) => r.status === 'done' && r.tasks.length > 0 && r.tasks.every((t) => t.status === 'done'));
   if (passed) {
-    const pending = runChanges[passed.id]?.pending || 0;
-    return { state: 'done', run: passed, pending };
+    return { state: 'done', run: passed, unfinished: runChanges[passed.id]?.held?.length || 0 };
   }
   const latest = runs.at(-1);
   if (!latest) {
@@ -65,7 +64,7 @@ export function firstRunState(messages, runChanges = {}) {
     return waiting ? { state: 'plan', messageId: waiting.id } : { state: 'none' };
   }
   if (latest.status === 'running') return { state: 'running', run: latest };
-  if (latest.status === 'done') return { state: 'unverified', run: latest, pending: runChanges[latest.id]?.pending || 0 };
+  if (latest.status === 'done') return { state: 'unverified', run: latest, unfinished: runChanges[latest.id]?.held?.length || 0 };
   return { state: latest.status === 'stopped' ? 'stopped' : 'failed', run: latest };
 }
 
@@ -80,7 +79,7 @@ export function checklist({ project, graph, providers, access, runChanges = {} }
 
   // 1. Where the work lands.
   if (folder) {
-    steps.push({ id: 'folder', status: folder.available ? 'done' : 'warn', title: 'Choose a project folder', detail: folder.available ? `${folder.path}${folder.write ? '' : ' · agents may read it; allow changes in Computer access to apply reviewed files there'}` : `${folder.path} · ${folder.problem || 'not available'}`, action: folder.write ? null : { kind: 'access', label: 'Computer access' } });
+    steps.push({ id: 'folder', status: folder.available ? 'done' : 'warn', title: 'Choose a project folder', detail: folder.available ? `${folder.path}${folder.write ? '' : ' · agents may read it; allow changes in Computer access so the team can save files there'}` : `${folder.path} · ${folder.problem || 'not available'}`, action: folder.write ? null : { kind: 'access', label: 'Computer access' } });
   } else if (onboarding.workspace) {
     steps.push({ id: 'folder', status: 'done', title: 'Choose a project folder', detail: `Building something new in Orqestra's workspace${access?.workspace ? `: ${access.workspace}` : ''}.`, action: { kind: 'pick-folder', label: 'Use a folder instead' } });
   } else {
@@ -116,9 +115,11 @@ export function checklist({ project, graph, providers, access, runChanges = {} }
   const run = firstRunState(project?.messages, runChanges);
   const canRun = ready.length > 0 && working > 0;
   const task = { id: 'task', title: 'Run a first task' };
-  // Files wait to be applied only when there is a folder to apply them to; in 0rqestra's workspace they already are where they belong.
-  const toApply = folder ? run.pending : 0;
-  if (run.state === 'done') Object.assign(task, { status: 'done', detail: `“${run.run.goal}” finished and passed review.${toApply ? ` ${toApply === 1 ? '1 file waits' : `${toApply} files wait`} to be applied to your folder.` : folder ? '' : ' Its files are in the project workspace (Open folder in the project menu).'}`, action: toApply ? { kind: 'review', label: 'Review changes', runId: run.run.id } : null });
+  // A run with files outside the folder is not finished. In 0rqestra's workspace the files already are where they belong.
+  const left = folder ? run.unfinished : 0;
+  if (run.state === 'done') Object.assign(task, left
+    ? { status: 'warn', detail: `“${run.run.goal}” passed review, but ${left === 1 ? '1 file is' : `${left} files are`} not in your folder. The run card says why.`, action: { kind: 'scroll-run', label: 'Show the run', runId: run.run.id } }
+    : { status: 'done', detail: `“${run.run.goal}” finished and passed review.${folder ? '' : ' Its files are in the project workspace (Open folder in the project menu).'}`, action: null });
   else if (run.state === 'running') Object.assign(task, { status: 'active', detail: `The team is working on “${run.run.goal}”.`, action: null });
   else if (run.state === 'plan') Object.assign(task, { status: 'active', detail: 'The Manager made a plan. Check it, then click Start on the plan.', action: { kind: 'scroll', label: 'Show the plan', messageId: run.messageId } });
   else if (run.state === 'unverified') Object.assign(task, { status: 'warn', detail: `“${run.run.goal}” finished, but not every task was reviewed. Add a Code Reviewer to the team and run it again to have it checked.`, action: { kind: 'tree', label: 'Add a reviewer' } });

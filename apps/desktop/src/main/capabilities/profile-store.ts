@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { readStored } from "../stored-json";
 import { EFFORT_NAME, MODEL_NAME } from "../providers/process";
 import { MODEL_ID } from "../connections/openai-compatible";
 import { isConnectionId, isToolId } from "../providers/types";
@@ -66,13 +67,10 @@ export function parseProfile(raw: unknown): ProfileInput {
 export class AgentProfileStore {
   constructor(private readonly dir: string, private readonly now: () => number = Date.now) {}
 
+  // Throws when the file cannot be read right now: a change must then not be written.
   private read(): AgentProfile[] {
-    try {
-      const v = JSON.parse(fs.readFileSync(path.join(this.dir, "profiles.json"), "utf8")) as unknown;
-      return Array.isArray(v) ? v.filter((p): p is AgentProfile => Boolean(p) && typeof p.id === "string" && AGENT_KEY.test(p.id) && typeof p.name === "string" && typeof p.role === "string") : [];
-    } catch {
-      return [];
-    }
+    const v = readStored(path.join(this.dir, "profiles.json"));
+    return Array.isArray(v) ? v.filter((p): p is AgentProfile => Boolean(p) && typeof p.id === "string" && AGENT_KEY.test(p.id) && typeof p.name === "string" && typeof p.role === "string") : [];
   }
   private write(list: AgentProfile[]): void {
     fs.mkdirSync(this.dir, { recursive: true });
@@ -82,13 +80,14 @@ export class AgentProfileStore {
     fs.renameSync(tmp, target);
   }
 
+  // To show or use: none when the file cannot be read right now.
   list(): AgentProfile[] {
-    return this.read();
+    try { return this.read(); } catch { return []; }
   }
 
   get(id: string | undefined): AgentProfile | null {
     if (!id || !AGENT_KEY.test(id)) return null;
-    return this.read().find((p) => p.id === id) ?? null;
+    return this.list().find((p) => p.id === id) ?? null;
   }
 
   // Creates a profile, or updates the one with this id. Saving a project agent passes its agentKey as

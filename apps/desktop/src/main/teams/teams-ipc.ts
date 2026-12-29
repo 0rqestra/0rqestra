@@ -84,6 +84,16 @@ let seedFolder: (localProjectId: string) => string | null = () => null;
 export function setSeedFolder(fn: (localProjectId: string) => string | null): void {
   seedFolder = fn;
 }
+// Sharing the person's own folder instead of a copy (desktop only; set in main.ts): the project's own folder, and what
+// happens to the access given to the copy 0rqestra kept until now.
+let userFolder: (localProjectId: string) => string | null = () => null;
+export function setUserFolder(fn: (localProjectId: string) => string | null): void {
+  userFolder = fn;
+}
+let releaseCopy: (localProjectId: string, copy: string) => void = () => undefined;
+export function setCopyRelease(fn: (localProjectId: string, copy: string) => void): void {
+  releaseCopy = fn;
+}
 // Share through GitHub: the linked repository, level and sign-in of a local project, set once the GitHub broker is wired (team-ipc.ts).
 let githubShare: (localProjectId: string) => GithubShareContext | null = () => null;
 export function setGithubShare(fn: (localProjectId: string) => GithubShareContext | null): void {
@@ -427,6 +437,9 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     // Remote and managed workspaces (phase 3): each project's copy in the app's own data.
     workspaceDir: (sharedProjectId) => path.join(app.getPath("userData"), "workspaces", "remote", sharedProjectId),
     seedFolder: (localProjectId) => seedFolder(localProjectId),
+    userFolder: (localProjectId) => userFolder(localProjectId),
+    appDataDir: app.getPath("userData"),
+    releaseCopy: (localProjectId, copy) => releaseCopy(localProjectId, copy),
     githubShare: (localProjectId) => githubShare(localProjectId),
     workLogFile: path.join(dir(), "work-log.json"),
     onWorkspaceVersion: (sharedProjectId, userId, version, files) => workLog.versionReached(sharedProjectId, userId, version, files),
@@ -684,6 +697,20 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
     guard(event);
     return service.setupProjectWorkspace(input);
   });
+  // The person's own folder as the shared one: what it would do (to confirm), then the switch. The window sends ids only.
+  ipcMain.handle("teams:workspace-plan-folder", (event, sharedProjectId: unknown, localProjectId: unknown, choiceId: unknown) => {
+    guard(event);
+    return service.planSharedFolder(sharedProjectId, localProjectId, typeof choiceId === "string" && choiceId ? folderChoices.resolve(choiceId) : null);
+  });
+  ipcMain.handle("teams:workspace-share-folder", (event, token: unknown) => {
+    guard(event);
+    return service.shareFolder(token);
+  });
+  // A join that asked for a folder: the confirmed plan's token, or null to keep the files in 0rqestra.
+  ipcMain.handle("teams:join-folder", (event, inviteId: unknown, token: unknown) => {
+    guard(event);
+    return service.joinFolder(inviteId, typeof token === "string" && token ? token : null);
+  });
   ipcMain.handle("teams:workspace-pull", (event, sharedProjectId: unknown) => {
     guard(event);
     return service.pullWorkspace(sharedProjectId);
@@ -700,6 +727,19 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
   ipcMain.handle("teams:workspace-resolve", (event, sharedProjectId: unknown, conflictId: unknown, choice: unknown) => {
     guard(event);
     return service.resolveWorkspaceConflict(sharedProjectId, conflictId, choice);
+  });
+  // A teammate's tool settings wait for the person: read the waiting version, then use it or keep what is here.
+  ipcMain.handle("teams:workspace-held-text", (event, sharedProjectId: unknown, heldId: unknown) => {
+    guard(event);
+    return service.heldWorkspaceText(sharedProjectId, heldId);
+  });
+  ipcMain.handle("teams:workspace-held-decide", (event, sharedProjectId: unknown, heldId: unknown, choice: unknown) => {
+    guard(event);
+    return service.decideHeldWorkspaceChange(sharedProjectId, heldId, choice);
+  });
+  ipcMain.handle("teams:workspace-deletions", (event, sharedProjectId: unknown, listId: unknown, choice: unknown) => {
+    guard(event);
+    return service.decideWorkspaceDeletions(sharedProjectId, listId, choice);
   });
   // Phase 6: projects created in 0rqestra Cloud or on a workspace server, workspace admins, shared
   // version history, restore and backups.

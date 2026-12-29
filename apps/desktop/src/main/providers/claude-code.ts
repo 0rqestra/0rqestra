@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { CLAUDE_GITHUB_DENIED, withoutGithubSignIn } from "../github/agent-guard";
+import { CLAUDE_SECRETS_DENIED } from "../workspace/secret-files";
 import { MATH_FORMAT } from "./math-format";
 import { claudeUsage } from "./usage";
 import os from "node:os";
@@ -111,7 +112,7 @@ export function claudeArgs(settingsFile: string, model: string | null, work = fa
       ...(commands || browser ? ["--allowedTools", ...(commands ? ["Bash"] : []), ...(browser ? [CHROME_TOOLS] : [])] : []),
       // With Chrome on, other MCP tools are simply not allowed (a call that is not allowed is refused, as
       // --permission-prompts none says); without it, every MCP tool is denied outright.
-      "--disallowedTools", "Agent", ...(commands ? [...WORK_DENIED_COMMANDS, ...CLAUDE_GITHUB_DENIED] : ["Bash"]), "WebFetch", "WebSearch", ...(browser ? [] : ["mcp__*"]),
+      "--disallowedTools", "Agent", ...(commands ? [...WORK_DENIED_COMMANDS, ...CLAUDE_GITHUB_DENIED] : ["Bash"]), "WebFetch", "WebSearch", ...(browser ? [] : ["mcp__*"]), ...CLAUDE_SECRETS_DENIED,
       "--permission-mode", "acceptEdits",
       "--permission-prompts", "none",
       "--max-turns", String(WORK_MAX_TURNS),

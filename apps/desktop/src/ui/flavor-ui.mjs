@@ -88,7 +88,7 @@ export function noAIYet(statuses, customer) {
 export function agentBillingNote({ real = false, isAuto = false, billing = null, customer = false } = {}) {
   if (!real) return customer ? 'Without an AI this agent cannot work yet. Choose Auto or an Orqestra AI model for it.' : 'Without a tool this agent cannot work yet. Connect Claude Code, Codex, Gemini, Copilot or Kimi in AI accounts to choose one.';
   if (isAuto) return customer ? 'Orqestra picks the model for each task. The work is paid from your Orqestra credits.' : 'Runs on your own subscriptions through the official tools. Nothing is billed per use.';
-  if (billing === 'api') return `Runs on an API key: the provider bills each use separately, outside your ${customer ? 'Orqestra credits' : 'subscriptions'}. Orqestra still checks its work and you review it before anything is written.`;
-  if (billing === 'local') return 'Runs on your own model. Orqestra checks its work and you review it before anything is written.';
+  if (billing === 'api') return `Runs on an API key: the provider bills each use separately, outside your ${customer ? 'Orqestra credits' : 'subscriptions'}. Orqestra still checks its work before anything reaches your folder.`;
+  if (billing === 'local') return 'Runs on your own model. Orqestra checks its work before anything reaches your folder.';
   return customer ? 'Runs on Orqestra AI, paid from your Orqestra credits.' : 'Runs on your own subscription through the official tool. Nothing is billed per use.';
 }

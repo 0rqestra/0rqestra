@@ -93,6 +93,7 @@ export function outcomeLines(o) {
   if (o.failed?.kind === 'blocked') return [o.failed.message];
   if (o.sent.length) out.push(o.ref ? `Shared ${count(o.sent.length, 'file', 'files')} to the branch ${o.ref}${o.commit ? ` (commit ${String(o.commit).slice(0, 7)})` : ''}. Your teammates bring them in from “What changed”.` : `Shared ${count(o.sent.length, 'file', 'files')}.`);
   if (o.removed.length) out.push(`Removed ${count(o.removed.length, 'file', 'files')} from ${o.ref ? 'the share branch' : 'the live copy'}.`);
+  if (o.waitingRemovals) out.push(`${count(o.waitingRemovals, 'removal waits', 'removals wait')} for your confirmation in the project's Workspace settings. Nothing is removed for your teammates until then.`);
   if (o.failed?.kind === 'offline') out.push(o.failed.message);
   else if (o.failed) out.push(o.failed.message);
   else if (o.pending) out.push('Some files are not confirmed as uploaded yet. They upload by themselves.');

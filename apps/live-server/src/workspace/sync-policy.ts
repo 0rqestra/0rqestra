@@ -21,10 +21,21 @@ const JUNK_FILES: RegExp[] = [/\.pyc$/, /^\.ds_store$/, /^thumbs\.db$/, /^deskto
 
 export type Exclusion = "secret" | "dependency" | "cache" | "app" | "junk";
 
+// Git's own data in any spelling a file system may take for it: any letter case, trailing dots and spaces (Windows),
+// its short name (git~1), and characters macOS ignores in a name. The database refuses the same names.
+const IGNORED_CHARS = "\u200c\u200d\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u206a\u206b\u206c\u206d\u206e\u206f\ufeff";
+export function isGitName(segment: string): boolean {
+  // Every file of the project comes through here, and nearly every name is settled by its first letter.
+  if (/^[^.g\u200c-\ufeff]/i.test(segment)) return false;
+  return /^(\.git|git~[0-9]+)[. ]*$/.test([...segment.toLowerCase()].filter((c) => !IGNORED_CHARS.includes(c)).join(""));
+}
+
 export function builtinExclusion(rel: string): Exclusion | null {
   const parts = rel.toLowerCase().split("/");
   const dirs = parts.slice(0, -1);
   const name = parts[parts.length - 1] ?? "";
+  // Also as the last name: git's own data is a file, not a folder, in a submodule or an extra worktree.
+  if (parts.some(isGitName)) return "app";
   for (const d of dirs) {
     if (APP_DIRS.includes(d)) return "app";
     if (SECRET_DIRS.includes(d)) return "secret";

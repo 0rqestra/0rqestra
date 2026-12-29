@@ -54,6 +54,8 @@ export const SLOW_FIRST_OUTPUT_MS = 60_000;
 // rule can be tuned; the delivery check and the integration check run whatever the level.
 export type ReviewLevel = 0 | 1 | 2;
 // recheck (step 3): a fix after a rejection, re-checked only by the reviewer(s) who rejected it, from the diff.
+// How the note of a task starts that is done without a reviewer: the app judged that its files need none (level 0 below) and checked them.
+export const NO_REVIEW_NEEDED = "No review needed: ";
 export interface ReviewRisk { level: ReviewLevel; why: string; recheck?: boolean }
 // A follow-up of at most this many changed lines (lining names up with another task's, or tests with the real code)
 // gets no review of its own: the project's checks and the final integration check cover it.

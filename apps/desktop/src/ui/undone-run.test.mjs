@@ -19,7 +19,7 @@ describe('an undone run', () => {
 
   it('says it at the top of the card, where "Done" stood, and no longer under the buttons', () => {
     const jsx = read('TeamRun.jsx');
-    const done = jsx.indexOf("{!running && !attention && !run.direct && !run.undone && run.status === 'done' && <RunDone run={run} rest={rest} published={published} />}");
+    const done = jsx.indexOf("{!running && !attention && !run.direct && !run.undone && !unfinished && run.status === 'done' && <RunDone run={run} rest={rest} published={published} />}");
     const undone = jsx.indexOf('{!running && run.undone && <p className="chat-work-notice run-done run-undone" role="status">');
     expect(done).toBeGreaterThan(0);
     expect(undone).toBeGreaterThan(done);

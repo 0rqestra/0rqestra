@@ -53,6 +53,15 @@ describe("paths inside a granted folder", () => {
     }
   });
 
+  it("takes a name only Windows cannot hold when the caller asks for it, and never on Windows", () => {
+    for (const name of ["Why?.md", 'a"b.md', "a|b", "a*b", "<x>"]) {
+      expect(relativeParts(name), name).toBeNull();
+      expect(relativeParts(name, { localNames: true }), name).toEqual(process.platform === "win32" ? null : [name]);
+    }
+    for (const bad of ["../Why?.md", "a:b?", "/Why?.md", "~/Why?.md", "a\u0001?"]) expect(relativeParts(bad, { localNames: true }), bad).toBeNull();
+    expect(() => resolveForRead(granted, "../private/secret.txt", { localNames: true })).toThrow(AccessDenied);
+  });
+
   it("reads inside and refuses .. escapes", () => {
     expect(resolveForRead(granted, "src/app.ts")).toBe(path.join(granted, "src", "app.ts"));
     expect(() => resolveForRead(granted, "../private/secret.txt")).toThrow(AccessDenied);
@@ -122,6 +131,8 @@ function setup(reserved: string | null = null) {
   const events: { action: string; allowed: boolean }[] = [];
   const service = new AccessService(store, () => workspace, (e) => events.push(e), () => reserved);
   const folder = store.addFolder("p1", granted).folders[0]!;
+  store.setAgent("p1", "someone", {});
+  store.setAgent("p1", "nobody", {});
   store.setAgent("p1", "reviewer", { read: true });
   store.setAgent("p1", "builder", { write: true });
   store.setAgent("p1", "tester", { commands: true });
@@ -315,7 +326,7 @@ describe("computer access in a team run", () => {
 });
 
 // A project's own 0rqestra workspace (the copy of a cloud project that the app keeps) is where its team
-// works: an agent with no ticks of its own may use it. A folder the user chose themselves still needs ticks.
+// works: an agent with no ticks of its own may use it, and run approved checks there. A folder the user chose themselves is open without the checks.
 describe("the project's own 0rqestra workspace", () => {
   function owned() {
     const own = path.join(dir, "mirror");
@@ -323,7 +334,7 @@ describe("the project's own 0rqestra workspace", () => {
     fs.writeFileSync(path.join(own, "server.mjs"), "export const port = 3000;\n");
     const store = new AccessStore(path.join(dir, "data"), (projectId) => (projectId === "p1" ? own : null));
     const service = new AccessService(store, () => workspace);
-    service.grantCheckout("p1", own);
+    service.grantFolder("p1", own);
     return { own, store, service, folder: store.project("p1").folders[0]! };
   }
 
@@ -364,18 +375,16 @@ describe("the project's own 0rqestra workspace", () => {
     expect(store.view("p1").defaultAccess).toEqual({ read: true, write: true, commands: true });
   });
 
-  it("gives no such access to a folder the user added", () => {
+  it("opens a folder the user added to read and change, but runs no checks there", () => {
     const { own, store, service } = owned();
-    const added = store.addFolder("p1", granted).folders.find((f) => f.path === granted)!;
-    store.setFolderWrite("p1", added.id, true);
+    const added = service.grantFolder("p1", granted);
     const gate = service.gateFor("p1");
-    expect(gate.folders("builder").map((f) => f.path)).toEqual([own]);
-    expect(gate.describe("builder")).not.toContain(granted);
-    expect(gate.read("builder", "Bob", `${added.id}/src/app.ts`)).toMatchObject({ ok: false });
-    expect(gate.search!("builder", "Bob", "export const")).toMatchObject({ content: expect.not.stringContaining(added.id) });
+    expect(gate.folders("builder").map((f) => f.path)).toEqual([own, granted]);
+    expect(gate.read("builder", "Bob", `${added.id}/src/app.ts`)).toMatchObject({ ok: true });
+    expect(store.agent("p1", "builder", granted)).toEqual({ read: true, write: true, commands: false });
     fs.writeFileSync(path.join(workspace, "a.ts"), "a");
     service.recordFiles("p1", "r1", "t1", "builder", "Bob", ["a.ts"]);
-    expect(service.previewApply("p1", added.id).items[0]).toMatchObject({ status: "blocked", reason: expect.stringContaining("no write access") });
+    expect(service.previewApply("p1", added.id).items[0]).toMatchObject({ status: "ready" });
   });
 
   it("keeps an agent out once its ticks are removed, and everyone after Revoke all", () => {
@@ -392,10 +401,10 @@ describe("the project's own 0rqestra workspace", () => {
     expect(gate.folders("tester")).toHaveLength(1);
   });
 
-  it("is not assumed for a project that has none", () => {
+  it("gives no checks in a project that has none", () => {
     const { store, service } = owned();
     store.addFolder("p2", granted);
-    expect(service.gateFor("p2").folders("builder")).toEqual([]);
-    expect(store.view("p2").defaultAccess).toBeNull();
+    expect(service.gateFor("p2").folders("builder")).toHaveLength(1);
+    expect(store.view("p2")).toMatchObject({ defaultAccess: { read: true, write: true, commands: false }, ownWorkspace: false });
   });
 });

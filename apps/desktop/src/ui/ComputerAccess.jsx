@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
+import { useRunChanges } from './run-changes.mjs';
 import { askConfirm } from './Confirm.jsx';
 import { FolderMenu } from './FolderMenu.jsx';
 import { GithubAutonomy } from './GithubAutonomy.jsx';
-import { SharedWorkspace, WorkspaceLocations } from './Workspace.jsx';
-import { accessLevel, agentAccessOf, formerAuthors } from './capabilities-ui.mjs';
+import { SharedWorkspace, TeamFolder, WorkspaceLocations } from './Workspace.jsx';
+import { accessLevel, agentAccessOf, formerAuthors, teamAccessNote } from './capabilities-ui.mjs';
 
 // Project → Computer access: the folders on this computer that this project's agents may use, what
-// each agent may do there, the checks they may run, and reviewing agent changes before they reach a
-// real folder. Everything here stays on this computer. The main process enforces it; this page only
+// each agent may do there, the checks they may run, and committing what the team saved.
+// Everything here stays on this computer. The main process enforces it; this page only
 // shows it and asks for changes.
 
 const errorText = (e) => String(e?.message || e || 'That did not work.').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
@@ -43,7 +44,7 @@ export function AccessToggles({ access, busy, onChange, name }) {
   return (
     <span className="access-toggles" role="group" aria-label={`Computer access for ${name}`}>
       <label><input type="checkbox" checked={access.read} disabled={busy} onChange={(e) => set({ read: e.target.checked })}/> Read</label>
-      <label><input type="checkbox" checked={access.write} disabled={busy} onChange={(e) => set({ write: e.target.checked })}/> Apply reviewed changes</label>
+      <label><input type="checkbox" checked={access.write} disabled={busy} onChange={(e) => set({ write: e.target.checked })}/> Change files</label>
       <label><input type="checkbox" checked={access.commands} disabled={busy} onChange={(e) => set({ commands: e.target.checked })}/> Run approved checks</label>
     </span>
   );
@@ -86,7 +87,7 @@ function GitBox({ api, projectId, folderId, files, suggestion, notify, onView })
   return <div className="git-box">
     <div className="git-head"><strong>Commit to git</strong><span className="git-branch">{git.branch ? `on ${git.branch}` : 'no branch checked out'}</span></div>
     {!done && files.length > 0 && <>
-      <p className="agent-muted">Commits only the {files.length === 1 ? 'file' : `${files.length} files`} you applied: {files.join(', ')}.</p>
+      <p className="agent-muted">Commits only the {files.length === 1 ? 'file' : `${files.length} files`} the team saved: {files.join(', ')}.</p>
       <textarea aria-label="Commit message" rows={2} maxLength={5000} value={message} onChange={(e) => setMessage(e.target.value)} />
       <div className="setup-actions"><button type="button" className="button primary-button" disabled={busy || !message.trim()} onClick={() => act(async () => {
         const r = await api.commit(projectId, folderId, files, message);
@@ -108,65 +109,14 @@ function GitBox({ api, projectId, folderId, files, suggestion, notify, onView })
   </div>;
 }
 
-function ApplyChanges({ api, projectId, view, notify, onView, suggestion }) {
-  const writable = view.folders.filter((f) => f.write && f.available);
-  const [folderId, setFolderId] = useState(writable[0]?.id || '');
-  const [preview, setPreview] = useState(null);
-  const [chosen, setChosen] = useState(new Set());
-  const [result, setResult] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const act = async (fn) => { setBusy(true); try { await fn(); } catch (e) { notify?.(errorText(e)); } finally { setBusy(false); } };
-  if (!view.pending.length && !result) return <p className="agent-muted">No changes waiting.</p>;
-  const show = () => act(async () => {
-    const p = await api.previewApply(projectId, folderId);
-    setPreview(p);
-    setResult(null);
-    setChosen(new Set(p.items.filter((i) => i.status === 'ready').map((i) => i.path)));
-  });
-  return (
-    <div className="access-apply">
-      {!preview && <>
-        <ul className="cap-list">{view.pending.map((f) => <li key={f.path}><span><strong>{f.path}</strong><small>From {f.agent} · task {f.taskId}</small></span></li>)}</ul>
-        {writable.length ? (
-          <div className="teams-inline">
-            <select aria-label="Folder to apply to" value={folderId} onChange={(e) => setFolderId(e.target.value)}>{writable.map((f) => <option key={f.id} value={f.id}>{f.path}</option>)}</select>
-            <button type="button" className="button primary-button" disabled={busy || !folderId} onClick={show}>Review changes</button>
-          </div>
-        ) : null}
-      </>}
-      {preview && <>
-        <p className="provider-line">Changes for <span className="setup-path">{preview.folder}</span>. Nothing is written until you apply.</p>
-        <ul className="access-diff-list">
-          {preview.items.map((i) => <li key={i.path} className={`access-diff is-${i.status}`}>
-            <label>
-              <input type="checkbox" disabled={i.status !== 'ready'} checked={chosen.has(i.path)} onChange={(e) => { const next = new Set(chosen); if (e.target.checked) next.add(i.path); else next.delete(i.path); setChosen(next); }}/>
-              <strong>{i.path}</strong> <small>{i.isNew ? 'new file' : 'changed'} · by {i.agent}</small>
-            </label>
-            {i.status === 'blocked' && <div className="setup-error" role="alert"><span>Blocked: {i.reason}</span></div>}
-            {i.status === 'same' && <small className="agent-muted">Already the same on disk.</small>}
-            {i.diff && <pre className="access-diff-text">{i.diff}</pre>}
-          </li>)}
-        </ul>
-        <div className="setup-actions">
-          <button type="button" className="button primary-button" disabled={busy || !chosen.size} onClick={() => act(async () => {
-            const r = await api.apply(projectId, preview.previewId, [...chosen]);
-            setResult({ ...r.result, folderId: preview.folderId || folderId }); setPreview(null); onView(r.view);
-            notify?.(r.result.applied.length ? `Applied ${r.result.applied.length} file${r.result.applied.length === 1 ? '' : 's'} to your folder.` : 'Nothing was applied.');
-          })}>Apply {chosen.size} file{chosen.size === 1 ? '' : 's'}</button>
-          <button type="button" className="button" onClick={() => setPreview(null)}>Cancel</button>
-        </div>
-      </>}
-      {result && <div className="access-result" role="status">
-        {result.applied.length > 0 && <p>Applied: {result.applied.join(', ')}</p>}
-        {result.applied.length > 0 && result.folderId && <GitBox api={api} projectId={projectId} folderId={result.folderId} files={result.applied} suggestion={suggestion} notify={notify} onView={onView} />}
-        {result.conflicts.map((c) => <div key={c.path} className="setup-error" role="alert"><span>Conflict in {c.path}: {c.reason}</span></div>)}
-        {result.blocked.map((c) => <div key={c.path} className="setup-error" role="alert"><span>Not applied, {c.path}: {c.reason}</span></div>)}
-      </div>}
-    </div>
-  );
+// After a run: commit exactly the files it saved into a git folder, then push. Only these buttons do it.
+function TeamCommit({ api, projectId, view, run, notify, onView }) {
+  const changes = useRunChanges(projectId)[run?.id];
+  const folder = changes?.folder && view.folders.find((f) => f.write && f.path === changes.folder);
+  if (!folder) return null;
+  return <GitBox key={run.id} api={api} projectId={projectId} folderId={folder.id} files={changes.files} suggestion={run.goal} notify={notify} onView={onView}/>;
 }
 
-// onBack: opened from a run's Review changes; returns there with the same run.
 function ProjectOrchestration({ projectId, notify }) {
   const api = window.orqestra?.team;
   const [view, setView] = useState(null);
@@ -302,7 +252,7 @@ function ProjectOrchestration({ projectId, notify }) {
   </section>;
 }
 
-export function ComputerAccess({ project, Icon, notify, onClose, onBack, backLabel = 'Review changes' }) {
+export function ComputerAccess({ project, Icon, notify, onClose, onBack, backLabel = 'Environment' }) {
   const { api, view, busy, run, setView } = useAccess(project.id, notify);
   if (!api) return <div><h2 id="dialog-title">Computer access</h2></div>;
   const agents = agentsOf(project);
@@ -312,12 +262,13 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack, backLab
       <div className="dialog-heading"><span className="dialog-icon"><Icon name="link" size={21}/></span><button className="icon-button" type="button" aria-label="Close computer access" onClick={onClose}><Icon name="close"/></button></div>
       <h2 id="dialog-title">Computer access · {project.name}</h2>
       
-      {onBack && <div className="review-access">{backLabel==='Review changes'&&<span>When agents may change the folder the run’s files should land in, go back to the run’s changes.</span>}<button type="button" className="button" onClick={onBack}>Back to {backLabel}</button></div>}
+      {onBack && <div className="review-access"><button type="button" className="button" onClick={onBack}>Back to {backLabel}</button></div>}
       <div className="setup-actions">
-        <FolderMenu className="button primary-button" disabled={busy} menuLabel="Add a folder agents may read" onPick={(choice) => run((a) => a.addFolder(project.id, choice.id))}><Icon name="plus" size={14}/> Add folder</FolderMenu>
+        <FolderMenu className="button primary-button" disabled={busy} menuLabel="Add a folder for the team" onPick={(choice) => run((a) => a.addFolder(project.id, choice.id))}><Icon name="plus" size={14}/> Add folder</FolderMenu>
         <button type="button" className="button" disabled={busy} onClick={() => run(async (a) => { await a.openProjectFolder(project.id); return null; })}><Icon name="folder" size={14}/> Open project folder</button>
         {view?.checkout && !checkoutGranted && <button type="button" className="button" disabled={busy} onClick={() => run((a) => a.addCheckout(project.id))}>Add this computer’s checkout</button>}
       </div>
+      <p className="agent-muted">{teamAccessNote(view)}</p>
       {!view ? <p className="agent-muted">Loading…</p> : <>
         <section className="access-section">
           <h3>Workspace</h3>
@@ -331,10 +282,10 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack, backLab
           {!view.folders.length && <p className="agent-muted">No folders yet.</p>}
           <ul className="cap-list">
             {view.folders.map((f) => <li key={f.id} className={f.available ? '' : 'is-off'}>
-              <span><strong className="setup-path" title={f.path}>{f.path}</strong><small>{f.available ? (f.write ? 'Agents with permission may read, and apply changes you reviewed' : 'Read only') : f.problem}</small></span>
+              <span><strong className="setup-path" title={f.path}>{f.path}</strong><small>{f.available ? (f.write ? 'Agents with permission may read, and what the team finishes is saved here' : 'Read only') : f.problem}</small></span>
               <span className="access-folder-actions">
                 <label><input type="checkbox" checked={f.write} disabled={busy} onChange={(e) => run((a) => a.setFolderWrite(project.id, f.id, e.target.checked))}/> Allow changes</label>
-                <label title="The Workspace Library: documents, designs and other files every agent of the project may read"><input type="checkbox" checked={f.readAll === true} disabled={busy} onChange={(e) => run((a) => a.setFolderShared(project.id, f.id, e.target.checked))}/> Every agent may read</label>
+                <label title="The Workspace Library: documents, designs and other files every agent of the project may read"><input type="checkbox" checked={f.everyoneReads === true} disabled={busy} onChange={(e) => run((a) => a.setFolderShared(project.id, f.id, e.target.checked))}/> Every agent may read</label>
                 <button type="button" className="provider-text-link" disabled={busy} onClick={async () => { if (await askConfirm(`Revoke access to ${f.path}?\n\nAgents can no longer read it, checks in it are removed, and a check running there stops.`, { confirm: 'Revoke', danger: true })) void run((a) => a.revokeFolder(project.id, f.id)); }}>Revoke</button>
               </span>
             </li>)}
@@ -344,18 +295,13 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack, backLab
           <h3>Agents</h3>
           
           {!agents.length && <p className="agent-muted">No agents yet.</p>}
-          {view.defaultAccess && <p className="agent-muted">Every agent starts with access to this project’s own workspace only. Once you change an agent’s ticks, they apply to every folder listed here.</p>}
+          {view.defaultAccess && <p className="agent-muted">Every agent starts with these ticks. Untick “Change files” for an agent that should only read. An agent’s ticks apply to every folder listed here.</p>}
           <ul className="cap-list access-agents">
             {agents.map((n) => <li key={n.agentKey}><span><strong>{n.name}</strong><small>{n.role}</small></span><AccessToggles name={n.name} access={accessOf(view, n.agentKey)} busy={busy} onChange={(next) => run((a) => a.setAgent(project.id, n.agentKey, next))}/></li>)}
             {formerAuthors(view, agents).map((a) => <li key={a.agentKey}><span><strong>{a.name}</strong><small>Not in the team · {a.files === 1 ? '1 file' : `${a.files} files`} waiting</small></span><AccessToggles name={a.name} access={accessOf(view, a.agentKey)} busy={busy} onChange={(next) => run((x) => x.setAgent(project.id, a.agentKey, next))}/></li>)}
           </ul>
           {(view.defaultAccess || Object.values(view.agents).some((a) => a.read)) && <button type="button" className="button danger-button" disabled={busy} onClick={async () => { if (await askConfirm('Revoke computer access for every agent in this project?\n\nA check that is running stops.', { confirm: 'Revoke all', danger: true })) void run((a) => a.revokeAgents(project.id)); }}>Revoke all agents</button>}
         </section>
-        {view.defaultAccess && <section className="access-section">
-          <h3>Finished work</h3>
-          <label><input type="checkbox" checked={view.reviewFirst === true} disabled={busy} onChange={(e) => { const on = e.target.checked; void run((a) => a.setReviewFirst(project.id, on)); }}/> Let me review changes before they are added to the project</label>
-          <p className="agent-muted">Off: when a run finishes, the files that passed are added to this project’s own workspace by themselves, and published from there. A file changed in the meantime is kept and waits for review.</p>
-        </section>}
         <section className="access-section">
           <h3>Agents check their own work</h3>
           <label><input type="checkbox" checked={view.localChecks === true} disabled={busy} onChange={async (e) => { const on = e.target.checked; if (!on || await askConfirm('Let team agents run this project\'s install, type check and tests on this computer when Docker is not available?\n\nThese run as you, not in a sandbox: the test and type-check scripts come from package.json, which the agents write, and tests and packages are code that can read your files and use the network. Keys and tokens are kept out of their environment, install scripts are off and each check has a time limit. With Docker the checks run in a locked container instead, whatever this setting says.', { confirm: 'Turn on local checks', danger: true })) void run((a) => a.setLocalChecks(project.id, on)); }}/> Run the project's checks on this computer when Docker is not available</label>
@@ -368,10 +314,7 @@ export function ComputerAccess({ project, Icon, notify, onClose, onBack, backLab
           </ul>
           {view.folders.length ? <details className="cap-project"><summary>Add a check (lint, typecheck, tests)</summary><CommandForm view={view} busy={busy} onAdd={async (cmd) => Boolean(await run((a) => a.addCommand(project.id, cmd)))}/></details> : <p className="agent-muted">Add a folder first.</p>}
         </section>
-        <section className="access-section">
-          <h3>Agent changes</h3>
-          <ApplyChanges api={api} projectId={project.id} view={view} notify={notify} onView={setView} suggestion={[...(project.messages || [])].reverse().find((m) => m.kind === 'team' && m.run?.goal)?.run.goal}/>
-        </section>
+        <TeamCommit api={api} projectId={project.id} view={view} run={[...(project.messages || [])].reverse().find((m) => m.kind === 'team' && m.run)?.run} notify={notify} onView={setView}/>
         {view.recent.length > 0 && <section className="access-section">
           <h3>Recent activity</h3>
           <ul className="access-log">{view.recent.map((e, i) => <li key={`${e.at}-${i}`} className={e.allowed ? '' : 'is-refused'}><small>{new Date(e.at).toLocaleTimeString()}</small> {e.agent} · {e.action} · <span className="setup-path">{e.target}</span> · {e.allowed ? e.detail : `refused: ${e.detail}`}</li>)}</ul>
@@ -446,6 +389,7 @@ export function ProjectEnvironment({ project, Icon, onOpen, onShare, onClose, on
           <label title="In an isolated cloud container; keeps going when you close the app"><input type="radio" name="runs-on" checked={runsOn === 'cloud'} onChange={() => onRunsOn('cloud')}/> Cloud</label>
         </div>}
         {runsOn === 'cloud' && <p className="agent-muted">The team works in an isolated cloud container. You can close the app and follow the work from any device.</p>}
+        <TeamFolder project={project} notify={notify}/>
         {localAvailable ? (!view ? <p className="agent-muted">Loading…</p> : folders.length ? <ul className="cap-list">{folders.map(f=><li key={f.id}><span><strong title={f.path}>{lastPart(f.path)}</strong><small>{f.path}</small></span><small>{f.write?'Changes allowed':'Read only'}</small></li>)}</ul> : <p className="agent-muted">Using this project's own folder.</p>) : (!runsOn && <p className="agent-muted">Local folders and GitHub checkouts are available in the desktop app.</p>)}
         <div className="setup-actions">
           {localAvailable && <>
@@ -455,6 +399,7 @@ export function ProjectEnvironment({ project, Icon, onOpen, onShare, onClose, on
             {onNetwork && <button type="button" className="button" onClick={onNetwork}>Network storage</button>}
           </>}
         </div>
+        {localAvailable && <p className="agent-muted">{teamAccessNote(view)}</p>}
         {localAvailable && <p className="agent-muted">{folders.length?level+'. ':''}Direct work, commands and Chrome access are requested for individual messages rather than enabled for the whole project.</p>}
       </section>
       {folders.length > 0 && <section className="access-section"><h3>Repository</h3><div className="setup-actions">

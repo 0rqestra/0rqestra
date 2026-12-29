@@ -67,4 +67,10 @@ describe("saving the place when the window closes", () => {
     expect(main).toContain("if (!smoke) rememberPlace(window, savePlace);");
     expect(main).toContain("if (place?.maximized) window.maximize();");
   });
+
+  it("is written whole or not at all, like the zoom", () => {
+    const main = readFileSync(path.join(__dirname, "main.ts"), "utf8");
+    expect(main).toContain("writeStored(placeFile(), JSON.stringify(place));");
+    expect(main).not.toContain("writeFileSync(");
+  });
 });
