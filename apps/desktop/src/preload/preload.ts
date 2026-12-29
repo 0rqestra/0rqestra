@@ -299,8 +299,11 @@ contextBridge.exposeInMainWorld("orqestra", {
     finishJoin: (inviteId: string) => ipcRenderer.invoke("teams:finish-join", String(inviteId)),
     // Remote and managed workspaces (phase 3).
     workspaceConfig: () => ipcRenderer.invoke("teams:workspace-config"),
-    setupWorkspace: (input: { sharedProjectId: string; kind: "managed" | "remote"; endpoint?: string; quotaBytes?: number; retentionDays?: number; localProjectId?: string }) =>
-      ipcRenderer.invoke("teams:workspace-setup", { sharedProjectId: String(input?.sharedProjectId ?? ""), kind: input?.kind === "remote" ? "remote" : "managed", endpoint: String(input?.endpoint ?? ""), ...(input?.quotaBytes ? { quotaBytes: Number(input.quotaBytes) } : {}), ...(input?.retentionDays ? { retentionDays: Number(input.retentionDays) } : {}), ...(input?.localProjectId ? { localProjectId: String(input.localProjectId) } : {}) }),
+    // shareFolder: the confirmed plan's token (planSharedFolder), so the project's own folder is shared, not a copy.
+    setupWorkspace: (input: { sharedProjectId: string; kind: "managed" | "remote"; endpoint?: string; quotaBytes?: number; retentionDays?: number; localProjectId?: string; shareFolder?: string }) =>
+      ipcRenderer.invoke("teams:workspace-setup", { sharedProjectId: String(input?.sharedProjectId ?? ""), kind: input?.kind === "remote" ? "remote" : "managed", endpoint: String(input?.endpoint ?? ""), ...(input?.quotaBytes ? { quotaBytes: Number(input.quotaBytes) } : {}), ...(input?.retentionDays ? { retentionDays: Number(input.retentionDays) } : {}), ...(input?.localProjectId ? { localProjectId: String(input.localProjectId) } : {}), ...(input?.shareFolder ? { shareFolder: String(input.shareFolder) } : {}) }),
+    planSharedFolder: (sharedProjectId: string, localProjectId: string, choiceId?: string) => ipcRenderer.invoke("teams:workspace-plan-folder", String(sharedProjectId), String(localProjectId), choiceId ? String(choiceId) : null),
+    shareFolder: (token: string) => ipcRenderer.invoke("teams:workspace-share-folder", String(token)),
     pullWorkspace: (sharedProjectId: string) => ipcRenderer.invoke("teams:workspace-pull", String(sharedProjectId)),
     pushWorkspace: (sharedProjectId: string) => ipcRenderer.invoke("teams:workspace-push", String(sharedProjectId)),
     // Phase 4: automatic sync (its state comes with the Teams view), Sync now, conflicts, the work log.

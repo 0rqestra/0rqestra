@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { RemoteWorkspaceError, type SyncBackend, type SyncChange } from "./remote-workspace";
-import { BULK_DELETE_WINDOW_MS, isBulkDeletion, needsApproval, scanWorkspace, syncablePath } from "./sync-policy";
+import { builtinExclusion, BULK_DELETE_WINDOW_MS, isBulkDeletion, needsApproval, scanWorkspace, skipDir, syncablePath } from "./sync-policy";
 
 // Automatic, incremental synchronization of a shared project's files (Universal Workspace phase 4).
 //
@@ -192,6 +192,9 @@ export interface BackupInfo { id: string; at: number; reason: string; version: n
 
 export interface WorkspaceSyncOptions {
   dir: string;
+  // The person's own folder, synchronized in place instead of <dir>/files. Everything else (state.json, conflicts,
+  // earlier versions, backups) stays in dir. 0rqestra never creates or refills this folder.
+  filesDir?: string | undefined;
   backend: SyncBackend;
   // Viewers only receive.
   canWrite?: boolean | undefined;
@@ -215,6 +218,7 @@ const nothingWaits = (): Pick<State, "incoming" | "blocked" | "askIncoming" | "o
 
 export class WorkspaceSync {
   readonly filesDir: string;
+  private readonly own: boolean;
   private readonly stateFile: string;
   private readonly conflictsDir: string;
   private readonly previousDir: string;
@@ -223,7 +227,8 @@ export class WorkspaceSync {
   private status: SyncStatus;
 
   constructor(private readonly o: WorkspaceSyncOptions) {
-    this.filesDir = path.join(o.dir, "files");
+    this.filesDir = o.filesDir ?? path.join(o.dir, "files");
+    this.own = o.filesDir !== undefined;
     this.stateFile = path.join(o.dir, "state.json");
     this.conflictsDir = path.join(o.dir, "conflicts");
     this.previousDir = path.join(o.dir, "previous");
@@ -350,6 +355,16 @@ export class WorkspaceSync {
   // Makes the files folder. If this copy had files and the folder is gone, what was agreed is forgotten, so the next
   // sync downloads them again instead of sending them as deleted.
   ensureFiles(): void {
+    if (this.own) {
+      // Moved, renamed, on a disk that is not plugged in, or not readable: nothing is compared until it is back, so
+      // nothing there counts as removed (and it is not made again, or filled with the team's files somewhere else).
+      try {
+        fs.readdirSync(this.filesDir);
+      } catch {
+        throw new Error(`The shared folder ${this.filesDir} cannot be opened. Sync is stopped until it is back.`);
+      }
+      return;
+    }
     if (!fs.existsSync(this.filesDir)) {
       const s = this.load();
       if (Object.keys(s.base).length) this.save({ ...s, cursor: null, base: {}, pending: [], held: [], ...nothingWaits(), hashes: {}, pulled: {} });
@@ -359,6 +374,7 @@ export class WorkspaceSync {
 
   // Writes a file atomically: a temporary file next to it, then one rename.
   private writeLocal(rel: string, data: Buffer, s: State): void {
+    if (this.own) this.ensureFiles();
     const full = this.full(rel);
     fs.mkdirSync(path.dirname(full), { recursive: true });
     // The folder actually written to must resolve inside the workspace, so neither a symbolic link nor a
@@ -406,8 +422,10 @@ export class WorkspaceSync {
       for (const e of entries) {
         if (e.isSymbolicLink()) continue;
         const full = path.join(dir, e.name);
-        if (e.isDirectory()) walk(full);
-        else if (e.name.endsWith(".orqestra-tmp")) fs.rmSync(full, { force: true });
+        // Nothing is ever downloaded into these (dependencies, caches, git data), so they are not walked.
+        if (e.isDirectory()) {
+          if (!skipDir(e.name)) walk(full);
+        } else if (e.name.endsWith(".orqestra-tmp")) fs.rmSync(full, { force: true });
       }
     };
     walk(this.filesDir);
@@ -1041,7 +1059,13 @@ export class WorkspaceSync {
   private async cycle(opts: { push?: boolean; settleMs?: number }): Promise<CycleReport> {
     const settle = opts.settleMs ?? this.o.settleMs ?? 1000;
     const report = emptyReport();
-    this.ensureFiles();
+    try {
+      this.ensureFiles();
+    } catch (error) {
+      this.status.phase = "error";
+      this.status.message = error instanceof Error ? error.message : String(error);
+      throw error;
+    }
     this.cleanupTemp();
     const s = this.load();
     this.status.phase = "syncing";
@@ -1143,6 +1167,7 @@ export class WorkspaceSync {
   // next sync sends the differences like any local change (a teammate's newer work is never overwritten:
   // it becomes a conflict to decide).
   restoreBackup(id: string): { restored: number; removed: number } {
+    if (this.own) this.ensureFiles();
     const b = this.backups().find((x) => x.id === id);
     if (!b) throw new Error("That backup no longer exists.");
     const s = this.load();
@@ -1356,7 +1381,9 @@ export class WorkspaceSyncController {
       try {
         this.sync.ensureFiles();
         this.watcher = fs.watch(this.sync.filesDir, { recursive: true }, (_e, name) => {
-          if (name && /\.orqestra-tmp$/.test(String(name))) return;
+          // A change that is never synchronized (node_modules, git data, a secret) starts no cycle.
+          const rel = name ? String(name).split(path.sep).join("/") : "";
+          if (rel && builtinExclusion(rel)) return;
           this.trigger();
         });
         this.watcher.on("error", () => undefined);

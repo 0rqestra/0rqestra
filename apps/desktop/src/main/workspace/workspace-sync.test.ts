@@ -1232,3 +1232,86 @@ describe("sync rules", () => {
     expect(s.files.map((f) => f.rel)).toEqual(["src/a.ts"]);
   });
 });
+
+describe("the person's own folder as the synchronized folder", () => {
+  // Like client(), but the files live in a folder of the person's own, outside the sync's own data folder.
+  function ownFolder(ws: MemoryWorkspace, name: string) {
+    const folder = path.join(tmp, `${name}-folder-${crypto.randomUUID()}`);
+    const dir = path.join(tmp, `${name}-data-${crypto.randomUUID()}`);
+    fs.mkdirSync(folder, { recursive: true });
+    const sync = new WorkspaceSync({ dir, filesDir: folder, backend: ws.client(name), settleMs: 0 });
+    const f = (rel: string) => path.join(folder, ...rel.split("/"));
+    return {
+      dir, folder, sync,
+      write: (rel: string, text: string) => { fs.mkdirSync(path.dirname(f(rel)), { recursive: true }); fs.writeFileSync(f(rel), text); },
+      read: (rel: string) => (fs.existsSync(f(rel)) ? fs.readFileSync(f(rel), "utf8") : null),
+    };
+  }
+
+  it("sends and receives there, keeps its own records elsewhere, and never sends secrets or dependencies", async () => {
+    const ws = new MemoryWorkspace();
+    const ann = ownFolder(ws, "ann");
+    const bob = client(ws, "bob");
+    ann.write("src/app.js", "1\n");
+    ann.write(".env", "SECRET=x\n");
+    ann.write("node_modules/dep/index.js", "dep\n");
+    ann.write("node_modules/dep/partial.orqestra-tmp", "kept: nothing is downloaded there, so nothing is cleaned there");
+    ann.write(".git/config", "[core]\n");
+    await ann.sync.sync();
+    expect([...ws.files.keys()]).toEqual(["src/app.js"]);
+    expect(fs.existsSync(path.join(ann.dir, "state.json"))).toBe(true);
+    expect(fs.existsSync(path.join(ann.folder, "state.json"))).toBe(false);
+    expect(fs.existsSync(path.join(ann.dir, "files"))).toBe(false);
+    expect(ann.read("node_modules/dep/partial.orqestra-tmp")).not.toBeNull();
+
+    await bob.sync.sync();
+    bob.write("src/app.js", "2\n");
+    await bob.sync.sync();
+    await ann.sync.sync();
+    expect(ann.read("src/app.js")).toBe("2\n");
+    // The person saves in their own folder: the teammate gets it (the whole point).
+    ann.write("src/app.js", "3\n");
+    await ann.sync.sync();
+    await bob.sync.sync();
+    expect(bob.read("src/app.js")).toBe("3\n");
+  });
+
+  it("stops, deletes nothing and makes no new folder while it is missing, then goes on when it is back", async () => {
+    const ws = new MemoryWorkspace();
+    const ann = ownFolder(ws, "ann");
+    for (let i = 0; i < 30; i++) ann.write(`src/file${i}.js`, `${i}\n`);
+    await ann.sync.sync();
+    const away = `${ann.folder}-away`;
+    fs.renameSync(ann.folder, away);
+    await expect(ann.sync.sync()).rejects.toThrow(/cannot be opened/);
+    expect(ann.sync.current()).toMatchObject({ phase: "error", files: 30 });
+    expect(ws.files.size).toBe(30);
+    expect(fs.existsSync(ann.folder)).toBe(false);
+    fs.renameSync(away, ann.folder);
+    const back = await ann.sync.sync();
+    expect([back.uploaded, back.removed, back.downloaded].flat()).toEqual([]);
+    expect(ann.sync.current().phase).toBe("idle");
+  });
+
+  it("keeps both versions when the folder and the workspace differ on the first run, and removes nothing", async () => {
+    const ws = new MemoryWorkspace();
+    const bob = client(ws, "bob");
+    bob.write("a.txt", "theirs\n");
+    bob.write("only-there.txt", "there\n");
+    await bob.sync.sync();
+    const ann = ownFolder(ws, "ann");
+    ann.write("a.txt", "mine\n");
+    ann.write("only-here.txt", "here\n");
+    const first = await ann.sync.sync();
+    expect(first.conflicts.map((c) => c.path)).toEqual(["a.txt"]);
+    expect(first.removed).toEqual([]);
+    expect(ann.read("a.txt")).toBe("mine\n");
+    expect(ann.read("only-there.txt")).toBe("there\n");
+    expect([...ws.files.keys()].sort()).toEqual(["a.txt", "only-here.txt", "only-there.txt"]);
+    // Choosing theirs while the folder is away is refused, instead of building a new folder.
+    const [conflict] = ann.sync.current().conflicts;
+    fs.renameSync(ann.folder, `${ann.folder}-away`);
+    expect(() => ann.sync.resolve(conflict!.id, "theirs")).toThrow(/cannot be opened/);
+    expect(fs.existsSync(ann.folder)).toBe(false);
+  });
+});

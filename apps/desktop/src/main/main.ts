@@ -25,7 +25,7 @@ import type { HostedPanel } from "./hosting/hosting-client";
 import { registerHostingIpc } from "./hosting/hosting-ipc";
 import { sharedProductsFor } from "./hosting/shared-products";
 import { openLoopback } from "./teams/oauth-loopback";
-import { registerTeamsIpc, setCheckoutGrant, setProjectFolders, setSeedFolder, type TeamsWiring } from "./teams/teams-ipc";
+import { registerTeamsIpc, setCheckoutGrant, setCopyRelease, setProjectFolders, setSeedFolder, setUserFolder, type TeamsWiring } from "./teams/teams-ipc";
 import { OrqestraAI, withOrqestraAI } from "./orqestra-ai/orqestra-ai";
 import { registerOrqestraAIIpc } from "./orqestra-ai/orqestra-ai-ipc";
 import { setApprover } from "./tool-engine/approvals";
@@ -327,6 +327,17 @@ setCheckoutGrant((id, folder) => {
 // A new remote workspace starts with the files of the folder the project already works in (its granted
 // folder, else its folder in the app).
 setSeedFolder((id) => workspaces.resolver.resolve(id, "direct").dir);
+// The folder the person chose for a project, which can be shared with a team instead of a copy.
+setUserFolder((id) => {
+  const found = workspaces.resolver.resolve(id, "direct");
+  return found.source === "app" ? null : found.dir;
+});
+// The copy 0rqestra kept is no longer the team's: agents stop working there.
+setCopyRelease((id, copy) => {
+  const at = path.resolve(copy).toLowerCase();
+  for (const f of access.store.project(id).folders) if (path.resolve(f.path).toLowerCase() === at) access.store.revokeFolder(id, f.id);
+  workspaces.dropFolder(id, copy);
+});
 // Work directly: the project's primary folder when changes are allowed there, else its first folder that
 // allows changes, else the project's own folder in the app (the team's workspace), so a project without a
 // folder on this computer (a school report) can still use it (workspace/resolver.ts).

@@ -162,7 +162,8 @@ export class LiveService {
   }
 
   private syncBridge(r: Runtime): void {
-    const want = r.ctx.isBuilder && r.mode !== "off" && r.ctx.workDir !== null;
+    // A shared folder of the builder's own is the live copy already (mirrorFiles is workDir): nothing to copy.
+    const want = r.ctx.isBuilder && r.mode !== "off" && r.ctx.workDir !== null && r.ctx.workDir !== r.ctx.mirrorFiles;
     if (r.outbox && r.outboxFrom !== r.ctx.workDir) {
       r.outbox.stop();
       r.outbox = null;
