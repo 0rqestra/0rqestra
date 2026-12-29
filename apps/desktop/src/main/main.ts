@@ -40,13 +40,14 @@ import { Workspaces, useWorkspaces } from "./workspace";
 import { registerWorkspaceIpc } from "./workspace/workspace-ipc";
 import { repoOf } from "./folders/local-folders";
 import fs from "node:fs";
+import { writeStored } from "./stored-json";
 import { parseWindowPlace, placeOnScreens, rememberPlace, type WindowPlace } from "./window-place";
 
 // The zoom (Ctrl + / Ctrl -) is remembered on this computer between starts.
 const zoomFile = () => path.join(app.getPath("userData"), "zoom.json");
 function saveZoom(level: number): void {
   try {
-    fs.writeFileSync(zoomFile(), JSON.stringify({ level }));
+    writeStored(zoomFile(), JSON.stringify({ level }));
   } catch {
     /* kept for this session */
   }
@@ -55,7 +56,7 @@ function saveZoom(level: number): void {
 const placeFile = () => path.join(app.getPath("userData"), "window.json");
 function savePlace(place: WindowPlace): void {
   try {
-    fs.writeFileSync(placeFile(), JSON.stringify(place));
+    writeStored(placeFile(), JSON.stringify(place));
   } catch {
     /* opens at the default place next time */
   }
