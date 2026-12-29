@@ -16,4 +16,4 @@
 | Prestanda i index och synk | klart: 685 |
 | Filnamn mellan plattformar | klart: 684 |
 | Slutlig verifiering av integrerad kod | klart på Linux; macOS och Windows via CI |
-| macOS-jobb i CI | delvis: köar fortfarande hos GitHub |
+| macOS-jobb i CI | delvis: 57 av 66 gröna, 9 har aldrig körts |

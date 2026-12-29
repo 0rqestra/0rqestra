@@ -37,6 +37,8 @@
 | [685](https://github.com/0rqestra/0rqestra/pull/685) | `prestanda-sok` | `777ea291` | 4829 godkända, 333 överhoppade |
 | [686](https://github.com/0rqestra/0rqestra/pull/686) | `slutkontroll-hela-projektet` | `6a6944fb` | 4779 godkända, 331 överhoppade |
 
+[689](https://github.com/0rqestra/0rqestra/pull/689) (`webblasare`, `ff6515a1`, öppnad efter tabellen): 4695 godkända, 331 överhoppade.
+
 ## Integrerad kod (alla grenar sammanslagna)
 
 Alla 32 grenar sammanslagna på `main` `ec2ce381`, med konfliktlösningarna i `NIGHT_REPORT.md`.
@@ -59,6 +61,8 @@ Läget när rapporten skrevs:
 | Windows (check och bygge, alla 32 PR) | 64 | 64 godkända |
 | Linux (Docker, gVisor, SQL med PostgreSQL 16, övriga) | 27 | 27 godkända |
 | macOS (check och bygge) | 64 | 38 godkända, 26 i kö eller pågående, inget underkänt |
+
+Vid överlämningen 15:39 UTC: Windows 66 av 66, Linux 29 av 29, macOS 57 av 66 godkända. 9 macOS-jobb har aldrig körts (656, 663, 671, 676, 677, 678, 680, 682, 689); inget jobb är underkänt.
 
 Under dagen:
 - Sandlådans nya test underkändes på Windows i 680 till 682 (testets egen hjälpfunktion och en dold fil). Rättat i testet; appkoden ändrades inte.

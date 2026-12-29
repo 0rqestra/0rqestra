@@ -1,7 +1,7 @@
 {
   "mission": "Split the night branch into draft pull requests, verify, then fix remaining Cloud-compatible issues",
   "status": "COMPLETED",
-  "updated_at": "2026-12-29T11:12Z",
+  "updated_at": "2026-12-29T15:39Z",
   "backup_branch": "claude/gifted-cerf-yhbmf5 (code head d57fd01; only documents are added after it)",
   "pull_requests_open": {
     "live-server": 655,
@@ -35,13 +35,14 @@
     "synk-massradering": 683,
     "filnamn": 684,
     "prestanda-sok": 685,
-    "slutkontroll-hela-projektet": 686
+    "slutkontroll-hela-projektet": 686,
+    "webblasare": 689
   },
   "pull_requests_to_open_after_checks": [],
   "in_progress": [],
   "remaining": [
-    "macOS CI jobs still queued on some pull requests",
-    "human review and merge in the order in NIGHT_REPORT.md",
+    "9 macOS CI jobs never ran: see NIGHT_HANDOFF.md",
+    "human review and merge in the order in NIGHT_HANDOFF.md",
     "local and live follow-ups in NIGHT_LOCAL_FOLLOWUP.md"
   ],
   "rules": [
@@ -52,10 +53,11 @@
   ],
   "usage_reset_time": "a 5-hour limit was hit about 07:45-08:20 UTC on 2026-12-29 and work resumed at 09:21 UTC",
   "completed_cycles": 2,
-  "phase": "split into pull requests finished",
+  "phase": "handed over to a local session",
   "known_blockers": [
     "needs a Mac, another computer or live infrastructure: see NIGHT_LOCAL_FOLLOWUP.md",
     "two migrations and the Live server deploy wait for approval"
   ],
-  "next_action": "none: the mission is complete"
+  "next_action": "none for the cloud session: it has stopped. A local session continues from NIGHT_HANDOFF.md",
+  "scheduled_tasks": "disabled; pull request watching ended"
 }
