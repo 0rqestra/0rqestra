@@ -4,6 +4,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FolderMenu } from './FolderMenu.jsx';
 import { filterRepos, when } from './github-repos.mjs';
+import { TEAM_ACCESS_NOTE } from './capabilities-ui.mjs';
 
 const errorText = (e) => String(e?.message || e || 'That did not work.').replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 export function GithubSetup({ project, Icon, onClose, onCloned }) {
@@ -72,6 +73,7 @@ export function GithubSetup({ project, Icon, onClose, onCloned }) {
     {status?.signedIn && <>
       <div className="github-account"><Icon name="check" size={14}/> Signed in{status.account ? ` as ${status.account}` : ''}</div>
       {folder && <div className="github-folder"><span>Clones into <code title={folder.path}>{folder.path}</code></span><FolderMenu className="provider-text-link" disabled={Boolean(busy)} kind="roots" menuLabel="Where cloned repositories go" onPick={(choice) => api.chooseFolder(choice.id).then(setFolder).catch((e) => setError(errorText(e)))}>Change</FolderMenu></div>}
+      <p className="agent-muted">{TEAM_ACCESS_NOTE}</p>
       {folder?.synced && <div className="import-note" role="note">This folder is synced by a cloud service such as OneDrive. A repository has thousands of small files, so syncing it is slow. Choose a folder outside it, like C:\\Users\\you\\repos.</div>}
       <input className="github-search" type="search" placeholder="Search repositories" aria-label="Search repositories" value={query} onChange={(e) => setQuery(e.target.value)} autoFocus/>
       {!repos && !error && <p className="agent-muted">Loading…</p>}

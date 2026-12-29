@@ -62,9 +62,27 @@ export function accessText(access) {
   return parts.join(', ');
 }
 
+// Shown wherever a folder is added to a project (main/access/access-store.ts has the rule itself).
+export const TEAM_ACCESS_NOTE = 'Every agent in the project, also those you add later, can read and change the files in a folder you add. Secret files such as .env are left out. To make a folder read only, or limit one agent, use Computer access.';
+export const teamAccessNote = (view) => (view?.revoked ? 'You revoked access for all agents in this project, so a folder you add is only open to the agents you tick under Agents in Computer access.' : TEAM_ACCESS_NOTE);
+
 // What an agent may do with the project's folders: its own ticks, also none; without any, what the
 // project's own 0rqestra workspace gives every agent (main/access/access-store.ts).
 export const agentAccessOf = (access, agentKey) => (agentKey && (access?.agents?.[agentKey] || access?.defaultAccess)) || null;
+
+// Who wrote files that are still waiting but is not in the team any more (a later plan replaced them).
+// Without a row for them nobody could allow their files to be applied.
+export function formerAuthors(view, agents) {
+  const listed = new Set(agents.map((a) => a.agentKey));
+  const out = new Map();
+  for (const f of view?.pending || []) {
+    if (!f.agentKey || listed.has(f.agentKey)) continue;
+    const row = out.get(f.agentKey) || { agentKey: f.agentKey, name: f.agent, files: 0 };
+    row.files += 1;
+    out.set(f.agentKey, row);
+  }
+  return [...out.values()];
+}
 
 // The project as a whole, in words.
 export function accessLevel(view) {

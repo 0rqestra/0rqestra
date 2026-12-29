@@ -58,12 +58,14 @@ describe("the Manager's request for Library files", () => {
 });
 
 describe("which folder the Manager's chat may read", () => {
-  it("the app's own folder always; a granted folder only when shared, or when the chosen agent may read it", () => {
+  it("the app's own folder always; a granted folder unless the person closed it to the team and the chosen agent may not read it", () => {
     const store = new AccessStore(path.join(dir, "data"));
     const folder = store.addFolder("p1", path.join(dir, "library")).folders[0]!;
     const service = new AccessService(store, () => path.join(dir, "app"));
     const real = path.join(dir, "library");
     expect(managerLibrary(service, "p1", path.join(dir, "app"))).toBe(path.join(dir, "app"));
+    expect(managerLibrary(service, "p1", real)).toBe(real);
+    store.setFolderShared("p1", folder.id, false);
     expect(managerLibrary(service, "p1", real)).toBeNull();
     store.setAgent("p1", "dev", { read: true });
     expect(managerLibrary(service, "p1", real, "dev")).toBe(real);

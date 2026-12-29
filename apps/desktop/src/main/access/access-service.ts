@@ -6,11 +6,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { unifiedDiff } from "../team/diff";
 import { fileVersion, inside, readFiles } from "../team/workspace";
-import { AccessStore, NO_ACCESS, type AgentAccess } from "./access-store";
+import { AccessStore, NO_ACCESS, type AgentAccess, type FolderGrant } from "./access-store";
 import { AccessDenied, liveRoot, relativeParts, resolveForRead, writeInside } from "./paths";
 import { ChangeLedger, type ChangeEntry, type TaskOutcome } from "./change-ledger";
 import { gitRunner } from "../teams/git-checkout";
-import { isBinary, libraryHidden, listLibrary, pictureAttachment, pictureNote, readLibraryFile } from "../workspace/library-files";
+import { isBinary, libraryHas, libraryHidden, listLibrary, pictureAttachment, pictureNote, readLibraryFile } from "../workspace/library-files";
 import type { Attachment } from "../attachments";
 import { skipDir } from "../workspace/sync-policy";
 import { folderOutline, SKIP } from "./folder-info";
@@ -63,6 +63,8 @@ export interface AccessOptions {
   ledgerDir?: string;
   // Teams: this computer's linked checkout of a project, if any.
   checkoutFor?: (projectId: string) => string | null;
+  // The project's primary folder (workspace/resolver.ts), when it is one on this computer: where changes land first.
+  primaryFor?: (projectId: string) => string | null;
   // The current Git branch of a folder (null when it is not a checkout or HEAD is detached).
   branchOf?: (folder: string) => Promise<string | null>;
   // A run's waiting changes changed (delivered, applied, undone), so the window can refresh.
@@ -103,8 +105,13 @@ function workspaceFileStamp(st: fs.BigIntStats): string {
 
 export interface LibraryView {
   folderId: string;
-  // The names of the files every agent may read.
+  path: string;
+  // Whether every agent at work may read the folder now.
+  open(): boolean;
+  // The names of the files every agent at work may read.
   sharedFiles(max: number): string[];
+  // A file that is there but no agent is given, because the folder is not shared with every agent.
+  unshared(rel: string): boolean;
   // A plain path as a computer reference, when the agent may read that file there.
   ref(agentKey: string | undefined, rel: string): string | null;
   // A file's text (or its picture) for a handoff or an edit base: only what every agent may read, recorded like a read.
@@ -187,15 +194,17 @@ export class AccessService {
     return this.store.project(projectId).folders.map((f) => f.path);
   }
 
-  // A shared project's checkout, cloned or linked by 0rqestra itself: granted with changes allowed
-  // (each change is still reviewed before it is applied) the first time. A folder the user already
-  // has, or made read-only, stays as they set it.
-  grantCheckout(projectId: string, folder: string): void {
-    const real = fs.realpathSync.native(folder).toLowerCase();
-    if (this.store.project(projectId).folders.some((f) => f.path.toLowerCase() === real)) return;
-    const view = this.store.addFolder(projectId, folder);
-    const added = view.folders.find((f) => f.path.toLowerCase() === real);
-    if (added) this.store.setFolderWrite(projectId, added.id, true);
+  // A folder the person added, or a shared project's checkout that 0rqestra cloned or linked: granted with changes
+  // allowed the first time. A folder the project already has stays as the person set it.
+  grantFolder(projectId: string, chosen: string): FolderGrant {
+    const real = fs.realpathSync.native(chosen).toLowerCase();
+    const find = (folders: FolderGrant[]) => folders.find((f) => f.path.toLowerCase() === real);
+    const had = find(this.store.project(projectId).folders);
+    if (had) return had;
+    const added = find(this.store.addFolder(projectId, chosen).folders);
+    if (!added) throw new Error("The folder could not be added.");
+    this.store.setFolderWrite(projectId, added.id, true);
+    return { ...added, write: true };
   }
 
   recent(projectId: string): AccessEvent[] {
@@ -303,12 +312,22 @@ export class AccessService {
 
   // The project's Workspace Library when it is a folder granted on this computer (team runs work in the app's own
   // folder, so they reach it through this): the files every agent may read, and a plain path as a reference.
-  library(projectId: string, dir: string): LibraryView | null {
+  // `team`: the agents at work now. What one of them may not read is given to none of them this way.
+  library(projectId: string, dir: string, team: () => (string | undefined)[] = () => []): LibraryView | null {
     const folder = this.store.project(projectId).folders.find((f) => f.path.toLowerCase() === dir.toLowerCase());
     if (!folder) return null;
+    // Asked at every use: a tick taken away, or an agent that joins without one, counts at once.
+    const open = () => {
+      const byDefault = this.store.openToAll(projectId, folder.path);
+      const keys = team();
+      return keys.length ? keys.every((key) => (key ? this.store.agent(projectId, key, folder.path).read : byDefault)) : byDefault;
+    };
     return {
       folderId: folder.id,
-      sharedFiles: (max) => this.store.openToAll(projectId, folder.path) ? listLibrary(folder.path, max).files.map((f) => f.path) : [],
+      path: folder.path,
+      open,
+      sharedFiles: (max) => open() ? listLibrary(folder.path, max).files.map((f) => f.path) : [],
+      unshared: (rel) => !open() && libraryHas(folder.path, rel),
       ref: (agentKey, rel) => {
         const clean = relativeParts(rel)?.join("/");
         if (!clean || libraryHidden(clean) || !this.store.agent(projectId, agentKey, folder.path).read) return null;
@@ -320,7 +339,7 @@ export class AccessService {
       },
       file: (agentName, rel, maxChars) => {
         const clean = relativeParts(rel)?.join("/");
-        if (!clean || !this.store.openToAll(projectId, folder.path)) return null;
+        if (!clean || !open()) return null;
         const read = readLibraryFile(folder.path, clean, maxChars);
         if (read.kind === "refused") return null;
         this.record({ projectId, agent: agentName, action: "read", target: path.join(folder.path, clean), allowed: true, detail: read.kind === "image" ? `picture, ${read.size} bytes` : `${read.content.length} characters` });
@@ -779,7 +798,8 @@ export class AccessService {
     for (const [id, p] of this.previews) if (Date.now() - p.at > 30 * 60_000) this.previews.delete(id);
   }
 
-  // The folder a run's changes would land in: the one asked for; else this computer's linked
+  // The folder a run's changes would land in: the one asked for; else the project's primary folder, where Work
+  // directly also works, when it accepts changes; else this computer's linked
   // checkout when agents may change it; else another folder that accepts changes; else a read-only
   // folder (so the diff still shows, with every file blocked until changes are allowed there).
   private destination(projectId: string, folderId: unknown) {
@@ -791,7 +811,9 @@ export class AccessService {
     const checkoutPath = this.options.checkoutFor?.(projectId) ?? null;
     const isCheckout = (p: string) => Boolean(checkoutPath) && p.toLowerCase() === checkoutPath!.toLowerCase();
     const usable = folders.filter((f) => f.available);
+    const primary = this.options.primaryFor?.(projectId)?.toLowerCase();
     const chosen = (typeof folderId === "string" && usable.find((f) => f.id === folderId))
+      || usable.find((f) => f.write && f.path.toLowerCase() === primary)
       || usable.find((f) => f.write && isCheckout(f.path))
       || usable.find((f) => f.write)
       || usable.find((f) => isCheckout(f.path))

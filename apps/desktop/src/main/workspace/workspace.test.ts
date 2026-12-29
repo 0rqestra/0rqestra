@@ -162,6 +162,30 @@ describe("workspace registry and resolver", () => {
     expect(r.fallbackReason).toMatch(/not there/);
   });
 
+  it("stops work that would land somewhere else than the folder the person chose", () => {
+    // Only the app's own folder: nothing was chosen, nothing stops.
+    expect(resolver.resolve("p1", "direct").blocked).toBeNull();
+    // A folder that is only read: the work would land inside the app.
+    const code = folder("code");
+    granted.p1 = [{ path: code, write: false }];
+    expect(resolver.resolve("p1", "direct").blocked).toMatch(/code-.*only be read.*Computer access/);
+    granted.p1 = [{ path: code, write: true }];
+    expect(resolver.resolve("p1", "direct")).toMatchObject({ dir: code, blocked: null });
+    // The chosen folder is gone, also when another folder would do.
+    const other = folder("other");
+    registry.upsert("p1", { kind: "local", path: code }, { primary: true });
+    granted.p1 = [{ path: code, write: true }, { path: other, write: true }];
+    fs.rmSync(code, { recursive: true });
+    expect(resolver.resolve("p1", "direct").blocked).toMatch(/not there on this computer/);
+    // A folder removed from the project is no longer chosen.
+    registry.dropFolder("p1", code);
+    granted.p1 = [];
+    expect(resolver.resolve("p1", "direct")).toMatchObject({ source: "app", blocked: null });
+    // Reading and team runs are not stopped.
+    granted.p1 = [{ path: other, write: false }];
+    for (const purpose of ["team-run", "preview", "open", "access"] as const) expect(resolver.resolve("p1", purpose).blocked).toBeNull();
+  });
+
   it("uses a mounted remote server or network share like a local folder, and explains when not mounted", () => {
     const mount = folder("mnt");
     registry.upsert("p1", { kind: "remote", host: "dev.example.com", user: "ana", path: "/srv/app" }, { primary: true });

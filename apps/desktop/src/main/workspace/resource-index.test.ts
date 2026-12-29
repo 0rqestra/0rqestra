@@ -221,6 +221,7 @@ describe("workspace resource index", () => {
     workspaces.recordFolder("one", folder, false, () => null);
     const location = workspaces.resolver.config("one").locations.find((item) => item.kind === "local" && item.path === folder)!;
     access.store.setAgent("one", "research", { read: true });
+    access.store.setAgent("one", "review", {});
     const plan = parsePlan({ goal: "Locate the article", tasks: [
       { id: "research", title: "Locate article", goal: "Find the article", role: "Researcher", dependsOn: [], deliverables: ["answer.md"] },
     ] }, ["Researcher", "Code Reviewer"]);

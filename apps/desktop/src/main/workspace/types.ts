@@ -117,6 +117,9 @@ export interface ResolvedWorkspace {
   source: "primary" | "granted-folder" | "teams-checkout" | "app";
   // Set when the primary location could not be used and the app fell back; shown to the user.
   fallbackReason: string | null;
+  // "direct" only: the person chose a folder, but it is only read or not there, so changes would land somewhere else.
+  // Whoever writes files stops and says this instead of using `dir`.
+  blocked: string | null;
 }
 
 // Where a location stands on this computer, for the window.

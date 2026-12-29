@@ -2,7 +2,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { inside } from "../team/workspace.js";
+import { resolveForRead } from "../access/paths.js";
 import { builtinExclusion, skipDir } from "./sync-policy.js";
+import { libraryHidden } from "./library-files.js";
 
 // A team run's agents work in the app's own folder for the project (resolver.ts, "team-run"). In a project in
 // Orqestra Cloud the files live in the shared copy, which other people change, so they are brought into that folder
@@ -99,4 +101,74 @@ export function refreshRunFolder(o: RunFolderRefresh): string[] {
   fs.mkdirSync(path.dirname(o.record), { recursive: true });
   fs.writeFileSync(o.record, JSON.stringify(after));
   return brought;
+}
+
+export interface KnownFilesRefresh {
+  shared: string; // the person's own folder
+  run: string;
+  records: string; // where the record of what was last the same is kept, one file per project and folder
+  projectId: string;
+  delivery: (rel: string) => "pending" | "applied" | null;
+}
+
+// A project in a folder on this computer: the team reads that folder itself (the Workspace Library), but a file the run
+// folder has too (one an earlier run made) is read from the run folder. Those copies follow what the person changed or
+// removed since. A delivery waiting for review, and a file whose origin is not known, are never touched; the person's
+// folder is only read. Returns the files it changed.
+export function refreshKnownFiles(o: KnownFilesRefresh): string[] {
+  const changed: string[] = [];
+  // Away (moved, or a drive that is not mounted) is not the same as emptied: resolveForRead throws, nothing is removed.
+  const root = resolveForRead(o.shared, "");
+  const key = crypto.createHash("sha256").update(root).digest("hex").slice(0, 16);
+  const record = path.join(o.records, `${o.projectId}-${key}.json`);
+  const before = readRecord(record);
+  const after: Record<string, string> = {};
+  for (const rel of sharedFiles(o.run)) {
+    if (libraryHidden(rel)) continue;
+    let to: string;
+    let have: string | null;
+    let wanted: string | null = null;
+    const from = path.join(root, ...rel.split("/"));
+    try {
+      to = inside(o.run, rel);
+      have = hashOf(to);
+      if (!have) continue;
+      if (exists(from)) {
+        // A link, or a file that cannot be read now, says nothing about what the person wants.
+        if (resolveForRead(root, rel).toLowerCase() !== from.toLowerCase() || !(wanted = hashOf(from))) throw new Error("not a plain file");
+      }
+    } catch {
+      if (before[rel]) after[rel] = before[rel];
+      continue;
+    }
+    const delivery = o.delivery(rel);
+    if (delivery === "pending" || (have !== wanted && have !== before[rel] && delivery !== "applied")) {
+      if (before[rel]) after[rel] = before[rel];
+      continue;
+    }
+    if (have !== wanted) {
+      if (wanted === null) fs.rmSync(to, { force: true });
+      else {
+        fs.copyFileSync(from, `${to}.orqestra-tmp`);
+        fs.renameSync(`${to}.orqestra-tmp`, to);
+      }
+      changed.push(rel);
+    }
+    if (wanted !== null) after[rel] = wanted;
+  }
+  fs.mkdirSync(o.records, { recursive: true });
+  fs.writeFileSync(record, JSON.stringify(after));
+  return changed;
+}
+
+// Whether something is there. Anything but a clear "no such file" is an error, not an absence.
+function exists(file: string): boolean {
+  try {
+    fs.lstatSync(file);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return false;
+    throw error;
+  }
 }
