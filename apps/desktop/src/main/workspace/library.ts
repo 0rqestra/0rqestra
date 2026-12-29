@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -12,7 +13,8 @@ export const LIBRARY_LIMITS = { fileBytes: 50_000_000, filesPerAdd: 50, addBytes
 // Not shown and never written: version control and dependency folders, and the app's own state.
 // Whatever the letter case: Windows and macOS open .git when asked for .GIT.
 const HIDDEN = new Set([".git", "node_modules", ".orqestra", ".ds_store", "thumbs.db"]);
-const hidden = (name: string): boolean => HIDDEN.has(name.toLowerCase());
+const PART = ".orqestra-import-"; // a file being added
+const hidden = (name: string): boolean => HIDDEN.has(name.toLowerCase()) || name.toLowerCase().startsWith(PART);
 const IMAGE: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" };
 // Windows forbids these names whatever the extension.
 const RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
@@ -55,6 +57,29 @@ function taken(from: string, to: string): boolean {
   const mine = fs.lstatSync(from, { bigint: true });
   const itself = from.toLowerCase() === to.toLowerCase() && there.dev === mine.dev && there.ino === mine.ino;
   return !itself || fs.readdirSync(path.dirname(to)).includes(path.basename(to));
+}
+
+// Gives a finished file its name without replacing anything: "name (2)" and so on when it is taken.
+function putInPlace(part: string, dir: string, wanted: string): string {
+  const ext = path.extname(wanted), stem = wanted.slice(0, wanted.length - ext.length);
+  for (let i = 1; ; i++) {
+    const name = i === 1 ? wanted : `${stem} (${i})${ext}`;
+    const target = path.join(dir, name);
+    try {
+      try {
+        // link() fails if anything (also a symbolic link) is already there, so a race never overwrites.
+        fs.linkSync(part, target);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "EEXIST") throw e;
+        // A disk without hard links (exFAT, some network shares): claim the name, then move the file onto it.
+        fs.closeSync(fs.openSync(target, "wx"));
+        try { fs.renameSync(part, target); } catch (moved) { fs.rmSync(target, { force: true }); throw moved; }
+      }
+      return name;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST" || i >= 999) throw e;
+    }
+  }
 }
 
 export class ProjectLibrary {
@@ -106,29 +131,17 @@ export class ProjectLibrary {
     if (!fs.statSync(abs).isDirectory()) throw new Error("That is not a folder.");
     const added: string[] = [];
     for (const f of checked) {
-      const ext = path.extname(f.name), stem = f.name.slice(0, f.name.length - ext.length);
-      for (let i = 1; ; i++) {
-        const name = i === 1 ? f.name : `${stem} (${i})${ext}`;
-        const target = path.join(abs, name);
-        let fd: number;
-        try {
-          // "wx": fails if anything (also a link) is already there, so a race never overwrites.
-          fd = fs.openSync(target, "wx");
-        } catch (e) {
-          if ((e as NodeJS.ErrnoException).code !== "EEXIST" || i >= 999) throw notAdded(f.name, e, added);
-          continue;
-        }
-        try {
-          fs.writeFileSync(fd, f.bytes);
-        } catch (e) {
-          // The disk filled up, say: a cut-off file must not look like an added one. It is ours, made just above.
-          fs.closeSync(fd);
-          fs.rmSync(target, { force: true });
-          throw notAdded(f.name, e, added);
-        }
-        fs.closeSync(fd);
+      // Written under a hidden name first and put in place when it is whole, so an app that is closed or
+      // crashes part way leaves no half file under the real name.
+      const part = path.join(abs, `${PART}${randomBytes(6).toString("hex")}.part`);
+      try {
+        fs.writeFileSync(part, f.bytes, { flag: "wx" });
+        const name = putInPlace(part, abs, f.name);
         added.push(rel ? `${rel}/${name}` : name);
-        break;
+      } catch (e) {
+        throw notAdded(f.name, e, added);
+      } finally {
+        fs.rmSync(part, { force: true });
       }
     }
     return { added };
