@@ -77,6 +77,24 @@ describe("workspace store", () => {
     expect(store.list(P1).map((x) => x.path)).toEqual(["app.js"]);
   });
 
+  it("lets a file stored under a name that is refused now be removed, but nothing outside the project", async () => {
+    const root = path.join(tmp, `s-${crypto.randomUUID()}`);
+    const store = new WorkspaceStore(root);
+    await store.ensureProject(P1, 1024 * 1024);
+    const f = await store.write(P1, "old.txt", Buffer.from("x"), null, null);
+    // As an earlier version of the server stored it.
+    const dir = path.join(root, P1.toLowerCase());
+    fs.mkdirSync(path.join(dir, "files", "git~1"));
+    fs.renameSync(path.join(dir, "files", "old.txt"), path.join(dir, "files", "git~1", "old.txt"));
+    const index = JSON.parse(fs.readFileSync(path.join(dir, "index.json"), "utf8"));
+    index.files = { "git~1/old.txt": { ...index.files["old.txt"], path: "git~1/old.txt" } };
+    fs.writeFileSync(path.join(dir, "index.json"), JSON.stringify(index));
+    await new WorkspaceStore(root).remove(P1, "git~1/old.txt", f.sha256, null);
+    expect(new WorkspaceStore(root).list(P1)).toEqual([]);
+    expect(fs.existsSync(path.join(dir, "files", "git~1", "old.txt"))).toBe(false);
+    for (const bad of ["../x", ".orqestra/x", "/abs"]) await expect(store.remove(P1, bad, f.sha256, null)).rejects.toMatchObject({ code: "bad_path" });
+  });
+
   it("keeps projects apart, enforces the quota, refuses stale writes and links", async () => {
     const store = new WorkspaceStore(path.join(tmp, `s-${crypto.randomUUID()}`));
     await store.ensureProject(P1, 1024 * 1024);
