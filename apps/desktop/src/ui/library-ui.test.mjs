@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { addedText, crumbs, librarySharing, parentOf, readDropped, sizeText } from './library-ui.mjs';
+import { addedText, crumbs, leftOutText, librarySharing, parentOf, readDropped, sizeText } from './library-ui.mjs';
 
 describe('Workspace Library in the window', () => {
   it('builds the breadcrumb and the parent folder', () => {
@@ -36,6 +36,19 @@ describe('Workspace Library in the window', () => {
     const r = await readDropped([file('a.txt', 'hi'), folder, file('b.txt', 'yo')]);
     expect(r.files.map((f) => f.name)).toEqual(['a.txt', 'b.txt']);
     expect(r.skipped).toBe(1);
+  });
+
+  it('a file that cannot be read is named as that, not as a folder or as one too many', async () => {
+    const file = (name, text) => ({ name, size: text.length, type: 'text/plain', arrayBuffer: async () => new TextEncoder().encode(text).buffer });
+    const failing = (name, type, error) => ({ name, size: 21, type, arrayBuffer: async () => { throw new DOMException('no', error); } });
+    // What Chromium on macOS throws: a folder is NotFoundError, a file without read permission NotReadableError.
+    const r = await readDropped([file('a.txt', 'hi'), failing('dir', '', 'NotFoundError'), failing('locked.txt', 'text/plain', 'NotReadableError')]);
+    expect(r.files.map((f) => f.name)).toEqual(['a.txt']);
+    expect(r.unreadable).toEqual(['locked.txt']);
+    expect(r.skipped).toBe(1);
+    expect(leftOutText(r)).toBe('Could not read locked.txt, so it was not added. Check that you may open the file. 1 item was left out (folders, or more than 50 at a time).');
+    expect(leftOutText({ skipped: 0, unreadable: ['a', 'b', 'c', 'd', 'e'] })).toBe('Could not read a, b, c and 2 more, so they were not added. Check that you may open the files.');
+    expect(leftOutText({ skipped: 0, unreadable: [] })).toBe('');
   });
 });
 

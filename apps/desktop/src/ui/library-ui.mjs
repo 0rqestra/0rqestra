@@ -42,8 +42,24 @@ export async function readDropped(fileList, limit = 50) {
   const files = [...(fileList || [])].filter((f) => f && typeof f.arrayBuffer === 'function' && (f.size > 0 || f.type));
   let skipped = (fileList?.length || 0) - files.length + Math.max(0, files.length - limit);
   const out = [];
+  const unreadable = [];
   for (const f of files.slice(0, limit)) {
-    try { out.push({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }); } catch { skipped += 1; }
+    try { out.push({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }); } catch (e) {
+      // Chromium says NotReadableError for a file that may not be read, NotFoundError for a folder.
+      if (e?.name === 'NotReadableError') unreadable.push(f.name); else skipped += 1;
+    }
   }
-  return { files: out, skipped };
+  return { files: out, skipped, unreadable };
+}
+
+// What a drop or a file choice left out, and why.
+export function leftOutText({ skipped = 0, unreadable = [] }) {
+  const parts = [];
+  if (unreadable.length) {
+    const list = unreadable.length <= 3 ? unreadable.join(', ') : `${unreadable.slice(0, 3).join(', ')} and ${unreadable.length - 3} more`;
+    const one = unreadable.length === 1;
+    parts.push(`Could not read ${list}, so ${one ? 'it was' : 'they were'} not added. Check that you may open the ${one ? 'file' : 'files'}.`);
+  }
+  if (skipped) parts.push(`${skipped} item${skipped === 1 ? ' was' : 's were'} left out (folders, or more than 50 at a time).`);
+  return parts.join(' ');
 }

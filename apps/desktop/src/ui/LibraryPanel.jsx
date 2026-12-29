@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { askConfirm } from './Confirm.jsx';
 import { useDrawer } from './Drawer.jsx';
-import { addedText, crumbs, librarySharing, parentOf, readDropped, sizeText } from './library-ui.mjs';
+import { addedText, crumbs, leftOutText, librarySharing, parentOf, readDropped, sizeText } from './library-ui.mjs';
 
 // Workspace Library: the project's files in the folder Work directly and the Manager use. Add files
 // with the button or by dropping them on the panel, make folders, rename, move to the trash and
@@ -49,9 +49,9 @@ export function LibraryPanel({ project, Icon, onChanged, onClose }) {
     try { const r = await fn(); setDone(typeof message === 'function' ? message(r) : message); await load(); onChanged?.(); return r; } catch (e) { setProblem(errorText(e)); return null; } finally { setBusy(false); }
   };
   const addFiles = async (fileList) => {
-    const { files, skipped } = await readDropped(fileList);
-    if (!files.length) { setProblem(skipped ? 'Folders cannot be dropped yet. Drop the files inside them instead.' : 'Choose files to add.'); return; }
-    await act(() => api.add(project.id, folder, files), (r) => `${addedText(r?.added, folder)}${skipped ? ` ${skipped} item${skipped === 1 ? ' was' : 's were'} left out (folders, or more than 50 at a time).` : ''}`);
+    const { files, skipped, unreadable } = await readDropped(fileList);
+    if (!files.length) { setDone(''); setProblem(unreadable.length ? leftOutText({ skipped, unreadable }) : skipped ? 'Folders cannot be dropped yet. Drop the files inside them instead.' : 'Choose files to add.'); return; }
+    await act(() => api.add(project.id, folder, files), (r) => `${addedText(r?.added, folder)} ${leftOutText({ skipped, unreadable })}`.trim());
   };
   const open = async (entry) => {
     if (entry.kind === 'folder') { setPreview(null); void load(entry.path); return; }
