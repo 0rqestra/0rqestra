@@ -1,8 +1,21 @@
 -- Local tests only (task-registry.local.mjs). Minimal stand-in for the Supabase platform pieces the migrations use.
+-- Roles belong to the whole cluster, and the test files run at the same time: two of them can both find a role missing
+-- and both make it. Each create has a handler of its own, so the one that loses goes on to the next role.
 do $$ begin
-  if not exists (select 1 from pg_roles where rolname = 'anon') then create role anon nologin; end if;
-  if not exists (select 1 from pg_roles where rolname = 'authenticated') then create role authenticated nologin; end if;
-  if not exists (select 1 from pg_roles where rolname = 'service_role') then create role service_role nologin bypassrls; end if;
+  if not exists (select 1 from pg_roles where rolname = 'anon') then
+    begin create role anon nologin; exception when duplicate_object or unique_violation then null; end;
+  end if;
+  if not exists (select 1 from pg_roles where rolname = 'authenticated') then
+    begin create role authenticated nologin; exception when duplicate_object or unique_violation then null; end;
+  end if;
+  if not exists (select 1 from pg_roles where rolname = 'service_role') then
+    begin create role service_role nologin bypassrls; exception when duplicate_object or unique_violation then null; end;
+  end if;
+  -- 20261215100000_cloud_c1.sql checks and then creates this one with no handler, and is already applied, so it is
+  -- made here first.
+  if not exists (select 1 from pg_roles where rolname = 'cloud_worker') then
+    begin create role cloud_worker nologin noinherit; exception when duplicate_object or unique_violation then null; end;
+  end if;
 end $$;
 create schema auth; create schema extensions; create schema realtime; grant usage on schema auth, extensions, realtime to anon, authenticated;
 create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}', created_at timestamptz default now(), email_confirmed_at timestamptz default now());
