@@ -2,7 +2,8 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { plainSetting, safeGitEnv } from "../git-safety";
+import { nestedRepositoriesSync, plainSetting, safeGitEnv } from "../git-safety";
+import { SKIP_DIRS } from "./guard";
 
 // The project's own .git around a sandboxed command.
 //
@@ -13,14 +14,24 @@ import { plainSetting, safeGitEnv } from "../git-safety";
 //   out again, unless it was there before with the same value;
 // - .git stays the same kind of thing: a folder does not become a pointer to another one, or the other way round.
 // Branches, remotes, commits and everything else a command does with git stay.
+// The same holds for the repositories inside the project (submodules, and any folder with its own .git): git goes into
+// those the project's index names, and the person may work in the others.
 
 type Entry = { data: Buffer; mode: number } | { link: string } | { noted: string };
 interface GitFolder { config: Map<string, Entry | null>; files: Map<string, Entry> }
-export interface GitSnapshot { kind: "none" | "dir" | "other"; pointer: Entry | null; dirs: Map<string, GitFolder> }
+interface RepoSnapshot { kind: "none" | "dir" | "other"; pointer: Entry | null; dirs: Map<string, GitFolder>; more: boolean }
+// Per repository, by its folder in the project ("" is the project itself).
+export interface GitSnapshot { repos: Map<string, RepoSnapshot>; seen: (rel: string) => boolean; more: boolean }
 
 const FILE_LIMIT = 1024 * 1024;
 const TOTAL_LIMIT = 8 * 1024 * 1024;
-const MAX_GIT_FOLDERS = 200;
+// Each kind has its own limit, so many of one never leave the others unchecked.
+const MAX_WORKTREES = 200;
+const MAX_MODULES = 500;
+const MAX_REPOS = 200;
+// How far down a repository the index does not name is looked for.
+const WALK_DEPTH = 4;
+const WALK_FOLDERS = 1500;
 // Settings files, and files that point git at another folder for them.
 const CONFIGS = ["config", "config.worktree"];
 const POINTERS = ["commondir"];
@@ -46,11 +57,13 @@ function entryOf(full: string, budget: { left: number }): Entry | null {
 }
 
 // The git folders in .git: itself, its submodules' (.git/modules/<name>, also nested) and its worktrees'.
-function gitFolders(root: string): string[] {
+// `more`: there are more of them than are looked at.
+function gitFolders(root: string): { dirs: string[]; more: boolean } {
   const out = [".git"];
-  for (const w of names(at(root, ".git/worktrees"))) out.push(`.git/worktrees/${w}`);
+  let more = false;
   const queue: [string, number][] = [[".git/modules", 0]];
-  for (let i = 0; i < queue.length && out.length < MAX_GIT_FOLDERS; i++) {
+  for (let i = 0; i < queue.length; i++) {
+    if (out.length > MAX_MODULES || i > MAX_MODULES * 4) { more = true; break; }
     const [dir, depth] = queue[i]!;
     for (const name of names(at(root, dir))) {
       const rel = `${dir}/${name}`;
@@ -61,7 +74,62 @@ function gitFolders(root: string): string[] {
       } else if (depth < 6) queue.push([rel, depth + 1]);
     }
   }
-  return out;
+  const trees = names(at(root, ".git/worktrees"));
+  out.push(...trees.slice(0, MAX_WORKTREES).map((w) => `.git/worktrees/${w}`));
+  return { dirs: out, more: more || trees.length > MAX_WORKTREES };
+}
+
+// The folders the index of the repository at `root` names as repositories, read again only when the index changed.
+const indexes = new Map<string, { stamp: string; nested: string[] }>();
+function named(root: string): string[] {
+  const file = at(root, ".git/index");
+  const st = stat(file);
+  const stamp = st?.isFile() ? `${st.ino} ${st.size} ${st.mtimeMs} ${st.ctimeMs}` : null;
+  const known = indexes.get(file);
+  if (stamp && known?.stamp === stamp) return known.nested;
+  if (!stamp && stat(at(root, ".git"))?.isDirectory()) return [];
+  const nested = nestedRepositoriesSync(root, safeGitEnv(process.env, { ceiling: path.dirname(root) })) ?? [];
+  if (indexes.size > 500) indexes.clear();
+  if (stamp) indexes.set(file, { stamp, nested });
+  return nested;
+}
+
+// A folder in the project reached without passing a link.
+const plainFolder = (root: string, rel: string) => rel.split("/").every((_, i, parts) => stat(at(root, parts.slice(0, i + 1).join("/")))?.isDirectory());
+
+// The repositories inside the project: those the indexes name, wherever they are, and others near the top.
+function innerRepos(root: string): { repos: string[]; seen: (rel: string) => boolean; more: boolean } {
+  const repos = new Set<string>();
+  const queue: [string, number][] = [["", 0]];
+  let i = 0;
+  for (; i < queue.length && i < WALK_FOLDERS; i++) {
+    const [dir, depth] = queue[i]!;
+    let entries: fs.Dirent[];
+    try { entries = fs.readdirSync(at(root, dir), { withFileTypes: true }); } catch { continue; }
+    if (dir && entries.some((e) => e.name.toLowerCase() === ".git") && stat(at(root, `${dir}/.git`))) repos.add(dir);
+    if (depth < WALK_DEPTH) for (const e of entries) if (e.isDirectory() && !SKIP_DIRS.has(e.name)) queue.push([dir ? `${dir}/${e.name}` : e.name, depth + 1]);
+  }
+  const whole = i >= queue.length;
+  const check = [""];
+  const checked = new Set<string>();
+  while (check.length && checked.size <= MAX_REPOS) {
+    const dir = check.pop()!;
+    if (checked.has(dir)) continue;
+    checked.add(dir);
+    if (!stat(at(root, dir ? `${dir}/.git` : ".git"))) continue;
+    for (const n of named(at(root, dir))) {
+      const rel = dir ? `${dir}/${n}` : n;
+      if (plainFolder(root, rel) && stat(at(root, `${rel}/.git`))) repos.add(rel);
+    }
+    for (const r of repos) if (!checked.has(r)) check.push(r);
+  }
+  const all = [...repos].sort((a, b) => a.length - b.length || (a < b ? -1 : 1));
+  const kept = new Set(all.slice(0, MAX_REPOS));
+  return {
+    repos: [...kept], more: all.length > MAX_REPOS,
+    // Whether a repository at `rel` would have been found.
+    seen: (rel) => kept.has(rel) || (whole && all.length <= MAX_REPOS && rel.split("/").length <= WALK_DEPTH && !rel.split("/").some((p) => SKIP_DIRS.has(p))),
+  };
 }
 
 function folderSnapshot(root: string, dir: string, budget: { left: number }): GitFolder {
@@ -75,12 +143,53 @@ function folderSnapshot(root: string, dir: string, budget: { left: number }): Gi
   return { files, config: new Map(CONFIGS.map((c) => [`${dir}/${c}`, entryOf(at(root, `${dir}/${c}`), budget)])) };
 }
 
-export function gitSnapshot(root: string): GitSnapshot {
+const NOTHING: RepoSnapshot = { kind: "none", pointer: null, dirs: new Map(), more: false };
+function repoSnapshot(root: string, budget: { left: number }): RepoSnapshot {
   const st = stat(path.join(root, ".git"));
-  if (!st) return { kind: "none", pointer: null, dirs: new Map() };
+  if (!st) return NOTHING;
+  if (!st.isDirectory()) return { kind: "other", pointer: entryOf(path.join(root, ".git"), budget), dirs: new Map(), more: false };
+  const { dirs, more } = gitFolders(root);
+  return { kind: "dir", pointer: null, more, dirs: new Map(dirs.map((d) => [d, folderSnapshot(root, d, budget)])) };
+}
+
+const within = (outer: string, inner: string): string | null => {
+  const rel = path.relative(outer, inner);
+  return rel === "" || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel) ? null : rel.split(path.sep).join("/");
+};
+
+// `others`: the snapshots held for commands that run now in a folder above this one or inside it. What they hold from
+// before those commands goes before what is there now.
+export function gitSnapshot(root: string, others: { root: string; git: GitSnapshot }[] = []): GitSnapshot {
   const budget = { left: TOTAL_LIMIT };
-  if (!st.isDirectory()) return { kind: "other", pointer: entryOf(path.join(root, ".git"), budget), dirs: new Map() };
-  return { kind: "dir", pointer: null, dirs: new Map(gitFolders(root).map((d) => [d, folderSnapshot(root, d, budget)])) };
+  const { repos: inner, seen, more } = innerRepos(root);
+  const repos = new Map(["", ...inner].map((rel) => [rel, repoSnapshot(at(root, rel), budget)]));
+  for (const o of others) {
+    const below = within(root, o.root);
+    if (below) for (const [rel, r] of o.git.repos) repos.set(rel ? `${below}/${rel}` : below, r);
+    const above = within(o.root, root);
+    if (!above) continue;
+    for (const rel of [...repos.keys()]) {
+      const there = rel ? `${above}/${rel}` : above;
+      const was = o.git.repos.get(there);
+      if (was) repos.set(rel, was);
+      else if (o.git.seen(there)) repos.set(rel, NOTHING);
+    }
+  }
+  return { repos, seen, more };
+}
+
+// A .git file that leads to a git folder looked after here: in the .git of the project, or of a repository inside it.
+function leadsInside(root: string, rel: string, repos: Iterable<string>): boolean {
+  try {
+    const target = /^gitdir: (.+?)\r?\n?$/.exec(fs.readFileSync(at(root, `${rel}/.git`), "utf8"))?.[1];
+    if (!target) return false;
+    const real = fs.realpathSync.native(path.resolve(at(root, rel), target));
+    for (const r of repos) {
+      const inRepo = within(fs.realpathSync.native(at(root, r)), real);
+      if (inRepo && inRepo !== ".git" && gitFolders(at(root, r)).dirs.includes(inRepo)) return true;
+    }
+  } catch { /* not one */ }
+  return false;
 }
 
 function put(full: string, entry: Entry): void {
@@ -133,10 +242,27 @@ function withoutNew(now: Buffer, was: Buffer, allowed: (key: string, value: stri
   }
 }
 
-// Puts .git's hooks and settings back as described at the top; returns what was put back, in words for the agent.
-export function restoreGit(root: string, before: GitSnapshot): string[] {
+// Puts the hooks and settings of the project's .git, and of the repositories inside it, back as described at the top;
+// returns what was put back, in words for the agent. `keep` is told of each file before it is removed or replaced.
+export function restoreGit(root: string, before: GitSnapshot, keep?: (rel: string) => void): string[] {
+  const budget = { left: TOTAL_LIMIT };
+  const done = restoreRepo(root, "", before.repos.get("") ?? NOTHING, budget, () => false, keep);
+  const { repos, more } = innerRepos(root);
+  const all = [...new Set([...before.repos.keys(), ...repos])].filter((rel) => rel && plainFolder(root, rel)).sort((a, b) => a.length - b.length || (a < b ? -1 : 1));
+  for (const rel of all) {
+    done.push(...restoreRepo(at(root, rel), `${rel}/`, before.repos.get(rel) ?? NOTHING, budget, () => leadsInside(root, rel, ["", ...all.filter((r) => r !== rel)]), keep));
+  }
+  if (more && !before.more) done.push("(there are more repositories inside the project than are looked after)");
+  return done;
+}
+
+// One repository. `prefix`: its folder in the project, with a slash ("" for the project itself). `moved`: whether its .git
+// is now a file that leads to a folder looked after here (a submodule or a worktree inside the project).
+function restoreRepo(root: string, prefix: string, before: RepoSnapshot, budget: { left: number }, moved: () => boolean, keep?: (rel: string) => void): string[] {
   const done: string[] = [];
-  const attempt = (rel: string, change: () => void) => {
+  // `what`: the name in words, when it says more than the path.
+  const attempt = (rel: string, change: () => void, what = rel) => {
+    if (stat(at(root, rel))) keep?.(`${prefix}${rel}`);
     try {
       try { change(); } catch (error) {
         const parent = path.dirname(at(root, rel));
@@ -144,28 +270,32 @@ export function restoreGit(root: string, before: GitSnapshot): string[] {
         fs.chmodSync(parent, 0o700);
         change();
       }
-      done.push(rel);
+      done.push(`${prefix}${what}`);
     } catch {
-      done.push(`${rel} (changed, but could not be put back)`);
+      done.push(`${prefix}${rel} (changed, but could not be put back)`);
     }
   };
   const git = path.join(root, ".git");
   const now = stat(git);
   if (!now) {
-    // Gone. A pointer file is put back; a folder with its history cannot be.
-    if (before.kind === "other") attempt(".git", () => put(git, before.pointer!));
+    // Gone. The project's own pointer file is put back; a folder with its history cannot be, and a submodule may be closed.
+    if (before.kind === "other" && !prefix) attempt(".git", () => put(git, before.pointer!));
     return done;
   }
-  if (before.kind === "other") {
+  // A repository of its own in place of a submodule is looked after as a new one, not removed.
+  if (before.kind === "other" && !(prefix && now.isDirectory())) {
+    if (!now.isDirectory() && !same(entryOf(git, { left: TOTAL_LIMIT }), before.pointer) && moved()) return done;
     if (now.isDirectory() || !same(entryOf(git, { left: TOTAL_LIMIT }), before.pointer)) attempt(".git", () => put(git, before.pointer!));
     return done;
   }
   if (!now.isDirectory()) {
+    if (moved()) return done;
     attempt(".git", () => fs.unlinkSync(git));
     return done;
   }
-  const budget = { left: TOTAL_LIMIT };
-  for (const dir of new Set([...gitFolders(root), ...before.dirs.keys()])) {
+  const folders = gitFolders(root);
+  if (folders.more && !before.more) done.push(`${prefix}.git (holds more submodules or worktrees than are looked after)`);
+  for (const dir of new Set([...folders.dirs, ...before.dirs.keys()])) {
     if (!stat(at(root, dir))?.isDirectory()) continue;
     const was = before.dirs.get(dir) ?? { files: new Map<string, Entry>(), config: new Map<string, Entry | null>() };
     const is = folderSnapshot(root, dir, budget);
@@ -185,7 +315,7 @@ export function restoreGit(root: string, before: GitSnapshot): string[] {
       const clean = "data" in e && (!w || "data" in w) ? withoutNew(e.data, w && "data" in w ? w.data : Buffer.alloc(0), submodule) : null;
       if (clean && !clean.removed.length) continue;
       if (clean) {
-        attempt(`${rel} (${clean.removed.slice(0, 3).join(", ")})`, () => put(at(root, rel), { data: clean.data, mode: (e as { mode: number }).mode }));
+        attempt(rel, () => put(at(root, rel), { data: clean.data, mode: (e as { mode: number }).mode }), `${rel} (${clean.removed.slice(0, 3).join(", ")})`);
       } else attempt(rel, () => { if (w) put(at(root, rel), w); else fs.rmSync(at(root, rel), { recursive: true, force: true }); });
     }
   }

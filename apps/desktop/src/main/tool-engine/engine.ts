@@ -6,6 +6,7 @@ import { JOURNAL_VERSION, mendConversation, type JournalAgent, type JournalStore
 import { WorkspaceGuard } from "./guard";
 import { commandsAllowed, type Sandbox, type SandboxPolicy } from "./isolation";
 import { denyAll, runCommand, sandboxedRunner, type Approver, type CommandRunner, type Permissions } from "./permissions";
+import { putBackLine } from "./put-back";
 import { chooseModel, type Need, type OfferedModel, type Reasoning } from "./router";
 import { assessTask, IntelligentRouter, productBuild, type RoutingTask } from "../intelligent-routing";
 import { webContext, type WebSearch } from "../web-research";
@@ -592,10 +593,17 @@ export class ToolEngine {
     // Files this agent changed since its last test run: a failure before it changed anything is the problem it was
     // given (a bug to fix), not a sign that its work falls short.
     let changedSinceTests = false;
+    const step = (text: string) => this.emit({ type: "step", agentId: agent.id, name: agent.name, text });
+    const run = this.o.run ?? (this.o.sandbox ? sandboxedRunner(this.o.sandbox) : runCommand);
     const ctx: ToolContext = {
       agentId: agent.id, agentName: agent.name, guard: this.guard, areas: this.areas, permissions: agent.permissions, approve: this.o.approve ?? denyAll,
-      run: this.o.run ?? (this.o.sandbox ? sandboxedRunner(this.o.sandbox) : runCommand), fetch: this.o.fetch ?? (fetch as unknown as BrowseFetch), signal: this.abort.signal, created, commandSeconds: 300, ...(this.commandsOff ? { commandsOff: this.commandsOff } : {}),
-      step: (text) => this.emit({ type: "step", agentId: agent.id, name: agent.name, text }),
+      run: async (command, opts) => {
+        const r = await run(command, opts);
+        if (r.putBack) step(`› ${putBackLine(r.putBack)}`);
+        return r;
+      },
+      fetch: this.o.fetch ?? (fetch as unknown as BrowseFetch), signal: this.abort.signal, created, commandSeconds: 300, ...(this.commandsOff ? { commandsOff: this.commandsOff } : {}),
+      step,
       changed: (rel, kind) => { this.files.set(rel, { kind, agent: agent.name }); changedSinceTests = true; },
       team: agent.permissions.delegate ? this.hooks(agent) : null,
       seen,

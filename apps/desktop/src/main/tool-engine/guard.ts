@@ -83,7 +83,8 @@ export function protectedSnapshot(root: string, mayOpen: (rel: string) => boolea
 
 // Puts the tool-config entries back as they were in `before`; returns what was changed (empty when nothing). What was
 // only noted (too large, or not readable) is left as it is now, and said to be so when it changed.
-export function restoreProtected(root: string, before: ProtectedSnapshot): string[] {
+// `keep` is told of each file before it is removed or replaced.
+export function restoreProtected(root: string, before: ProtectedSnapshot, keep?: (rel: string) => void): string[] {
   // What was only noted, or lies in a folder that was: there is no copy of it, so it is never opened or removed.
   const unknown = (rel: string) => rel.split("/").some((_, i, parts) => isNoted(before.get(parts.slice(0, i + 1).join("/"))));
   const after = protectedSnapshot(root, (rel) => !unknown(rel));
@@ -113,6 +114,7 @@ export function restoreProtected(root: string, before: ProtectedSnapshot): strin
     const full = path.join(root, ...rel.split("/"));
     const was = before.get(rel);
     if (was === "dir" && after.get(rel) === "dir") continue;
+    if (after.has(rel) && after.get(rel) !== "dir") keep?.(rel);
     attempt(rel, full, () => fs.rmSync(full, { recursive: true, force: true }));
   }
   for (const [rel, was] of [...before].sort((a, b) => a[0].length - b[0].length)) {

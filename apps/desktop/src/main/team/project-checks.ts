@@ -6,6 +6,7 @@ import path from "node:path";
 import { NODE_IMAGE, type TestDocker } from "./test-check";
 import type { Sandbox, SandboxPolicy } from "../tool-engine/isolation";
 import { sandboxedRunner, shellQuote } from "../tool-engine/permissions";
+import { putBackLine } from "../tool-engine/put-back";
 
 // The project's own checks, which builders and testers may run on their work before it goes to review: installing the
 // packages, the type check and the tests. One fixed list, built from package.json; never a command from a model.
@@ -85,7 +86,7 @@ function summary(id: CheckId, ok: boolean, out: string): string {
   return ok ? `${pass || "all"} test${pass === 1 ? "" : "s"} pass` : `${fail || "some"} test${fail === 1 ? "" : "s"} fail${pass ? `, ${pass} pass` : ""}`;
 }
 
-type Spawner = (cmd: string[], cwd: string, env: NodeJS.ProcessEnv, timeoutMs: number) => Promise<{ code: number | null; out: string; timedOut: boolean }>;
+type Spawner = (cmd: string[], cwd: string, env: NodeJS.ProcessEnv, timeoutMs: number) => Promise<{ code: number | null; out: string; timedOut: boolean; also?: string }>;
 
 const spawnFixed: Spawner = (cmd, cwd, env, timeoutMs) => new Promise((resolve) => {
   // On Windows npm and npx are .cmd files, which need a shell; the arguments are fixed constants, never model text.
@@ -109,7 +110,7 @@ const spawnFixed: Spawner = (cmd, cwd, env, timeoutMs) => new Promise((resolve) 
 function sandboxSpawner(sandbox: Sandbox): Spawner {
   return async (cmd, cwd, _env, timeoutMs) => {
     const r = await sandboxedRunner(sandbox)(cmd.map(shellQuote).join(" "), { cwd, timeoutMs, signal: new AbortController().signal, network: cmd[1] === "ci" || cmd[1] === "install" });
-    return { code: r.code, out: r.output, timedOut: Boolean(r.ended) };
+    return { code: r.code, out: r.output, timedOut: Boolean(r.ended), ...(r.putBack ? { also: putBackLine(r.putBack) } : {}) };
   };
 }
 
@@ -131,7 +132,7 @@ export function localCheckRunner(o: { enabled: () => boolean; spawn?: Spawner; e
       const run = o.spawn ?? (box.sandbox ? sandboxSpawner(box.sandbox) : spawnFixed);
       const r = await run(cmd, workspace, cleanEnv(o.env), CHECK_TIMEOUT_MS[id]);
       const ok = r.code === 0 && !r.timedOut;
-      return { id, ok, code: r.code, output: trim(r.out), ms: Date.now() - t0, note: r.timedOut ? `${id} stopped after ${CHECK_TIMEOUT_MS[id] / 60_000} minutes` : summary(id, ok, r.out) };
+      return { id, ok, code: r.code, output: trim(r.out), ms: Date.now() - t0, note: [r.timedOut ? `${id} stopped after ${CHECK_TIMEOUT_MS[id] / 60_000} minutes` : summary(id, ok, r.out), r.also].filter(Boolean).join(". ") };
     },
   };
 }

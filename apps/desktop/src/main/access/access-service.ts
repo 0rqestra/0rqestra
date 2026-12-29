@@ -14,6 +14,7 @@ import { folderOutline, SKIP } from "./folder-info";
 import { gitCommit, gitPush, gitState, gitUpdate, insideGitFolder, type GitRunner, type GitState, type PullResult } from "./git";
 import type { Sandbox, SandboxPolicy } from "../tool-engine/isolation";
 import { sandboxedRunner } from "../tool-engine/permissions";
+import { putBackLine } from "../tool-engine/put-back";
 
 // The boundary where agents touch this computer. Agents never get the folders themselves: they ask
 // (a need in their answer), and this service checks the agent's permission in the project and the
@@ -443,7 +444,7 @@ export class AccessService {
     const box = this.options.sandbox?.() ?? { sandbox: null, policy: "preferred" as const };
     if (!box.sandbox && box.policy === "required") return deny("Checks need a sandbox on this computer, and none works here.");
     this.record({ projectId, agent: agentName, action: "check", target: `${command.command} (in ${cwd})`, allowed: true, detail: box.sandbox ? `started in ${box.sandbox.label}` : "started" });
-    const result = box.sandbox ? await this.checkInSandbox(box.sandbox, projectId, agentKey, commandId, folder.id, command.command, cwd) : await new Promise<{ code: number | null; out: string; ended: string | null }>((resolve) => {
+    const result = box.sandbox ? await this.checkInSandbox(box.sandbox, projectId, agentKey, commandId, folder.id, command.command, cwd) : await new Promise<{ code: number | null; out: string; ended: string | null; also?: string }>((resolve) => {
       let out = "";
       let ended: string | null = null;
       // On Linux and macOS the check runs in its own process group, so stopping it also stops what the shell started (some shells fork instead of replacing themselves).
@@ -469,7 +470,7 @@ export class AccessService {
       child.on("close", (code) => { clearTimeout(timer); clearInterval(watch); resolve({ code, out, ended }); });
     });
     const tail = result.out.length > OUTPUT_CHARS ? `[... earlier output cut ...]\n${result.out.slice(-OUTPUT_CHARS)}` : result.out;
-    this.record({ projectId, agent: agentName, action: "check", target: command.command, allowed: !result.ended?.includes("revoked"), detail: result.ended ?? `exit code ${result.code}` });
+    this.record({ projectId, agent: agentName, action: "check", target: command.command, allowed: !result.ended?.includes("revoked"), detail: [result.ended ?? `exit code ${result.code}`, result.also].filter(Boolean).join(". ") });
     if (result.ended?.includes("revoked")) return { ok: false, message: `${command.label} was stopped: access was revoked.` };
     // Evidence for the run's review: this check really ran, with this result.
     if (runId) this.ledger.check(projectId, runId, { commandId, label: command.label, command: command.command, cwd, agent: agentName, exitCode: result.code, ended: result.ended, at: new Date().toISOString() });
@@ -477,7 +478,7 @@ export class AccessService {
   }
 
   // An approved check in the sandbox: no home folder, no network, writes only in its folder. Revoking access stops it.
-  private async checkInSandbox(sandbox: Sandbox, projectId: string, agentKey: string | undefined, commandId: string, folderId: string, commandLine: string, cwd: string): Promise<{ code: number | null; out: string; ended: string | null }> {
+  private async checkInSandbox(sandbox: Sandbox, projectId: string, agentKey: string | undefined, commandId: string, folderId: string, commandLine: string, cwd: string): Promise<{ code: number | null; out: string; ended: string | null; also?: string }> {
     const stop = new AbortController();
     const watch = setInterval(() => {
       const now = this.store.project(projectId);
@@ -485,7 +486,7 @@ export class AccessService {
     }, 500);
     try {
       const r = await sandboxedRunner(sandbox)(commandLine, { cwd, timeoutMs: CHECK_TIMEOUT_MS, signal: stop.signal });
-      return { code: r.code, out: r.output, ended: stop.signal.aborted ? "Stopped: access was revoked." : r.ended };
+      return { code: r.code, out: r.output, ended: stop.signal.aborted ? "Stopped: access was revoked." : r.ended, ...(r.putBack ? { also: putBackLine(r.putBack) } : {}) };
     } finally {
       clearInterval(watch);
     }

@@ -435,6 +435,14 @@ describe("a run", () => {
     expect(result).toMatchObject({ status: "blocked", summary: "One test still fails." });
   });
 
+  it("tells the person in the run what was put back after a command, and where their version is", async () => {
+    const events: EngineEvent[] = [];
+    const run: CommandRunner = async () => ({ code: 0, output: "ok", ended: null, ms: 1, putBack: { what: [".git/hooks/pre-commit"], kept: "/data/put-back/x", missed: false } });
+    await new ToolEngine({ folder: dir, goal: "x", client: scripted({ lead: [() => turn([call("run_command", { command: "npm test" })])] }), models: MODELS, commands: true, browse: false, run, approve: async () => true, onEvent: (e) => events.push(e) }).run();
+    const steps = events.flatMap((e) => (e.type === "step" ? [e.text] : []));
+    expect(steps.filter((s) => s.includes("Put back"))).toEqual(["› Put back as before the command: .git/hooks/pre-commit. If you made the change yourself, your version is in `/data/put-back/x`."]);
+  });
+
   it("does nothing the person did not approve, and runs no command when Run commands is off", async () => {
     const commands: string[] = [];
     const ask = (r: TurnRequest) => turn([call("finish", { status: "done", summary: lastTool(r)!.content })]);

@@ -24,7 +24,9 @@ Detta är verifierat med regressionstester. Testerna planterar krokar och instä
 | gh-verktyget (läser PR och issue) | Samma kontroll av repot innan gh körs. gh körs på datorn eftersom det behöver personens inloggning |
 | Lokala projektkontroller (`npm test` med flera) och godkända kontroller i access-flödet | Körs i datorns sandlåda när en sådan finns. Kundappen kräver sandlåda och vägrar annars |
 | Inställningar för personens andra verktyg i projektet: `.claude`, `.mcp.json`, `.codex`, `.gemini`, `.agent(s)`, `.cursor`, `.vscode`, `.idea`, `.devcontainer`, `.envrc` | Filverktygen vägrar skriva dem. Ändrar ett kommando i sandlådan dem återställs de efteråt, och agenten får veta det. Molnkörningen publicerar dem aldrig |
-| Projektets egen `.git`, som även personens git i terminalen och redigeraren använder | Efter varje kommando i sandlådan återställs krokarna, och nya inställningar som kan starta program eller skicka git någon annanstans tas bort ur `.git/config` (även för undermoduler och arbetsträd). Vanliga ändringar är kvar: grenar, fjärrar, incheckningar. Agenten får veta vad som återställdes (`tool-engine/git-folder.ts`) |
+| Projektets egen `.git`, som även personens git i terminalen och redigeraren använder | Efter varje kommando i sandlådan återställs krokarna, och nya inställningar som kan starta program eller skicka git någon annanstans tas bort ur `.git/config` (även för undermoduler och arbetsträd). Vanliga ändringar är kvar: grenar, fjärrar, incheckningar. Agenten får veta vad som återställdes (`tool-engine/git-folder.ts`). Detsamma gäller repon inuti projektet: alla som något index pekar ut, och övriga högst fyra mappar ner |
+| Flera kommandon samtidigt i samma mapp | De delar en ögonblicksbild från före det första kommandot, så att inget kommando skriver tillbaka det som ett annat har lämnat (`tool-engine/held-folder.ts`) |
+| Det som tas bort vid återställningen | Kopieras först till `put-back` i appens datamapp (30 dagar, högst 500 tillfällen, 16 MB per tillfälle). Körningen visar vad som återställdes och var kopian ligger (`tool-engine/put-back.ts`) |
 
 Claude Code startas redan med `--setting-sources user` och `--strict-mcp-config`, så projektets `.claude/settings.json` och `.mcp.json` läses inte av den vägen.
 
@@ -37,7 +39,8 @@ Claude Code startas redan med `--setting-sources user` och `--strict-mcp-config`
   - att en `.git`-fil som pekar på ett annat repo, och ett repo i en mapp ovanför, vägras;
   - att verktygsinställningarna skyddas och återställs.
 - `apps/desktop/src/main/git-nested.test.ts`: att appens git inte startar något från ett repo inuti projektet.
-- `apps/desktop/src/main/tool-engine/git-folder.test.ts`: att krokar och inställningar i `.git` återställs efter ett kommando, och att det git gör i vanligt arbete är kvar.
+- `apps/desktop/src/main/tool-engine/git-folder.test.ts`: att krokar och inställningar i `.git` återställs efter ett kommando, att det git gör i vanligt arbete är kvar, och att detsamma gäller repon inuti projektet.
+- `apps/desktop/src/main/tool-engine/put-back.test.ts`: kommandon som körs samtidigt, och kopiorna av det som tas bort.
 - `apps/cloud/src/project-files.test.ts`: att molnet inte publicerar verktygsinställningar.
 
 ## Kvarstående risker
@@ -47,4 +50,5 @@ Claude Code startas redan med `--setting-sources user` och `--strict-mcp-config`
 - **Graphify** (kodgrafen) körs på datorn och läser projektet. Det tolkar kod men kör den inte, enligt vad som är känt; det är inte närmare granskat.
 - **Orqestra Dev utan sandlåda:** agenternas kommandon och lokala kontroller körs som användaren, som tidigare. Det är personens eget val och gäller inte kundappen.
 - **Docker-sandlådan på Windows:** git körs i containern utan personens globala git-inställningar, så till exempel `core.autocrlf` kan skilja sig.
-- **Verktyg som installerar git-krokar** (till exempel Husky): installeras paketen av en agent återställs krokarna och `core.hooksPath`. Personen kör då paketets installationssteg själv, en gång. Det gäller också en krok som personen själv lägger till medan ett kommando pågår.
+- **Verktyg som installerar git-krokar** (till exempel Husky): installeras paketen av en agent återställs krokarna och `core.hooksPath`. Personen kör då paketets installationssteg själv, en gång. Det gäller också en krok eller inställning som personen själv ändrar medan ett kommando pågår; personens version finns då i `put-back`.
+- **Gränser för git-kontrollen:** högst 200 inre repon, 500 undermoduler och 200 arbetsträd följs. Går ett kommando över en gräns sägs det i körningen.

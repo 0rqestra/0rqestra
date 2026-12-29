@@ -30,6 +30,7 @@ import { OrqestraAI, withOrqestraAI } from "./orqestra-ai/orqestra-ai";
 import { registerOrqestraAIIpc } from "./orqestra-ai/orqestra-ai-ipc";
 import { setApprover } from "./tool-engine/approvals";
 import { setCommandSandbox } from "./tool-engine/command-sandbox";
+import { setPutBackFolder } from "./tool-engine/put-back";
 import { IntelligentRouter, RoutingTelemetry } from "./intelligent-routing";
 import { findDocker } from "./sandbox/docker-cli";
 import type { ApprovalRequest } from "./tool-engine/permissions";
@@ -181,6 +182,8 @@ app.on("web-contents-created", (_event, contents) => {
 const FLAVOR = readFlavor(app.getAppPath());
 // Agents' commands (the Tool Engine) run in a sandbox; the customer app runs none without one (tool-engine/isolation.ts).
 setCommandSandbox({ policy: FLAVOR.flavor === "commercial" ? "required" : "preferred", docker: () => findDocker() });
+// What is put back after a command is kept there first (tool-engine/put-back.ts).
+setPutBackFolder(path.join(app.getPath("userData"), "put-back"));
 
 ipcMain.handle("app:get-info", (event) => {
   if (!isFromMainWindow(event)) {

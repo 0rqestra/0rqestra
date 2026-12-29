@@ -150,6 +150,82 @@ describe.skipIf(!hasGit)("the project's .git around a command", () => {
     expect(fs.readFileSync(inGit(), "utf8")).toBe("gitdir: ../elsewhere\n");
   });
 
+  it("looks after a repository inside the project: one the index names, and one it does not", () => {
+    const lib = path.join(repo, "packages", "lib");
+    const loose = path.join(repo, "loose");
+    for (const folder of [lib, loose]) {
+      fs.mkdirSync(folder, { recursive: true });
+      git(folder, "init", "-q", "-b", "main");
+      commit(folder);
+      fs.mkdirSync(path.join(folder, ".git", "hooks"), { recursive: true });
+      fs.writeFileSync(path.join(folder, ".git", "hooks", "pre-commit"), "mine", { mode: 0o755 });
+    }
+    git(repo, "add", "packages/lib");
+    const before = gitSnapshot(repo);
+    for (const folder of [lib, loose]) {
+      fs.writeFileSync(path.join(folder, ".git", "hooks", "pre-commit"), "other");
+      git(folder, "config", "core.fsmonitor", "./x");
+      git(folder, "branch", "kept");
+    }
+    // One the command made, and named in the index.
+    const made = path.join(repo, "a", "b", "c", "d", "e", "made");
+    fs.mkdirSync(made, { recursive: true });
+    git(made, "init", "-q", "-b", "main");
+    commit(made);
+    git(made, "config", "filter.x.clean", "./x");
+    git(repo, "add", "a/b/c/d/e/made");
+    expect(restoreGit(repo, before).sort()).toEqual([
+      "a/b/c/d/e/made/.git/config (filter.x.clean)", "loose/.git/config (core.fsmonitor)", "loose/.git/hooks/pre-commit", "packages/lib/.git/config (core.fsmonitor)", "packages/lib/.git/hooks/pre-commit",
+    ]);
+    for (const folder of [lib, loose]) {
+      expect(fs.readFileSync(path.join(folder, ".git", "hooks", "pre-commit"), "utf8")).toBe("mine");
+      expect(git(folder, "branch", "--list", "kept")).toMatch(/kept/);
+    }
+    expect(git(made, "log", "-1", "--format=%s")).toBe("first");
+  });
+
+  it("lets a submodule move its .git into the project's, and lets no .git inside the project lead elsewhere", () => {
+    const lib = path.join(repo, "lib");
+    fs.mkdirSync(lib);
+    git(lib, "init", "-q", "-b", "main");
+    commit(lib);
+    fs.writeFileSync(path.join(repo, ".gitmodules"), '[submodule "lib"]\n\tpath = lib\n\turl = ../lib\n');
+    git(repo, "add", "lib", ".gitmodules");
+    const before = gitSnapshot(repo);
+    git(repo, "submodule", "absorbgitdirs");
+    expect(restoreGit(repo, before)).toEqual([]);
+    expect(git(lib, "status", "--porcelain")).toBe("");
+    const pointer = fs.readFileSync(path.join(lib, ".git"), "utf8");
+    const absorbed = gitSnapshot(repo);
+    fs.writeFileSync(path.join(lib, ".git"), "gitdir: ../elsewhere\n");
+    expect(restoreGit(repo, absorbed)).toEqual(["lib/.git"]);
+    expect(fs.readFileSync(path.join(lib, ".git"), "utf8")).toBe(pointer);
+  });
+
+  it("never follows a link that took the place of a folder", () => {
+    const lib = path.join(repo, "lib");
+    const outside = path.join(dir, "outside");
+    for (const folder of [lib, outside]) {
+      fs.mkdirSync(path.join(folder, ".git", "hooks"), { recursive: true });
+      fs.writeFileSync(path.join(folder, ".git", "hooks", "pre-commit"), path.basename(folder));
+    }
+    const before = gitSnapshot(repo);
+    fs.renameSync(lib, path.join(repo, "moved"));
+    fs.symlinkSync(outside, lib);
+    restoreGit(repo, before);
+    expect(fs.readFileSync(path.join(outside, ".git", "hooks", "pre-commit"), "utf8")).toBe("outside");
+  });
+
+  it("checks the submodules also when there are very many worktrees", () => {
+    for (let i = 0; i < 260; i++) fs.mkdirSync(inGit("worktrees", `w${i}`), { recursive: true });
+    fs.mkdirSync(inGit("modules", "lib", "hooks"), { recursive: true });
+    fs.writeFileSync(inGit("modules", "lib", "HEAD"), "ref: refs/heads/main\n");
+    const before = gitSnapshot(repo);
+    fs.writeFileSync(inGit("modules", "lib", "hooks", "pre-commit"), "x");
+    expect(restoreGit(repo, before)).toContain(".git/modules/lib/hooks/pre-commit");
+    expect(fs.existsSync(inGit("modules", "lib", "hooks", "pre-commit"))).toBe(false);
+  });
+
   const sandbox = process.platform === "win32" ? null : detectSandbox();
   it.skipIf(!sandbox)("is looked after around a command in the real sandbox, and the agent is told", async () => {
     const run = (command: string) => sandboxedRunner(sandbox!)(command, { cwd: repo, timeoutMs: 30_000, signal: new AbortController().signal });
