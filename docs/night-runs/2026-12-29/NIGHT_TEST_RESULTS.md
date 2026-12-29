@@ -62,7 +62,7 @@ Läget när rapporten skrevs:
 
 Under dagen:
 - Sandlådans nya test underkändes på Windows i 680 till 682 (testets egen hjälpfunktion och en dold fil). Rättat i testet; appkoden ändrades inte.
-- Webbläsartestet `app-checks.test.ts` underkändes tre gånger i jobbet `Docker` (670, 679, 681) med "There is no browser for checks on this server" och gick igenom vid omkörning. Det finns redan på `main` och bör ses över.
+- Webbläsartestet `app-checks.test.ts` underkändes tre gånger i jobbet `Docker` (670, 679, 681) med "There is no browser for checks on this server" och gick igenom vid omkörning. Testet finns på `main`, men felet har inte setts i `main`:s körningar. Orsaken i CI är inte bekräftad: testets hjälpfunktion dolde felet, vilket [689](https://github.com/0rqestra/0rqestra/pull/689) rättar.
 - Flera macOS-jobb avbröts av GitHub för att ingen maskin togs i anspråk, och har körts om.
 
 macOS och Windows har inte körts på någon lokal maskin. Påståenden om dem bygger bara på CI-jobben ovan.

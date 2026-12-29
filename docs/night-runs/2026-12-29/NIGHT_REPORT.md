@@ -2,7 +2,7 @@
 
 ## Läget
 
-- 32 utkast-PR:er ([655](https://github.com/0rqestra/0rqestra/pull/655) till [686](https://github.com/0rqestra/0rqestra/pull/686)). Inget är sammanslaget, släppt eller driftsatt. Ingen databas och ingen driftmiljö har rörts.
+- 33 utkast-PR:er ([655](https://github.com/0rqestra/0rqestra/pull/655) till [686](https://github.com/0rqestra/0rqestra/pull/686), och [689](https://github.com/0rqestra/0rqestra/pull/689) som gör webbläsartestets fel synligt; fristående, bara testkod). Inget är sammanslaget, släppt eller driftsatt. Ingen databas och ingen driftmiljö har rörts.
 - Originalgrenen `claude/gifted-cerf-yhbmf5` är kvar som säkerhetskopia. Sedan uppdelningen har den bara fått dokument.
 - Varje PR har en lokal `npm run check` som gick igenom på exakt den pushade commiten (Linux). Siffrorna finns i `NIGHT_TEST_RESULTS.md`, mätningarna i `NIGHT_BENCHMARKS.md`.
 - Alla grenar går att slå samman till en, med de små konflikterna nedan.
@@ -46,6 +46,7 @@ Slå samman med en sammanslagningscommit (som repot brukar), inte squash. Byt se
 | 658 och 678 | `workspace/library.ts` | behåll `isKept` |
 | 679 och 680 | `access/git.ts`, `github/broker.ts`, `docs/sakerhet-sandlada-git.md` | samma ändring två gånger: behåll 680:s sida |
 | 672 och 676 | `apps/cloud/src/project-files.test.ts` | behåll båda testerna |
+| [687](https://github.com/0rqestra/0rqestra/pull/687), [688](https://github.com/0rqestra/0rqestra/pull/688) (andra PR:er) och 675, 686 | `apps/desktop/src/ui/App.jsx` | inte löst; den som slås samman sist löser den |
 | [654](https://github.com/0rqestra/0rqestra/pull/654) (annan PR) och 666 med flera | `context-request.ts`, `handoff.ts`, `runner.ts`, `team-service.ts`, `live-chat.mjs` | inte löst; kräver att någon som kan båda går igenom det |
 
 ## Besluten som är genomförda
