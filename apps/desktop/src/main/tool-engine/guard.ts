@@ -15,8 +15,8 @@ const SECRET_DIR = new Set([".ssh", ".aws", ".gnupg", ".azure", ".kube", ".docke
 
 // The name a path part has on every file system the app runs on: some ignore case, dots and spaces at the end, or what
 // follows a colon, so those spellings name the same file.
-const plainName = (part: string) => part.toLowerCase().replace(/:.*$/, "").replace(/[. ]+$/, "");
-const isGitName = (part: string) => /^(\.git|git~\d+)$/.test(plainName(part));
+export const plainName = (part: string) => part.toLowerCase().replace(/:.*$/, "").replace(/[. ]+$/, "");
+export const isGitName = (part: string) => /^(\.git|git~\d+)$/.test(plainName(part));
 
 export function isSecretPath(rel: string): boolean {
   const parts = rel.split("/");

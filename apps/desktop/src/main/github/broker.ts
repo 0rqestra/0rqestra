@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { builtinExclusion } from "../workspace/sync-policy";
 import { ghEnv, type GhRun } from "./github";
+import { isGitName, plainName } from "../tool-engine/guard";
 import { gitSettingsProblemSync, readsRepoSettings, SAFE_GIT_ARGS, safeGitEnv } from "../git-safety";
 
 // The GitHub broker (docs/github-agents-plan.md). Agents never hold a GitHub credential and never run git or gh
@@ -109,10 +110,12 @@ const ARCHIVE = /\.(zip|gz|tgz|bz2|xz|zst|7z|rar|tar|jar|war|apk|whl|nupkg|docx|
 export function refusedPath(rel: string): string | null {
   const p = rel.replace(/\\/g, "/");
   if (!p || p.startsWith("/") || /^[A-Za-z]:/.test(p) || p.split("/").some((s) => s === ".." || s === "." || s === "") || p.includes("\0")) return `${rel} is not a plain path inside the project.`;
-  if (/^\.git(\/|$)/.test(p) || p.split("/").includes(".git")) return `${rel} is inside .git.`;
-  if (/^\.github\/workflows\//i.test(p)) return `${rel} is a GitHub workflow; workflows run with the repository's secrets, so only a person changes them.`;
-  if (builtinExclusion(p) === "secret") return `${rel} looks like a credentials file, so it is never committed.`;
-  if (ARCHIVE.test(p)) return `${rel} is a compressed file; its contents cannot be checked for secrets, so it is not committed.`;
+  // Some file systems ignore case, and dots and spaces at the end of a name: the rules hold for the name they all see.
+  const plain = p.split("/").map(plainName).join("/");
+  if (p.split("/").some(isGitName)) return `${rel} is inside .git.`;
+  if (/^\.github\/workflows(\/|$)/.test(plain)) return `${rel} is a GitHub workflow; workflows run with the repository's secrets, so only a person changes them.`;
+  if (builtinExclusion(p) === "secret" || builtinExclusion(plain) === "secret") return `${rel} looks like a credentials file, so it is never committed.`;
+  if (ARCHIVE.test(p) || ARCHIVE.test(plain)) return `${rel} is a compressed file; its contents cannot be checked for secrets, so it is not committed.`;
   return null;
 }
 
