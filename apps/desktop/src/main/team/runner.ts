@@ -527,6 +527,8 @@ export class TeamRun {
   private readonly codeWriters = new Map<string, string>();
   private readonly writerOf = new Map<string, string>();
   private integrationDirty = false;
+  // The version of each file as the run last wrote it (lower-case path): what the reviewers and the app's checks saw.
+  private readonly wroteVersion = new Map<string, string | null>();
   // The run has not come through the checks of the whole result (integrate, connect, checkTests) since it last worked.
   private unchecked = false;
   private testsDirty = false;
@@ -650,6 +652,8 @@ export class TeamRun {
     this.connectTried = r.whole?.connectTried ?? false;
     for (const id of r.whole?.integrationRedone ?? []) this.integrationRedone.add(id);
     for (const id of r.whole?.testsRedone ?? []) this.testsRedone.add(id);
+    for (const [file, version] of Object.entries(r.versionsWritten ?? {})) this.wroteVersion.set(file, version);
+    // Compared with the files on disk before anything is said of it (dropStaleEvidence).
     for (const [id, e] of Object.entries(r.evidence ?? {})) if (["done", "unverified"].includes(this.status.get(id) ?? "")) this.restoreEvidence(id, e);
     // Why the blocked tasks wait (a task blocked because an earlier one did not pass is retried with it), and the
     // decision points already raised: the Manager is not asked again about them after a restart.
@@ -699,6 +703,7 @@ export class TeamRun {
         reads: Object.fromEntries([...this.readSeen].filter(([id]) => ["done", "unverified"].includes(this.status.get(id) ?? "")).map(([id, reads]) => [id, [...reads]])),
         rechecks: Object.fromEntries(this.recheck),
         whole: { created: [...this.created], connectTried: this.connectTried, integrationRedone: [...this.integrationRedone], testsRedone: [...this.testsRedone] },
+        versionsWritten: Object.fromEntries(this.wroteVersion),
         evidence: Object.fromEntries([...this.status].filter(([, s]) => s === "done" || s === "unverified").map(([id]) => [id, this.evidenceOf(id)])),
         ...(this.mode ? { mode: this.mode } : {}),
         ...(this.ledger.last ? { usageSeq: this.ledger.last } : {}),
@@ -821,6 +826,21 @@ export class TeamRun {
     if (e.basis) this.reviewBasis.set(id, e.basis);
     if (e.decisions) this.usedDecisions.set(id, new Map(e.decisions));
     if (e.shared) this.usedSharedDecisions.set(id, new Map(e.shared));
+  }
+
+  // Before a finished or stopped run goes on: a finished task whose file is gone, or is not the version the run wrote
+  // (changed by hand while the app was closed, for example), loses its approval and its checks, which were of another
+  // version. Without a saved version there is nothing to compare with, so an approval does not count either.
+  private dropStaleEvidence(): void {
+    for (const task of this.o.plan.tasks) {
+      if (!["done", "unverified"].includes(this.status.get(task.id) ?? "")) continue;
+      const approved = Boolean(this.approvedBy.get(task.id)?.length);
+      const changed = [...fileVersions(this.o.workspace, this.outputs.get(task.id)?.files ?? [])]
+        .filter(([file, version]) => (this.wroteVersion.has(file) ? version === null || version !== this.wroteVersion.get(file) : approved)).map(([file]) => file);
+      if (!changed.length) continue;
+      for (const kept of [this.approvedBy, this.passedChecks, this.checksRun, this.reviewBasis]) kept.delete(task.id);
+      this.set(task, "unverified", this.holderOf.get(task.id) ?? null, 0, `Changed or removed after it was checked, so this version is not reviewed: ${changed.slice(0, 5).join(", ")}${changed.length > 5 ? ` and ${changed.length - 5} more` : ""}`);
+    }
   }
 
   // Phase 6: the task's compact result, from what the runner saw (mission.ts buildResult). Sent to the window (the run
@@ -1999,7 +2019,7 @@ The user answered: ${q.answer}`);
       this.versions.set(task.id, (this.versions.get(task.id) ?? 0) + 1);
       this.failedChecks.delete(task.id);
       const approvedText = text;
-      for (const [p, v] of fileVersions(workspace, outgoing.map((f) => f.path))) seen.set(p, v);
+      for (const [p, v] of fileVersions(workspace, outgoing.map((f) => f.path))) { seen.set(p, v); this.wroteVersion.set(p, v); }
       current = outgoing;
       const changes = outgoing.map((f) => {
         const before = previous.get(f.path.toLowerCase());
@@ -2820,7 +2840,7 @@ The user answered: ${q.answer}`);
       this.o.snapshot?.before(back.map((f) => f.path));
       const saved = writeFiles(workspace, back);
       for (const f of saved) this.written.set(f.path.toLowerCase(), f);
-      for (const [p, v] of fileVersions(workspace, back.map((f) => f.path))) seen?.set(p, v);
+      for (const [p, v] of fileVersions(workspace, back.map((f) => f.path))) { seen?.set(p, v); this.wroteVersion.set(p, v); }
       this.versions.set(task.id, (this.versions.get(task.id) ?? 0) + 1);
       this.o.emit({ type: "files", taskId: task.id, files: saved });
       this.integrationDirty = true;
@@ -3923,6 +3943,7 @@ The user answered: ${q.answer}`);
     this.goOn(agents, writeGuard);
     this.notices.length = 0;
     this.o.emit({ type: "run-resumed", taskIds: [] });
+    this.dropStaleEvidence();
     await this.schedule();
   }
   get finishedAll(): boolean {
@@ -3985,6 +4006,7 @@ The user answered: ${q.answer}`);
     for (let i = this.escalations.length - 1; i >= 0; i -= 1) if ([...again].some((id) => this.escalations[i]!.startsWith(`${id} (`))) this.escalations.splice(i, 1);
     this.notices.length = 0;
     this.o.emit({ type: "run-resumed", taskIds: [...again] });
+    this.dropStaleEvidence();
     for (const t of plan.tasks) if (again.has(t.id)) this.set(t, "waiting", null, 0);
     for (const t of plan.tasks) {
       if (!keep.has(t.id)) continue;

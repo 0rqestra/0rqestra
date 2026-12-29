@@ -75,6 +75,8 @@ export interface RunState {
   // checks already sent back (once per task, also across a restart); and what was verified of each finished task.
   whole?: { created: string[]; connectTried: boolean; integrationRedone: string[]; testsRedone: string[] };
   evidence?: Record<string, SavedEvidence>;
+  // The content hash of each file as the run last wrote it: what was verified holds only while the file is that version.
+  versionsWritten?: Record<string, string | null>;
   // The number of the run's last request (usage-ledger.ts), so requests after a restart are numbered on from it.
   usageSeq?: number;
   wholeJob?: { rounds: number; notes: string[]; rejected: Record<string, { fix: boolean; problems: string[]; reviewer: string }> };

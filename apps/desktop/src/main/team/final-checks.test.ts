@@ -75,6 +75,42 @@ describe("the checks of the whole result after the app was closed", () => {
     expect(result.verification.map((v) => v.check).join("\n")).toMatch(/Review approved by Rev/);
   });
 
+  it("never let an approval cover a file that was changed or removed after it, with or without a restart", async () => {
+    const edits: Record<string, () => void> = {
+      changed: () => fs.appendFileSync(path.join(dir, "b.js"), "\n// by hand"),
+      removed: () => fs.rmSync(path.join(dir, "b.js")),
+    };
+    for (const [how, edit] of Object.entries(edits)) for (const restart of [true, false]) {
+      const first = make(GOOD);
+      await first.run.start();
+      const h = restart ? make(GOOD, { restore: first.moments.find(allDone)! }) : first;
+      edit();
+      const from = h.events.length;
+      await h.run.check(agents);
+      const events = h.events.slice(from);
+      const what = `${how}, ${restart ? "restarted" : "still open"}`;
+      const last = (id: string) => events.filter((e): e is Extract<TeamEvent, { type: "result" }> => e.type === "result" && e.result.taskId === id).at(-1)!.result;
+      expect(events.find((e) => e.type === "task" && e.taskId === "t2"), what).toMatchObject({ status: "unverified", note: expect.stringContaining("b.js") });
+      expect(isVerified(last("t2")), what).toBe(false);
+      expect(JSON.stringify(last("t2").verification), what).not.toMatch(/Review approved|Delivery check/);
+      expect(h.finished()!.summary, what).toContain("1 not reviewed");
+      // It stays so after one more restart, and the task whose file is as it was approved keeps its approval.
+      expect(h.moments.at(-1)!.status, what).toEqual({ t1: "done", t2: "unverified" });
+      expect(h.moments.at(-1)!.evidence!.t1!.approvedBy, what).toEqual(["Rev"]);
+      expect(h.moments.at(-1)!.evidence!.t2!.approvedBy, what).toEqual([]);
+    }
+  });
+
+  it("do not keep an approval either when another task is retried after the restart", async () => {
+    const first = make(GOOD);
+    await first.run.start();
+    const h = make(GOOD, { restore: first.moments.find((s) => s.status.t1 === "done" && s.status.t2 === "working")! });
+    fs.appendFileSync(path.join(dir, "a.js"), "\n// by hand");
+    await h.run.retry("t2", agents);
+    const result = h.events.filter((e): e is Extract<TeamEvent, { type: "result" }> => e.type === "result" && e.result.taskId === "t1").at(-1)!.result;
+    expect(isVerified(result)).toBe(false);
+  });
+
   it("send a problem back to the task that made it, and the run is done once it is fixed", async () => {
     const first = make(BAD);
     await first.run.start();
