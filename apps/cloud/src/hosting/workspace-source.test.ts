@@ -68,7 +68,7 @@ describe("files of a shared project, from its workspace", () => {
   });
 
   it("never carries credentials, dependencies or the app's own folders, even if a server listed them", async () => {
-    const files: Record<string, Buffer | string> = { "index.html": "ok", ".env": "KEY=1", "node_modules/x/index.js": "x", ".git/config": "x", ".orqestra/state.json": "{}", "keys/server.pem": "x", ".env.production": "K=2", ".env.example": "K=" };
+    const files: Record<string, Buffer | string> = { "index.html": "ok", ".env": "KEY=1", "node_modules/x/index.js": "x", ".git/config": "x", "sub/.GIT/config": "x", "git~1/config": "x", ".orqestra/state.json": "{}", "keys/server.pem": "x", ".env.production": "K=2", ".env.example": "K=" };
     const server = http.createServer((req, res) => {
       const url = new URL(req.url ?? "/", "http://x");
       if (url.pathname.endsWith("/events")) return void res.end(JSON.stringify({ head: 7 }));

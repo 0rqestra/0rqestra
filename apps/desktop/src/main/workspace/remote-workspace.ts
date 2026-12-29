@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { readStoredText } from "../stored-json";
 import { replaceFile } from "../team/workspace";
-import { builtinExclusion, skipDir } from "./sync-policy";
+import { builtinExclusion, isGitName, skipDir } from "./sync-policy";
 
 // The desktop side of remote and managed workspaces (Universal Workspace phase 3).
 //
@@ -251,7 +251,8 @@ export class RemoteWorkspaceClient implements SyncBackend {
 // full: set when uploading stopped because the workspace has no room left (the reason, for the person).
 export interface SyncReport { downloaded: string[]; uploaded: string[]; removed: string[]; conflicts: { path: string; reason: string }[]; unchanged: number; full?: string | null; renamed?: { from: string; to: string }[]; version?: number | null }
 
-const SKIP_DIRS = new Set([".git", "node_modules", ".orqestra-tmp"]);
+const SKIP_DIRS = new Set(["node_modules", ".orqestra-tmp"]);
+const isGitPath = (rel: string) => rel.split("/").some(isGitName);
 const MAX_LOCAL_FILE = 25 * 1024 * 1024;
 
 // The local copy of a workspace: <dir>/files is what agents see; <dir>/state.json the version of each
@@ -294,7 +295,7 @@ export class RemoteMirror {
 
   private full(rel: string): string {
     const parts = rel.split("/");
-    if (parts.some((p) => !p || p === "." || p === ".." || /[\\:]/.test(p))) throw new Error(`Refused path from the server: ${rel}`);
+    if (parts.some((p) => !p || p === "." || p === ".." || isGitName(p) || /[\\:]/.test(p))) throw new Error(`Refused path from the server: ${rel}`);
     const full = path.join(this.filesDir, ...parts);
     if (!path.resolve(full).startsWith(path.resolve(this.filesDir) + path.sep)) throw new Error(`Refused path from the server: ${rel}`);
     return full;
@@ -335,7 +336,7 @@ export class RemoteMirror {
         return;
       }
       for (const e of entries) {
-        if (e.isSymbolicLink() || e.name.endsWith(".orqestra-tmp")) continue;
+        if (e.isSymbolicLink() || e.name.endsWith(".orqestra-tmp") || isGitName(e.name)) continue;
         const rel = prefix ? `${prefix}/${e.name}` : e.name;
         if (e.isDirectory()) {
           if (!SKIP_DIRS.has(e.name)) walk(path.join(dir, e.name), rel);
@@ -355,6 +356,10 @@ export class RemoteMirror {
     const seen = new Set<string>();
     for (const f of remote) {
       seen.add(f.path);
+      if (isGitPath(f.path)) {
+        report.conflicts.push({ path: f.path, reason: "Git's own data is never synchronized, so nothing was written." });
+        continue;
+      }
       if (this.throughLink(f.path)) {
         report.conflicts.push({ path: f.path, reason: "Its folder is a link on this computer, so nothing was written." });
         continue;
@@ -384,7 +389,7 @@ export class RemoteMirror {
     }
     // Removed on the server: removed here too, unless it changed here.
     for (const rel of Object.keys(base)) {
-      if (seen.has(rel) || this.throughLink(rel)) continue;
+      if (seen.has(rel) || isGitPath(rel) || this.throughLink(rel)) continue;
       const local = this.localSha(rel);
       if (local === null || local === base[rel]) {
         if (local !== null) fs.rmSync(this.full(rel), { force: true });
@@ -431,7 +436,7 @@ export class RemoteMirror {
     }
     const present = new Set(local);
     for (const rel of Object.keys(base)) {
-      if (present.has(rel) || report.full) continue;
+      if (present.has(rel) || isGitPath(rel) || report.full) continue;
       try {
         await this.client.remove(rel, base[rel]!);
         delete base[rel];

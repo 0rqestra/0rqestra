@@ -116,7 +116,7 @@ describe("what is never taken", () => {
     const s = setup();
     const set = incoming({
       "a/.env": "TOKEN=abc123456789", "a/id_rsa": "-----BEGIN OPENSSH PRIVATE KEY-----\nabc", "a/credentials.json": "{}", "a/notes-secret.json": "{}",
-      "a/readme.txt": "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----", "a/.git/config": "[core]", "a/node_modules/x/i.js": "x",
+      "a/readme.txt": "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----", "a/.git/config": "[core]", "a/.GIT": "gitdir: x", "git~1/config": "[core]", "a/node_modules/x/i.js": "x",
       "../evil.txt": "x", "C:\\Users\\me\\x.txt": "x", "/home/me/y.txt": "x", "a/ok.txt": "fine",
     });
     set.files.push({ path: "a/huge.bin", theirs: async () => Buffer.alloc(26 * 1024 * 1024), base: null });

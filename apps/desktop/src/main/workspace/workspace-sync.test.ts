@@ -33,6 +33,38 @@ function client(ws: MemoryWorkspace, name: string, opts: { canWrite?: boolean } 
   };
 }
 
+// Every way a path can name git's own data on some file system.
+const GIT_PATHS = [".git/config", ".GIT/hooks/pre-commit", "sub/.Git/config", "sub/.git", ".GIT", ".git./config", ".git /config", "lib/.git. .", "git~1/config", "GIT~1", "lib/Git~2/config", ".g\u200cit/config", ".git\u200d/config"];
+const NOT_GIT = [".gitignore", ".gitattributes", "sub/.gitkeep", ".github/workflows/ci.yml", "git/readme.md", "docs/git.md", "git~x/a.txt", "my.git/readme.md"];
+
+describe("git's own data never travels", () => {
+  it.each(GIT_PATHS)("refuses %j in the app and on the workspace server", (p) => {
+    expect(builtinExclusion(p)).toBe("app");
+    expect(serverExclusion(p)).toBe("app");
+  });
+  it.each(NOT_GIT)("still takes %j", (p) => {
+    expect(builtinExclusion(p)).toBe(null);
+    expect(serverExclusion(p)).toBe(null);
+  });
+  it("neither sends nor writes it, whoever the change comes from", async () => {
+    const ws = new MemoryWorkspace();
+    const ann = client(ws, "ann");
+    ann.write("app.js", "1");
+    for (const p of [".git/config", "sub/.GIT/config", "git~1/config", "lib/.git"]) ann.write(p, "x");
+    expect((await ann.sync.sync()).uploaded).toEqual(["app.js"]);
+    const evil = GIT_PATHS.map((p) => ({ p, data: Buffer.from("x") }));
+    for (const { p, data } of evil) ws.inject({ opId: null, kind: "put", path: p, from: null, sha256: sha(data), base: null, size: 1, actor: "bob" }, data);
+    ws.inject({ opId: null, kind: "rename", path: "sub/.GIT/moved", from: "app.js", sha256: sha("1"), base: sha("1"), size: 1, actor: "bob" });
+    const bob = client(ws, "carl");
+    const first = await bob.sync.sync();
+    expect(first.downloaded).toEqual(["app.js"]);
+    const r = await ann.sync.sync();
+    expect(r.refused.sort()).toEqual([...GIT_PATHS, "sub/.GIT/moved"].sort());
+    expect(ann.read("app.js")).toBe("1");
+    expect(ann.read(".git/config")).toBe("x");
+  });
+});
+
 describe("workspace sync between two independent clients", () => {
   it("initial sync, then incremental create, edit, rename and delete in both directions", async () => {
     const ws = new MemoryWorkspace();

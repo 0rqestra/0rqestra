@@ -65,6 +65,18 @@ describe("workspace store", () => {
     for (const bad of ["../x", "a/../b", "/abs", "a//b", "a\\b", "C:x", ".orqestra/x", "a/./b", "x\u0000", "", "trailing.", "space "]) expect(cleanPath(bad)).toBeNull();
   });
 
+  it("refuses git's own data in every spelling, as the source and as the target of a move", async () => {
+    const store = new WorkspaceStore(path.join(tmp, `s-${crypto.randomUUID()}`));
+    await store.ensureProject(P1, 1024 * 1024);
+    const f = await store.write(P1, "app.js", Buffer.from("1"), null, null);
+    for (const bad of [".git/config", ".GIT/config", "sub/.Git", "git~1/config", ".g\u200cit/config"]) {
+      expect(cleanPath(bad)).toBeNull();
+      await expect(store.write(P1, bad, Buffer.from("x"), null, null)).rejects.toMatchObject({ code: "bad_path" });
+      await expect(store.rename(P1, "app.js", bad, f.sha256, null)).rejects.toMatchObject({ code: "bad_path" });
+    }
+    expect(store.list(P1).map((x) => x.path)).toEqual(["app.js"]);
+  });
+
   it("keeps projects apart, enforces the quota, refuses stale writes and links", async () => {
     const store = new WorkspaceStore(path.join(tmp, `s-${crypto.randomUUID()}`));
     await store.ensureProject(P1, 1024 * 1024);

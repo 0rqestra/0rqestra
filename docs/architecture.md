@@ -520,7 +520,7 @@ workspace server, so the same inputs always give the same result.
   (the teammate's version as "<name> (teammate's copy).<ext>").
 - **What never syncs.** `.env` files (except `.env.example` and similar), private keys and certificates,
   credential files (`.npmrc`, `.netrc`, `credentials.json`, …), `.ssh`/`.aws`/`.gnupg`, dependencies
-  (`node_modules`, virtual environments), caches and build caches, `.git` and app folders, and paths in
+  (`node_modules`, virtual environments), caches and build caches, git's own data (`.git` as a folder or a file, in any spelling) and app folders, and paths in
   `.gitignore` / `.orqestraignore`. The built-in rules are enforced three times: by the app when sending
   and receiving (`workspace/sync-policy.ts`), by the workspace server (`live-server/src/workspace/sync-policy.ts`,
   kept identical by a test), and by the database (`private.is_syncable_path`). Paths that escape the

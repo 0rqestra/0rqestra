@@ -22,6 +22,24 @@ describe("bringing a project's files into this computer's copy", () => {
     expect(fs.readFileSync(path.join(mirror.filesDir, "docs", "a.txt"), "utf8")).toBe(TEXT.toString());
   });
 
+  it("neither writes nor sends git's own data, however it is spelled", async () => {
+    const sha256 = crypto.createHash("sha256").update(TEXT).digest("hex");
+    const names = [".git/config", "sub/.GIT/config", "git~1/config", "lib/.git"];
+    const put = vi.fn(async () => sha256);
+    const client = { list: async () => names.map((p) => ({ path: p, sha256, size: TEXT.length })), get: async () => TEXT, put } as unknown as WorkspaceBackend;
+    const other = new RemoteMirror(path.join(root, "other"), client);
+    const r = await other.pull();
+    expect(r.downloaded).toEqual([]);
+    expect(r.conflicts.map((c) => c.path)).toEqual(names);
+    expect(fs.readdirSync(other.filesDir)).toEqual([]);
+    for (const n of names) {
+      fs.mkdirSync(path.dirname(path.join(other.filesDir, n)), { recursive: true });
+      fs.writeFileSync(path.join(other.filesDir, n), "x");
+    }
+    await other.push();
+    expect(put).not.toHaveBeenCalled();
+  });
+
   it("leaves its record alone when it cannot be read right now", async () => {
     await mirror.pull();
     const record = path.join(root, "copy", "state.json");

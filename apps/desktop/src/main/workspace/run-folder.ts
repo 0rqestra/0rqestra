@@ -65,7 +65,7 @@ function sharedFiles(root: string): string[] {
       if (e.isSymbolicLink() || e.name.endsWith(".orqestra-tmp")) continue;
       const rel = prefix ? `${prefix}/${e.name}` : e.name;
       if (e.isDirectory()) {
-        if (e.name !== ".git" && !skipDir(e.name)) walk(path.join(dir, e.name), rel);
+        if (!skipDir(e.name)) walk(path.join(dir, e.name), rel);
       } else if (e.isFile() && !builtinExclusion(rel)) out.push(rel);
     }
   };
