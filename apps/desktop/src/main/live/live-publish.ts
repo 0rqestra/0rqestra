@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { gitCommit, gitPush, gitState, insideGitFolder, MAX_COMMIT_FILES, type GitRunner, type GitState } from "../access/git";
+import { gitCommit, gitPush, gitState, insideGitFolder, MAX_COMMIT_FILES, uncommittable, type GitRunner, type GitState } from "../access/git";
 import { liveExclusion, WITHHELD_TEXT, type LiveWithheld } from "./live-filter";
 
 // "Publish to GitHub": the builder's own working folder is the git folder (the live copy is fed FROM it and
@@ -7,10 +7,10 @@ import { liveExclusion, WITHHELD_TEXT, type LiveWithheld } from "./live-filter";
 // Commit and Push buttons use (access/git.ts: the user's own sign-in, hooks off, never a force-push).
 // Nothing is sent without a preview the builder approved: the commit is made only with approved === true and
 // the token of the preview, and the token changes when the files change, so what is approved is what is
-// pushed. Files the live filter holds back (keys, notes, build output) are never part of it; .git never is.
+// pushed. A file whose name cannot be published is held back and named, so it never stops the others. Files the live filter holds back (keys, notes, build output) are never part of it; .git never is.
 
 export interface PublishFile { path: string; status: "new" | "changed" | "deleted"; added: number | null; removed: number | null }
-export interface PublishPreview { state: GitState; files: PublishFile[]; held: { path: string; why: LiveWithheld; text: string }[]; token: string; summary: string }
+export interface PublishPreview { state: GitState; files: PublishFile[]; held: { path: string; why: LiveWithheld | "name"; text: string }[]; token: string; summary: string }
 
 const sha = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
 
@@ -33,10 +33,13 @@ export class LivePublisher {
     }
     const files: PublishFile[] = [];
     const held: PublishPreview["held"] = [];
+    const badNames: string[] = [];
     for (const entry of st.stdout.split("\0")) {
       if (entry.length < 4) continue;
       const code = entry.slice(0, 2);
-      const rel = entry.slice(3).replace(/\\/g, "/");
+      // As git gives it ("/" between folders on every computer): a "\\" is part of the name, and changed to "/" it would be
+      // another file.
+      const rel = entry.slice(3);
       if (insideGitFolder(rel)) continue;
       const why = liveExclusion(rel);
       if (why) {
@@ -44,8 +47,19 @@ export class LivePublisher {
         continue;
       }
       const status: PublishFile["status"] = code.includes("D") ? "deleted" : code === "??" || code.includes("A") ? "new" : "changed";
+      const name = uncommittable(rel);
+      if (name) {
+        held.push({ path: rel, why: "name", text: name });
+        if (status !== "deleted") badNames.push(rel);
+        continue;
+      }
       const c = counts.get(rel);
       files.push({ path: rel, status, added: c?.a ?? null, removed: c?.r ?? null });
+    }
+    // A file renamed to such a name: its old name stays on GitHub until the new one can be there, so its content is not lost.
+    for (const [path, to] of await this.movedTo(folder, files.filter((f) => f.status === "deleted").map((f) => f.path), badNames)) {
+      files.splice(files.findIndex((f) => f.path === path), 1);
+      held.push({ path, why: "name", text: `Kept on GitHub: it was renamed to ${to}, which cannot be published.` });
     }
     files.sort((a, b) => (a.path < b.path ? -1 : 1));
     // Only git's answer itself: without a first commit it also writes an error, and the two arrive in either order, which
@@ -56,6 +70,26 @@ export class LivePublisher {
     const n = (s: PublishFile["status"]) => files.filter((f) => f.status === s).length;
     const summary = files.length ? `${files.length} file${files.length === 1 ? "" : "s"}: ${n("new")} new, ${n("changed")} changed, ${n("deleted")} deleted${held.length ? `. ${held.length} held back (not published).` : "."}` : held.length ? `Nothing to publish. ${held.length} held back.` : "Nothing to publish: GitHub is up to date with this folder.";
     return { state, files, held, token, summary };
+  }
+
+  // The deleted files whose exact content is now in one of the given files.
+  private async movedTo(folder: string, deleted: string[], files: string[]): Promise<[string, string][]> {
+    if (!deleted.length || !files.length) return [];
+    const tree = await this.git(folder, ["ls-tree", "-r", "-z", "HEAD"]);
+    const now = new Map<string, string>();
+    for (const f of files) {
+      const r = await this.git(folder, ["hash-object", "--no-filters", "--", f]);
+      // Unknown is not "no": a file may then be deleted on GitHub that is nowhere else.
+      if (r.code !== 0 || !r.stdout) throw new Error(`git could not read ${f}. Nothing was published.`);
+      now.set(r.stdout.trim(), f);
+    }
+    if (tree.code !== 0 || tree.stdout === null) throw new Error("git could not compare the renamed files. Nothing was published.");
+    const gone = new Set(deleted);
+    return tree.stdout.split("\0").flatMap((row): [string, string][] => {
+      const m = /^\d+ blob ([0-9a-f]+)\t(.+)$/s.exec(row);
+      const to = m && gone.has(m[2]!) ? now.get(m[1]!) : undefined;
+      return to ? [[m![2]!, to]] : [];
+    });
   }
 
   // Commits the previewed files and pushes the branch. approved must be exactly true and the token the one the

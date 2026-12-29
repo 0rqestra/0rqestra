@@ -473,3 +473,56 @@ describe("the live view says how this computer stands against the workspace", ()
     expect(startsByItself({ state: "not_deployed" }, view, owner)).toBe(true);
   });
 });
+
+// Windows cannot hold these names, so there git never lists one.
+describe.skipIf(process.platform === "win32")("publishing a folder with names that not every computer can hold", () => {
+  const setup = (name: string) => {
+    const dir = path.join(root, name);
+    const remote = path.join(dir, "remote.git");
+    const work = path.join(dir, "work");
+    fs.mkdirSync(path.join(work, "a"), { recursive: true });
+    execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote]);
+    const git = (...args: string[]) => execFileSync("git", ["-C", work, ...args], { encoding: "utf8" });
+    git("init", "-q", "-b", "main");
+    for (const [k, v] of [["user.email", "a@example.test"], ["user.name", "A"], ["commit.gpgsign", "false"]] as const) git("config", k, v);
+    git("remote", "add", "origin", remote);
+    const put = (rel: string, text: string) => fs.writeFileSync(path.join(work, rel), text);
+    put("notes.txt", "the only copy\n");
+    put("a/b.txt", "one\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "first");
+    git("push", "-q", "-u", "origin", "main");
+    const published = () => execFileSync("git", ["-C", remote, "ls-tree", "-r", "-z", "--name-only", "main"], { encoding: "utf8" }).split("\0").filter(Boolean);
+    return { work, git, put, published, publisher: new LivePublisher(gitRunner(path.join(dir, "no-hooks"))) };
+  };
+
+  it("publishes the others, names each file it leaves out and why, and never takes another file for it", async () => {
+    const { work, git, put, published, publisher } = setup("publish-names");
+    for (const f of ["a:b.txt", "a\\b.txt", "~draft.txt", "ok.txt", "line\nbreak.txt"]) put(f, `${f}\n`);
+    put("a/b.txt", "my own edit\n");
+    const p = await publisher.preview(work);
+    expect(p.files.map((f) => `${f.status}:${f.path}`)).toEqual(["changed:a/b.txt", "new:ok.txt", "new:~draft.txt"]);
+    expect(Object.fromEntries(p.held.map((h) => [h.path, h.text]))).toEqual({
+      "a:b.txt": "Not published: Windows cannot hold a file name with : in it. Rename the file, then publish again.",
+      "a\\b.txt": "Not published: Windows cannot hold a file name with \\ in it. Rename the file, then publish again.",
+      "line\nbreak.txt": "Not published: this file name cannot be used on every computer. Rename the file, then publish again.",
+    });
+    expect(p.summary).toContain("3 held back (not published)");
+    await publisher.publish(work, true, p.token, "Names");
+    expect(published()).toEqual(["a/b.txt", "notes.txt", "ok.txt", "~draft.txt"]);
+    for (const f of ["a:b.txt", "a\\b.txt"]) expect(fs.readFileSync(path.join(work, f), "utf8")).toBe(`${f}\n`);
+    expect(git("status", "--porcelain", "-z").split("\0").filter(Boolean).sort()).toEqual(["?? a:b.txt", "?? a\\b.txt", "?? line\nbreak.txt"].sort());
+  });
+
+  it("keeps the old name on GitHub when a file was renamed to one that cannot be published", async () => {
+    const { work, published, publisher } = setup("publish-names-moved");
+    fs.renameSync(path.join(work, "notes.txt"), path.join(work, "notes: v2.txt"));
+    fs.rmSync(path.join(work, "a/b.txt"));
+    const p = await publisher.preview(work);
+    expect(p.files.map((f) => `${f.status}:${f.path}`)).toEqual(["deleted:a/b.txt"]);
+    expect(p.held.map((h) => h.path).sort()).toEqual(["notes.txt", "notes: v2.txt"]);
+    expect(p.held.find((h) => h.path === "notes.txt")!.text).toBe("Kept on GitHub: it was renamed to notes: v2.txt, which cannot be published.");
+    await publisher.publish(work, true, p.token, "Moved");
+    expect(published()).toEqual(["notes.txt"]);
+  });
+});
