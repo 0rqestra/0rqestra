@@ -438,6 +438,12 @@
         "dev"
       ],
       "reason": "Verified delivery, being tried in Dev; Commercial does not have the automatic update yet."
+    },
+    "20261229100000_cloud_file_conditional_write.sql": {
+      "environments": [
+        "commercial"
+      ],
+      "reason": "Cloud runs save a project file only over the version they read; on top of the commercial-only cloud-projects bucket and cloud_worker role (20261215100000_cloud_c1.sql). Proposal: not applied until Philip approves, and only after the worker that marks its deletes is deployed."
     }
   }
 }

@@ -124,6 +124,9 @@ Workerns funktioner (service role):
   körning och per dag.
 - **Projektlagring** i den privata bucketen `cloud-projects/<user>/<project>/…`. Personen läser sina egna filer, bara
   workerns roll skriver.
+  Workern skriver en projektfil bara över den version den läste (`x-metadata`, kontrolleras i databasen av
+  `20261229100000_cloud_file_conditional_write.sql`, ett förslag som inte är applicerat). Annars sparas körningens version
+  som `.from-cloud`. Workern ska driftsättas före migrationen: en äldre worker märker inte sina borttagningar.
 
 Test: `cloud-c1.pg.test.ts` (8 tester mot riktig Postgres) och gatewayens `core.test.ts` och `search.test.ts`.
 

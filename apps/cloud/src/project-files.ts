@@ -23,7 +23,8 @@ export interface ProjectFiles {
   restore(runId: string, attempt: number, into: string, digest?: string): Promise<boolean>;
   dropCheckpoint(runId: string): Promise<void>;
   // Saves the run's work to the project: what the run changed, added or deleted since its base. A file the person
-  // changed in the meantime is kept, and the run's version is saved next to it (conflicts).
+  // changed in the meantime is kept, and the run's version is saved next to it (conflicts). In Supabase Storage that
+  // holds up to the write itself (production.ts, putIf); on a disk a changed file is checked right before it is replaced.
   publish(userId: string, projectId: string, from: string, runId: string): Promise<Published>;
 }
 
@@ -128,6 +129,18 @@ export function removedByRun(from: string, rel: string): boolean {
     return fs.lstatSync(at).isDirectory();
   } catch (e) {
     return ["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "");
+  }
+}
+
+// Only if nothing has that name, also when it appears at the last moment. False: there is something, and it is kept.
+function copyNew(from: string, to: string): boolean {
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  try {
+    fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL);
+    return true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw e;
   }
 }
 
@@ -275,19 +288,18 @@ export class LocalProjectFiles implements ProjectFiles {
       if (mine === was) continue;
       const theirs = projectHash(path.join(dst, rel));
       if (theirs === mine) continue;
-      if (theirs !== was) {
+      // A new file is written only where there still is none.
+      if (theirs !== was || (was === null && !copyNew(path.join(from, rel), path.join(dst, rel)))) {
         // An earlier conflict's copy is kept, unless it is this very version (a publish that is tried again).
         for (const name of copyNames(rel, (x) => now.has(x) || x in base)) {
           const copy = path.join(dst, name);
-          const there = fs.lstatSync(copy, { throwIfNoEntry: false });
-          if (there && !(there.isFile() && hashOf(copy) === mine)) continue;
-          if (!there) copyFile(path.join(from, rel), copy);
-          break;
+          if (copyNew(path.join(from, rel), copy)) break;
+          if (fs.lstatSync(copy, { throwIfNoEntry: false })?.isFile() && hashOf(copy) === mine) break;
         }
         out.conflicts.push(rel);
         continue;
       }
-      copyFile(path.join(from, rel), path.join(dst, rel));
+      if (was !== null) copyFile(path.join(from, rel), path.join(dst, rel));
       out.written.push(rel);
     }
     for (const [rel, was] of Object.entries(base)) {

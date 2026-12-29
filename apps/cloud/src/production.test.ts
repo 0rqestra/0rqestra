@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,9 +9,14 @@ import { gatewayClient, RunTokens, StorageClient, SupabaseProjectFiles } from ".
 
 const USER = "00000000-0000-4000-8000-0000000000aa";
 
-// Supabase Storage's object API, as far as the worker uses it: read, upsert, delete, list (one level, folders without id).
-function fakeStorage() {
+const md5 = (b: Buffer) => createHash("md5").update(b).digest("hex");
+
+// Supabase Storage's object API, as far as the worker uses it: read, upsert, delete, list (one level, folders without id),
+// with the conditional writes and marked deletes of 20261229100000_cloud_file_conditional_write.sql.
+// `before` runs as a request arrives, before it takes effect: another person's change at that very moment.
+function fakeStorage(before: (method: string, key: string) => void = () => {}) {
   const objects = new Map<string, Buffer>();
+  const marked = new Map<string, Buffer>();
   const auth: string[] = [];
   const fetch = (async (input: string | URL, init: RequestInit = {}) => {
     const url = new URL(String(input));
@@ -31,9 +37,22 @@ function fakeStorage() {
       }
       return Response.json([...names].sort().map(([name, id]) => ({ name, id })));
     }
-    if (method === "GET") return objects.has(key) ? new Response(new Uint8Array(objects.get(key)!)) : new Response("{}", { status: 400 });
-    if (method === "POST") { objects.set(key, Buffer.from(await new Response(init.body as ConstructorParameters<typeof Response>[0]).arrayBuffer())); return Response.json({ Key: key }); }
-    if (method === "DELETE") { for (const k of (JSON.parse(String(init.body)) as { prefixes: string[] }).prefixes) objects.delete(k); return Response.json([]); }
+    before(method, key);
+    if (method === "GET") return objects.has(key) ? new Response(new Uint8Array(objects.get(key)!), { headers: { etag: `"${md5(objects.get(key)!)}"` } }) : new Response("{}", { status: 400 });
+    if (method === "POST") {
+      const given = (init.headers as Record<string, string>)["x-metadata"];
+      const about = given ? (JSON.parse(Buffer.from(given, "base64").toString()) as { orq_expect: string; orq_remove?: boolean }) : null;
+      const there = objects.get(key);
+      if (about && about.orq_expect !== (there ? md5(there) : "none")) return Response.json({ statusCode: "409", error: "Duplicate", message: "The resource already exists" }, { status: 400 });
+      objects.set(key, Buffer.from(await new Response(init.body as ConstructorParameters<typeof Response>[0]).arrayBuffer()));
+      if (about?.orq_remove) marked.set(key, objects.get(key)!);
+      return Response.json({ Key: key });
+    }
+    if (method === "DELETE") {
+      const names = (JSON.parse(String(init.body)) as { prefixes: string[] }).prefixes.filter((k) => objects.has(k) && (k.startsWith("_runs/") || marked.get(k) === objects.get(k)));
+      for (const k of names) objects.delete(k);
+      return Response.json(names.map((name) => ({ name })));
+    }
     return new Response("no", { status: 405 });
   }) as typeof globalThis.fetch;
   return { objects, auth, fetch };
@@ -108,6 +127,48 @@ describe("project files in Supabase Storage", () => {
     await files.publish(USER, "p1", second, "run-2");
     expect([at("a.txt"), at("a.txt.from-cloud"), at("a.txt.from-cloud-2"), at("a.txt.from-cloud-3")]).toEqual(["person", "run 1", "the run's own file", "run 2"]);
     expect([...s.objects.keys()].filter((k) => k.startsWith(USER))).toHaveLength(4);
+  });
+
+  it("keeps a file another person creates, changes or removes between the check and the write", async () => {
+    const at = (rel: string) => s.objects.get(`${USER}/p1/${rel}`)?.toString();
+    let armed = false;
+    const did = new Set<string>();
+    const s = fakeStorage((method, key) => {
+      const once = (id: string, change: () => void) => { if (armed && !did.has(id)) { did.add(id); change(); } };
+      const person = (rel: string, text = "person") => s.objects.set(`${USER}/p1/${rel}`, Buffer.from(text));
+      if (method === "POST" && key.endsWith("/new.txt")) once("new", () => person("new.txt"));
+      if (method === "POST" && key.endsWith("/new.txt.from-cloud")) once("copy", () => person("new.txt.from-cloud"));
+      if (method === "POST" && key.endsWith("/edit.txt")) once("edit", () => person("edit.txt"));
+      if (method === "POST" && key.endsWith("/removed.txt")) once("removed", () => s.objects.delete(`${USER}/p1/removed.txt`));
+      if (method === "POST" && key.endsWith("/same.txt")) once("same", () => person("same.txt", "run"));
+      if (method === "POST" && key.endsWith("/gone-1.txt")) once("gone-1", () => person("gone-1.txt"));
+      if (method === "DELETE") once("gone-2", () => person("gone-2.txt"));
+    });
+    const files = new SupabaseProjectFiles(new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: s.fetch }));
+    for (const f of ["edit.txt", "removed.txt", "same.txt", "gone-1.txt", "gone-2.txt", "gone-3.txt"]) s.objects.set(`${USER}/p1/${f}`, Buffer.from("base"));
+    const work = tmp();
+    await files.pull(USER, "p1", work, "run-1");
+    for (const f of ["new.txt", "edit.txt", "removed.txt", "same.txt"]) write(work, f, "run");
+    for (const f of ["gone-1.txt", "gone-2.txt", "gone-3.txt"]) fs.rmSync(path.join(work, f));
+    armed = true;
+    expect(await files.publish(USER, "p1", work, "run-1")).toEqual({ written: [], deleted: ["gone-3.txt"], conflicts: ["edit.txt", "gone-1.txt", "gone-2.txt", "new.txt", "removed.txt"] });
+    expect(did.size).toBe(7);
+    expect([at("new.txt"), at("new.txt.from-cloud"), at("new.txt.from-cloud-2")]).toEqual(["person", "person", "run"]);
+    expect([at("edit.txt"), at("edit.txt.from-cloud")]).toEqual(["person", "run"]);
+    expect([at("removed.txt"), at("removed.txt.from-cloud")]).toEqual([undefined, "run"]);
+    expect([at("same.txt"), at("same.txt.from-cloud")]).toEqual(["run", undefined]);
+    expect([at("gone-1.txt"), at("gone-2.txt"), at("gone-3.txt")]).toEqual(["person", "person", undefined]);
+  });
+
+  it("stops on a storage error that is not a conflict", async () => {
+    const s = fakeStorage();
+    const store = new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: (async (input: string | URL, init?: RequestInit) =>
+      init?.method === "POST" && String(input).endsWith("/p1/a.txt") ? Response.json({ statusCode: "500", error: "Internal" }, { status: 500 }) : s.fetch(input, init)) as typeof globalThis.fetch });
+    const files = new SupabaseProjectFiles(store);
+    const work = tmp();
+    await files.pull(USER, "p1", work, "run-1");
+    write(work, "a.txt", "run");
+    await expect(files.publish(USER, "p1", work, "run-1")).rejects.toThrow(/Storage write failed \(500\)/);
   });
 
   it("never overwrites or deletes a file of the person's that it cannot read", async () => {
