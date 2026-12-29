@@ -480,6 +480,8 @@ export class TeamRun {
   private readonly passedChecks = new Map<string, string[]>();
   private readonly failedChecks = new Map<string, string[]>();
   private readonly approvedBy = new Map<string, string[]>();
+  // Who made each task's last recorded delivery (keepApproved records an earlier version again).
+  private readonly deliveredBy = new Map<string, TeamAgent>();
   private readonly rejected = new Map<string, string[]>();
   // Reviews don't block the next task: a task whose files are written and pass the app's checks counts as ready for its
   // dependents while its review runs. It is only done when the review approves; the run waits for every review.
@@ -1944,6 +1946,7 @@ The user answered: ${q.answer}`);
         break;
       }
       this.o.computer?.delivered(task.id, worker.agentKey, worker.name, saved.map((f) => f.path));
+      this.deliveredBy.set(task.id, worker);
       const observed = [`Delivered ${saved.map((f) => f.path).join(", ")}: the expected files, none empty, no others.`];
       const brief = completeBrief(parseBrief(text, task.id, plan.tasks.map((t) => t.id)), task.id, summary, saved.map((f) => f.path), observed);
       this.outputs.set(task.id, { title: task.title, role: task.role, summary: brief.summary, files: saved.map((f) => f.path), brief });
@@ -2634,7 +2637,7 @@ The user answered: ${q.answer}`);
         this.followUpRedo.add(task.id);
         if (!this.reviewedFiles.has(task.id)) this.reviewedFiles.set(task.id, delivered);
       }
-      const kept = [this.outputs, this.passedChecks, this.blockedChecks, this.approvedBy, this.reviewBasis, this.missingReviews].map((m) => ({ m: m as Map<string, unknown>, v: m.get(task.id) }));
+      const kept = [this.outputs, this.passedChecks, this.blockedChecks, this.approvedBy, this.reviewBasis, this.missingReviews, this.deliveredBy].map((m) => ({ m: m as Map<string, unknown>, v: m.get(task.id) }));
       this.connecting = { taskId: task.id, status: this.status.get(task.id)!, files: delivered, restore: () => { for (const { m, v } of kept) if (v === undefined) m.delete(task.id); else m.set(task.id, v); } };
       this.soloPending.delete(task.id);
       this.stats.integrationRedos += 1;
@@ -2684,6 +2687,17 @@ The user answered: ${q.answer}`);
       this.testsDirty = true;
     }
     was.restore();
+    // Review changes compares the files with what was delivered last: record the version put back, and that it was
+    // approved, else it says the files changed after the run and they can never be applied.
+    const author = this.deliveredBy.get(task.id) ?? this.o.agents.find((a) => a.id === this.holderOf.get(task.id));
+    // Only the task's own delivery: a start file it was also allowed to change for the connection was never reviewed.
+    const own = new Set((this.outputs.get(task.id)?.files ?? []).map((p) => p.toLowerCase()));
+    const reviewed = back.filter((f) => own.has(f.path.toLowerCase()));
+    if (reviewed.length) this.o.computer?.delivered(task.id, author?.agentKey, author?.name ?? "", reviewed.map((f) => f.path));
+    for (const name of this.approvedBy.get(task.id) ?? []) {
+      const reviewer = this.o.agents.find((a) => a.name === name);
+      if (reviewer) this.o.emit({ type: "review", taskId: task.id, reviewerId: reviewer.id, approved: true, problems: [] });
+    }
     this.failedChecks.delete(task.id);
     this.connectDirty = true;
     if (was.status === "reviewing") { this.soloPending.add(task.id); this.provisional.add(task.id); this.finalDirty = true; }
@@ -3208,7 +3222,9 @@ The user answered: ${q.answer}`);
       return false;
     }
     const review = parseReview(text);
-    this.o.emit({ type: "review", taskId: last.id, reviewerId: reviewer.id, approved: review.approved, problems: review.problems });
+    // Approved, it covers every task of the job: Review changes ticks only the files of tasks a reviewer approved, so a task
+    // left out here would leave its files behind (a server.js applied without the match.js it imports).
+    for (const t of review.approved ? waiting : [last]) this.o.emit({ type: "review", taskId: t.id, reviewerId: reviewer.id, approved: review.approved, problems: review.problems });
     for (const f of files) this.finalSeen.set(f.path.toLowerCase(), f.content);
     if (review.approved) {
       for (const t of waiting) { this.soloPending.delete(t.id); this.set(t, "done", this.holderOf.get(t.id) ?? null, 0, `Approved by ${reviewer.name} in one review of the whole job.`); }
