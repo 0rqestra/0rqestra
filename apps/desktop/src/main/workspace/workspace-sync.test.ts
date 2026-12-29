@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { RemoteWorkspaceError, type SyncBackend, type SyncChange } from "./remote-workspace";
 import { MemoryWorkspace } from "./memory-workspace.fixture";
 import { builtinExclusion, isBulkDeletion, needsApproval, parseIgnore, scanWorkspace } from "./sync-policy";
-import { classify, staleEdit, WorkspaceSync, WorkspaceSyncController } from "./workspace-sync";
+import { classify, findRenames, staleEdit, WorkspaceSync, WorkspaceSyncController } from "./workspace-sync";
 import { builtinExclusion as serverExclusion } from "../../../../live-server/src/workspace/sync-policy";
 
 // Universal Workspace phase 4: the sync engine between two independent clients, against an in-memory
@@ -1230,5 +1230,40 @@ describe("sync rules", () => {
     }
     const s = scanWorkspace(root);
     expect(s.files.map((f) => f.rel)).toEqual(["src/a.ts"]);
+  });
+});
+
+describe("finding renamed files", () => {
+  it("pairs files with the same content in order, each new name once", () => {
+    const was: Record<string, string> = { a: "1", b: "1", c: "1", d: "2", e: "3" };
+    const is: Record<string, string> = { p: "2", q: "1", r: "1", s: "4" };
+    expect(findRenames(Object.keys(was), Object.keys(is), (f) => was[f], (f) => is[f])).toEqual([{ from: "a", to: "q" }, { from: "b", to: "r" }, { from: "d", to: "p" }]);
+  });
+
+  it("looks at every file once, also when thousands moved", () => {
+    const n = 5000;
+    const looked = { was: 0, is: 0 };
+    const from = Array.from({ length: n }, (_, i) => `old/${i}`);
+    const to = Array.from({ length: n }, (_, i) => `new/${n - 1 - i}`);
+    const found = findRenames(from, to, (f) => { looked.was += 1; return f.slice(4); }, (f) => { looked.is += 1; return f.slice(4); });
+    expect(found).toHaveLength(n);
+    expect(found[7]).toEqual({ from: "old/7", to: "new/7" });
+    expect(looked).toEqual({ was: n, is: n });
+  });
+
+  it("sends a moved folder as renames, and keeps the ids of the ones that did not arrive", async () => {
+    const ws = new MemoryWorkspace();
+    const ann = client(ws, "ann");
+    for (let i = 0; i < 30; i++) ann.write(`old/f${i}.txt`, `text ${i % 10}`);
+    await ann.sync.sync();
+    for (let i = 0; i < 30; i++) ann.mv(`old/f${i}.txt`, `new/f${i}.txt`);
+    const plan = () => (ann.sync as unknown as { plan(s: unknown, settle: number, r: unknown): { opId: string; kind: string }[] });
+    const s = ann.state();
+    const first = plan().plan(s, 0, { conflicts: [] });
+    expect(first.map((o) => o.kind)).toEqual(Array(30).fill("rename"));
+    expect(plan().plan({ ...s, pending: first }, 0, { conflicts: [] })).toEqual(first);
+    const r = await ann.sync.sync();
+    expect(r.renamed).toHaveLength(30);
+    expect([...ws.files.keys()].every((f) => f.startsWith("new/"))).toBe(true);
   });
 });
