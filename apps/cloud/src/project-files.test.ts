@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cloudApprover } from "./approvals";
 import { LocalProjectFiles } from "./project-files";
 import { MemoryQueue, parseClaim } from "./queue";
@@ -57,6 +57,89 @@ describe.skipIf(process.platform === "win32")("saving a run's work to the projec
     expect(read(project, "both.txt.from-cloud")).toBe("run's version");
     expect(fs.existsSync(path.join(project, "gone.txt"))).toBe(false);
     for (const never of ["node_modules", ".git", "link.txt", ".claude", ".vscode", ".Envrc"]) expect(fs.existsSync(path.join(project, never)), never).toBe(false);
+  });
+
+  it("never deletes a file that is left out when the run's work is saved, however deep it is", async () => {
+    const files = new LocalProjectFiles(path.join(root, "store"));
+    const project = path.join(root, "store", "users", USER, "projects", "p");
+    const kept = [".claude/settings.json", "app/.vscode/tasks.json", "app/target/notes.txt"];
+    for (const f of [...kept, "app/old.txt"]) write(project, f, "person");
+    const work = path.join(root, "work");
+    await files.pull(USER, "p", work, "r1");
+    fs.rmSync(path.join(work, "app"), { recursive: true });
+    expect(await files.publish(USER, "p", work, "r1")).toEqual({ written: [], deleted: ["app/old.txt"], conflicts: [] });
+    for (const f of kept) expect(read(project, f)).toBe("person");
+  });
+
+  it("keeps the person's files, as conflicts, where the run left a link or a folder that cannot be read", async () => {
+    const files = new LocalProjectFiles(path.join(root, "store"));
+    const project = path.join(root, "store", "users", USER, "projects", "p");
+    for (const f of ["file.txt", "linked/a.txt", "closed/b.txt", "gone/c.txt", "folder"]) write(project, f, "person");
+    const work = path.join(root, "work");
+    await files.pull(USER, "p", work, "r1");
+    for (const f of ["file.txt", "linked", "gone", "folder"]) fs.rmSync(path.join(work, f), { recursive: true });
+    fs.symlinkSync("nowhere", path.join(work, "file.txt"));
+    // Also a link to a folder without the file: what is behind a link says nothing about the person's file.
+    fs.symlinkSync("closed", path.join(work, "linked"));
+    fs.mkdirSync(path.join(work, "folder"));
+    // Closed the way the system does it (a test run as root can read any folder).
+    const closed = path.join(work, "closed");
+    const refuse = (p: fs.PathLike, below: string) => { if (String(p).startsWith(below)) throw Object.assign(new Error("EACCES"), { code: "EACCES" }); };
+    const { readdirSync, lstatSync } = fs;
+    const spies = [
+      vi.spyOn(fs, "readdirSync").mockImplementation(((p: fs.PathLike, o: never) => { refuse(p, closed); return readdirSync(p, o); }) as never),
+      vi.spyOn(fs, "lstatSync").mockImplementation(((p: fs.PathLike, o: never) => { refuse(p, closed + path.sep); return lstatSync(p, o); }) as never),
+    ];
+    try {
+      expect(await files.publish(USER, "p", work, "r1")).toEqual({ written: [], deleted: ["folder", "gone/c.txt"], conflicts: ["closed/b.txt", "file.txt", "linked/a.txt"] });
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    for (const f of ["file.txt", "linked/a.txt", "closed/b.txt"]) expect(read(project, f)).toBe("person");
+  });
+
+  it("keeps those files also when the run goes on from a checkpoint, which has no links or closed folders", async () => {
+    const given = ["file.txt", "linked/a.txt", "closed/b.txt", "gone/c.txt", "again/d.txt"];
+    const project = path.join(root, "store", "users", USER, "projects", "p");
+    for (const f of given) write(project, f, "person");
+    // Every attempt is a worker of its own, that knows only what is stored.
+    const worker = () => new LocalProjectFiles(path.join(root, "store"));
+    const work = path.join(root, "work");
+    const first = worker();
+    await first.pull(USER, "p", work, "r1");
+    for (const f of ["file.txt", "linked", "gone", "again"]) fs.rmSync(path.join(work, f), { recursive: true });
+    fs.symlinkSync("nowhere", path.join(work, "file.txt"));
+    fs.symlinkSync("closed", path.join(work, "linked"));
+    fs.symlinkSync("closed", path.join(work, "again"));
+    // Closed the way the system does it (a test run as root can read any folder).
+    const closed = path.join(work, "closed");
+    const refuse = (p: fs.PathLike, below: string) => { if (String(p).startsWith(below)) throw Object.assign(new Error("EACCES"), { code: "EACCES" }); };
+    const { readdirSync, lstatSync } = fs;
+    const spies = [
+      vi.spyOn(fs, "readdirSync").mockImplementation(((p: fs.PathLike, o: never) => { refuse(p, closed); return readdirSync(p, o); }) as never),
+      vi.spyOn(fs, "lstatSync").mockImplementation(((p: fs.PathLike, o: never) => { refuse(p, closed + path.sep); return lstatSync(p, o); }) as never),
+    ];
+    let digest: string;
+    try {
+      digest = await first.checkpoint("r1", 1, work);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    const work2 = path.join(root, "work2");
+    const second = worker();
+    expect(await second.restore("r1", 1, work2, digest)).toBe(true);
+    expect(fs.readdirSync(work2)).toEqual([]);
+    // Written again and then removed: that the run really did remove.
+    write(work2, "again/d.txt", "run");
+    await second.checkpoint("r1", 2, work2);
+    fs.rmSync(path.join(work2, "again"), { recursive: true });
+    // Restarted once more: the second checkpoint still knows what the first one could not see.
+    digest = await second.checkpoint("r1", 2, work2);
+    const work3 = path.join(root, "work3");
+    const third = worker();
+    expect(await third.restore("r1", 2, work3, digest)).toBe(true);
+    expect(await third.publish(USER, "p", work3, "r1")).toEqual({ written: [], deleted: ["again/d.txt", "gone/c.txt"], conflicts: ["closed/b.txt", "file.txt", "linked/a.txt"] });
+    for (const f of ["file.txt", "linked/a.txt", "closed/b.txt"]) expect(read(project, f)).toBe("person");
   });
 
   it("checkpoints only what changed, per attempt, without links or dependencies, and restores it", async () => {

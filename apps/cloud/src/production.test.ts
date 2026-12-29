@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { gatewayClient, RunTokens, StorageClient, SupabaseProjectFiles } from "./production";
 
 // The production adapters against stand-ins: Supabase Storage's REST API in memory, and the gateway.
@@ -87,6 +87,98 @@ describe("project files in Supabase Storage", () => {
     expect(new Set(s.auth)).toEqual(new Set(["Bearer worker-jwt"]));
     await expect(files.pull("not-a-user", "p1", tmp(), "r")).rejects.toThrow(/Invalid project/);
     await expect(files.checkpoint("../x", 1, work)).rejects.toThrow(/Invalid run/);
+  });
+
+  it("never deletes a file that is left out when the run's work is saved, also when the run no longer has it", async () => {
+    const s = fakeStorage();
+    const files = new SupabaseProjectFiles(new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: s.fetch }));
+    const kept = [".claude/settings.json", ".mcp.json", "app/.VSCode/tasks.json", "app/target/notes.txt", "node_modules/a.js"];
+    for (const f of [...kept, "old.txt"]) s.objects.set(`${USER}/p1/${f}`, Buffer.from("person"));
+    const work = tmp();
+    await files.pull(USER, "p1", work, "run-1");
+    fs.rmSync(path.join(work, "old.txt"));
+    const expected = { written: [], deleted: ["old.txt"], conflicts: [] };
+    expect(await files.publish(USER, "p1", work, "run-1")).toEqual(expected);
+    // A resumed run comes from a checkpoint, which has no dependencies or build output.
+    s.objects.set(`${USER}/p1/old.txt`, Buffer.from("person"));
+    const digest = await files.checkpoint("run-1", 1, work);
+    const resumed = tmp();
+    expect(await files.restore("run-1", 1, resumed, digest)).toBe(true);
+    expect(fs.existsSync(path.join(resumed, "app/target"))).toBe(false);
+    expect(await files.publish(USER, "p1", resumed, "run-1")).toEqual(expected);
+    expect([...s.objects.keys()].filter((k) => k.startsWith(USER)).sort()).toEqual(kept.map((f) => `${USER}/p1/${f}`).sort());
+  });
+
+  it("keeps the person's files, as conflicts, where the run left a link or a folder that cannot be read", async () => {
+    const s = fakeStorage();
+    const files = new SupabaseProjectFiles(new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: s.fetch }));
+    for (const f of ["file.txt", "linked/a.txt", "closed/b.txt", "gone/c.txt", "folder"]) s.objects.set(`${USER}/p1/${f}`, Buffer.from("person"));
+    const work = tmp();
+    await files.pull(USER, "p1", work, "r1");
+    for (const f of ["file.txt", "linked", "gone", "folder"]) fs.rmSync(path.join(work, f), { recursive: true });
+    fs.symlinkSync("nowhere", path.join(work, "file.txt"));
+    // Also a link to a folder without the file: what is behind a link says nothing about the person's file.
+    fs.symlinkSync("closed", path.join(work, "linked"));
+    fs.mkdirSync(path.join(work, "folder"));
+    // Closed the way the system does it (a test run as root can read any folder).
+    const closed = path.join(work, "closed");
+    const refuse = (p: fs.PathLike, below: string) => { if (String(p).startsWith(below)) throw Object.assign(new Error("EACCES"), { code: "EACCES" }); };
+    const { readdirSync, lstatSync } = fs;
+    const spies = [
+      vi.spyOn(fs, "readdirSync").mockImplementation(((p: fs.PathLike, o: never) => { refuse(p, closed); return readdirSync(p, o); }) as never),
+      vi.spyOn(fs, "lstatSync").mockImplementation(((p: fs.PathLike, o: never) => { refuse(p, closed + path.sep); return lstatSync(p, o); }) as never),
+    ];
+    try {
+      expect(await files.publish(USER, "p1", work, "r1")).toEqual({ written: [], deleted: ["folder", "gone/c.txt"], conflicts: ["closed/b.txt", "file.txt", "linked/a.txt"] });
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    for (const f of ["file.txt", "linked/a.txt", "closed/b.txt"]) expect(s.objects.get(`${USER}/p1/${f}`)?.toString()).toBe("person");
+  });
+
+  it("keeps those files also when the run goes on from a checkpoint, which has no links or closed folders", async () => {
+    const given = ["file.txt", "linked/a.txt", "closed/b.txt", "gone/c.txt", "again/d.txt"];
+    const s = fakeStorage();
+    const store = new StorageClient({ url: "https://x.supabase.co", serviceKey: "k", fetch: s.fetch });
+    for (const f of given) s.objects.set(`${USER}/p1/${f}`, Buffer.from("person"));
+    // Every attempt is a worker of its own, that knows only what is stored.
+    const worker = () => new SupabaseProjectFiles(store);
+    const work = tmp();
+    const first = worker();
+    await first.pull(USER, "p1", work, "r1");
+    for (const f of ["file.txt", "linked", "gone", "again"]) fs.rmSync(path.join(work, f), { recursive: true });
+    fs.symlinkSync("nowhere", path.join(work, "file.txt"));
+    fs.symlinkSync("closed", path.join(work, "linked"));
+    fs.symlinkSync("closed", path.join(work, "again"));
+    // Closed the way the system does it (a test run as root can read any folder).
+    const closed = path.join(work, "closed");
+    const refuse = (p: fs.PathLike, below: string) => { if (String(p).startsWith(below)) throw Object.assign(new Error("EACCES"), { code: "EACCES" }); };
+    const { readdirSync, lstatSync } = fs;
+    const spies = [
+      vi.spyOn(fs, "readdirSync").mockImplementation(((p: fs.PathLike, o: never) => { refuse(p, closed); return readdirSync(p, o); }) as never),
+      vi.spyOn(fs, "lstatSync").mockImplementation(((p: fs.PathLike, o: never) => { refuse(p, closed + path.sep); return lstatSync(p, o); }) as never),
+    ];
+    let digest: string;
+    try {
+      digest = await first.checkpoint("r1", 1, work);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    const work2 = tmp();
+    const second = worker();
+    expect(await second.restore("r1", 1, work2, digest)).toBe(true);
+    expect(fs.readdirSync(work2)).toEqual([]);
+    // Written again and then removed: that the run really did remove.
+    write(work2, "again/d.txt", "run");
+    await second.checkpoint("r1", 2, work2);
+    fs.rmSync(path.join(work2, "again"), { recursive: true });
+    // Restarted once more: the second checkpoint still knows what the first one could not see.
+    digest = await second.checkpoint("r1", 2, work2);
+    const work3 = tmp();
+    const third = worker();
+    expect(await third.restore("r1", 2, work3, digest)).toBe(true);
+    expect(await third.publish(USER, "p1", work3, "r1")).toEqual({ written: [], deleted: ["again/d.txt", "gone/c.txt"], conflicts: ["closed/b.txt", "file.txt", "linked/a.txt"] });
+    for (const f of ["file.txt", "linked/a.txt", "closed/b.txt"]) expect(s.objects.get(`${USER}/p1/${f}`)?.toString()).toBe("person");
   });
 
   it("never writes outside the run's folder, whatever names are in storage", async () => {
