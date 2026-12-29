@@ -2,26 +2,31 @@
 
 ## New
 
-- **Folders you add are open to your whole team.** The Manager and every agent, also those you add later, can read and
-  change the files. Make a folder or an agent read only in Computer access. Secret files such as .env are left out.
-- **Several chats at once** in one project, in tabs, with a list of what each chat is doing.
-- **Read aloud** under a reply reads it with a voice on your computer, and **Remembered** opens what was saved.
-- **A published app is checked before it counts as ready.** Orqestra opens it and, where the app has a check file,
-  plays it with two players. If a check fails, the logs are kept and the Manager is asked to fix it.
-- **A team's finished files go into the project by themselves**, so publishing no longer stops because the project
-  has no saved files. A box in Computer access brings back review first. Your own folders work as before.
-- **Twenty teams is no longer a dead end.** Teams without projects can be removed in Settings, Account.
-- **More in chat:** find with Ctrl+F, branch into a new chat, retry with another AI, and instructions for each chat.
-- **Get told** when a team is done or waits for you.
+- **Your whole team can use your folders**, also ones added before: every agent reads them and changes those that
+  allow it. Make a folder or an agent read only in Computer access. Secret files such as .env are left out.
+- **Approved team files land in your project folder by themselves**, never over a file you changed while the team
+  worked. Replaced versions are kept for 30 days, and you can choose to review first.
+- **Share your own folder** in a shared project, so changes go both ways. You see what is sent first, secret files
+  never are, and many removals wait for your yes.
+- **Several chats at once** in one project, in tabs.
+- **Read aloud** under a reply. **Remembered** opens what was saved.
+- **A published app is checked before it counts as ready.** Where it has a check file, two players try it.
+- **More in chat:** Ctrl+F, branch into a new chat, retry with another AI, instructions per chat.
+- **Get told** when a team is done or waits for you. Remove teams without projects in Settings, Account.
 
 ## Fixed
 
-- Pictures and PDFs now work with your own API keys and your own AI server.
-- Retry after a failed review redoes the whole job.
-- Arabic and Hebrew read from right to left.
+- The team reads your folder as it looks now, not an old copy.
+- Apply warns before writing files whose imports would be missing.
+- Models you switch off are no longer used.
+- The team no longer stops on a reviewer whose AI can't take work.
+- Files from an agent that left the team can be approved.
+- Adding and renaming files no longer loses or half-writes them.
+- Pictures and PDFs work with your own API keys and AI server.
+- Retry after a failed review redoes the job. Arabic and Hebrew read right to left.
 
 ## Good to know
 
 - Publishing needs Dev's server, which runs one hosted app at a time.
-- The installers are not signed by Apple or Microsoft. Windows: More info, then Run anyway. macOS: System Settings,
-  Privacy & Security, Open Anyway.
+- The installers are unsigned. Windows: More info, Run anyway. macOS: System Settings, Privacy & Security, Open
+  Anyway.
