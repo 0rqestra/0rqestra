@@ -63,6 +63,8 @@ export interface AccessOptions {
   ledgerDir?: string;
   // Teams: this computer's linked checkout of a project, if any.
   checkoutFor?: (projectId: string) => string | null;
+  // The project's primary folder (workspace/resolver.ts), when it is one on this computer: where changes land first.
+  primaryFor?: (projectId: string) => string | null;
   // The current Git branch of a folder (null when it is not a checkout or HEAD is detached).
   branchOf?: (folder: string) => Promise<string | null>;
   // A run's waiting changes changed (delivered, applied, undone), so the window can refresh.
@@ -794,7 +796,8 @@ export class AccessService {
     for (const [id, p] of this.previews) if (Date.now() - p.at > 30 * 60_000) this.previews.delete(id);
   }
 
-  // The folder a run's changes would land in: the one asked for; else this computer's linked
+  // The folder a run's changes would land in: the one asked for; else the project's primary folder, where Work
+  // directly also works, when it accepts changes; else this computer's linked
   // checkout when agents may change it; else another folder that accepts changes; else a read-only
   // folder (so the diff still shows, with every file blocked until changes are allowed there).
   private destination(projectId: string, folderId: unknown) {
@@ -806,7 +809,9 @@ export class AccessService {
     const checkoutPath = this.options.checkoutFor?.(projectId) ?? null;
     const isCheckout = (p: string) => Boolean(checkoutPath) && p.toLowerCase() === checkoutPath!.toLowerCase();
     const usable = folders.filter((f) => f.available);
+    const primary = this.options.primaryFor?.(projectId)?.toLowerCase();
     const chosen = (typeof folderId === "string" && usable.find((f) => f.id === folderId))
+      || usable.find((f) => f.write && f.path.toLowerCase() === primary)
       || usable.find((f) => f.write && isCheckout(f.path))
       || usable.find((f) => f.write)
       || usable.find((f) => isCheckout(f.path))

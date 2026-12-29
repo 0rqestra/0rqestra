@@ -76,17 +76,23 @@ export function registerWorkspaceIpc(isTrusted: (event: IpcMainInvokeEvent) => b
   });
   // Workspace Library (library.ts): the files in the folder Work directly uses. Paths are relative to it.
   const library = new ProjectLibrary((id) => w.resolver.resolve(id, "direct").dir);
+  // New files never land somewhere else than the primary folder without the person knowing.
+  const forNewFiles = (id: string) => {
+    const r = w.resolver.resolve(id, "direct");
+    if (r.fallbackReason && r.blocked) throw new Error(r.blocked);
+    return id;
+  };
   ipcMain.handle("library:list", (event, projectId: unknown, folder: unknown) => {
     guard(event);
     return library.list(project(projectId), folder);
   });
   ipcMain.handle("library:add", (event, projectId: unknown, folder: unknown, files: unknown) => {
     guard(event);
-    return library.add(project(projectId), folder, files);
+    return library.add(forNewFiles(project(projectId)), folder, files);
   });
   ipcMain.handle("library:make-folder", (event, projectId: unknown, folder: unknown, name: unknown) => {
     guard(event);
-    return library.makeFolder(project(projectId), folder, name);
+    return library.makeFolder(forNewFiles(project(projectId)), folder, name);
   });
   ipcMain.handle("library:rename", (event, projectId: unknown, file: unknown, name: unknown) => {
     guard(event);

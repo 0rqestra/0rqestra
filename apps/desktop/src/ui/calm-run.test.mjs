@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { creditsStopped, fixedAfterReview, hasChangeFolder, refusedNote, restOfPlan, runEndMessage, runFiles } from './calm-run.mjs';
+import { creditsStopped, fixedAfterReview, hasChangeFolder, waitingFiles, refusedNote, restOfPlan, runEndMessage, runFiles } from './calm-run.mjs';
 import { readFileSync } from 'node:fs';
 
 const task = (id, status, more = {}) => ({ id, title: `Part ${id}`, role: 'Developer', status, agentId: 'dev', files: [], ...more });
@@ -84,6 +84,16 @@ describe('runEndMessage', () => {
     const card = readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8');
     expect(card).toContain('{!running && onUsage && creditsStopped(run) && <button type="button" className="shell-button" onClick={onUsage}>Plan and usage</button>}');
     expect(readFileSync(new URL('./App.jsx', import.meta.url), 'utf8')).toContain("onUsage={flavor.commercial?()=>setPage('accounts'):null} onDetails=");
+  });
+  it('says on the card, not only under Details, that files wait and are not in the folder yet', () => {
+    expect(waitingFiles({ pending: 1 })).toBe('1 file is waiting for your review and is not in your folder yet.');
+    expect(waitingFiles({ pending: 3 })).toBe('3 files are waiting for your review and are not in your folder yet.');
+    expect(waitingFiles({ pending: 0 })).toBeNull();
+    expect(waitingFiles(undefined)).toBeNull();
+    const card = readFileSync(new URL('./TeamRun.jsx', import.meta.url), 'utf8');
+    const line = card.indexOf('{waiting}</p>');
+    expect(line).toBeGreaterThan(0);
+    expect(line).toBeLessThan(card.indexOf('className="chat-work-disclosure"', line));
   });
   it('offers Review changes in the customer app only when the changes have a folder to land in', () => {
     // access:view (main/access/access-ipc.ts): the project's shared folders and its linked checkout.
