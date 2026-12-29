@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -15,8 +16,8 @@ const SECRET_DIR = new Set([".ssh", ".aws", ".gnupg", ".azure", ".kube", ".docke
 
 // The name a path part has on every file system the app runs on: some ignore case, dots and spaces at the end, or what
 // follows a colon, so those spellings name the same file.
-const plainName = (part: string) => part.toLowerCase().replace(/:.*$/, "").replace(/[. ]+$/, "");
-const isGitName = (part: string) => /^(\.git|git~\d+)$/.test(plainName(part));
+export const plainName = (part: string) => part.toLowerCase().replace(/:.*$/, "").replace(/[. ]+$/, "");
+export const isGitName = (part: string) => /^(\.git|git~\d+)$/.test(plainName(part));
 
 export function isSecretPath(rel: string): boolean {
   const parts = rel.split("/");
@@ -51,11 +52,14 @@ const isNoted = (v: Kept | undefined) => typeof v === "object" && "noted" in v;
 export function protectedSnapshot(root: string, mayOpen: (rel: string) => boolean = () => false): ProtectedSnapshot {
   const out: ProtectedSnapshot = new Map();
   let bytes = 0;
-  const walk = (rel: string, depth: number) => {
+  // Level by level: the settings themselves lie near the top, so a large folder further down never uses up the limit first.
+  const queue: [rel: string, depth: number][] = fs.readdirSync(root).filter((n) => TOOL_CONFIG.includes(n.toLowerCase())).map((n) => [n, 0]);
+  for (let i = 0; i < queue.length; i++) {
+    const [rel, depth] = queue[i]!;
     const full = path.join(root, ...rel.split("/"));
     let st: fs.Stats;
-    try { st = fs.lstatSync(full); } catch { return; }
-    if (st.isSymbolicLink()) { out.set(rel, { link: fs.readlinkSync(full) }); return; }
+    try { st = fs.lstatSync(full); } catch { continue; }
+    if (st.isSymbolicLink()) { out.set(rel, { link: fs.readlinkSync(full) }); continue; }
     const noted = { noted: `${st.size} ${st.mtimeMs} ${st.ctimeMs}` };
     const read = <T>(get: () => T): T | null => {
       try { return get(); } catch { /* below */ }
@@ -63,18 +67,17 @@ export function protectedSnapshot(root: string, mayOpen: (rel: string) => boolea
       try { fs.chmodSync(full, 0o700); return get(); } catch { return null; }
     };
     if (st.isDirectory()) {
-      const names = depth > 6 ? [] : read(() => fs.readdirSync(full));
+      const names = depth > 6 ? null : read(() => fs.readdirSync(full));
       out.set(rel, names ? "dir" : noted);
-      for (const name of names ?? []) walk(`${rel}/${name}`, depth + 1);
-      return;
+      for (const name of names ?? []) queue.push([`${rel}/${name}`, depth + 1]);
+      continue;
     }
     if (st.isFile() && bytes + st.size <= SNAPSHOT_LIMIT) {
       const data = read(() => fs.readFileSync(full));
       bytes += data?.length ?? 0;
       out.set(rel, data ?? noted);
     } else out.set(rel, noted);
-  };
-  for (const name of fs.readdirSync(root)) if (TOOL_CONFIG.includes(name.toLowerCase())) walk(name, 0);
+  }
   return out;
 }
 
@@ -151,6 +154,9 @@ export function readInside(root: string, full: string): { data: Buffer; rel: str
     fs.closeSync(fd);
   }
 }
+
+// Read when used: the web version has no such constants.
+const noFollow = () => fs.constants.O_NOFOLLOW ?? 0;
 
 export class WorkspaceGuard {
   readonly root: string;
@@ -229,5 +235,79 @@ export class WorkspaceGuard {
     const real = path.relative(this.root, fs.realpathSync.native(there));
     if (real) check(real.split(path.sep).join("/"));
     return { rel, full: path.join(this.root, ...rel.split("/")) };
+  }
+
+  // Writes a file (whole, through a temporary one beside it), making the folders on the way. The path is checked once more here.
+  replaceFile(input: unknown, content: string): void {
+    this.inFolderOf(input, true, (dir, name) => {
+      const tmp = path.join(dir, `${name}.orq-${randomBytes(6).toString("hex")}`);
+      try {
+        const fd = fs.openSync(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | noFollow(), 0o666);
+        try {
+          // Where the opened file really is, before anything is written to it.
+          if (process.platform !== "linux") this.sameFile(fd, tmp);
+          fs.writeFileSync(fd, content, "utf8");
+        } finally {
+          fs.closeSync(fd);
+        }
+        fs.renameSync(tmp, path.join(dir, name));
+      } catch (error) {
+        fs.rmSync(tmp, { force: true });
+        throw error;
+      }
+    });
+  }
+
+  // Deletes a file (a link itself, never what it leads to).
+  removeFile(input: unknown): void {
+    this.inFolderOf(input, false, (dir, name) => fs.unlinkSync(path.join(dir, name)));
+  }
+
+  // Runs `act` on the folder a file lies in. On Linux that folder is held open from the project folder and down, one
+  // step at a time and never through a link, and `act` works on the open folder: what happens to the names meanwhile
+  // changes nothing. Node offers no such thing elsewhere; there the path is checked right before.
+  private inFolderOf(input: unknown, make: boolean, act: (dir: string, name: string) => void): void {
+    const { rel, full } = this.forWrite(input);
+    const parts = rel.split("/");
+    const name = parts.pop()!;
+    if (process.platform !== "linux") {
+      if (make) {
+        fs.mkdirSync(path.dirname(full), { recursive: true });
+        this.forWrite(rel);
+      }
+      return act(path.dirname(full), name);
+    }
+    const open = (p: string) => fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | noFollow());
+    let fd = open(this.root);
+    try {
+      for (const part of parts) {
+        const at = `/proc/self/fd/${fd}/${part}`;
+        if (make) {
+          try { fs.mkdirSync(at); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+        }
+        let next: number;
+        try {
+          next = open(at);
+        } catch (error) {
+          if (["ELOOP", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw new GuardError(`${rel} goes through a link or a file, so it is not written.`);
+          throw error;
+        }
+        fs.closeSync(fd);
+        fd = next;
+      }
+      act(`/proc/self/fd/${fd}`, name);
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+
+  private sameFile(fd: number, file: string): void {
+    const real = fs.realpathSync.native(file);
+    const rel = path.relative(this.root, real);
+    const opened = fs.fstatSync(fd, { bigint: true });
+    const named = fs.lstatSync(real, { bigint: true });
+    // Windows does not report the same numbers for a file by name and by handle in every version.
+    const other = process.platform !== "win32" && (named.ino !== opened.ino || named.dev !== opened.dev);
+    if (other || !rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) throw new GuardError("The folder changed while the file was written. Try again.");
   }
 }

@@ -128,6 +128,13 @@ describe("the rules", () => {
     expect(workBranch("../x", "y")).toBeNull();
     expect(refusedPath("src/app.js")).toBeNull();
   });
+  it("refuses git's own folder, workflows and credentials however the name is spelled", () => {
+    for (const p of [".git/config", ".GIT/config", "sub/.Git/hooks/x", ".git./config", ".git /config", "GIT~1/config"]) expect(refusedPath(p), p).toMatch(/inside \.git/);
+    for (const p of [".github/workflows/ci.yml", ".GitHub/Workflows/ci.yml", ".github./workflows /ci.yml"]) expect(refusedPath(p), p).toMatch(/workflow/);
+    for (const p of [".env", ".ENV", ".env.", "keys/Server.PEM "]) expect(refusedPath(p), p).toMatch(/credentials file/);
+    expect(refusedPath("site.ZIP.")).toMatch(/compressed/);
+    for (const p of [".gitignore", ".gitattributes", "docs/git/x.md", ".github/ISSUE_TEMPLATE.md", ".env.example"]) expect(refusedPath(p), p).toBeNull();
+  });
   it("finds common key formats in what a commit adds", () => {
     const diff = "+++ b/a.txt\n+ghp_" + "A".repeat(36) + "\n+++ b/k.pem\n+-----BEGIN OPENSSH PRIVATE KEY-----\n-AKIAABCDEFGHIJKLMNOP\n";
     expect(secretsInDiff(diff)).toEqual([{ file: "a.txt", kind: "a GitHub token" }, { file: "k.pem", kind: "a private key" }]);

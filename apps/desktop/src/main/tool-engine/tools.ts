@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import { GITHUB_REFUSAL } from "../github/agent-guard";
 import { parseSettings, repoSettingProblem, SAFE_GIT_ARGS } from "../git-safety";
@@ -131,18 +130,7 @@ function writeChecked(ctx: ToolContext, rel: string, full: string, content: stri
   const stale = ctx.areas.staleProblem(ctx.agentId, rel, currentHash(ctx, full));
   if (stale) return stale;
   const existed = fs.existsSync(full);
-  // Checked again right before writing: another program may have changed the folders since.
-  ctx.guard.forWrite(rel);
-  fs.mkdirSync(path.dirname(full), { recursive: true });
-  ctx.guard.forWrite(rel);
-  const tmp = `${full}.orq-${randomBytes(6).toString("hex")}`;
-  try {
-    fs.writeFileSync(tmp, content, { encoding: "utf8", flag: "wx" });
-    fs.renameSync(tmp, full);
-  } catch (error) {
-    fs.rmSync(tmp, { force: true });
-    throw error;
-  }
+  ctx.guard.replaceFile(rel, content);
   ctx.areas.read(ctx.agentId, rel, hashOf(Buffer.from(content, "utf8")));
   if (!existed) ctx.created.add(rel);
   ctx.changed(rel, "write");
@@ -351,8 +339,7 @@ export const TOOLS: Tool[] = [
       if (area) return { content: area };
       if (!ctx.created.has(rel) && !(await ctx.approve({ kind: "delete", agent: ctx.agentName, title: `${ctx.agentName} wants to delete a file`, detail: rel }))) return { content: "The person did not approve deleting it." };
       // The answer may have taken a while: the path is checked again.
-      ctx.guard.forWrite(rel);
-      fs.rmSync(full);
+      ctx.guard.removeFile(rel);
       ctx.created.delete(rel);
       ctx.changed(rel, "delete");
       ctx.step(`› Deleted ${code(rel)}`);
