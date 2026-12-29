@@ -1,4 +1,5 @@
-import { exportsOf, isCode, resolveImport } from "./execution";
+import { atOnce } from "../slices";
+import { exportsOf, isCode, mentions, resolveImport } from "./execution";
 
 // New files that nothing in the product uses: a feature that was built and approved on its own, but never imported by the
 // app or linked from a page. Every task can pass while the product is unchanged, so the run checks it at the end, in code
@@ -9,7 +10,7 @@ import { exportsOf, isCode, resolveImport } from "./execution";
 // when the product has no known start or loads files by a name put together while it runs.
 
 export interface UnusedFile { path: string; onlyTests: boolean }
-export interface UnusedResult { unused: UnusedFile[]; entries: string[]; live: Set<string> }
+export interface UnusedResult { unused: UnusedFile[]; entries: string[]; live: Set<string>; unread: number }
 
 const norm = (p: string) => p.replace(/\\/g, "/").toLowerCase();
 const stem = (p: string) => p.replace(/\.[a-z0-9]+$/, "");
@@ -60,24 +61,30 @@ function namesIn(text: string, config: boolean): { imports: string[]; paths: str
   return { imports, paths };
 }
 
-export function unusedFiles(o: { files: string[]; read: (p: string) => string | null; created: ReadonlySet<string> }): UnusedResult {
-  const none: UnusedResult = { unused: [], entries: [], live: new Set() };
+// Whether a run made anything this check judges.
+export const makesParts = (created: Iterable<string>): boolean => [...created].map(norm).some((f) => connectable(f) && !TEST.test(f));
+
+// A larger file is a bundle or data: it is searched for the new files' names, not read as source.
+const SOURCE_CHARS = 2_000_000;
+
+export interface UnusedInput { files: string[]; read: (p: string) => string | null; created: ReadonlySet<string>; late?: () => boolean }
+export const unusedFiles = (o: UnusedInput): UnusedResult => atOnce(unusedSteps(o));
+
+// Files are read one at a time and only what they name is kept, so the size of the project does not set the memory used.
+export function* unusedSteps(o: UnusedInput): Generator<void, UnusedResult> {
+  const none: UnusedResult = { unused: [], entries: [], live: new Set(), unread: 0 };
   const created = new Set([...o.created].map(norm));
   const real = new Map(o.files.map((f) => [norm(f), f]));
   const all = new Set(real.keys());
-  if (![...created].some((f) => connectable(f) && !TEST.test(f))) return none;
-
-  const texts = new Map<string, string>();
-  for (const f of all) if (readable(f)) { const c = o.read(real.get(f)!); if (c !== null) texts.set(f, ownText(f, c)); }
+  if (!makesParts(created)) return none;
   const isConfig = (f: string) => CONFIG.test(f);
-  for (const [f, t] of texts) if ((isCode(f) || COMPONENT.test(f)) && !isConfig(f) && !TEST.test(f) && LOADS_BY_PATTERN.test(t)) return none;
 
   // Files by the last part of their name; an index file also by its folder's name.
   const named = new Map<string, string[]>();
   for (const f of all) {
     if (!connectable(f)) continue;
     const s = stem(f);
-    for (const key of new Set([base(s), ...(base(s) === "index" && s.includes("/") ? [s.split("/").at(-2)!] : [])])) named.set(key, [...(named.get(key) ?? []), f]);
+    for (const key of new Set([base(s), ...(base(s) === "index" && s.includes("/") ? [s.split("/").at(-2)!] : [])])) { const same = named.get(key); if (same) same.push(f); else named.set(key, [f]); }
   }
   const targets = (from: string, name: string, loose: boolean): string[] => {
     const n = norm(name).replace(/^\.\/(?=\.\.?\/)/, "");
@@ -94,15 +101,31 @@ export function unusedFiles(o: { files: string[]; read: (p: string) => string | 
     });
   };
   const uses = new Map<string, Set<string>>();
-  for (const [f, t] of texts) {
+  const mine = new Map<string, string>();
+  const parts = [...created].filter((f) => all.has(f) && connectable(f));
+  const name = mentions(parts);
+  let routing = false;
+  let unread = 0;
+  for (const f of all) {
+    if (!readable(f)) continue;
+    if (o.late?.()) { unread += 1; continue; }
+    yield;
+    const content = o.read(real.get(f)!);
+    if (content === null) continue;
+    if (content.length > SOURCE_CHARS && !created.has(f)) { uses.set(f, new Set(!name || name.test(content) ? parts : [])); continue; }
+    const t = ownText(f, content);
+    if ((isCode(f) || COMPONENT.test(f)) && !isConfig(f) && !TEST.test(f) && LOADS_BY_PATTERN.test(t)) return none;
+    if (created.has(f)) mine.set(f, t);
+    if (base(f) === "package.json" && FILE_ROUTING.test(t)) routing = true;
     const { imports, paths } = namesIn(t, isConfig(f));
     // A page or a config file may name the built file (dist/cart.js for src/cart.ts): its name is enough.
     const loose = PAGE.test(f) || OTHER.test(f) || isConfig(f);
     uses.set(f, new Set([...imports.flatMap((i) => targets(f, i, false)), ...paths.flatMap((p) => targets(f, p, loose))].filter((x) => x !== f)));
   }
 
-  const routing = [...texts].some(([f, t]) => base(f) === "package.json" && FILE_ROUTING.test(t));
-  const product = [...texts.keys()].filter((f) => !TEST.test(f));
+  // An unread file may be the one that uses the new part: then nothing is said about any of them.
+  if (unread) return { ...none, unread };
+  const product = [...uses.keys()].filter((f) => !TEST.test(f));
   const byConfig = new Set(product.filter(isConfig).flatMap((f) => [...uses.get(f)!]).filter((f) => !TEST.test(f)));
   const starts = (f: string) => PAGE.test(f) || byConfig.has(f) || (connectable(f) && (STARTS.test(f) || TOP_STARTS.test(f) || (routing && ROUTED.test(f))));
   const entry = product.filter((f) => !isConfig(f) && starts(f));
@@ -114,7 +137,7 @@ export function unusedFiles(o: { files: string[]; read: (p: string) => string | 
   };
   const alone = (f: string) => {
     if (RUN_BY_TOOL.test(f)) return true;
-    const t = texts.get(f) ?? "";
+    const t = mine.get(f) ?? "";
     return BY_HAND.test(t) || (isCode(f) && exportsOf(t).module === "none" && NODE_BUILTIN.test(t));
   };
   // What was in the project before this run is not this run's to judge: it counts as used.
@@ -124,12 +147,13 @@ export function unusedFiles(o: { files: string[]; read: (p: string) => string | 
   const outer = loose.filter((f) => !loose.some((g) => g !== f && uses.get(g)?.has(f)));
   const reached = follow(outer);
   for (const f of loose) if (!reached.has(f)) { outer.push(f); for (const r of follow([f])) reached.add(r); }
-  const tests = [...texts.keys()].filter((f) => TEST.test(f));
+  const tests = [...uses.keys()].filter((f) => TEST.test(f));
   const order = [...entry].sort((a, b) => Number(!/(^|\/)index\.html?$/.test(a)) - Number(!/(^|\/)index\.html?$/.test(b)) || a.split("/").length - b.split("/").length);
   return {
     unused: outer.map((f) => ({ path: real.get(f)!, onlyTests: tests.some((t) => uses.get(t)?.has(f)) })),
     // Where the product starts, nearest first: the files a feature can be connected from.
     entries: [...follow(order)].filter((f) => !STYLE.test(f) && !loose.includes(f)).map((f) => real.get(f)!),
     live,
+    unread: 0,
   };
 }

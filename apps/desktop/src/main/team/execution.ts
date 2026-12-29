@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { PlanTask } from "./plan";
 import { permissionsOf } from "./assignment";
 import { callMismatches } from "./signatures";
+import { atOnce } from "../slices";
 
 // Specialist execution (Lightweight Manager, phase 7). Plain code, no AI: which tasks may run side by side, which
 // files each running task holds, how changes made in parallel are integrated and checked together, how many requests
@@ -226,7 +227,18 @@ export interface IntegrationResult { state: CheckState; checked: number; problem
 // must name a project file, and each name taken from a project module must be one it exports (when that can be told).
 // owner: the task that should fix it: the importing file's task when this run wrote it (it uses the other's interface),
 // else the task that wrote the imported file (its change broke an unchanged file).
-export function integrationCheck(o: { files: string[]; read: (p: string) => string | null; written: Map<string, string> }): IntegrationResult {
+// late and left: a check with a time limit (project-files.ts). What it did not get to is said, and never passes.
+export interface IntegrationInput { files: string[]; read: (p: string) => string | null; written: Map<string, string>; complete?: boolean; late?: () => boolean; left?: (unread: number) => string | null }
+export const integrationCheck = (o: IntegrationInput): IntegrationResult => atOnce(integrationSteps(o));
+
+// Finds text that may name one of these files: an import always holds the file's name (without its ending), or its
+// folder's name for an index file. Null when any text may ("./" is an index file too).
+export function mentions(files: Iterable<string>): RegExp | null {
+  const names = new Set([...files].map((f) => f.split("/").pop()!.replace(/\.[^.]+$/, "")));
+  return names.has("index") || !names.size ? null : new RegExp([...names].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "i");
+}
+
+export function* integrationSteps(o: IntegrationInput): Generator<void, IntegrationResult> {
   const all = new Set(o.files.map(norm));
   const real = new Map(o.files.map((f) => [norm(f), f]));
   const name = (p: string) => real.get(p) ?? p;
@@ -242,10 +254,14 @@ export function integrationCheck(o: { files: string[]; read: (p: string) => stri
     return content;
   };
   // Unchanged project files that import a written file.
+  const named = mentions(writtenCode);
+  let unread = 0;
   for (const f of all) {
     if (scope.has(f) || !isCode(f)) continue;
+    if (o.late?.()) { unread += 1; continue; }
+    yield;
     const c = o.read(f);
-    if (c && importsOf(f, c, all).some((t) => o.written.has(t))) {
+    if (c && (!named || named.test(c)) && importsOf(f, c, all).some((t) => o.written.has(t))) {
       scope.add(f);
       source.set(f, c);
     }
@@ -255,6 +271,7 @@ export function integrationCheck(o: { files: string[]; read: (p: string) => stri
   const cache = new Map<string, ExportInfo | null>();
   const exportsFor = (t: string) => { if (!cache.has(t)) { const c = readScoped(t); cache.set(t, c === null ? null : exportsOf(c)); } return cache.get(t)!; };
   for (const f of scope) {
+    yield;
     const content = readScoped(f);
     if (content === null) continue;
     const mine = o.written.get(f) ?? null;
@@ -262,6 +279,8 @@ export function integrationCheck(o: { files: string[]; read: (p: string) => stri
       const target = resolveImport(f, spec, all);
       // An unchanged file's own imports are not this run's to check, except the ones that reach a written file.
       if (!mine && (!target || !o.written.has(target))) continue;
+      // Not in a list that is not the whole project: it may still be there.
+      if (!target && o.complete === false) continue;
       checked += 1;
       if (!target) problems.push({ file: name(f), target: null, text: `${name(f)} imports "${spec}", which is not a file in the project.`, owner: mine });
     }
@@ -289,7 +308,10 @@ export function integrationCheck(o: { files: string[]; read: (p: string) => stri
       }
     }
   }
-  if (problems.length) return { state: "failed", checked, problems, note: `${problems.length} problem${problems.length === 1 ? "" : "s"} in how the run's files fit together.` };
+  const left = o.left?.(unread) ?? null;
+  const rest = left ? `Not everything was checked: ${left}.` : "";
+  if (problems.length) return { state: "failed", checked, problems, note: `${problems.length} problem${problems.length === 1 ? "" : "s"} in how the run's files fit together.${rest && ` ${rest}`}` };
+  if (rest) return { state: "blocked", checked, problems: [], note: `${rest} No problem was found in the ${checked} import${checked === 1 ? "" : "s"} that ${checked === 1 ? "was" : "were"} checked.` };
   return checked ? { state: "passed", checked, problems: [], note: `${checked} import${checked === 1 ? "" : "s"} between the run's files and the project checked: all resolve.` } : { state: "not_run", checked: 0, problems: [], note: "The run's code files import nothing from the project, so there was nothing to check together." };
 }
 
