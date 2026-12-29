@@ -61,6 +61,7 @@ import {arrangeTree} from './tree-layout.mjs';
 import {aiProducts,AI_BOX_HEIGHT,aiActivity,aiLayout,hasAIView,tiedToOwnAI} from './tree-ai.mjs';
 import {AddAIPage,AILogo} from './AddAI.jsx';
 import {forTeam,readAISettings,saveAISettings} from './ai-settings.mjs';
+import {limitedRuns,nextResume} from './auto-resume.mjs';
 import {colorFor} from './ai-logos.mjs';
 import {flavorOf,isCustomerApp,connectFirst,agentBillingNote,notReady,AI_STARTING} from './flavor-ui.mjs';
 import {mergeStatuses} from './add-ai-ui.mjs';
@@ -1108,7 +1109,34 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
     finally{setRetrying(null);}
   }
   function focusComposer(){setTimeout(()=>{const box=document.querySelector('textarea[aria-label="Message your Manager"]');if(box){box.focus();box.setSelectionRange(box.value.length,box.value.length);}},0);}
-  function recoveryFor(m){return {routeRequest:{projectId:project.id,runId:m.run.id,agents:teamAgents(graph,chatProviders)},busy:Boolean(retrying)||Boolean(runningTeam),providerReady:p=>readyProviders(chatProviders).some(s=>s.provider===p),onSignIn:p=>{setAccountsFocus({provider:p});setPage('accounts');},onRecheck:()=>{void refreshProviders(true);},onConfigure:(agentId,role)=>{const node=agentId&&graph.nodes.find(n=>n.id===agentId);if(node){setDialog({kind:'edit',node:node.id});return;}const sameRole=graph.nodes.find(n=>n.role===role);if(sameRole){setDialog({kind:'edit',node:sameRole.id});return;}setPage('project');setView('split');setToast(`Add an agent with the role ${role} in the team tree, then retry.`);},onRetry:(taskId,opts)=>retryTask(m.id,m.run,taskId,opts),onFinalChecks:()=>{retryTask(m.id,m.run,null,{checks:true}).then(r=>{if(r?.ok===false)setToast(r.reason?.title||r.message||'The final checks did not start.');}).catch(e=>setToast(errorText(e)));},onTellManager:text=>{setInput(text);},onAccess:()=>setDialog({kind:'project-access',projectId:project.id})};}
+  // Continue after a usage limit (Settings → AI, off by default): asks the main process to go on with a run once the
+  // limit's reset has passed. The main process decides (main/team/auto-resume.ts); each limit it refuses is asked once.
+  const resumeAsked=useRef(new Map());const resuming=useRef(false);const[resumeTick,setResumeTick]=useState(0);
+  useEffect(()=>{
+    if(!aiSettings.resumeAfterLimit||flavor.commercial||!window.orqestra?.team?.retry)return;
+    const r=nextResume(limitedRuns(projects),resumeAsked.current);if(!r)return;
+    // At most a minute at a time: a computer that slept looks at the clock again soon after it wakes.
+    const timer=setTimeout(()=>{if(Date.now()<r.at)setResumeTick(n=>n+1);else void resumeRun(r).finally(()=>setResumeTick(n=>n+1));},Math.max(1000,Math.min(60_000,r.at-Date.now())));
+    return ()=>clearTimeout(timer);
+  },[aiSettings.resumeAfterLimit,flavor.commercial,projects,resumeTick]);
+  async function resumeRun(r){
+    const answer=at=>resumeAsked.current.set(r.key,at);
+    if(resuming.current)return;
+    if(retrying||replying[r.projectId]||[...teamRuns.current.values()].some(x=>x.projectId===r.projectId)){answer(Date.now()+60_000);return;}
+    resuming.current=true;
+    try{
+      const list=await window.orqestra.chat.providers(true);setChatProviders(Array.isArray(list)?list:[]);
+      const proj=projectsRef.current.find(p=>p.id===r.projectId);if(!proj||[...teamRuns.current.values()].some(x=>x.projectId===r.projectId)){answer(Date.now()+60_000);return;}
+      teamRuns.current.set(r.run.id,{projectId:r.projectId,messageId:r.messageId});
+      const result=await window.orqestra.team.retry({runId:r.run.id,projectId:r.projectId,agents:teamAgents(proj.graph,list),modelsOff:modelsOffFor(r.projectId),auto:true,...retrySettings()});
+      if(result?.ok){setToast('The usage limit has reset. The team continues.');return;}
+      teamRuns.current.delete(r.run.id);
+      if(result?.later){answer(result.later);return;}
+      answer(Infinity);setToast(`The team did not continue by itself: ${result?.reason?.title||result?.never||'it could not start.'}`);
+    }catch(error){teamRuns.current.delete(r.run.id);answer(Infinity);setToast(`The team did not continue by itself: ${errorText(error)}`);}
+    finally{resuming.current=false;}
+  }
+  function recoveryFor(m){return {...(flavor.commercial?{}:{autoResume:aiSettings.resumeAfterLimit===true,onAutoResume:on=>changeAISettings({...aiSettings,resumeAfterLimit:on})}),routeRequest:{projectId:project.id,runId:m.run.id,agents:teamAgents(graph,chatProviders)},busy:Boolean(retrying)||Boolean(runningTeam),providerReady:p=>readyProviders(chatProviders).some(s=>s.provider===p),onSignIn:p=>{setAccountsFocus({provider:p});setPage('accounts');},onRecheck:()=>{void refreshProviders(true);},onConfigure:(agentId,role)=>{const node=agentId&&graph.nodes.find(n=>n.id===agentId);if(node){setDialog({kind:'edit',node:node.id});return;}const sameRole=graph.nodes.find(n=>n.role===role);if(sameRole){setDialog({kind:'edit',node:sameRole.id});return;}setPage('project');setView('split');setToast(`Add an agent with the role ${role} in the team tree, then retry.`);},onRetry:(taskId,opts)=>retryTask(m.id,m.run,taskId,opts),onFinalChecks:()=>{retryTask(m.id,m.run,null,{checks:true}).then(r=>{if(r?.ok===false)setToast(r.reason?.title||r.message||'The final checks did not start.');}).catch(e=>setToast(errorText(e)));},onTellManager:text=>{setInput(text);},onAccess:()=>setDialog({kind:'project-access',projectId:project.id})};}
   // After Work directly fetched the material: the team writes the result from the project folder, reviewed by every AI.
   function continueWithTeam(m){
     const i=project.messages.findIndex(x=>x.id===m.id);const asked=[...project.messages.slice(0,i)].reverse().find(x=>x.kind==='user')?.text||'';

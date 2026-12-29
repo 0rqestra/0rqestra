@@ -23,7 +23,8 @@ import { adapterOf, isConnectionId, isToolId, PROVIDER_IDS, type AdapterSet, typ
 type Prepared = { mode?: ModeChoice; playbook?: ManagerPlaybook; runId: string; projectId: string; plan: Plan; agents: TeamAgent[]; panelTools?: ProviderId[]; routing?: RoutingMode; toolModels?: ToolModels; spentCalls?: number; budget?: { maxMicros: number; spentMicros: number } };
 const modelPattern = (tool: unknown) => (isConnectionId(tool) ? MODEL_ID : MODEL_NAME);
 import { directPlan, missingProjectFiles, parsePlan, TEAM_ROLES, type Plan } from "./plan";
-import { DEFAULT_LIMITS, needsOf, reviewerFor, TeamRun, withoutManager, type RunOptions, type TeamAgent, type TeamEvent } from "./runner";
+import { RESET_MARGIN_MS } from "./auto-resume";
+import { DEFAULT_LIMITS, needsOf, reviewerFor, TeamRun, unassignable, withoutManager, type RunOptions, type TeamAgent, type TeamEvent } from "./runner";
 import { isCapability, isPermission, missingText, qualified } from "./assignment";
 import { knownReferences } from "./mission";
 import { ProjectDecisions, type UserQuestion } from "./communication";
@@ -149,8 +150,9 @@ export function parseToolModels(raw: unknown): ToolModels {
 const KEEP_RUNS = 12;
 
 // taskIds: several tasks at once (the ones an answer from the person was waiting for, phase 6); taskId is the first.
+// auto: the run goes on by itself after a usage limit (prepareAutoResume), on subscriptions only.
 // checks: every task is finished and only the checks of the whole result are left (runner.ts check).
-export type RetryPrepared = { kept: KeptRun; runId: string; taskId: string; taskIds?: string[]; agents: TeamAgent[]; coordId: string; scope: Plan; switchTo?: string; checks?: boolean };
+export type RetryPrepared = { kept: KeptRun; runId: string; taskId: string; taskIds?: string[]; agents: TeamAgent[]; coordId: string; scope: Plan; switchTo?: string; checks?: boolean; auto?: boolean };
 
 export class TeamService {
   private runs = new Map<string, { projectId: string; run: TeamRun }>();
@@ -453,6 +455,34 @@ export class TeamService {
     return { ...this.retryOf(kept, v.runId), taskId: task.id, agents, scope, ...(switchTo ? { switchTo } : {}) };
   }
 
+  // The window's question, when the person switched it on: may this run go on by itself now that a usage limit has reset
+  // (auto-resume.ts)? prepared: start it as a Retry. later: ask again then. never: the person decides.
+  prepareAutoResume(raw: unknown, nowMs = Date.now()): { prepared: RetryPrepared } | { later: number } | { never: string } {
+    const v = (raw ?? {}) as Record<string, unknown>;
+    if (typeof v.runId !== "string" || !ID.test(v.runId)) throw new Error("Invalid run id.");
+    if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
+    const { runId, projectId } = v as { runId: string; projectId: string };
+    const all = this.agentsIn(v);
+    // While the project's team works, nothing is started beside it.
+    if (this.retrying.has(runId) || [...this.runs.values()].some((r) => r.projectId === projectId)) return { later: nowMs + RESET_MARGIN_MS };
+    const kept = this.keptFor(runId, projectId, all, v);
+    if (!kept || kept.projectId !== projectId) return { never: "This run's details are no longer on this computer." };
+    const state = kept.run.autoResume(nowMs);
+    if (!("due" in state)) return state;
+    // Only agents that cost nothing more. Work that only a paid agent could do or review waits for the person.
+    const agents = all.filter((a) => !kept.run.costs(a.tool));
+    for (const task of kept.plan.tasks) {
+      if (["done", "unverified"].includes(kept.run.statusOf(task.id) ?? "")) continue;
+      const reviewable = (team: TeamAgent[]) => qualified(withoutManager(team), needsOf(task)).some((w) => reviewerFor(w, team, task.review?.[0] ?? "review"));
+      const one = { ...kept.plan, tasks: [task] };
+      if ((unassignable(one, agents).length && !unassignable(one, all).length) || (!reviewable(agents) && reviewable(all))) return { never: "Only a paid agent could do or review what is left." };
+    }
+    const lacking = unassignable({ ...kept.plan, tasks: kept.plan.tasks.filter((t) => state.due.includes(t.id)) }, agents)[0];
+    if (lacking) return { never: lacking.missing };
+    const tasks = kept.plan.tasks.filter((t) => state.due.includes(t.id) || t.dependsOn.some((d) => state.due.includes(d)));
+    return { prepared: { ...this.retryOf(kept, runId), taskId: state.due[0]!, taskIds: state.due, agents, scope: { ...kept.plan, tasks }, auto: true } };
+  }
+
   // Marks the run as being retried, coordinated under a new id: the earlier attempt's reservation and brief are final.
   private retryOf(kept: KeptRun, runId: string): { kept: KeptRun; runId: string; coordId: string } {
     this.retrying.add(runId);
@@ -501,7 +531,7 @@ export class TeamService {
     kept.emit = emit;
     this.runs.set(runId, { projectId: kept.projectId, run: kept.run });
     this.liveAgents.set(kept.projectId, p.agents);
-    const going = p.checks ? kept.run.check(p.agents, writeGuard) : kept.run.retry(p.taskIds?.length ? p.taskIds : p.taskId, p.agents, writeGuard, p.switchTo ? { switchTo: p.switchTo } : {});
+    const going = p.checks ? kept.run.check(p.agents, writeGuard) : kept.run.retry(p.taskIds?.length ? p.taskIds : p.taskId, p.agents, writeGuard, { ...(p.switchTo ? { switchTo: p.switchTo } : {}), ...(p.auto ? { auto: true } : {}) });
     void going.catch((error: unknown) => {
       emit(runId, { type: "run-finished", status: "failed", summary: error instanceof Error ? error.message : String(error), files: [], calls: 0, usage: { inputTokens: 0, outputTokens: 0 } });
     }).finally(() => {
@@ -795,6 +825,10 @@ export class TeamService {
     const projectId = v.projectId;
     if ([...this.runs.values()].some((r) => r.projectId === projectId)) throw new Error("The team is working in this project. Undo when it is done.");
     const undone = undoRun(this.workspaceFor(projectId), v.runId);
+    // Also in a run from before a restart: what the person took back never goes on by itself.
+    const saved = this.checkpoints?.load(v.runId);
+    if (this.kept.has(v.runId)) this.kept.get(v.runId)!.run.leaveToPerson();
+    else if (saved?.projectId === projectId) this.checkpoints!.save({ ...saved, ended: "stopped" });
     // The run's files are back as they were, so none of them waits to be applied any more.
     accessService()?.dismissRun(projectId, v.runId);
     return undone;

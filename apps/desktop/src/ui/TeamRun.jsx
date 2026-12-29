@@ -7,6 +7,7 @@ import { ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 import { autoStep, creditsStopped, finalChecksLeft, fixedAfterReview, githubLine, runEndMessage, undoneText } from './calm-run.mjs';
 import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention, holderName } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
+import { resumeAt } from './auto-resume.mjs';
 import { errorText } from './teams-ui.mjs';
 // The plan as a live checklist while the team works.
 import { customerFinalCheck, customerRoute, refusedNote, runChecklist } from './calm-run.mjs';
@@ -287,6 +288,7 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
       {kind === 'usage_limit' && <div className="recovery-line">
         <strong>{tool} · Out of usage</strong> {resetText(shown.resetsAt)}
         <p>Switch this task to an available agent to continue. Finished work is kept.</p>
+        {recovery?.onAutoResume && resumeAt(run) && <label><input type="checkbox" checked={recovery.autoResume === true} onChange={(e) => recovery.onAutoResume(e.target.checked)}/> Continue by itself after the reset (for every run; Orqestra must be open)</label>}
         {suggestions?.length ? <><strong>Switch agent</strong>{suggestions.map(s => <div key={s.id}><button className="shell-button" disabled={!canRetry} onClick={() => retry({switchTo:s.id})}>{s.label}</button></div>)}</> :
           <p>No eligible replacement. Connect an agent with the required permissions and available usage under this run’s provider settings.</p>}
       </div>}

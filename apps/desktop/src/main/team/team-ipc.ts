@@ -224,7 +224,10 @@ export function registerTeamIpc(
   ipcMain.handle("team:retry", async (event, payload: unknown) => {
     guard(event);
     fetchShared(payload);
-    const prepared = service.prepareRetry(payload);
+    // auto: the window asks whether the run may go on by itself after a usage limit; the answer can be later or never.
+    const auto = (payload as { auto?: unknown } | null)?.auto === true ? service.prepareAutoResume(payload) : null;
+    if (auto && !("prepared" in auto)) return { ok: false, ...auto };
+    const prepared = auto ? auto.prepared : service.prepareRetry(payload);
     const sender = event.sender;
     try {
       const notReady = await service.retryReadiness(prepared);
