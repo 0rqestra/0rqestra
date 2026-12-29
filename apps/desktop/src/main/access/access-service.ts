@@ -24,13 +24,17 @@ import { sandboxedRunner } from "../tool-engine/permissions";
 // delivers land in the app's project workspace as before; they reach a granted folder only through
 // apply, after the user saw the diff, with the author's write permission checked again then.
 
+// A refused request. person: only the person can change it (the agent may not read a folder they granted to the project),
+// so asking again or planning again cannot help. Never set for a wrong path or a secret file.
+export interface Refused { ok: false; message: string; person?: true }
+
 export interface ComputerGate {
   // What the agent may use, for its prompt; null when it has no access in this project.
   describe(agentKey: string | undefined): string | null;
   // A ref may end in #L<from>-<to> for numbered lines only (a bounded excerpt).
-  read(agentKey: string | undefined, agentName: string, ref: string): { ok: true; label: string; content: string; picture?: Attachment } | { ok: false; message: string };
+  read(agentKey: string | undefined, agentName: string, ref: string): { ok: true; label: string; content: string; picture?: Attachment } | Refused;
   // Searches file names and lines in the folders the agent may read (read-only, same limits and exclusions).
-  search(agentKey: string | undefined, agentName: string, query: string): { ok: true; label: string; content: string } | { ok: false; message: string };
+  search(agentKey: string | undefined, agentName: string, query: string): { ok: true; label: string; content: string } | Refused;
   // The folders the agent may read, for the code graph and for refs ("<id>/<path>").
   folders(agentKey: string | undefined): { id: string; path: string }[];
   checks?(agentKey: string | undefined): { id: string; label: string }[];
@@ -364,6 +368,11 @@ export class AccessService {
     };
   }
 
+  // Without a folder in the project there is nothing the person could let the agent read.
+  private noReadAccess(projectId: string, refused: Refused): Refused {
+    return this.store.project(projectId).folders.length ? { ...refused, person: true } : refused;
+  }
+
   private readableFolders(projectId: string, agentKey: string | undefined) {
     return this.store.project(projectId).folders.filter((f) => this.store.agent(projectId, agentKey, f.path).read);
   }
@@ -399,12 +408,12 @@ export class AccessService {
     return lines.join("\n");
   }
 
-  read(projectId: string, agentKey: string | undefined, agentName: string, ref: string): { ok: true; label: string; content: string; picture?: Attachment } | { ok: false; message: string } {
+  read(projectId: string, agentKey: string | undefined, agentName: string, ref: string): { ok: true; label: string; content: string; picture?: Attachment } | Refused {
     const deny = (message: string, action: "read" | "list" = "read") => {
       this.record({ projectId, agent: agentName, action, target: ref, allowed: false, detail: message });
       return { ok: false as const, message };
     };
-    if (!this.store.agent(projectId, agentKey).read) return deny(`${agentName} has no read access to folders on this computer in this project.`);
+    if (!this.store.agent(projectId, agentKey).read) return this.noReadAccess(projectId, deny(`${agentName} has no read access to folders on this computer in this project.`));
     // "<folder>/<path>#L<from>-<to>": only those lines, numbered, so findings can cite them.
     const range = /#L(\d{1,6})(?:-L?(\d{1,6}))?$/.exec(ref);
     const plain = range ? ref.slice(0, range.index) : ref;
@@ -413,7 +422,7 @@ export class AccessService {
     const rel = slash < 0 ? "" : plain.slice(slash + 1);
     const folder = this.store.project(projectId).folders.find((f) => f.id === folderId);
     if (!folder) return deny(`"${folderId}" is not a granted folder.`);
-    if (!this.store.agent(projectId, agentKey, folder.path).read) return deny(`${agentName} has no read access to "${folderId}" in this project.`);
+    if (!this.store.agent(projectId, agentKey, folder.path).read) return { ...deny(`${agentName} has no read access to "${folderId}" in this project.`), person: true };
     try {
       const real = resolveForRead(folder.path, rel);
       const shared = this.store.sharedOnly(projectId, agentKey, folder.path);
@@ -460,13 +469,13 @@ export class AccessService {
   // Read-only search of the folders the agent may read: file paths and lines that contain the words, case
   // insensitive. Skips what folder outlines skip (.git, dependencies, build output), links, large or
   // binary files, the code graph's own folder and .env files. Bounded, and recorded like a read.
-  search(projectId: string, agentKey: string | undefined, agentName: string, query: string): { ok: true; label: string; content: string } | { ok: false; message: string } {
+  search(projectId: string, agentKey: string | undefined, agentName: string, query: string): { ok: true; label: string; content: string } | Refused {
     const q = String(query ?? "").trim();
     const deny = (message: string) => {
       this.record({ projectId, agent: agentName, action: "read", target: `search: ${q.slice(0, 80)}`, allowed: false, detail: message });
       return { ok: false as const, message };
     };
-    if (!this.store.agent(projectId, agentKey).read) return deny(`${agentName} has no read access to folders on this computer in this project.`);
+    if (!this.store.agent(projectId, agentKey).read) return this.noReadAccess(projectId, deny(`${agentName} has no read access to folders on this computer in this project.`));
     if (q.length < 2 || q.length > 80) return deny("Search for 2 to 80 characters: a word, a symbol or part of a file name.");
     const needle = q.toLowerCase();
     const hits: string[] = [];

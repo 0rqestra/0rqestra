@@ -247,7 +247,7 @@ export class TeamService {
       // In the project folder, but the folder is not shared: planning again cannot help.
       const library = this.libraryFor(v.projectId, () => agents);
       const unshared = missing.filter((m) => library?.unshared(m.file));
-      if (unshared.length) throw new NeedsPerson(`${named(unshared)} ${unshared.length > 1 ? "are" : "is"} in your project folder, but not every agent may read that folder. Tick “Every agent may read these files” under Files, then ask again.`);
+      if (unshared.length) throw new NeedsPerson(`${named(unshared)} ${unshared.length > 1 ? "are" : "is"} in your project folder, but not every agent may read that folder. Tick “Every agent may read these files” under Files, then press Start on the plan.`);
       throw new Error(`The plan refers to files that are not in the project folder: ${named(missing)}. Add them, or ask the Manager for a new plan.`);
     }
     // Phase 6: project files a task's own text names but its handoff does not list become references, so the

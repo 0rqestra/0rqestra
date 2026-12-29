@@ -18,6 +18,7 @@ const REASON_HELP = {
   usage_limit: 'The tool reached its usage limit. Wait until it resets or choose another model, then ask me to continue.',
   model_unavailable: 'The model is not available. Choose another model for the agent, then ask me to continue.',
   limit: 'The request budget for this work is used up. Ask me to continue to give it a new budget.',
+  access: 'Allow it in Computer access (the button on the task above), then press Retry there. Nothing was planned again.',
   user_input: 'An agent needs an answer from you (above). Answer it and the work continues.',
 };
 

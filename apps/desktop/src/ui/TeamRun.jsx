@@ -290,6 +290,7 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
         {suggestions?.length ? <><strong>Switch agent</strong>{suggestions.map(s => <div key={s.id}><button className="shell-button" disabled={!canRetry} onClick={() => retry({switchTo:s.id})}>{s.label}</button></div>)}</> :
           <p>No eligible replacement. Connect an agent with the required permissions and available usage under this run’s provider settings.</p>}
       </div>}
+      {kind === 'access' && shown.needs?.length > 0 && <p className="recovery-line">{shown.needs[0]}</p>}
       {kind === 'needs_context' && shown.needs?.length > 0 && <div className="recovery-needs"><span>What is needed from you or the Manager:</span><ul>{shown.needs.map((n) => <li key={n}>{n}</li>)}</ul></div>}
       {kind === 'dependency' && <p className="recovery-line">Nothing to do here: it runs once {shown.after?.length ? shown.after.map((id) => `“${run.tasks.find((x) => x.id === id)?.title || id}”`).join(', ') : 'the tasks before it'} pass{shown.after?.length === 1 ? 'es' : ''}.</p>}
       {open === 'conflict' && kind === 'reservation' && <div className="recovery-panel">
@@ -311,7 +312,7 @@ function TaskRecovery({ run, task, reason, nameOf, recovery, onReplan }) {
         {kind === 'reservation' && button(open === 'conflict' ? 'Hide conflict' : 'View conflict', () => setOpen(open === 'conflict' ? null : 'conflict'), true)}
         {kind === 'review_rejected' && button(open === 'findings' ? 'Hide findings' : 'See findings', () => setOpen(open === 'findings' ? null : 'findings'), true)}
         {kind === 'needs_context' && recovery?.onTellManager && button('Answer the Manager', () => recovery.onTellManager(`For the task “${task.title}”: ${(shown.needs || []).join(' ')}\n\nHere is what you need: `), true)}
-        {kind === 'needs_context' && computerNeed && recovery?.onAccess && button('Open Computer access', () => recovery.onAccess())}
+        {(kind === 'access' || (kind === 'needs_context' && computerNeed)) && recovery?.onAccess && button('Open Computer access', () => recovery.onAccess(), kind === 'access')}
         {kind !== 'dependency' && recovery?.onRetry && button(kind === "usage_limit" ? "Retry after reset" : retryLabel, retry, false, !canRetry)}
         {['unknown', 'reservation', 'needs_context', 'limit'].includes(kind) && onReplan && button(kind === 'unknown' ? 'Ask the Manager to fix it' : 'Ask the Manager to change the plan', onReplan)}
       </div>

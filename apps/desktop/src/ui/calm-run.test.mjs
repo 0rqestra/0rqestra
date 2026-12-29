@@ -27,6 +27,11 @@ describe('runEndMessage', () => {
     expect(m.text).toContain('Tick the box under Files, then ask again.');
     expect(m.text).not.toContain('Ask me to continue');
   });
+  it('points to Computer access and Retry when an agent may not read the folder', () => {
+    const m = runEndMessage(run('failed', [task('a', 'blocked', { reason: { kind: 'access', title: 'Bo may not read your project folder.' } })], { autoReplan: { stopped: 'person' } }));
+    expect(m.text).toContain('Computer access');
+    expect(m.text).toContain('Retry');
+  });
   it('reads as progress while another round is planned', () => {
     const m = runEndMessage(run('failed', [task('a', 'done'), task('b', 'failed')], { autoReplan: 'sent' }));
     expect(m).toEqual({ tone: 'working', text: '1 of 2 parts are finished. I am planning another round for “Part b”.' });

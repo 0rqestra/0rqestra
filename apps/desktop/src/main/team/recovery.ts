@@ -16,6 +16,7 @@ export type ReasonKind =
   | "dependency" // an earlier task it needs did not finish
   | "handoff_refused" // a specialist proposed a follow-up outside the approved workflow (phase 6)
   | "user_input" // the specialist needs the person's answer to a question (phase 6); shown in the Manager chat
+  | "access" // the agent may not read the person's folder, and only the person can allow it
   | "interface_changed" // an API, schema or shared type a finished task used was changed by another task (phase 6)
   | "unknown";
 

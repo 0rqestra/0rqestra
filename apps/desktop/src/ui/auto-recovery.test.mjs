@@ -1,11 +1,35 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { autoRecovery, CHAIN_MICROS, chainFor, chainOf, MAX_AUTO_REPLANS, newTeamRun, runCostMicros, startChain } from './live-chat.mjs';
+import { runEndMessage } from './calm-run.mjs';
+import { autoRecovery, CHAIN_MICROS, chainFor, chainOf, MAX_AUTO_REPLANS, newTeamRun, runCostMicros, startChain, startRefusal } from './live-chat.mjs';
 
 const plan = { goal: 'Padel booking', tasks: [
   { id: 'db', title: 'Database', role: 'Developer', deliverables: ['db.sql'] },
   { id: 'ui', title: 'Booking page', role: 'Developer', deliverables: ['index.html'] },
 ] };
 const finished = (status, tasks, extra = {}) => ({ ...newTeamRun('run-1', plan, 0), status, calls: 6, ...extra, tasks: newTeamRun('run-1', plan, 0).tasks.map((t, i) => ({ ...t, ...tasks[i] })) });
+
+// From main's answer to a start, as App.jsx passes it on, to what the person reads and whether a new plan is asked for.
+describe('a start that main refused', () => {
+  const shown = (refused) => applyTeamEvent(newTeamRun('run-1', plan, 0), { type: 'run-finished', status: 'failed', summary: refused.summary, needsPerson: refused.needsPerson, files: [], calls: 0, usage: null });
+  it('for the person to fix shows what to do and asks for no new plan', () => {
+    const refused = startRefusal({ ok: false, needsPerson: true, message: 'Tick the box under Files, then press Start on the plan.' });
+    expect(refused).toEqual({ summary: 'Tick the box under Files, then press Start on the plan. (Nothing was started.)', needsPerson: true });
+    const run = shown(refused);
+    const rec = autoRecovery(run);
+    expect(rec).toMatchObject({ replan: false, why: 'person', kind: 'access' });
+    expect(runEndMessage({ ...run, autoReplan: { stopped: rec.why } }).text).toContain('press Start on the plan');
+  });
+  it('for another reason can be started again, and a started run is not refused', () => {
+    expect(startRefusal({ ok: false, message: 'Ann is changing it.' })).toEqual({ summary: 'Ann is changing it. (Nothing was started; press Start on the plan to try again.)', needsPerson: false });
+    for (const ok of [undefined, null, { ok: true }, 'run-1']) expect(startRefusal(ok)).toBeNull();
+  });
+  it('is read this way by the window', () => {
+    const app = readFileSync(new URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toContain('const refused=startRefusal(result);if(!refused)return;notStarted(refused.summary,refused.needsPerson);');
+    expect(app).toContain("applyTeamEvent(run,{type:'run-finished',status:'failed',summary,needsPerson,");
+  });
+});
 
 describe('autoRecovery', () => {
   it('re-plans a failed run with its open requirements and starts a chain', () => {

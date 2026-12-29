@@ -1032,10 +1032,18 @@ export function startChain(chain, runId, planMessage) {
   const plan = micros(planningUsage(planMessage)?.usage?.chargedMicros);
   return { id: typeof chain?.id === 'string' && chain.id ? chain.id : String(runId), replans: chain?.replans | 0, spentCalls: chain?.spentCalls | 0, spentMicros: micros(chain?.spentMicros) + plan };
 }
-const PERSON_KINDS = new Set(['signed_out', 'usage_limit', 'limit', 'model_unavailable', 'unknown', 'user_input']);
+const PERSON_KINDS = new Set(['signed_out', 'usage_limit', 'limit', 'model_unavailable', 'unknown', 'user_input', 'access']);
 export function chainOf(run) {
   const c = run?.chain;
   return { id: typeof c?.id === 'string' && c.id ? c.id : run?.id || null, replans: Number.isInteger(c?.replans) && c.replans > 0 ? c.replans : 0, spentCalls: Number.isInteger(c?.spentCalls) && c.spentCalls > 0 ? c.spentCalls : 0, spentMicros: micros(c?.spentMicros) };
+}
+// A start main refused (team:start in main/team/team-ipc.ts), or null when it was not. needsPerson: only the person can
+// fix it, so autoRecovery asks for no new plan.
+export function startRefusal(result) {
+  if (!result || result.ok !== false) return null;
+  return result.needsPerson
+    ? { summary: `${result.message} (Nothing was started.)`, needsPerson: true }
+    : { summary: `${result.message} (Nothing was started; press Start on the plan to try again.)`, needsPerson: false };
 }
 export function autoRecovery(run) {
   if (!run || run.status === 'running') return { replan: false, why: 'running' };

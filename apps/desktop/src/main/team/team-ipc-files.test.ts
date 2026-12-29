@@ -82,7 +82,7 @@ describe("a start that names a file in a folder on this computer that is not sha
       plan: { goal: "g", tasks: [{ ...plan.tasks[0], handoff: { references: [{ file, why: "the plan" }], acceptance: ["ok"] } }] } }) as Promise<unknown>;
 
     await expect(start("docs/plan.md")).resolves.toEqual({ ok: false, needsPerson: true,
-      message: "docs/plan.md (task t1) is in your project folder, but not every agent may read that folder. Tick “Every agent may read these files” under Files, then ask again." });
+      message: "docs/plan.md (task t1) is in your project folder, but not every agent may read that folder. Tick “Every agent may read these files” under Files, then press Start on the plan." });
     // Planning again can fix a path that is simply wrong, and a secret file is never shared: both stay as before.
     await expect(start("docs/other.md")).rejects.toThrow(/not in the project folder: docs\/other\.md/);
     await expect(start("docs/secrets.json")).rejects.toThrow(/not in the project folder: docs\/secrets\.json/);
