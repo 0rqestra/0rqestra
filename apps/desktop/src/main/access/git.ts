@@ -85,7 +85,8 @@ export async function gitState(run: GitRunner, folder: string): Promise<GitState
 
 export const MAX_COMMIT_FILES = 500;
 
-// Commits exactly these files (paths inside the folder), with the user's message.
+// Commits exactly these files (paths inside the folder), with the user's message. A name is only ever that file, never a
+// pattern (--literal-pathspecs): "Why?.md" must not also take "WhyX.md", which nobody chose.
 export async function gitCommit(run: GitRunner, folder: string, paths: unknown, message: unknown): Promise<{ commit: string; branch: string | null }> {
   const cwd = liveRoot(folder);
   const text = typeof message === "string" ? message.trim() : "";
@@ -94,15 +95,15 @@ export async function gitCommit(run: GitRunner, folder: string, paths: unknown, 
   const files = Array.isArray(paths) ? paths.filter((p): p is string => typeof p === "string") : [];
   if (!files.length || files.length > MAX_COMMIT_FILES) throw new Error("Choose the files to commit.");
   for (const f of files) {
-    if (!relativeParts(f)?.length || insideGitFolder(f)) throw new Error(`"${f}" cannot be committed.`);
+    if (!relativeParts(f, { localNames: true })?.length || insideGitFolder(f)) throw new Error(`"${f}" cannot be committed.`);
   }
   const state = await gitState(run, folder);
   if (!state.repo) throw new Error(state.problem ?? "This folder is not a git repository.");
   // A deleted file is not added (git refuses one whose removal is already staged); the commit below takes its removal.
   const there = files.filter((f) => fs.lstatSync(path.join(cwd, f), { throwIfNoEntry: false }));
-  const add = there.length ? await run(cwd, ["add", "--", ...there]) : { code: 0, out: "" };
+  const add = there.length ? await run(cwd, ["--literal-pathspecs", "add", "--", ...there]) : { code: 0, out: "" };
   if (add.code !== 0) throw new Error(`git add failed: ${add.out.trim()}`);
-  const commit = await run(cwd, ["commit", "-m", text, "--", ...files]);
+  const commit = await run(cwd, ["--literal-pathspecs", "commit", "-m", text, "--", ...files]);
   if (commit.code !== 0) throw new Error(/nothing to commit|no changes added/i.test(commit.out) ? "Nothing to commit: these files are already the same in git." : `git commit failed: ${commit.out.trim()}`);
   const sha = (await run(cwd, ["rev-parse", "--short", "HEAD"])).out.trim();
   return { commit: sha, branch: state.branch };
