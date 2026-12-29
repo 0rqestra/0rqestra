@@ -12,7 +12,9 @@ import { sandboxedRunner } from "./permissions";
 
 const hasGit = spawnSync("git", ["--version"]).status === 0;
 const git = (cwd: string, ...args: string[]) => {
-  const r = spawnSync("git", ["-c", "protocol.file.allow=always", ...args], { cwd, encoding: "utf8", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: os.devNull } });
+  // Git for Windows cannot open Node's null device; a settings file that does not exist is simply empty.
+  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(dir, "no-git-settings") };
+  const r = spawnSync("git", ["-c", "protocol.file.allow=always", ...args], { cwd, encoding: "utf8", env });
   if (r.status !== 0) throw new Error(r.stderr);
   return r.stdout.trim();
 };
