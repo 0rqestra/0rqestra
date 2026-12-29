@@ -1,7 +1,7 @@
 {
   "mission": "Split the night branch into draft pull requests, verify, then fix remaining Cloud-compatible issues",
   "status": "RUNNING",
-  "updated_at": "2026-12-29T07:24Z",
+  "updated_at": "2026-12-29T09:40Z",
   "backup_branch": "claude/gifted-cerf-yhbmf5 (code head d57fd01; only documents are added after it)",
   "pull_requests_open": {
     "live-server": 655,
@@ -12,30 +12,35 @@
     "kvot": 660,
     "prestanda-synk": 661,
     "lagring": 662,
-    "live-vy": 663
+    "live-vy": 663,
+    "aterupptagning": 664,
+    "sakerhet": 665,
+    "prestanda-agent": 666,
+    "ko-reservagent": 667,
+    "slutkontroll": 668,
+    "teams-ateranslutning": 669,
+    "moln-radering": 670,
+    "moln": 671,
+    "moln-skrivskydd": 672
   },
   "pull_requests_to_open_after_checks": [
-    "aterupptagning (base kvot)",
-    "teams-ateranslutning (main)",
-    "sakerhet (main)",
-    "prestanda-agent (base sakerhet)",
-    "moln (base sakerhet)",
-    "moln-skrivskydd (base moln, new migration, not applied)",
-    "lagring-rest (helper base claude/dela-bas-lagring)",
     "synk-gitnamn (base live-vy, new migration, not applied)",
     "synk-verktygsval",
-    "synk-massradering"
+    "synk-massradering",
+    "auto-aterupptagning (base slutkontroll)",
+    "lagring-rest (helper base claude/dela-bas-lagring)",
+    "security follow-ups (6 commits on claude/sakerhet-hardning, dependency bump on main)",
+    "performance: resource index and rename detection",
+    "performance: final checks read the whole project",
+    "filenames in publishing"
   ],
   "in_progress": [
-    "orchestration decisions: queue on busy backup agent, auto-resume at usage reset, final verification after app close"
+    "independent review of the security follow-ups, cloud fixes, review fixes and performance commits"
   ],
   "remaining": [
-    "follow-ups from the private security list",
-    "2000-file integration check limit",
-    "indexing and sync performance",
-    "cross-platform filenames",
-    "final verification on the integrated code: check, web build, smoke, failure smoke, benchmarks",
-    "read macOS/Windows CI results on every pull request",
+    "act on the review",
+    "verification on the integrated code: check, web build, smoke, failure smoke, benchmarks",
+    "read macOS/Windows CI on every pull request",
     "final report"
   ],
   "rules": [
@@ -44,6 +49,6 @@
     "no paid usage",
     "unfixed security details stay out of the repository"
   ],
-  "usage_reset_time": null,
-  "completed_cycles": 1
+  "usage_reset_time": "a 5-hour limit was hit about 07:45-08:20 UTC on 2026-12-29 and work resumed at 09:21 UTC",
+  "completed_cycles": 2
 }
