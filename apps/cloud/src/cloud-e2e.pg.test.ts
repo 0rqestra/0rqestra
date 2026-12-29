@@ -17,7 +17,7 @@
 // Needs root, Docker with runsc, and a local Postgres (as run-box.docker.test.ts and cloud-c1.pg.test.ts):
 //   ORQ_CLOUD_DOCKER=1 ORQ_CLOUD_ROOT=1 PG_BIN=/usr/lib/postgresql/16/bin PG_PORT=55433 npx vitest run apps/cloud/src/cloud-e2e.pg.test.ts
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { createHmac, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -125,6 +125,7 @@ const serviceRpc = async <T>(fn: string, args: Record<string, unknown>): Promise
 
 // ---- Storage: Supabase's object routes, each checked in Postgres in the caller's role ----
 const objects = new Map<string, Buffer>();
+const etagOf = (b: Buffer) => createHash("md5").update(b).digest("hex");
 const NAME = /^[A-Za-z0-9._/-]{1,900}$/;
 async function asCaller(claims: Record<string, unknown>, sql: string): Promise<string[]> {
   const role = claims.role === "authenticated" || claims.role === "cloud_worker" || claims.role === "service_role" ? claims.role : "anon";
@@ -170,15 +171,17 @@ async function storage(req: http.IncomingMessage, res: http.ServerResponse, rest
     const found = await asCaller(claims, `select id from storage.objects where bucket_id = ${lit(bucket)} and name = ${lit(name)}`);
     const bytes = objects.get(`${bucket}/${name}`);
     if (!found.length || !bytes) return send(400, { statusCode: "404", error: "not_found", message: "Object not found" });
-    return void res.writeHead(200, { "content-type": "application/octet-stream" }).end(bytes);
+    return void res.writeHead(200, { "content-type": "application/octet-stream", etag: `"${etagOf(bytes)}"` }).end(bytes);
   }
   if (req.method === "POST" || req.method === "PUT") {
     const body = await readBody(req);
     const upsert = req.headers["x-upsert"] === "true";
+    const given = req.headers["x-metadata"];
+    const about = typeof given === "string" ? lit(Buffer.from(given, "base64").toString("utf8")) : "null";
     try {
-      await asCaller(claims, `insert into storage.objects (bucket_id, name, owner) values (${lit(bucket)}, ${lit(name)}, ${typeof claims.sub === "string" ? lit(claims.sub) : "null"})${upsert ? " on conflict (bucket_id, name) do update set created_at = now()" : ""} returning id`);
+      await asCaller(claims, `insert into storage.objects (bucket_id, name, owner, metadata, user_metadata) values (${lit(bucket)}, ${lit(name)}, ${typeof claims.sub === "string" ? lit(claims.sub) : "null"}, ${lit(JSON.stringify({ eTag: `"${etagOf(body)}"` }))}, ${about})${upsert ? " on conflict (bucket_id, name) do update set created_at = now(), metadata = excluded.metadata, user_metadata = excluded.user_metadata" : ""} returning id`);
     } catch (e) {
-      return send(/duplicate/.test(String(e)) ? 409 : 403, { error: "refused", message: String(e).slice(0, 200) });
+      return send(/duplicate|cloud_file_changed/.test(String(e)) ? 409 : 403, { error: "refused", message: String(e).slice(0, 200) });
     }
     objects.set(`${bucket}/${name}`, body);
     return send(200, { Key: `${bucket}/${name}` });

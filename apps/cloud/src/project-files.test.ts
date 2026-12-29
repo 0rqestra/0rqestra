@@ -73,6 +73,26 @@ describe.skipIf(process.platform === "win32")("saving a run's work to the projec
     expect(["both.txt", "both.txt.from-cloud", "both.txt.from-cloud-2", "both.txt.from-cloud-3"].map((f) => read(project, f))).toEqual(["person 3", "run 1", "run 2", "run 3"]);
   });
 
+  it("keeps a file that appears right before a new file or a copy is written", async () => {
+    const files = new LocalProjectFiles(path.join(root, "store"));
+    const project = path.join(root, "store", "users", USER, "projects", "p");
+    const work = path.join(root, "work");
+    fs.mkdirSync(work, { recursive: true });
+    await files.pull(USER, "p", work, "r1");
+    write(work, "new.txt", "run");
+    const copy = fs.copyFileSync;
+    const spy = vi.spyOn(fs, "copyFileSync").mockImplementation((from, to, mode) => {
+      if (/new\.txt(\.from-cloud)?$/.test(String(to)) && !fs.existsSync(to)) fs.writeFileSync(to, "person");
+      copy(from, to, mode);
+    });
+    try {
+      expect(await files.publish(USER, "p", work, "r1")).toEqual({ written: [], deleted: [], conflicts: ["new.txt"] });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(["new.txt", "new.txt.from-cloud", "new.txt.from-cloud-2"].map((f) => read(project, f))).toEqual(["person", "person", "run"]);
+  });
+
   it("never replaces or passes over something in the project that it cannot read", async () => {
     const files = new LocalProjectFiles(path.join(root, "store"));
     const project = path.join(root, "store", "users", USER, "projects", "p");

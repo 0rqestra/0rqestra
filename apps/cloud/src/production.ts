@@ -1,9 +1,9 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { openAIClient } from "../../desktop/src/main/tool-engine/clients";
 import type { ModelClient } from "../../desktop/src/main/tool-engine/standard";
-import { copyNames, hiddenFiles, manifestDigest, NOT_KEPT, NOT_PUBLISHED, notPublished, plainFiles, removedByRun, runFile, UNREADABLE, type Manifest, type ProjectFiles, type Published } from "./project-files";
+import { copyNames, hiddenFiles, manifestDigest, NOT_KEPT, NOT_PUBLISHED, notPublished, plainFiles, removedByRun, runFile, type Manifest, type ProjectFiles, type Published } from "./project-files";
 import { supabaseHeaders, type SupabaseAuth } from "./queue";
 
 // What the worker uses in production, against Orqestra's Supabase project:
@@ -78,11 +78,16 @@ export class StorageClient {
   }
 
   async get(key: string): Promise<Buffer | null> {
+    return (await this.read(key))?.body ?? null;
+  }
+
+  // The object with its ETag (without quotes; null when the answer has none), which putIf takes as what it may replace.
+  async read(key: string): Promise<{ body: Buffer; etag: string | null } | null> {
     const url = this.objectUrl(key) + (this.o.fresh ? `?fresh=${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}` : "");
     const res = await (this.o.fetch ?? fetch)(url, { headers: this.headers() });
     if (res.status === 404 || res.status === 400) return null;
     if (!res.ok) throw new Error(`Storage read failed (${res.status}).`);
-    return Buffer.from(await res.arrayBuffer());
+    return { body: Buffer.from(await res.arrayBuffer()), etag: res.headers.get("etag")?.replace(/^W\//, "").replaceAll('"', "") || null };
   }
 
   async put(key: string, body: Buffer): Promise<void> {
@@ -94,7 +99,27 @@ export class StorageClient {
     if (!res.ok) throw new Error(`Storage write failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
   }
 
-  async remove(keys: string[]): Promise<void> {
+  // Writes only if the object is still the one with this ETag, or (null) only if there is none. False: it is not, and
+  // nothing was written. The database decides as the object is saved (20261229100000_cloud_file_conditional_write.sql);
+  // Storage alone looks only before the upload, and only for a new file. `toRemove` marks the version as one to remove:
+  // with that migration, remove() takes only marked project files, so a version somebody saved after the mark stays.
+  async putIf(key: string, body: Buffer, expected: string | null, toRemove = false): Promise<boolean> {
+    const about = { orq_expect: expected ?? "none", orq_write: randomUUID(), ...(toRemove ? { orq_remove: true } : {}) };
+    const res = await (this.o.fetch ?? fetch)(this.objectUrl(key), {
+      method: "POST",
+      headers: this.headers({ "content-type": "application/octet-stream", "x-upsert": expected === null ? "false" : "true", "x-metadata": Buffer.from(JSON.stringify(about)).toString("base64") }),
+      body: new Uint8Array(body),
+    });
+    if (res.ok) return true;
+    const text = await res.text();
+    // Storage answers 400 with the real status in the body.
+    if (res.status === 409 || /"statusCode"\s*:\s*"?409|"error"\s*:\s*"Duplicate"/.test(text)) return false;
+    throw new Error(`Storage write failed (${res.status}): ${text.slice(0, 200)}`);
+  }
+
+  // The names that were removed. One that is missing was not there, or may not be removed.
+  async remove(keys: string[]): Promise<Set<string>> {
+    const removed = new Set<string>();
     for (let i = 0; i < keys.length; i += 500) {
       const res = await (this.o.fetch ?? fetch)(`${this.base}/object/${this.bucket}`, {
         method: "DELETE",
@@ -102,7 +127,9 @@ export class StorageClient {
         body: JSON.stringify({ prefixes: keys.slice(i, i + 500) }),
       });
       if (!res.ok) throw new Error(`Storage delete failed (${res.status}).`);
+      for (const o of (await res.json()) as { name: string }[]) removed.add(o.name);
     }
+    return removed;
   }
 
   // Every object under a prefix (a folder), however deep.
@@ -280,7 +307,19 @@ export class SupabaseProjectFiles implements ProjectFiles {
     const hidden = this.hidden.get(runId);
     const now = plainFiles(from, NOT_PUBLISHED);
     const current = new Set((await this.store.list(prefix)).map((k) => k.slice(prefix.length + 1)));
-    const theirsOf = async (rel: string) => (current.has(rel) ? ((b) => (b ? sha(b) : UNREADABLE))(await this.store.get(`${prefix}/${rel}`)) : null);
+    // What the project has under a name now. The list is only a hint: every write below is refused by the database if the
+    // file is no longer what was read here, so a change made at any moment before the write is kept.
+    const theirsOf = async (rel: string) => {
+      const o = await this.store.read(`${prefix}/${rel}`);
+      return o ? { ...o, hash: sha(o.body) } : null;
+    };
+    const saveCopy = async (rel: string, body: Buffer, mine: string) => {
+      // An earlier conflict's copy is kept, unless it is this very version (a publish that is tried again).
+      for (const name of copyNames(rel, (x) => now.has(x) || x in base)) {
+        if (!current.has(name) && (await this.store.putIf(`${prefix}/${name}`, body, null))) return;
+        if ((await theirsOf(name))?.hash === mine) return;
+      }
+    };
     const out: Published = { written: [], deleted: [], conflicts: [] };
     for (const rel of now.keys()) {
       if (!safeRel(rel)) continue;
@@ -289,30 +328,33 @@ export class SupabaseProjectFiles implements ProjectFiles {
       const mine = sha(body);
       const was = base[rel] ?? null;
       if (mine === was) continue;
-      const theirs = await theirsOf(rel);
-      if (theirs === mine) continue;
-      if (theirs !== was) {
-        // An earlier conflict's copy is kept, unless it is this very version (a publish that is tried again).
-        for (const name of copyNames(rel, (x) => now.has(x) || x in base)) {
-          if (current.has(name) && (await theirsOf(name)) !== mine) continue;
-          if (!current.has(name)) await this.store.put(`${prefix}/${name}`, body);
-          break;
-        }
-        out.conflicts.push(rel);
+      const theirs = current.has(rel) ? await theirsOf(rel) : null;
+      if (theirs?.hash === mine) continue;
+      const unchanged = current.has(rel) ? theirs !== null && theirs.etag !== null && theirs.hash === was : was === null;
+      if (unchanged && (await this.store.putIf(`${prefix}/${rel}`, body, theirs?.etag ?? null))) {
+        out.written.push(rel);
         continue;
       }
-      await this.store.put(`${prefix}/${rel}`, body);
-      out.written.push(rel);
+      // Refused because the very same version was saved meanwhile: nothing is lost, and no copy is needed.
+      if (unchanged && (await theirsOf(rel))?.hash === mine) continue;
+      await saveCopy(rel, body, mine);
+      out.conflicts.push(rel);
     }
     const gone: string[] = [];
     for (const [rel, was] of Object.entries(base)) {
       if (now.has(rel) || !current.has(rel) || notPublished(rel)) continue;
       const theirs = await theirsOf(rel);
-      if (theirs !== was || hidden?.has(rel) || !removedByRun(from, rel)) { out.conflicts.push(rel); continue; }
-      gone.push(`${prefix}/${rel}`);
-      out.deleted.push(rel);
+      // Only what the run itself removed, and only the version it was given: marked first, so a later save stays.
+      if (theirs?.hash !== was || theirs.etag === null || hidden?.has(rel) || !removedByRun(from, rel)) { out.conflicts.push(rel); continue; }
+      if (await this.store.putIf(`${prefix}/${rel}`, theirs.body, theirs.etag, true)) gone.push(rel);
+      else out.conflicts.push(rel);
     }
-    if (gone.length) await this.store.remove(gone);
+    const removed = gone.length ? await this.store.remove(gone.map((rel) => `${prefix}/${rel}`)) : new Set<string>();
+    for (const rel of gone) {
+      // Not removed but still there: somebody saved it after it was marked.
+      if (!removed.has(`${prefix}/${rel}`) && (await theirsOf(rel))) out.conflicts.push(rel);
+      else out.deleted.push(rel);
+    }
     out.written.sort();
     out.deleted.sort();
     out.conflicts.sort();
