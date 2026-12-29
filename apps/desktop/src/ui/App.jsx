@@ -525,7 +525,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   // Phase 3: while the team works, the main process gets the team as it is now, so a queued task is checked against
   // it before it starts (a permission taken away while it waited counts).
   const teamNowKey=general?'':JSON.stringify(teamAgents(graph,chatProviders));
-  useEffect(()=>{if(general||!isRunning(project))return;window.orqestra?.team?.agents?.({projectId:project.id,agents:JSON.parse(teamNowKey),modelsOff:chatModelsOff}).catch(()=>{});},[teamNowKey]);
+  useEffect(()=>{if(general||!isRunning(project))return;window.orqestra?.team?.agents?.({projectId:project.id,agents:JSON.parse(teamNowKey),modelsOff:modelsOffFor(project.id)}).catch(()=>{});},[teamNowKey]);
   const modelsOffFor=pid=>modelsOffWith(projects.find(p=>p.id===pid)?.modelsOff,aiSettings,chatProviders,{team:true});
   function changeTarget(next){
     // A saved agent: kept with this chat (the Manager's own setting is left as it is).

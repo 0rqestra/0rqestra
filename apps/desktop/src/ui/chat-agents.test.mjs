@@ -83,6 +83,8 @@ describe('models turned off in a project', () => {
       const at = app.indexOf(call);
       expect(app.slice(at, at + 400), call).toMatch(/modelsOff:modelsOffFor\(projectId\)/);
     }
+    // A change to the team while a run works follows the same switches, a tool turned off for teams included.
+    expect(app).toMatch(/team\?\.agents\?\.\(\{projectId:project\.id,[^}]*modelsOff:modelsOffFor\(project\.id\)\}\)/);
   });
   it('in the picker, a model that is off can\'t be picked, and its switch is a separate control', () => {
     const src = read('LiveChat.jsx');
