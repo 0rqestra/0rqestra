@@ -429,7 +429,7 @@ export function managerPromptParts(history: ChatTurn[], text: string, team: Team
 function managerPrompt(history: ChatTurn[], text: string, team: TeamMember[], teamNow: string | null | undefined, mode: "auto" | "plan", memory: string[], manager: ManagerSkills | undefined, extra: ManagerExtra): { parts: PromptPart[]; fixed: string; varying: string } {
   const folders = managerFolderView(team, extra.coordination);
   const status = folders["/tasks"];
-  const plan = !inlineVisualRequest(text) && (mode === "plan" || wantsTeamWork(text, history) || isSpecialistWork(text));
+  const plan = !inlineVisualRequest(text, false, Boolean(team)) && (mode === "plan" || wantsTeamWork(text, history) || isSpecialistWork(text));
   const planner = hasWorkingPlanner(team);
   const visual = extra.visual?.length ? visualFormat(extra.visual) : "";
   const blocks: Block[] = [{ text: STRICT_CORE, stable: true }, ...(visual ? [{ text: visual, stable: false }] : []), ...(extra.webContext ? [{ text: extra.webContext, stable: false }] : []), { text: STRICT_QUESTIONS, stable: true }, { text: plan ? (planner ? HANDOFF : STRICT_PLAN) : STRICT_LIGHT, stable: true }, ...(!plan && status && !extra.detail ? [{ text: STRICT_DETAIL, stable: true }] : []), ...(extra.library && !extra.libraryFiles ? [{ text: extra.library, stable: true }] : [])];
@@ -498,7 +498,7 @@ function promptBlocks(history: ChatTurn[], text: string, team: TeamMember[] | un
   if (team) {
     // An empty team is fine: the plan names the team and the app creates it. With a team, specialist work (code, a
     // review, an analysis, research) is planned for the team too, decided from the words in code (no model call).
-    const plan = !inlineVisualRequest(text) && (mode === "plan" || wantsTeamWork(text, history) || (strict && isSpecialistWork(text)));
+    const plan = !inlineVisualRequest(text, false, true) && (mode === "plan" || wantsTeamWork(text, history) || (strict && isSpecialistWork(text)));
     parts.push(fixed(plan ? (hasWorkingPlanner(team) ? HANDOFF : PLANNING) : strict ? STRICT_LIGHT : LIGHT), varies(teamSection(team)));
     if (plan && strict && !hasWorkingPlanner(team)) parts.push(fixed(STRICT_PLANNING));
   }

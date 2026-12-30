@@ -7,7 +7,7 @@ export type VisualKind = "plot" | "plot3d" | "chart" | "figure" | "diagram";
 
 // What the person asks to see, read from the message itself (not the subject): a function or curve, a surface or 3D
 // shape, data to compare, a process with steps, or a figure of a situation. Swedish and English.
-const ASK_TO_SEE = /(?<![\p{L}\p{N}_])(visualisera\w*|visualisering\w*|visualiser\w*|visualiz\w*|visualis\w*|illustrera\w*|illustrate|åskådliggör\w*|visa (det |detta |hur )?(grafiskt|visuellt|med en bild)|rita\w*|skissa\w*|sketch|draw|plotta\w*|plot|graf\w*|graph\w*|diagram\w*|chart|figur\w*|figure)\b/iu;
+const ASK_TO_SEE = /(?<![\p{L}\p{N}_])(visualisera\w*|visualisering\w*|visualiser\w*|visualiz\w*|visualis\w*|illustrera\w*|illustrate|åskådliggör\w*|visa (det |detta |hur )?(grafiskt|visuellt|med en bild)|rita\w*|skissa\w*|sketch|draw|plotta\w*|plot|graf(?!ik|isk)\w*|graph(?!ic)\w*|diagram\w*|chart|figur\w*|figure)\b/iu;
 // "bild", "picture" or "image" on its own asks for a picture to be drawn ("förklara med en bild", "generate images of
 // the proof"), but not when it points at one that exists: "this picture", "the image", "my profile picture", a Docker
 // image, or the Swedish definite form ("bilden", "på bilden"). A message that comes with a picture is about that
@@ -44,19 +44,28 @@ const PROJECT_WORK = /(?<![\p{L}\p{N}_])(med teamet|with the team|teamet ska|age
 const PRODUCT = /(?<![\p{L}\p{N}_])(?:[\p{L}-]*(?:spel|spelet|spelen|spelets)|games?(?![\s-]+theor)|gamet|shooter\w*|multiplayer|flerspelar\w*|apps?|appen|apparna|appens|application\w*|applikation\w*|webbapp\w*|web app|websites?|web pages?|webpages?|webbsid\w*|hemsid\w*)(?![\p{L}\p{N}_])/iu;
 const PRODUCT_VERB = /(?<![\p{L}\p{N}_])(?:bygg|bygga|skapa|gör|göra|utveckla|programmera|koda|ändra|uppdatera|fixa|lägg till|förvandla|build|create|make|develop|program|code|change|update|fix|add|turn|convert)(?![\p{L}\p{N}_])/iu;
 // "Gör en graf av spelets poäng" asks for a graph about a game: the thing to make is the visual, not the game.
-const VISUAL_OBJECT = /(?<![\p{L}\p{N}_])(?:gör|skapa|rita|bygg|visa|generera|make|create|draw|build|show|generate)\s+(?:(?:en|ett|a|an|the|ny|nytt|new|enkel|enkelt|simple|interaktiv\w*|interactive|roterbar\w*|rotatable|3d)\s+){0,3}(?:graf\w*|diagram\w*|charts?|graphs?|plots?|figur\w*|figures?|yt(?:a|an|or)|surfaces?|kurv\w*|curves?|flödesschem\w*|flowcharts?|visualisering\w*|visuali[sz]ations?|illustration\w*)(?![\p{L}\p{N}_])/iu;
+const VISUAL_OBJECT = /(?<![\p{L}\p{N}_])(?:gör|skapa|rita|bygg|visa|generera|make|create|draw|build|show|generate)\s+(?:(?:en|ett|a|an|the|ny|nytt|new|enkel|enkelt|simple|interaktiv\w*|interactive|roterbar\w*|rotatable|3d)\s+){0,3}(?:graf(?!ik|isk)\w*|diagram\w*|charts?|graphs?|plots?|figur\w*|figures?|yt(?:a|an|or)|surfaces?|kurv\w*|curves?|flödesschem\w*|flowcharts?|visualisering\w*|visuali[sz]ations?|illustration\w*)(?![\p{L}\p{N}_])/iu;
 // Work on a product: the team builds it, and no visual block stands in for it.
 export function productWork(message: string): boolean {
   return PRODUCT_VERB.test(message) && PRODUCT.test(message) && !VISUAL_OBJECT.test(message);
 }
+// In a project, a change asked of what is there ("Lägg till ett stridssystem … Förbättra grafiken") is work on its product,
+// even when the message never names the game or the app (Philip, 30 December 2026: the follow-up to "Nordisk
+// vildmark" was answered "The requested visualization could not be completed." and nothing was built).
+const CHANGE_VERB = /(?<![\p{L}\p{N}_])(?:lägg till|lägga till|förbättra\w*|ändra|ändring\w*|uppdatera|fixa|rätta|ta bort|byt|byta|implementera|utöka|bygg vidare|add|improve|change|update|fix|remove|replace|implement|extend)(?![\p{L}\p{N}_])/iu;
+export function projectChange(message: string): boolean {
+  return CHANGE_VERB.test(message) && !VISUAL_OBJECT.test(message);
+}
 // withPicture: the message comes with a picture, so "bild", "picture" or "image" alone is about that one.
-export function inlineVisualRequest(message: string, withPicture = false): boolean {
+// inProject: the chat belongs to a project, so a change verb is work on its product (projectChange).
+export function inlineVisualRequest(message: string, withPicture = false, inProject = false): boolean {
+  if (inProject && projectChange(message)) return false;
   return asksToSee(message, withPicture) && !PROJECT_WORK.test(message) && !productWork(message) && !/\b(website|web page|webpage|web app|application|app|webbsida|hemsida|webbapp|applikation|(?:save|export|download|spara|exportera|ladda ner) .{0,30}(?:file|fil|png|pdf|svg)|(?:write|create|build|edit|update|add|skriv|skapa|bygg|ändra|uppdatera|lägg till) .{0,45}(?:report|document|rapport|dokument|presentation|repo|repository|codebase|kodbas|file|fil)(?:s|en|et|er|erna)?)\b/i.test(message);
 }
 
-export function presentationNeed(message: string, withPicture = false): VisualKind[] {
+export function presentationNeed(message: string, withPicture = false, inProject = false): VisualKind[] {
   const text = message.slice(0, 4000);
-  if (productWork(text)) return [];
+  if (productWork(text) || (inProject && projectChange(text))) return [];
   const asks = asksToSee(text, withPicture);
   const kinds = new Set<VisualKind>();
   if (SURFACE.test(text) && (asks || FUNCTION.test(text))) kinds.add("plot3d");

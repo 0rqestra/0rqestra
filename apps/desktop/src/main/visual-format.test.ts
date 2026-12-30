@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasInlineVisual, inlineVisualRequest, presentationLabel, presentationNeed, productWork, visualFormat, visualProblem, withoutVisualPlan } from "./visual-format";
+import { hasInlineVisual, inlineVisualRequest, presentationLabel, presentationNeed, productWork, projectChange, visualFormat, visualProblem, withoutVisualPlan } from "./visual-format";
 import { buildPrompt, PLAN_FORMAT } from "./providers/history";
 
 describe("presentationNeed", () => {
@@ -181,5 +181,27 @@ describe("motion in time is drawn as curves", () => {
     expect(kinds).toContain("plot");
     expect(kinds).toContain("figure");
     expect(presentationNeed("Förklara vad en pendel är")).not.toContain("plot");
+  });
+});
+
+// Philip, 30 December 2026: the follow-up in the "Nordisk vildmark" project was answered "The requested visualization
+// could not be completed." because "grafiken" (the game's graphics) read as "graf", and nothing was built.
+describe("a change to a project's product is not a picture in the chat", () => {
+  const followUp = "Lägg till ett stridssystem, datorstyrda motståndare, hälsa, ammunition och en poängtavla. Förbättra samtidigt grafiken avsevärt. Behåll alla befintliga funktioner.";
+  it("reads graphics as graphics, not as a graph", () => {
+    expect(presentationNeed("Förbättra grafiken i spelet")).toEqual([]);
+    expect(presentationNeed("Make the graphics much better")).toEqual([]);
+    expect(presentationNeed("Gör en graf över poängen")).not.toEqual([]);
+  });
+  it("plans Philip's follow-up in a project, with or without the word that named the game", () => {
+    expect(inlineVisualRequest(followUp)).toBe(false);
+    expect(presentationNeed(followUp, false, true)).toEqual([]);
+    expect(inlineVisualRequest("Lägg till ett diagram över poängen", false, true)).toBe(false);
+    expect(projectChange(followUp)).toBe(true);
+  });
+  it("still draws what is asked to be drawn, in a project too", () => {
+    expect(inlineVisualRequest("Rita en graf av y = x^2", false, true)).toBe(true);
+    expect(presentationNeed("Visualisera ytan z = sin(x)·cos(y) i 3D", false, true)).toContain("plot3d");
+    expect(projectChange("Gör en graf över poängen")).toBe(false);
   });
 });
