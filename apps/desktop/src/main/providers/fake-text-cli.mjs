@@ -1,5 +1,6 @@
 // A stand-in for `copilot` and `kimi` in tests: answers in plain text on stdout.
-// FAKE_MODE: ok (default) | bullets | k3only | signedout | quota | empty | stall | crash.  FAKE_LOG: file that receives the arguments and the environment check.
+// FAKE_MODE: ok (default) | bullets | k3only | signedout | quota | empty | stall | crash | progress (a progress line on
+// stderr every 30 ms for FAKE_THINK_MS, then the answer; forever without it).  FAKE_LOG: file that receives the arguments and the environment check.
 import fs from "node:fs";
 const args = process.argv.slice(2);
 const mode = process.env.FAKE_MODE ?? "ok";
@@ -13,5 +14,13 @@ if (mode === "k3only" && !args.includes("--model")) { console.error("Prompt turn
 if (mode === "crash") { console.error("boom"); process.exit(3); }
 if (mode === "empty") process.exit(0);
 if (mode === "bullets") { process.stdout.write("• Första stycket.\n\n• Andra stycket:\n- en punkt i en lista\n"); process.exit(0); }
-if (mode === "stall") { console.log("Start"); setInterval(() => {}, 1000); }
+if (mode === "progress") {
+  const until = process.env.FAKE_THINK_MS ? Date.now() + Number(process.env.FAKE_THINK_MS) : Infinity;
+  const beat = setInterval(() => {
+    if (Date.now() < until) return void process.stderr.write(".");
+    clearInterval(beat);
+    process.stdout.write("Lång tanke\n");
+    process.exit(0);
+  }, 30);
+} else if (mode === "stall") { console.log("Start"); setInterval(() => {}, 1000); }
 else { process.stdout.write("Hej "); setTimeout(() => { process.stdout.write("från verktyget\n"); process.exit(0); }, 20); }

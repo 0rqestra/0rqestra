@@ -10,24 +10,26 @@
 // - However alive, a request never runs past a hard upper limit.
 // Plain code, no AI.
 
+import { MAX_REQUEST_MS, monotonicNow, requestScale } from "../providers/liveness";
+
+export { MAX_REQUEST_MS };
+
 export type Activity = "waiting" | "thinking" | "tool" | "writing";
 
-// Higher levels of effort think longer before they write.
-const EFFORT_FACTOR: Record<string, number> = { none: 1, minimal: 1, low: 1, medium: 1.25, high: 1.5, xhigh: 2, max: 2.5 };
-// What a request may go without any sign of life, at most, and what any request may take in all.
+// What a request may go without any sign of life, at most (any request may take MAX_REQUEST_MS in all).
 export const MAX_SILENCE_MS = 20 * 60_000;
-export const MAX_REQUEST_MS = 45 * 60_000;
 // Answers measured before a typical time counts, and how many are kept.
 const SAMPLES_NEEDED = 3;
 const SAMPLES_KEPT = 20;
 
 export function silenceLimit(o: { baseMs: number; effort: string | null | undefined; promptChars: number; typicalMs: number | null }): number {
-  const effort = EFFORT_FACTOR[o.effort ?? ""] ?? 1;
-  // Up to twice as long for a very large prompt (200 000 characters and more).
-  const size = 1 + Math.min(1, Math.max(0, o.promptChars) / 200_000);
+  // A base that is not a positive number (a bad setting) falls back to the cap, never to "stop at once".
+  const base = Number.isFinite(o.baseMs) && o.baseMs > 0 ? o.baseMs : MAX_SILENCE_MS;
+  // The level of effort, and up to twice as long for a very large prompt (providers/liveness.ts requestScale).
+  const scaled = base * requestScale(o.effort, o.promptChars);
   // A slow AI is not a stuck one: twice what it usually takes before its first output.
-  const own = o.typicalMs ? o.typicalMs * 2 : 0;
-  return Math.round(Math.min(Math.max(MAX_SILENCE_MS, o.baseMs), Math.max(o.baseMs * effort * size, own)));
+  const own = o.typicalMs && Number.isFinite(o.typicalMs) && o.typicalMs > 0 ? o.typicalMs * 2 : 0;
+  return Math.round(Math.min(Math.max(MAX_SILENCE_MS, base), Math.max(scaled, own)));
 }
 
 // How long each AI and model took to its first output in this run (completed requests only).
@@ -53,46 +55,67 @@ export type WatchEnd = "silent" | "too_long";
 // when it is stuck or ran too long. end() when the request ends by itself.
 export class RequestWatch {
   activity: Activity = "waiting";
-  // Whether anything at all came back after the request was sent.
+  // Whether the AI showed any work after the request was sent: thinking, a tool step or text. The provider only
+  // starting ("waiting") resets the silence but is not work: a request silent after that is stuck, not slow.
   alive = false;
+  readonly limitMs: number;
   private last: number;
   private readonly started: number;
   private checkedAt: number | null = null;
+  private done = false;
   private readonly timer: ReturnType<typeof setInterval>;
 
   constructor(private readonly o: { limitMs: number; graceMs?: number; maxMs?: number; now?: () => number; onCheck: (quietMs: number) => void; onStop: (why: WatchEnd) => void }) {
-    const now = o.now ?? Date.now;
-    this.started = this.last = now();
-    this.timer = setInterval(() => this.tick(), Math.max(10, Math.min(1000, Math.floor(o.limitMs / 4))));
+    // A limit that is not a positive number would check at once and never stop: the cap holds instead.
+    this.limitMs = Number.isFinite(o.limitMs) && o.limitMs > 0 ? o.limitMs : MAX_SILENCE_MS;
+    this.started = this.last = this.now();
+    this.timer = setInterval(() => this.tick(), Math.max(10, Math.min(1000, Math.floor(this.limitMs / 4))));
     this.timer.unref?.();
   }
 
   get graceMs(): number {
-    return this.o.graceMs ?? Math.max(30_000, Math.round(this.o.limitMs / 2));
+    const g = this.o.graceMs;
+    return g !== undefined && Number.isFinite(g) && g >= 0 ? g : Math.max(30_000, Math.round(this.limitMs / 2));
+  }
+
+  get maxMs(): number {
+    const m = this.o.maxMs;
+    return m !== undefined && Number.isFinite(m) && m > 0 ? m : MAX_REQUEST_MS;
   }
 
   sign(activity: Activity): void {
+    if (this.done) return;
     this.activity = activity;
-    this.alive = true;
-    this.last = (this.o.now ?? Date.now)();
+    if (activity !== "waiting") this.alive = true;
+    this.last = this.now();
     this.checkedAt = null;
   }
 
   tick(): void {
-    const now = (this.o.now ?? Date.now)();
-    if (now - this.started >= (this.o.maxMs ?? MAX_REQUEST_MS)) return this.finish("too_long");
+    if (this.done) return;
+    const now = this.now();
+    if (now - this.started >= this.maxMs) return this.finish("too_long");
     const quiet = now - this.last;
-    if (quiet < this.o.limitMs) return;
+    if (quiet < this.limitMs) return;
     // The proportional check before anything is stopped: reported once, then a grace period.
     if (this.checkedAt === null) { this.checkedAt = now; this.o.onCheck(quiet); return; }
     if (now - this.checkedAt >= this.graceMs) this.finish("silent");
   }
 
   end(): void {
+    this.done = true;
     clearInterval(this.timer);
   }
 
+  private now(): number {
+    // Measured on a clock that only moves forward: a wall-clock jump (the time changed, or set after sleep) neither
+    // stops a request as too long without its check nor hides a silence.
+    return (this.o.now ?? monotonicNow)();
+  }
+
   private finish(why: WatchEnd): void {
+    // At most once, even if a tick was already queued.
+    if (this.done) return;
     this.end();
     this.o.onStop(why);
   }

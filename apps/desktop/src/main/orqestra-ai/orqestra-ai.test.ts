@@ -474,3 +474,58 @@ describe("voice input through Orqestra AI", () => {
     expect(await down.ai.transcribe(new Uint8Array([1]), "audio/webm")).toMatchObject({ code: "transcribe_failed" });
   });
 });
+
+describe("Orqestra AI: signs of life and time limits (PR 712 review)", () => {
+  // A gateway whose answer comes in pieces over time: `beats` pieces `everyMs` apart, then the answer (or never).
+  function timed(o: { everyMs: number; beats: number; piece: unknown; answer: boolean; quietMs?: number; maxMs?: number }) {
+    const fetch: FetchLike = async (url, init) => {
+      if (url.endsWith("/models")) return { ok: true, status: 200, headers: { get: () => "application/json" }, text: async () => MODELS.text, body: null };
+      const encoder = new TextEncoder();
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          let n = 0;
+          const beat = setInterval(() => {
+            if (n++ < o.beats) return c.enqueue(encoder.encode(typeof o.piece === "string" ? o.piece : sse([o.piece])));
+            clearInterval(beat);
+            if (o.answer) { c.enqueue(encoder.encode(sse([chunk("Svar"), final, "[DONE]"]))); c.close(); }
+          }, o.everyMs);
+          init.signal?.addEventListener("abort", () => { clearInterval(beat); c.error(new DOMException("aborted", "AbortError")); });
+        },
+      });
+      return { ok: true, status: 200, headers: { get: () => "text/event-stream" }, text: async () => "", body };
+    };
+    return new OrqestraAI({ backend: () => BACKEND, token: async () => "test-token", fetch, ...(o.quietMs !== undefined ? { quietMs: o.quietMs } : {}), ...(o.maxMs !== undefined ? { maxMs: o.maxMs } : {}) });
+  }
+  const reasoning = { object: "chat.completion.chunk", choices: [{ index: 0, delta: { reasoning_content: "Hmm" }, finish_reason: null }] };
+
+  it("sends a sign of life for streamed reasoning and tool calls, and not for the answer's text", async () => {
+    const tool = { object: "chat.completion.chunk", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: "{" } }] }, finish_reason: null }] };
+    const { ai } = make({ "/models": () => MODELS, "/chat/completions": () => ({ text: sse([reasoning, reasoning, tool, chunk("Hej"), final, "[DONE]"]) }) });
+    const got = await events(ai.chat(request()));
+    expect(got.filter((e) => e.type === "alive")).toEqual([{ type: "alive", activity: "thinking" }, { type: "alive", activity: "tool" }]);
+    expect(got.at(-1)).toMatchObject({ type: "completed", text: "Hej" });
+  });
+
+  it("keeps an answer that takes longer than the quiet limit while something keeps coming", async () => {
+    // Reasoning every 40 ms for 600 ms, then the answer; nothing may be silent for 200 ms.
+    const ai = timed({ everyMs: 40, beats: 15, piece: reasoning, answer: true, quietMs: 200 });
+    await ai.refresh();
+    const got = await events(ai.chat(request()));
+    expect(got.at(-1)).toMatchObject({ type: "completed", text: "Svar" });
+    // A comment line that only keeps the connection open also counts.
+    const kept = timed({ everyMs: 40, beats: 15, piece: ": keep-alive\n\n", answer: true, quietMs: 200 });
+    await kept.refresh();
+    expect((await events(kept.chat(request()))).at(-1)).toMatchObject({ type: "completed" });
+  });
+
+  it("ends an answer when nothing comes, and one that keeps coming past the hard upper limit", async () => {
+    const silent = timed({ everyMs: 10_000, beats: 0, piece: reasoning, answer: false, quietMs: 150 });
+    await silent.refresh();
+    const quiet = (await events(silent.chat(request()))).at(-1);
+    expect(quiet).toMatchObject({ type: "failed", reason: "timeout" });
+    expect((quiet as { message: string }).message).toMatch(/^No answer within the time limit \(nothing came for/);
+    const endless = timed({ everyMs: 30, beats: Number.POSITIVE_INFINITY, piece: reasoning, answer: false, quietMs: 200, maxMs: 400 });
+    await endless.refresh();
+    expect((await events(endless.chat(request()))).at(-1)).toMatchObject({ type: "failed", reason: "timeout", message: "No answer within the time limit." });
+  });
+});

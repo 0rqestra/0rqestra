@@ -1,6 +1,6 @@
 // Fake `codex app-server` for offline tests of the chat adapter. It never contacts a provider.
 // FAKE_AUTH: chatgpt (default) | apikey | none.  FAKE_MODE: stream | final-only | approval | slow |
-// usage-limit | crash.  FAKE_LOG: file that receives thread/turn parameters and approval answers.
+// usage-limit | crash | signs | think-long | hang (FAKE_THINK_MS: how long think-long reasons).  FAKE_LOG: file that receives thread/turn parameters and approval answers.
 import fs from "node:fs";
 import readline from "node:readline";
 
@@ -97,6 +97,28 @@ function startTurn() {
     // A read-only command the model starts anyway (the strict Manager role must end the turn here).
     notify("item/started", { item: { type: "commandExecution", command: ["cat", "secret.ts"] } });
     setTimeout(() => finishTurn("completed", "I read it."), 300);
+  } else if (mode === "signs") {
+    // The person's message, reasoning, a command and a token count before the answer.
+    notify("item/started", { item: { type: "userMessage" } });
+    notify("item/started", { item: { type: "reasoning" } });
+    notify("item/reasoning/summaryTextDelta", { delta: "Hmm" });
+    notify("item/started", { item: { type: "commandExecution", command: ["ls"] } });
+    notify("thread/tokenUsage/updated", { tokenUsage: { last: { inputTokens: 1, outputTokens: 1 }, total: { inputTokens: 1, outputTokens: 1 } } });
+    notify("item/started", { item: { type: "agentMessage" } });
+    notify("item/agentMessage/delta", { delta: "Done" });
+    finishTurn("completed", "Done");
+  } else if (mode === "think-long") {
+    // Reasons for a long while (a reasoning piece every 30 ms), then answers.
+    const until = Date.now() + Number(process.env.FAKE_THINK_MS ?? 600);
+    notify("item/started", { item: { type: "reasoning" } });
+    timer = setInterval(() => {
+      if (Date.now() < until) return notify("item/reasoning/summaryTextDelta", { delta: "." });
+      clearInterval(timer);
+      notify("item/agentMessage/delta", { delta: "Thought it through" });
+      finishTurn("completed", "Thought it through");
+    }, 30);
+  } else if (mode === "hang") {
+    // The turn started, then nothing at all.
   } else if (mode === "final-only") {
     finishTurn("completed", "Only the final text");
   } else if (mode === "approval") {

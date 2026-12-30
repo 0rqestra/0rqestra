@@ -1,4 +1,4 @@
-import { aliveSignal } from "./liveness";
+import { aliveSignal, duration, LifeTimer, requestScale } from "./liveness";
 import type { ChildProcess } from "node:child_process";
 import { codexUsage } from "./usage";
 import { buildPrompt } from "./history";
@@ -17,8 +17,23 @@ export interface CodexOptions {
   find?: () => ToolBinary | null;
   prefixArgs?: string[];
   env?: NodeJS.ProcessEnv;
+  // How long a turn may go without any sign of life from Codex (any notification: reasoning, a step, usage, text)
+  // for a small, low-effort request; longer for a higher level of effort and a large prompt (liveness.ts).
   timeoutMs?: number;
+  // How long a turn may take in all, however alive (default MAX_REQUEST_MS).
+  maxMs?: number;
   requestTimeoutMs?: number;
+}
+
+// Which sign of life a Codex notification is (team/watchdog.ts), or null for one that says nothing about the model's
+// work: the person's own message, and the answer's text (sent as text).
+export function codexActivity(method: string, params: Json): "thinking" | "tool" | null {
+  if (method.startsWith("item/reasoning") || method === "thread/tokenUsage/updated") return "thinking";
+  if (method !== "item/started" && method !== "item/completed") return null;
+  const kind = (params.item as { type?: unknown } | undefined)?.type;
+  if (kind === "reasoning") return "thinking";
+  if (kind === "userMessage" || kind === "agentMessage") return null;
+  return typeof kind === "string" ? "tool" : null;
 }
 
 type Json = Record<string, unknown>;
@@ -264,15 +279,21 @@ export class CodexAdapter implements ProviderAdapter {
     const finish = (event: ChatEvent) => {
       if (finished) return;
       finished = true;
-      clearTimeout(timeout);
+      life.clear();
       queue.push(event);
       queue.end();
       server?.stop();
     };
-    const timeout = setTimeout(() => {
-      if (server) killTree(server.child);
-      finish({ type: "failed", reason: "timeout", message: "No answer within the time limit.", text });
-    }, this.options.timeoutMs ?? 10 * 60_000);
+    // Not a fixed time limit (PR 712 review): a turn that keeps reasoning or running steps goes on, up to the hard
+    // upper limit; one with no sign of life at all for long is ended.
+    const life = new LifeTimer({
+      quietMs: (this.options.timeoutMs ?? 10 * 60_000) * requestScale(request.effort, request.text.length + (request.stable?.length ?? 0)),
+      maxMs: this.options.maxMs,
+      onEnd: (why) => {
+        if (server) killTree(server.child);
+        finish({ type: "failed", reason: "timeout", message: why === "max" ? "No answer within the time limit." : `No answer within the time limit (no sign of work for ${duration(life.quietMs)}).`, text });
+      },
+    });
 
     const bin = this.find();
     if (!bin) return finish({ type: "failed", reason: "not_installed", message: "Codex is not installed, or not on PATH.", text });
@@ -289,11 +310,11 @@ export class CodexAdapter implements ProviderAdapter {
     };
     const alive = aliveSignal((event) => queue.push(event));
     rpc.onNotification = (method, params) => {
-      // Signs of life while Codex reasons or runs a step before it writes (team/watchdog.ts).
-      if (method === "item/started" || method === "item/completed" || method.startsWith("item/reasoning") || method === "thread/tokenUsage/updated") {
-        const kind = (params.item as { type?: unknown } | undefined)?.type;
-        alive(kind === "reasoning" || method.startsWith("item/reasoning") || method === "thread/tokenUsage/updated" ? "thinking" : "tool");
-      }
+      // Any notification is a sign of life for Codex's own time limit; reasoning, a step or a token count is also sent
+      // on as one, so the team's watch sees Codex work before it writes (team/watchdog.ts).
+      life.touch();
+      const activity = codexActivity(method, params);
+      if (activity) alive(activity);
       // Strict Manager role: in read-only mode Codex can still run commands that read files, search the web or call
       // tools. For the Manager any step but its own message and reasoning ends the turn at once, before its result
       // can reach an answer (manager-role.ts).

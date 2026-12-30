@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { buildPrompt } from "./history";
+import { LifeTimer } from "./liveness";
 import { findBinary, killTree, MODEL_NAME, providerEnv, runShort, spawnTool, type ToolBinary } from "./process";
 import { toolEnvironment } from "./tool-env";
 import { withTextFiles } from "../attachments";
@@ -48,6 +49,8 @@ export interface TextCliOptions {
   find?: () => ToolBinary | null;
   prefixArgs?: string[];
   env?: NodeJS.ProcessEnv;
+  // How long a request may take in all, however much the tool writes (default MAX_REQUEST_MS), and how long it may
+  // write nothing at all, on stdout or stderr (default three minutes).
   timeoutMs?: number;
   idleMs?: number;
   // Where "a chat worked" is remembered between starts (a small JSON file). Optional.
@@ -287,35 +290,37 @@ export class TextCliAdapter implements ProviderAdapter {
     let usedModel = first;
     let finished = false;
     let stderr = "";
-    let lastOutput = Date.now();
-    const idleMs = this.options.idleMs ?? 180_000;
     const finish = (event: ChatEvent) => {
       if (finished) return;
       finished = true;
-      clearTimeout(timeout);
-      clearInterval(watchdog);
+      life.clear();
       queue.push(event);
       queue.end();
       child.stdin?.end();
     };
-    const timeout = setTimeout(() => { killTree(child); finish({ type: "failed", reason: "timeout", message: "No answer within the time limit.", text }); }, this.options.timeoutMs ?? 10 * 60_000);
-    const watchdog = setInterval(() => {
-      if (!finished && Date.now() - lastOutput >= idleMs) {
+    // Any output, on stdout or stderr, is a sign of life. Silent for idleMs, the tool is taken to wait for something
+    // that cannot come; however much it writes, it stops at the hard upper limit (timeoutMs, default MAX_REQUEST_MS),
+    // not at a fixed ten minutes that stopped a long answer that was still coming (PR 712 review).
+    const life = new LifeTimer({
+      quietMs: this.options.idleMs ?? 180_000,
+      maxMs: this.options.timeoutMs,
+      onEnd: (why) => {
         killTree(child);
-        finish({ type: "failed", reason: "provider_error", text, message: `${spec.name} stopped answering (nothing for ${Math.round(idleMs / 1000)} seconds). It may be waiting for an approval that cannot be given here.` });
-      }
-    }, Math.min(2000, Math.max(50, Math.floor(idleMs / 4))));
-    watchdog.unref?.();
+        finish(why === "max"
+          ? { type: "failed", reason: "timeout", message: "No answer within the time limit.", text }
+          : { type: "failed", reason: "provider_error", text, message: `${spec.name} stopped answering (nothing for ${Math.round(life.quietMs / 1000)} seconds). It may be waiting for an approval that cannot be given here.` });
+      },
+    });
     control.stop = () => { killTree(child); finish({ type: "cancelled", text }); };
     const attach = () => {
     child.stdout?.setEncoding("utf8");
     child.stderr?.setEncoding("utf8");
     child.stdout?.on("data", (d: string) => {
-      lastOutput = Date.now();
+      life.touch();
       text += d;
       queue.push({ type: "delta", text: d });
     });
-    child.stderr?.on("data", (d: string) => { lastOutput = Date.now(); stderr = (stderr + d).slice(-4000); });
+    child.stderr?.on("data", (d: string) => { life.touch(); stderr = (stderr + d).slice(-4000); });
     child.on("error", (error) => finish({ type: "failed", reason: "crashed", message: error.message, text }));
     child.on("close", (code) => {
       if (control.stopped) return finish({ type: "cancelled", text });
@@ -329,7 +334,7 @@ export class TextCliAdapter implements ProviderAdapter {
         usedModel = fb.model;
         stderr = "";
         text = "";
-        lastOutput = Date.now();
+        life.touch();
         try {
           child = spawnTool({ bin, prefixArgs: this.options.prefixArgs, args: spec.chatArgs(fb.model, prompt), cwd: request.cwd, env: this.baseEnv() });
         } catch (error) {
