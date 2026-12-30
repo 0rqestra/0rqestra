@@ -493,6 +493,9 @@ export class TeamRun {
   // Tasks a restart found unfinished: a resume continues them (resumable).
   private readonly interrupted = new Set<string>();
   private stopResumable = false;
+  // When the person undid the run (undone): an automatic resume would write its files again, so none is made until the
+  // person retries or resumes it themselves.
+  private undoneAt_: number | null = null;
   // Tasks that have had their one extra round.
   private readonly recovered = new Set<string>();
   // Finished or delivered work, only ever growing: what another budget segment is opened for.
@@ -774,6 +777,7 @@ export class TeamRun {
     // review reads it again when the whole job is retried).
     if (r.mode) this.mode = r.mode;
     if (r.pause) this.pauseState = r.pause;
+    if (typeof r.undoneAt === "number") this.undoneAt_ = r.undoneAt;
     if (r.usageSeq) this.ledger.continueAfter(r.usageSeq);
     if (r.wholeJob) {
       this.finalRounds = r.wholeJob.rounds;
@@ -825,6 +829,7 @@ export class TeamRun {
         ...(this.mode ? { mode: this.mode } : {}),
         ...(this.pauseState ? { pause: this.pauseState } : {}),
         interrupted: [...this.interrupted].filter((id) => this.status.get(id) === "stopped"),
+        ...(this.undoneAt_ !== null ? { undoneAt: this.undoneAt_ } : {}),
         ...(this.ledger.last ? { usageSeq: this.ledger.last } : {}),
         spent: { calls: this.priorCalls + this.calls, micros: Math.max(0, (this.o.budget?.spentMicros ?? 0) + this.micros), before: this.chainCalls },
         limits: { requests: this.requestSettings, ...(this.o.budget ? { maxMicros: this.o.budget.maxMicros } : {}) },
@@ -4379,7 +4384,14 @@ The user answered: ${q.answer}`);
     // Nothing of an unfinished attempt is put back either.
     this.connecting = null;
     this.unseen.clear();
+    // And nothing resumes it on its own (a usage pause's automatic resume would write the files again).
+    this.undoneAt_ = Date.now();
     this.persist();
+  }
+
+  // When the person undid the run, until they retry or resume it themselves.
+  get undoneAt(): number | null {
+    return this.undoneAt_;
   }
 
   // Retry (run card): runs one failed or blocked task again, with the agents as they are now, and
@@ -4387,6 +4399,9 @@ The user answered: ${q.answer}`);
   async retry(taskIds: string | string[], agents: TeamAgent[], writeGuard?: { authorize(paths: string[]): Promise<void> }, options: { switchTo?: string; keepBudget?: boolean; settings?: RunSettings } = {}): Promise<void> {
     const { plan } = this.o;
     if (this.active_) throw new Error("The team is still working on this run.");
+    // keepBudget is the app's automatic resume: never after the person undid the run. A retry or resume the person asks
+    // for is their decision to run it again.
+    if (options.keepBudget && this.undoneAt_ !== null) throw new Error("This run was undone, so it is not resumed on its own. Resume it to run it again.");
     // Several tasks at once: the ones an answer from the person was waiting for (phase 6).
     const asked = Array.isArray(taskIds) ? taskIds : [taskIds];
     const taskId = asked[0];
@@ -4437,6 +4452,7 @@ The user answered: ${q.answer}`);
     else delete this.o.writeGuard;
     this.stopped = false;
     this.stopResumable = false;
+    this.undoneAt_ = null;
     this.applySettings(options.settings);
     // A fresh request budget for a retry the person asked for; usage keeps adding up for the whole run. An automatic
     // resume continues within what is left: it never opens a new allowance.
@@ -4462,7 +4478,8 @@ The user answered: ${q.answer}`);
     for (let i = this.escalations.length - 1; i >= 0; i -= 1) if ([...again].some((id) => this.escalations[i]!.startsWith(`${id} (`))) this.escalations.splice(i, 1);
     this.notices.length = 0;
     this.o.emit({ type: "run-resumed", taskIds: [...again] });
-    for (const t of plan.tasks) if (again.has(t.id)) this.set(t, "waiting", null, 0);
+    // Started again: what stopped them before is over, so only a new stop by the app makes them resumable again.
+    for (const t of plan.tasks) if (again.has(t.id)) { this.interrupted.delete(t.id); this.set(t, "waiting", null, 0); }
     for (const t of plan.tasks) {
       if (keep.has(t.id)) {
         this.soloPending.add(t.id);

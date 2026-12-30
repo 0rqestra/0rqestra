@@ -119,7 +119,7 @@ export async function runBench(o: BenchOptions): Promise<BenchResult> {
   let stopReason: string | null = null;
   const log = (e: BenchLogEvent) => {
     const r = o.onEvent?.(e);
-    if (r && !stopReason) { stopReason = r; service.stopAll(); }
+    if (r && !stopReason) { stopReason = r; service.stopAll({ resumable: false }); }
   };
   const statuses = o.statuses;
   // The project's starting tree: the Manager and the Planner the window makes for a new project, on the connected tools.

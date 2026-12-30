@@ -502,6 +502,8 @@ export class TeamService {
     const kept = this.keptFor(v.runId, v.projectId, agentsNow, v);
     if (!kept || kept.projectId !== v.projectId) throw new Error("This run's details are no longer on this computer (the app was restarted and no checkpoint was kept), so its task cannot be retried here. Ask the Manager to fix it instead.");
     if (this.retrying.has(v.runId) || kept.run.running) throw new Error("This task is already being retried.");
+    // Security review of PR 712: an automatic resume never runs a run the person undid (it would write its files again).
+    if (auto && kept.run.undoneAt !== null) throw new Error("This run was undone, so it is not resumed on its own. Resume it to run it again.");
     if ([...this.runs.values()].some((r) => r.projectId === v.projectId)) throw new Error("The team is already working in this project. Stop it or wait.");
     const held = resume ? kept.run.resumable() : [];
     // Nothing left to write or review, but the app closed before the run's checks finished: the resume runs those.
@@ -866,7 +868,7 @@ export class TeamService {
     if (known) known.run.undone();
     else {
       const cp = this.checkpoints?.load(v.runId);
-      if (cp && cp.projectId === projectId) this.checkpoints!.save({ ...cp, written: [], writers: {}, created: [] });
+      if (cp && cp.projectId === projectId) this.checkpoints!.save({ ...cp, written: [], writers: {}, created: [], undoneAt: Date.now() });
     }
     // The run's files are back as they were, so none of them waits to be applied any more.
     accessService()?.dismissRun(projectId, v.runId);
@@ -906,8 +908,9 @@ export class TeamService {
 
   // The window's page went away (window-recovery.ts onPageGone) or the app quits: what the runs were doing is resumed
   // from the run card, also without a restart (PR 712 review).
-  stopAll(): void {
-    for (const entry of this.runs.values()) entry.run.stop({ resumable: true });
+  // resumable false: a stop that is a decision (the benchmark's), not the app going away.
+  stopAll({ resumable = true }: { resumable?: boolean } = {}): void {
+    for (const entry of this.runs.values()) entry.run.stop({ resumable });
     for (const handle of this.planning.values()) handle.stop();
   }
 
