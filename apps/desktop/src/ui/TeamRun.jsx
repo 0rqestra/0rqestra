@@ -11,11 +11,9 @@ import { errorText } from './teams-ui.mjs';
 // The plan as a live checklist while the team works.
 import { customerFinalCheck, customerRoute, refusedNote, runChecklist } from './calm-run.mjs';
 import { Markdown } from './Markdown.jsx';
+// One status per run and per part, the same words everywhere (live-chat.mjs runPhase, taskPhase).
+import { PHASE_LABEL, partsLine, runPhase, runStatusText, taskPhase } from './live-chat.mjs';
 
-const STATUS_LABEL = {
-  waiting: 'Waiting', queued: 'Queued (agent busy)', working: 'Working', waiting_context: 'Waiting for context', reviewing: 'In review', done: 'Done', unverified: 'Done, not reviewed',
-  failed: 'Failed', blocked: 'Blocked', stopped: 'Stopped',
-};
 // Short by default, like Claude and Codex: one line per task, the rest behind "Show more".
 function More({ children, label = 'Show more' }) {
   const [open, setOpen] = useState(false);
@@ -27,8 +25,6 @@ function More({ children, label = 'Show more' }) {
 
 // Phase 7.1: a review waiting for a free reviewer (the runner's note) is shown as queued, not as in review.
 const queuedReview = (t) => t.status === 'reviewing' && /^Review queued/.test(t.note || '');
-
-const RUN_LABEL = { running: 'The team is working', done: 'Finished', failed: 'Did not finish', stopped: 'Stopped', paused: 'Paused' };
 
 // Live Sync phase 3: what the shared task register said about this plan before it is assigned
 // (main/teams/task-registry.ts). blocked: a teammate holds a file, so the plan waits or changes;
@@ -379,7 +375,7 @@ export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink,
         <ul>{unfinished.files.slice(0, 8).map((f) => <li key={f.path}><code>{f.path}</code>: {f.why}</li>)}{unfinished.files.length > 8 && <li>and {unfinished.files.length - 8} more</li>}</ul>
       </div>}
       <div className="chat-work-toolbar">
-      {running && <Working label={run.paused ? 'Paused' : 'Working'} since={run.startedAt} className="team-working" />}
+      {running && <Working label={PHASE_LABEL[runPhase(run)]} since={run.startedAt} className="team-working" />}
       <div className="team-foot">
         <span className="team-actions">
           {running && onPause && <button type="button" className="shell-button" onClick={() => onPause(!run.paused)}>{run.paused ? 'Resume' : 'Pause'}</button>}
@@ -398,11 +394,11 @@ export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink,
       <details className="chat-work-disclosure">
         <summary>Details</summary>
         <div className="chat-work-details">
-          <div className="team-head"><strong>{run.status === 'paused' && run.pause?.reason === 'usage' ? 'Waiting for usage' : run.status === 'paused' ? 'Paused – budget' : RUN_LABEL[run.status] || run.status}</strong>{!running && run.startedAt && run.endedAt ? <span className="team-took">in {elapsed(run.endedAt - run.startedAt)}</span> : null}{requestsText(run) ? <span className="team-took">{requestsText(run)}</span> : null}<span className="team-goal">{run.goal}</span></div>
+          <div className="team-head"><strong>{runStatusText(run).text}</strong>{partsLine(run) ? <span className="team-took">{partsLine(run)}</span> : null}{!running && run.startedAt && run.endedAt ? <span className="team-took">in {elapsed(run.endedAt - run.startedAt)}</span> : null}{requestsText(run) ? <span className="team-took">{requestsText(run)}</span> : null}<span className="team-goal">{run.goal}</span></div>
       <ul className="team-tasks">
         {run.tasks.map((t) => (
           <li key={t.id} className={`team-task task-${t.status}`}>
-            <span className={`team-chip chip-${t.status}${queuedReview(t) ? ' chip-queued' : ''}`}>{queuedReview(t) ? 'Review queued' : STATUS_LABEL[t.status] || t.status}</span>
+            <span className={`team-chip chip-${t.status}${queuedReview(t) ? ' chip-queued' : ''}`}>{queuedReview(t) ? 'Review queued' : PHASE_LABEL[taskPhase(t, run)]}</span>
             <div className="team-task-main">
               <strong>{t.title}</strong>
               {(t.agentId || t.plannedAgentId) && <span>{nameOf(t.agentId || t.plannedAgentId)}{((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId)) ? ` · ${TOOL_NAME[((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId))] || ((t.status !== 'reviewing' && t.tool) || toolOf(t.agentId || t.plannedAgentId))}` : ''}</span>}
