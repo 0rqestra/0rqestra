@@ -40,7 +40,7 @@ import { checkpointPrompt, makeCheckpoint, type CheckpointStep, type ConnectAtte
 import { codeFiles, fileReader, graphExcerpts, graphInstructions, graphQuestion, isDiscovery, isGraphSkill, relatedTests, wantsGraph, wantsTests, type GraphProvider, type GraphStatus } from "./graph";
 import { SKIP } from "../access/folder-info";
 import { DecisionLog, decisionFor, failureAction, mayAttempt, startOrder, teamSignature, type DecisionRequest } from "./orchestration";
-import { admitShare, codeQuestion, fromShares, INTERFACE_TOPICS, optionsFromText, parseShares, withoutOptions, questionKey, routeQuestion, shareFormat, sharesText, type ProjectDecisions, type Share, type ShareProposal, type UserQuestion } from "./communication";
+import { admitShare, classifyQuestion, codeQuestion, fromShares, INTERFACE_TOPICS, optionsFromText, parseShares, withoutOptions, questionKey, routeQuestion, shareFormat, sharesText, type ProjectDecisions, type Share, type ShareProposal, type UserQuestion } from "./communication";
 import { readableFiles } from "./context-request";
 import { unusedFiles, type UnusedFile } from "./unused";
 import { accessFingerprint, clashWith, CONCURRENCY_ERROR, ContextMemo, exportsOf, FileClaims, integrationCheck, isCode, ProviderGate, readSet, sectionSizes, writeSet, type IntegrationResult, type PromptSection } from "./execution";
@@ -3455,6 +3455,9 @@ The user answered: ${q.answer}`);
         // A question it was told to look up itself and asks again: the granted folders did not have it, so the person is asked.
         // Phase 7 (found in the real app): likewise a decision asked again after the plan's text was given as its answer
         // (the plan only said to ask): without this it went round 8 times and then to the Manager.
+        // PR 712: asked again, a decision with security, money, law or data at stake goes to the person, and a minor or
+        // technical detail gets the Manager's decision again (the same one): neither goes round again.
+        if ((need.kind === "question" || need.kind === "decision") && this.routeByMeaning(task, worker, need, workspace, resolved.provided, userAsks)) continue;
         if ((need.kind === "question" || need.kind === "decision") && this.codeAnswer(task, worker, need, workspace, briefs, resolved.provided)) continue;
         if ((need.kind === "question" || need.kind === "decision") && (need.kind === "decision" || this.lookedUp.get(task.id)?.has(key)) && this.o.decisions && this.o.projectId && routeQuestion(need.ref, need.options ?? []) === "simple") { userAsks.push(need); continue; }
         resolved.provided.push(`You asked again for ${need.ref}; it was answered above. Continue with what you have.`);
@@ -3520,12 +3523,15 @@ The user answered: ${q.answer}`);
       // person's decisions available it goes to the person, instead of being refused (seen with a real model, R3).
       if ((need.kind === "decision" || need.kind === "question") && need.task && this.o.decisions && !ancestors(plan, task).some((t) => t.id === need.task)) need = { ...need, task: null };
       if ((need.kind === "decision" || need.kind === "question") && this.o.decisions && this.o.projectId) {
-        const earlier = this.o.decisions.valid(this.o.projectId, questionKey(need.ref, need.options ?? []), (paths) => fileVersions(workspace, paths));
-        if (earlier) { resolved.provided.push(`You asked: ${need.ref}\nThe user decided earlier: ${earlier.answer}`); continue; }
+        // PR 712: the project's memory answers the same question also when it is asked in other words.
+        const earlier = this.o.decisions.recall(this.o.projectId, need.ref, need.options ?? [], (paths) => fileVersions(workspace, paths));
+        if (earlier) { resolved.provided.push(`You asked: ${need.ref}\n${earlier.by === "manager" ? "The Manager decided earlier" : "The user decided earlier"}${earlier.question !== need.ref ? ` (asked as "${earlier.question.slice(0, 200)}")` : ""}: ${earlier.answer}`); continue; }
       }
       // A file a teammate made may have reached this computer's copy of a shared project since the run started.
       if (need.kind === "file" && safeRelativePath(need.ref) && fileVersions(workspace, [need.ref]).get(need.ref.toLowerCase()) == null) this.pullShared();
-      const r = resolveNeed(plan, task, need, workspace, briefs, contextBudget([worker], this.limits.contextChars), this.o.virtualResources, this.mayReadWorkspace(worker));
+      let r = resolveNeed(plan, task, need, workspace, briefs, contextBudget([worker], this.limits.contextChars), this.o.virtualResources, this.mayReadWorkspace(worker));
+      // PR 712: a decision with security, money, law or data at stake is never left to another agent.
+      if (r.kind === "route" && this.o.decisions && this.o.projectId && classifyQuestion(need.ref, this.knownFiles(2000), need.options ?? [], need.kind === "decision").stakes) r = { kind: "escalate", key: r.key, message: `Has a question only the person can decide: ${need.ref}` };
       if (r.kind === "provided") {
         if (r.picture) this.addPicture(task.id, r.picture);
         const given = `You asked for ${r.label}${need.why ? ` (${need.why})` : ""}:\n${r.content}`;
@@ -3543,6 +3549,9 @@ The user answered: ${q.answer}`);
       else if (r.kind === "refused") {
         resolved.provided.push(`Not given: ${r.message}${need.kind === "question" || need.kind === "finding" ? " Do not ask this again: decide it yourself with the facts you have, state your assumption under \"unresolved\" in your brief, and deliver." : ""}`);
         this.notices.push(`Task ${task.id} asked for something outside its scope: ${r.message}`);
+      } else if (r.kind === "escalate" && (need.kind === "decision" || need.kind === "question") && this.routeByMeaning(task, worker, need, workspace, resolved.provided, userAsks)) {
+        // PR 712: classified by what it means (communication.ts: classifyQuestion). A decision with something at stake
+        // went to the person at once; a minor or technical detail was decided by the Manager.
       } else if (r.kind === "escalate" && (need.kind === "decision" || need.kind === "question") && this.o.decisions && this.o.projectId && !this.lookedUp.get(task.id)?.has(key) && this.mayReadWorkspace(worker) && this.projectFilesFor(task).length) {
         // Files other agents made (this run or an earlier round) often answer it: in the Commercial padel test the web page's
         // agent asked the person for the API's status codes while padel/app/main.py was in the project folder. It gets one
@@ -3886,6 +3895,39 @@ The user answered: ${q.answer}`);
     return { ...resolved, provided };
   }
 
+  // Who answers a question, by what it means (PR 712; communication.ts: classifyQuestion, plain code, no model call).
+  // - Security, money, law, access or data at stake: the person, at once (no look in the folders first, never the
+  //   Manager model, which could decide it in the person's place), also when the question names code.
+  // - A minor presentation detail or a technical choice: the Manager decides, so the person is not interrupted. With
+  //   options it takes the first (agents give their recommendation first) and records it in the project's decisions, so
+  //   every task that asks gets the same answer and the person can change it; without, the asking agent decides it from
+  //   the project's existing work and says so in its brief.
+  // Returns false for everything else: how the code works (codeAnswer) and the person's product decisions go on as before.
+  private routeByMeaning(task: PlanTask, worker: TeamAgent, need: ContextNeed, workspace: string, provided: string[], userAsks: ContextNeed[]): boolean {
+    const { decisions, projectId } = this.o;
+    const c = classifyQuestion(need.ref, this.knownFiles(2000), need.options ?? [], need.kind === "decision");
+    if (c.stakes) {
+      if (!decisions || !projectId) return false;
+      if (!userAsks.includes(need)) userAsks.push(need);
+      return true;
+    }
+    if (c.route !== "minor" && c.route !== "technical") return false;
+    const what = c.route === "minor" ? "a minor detail of how the product looks or is ordered" : "a technical choice about how to build it";
+    const options = need.options ?? [];
+    if (options.length) {
+      const refs = (task.handoff?.references ?? []).flatMap((ref) => (ref.file ? [ref.file] : []));
+      const asker = { taskId: task.id, missionId: missionIdOf(this.o.runId ?? "run", task.id), agentId: worker.id, agentName: worker.name };
+      const answer = decisions && projectId
+        ? decisions.decide({ key: questionKey(need.ref, options), projectId, runId: this.o.runId ?? "run", question: need.ref, why: `The Manager decided it: ${what}.`, blocker: "", options, route: "simple", basis: Object.fromEntries(fileVersions(workspace, refs)), asker, answer: options[0]! }).answer!
+        : options[0]!;
+      provided.push(`You asked: ${need.ref}\nThe Manager decided: ${answer}. It is ${what}, which the team decides, not the person${decisions && projectId ? "; it is kept in the project's decisions, so every task gets the same answer, and the person can change it" : ""}. Continue with it.`);
+      this.notices.push(`Task ${task.id}: the Manager decided "${need.ref.replace(/\s+/g, " ").slice(0, 120)}" → ${answer} (${what}).`);
+      return true;
+    }
+    provided.push(`Not asked: "${need.ref.slice(0, 200)}" is ${what}, which the team decides, not the person. Decide it yourself so it fits the plan and the project's existing ${c.route === "minor" ? "design" : "code and conventions"}; if a task beside yours depends on it, share your choice (<orqestra-share> with topic "decision"). State your choice under "unresolved" in your brief, and deliver. Do not ask this again.`);
+    return true;
+  }
+
   // The project files a task may read on request that it does not write itself (other agents' work and the person's
   // files; never a file a later task will write), at most 60, without installed packages.
   // Philip, 30 December 2026: the menu designer asked the person how game.js calls createAudio and setWeather. A question
@@ -3894,7 +3936,7 @@ The user answered: ${q.answer}`);
   // Returns false when the question is not about code (or the agent may not read the project).
   private codeAnswer(task: PlanTask, worker: TeamAgent, need: ContextNeed, workspace: string, briefs: Map<string, ReturnBrief>, provided: string[]): boolean {
     if (!this.mayReadWorkspace(worker)) return false;
-    const named = codeQuestion(need.ref, this.knownFiles(2000), need.options ?? []);
+    const named = codeQuestion(need.ref, this.knownFiles(2000), need.options ?? [], need.kind === "decision");
     if (!named) return false;
     for (const ref of named) {
       const f = resolveNeed(this.o.plan, task, { ...need, kind: "file", ref, options: [] }, workspace, briefs, contextBudget([worker], this.limits.contextChars), this.o.virtualResources, true);
