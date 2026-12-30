@@ -51,6 +51,8 @@ export interface TaskReason {
 
 // A failed request to an agent's tool, with the tool's own reason (providers/types FailureReason).
 export class ProviderFailure extends Error {
+  // A request that showed signs of life but took too long (team/watchdog.ts): the AI is slow, not unreliable.
+  slow = false;
   constructor(message: string, readonly reason: FailureReason, readonly provider: ToolId, readonly agentId: string, readonly agentName: string, readonly model: string | null, readonly resetsAt: number | null = null, readonly limitModel?: string) {
     super(message);
   }

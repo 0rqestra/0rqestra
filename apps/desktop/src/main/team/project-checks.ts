@@ -8,7 +8,8 @@ import type { Sandbox, SandboxPolicy } from "../tool-engine/isolation";
 import { sandboxedRunner, shellQuote } from "../tool-engine/permissions";
 
 // The project's own checks, which builders and testers may run on their work before it goes to review: installing the
-// packages, the type check and the tests. One fixed list, built from package.json; never a command from a model.
+// packages, the type check, the build and the tests. One fixed list, built from package.json; never a command from a
+// model.
 //
 // Where they run:
 // - With Docker: in a locked container on a copy of the project (as test-check.ts): no environment from this computer,
@@ -19,9 +20,9 @@ import { sandboxedRunner, shellQuote } from "../tool-engine/permissions";
 //   on a computer without one) they run as the user, with the user's files and network; the customer app, which
 //   requires a sandbox, does not run them then.
 
-export type CheckId = "install" | "typecheck" | "test";
-export const CHECK_IDS: readonly CheckId[] = ["install", "typecheck", "test"];
-export const CHECK_TIMEOUT_MS: Record<CheckId, number> = { install: 10 * 60_000, typecheck: 3 * 60_000, test: 5 * 60_000 };
+export type CheckId = "install" | "typecheck" | "build" | "test";
+export const CHECK_IDS: readonly CheckId[] = ["install", "typecheck", "build", "test"];
+export const CHECK_TIMEOUT_MS: Record<CheckId, number> = { install: 10 * 60_000, typecheck: 3 * 60_000, build: 5 * 60_000, test: 5 * 60_000 };
 const OUTPUT_CHARS = 4000;
 // Keys, tokens and sign-ins never reach the project's code (the same rule as the app's approved checks, plus the
 // providers' own variables).
@@ -48,6 +49,7 @@ export function availableChecks(workspace: string): CheckId[] {
   const scripts = pkg.scripts ?? {};
   const out: CheckId[] = ["install"];
   if (scripts.typecheck || fs.existsSync(path.join(workspace, "tsconfig.json"))) out.push("typecheck");
+  if (scripts.build) out.push("build");
   if (scripts.test && !/no test specified/i.test(scripts.test)) out.push("test");
   return out;
 }
@@ -58,6 +60,7 @@ export function checkCommand(id: CheckId, workspace: string): string[] | null {
   const scripts = readPackage(workspace)?.scripts ?? {};
   if (id === "install") return ["npm", fs.existsSync(path.join(workspace, "package-lock.json")) ? "ci" : "install", "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error"];
   if (id === "typecheck") return scripts.typecheck ? ["npm", "run", "typecheck", "--silent"] : ["npx", "--no-install", "tsc", "--noEmit"];
+  if (id === "build") return ["npm", "run", "build", "--silent"];
   return ["npm", "test", "--silent"];
 }
 
@@ -75,6 +78,7 @@ const trim = (s: string) => (s.length > OUTPUT_CHARS ? `[... earlier output cut 
 
 function summary(id: CheckId, ok: boolean, out: string): string {
   if (id === "install") return ok ? "packages installed" : "the install failed";
+  if (id === "build") return ok ? "the project builds" : "the build failed";
   if (id === "typecheck") {
     const errors = (out.match(/error TS\d+/g) ?? []).length;
     return ok ? "typecheck clean" : `typecheck: ${errors || "some"} error${errors === 1 ? "" : "s"}`;

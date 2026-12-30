@@ -179,7 +179,7 @@ describe("retry checks in the service", () => {
 
   it("refuses a re-plan whose chain has used up its request budget, before anything starts", () => {
     const { svc } = service(new Tool("codex", deliver), new Tool("claude", () => approve));
-    expect(() => svc.prepare({ runId: "run9", projectId: "p1", plan, agents: agentsRaw, spentCalls: 25 })).toThrow(/used up/);
+    expect(() => svc.prepare({ runId: "run9", projectId: "p1", plan, agents: agentsRaw, spentCalls: 300 })).toThrow(/used up/);
     expect(svc.prepare({ runId: "run9", projectId: "p1", plan, agents: agentsRaw, spentCalls: 7 }).spentCalls).toBe(7);
     expect(svc.prepare({ runId: "run9", projectId: "p1", plan, agents: agentsRaw, spentCalls: "9" }).spentCalls).toBeUndefined();
   });

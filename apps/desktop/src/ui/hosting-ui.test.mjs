@@ -19,6 +19,29 @@ describe('hosted project controls', () => {
     expect(on(hostControls(status('not_deployed')))).toEqual(['deploy']);
   });
 
+  // Philip, 30 December 2026: Deploy on a project saved on this computer only failed with "saved on your computer only".
+  it('offers the Orqestra Cloud step instead of Deploy for a project on this computer only', () => {
+    const local = hostControls(status('not_deployed'), { inCloud: false });
+    expect(on(local)).toEqual([]);
+    expect(local.cloudFirst).toBe(true);
+    expect(hostControls(status('not_deployed')).cloudFirst).toBe(false);
+    // Someone who may only look, or the Local view, gets neither.
+    expect(hostControls(status('not_deployed'), { inCloud: false, canEdit: false }).cloudFirst).toBe(false);
+    expect(hostControls(status('not_deployed'), { inCloud: false, where: 'local' }).cloudFirst).toBe(false);
+    // A project that was deployed before keeps its Redeploy.
+    const before = hostControls(status('running', { version: 1, url: URL, versions: [1] }), { inCloud: false });
+    expect(before.deploy).toBe(true);
+    expect(before.cloudFirst).toBe(false);
+  });
+
+  it('shows the cloud step in the hosting row and opens Add a teammate from the preview', () => {
+    const bar = readFileSync(new globalThis.URL('./HostingBar.jsx', import.meta.url), 'utf8');
+    expect(bar).toMatch(/inCloud: Boolean\(shared\)/);
+    expect(bar).toMatch(/controls\.cloudFirst && <div/);
+    const app = readFileSync(new globalThis.URL('./App.jsx', import.meta.url), 'utf8');
+    expect(app).toMatch(/onPutInCloud=\{linkedTeam\?null:\(\)=>setDialog\(\{kind:'project-share',projectId:project\.id\}\)\}/);
+  });
+
   it('waits while something is going on', () => {
     for (const s of ['queued', 'building', 'starting']) expect(on(hostControls(status(s, { versions: [1] })))).toEqual([]);
   });

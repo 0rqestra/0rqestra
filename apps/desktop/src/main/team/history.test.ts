@@ -35,6 +35,16 @@ describe("undo", () => {
     expect(() => undoRun(ws, "r1")).toThrow(/already undone/);
   });
 
+  it("snapshots anew when a run writes again after it was undone (a resume), so it can be undone again", () => {
+    writeFiles(ws, [{ path: "a.txt", content: "original" }]);
+    const snap = run("r1", { "a.txt": "first attempt" });
+    undoRun(ws, "r1");
+    snap.before(["a.txt"]);
+    writeFiles(ws, [{ path: "a.txt", content: "after the resume" }]);
+    expect(undoRun(ws, "r1")).toEqual({ restored: ["a.txt"], removed: [] });
+    expect(read("a.txt")).toBe("original");
+  });
+
   it("keeps the first version when a run writes a file twice (retries)", () => {
     writeFiles(ws, [{ path: "a.txt", content: "original" }]);
     const snap = run("r1", { "a.txt": "attempt 1" });

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { runEndMessage } from './calm-run.mjs';
-import { autoRecovery, CHAIN_MICROS, chainFor, chainOf, MAX_AUTO_REPLANS, newTeamRun, runCostMicros, startChain, startRefusal } from './live-chat.mjs';
+import { autoRecovery, CHAIN_CALLS, CHAIN_MICROS, chainFor, chainOf, MAX_AUTO_REPLANS, newTeamRun, runCostMicros, startChain, startRefusal } from './live-chat.mjs';
 
 const plan = { goal: 'Padel booking', tasks: [
   { id: 'db', title: 'Database', role: 'Developer', deliverables: ['db.sql'] },
@@ -61,8 +61,10 @@ describe('autoRecovery', () => {
   });
   it('shares one request budget across the chain', () => {
     const near = finished('failed', [{ status: 'failed' }, { status: 'done' }], { chain: { id: 'run-0', replans: 1, spentCalls: 12 } });
+    // A paused run waits for resources and resumes; it is never re-planned.
+    expect(autoRecovery(finished('paused', [{ status: 'blocked' }]))).toEqual({ replan: false, why: 'paused' });
     expect(autoRecovery(near).chain).toEqual({ id: 'run-0', replans: 2, spentCalls: 18, spentMicros: 0 });
-    const spent = finished('failed', [{ status: 'failed' }, { status: 'done' }], { calls: 10, chain: { id: 'run-0', replans: 1, spentCalls: 15 } });
+    const spent = finished('failed', [{ status: 'failed' }, { status: 'done' }], { calls: 10, chain: { id: 'run-0', replans: 1, spentCalls: CHAIN_CALLS - 10 } });
     expect(autoRecovery(spent)).toMatchObject({ replan: false, why: 'budget' });
   });
 });

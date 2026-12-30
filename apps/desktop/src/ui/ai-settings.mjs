@@ -8,9 +8,32 @@ export const ROUTING_MODES = [
   { id: 'balanced', name: 'Balanced', text: 'A light model for simple tasks, a strong one for planning, hard code and the final review.' },
   { id: 'performance', name: 'Performance', text: 'The strongest model for every task that writes or decides. Uses your limits faster.' },
 ];
-export const DEFAULT_AI_SETTINGS = { off: [], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '' };
+export const DEFAULT_AI_SETTINGS = { off: [], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '', budgetMode: 'adaptive', plannedRequests: 100, hardRequestLimit: null, autoResume: true, autoRecovery: true, replaceAgents: true, maxAgents: null };
 // The person's own instructions for every chat (Settings → General; main/chat-service.ts takes at most as many).
 export const MAX_INSTRUCTIONS = 1500;
+// The request budget of a team run (main/team/request-budget.ts). A request is one question to one agent.
+export const BUDGET_MODES = [
+  { id: 'adaptive', name: 'Adaptive', text: 'Recommended. When the planned requests are used up, the run continues as long as it is still finishing work, up to three times the plan or your limit.' },
+  { id: 'fixed', name: 'Fixed', text: 'The run pauses when the planned requests are used up. Resume gives it as many again.' },
+  { id: 'until_done', name: 'Until done', text: 'Continues while it is still finishing work, until it is done or reaches your limit.' },
+];
+const requestCount = (n) => (Number.isInteger(n) && n > 0 ? Math.min(n, 10000) : null);
+// Agents working side by side in a run. The Manager is one more, so nine is ten agents in all; null: the app decides.
+export const MAX_AGENTS_AT_ONCE = 9;
+export const agentsAtOnce = (n) => (Number.isInteger(n) && n > 0 ? Math.min(n, MAX_AGENTS_AT_ONCE) : null);
+// What a start, a retry and a resume send besides the budget.
+export const orchestrationOf = (settings) => ({
+  autoRecovery: settings?.autoRecovery !== false,
+  replaceAgents: settings?.replaceAgents !== false,
+  ...(agentsAtOnce(settings?.maxAgents) ? { maxAgents: agentsAtOnce(settings.maxAgents) } : {}),
+});
+// What a start, a retry and a resume send the runner.
+export const requestBudgetOf = (settings) => ({
+  mode: BUDGET_MODES.some((m) => m.id === settings?.budgetMode) ? settings.budgetMode : 'adaptive',
+  planned: requestCount(settings?.plannedRequests) ?? 100,
+  hardLimit: requestCount(settings?.hardRequestLimit),
+});
+
 // Step 4: how many builders a run uses. Auto: one builder for a small or tightly connected job, a team for 3+ largely
 // independent parts (the app decides from the plan and says why on the run card).
 export const TEAM_SIZES = [
@@ -115,7 +138,8 @@ export function cleanAISettings(raw) {
   // Quick fixes (experimental, Orqestra Dev): a small, clear change goes straight to one Builder (main/team/quick-fix.ts).
   const quickFix = v.quickFix === true;
   const instructions = typeof v.instructions === 'string' ? v.instructions.slice(0, MAX_INSTRUCTIONS) : '';
-  return { off, offModels, mode, teamSize, noRetention, quickFix, instructions };
+  const budget = requestBudgetOf(v);
+  return { off, offModels, mode, teamSize, noRetention, quickFix, instructions, budgetMode: budget.mode, plannedRequests: budget.planned, hardRequestLimit: budget.hardLimit, autoResume: v.autoResume !== false, autoRecovery: v.autoRecovery !== false, replaceAgents: v.replaceAgents !== false, maxAgents: agentsAtOnce(v.maxAgents) };
 }
 
 export function readAISettings(storage) {

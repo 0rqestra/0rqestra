@@ -11,6 +11,7 @@ import { ADVISOR_MAX_TOKENS, ADVISOR_TIMEOUT_MS, advisorMessages, advisorModel, 
 import type { ComplexityAdvice } from "../intelligent-routing";
 import { EventQueue, isUpstreamFailure, type UpstreamFailure, type FailureCode, type ChatEvent, type ChatHandle, type ChatRequest, type ConnectionAdapters, type ConnectionId, type FailureReason, type ProviderAdapter, type ProviderStatus, type Usage } from "../providers/types";
 import { systemFetch } from "../net/system-fetch";
+import { aliveSignal, duration, LifeTimer, requestScale, type LifeEnd } from "../providers/liveness";
 import { withPermit, type WebResearch } from "../web-research";
 
 // Orqestra AI in the customer app: AI paid from the person's Orqestra credits, through Orqestra's gateway (the Edge
@@ -36,6 +37,11 @@ export interface OrqestraAIDeps {
   now?: () => number;
   // How long a model list is kept before it is read again.
   refreshMs?: number;
+  // How long an answer may go without anything from the gateway for a small, low-effort request (default ten
+  // minutes; longer for a higher level of effort and a large prompt), and how long it may take in all, however much
+  // keeps coming (default MAX_REQUEST_MS). providers/liveness.ts.
+  quietMs?: number;
+  maxMs?: number;
 }
 
 export type AIState = "ready" | "no_backend" | "signed_out" | "not_enabled" | "unreachable" | "checking";
@@ -222,20 +228,33 @@ const RPC_REFUSALS: Record<string, string> = {
 const MAX_BUDGET_MICROS = 10_000_000_000;
 const SHARED_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// Reads server-sent events ("data: …" lines).
-async function readEvents(body: ReadableStream<Uint8Array>, onData: (data: string) => void): Promise<void> {
+// Reads server-sent events ("data: …" lines). onBytes: anything at all arrived (a comment line that keeps the
+// connection open included), a sign that the answer still comes.
+async function readEvents(body: ReadableStream<Uint8Array>, onData: (data: string) => void, onBytes: () => void = () => {}): Promise<void> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let rest = "";
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
+    onBytes();
     rest += decoder.decode(value, { stream: true });
     const lines = rest.split(/\r?\n/);
     rest = lines.pop() ?? "";
     for (const line of lines) if (line.startsWith("data:")) onData(line.slice(5).trim());
   }
   if (rest.startsWith("data:")) onData(rest.slice(5).trim());
+}
+
+// Which sign of life a streamed chunk's delta is: reasoning (reasoning_content or reasoning, as OpenAI-compatible
+// gateways stream it) or a tool call. The answer's own text is not one (it is sent as text), and neither is the
+// encrypted reasoning the gateway hands back after the answer (orqestra_reasoning).
+export function streamActivity(delta: Record<string, unknown> | undefined): "thinking" | "tool" | null {
+  if (!delta) return null;
+  const has = (v: unknown) => (typeof v === "string" ? v.length > 0 : Array.isArray(v) ? v.length > 0 : v !== null && v !== undefined && typeof v === "object");
+  if (has(delta.tool_calls)) return "tool";
+  if (has(delta.reasoning_content) || has(delta.reasoning)) return "thinking";
+  return null;
 }
 
 // What a model can do, as the gateway lists it (GET /models, `orqestra`). A gateway without the list: text only.
@@ -624,13 +643,20 @@ export class OrqestraAI {
     const finish = (event: ChatEvent) => {
       if (finished) return;
       finished = true;
-      clearTimeout(timeout);
+      life.clear();
       queue.push(event);
       queue.end();
     };
     const fail = (reason: FailureReason, message: string, failureCode?: FailureCode) => finish({ type: "failed", reason, message, text, ...(failureCode ? { failureCode } : {}) });
-    let timedOut = false;
-    const timeout = setTimeout(() => { timedOut = true; abort.abort(); }, 10 * 60_000);
+    // Not a fixed ten minutes (PR 712 review): an answer that keeps coming goes on, up to the hard upper limit; one
+    // with nothing at all from the gateway for long is ended.
+    let timedOut: LifeEnd | null = null;
+    const life = new LifeTimer({
+      quietMs: (this.deps.quietMs ?? 10 * 60_000) * requestScale(request.effort, request.text.length + (request.stable?.length ?? 0)),
+      maxMs: this.deps.maxMs,
+      onEnd: (why) => { timedOut = why; abort.abort(); },
+    });
+    const alive = aliveSignal((event) => queue.push(event));
 
     await this.refresh();
     const backend = this.deps.backend();
@@ -690,15 +716,18 @@ export class OrqestraAI {
           broke = typeof e.message === "string" ? cleanError(e.message) : "The answer broke off. Nothing was charged.";
           return;
         }
-        const choice = (Array.isArray(json.choices) ? json.choices[0] : null) as { delta?: { content?: unknown }; finish_reason?: unknown } | null;
+        const choice = (Array.isArray(json.choices) ? json.choices[0] : null) as { delta?: { content?: unknown; tool_calls?: unknown } & Record<string, unknown>; finish_reason?: unknown } | null;
         if (typeof choice?.finish_reason === "string") finishReason = choice.finish_reason;
+        // Reasoning or a tool call before the answer, where the gateway streams them: signs of life (team/watchdog.ts).
+        const step = streamActivity(choice?.delta);
+        if (step) alive(step);
         const delta = typeof choice?.delta?.content === "string" ? choice.delta.content : "";
         if (delta) { text += delta; queue.push({ type: "delta", text: delta }); }
         if (json.usage) {
           const charged = (json.orqestra as { charged_micros?: unknown } | undefined)?.charged_micros;
           usage = { ...(usageOf(json.usage) ?? { inputTokens: null, outputTokens: null }), ...(typeof charged === "number" ? { chargedMicros: charged } : {}) };
         }
-      });
+      }, () => life.touch());
       if (control.stopped) return finish({ type: "cancelled", text });
       // A broken-off answer was not charged, so it is not kept as a finished one.
       if (broke) return fail("provider_error", broke);
@@ -709,7 +738,7 @@ export class OrqestraAI {
       finish({ type: "completed", text: text.replace(/\s+$/, ""), usage, limits: [], ...(finishReason === "length" ? { cutOff: true } : {}) });
     } catch {
       if (control.stopped) return finish({ type: "cancelled", text });
-      if (timedOut) return fail("timeout", "No answer within the time limit.");
+      if (timedOut) return fail("timeout", timedOut === "max" ? "No answer within the time limit." : `No answer within the time limit (nothing came for ${duration(life.quietMs)}).`);
       this.invalidate();
       fail("provider_error", PROBLEMS.unreachable);
     }

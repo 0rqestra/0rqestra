@@ -57,6 +57,7 @@
 .settings-row small{font-size:11.5px;color:var(--shell-muted);line-height:1.5}
 .settings-input{width:220px;padding:8px 11px;border-radius:9px;border:1px solid var(--shell-line);background:var(--shell-bg);color:var(--shell-text);font-size:12.5px}
 .settings-input:focus{outline:2px solid light-dark(#1f1f1f33,#ececec44);border-color:var(--shell-accent)}
+.settings-input.settings-number{width:96px;flex:none}
 .settings-note{font-size:11.5px;color:var(--shell-muted);line-height:1.5;margin:16px 0 0}
 .settings-actions{padding-top:18px}
 .settings-pill{flex:none;font-size:11px;padding:4px 9px;border-radius:999px;background:var(--shell-hover);color:var(--shell-muted)}

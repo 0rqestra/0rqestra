@@ -21,10 +21,13 @@ import { quickFixAgent, quickFixTriage } from "./quick-fix";
 import { adapterOf, isConnectionId, isToolId, PROVIDER_IDS, type AdapterSet, type ProviderId, type ToolId } from "../providers/types";
 
 // Model ids: a connection's may have a slash (hosted models) and never reach a command line.
-type Prepared = { mode?: ModeChoice; playbook?: ManagerPlaybook; runId: string; projectId: string; plan: Plan; agents: TeamAgent[]; panelTools?: ProviderId[]; routing?: RoutingMode; toolModels?: ToolModels; spentCalls?: number; budget?: { maxMicros: number; spentMicros: number } };
+type Prepared = { mode?: ModeChoice; playbook?: ManagerPlaybook; runId: string; projectId: string; plan: Plan; agents: TeamAgent[]; panelTools?: ProviderId[]; routing?: RoutingMode; toolModels?: ToolModels; spentCalls?: number; budget?: { maxMicros: number; spentMicros: number }; requestBudget?: BudgetSettings; recovery?: boolean; replaceAgents?: boolean; maxAgents?: number };
+// Agents working side by side, as the person set it (the Manager is one more); null: the engine decides.
+const agentsAtOnce = (v: unknown): number | null => (typeof v === "number" && Number.isInteger(v) && v > 0 ? Math.min(v, 9) : null);
 const modelPattern = (tool: unknown) => (isConnectionId(tool) ? MODEL_ID : MODEL_NAME);
 import { directPlan, missingProjectFiles, parsePlan, TEAM_ROLES, type Plan } from "./plan";
-import { DEFAULT_LIMITS, needsOf, reviewerFor, TeamRun, withoutManager, type RunOptions, type TeamAgent, type TeamEvent } from "./runner";
+import { budgetSettings, RequestBudget, type BudgetSettings } from "./request-budget";
+import { DEFAULT_LIMITS, needsOf, reviewerFor, TeamRun, withoutManager, type RunOptions, type RunSettings, type TeamAgent, type TeamEvent } from "./runner";
 import { isCapability, isPermission, missingText, qualified } from "./assignment";
 import { knownReferences } from "./mission";
 import { ProjectDecisions, type UserQuestion } from "./communication";
@@ -131,7 +134,7 @@ export type TeamEmit = (runId: string, event: TeamEvent) => void;
 
 // A run the window may still retry a task of: kept in memory after it finished, and rebuilt from its
 // checkpoint after the app restarts (checkpoint.ts). emit: where its events go now.
-interface KeptRun { mode?: ModeChoice; playbook?: ManagerPlaybook; projectId: string; run: TeamRun; plan: Plan; coordId: string; retries: number; emit: TeamEmit | null; panelTools?: ProviderId[]; routing?: RoutingMode; toolModels?: ToolModels; spentCalls?: number; budget?: { maxMicros: number; spentMicros: number }; bare?: boolean }
+interface KeptRun { mode?: ModeChoice; playbook?: ManagerPlaybook; projectId: string; run: TeamRun; plan: Plan; coordId: string; retries: number; emit: TeamEmit | null; panelTools?: ProviderId[]; routing?: RoutingMode; toolModels?: ToolModels; spentCalls?: number; budget?: { maxMicros: number; spentMicros: number }; requestBudget?: BudgetSettings; recovery?: boolean; replaceAgents?: boolean; maxAgents?: number; bare?: boolean }
 type ToolModels = Partial<Record<string, ToolModel[]>>;
 
 // The models each signed-in AI offers (from its status), for routing: only names the command line accepts.
@@ -152,7 +155,7 @@ export function parseToolModels(raw: unknown): ToolModels {
 const KEEP_RUNS = 12;
 
 // taskIds: several tasks at once (the ones an answer from the person was waiting for, phase 6); taskId is the first.
-export type RetryPrepared = { kept: KeptRun; runId: string; taskId: string; taskIds?: string[]; agents: TeamAgent[]; coordId: string; scope: Plan; switchTo?: string };
+export type RetryPrepared = { kept: KeptRun; runId: string; taskId: string; taskIds?: string[]; agents: TeamAgent[]; coordId: string; scope: Plan; switchTo?: string; auto?: boolean; settings?: RunSettings };
 
 // A start that only the person can make possible: the window says so and asks the Manager for no new plan (team-ipc.ts).
 export class NeedsPerson extends Error {}
@@ -269,13 +272,16 @@ export class TeamService {
     const toolModels = routing ? toolModelsWithModelsOff(parseToolModels(v.toolModels), this.modelsOff.get(v.projectId as string)) : {};
     // A re-plan in a chain: the requests the chain's earlier runs used count against this run's budget too.
     const spentCalls = typeof v.spentCalls === "number" && Number.isInteger(v.spentCalls) && v.spentCalls > 0 ? Math.min(v.spentCalls, 10_000) : 0;
-    if (spentCalls >= DEFAULT_LIMITS.maxCalls) throw new Error(`The ${DEFAULT_LIMITS.maxCalls} agent requests for this piece of work are used up.`);
+    const requestBudget = budgetSettings(v.requestBudget, DEFAULT_LIMITS.maxCalls);
+    const most = new RequestBudget(requestBudget).most;
+    if (spentCalls >= most) throw new Error(`The ${most} agent requests for this piece of work are used up.`);
     // The chain's cost budget (micro-dollars): what earlier rounds and re-plans spent counts (runner.ts budget).
     const budget = budgetOf(v.budget);
     if (budget && budget.spentMicros >= budget.maxMicros) throw new Error(`The cost budget of $${(budget.maxMicros / 1_000_000).toFixed(2)} for this piece of work is used up.`);
     // Step 4: solo or team for this run, as the person chose under Settings (auto by default).
     const mode: ModeChoice = isModeChoice(v.mode) ? v.mode : "auto";
-    return { mode, runId, projectId, playbook, plan, agents, ...(spentCalls ? { spentCalls } : {}), ...(budget ? { budget } : {}), ...(plan.pool.length ? { panelTools: plan.pool } : {}), ...(routing ? { routing, toolModels } : {}) };
+    // The person's settings for automatic recovery and agent replacement (on unless turned off).
+    return { mode, runId, projectId, playbook, plan, agents, requestBudget, ...(v.autoRecovery === false ? { recovery: false } : {}), ...(v.replaceAgents === false ? { replaceAgents: false } : {}), ...(agentsAtOnce(v.maxAgents) ? { maxAgents: agentsAtOnce(v.maxAgents)! } : {}), ...(spentCalls ? { spentCalls } : {}), ...(budget ? { budget } : {}), ...(plan.pool.length ? { panelTools: plan.pool } : {}), ...(routing ? { routing, toolModels } : {}) };
   }
 
   // A request the user gives one agent directly, from its panel in the tree: a one-task plan for that agent.
@@ -329,7 +335,7 @@ export class TeamService {
     if (this.runs.has(runId)) throw new Error("This run already exists.");
     if ([...this.runs.values()].some((r) => r.projectId === projectId)) throw new Error("The team is already working in this project. Stop it or wait.");
     const workspace = this.workspaceFor(projectId);
-    const kept: KeptRun = { ...(prepared.mode ? { mode: prepared.mode } : {}), projectId, run: null as unknown as TeamRun, plan, coordId: runId, retries: 0, emit, ...(prepared.playbook ? { playbook: prepared.playbook } : {}), ...(prepared.panelTools ? { panelTools: prepared.panelTools } : {}), ...(prepared.routing ? { routing: prepared.routing, toolModels: prepared.toolModels ?? {} } : {}), ...(prepared.spentCalls ? { spentCalls: prepared.spentCalls } : {}), ...(prepared.budget ? { budget: prepared.budget } : {}) };
+    const kept: KeptRun = { ...(prepared.mode ? { mode: prepared.mode } : {}), projectId, run: null as unknown as TeamRun, plan, coordId: runId, retries: 0, emit, ...(prepared.playbook ? { playbook: prepared.playbook } : {}), ...(prepared.panelTools ? { panelTools: prepared.panelTools } : {}), ...(prepared.routing ? { routing: prepared.routing, toolModels: prepared.toolModels ?? {} } : {}), ...(prepared.spentCalls ? { spentCalls: prepared.spentCalls } : {}), ...(prepared.budget ? { budget: prepared.budget } : {}), ...(prepared.requestBudget ? { requestBudget: prepared.requestBudget } : {}), ...(prepared.recovery === false ? { recovery: false } : {}), ...(prepared.replaceAgents === false ? { replaceAgents: false } : {}), ...(prepared.maxAgents ? { maxAgents: prepared.maxAgents } : {}) };
     this.liveAgents.set(projectId, agents);
     const run = this.makeRun(runId, kept, agents, writeGuard);
     kept.run = run;
@@ -434,7 +440,7 @@ export class TeamService {
     const store = this.checkpoints;
     const checkpoints = store ? { save: (state: RunState) => store.save({ version: 1, runId, projectId, plan, savedAt: new Date().toISOString(), ...state }) } : undefined;
     return new TeamRun({ runId, projectId, decisions: this.decisions, reviewByRisk: true, mode: kept.mode ?? "auto", ...(this.testRunner ? { tests: this.testRunner } : {}), checks: this.checksFor?.(projectId) ?? null, ...(this.webFor?.(projectId) ? { webSearch: this.webFor(projectId)! } : {}), ...(this.sharedFilesFor?.(projectId) ? { sharedFiles: this.sharedFilesFor(projectId)! } : {}), playbook: kept.playbook ?? sharedBook(this.shared?.view(projectId) ?? null) ?? this.decisions.playbook(projectId),
-      ...(this.shared ? { sharedContext: () => this.shared?.view(projectId) ?? null, refreshSharedContext: () => this.shared!.load(projectId) } : {}), ...(access && virtualResources ? { memory: (id) => access.missionMemory(id) } : {}), plan, agents, agentsNow: () => this.liveAgents.get(projectId) ?? agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.spentCalls && !restore ? { spentCalls: kept.spentCalls } : {}), ...(kept.budget ? { budget: restore ? { maxMicros: kept.budget.maxMicros, spentMicros: 0 } : kept.budget } : {}), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(kept.routing ? { routing: kept.routing, toolModels: kept.toolModels ?? {} } : {}), ...(this.router ? { router: this.router } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(library ? { library } : {}), ...(virtualResources ? { virtualResources } : {}), ...(indexSources ? { indexSources } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
+      ...(this.shared ? { sharedContext: () => this.shared?.view(projectId) ?? null, refreshSharedContext: () => this.shared!.load(projectId) } : {}), ...(access && virtualResources ? { memory: (id) => access.missionMemory(id) } : {}), plan, agents, agentsNow: () => this.liveAgents.get(projectId) ?? agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.spentCalls && !restore ? { spentCalls: kept.spentCalls } : {}), ...(kept.requestBudget ? { requestBudget: kept.requestBudget } : {}), recovery: kept.recovery !== false, replaceAgents: kept.replaceAgents !== false, ...(kept.maxAgents ? { limits: { maxParallel: kept.maxAgents } } : {}), ...(restore ? restoredBudget(kept.budget?.maxMicros ?? restore.limits?.maxMicros, restore) : kept.budget ? { budget: kept.budget } : {}), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(kept.routing ? { routing: kept.routing, toolModels: kept.toolModels ?? {} } : {}), ...(this.router ? { router: this.router } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(library ? { library } : {}), ...(virtualResources ? { virtualResources } : {}), ...(indexSources ? { indexSources } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
       kept.emit?.(runId, event);
       // The run's review (Manager chat → Review changes) shows what the app saw: outcomes per task.
       try {
@@ -455,11 +461,11 @@ export class TeamService {
 
   // After a restart: the run rebuilt from its checkpoint (finished tasks keep their output), with what the retry sent
   // (retrySettings): how each request's model is chosen and the cost budget, which nothing else knows after a restart.
-  private restored(runId: string, projectId: string, agents: TeamAgent[], settings: Pick<KeptRun, "routing" | "toolModels" | "budget"> = {}): KeptRun | null {
+  private restored(runId: string, projectId: string, agents: TeamAgent[], settings: Pick<KeptRun, "routing" | "toolModels" | "budget" | "requestBudget"> = {}): KeptRun | null {
     const cp = this.checkpoints?.load(runId);
     if (!cp || cp.projectId !== projectId) return null;
     // bare: rebuilt to show its card (its backups) without the settings, which keptFor adds before its first retry.
-    const kept: KeptRun = { projectId, run: null as unknown as TeamRun, plan: cp.plan, ...(cp.plan.pool ? {panelTools: cp.plan.pool} : {}), coordId: runId, retries: 0, emit: null, ...(settings.routing || settings.budget ? settings : { bare: true }) };
+    const kept: KeptRun = { projectId, run: null as unknown as TeamRun, plan: cp.plan, ...(cp.plan.pool ? {panelTools: cp.plan.pool} : {}), coordId: runId, retries: 0, emit: null, ...(settings.routing || settings.budget || settings.requestBudget ? settings : { bare: true }) };
     kept.run = this.makeRun(runId, kept, agents, undefined, cp);
     this.keep(runId, kept);
     return kept;
@@ -487,31 +493,44 @@ export class TeamService {
     const v = (raw ?? {}) as Record<string, unknown>;
     if (typeof v.runId !== "string" || !ID.test(v.runId)) throw new Error("Invalid run id.");
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
-    if (typeof v.taskId !== "string" || !ID.test(v.taskId)) throw new Error("Invalid task id.");
+    // resume: every task a resource limit holds (or a restart interrupted), instead of one the person picked. auto: the
+    // app resumes on its own, which continues within the budget that is left.
+    const resume = v.resume === true;
+    const auto = resume && v.auto === true;
+    if (!resume && (typeof v.taskId !== "string" || !ID.test(v.taskId))) throw new Error("Invalid task id.");
     const agentsNow = this.agentsIn(v);
     const kept = this.keptFor(v.runId, v.projectId, agentsNow, v);
     if (!kept || kept.projectId !== v.projectId) throw new Error("This run's details are no longer on this computer (the app was restarted and no checkpoint was kept), so its task cannot be retried here. Ask the Manager to fix it instead.");
     if (this.retrying.has(v.runId) || kept.run.running) throw new Error("This task is already being retried.");
+    // Security review of PR 712: an automatic resume never runs a run the person undid (it would write its files again).
+    if (auto && kept.run.undoneAt !== null) throw new Error("This run was undone, so it is not resumed on its own. Resume it to run it again.");
     if ([...this.runs.values()].some((r) => r.projectId === v.projectId)) throw new Error("The team is already working in this project. Stop it or wait.");
-    const task = kept.plan.tasks.find((t) => t.id === v.taskId);
-    if (!task) throw new Error("Unknown task.");
-    if (!["failed", "blocked", "stopped"].includes(kept.run.statusOf(task.id) ?? "")) throw new Error("Only a task that failed or is blocked can be retried.");
+    const held = resume ? kept.run.resumable() : [];
+    // Nothing left to write or review, but the app closed before the run's checks finished: the resume runs those.
+    const checksOnly = resume && !held.length && kept.run.checksPending();
+    if (resume && !held.length && !checksOnly) throw new Error("Nothing in this run is waiting to continue.");
+    const task = kept.plan.tasks.find((t) => t.id === (resume ? held[0] : v.taskId));
+    if (!task && !checksOnly) throw new Error("Unknown task.");
+    if (task && !["failed", "blocked", "stopped"].includes(kept.run.statusOf(task.id) ?? "")) throw new Error("Only a task that failed or is blocked can be retried.");
     const agents = agentsNow;
     // Retry with a backup agent the card offered after a usage limit.
     const switchTo = typeof v.switchTo === "string" && ID.test(v.switchTo) ? v.switchTo : undefined;
-    if (switchTo && !agents.some((a) => a.id === switchTo && kept.run.canReplace(task, a))) throw new Error("That backup agent is no longer in the team with this task's role.");
+    if (switchTo && !(task && agents.some((a) => a.id === switchTo && kept.run.canReplace(task, a)))) throw new Error("That backup agent is no longer in the team with this task's role.");
     this.retrying.add(v.runId);
     kept.retries += 1;
     // Coordinated under a new id: the earlier attempt's reservation and brief are final.
     const coordId = `${v.runId}-retry${kept.retries}`.slice(0, 100);
-    const dependents = kept.plan.tasks.filter((t) => t.dependsOn.includes(task.id));
-    const scope: Plan = { ...kept.plan, tasks: [task, ...dependents] };
-    return { kept, runId: v.runId, taskId: task.id, agents, coordId, scope, ...(switchTo ? { switchTo } : {}) };
+    const ids = resume ? held : [task!.id];
+    // A check that fails may send any part back, so the checks alone reserve the whole run's files.
+    const scope: Plan = checksOnly ? kept.plan : { ...kept.plan, tasks: kept.plan.tasks.filter((t) => ids.includes(t.id) || t.dependsOn.some((d) => ids.includes(d))) };
+    return { kept, runId: v.runId, taskId: task?.id ?? "", ...(resume ? { taskIds: held } : {}), agents, coordId, scope, settings: runSettings(v), ...(switchTo ? { switchTo } : {}), ...(auto ? { auto } : {}) };
   }
 
   // Whether the tools the retried task needs are signed in, as a reason the card can act on.
   async retryReadiness(p: RetryPrepared): Promise<TaskReason | null> {
-    const task = p.kept.plan.tasks.find((t) => t.id === p.taskId)!;
+    const task = p.kept.plan.tasks.find((t) => t.id === p.taskId);
+    // Only the run's checks are left: no agent has to be ready for those.
+    if (!task) return null;
     // Retrying with a backup checks that backup's tool; otherwise the task's agents in priority order.
     const chosen = p.switchTo ? p.agents.filter((x) => x.id === p.switchTo) : [];
     // Phase 3: the agents qualified by capability and permission (assignment.ts), in the order they are chosen.
@@ -548,7 +567,7 @@ export class TeamService {
     kept.emit = emit;
     this.runs.set(runId, { projectId: kept.projectId, run: kept.run });
     this.liveAgents.set(kept.projectId, p.agents);
-    void kept.run.retry(p.taskIds?.length ? p.taskIds : p.taskId, p.agents, writeGuard, p.switchTo ? { switchTo: p.switchTo } : {}).catch((error: unknown) => {
+    void kept.run.retry(p.taskIds ?? p.taskId, p.agents, writeGuard, { ...(p.switchTo ? { switchTo: p.switchTo } : {}), ...(p.auto ? { keepBudget: true } : {}), ...(p.settings ? { settings: p.settings } : {}) }).catch((error: unknown) => {
       emit(runId, { type: "run-finished", status: "failed", summary: error instanceof Error ? error.message : String(error), files: [], calls: 0, usage: { inputTokens: 0, outputTokens: 0 } });
     }).finally(() => {
       this.runs.delete(runId);
@@ -595,7 +614,7 @@ export class TeamService {
     kept.retries += 1;
     const coordId = `${q.runId}-retry${kept.retries}`.slice(0, 100);
     const tasks = kept.plan.tasks.filter((t) => ids.includes(t.id) || t.dependsOn.some((d) => ids.includes(d)));
-    return { status: "retry", prepared: { kept, runId: q.runId, taskId: ids[0]!, taskIds: ids, agents, coordId, scope: { ...kept.plan, tasks } } };
+    return { status: "retry", prepared: { kept, runId: q.runId, taskId: ids[0]!, taskIds: ids, agents, coordId, scope: { ...kept.plan, tasks }, settings: runSettings(v) } };
   }
 
   // The person's saved decisions in a project, and a change to one: a new answer (replace) or taking it back (revoke).
@@ -757,6 +776,9 @@ export class TeamService {
       throw new Error("Metered API is off. Turn it on in AI accounts.");
     if (sharedLimits.limit(planner!.tool, planner!.model)) throw new Error("The Planner is out of usage. Choose another available Planner.");
     if (planner!.role !== "Planner") throw new Error("The plan can only be made by a Planner.");
+    // A re-plan is part of the same piece of work: once its cost budget is spent, no Planner request is sent either.
+    const budget = budgetOf(v.budget);
+    if (budget && budget.spentMicros >= budget.maxMicros) throw new Error(`The cost budget of $${(budget.maxMicros / 1_000_000).toFixed(2)} for this piece of work is used up.`);
     const agents = this.agentsIn(v);
     const team = parseTeamMembers(v.team);
     if (this.planning.has(v.requestId)) throw new Error("This request is already running.");
@@ -844,6 +866,13 @@ export class TeamService {
     const projectId = v.projectId;
     if ([...this.runs.values()].some((r) => r.projectId === projectId)) throw new Error("The team is working in this project. Undo when it is done.");
     const undone = undoRun(this.workspaceFor(projectId), v.runId);
+    // What the run wrote is gone, so a resume or a retry of it has none of it to check (which would write it again).
+    const known = this.kept.get(v.runId);
+    if (known) known.run.undone();
+    else {
+      const cp = this.checkpoints?.load(v.runId);
+      if (cp && cp.projectId === projectId) this.checkpoints!.save({ ...cp, written: [], writers: {}, created: [], undoneAt: Date.now() });
+    }
     // The run's files are back as they were, so none of them waits to be applied any more.
     accessService()?.dismissRun(projectId, v.runId);
     // Files of it that were added to the person's folder go back there too, except what the person changed since.
@@ -880,8 +909,11 @@ export class TeamService {
     return count;
   }
 
-  stopAll(): void {
-    for (const entry of this.runs.values()) entry.run.stop();
+  // The window's page went away (window-recovery.ts onPageGone) or the app quits: what the runs were doing is resumed
+  // from the run card, also without a restart (PR 712 review).
+  // resumable false: a stop that is a decision (the benchmark's), not the app going away.
+  stopAll({ resumable = true }: { resumable?: boolean } = {}): void {
+    for (const entry of this.runs.values()) entry.run.stop({ resumable });
     for (const handle of this.planning.values()) handle.stop();
   }
 
@@ -896,12 +928,23 @@ export class TeamService {
 
   // What a Retry or an answer sends besides the team (App.jsx retrySettings), read as a start reads it: how Orqestra
   // chooses each request's model, the models to choose from, and the cost budget.
-  private retrySettings(v: Record<string, unknown>): Pick<KeptRun, "routing" | "toolModels" | "budget"> {
+  private retrySettings(v: Record<string, unknown>): Pick<KeptRun, "routing" | "toolModels" | "budget" | "requestBudget" | "recovery" | "replaceAgents" | "maxAgents"> {
     const routing = isRoutingMode(v.routing) ? v.routing : null;
     const budget = budgetOf(v.budget);
-    return { ...(routing ? { routing, toolModels: toolModelsWithModelsOff(parseToolModels(v.toolModels), this.modelsOff.get(v.projectId as string)) } : {}), ...(budget ? { budget } : {}) };
+    return { ...(routing ? { routing, toolModels: toolModelsWithModelsOff(parseToolModels(v.toolModels), this.modelsOff.get(v.projectId as string)) } : {}), ...(budget ? { budget } : {}), ...(v.requestBudget ? { requestBudget: budgetSettings(v.requestBudget, DEFAULT_LIMITS.maxCalls) } : {}), ...(v.autoRecovery === false ? { recovery: false } : {}), ...(v.replaceAgents === false ? { replaceAgents: false } : {}), ...(agentsAtOnce(v.maxAgents) ? { maxAgents: agentsAtOnce(v.maxAgents)! } : {}) };
   }
 }
+
+// The settings a resume or a retry sends (App.jsx retrySettings), as they apply to a run already in this session. The
+// window always sends the orchestration settings together, so no agents-at-once number then means the app's own.
+const runSettings = (v: Record<string, unknown>): RunSettings => ({
+  ...(v.requestBudget ? { requestBudget: budgetSettings(v.requestBudget, DEFAULT_LIMITS.maxCalls) } : {}),
+  ...(typeof v.autoRecovery === "boolean" ? { recovery: v.autoRecovery, maxParallel: agentsAtOnce(v.maxAgents) } : {}),
+  ...(typeof v.replaceAgents === "boolean" ? { replaceAgents: v.replaceAgents } : {}),
+});
+
+// After a restart the cost budget counts what was already spent; a retry the person asks for starts it afresh.
+const restoredBudget = (maxMicros: number | undefined, restore: RunState) => (maxMicros ? { budget: { maxMicros, spentMicros: restore.spent?.micros ?? 0 } } : {});
 
 // A chain's cost budget in micro-dollars, as the window sends it (runner.ts budget): at most $100.
 function budgetOf(raw: unknown): { maxMicros: number; spentMicros: number } | null {

@@ -27,7 +27,10 @@ export interface CoordTask {
   check?: string;
   origin?: string;
 }
-export interface CoordRun { goal?: string; status: string; summary?: string; undone?: boolean; direct?: string; tasks: CoordTask[] }
+// Task counts of a whole run (the listed tasks are bounded, these are not).
+export const COUNT_KEYS = ["total", "done", "unverified", "running", "waiting", "blocked", "failed", "stopped"] as const;
+export type CoordCounts = Record<(typeof COUNT_KEYS)[number], number>;
+export interface CoordRun { goal?: string; status: string; summary?: string; undone?: boolean; direct?: string; counts?: CoordCounts; pause?: "budget" | "usage"; resetsAt?: number; tasks: CoordTask[] }
 export interface Coordination { runs: CoordRun[] }
 
 export const MAX_COORD_RUNS = 4;
@@ -72,6 +75,10 @@ export function parseCoordination(raw: unknown): Coordination | undefined {
     if (summary) run.summary = summary;
     if (v.undone === true) run.undone = true;
     if (direct) run.direct = direct;
+    const counts = v.counts as Record<string, unknown> | undefined;
+    if (counts && COUNT_KEYS.every((k) => Number.isInteger(counts[k]) && (counts[k] as number) >= 0 && (counts[k] as number) <= 10_000)) run.counts = Object.fromEntries(COUNT_KEYS.map((k) => [k, counts[k]])) as CoordCounts;
+    if (v.pause === "budget" || v.pause === "usage") run.pause = v.pause;
+    if (typeof v.resetsAt === "number" && Number.isFinite(v.resetsAt) && v.resetsAt > 0) run.resetsAt = v.resetsAt;
     return run;
   }).filter((r): r is CoordRun => Boolean(r));
   return parsed.length ? { runs: parsed } : undefined;
@@ -81,17 +88,23 @@ export function parseCoordination(raw: unknown): Coordination | undefined {
 
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
+const COUNT_WORDS: [keyof CoordCounts, string][] = [["done", "done and reviewed"], ["unverified", "delivered but not reviewed"], ["running", "in progress"], ["waiting", "waiting"], ["blocked", "blocked"], ["failed", "failed"], ["stopped", "stopped"]];
+const countLine = (c: CoordCounts) => `${c.total} task${c.total === 1 ? "" : "s"}: ${COUNT_WORDS.filter(([k]) => c[k] > 0 || k === "done").map(([k, word]) => `${c[k]} ${word}`).join(", ")}`;
+
 // The project now, one line per task of the latest runs (an older run is one line). Numbered "2.t1" so the Manager
 // can ask for a task's details. Current: it is built for this message and overrides anything older.
 export function statusSection(coordination: Coordination | undefined): string | null {
   const runs = coordination?.runs ?? [];
   if (!runs.length) return null;
-  const lines = ["Project status now (current; it overrides anything older in the conversation):"];
+  const lines = ["Project status now (current; it overrides anything older in the conversation). The app counted the tasks: quote these numbers, never count yourself."];
   runs.forEach((run, i) => {
     const n = i + 1;
     const head = `Run ${n}${run.direct ? ` (asked ${run.direct} directly)` : ""}: ${run.status}${run.undone ? ", undone by the user" : ""}${run.goal ? ` — ${cut(run.goal, 100)}` : ""}`;
-    if (i < runs.length - 2) { lines.push(head); return; }
-    lines.push(head);
+    const counted = run.counts ? ` [${countLine(run.counts)}]` : "";
+    const paused = run.pause ? ` Paused (${run.pause === "usage" ? "waiting for usage" : "budget used up"}${run.resetsAt ? `, available again ${new Date(run.resetsAt * 1000).toISOString().slice(0, 16)}Z` : ""}): nothing failed because of it, and the run can resume.` : "";
+    if (i < runs.length - 2) { lines.push(`${head}${counted}${paused}`); return; }
+    lines.push(`${head}${counted}${paused}`);
+    if (run.counts && run.counts.total > run.tasks.length) lines.push(`- (the first ${run.tasks.length} are listed)`);
     for (const t of run.tasks) {
       const bits = [`${n}.${t.id} ${cut(t.title, 60)} — ${t.role}${t.agent ? `, ${t.agent}` : ""}: ${t.status}${t.verified ? " (reviewed)" : ""}`];
       if (t.blocker) bits.push(`blocked by: ${cut(t.blocker, 140)}`);

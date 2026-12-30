@@ -341,6 +341,67 @@ describe("Codex adapter", () => {
   });
 });
 
+describe("signs of life and the providers' own time limits (PR 712 review)", () => {
+  const signs = (events: ChatEvent[]) => events.filter((e) => e.type === "alive").map((e) => (e as { activity: string }).activity);
+
+  it("Claude Code sends a sign for thinking, tool input and thinking or tool blocks", async () => {
+    const events = await collect(claude({ FAKE_MODE: "signs" }).chat(request()));
+    // The last: a tool's result came back and Claude Code thinks on (PR 712 integration review).
+    expect(signs(events)).toEqual(["thinking", "tool", "thinking", "tool", "thinking"]);
+    expect(events.at(-1)).toMatchObject({ type: "completed", text: "Done" });
+  });
+
+  it("Codex sends a sign for reasoning, a step and a token count, not for the person's message or the answer", async () => {
+    const events = await collect(codex({ FAKE_MODE: "signs" }).chat(request({ provider: "codex" })));
+    expect(signs(events)).toEqual(["thinking", "tool", "thinking"]);
+    expect(events.at(-1)).toMatchObject({ type: "completed" });
+  });
+
+  it("keeps a model that thinks for longer than the time limit while it shows life", async () => {
+    const c = await collect(claude({ FAKE_MODE: "think-long", FAKE_THINK_MS: "700" }, { timeoutMs: 250 }).chat(request()));
+    expect(c.at(-1)).toMatchObject({ type: "completed", text: "Thought it through" });
+    const x = await collect(codex({ FAKE_MODE: "think-long", FAKE_THINK_MS: "700" }, { timeoutMs: 250 }).chat(request({ provider: "codex" })));
+    expect(x.at(-1)).toMatchObject({ type: "completed", text: "Thought it through" });
+  });
+
+  it("ends a request with no sign of life at all", async () => {
+    for (const events of [
+      await collect(claude({ FAKE_MODE: "hang" }, { timeoutMs: 250 }).chat(request())),
+      await collect(codex({ FAKE_MODE: "hang" }, { timeoutMs: 250 }).chat(request({ provider: "codex" }))),
+    ]) {
+      expect(events.at(-1)).toMatchObject({ type: "failed", reason: "timeout" });
+      expect((events.at(-1) as { message: string }).message).toMatch(/^No answer within the time limit \(no sign of work for/);
+    }
+  });
+
+  it("ends a request that is alive but runs past the hard upper limit", async () => {
+    for (const events of [
+      await collect(claude({ FAKE_MODE: "slow" }, { maxMs: 400 }).chat(request())),
+      await collect(codex({ FAKE_MODE: "slow" }, { maxMs: 400 }).chat(request({ provider: "codex" }))),
+    ]) {
+      expect(events.at(-1)).toMatchObject({ type: "failed", reason: "timeout", message: "No answer within the time limit." });
+      expect((events.at(-1) as { text: string }).text).toContain("1 2 3");
+    }
+  });
+
+  it("does not take a running tool for a stalled answer when working directly", async () => {
+    const events = await collect(claude({ FAKE_MODE: "tool-wait", FAKE_THINK_MS: "700" }, { idleMs: 200 }).chat(request({ workFolder: cwdDir })));
+    expect(events.at(-1)).toMatchObject({ type: "completed" });
+    expect(deltas(events)).toContain("All green.");
+  });
+
+  it("keeps the strict Manager role: thinking is fine, a tool step still ends the reply", async () => {
+    const c = await collect(claude({ FAKE_MODE: "signs" }).chat(request({ coordinatorOnly: true })));
+    expect(c.at(-1)).toMatchObject({ type: "failed", reason: "manager_role", text: "" });
+    const x = await collect(codex({ FAKE_MODE: "signs" }).chat(request({ provider: "codex", coordinatorOnly: true })));
+    expect(x.at(-1)).toMatchObject({ type: "failed", reason: "manager_role", text: "" });
+    const thinking = await collect(codex({ FAKE_MODE: "think-long", FAKE_THINK_MS: "100" }).chat(request({ provider: "codex", coordinatorOnly: true })));
+    expect(thinking.at(-1)).toMatchObject({ type: "completed" });
+    const thinkingClaude = await collect(claude({ FAKE_MODE: "think-long", FAKE_THINK_MS: "100" }).chat(request({ coordinatorOnly: true })));
+    expect(thinkingClaude.at(-1)).toMatchObject({ type: "completed" });
+  });
+});
+
 describe("Claude Code usage windows", () => {
   it("reads every window, the limiting one, and ignores what it cannot read", async () => {
     const { limitsFromClaude } = await import("./claude-code.js");
