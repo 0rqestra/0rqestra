@@ -1,6 +1,7 @@
 // Fake `claude` for offline tests of the chat adapter. It never contacts a provider.
 // FAKE_AUTH: subscription (default) | apikey | signed-out.  FAKE_MODE: stream | no-deltas | error |
-// crash | slow | stubborn | stall | stall-fake-tool.  FAKE_REPLIES: file with a JSON list of replies, used in turn instead of
+// crash | slow | stubborn | stall | stall-fake-tool | signs | think-long | tool-wait | hang (FAKE_THINK_MS: how long
+// think-long thinks and tool-wait's tool runs).  FAKE_REPLIES: file with a JSON list of replies, used in turn instead of
 // "Hej där!" (for trying the window by hand); FAKE_DELAY_MS: wait before the reply starts.  FAKE_NO_EFFORT=1: --help
 // leaves out --effort, as older versions do.  FAKE_LOG: file that receives the arguments, the prompt, and whether an
 // API key reached the process.
@@ -79,6 +80,40 @@ if (args.includes("--version")) {
       // Like Claude Code without tools wanting to open a file: the same tool call as text, forever.
       delta("Let me look. ");
       timer = setInterval(() => delta('<invoke name="Bash">cat sources.md</invoke> '), 20);
+    } else if (mode === "signs") {
+      // Every kind of sign of life before the answer: thinking, tool input, and whole thinking and tool blocks.
+      const block = (delta) => emit({ type: "stream_event", event: { type: "content_block_delta", delta } });
+      block({ type: "thinking_delta", thinking: "Hmm" });
+      block({ type: "signature_delta", signature: "x" });
+      block({ type: "input_json_delta", partial_json: "{" });
+      emit({ type: "assistant", message: { content: [{ type: "thinking", thinking: "Hmm" }] } });
+      emit({ type: "assistant", message: { content: [{ type: "tool_use", name: "WebSearch", input: { query: "x" } }] } });
+      emit({ type: "user", message: { content: [{ type: "tool_result", content: "found" }] } });
+      delta("Done");
+      emit({ type: "result", subtype: "success", is_error: false, result: "Done" });
+      process.exit(0);
+    } else if (mode === "think-long") {
+      // Thinks for a long while (a thinking piece every 30 ms), then answers.
+      const until = Date.now() + Number(process.env.FAKE_THINK_MS ?? 600);
+      timer = setInterval(() => {
+        if (Date.now() < until) return emit({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "thinking_delta", thinking: "." } } });
+        clearInterval(timer);
+        delta("Thought it through");
+        emit({ type: "result", subtype: "success", is_error: false, result: "Thought it through" });
+        process.exit(0);
+      }, 30);
+    } else if (mode === "tool-wait") {
+      // Working directly: writes, starts a command that runs silently for a while, then answers with its result.
+      delta("Running the tests. ");
+      emit({ type: "assistant", message: { content: [{ type: "text", text: "Running the tests. " }, { type: "tool_use", name: "Bash", input: { command: "npm test" } }] } });
+      setTimeout(() => {
+        emit({ type: "user", message: { content: [{ type: "tool_result", content: "ok" }] } });
+        delta("All green.");
+        emit({ type: "result", subtype: "success", is_error: false, result: "All green." });
+        process.exit(0);
+      }, Number(process.env.FAKE_THINK_MS ?? 600));
+    } else if (mode === "hang") {
+      // Started, then nothing at all.
     } else if (mode === "stall") {
       delta("Starting the answer");
     } else if (mode === "crash") {

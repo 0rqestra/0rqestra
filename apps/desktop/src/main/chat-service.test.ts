@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ChatService, MAX_RUNNING, parseSend } from "./chat-service.js";
+import { ChatService, MAX_RUNNING, parseSend, relayUntilPlanNeeded } from "./chat-service.js";
+import { PLAN_NEEDED } from "./providers/history.js";
 import { EventQueue, type ChatEvent, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus } from "./providers/types.js";
 
 const valid = { requestId: "req-00001", projectId: "p1", provider: "claude", model: "opus", effort: null, history: [{ role: "user", text: "hi" }], text: "Hej" };
@@ -319,7 +320,7 @@ describe("Auto picks the tool", () => {
     const claude = { id: "claude", status: async () => ({ provider: "claude", name: "Claude Code", installed: true, version: "1", signedIn: true, plan: null, subscription: true, models: [], limits: [], problem: null }), chat: (r: { workFolder?: string; text: string }) => {
       seen.push(r);
       fs.writeFileSync(path.join(repo, "fix.txt"), "fixed");
-      return { events: (async function* () { yield { type: "delta", text: "› Edited fix.txt\n" }; yield { type: "completed", text: "› Edited fix.txt\nKlart.", usage: null, limits: [] }; })(), stop() {} };
+      return { events: (async function* () { yield { type: "alive", activity: "thinking" }; yield { type: "delta", text: "› Edited fix.txt\n" }; yield { type: "alive", activity: "tool" }; yield { type: "completed", text: "› Edited fix.txt\nKlart.", usage: null, limits: [] }; })(), stop() {} };
     } };
     const { ChatService } = await import("./chat-service.js");
     const service = new ChatService({ claude, codex: claude } as never, () => "/tmp", Date.now, () => null, () => null, (id) => (id === valid.projectId ? repo : null));
@@ -329,6 +330,8 @@ describe("Auto picks the tool", () => {
     expect(seen[0]!.workFolder).toBe(repo);
     expect(events[0]).toMatchObject({ type: "routed", provider: "claude", reason: expect.stringContaining("works directly") });
     expect(events.at(-1)!.text).toMatch(/Klart\.\n\nChanged in .+ by this reply:\n- fix\.txt \(new\)/);
+    // Signs of life stay in main: an event in the window would clear a permission card that is shown.
+    expect(events.some((e) => e.type === "alive")).toBe(false);
     // A native visual is drawn in the chat: Work directly neither needs nor gets a folder (p2 has none).
     seen.length = 0;
     await new Promise<void>((resolve) => service.start({ ...valid, requestId: "req-vis-0001", projectId: "p2", provider: "auto", model: "auto", text: "Skapa en roterbar 3D-yta för z = sin(x) · cos(y)", direct: true }, (_id, e) => { if (e.type === "completed" || e.type === "failed") resolve(); }));
@@ -1267,4 +1270,39 @@ describe("the Workspace Library in a project chat", () => {
     expect(claude.requests[2]!.library).toBeUndefined();
     expect(asked).toHaveLength(1);
   }));
+});
+
+// PR 712: the team's watchdog gets signs of life ({ type: "alive" }) while an AI thinks. They are no output: a thinking
+// Manager whose reply is only PLAN_NEEDED is still held back, and nothing of it reaches the chat.
+describe("relayUntilPlanNeeded and signs of life", () => {
+  const handleOf = (events: ChatEvent[]) => {
+    const queue = new EventQueue<ChatEvent>();
+    for (const e of events) queue.push(e);
+    queue.end();
+    return { events: queue, stop: () => {} };
+  };
+
+  it("holds a PLAN_NEEDED that comes after the AI thought for a while", async () => {
+    const sent: ChatEvent[] = [];
+    const done = await relayUntilPlanNeeded(handleOf([
+      { type: "started", model: "m" },
+      { type: "alive", activity: "thinking" },
+      { type: "delta", text: PLAN_NEEDED },
+      { type: "completed", text: PLAN_NEEDED, usage: null, limits: [] } as ChatEvent,
+    ]), (e) => void sent.push(e));
+    expect(done?.type).toBe("completed");
+    expect(sent.filter((e) => e.type === "delta")).toEqual([]);
+    expect(sent.some((e) => e.type === "alive")).toBe(false);
+  });
+
+  it("still streams an ordinary answer that comes after thinking", async () => {
+    const sent: ChatEvent[] = [];
+    await relayUntilPlanNeeded(handleOf([
+      { type: "started", model: "m" },
+      { type: "alive", activity: "thinking" },
+      { type: "delta", text: "Hello" },
+      { type: "completed", text: "Hello", usage: null, limits: [] } as ChatEvent,
+    ]), (e) => void sent.push(e));
+    expect(sent.map((e) => e.type)).toEqual(["started", "delta", "completed"]);
+  });
 });

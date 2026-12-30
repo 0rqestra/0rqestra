@@ -71,6 +71,14 @@ describe("Copilot and Kimi as text tools", () => {
     expect(classifyText(KIMI, "Please log in with kimi login").reason).toBe("not_signed_in");
   });
 
+  it("counts progress on stderr as life, and stops only at the hard upper limit however much it writes", async () => {
+    // Longer than the silence allowed, but never silent: it answers.
+    const long = await collect(adapter(COPILOT, { FAKE_MODE: "progress", FAKE_THINK_MS: "600" }, { idleMs: 200 }).chat(request()));
+    expect(long.at(-1)).toMatchObject({ type: "completed", text: "Lång tanke" });
+    const endless = await collect(adapter(COPILOT, { FAKE_MODE: "progress" }, { idleMs: 200, timeoutMs: 400 }).chat(request()));
+    expect(endless.at(-1)).toMatchObject({ type: "failed", reason: "timeout", message: "No answer within the time limit." });
+  });
+
   it("refuses pictures and over-long messages, and answers as not installed when the tool is missing", async () => {
     const png = path.join(dir, "p.png");
     fs.writeFileSync(png, "x");

@@ -246,7 +246,7 @@ describe("retries, budgets and permissions, decided in code", () => {
     const codex = new Tool("codex");
     const h = harness(planOf([task("t1", "Developer", "a.js")]), [dev, rev], { claude, codex }, { limits: { maxCalls: 3, maxAttempts: 5 } });
     await h.run.start();
-    expect(h.last("t1")).toMatchObject({ status: "failed", reason: { kind: "limit", title: expect.stringMatching(/limit of agent requests/) } });
+    expect(h.last("t1")).toMatchObject({ status: "blocked", reason: { kind: "limit", title: expect.stringMatching(/limit of agent requests/) } });
     expect(claude.calls.length + codex.calls.length).toBe(3);
     // The budget is the person's decision (Retry gives a fresh one), not the Manager's.
     expect(h.decisions()).toHaveLength(0);
@@ -258,7 +258,7 @@ describe("retries, budgets and permissions, decided in code", () => {
     const codex = new Tool("codex");
     const h = harness(planOf([task("t1", "Developer", "a.js")]), [dev, rev], { claude, codex }, { limits: { maxCalls: 5, maxAttempts: 5 }, spentCalls: 3 });
     await h.run.start();
-    expect(h.last("t1")).toMatchObject({ status: "failed", reason: { kind: "limit" } });
+    expect(h.last("t1")).toMatchObject({ status: "blocked", reason: { kind: "limit" } });
     expect(claude.calls.length + codex.calls.length).toBe(2);
   });
 
@@ -360,7 +360,7 @@ describe("backup agents: only at a usage limit, only approved and qualified", ()
     const codex = new Tool("codex", () => ({ limit: true })), claude = new Tool("claude");
     const h = harness(planOf([task("t1", "Developer", "a.js")]), [MANAGER, primary, rev], { claude, codex });
     await h.run.start();
-    expect(h.last("t1")).toMatchObject({ status: "failed", reason: { kind: "usage_limit" } });
+    expect(h.last("t1")).toMatchObject({ status: "blocked", reason: { kind: "usage_limit" } });
     expect(claude.calls.some((c) => c.who === "mgr")).toBe(false);
     // A usage limit is the person's to settle (wait for the reset, or add a backup): no Manager request.
     expect(h.sync().managerCalls).toBe(0);
@@ -613,13 +613,15 @@ describe("the chain's cost budget", () => {
     const h = harness(plan, [MANAGER, dev, rev], { claude, codex }, { budget: { maxMicros: 1_000_000, spentMicros: 700_000 } });
     await h.run.start();
     expect(h.last("t1").status).toBe("done");
-    // t2 starts on t1's delivered files while t1 is reviewed, so both requests go out before the budget is reached;
-    // nothing starts after it.
-    expect(codex.work()).toHaveLength(2);
-    expect(h.last("t2").status).toBe("failed");
+    // t2 starts on t1's delivered files while t1 is reviewed. The review holds what a request costs (0.20, as the work
+    // cost), and 0.90 spent and 0.20 held leave no room for t2's request beside it (PR 712 review: requests at once never
+    // pass the budget together). t2 waits for the review, which uses the budget up, so its request is never sent.
+    expect(codex.work()).toHaveLength(1);
+    expect(claude.reviews()).toHaveLength(1);
+    expect(h.last("t2").status).toBe("blocked");
     expect(h.last("t2").reason?.kind).toBe("limit");
     expect(h.last("t2").note).toMatch(/cost budget of \$1\.00 for this piece of work is used up \(\$1\.\d0 spent/);
-    expect(h.finished().status).toBe("failed");
+    expect(h.finished().status).toBe("paused");
   });
 
   it("does not limit subscriptions, which report no cost", async () => {

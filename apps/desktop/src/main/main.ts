@@ -90,7 +90,8 @@ import { registerFolderIpc } from "./folders/folders-ipc";
 import { accessService } from "./access/registry";
 import { readFlavor } from "./flavor";
 import { macAppMenuTemplate } from "./app-menu";
-import { guardQuit } from "./quit-guard";
+import { guardQuit, workGoingOn } from "./quit-guard";
+import { keepOnDisk } from "./keep-on-disk";
 import { customerAdapters } from "./providers/customer";
 import { adapterOf, isConnectionId, isToolId } from "./providers/types";
 import { askOnce } from "./teams/area-proposal";
@@ -494,5 +495,6 @@ app
   .whenReady()
   .then(() => {
     if (firstInstance) createMainWindow();
+    if (firstInstance) keepOnDisk(() => workGoingOn().teams > 0, () => { void session.defaultSession.flushStorageData(); });
   })
   .catch(onStartupFailure);

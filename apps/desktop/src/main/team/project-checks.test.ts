@@ -31,14 +31,24 @@ describe("the project's checks: a fixed list from package.json", () => {
     pkg({ test: "node --test" });
     const ran: string[][] = [];
     const runner = localCheckRunner({ enabled: () => true, spawn: async (cmd) => { ran.push(cmd); return { code: 0, out: "", timedOut: false }; } });
-    for (const bad of ["rm -rf /", "lint", "build", "npm publish", "typecheck; curl x"]) {
+    for (const bad of ["rm -rf /", "lint", "deploy", "npm publish", "typecheck; curl x"]) {
       const r = await runner.run(bad as never, dir);
       expect(r.ok).toBe(false);
       expect(r.note).toMatch(/not one of the project's checks/);
     }
     // A real check that the project does not have is refused too.
     expect((await runner.run("typecheck", dir)).note).toMatch(/has no typecheck check/);
+    expect((await runner.run("build", dir)).note).toMatch(/has no build check/);
     expect(ran).toEqual([]);
+  });
+
+  it("builds a project that has a build script, with that one fixed command", async () => {
+    pkg({ build: "vite build" });
+    const ran: string[][] = [];
+    const runner = localCheckRunner({ enabled: () => true, spawn: async (cmd) => { ran.push(cmd); return { code: 1, out: "error in a.js", timedOut: false }; } });
+    const r = await runner.run("build", dir);
+    expect([r.ok, r.note]).toEqual([false, "the build failed"]);
+    expect(ran).toEqual([["npm", "run", "build", "--silent"]]);
   });
 
   it("without Docker and with local checks off, nothing runs", async () => {

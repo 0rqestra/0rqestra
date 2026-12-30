@@ -26,4 +26,10 @@ describe('run recovery in the window', () => {
     run = applyTeamEvent(run, { type: 'task', taskId: 't1', status: 'working', agentId: 'b1', attempt: 1 }, 6000);
     expect(run.tasks[0].reason).toBeNull();
   });
+
+  it('says what a resume does when only the checks were left', () => {
+    let run = newTeamRun('r1', plan, 1000);
+    run = applyTeamEvent(run, { type: 'run-resumed', taskIds: [] }, 2000);
+    expect(logLine(run.log.at(-1), run, () => 'x').text).toBe('You resumed the run: only its checks were left');
+  });
 });

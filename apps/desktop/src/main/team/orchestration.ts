@@ -179,6 +179,17 @@ export function failureAction(error: { reason?: string; message?: string } | nul
   return "retry";
 }
 
+// The order tasks are offered a start in: the ones most tasks wait for first (all of them, also indirectly), else as
+// planned. So work on the critical path is not held back by work nothing depends on.
+export function startOrder<T extends { id: string; dependsOn: string[] }>(tasks: T[]): T[] {
+  const waiting = (id: string, seen: Set<string>): number => {
+    for (const t of tasks) if (t.dependsOn.includes(id) && !seen.has(t.id)) { seen.add(t.id); waiting(t.id, seen); }
+    return seen.size;
+  };
+  const weight = new Map(tasks.map((t) => [t.id, waiting(t.id, new Set())]));
+  return [...tasks].sort((a, b) => weight.get(b.id)! - weight.get(a.id)!);
+}
+
 // Before another attempt: the task must still be running, the budget must cover a request, and the agent must still
 // be in the team with the capability and permission the task needs (a revoke in the tree counts at once).
 export function mayAttempt(o: { attempt: number; maxAttempts: number; callsLeft: number; stopped: boolean; qualified: boolean }): { ok: true } | { ok: false; why: "stopped" | "attempts" | "budget" | "permission" } {

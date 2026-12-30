@@ -53,9 +53,13 @@ export class RunSnapshot {
   }
 
   before(paths: string[]): void {
+    // Undone since the last write (Undo while the run waited, then a resume): what the run writes now is a new change,
+    // snapshotted from the files as they are, so it can be undone too.
+    if (this.manifest && readManifest(this.dir)?.undone) this.manifest = null;
     if (!this.manifest) {
       fs.mkdirSync(this.dir, { recursive: true });
-      this.manifest = readManifest(this.dir) ?? { runId: path.basename(this.dir), goal: this.goal.slice(0, 300), createdAt: this.now(), undone: false, files: [] };
+      const saved = readManifest(this.dir);
+      this.manifest = saved && !saved.undone ? saved : { runId: path.basename(this.dir), goal: this.goal.slice(0, 300), createdAt: this.now(), undone: false, files: [] };
     }
     const manifest = this.manifest;
     let changed = false;

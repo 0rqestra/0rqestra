@@ -8,6 +8,12 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (f) => fs.readFileSync(path.join(here, f), 'utf8');
 
+describe('the request count on the run card', () => {
+  it('is rendered from the run', () => {
+    expect(read('TeamRun.jsx')).toMatch(/requestsText\(run\) \? <span className="team-took">\{requestsText\(run\)\}<\/span> : null/);
+  });
+});
+
 describe('Pause on a running team', () => {
   it('the run card takes onPause and shows Pause or Resume while running', () => {
     const src = read('TeamRun.jsx');

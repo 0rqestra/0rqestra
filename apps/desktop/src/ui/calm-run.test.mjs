@@ -16,6 +16,14 @@ describe('runEndMessage', () => {
     // A document changes nothing that is published.
     expect(runEndMessage(run('done', [task('a', 'done', { files: [{ path: 'notes/plan.md' }] })]), { published: true }).tone).toBe('done');
   });
+  it('says when the app built the project, and never says Done when the build fails', () => {
+    const coded = (verification) => run('done', [task('a', 'done', { files: [{ path: 'game/server.js' }] })], { verification });
+    expect(runEndMessage(coded({ build: 'passed', tests: 'not_run' })).text).toContain('The project builds when the app runs it. Not tested:');
+    const m = runEndMessage(coded({ build: 'failed', tests: 'not_run' }));
+    expect(m.text).not.toMatch(/^Done/);
+    expect(m.text).toContain("The project's build fails when the app runs it.");
+    expect(m.text).toContain('it is not done');
+  });
   it('never presents unverified work as finished', () => {
     const m = runEndMessage(run('done', [task('a', 'done'), task('b', 'unverified')], { autoReplan: { stopped: 'replans' } }));
     expect(m.tone).toBe('unverified');

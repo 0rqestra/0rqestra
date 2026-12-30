@@ -198,6 +198,17 @@ export function historyFor(messages, max = 40) {
 // open questions, the files' names and whether the app's review approved it. Never file contents, the agents'
 // answers (run.outputs) or logs.
 const BLOCKED = new Set(['blocked', 'failed']);
+// The run's task counts, computed from every task, so the Manager quotes numbers and never counts them itself.
+function taskCounts(tasks) {
+  const c = { total: tasks.length, done: 0, unverified: 0, running: 0, waiting: 0, blocked: 0, failed: 0, stopped: 0 };
+  for (const t of tasks) {
+    const s = String(t.status || 'waiting');
+    if (s === 'done' || s === 'unverified' || s === 'blocked' || s === 'failed' || s === 'stopped') c[s] += 1;
+    else if (s === 'waiting' || s === 'queued') c.waiting += 1;
+    else c.running += 1;
+  }
+  return c;
+}
 export function coordinationFor(messages, graph = null, maxRuns = 4) {
   const nameOf = (id) => (graph?.nodes || []).find((n) => n.id === id)?.name;
   const runs = (messages || []).filter((m) => m.kind === 'team' && m.run).map((m) => m.run).slice(-maxRuns);
@@ -206,6 +217,8 @@ export function coordinationFor(messages, graph = null, maxRuns = 4) {
   return {
     runs: runs.map((run) => ({
       status: String(run.status || 'unknown'),
+      counts: taskCounts(run.tasks || []),
+      ...(run.status === 'paused' && run.pause ? { pause: String(run.pause.reason || 'budget'), ...(run.pause.resetsAt ? { resetsAt: run.pause.resetsAt } : {}) } : {}),
       ...(short(run.goal || run.plan?.goal, 160) ? { goal: short(run.goal || run.plan?.goal, 160) } : {}),
       ...(short(run.summary, 240) ? { summary: short(run.summary, 240) } : {}),
       ...(run.undone ? { undone: true } : {}),
@@ -292,6 +305,9 @@ export function upsertAgent(list, raw, now = Date.now()) {
 }
 
 export function applyChatEvent(message, event) {
+  // A sign of life from the AI (providers/liveness.ts) is for the watchdog in main: nothing about the reply changes,
+  // and a web search card waiting for the person stays.
+  if (event && event.type === 'alive') return message;
   // The reply waits for the person (web search): the card shows until anything else happens to the reply.
   if (event && event.type === 'permission') return { ...message, permission: webPermission(event) };
   if (message && message.permission && event && !['agent', 'route'].includes(event.type)) return applyChatEvent({ ...message, permission: null }, event);
@@ -733,6 +749,7 @@ export function testsOf(result) {
   return { running: false, state: TEST_STATES.has(result?.state) ? result.state : 'not_run', note: String(result?.note || '').slice(0, 400), suites };
 }
 
+const SLOW_ACTIVITY = new Set(['waiting', 'thinking', 'tool', 'writing']);
 function applyTeamEventCore(run, event) {
   const patch = (taskId, fn) => ({ ...run, tasks: run.tasks.map((t) => (t.id === taskId ? fn(t) : t)) });
   switch (event && event.type) {
@@ -750,9 +767,15 @@ function applyTeamEventCore(run, event) {
     // Why the run has one builder or a team (team-mode.ts): the run card says it, so one builder doing the parts in
     // order does not look like a stuck team.
     case 'mode': return { ...run, mode: { mode: event.mode === 'solo' ? 'solo' : 'team', why: String(event.why || '').slice(0, 200) } };
-    case 'task': return patch(event.taskId, (t) => ({ ...t, status: event.status, agentId: event.agentId ?? t.agentId, ...(typeof event.tool === 'string' ? { tool: event.tool } : {}), attempt: event.attempt || t.attempt, note: event.note ?? null, reason: event.reason ?? null }));
+    case 'task': {
+      const next = patch(event.taskId, (t) => ({ ...t, status: event.status, agentId: event.agentId ?? t.agentId, ...(typeof event.tool === 'string' ? { tool: event.tool } : {}), attempt: event.attempt || t.attempt, note: event.note ?? null, reason: event.reason ?? null }));
+      // A part that moves on (a new attempt, its review, an end) is no longer the slow request it was.
+      const before = run.tasks.find((t) => t.id === event.taskId);
+      return run.slow?.length && before && (before.status !== event.status || (event.attempt || before.attempt) !== before.attempt) ? { ...next, slow: run.slow.filter((x) => x.taskId !== event.taskId) } : next;
+    }
     // Retry from the run card: the run works again on these tasks; finished tasks stay as they are.
-    case 'run-resumed': return { ...run, status: 'running', summary: null, interrupted: false, endedAt: null, retriedAt: Date.now(), tasks: run.tasks.map((t) => ((event.taskIds || []).includes(t.id) ? { ...t, status: 'waiting', note: null, reason: null } : t)) };
+    // A resumed run writes again, so it is no longer undone (its new changes can be undone).
+    case 'run-resumed': return { ...run, status: 'running', undone: undefined, summary: null, interrupted: false, endedAt: null, retriedAt: Date.now(), tasks: run.tasks.map((t) => ((event.taskIds || []).includes(t.id) ? { ...t, status: 'waiting', note: null, reason: null } : t)) };
     case 'review': return patch(event.taskId, (t) => {
       // Several AIs can review the same task at once (a panel): the task passes when all of them approve.
       const reviews = { ...(t.reviews || {}), [event.reviewerId]: { approved: Boolean(event.approved), problems: event.problems || [] } };
@@ -778,15 +801,20 @@ function applyTeamEventCore(run, event) {
     case 'decision': return event.decision && typeof event.decision.key === 'string' ? { ...run, decisions: [...(run.decisions || []).filter((d) => d.key !== event.decision.key), { ...event.decision, fresh: true }] } : run;
     // The run's end has the open decisions as the runner knows them (fresh: the Manager has not been asked yet).
     case 'paused': return { ...run, paused: event.paused === true };
+    case 'budget': return { ...run, budget: { mode: String(event.mode || ''), used: Number(event.used) || 0, allowed: Number(event.allowed) || 0, hardLimit: event.hardLimit ?? null, segment: Number(event.segment) || 1, estimate: Number(event.estimate) || run.budget?.estimate || null } };
     // GitHub (main/github/publish.ts): the run's work branch, the question at level 1, and the pull request.
     case 'github': return githubOf(event) ? { ...run, github: githubOf(event) } : run;
     // The project's own tests, run by the app in a locked container (main/team/test-check.ts).
     case 'tests': return event.running ? { ...run, tests: { ...(run.tests || {}), running: true } } : event.result ? { ...run, tests: testsOf(event.result) } : run;
-    case 'run-finished': return { ...run, paused: false, ...(event.needsPerson ? { needsPerson: true } : {}), status: event.status, summary: event.summary, files: event.files, calls: event.calls, usage: event.usage, totals: event.totals || null, ...(Array.isArray(event.decisions) ? { decisions: event.decisions } : event.status === 'stopped' ? { decisions: [] } : {}), ...(event.starts ? { starts: event.starts } : {}), ...(event.integration ? { integration: integrationOf(event.integration) } : {}), ...(event.connection ? { connection: connectionOf(event.connection) } : {}), ...(event.parallel ? { parallel: event.parallel } : {}), ...(Array.isArray(event.capacity) ? { capacity: event.capacity.slice(0, 4).map((c) => ({ kind: String(c?.kind || ''), message: String(c?.message || '').slice(0, 400) })) } : {}), ...(event.reviews ? { reviews: event.reviews } : {}), ...(typeof event.slowCalls === 'number' ? { slowCalls: event.slowCalls } : {}) };
+    // interrupted: the app stopped the run by itself (the window went away, main/team/team-service.ts stopAll), so its
+    // unfinished parts resume as they were; the person's own Stop never sets it.
+    case 'run-finished': return { ...run, ...(event.status === 'stopped' && event.interrupted === true ? { interrupted: true } : {}), paused: false, pause: event.pause ? { reason: String(event.pause.reason || ''), detail: String(event.pause.detail || '').slice(0, 400), resetsAt: typeof event.pause.resetsAt === 'number' ? event.pause.resetsAt : null } : null, ...(event.needsPerson ? { needsPerson: true } : {}), ...(event.verification ? { verification: verificationOf(event.verification) } : {}), status: event.status, summary: event.summary, files: event.files, calls: event.calls, usage: event.usage, totals: event.totals || null, ...(Array.isArray(event.decisions) ? { decisions: event.decisions } : event.status === 'stopped' ? { decisions: [] } : {}), ...(event.starts ? { starts: event.starts } : {}), ...(event.integration ? { integration: integrationOf(event.integration) } : {}), ...(event.connection ? { connection: connectionOf(event.connection) } : {}), ...(event.parallel ? { parallel: event.parallel } : {}), ...(Array.isArray(event.capacity) ? { capacity: event.capacity.slice(0, 4).map((c) => ({ kind: String(c?.kind || ''), message: String(c?.message || '').slice(0, 400) })) } : {}), ...(event.reviews ? { reviews: event.reviews } : {}), ...(typeof event.slowCalls === 'number' ? { slowCalls: event.slowCalls } : {}) };
     // Phase 7: the run's changes checked together (main/team/execution.ts), shown on the run card.
     case 'integration': return event.result ? { ...run, integration: integrationOf(event.result) } : run;
     // Phase 7.1: a provider request with no output yet (still working when it started); the latest per task and kind.
-    case 'slow': return typeof event.taskId === 'string' ? { ...run, slow: [...(run.slow || []).filter((x) => !(x.taskId === event.taskId && x.kind === event.kind)), { taskId: event.taskId, kind: event.kind === 'review' ? 'review' : 'work', agentId: String(event.agentId || ''), agentName: String(event.agentName || '').slice(0, 48), tool: String(event.tool || ''), model: event.model ? String(event.model).slice(0, 64) : null, afterMs: Number(event.afterMs) || 0, started: event.started === true }].slice(-12) } : run;
+    // checking: silent past its limit, it is checked before it is stopped (quietMs: how long without a sign of life);
+    // activity: what it did last (main/team/watchdog.ts). Shown in plain words (slowLine).
+    case 'slow': return typeof event.taskId === 'string' ? { ...run, slow: [...(run.slow || []).filter((x) => !(x.taskId === event.taskId && x.kind === event.kind)), { taskId: event.taskId, kind: event.kind === 'review' ? 'review' : 'work', agentId: String(event.agentId || ''), agentName: String(event.agentName || '').slice(0, 48), tool: String(event.tool || ''), model: event.model ? String(event.model).slice(0, 64) : null, afterMs: Number(event.afterMs) || 0, started: event.started === true, ...(event.checking === true ? { checking: true, quietMs: Number(event.quietMs) || 0 } : {}), ...(SLOW_ACTIVITY.has(event.activity) ? { activity: event.activity } : {}) }].slice(-12) } : run;
     default: return run;
   }
 }
@@ -1051,7 +1079,7 @@ export function replanMessage(run, earlier = [], held = []) {
 // for a problem only the person can solve (sign-in, usage limit, a model that is gone, a question for them): the
 // run then ends honestly with what was finished. Plain code; the Manager is only asked for the new plan.
 export const MAX_AUTO_REPLANS = 2;
-export const CHAIN_CALLS = 25;
+export const CHAIN_CALLS = 300;
 // The chain's cost budget (micro-dollars, what Orqestra AI charges): the first plan, every run with its reviews and tests,
 // and every re-plan count against it (Philip, 7 December 2026: "the whole chain uses the same cost budget"). The runner
 // stops at it (main/team/runner.ts budget); recovery never plans another round past it. Subscriptions report no cost.
@@ -1072,6 +1100,30 @@ export function chainOf(run) {
   const c = run?.chain;
   return { id: typeof c?.id === 'string' && c.id ? c.id : run?.id || null, replans: Number.isInteger(c?.replans) && c.replans > 0 ? c.replans : 0, spentCalls: Number.isInteger(c?.spentCalls) && c.spentCalls > 0 ? c.spentCalls : 0, spentMicros: micros(c?.spentMicros) };
 }
+// What a run has asked of its agents so far, against what it may ask now (main/team/request-budget.ts), and while
+// it runs what the plan was expected to need.
+export function requestsText(run) {
+  const budget = run?.budget;
+  if (!(budget?.allowed > 0)) return null;
+  const expected = run.status === 'running' && budget.estimate > budget.used ? ` (about ${budget.estimate} expected)` : '';
+  return `${budget.used} of ${budget.allowed} requests${expected}`;
+}
+// When a paused team run may continue by itself: the time the provider gave for more usage, in ms, else null. A
+// budget pause is the person's own limit and a time nobody reported is unknown: both are the person's to resume.
+export function usageResumeAt(message) {
+  const run = message?.kind === 'team' ? message.run : null;
+  // Not after Undo: the person took the run's changes back, so only they may start it again.
+  // Also a run where other parts failed: the parts usage holds continue, the failed ones wait for the person.
+  if (!['paused', 'failed'].includes(run?.status) || run.undone || run.pause?.reason !== 'usage' || typeof run.pause.resetsAt !== 'number') return null;
+  return run.pause.resetsAt * 1000;
+}
+// Right before the automatic resume fires: the run's message as it is now (messages: the chat's current messages), only
+// when it still waits for the same reset. Undo, a resume by the person, a new run or another reset time in between
+// cancels it, since the timer was set on an older copy of the message (security review of PR 712).
+export function usageResumeStill(messages, messageId, due) {
+  const now = (Array.isArray(messages) ? messages : []).find((x) => x?.id === messageId) || null;
+  return now && usageResumeAt(now) === due ? now : null;
+}
 // A start main refused (team:start in main/team/team-ipc.ts), or null when it was not. needsPerson: only the person can
 // fix it, so autoRecovery asks for no new plan.
 export function startRefusal(result) {
@@ -1083,6 +1135,11 @@ export function startRefusal(result) {
 export function autoRecovery(run) {
   if (!run || run.status === 'running') return { replan: false, why: 'running' };
   if (run.status === 'stopped') return { replan: false, why: 'stopped' };
+  // Paused for lack of resources: the same run resumes; a new plan would only spend what is not there.
+  if (run.status === 'paused') return { replan: false, why: 'paused' };
+  // Some parts failed and others wait for the budget or usage: a new plan now would be refused or spend what is not
+  // there. The waiting parts resume first; what still fails after that is planned again.
+  if (run.pause) return { replan: false, why: 'paused' };
   const requirements = outstandingRequirements(run);
   if (!requirements.length) return { replan: false, why: run.status === 'done' ? 'done' : 'nothing' };
   // A refused start that only the person can unblock (a folder to share): a new plan would be refused again.
@@ -1503,13 +1560,194 @@ function logEntry(event) {
 }
 
 // Phase 7: the integration check's result as the run card keeps it (state, a short note, the first problems).
-// Phase 7.1: the slow-request line for a task that still works ("Codex has not answered for 2 min; still working").
-export function slowText(entry, now = Date.now(), since = null) {
+// What the app itself checked at the end of a run (main/team/runner.ts), as the run keeps it.
+const CHECK_STATES = new Set(['passed', 'failed', 'not_run']);
+export function verificationOf(v) {
+  const state = (x) => (CHECK_STATES.has(x) ? x : 'not_run');
+  const count = (n) => (Number.isInteger(n) && n > 0 ? n : 0);
+  return { build: state(v?.build), tests: state(v?.tests), reviewed: count(v?.reviewed), unreviewed: count(v?.unreviewed) };
+}
+
+// ---- Run and part status ------------------------------------------------------------------------
+// One status for a team run and for each of its parts, as the person reads it (PR 712 review, finding 4). Every place
+// that names a run's or a part's state uses these, so the run card, the checklist and the Activity Center never say two
+// different things. Read only from the engine's own states (main/team/runner.ts TaskStatus, TaskReason kind, RunPause,
+// RunVerification, the window's interrupted mark), never from a model's claim.
+//
+// "Verified" is said only when the app itself checked the work: the build or the tests passed when the app ran them,
+// nothing it ran failed, and every part was reviewed. A part that was only reviewed is "Reviewed"; a part finished
+// without review is "Done, not reviewed".
+
+export const PHASE_LABEL = {
+  planning: 'Planning',
+  working: 'Working',
+  queued: 'Waiting to start',
+  waiting_dependency: 'Waiting for dependency',
+  waiting_approval: 'Waiting for approval',
+  reviewing: 'Reviewing',
+  fixing: 'Fixing an issue',
+  budget: 'Budget reached',
+  ready_to_resume: 'Ready to resume',
+  verified: 'Verified',
+  reviewed: 'Reviewed',
+  done: 'Done, not verified',
+  unreviewed: 'Done, not reviewed',
+  paused: 'Paused',
+  blocked: 'Blocked',
+  failed: 'Failed',
+  stopped: 'Stopped',
+};
+
+// The order parts are summed up in: what needs the person first, what is finished last.
+const PART_ORDER = ['failed', 'blocked', 'waiting_approval', 'budget', 'ready_to_resume', 'stopped', 'fixing', 'working', 'reviewing', 'waiting_dependency', 'queued', 'unreviewed', 'reviewed', 'verified'];
+
+const HELD = new Set(['limit', 'usage_limit']);
+const FINISHED = new Set(['done', 'unverified']);
+const UNFINISHED = new Set(['waiting', 'queued', 'working', 'waiting_context', 'reviewing']);
+
+// The engine's own check of the whole run (run-finished verification): built or tested, nothing failed, all reviewed.
+export function runVerified(run) {
+  const v = run?.verification;
+  if (!v || run.status !== 'done') return false;
+  const tasks = Array.isArray(run.tasks) ? run.tasks : [];
+  if (!tasks.length || tasks.some((t) => t.status !== 'done')) return false;
+  if (v.build === 'failed' || v.tests === 'failed' || run.tests?.state === 'failed') return false;
+  if ((v.unreviewed || 0) > 0) return false;
+  if (Array.isArray(run.connection?.unconnected) && run.connection.unconnected.length) return false;
+  return v.build === 'passed' || v.tests === 'passed';
+}
+
+// A run the app stopped by itself (the window went away or the app closed): its unfinished parts resume as they were.
+// The person's own Stop is not that: Continue plans what is left.
+export const resumable = (run) => Boolean(run && run.status === 'stopped' && run.interrupted);
+
+const waitedOn = (task, run) => {
+  const byId = new Map((run?.tasks || []).map((t) => [t.id, t]));
+  return (task.dependsOn || []).map((d) => byId.get(d)).find((d) => d && !FINISHED.has(d.status)) || null;
+};
+
+// One part's status. run: the run it belongs to (for its verification, its interrupted mark and its dependencies).
+export function taskPhase(task, run = null) {
+  if (!task) return 'queued';
+  const kind = task.reason?.kind;
+  // A part that had not finished when the run ended (it was not started, or its end was not reported): it is not working
+  // any more. It resumes with the run, waits for the budget, or was stopped.
+  if (run && run.status !== 'running' && UNFINISHED.has(task.status)) {
+    if (resumable(run)) return 'ready_to_resume';
+    if (run.pause) return 'budget';
+    if (run.status === 'stopped') return 'stopped';
+    if (task.status === 'waiting' || task.status === 'queued') return waitedOn(task, run) ? 'waiting_dependency' : 'queued';
+    return 'stopped';
+  }
+  switch (task.status) {
+    case 'working': return task.attempt > 1 ? 'fixing' : 'working';
+    case 'waiting_context': return 'working';
+    case 'reviewing': return 'reviewing';
+    case 'waiting':
+    case 'queued': return waitedOn(task, run) ? 'waiting_dependency' : 'queued';
+    case 'done': return runVerified(run) ? 'verified' : 'reviewed';
+    case 'unverified': return 'unreviewed';
+    case 'failed':
+    case 'blocked':
+      if (HELD.has(kind)) return 'budget';
+      if (kind === 'dependency') return 'waiting_dependency';
+      if (kind === 'access' || kind === 'user_input') return 'waiting_approval';
+      return task.status;
+    case 'stopped': return resumable(run) ? 'ready_to_resume' : 'stopped';
+    default: return 'queued';
+  }
+}
+
+// The parts by status, each status once with how many parts and their titles, in PART_ORDER. Failed, budget-held,
+// stopped and finished parts are counted apart, so one never hides another.
+export function partGroups(run) {
+  const groups = new Map();
+  for (const t of Array.isArray(run?.tasks) ? run.tasks : []) {
+    const phase = taskPhase(t, run);
+    const g = groups.get(phase) || { phase, label: PHASE_LABEL[phase], count: 0, titles: [] };
+    g.count += 1;
+    g.titles.push(String(t.title || t.id));
+    groups.set(phase, g);
+  }
+  return PART_ORDER.filter((p) => groups.has(p)).map((p) => groups.get(p));
+}
+
+// "1 failed · 1 budget reached · 2 reviewed": the groups in one line, for the run card and the Activity Center.
+export function partsLine(run) {
+  const groups = partGroups(run);
+  if (groups.length < 2 && !(groups[0]?.count > 1)) return '';
+  return groups.map((g) => `${g.count} ${g.label.charAt(0).toLowerCase()}${g.label.slice(1)}`).join(' · ');
+}
+
+// Something in the run failed for a reason of its own (not a budget, usage or a dependency). Text that says "Nothing
+// failed" is never shown then.
+export const anyFailed = (run) => (run?.tasks || []).some((t) => taskPhase(t, run) === 'failed' || taskPhase(t, run) === 'blocked');
+
+// The run's own status. planning: the message's planning (a plan being made before the run exists).
+export function runPhase(run, { planning = null } = {}) {
+  if (planning?.status === 'running' && (!run || run.status !== 'running')) return 'planning';
+  if (!run) return 'planning';
+  const tasks = Array.isArray(run.tasks) ? run.tasks : [];
+  if (run.status === 'running') {
+    if (run.paused) return 'paused';
+    if (run.coordination) return 'waiting_dependency';
+    const phases = new Set(tasks.map((t) => taskPhase(t, run)));
+    if (!tasks.some((t) => t.status !== 'waiting')) return 'working';
+    return ['waiting_approval', 'working', 'fixing', 'reviewing', 'waiting_dependency', 'queued'].find((p) => phases.has(p)) || 'working';
+  }
+  if (run.status === 'paused') return 'budget';
+  if (run.status === 'stopped') return resumable(run) ? 'ready_to_resume' : 'stopped';
+  if (run.status === 'done') return runVerified(run) ? 'verified' : 'done';
+  return 'failed';
+}
+
+// The run's status as words, with what else is true beside it: a failed run where other parts wait for the budget says
+// both ("Failed · Budget reached"), never only one of them.
+export function runStatusText(run, options = {}) {
+  const phase = runPhase(run, options);
+  const also = run?.status === 'failed' && run.pause ? 'budget' : null;
+  return { phase, label: PHASE_LABEL[phase], ...(also ? { also, alsoLabel: PHASE_LABEL[also] } : {}), text: [PHASE_LABEL[phase], also ? PHASE_LABEL[also] : null].filter(Boolean).join(' · ') };
+}
+
+// When a run that waits for usage can go on (the provider's reset time, seconds), in the person's own words.
+export function resumeAtText(pause, locale = undefined) {
+  if (pause?.reason !== 'usage' || typeof pause.resetsAt !== 'number') return '';
+  return `It continues by itself after ${new Date(pause.resetsAt * 1000).toLocaleString(locale)}.`;
+}
+
+// A duration in plain words: "45 seconds", "1 minute", "9 minutes", "2 hours".
+export function durationWords(ms) {
+  const secs = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+  if (secs < 90) return `${secs} second${secs === 1 ? '' : 's'}`;
+  const mins = Math.round(secs / 60);
+  if (mins < 90) return `${mins} minute${mins === 1 ? '' : 's'}`;
+  const hours = Math.round(mins / 60);
+  return `${hours} hour${hours === 1 ? '' : 's'}`;
+}
+
+// The watchdog's "slow" report (main/team/runner.ts, watchdog.ts) as one plain line, so a long think does not look stuck.
+// checking: silent past its limit, it is checked before it is stopped (quietMs: how long without a sign of life).
+// activity: what the AI did last ("waiting" | "thinking" | "tool" | "writing"). The times are the report's own: the line
+// does not count on by itself, since a sign of life after the report would make a longer silence untrue.
+export function slowLine(entry) {
   if (!entry) return '';
-  const secs = Math.round((since ? Math.max(entry.afterMs, now - since) : entry.afterMs) / 1000);
-  const time = secs >= 120 ? `${Math.round(secs / 60)} min` : `${secs} s`;
+  if (entry.checking) return `No sign of life for ${durationWords(entry.quietMs)}, checking before it is stopped`;
+  const time = durationWords(entry.afterMs);
+  switch (entry.activity) {
+    case 'thinking': return `Thinking for ${time}`;
+    case 'tool': return `Running a tool (${time} so far)`;
+    case 'writing': return `Writing for ${time}`;
+    case 'waiting': return `Waiting for the AI to start, for ${time}`;
+    default: return entry.started ? `Working on it for ${time}, still busy` : `Waiting for the AI to start, for ${time}`;
+  }
+}
+
+// Phase 7.1: the slow-request line for a task that still works, in plain words: "Ada (Codex, gpt-5): Thinking for 9
+// minutes.", "…: No sign of life for 6 minutes, checking before it is stopped." (slowLine).
+export function slowText(entry) {
+  if (!entry) return '';
   const who = `${entry.agentName || 'The agent'} (${TOOL_NAMES[entry.tool] || entry.tool}${entry.model ? `, ${entry.model}` : ''})`;
-  return `${who} has not answered for ${time}${entry.started ? '; the provider is still working on it' : '; waiting for the provider to start'}.`;
+  return `${who}: ${slowLine(entry)}.`;
 }
 
 // The engine's check that the product uses what the run made (main/team/runner.ts connect): whether it ran, the new files
@@ -1524,7 +1762,8 @@ export function integrationOf(r) {
 }
 
 export function applyTeamEvent(run, event, now = Date.now()) {
-  if (event && event.type === 'output') return { ...run, outputs: addOutput(run.outputs, event, now) };
+  // Output is a sign of life: the slow line for that request no longer holds.
+  if (event && event.type === 'output') return { ...run, outputs: addOutput(run.outputs, event, now), ...(run.slow?.some((x) => x.taskId === event.taskId && x.kind === (event.kind === 'review' ? 'review' : 'work')) ? { slow: run.slow.filter((x) => !(x.taskId === event.taskId && x.kind === (event.kind === 'review' ? 'review' : 'work'))) } : {}) };
   const next = applyTeamEventCore(run, event);
   const entry = logEntry(event);
   if (!entry) return next;
@@ -1543,6 +1782,8 @@ export function logLine(entry, run, nameOf) {
     // Step 4: the run's mode and why, in one line ("Small, connected job: one builder.").
     case 'mode': return { kind: 'start', text: entry.why || (entry.mode === 'solo' ? 'One builder.' : 'A team.') };
     case 'run-resumed': {
+      // Nothing left to write or review: a resume runs the checks the closed app never finished.
+      if (!entry.taskIds.length) return { kind: 'retry', text: 'You resumed the run: only its checks were left' };
       const names = entry.taskIds.map((id) => run.tasks.find((t) => t.id === id)?.title || id);
       return { kind: 'retry', text: `You retried “${names[0]}”${names.length > 1 ? `; ${names.slice(1).map((n) => `“${n}”`).join(', ')} wait${names.length === 2 ? 's' : ''} for it` : ''}` };
     }
@@ -1554,7 +1795,7 @@ export function logLine(entry, run, nameOf) {
       ? { kind: 'approved', text: `${who(entry.reviewerId)} approved ${title}` }
       : { kind: 'changes', text: `${who(entry.reviewerId)} asked for changes to ${title}${entry.problems.length ? `: ${entry.problems.join('; ')}` : ''}` };
     case 'files': return { kind: 'files', text: `${task?.agentId ? nameOf(task.agentId) : 'An agent'} wrote ${entry.files.map((f) => `${f.path} (${size(f.bytes)})`).join(', ')}` };
-    case 'run-finished': return { kind: entry.status === 'done' ? 'finished' : 'failed', text: entry.status === 'done' ? 'The team finished' : entry.status === 'stopped' ? 'The run was stopped' : `The run did not finish${entry.summary ? ` — ${entry.summary}` : ''}` };
+    case 'run-finished': return { kind: entry.status === 'done' ? 'finished' : 'failed', text: entry.status === 'done' ? 'The team finished' : entry.status === 'stopped' ? 'The run was stopped' : entry.status === 'paused' ? 'The run is paused' : `The run did not finish${entry.summary ? ` — ${entry.summary}` : ''}` };
     default: return null;
   }
 }
@@ -2024,7 +2265,7 @@ export function withLead(project, event, at) {
 
 // Keep successful runs quiet in the chat, but surface problems even when their details are folded.
 export function runNeedsAttention(run) {
-  return run.status === 'failed' || run.status === 'stopped' || (run.status !== 'running' && (
+  return run.status === 'failed' || run.status === 'stopped' || run.status === 'paused' || (run.status !== 'running' && (
     (run.tasks || []).some(t => ['failed', 'blocked', 'unverified', 'stopped', 'waiting_context'].includes(t.status)) ||
     ['failed', 'blocked'].includes(run.integration?.state) || Boolean(run.capacity?.length) || Boolean(run.connection?.unconnected?.length)
   ));
