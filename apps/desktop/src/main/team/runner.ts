@@ -669,7 +669,13 @@ export class TeamRun {
     // list reaches the runner some other way (a restored run, a retry, a backup chain).
     const playbook = options.playbook;
     if (playbook?.rules.length) options.plan.tasks = options.plan.tasks.map((task) => applyPlaybook(task, playbook));
-    this.o = { ...options, agents: withoutManager(options.agents) };
+    // Every request made is saved at once with the count the window gets (the budget event askNow sends when it sends
+    // one): a crash or a quit during the request still counts it after the restart, so the budget is never passed
+    // (PR 712 review). Places only reserved are not saved: a request never sent is never counted.
+    this.o = { ...options, agents: withoutManager(options.agents), emit: (event) => {
+      options.emit(event);
+      if (event.type === "budget" && event.estimate === undefined) this.persist();
+    } };
     this.bases = new FileBases(options.workspace);
     this.limits = { ...DEFAULT_LIMITS, ...options.limits };
     // A panel task asks every connected AI each round: give the run room for those requests.
@@ -717,7 +723,9 @@ export class TeamRun {
       }
       this.status.set(t.id, status);
       this.cause.set(t.id, status === "stopped" ? "halted" : "own");
-      if (status === "stopped") this.interrupted.add(t.id);
+      // Unfinished when the app closed or crashed: interrupted. Stopped already: only when the app stopped it (a reload
+      // or quitting), not the person's own Stop; a state saved before that was recorded takes every stop as the app's.
+      if (status === "stopped" && (s !== "stopped" || !r.interrupted || r.interrupted.includes(t.id))) this.interrupted.add(t.id);
       if (out && (delivered || status === "done" || status === "unverified" || r.tasks[t.id]?.pendingReview)) this.outputs.set(t.id, out);
       const cp = r.tasks[t.id];
       if (cp) this.checkpoints.set(t.id, cp);
@@ -816,6 +824,7 @@ export class TeamRun {
         asks: Object.fromEntries(this.asksOf),
         ...(this.mode ? { mode: this.mode } : {}),
         ...(this.pauseState ? { pause: this.pauseState } : {}),
+        interrupted: [...this.interrupted].filter((id) => this.status.get(id) === "stopped"),
         ...(this.ledger.last ? { usageSeq: this.ledger.last } : {}),
         spent: { calls: this.priorCalls + this.calls, micros: Math.max(0, (this.o.budget?.spentMicros ?? 0) + this.micros), before: this.chainCalls },
         limits: { requests: this.requestSettings, ...(this.o.budget ? { maxMicros: this.o.budget.maxMicros } : {}) },
@@ -916,7 +925,11 @@ export class TeamRun {
 
   private set(task: PlanTask, status: TaskStatus, agentId: string | null, attempt: number, note?: string, reason?: TaskReason, cause: "own" | "dependency" | "halted" = "own"): void {
     this.status.set(task.id, status);
-    if (status === "stopped" && this.stopResumable) this.interrupted.add(task.id);
+    // Stopped by the app (a reload, quitting): resumable. By the person: not, also when an earlier reload made it so.
+    if (status === "stopped") {
+      if (this.stopResumable) this.interrupted.add(task.id);
+      else this.interrupted.delete(task.id);
+    }
     // Ready for dependents only while its delivered version is being reviewed; a fix, a failure or Stop ends that.
     if (status !== "reviewing") this.provisional.delete(task.id);
     this.cause.set(task.id, cause);
