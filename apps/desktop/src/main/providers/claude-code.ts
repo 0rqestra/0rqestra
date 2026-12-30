@@ -1,4 +1,4 @@
-import { aliveSignal } from "./liveness";
+import { aliveSignal, duration, LifeTimer, requestScale } from "./liveness";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { CLAUDE_GITHUB_DENIED, withoutGithubSignIn } from "../github/agent-guard";
@@ -25,12 +25,25 @@ export interface ClaudeOptions {
   prefixArgs?: string[];
   env?: NodeJS.ProcessEnv;
   settingsDir?: string;
+  // How long a request may go without any sign of life from Claude Code (any event: thinking, a tool step, text) for
+  // a small, low-effort request (default 10 minutes, 30 when working directly); longer for a higher level of effort
+  // and a large prompt (liveness.ts).
   timeoutMs?: number;
+  // How long a request may take in all, however alive (default MAX_REQUEST_MS).
+  maxMs?: number;
   stopGraceMs?: number;
-  // How long a reply may go silent once it has started, and how long after it wrote a tool call as
-  // text (a stall seen on 2026-11-20), before it is ended as stalled.
+  // How long a reply may go silent while it writes its answer, and how long after it wrote a tool call as text (a
+  // stall seen on 2026-11-20), before it is ended as stalled. While it thinks or a tool runs, timeoutMs holds instead.
   idleMs?: number;
   fakeToolIdleMs?: number;
+}
+
+// What a Claude Code content block says it is doing: writing its answer, thinking, or running a tool.
+export function claudePhase(block: string | undefined): "writing" | "thinking" | "tool" | null {
+  if (block === "text") return "writing";
+  if (block === "thinking" || block === "redacted_thinking") return "thinking";
+  if (block === "tool_use" || block === "server_tool_use") return "tool";
+  return null;
 }
 
 // Claude Code given no tools can write a tool call as plain text, then stop sending anything
@@ -396,27 +409,38 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     const finish = (event: ChatEvent) => {
       if (finished) return;
       finished = true;
-      clearTimeout(timeout);
+      life.clear();
       clearInterval(watchdog);
       queue.push(event);
       queue.end();
       child.stdin?.end();
     };
-    const timeout = setTimeout(() => {
-      killTree(child);
-      finish({ type: "failed", reason: "timeout", message: "No answer within the time limit.", text });
-    }, this.options.timeoutMs ?? (request.workFolder ? 30 * 60_000 : 10 * 60_000));
+    // Not a fixed time limit (PR 712 review): a request that keeps thinking or running tools goes on, up to the hard
+    // upper limit; one with no sign of life at all for long is ended.
+    const life = new LifeTimer({
+      quietMs: (this.options.timeoutMs ?? (request.workFolder ? 30 * 60_000 : 10 * 60_000)) * requestScale(request.effort, request.text.length + stable.length),
+      maxMs: this.options.maxMs,
+      onEnd: (why) => {
+        killTree(child);
+        finish({ type: "failed", reason: "timeout", message: why === "max" ? "No answer within the time limit." : `No answer within the time limit (no sign of work for ${duration(life.quietMs)}).`, text });
+      },
+    });
     // Two ways a started reply never ends, both ended long before the overall time limit:
-    // - it goes silent (thinking can take a while, so the wait starts once the answer has begun);
+    // - it goes silent while it writes (thinking and tools can take a while, so the wait holds only while it writes
+    //   text: from its first text until it next thinks or starts a tool, and again once the tool's result is back);
     // - it writes tool calls as text over and over (no tools here), seen on 2026-11-20: more than
     //   1,100 pieces of `<invoke name="Bash">cat sources.md</invoke>` in a minute, never ending.
     let lastOutput = 0;
+    // What Claude Code does now: writing (the stall guard holds), thinking or running a tool (it does not).
+    let phase: "writing" | "thinking" | "tool" = "writing";
     let firstFake = 0;
     const idleMs = this.options.idleMs ?? 90_000;
     const fakeToolMs = this.options.fakeToolIdleMs ?? 15_000;
     const stalled = (): string | null => {
       if (!lastOutput) return null;
       const faked = !request.workFolder && FAKE_TOOL_CALL.test(text);
+      // Thinking or waiting for a tool's result is not a stalled answer: the request's own time limit holds then.
+      if (!faked && phase !== "writing") return null;
       if (faked && !firstFake) firstFake = Date.now();
       if (faked && ((text.match(/<invoke name=/g)?.length ?? 0) >= 3 || Date.now() - firstFake >= fakeToolMs)) {
         return "Claude Code tried to use a tool it does not have here, instead of answering.";
@@ -454,16 +478,25 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     });
     const alive = aliveSignal((event) => queue.push(event));
     if (child.stdout) onJsonLines(child.stdout, (event) => {
-      // Any event after the answer text has begun counts as output for the stall guard.
+      // Any event is a sign of life for the request's own time limit, and, after the answer text has begun, output for
+      // the stall guard.
+      life.touch();
       if (sawDelta) lastOutput = Date.now();
       if (event.type === "system" && event.subtype === "init") {
         queue.push({ type: "started", model: typeof event.model === "string" ? event.model : null });
+      } else if (event.type === "user") {
+        // A tool's result is back: Claude Code goes on with its next step (it thinks before it writes again).
+        phase = "thinking";
       } else if (event.type === "stream_event") {
-        const delta = (event.event as { delta?: { type?: string; text?: string } } | undefined)?.delta;
+        const inner = event.event as { delta?: { type?: string; text?: string }; content_block?: { type?: string } } | undefined;
+        const delta = inner?.delta;
+        const block = inner?.content_block?.type;
+        if (block) phase = claudePhase(block) ?? phase;
         // Thinking and tool input stream before the answer: signs of life (team/watchdog.ts).
-        if (delta?.type === "thinking_delta" || delta?.type === "signature_delta") alive("thinking");
-        else if (delta?.type === "input_json_delta") alive("tool");
+        if (delta?.type === "thinking_delta" || delta?.type === "signature_delta") { phase = "thinking"; alive("thinking"); }
+        else if (delta?.type === "input_json_delta") { phase = "tool"; alive("tool"); }
         if (delta?.type === "text_delta" && typeof delta.text === "string") {
+          phase = "writing";
           sawDelta = true;
           lastOutput = Date.now();
           text += delta.text;
@@ -472,8 +505,10 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
         }
       } else if (event.type === "assistant") {
         const content = (event.message as { content?: { type?: string; text?: string; name?: string; input?: Record<string, unknown> }[] } | undefined)?.content ?? [];
-        if (content.some((b) => b.type === "thinking")) alive("thinking");
+        if (content.some((b) => b.type === "thinking" || b.type === "redacted_thinking")) alive("thinking");
         if (content.some((b) => b.type === "tool_use" || b.type === "server_tool_use")) alive("tool");
+        // The message's last block says what comes next: a tool call runs until its result is back.
+        phase = claudePhase(content.at(-1)?.type) ?? phase;
         // Strict Manager role: the Manager's request has no tools (--tools ""); if Claude Code still reports a tool
         // step, the reply ends here and nothing of it is used (manager-role.ts).
         const tool = request.coordinatorOnly ? content.find((b) => b.type === "tool_use" || b.type === "server_tool_use") : undefined;
