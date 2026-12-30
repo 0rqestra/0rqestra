@@ -38,9 +38,14 @@ const TEAMS = { t1: "20000000-0000-4000-8000-000000000001", t2: "20000000-0000-4
 
 // The migrations in the order a database got them. "commercial": Commercial got the traffic guard
 // (20261217100000) right after 20261208220000, before the six migrations that are still waiting for approval
-// (0rqestra-ops/docs/driftsattning-logg.md). Anything else: filename order, as a new database gets them.
+// (0rqestra-ops/docs/driftsattning-logg.md). "dev": only what migration-environments.json declares for Dev, so that e.g.
+// Commercial's worker check is not there and Dev's own is made. Anything else: filename order, every migration.
 export function migrationOrder(order) {
   const files = fs.readdirSync(path.join(root, "supabase/migrations")).filter((f) => f.endsWith(".sql")).sort();
+  if (order === "dev") {
+    const { migrations } = JSON.parse(fs.readFileSync(path.join(root, "supabase/migration-environments.json"), "utf8"));
+    return files.filter((f) => migrations[f]?.environments.includes("dev"));
+  }
   if (order !== "commercial") return files;
   const early = (f) => f.slice(0, 14) <= "20261208220000" || f.startsWith("20261217100000_");
   return [...files.filter(early), ...files.filter((f) => !early(f))];

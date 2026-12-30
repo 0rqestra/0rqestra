@@ -28,7 +28,7 @@ const MIGRATION = path.resolve("supabase/migrations/20261222110000_dev_hosting_w
 const HEARTBEAT = path.resolve("supabase/migrations/20261222150000_hosting_worker_heartbeat.sql");
 const HEARTBEAT_BACK = path.resolve("supabase/deploy/rollback-20261222150000_hosting_worker_heartbeat.sql");
 // The five of the hosting worker, the one that gives it a project's secrets (20261222120000), the one it saves logs with (20261222130000) the one that opens a Cloud workspace (20261222140000), and the two it removes a deleted project with (20261223110000).
-const HOSTING_FUNCTIONS = ["hosting_auto_deploy", "hosting_check", "hosting_claim", "hosting_finish", "hosting_log_put", "hosting_purge_claim", "hosting_purge_finish", "hosting_report", "hosting_secrets_for_project", "hosting_workspace_open", "hosting_workspace_ticket"];
+const HOSTING_FUNCTIONS = ["hosting_auto_deploy", "hosting_capacity_report", "hosting_check", "hosting_claim", "hosting_finish", "hosting_log_put", "hosting_purge_claim", "hosting_purge_finish", "hosting_report", "hosting_secrets_for_project", "hosting_workspace_open", "hosting_workspace_ticket"];
 
 const lastLine = (out: string) => out.split(/\r?\n/).filter(Boolean).pop() ?? "null";
 const claims = (sub: string, worker: string) => JSON.stringify({ sub, role: "hosting_worker", worker_id: worker });

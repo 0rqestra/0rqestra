@@ -106,7 +106,8 @@ begin
       'updated_at', s.updated_at,
       'request', case when r.action is null then null else jsonb_build_object('action', r.action, 'status', r.status, 'message', r.message,
         'finished_at', r.finished_at, 'mine', coalesce(r.requested_by, h.owner_id) = me) end,
-      'can_control', h.owner_id = me or coalesce(node.key is not null and m.role in ('owner', 'member'), false),
+      -- A first owner who may no longer change the shared project reads it as a member and controls nothing.
+      'can_control', (h.owner_id = me and private.hosting_owner_active(me, h.project_id)) or coalesce(node.key is not null and m.role in ('owner', 'member'), false),
       'confirmed', case when cap is null then null else coalesce((cap -> 'held') ? (h.owner_id::text || '/' || h.project_id), false) end
     ) as item
     from public.hosted_projects h
@@ -121,7 +122,7 @@ begin
       where q.owner_id = h.owner_id and q.project_id = h.project_id order by q.created_at desc limit 1) r on true
     left join lateral (select q.manual ->> 'root' as root from public.hosting_requests q
       where q.owner_id = h.owner_id and q.project_id = h.project_id and q.action = 'deploy' order by q.created_at desc limit 1) d on true
-    where (h.owner_id = me and private.hosting_owner_active(h.owner_id, h.project_id)) or (h.owner_id <> me and m.user_id is not null)
+    where (h.owner_id = me and private.hosting_owner_active(me, h.project_id)) or m.user_id is not null
     order by 1 desc
     limit 200
   ) x;

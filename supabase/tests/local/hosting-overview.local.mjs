@@ -1,6 +1,6 @@
-// supabase/migrations/20261231100000_hosting_overview.sql against a real PostgreSQL with every migration applied (local only):
-// who sees which hosted projects, that nothing about other accounts gets out, the worker's capacity report, names, and the
-// rollback. Run:
+// supabase/migrations/20261231100000_hosting_overview.sql against a real PostgreSQL with Dev's migrations applied (local only;
+// the migration is for Dev) and Supabase's default privileges: who sees which hosted projects, that nothing about other
+// accounts gets out, anon, the worker's capacity report, names, and the rollback. Run:
 //   PG_BIN=/usr/lib/postgresql/16/bin PG_PORT=55433 node supabase/tests/local/hosting-overview.local.mjs
 import fs from "node:fs";
 import path from "node:path";
@@ -12,7 +12,17 @@ if (!pgConfigured()) {
   process.exit(0);
 }
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const db = await createDatabase(`orq_overview_${process.pid}`);
+process.env.PG_MIGRATION_ORDER ??= "dev";
+let privileged = false;
+// What a Supabase project grants on every new object in public, so a missing revoke shows here as it would there.
+const db = await createDatabase(`orq_overview_${process.pid}`, async (_file, run) => {
+  if (privileged) return;
+  privileged = true;
+  await run(`grant usage on schema public to anon, authenticated, service_role;
+    alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+    alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
+    alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;`);
+});
 const { psql } = db;
 let failed = 0;
 const check = async (name, fn) => {
@@ -73,6 +83,34 @@ try {
     await report(CAPACITY);
   });
 
+  await check("anon reaches nothing", async () => {
+    const anon = (sql) => psql(`begin; set local role anon; ${sql}; commit;`);
+    for (const sql of [
+      "select public.hosting_overview()",
+      "select public.hosting_set_name('mine', 'x')",
+      `select public.hosting_capacity_report('w1', '${JSON.stringify(CAPACITY)}'::jsonb)`,
+      "select * from private.hosting_capacity",
+    ]) await refuses(() => anon(sql), "permission denied");
+  });
+
+  await check("the hosting_worker role reports capacity under its own name only, not after revocation, and reads nothing", async () => {
+    const WORKER = "00000000-0000-4000-8000-0000000000ff";
+    await psql(`insert into auth.users (id, email) values ('${WORKER}', 'worker@example.test')`);
+    await psql(`select public.admin_hosting_worker_register('dev-1', '${WORKER}', 1)`);
+    const claims = JSON.stringify({ sub: WORKER, role: "hosting_worker", worker_id: "dev-1" });
+    const as = (sql, c = claims) => psql(`begin; set local role hosting_worker; select set_config('request.jwt.claims', '${c}', true); ${sql}; commit;`);
+    const say = (name) => `select public.hosting_capacity_report('${name}', '${JSON.stringify(CAPACITY)}'::jsonb)`;
+    await as(say("dev-1"));
+    await refuses(() => as(say("w1")), "worker_not_allowed");
+    await refuses(() => as(say("dev-1"), ""), "worker_not_allowed");
+    for (const sql of ["select public.hosting_overview()", "select public.hosting_set_name('mine', 'x')", "select * from private.hosting_capacity", "select * from public.hosted_projects"]) {
+      await refuses(() => as(sql), "permission denied");
+    }
+    await psql("select public.admin_hosting_worker_revoke('dev-1')");
+    await refuses(() => as(say("dev-1")), "worker_not_allowed");
+    await psql("delete from private.hosting_capacity where worker = 'dev-1'");
+  });
+
   await check("each person sees their own and their shared projects, and no one else's", async () => {
     assert(JSON.stringify(await ids(owner)) === JSON.stringify([APP, "mine"].sort()), "owner");
     for (const as of [editor, viewer]) assert(JSON.stringify(await ids(as)) === JSON.stringify([APP]), "member");
@@ -112,8 +150,19 @@ try {
     assert((await overview(viewer)).projects[0].name === "Game", "not named");
   });
 
+  await check("a first owner who became a viewer still sees the shared project, but does not control it", async () => {
+    const role = (r) => psql(`update public.team_members set role = '${r}' where user_id = '${USERS.a}'`);
+    await role("viewer");
+    try {
+      const row = (await overview(owner)).projects.find((p) => p.project_id === APP);
+      assert(row && row.can_control === false, JSON.stringify(row ?? "not listed"));
+    } finally {
+      await role("owner");
+    }
+  });
+
   await check("someone who was shut out or removed sees the shared project no longer", async () => {
-    await psql(`insert into public.project_workspace_revocations (project_id, user_id) values ('${P}', '${USERS.b}')`);
+    await psql(`insert into public.project_workspace_revocations (project_id, user_id, revoked_by) values ('${P}', '${USERS.b}', '${USERS.a}')`);
     assert((await ids(editor)).length === 0, "revoked");
     await psql(`delete from public.team_members where user_id = '${USERS.v}'`);
     assert((await ids(viewer)).length === 0, "removed");
