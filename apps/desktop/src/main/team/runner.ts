@@ -1310,7 +1310,13 @@ The user answered: ${q.answer}`);
   }
 
   private team(): TeamAgent[] {
-    return withoutManager(this.o.agentsNow?.() ?? this.o.agents).filter(a => this.allowed(a.tool, a.model));
+    return withoutManager(this.o.agentsNow?.() ?? this.o.agents).filter(a => this.allowed(a.tool, a.model) || this.poolCovers(a));
+  }
+
+  // An agent in the AI pool whose own AI is out of usage (or Codex only does not rule it out) still works: seat() puts
+  // it on another AI in the pool. Without this, the only Tester on Codex stopped the run while Claude had usage left.
+  private poolCovers(a: TeamAgent): boolean {
+    return !this.o.plan.codexOnly && this.pooled(a) && sharedLimits.limit(a.tool, a.model) !== null && this.poolLeft();
   }
 
   // Who may do a task, in the order they are chosen (assignment.ts): qualified by capability and permission, the
@@ -1375,7 +1381,7 @@ The user answered: ${q.answer}`);
     const workers = this.candidates(task);
     if (!workers.length) return { missing: missingText(this.team(), needsOf(task)) ||
       "No qualified agent has the skills or tools required by this task.", unavailable: false };
-    const able = workers.filter((a) => a.ready !== false && !this.exhausted.has(a.tool));
+    const able = workers.filter((a) => a.ready !== false && (!this.exhausted.has(a.tool) || (this.pooled(a) && this.poolLeft())));
     if (!able.length) return { missing: `${workers.map((a) => a.name).join(", ")} can do this work but cannot work now (signed out, or out of usage). Sign one in, wait for its limit to reset, or add an agent.`, unavailable: true };
     // Step 4, solo mode: the one builder takes every task it qualifies for.
     if (this.mode?.mode === "solo" && !this.pin.has(task.id)) {

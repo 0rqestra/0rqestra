@@ -171,3 +171,44 @@ describe("parseToolModels", () => {
     expect(parseToolModels(null)).toEqual({});
   });
 });
+
+// Philip, 30 December 2026: the last task (verify the game) went to the only Tester, on Codex, whose usage was used up,
+// and the run stopped with "Codex is out of usage. Switch agent to continue" while Claude, Gemini and Kimi were
+// connected. A pooled agent whose own AI is out of usage works on another AI in the pool instead.
+describe("AI pool: the only agent for a task is out of usage on its own AI", () => {
+  it("the task runs on another AI in the pool instead of stopping", async () => {
+    const { sharedLimits } = await import("../providers/limits-store.js");
+    sharedLimits.exhausted("codex", Math.ceil(Date.now() / 1000) + 3600);
+    try {
+      const codex = new Tool("codex", worker), claude = new Tool("claude", worker), gemini = new Tool("gemini", worker);
+      const agents = parseAgents([
+        { id: "t", name: "Game tester", role: "Tester", priority: 1, tool: "codex", model: "gpt-x", effort: null },
+        { id: "b", name: "Builder", role: "Builder", priority: 1, tool: "claude", model: null, effort: null },
+        { id: "r", name: "Fresh eyes", role: "Code Reviewer", priority: 1, tool: "gemini", model: null, effort: null },
+      ]);
+      const plan = parsePlan({ goal: "x", tasks: [{ id: "v", title: "Verify the game", role: "Tester", goal: "Write v.md.", dependsOn: [], deliverables: ["v.md"] }] }, ["Tester", "Builder", "Code Reviewer"]);
+      const events: TeamEvent[] = [];
+      await new TeamRun({ plan, agents, adapters: { codex, claude, gemini }, workspace: path.join(dir, "ws"), cwd: dir, emit: (e) => void events.push(e), pool: ["claude", "codex", "gemini"] }).start();
+      expect(work(codex)).toBe(0);
+      expect(work(claude) + work(gemini)).toBe(1);
+      expect(events.find((e) => e.type === "run-finished")).toMatchObject({ status: "done" });
+    } finally { sharedLimits.confirm("codex"); }
+  });
+
+  it("without a pool it still stops and says so", async () => {
+    const { sharedLimits } = await import("../providers/limits-store.js");
+    sharedLimits.exhausted("codex", Math.ceil(Date.now() / 1000) + 3600);
+    try {
+      const codex = new Tool("codex", worker), claude = new Tool("claude", worker);
+      const agents = parseAgents([
+        { id: "t", name: "Game tester", role: "Tester", priority: 1, tool: "codex", model: "gpt-x", effort: null },
+        { id: "r", name: "Fresh eyes", role: "Code Reviewer", priority: 1, tool: "claude", model: null, effort: null },
+      ]);
+      const plan = parsePlan({ goal: "x", tasks: [{ id: "v", title: "Verify the game", role: "Tester", goal: "Write v.md.", dependsOn: [], deliverables: ["v.md"] }] }, ["Tester", "Code Reviewer"]);
+      const events: TeamEvent[] = [];
+      await new TeamRun({ plan, agents, adapters: { codex, claude }, workspace: path.join(dir, "ws"), cwd: dir, emit: (e) => void events.push(e) }).start();
+      expect(work(codex) + work(claude)).toBe(0);
+      expect(events.some((e) => e.type === "task" && e.status === "blocked")).toBe(true);
+    } finally { sharedLimits.confirm("codex"); }
+  });
+});
