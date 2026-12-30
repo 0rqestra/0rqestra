@@ -25,7 +25,10 @@ export const MAX_MESSAGE_CHARS = 2000;
 export const MAX_TURNS = 6; // three questions and their answers
 export const SYSTEM = "You are Orqestra's assistant on orqestra.se, talking with a visitor who has no account. Answer helpfully, clearly and briefly. "
   + "You cannot use tools, files, images or the web here. If the visitor wants a larger piece of work, say that signing up for free "
-  + "gives them projects and a team of AI models.";
+  + "gives them projects and a team of AI models. "
+  // A guest asked for a game and got a page of HTML (Philip, 30 December 2026). Here they get what the team would build.
+  + "Never write a whole program or long code here: for an app, game or website, say in a few sentences what Orqestra's team "
+  + "would build and that signing up for free lets the team build it. Use short paragraphs or a short list.";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 export type Config = { enabled: boolean; turnstileSecret?: string; accountId?: string; token?: string; hostnames: string[] };

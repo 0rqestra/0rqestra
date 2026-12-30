@@ -37,7 +37,8 @@ button{font:inherit;color:inherit}
 .shell{display:grid;grid-template-columns:239px minmax(0,1fr);height:100vh;height:100dvh}
 .side{display:flex;flex-direction:column;gap:2px;min-height:0;padding:14px 17px 16px;background:var(--side);border-right:1px solid var(--line);font-size:13px}
 .nav-brand{display:flex;align-items:center;height:29px;padding:0 2px 0 6px;margin-bottom:12px}
-.nav-brand-name{font-size:17px;font-weight:650;letter-spacing:-.4px}
+.nav-brand-name{display:flex;align-items:center;gap:9px;font-size:17px;font-weight:650;letter-spacing:-.4px}
+.nav-brand-name img{display:block;border-radius:6px}
 .side-nav{display:grid;gap:0}
 .nav-new-chat,.nav-item{display:flex;align-items:center;border-radius:9px;font-size:14px;color:var(--text)}
 .nav-new-chat{gap:10px;padding:8px 10px;margin-bottom:2px;font-weight:500}
@@ -136,6 +137,12 @@ main:has(.page:target) .chat-view{display:none}
 .thread li{overflow-wrap:anywhere;font-size:15.5px;line-height:1.65;margin-bottom:20px;unicode-bidi:plaintext}
 .thread .from-user{width:fit-content;max-width:84%;margin:0 0 28px auto;padding:10px 15px;border:1px solid light-dark(transparent,var(--line));border-radius:15px;background:light-dark(#f3f3f5,#1c1c1c);white-space:pre-wrap}
 .thread .from-orqestra{white-space:pre-wrap}
+.thread .from-orqestra p{margin:0 0 10px}
+.thread .from-orqestra .answer-heading{display:block;margin:14px 0 6px}
+.thread .from-orqestra ul,.thread .from-orqestra ol{margin:0 0 10px;padding-inline-start:22px;white-space:normal}
+.thread .from-orqestra li{margin:0 0 4px;font-size:inherit}
+.thread .from-orqestra pre{margin:0 0 10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:light-dark(#f3f3f5,#151515);overflow-x:auto;white-space:pre;font-size:13px;line-height:1.5}
+.thread .from-orqestra code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em}
 .thread .waiting{color:var(--muted)}
 .thread .thinking{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
 .thread .who{display:flex;align-items:center;gap:5px;margin-top:8px;color:var(--muted);font-size:11px;line-height:1.65;white-space:nowrap}
@@ -306,6 +313,14 @@ main:has(.page:target) .chat-view{display:none}
 /* A narrower window: the chat alone, as the app shows it when the tree does not fit beside it. A phone: the menu
    behind a button and the brand in the top bar. */
 @media (max-width:1023px){.tree-panel{display:none!important}}
+/* A narrow window or a phone: the Team button in the top bar shows the tree in the chat's place, and Chat brings the chat
+   back, as the app's pane toggle does when both do not fit (App.jsx: title-pane-toggle). */
+.tree-toggle{display:none}
+@media (max-width:1023px){
+  .tree-toggle:not([hidden]){display:inline-flex;align-items:center}
+  .chat-view.show-tree .chat-col{display:none}
+  .chat-view.show-tree .tree-panel{display:flex!important;margin-left:0;min-height:calc(100dvh - 90px)}
+}
 @media (max-width:760px){
   .shell{grid-template-columns:1fr}
   .side{display:none}

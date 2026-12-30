@@ -492,7 +492,10 @@ export class ChatService {
     const withPicture = attachments.some((a) => a.kind === "image");
     const visualKinds = presentationNeed(payload.text, withPicture);
     const needsInlineVisual = visualKinds.length > 0 && inlineVisualRequest(payload.text, withPicture);
-    const holdIncompleteVisual = needsInlineVisual ? (text: string) => !hasInlineVisual(text, visualKinds) : undefined;
+    // In a project the words only guess that the person wants to see something: when the Manager plans instead, the plan
+    // runs (VISUAL_IN_PROJECT). Outside a project there is no team to plan for, so the visual is completed.
+    const plannedInstead = (text: string) => Boolean(payload.team) && (text.trim() === PLAN_NEEDED || /<orqestra-plan\b/i.test(text));
+    const holdIncompleteVisual = needsInlineVisual ? (text: string) => !hasInlineVisual(text, visualKinds) && !plannedInstead(text) : undefined;
     // Hybrid assessment: Auto with Orqestra AI asks its cheapest model how hard the message is, only when the rules are
     // unsure (chatAssessment's certainty). The answer waits for it, at most a few seconds.
     const paidByOrqestra = statuses().find((s) => s.provider === provider)?.billing === "orqestra";
@@ -796,7 +799,7 @@ export class ChatService {
             if (answer) { settle(detailAttempt, answer.usage); answeredBy = { attempt: detailAttempt, usage: answer.usage }; answer = { ...answer, usage: addUsage(before, answer.usage) }; }
             answer = await readLibrary(answer, { detail });
           }
-          if (answer && needsInlineVisual) {
+          if (answer && needsInlineVisual && !plannedInstead(answer.text)) {
             // The requested deliverable is an in-chat figure, not a plan. Give the model one corrective
             // attempt if it offered a website or omitted the actual block. Never run a team for this.
             if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); break; }

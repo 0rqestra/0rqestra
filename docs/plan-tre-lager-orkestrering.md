@@ -88,6 +88,22 @@ apps/desktop/src/main/route-bench.test.ts`, verifierat):
 Missen i holdout-halvan är "Add dark mode with a toggle in the header that remembers the choice". Den blev en snabb
 ändring, fast den behöver en inställning som sparas och läses tillbaka.
 
+**30 december (verifierat, samma kommando):** sex meddelanden i ett projekt vars ord ser ut som en beställning av en
+bild i chatten (kategorin `visual-words`, bland dem Philips "… Förbättra samtidigt grafiken avsevärt"). Ordlistan i
+`visual-format.ts` tolkade sådana ord som en bild, och då fick Managern ingen plan och svaret blev "The requested
+visualization could not be completed.". **Beslut:** i ett projekt tar ordlistan aldrig bort planeringen. Managern får
+båda möjligheterna och avgör själv, och en plan som Managern skriver körs (`VISUAL_IN_PROJECT`). Utanför ett projekt
+är det som förut.
+
+| Klassare | Rätt rutt | Fail-safe | För lätt väg |
+|---|---|---|---|
+| Dagens grind (alla 82) | 50 av 82 (61 %), `visual-words` 4 av 6 | finns inte | 12 |
+| Lager 1, dev-halvan | 41 av 41 | 3 | 0 |
+| Lager 1, holdout-halvan | 40 av 41 | 3 | 1 |
+
+De två som grinden missar ("Gör ytan på sjön blankare …" och "Visualisera vädret i appen …") går den lätta vägen: Managern
+svarar att det behövs en plan, och appen frågar igen. Det kostar ett extra anrop men stoppar inte längre arbetet.
+
 **Förbehåll:** samma person skrev båda halvorna och reglerna, och har läst holdout-halvan. 97 % är därför en övre gräns,
 inte ett oberoende resultat. Ett ärligare mått kräver meddelanden som någon annan har skrivit och som reglerna aldrig
 har sett.

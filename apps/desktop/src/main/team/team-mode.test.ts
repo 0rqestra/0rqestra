@@ -26,6 +26,28 @@ const library = parsePlan({ goal: "Library", tasks: [
   t("job", ["src/job/reminders.ts"]), t("cli", ["src/cli/import.ts"]),
 ] }, roles);
 
+// Philip, 30 December 2026: a follow-up to a game (enemies, combat, a HUD, better graphics) planned as a chain through
+// game.js ran on one builder. Planned as EXISTING_PRODUCT_RULE asks (new parts in their own files, wired in by one last
+// task), the same work runs as a team.
+describe("a follow-up to an existing product", () => {
+  const chained = parsePlan({ goal: "Combat in the game", tasks: [
+    t("enemies", ["vildmark/game.js"]), t("combat", ["vildmark/combat.js"], ["enemies"]), t("wire", ["vildmark/main.js"], ["combat"]),
+    t("graphics", ["vildmark/renderer.js"], ["wire"]), t("verify", ["vildmark/game.test.js"], ["graphics"], "Tester"),
+  ] }, roles);
+  const split = parsePlan({ goal: "Combat in the game", tasks: [
+    t("enemies", ["vildmark/enemies.js"]), t("combat", ["vildmark/combat.js"]), t("hud", ["vildmark/hud.js"]), t("effects", ["vildmark/effects.js"]),
+    t("wire", ["vildmark/game.js", "vildmark/renderer.js"], ["enemies", "combat", "hud", "effects"]), t("verify", ["vildmark/game.test.js"], ["wire"], "Tester"),
+  ] }, roles);
+  it("chained through the same files, it is one builder", () => {
+    expect(chooseMode(chained).mode).toBe("solo");
+  });
+  it("split into new files and one task that wires them in, it is a team", () => {
+    const d = chooseMode(split);
+    expect(d.mode).toBe("team");
+    expect(d.shape.width).toBe(4);
+  });
+});
+
 describe("solo or team, from the plan's shape", () => {
   it("chooses one builder for a small, connected job", () => {
     expect(jobShape(padel)).toEqual({ tasks: 6, parts: 1, width: 1, crossDependencies: 2, files: 10 });

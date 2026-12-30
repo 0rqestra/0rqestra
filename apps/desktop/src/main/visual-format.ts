@@ -140,10 +140,22 @@ const FORMS: Record<VisualKind, string> = {
 const ORDER: VisualKind[] = ["plot", "plot3d", "chart", "figure", "diagram"];
 
 // The instruction for these kinds only (a plain question gets none: it costs nothing and draws nothing).
-export function visualFormat(kinds: readonly VisualKind[]): string {
+// In a project the words only hint that the person may want to see something: the Manager decides. A word list cannot
+// tell "a graph of the scores" from "the game's graphics", "a figure in this chat" from "the figure the player steers",
+// or "the surface z = x·y" from "the surface of the lake" (Philip, 30 December 2026: a follow-up asking to add combat
+// and improve the graphics was answered "The requested visualization could not be completed." and nothing was built).
+// So a project keeps its planning, and a plan the Manager writes runs (chat-service.ts).
+export const VISUAL_IN_PROJECT = [
+  "This chat belongs to a project, so first decide what the person wants. To see something here (an explanation, a",
+  "chart of figures they give you, a diagram of how something works): draw it in this reply. A change to the project's",
+  "product (its graphics, a figure or scene in a game, a chart on one of its pages, a new feature): plan it for the team",
+  "as usual, without a visual block. When it could be either, it is a change to the product.",
+].join(" ");
+
+export function visualFormat(kinds: readonly VisualKind[], inProject = false): string {
   const wanted = ORDER.filter((k) => kinds.includes(k));
   if (!wanted.length) return "";
-  return [INTRO, ...wanted.map((k) => FORMS[k])].join("\n\n");
+  return [INTRO, ...wanted.map((k) => FORMS[k]), ...(inProject ? [VISUAL_IN_PROJECT] : [])].join("\n\n");
 }
 
 // The words shown in a reply's details: "text + interactive graph".

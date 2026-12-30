@@ -221,6 +221,16 @@ describe('plans and team runs', () => {
     expect(planAssignments(parsePlan(reply).plan, graph).map((t) => t.agent?.id)).toEqual(['b1', 'b1']);
   });
 
+  // Philip, 30 December 2026: a follow-up ran on one builder and looked like a team working one at a time.
+  it('keeps why the run has one builder or a team, for the run card', () => {
+    let run = newTeamRun('run-1', parsePlan(reply).plan);
+    run = applyTeamEvent(run, { type: 'mode', mode: 'solo', why: 'Small, connected job: one builder.', source: 'auto', shape: {} });
+    expect(run.mode).toEqual({ mode: 'solo', why: 'Small, connected job: one builder.' });
+    run = applyTeamEvent(run, { type: 'mode', mode: 'odd', why: 'x'.repeat(500) });
+    expect(run.mode.mode).toBe('team');
+    expect(run.mode.why).toHaveLength(200);
+  });
+
   it('follows a run and shows it in the tree', () => {
     let run = newTeamRun('run-1', parsePlan(reply).plan);
     run = applyTeamEvent(run, { type: 'run-started', tasks: [{ id: 't1', agentId: 'b1', agentName: 'Code builder' }, { id: 't2', agentId: 'b1', agentName: 'Code builder' }] });

@@ -153,9 +153,22 @@ const CAPABILITY_PLAN_RULE = 'Only when the user or approved context gives the e
 // was cut off (Commercial padel test). Small tasks fit; runner.ts still keeps whole files when one is cut off.
 export const TASK_SIZE_RULE = "Keep each task small enough for one answer: at most 3 files, and a long file (a full page's script, a stylesheet, an API) with at most one other.";
 
+// A follow-up to a product that exists (Philip, 30 December 2026: "add combat, enemies, health and a scoreboard" to a
+// game was planned as five tasks through game.js, one after another, so one builder did all of them while the first build
+// had used four side by side). New parts in their own files, wired in by one last task, can be built at the same time,
+// and the app then runs a team (team-mode.ts counts the tasks that can be built at the same step).
+export const EXISTING_PRODUCT_RULE = [
+  "Changing a product that already exists: do not chain one task per feature through the same existing file. Put each new",
+  "part in its own new file (for example enemies.js, combat.js, hud.js) and pin what it exports in a top-level \"contracts\"",
+  "entry, so the parts are built side by side. Then one last task, dependsOn those parts, changes the existing shared files",
+  "(such as game.js or the renderer) to wire them in and keeps every existing feature working. A small change that touches",
+  "one place stays one task.",
+].join(" ");
+
 export const PLAN_RULES = [
   CAPABILITY_PLAN_RULE,
   TEAM_RULES,
+  EXISTING_PRODUCT_RULE,
   "Rules for a plan: never give a task to the Manager; 1 to 8 tasks; every file",
   "in deliverables belongs to exactly one task; use plain relative file names such as index.html or src/app.js; do not add",
   "review tasks, since reviews happen automatically; write each task's goal so an agent can do it without asking.",
@@ -276,9 +289,10 @@ const LIGHT = [
 const NO_PLAN = /\b(do not|don't|dont|no need to|without)\s+(make|write|create|draw up)?\s*(a\s+|any\s+)?plans?\b|\bno plan\b|\binte\b[^.?!]{0,30}\bplan/i;
 const WORK = /(?<![\p{L}\p{N}_])(build|create|make|write|add|implement|fix|change|update|edit|refactor|rename|remove|delete|generate|code|develop|design|style|translate|draft|bygg|bygga|skapa|skriv|skriva|lägg till|fixa|ändra|uppdatera|ta bort|koda|utveckla|designa|översätt)\b/iu;
 
-// Whether a message asks for team work (planning), from its words alone.
-export function wantsTeamWork(text: string, history: ChatTurn[] = []): boolean {
-  if (NO_PLAN.test(text) || inlineVisualRequest(text)) return false;
+// Whether a message asks for team work (planning), from its words alone. inProject: in a project, words that look like
+// a request to see something do not rule the work out; the Manager decides (VISUAL_IN_PROJECT).
+export function wantsTeamWork(text: string, history: ChatTurn[] = [], inProject = false): boolean {
+  if (NO_PLAN.test(text) || (!inProject && inlineVisualRequest(text))) return false;
   // Drafting a short message in chat is not a request for project files or a team run.
   if (/^(?:kan du\s+|please\s+)?(?:skriv|draft|write|översätt|translate)\b[^\n]{0,80}\b(?:mejl|mail|email|e-post|sms|meddelande|message|mening|sentence)\b/i.test(text.trim()) &&
       !/\b(fil|file|projekt|project|repo|repository|spara|save|send|skicka)\b/i.test(text)) return false;
@@ -388,6 +402,7 @@ export const COMPACT_PLAN_RULES = [
   "needs another task's result, and handoff.acceptance; add handoff references ({\"file\": ...} or {\"task\": \"t1\"}), decisions or",
   "findings only for what the agent cannot know. Do not repeat the user's message, the plan's \"rules\" or general working rules",
   "in tasks: the agents get them. To change an existing file, make it a deliverable.",
+  EXISTING_PRODUCT_RULE,
   TASK_SIZE_RULE,
   "Team (\"team\", 2 to 8 agents {role, name, why}): roles Developer, Researcher, Reviewer, Security Reviewer, Database, Tester,",
   "Debugger; always a Reviewer; one Developer per part that can be done side by side; keep agents that did well. The app gives",
@@ -429,9 +444,10 @@ export function managerPromptParts(history: ChatTurn[], text: string, team: Team
 function managerPrompt(history: ChatTurn[], text: string, team: TeamMember[], teamNow: string | null | undefined, mode: "auto" | "plan", memory: string[], manager: ManagerSkills | undefined, extra: ManagerExtra): { parts: PromptPart[]; fixed: string; varying: string } {
   const folders = managerFolderView(team, extra.coordination);
   const status = folders["/tasks"];
-  const plan = !inlineVisualRequest(text) && (mode === "plan" || wantsTeamWork(text, history) || isSpecialistWork(text));
+  // A project with a team: words that look like a request to see something never take the planning away (VISUAL_IN_PROJECT).
+  const plan = mode === "plan" || wantsTeamWork(text, history, true) || isSpecialistWork(text);
   const planner = hasWorkingPlanner(team);
-  const visual = extra.visual?.length ? visualFormat(extra.visual) : "";
+  const visual = extra.visual?.length ? visualFormat(extra.visual, true) : "";
   const blocks: Block[] = [{ text: STRICT_CORE, stable: true }, ...(visual ? [{ text: visual, stable: false }] : []), ...(extra.webContext ? [{ text: extra.webContext, stable: false }] : []), { text: STRICT_QUESTIONS, stable: true }, { text: plan ? (planner ? HANDOFF : STRICT_PLAN) : STRICT_LIGHT, stable: true }, ...(!plan && status && !extra.detail ? [{ text: STRICT_DETAIL, stable: true }] : []), ...(extra.library && !extra.libraryFiles ? [{ text: extra.library, stable: true }] : [])];
   const system = blocks.map((b) => b.text).join("\n\n");
   const extras = plan ? planningTeamExtras(team) : null;
@@ -489,7 +505,7 @@ function promptBlocks(history: ChatTurn[], text: string, team: TeamMember[] | un
   // A saved agent chosen in "Who answers" (chat-service chatAgentPrompt): it is who answers, not the Manager.
   const parts: Block[] = extra.agent ? [fixed(extra.agent), fixed(PREAMBLE.replace(/^You are the Manager in Orqestra[^\n]*\n/, ""))] : [fixed(PREAMBLE)];
   // Visual blocks only when the person asked to see something (visual-format.ts).
-  if (extra.visual?.length) parts.push(varies(visualFormat(extra.visual)));
+  if (extra.visual?.length) parts.push(varies(visualFormat(extra.visual, Boolean(team))));
   // The Manager knows how the app reaches websites and the person's folder, so it points there instead of refusing.
   if (team) parts.push(fixed(strict ? DIRECT_HELP.replace("(Claude Code works in the project's folder)", "(a Builder in your team works in the project's folder)") : DIRECT_HELP));
   // A project (team given, even an empty one) builds with its team; Ask anything (no team) only answers.
@@ -498,7 +514,8 @@ function promptBlocks(history: ChatTurn[], text: string, team: TeamMember[] | un
   if (team) {
     // An empty team is fine: the plan names the team and the app creates it. With a team, specialist work (code, a
     // review, an analysis, research) is planned for the team too, decided from the words in code (no model call).
-    const plan = !inlineVisualRequest(text) && (mode === "plan" || wantsTeamWork(text, history) || (strict && isSpecialistWork(text)));
+    // Words that look like a request to see something never take the planning away in a project (VISUAL_IN_PROJECT).
+    const plan = mode === "plan" || wantsTeamWork(text, history, true) || (strict && isSpecialistWork(text));
     parts.push(fixed(plan ? (hasWorkingPlanner(team) ? HANDOFF : PLANNING) : strict ? STRICT_LIGHT : LIGHT), varies(teamSection(team)));
     if (plan && strict && !hasWorkingPlanner(team)) parts.push(fixed(STRICT_PLANNING));
   }

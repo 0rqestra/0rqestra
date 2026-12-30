@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GUEST_URL, STOP_TEXT, guestChat, guestClient, tokenSource } from "../site/start.mjs";
+import { GUEST_URL, STOP_TEXT, answerBlocks, guestChat, guestClient, renderAnswer, tokenSource } from "../site/start.mjs";
 import { GUEST_PATH, guestLimits, guestSettings, startsGuest } from "./server/proxy-rules.mjs";
 
 const GUEST = "6f1c2a4e-1b2c-4d3e-8f40-123456789abc";
@@ -127,7 +127,8 @@ describe("guest chat limits and the stuck send button", () => {
     doc.close.click();
     expect(doc.dialog.open).toBe(false);
     await send();
-    expect(doc.thread.children.map((li) => li.textContent)).toEqual(["Vad är Orqestra?", "Hej"]);
+    const said = (e) => e.textContent + e.children.map(said).join("");
+    expect(doc.thread.children.map(said)).toEqual(["Vad är Orqestra?", "Hej"]);
     // A send that throws still frees the button.
     const broken = guestChat(doc, { matchMedia: () => ({ matches: true }) }, doc.el("form"), box, { siteKey: "k" }, { turns: [], needsCheck: false, send: async () => { throw new Error("x"); } });
     box.value = "again"; await broken();
@@ -143,7 +144,7 @@ function fakeDocument() {
     const listeners = {};
     const e = { tag, children: [], textContent: "", value: "", hidden: false, open: false, attrs: {}, parent: null,
       classList: { add() {}, remove() {} }, setAttribute(k, v) { e.attrs[k] = v; }, removeAttribute(k) { delete e.attrs[k]; },
-      append(...c) { for (const x of c) { x.parent = e; e.children.push(x); } }, remove() { if (e.parent) e.parent.children = e.parent.children.filter((x) => x !== e); },
+      append(...c) { for (const x of c) { x.parent = e; e.children.push(x); } }, replaceChildren(...c) { e.children = []; e.textContent = ""; e.append(...c); }, remove() { if (e.parent) e.parent.children = e.parent.children.filter((x) => x !== e); },
       addEventListener(t, f) { (listeners[t] ??= []).push(f); }, click() { for (const f of listeners.click ?? []) f(); }, fire(t) { for (const f of listeners[t] ?? []) f(); },
       focus() {}, closest() { return null }, scrollIntoView() {}, showModal() { e.open = true; }, close() { e.open = false; } };
     return e;
@@ -225,5 +226,33 @@ describe("the first answer waits only for the model", () => {
     on.token("refreshed");
     expect(await src.take()).toBe("refreshed");
     expect(calls).toEqual(["render"]);
+  });
+});
+
+// Philip, 30 December 2026: "Build a snake game" got "### HTML" and "```html" as plain text on orqestra.se.
+describe("a guest answer is drawn, not shown as Markdown", () => {
+  const reply = "Here is the plan:\n\n### HTML\n```html\n<!DOCTYPE html>\n<p>hi</p>\n```\n- **Score** counts apples\n- Arrow keys steer\n\n1. Open\n2. Play";
+  it("splits headings, code, lists and paragraphs", () => {
+    expect(answerBlocks(reply)).toEqual([
+      { kind: "p", text: "Here is the plan:" },
+      { kind: "h", text: "HTML" },
+      { kind: "code", text: "<!DOCTYPE html>\n<p>hi</p>" },
+      { kind: "list", ordered: false, items: ["**Score** counts apples", "Arrow keys steer"] },
+      { kind: "list", ordered: true, items: ["Open", "Play"] },
+    ]);
+  });
+  it("shows a code block that is still arriving as code", () => {
+    expect(answerBlocks("Look:\n```js\nlet a = 1;")).toEqual([{ kind: "p", text: "Look:" }, { kind: "code", text: "let a = 1;" }]);
+  });
+  it("draws with elements and text only: no Markdown marks and no HTML from the model", () => {
+    const doc = fakeDocument();
+    const li = doc.el("li");
+    renderAnswer(doc, li, reply);
+    expect(li.children.map((c) => c.tag)).toEqual(["p", "strong", "pre", "ul", "ol"]);
+    const flat = (e) => e.textContent + e.children.map(flat).join("");
+    const all = flat(li);
+    expect(all).not.toMatch(/###|```|\*\*/);
+    expect(li.children[2].children[0].textContent).toBe("<!DOCTYPE html>\n<p>hi</p>");
+    expect(li.children[3].children[0].children.map((c) => c.tag)).toEqual(["strong", "span"]);
   });
 });

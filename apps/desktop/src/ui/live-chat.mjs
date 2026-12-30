@@ -747,6 +747,9 @@ function applyTeamEventCore(run, event) {
         : run.tasks.map((t) => { const a = list.find((x) => x.id === t.id); return a ? { ...t, plannedAgentId: a.agentId, plannedAgentName: a.agentName } : t; });
       return { ...run, coordination: null, tasks };
     }
+    // Why the run has one builder or a team (team-mode.ts): the run card says it, so one builder doing the parts in
+    // order does not look like a stuck team.
+    case 'mode': return { ...run, mode: { mode: event.mode === 'solo' ? 'solo' : 'team', why: String(event.why || '').slice(0, 200) } };
     case 'task': return patch(event.taskId, (t) => ({ ...t, status: event.status, agentId: event.agentId ?? t.agentId, ...(typeof event.tool === 'string' ? { tool: event.tool } : {}), attempt: event.attempt || t.attempt, note: event.note ?? null, reason: event.reason ?? null }));
     // Retry from the run card: the run works again on these tasks; finished tasks stay as they are.
     case 'run-resumed': return { ...run, status: 'running', summary: null, interrupted: false, endedAt: null, retriedAt: Date.now(), tasks: run.tasks.map((t) => ((event.taskIds || []).includes(t.id) ? { ...t, status: 'waiting', note: null, reason: null } : t)) };

@@ -641,9 +641,9 @@ describe("Auto byter AI när kvoten är slut", () => {
 });
 
  describe("requested inline visualization",()=>{
-  it("repairs a plan-needed response with a visual reply instead of starting a plan",async()=>{
+  it("outside a project, repairs a plan-needed response with a visual reply instead of starting a plan",async()=>{
     const {claude,service,emitted,emit}=setup();
-    service.start({...valid,team:[{name:"Bob",role:"Builder",ready:true}],text:"använd visualisering också"},emit);
+    service.start({...valid,text:"använd visualisering också"},emit);
     claude.queues[0]!.push({type:"completed",text:"<orqestra-plan-needed/>",usage:null,limits:[]});
     claude.queues[0]!.end();await tick();await tick();
     expect(claude.requests).toHaveLength(2);
@@ -654,6 +654,27 @@ describe("Auto byter AI när kvoten är slut", () => {
     claude.queues[1]!.end();await tick();await tick();
     expect(emitted.map(([,e])=>e).at(-1)).toMatchObject({type:"completed",text:answer});
     expect(claude.requests).toHaveLength(2);
+  });
+  // Philip, 30 December 2026: "Förbättra samtidigt grafiken" read as a graph, the plan was taken away, and the reply was
+  // "The requested visualization could not be completed." In a project the Manager's plan wins over the words' guess.
+  it("in a project, the Manager's plan-needed answer goes on to planning even when the words looked like a visual",async()=>{
+    const {claude,service,emit}=setup();
+    service.start({...valid,team:[{name:"Bob",role:"Builder",ready:true}],text:"Lägg till ett stridssystem och hälsa. Förbättra samtidigt grafiken avsevärt."},emit);
+    claude.queues[0]!.push({type:"completed",text:"<orqestra-plan-needed/>",usage:null,limits:[]});
+    claude.queues[0]!.end();await tick();await tick();
+    expect(claude.requests).toHaveLength(2);
+    expect(claude.requests[1]!.planMode).toBe(true);
+    expect(claude.requests[1]!.text).not.toContain("directly in this chat");
+    claude.queues[1]!.end();await tick();
+  });
+  it("in a project, a plan written straight away is shown, not held back to draw a visual",async()=>{
+    const {claude,service,emitted,emit}=setup();
+    service.start({...valid,team:[{name:"Bob",role:"Builder",ready:true}],text:"Använd visualisering också i spelet"},emit);
+    const plan="Jag planerar det.\n<orqestra-plan>{\"goal\":\"Visualisering i spelet\",\"tasks\":[]}</orqestra-plan>";
+    claude.queues[0]!.push({type:"completed",text:plan,usage:null,limits:[]});
+    claude.queues[0]!.end();await tick();await tick();
+    expect(claude.requests).toHaveLength(1);
+    expect(emitted.map(([,e])=>e).at(-1)).toMatchObject({type:"completed",text:plan});
   });
 });
 
