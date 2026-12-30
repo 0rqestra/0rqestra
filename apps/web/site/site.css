@@ -136,6 +136,12 @@ main:has(.page:target) .chat-view{display:none}
 .thread li{overflow-wrap:anywhere;font-size:15.5px;line-height:1.65;margin-bottom:20px;unicode-bidi:plaintext}
 .thread .from-user{width:fit-content;max-width:84%;margin:0 0 28px auto;padding:10px 15px;border:1px solid light-dark(transparent,var(--line));border-radius:15px;background:light-dark(#f3f3f5,#1c1c1c);white-space:pre-wrap}
 .thread .from-orqestra{white-space:pre-wrap}
+.thread .from-orqestra p{margin:0 0 10px}
+.thread .from-orqestra .answer-heading{display:block;margin:14px 0 6px}
+.thread .from-orqestra ul,.thread .from-orqestra ol{margin:0 0 10px;padding-inline-start:22px;white-space:normal}
+.thread .from-orqestra li{margin:0 0 4px;font-size:inherit}
+.thread .from-orqestra pre{margin:0 0 10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:light-dark(#f3f3f5,#151515);overflow-x:auto;white-space:pre;font-size:13px;line-height:1.5}
+.thread .from-orqestra code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em}
 .thread .waiting{color:var(--muted)}
 .thread .thinking{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
 .thread .who{display:flex;align-items:center;gap:5px;margin-top:8px;color:var(--muted);font-size:11px;line-height:1.65;white-space:nowrap}

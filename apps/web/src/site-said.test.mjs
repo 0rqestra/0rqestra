@@ -8,7 +8,7 @@ function page() {
   const el = (tag) => {
     const e = { tag, children: [], textContent: "", value: "", hidden: false, open: false, attrs: {}, parent: null,
       classList: { add() {}, remove() {} }, setAttribute(k, v) { e.attrs[k] = v; }, removeAttribute(k) { delete e.attrs[k]; },
-      append(...c) { for (const x of c) { x.parent = e; e.children.push(x); } }, remove() { if (e.parent) e.parent.children = e.parent.children.filter((x) => x !== e); },
+      append(...c) { for (const x of c) { x.parent = e; e.children.push(x); } }, replaceChildren(...c) { e.children = []; e.textContent = ""; e.append(...c); }, remove() { if (e.parent) e.parent.children = e.parent.children.filter((x) => x !== e); },
       addEventListener() {}, focus() {}, closest() { return null; }, scrollIntoView() {}, showModal() { e.open = true; }, close() { e.open = false; } };
     return e;
   };

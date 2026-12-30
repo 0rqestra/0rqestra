@@ -25,6 +25,74 @@ export const STOP_TEXT = {
 };
 const stopFor = (reason) => STOP_TEXT[reason] ?? STOP_TEXT.guest_busy;
 
+// The models write Markdown. Shown as plain text, a reply read "### HTML" and "```html" (Philip, 30 December 2026), so
+// an answer is split into paragraphs, headings, lists and code blocks and drawn with DOM nodes: text only, never HTML.
+// A code block that is not closed yet (the answer still arriving) is shown as code all the same.
+export function answerBlocks(text) {
+  const blocks = [];
+  let para = [], code = null, list = null;
+  const flush = () => {
+    if (para.length) blocks.push({ kind: "p", text: para.join("\n") });
+    para = [];
+    list = null;
+  };
+  for (const raw of String(text ?? "").replace(/\r\n?/g, "\n").split("\n")) {
+    const fence = /^\s*(```|~~~)/.exec(raw);
+    if (code) {
+      if (fence) { blocks.push({ kind: "code", text: code.join("\n") }); code = null; } else code.push(raw);
+      continue;
+    }
+    if (fence) { flush(); code = []; continue; }
+    const heading = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(raw);
+    const item = /^\s*(?:([-*+])|(\d+)[.)])\s+(.+)$/.exec(raw);
+    if (heading) { flush(); blocks.push({ kind: "h", text: heading[1] }); }
+    else if (item) {
+      if (para.length) { blocks.push({ kind: "p", text: para.join("\n") }); para = []; }
+      const ordered = Boolean(item[2]);
+      if (!list || list.ordered !== ordered) { list = { kind: "list", ordered, items: [] }; blocks.push(list); }
+      list.items.push(item[3]);
+    } else if (!raw.trim()) flush();
+    else { list = null; para.push(raw); }
+  }
+  if (code) blocks.push({ kind: "code", text: code.join("\n") });
+  flush();
+  return blocks;
+}
+
+// **bold** and `code` inside a line, as elements; the rest stays text.
+function inline(doc, parent, text) {
+  for (const part of text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/)) {
+    if (!part) continue;
+    const bold = /^\*\*(.+)\*\*$/.exec(part), mono = /^`(.+)`$/.exec(part);
+    if (bold || mono) {
+      const e = doc.createElement(bold ? "strong" : "code");
+      e.textContent = (bold ?? mono)[1];
+      parent.append(e);
+    } else parent.append(doc.createTextNode ? doc.createTextNode(part) : Object.assign(doc.createElement("span"), { textContent: part }));
+  }
+}
+
+export function renderAnswer(doc, li, text) {
+  if (li.replaceChildren) li.replaceChildren(); else li.textContent = "";
+  for (const b of answerBlocks(text)) {
+    if (b.kind === "code") {
+      const pre = doc.createElement("pre"), c = doc.createElement("code");
+      c.textContent = b.text;
+      pre.append(c);
+      li.append(pre);
+    } else if (b.kind === "list") {
+      const l = doc.createElement(b.ordered ? "ol" : "ul");
+      for (const t of b.items) { const i = doc.createElement("li"); inline(doc, i, t); l.append(i); }
+      li.append(l);
+    } else {
+      const e = doc.createElement(b.kind === "h" ? "strong" : "p");
+      if (b.kind === "h") e.className = "answer-heading";
+      inline(doc, e, b.text);
+      li.append(e);
+    }
+  }
+}
+
 // One guest conversation: starts a guest (after Turnstile) on the first message, then sends the recent turns. Kept in
 // the tab's sessionStorage only, so it is gone when the tab closes. Returns { reply } or { stop: reason }.
 export function guestClient({ fetch, turnstile, storage, publishableKey }) {
@@ -437,15 +505,15 @@ export function guestChat(doc, win, form, box, settings, client = null, tree = n
     const slow = setTimeout(() => { label.textContent = "Still thinking"; say("Still thinking"); step("slow"); }, 8000);
     return { li, slow };
   };
-  // The answer appears a few words at a time (at once with reduced motion). Text only, never HTML.
+  // The answer appears a few words at a time (at once with reduced motion), drawn as paragraphs, lists and code
+  // (renderAnswer). Text only, never HTML.
   const reveal = async (li, reply) => {
     li.classList.remove("thinking");
     li.removeAttribute("aria-label");
     const words = reply.split(/(\s+)/);
-    if (calm || words.length < 4) { li.textContent = reply; follow(li); say(reply); return; }
-    li.textContent = "";
+    if (calm || words.length < 4) { renderAnswer(doc, li, reply); follow(li); say(reply); return; }
     for (let i = 0; i < words.length; i += 6) {
-      li.textContent += words.slice(i, i + 6).join("");
+      renderAnswer(doc, li, words.slice(0, i + 6).join(""));
       await new Promise((r) => win.requestAnimationFrame ? win.requestAnimationFrame(() => r()) : setTimeout(r, 16));
     }
     follow(li);
@@ -468,7 +536,7 @@ export function guestChat(doc, win, form, box, settings, client = null, tree = n
   warm();
   box.addEventListener("focus", warm);
   box.addEventListener("input", () => { if (box.value.trim()) client.prepare?.(); });
-  for (const t of client.turns) line(t.role, t.content);
+  for (const t of client.turns) { const li = line(t.role, t.role === "user" ? t.content : ""); if (t.role !== "user") renderAnswer(doc, li, t.content); }
   if (client.turns.length) { thread.hidden = false; view?.classList.add("talking"); named(client.turns.find((t) => t.role === "user")?.content ?? ""); }
   return async () => {
     const text = box.value.replace(/\r\n?/g, "\n").trim().slice(0, 2000);
