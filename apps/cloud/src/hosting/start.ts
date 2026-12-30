@@ -166,6 +166,7 @@ export async function startHosting(o: HostingStartOptions): Promise<{ stop: () =
     secret: config.secret,
     onUse: (key) => controller.touch(key),
     wake: (key) => controller.wake(key),
+    noRoom: (key) => controller.noRoom(key),
     onEvent: (e) => log(`hosting gateway ${e.host}: ${e.type}: ${e.detail}`),
   });
   const resumed = await service.resume();

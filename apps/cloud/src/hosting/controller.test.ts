@@ -582,6 +582,39 @@ describe("the Hosting Controller", () => {
     expect(await after.wake("never")).toBe(false);
   });
 
+  it("tells the owner why a visit did not wake it when the server is full, and clears that once it starts", async () => {
+    const c = make({ idleStopMs: 60_000, maxProjects: 1 });
+    const app = (name: string) => project(name, { "package.json": "{}", "server.js": "x" });
+    await c.deploy("padel", app("padel"), nodePlan);
+    now += 61_000;
+    await c.tick();
+    await c.deploy("secret-other", app("secret-other"), nodePlan);
+    expect(c.noRoom("padel")).toBe(true);
+    expect(await c.wake("padel")).toBe(false);
+    const full = "Not started when someone opened it. The hosting server is full: 1 of 1 server app is running. Stop one of yours, or try again later.";
+    expect(c.status("padel")).toMatchObject({ state: "stopped", asleep: true, lastError: full });
+    // Still told after a restart of the worker, and it is still only paused.
+    const after = make({ idleStopMs: 60_000, maxProjects: 1 });
+    after.restore(JSON.parse(JSON.stringify(c.snapshot())));
+    expect(after.status("padel")).toMatchObject({ state: "stopped", asleep: true, lastError: full });
+    await c.stop("secret-other");
+    expect(c.noRoom("padel")).toBe(false);
+    expect(await c.wake("padel")).toBe(true);
+    expect(c.status("padel")).toMatchObject({ state: "running", lastError: null });
+  });
+
+  it("drops the full-server message when a person stops the paused project", async () => {
+    const c = make({ idleStopMs: 60_000, maxProjects: 1 });
+    const app = (name: string) => project(name, { "package.json": "{}", "server.js": "x" });
+    await c.deploy("padel", app("padel"), nodePlan);
+    now += 61_000;
+    await c.tick();
+    await c.deploy("other", app("other"), nodePlan);
+    await c.wake("padel");
+    expect(await c.stop("padel")).toMatchObject({ state: "stopped", lastError: null });
+    expect(c.noRoom("padel")).toBe(false);
+  });
+
   it("says what a running project takes, and leaves out what it cannot read", async () => {
     expect(parseStats("0.60%;12.3MiB / 512MiB\n")).toEqual({ cpuPercent: 1, memoryMb: 12 });
     expect(parseStats("134.00%;1.5GiB / 2GiB")).toEqual({ cpuPercent: 134, memoryMb: 1536 });

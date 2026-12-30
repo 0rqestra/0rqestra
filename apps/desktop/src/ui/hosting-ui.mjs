@@ -91,7 +91,8 @@ export function hostLine(status) {
   const s = state(status);
   if (s === 'failed' || (s === 'running' && status?.lastError)) {
     const why = String(status?.lastError || '').trim().slice(0, 240);
-    return why ? `${HOST_LABEL[s]}: ${why}` : HOST_LABEL[s];
+    const label = s === 'running' && status?.asleep ? 'Paused' : HOST_LABEL[s];
+    return why ? `${label}: ${why}` : label;
   }
   if (s === 'running' && status?.asleep) return 'Paused to save resources · starts when someone opens it';
   if (s === 'running' && status?.version) return `${HOST_LABEL[s]} · version ${status.version}`;

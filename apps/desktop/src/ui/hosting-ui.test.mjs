@@ -375,6 +375,10 @@ describe('an app that cannot run on this computer', () => {
 
 describe('paused and old failures', () => {
   const failed = { action: 'deploy', status: 'failed', message: 'No room.', finishedAt: '2026-12-30T10:00:00Z' };
+  it('says Paused with the reason when a sleeping app could not be woken', () => {
+    const why = 'Not started when someone opened it. The hosting server is full: 1 of 1 server app is running. Stop one of yours, or try again later.';
+    expect(hostLine(status('running', { asleep: true, lastError: why }))).toBe(`Paused: ${why}`);
+  });
   it('calls a sleeping app Paused in the chip and the runtime log', () => {
     expect(shownStage(status('running', { asleep: true }), { stage: 'verified', label: 'Verified' })).toEqual({ stage: 'paused', label: 'Paused' });
     expect(shownStage(status('running', { asleep: true }), { stage: 'failed', label: 'Verification failed' }).label).toBe('Verification failed');

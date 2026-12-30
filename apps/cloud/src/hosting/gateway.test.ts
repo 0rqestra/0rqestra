@@ -63,10 +63,12 @@ describe("the Hosting Gateway", () => {
 
   let woken = 0;
   let canWake = true;
+  let isFull = false;
   const used: string[] = [];
   const gateway = new HostingGateway({
     routes: () => routes,
     onUse: (p) => used.push(p),
+    noRoom: () => isFull,
     wake: async (p) => {
       woken++;
       if (canWake) routes.set(HOST, { project: p, kind: "container", upstream: { host: "127.0.0.1", port: appPort } });
@@ -177,6 +179,20 @@ describe("the Hosting Gateway", () => {
     canWake = true;
     expect(await request(HOST, "/", { cookie })).toMatchObject({ status: 200, body: "hello from the project" });
     expect(woken).toBe(2);
+  });
+
+  it("tells a visitor that the server is full, and nothing about what fills it", async () => {
+    canWake = false;
+    isFull = true;
+    routes.set(HOST, { project: "padel", kind: "asleep" });
+    const cookie = cookieOf(await enter(HOST, OWNER));
+    try {
+      expect(await request(HOST, "/", { cookie })).toMatchObject({ status: 503, body: "The hosting server is full right now, so this paused project could not be started. Try again later.\n" });
+    } finally {
+      isFull = false;
+    }
+    canWake = true;
+    expect(await request(HOST, "/", { cookie })).toMatchObject({ status: 200 });
   });
 
   it("counts an open live connection as use, so it is not paused under the players", async () => {

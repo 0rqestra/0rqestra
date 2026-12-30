@@ -192,6 +192,9 @@ const CHECKS_OUTPUT = "--- checks of the started app ---";
 const checkLines = (v: Verification): string[] => (v.checks.length ? [CHECKS_OUTPUT, ...v.checks.map((c) => `${c.status} ${c.id}: ${c.detail}`)] : []);
 const isVerificationState = (s: unknown): s is VerificationState => (VERIFICATION_STATES as readonly unknown[]).includes(s);
 
+// How a visit that found no room is told to the owner (status().lastError); it goes away when the project starts or is stopped.
+const NOT_WOKEN = "Not started when someone opened it. ";
+
 const lastVerified = (e: { versions: { version: number; verification?: VerificationState }[] }): number | null => e.versions.findLast((v) => v.verification === "passed")?.version ?? null;
 
 // A saved verification, taken back only when it looks like one.
@@ -330,7 +333,7 @@ export class HostingController {
       if (e.current) e.lastGood = e.current.version;
       e.current = null;
       // What was said about a start that is no longer coming.
-      if (e.restartAt !== null) e.lastError = null;
+      if (e.restartAt !== null || e.lastError?.startsWith(NOT_WOKEN)) e.lastError = null;
       e.restartAt = null;
       e.crashes = [];
       e.asleep = asleep;
@@ -351,6 +354,8 @@ export class HostingController {
       under = this.start(project)
         .then((s) => s.state === "running")
         .catch((error: unknown) => {
+          const why = this.roomFor(project);
+          if (why) e.lastError = NOT_WOKEN + why;
           if (error instanceof HostingError) return false;
           throw error;
         })
@@ -358,6 +363,17 @@ export class HostingController {
       this.waking.set(project, under);
     }
     return under;
+  }
+
+  // Whether a paused project cannot be woken now for lack of room (the server's limit or the owner's).
+  noRoom(project: string): boolean {
+    return this.roomFor(project) !== null;
+  }
+
+  private roomFor(project: string): string | null {
+    const e = this.entries.get(project);
+    const v = e?.asleep && !e.current ? e.versions.find((x) => x.version === e.lastGood) : undefined;
+    return v ? this.full(project, kindOf(v.plan)) : null;
   }
 
   // The project's use of the machine now; null when it has no container running.

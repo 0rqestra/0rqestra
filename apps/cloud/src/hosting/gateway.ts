@@ -60,6 +60,8 @@ export interface GatewayOptions {
   onUse?: (project: string) => void;
   // Starts a project that was paused for being idle. Asked only for someone who was let in.
   wake?: (project: string) => Promise<boolean>;
+  // Whether a project that did not wake found no room on the server.
+  noRoom?: (project: string) => boolean;
 }
 
 const USER = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -280,7 +282,8 @@ export class HostingGateway {
       const woke = await this.o.wake?.(route.project).catch(() => false);
       const next = woke ? this.o.routes().get(host) : undefined;
       if (!next || next.kind === "asleep") {
-        refuse(503, "The project is paused and could not be started right now.");
+        // Seen by visitors: never what fills the server, or whose it is.
+        refuse(503, this.o.noRoom?.(route.project) ? "The hosting server is full right now, so this paused project could not be started. Try again later." : "The project is paused and could not be started right now.");
         return null;
       }
       now = next;
