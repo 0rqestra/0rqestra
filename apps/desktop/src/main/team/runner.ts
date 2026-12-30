@@ -38,7 +38,7 @@ import { isStuck, ProviderFailure, providerReason, TOOL_NAME, toolLabel, type Re
 import { checkpointPrompt, makeCheckpoint, type CheckpointStep, type RunState, type TaskCheckpoint } from "./checkpoint";
 import { codeFiles, fileReader, graphExcerpts, graphInstructions, graphQuestion, isDiscovery, isGraphSkill, relatedTests, wantsGraph, wantsTests, type GraphProvider, type GraphStatus } from "./graph";
 import { SKIP } from "../access/folder-info";
-import { DecisionLog, decisionFor, failureAction, mayAttempt, teamSignature, type DecisionRequest } from "./orchestration";
+import { DecisionLog, decisionFor, failureAction, mayAttempt, startOrder, teamSignature, type DecisionRequest } from "./orchestration";
 import { admitShare, fromShares, INTERFACE_TOPICS, optionsFromText, parseShares, withoutOptions, questionKey, routeQuestion, shareFormat, sharesText, type ProjectDecisions, type Share, type ShareProposal, type UserQuestion } from "./communication";
 import { readableFiles } from "./context-request";
 import { unusedFiles, type UnusedFile } from "./unused";
@@ -285,6 +285,12 @@ export interface RunOptions {
   providerLimits?: Partial<Record<string, number>>;
   // Phase 7.1 (review.ts): after how long without output a provider request is reported as slow.
   slowMs?: number;
+  // A request with no output at all after this long is stopped and counts as a technical failure.
+  stallMs?: number;
+  // Another agent or AI takes over after a technical failure (default), and a failed task others wait for gets one more
+  // round with something changed (off unless asked for).
+  replaceAgents?: boolean;
+  recovery?: boolean;
   // Review matched to risk (review.ts reviewLevel): none for docs, styling and config, one reviewer for code, two for
   // server, database, sign-in, file, network or secret work and for work a review rejected before. The app turns it on
   // for every run (team-service.ts); without it every task is reviewed, as before.
@@ -407,7 +413,12 @@ const QUICK_FIX_REVIEW: ReviewRisk = { level: 0, why: "a quick fix, checked by t
 // A technical failure (the AI's provider failed, or its tool crashed) says nothing about the work. When another AI can
 // take the task, it does, at most this often per task, and the failure does not use up one of the task's attempts.
 export const MAX_TECHNICAL_SWITCHES = 2;
-const TECHNICAL_FAILURES = new Set(["provider_error", "crashed"]);
+const TECHNICAL_FAILURES = new Set(["provider_error", "crashed", "timeout"]);
+// A request with no output at all after this long is stopped, and another agent or AI takes the task (the providers'
+// own limits are ten minutes and more).
+export const STALL_MS = 6 * 60_000;
+// What the extra round of a failed task others wait for is told first.
+export const RECOVERY_NOTE = "Earlier attempts did not pass. Do not repeat the same approach: choose a different, simpler one that meets every acceptance criterion, and check each point below.";
 // The start of the note an answer that changed nothing gets for its next attempt (no reviewer is asked about it).
 export const NO_CHANGE = "Your last answer changed nothing:";
 // answerNeeds: the task asked for a file another, unfinished task writes; it now waits for that task (see waitForOwners).
@@ -462,6 +473,8 @@ export class TeamRun {
   private readonly priorCalls: number;
   // Tasks a restart found unfinished: a resume continues them (resumable).
   private readonly interrupted = new Set<string>();
+  // Tasks that have had their one extra round.
+  private readonly recovered = new Set<string>();
   // Finished or delivered work, only ever growing: what another budget segment is opened for.
   private readonly advanced = new Set<string>();
   // Set when a resource limit stopped work.
@@ -1189,11 +1202,16 @@ The user answered: ${q.answer}`);
       this.slowCalls += 1;
       this.o.emit({ type: "slow", taskId: meta.taskId, agentId: agent.id, agentName: agent.name, tool: agent.tool, model, kind: meta.kind === "review" ? "review" : "work", afterMs: Date.now() - sentAtMs, started: began });
     }, this.o.slowMs ?? SLOW_FIRST_OUTPUT_MS);
+    // Nothing at all for far longer: the request is stopped, so another agent can take the task (below).
+    let stalled = false;
+    const stallMs = this.o.stallMs ?? STALL_MS;
+    const stallTimer = setTimeout(() => { if (firstOutputMs !== null || this.stopped) return; stalled = true; handle.stop(); }, stallMs);
     try {
       for await (const event of handle.events) {
         last = event;
         if (event.type === "started") began = true;
         if (event.type === "delta") {
+          clearTimeout(stallTimer);
           if (firstOutputMs === null) firstOutputMs = Date.now() - sentAtMs;
           text += event.text;
           if (Date.now() - sentAt >= OUTPUT_EVERY_MS) { sentAt = Date.now(); output(false); }
@@ -1201,11 +1219,12 @@ The user answered: ${q.answer}`);
       }
     } finally {
       clearTimeout(slowTimer);
+      clearTimeout(stallTimer);
       if (session) this.sessionDone(session.key, last?.type === "completed", prompt.length + (last?.type === "completed" ? last.text.length : 0));
       this.load.set(agent.tool, Math.max(0, (this.load.get(agent.tool) ?? 1) - 1));
       this.active.delete(handle);
       const usage: Usage | null = last?.type === "completed" ? last.usage : null;
-      const outcome = last?.type === "completed" ? "completed" : last?.type === "cancelled" || this.stopped ? "cancelled" : "failed";
+      const outcome = last?.type === "completed" ? "completed" : (last?.type === "cancelled" && !stalled) || this.stopped ? "cancelled" : "failed";
       const { sections, model: _asked, queueMs, ...rest } = meta;
       void _asked;
       const timing = { queueMs: queueMs ?? 0, firstOutputMs: firstOutputMs ?? (last?.type === "completed" ? Date.now() - sentAtMs : null), durationMs: Date.now() - sentAtMs };
@@ -1226,7 +1245,9 @@ The user answered: ${q.answer}`);
       } catch { /* routing telemetry must never affect a run */ }
     }
     if (last?.type === "completed") text = last.text || text;
-    output(true, last?.type === "failed" ? last.message : last?.type === "completed" ? undefined : this.stopped || last?.type === "cancelled" ? "Stopped." : "No answer.");
+    const silent = stalled && !this.stopped && last?.type !== "completed" ? `No output for ${stallMs >= 60_000 ? `${Math.round(stallMs / 60_000)} minutes` : `${Math.round(stallMs / 1000)} seconds`}, so the request was stopped.` : null;
+    output(true, silent ?? (last?.type === "failed" ? last.message : last?.type === "completed" ? undefined : this.stopped || last?.type === "cancelled" ? "Stopped." : "No answer."));
+    if (silent) throw new ProviderFailure(`${agent.name}: ${silent}`, "timeout", agent.tool, agent.id, agent.name, model);
     if (this.stopped || last?.type === "cancelled") throw new Stopped();
     // An expired sign-in while working is a sign-in problem (signed_out), not a vague provider error (auth-failure.ts).
     if (last?.type === "failed" && model && isConnectionId(agent.tool) && (last.reason === "provider_error" || last.reason === "crashed") && !CONCURRENCY_ERROR.test(last.message ?? "")) {
@@ -1406,7 +1427,7 @@ The user answered: ${q.answer}`);
   // A provider error or crash of an AI tool (not a sign-in, usage limit or "too many at once"): counted, and after the
   // second one in the run the AI is tried last, and taken out of the AI pool while others are left in it.
   private noteToolFailure(error: unknown, worker: TeamAgent): void {
-    if (!(error instanceof ProviderFailure) || isConnectionId(worker.tool) || !["provider_error", "crashed"].includes(error.reason) || CONCURRENCY_ERROR.test(error.message)) return;
+    if (!(error instanceof ProviderFailure) || isConnectionId(worker.tool) || !TECHNICAL_FAILURES.has(error.reason) || CONCURRENCY_ERROR.test(error.message)) return;
     const count = (this.toolFailures.get(worker.tool) ?? 0) + 1;
     this.toolFailures.set(worker.tool, count);
     if (count !== UNRELIABLE_AFTER) return;
@@ -1620,6 +1641,7 @@ The user answered: ${q.answer}`);
     const maxAttempts = task.panel ? Math.max(this.limits.maxAttempts, PANEL_ROUNDS) : this.limits.maxAttempts;
     // The AI of the last attempt: a retry goes to another AI when the pool has one, for a fresh look.
     let lastTool: string | null = null;
+    let lastWorker: TeamAgent | null = null;
     let rebasedNote: string | null;
     let concurrencyRetries = 0;
     let continuations = 0;
@@ -1655,6 +1677,7 @@ The user answered: ${q.answer}`);
       const held = await this.hold(task, next, attempt);
       const worker: TeamAgent = task.handoff?.tools?.length ? held : this.seat(held, [...new Set([...(attempt > 1 && lastTool ? [lastTool] : []), ...failedTools])], task, attempt);
       lastTool = worker.tool;
+      lastWorker = worker;
       this.toolNow.set(task.id, worker.tool);
       this.workingOn.set(task.id, worker.id);
       tried.add(worker.id);
@@ -1729,13 +1752,14 @@ The user answered: ${q.answer}`);
         }
         // A technical failure is not a failed attempt when another AI can take the task (Gemini, 27 December): the next try
         // goes to another AI in the pool, or to another agent who may do the task, and nothing of the failure is sent on.
-        if (error instanceof ProviderFailure && action === "retry" && TECHNICAL_FAILURES.has(error.reason) && technical < MAX_TECHNICAL_SWITCHES) {
+        if (error instanceof ProviderFailure && action === "retry" && this.o.replaceAgents !== false && TECHNICAL_FAILURES.has(error.reason) && technical < MAX_TECHNICAL_SWITCHES) {
           failedTools.add(worker.tool);
           const other = this.standIn(task, held, workers, failedTools, continuedBy);
           if (other) {
             technical += 1;
             lastReason = providerReason(error);
             this.notices.push(`${toolLabel(worker)} could not answer for ${worker.name} on ${task.title}; ${other.agent ? other.agent.name : "another AI"} continued.`);
+            if (other.agent) this.replaced(task, worker, other.agent, error.message);
             if (other.agent) pinned = other.agent;
             attempt -= 1;
             continue;
@@ -2149,7 +2173,35 @@ The user answered: ${q.answer}`);
       lastReason = rejected.lastReason;
     }
     this.carry.set(task.id, { problems, files: current });
+    if (this.recover(task, problems, current, lastReason, lastWorker)) return;
     this.set(task, "failed", null, maxAttempts, problems[0] ?? "Not approved.", lastReason ?? { kind: "unknown", title: "The task did not pass.", detail: problems.join(" ") || "Not approved." });
+  }
+
+  // One more round for a failed task that others wait for, with something changed: another AI or agent when there is
+  // one, and the reasons it failed stated first. Once per task, and never for a problem only the person can fix.
+  private recover(task: PlanTask, problems: string[], files: { path: string; content: string }[], reason: TaskReason | null, last: TeamAgent | null): boolean {
+    if (!this.o.recovery || this.stopped || task.panel || this.recovered.has(task.id)) return false;
+    if (!this.o.plan.tasks.some((t) => t.dependsOn.includes(task.id))) return false;
+    if (reason && !["review_rejected", "unknown", "stale_version"].includes(reason.kind)) return false;
+    if (this.outOfBudget()) return false;
+    this.recovered.add(task.id);
+    const others = last ? this.candidates(task).filter((a) => a.id !== last.id) : [];
+    const next = this.o.replaceAgents === false ? null : others.find((a) => a.tool !== last!.tool && !this.exhausted.has(a.tool)) ?? others.find((a) => !this.exhausted.has(a.tool)) ?? null;
+    if (next && last) {
+      this.pin.set(task.id, next.id);
+      this.replaced(task, last, next, "Earlier attempts did not pass.");
+    }
+    this.carry.set(task.id, { problems: [RECOVERY_NOTE, ...problems], files });
+    this.rejectedVersion.delete(task.id);
+    this.notices.push(`${task.title} did not pass; it gets one more round${next ? ` with ${next.name}` : ""} and a different approach, because other tasks wait for it.`);
+    this.set(task, "waiting", null, 0, "Recovering: trying again with a different approach");
+    return true;
+  }
+
+  // An agent taking a task over from another, for the task's card.
+  private replaced(task: PlanTask, from: TeamAgent, to: TeamAgent, reason: string): void {
+    const step = this.checkpoints.get(task.id)?.step ?? "started";
+    this.o.emit({ type: "switch", taskId: task.id, fromId: from.id, fromName: from.name, fromTool: from.tool, toId: to.id, toName: to.name, toTool: to.tool, reason: reason.slice(0, 200), resetsAt: null, step: step === "switching" ? "started" : step });
   }
 
   private async reviewDelivery(task: PlanTask, worker: TeamAgent, attempt: number, resolved: ResolvedHandoff,
@@ -4085,7 +4137,7 @@ The user answered: ${q.answer}`);
         }
         if (!this.stopped && !failure) {
           const files = new Set([...listFiles(this.o.workspace, 2000), ...plan.tasks.flatMap((x) => x.deliverables)].map((f) => f.toLowerCase()));
-          for (const t of plan.tasks) {
+          for (const t of startOrder(plan.tasks)) {
             if (running.size >= this.limits.maxParallel) break;
             // A budget that cannot grow keeps a request for each running task's review before another starts.
             if (running.size && !this.requests.canGrow && this.requests.left(this.calls) < 2 * (running.size + 1)) break;

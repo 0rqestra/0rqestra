@@ -23,7 +23,7 @@ let ws: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-exec-")); ws = path.join(dir, "ws"); fs.mkdirSync(ws); });
 afterEach(() => { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* temp */ } });
 
-type Answer = string | { fail: "provider_error" | "usage_limit"; message?: string };
+type Answer = string | { fail: "provider_error" | "usage_limit"; message?: string } | { silent: true };
 const APPROVE = '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>';
 const reject = (...problems: string[]) => `<orqestra-review>${JSON.stringify({ approved: false, problems })}</orqestra-review>`;
 const isReview = (p: string) => p.includes("Review another agent's work");
@@ -53,6 +53,8 @@ class Tool implements ProviderAdapter {
     if (isWork) { work.active += 1; work.max = Math.max(work.max, work.active); }
     const queue = new EventQueue<ChatEvent>();
     const answer = this.script(request.text, this.calls.length);
+    // A silent request never answers: only stopping it ends it.
+    if (typeof answer !== "string" && "silent" in answer) return { events: queue, stop: () => { this.active -= 1; if (isWork) work.active -= 1; queue.push({ type: "cancelled", text: "" }); queue.end(); } };
     setTimeout(() => {
       this.active -= 1;
       if (isWork) work.active -= 1;
@@ -566,6 +568,49 @@ describe("phase 7: parallel specialists (TeamRun)", () => {
     const events: TeamEvent[] = [];
     await new TeamRun({ plan: planOf([task("t1", "a.js")]), agents: [devs(1)[0]!, rev], adapters: { claude: new Tool("claude"), codex: two }, workspace: ws2, cwd: dir, emit: (e) => void events.push(e) }).start();
     expect(two.calls.some((c) => c.prompt.includes("PROJECT ONE ONLY"))).toBe(false);
+  });
+
+  it("stops a request that gives no output and lets another agent take the task, without using an attempt", async () => {
+    const claude = new Tool("claude"), codex = new Tool("codex", () => ({ silent: true }));
+    const plan = planOf([task("t1", "a.js")]);
+    const h = harness(plan, [devs(1)[0]!, devs(2)[1]!, rev], { claude, codex }, { stallMs: 80, limits: { maxAttempts: 1 } });
+    await h.run.start();
+    expect(h.statusOf("t1")).toBe("done");
+    expect(codex.work()).toHaveLength(1);
+    expect(claude.work("Developer 2")).toHaveLength(1);
+    const swap = h.events.find((e) => e.type === "switch") as Extract<TeamEvent, { type: "switch" }>;
+    expect(swap).toMatchObject({ fromName: "Developer 1", toName: "Developer 2" });
+    expect(swap.reason).toContain("No output");
+  });
+
+  it("gives a failed task that others wait for one more round with another agent and a different approach", async () => {
+    const bad = (p: string) => (isReview(p) ? APPROVE : file(fileOf(p), "// still broken"));
+    // The first review of each run rejects what it got.
+    const reviewer = () => { let reviews = 0; return (p: string) => (isReview(p) ? ((reviews += 1) === 1 ? reject("It does nothing.") : APPROVE) : deliver(p)); };
+    const plan = planOf([task("match", "match.js"), task("test", "test.js", { dependsOn: ["match"] })]);
+    const team = [devs(1)[0]!, devs(2)[1]!, rev];
+    // Without the setting, the task fails and what depends on it waits.
+    const off = harness(plan, [devs(1)[0]!, rev], { claude: new Tool("claude", reviewer()), codex: new Tool("codex", bad) }, { limits: { maxAttempts: 1 } });
+    await off.run.start();
+    expect([off.statusOf("match"), off.statusOf("test")]).toEqual(["failed", "blocked"]);
+    fs.rmSync(ws, { recursive: true, force: true }); fs.mkdirSync(ws);
+    const claude = new Tool("claude", reviewer()), codex = new Tool("codex", bad);
+    const h = harness(plan, team, { claude, codex }, { limits: { maxAttempts: 1 }, recovery: true });
+    await h.run.start();
+    expect([h.statusOf("match"), h.statusOf("test")]).toEqual(["done", "done"]);
+    const recovery = claude.work("Developer 2").find((c) => c.task === "match")!;
+    expect(recovery.prompt).toContain("Do not repeat the same approach");
+    expect(recovery.prompt).toContain("It does nothing.");
+    expect(h.finished().summary).toContain("gets one more round");
+  });
+
+  it("starts the tasks others wait for first", async () => {
+    const claude = new Tool("claude"), codex = new Tool("codex");
+    const plan = planOf([task("side", "side.js"), task("base", "base.js"), task("next", "next.js", { dependsOn: ["base"] }), task("last", "last.js", { dependsOn: ["next"] })]);
+    const h = harness(plan, [devs(1)[0]!, rev], { claude, codex }, { limits: { maxParallel: 1 } });
+    await h.run.start();
+    expect(h.finished().status).toBe("done");
+    expect(codex.work().map((c) => c.task)).toEqual(["base", "next", "side", "last"]);
   });
 
   it("keeps what a run has used across a restart: an automatic resume opens no new allowance, a hard limit is never passed", async () => {
