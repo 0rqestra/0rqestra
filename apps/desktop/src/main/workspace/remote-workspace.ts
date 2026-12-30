@@ -479,10 +479,11 @@ export class RemoteMirror {
   }
 
   // Copies a folder's files into an empty mirror (the owner's existing project, when the workspace is
-  // made). Links, build folders and very large files are left out; nothing is copied over a file.
+  // made). Links, build folders and very large files are left out; nothing is copied over a file. All or
+  // nothing: a copy that fails leaves the mirror empty, so half a project is never taken for the whole of it.
   seedFrom(source: string): number {
     if (this.localFiles().length) return 0;
-    let n = 0;
+    const copied: string[] = [];
     const walk = (dir: string, prefix: string) => {
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
         if (e.isSymbolicLink()) continue;
@@ -493,13 +494,18 @@ export class RemoteMirror {
           const target = this.full(rel);
           if (fs.existsSync(target)) continue;
           fs.mkdirSync(path.dirname(target), { recursive: true });
+          copied.push(target);
           fs.copyFileSync(path.join(dir, e.name), target);
-          n++;
         }
       }
     };
     fs.mkdirSync(this.filesDir, { recursive: true });
-    walk(source, "");
-    return n;
+    try {
+      walk(source, "");
+    } catch (error) {
+      for (const file of copied) fs.rmSync(file, { force: true });
+      throw error;
+    }
+    return copied.length;
   }
 }
