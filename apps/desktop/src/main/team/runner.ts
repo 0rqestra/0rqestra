@@ -159,7 +159,7 @@ export type TeamEvent =
   // The request planning budget (request-budget.ts): a checkpoint passed, or another segment opened.
   | ({ type: "budget"; checkpoint?: number; extended?: boolean } & BudgetSnapshot)
   // paused: resources ran out (never an implementation failure); the run is resumable.
-  | { type: "run-finished"; status: "done" | "failed" | "stopped" | "paused"; pause?: RunPause; summary: string; files: { path: string; bytes: number }[]; calls: number; usage: { inputTokens: number; outputTokens: number }; totals?: UsageTotals; decisions?: (DecisionRequest & { fresh: boolean })[]; starts?: { tasks: number; attempts: number; duplicates: number; repeatedDecisions: number }; integration?: IntegrationResult; connection?: { checked: boolean; unconnected: string[]; entries: string[] }; parallel?: ParallelStats; reviews?: ReviewStats & { contextRequests: number }; capacity?: Bottleneck[]; slowCalls?: number }
+  | { type: "run-finished"; status: "done" | "failed" | "stopped" | "paused"; pause?: RunPause; verification?: RunVerification; summary: string; files: { path: string; bytes: number }[]; calls: number; usage: { inputTokens: number; outputTokens: number }; totals?: UsageTotals; decisions?: (DecisionRequest & { fresh: boolean })[]; starts?: { tasks: number; attempts: number; duplicates: number; repeatedDecisions: number }; integration?: IntegrationResult; connection?: { checked: boolean; unconnected: string[]; entries: string[] }; parallel?: ParallelStats; reviews?: ReviewStats & { contextRequests: number }; capacity?: Bottleneck[]; slowCalls?: number }
   // Phase 7 (execution.ts): the run's changes checked together (imports between files), after parallel work.
   | { type: "integration"; result: IntegrationResult }
   // The project's own tests, run by the app in a locked container (test-check.ts). running: they have started.
@@ -170,6 +170,7 @@ export type TeamEvent =
 
 // Why a run paused: the request or cost budget (why), or every AI that could go on is out of usage (resetsAt, when
 // the provider reported it).
+export interface RunVerification { build: "passed" | "failed" | "not_run"; tests: "passed" | "failed" | "not_run"; reviewed: number; unreviewed: number }
 export type RunPause = { reason: "budget"; why: BudgetStop | "cost"; detail: string; resetsAt: null } | { reason: "usage"; detail: string; resetsAt: number | null };
 
 // Phase 7: how the run used parallel work, for the run card and the measurements.
@@ -577,6 +578,9 @@ export class TeamRun {
   private testsDirty = false;
   private tests: TestResult | null = null;
   private readonly testsRedone = new Set<string>();
+  // The project's build at the end, when it has one and checks can run; and the tasks sent back once for it.
+  private build: CheckOutcome | null = null;
+  private readonly buildRedone = new Set<string>();
   private integration: IntegrationResult | null = null;
   private readonly integrationRedone = new Set<string>();
   // The files this run made (not changed), whether the check for unused ones (connect) must run, its one round, and what
@@ -2681,9 +2685,57 @@ The user answered: ${q.answer}`);
     this.set(task, "blocked", null, 0, message, { kind: "limit", title: "Paused: the budget is used up before this task's problems could be fixed.", detail: `${message} ${problems.join(" ")}`.slice(0, 1500) }, "halted");
   }
 
+  // A run whose project does not build is not done, however its reviews went.
+  private async checkBuild(): Promise<boolean> {
+    const { workspace } = this.o;
+    if (!this.o.checks || !availableChecks(workspace).includes("build")) return false;
+    const r = await this.runCheck("build");
+    // No code (checks switched off, no sandbox): the build did not run, and the run says so.
+    this.build = r.code === null ? null : r;
+    const label = `The project's build, run by the app ${this.o.checks.mode === "local" ? "on this computer (local checks on)" : "in a locked container"}: ${r.note}`.slice(0, 300);
+    if (r.code === null || r.ok) {
+      for (const id of new Set(this.writerOf.values())) {
+        const into = r.ok ? this.passedChecks : this.blockedChecks;
+        into.set(id, [...(into.get(id) ?? []).filter((c) => !c.startsWith("The project's build")), label]);
+      }
+      return false;
+    }
+    const written = [...this.writerOf.keys()];
+    const blamed = blamedFiles({ state: "failed", note: r.note, suites: [{ kind: "node", root: "", files: [], state: "failed", passed: 0, failed: 0, output: r.output, note: r.note }] }, written).map((f) => this.writerOf.get(f.toLowerCase())!).filter(Boolean);
+    const owners = [...new Set(blamed.length ? blamed : [...this.codeWriters.values()])];
+    return this.sendBack(owners, this.buildRedone, `The project's build fails when the app runs it (${r.note}). Output:\n${r.output.slice(-1800)}`, "Fix your files so the project builds; keep the rest as it is.", `The project's build fails: ${r.note}`, { title: "The project's build fails when the app runs it.", detail: r.output, finding: r.note, by: "The project's build" });
+  }
+
+  // The tasks responsible for a failing check of the whole project are sent back once with its output; with no round left
+  // they fail (or wait, when only the budget holds the round back). A failing check is never shown as finished.
+  private sendBack(owners: string[], redone: Set<string>, problem: string, fix: string, summary: string, failed: { title: string; detail: string; finding: string; by: string }): boolean {
+    const { workspace, plan } = this.o;
+    let reopened = false;
+    for (const id of owners) {
+      const t = plan.tasks.find((x) => x.id === id);
+      if (!t || !["done", "unverified"].includes(this.status.get(id) ?? "")) continue;
+      const problems = [problem, fix];
+      this.failedChecks.set(id, problems.slice(0, 1));
+      if (this.active_ && !redone.has(id) && !this.outOfBudget() && !this.stopped) {
+        redone.add(id);
+        this.followUpRedo.add(id);
+        const files = readFiles(workspace, this.outputs.get(id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
+        if (!this.reviewedFiles.has(id)) this.reviewedFiles.set(id, files);
+        this.carry.set(id, { problems, files });
+        this.set(t, "waiting", null, 0, summary.slice(0, 300));
+        reopened = true;
+        continue;
+      }
+      if (this.active_ && !redone.has(id) && !this.stopped && this.outOfBudget()) { this.holdForBudget(t, problems); continue; }
+      this.set(t, "failed", null, 0, summary.slice(0, 300), { kind: "review_rejected", title: failed.title, detail: failed.detail.slice(-1500), findings: [failed.finding.slice(0, 300)], reviewer: failed.by });
+    }
+    return reopened;
+  }
+
   private async checkTests(): Promise<boolean> {
     this.testsDirty = false;
     if (!this.o.tests && !this.o.checks) return false;
+    if (await this.checkBuild()) return true;
     const { workspace, plan } = this.o;
     const files = listFiles(workspace, 2000);
     const suites = findSuites(files, (p) => readFiles(workspace, [p], 200_000)[0]?.content ?? null);
@@ -2712,27 +2764,7 @@ The user answered: ${q.answer}`);
     const testWriters = result.suites.filter((s) => s.state === "failed").flatMap((s) => s.files).map((f) => this.writerOf.get(f.toLowerCase())).filter((x): x is string => Boolean(x));
     const owners = [...new Set(blamed.length ? blamed : testWriters.length ? testWriters : [...this.codeWriters.values()])];
     const output = result.suites.filter((s) => s.state === "failed").map((s) => `${s.root || "project"}:\n${s.output.slice(-1800)}`).join("\n\n");
-    let reopened = false;
-    for (const id of owners) {
-      const t = plan.tasks.find((x) => x.id === id);
-      if (!t || !["done", "unverified"].includes(this.status.get(id) ?? "")) continue;
-      const problems = [`The project's tests fail when the app runs them (${result.note}). Output:\n${output}`, "Fix your files so the tests pass. Change a test only if it is yours and it is wrong; keep the rest as it is."];
-      this.failedChecks.set(id, problems.slice(0, 1));
-      if (this.active_ && !this.testsRedone.has(id) && !this.outOfBudget() && !this.stopped) {
-        this.testsRedone.add(id);
-        this.followUpRedo.add(id);
-        if (!this.reviewedFiles.has(id)) this.reviewedFiles.set(id, readFiles(workspace, this.outputs.get(id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content })));
-        const files = readFiles(workspace, this.outputs.get(id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
-        this.carry.set(id, { problems, files });
-        this.set(t, "waiting", null, 0, `The project's tests fail: ${result.note}`.slice(0, 300));
-        reopened = true;
-        continue;
-      }
-      if (this.active_ && !this.testsRedone.has(id) && !this.stopped && this.outOfBudget()) { this.holdForBudget(t, problems); continue; }
-      // No redo left: the task does not pass. A failing test is never shown as finished.
-      this.set(t, "failed", null, 0, `The project's tests fail: ${result.note}`.slice(0, 300), { kind: "review_rejected", title: "The project's tests fail when the app runs them.", detail: output.slice(-1500), findings: [result.note.slice(0, 300)], reviewer: "The project's tests" });
-    }
-    return reopened;
+    return this.sendBack(owners, this.testsRedone, `The project's tests fail when the app runs them (${result.note}). Output:\n${output}`, "Fix your files so the tests pass. Change a test only if it is yours and it is wrong; keep the rest as it is.", `The project's tests fail: ${result.note}`, { title: "The project's tests fail when the app runs them.", detail: output, finding: result.note, by: "The project's tests" });
   }
 
   private integrate(): boolean {
@@ -4279,11 +4311,16 @@ The user answered: ${q.answer}`);
     if (failure) parts.push(String(failure).replace(/[.\s]+$/, ""));
     if (this.escalations.length) parts.push(`Needs the Manager or you: ${this.escalations.join("; ").replace(/[.\s]+$/, "")}`);
     if (this.notices.length) parts.push(this.notices.join(" ").replace(/[.\s]+$/, ""));
-    // The project's own tests decide too: a run whose tests fail is not done, however its reviews went.
+    // The project's own build and tests decide too: a run whose checks fail is not done, however its reviews went.
+    if (this.build) parts.push(this.build.ok ? "The project builds" : "The project's build fails");
     if (this.tests?.state === "failed") parts.push(`The project's tests fail (${this.tests.note.replace(/[.\s]+$/, "")})`);
     else if (this.tests?.state === "passed") parts.push(`The project's tests pass (${this.tests.note.replace(/[.\s]+$/, "")})`);
     else if (this.tests?.suites.length) parts.push(`The project's tests were not run (${this.tests.note.replace(/[.\s]+$/, "")})`);
-    return this.finish(pause ? "paused" : ok && this.tests?.state !== "failed" ? "done" : "failed", `${parts.join(". ")}.`, pause);
+    // Code that was neither built nor tested is said to be so, never reported as verified.
+    const codeWritten = [...this.written.values()].some((f) => isCode(f.path));
+    const ran = Boolean(this.build) || this.tests?.state === "passed" || this.tests?.state === "failed";
+    if (codeWritten && !ran) parts.push("Nothing was built or run by the app, so the code is not verified to work");
+    return this.finish(pause ? "paused" : ok && this.tests?.state !== "failed" && this.build?.ok !== false ? "done" : "failed", `${parts.join(". ")}.`, pause);
   }
 
   // Whether the run ended for lack of resources rather than because of the work: a spent budget, or tasks that only a
@@ -4298,13 +4335,24 @@ The user answered: ${q.answer}`);
     return { reason: "usage", detail: `Out of usage: ${[...this.exhausted.keys()].join(", ") || "the agents' subscriptions"}.`, resetsAt: resets.length ? Math.min(...resets) : null };
   }
 
+  // What the app itself checked (not a model's word): the build, the tests and how many finished tasks were reviewed.
+  private verification(): RunVerification {
+    const all = this.o.plan.tasks.map((t) => this.status.get(t.id));
+    return {
+      build: this.build ? (this.build.ok ? "passed" : "failed") : "not_run",
+      tests: this.tests?.state ?? "not_run",
+      reviewed: all.filter((s) => s === "done").length,
+      unreviewed: all.filter((s) => s === "unverified").length,
+    };
+  }
+
   private finish(status: "done" | "failed" | "stopped" | "paused", summary: string, pause: RunPause | null = null): void {
     // Step 2: the run's conversations are removed from disk when it ends.
     for (const key of [...this.sessions.keys()]) this.endSession(key);
     const totals = this.ledger.totals();
     const decisions = status === "stopped" ? [] : this.decisions.report();
     const starts = { tasks: [...this.startsOf.values()].reduce((a, b) => a + b, 0), attempts: this.attemptsStarted, duplicates: this.duplicateStarts, repeatedDecisions: this.decisions.repeats };
-    this.o.emit({ type: "run-finished", status, ...(pause && status === "paused" ? { pause } : {}), summary, files: [...this.written.values()], calls: this.calls, usage: { inputTokens: totals.inputTokens, outputTokens: totals.outputTokens }, totals, decisions, starts, ...(this.integration ? { integration: this.integration } : {}), connection: this.connection, parallel: { ...this.stats }, reviews: { ...this.reviewStats, reviewers: this.reviewersSeen.size }, capacity: bottlenecks({ ...this.reviewStats, reviewers: this.codeReviewersSeen.size }, { waits: this.stats.providerWaits, waitMs: this.stats.providerWaitMs }, { reviewers: [...this.codeReviewersSeen].map((id) => this.o.agents.find((a) => a.id === id)?.name ?? id) }), slowCalls: this.slowCalls });
+    this.o.emit({ type: "run-finished", status, ...(pause && status === "paused" ? { pause } : {}), verification: this.verification(), summary, files: [...this.written.values()], calls: this.calls, usage: { inputTokens: totals.inputTokens, outputTokens: totals.outputTokens }, totals, decisions, starts, ...(this.integration ? { integration: this.integration } : {}), connection: this.connection, parallel: { ...this.stats }, reviews: { ...this.reviewStats, reviewers: this.reviewersSeen.size }, capacity: bottlenecks({ ...this.reviewStats, reviewers: this.codeReviewersSeen.size }, { waits: this.stats.providerWaits, waitMs: this.stats.providerWaitMs }, { reviewers: [...this.codeReviewersSeen].map((id) => this.o.agents.find((a) => a.id === id)?.name ?? id) }), slowCalls: this.slowCalls });
   }
 
   // The decision points raised in this run (tests and the measurements).

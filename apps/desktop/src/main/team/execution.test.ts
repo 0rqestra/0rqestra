@@ -613,6 +613,43 @@ describe("phase 7: parallel specialists (TeamRun)", () => {
     expect(codex.work().map((c) => c.task)).toEqual(["base", "next", "side", "last"]);
   });
 
+  it("builds the finished project, sends the author back once when it fails and is not done while it fails", async () => {
+    const runner = (fails: (content: string) => boolean) => {
+      const ran: string[] = [];
+      return { ran, mode: "local" as const, async run(id: "install" | "typecheck" | "build" | "test", folder: string) {
+        ran.push(id);
+        const bad = id === "build" && fails(fs.readFileSync(path.join(folder, "a.js"), "utf8"));
+        return { id, ok: !bad, code: bad ? 1 : 0, output: bad ? "a.js:1 SyntaxError: unexpected token" : "", ms: 1, note: id === "build" ? (bad ? "the build failed" : "the project builds") : "packages installed" };
+      } };
+    };
+    const author = (p: string) => (isReview(p) ? APPROVE : file("a.js", p.includes("build fails") ? "// fixed" : "// broken"));
+    const team = [devs(1)[0]!, rev];
+    write("package.json", JSON.stringify({ scripts: { build: "node build.js" } }));
+    const checks = runner((c) => c.includes("broken"));
+    const h = harness(planOf([task("t1", "a.js")]), team, { claude: new Tool("claude"), codex: new Tool("codex", author) }, { checks });
+    await h.run.start();
+    expect([h.statusOf("t1"), h.finished().status]).toEqual(["done", "done"]);
+    expect(checks.ran.filter((x) => x === "build")).toHaveLength(2);
+    expect(h.finished().verification).toEqual({ build: "passed", tests: "not_run", reviewed: 1, unreviewed: 0 });
+    expect(h.finished().summary).toContain("The project builds");
+
+    fs.rmSync(ws, { recursive: true, force: true }); fs.mkdirSync(ws);
+    write("package.json", JSON.stringify({ scripts: { build: "node build.js" } }));
+    const never = harness(planOf([task("t1", "a.js")]), team, { claude: new Tool("claude"), codex: new Tool("codex", author) }, { checks: runner(() => true) });
+    await never.run.start();
+    expect([never.statusOf("t1"), never.finished().status]).toEqual(["failed", "failed"]);
+    expect(never.finished().verification?.build).toBe("failed");
+    expect(never.finished().summary).toContain("The project's build fails");
+  });
+
+  it("says that code nothing built or ran is not verified", async () => {
+    const h = harness(planOf([task("t1", "a.js")]), [devs(1)[0]!, rev], { claude: new Tool("claude"), codex: new Tool("codex") });
+    await h.run.start();
+    expect(h.finished().status).toBe("done");
+    expect(h.finished().verification).toEqual({ build: "not_run", tests: "not_run", reviewed: 1, unreviewed: 0 });
+    expect(h.finished().summary).toContain("not verified to work");
+  });
+
   it("keeps what a run has used across a restart: an automatic resume opens no new allowance, a hard limit is never passed", async () => {
     const tools = () => ({ claude: new Tool("claude"), codex: new Tool("codex") });
     const plan = planOf([task("a", "a.js"), task("b", "b.js"), task("c", "c.js")]);

@@ -780,7 +780,7 @@ function applyTeamEventCore(run, event) {
     case 'github': return githubOf(event) ? { ...run, github: githubOf(event) } : run;
     // The project's own tests, run by the app in a locked container (main/team/test-check.ts).
     case 'tests': return event.running ? { ...run, tests: { ...(run.tests || {}), running: true } } : event.result ? { ...run, tests: testsOf(event.result) } : run;
-    case 'run-finished': return { ...run, paused: false, pause: event.pause ? { reason: String(event.pause.reason || ''), detail: String(event.pause.detail || '').slice(0, 400), resetsAt: typeof event.pause.resetsAt === 'number' ? event.pause.resetsAt : null } : null, ...(event.needsPerson ? { needsPerson: true } : {}), status: event.status, summary: event.summary, files: event.files, calls: event.calls, usage: event.usage, totals: event.totals || null, ...(Array.isArray(event.decisions) ? { decisions: event.decisions } : event.status === 'stopped' ? { decisions: [] } : {}), ...(event.starts ? { starts: event.starts } : {}), ...(event.integration ? { integration: integrationOf(event.integration) } : {}), ...(event.connection ? { connection: connectionOf(event.connection) } : {}), ...(event.parallel ? { parallel: event.parallel } : {}), ...(Array.isArray(event.capacity) ? { capacity: event.capacity.slice(0, 4).map((c) => ({ kind: String(c?.kind || ''), message: String(c?.message || '').slice(0, 400) })) } : {}), ...(event.reviews ? { reviews: event.reviews } : {}), ...(typeof event.slowCalls === 'number' ? { slowCalls: event.slowCalls } : {}) };
+    case 'run-finished': return { ...run, paused: false, pause: event.pause ? { reason: String(event.pause.reason || ''), detail: String(event.pause.detail || '').slice(0, 400), resetsAt: typeof event.pause.resetsAt === 'number' ? event.pause.resetsAt : null } : null, ...(event.needsPerson ? { needsPerson: true } : {}), ...(event.verification ? { verification: verificationOf(event.verification) } : {}), status: event.status, summary: event.summary, files: event.files, calls: event.calls, usage: event.usage, totals: event.totals || null, ...(Array.isArray(event.decisions) ? { decisions: event.decisions } : event.status === 'stopped' ? { decisions: [] } : {}), ...(event.starts ? { starts: event.starts } : {}), ...(event.integration ? { integration: integrationOf(event.integration) } : {}), ...(event.connection ? { connection: connectionOf(event.connection) } : {}), ...(event.parallel ? { parallel: event.parallel } : {}), ...(Array.isArray(event.capacity) ? { capacity: event.capacity.slice(0, 4).map((c) => ({ kind: String(c?.kind || ''), message: String(c?.message || '').slice(0, 400) })) } : {}), ...(event.reviews ? { reviews: event.reviews } : {}), ...(typeof event.slowCalls === 'number' ? { slowCalls: event.slowCalls } : {}) };
     // Phase 7: the run's changes checked together (main/team/execution.ts), shown on the run card.
     case 'integration': return event.result ? { ...run, integration: integrationOf(event.result) } : run;
     // Phase 7.1: a provider request with no output yet (still working when it started); the latest per task and kind.
@@ -1503,6 +1503,14 @@ function logEntry(event) {
 }
 
 // Phase 7: the integration check's result as the run card keeps it (state, a short note, the first problems).
+// What the app itself checked at the end of a run (main/team/runner.ts), as the run keeps it.
+const CHECK_STATES = new Set(['passed', 'failed', 'not_run']);
+export function verificationOf(v) {
+  const state = (x) => (CHECK_STATES.has(x) ? x : 'not_run');
+  const count = (n) => (Number.isInteger(n) && n > 0 ? n : 0);
+  return { build: state(v?.build), tests: state(v?.tests), reviewed: count(v?.reviewed), unreviewed: count(v?.unreviewed) };
+}
+
 // Phase 7.1: the slow-request line for a task that still works ("Codex has not answered for 2 min; still working").
 export function slowText(entry, now = Date.now(), since = null) {
   if (!entry) return '';
