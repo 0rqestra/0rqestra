@@ -450,6 +450,12 @@
         "dev"
       ],
       "reason": "The higher team limit was approved for Orqestra Dev only; the commercial database keeps 20."
+    },
+    "20261231100000_hosting_overview.sql": {
+      "environments": [
+        "dev"
+      ],
+      "reason": "Proposal for Dev first; Commercial needs its own decision after Dev has tried it."
     }
   }
 }

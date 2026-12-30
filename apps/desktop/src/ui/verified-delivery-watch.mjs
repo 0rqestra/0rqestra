@@ -81,7 +81,7 @@ export async function watchOnce(apps, ctx) {
       const live = await quietly(() => ctx.live.view(app.shared.sharedProjectId, false));
       if (startsByItself(view, live, { wanted: true, canEdit: ctx.canEdit, shared: app.shared })) {
         ctx.memory.started.add(app.id);
-        await quietly(() => ctx.api.request(app.id, 'deploy', app.root ? { root: app.root } : null, app.shared));
+        await quietly(() => ctx.api.request(app.id, 'deploy', app.root ? { root: app.root } : null, app.shared, app.name));
       }
     }
     const checked = view.verification;

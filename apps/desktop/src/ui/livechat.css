@@ -1906,3 +1906,17 @@ body.pane-resizing iframe,body.pane-resizing webview{pointer-events:none}
 .find-button:focus-visible{outline:2px solid var(--shell-accent-text);outline-offset:1px}
 ::highlight(orq-find){background-color:light-dark(#fde68a,#7c5e10)}
 ::highlight(orq-find-active){background-color:light-dark(#f59e0b,#d97706);color:#141414}
+/* The Hosting page (HostingPage.jsx). */
+.hosting-page{display:flex;flex-direction:column;gap:14px;font-size:12.5px;color:var(--shell-text)}
+.hosting-page .accounts-heading{margin:0;flex-wrap:wrap}
+.hosting-page-actions,.hosting-list-actions{display:flex;gap:8px;align-items:center}
+.hosting-capacity{display:flex;flex-wrap:wrap;gap:10px}
+.hosting-capacity>p{flex-basis:100%;margin:0}
+.hosting-capacity-item{display:flex;flex-direction:column;gap:3px;min-width:200px;max-width:320px;padding:10px 12px;border:1px solid var(--shell-line);border-radius:10px;background:var(--shell-card)}
+.hosting-capacity-item small{color:var(--warning,#d9a441)}
+.hosting-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.hosting-list li{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--shell-line);border-radius:10px;background:var(--shell-card)}
+.hosting-list-main{flex:1;min-width:180px;display:flex;flex-direction:column;gap:2px;overflow-wrap:anywhere}
+.hosting-list-main small{font-size:11.5px;color:var(--shell-muted)}
+.hosting-list-main small.hosting-error,.hosting-state-failed{color:var(--shell-danger,#c0392b)}
+.hosting-state-running{color:light-dark(#1d7a43,#5fd18c);border-color:currentColor}

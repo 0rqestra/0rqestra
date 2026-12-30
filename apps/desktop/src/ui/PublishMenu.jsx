@@ -80,7 +80,7 @@ export function PublishMenu({ product, hosted, Icon, notify, canEdit = true, onP
   const publish = async () => {
     if (keys?.tone === 'warn' && !(await askConfirm(`Publish ${product.name} with ${keys.text.toLowerCase()}?\n\n${keys.detail}`, { confirm: 'Publish anyway', danger: true }))) return;
     const again = state.tone === 'live';
-    await act(async () => { await api.request(projectId, 'deploy', root ? { root } : null, shared); say(again ? 'Updating it with the current files.' : `Publishing ${product.name}.`); });
+    await act(async () => { await api.request(projectId, 'deploy', root ? { root } : null, shared, product.name); say(again ? 'Updating it with the current files.' : `Publishing ${product.name}.`); });
   };
   const choose = async (choice) => {
     if (choice.current) return;

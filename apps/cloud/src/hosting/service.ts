@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { supabaseHeaders, type SupabaseAuth } from "../queue";
-import { HostingController, HostingError, type HostStatus, type Usage, type ProjectVerification } from "./controller";
+import { HostingController, HostingError, type Capacity, type HostStatus, type Usage, type ProjectVerification } from "./controller";
 import type { AccessDecision } from "./gateway";
 import { detectHosting } from "./detect";
 import { PROJECT_ID, secretNameOk, type HostLimits } from "./host-box";
@@ -70,6 +70,17 @@ export interface HostingBackend {
   autoDeploy?(worker: string): Promise<void>;
   finish(request: string, worker: string, status: "done" | "failed", message: string): Promise<boolean>;
   report(owner: string, project: string, status: Record<string, unknown>, url: string | null): Promise<void>;
+  // What the worker's capacity is used for (hosting_capacity_report); absent on a backend that cannot take it.
+  reportCapacity?(worker: string, capacity: HostingCapacity): Promise<boolean | void>;
+}
+
+export interface HostingCapacity {
+  containers: Capacity;
+  sites: Capacity;
+  // By owner, only those who run something now.
+  owners: Record<string, { containers: number; sites: number }>;
+  // "<owner>/<project>" for every project the worker keeps a version of.
+  held: string[];
 }
 
 // The database functions of 20261221110000_hosting_requests.sql, called with the worker's own sign-in.
@@ -99,6 +110,19 @@ export class SupabaseHostingBackend implements HostingBackend {
       if (!(e instanceof Error) || !/failed \(404\)/.test(e.message)) throw e;
       this.noAutoUntil = Date.now() + 600_000;
     }
+  }
+  // As autoDeploy: a database without the function is not asked again for ten minutes.
+  private noCapacityUntil = 0;
+  async reportCapacity(worker: string, capacity: HostingCapacity): Promise<boolean> {
+    if (Date.now() < this.noCapacityUntil) return false;
+    try {
+      await this.rpc("hosting_capacity_report", { p_worker: worker, p_capacity: capacity });
+    } catch (e) {
+      if (!(e instanceof Error) || !/failed \(404\)/.test(e.message)) throw e;
+      this.noCapacityUntil = Date.now() + 600_000;
+      return false;
+    }
+    return true;
   }
   // The secret values of a project this worker has served (hosting_secrets_for_project): names and values as strings, anything else dropped.
   async secrets(worker: string, owner: string, project: string): Promise<Record<string, string>> {
@@ -240,7 +264,9 @@ const limitsOf = (raw: unknown): Partial<HostLimits> => {
 
 export class HostingService {
   private readonly keys = new Map<string, { owner: string; project: string }>();
-  private readonly reported = new Map<string, string>();
+  // What the database was last told about each project, and when: told again now and then, so that what drifted there heals.
+  private readonly reported = new Map<string, { text: string; at: number }>();
+  private capacityTold: { text: string; at: number } | null = null;
   // What each running project takes, looked at no more often than every half minute (each look is a write to the database when it moved).
   private readonly used = new Map<string, { at: number; usage: Usage | null }>();
   // What of each project's logs was last saved, and when, so a log is saved when it changed and a running application's no more often than every ten seconds.
@@ -319,8 +345,13 @@ export class HostingService {
         message = "Something went wrong on the hosting worker. Try again.";
       }
     }
-    this.save();
-    await this.report(key, true);
+    // Nothing said about the request may keep it from being finished.
+    try {
+      this.save();
+    } catch (e) {
+      this.o.onError?.("state file", e);
+    }
+    await this.progress(key, true);
     await this.logs(key, true);
     await this.o.backend.finish(req.id, this.o.worker, ok ? "done" : "failed", message);
   }
@@ -383,12 +414,11 @@ export class HostingService {
         await c.stop(key);
         return "Stopped.";
       case "start":
-        await c.start(key);
-        return "Started.";
-      case "restart":
-        if (c.status(key).state === "running") await c.stop(key);
-        await c.start(key);
-        return "Restarted.";
+      case "restart": {
+        const s = req.action === "start" ? await c.start(key) : await c.restart(key);
+        if (!s.current) throw new HostingError(s.lastError ?? "It did not start.");
+        return req.action === "start" ? "Started." : "Restarted.";
+      }
       case "rollback": {
         const s = await c.rollback(key);
         if (s.lastError) throw new HostingError(s.lastError);
@@ -400,10 +430,12 @@ export class HostingService {
   // What the app may see of a project: its state, version, last error and log. Never an address inside the machine.
   private view(s: HostStatus): { status: Record<string, unknown>; url: string | null } {
     // A paused project is told as running: it can be opened, and opening it starts it.
-    const live = s.asleep || (s.current && (s.state === "running" || s.state === "updating"));
+    // While something new is built or started for a sleeping project, that is what is told.
+    const asleep = s.asleep === true && s.state === "stopped";
+    const live = asleep || (s.current && (s.state === "running" || s.state === "updating"));
     return {
       status: {
-        state: s.asleep ? "running" : s.state, ...(s.asleep ? { asleep: true } : {}), version: s.current?.version ?? null, versions: s.versions, verifiedVersion: s.verifiedVersion ?? null, lastError: s.lastError?.slice(0, 600) ?? null, log: newestLines(s.buildLog, s.verification ? 6_000 : 10_000), kind: s.current?.kind ?? null,
+        state: asleep ? "running" : s.state, ...(asleep ? { asleep: true } : {}), version: s.current?.version ?? null, versions: s.versions, verifiedVersion: s.verifiedVersion ?? null, lastError: s.lastError?.slice(0, 600) ?? null, log: newestLines(s.buildLog, s.verification ? 6_000 : 10_000), kind: s.current?.kind ?? null,
         // Why the last start or deploy failed: the cause, what to do, and which workspace version it was (null: not from a shared workspace).
         ...(s.failure ? { failure: { ...s.failure, summary: s.failure.summary.slice(0, 300), file: s.failure.file?.slice(0, 200) ?? null, revision: this.built.get(s.project)?.get(s.failure.attempt) ?? null } } : {}),
         // What the checks of the latest started version found, and which workspace version that was.
@@ -432,15 +464,48 @@ export class HostingService {
     else if (!seen || force || Date.now() - seen.at >= 30_000) this.used.set(key, { at: Date.now(), usage: await this.o.controller.usage(key).catch(() => null) });
     const { status, url } = this.view(now);
     const text = JSON.stringify([status, url]);
-    if (!force && this.reported.get(key) === text) return;
-    this.reported.set(key, text);
+    const told = this.reported.get(key);
+    if (!force && told?.text === text && (!this.heals || Date.now() - told.at < 300_000)) return;
+    // Remembered only once it arrived, so that a report that failed is sent again.
+    this.reported.delete(key);
     await this.o.backend.report(who.owner, who.project, status, url);
+    this.reported.set(key, { text, at: Date.now() });
+  }
+
+  private heals = false;
+
+  // Tells the database what is taken: when it changed, and at least every minute.
+  async publishCapacity(): Promise<void> {
+    const { backend, controller, worker } = this.o;
+    if (!backend.reportCapacity) return;
+    try {
+      const { containers, sites, projects } = controller.capacity();
+      const owners: HostingCapacity["owners"] = {};
+      const held: string[] = [];
+      for (const p of projects) {
+        const who = this.keys.get(p.project);
+        if (!who) continue;
+        if (p.held) held.push(`${who.owner}/${who.project}`);
+        if (!p.containers && !p.sites) continue;
+        const own = (owners[who.owner] ??= { containers: 0, sites: 0 });
+        own.containers += p.containers;
+        own.sites += p.sites;
+      }
+      const capacity: HostingCapacity = { containers, sites, owners, held: held.sort() };
+      const text = JSON.stringify(capacity);
+      if (this.capacityTold?.text === text && Date.now() - this.capacityTold.at < 60_000) return;
+      // False: the database is without the hosting overview, where saying the same again would date it as news.
+      this.heals = (await backend.reportCapacity(worker, capacity)) !== false;
+      this.capacityTold = { text, at: Date.now() };
+    } catch (e) {
+      this.o.onError?.("capacity", e);
+    }
   }
 
   // A deploy that is still going on has something to tell: its checks have begun.
-  async progress(key: string): Promise<void> {
+  async progress(key: string, force = false): Promise<void> {
     try {
-      await this.report(key);
+      await this.report(key, force);
     } catch (e) {
       this.o.onError?.(`report ${key}`, e);
     }
@@ -545,6 +610,16 @@ export class HostingService {
       })();
     }, everyMs);
     t.unref();
+    // Beside the request loop, so that a long build does not leave the capacity untold.
+    let telling = false;
+    const u = setInterval(() => {
+      if (telling) return;
+      telling = true;
+      void this.publishCapacity().finally(() => {
+        telling = false;
+      });
+    }, everyMs);
+    u.unref();
     // Deleted projects, asked for less often than requests: nobody waits for them, and every question is traffic. After an error it waits longer.
     let cleaning = false;
     let notBefore = 0;
@@ -566,6 +641,7 @@ export class HostingService {
     return () => {
       clearInterval(t);
       clearInterval(p);
+      clearInterval(u);
       stopWatch();
     };
   }

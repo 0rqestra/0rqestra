@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { HOST_LABEL, HOST_STATES, buildLogPanel, hostAddress, hostControls, hostLine, hostLogLines, hostedProduct, requestProblem, runsElsewhere, runtimeLogPanel, shareChoices, sourceNote, startsByItself, remoteStage } from './hosting-ui.mjs';
+import { HOST_LABEL, HOST_STATES, buildLogPanel, hostAddress, hostControls, hostLine, hostLogLines, hostedProduct, requestProblem, runsElsewhere, runtimeLogPanel, shareChoices, sourceNote, startsByItself, remoteStage, shownStage } from './hosting-ui.mjs';
 
 const status = (state, extra = {}) => ({ state, version: null, url: null, owned: true, pending: null, lastError: null, versions: [], ...extra });
 const URL = 'https://padel-12345678.sites.test/';
@@ -119,7 +119,7 @@ describe('which of a project’s products can be hosted', () => {
     const read = (f) => readFileSync(new global.URL(f, import.meta.url), 'utf8');
     expect(read('./Preview.jsx')).toMatch(/const hosted = hostedProduct\(product\);/);
     expect(read('./Preview.jsx')).toMatch(/\{hosted && <HostingBar \{\.\.\.hosted\} /);
-    expect(read('./HostingBar.jsx')).toMatch(/api\.request\(projectId, action, action === 'deploy' && root \? \{ root \} : null, shared\)/);
+    expect(read('./HostingBar.jsx')).toMatch(/api\.request\(projectId, action, action === 'deploy' && root \? \{ root \} : null, shared, \.\.\.\(action === 'deploy' \? \[name\] : \[\]\)\)/);
     expect(read('./App.jsx')).toMatch(/mergeProducts\(productInfo\.products,project\.messages\)\.map\(p=>\(\{\.\.\.p,projectId:project\.id,/);
   });
 });
@@ -368,5 +368,24 @@ describe('an app that cannot run on this computer', () => {
     expect(runsElsewhere({ shared: { remoteOnly: false } })).toBe(false);
     expect(runsElsewhere({ kind: 'app' })).toBe(false);
     expect(runsElsewhere(null)).toBe(false);
+  });
+});
+
+describe('paused and old failures', () => {
+  const failed = { action: 'deploy', status: 'failed', message: 'No room.', finishedAt: '2026-12-30T10:00:00Z' };
+  it('calls a sleeping app Paused in the chip and the runtime log', () => {
+    expect(shownStage(status('running', { asleep: true }), { stage: 'verified', label: 'Verified' })).toEqual({ stage: 'paused', label: 'Paused' });
+    expect(shownStage(status('running', { asleep: true }), { stage: 'failed', label: 'Verification failed' }).label).toBe('Verification failed');
+    expect(shownStage(status('running'), { stage: 'verified', label: 'Verified' }).label).toBe('Verified');
+    expect(shownStage(status('running'), null)).toBeNull();
+    expect(runtimeLogPanel({ entries: [{ lines: ['x'] }] }, status('running', { asleep: true })).status).toBe('Paused: the last lines it printed');
+  });
+  it('says when a request failed', () => {
+    expect(requestProblem(status('stopped', { pending: failed }), () => '30 Dec 11:00')).toBe('Deploy failed (30 Dec 11:00): No room.');
+  });
+  it('drops a failure once the running project has newer status', () => {
+    expect(requestProblem(status('running', { pending: failed, updatedAt: '2026-12-30T10:05:00Z' }))).toBeNull();
+    expect(requestProblem(status('running', { pending: failed, updatedAt: '2026-12-30T09:00:00Z' }), () => 'then')).toBe('Deploy failed (then): No room.');
+    expect(requestProblem(status('stopped', { pending: failed, updatedAt: '2026-12-30T10:05:00Z' }), () => 'then')).toBe('Deploy failed (then): No room.');
   });
 });

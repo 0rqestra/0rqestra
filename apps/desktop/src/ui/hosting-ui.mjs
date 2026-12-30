@@ -101,12 +101,22 @@ export function hostLine(status) {
 // Why the latest command did not happen, when the state line does not already say so: a deploy that is turned away before anything is
 // built (no files yet, no room for another project) leaves the project's state as it was, and would otherwise end without a word.
 const COMMAND = { deploy: 'Deploy', start: 'Run', stop: 'Stop', restart: 'Restart', rollback: 'Previous version' };
-export function requestProblem(view) {
+export function requestProblem(view, when = whenText) {
   const p = view?.pending;
   const cut = (t) => String(t || '').trim().slice(0, 240);
   const why = p?.status === 'failed' ? cut(p.message) : '';
   if (!why || why === cut(view.lastError)) return null;
-  return `${COMMAND[p.action] ?? 'The last command'} failed: ${why}`;
+  const at = Date.parse(p.finishedAt ?? '');
+  // Old news: the project has reported since, and it runs.
+  if (view.state === 'running' && Date.parse(view.updatedAt ?? '') > at) return null;
+  return `${COMMAND[p.action] ?? 'The last command'} failed${Number.isFinite(at) ? ` (${when(at)})` : ''}: ${why}`;
+}
+
+const whenText = (at) => new Date(at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+// The chip beside the state (verified-delivery.mjs, deliveryStage) as shown: a sleeping app is Paused, unless something is wrong with it.
+export function shownStage(view, stage) {
+  return stage && view?.state === 'running' && view.asleep && ['verified', 'unchecked', 'waiting'].includes(stage.stage) ? { stage: 'paused', label: 'Paused' } : stage;
 }
 
 // Whether the running version is built from the files the members see now, and what a deploy would leave out. `status.workspaceVersion` is the workspace version
@@ -196,7 +206,7 @@ export function buildLogPanel(result, picked = null, view = null) {
 export function runtimeLogPanel(result, view = null) {
   const lines = hostLogLines(result?.entries?.[0]?.lines);
   const s = state(view);
-  if (lines.length) return { title: 'Runtime log', lines, empty: null, status: s === 'running' ? 'Live' : s === 'stopped' ? 'Stopped: the last lines it printed' : s === 'failed' ? 'Failed: the last lines it printed' : HOST_LABEL[s] };
+  if (lines.length) return { title: 'Runtime log', lines, empty: null, status: s === 'running' ? (view.asleep ? 'Paused: the last lines it printed' : 'Live') : s === 'stopped' ? 'Stopped: the last lines it printed' : s === 'failed' ? 'Failed: the last lines it printed' : HOST_LABEL[s] };
   const empty = {
     not_deployed: 'Nothing runs yet. Deploy the project first.',
     queued: 'Nothing runs yet: the deploy is waiting for the hosting worker.',

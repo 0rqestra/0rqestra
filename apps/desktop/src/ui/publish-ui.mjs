@@ -11,7 +11,7 @@ export function publishState(view) {
   const s = stateOf(view);
   if (working(view)) return { tone: 'busy', label: !view?.versions?.length && view?.version == null ? 'Publishing…' : 'Updating…' };
   if (s === 'failed') return { tone: 'error', label: 'Could not publish', detail: String(view?.lastError || '').trim().slice(0, 240) || null };
-  if (s === 'running') return { tone: 'live', label: 'Published' };
+  if (s === 'running') return { tone: 'live', label: view.asleep ? 'Paused' : 'Published' };
   if (s === 'stopped') return { tone: 'off', label: 'Unpublished' };
   return { tone: 'off', label: 'Not published' };
 }

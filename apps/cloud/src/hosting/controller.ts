@@ -103,7 +103,18 @@ interface Version {
   gone?: string[];
 }
 
+type Kind = Live["kind"];
+const kindOf = (plan: HostingPlan): Kind => (plan.start ? "container" : "files");
+
+export interface Capacity {
+  used: number;
+  max: number;
+  perUser: number;
+}
+
 interface Entry {
+  // What is being started for it now: it holds a slot of that kind from the moment the capacity was checked.
+  pending?: Kind | null;
   state: HostState;
   versions: Version[];
   current: Live | null;
@@ -147,8 +158,15 @@ export interface HostingOptions {
   // Where install and build run when they need packages: a box with a firewall and the package mirror (builder.ts). Without it they run in
   // a throwaway container with no network at all, which is enough for a project with nothing to install.
   builder?: Builder;
-  // Projects that may run at once, and versions kept for rollback.
+  // Server apps (containers) that may run at once on the machine, and for one person; static sites take no container slot and have their own.
   maxProjects?: number;
+  maxPerUser?: number;
+  maxSites?: number;
+  maxSitesPerUser?: number;
+  // Whose project it is. Without it only the machine's totals are checked.
+  ownerOf?: (project: string) => string | null;
+  // Something broke while a project was being watched.
+  onError?: (what: string, error: unknown) => void;
   // This worker's id: it labels what it makes, and cleans up only what carries its own label (Dev and Commercial may share one machine).
   worker?: string;
   // The project's own secrets (name to value), asked for when a version starts. Held in memory only: never written to the state file, a folder or a log.
@@ -167,7 +185,6 @@ export interface HostingOptions {
   onProgress?: (project: string) => void;
 }
 
-const BUSY: HostState[] = ["queued", "building", "starting", "running", "updating"];
 const LOG_LINES = 200;
 const DELETED = "The project was deleted.";
 const SERVER_OUTPUT = "--- the server's output ---";
@@ -201,10 +218,10 @@ function savedTrouble(raw: unknown): { failed: boolean; error: string | null; fa
 }
 
 // One version's start: what runs, or why not (with what the container printed, when it got that far).
-type Launch = { ok: true; live: Live } | { ok: false; error: string; failure?: Failure; log?: string[] };
+type Launch = { ok: true; live: Live } | { ok: false; error: string; failure?: Failure; log?: string[]; passing?: boolean };
 
 // The hosting machine could not start it: nothing in the project's code would change that.
-const notStarted = (error: string): Launch => ({ ok: false, error, failure: { kind: "start", file: null, summary: scrubSecrets(error).slice(0, 300), action: "Try again. If it repeats, the hosting machine needs attention." } });
+const notStarted = (error: string): Launch => ({ ok: false, passing: true, error, failure: { kind: "start", file: null, summary: scrubSecrets(error).slice(0, 300), action: "Try again. If it repeats, the hosting machine needs attention." } });
 
 // The last `n` lines of some output, without control characters (a project's own log is text from outside).
 const tail = (n: number, ...parts: string[]): string[] =>
@@ -243,6 +260,8 @@ export class HostingController {
   private readonly waking = new Map<string, Promise<boolean>>();
   // Projects being removed for good: nothing new starts for them, and what is under way stops at its next step.
   private readonly leaving = new Set<string>();
+  // Automatic starts after a crash that are under way: a stop waits for them.
+  private readonly restarting = new Map<string, Promise<void>>();
   private readonly user: string;
 
   constructor(private readonly o: HostingOptions) {
@@ -262,14 +281,10 @@ export class HostingController {
     if (this.busy.has(project)) this.refuse(project, "A deploy is already running for this project.");
     if (plan.framework === "unknown" || (!plan.start && plan.staticDir === null)) this.refuse(project, "Nothing here says how to run it. Set the start command first.");
     const limits = clampLimits(asked);
-    if (!this.hasRoom(project)) this.refuse(project, `Only ${this.max} projects can run at once. Stop one first.`);
+    this.assertRoom(project, kindOf(plan));
     if (folderBytes(source, limits.diskMb * 1024 * 1024 + 1) > limits.diskMb * 1024 * 1024) this.refuse(project, `The project is over its ${limits.diskMb} MB limit.`);
-    this.busy.add(project);
-    try {
-      return await this.runDeploy(project, source, plan, limits, o.acceptChecks);
-    } finally {
-      this.busy.delete(project);
-    }
+    // No await between the capacity check and the reservation, so two requests cannot take the same slot.
+    return this.reserved(project, this.entry(project), kindOf(plan), () => this.runDeploy(project, source, plan, limits, o.acceptChecks));
   }
 
   // Back to the version before the current one (or the newest older one that is still kept).
@@ -281,38 +296,49 @@ export class HostingController {
     const from = e.current?.version ?? e.lastGood ?? Number.POSITIVE_INFINITY;
     const target = [...e.versions].reverse().find((v) => v.version < from && fs.existsSync(v.dir));
     if (!target) this.refuse(project, "There is no earlier version to go back to.");
-    this.busy.add(project);
-    try {
+    this.assertRoom(project, kindOf(target!.plan));
+    return this.reserved(project, e, kindOf(target!.plan), async () => {
       const was = e.current;
       this.phase(e, "starting");
-      const r = await this.launch(project, e, target!);
+      const r = await this.tryLaunch(project, e, target!);
       if (!r.ok) return this.failed(project, e, null, r, target!.version);
       await this.retire(project, was);
-      e.current = r.live;
       e.lastGood = target!.version;
-      e.lastError = null;
-      e.failure = null;
       // The same files as when it was checked, so what was found then still holds.
       e.verification = target!.verification ? { attempt: target!.version, at: this.now(), state: target!.verification, checks: [] } : null;
-      e.state = "running";
+      this.up(e, r.live);
       this.emit(project, "rolled_back", target!.version, `Back to version ${target!.version}.`);
       return this.status(project);
-    } finally {
-      this.busy.delete(project);
-    }
+    });
   }
 
   async stop(project: string): Promise<HostStatus> {
     this.assertProject(project);
+    // A start after a crash that is under way ends first; then what it started is stopped.
+    const restart = this.restarting.get(project);
+    if (restart) await restart.catch(() => undefined);
     const e = this.entry(project);
     if (this.busy.has(project)) this.refuse(project, "A deploy is running for this project; wait for it.");
-    await this.retire(project, e.current);
-    if (e.current) e.lastGood = e.current.version;
-    e.current = null;
-    e.asleep = false;
-    e.state = "stopped";
-    this.emit(project, "stopped", e.lastGood, "Stopped.");
+    await this.halt(project, e, false);
     return this.status(project);
+  }
+
+  private async halt(project: string, e: Entry, asleep: boolean): Promise<void> {
+    this.busy.add(project);
+    try {
+      await this.retire(project, e.current);
+      if (e.current) e.lastGood = e.current.version;
+      e.current = null;
+      // What was said about a start that is no longer coming.
+      if (e.restartAt !== null) e.lastError = null;
+      e.restartAt = null;
+      e.crashes = [];
+      e.asleep = asleep;
+      e.state = "stopped";
+      this.emit(project, "stopped", e.lastGood, "Stopped.");
+    } finally {
+      this.busy.delete(project);
+    }
   }
 
   // A visit to a project that was paused for being idle: start it. True when it runs. Anything else (stopped by a person, never deployed,
@@ -350,26 +376,114 @@ export class HostingController {
     this.assertProject(project);
     this.assertStays(project);
     const e = this.entry(project);
+    if (this.busy.has(project)) this.refuse(project, "A deploy is already running for this project.");
     if (e.current) return this.status(project);
-    const v = e.versions.find((x) => x.version === e.lastGood);
-    if (!v || !fs.existsSync(v.dir)) this.refuse(project, "There is nothing to start. Deploy first.");
-    if (!this.hasRoom(project)) this.refuse(project, `Only ${this.max} projects can run at once. Stop one first.`);
-    this.busy.add(project);
-    try {
+    const v = this.startable(project, e, e.lastGood);
+    this.assertRoom(project, kindOf(v.plan));
+    return this.reserved(project, e, kindOf(v.plan), () => this.run(project, e, v));
+  }
+
+  // Stop and start in one step, without ever giving up its slot.
+  async restart(project: string): Promise<HostStatus> {
+    this.assertProject(project);
+    this.assertStays(project);
+    const e = this.entry(project);
+    if (this.busy.has(project)) this.refuse(project, "A deploy is already running for this project.");
+    const v = this.startable(project, e, e.current?.version ?? e.lastGood);
+    if (!e.current) this.assertRoom(project, kindOf(v.plan));
+    return this.reserved(project, e, kindOf(v.plan), async () => {
+      const was = e.current;
       e.state = "starting";
-      const r = await this.launch(project, e, v!);
-      if (!r.ok) return this.failed(project, e, null, r, v!.version);
-      e.current = r.live;
-      e.lastError = null;
-      e.failure = null;
-      e.state = "running";
-      e.asleep = false;
-      e.lastUsed = this.now();
-      this.emit(project, "started", v!.version, "Started.");
-      return this.status(project);
+      e.restartAt = null;
+      e.crashes = [];
+      await this.retire(project, was);
+      e.current = null;
+      e.lastGood = v.version;
+      return this.run(project, e, v);
+    });
+  }
+
+  private startable(project: string, e: Entry, version: number | null): Version {
+    const v = e.versions.find((x) => x.version === version);
+    if (!v || !fs.existsSync(v.dir)) this.refuse(project, "There is nothing to start. Deploy first.");
+    return v!;
+  }
+
+  private async run(project: string, e: Entry, v: Version): Promise<HostStatus> {
+    e.state = "starting";
+    const r = await this.tryLaunch(project, e, v);
+    if (!r.ok) {
+      // The server's own trouble passes: it stays asleep, so the next visit tries again. A project that cannot start has failed.
+      if (!r.passing) e.asleep = false;
+      return this.failed(project, e, null, r, v.version);
+    }
+    this.up(e, r.live);
+    e.lastUsed = this.now();
+    this.emit(project, "started", v.version, "Started.");
+    return this.status(project);
+  }
+
+  // A kept version has taken over: nothing said about an earlier attempt or crash applies any more.
+  private up(e: Entry, live: Live): void {
+    e.current = live;
+    e.lastError = null;
+    e.failure = null;
+    e.state = "running";
+    e.asleep = false;
+    e.restartAt = null;
+    e.crashes = [];
+  }
+
+  private async reserved<T>(project: string, e: Entry, kind: Kind, work: () => Promise<T>): Promise<T> {
+    this.busy.add(project);
+    e.pending = kind;
+    try {
+      return await work();
     } finally {
+      e.pending = null;
       this.busy.delete(project);
     }
+  }
+
+  // What is taken now: server apps and static sites, and by which project (this worker's name for it). held: the worker has something of it.
+  capacity(): { containers: Capacity; sites: Capacity; projects: { project: string; containers: number; sites: number; held: boolean }[] } {
+    const projects = [...this.entries].map(([project, e]) => ({ project, containers: Number(this.occupies(e, "container")), sites: Number(this.occupies(e, "files")), held: e.versions.length > 0 || e.state !== "not_deployed" }));
+    const of = (kind: Kind): Capacity => ({ used: this.used(kind), ...this.limits(kind) });
+    return { containers: of("container"), sites: of("files"), projects };
+  }
+
+  // A project takes a slot of a kind while it has a version of that kind, or one is being started for it.
+  private occupies(e: Entry, kind: Kind): boolean {
+    return e.pending === kind || e.current?.kind === kind;
+  }
+
+  private used(kind: Kind, except?: string, owner?: string): number {
+    let n = 0;
+    for (const [name, e] of this.entries) if (name !== except && this.occupies(e, kind) && (owner === undefined || this.o.ownerOf?.(name) === owner)) n++;
+    return n;
+  }
+
+  private limits(kind: Kind): { max: number; perUser: number } {
+    return kind === "container" ? { max: this.o.maxProjects ?? 3, perUser: this.o.maxPerUser ?? 3 } : { max: this.o.maxSites ?? 50, perUser: this.o.maxSitesPerUser ?? 10 };
+  }
+
+  // Why the project may not take a slot of this kind, or null. Never names a project or a person.
+  private full(project: string, kind: Kind): string | null {
+    const { max, perUser } = this.limits(kind);
+    const noun = (n: number) => `${kind === "container" ? "server app" : "static site"}${n === 1 ? "" : "s"}`;
+    const owner = this.o.ownerOf?.(project);
+    if (owner != null) {
+      const own = this.used(kind, project, owner);
+      if (own >= perUser) return `You already run ${own} ${noun(own)}, which is your limit. Stop one of yours first.`;
+    }
+    if (this.used(kind, project) < max) return null;
+    const are = max === 1 ? "is" : "are";
+    return `The hosting server is full: ${max} of ${max} ${noun(max)} ${are} ${kind === "container" ? "running" : "published"}. Stop one of yours, or try again later.`;
+  }
+
+  private assertRoom(project: string, kind: Kind): void {
+    const why = this.full(project, kind);
+    if (why) this.refuse(project, why);
   }
 
   // Takes a project off this machine for good: its containers (a build or a start under way included), its networks, every version's files, and what
@@ -471,9 +585,13 @@ export class HostingController {
         const published = publishStatic(running.dir, running.plan.staticDir ?? ".");
         live = published.ok ? { ...live, root: published.root } : null;
       }
+      // Never more than the limits, which may be lower than when it was saved: the rest sleep, and a visit starts one when there is room.
+      const excess = live !== null && this.full(i.project, live.kind) !== null;
+      const lastGood = live?.version ?? (Number.isInteger(i.lastGood) ? (i.lastGood as number) : null);
+      if (excess) live = null;
       const next = Math.max(Number.isInteger(i.next) ? (i.next as number) : 1, ...versions.map((v) => v.version + 1));
       const trouble = savedTrouble(i.trouble);
-      this.entries.set(i.project, { state: live ? "running" : trouble.failed ? "failed" : versions.length ? "stopped" : "not_deployed", versions, current: live, lastGood: live?.version ?? (Number.isInteger(i.lastGood) ? (i.lastGood as number) : null), lastError: trouble.error, failure: trouble.failure, buildLog: [], next, crashes: [], restartAt: null, crashLog: [], lastUsed: this.now(), asleep: !live && i.asleep === true, verification: savedVerification(i.verification) });
+      this.entries.set(i.project, { state: live ? "running" : trouble.failed ? "failed" : versions.length ? "stopped" : "not_deployed", versions, current: live, lastGood, lastError: trouble.error, failure: trouble.failure, buildLog: [], next, crashes: [], restartAt: null, crashLog: [], lastUsed: this.now(), asleep: excess || (!live && !trouble.failed && i.asleep === true), verification: savedVerification(i.verification) });
       n++;
     }
     return n;
@@ -514,27 +632,36 @@ export class HostingController {
   // when it keeps stopping. Run it every few seconds (supervise); the clock is passed in, so tests need no waiting.
   async tick(): Promise<void> {
     for (const [project, e] of [...this.entries]) {
-      if (this.busy.has(project) || this.leaving.has(project)) continue;
-      if (e.restartAt !== null) {
-        if (this.now() >= e.restartAt) await this.restartNow(project, e);
-        continue;
+      try {
+        // Removed, or made anew, while an earlier one was looked at: this is not the project any more.
+        if (this.entries.get(project) !== e) continue;
+        await this.look(project, e);
+      } catch (error) {
+        this.o.onError?.(`project ${project}`, error);
       }
-      const c = e.current;
-      if (!c || c.kind !== "container" || e.state !== "running") continue;
-      if (this.o.idleStopMs && this.now() - e.lastUsed > this.o.idleStopMs) {
-        await this.stop(project);
-        e.asleep = true;
-        continue;
-      }
-      const name = containerName(project, c.version);
-      if ((await this.inspectEnd(name)).running === true) continue;
-      const end = await this.containerEnd(name);
-      e.crashLog = end.log.slice(-20);
-      const port = e.versions.find((x) => x.version === c.version)?.plan.port ?? c.port;
-      const failure = diagnoseStart({ ...end, running: false }, { port, memoryMb: e.versions.find((x) => x.version === c.version)?.limits.memoryMb ?? 0 });
-      e.failure = { ...failure, attempt: c.version, at: this.now() };
-      await this.crashed(project, e, `It stopped on its own (exit ${end.exitCode ?? "gone"}). ${failure.summary}`);
     }
+  }
+
+  private async look(project: string, e: Entry): Promise<void> {
+    if (this.busy.has(project) || this.leaving.has(project)) return;
+    if (e.restartAt !== null) {
+      if (this.now() >= e.restartAt) await this.restartNow(project, e);
+      return;
+    }
+    const c = e.current;
+    if (!c || c.kind !== "container" || e.state !== "running") return;
+    if (this.o.idleStopMs && this.now() - e.lastUsed > this.o.idleStopMs) return this.halt(project, e, true);
+    const name = containerName(project, c.version);
+    // Someone may stop or deploy it while docker is being asked: then what was seen no longer applies.
+    const changed = () => this.busy.has(project) || e.current !== c || e.state !== "running";
+    if ((await this.inspectEnd(name)).running === true || changed()) return;
+    const end = await this.containerEnd(name);
+    if (changed()) return;
+    e.crashLog = end.log.slice(-20);
+    const v = e.versions.find((x) => x.version === c.version);
+    const failure = diagnoseStart({ ...end, running: false }, { port: v?.plan.port ?? c.port, memoryMb: v?.limits.memoryMb ?? 0 });
+    e.failure = { ...failure, attempt: c.version, at: this.now() };
+    await this.crashed(project, e, `It stopped on its own (exit ${end.exitCode ?? "gone"}). ${failure.summary}`);
   }
 
   // Runs tick() every `everyMs` until the returned function is called. A tick that is still running is not started twice.
@@ -543,9 +670,11 @@ export class HostingController {
     const timer = setInterval(() => {
       if (running) return;
       running = true;
-      void this.tick().finally(() => {
-        running = false;
-      });
+      void this.tick()
+        .catch((error: unknown) => this.o.onError?.("supervise", error))
+        .finally(() => {
+          running = false;
+        });
     }, everyMs);
     timer.unref();
     return () => clearInterval(timer);
@@ -564,6 +693,8 @@ export class HostingController {
       return;
     }
     await this.retire(project, c);
+    // Stopped or replaced while its container was being removed.
+    if (e.current !== c) return;
     e.lastGood = c.version;
     e.current = null;
     e.restartAt = null;
@@ -576,31 +707,32 @@ export class HostingController {
     this.emit(project, "gave_up", c.version, d.reason);
   }
 
-  private async restartNow(project: string, e: Entry): Promise<void> {
-    const c = e.current!;
+  // The automatic start after a crash. It keeps the slot the project has.
+  private restartNow(project: string, e: Entry): Promise<void> {
+    const c = e.current;
+    e.restartAt = null;
+    if (!c) return Promise.resolve();
     const v = e.versions.find((x) => x.version === c.version);
     this.busy.add(project);
-    try {
-      e.restartAt = null;
-      if (!v) return void (await this.crashed(project, e, "The files of the running version are gone."));
-      const r = await this.launch(project, e, v);
+    const work = (async () => {
+      if (!v) return this.crashed(project, e, "The files of the running version are gone.");
+      const r = await this.tryLaunch(project, e, v);
       if (!r.ok) {
         if (r.log) e.crashLog = r.log;
         if (r.failure) e.failure = { ...r.failure, attempt: v.version, at: this.now() };
-        return void (await this.crashed(project, e, r.error));
+        return this.crashed(project, e, r.error);
       }
       e.current = r.live;
       e.state = "running";
       e.lastError = null;
       e.failure = null;
       this.emit(project, "restarted", v.version, "Started again.");
-    } finally {
+    })().finally(() => {
       this.busy.delete(project);
-    }
-  }
-
-  private get max(): number {
-    return this.o.maxProjects ?? 3;
+      this.restarting.delete(project);
+    });
+    this.restarting.set(project, work);
+    return work;
   }
 
   private now(): number {
@@ -622,12 +754,6 @@ export class HostingController {
       this.entries.set(project, e);
     }
     return e;
-  }
-
-  private hasRoom(project: string): boolean {
-    let running = 0;
-    for (const [name, e] of this.entries) if (name !== project && BUSY.includes(e.state)) running++;
-    return running < this.max;
   }
 
   private refuse(project: string, detail: string): never {
@@ -708,6 +834,9 @@ export class HostingController {
       e.versions.push(v);
       e.current = r.live;
       e.lastGood = version;
+      // A start that was waiting after a crash was for the version this one replaces.
+      e.restartAt = null;
+      e.crashes = [];
       e.lastError = wrong ? `Version ${version} is running, but it failed its checks. ${wrong.title}: ${wrong.detail}` : null;
       e.failure = failure ? { ...failure, attempt: version, at: this.now() } : null;
       e.buildLog = log;
@@ -772,6 +901,11 @@ export class HostingController {
     }
     e.verification = { attempt: v.version, at: this.now(), ...found };
     return found;
+  }
+
+  // A docker or file error is a failed start like any other, never a project left half-way.
+  private tryLaunch(project: string, e: Entry, v: Version): Promise<Launch> {
+    return this.launch(project, e, v).catch((error: unknown) => notStarted(error instanceof Error ? error.message : String(error)));
   }
 
   // Starts a version and waits until it answers. On failure nothing of it is left behind.
@@ -853,7 +987,8 @@ export class HostingController {
     } else if (r.log) e.crashLog = r.log;
     e.lastError = r.error;
     e.failure = r.failure ? { ...r.failure, attempt, at: this.now() } : null;
-    e.state = e.current ? "running" : "failed";
+    // A sleeping project whose new deploy or rollback failed still sleeps: what it had can be woken.
+    e.state = e.current ? (e.restartAt !== null ? "starting" : "running") : e.asleep ? "stopped" : "failed";
     this.emit(project, "deploy_failed", v?.version ?? null, r.error);
     return this.status(project);
   }

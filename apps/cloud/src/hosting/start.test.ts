@@ -21,9 +21,9 @@ describe("hosting settings", () => {
   });
 
   it("reads a domain or an sslip address, with the defaults", () => {
-    expect(readHostingConfig(ON)).toEqual({ config: { gatewayPort: 8830, secret: SECRET, url: { mode: "domain", domain: "sites.test" }, maxProjects: 3, idleMinutes: 15 } });
-    expect(readHostingConfig({ ORQ_HOSTING: "1", ORQ_HOSTING_SECRET: SECRET, ORQ_HOSTING_SSLIP_IP: "161.35.194.152", ORQ_HOSTING_GATEWAY_PORT: "9000", ORQ_HOSTING_MAX_PROJECTS: "5", ORQ_HOSTING_IDLE_MINUTES: "30" }))
-      .toEqual({ config: { gatewayPort: 9000, secret: SECRET, url: { mode: "sslip", ip: "161.35.194.152" }, maxProjects: 5, idleMinutes: 30 } });
+    expect(readHostingConfig(ON)).toEqual({ config: { gatewayPort: 8830, secret: SECRET, url: { mode: "domain", domain: "sites.test" }, maxProjects: 3, maxPerUser: 3, maxSites: 50, maxSitesPerUser: 10, idleMinutes: 15 } });
+    expect(readHostingConfig({ ORQ_HOSTING: "1", ORQ_HOSTING_SECRET: SECRET, ORQ_HOSTING_SSLIP_IP: "161.35.194.152", ORQ_HOSTING_GATEWAY_PORT: "9000", ORQ_HOSTING_MAX_PROJECTS: "5", ORQ_HOSTING_MAX_PER_USER: "2", ORQ_HOSTING_MAX_SITES: "100", ORQ_HOSTING_MAX_SITES_PER_USER: "20", ORQ_HOSTING_IDLE_MINUTES: "30" }))
+      .toEqual({ config: { gatewayPort: 9000, secret: SECRET, url: { mode: "sslip", ip: "161.35.194.152" }, maxProjects: 5, maxPerUser: 2, maxSites: 100, maxSitesPerUser: 20, idleMinutes: 30 } });
   });
 
   it("reads the relay its projects' members come through, and takes only an address that is encrypted", () => {
@@ -40,6 +40,7 @@ describe("hosting settings", () => {
     expect(problems({ ...ON, ORQ_HOSTING_DOMAIN: "", ORQ_HOSTING_SSLIP_IP: "300.1.1.1" })).toEqual(["ORQ_HOSTING_SSLIP_IP"]);
     expect(problems({ ...ON, ORQ_HOSTING_SSLIP_IP: "1.2.3.4" })[0]).toMatch(/not together/);
     expect(problems({ ...ON, ORQ_HOSTING_GATEWAY_PORT: "80", ORQ_HOSTING_MAX_PROJECTS: "11", ORQ_HOSTING_IDLE_MINUTES: "-1" })).toEqual(["ORQ_HOSTING_GATEWAY_PORT", "ORQ_HOSTING_MAX_PROJECTS", "ORQ_HOSTING_IDLE_MINUTES"]);
+    expect(problems({ ...ON, ORQ_HOSTING_MAX_PER_USER: "0", ORQ_HOSTING_MAX_SITES: "501", ORQ_HOSTING_MAX_SITES_PER_USER: "x" })).toEqual(["ORQ_HOSTING_MAX_PER_USER", "ORQ_HOSTING_MAX_SITES", "ORQ_HOSTING_MAX_SITES_PER_USER"]);
     expect(JSON.stringify(problems({ ...ON, ORQ_HOSTING_SECRET: "tiny" }))).not.toContain("tiny");
   });
 });
@@ -121,7 +122,7 @@ describe("hosting started on a worker", () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   });
   const begin = () => startHosting({
-    config: { gatewayPort: 0, secret: SECRET, url: { mode: "domain", domain: "sites.test" }, maxProjects: 3, idleMinutes: 0 },
+    config: { gatewayPort: 0, secret: SECRET, url: { mode: "domain", domain: "sites.test" }, maxProjects: 3, maxPerUser: 3, maxSites: 50, maxSitesPerUser: 10, idleMinutes: 0 },
     auth: { url: "https://db.test", serviceKey: "k", fetch: fetchFn },
     store, docker, workRoot: tmp, worker: "w1", pollMs: 25, log: () => undefined,
   });

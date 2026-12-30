@@ -105,7 +105,7 @@ describe('a version that passed, and a new app', () => {
     const ready = setup(fresh);
     await ready.look();
     await ready.look();
-    expect(ready.calls).toEqual([['request', APP.id, 'deploy', { root: 'game' }, APP.shared]]);
+    expect(ready.calls).toEqual([['request', APP.id, 'deploy', { root: 'game' }, APP.shared, APP.name]]);
     const guest = setup(fresh, { ctx: { startsItself: false } });
     await guest.look();
     expect(guest.calls).toEqual([]);
