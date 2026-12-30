@@ -106,10 +106,11 @@ export function requestProblem(view, when = whenText) {
   const cut = (t) => String(t || '').trim().slice(0, 240);
   const why = p?.status === 'failed' ? cut(p.message) : '';
   if (!why || why === cut(view.lastError)) return null;
+  const shown = why.replace(/\bOnly 1 projects\b/g, 'Only 1 project'); // older hosting workers
   const at = Date.parse(p.finishedAt ?? '');
   // Old news: the project has reported since, and it runs.
   if (view.state === 'running' && Date.parse(view.updatedAt ?? '') > at) return null;
-  return `${COMMAND[p.action] ?? 'The last command'} failed${Number.isFinite(at) ? ` (${when(at)})` : ''}: ${why}`;
+  return `${COMMAND[p.action] ?? 'The last command'} failed${Number.isFinite(at) ? ` (${when(at)})` : ''}: ${shown}`;
 }
 
 const whenText = (at) => new Date(at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });

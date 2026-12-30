@@ -39,7 +39,7 @@ describe('hosted project controls', () => {
     expect(bar).toMatch(/inCloud: Boolean\(shared\)/);
     expect(bar).toMatch(/controls\.cloudFirst && <div/);
     const app = readFileSync(new globalThis.URL('./App.jsx', import.meta.url), 'utf8');
-    expect(app).toMatch(/onPutInCloud=\{linkedTeam\?null:\(\)=>setDialog\(\{kind:'project-share',projectId:project\.id\}\)\}/);
+    expect(app).toMatch(/onPutInCloud=\{\(\)=>setDialog\(\{kind:linkedTeam\?'project-access':'project-share',projectId:project\.id\}\)\}/);
   });
 
   it('waits while something is going on', () => {
@@ -140,7 +140,7 @@ describe('what is shown', () => {
     const v = status('not_deployed', asked('deploy', 'failed', NO_FILES));
     expect(hostLine(v)).toBe('Not deployed');
     expect(requestProblem(v)).toBe(`Deploy failed: ${NO_FILES}`);
-    expect(requestProblem(status('running', { version: 1, ...asked('deploy', 'failed', 'Only 1 projects can run at once. Stop one first.') }))).toMatch(/^Deploy failed: Only 1 projects/);
+    expect(requestProblem(status('running', { version: 1, ...asked('deploy', 'failed', 'Only 1 projects can run at once. Stop one first.') }))).toMatch(/^Deploy failed: Only 1 project can run/);
   });
 
   it('names a refused command as its button does', () => {
