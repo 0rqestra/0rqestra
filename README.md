@@ -70,6 +70,7 @@ Release `v0.1.0` was published on 2026-11-16.
 | [`docs/release.md`](docs/release.md) | Release channels (`test`, `stable`), the approval step, one-time setup, and how the app updates itself |
 | [`docs/verifiering.md`](docs/verifiering.md) | När ett publicerat projekt räknas som klart: kontrollerna, `orqestra.verify.json`, automatisk rättning och vad som inte täcks |
 | [`docs/acceptance-criteria.md`](docs/acceptance-criteria.md) | Given/When/Then specifications AC-01–AC-22, reconciled with the user's decisions (revision 6, accepted by independent review as a specification; not yet implemented), with deterministic fixtures (future tests, not passing tests) |
+| [`docs/adaptiv-orkestrering.md`](docs/adaptiv-orkestrering.md) | Adaptiv anropsbudget, automatisk återhämtning och filskydd i teamkörningar: vad som ändrats, testerna, kända begränsningar och manuell kontroll |
 
 ## Using provider tools
 
