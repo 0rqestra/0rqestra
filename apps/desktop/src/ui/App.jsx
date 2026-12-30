@@ -1097,7 +1097,8 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
     patchMessage(projectId,messageId,m=>({...m,planning:{status:'running',startedAt:Date.now(),requestId,plannerId:planner.id,plannerName:planner.name}}));
     // The models each ready AI offers: with an Auto Planner, Orqestra chooses its orchestrator among them (main/orchestrator.ts).
     const toolModels=Object.fromEntries(readyProviders(providersRef.current||[]).map(s=>[s.provider,(s.models||[]).map(m=>({id:m.id,efforts:m.efforts||[]}))]));
-    team.plan({codexOnly,requestId,projectId,brief,planner,agents:teamAgents(proj.graph,providersRef.current),modelsOff:modelsOffFor(projectId),team:teamMembers(proj.graph,providersRef.current),toolModels})
+    const planChain=chainFor(messagesOf(proj,chatOfMessage(proj,messageId)),messageId);
+    team.plan({codexOnly,requestId,projectId,brief,planner,...(planChain?{budget:{maxMicros:CHAIN_MICROS,spentMicros:Math.max(0,Number(planChain.spentMicros)||0)}}:{}),agents:teamAgents(proj.graph,providersRef.current),modelsOff:modelsOffFor(projectId),team:teamMembers(proj.graph,providersRef.current),toolModels})
       .then(result=>patchMessage(projectId,messageId,m=>({...m,planning:{status:'done',plannerId:planner.id,plannerName:planner.name,plan:result.plan,summary:result.summary,usage:result.usage||null,tool:result.tool||planner.tool,model:result.model||null,effort:result.effort||null,elapsedMs:Number.isFinite(result.elapsedMs)?result.elapsedMs:null}})))
       .catch(error=>patchMessage(projectId,messageId,m=>({...m,planning:{status:'failed',plannerName:planner.name,error:String(error?.message||error).replace(/^Error invoking remote method '[^']+': (Error: )?/,'')}})))
       .finally(()=>void refreshProviders(false));

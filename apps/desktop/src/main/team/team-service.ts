@@ -776,6 +776,9 @@ export class TeamService {
       throw new Error("Metered API is off. Turn it on in AI accounts.");
     if (sharedLimits.limit(planner!.tool, planner!.model)) throw new Error("The Planner is out of usage. Choose another available Planner.");
     if (planner!.role !== "Planner") throw new Error("The plan can only be made by a Planner.");
+    // A re-plan is part of the same piece of work: once its cost budget is spent, no Planner request is sent either.
+    const budget = budgetOf(v.budget);
+    if (budget && budget.spentMicros >= budget.maxMicros) throw new Error(`The cost budget of $${(budget.maxMicros / 1_000_000).toFixed(2)} for this piece of work is used up.`);
     const agents = this.agentsIn(v);
     const team = parseTeamMembers(v.team);
     if (this.planning.has(v.requestId)) throw new Error("This request is already running.");
