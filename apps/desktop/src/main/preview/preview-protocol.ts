@@ -29,6 +29,9 @@ export function rememberAppHost(projectId: string, productId: string, port: numb
 
 // Errors from a previewed page reach the window as "team:preview-problem", with the project they belong to.
 export function watchPreviewProblems(window: BrowserWindow): void {
+  // The preview's CSP does not cover WebRTC. This stops its UDP (STUN, TURN) for the whole window, whose own
+  // pages use no WebRTC. TURN over TCP is not stopped by it.
+  window.webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
   const throttle = new ProblemThrottle();
   window.webContents.on("console-message", (event) => {
     let frameUrl: string | null;

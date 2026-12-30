@@ -37,6 +37,43 @@ describe("a running app's WebSockets", () => {
     expect(Socket.OPEN).toBe(1);
   });
 
+  // Two shapes of app, both written as if the page were on http: one talks over sockets, one over requests.
+  const page = (over: Record<string, unknown> = {}) => {
+    const location = { hostname: "aapp", host: "aapp", protocol: "orqestra-preview:", origin: "orqestra-preview://aapp" };
+    const window: Record<string, unknown> = { ...over };
+    const context = { window, URL, String, location, document: { baseURI: "orqestra-preview://aapp/game/index.html" } };
+    vm.runInNewContext(socketScript(41234), context);
+    return { window, context };
+  };
+
+  it("takes a realtime app's socket address, however it builds it from location", () => {
+    const opened: string[] = [];
+    const { window, context } = page({ WebSocket: class { constructor(url: string) { opened.push(url); } } });
+    for (const built of ["(location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/play'", "location.origin.replace(/^http/, 'ws') + '/play'", "'http://' + location.host + '/play'", "'/play'"]) {
+      vm.runInNewContext(`new window.WebSocket(${built})`, context);
+    }
+    expect(opened).toEqual(Array(4).fill("ws://127.0.0.1:41234/play"));
+    expect(window.fetch).toBeUndefined();
+  });
+
+  it("brings a request app's http addresses for its own host back to its own origin, and no other", () => {
+    const asked: unknown[] = [];
+    class Xhr { open(_method: string, url: string) { asked.push(url); } }
+    class Events { constructor(url: string) { asked.push(url); } }
+    const { window } = page({ fetch: (input: unknown) => void asked.push(input), XMLHttpRequest: Xhr, EventSource: Events });
+    const get = window.fetch as (input: unknown) => void;
+    const Source = window.EventSource as typeof Events;
+    get("http://aapp/api/items?x=1");
+    get(new URL("https://aapp:3000/api/items"));
+    new Xhr().open("POST", "http://aapp/api/save");
+    new Source("https://aapp/events");
+    expect(asked.splice(0)).toEqual(["orqestra-preview://aapp/api/items?x=1", "orqestra-preview://aapp/api/items", "orqestra-preview://aapp/api/save", "orqestra-preview://aapp/events"]);
+    const request = new Request("http://aapp/kept-as-is");
+    const untouched = ["/api/items", "api/items", "http://127.0.0.1:41234/api", "https://example.com/", "data:text/plain,x", request];
+    for (const url of untouched) get(url);
+    expect(asked).toEqual(untouched);
+  });
+
   it("adds the script before the app's own scripts, to app pages only", async () => {
     for (const [html, before] of [
       ['<!doctype html><html><head lang="en"><script src="a.js"></script></head></html>', '<head lang="en">'],

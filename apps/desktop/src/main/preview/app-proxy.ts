@@ -20,20 +20,33 @@ export function appCsp(port: number): string {
   return PREVIEW_CSP.replace("connect-src 'self'", `connect-src 'self' ws://127.0.0.1:${port}`);
 }
 
-// Sends the page's sockets to "its own host" (ws://<location.host>/..., or "/path") to that address. It is a
+// A page often builds its URLs for http: "http://" + location.host + "/api". The preview is not on http, so
+// this sends requests (fetch, XMLHttpRequest, EventSource) for its own host back to its own origin, and its
+// sockets (ws://<location.host>/..., or "/path") to the address above. Any other address is left alone. It is a
 // convenience, not a guard: a page that skips it still meets the CSP above.
 export function socketScript(port: number): string {
   return `(() => {
-  const Native = window.WebSocket;
-  if (!Native) return;
-  const route = (url) => {
+  const own = (url, schemes, base) => {
     try {
       const to = new URL(url, document.baseURI);
-      return to.hostname === location.hostname ? 'ws://127.0.0.1:${port}' + to.pathname + to.search : url;
+      return to.hostname === location.hostname && schemes.includes(to.protocol) ? base + to.pathname + to.search : url;
     } catch { return url; }
   };
-  window.WebSocket = class WebSocket extends Native {
-    constructor(url, protocols) { super(route(String(url)), protocols); }
+  const web = (url) => own(String(url), ['http:', 'https:'], location.protocol + '//' + location.host);
+  const Socket = window.WebSocket;
+  if (Socket) window.WebSocket = class WebSocket extends Socket {
+    constructor(url, protocols) { super(own(String(url), ['ws:', 'wss:', 'http:', 'https:', 'orqestra-preview:'], 'ws://127.0.0.1:${port}'), protocols); }
+  };
+  const fetch = window.fetch;
+  if (fetch) window.fetch = (input, init) => fetch.call(window, typeof input === 'string' || input instanceof URL ? web(input) : input, init);
+  const xhr = window.XMLHttpRequest?.prototype;
+  if (xhr) {
+    const open = xhr.open;
+    xhr.open = function (method, url, ...rest) { return open.call(this, method, web(url), ...rest); };
+  }
+  const Events = window.EventSource;
+  if (Events) window.EventSource = class EventSource extends Events {
+    constructor(url, init) { super(web(url), init); }
   };
 })();`;
 }
