@@ -1,6 +1,5 @@
 import { isSpecialistWork } from "./manager-role";
 import { wantsTeamWork } from "./providers/history";
-import { inlineVisualRequest } from "./visual-format";
 
 // The traffic cop's benchmark (benchmarks/routing/prompts.json, docs/plan-tre-lager-orkestrering.md): labelled
 // messages, a classifier, and how often it chose the right route. It costs nothing: no model is called.
@@ -15,7 +14,8 @@ export interface Routed { route: Route; failSafe?: boolean }
 // answers. It has no quick_fix and no clarify: a small change is planned like any other work, and the Manager may ask
 // a question only after a model call.
 export function baselineRoute(text: string): Routed {
-  const plan = !inlineVisualRequest(text) && (wantsTeamWork(text) || isSpecialistWork(text));
+  // In a project, words that look like a request to see something no longer rule the planning out (VISUAL_IN_PROJECT).
+  const plan = wantsTeamWork(text, [], true) || isSpecialistWork(text);
   return { route: plan ? "orchestrate" : "answer" };
 }
 

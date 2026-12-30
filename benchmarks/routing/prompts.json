@@ -80,6 +80,12 @@
     { "id": "u07", "set": "dev", "category": "unclear", "route": "clarify", "text": "Hmm" },
     { "id": "u08", "set": "holdout", "category": "unclear", "route": "clarify", "text": "Build something cool" },
     { "id": "u09", "set": "dev", "category": "unclear", "route": "clarify", "text": "Gör om allt" },
-    { "id": "u10", "set": "holdout", "category": "unclear", "route": "clarify", "text": "It's broken again" }
+    { "id": "u10", "set": "holdout", "category": "unclear", "route": "clarify", "text": "It's broken again" },
+    { "id": "v01", "set": "dev", "category": "visual-words", "route": "orchestrate", "text": "Lägg till ett stridssystem, datorstyrda motståndare, hälsa, ammunition och en poängtavla. Förbättra samtidigt grafiken avsevärt. Behåll alla befintliga funktioner." },
+    { "id": "v02", "set": "holdout", "category": "visual-words", "route": "orchestrate", "text": "Gör figuren i spelet snabbare när den hoppar, och lägg till ett dubbelhopp med egen animation." },
+    { "id": "v03", "set": "dev", "category": "visual-words", "route": "orchestrate", "text": "Gör ytan på sjön blankare med reflektioner av bergen, och låt vattnet röra sig i vinden." },
+    { "id": "v04", "set": "holdout", "category": "visual-words", "route": "orchestrate", "text": "Lägg till ett diagram över försäljningen per månad på adminsidan, med data från databasen." },
+    { "id": "v05", "set": "dev", "category": "visual-words", "route": "orchestrate", "text": "Visualisera vädret i appen med animerade moln och regn som följer prognosen." },
+    { "id": "v06", "set": "holdout", "category": "visual-words", "route": "orchestrate", "text": "Make the graphics much better: new textures, lighting and shadows for the whole level." }
   ]
 }

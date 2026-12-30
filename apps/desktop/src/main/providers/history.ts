@@ -276,9 +276,10 @@ const LIGHT = [
 const NO_PLAN = /\b(do not|don't|dont|no need to|without)\s+(make|write|create|draw up)?\s*(a\s+|any\s+)?plans?\b|\bno plan\b|\binte\b[^.?!]{0,30}\bplan/i;
 const WORK = /(?<![\p{L}\p{N}_])(build|create|make|write|add|implement|fix|change|update|edit|refactor|rename|remove|delete|generate|code|develop|design|style|translate|draft|bygg|bygga|skapa|skriv|skriva|lägg till|fixa|ändra|uppdatera|ta bort|koda|utveckla|designa|översätt)\b/iu;
 
-// Whether a message asks for team work (planning), from its words alone.
-export function wantsTeamWork(text: string, history: ChatTurn[] = []): boolean {
-  if (NO_PLAN.test(text) || inlineVisualRequest(text)) return false;
+// Whether a message asks for team work (planning), from its words alone. inProject: in a project, words that look like
+// a request to see something do not rule the work out; the Manager decides (VISUAL_IN_PROJECT).
+export function wantsTeamWork(text: string, history: ChatTurn[] = [], inProject = false): boolean {
+  if (NO_PLAN.test(text) || (!inProject && inlineVisualRequest(text))) return false;
   // Drafting a short message in chat is not a request for project files or a team run.
   if (/^(?:kan du\s+|please\s+)?(?:skriv|draft|write|översätt|translate)\b[^\n]{0,80}\b(?:mejl|mail|email|e-post|sms|meddelande|message|mening|sentence)\b/i.test(text.trim()) &&
       !/\b(fil|file|projekt|project|repo|repository|spara|save|send|skicka)\b/i.test(text)) return false;
@@ -429,9 +430,10 @@ export function managerPromptParts(history: ChatTurn[], text: string, team: Team
 function managerPrompt(history: ChatTurn[], text: string, team: TeamMember[], teamNow: string | null | undefined, mode: "auto" | "plan", memory: string[], manager: ManagerSkills | undefined, extra: ManagerExtra): { parts: PromptPart[]; fixed: string; varying: string } {
   const folders = managerFolderView(team, extra.coordination);
   const status = folders["/tasks"];
-  const plan = !inlineVisualRequest(text, false, Boolean(team)) && (mode === "plan" || wantsTeamWork(text, history) || isSpecialistWork(text));
+  // A project with a team: words that look like a request to see something never take the planning away (VISUAL_IN_PROJECT).
+  const plan = mode === "plan" || wantsTeamWork(text, history, true) || isSpecialistWork(text);
   const planner = hasWorkingPlanner(team);
-  const visual = extra.visual?.length ? visualFormat(extra.visual) : "";
+  const visual = extra.visual?.length ? visualFormat(extra.visual, true) : "";
   const blocks: Block[] = [{ text: STRICT_CORE, stable: true }, ...(visual ? [{ text: visual, stable: false }] : []), ...(extra.webContext ? [{ text: extra.webContext, stable: false }] : []), { text: STRICT_QUESTIONS, stable: true }, { text: plan ? (planner ? HANDOFF : STRICT_PLAN) : STRICT_LIGHT, stable: true }, ...(!plan && status && !extra.detail ? [{ text: STRICT_DETAIL, stable: true }] : []), ...(extra.library && !extra.libraryFiles ? [{ text: extra.library, stable: true }] : [])];
   const system = blocks.map((b) => b.text).join("\n\n");
   const extras = plan ? planningTeamExtras(team) : null;
@@ -489,7 +491,7 @@ function promptBlocks(history: ChatTurn[], text: string, team: TeamMember[] | un
   // A saved agent chosen in "Who answers" (chat-service chatAgentPrompt): it is who answers, not the Manager.
   const parts: Block[] = extra.agent ? [fixed(extra.agent), fixed(PREAMBLE.replace(/^You are the Manager in Orqestra[^\n]*\n/, ""))] : [fixed(PREAMBLE)];
   // Visual blocks only when the person asked to see something (visual-format.ts).
-  if (extra.visual?.length) parts.push(varies(visualFormat(extra.visual)));
+  if (extra.visual?.length) parts.push(varies(visualFormat(extra.visual, Boolean(team))));
   // The Manager knows how the app reaches websites and the person's folder, so it points there instead of refusing.
   if (team) parts.push(fixed(strict ? DIRECT_HELP.replace("(Claude Code works in the project's folder)", "(a Builder in your team works in the project's folder)") : DIRECT_HELP));
   // A project (team given, even an empty one) builds with its team; Ask anything (no team) only answers.
@@ -498,7 +500,8 @@ function promptBlocks(history: ChatTurn[], text: string, team: TeamMember[] | un
   if (team) {
     // An empty team is fine: the plan names the team and the app creates it. With a team, specialist work (code, a
     // review, an analysis, research) is planned for the team too, decided from the words in code (no model call).
-    const plan = !inlineVisualRequest(text, false, true) && (mode === "plan" || wantsTeamWork(text, history) || (strict && isSpecialistWork(text)));
+    // Words that look like a request to see something never take the planning away in a project (VISUAL_IN_PROJECT).
+    const plan = mode === "plan" || wantsTeamWork(text, history, true) || (strict && isSpecialistWork(text));
     parts.push(fixed(plan ? (hasWorkingPlanner(team) ? HANDOFF : PLANNING) : strict ? STRICT_LIGHT : LIGHT), varies(teamSection(team)));
     if (plan && strict && !hasWorkingPlanner(team)) parts.push(fixed(STRICT_PLANNING));
   }

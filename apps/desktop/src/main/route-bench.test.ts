@@ -66,12 +66,16 @@ describe("layer 1 on the same set", () => {
 
 // Measured 24 Dec 2026. The one miss is in the holdout half ("Add dark mode with a toggle in the header that remembers
 // the choice": a quick fix, though it needs a setting saved and read back); holdout misses are never tuned away.
+// 30 Dec 2026: six project messages whose words look like a request to see something (visual-words, Philip's
+// "… Förbättra samtidigt grafiken" among them); layer 1 plans all six, two of them through its fail-safe.
 const LAYER_ONE = {
-  dev: { correct: 38, failSafe: 2, overRouted: 0, underRouted: 0 },
-  holdout: { correct: 37, failSafe: 3, overRouted: 0, underRouted: 1 },
+  dev: { correct: 41, failSafe: 3, overRouted: 0, underRouted: 0 },
+  holdout: { correct: 40, failSafe: 3, overRouted: 0, underRouted: 1 },
 };
 
+// 30 Dec 2026, visual-words: the gate plans four of the six; "Gör ytan på sjön blankare …" and "Visualisera vädret i
+// appen …" take the light way, where the Manager answers that it needs to plan (no longer turned into a picture).
 const BASELINE = {
-  byCategory: { question: { total: 18, correct: 18 }, trivial: { total: 18, correct: 0 }, medium: { total: 16, correct: 14 }, complex: { total: 14, correct: 14 }, unclear: { total: 10, correct: 0 } },
-  totals: { correct: 46, overRouted: 14, underRouted: 10, failSafe: 0 },
+  byCategory: { question: { total: 18, correct: 18 }, trivial: { total: 18, correct: 0 }, medium: { total: 16, correct: 14 }, complex: { total: 14, correct: 14 }, unclear: { total: 10, correct: 0 }, "visual-words": { total: 6, correct: 4 } },
+  totals: { correct: 50, overRouted: 14, underRouted: 12, failSafe: 0 },
 };
