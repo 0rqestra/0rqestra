@@ -164,6 +164,8 @@ export function deliveryStage(view, { repairing = false } = {}) {
   if (failureOf(view)) return repairing ? stage('repairing', 'Repairing') : stage('failed', 'Verification failed');
   if (view.state === 'failed') return stage('failed', 'Failed');
   if (view.state === 'stopped') return stage('stopped', 'Stopped');
+  // A deploy that was turned away left nothing running, so there is nothing to call checked or unchecked.
+  if (view.state === 'not_deployed') return null;
   const checked = view.verification && view.verification.attempt === view.version ? view.verification.state : null;
   if (checked === 'passed') return stage('verified', 'Verified');
   if (checked === 'waiting') return stage('waiting', 'Waiting for a check');

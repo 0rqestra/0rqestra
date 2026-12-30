@@ -173,3 +173,10 @@ describe('a file the server lacked', () => {
     expect(await deletedFile(history(entry(2, 'delete', 'secret.js')), 'game', '../../secret.js')).toBeNull();
   });
 });
+
+describe('a refused first deploy', () => {
+  it('has no stage: nothing runs, so it is not "Running, not verified"', () => {
+    const view = { state: 'not_deployed', version: null, versions: [], pending: { action: 'deploy', status: 'failed', message: 'The hosting server is full.' } };
+    expect(deliveryStage(view)).toBeNull();
+  });
+});
