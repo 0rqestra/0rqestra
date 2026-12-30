@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { capacityNote, capacityRows, isCapacityRefusal, overviewControls, overviewStatus, projectLabel, sortProjects } from './hosting-overview.mjs';
+import { capacityNote, capacityRows, isCapacityRefusal, overviewControls, overviewStatus, plainProblem, projectDetail, projectLabel, sortProjects, visibleProjects } from './hosting-overview.mjs';
 
 const row = (state, more = {}) => ({ project: 'abcdef123456', state, asleep: false, version: null, versions: [], canControl: true, pending: null, ...more });
 const cap = (containers = {}, sites = {}) => ({ updatedAt: null, containers: { used: 1, max: 5, mine: 1, perUser: 3, ...containers }, sites: { used: 0, max: 20, mine: 0, perUser: 10, ...sites } });
@@ -33,13 +33,55 @@ describe('overviewControls', () => {
 });
 
 describe('projectLabel', () => {
-  const locals = [{ id: 'abcdef123456', name: 'Padel' }, { id: 'local2', name: 'Shared one', sharedProjectId: 's1' }];
-  it('takes the name, then the local project, then the app folder, then a short id', () => {
+  const S = '9f997631-0000-4000-8000-000000000001';
+  const APP = `${S}-0123456789abcdef`;
+  const locals = [{ id: 'abcdef123456', name: 'Padel' }, { id: 'local2', name: 'Shared one', sharedProjectId: S }];
+  it('takes the hosted name, then the local or shared project, then the app folder, then a short id', () => {
     expect(projectLabel(row('running', { name: 'Spel 1' }), locals)).toBe('Spel 1');
     expect(projectLabel(row('running'), locals)).toBe('Padel');
-    expect(projectLabel(row('running', { project: 's1-0123456789abcdef', shared: { sharedProjectId: 's1', key: '0123456789abcdef' } }), locals)).toBe('Shared one');
     expect(projectLabel(row('running', { app: 'apps/game' }), [])).toBe('apps/game');
-    expect(projectLabel(row('running'), [])).toBe('abcdef12');
+    expect(projectLabel(row('running', { app: '.' }), [])).toBe('Project abcdef12');
+    expect(projectLabel(row('running'), [])).toBe('Project abcdef12');
+  });
+  it('matches an app of a shared project by the id its name starts with, also without the server saying it', () => {
+    expect(projectLabel(row('running', { project: APP }), locals)).toBe('Shared one');
+    expect(projectLabel(row('running', { project: S }), locals)).toBe('Shared one');
+    expect(projectLabel(row('running', { project: APP }), [{ id: S, name: 'Team game', sharedProjectId: S }])).toBe('Team game');
+    expect(projectLabel(row('running', { project: APP }), [])).toBe('Project 9f997631');
+  });
+  it('tells an app of a shared project from the project itself', () => {
+    expect(projectDetail(row('running', { project: APP, app: 'apps/web' }), locals)).toBe('App of a shared project · apps/web');
+    expect(projectDetail(row('running', { project: APP, name: 'Spel 1' }), locals)).toBe('App of Shared one');
+    expect(projectDetail(row('running', { project: APP, app: '.' }), [])).toBe('App of a shared project');
+    expect(projectDetail(row('running', { project: S }), locals)).toBe('');
+    expect(projectDetail(row('running', { app: 'apps/game' }), [])).toBe('');
+  });
+});
+
+describe('visibleProjects', () => {
+  const now = Date.parse('2026-12-30T12:00:00Z');
+  const refused = (finishedAt) => ({ action: 'deploy', status: 'failed', message: 'No room.', finishedAt });
+  const shown = (p) => visibleProjects([p], now).length === 1;
+  it('leaves out what was never deployed and has nothing to act on', () => {
+    expect(shown(row('not_deployed'))).toBe(false);
+    expect(shown(row('not_deployed', { pending: refused('2026-12-29T12:00:00Z') }))).toBe(false);
+    expect(shown(row('not_deployed', { pending: { action: 'stop', status: 'done' } }))).toBe(false);
+  });
+  it('keeps a fresh refusal, a waiting request, and anything with a version or a state', () => {
+    expect(shown(row('not_deployed', { pending: refused('2026-12-30T11:00:00Z') }))).toBe(true);
+    expect(shown(row('not_deployed', { pending: refused(null) }))).toBe(true);
+    expect(shown(row('not_deployed', { pending: { action: 'deploy', status: 'queued' } }))).toBe(true);
+    expect(shown(row('not_deployed', { versions: [1] }))).toBe(true);
+    expect(shown(row('not_deployed', { version: 1 }))).toBe(true);
+    expect(shown(row('stopped'))).toBe(true);
+    expect(shown(row('failed'))).toBe(true);
+  });
+});
+
+describe('plainProblem', () => {
+  it('mends what an older worker says about a single project', () => {
+    expect(plainProblem('Deploy failed: Only 1 projects can run at once.')).toBe('Deploy failed: Only 1 project can run at once.');
+    expect(plainProblem('Only 11 projects can run at once.')).toBe('Only 11 projects can run at once.');
   });
 });
 

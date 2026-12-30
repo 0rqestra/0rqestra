@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { requestProblem, HOST_BUSY } from './hosting-ui.mjs';
-import { capacityNote, capacityRows, overviewControls, overviewStatus, projectLabel, sortProjects } from './hosting-overview.mjs';
+import { capacityNote, capacityRows, overviewControls, overviewStatus, plainProblem, projectDetail, projectLabel, sortProjects, visibleProjects } from './hosting-overview.mjs';
+import { sharedProjectsOf } from './teams-ui.mjs';
 
 // The Hosting page: every project this person hosts, also those that are no longer on this computer, with Start and Stop.
 // The window only asks; the hosting worker does the work and reports back.
@@ -18,12 +19,15 @@ export function HostingPage({ projects, Icon, notify, onBack }) {
   const [failed, setFailed] = useState({});
   const [loading, setLoading] = useState(false);
   const latest = useRef(null);
+  const [shared, setShared] = useState([]);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       if (!(await api.available())) { setSignedOut(true); return; }
-      const next = await api.overview();
+      // Names for shared projects that are not on this computer; the rows are shown without them if this fails.
+      const [next, teams] = await Promise.all([api.overview(), window.orqestra.teams?.status(false).catch(() => null)]);
+      setShared(sharedProjectsOf(teams).map((s) => ({ id: s.id, name: s.name, sharedProjectId: s.id })));
       latest.current = next;
       setSignedOut(false);
       setData(next);
@@ -51,11 +55,13 @@ export function HostingPage({ projects, Icon, notify, onBack }) {
     setFailed((f) => ({ ...f, [id]: '' }));
     try {
       await api.request(p.project, action, null, p.shared);
-      notify?.(`${action === 'start' ? 'Starting' : 'Stopping'} ${projectLabel(p, projects)}.`);
+      notify?.(`${action === 'start' ? 'Starting' : 'Stopping'} ${projectLabel(p, known)}.`);
       await load();
     } catch (e) { setFailed((f) => ({ ...f, [id]: message(e) })); } finally { setWorking(''); }
   };
 
+  const known = [...projects, ...shared];
+  const listed = visibleProjects(data?.projects ?? []);
   const capacity = data?.capacity ?? null;
   const rows = capacityRows(capacity);
   return <div className="accounts-page hosting-page">
@@ -77,20 +83,21 @@ export function HostingPage({ projects, Icon, notify, onBack }) {
           </div>) : <p className="hosting-note">Capacity is not available from the server right now.</p>}
           <p className="hosting-note">Paused and stopped projects do not take a server app place.</p>
         </section>
-        {data.projects.length === 0 ? <p className="hosting-note">You have no hosted projects yet. Open a project’s preview and press Deploy.</p> : <ul className="hosting-list">
-          {sortProjects(data.projects, projects).map((p) => {
-            const name = projectLabel(p, projects);
+        {listed.length === 0 ? <p className="hosting-note">You have no hosted projects yet. Open a project’s preview and press Deploy.</p> : <ul className="hosting-list">
+          {sortProjects(listed, known).map((p) => {
+            const name = projectLabel(p, known);
+            const detail = projectDetail(p, known);
             const status = overviewStatus(p);
             const controls = overviewControls(p);
             const refused = requestProblem(p);
-            const problems = [...new Set([failed[rowId(p)], refused, (p.state === 'failed' || p.state === 'running') && p.lastError].filter(Boolean))];
+            const problems = [...new Set([failed[rowId(p)], refused, (p.state === 'failed' || p.state === 'running') && p.lastError].filter(Boolean).map(plainProblem))];
             const room = problems.map((x) => capacityNote(x, capacity)).find(Boolean);
             const waiting = ['queued', 'running'].includes(p.pending?.status);
             return <li key={rowId(p)}>
               <span className={`status-dot ${status.id === 'running' ? 'status-dot-live' : ''}`} />
               <div className="hosting-list-main">
                 <strong>{name}</strong>
-                <small>{[p.kind === 'files' ? 'Static site' : p.kind === 'container' ? 'Server app' : null, p.version != null ? `version ${p.version}` : null, p.owned === false ? 'Shared with you' : null].filter(Boolean).join(' · ')}</small>
+                <small>{[detail, p.kind === 'files' ? 'Static site' : p.kind === 'container' ? 'Server app' : null, p.version != null ? `version ${p.version}` : null, p.owned === false ? 'Shared with you' : null].filter(Boolean).join(' · ')}</small>
                 {waiting && <small>{p.pending.status === 'queued' ? 'Waiting for the hosting worker' : `${p.pending.action} in progress`}</small>}
                 {p.confirmed === false && p.state !== 'not_deployed' && <small>Status not confirmed by the server</small>}
                 {problems.map((x) => <small key={x} className="hosting-error">{x}</small>)}

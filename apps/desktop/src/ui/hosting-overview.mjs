@@ -20,11 +20,43 @@ export function overviewControls(p) {
   return { start: may && (s === 'stopped' || s === 'failed') && hasVersion, stop: may && s === 'running' };
 }
 
-// `locals`: the projects on this computer, { id, name, sharedProjectId? }.
-export function projectLabel(p, locals = []) {
-  const local = locals.find((l) => l.id === p.project) ?? (p.shared ? locals.find((l) => l.sharedProjectId === p.shared.sharedProjectId) : null);
-  return p.name || local?.name || p.app || String(p.project).slice(0, 8);
+// The hosting of a shared project's app is named <shared project id>-<app key> (main/hosting/artifacts.ts).
+const SHARED_APP = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})-[0-9a-f]{16}$/;
+const sharedIdOf = (p) => p.shared?.sharedProjectId ?? SHARED_APP.exec(p.project)?.[1] ?? null;
+const folderOf = (p) => (p.app && p.app !== '.' ? p.app : null);
+
+// `locals`: the projects on this computer and the shared projects the person is in, { id, name, sharedProjectId? }.
+function projectOf(p, locals) {
+  const shared = sharedIdOf(p) ?? p.project;
+  return locals.find((l) => l.id === p.project) ?? locals.find((l) => l.sharedProjectId === shared) ?? null;
 }
+
+export function projectLabel(p, locals = []) {
+  return p.name || projectOf(p, locals)?.name || folderOf(p) || `Project ${String(p.project).slice(0, 8)}`;
+}
+
+// Says that a row is an app of a shared project, not the project itself; empty for the project itself.
+export function projectDetail(p, locals = []) {
+  if (!p.shared && !SHARED_APP.test(p.project)) return '';
+  const label = projectLabel(p, locals);
+  const of = projectOf(p, locals)?.name;
+  const folder = folderOf(p);
+  return [of && of !== label ? `App of ${of}` : 'App of a shared project', folder !== label ? folder : null].filter(Boolean).join(' · ');
+}
+
+// A deploy that was turned away is worth a row for this long.
+const FRESH_REFUSAL_MS = 6 * 60 * 60 * 1000;
+
+// Never deployed, nothing waiting and no recent refusal: there is nothing to see or do, so no row.
+export function visibleProjects(projects, now = Date.now()) {
+  return projects.filter((p) => {
+    if (stateOf(p) !== 'not_deployed' || p.version != null || p.versions?.length || pendingNow(p)) return true;
+    return p.pending?.status === 'failed' && !(now - Date.parse(p.pending.finishedAt ?? '') > FRESH_REFUSAL_MS);
+  });
+}
+
+// Older hosting workers write "Only 1 projects".
+export const plainProblem = (text) => String(text).replace(/\bOnly 1 projects\b/g, 'Only 1 project');
 
 const ORDER = ['running', 'paused', 'updating', 'starting', 'building', 'queued', 'failed', 'stopped', 'not_deployed'];
 export function sortProjects(projects, locals = []) {
