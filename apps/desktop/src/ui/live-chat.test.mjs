@@ -174,7 +174,7 @@ describe('questions from the Manager', () => {
   });
 });
 
-import { applyTeamEvent, newTeamRun, nodeStates, parsePlan, planAssignments, resolveDependencies, settleTeamRun, teamAgents, teamMembers } from './live-chat.mjs';
+import { applyTeamEvent, newTeamRun, nodeStates, parsePlan, planAssignments, resolveDependencies, settleTeamRun, teamAgents, teamMembers, usageResumeAt } from './live-chat.mjs';
 
 describe('plans and team runs', () => {
   const planJson = { goal: 'A workout log', tasks: [
@@ -235,6 +235,15 @@ describe('plans and team runs', () => {
     expect(run).toMatchObject({ status: 'done', calls: 4, verification: { build: 'passed', tests: 'not_run', reviewed: 2, unreviewed: 0 }, tasks: [{ status: 'done', review: { approved: true }, files: [{ path: 'index.html' }] }, { status: 'waiting' }] });
     expect(settleTeamRun(run)).toBe(run);
     expect(settleTeamRun({ ...run, status: 'running' })).toMatchObject({ status: 'stopped', tasks: [{ status: 'done' }, { status: 'stopped' }] });
+  });
+
+  it('lets a run paused for usage resume at the reported time, and nothing else', () => {
+    const paused = (pause) => ({ kind: 'team', run: { id: 'r', status: 'paused', pause } });
+    expect(usageResumeAt(paused({ reason: 'usage', resetsAt: 1_900_000_000 }))).toBe(1_900_000_000_000);
+    expect(usageResumeAt(paused({ reason: 'usage', resetsAt: null }))).toBeNull();
+    expect(usageResumeAt(paused({ reason: 'budget', resetsAt: 1_900_000_000 }))).toBeNull();
+    expect(usageResumeAt({ kind: 'team', run: { id: 'r', status: 'failed', pause: { reason: 'usage', resetsAt: 1 } } })).toBeNull();
+    expect(usageResumeAt({ kind: 'user' })).toBeNull();
   });
 
   it('keeps what a review asked to change after a later review approves', () => {

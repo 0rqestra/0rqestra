@@ -66,6 +66,11 @@ function runItem(m, latest) {
     return item(run.paused ? 'paused' : 'running', { detail: now ? line(`${now.status === 'reviewing' ? 'Reviewing' : 'Working on'} ${now.title}`) : null });
   }
   if (!latest) return null;
+  // Paused because resources ran out: not a failure. It continues from the run card (or on its own when usage is back).
+  if (run.status === 'paused') {
+    const usage = run.pause?.reason === 'usage';
+    return item(usage ? 'usage_limit' : 'paused', { waiting: true, label: usage ? 'Waiting for usage' : 'Paused – budget', detail: usage ? 'Nothing failed. It continues when usage is available again.' : 'Nothing failed. Resume on the run continues from here.' });
+  }
   if (run.status === 'stopped') return item(run.interrupted ? 'interrupted' : 'cancelled', { detail: line(run.summary) });
   if (run.status === 'done') return item('completed', { detail: line(run.summary) });
   const out = run.capacity?.length ? 'usage_limit' : tasks.some((t) => t.status === 'failed') ? 'failed' : tasks.some((t) => t.status === 'blocked') ? 'blocked' : 'failed';
