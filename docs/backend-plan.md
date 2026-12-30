@@ -741,7 +741,7 @@ cloud later. What exists (`apps/desktop/src/main/sandbox/`):
 - **Start app** in the preview copies the app's folder to `<user data>/sandbox/<project>/<product>/app`
   (never the project folder itself, never through a link), runs `npm ci`/`npm install` in a container
   when the package files changed, then `npm run dev|start` in another, and shows the app when it answers.
-  The preview reaches it through the `orqestra-preview` scheme (its own host per app), so the frame has the
+  The preview reaches it through the preview server (its own `*.localhost` host per app), so the frame has the
   same origin rules, CSP and Select as a plain page; requests go only to the app's port on 127.0.0.1.
 - The container: the official `node:22-alpine` image, user `node` (not root), all Linux capabilities
   dropped, `no-new-privileges`, 1 GB memory, 1 CPU, 256 processes (installing: 2 GB, 2 CPUs, 512), the

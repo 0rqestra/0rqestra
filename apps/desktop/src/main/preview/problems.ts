@@ -1,5 +1,3 @@
-import { PREVIEW_SCHEME } from "./products";
-
 // Problems a previewed page shows in its console: a script error, a file it asks for that does not
 // exist, or something it tried to load from outside its own files. They go to the window, so the user
 // can see them and ask the Manager to fix them. Everything here is plain data from the page, so it is
@@ -29,14 +27,15 @@ const MAX_MESSAGE = 400;
 function previewParts(url: string | null): { host: string; path: string } | null {
   if (!url || !URL.canParse(url)) return null;
   const parsed = new URL(url);
-  if (parsed.protocol !== `${PREVIEW_SCHEME}:`) return null;
+  // Which hosts are previews, the caller says (isKnownHost).
+  if (parsed.protocol !== "http:") return null;
   let path: string;
   try {
     path = decodeURIComponent(parsed.pathname).replace(/^\/+/, "");
   } catch {
     path = parsed.pathname.replace(/^\/+/, "");
   }
-  return { host: parsed.hostname, path: path || "index.html" };
+  return { host: parsed.host, path: path || "index.html" };
 }
 
 // Control characters are dropped (tab and newline become spaces).
@@ -65,7 +64,7 @@ export function problemFromConsole(details: ConsoleDetails, isKnownHost: (host: 
     sourcePath = sameHost(wrongType[1]);
   } else if (/Failed to load resource/i.test(text) && /\b404\b/.test(text)) {
     kind = "missing";
-  } else if (/Content Security Policy|Refused to (load|connect|frame)/i.test(text)) {
+  } else if (/Content Security Policy|Connection Allowlist|Refused to (load|connect|frame)/i.test(text)) {
     kind = "blocked";
     message = outside
       ? `The page tried to load ${outside[1]} from the internet, which the preview does not allow. Put what it needs in the product's own files.`

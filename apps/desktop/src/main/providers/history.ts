@@ -86,8 +86,8 @@ export const APP_RULES = [
   "Prefer plain web pages. Only when the product needs a server or npm packages, make it a Node.js app: a package.json",
   "with a \"dev\" or \"start\" script (and the packages it needs), whose server listens on process.env.PORT (3000) and host",
   "0.0.0.0. The app installs the packages and runs it in an isolated container with no keys; keep the build simple.",
-  "The preview does not open the page over http: never refuse to run or connect because of location.protocol, and address",
-  "the server with relative URLs (\"/api\", new WebSocket(\"/ws\")) or location.host.",
+  "The preview opens the page over plain http, not https: never require https, address the server with relative URLs",
+  "(\"/api\") or location.host, and do not count on WebRTC, which is off there.",
 ].join("\n");
 
 // The checks the published app is verified with (cloud: hosting/verify-spec.ts, which reads this format strictly). Only whoever

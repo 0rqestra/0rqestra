@@ -8,10 +8,9 @@ import { builtExecutable } from "../sandbox/desktop-launch";
 
 // Products are what the team builds in a project's folder: web pages, apps and reports.
 // The tree shows each product as a
-// node, and the preview shows it through the orqestra-preview scheme below. Nothing here runs the
+// node, and the preview shows it from an origin of its own (preview-server.ts). Nothing here runs the
 // agents' code: the preview is an isolated frame in the window, with no Node.js, no keys and no network.
 
-export const PREVIEW_SCHEME = "orqestra-preview";
 export const MAX_PRODUCTS = 12;
 export const MAX_PREVIEW_BYTES = 20_000_000;
 
@@ -216,13 +215,31 @@ export const PREVIEW_CSP = [
   "base-uri 'self'",
 ].join("; ");
 
+// The CSP does not cover WebRTC, preconnect and the like. The Connection-Allowlist does: the page connects to its
+// own origin and nowhere else, and WebRTC is off. Redirects are allowed for the app's own (a login, a form):
+// only the preview's server can answer the page, and it sends no redirect out of the preview (app-proxy.ts).
+// Chromium enforces it outside the page: a page that uses WebRTC anyway has its frame's process ended.
+export const PREVIEW_CONNECTIONS = "(response-origin);redirects=allow;webrtc=block";
+
 export const PREVIEW_HEADERS = {
   "Content-Security-Policy": PREVIEW_CSP,
+  "Connection-Allowlist": PREVIEW_CONNECTIONS,
+  "X-DNS-Prefetch-Control": "off",
   "X-Content-Type-Options": "nosniff",
   "Cache-Control": "no-store",
   "Cross-Origin-Resource-Policy": "same-origin",
   "Referrer-Policy": "no-referrer",
 };
+
+// So that an app which only looks for WebRTC finds that there is none, instead of losing its frame (above). Before
+// any of the page's own scripts: first in <head>, else right after <html> or the doctype.
+export const NO_WEBRTC = "<script>delete window.RTCPeerConnection;delete window.webkitRTCPeerConnection;</script>";
+
+export function withoutWebRtc(html: string): string {
+  const found = /<head(\s[^>]*)?>/i.exec(html) ?? /<html(\s[^>]*)?>/i.exec(html) ?? /^\s*<!doctype[^>]*>/i.exec(html);
+  const at = found ? found.index + found[0].length : 0;
+  return `${html.slice(0, at)}${NO_WEBRTC}${html.slice(at)}`;
+}
 
 export type PreviewAnswer = { status: 200; file: string; type: string } | { status: 400 | 404; reason: string };
 
@@ -230,8 +247,8 @@ export type PreviewAnswer = { status: 200; file: string; type: string } | { stat
 export function resolvePreview(url: string, workspaceForHost: (host: string) => string | null): PreviewAnswer {
   if (!URL.canParse(url)) return { status: 400, reason: "Not a URL." };
   const parsed = new URL(url);
-  if (parsed.protocol !== `${PREVIEW_SCHEME}:`) return { status: 400, reason: "Wrong scheme." };
-  const root = workspaceForHost(parsed.hostname);
+  if (parsed.protocol !== "http:") return { status: 400, reason: "Wrong scheme." };
+  const root = workspaceForHost(parsed.host);
   if (!root) return { status: 404, reason: "Unknown project." };
   let rel: string;
   try {

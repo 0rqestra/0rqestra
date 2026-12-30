@@ -1405,7 +1405,7 @@ export function productToOpen(before, products) {
 // The preview address of a product: its own host, its entry page, and a version so it reloads after changes.
 export function previewUrl(host, product, version = 0) {
   if (!host || !product) return null;
-  return `orqestra-preview://${host}/${product.entry.split('/').map(encodeURIComponent).join('/')}?v=${version}`;
+  return `http://${host}/${product.entry.split('/').map(encodeURIComponent).join('/')}?v=${version}`;
 }
 
 // ---- Usage in a run's details (Stage 3) -----------------------------------------------------------

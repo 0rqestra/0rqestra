@@ -108,20 +108,20 @@ export function isDevToolsShortcut(input: KeyInput): boolean {
 }
 
 // Games in the preview. Every permission stays refused except two, and only in the app's own window: pointer lock
-// for a preview page (its own orqestra-preview:// origin, in the sandboxed frame), so a 3D game can capture the
+// for a preview page (its own origin on the preview's server, in the sandboxed frame), so a 3D game can capture the
 // mouse after a click in it, and fullscreen for the app's own page, which puts the preview panel (never the
 // page itself) in fullscreen. Chromium still asks for a click before either one.
-export function previewPermission(permission: string, requestingUrl: string | undefined, isRenderer: (url: string) => boolean): boolean {
+export function previewPermission(permission: string, requestingUrl: string | undefined, isRenderer: (url: string) => boolean, isPreview: (url: string) => boolean): boolean {
   if (!requestingUrl) return false;
   let protocol: string;
   try { protocol = new URL(requestingUrl).protocol; } catch { return false; }
-  if (permission === "pointerLock") return protocol === "orqestra-preview:";
+  if (permission === "pointerLock") return isPreview(requestingUrl);
   if (permission === "fullscreen") return protocol === "file:" && isRenderer(requestingUrl);
   return false;
 }
 
 // The microphone, for voice input in the chat (ui/VoiceInput.jsx): audio only, never the camera or the screen, and
-// only for the app's own page in the window's main frame. A preview page (orqestra-preview://, in a sandboxed frame)
+// only for the app's own page in the window's main frame. A preview page (in a sandboxed frame, on its own origin)
 // never gets it. Electron passes `mediaTypes` when the page asks and `mediaType` when it checks.
 export interface MediaPermissionDetails {
   isMainFrame?: boolean;

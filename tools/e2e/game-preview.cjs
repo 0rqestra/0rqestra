@@ -64,7 +64,7 @@ const putGame = () => {
   const iframe = win.locator('iframe.preview-frame');
   await iframe.waitFor({ timeout: 20000 });
   await win.waitForTimeout(2500);
-  const frame = win.frames().find((f) => f.url().startsWith('orqestra-preview://'));
+  const frame = win.frames().find((f) => /^http:\/\/p[0-9a-f]{32}\.localhost:/.test(f.url()));
   check('the game is shown in the preview frame', Boolean(frame), frame?.url());
   const g = () => frame.evaluate(() => ({ ...window.__game, keys: undefined }));
   const sandbox = await iframe.getAttribute('sandbox');
