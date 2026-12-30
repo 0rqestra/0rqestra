@@ -1,0 +1,9 @@
+{
+  "developer": "Edwin",
+  "state": "ready",
+  "sha": "c1e50e3cb7bb95bb92773c09d8c3f218f810859e",
+  "round": null,
+  "updated": "2026-12-30",
+  "checks": "npm run check passed on this commit with a clean tree (Node 24, macOS): 504 test files, 5070 tests. Desktop build, smoke, the 20 smoke failure cases and the web build passed on b095ab7d, which differs only in README.md and docs/. Not run on Windows.",
+  "notes": "Merging main conflicts on one line in assign() in apps/desktop/src/main/team/runner.ts. Proposed: keep both conditions (docs/adaptiv-orkestrering.md, section 15). No migrations. Known limitations: section 12 of the same file."
+}
