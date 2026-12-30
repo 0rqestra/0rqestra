@@ -40,6 +40,7 @@ export class FakeSupabase {
   otpRequests: { email: string; createUser: boolean }[] = [];
   rateLimited = false;
   offline = false;
+  teamLimit = 100; // as the Dev database's create_team
   profiles = new Map<string, string>(); // user id -> username
   friendships: { id: string; requester: string; addressee: string; status: "pending" | "accepted" }[] = [];
   memberInvites: { id: string; team_id: string; invitee: string; invited_by: string; status: "pending" | "accepted" | "declined" | "revoked" }[] = [];
@@ -746,8 +747,8 @@ export class FakeSupabase {
       return reply(201, [{ id: row.id, repo_key }]);
     }
     if (u.pathname === "/rest/v1/rpc/create_team") {
-      // As the database: twenty owned teams at the most (PostgREST answers a class 54 error with 500).
-      if (this.teams.filter((t) => t.owner_id === me).length >= 20) return pgError(500, "54000", "too_many_teams");
+      // As the database: a limit on owned teams (PostgREST answers a class 54 error with 500).
+      if (this.teams.filter((t) => t.owner_id === me).length >= this.teamLimit) return pgError(500, "54000", "too_many_teams");
       const id = crypto.randomUUID();
       this.teams.push({ id, name: String(body.p_name).trim(), owner_id: me, created_at: this.now });
       this.members.push({ team_id: id, user_id: me, email: myEmail, role: "owner" });

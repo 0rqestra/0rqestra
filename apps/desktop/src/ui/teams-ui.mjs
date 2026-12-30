@@ -763,7 +763,7 @@ export function connectionNotice({ online = true, view = null, liveSince = null,
   return null;
 }
 
-// An account owns 20 teams at the most (the database's limit), and every cloud or shared project made new takes one. A team
+// The database limits how many teams one account owns, and every cloud or shared project made new takes one. A team
 // whose projects are all gone still counts, and nothing else in the app shows it: these are the ones its owner can remove.
 export function emptyTeams(view) {
   return (view?.teams || []).filter((team) => team.isOwner && !(team.projects || []).length).map((team) => ({
@@ -795,4 +795,4 @@ export async function removeEmptyTeam(api, team, onView) {
 }
 
 // The refusal that removing a team answers (teams-service.ts, too_many_teams).
-export const isTeamLimit = (message) => /\b20 teams\b/.test(String(message || ''));
+export const isTeamLimit = (message) => /as many teams as one account can own/.test(String(message || ''));

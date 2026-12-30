@@ -20,7 +20,7 @@ export function EmptyTeams({ view, onView }) {
   };
   return <div className="empty-teams">
     <h4>Teams without projects</h4>
-    <p className="settings-note">An account can own 20 teams, and each new cloud or shared project uses one. Removing an empty team frees a place.</p>
+    <p className="settings-note">An account can own a limited number of teams, and each new cloud or shared project uses one. Removing an empty team frees a place.</p>
     {teams.map((team) => <div className="settings-row" key={team.id}>
       <span><strong>{team.name}</strong><small>{team.others.length ? `With ${team.others.map((m) => m.name).join(', ')}` : 'Only you'}</small></span>
       <button type="button" className="shell-button" disabled={Boolean(busy)} aria-label={`Remove the team ${team.name}`} onClick={() => void remove(team)}>{busy === team.id ? 'Removing…' : 'Remove'}</button>

@@ -1427,7 +1427,38 @@ describe("managing a team", () => {
   });
 });
 
-describe("the 20-team limit", () => {
+describe("the team limit", () => {
+  it("does not use up a second place when a failed cloud setup is retried", async () => {
+    const server = new FakeSupabase();
+    const real = server.fetch;
+    let down = true;
+    server.fetch = async (url, init) => {
+      if (down && url.endsWith("/rest/v1/rpc/set_project_workspace")) { down = false; throw new Error("network down"); }
+      return real(url, init);
+    };
+    const remote = path.join(tmp, `remote-${crypto.randomUUID()}`);
+    const a = computer("ra", server, () => server.now, { workspaceDir: (id) => path.join(remote, id), autoSync: false });
+    await signIn(a.service, "rita@example.test");
+    const ask = { localProjectId: "local-retry", name: "Retry me", kind: "managed" };
+    await expect(a.service.createWorkspaceProject(ask)).rejects.toThrow();
+    const made = await a.service.createWorkspaceProject(ask);
+    expect(server.teams.map((t) => t.name)).toEqual(["Retry me"]);
+    expect(made.view.teams.flatMap((t) => t.projects).map((p) => p.id)).toEqual([made.sharedProjectId]);
+  });
+
+  it("leaves no empty team behind when the project cannot be made", async () => {
+    const server = new FakeSupabase();
+    const real = server.fetch;
+    server.fetch = async (url, init) => {
+      if (init.method === "POST" && url.includes("/rest/v1/shared_projects")) throw new Error("network down");
+      return real(url, init);
+    };
+    const a = computer("na", server);
+    await signIn(a.service, "nia@example.test");
+    await expect(a.service.createWorkspaceProject({ localProjectId: "local-none", name: "Never made", kind: "managed" })).rejects.toThrow();
+    expect(server.teams).toEqual([]);
+  });
+
   it("says what to do, and removing an empty team, also one with another person in it, makes room for a cloud project", async () => {
     const server = new FakeSupabase();
     const remote = path.join(tmp, `remote-${crypto.randomUUID()}`);
@@ -1435,7 +1466,8 @@ describe("the 20-team limit", () => {
     const b = computer("lb", server);
     await signIn(a.service, "ada@example.test");
     await signIn(b.service, "ben@example.test");
-    for (let i = 1; i <= 20; i++) await a.service.createTeam(`Team ${i}`);
+    server.teamLimit = 3; // the number is the database's: the app does not know it
+    for (let i = 1; i <= 3; i++) await a.service.createTeam(`Team ${i}`);
     const first = server.teams.find((t) => t.name === "Team 1")!;
     server.members.push({ team_id: first.id, user_id: server.users.get("ben@example.test")!, email: "ben@example.test", role: "member" });
     const view = await a.service.refresh();
