@@ -37,7 +37,8 @@ button{font:inherit;color:inherit}
 .shell{display:grid;grid-template-columns:239px minmax(0,1fr);height:100vh;height:100dvh}
 .side{display:flex;flex-direction:column;gap:2px;min-height:0;padding:14px 17px 16px;background:var(--side);border-right:1px solid var(--line);font-size:13px}
 .nav-brand{display:flex;align-items:center;height:29px;padding:0 2px 0 6px;margin-bottom:12px}
-.nav-brand-name{font-size:17px;font-weight:650;letter-spacing:-.4px}
+.nav-brand-name{display:flex;align-items:center;gap:9px;font-size:17px;font-weight:650;letter-spacing:-.4px}
+.nav-brand-name img{display:block;border-radius:6px}
 .side-nav{display:grid;gap:0}
 .nav-new-chat,.nav-item{display:flex;align-items:center;border-radius:9px;font-size:14px;color:var(--text)}
 .nav-new-chat{gap:10px;padding:8px 10px;margin-bottom:2px;font-weight:500}

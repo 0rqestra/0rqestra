@@ -73,6 +73,12 @@ describe("the start page", () => {
     for (const id of ["how", "features", "desktop", "pricing"]) expect(html).toContain(`id="${id}"`);
   });
 
+  // Philip, 30 December 2026: the side menu said only "Orqestra"; the mascot tile (logo.png, PR 608) stands beside it.
+  it("shows the current logo beside the name in the side menu", () => {
+    const html = fs.readFileSync(path.join(__dirname, "..", "site", "index.html"), "utf8");
+    expect(/<div class="nav-brand">[\s\S]*?<\/div>/.exec(html)?.[0]).toContain('<img src="logo.png"');
+  });
+
   it("puts the production website on the app origin before a draft is typed, keeping the beta gate scoped", () => {
     const domain = fs.readFileSync(path.join(__dirname, "..", "deploy", "domain.sh"), "utf8");
     expect(domain).toContain("redir https://app.$domain/start{uri} 302");
