@@ -1336,6 +1336,8 @@ The user answered: ${q.answer}`);
     // that follows the request, it is checked once (reported as slow) and stopped only if it stays silent, so another
     // agent can take the task (below). A hard upper limit holds however alive it is.
     let stalled: WatchEnd | null = null;
+    // Whether the AI showed any work (thinking, a tool step or text): then a silence after it is slowness, not a stuck AI.
+    let worked = false;
     const timesKey = `${agent.tool}:${model ?? "default"}`;
     const stallMs = silenceLimit({ baseMs: this.o.stallMs ?? STALL_MS, effort, promptChars: prompt.length + stable.length, typicalMs: this.responseTimes.typical(timesKey) });
     const watch = new RequestWatch({
@@ -1351,9 +1353,11 @@ The user answered: ${q.answer}`);
     try {
       for await (const event of handle.events) {
         last = event;
+        // Started only says the tool runs: it keeps the request from being checked early, but it is no sign of work.
         if (event.type === "started") { began = true; watch.sign("waiting"); }
-        if (event.type === "alive") watch.sign(event.activity);
+        if (event.type === "alive") { worked = true; watch.sign(event.activity); }
         if (event.type === "delta") {
+          worked = true;
           watch.sign("writing");
           if (firstOutputMs === null) firstOutputMs = Date.now() - sentAtMs;
           text += event.text;
@@ -1399,7 +1403,7 @@ The user answered: ${q.answer}`);
     if (silent) {
       const failure = new ProviderFailure(`${agent.name}: ${silent}`, "timeout", agent.tool, agent.id, agent.name, model);
       // Alive but too long, or silent only after working: slow, not unreliable. Silent from the start: stuck.
-      failure.slow = stalled === "too_long" || watch.alive;
+      failure.slow = stalled === "too_long" || worked;
       throw failure;
     }
     if (this.stopped || last?.type === "cancelled") throw new Stopped();
@@ -1413,7 +1417,7 @@ The user answered: ${q.answer}`);
       const f = asSignInProblem(last, agent.tool);
       const failure = new ProviderFailure(`${agent.name}: ${f.message}`, f.reason, agent.tool, agent.id, agent.name, model, f.resetsAt ?? null, f.limitModel);
       // The provider's own time limit on a request that kept showing signs of life: slow, not unreliable.
-      if (f.reason === "timeout" && watch.alive) failure.slow = true;
+      if (f.reason === "timeout" && worked) failure.slow = true;
       throw failure;
     }
     if (last?.type !== "completed") throw new Error(`${agent.name} gave no answer.`);
