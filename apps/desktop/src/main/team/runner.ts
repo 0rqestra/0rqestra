@@ -1,5 +1,5 @@
 import { asSignInProblem } from "../providers/auth-failure";
-import { budgetSettings, estimateRequests, PLANNED_REQUESTS, RequestBudget, type BudgetSettings, type BudgetSnapshot, type BudgetStop } from "./request-budget";
+import { budgetSettings, CostReservations, estimateRequests, PLANNED_REQUESTS, RequestBudget, type BudgetSettings, type BudgetSnapshot, type BudgetStop, type CostHold } from "./request-budget";
 import { upstreamFamily } from "../quality-policy";
 import { EXPLICIT_ONLY, FRONTIER_ONLY } from "../intelligent-routing";
 import { sharedLimits } from "../providers/limits-store";
@@ -201,6 +201,9 @@ const MAX_TASK_PICTURES = 4;
 const LIBRARY_NAMES = 200;
 // Web searches one task may make: each sends words outside this computer and costs Orqestra AI credits.
 export const WEB_SEARCHES_PER_TASK = 3;
+
+// A request's place in the run's budget, from before it is sent until it ends (TeamRun.takePlace).
+type RequestPlace = { sent(): void; settle(charged: number | null): void; release(): void };
 
 // The settings a person may change before continuing a run (Settings, AI).
 export interface RunSettings { requestBudget?: BudgetSettings; recovery?: boolean; replaceAgents?: boolean; maxParallel?: number | null }
@@ -458,6 +461,8 @@ export class TeamRun {
   // Requests that have their place in the budget and are about to be sent (ask): taken in the same step as the check, so
   // agents working at once can never pass the limit together (PR 712 review).
   private reserved = 0;
+  // What the requests under way may cost, held from before each is sent until it ends (request-budget.ts).
+  private readonly costs = new CostReservations();
   private readonly ledger = new UsageLedger();
   private stopped = false;
   private readonly active = new Set<{ stop(): void }>();
@@ -1217,39 +1222,71 @@ The user answered: ${q.answer}`);
   // Every request is recorded once in the usage ledger (Stage 3), also when it fails or is stopped:
   // only the final event of a reply counts, so streamed updates never add up twice.
   private async ask(agent: TeamAgent, prompt: string | PromptParts, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; effort?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number }): Promise<string> {
-    if (this.stopped) throw new Stopped();
-    while (this.pausedNow && !this.stopped) await this.pausedNow.wait;
-    if (this.stopped) throw new Stopped();
-    if (this.outOfBudget()) throw new Error(this.budgetMessage());
-    // Its place in the budget, in the same step as the check (nothing is awaited between them): released if it is never sent.
-    const place = { held: true };
-    this.reserved += 1;
-    const release = () => { if (place.held) { place.held = false; this.reserved -= 1; } };
-    // Phase 7: the provider's limit of requests at once (execution.ts ProviderGate); the request waits for a place.
-    // Free: taken at once, so the AI pool's load is counted before anything is awaited (a task starting right after
-    // sees this AI as busy).
     let queueMs = 0;
-    if (!this.gate.tryAcquire(agent.tool)) {
+    let place: RequestPlace;
+    for (;;) {
+      if (this.stopped) throw new Stopped();
+      while (this.pausedNow && !this.stopped) await this.pausedNow.wait;
+      if (this.stopped) throw new Stopped();
+      if (this.outOfBudget()) throw new Error(this.budgetMessage());
+      // Its place in the budget (one request and what it may cost), in the same step as the check (nothing is awaited
+      // between them), so agents working at once can never pass a limit together. Given back if it is never sent.
+      // Requests under way hold what this one may cost: it waits for them to end (they may cost less), then looks again.
+      const held = this.takePlace(agent.tool);
+      if (!held) { await this.costs.ended(); continue; }
+      // Phase 7: the provider's limit of requests at once (execution.ts ProviderGate); the request waits for a place.
+      // Free: taken at once, so the AI pool's load is counted before anything is awaited (a task starting right after
+      // sees this AI as busy).
+      if (this.gate.tryAcquire(agent.tool)) { place = held; break; }
       // While it waits for the provider, its place goes back: a request waiting in line holds no budget.
-      release();
+      held.release();
       const waited = await this.gate.acquire(agent.tool);
-      queueMs = waited;
+      queueMs += waited;
       this.stats.providerWaits += 1;
       this.stats.providerWaitMs += waited;
       if (this.stopped) { this.gate.release(agent.tool); throw new Stopped(); }
       if (this.outOfBudget()) { this.gate.release(agent.tool); throw new Error(this.budgetMessage()); }
-      place.held = true;
-      this.reserved += 1;
+      const again = this.takePlace(agent.tool);
+      if (again) { place = again; break; }
+      this.gate.release(agent.tool);
+      await this.costs.ended();
     }
     try {
-      return await this.askNow(agent, prompt, { ...meta, queueMs }, release);
+      return await this.askNow(agent, prompt, { ...meta, queueMs }, place);
     } finally {
-      release();
+      place.release();
       this.gate.release(agent.tool);
     }
   }
 
-  private async askNow(agent: TeamAgent, input: string | PromptParts, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; effort?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number }, sent: () => void = () => {}): Promise<string> {
+  // A request's place in the budget: one of the requests the run may make, and an estimate of what it may cost (null:
+  // the requests under way hold what it needs, so it waits). sent(): the place becomes a request made. settle(): it
+  // ended, and its estimate is replaced by what it really cost. release(): it is given back whole (never sent).
+  private takePlace(tool: ToolId): RequestPlace | null {
+    const b = this.o.budget;
+    let cost: CostHold | null = null;
+    if (b) {
+      const estimate = this.costs.estimate(tool, this.charges(tool), b.maxMicros);
+      if (this.costs.room({ maxMicros: b.maxMicros, usedMicros: b.spentMicros + this.micros }, estimate) !== "go") return null;
+      cost = this.costs.take(tool, estimate);
+    }
+    let request = true;
+    this.reserved += 1;
+    const settle = (charged: number | null) => { if (cost) this.micros += this.costs.settle(cost, charged); };
+    return {
+      sent: () => { if (request) { request = false; this.reserved -= 1; } },
+      settle,
+      release: () => { if (request) { request = false; this.reserved -= 1; } settle(null); },
+    };
+  }
+
+  // Whether requests on this AI are charged for before any has answered: Orqestra AI. Any other AI is counted from what
+  // the requests of this run were really charged (CostReservations.estimate).
+  private charges(tool: ToolId): boolean {
+    return this.billing(tool) === "Orqestra AI" || (isConnectionId(tool) && this.o.adapters.connections?.billing?.(tool) === "orqestra");
+  }
+
+  private async askNow(agent: TeamAgent, input: string | PromptParts, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; effort?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number }, place: RequestPlace): Promise<string> {
     // The fixed part first, so the provider's prompt cache can reuse it (prompts.ts PromptParts).
     const stable = typeof input === "string" ? "" : input.stable;
     let prompt = typeof input === "string" ? input : input.text;
@@ -1321,8 +1358,8 @@ The user answered: ${q.answer}`);
       ? (this.pictures.get(meta.taskId) ?? []).filter((p) => !session?.pictures.has(p.path)) : [];
     for (const p of pictures) session?.pictures.add(p.path);
     const handle = adapter.chat({ provider: agent.tool, model, effort, history: [], text: apart ? prompt : joinPrompt({ stable, text: prompt }), ...(apart ? { stable } : {}), ...(session ? { session: { id: session.id, resume: session.resume } } : {}), ...(pictures.length ? { attachments: pictures } : {}), cwd: this.o.cwd, raw: true });
-    // Its reserved place becomes a request made.
-    sent();
+    // Its reserved place becomes a request made; what it may cost stays held until it ends.
+    place.sent();
     this.calls += 1;
     // Every request updates the count the window shows; a checkpoint (50, 75, 90 percent) is marked once per segment.
     const passed = this.requests.checkpoint(this.calls);
@@ -1395,7 +1432,8 @@ The user answered: ${q.answer}`);
       const timing = { queueMs: queueMs ?? 0, firstOutputMs: firstOutputMs ?? (last?.type === "completed" ? Date.now() - sentAtMs : null), durationMs: Date.now() - sentAtMs };
       const entry = this.ledger.record(seq, { ...rest, agentId: agent.id, agentName: agent.name, role: agent.role, tool: agent.tool, model, effort: effort ?? null, outcome, promptChars: prompt.length + (stable ? stable.length + 2 : 0), ...(sections ? { sections } : {}), timing }, usage);
       if (entry) this.o.emit({ type: "usage", entry });
-      if (usage?.chargedMicros && usage.chargedMicros > 0) this.micros += usage.chargedMicros;
+      // What it really cost replaces its estimate (nothing for a request that got no answer).
+      place.settle(usage ? usage.chargedMicros ?? 0 : null);
       try {
         const routingOutcome: RoutingOutcome = {
           provider: agent.tool, model: model ?? "default",
