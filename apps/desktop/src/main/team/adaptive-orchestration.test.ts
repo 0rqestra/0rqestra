@@ -3,7 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EventQueue, type ChatEvent, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus } from "../providers/types.js";
-import { parsePlan } from "./plan.js";
+import type { RunState } from "./checkpoint.js";
+import { directPlan, parsePlan } from "./plan.js";
 import { TeamRun, type TeamAgent, type TeamEvent, type RunOptions } from "./runner.js";
 
 // Failure injection for adaptive orchestration: request budgets, usage limits, recovery, resume and stop, with fake
@@ -220,5 +221,72 @@ describe("recovery, resume and stop", () => {
     expect(h.finished().status).toBe("done");
     expect(team).toEqual(snapshot);
     expect(h.tools.codex.work()).toHaveLength(3);
+  });
+});
+
+// What an answer delivered but could not write yet (a conflict beside it, an answer cut off) is kept through a pause.
+describe("files kept while a run waits", () => {
+  const later = () => ({ limit: true as const, resetsAt: Math.floor(Date.now() / 1000) + 3600 });
+  const read = (name: string) => fs.readFileSync(path.join(dir, name), "utf8");
+  // The first answer changes a.txt, which the person edits meanwhile, and adds b.txt; then the AI runs out of usage.
+  const conflicting = () => {
+    fs.writeFileSync(path.join(dir, "a.txt"), "old\n");
+    let n = 0;
+    return { codex: new Tool("codex", (p) => {
+      if (isReview(p)) return APPROVE;
+      n += 1;
+      if (n === 1) { fs.writeFileSync(path.join(dir, "a.txt"), "edited by the person\n"); return `${file("a.txt", "agent line")}\n${file("b.txt", "the second file")}`; }
+      if (n === 2) return later();
+      return file("a.txt", "edited by the person\nagent line");
+    }), claude: new Tool("claude") };
+  };
+  const solo = directPlan("Add a line and a second file", dev);
+
+  it("writes the files a conflict did not touch when the run resumes", async () => {
+    const h = start(solo, {}, conflicting(), [dev, rev]);
+    await h.run.start();
+    await h.run.retry(h.run.resumable(), [dev, rev]);
+    expect(h.finished().status).toBe("done");
+    expect(read("a.txt")).toContain("edited by the person");
+    expect(read("b.txt")).toContain("the second file");
+  });
+
+  it("keeps them over a restart", async () => {
+    const saved: RunState[] = [];
+    const tools = conflicting();
+    const h = start(solo, { checkpoints: { save: (s) => void saved.push(JSON.parse(JSON.stringify(s))) } }, tools, [dev, rev]);
+    await h.run.start();
+    const events: TeamEvent[] = [];
+    const restored = new TeamRun({ plan: solo, agents: [dev, rev], adapters: tools, workspace: dir, cwd: dir, emit: (e) => void events.push(e), restore: saved.at(-1)! });
+    await restored.retry(restored.resumable(), [dev, rev]);
+    expect(restored.statusOf("t1")).toBe("done");
+    expect(read("b.txt")).toContain("the second file");
+  });
+
+  it("never writes a kept file over one the person created while the run waited", async () => {
+    const saved: RunState[] = [];
+    const tools = conflicting();
+    const h = start(solo, { checkpoints: { save: (s) => void saved.push(JSON.parse(JSON.stringify(s))) } }, tools, [dev, rev]);
+    await h.run.start();
+    fs.writeFileSync(path.join(dir, "b.txt"), "created meanwhile\n");
+    const restored = new TeamRun({ plan: solo, agents: [dev, rev], adapters: tools, workspace: dir, cwd: dir, emit: () => {}, restore: saved.at(-1)! });
+    await restored.retry(restored.resumable(), [dev, rev]);
+    expect(read("b.txt")).toBe("created meanwhile\n");
+  });
+
+  it("keeps the files of a cut-off answer through a usage pause", async () => {
+    let n = 0;
+    const tools = { codex: new Tool("codex", (p) => {
+      if (isReview(p)) return APPROVE;
+      n += 1;
+      if (n === 1) return file("x.js", "module.exports = 1;");
+      return n === 2 ? later() : file("y.js", "module.exports = 2;");
+    }), claude: new Tool("claude") };
+    const h = start(planOf([task("a", { deliverables: ["x.js", "y.js"] })]), {}, tools, [dev, rev]);
+    await h.run.start();
+    await h.run.retry(h.run.resumable(), [dev, rev]);
+    expect(h.finished().status).toBe("done");
+    expect(read("x.js")).toContain("module.exports = 1;");
+    expect(read("y.js")).toContain("module.exports = 2;");
   });
 });

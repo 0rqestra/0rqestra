@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EventQueue, type ChatEvent, type ChatRequest, type ProviderAdapter, type ProviderId, type ProviderStatus } from "../providers/types.js";
-import { parsePlan } from "./plan.js";
+import { directPlan, parsePlan } from "./plan.js";
 import { TeamRun, type TeamAgent, type TeamEvent } from "./runner.js";
 import type { RunState } from "./checkpoint.js";
 import { accessFingerprint, clashWith, ContextMemo, exportsOf, FileClaims, importedNames, importSpecifiers, integrationCheck, ProviderGate, readSet, resolveImport, sectionSizes, writeSet } from "./execution.js";
@@ -376,7 +376,8 @@ describe("phase 7: parallel specialists (TeamRun)", () => {
     expect(h.statusOf("t1")).toBe("blocked");
     expect(readWs("page.js")).toBe(`// the person's change ${edits}`);
     const kept = saved.at(-1)!.tasks.t1!.proposals!;
-    expect(kept).toEqual([{ path: "page.js", content: expect.stringContaining("// the agent's work"), base: expect.stringContaining("// the person's change") }]);
+    // The one file clashed, so it is not one the next answer may leave out (kept: false).
+    expect(kept).toEqual([{ path: "page.js", content: expect.stringContaining("// the agent's work"), base: expect.stringContaining("// the person's change"), version: expect.any(String), kept: false }]);
 
     // A new process: the retry starts from the kept answer and the files as they are now.
     busy = false;
@@ -386,6 +387,43 @@ describe("phase 7: parallel specialists (TeamRun)", () => {
     expect(restored.statusOf("t1")).toBe("done");
     expect(codex.work().at(-1)!.prompt).toContain("// the agent's work");
     expect(readWs("page.js")).toContain("// the agent's work");
+  });
+
+  it("finishes a direct request after the person changed the file while the agent worked", async () => {
+    write("index.html", "<h1>Log</h1>\n<p>old</p>\n");
+    let n = 0;
+    const claude = new Tool("claude"), codex = new Tool("codex", (p) => {
+      if (isReview(p)) return APPROVE;
+      n += 1;
+      if (n > 1) return file("index.html", '<h1 class="big">Log, edited by the person</h1>\n<p>old</p>');
+      write("index.html", "<h1>Log, edited by the person</h1>\n<p>old</p>\n");
+      return file("index.html", '<h1 class="big">Log</h1>\n<p>old</p>');
+    });
+    const dev = devs(1)[0]!;
+    const h = harness(directPlan("Make the heading big", dev), [dev, rev], { claude, codex });
+    await h.run.start();
+    expect(h.finished().status).toBe("done");
+    expect(readWs("index.html")).toContain('<h1 class="big">Log, edited by the person</h1>');
+    expect(codex.work()[1]!.prompt).toContain("<h1>Log, edited by the person</h1>");
+  });
+
+  it("does not quote a changed file in the conflict it sends an agent that may not read the project", async () => {
+    write("a.js", "module.exports = 1;");
+    let n = 0;
+    const claude = new Tool("claude"), codex = new Tool("codex", (p) => {
+      if (isReview(p)) return APPROVE;
+      n += 1;
+      if (n === 1) write("a.js", "module.exports = 'SECRET-7Q';");
+      return file("a.js", `module.exports = ${n + 1};`);
+    });
+    const writer = agent("Writer", "Developer", 1, "codex", { permissions: ["write"] });
+    const h = harness(planOf([task("t1", "a.js")]), [writer, rev], { claude, codex });
+    await h.run.start();
+    expect(codex.work().length).toBeGreaterThan(1);
+    // The task's own file is still attached to its handoff (handoff.ts), as before; the conflict itself quotes nothing.
+    const retry = codex.work()[1]!.prompt;
+    expect(retry).toContain("a.js changed since your answer was made");
+    expect(retry).not.toContain("The version in the project now:");
   });
 
   it("reads a reference again before asking, when another change reached it first", async () => {

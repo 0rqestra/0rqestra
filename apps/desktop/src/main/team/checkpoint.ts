@@ -40,9 +40,9 @@ export interface TaskCheckpoint {
   summary: string | null;
   switches: AgentSwitch[];
   updatedAt: string;
-  // An answer that could not be written because its files changed meanwhile (runner.ts), with what each was built on,
-  // so a retry, also after a restart, starts from it.
-  proposals?: { path: string; content: string; base: string | null }[] | undefined;
+  // Answers not written yet (runner.ts), with what each was built on (version null: there was no file), so a retry, also
+  // after a restart, starts from them. `kept`: a file the next answer need not send again.
+  proposals?: { path: string; content: string; base: string | null; version?: string | null; kept?: boolean }[] | undefined;
 }
 
 // What the runner needs to continue a run: each task's status, what finished tasks produced (for the

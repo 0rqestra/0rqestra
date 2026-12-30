@@ -468,6 +468,9 @@ export class TeamRun {
   private readonly cause = new Map<string, "own" | "dependency" | "halted">();
   // A failed task's last findings and submitted files, so a retry fixes them instead of starting over.
   private readonly carry = new Map<string, { problems: string[]; files: { path: string; content: string }[] }>();
+  // Per task, the delivered files not written yet: whole files of an answer that left others out, and the files a
+  // conflict did not touch. The next answer is completed with them, also after a pause or a restart.
+  private readonly unwritten = new Map<string, Map<string, { path: string; content: string }>>();
   // Universal Workspace phase 5: what each task's answers are based on (file-bases.ts). A file that changed since is
   // merged (merge.ts) or asked about, so an answer never replaces a newer change made meanwhile by another agent, a
   // teammate's sync or an editor.
@@ -688,8 +691,10 @@ export class TeamRun {
       if (cp) this.checkpoints.set(t.id, cp);
       if (cp && status !== "done" && status !== "unverified") {
         this.resumed.add(t.id);
-        // An answer that could not be written because its files changed (proposals) is kept whole.
-        for (const p of cp.proposals ?? []) if (p.base !== null) this.bases.setBuilt(t.id, p.path, textBase(p.base));
+        // Answers not written yet (proposals) are kept whole, built on what they were built on.
+        for (const p of cp.proposals ?? []) this.bases.setBuilt(t.id, p.path, p.version !== undefined ? { version: p.version, content: p.base ?? undefined } : p.base !== null ? textBase(p.base) : undefined);
+        const kept = (cp.proposals ?? []).filter((p) => p.kept);
+        if (kept.length) this.unwritten.set(t.id, new Map(kept.map((p) => [p.path.toLowerCase(), { path: p.path, content: p.content }])));
         const files = cp.proposals?.length ? cp.proposals.map((p) => ({ path: p.path, content: p.content }))
           : readFiles(this.o.workspace, cp.files, Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
         this.carry.set(t.id, { problems: cp.findings, files });
@@ -1561,12 +1566,12 @@ The user answered: ${q.answer}`);
     const workers = assigned.workers;
     this.workingOn.set(task.id, assigned.agent.id);
     // A direct request (no plan, no handoff) may touch any file, so its agent reads the project (up to the limit).
-    const existing = task.open ? listFiles(workspace) : [];
+    let existing = task.open ? listFiles(workspace) : [];
     // Gemini, Copilot and Kimi take the prompt on the command line, which holds less: an agent that may do this task on
     // one of them gets less of the project in its first prompt (the rest when it asks, like any agent).
     const tries = task.panel ? Math.max(this.limits.maxAttempts, PANEL_ROUNDS) : this.limits.maxAttempts;
     const budget = contextBudget([...workers.slice(0, tries), ...(this.pooled(workers[0]) ? (this.o.pool ?? []).map((tool) => ({ tool })) : [])], this.limits.contextChars);
-    const openContext = task.open ? readFiles(workspace, existing, budget) : [];
+    let openContext = task.open ? readFiles(workspace, existing, budget) : [];
     if (task.open) this.bases.show(task.id, existing);
     const handoffBudget = budget;
     // The handoff, with its references resolved now that the tasks before it have finished. A
@@ -1660,7 +1665,8 @@ The user answered: ${q.answer}`);
     }
     // Files an earlier answer delivered whole and correct while others were missing (an answer cut off at the model's
     // output limit, seen with three web files in the Commercial padel test): kept, so the retry only adds what is missing.
-    const partial = new Map<string, { path: string; content: string }>();
+    const partial = this.unwritten.get(task.id) ?? new Map<string, { path: string; content: string }>();
+    this.unwritten.set(task.id, partial);
     // Why the last attempt did not pass, for the card if this task fails.
     let lastReason: TaskReason | null = null;
     const stuck = new Set<string>();
@@ -1886,7 +1892,7 @@ The user answered: ${q.answer}`);
       // or what the agent was shown.
       const origin = (name: string): Base | undefined => {
         const key = name.toLowerCase();
-        return onDisk.get(key)?.base ?? (current.some((c) => c.path.toLowerCase() === key) ? this.bases.built(task.id, key) : undefined) ?? this.bases.shown(task.id, key);
+        return onDisk.get(key)?.base ?? (partial.has(key) || current.some((c) => c.path.toLowerCase() === key) ? this.bases.built(task.id, key) : undefined) ?? this.bases.shown(task.id, key);
       };
       // A direct request may only change files when its agent may (phase 3 permissions).
       if (task.open && files.length && !permissionsOf(worker).includes("write")) patched.problems.push(`${worker.name} may not change project files; answer in text, or give ${worker.name} the permission to change files.`);
@@ -1913,7 +1919,10 @@ The user answered: ${q.answer}`);
           const own = partial.get(f.path.replace(/\\/g, "/").toLowerCase());
           if (own) this.bases.setBuilt(task.id, own.path, origin(own.path));
         }
-        if (kept.length) problems.push(`Received and kept: ${kept.join(", ")}. Deliver only the missing files now, each whole; do not send the kept files again.`);
+        if (kept.length) {
+          problems.push(`Received and kept: ${kept.join(", ")}. Deliver only the missing files now, each whole; do not send the kept files again.`);
+          this.checkpoint(task, { proposals: this.proposalsOf(task, [...partial.values()], partial) });
+        }
         // An answer that delivered new whole files and only left others out (cut off at the output limit, or split on
         // purpose) is a part of the delivery, not a failed attempt: the same agent continues, at most once per file.
         if (partial.size > keptBefore && delivery.every((p) => / is missing\.$/.test(p)) && continuations < task.deliverables.length && !this.outOfBudget() && !this.stopped) {
@@ -1941,6 +1950,7 @@ The user answered: ${q.answer}`);
       const recheckOf = this.rechecking.get(task.id);
       this.rechecking.delete(task.id);
       if (recheckOf && outgoing.length && outgoing.every((f) => previous.get(f.path.toLowerCase()) === f.content)) {
+        partial.clear();
         this.finishWorkerRouting(task.id, attempt, true);
         this.set(task, recheckOf, worker.id, attempt, "Re-checked after a task it builds on changed: nothing to change.");
         return;
@@ -2026,7 +2036,9 @@ The user answered: ${q.answer}`);
         if (again && "content" in again) f.content = again.content;
         else if (merged?.ok) f.content = merged.content;
         else {
+          // What the file holds now is only shown to an agent that may read the project.
           clashes.push({ path: f.path, text: now.content === undefined ? `${f.path} was deleted since you read it. Deliver it again only if the task still needs it.`
+            : !this.mayReadWorkspace(worker) ? `${f.path} changed since your answer was made. You may not read the project files, so its current content is not shown.`
             : conflictText(f.path, merged && !merged.ok ? merged.conflicts : [{ mine: f.content, theirs: now.content }]) });
           continue;
         }
@@ -2045,6 +2057,7 @@ The user answered: ${q.answer}`);
         current = outgoing.filter((f) => !clashing.has(f.path.toLowerCase()));
         partial.clear();
         for (const f of current) partial.set(f.path.toLowerCase(), f);
+        this.checkpoint(task, { proposals: this.proposalsOf(task, current, partial) });
         problems = [
           `${message} Redo the task on the current version of ${names.join(", ")}: ${clashes.length ? "make your change to the version that is there now and keep what the others changed" : "change your files only where this affects them"}.`,
           ...clashes.map((c) => c.text),
@@ -2054,12 +2067,18 @@ The user answered: ${q.answer}`);
         if (free) conflictRounds += 1;
         else if (attempt >= maxAttempts) {
           this.carry.set(task.id, { problems, files: current });
-          this.checkpoint(task, { findings: problems, agentId: worker.id, agentName: worker.name, attempt,
-            proposals: outgoing.map((f) => ({ path: f.path, content: f.content, base: this.bases.built(task.id, f.path)?.content ?? null })) });
+          this.checkpoint(task, { findings: problems, agentId: worker.id, agentName: worker.name, attempt, proposals: this.proposalsOf(task, outgoing, partial) });
           this.set(task, "blocked", worker.id, attempt, `${message} Retry to redo the task on the current files.`, lastReason);
           return;
         }
         resolved = this.readAgain(task, worker, handoffBudget);
+        // A direct request is shown the project as it is now, as readAgain does for a planned task's files. Without
+        // this, its answer would still count as built on the version from before and could never be written.
+        if (task.open && this.mayReadWorkspace(worker)) {
+          existing = listFiles(workspace);
+          openContext = readFiles(workspace, existing, budget);
+          this.bases.show(task.id, existing);
+        }
         // The re-read handoff no longer holds earlier answers: the agent may ask again (and gets the current version).
         asked.clear();
         rounds = 0;
@@ -2241,6 +2260,14 @@ The user answered: ${q.answer}`);
     this.notices.push(`${task.title} did not pass; it gets one more round${next ? ` with ${next.name}` : ""} and a different approach, because other tasks wait for it.`);
     this.set(task, "waiting", null, 0, "Recovering: trying again with a different approach");
     return true;
+  }
+
+  // Answers not written yet, as the checkpoint keeps them.
+  private proposalsOf(task: PlanTask, files: { path: string; content: string }[], kept: Map<string, unknown>) {
+    return files.map((f) => {
+      const built = this.bases.built(task.id, f.path);
+      return { path: f.path, content: f.content, base: built?.content ?? null, version: built?.version ?? null, kept: kept.has(f.path.toLowerCase()) };
+    });
   }
 
   // An agent taking a task over from another, for the task's card.
