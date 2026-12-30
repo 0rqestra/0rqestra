@@ -317,6 +317,95 @@ describe("phase 7: parallel specialists (TeamRun)", () => {
     expect(readWs("page2.js")).toMatch(/^\/\/ the person's change/);
   });
 
+
+  it("merges a whole-file answer with a change made meanwhile elsewhere in the file, without a new request", async () => {
+    write("page.js", "// one\n// two\n// three\n// four\n// five\n");
+    const claude = new Tool("claude"), codex = new Tool("codex", (p) => {
+      if (isReview(p)) return APPROVE;
+      write("page.js", "// one\n// two\n// three\n// four\n// FIVE, by the person\n");
+      return file("page.js", "// ONE, by the agent\n// two\n// three\n// four\n// five\n");
+    });
+    const h = harness(planOf([task("t1", "page.js")]), [devs(1)[0]!, rev], { claude, codex });
+    await h.run.start();
+    expect(h.statusOf("t1")).toBe("done");
+    expect(codex.work()).toHaveLength(1);
+    expect(readWs("page.js")).toContain("// ONE, by the agent");
+    expect(readWs("page.js")).toContain("// FIVE, by the person");
+    expect(h.finished().parallel!.rebased).toBe(1);
+  });
+
+  it("asks only about the places that clash, keeps the other files, and uses no attempt for it", async () => {
+    write("a.js", "// a");
+    write("b.js", "// b");
+    const claude = new Tool("claude"), codex = new Tool("codex", (p, n) => {
+      if (isReview(p)) return APPROVE;
+      if (n === 1) {
+        write("a.js", "// a, changed by the person");
+        return `${file("a.js", "// a, by the agent")}\n${file("b.js", "// b, by the agent")}`;
+      }
+      return file("a.js", "// a, by the agent and the person");
+    });
+    const plan = planOf([task("t1", "a.js", { deliverables: ["a.js", "b.js"] })]);
+    const h = harness(plan, [devs(1)[0]!, rev], { claude, codex }, { limits: { maxAttempts: 1 } });
+    await h.run.start();
+    expect(h.statusOf("t1")).toBe("done");
+    const second = codex.work()[1]!.prompt;
+    expect(second).toContain("Conflict 1 in a.js");
+    expect(second).toContain("// a, changed by the person");
+    expect(second).toContain("Your other files are kept (b.js)");
+    expect(readWs("a.js")).toContain("by the agent and the person");
+    expect(readWs("b.js")).toContain("// b, by the agent");
+  });
+
+  it("keeps an answer that could not be written, for a retry, also after a restart", async () => {
+    write("page.js", "// original");
+    let busy = true;
+    let edits = 0;
+    const claude = new Tool("claude"), codex = new Tool("codex", (p) => {
+      if (isReview(p)) return APPROVE;
+      if (busy) write("page.js", `// the person's change ${(edits += 1)}`);
+      return file("page.js", "// the agent's work");
+    });
+    const saved: RunState[] = [];
+    const plan = planOf([task("t1", "page.js")]);
+    const team = [devs(1)[0]!, rev];
+    const h = harness(plan, team, { claude, codex }, { limits: { maxAttempts: 1 }, checkpoints: { save: (s: RunState) => void saved.push(JSON.parse(JSON.stringify(s))) } });
+    await h.run.start();
+    expect(h.statusOf("t1")).toBe("blocked");
+    expect(readWs("page.js")).toBe(`// the person's change ${edits}`);
+    const kept = saved.at(-1)!.tasks.t1!.proposals!;
+    expect(kept).toEqual([{ path: "page.js", content: expect.stringContaining("// the agent's work"), base: expect.stringContaining("// the person's change") }]);
+
+    // A new process: the retry starts from the kept answer and the files as they are now.
+    busy = false;
+    const events: TeamEvent[] = [];
+    const restored = new TeamRun({ plan, agents: team, adapters: { claude, codex }, workspace: ws, cwd: dir, emit: (e) => void events.push(e), restore: saved.at(-1)! });
+    await restored.retry("t1", team);
+    expect(restored.statusOf("t1")).toBe("done");
+    expect(codex.work().at(-1)!.prompt).toContain("// the agent's work");
+    expect(readWs("page.js")).toContain("// the agent's work");
+  });
+
+  it("reads a reference again before asking, when another change reached it first", async () => {
+    write("api.js", "module.exports = { login() {} };");
+    let reviews = 0;
+    const claude = new Tool("claude", (p) => {
+      if (!isReview(p)) return deliver(p);
+      reviews += 1;
+      // The contract changes while the first answer is reviewed, and the reviewer asks for a fix.
+      if (reviews === 1) { write("api.js", "module.exports = { signIn() {} };"); return reject("Name the import."); }
+      return APPROVE;
+    });
+    const codex = new Tool("codex", (p) => (isReview(p) ? APPROVE : file("client.js", p.includes("signIn") ? "const { signIn } = require('./api.js');" : "const { login } = require('./api.js');")));
+    const plan = planOf([task("t2", "client.js", { handoff: { acceptance: ["uses the API"], references: [{ file: "api.js", why: "the contract", full: true }] } })]);
+    const h = harness(plan, [devs(1)[0]!, rev], { claude, codex });
+    await h.run.start();
+    expect(h.statusOf("t2")).toBe("done");
+    expect(codex.work()).toHaveLength(2);
+    expect(codex.work()[1]!.prompt).toContain("signIn");
+    expect(readWs("client.js")).toContain("signIn");
+  });
+
   it("sends a failed integration back to the task that should fix it, reviewed again, then passes", async () => {
     const claude = new Tool("claude"), codex = new Tool("codex", (p) => {
       if (isReview(p)) return APPROVE;

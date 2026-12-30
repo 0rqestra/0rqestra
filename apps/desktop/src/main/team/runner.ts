@@ -32,6 +32,8 @@ import { AgentLocks, capabilitiesOf, missingText, permissionsOf, qualified, qual
 import { outputProblems, unifiedDiff } from "./diff";
 import { applyAnswerEdits } from "./edits";
 import { fileVersion, fileVersions, listFiles, readFiles, writeFiles } from "./workspace";
+import { baseOf, FileBases, textBase, type Base } from "./file-bases";
+import { conflictText, merge3 } from "./merge";
 import { isStuck, ProviderFailure, providerReason, TOOL_NAME, toolLabel, type ReservationConflict, type TaskReason } from "./recovery";
 import { checkpointPrompt, makeCheckpoint, type CheckpointStep, type RunState, type TaskCheckpoint } from "./checkpoint";
 import { codeFiles, fileReader, graphExcerpts, graphInstructions, graphQuestion, isDiscovery, isGraphSkill, relatedTests, wantsGraph, wantsTests, type GraphProvider, type GraphStatus } from "./graph";
@@ -398,6 +400,8 @@ export const SESSION_MAX_CHARS = 240_000;
 export const SHARED_DOC_CHARS = 40_000;
 // A task's own failing checks send it back at most this often before review; after that the reviewer sees the result.
 export const MAX_SELF_FIXES = 2;
+// Files that changed while an agent worked are asked about again this often without using one of the task's attempts.
+export const MAX_CONFLICT_ROUNDS = 2;
 // Step 5, a quick fix (quick-fix.ts): no AI reviewer reads it; the app's checks decide.
 const QUICK_FIX_REVIEW: ReviewRisk = { level: 0, why: "a quick fix, checked by the app instead of an AI reviewer" };
 // A technical failure (the AI's provider failed, or its tool crashed) says nothing about the work. When another AI can
@@ -449,10 +453,10 @@ export class TeamRun {
   private readonly cause = new Map<string, "own" | "dependency" | "halted">();
   // A failed task's last findings and submitted files, so a retry fixes them instead of starting over.
   private readonly carry = new Map<string, { problems: string[]; files: { path: string; content: string }[] }>();
-  // Universal Workspace phase 5: the version of each file a task may write, as its agent first saw it
-  // (updated after the task's own writes). Publishing checks the files still have these versions, so an
-  // answer never replaces a newer change made meanwhile by another agent, a teammate's sync or an editor.
-  private readonly seen = new Map<string, Map<string, string | null>>();
+  // Universal Workspace phase 5: what each task's answers are based on (file-bases.ts). A file that changed since is
+  // merged (merge.ts) or asked about, so an answer never replaces a newer change made meanwhile by another agent, a
+  // teammate's sync or an editor.
+  private readonly bases: FileBases;
   private readonly requests: RequestBudget;
   // Finished or delivered work, only ever growing: what another budget segment is opened for.
   private readonly advanced = new Set<string>();
@@ -622,6 +626,7 @@ export class TeamRun {
     const playbook = options.playbook;
     if (playbook?.rules.length) options.plan.tasks = options.plan.tasks.map((task) => applyPlaybook(task, playbook));
     this.o = { ...options, agents: withoutManager(options.agents) };
+    this.bases = new FileBases(options.workspace);
     this.limits = { ...DEFAULT_LIMITS, ...options.limits };
     // A panel task asks every connected AI each round: give the run room for those requests.
     const panelTasks = options.plan.tasks.filter((t) => t.panel).length;
@@ -650,7 +655,10 @@ export class TeamRun {
       if (cp) this.checkpoints.set(t.id, cp);
       if (cp && status !== "done" && status !== "unverified") {
         this.resumed.add(t.id);
-        const files = readFiles(this.o.workspace, cp.files, Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
+        // An answer that could not be written because its files changed (proposals) is kept whole.
+        for (const p of cp.proposals ?? []) if (p.base !== null) this.bases.setBuilt(t.id, p.path, textBase(p.base));
+        const files = cp.proposals?.length ? cp.proposals.map((p) => ({ path: p.path, content: p.content }))
+          : readFiles(this.o.workspace, cp.files, Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content }));
         this.carry.set(t.id, { problems: cp.findings, files });
       }
     }
@@ -1485,6 +1493,7 @@ The user answered: ${q.answer}`);
     const tries = task.panel ? Math.max(this.limits.maxAttempts, PANEL_ROUNDS) : this.limits.maxAttempts;
     const budget = contextBudget([...workers.slice(0, tries), ...(this.pooled(workers[0]) ? (this.o.pool ?? []).map((tool) => ({ tool })) : [])], this.limits.contextChars);
     const openContext = task.open ? readFiles(workspace, existing, budget) : [];
+    if (task.open) this.bases.show(task.id, existing);
     const handoffBudget = budget;
     // The handoff, with its references resolved now that the tasks before it have finished. A
     // reference that cannot be resolved stops the task here: no agent is asked without it.
@@ -1498,6 +1507,8 @@ The user answered: ${q.answer}`);
     // while they are unchanged and the agent's access is the same; and the versions of what it builds on.
     this.reuseContext(task, assigned.agent, resolved);
     this.noteReads(task, resolved);
+    // The versions the agent is about to be shown, taken before anything is awaited.
+    this.showTargets(task, resolved);
     this.pictures.set(task.id, (resolved.pictures ?? []).slice(0, MAX_TASK_PICTURES));
     if (resolved.problems.length) {
       this.set(task, "blocked", null, 0, `Missing context: ${resolved.problems.join(" ")}`, { kind: "needs_context", title: "This task is missing context it needs before an agent can start.", detail: resolved.problems.join(" "), needs: resolved.problems, role: task.role });
@@ -1568,6 +1579,11 @@ The user answered: ${q.answer}`);
     let problems: string[] = carried?.problems ?? [];
     // The latest submitted version: a retry fixes it instead of starting over (Stage 3).
     let current: { path: string; content: string }[] = carried?.files ?? [];
+    // A kept file that is exactly what the project holds now is built on it.
+    for (const f of current) {
+      const now = baseOf(workspace, f.path);
+      if (now.content === f.content) this.bases.setBuilt(task.id, f.path, now);
+    }
     // Files an earlier answer delivered whole and correct while others were missing (an answer cut off at the model's
     // output limit, seen with three web files in the Commercial padel test): kept, so the retry only adds what is missing.
     const partial = new Map<string, { path: string; content: string }>();
@@ -1592,18 +1608,6 @@ The user answered: ${q.answer}`);
     const tried = new Set<string>();
     const primary = workers[0]!;
     const maxAttempts = task.panel ? Math.max(this.limits.maxAttempts, PANEL_ROUNDS) : this.limits.maxAttempts;
-    // What the agent sees now is the version its answer is based on.
-    if (!this.seen.has(task.id)) {
-      const targets = task.open ? existing : [...task.deliverables, ...(task.extra ?? [])];
-      const verified = new Map(resolved.attachments.flatMap((attachment) => attachment.version
-        ? [[attachment.path, attachment.version] as const] : []));
-      const versions = fileVersions(workspace, targets.filter((file) => !verified.has(file)));
-      for (const file of targets) {
-        const version = verified.get(file);
-        if (version) versions.set(file.toLowerCase(), version);
-      }
-      this.seen.set(task.id, versions);
-    }
     // The AI of the last attempt: a retry goes to another AI when the pool has one, for a fresh look.
     let lastTool: string | null = null;
     let rebasedNote: string | null;
@@ -1611,6 +1615,8 @@ The user answered: ${q.answer}`);
     let continuations = 0;
     // Answers that changed nothing (every file exactly as it was), caught before any review.
     let unchanged = 0;
+    // Times a file changed under the agent and only the places concerned were asked again, without using an attempt.
+    let conflictRounds = 0;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       rebasedNote = null;
       // A retry goes to the next agent with the same role, if there is one (escalation by priority).
@@ -1650,6 +1656,12 @@ The user answered: ${q.answer}`);
         resumeNote = next.note;
         attempt -= 1;
         continue;
+      }
+      // A file this task builds on changed since it was last read: the handoff is read again before asking.
+      if (this.readsChanged(task)) {
+        resolved = this.readAgain(task, worker, handoffBudget);
+        asked.clear();
+        rounds = 0;
       }
       this.attemptsStarted += 1;
       this.set(task, "working", worker.id, attempt, problems.length ? `Fixing: ${problems[0]}` : undefined);
@@ -1778,15 +1790,25 @@ The user answered: ${q.answer}`);
       const { summary, files: whole, edits } = parseFiles(text);
       // Edit blocks apply, in code, to the last submitted version of a file, else the project file (edits.ts).
       const allowed = task.open ? [] : [...task.deliverables, ...(task.extra ?? [])];
+      // Edit blocks applied to the project file (not to a kept proposal): what they were applied to.
+      const onDisk = new Map<string, { base: Base; body: string }>();
       const patched = applyAnswerEdits(edits, (p) => {
         const key = p.replace(/\\/g, "/").toLowerCase();
         const mine = current.find((f) => f.path.toLowerCase() === key);
         if (mine) return mine.content;
         const name = task.open ? safeRelativePath(p) : allowed.find((d) => d.toLowerCase() === key);
-        return name ? readFiles(workspace, [name], Number.MAX_SAFE_INTEGER)[0]?.content ?? this.libraryText(task, worker, name) : null;
+        const content = name ? readFiles(workspace, [name], Number.MAX_SAFE_INTEGER)[0]?.content : undefined;
+        if (name && content !== undefined) onDisk.set(name.toLowerCase(), { base: baseOf(workspace, name), body: edits.find((e) => e.path === p)!.body });
+        return name ? content ?? this.libraryText(task, worker, name) : null;
       });
       const delivered = [...whole, ...patched.files];
-      const files = task.open ? delivered : [...delivered, ...[...partial.entries()].filter(([key]) => !delivered.some((f) => f.path.replace(/\\/g, "/").toLowerCase() === key)).map(([, f]) => f)];
+      const files = [...delivered, ...[...partial.entries()].filter(([key]) => !delivered.some((f) => f.path.replace(/\\/g, "/").toLowerCase() === key)).map(([, f]) => f)];
+      // What a proposed file is built on: the project file its edits were applied to, the kept proposal it changes,
+      // or what the agent was shown.
+      const origin = (name: string): Base | undefined => {
+        const key = name.toLowerCase();
+        return onDisk.get(key)?.base ?? (current.some((c) => c.path.toLowerCase() === key) ? this.bases.built(task.id, key) : undefined) ?? this.bases.shown(task.id, key);
+      };
       // A direct request may only change files when its agent may (phase 3 permissions).
       if (task.open && files.length && !permissionsOf(worker).includes("write")) patched.problems.push(`${worker.name} may not change project files; answer in text, or give ${worker.name} the permission to change files.`);
       // Deterministic checks first (missing or extra files, empty files, broken JSON or JavaScript):
@@ -1802,11 +1824,16 @@ The user answered: ${q.answer}`);
         ? files.map((f) => ({ path: safeRelativePath(f.path)!, content: f.content }))
         : files.map((f) => ({ path: [...task.deliverables, ...(task.extra ?? [])].find((d) => d.toLowerCase() === f.path.replace(/\\/g, "/").toLowerCase())!, content: f.content }));
       const invalid = delivery.length ? [] : outputProblems(outgoing);
+      for (const f of outgoing) this.bases.setBuilt(task.id, f.path, origin(f.path));
       if (delivery.length || invalid.length) {
         this.finishWorkerRouting(task.id, attempt, false);
         problems = [...delivery, ...invalid];
         const keptBefore = partial.size;
         const kept = task.open || !delivery.length ? [] : keepWholeFiles(task, files, partial);
+        for (const f of delivered) {
+          const own = partial.get(f.path.replace(/\\/g, "/").toLowerCase());
+          if (own) this.bases.setBuilt(task.id, own.path, origin(own.path));
+        }
         if (kept.length) problems.push(`Received and kept: ${kept.join(", ")}. Deliver only the missing files now, each whole; do not send the kept files again.`);
         // An answer that delivered new whole files and only left others out (cut off at the output limit, or split on
         // purpose) is a part of the delivery, not a failed attempt: the same agent continues, at most once per file.
@@ -1873,7 +1900,7 @@ The user answered: ${q.answer}`);
           this.finishWorkerRouting(task.id, attempt, null);
           // A teammate's reservation (or lost coordination): nothing is written; the answer is kept for a retry.
           const conflicts = ((error as { conflicts?: ReservationConflict[] }).conflicts ?? []);
-          this.carry.set(task.id, { problems: [], files: outgoing });
+          this.carry.set(task.id, { problems: [`Nothing was written: ${(error as Error).message} Your answer is below; send it again, changed only where the files have changed since.`], files: outgoing });
           this.notices.push(`${task.title}: ${(error as Error).message}`);
           this.set(task, "blocked", worker.id, attempt, (error as Error).message, {
             kind: "reservation", title: conflicts.length ? `${conflicts.map((c) => c.name).join(", ")} reserved files this task writes, so nothing was written.` : "Your team's reservation for these files could not be confirmed, so nothing was written.",
@@ -1892,65 +1919,85 @@ The user answered: ${q.answer}`);
         await this.claims.whenFree(task.id, unclaimed);
         if (this.stopped) throw new Stopped();
       }
-      // Right before publishing: every file must still be the version the agent saw. A file that changed
-      // meanwhile is not overwritten; the task stops so it can be redone on the newer version.
-      const seen = this.seen.get(task.id)!;
+      // Right before publishing: a file that changed since the agent saw it is never written over. The newer version is
+      // merged with the answer where the changes do not meet; otherwise the agent is asked about those places.
       const reads = this.readSeen.get(task.id) ?? new Map<string, string | null>();
-      const targets = new Set(outgoing.map(({ path }) => path));
-      const now = fileVersions(workspace, [...targets]);
-      const cachedReads = fileVersions(workspace, [...reads.keys()].filter((file) => !targets.has(file)));
-      let changed = outgoing.map((f) => f.path).filter((p) => seen.has(p.toLowerCase()) && seen.get(p.toLowerCase()) !== now.get(p.toLowerCase()));
+      const targets = new Set(outgoing.map(({ path }) => path.toLowerCase()));
+      const cachedReads = fileVersions(workspace, [...reads.keys()].filter((file) => !targets.has(file.toLowerCase())));
       // Phase 7: a file this task builds on (a reference, an import) that changed while it worked: its answer may rest on
-      // the old version (a functional dependency between different files), so it is redone like a changed own file.
-      const changedReads = [...reads].filter(([p, v]) => (targets.has(p) ? now : cachedReads).get(p.toLowerCase()) !== v).map(([p]) => p);
-      // Phase 7: changes given as edit blocks are applied again to the newer version; when every one still applies, the
-      // two changes are compatible and are integrated here, in code. Otherwise the specialist redoes it (below).
-      if (changed.length && !changedReads.length) {
-        const bodies = new Map(edits.map((e) => [e.path.replace(/\\/g, "/").toLowerCase(), e.body]));
-        const rebased = changed.map((p) => {
-          const body = bodies.get(p.toLowerCase());
-          const base = body === undefined ? null : readFiles(workspace, [p], Number.MAX_SAFE_INTEGER)[0]?.content ?? null;
-          const r = body === undefined || base === null ? null : applyEdits(p, base, body);
-          return r && "content" in r ? { path: p, base: base!, content: r.content } : null;
-        });
-        if (rebased.every(Boolean)) {
-          for (const r of rebased as { path: string; base: string; content: string }[]) {
-            const f = outgoing.find((o) => o.path === r.path)!;
-            f.content = r.content;
-            previous.set(r.path.toLowerCase(), r.base);
-            seen.set(r.path.toLowerCase(), now.get(r.path.toLowerCase()) ?? null);
-          }
-          const by = [...new Set(changed.map((p) => this.writerOf.get(p.toLowerCase())).filter(Boolean))];
-          this.stats.rebased += 1;
-          this.notices.push(`${task.title}: ${changed.join(", ")} changed meanwhile${by.length ? ` (task ${by.join(", ")})` : ""}; the edits still applied, so they were integrated on the newer version.`);
-          rebasedNote = `Integrated on the newer version of ${changed.join(", ")}${by.length ? ` (changed by task ${by.join(", ")})` : ""}: every edit still applied`;
-          changed = [];
-        }
-      }
-      if (changedReads.length && !changed.length) changed = changedReads;
-      if (changed.length) {
-        this.finishWorkerRouting(task.id, attempt, null);
-        // Routine (phase 5): the task is redone on the current files as its next attempt, with the handoff read again;
-        // the answer based on the old version is not used. Only when no attempt is left does it wait for the person.
-        this.seen.set(task.id, fileVersions(workspace, task.open ? listFiles(workspace) : [...task.deliverables, ...(task.extra ?? [])]));
-        const message = `${changed.join(", ")} changed after ${worker.name} read ${changed.length === 1 ? "it" : "them"} (another agent, a teammate's sync or an editor), so this answer was not written over the newer version.`;
-        this.notices.push(`${task.title}: ${message}`);
-        lastReason = { kind: "stale_version", title: `${changed.join(", ")} changed while the agent worked, so nothing was written.`, detail: message, agentId: worker.id, agentName: worker.name };
-        if (attempt < maxAttempts) {
-          resolved = resolveHandoff(plan, task, workspace, this.outputs, handoffBudget, this.o.virtualResources, this.mayReadWorkspace(worker), this.libraryReader(worker));
-          this.pictures.set(task.id, (resolved.pictures ?? []).slice(0, MAX_TASK_PICTURES));
-          this.addGraphSource(task, resolved);
-          this.addResearchedFiles(task, resolved);
-          this.addCommunication(task, resolved);
-          this.noteReads(task, resolved);
-          // The re-read handoff no longer holds earlier answers: the agent may ask again (and gets the current version).
-          asked.clear();
-          problems = [`${message} Redo the task on the current version of ${changed.join(", ")}.`];
-          current = [];
+      // the old version (a functional dependency between different files), so the agent looks again.
+      const changedReads = [...reads].filter(([p, v]) => !targets.has(p.toLowerCase()) && cachedReads.get(p.toLowerCase()) !== v).map(([p]) => p);
+      const integrated: string[] = [];
+      const clashes: { path: string; text: string }[] = [];
+      for (const f of outgoing) {
+        const now = baseOf(workspace, f.path);
+        const base = this.bases.built(task.id, f.path);
+        const shown = this.bases.shown(task.id, f.path);
+        const moved = shown !== undefined && shown.version !== now.version;
+        // Unchanged since the answer was built (or a new file).
+        if (base ? now.version === base.version : now.version === null) {
+          if (moved) integrated.push(f.path);
           continue;
         }
-        this.set(task, "blocked", worker.id, attempt, `${message} Retry to redo the task on the current files.`, lastReason);
-        return;
+        if (now.content === f.content) continue;
+        // Edit blocks applied to the project file are applied to its newer version when they all still fit.
+        const edit = onDisk.get(f.path.toLowerCase());
+        const again = edit && now.content !== undefined ? applyEdits(f.path, now.content, edit.body) : null;
+        const merged = !again || !("content" in again) ? (base?.content !== undefined && now.content !== undefined ? merge3(base.content, f.content, now.content) : null) : null;
+        if (again && "content" in again) f.content = again.content;
+        else if (merged?.ok) f.content = merged.content;
+        else {
+          clashes.push({ path: f.path, text: now.content === undefined ? `${f.path} was deleted since you read it. Deliver it again only if the task still needs it.`
+            : conflictText(f.path, merged && !merged.ok ? merged.conflicts : [{ mine: f.content, theirs: now.content }]) });
+          continue;
+        }
+        previous.set(f.path.toLowerCase(), now.content!);
+        this.bases.setBuilt(task.id, f.path, now);
+        integrated.push(f.path);
+      }
+      if (clashes.length || changedReads.length) {
+        this.finishWorkerRouting(task.id, attempt, null);
+        const names = [...new Set([...clashes.map((c) => c.path), ...changedReads])];
+        const message = `${names.join(", ")} changed after ${worker.name} read ${names.length === 1 ? "it" : "them"} (another agent, a teammate's sync or an editor), so this answer was not written over the newer version.`;
+        this.notices.push(`${task.title}: ${message}`);
+        lastReason = { kind: "stale_version", title: `${names.join(", ")} changed while the agent worked, so nothing was written.`, detail: message, agentId: worker.id, agentName: worker.name };
+        // The answer is kept: what could be merged stays, and only the places that could not be are asked about.
+        const clashing = new Set(clashes.map((c) => c.path.toLowerCase()));
+        current = outgoing.filter((f) => !clashing.has(f.path.toLowerCase()));
+        partial.clear();
+        for (const f of current) partial.set(f.path.toLowerCase(), f);
+        problems = [
+          `${message} Redo the task on the current version of ${names.join(", ")}: ${clashes.length ? "make your change to the version that is there now and keep what the others changed" : "change your files only where this affects them"}.`,
+          ...clashes.map((c) => c.text),
+          ...(current.length ? [`${clashes.length ? "Your other files are" : "Your answer is"} kept (${current.map((f) => f.path).join(", ")}); send a file again only to change it.`] : []),
+        ];
+        const free = conflictRounds < MAX_CONFLICT_ROUNDS;
+        if (free) conflictRounds += 1;
+        else if (attempt >= maxAttempts) {
+          this.carry.set(task.id, { problems, files: current });
+          this.checkpoint(task, { findings: problems, agentId: worker.id, agentName: worker.name, attempt,
+            proposals: outgoing.map((f) => ({ path: f.path, content: f.content, base: this.bases.built(task.id, f.path)?.content ?? null })) });
+          this.set(task, "blocked", worker.id, attempt, `${message} Retry to redo the task on the current files.`, lastReason);
+          return;
+        }
+        resolved = this.readAgain(task, worker, handoffBudget);
+        // The re-read handoff no longer holds earlier answers: the agent may ask again (and gets the current version).
+        asked.clear();
+        rounds = 0;
+        // A file in question that the handoff does not show is given as it is now.
+        for (const c of clashes) {
+          if (resolved.attachments.some((a) => a.path.toLowerCase() === c.path.toLowerCase()) || !this.mayReadWorkspace(worker)) continue;
+          const now = baseOf(workspace, c.path).content;
+          if (now !== undefined) resolved.provided.push(`${c.path} as it is now:\n${now}`);
+        }
+        if (free) attempt -= 1;
+        continue;
+      }
+      if (integrated.length) {
+        const by = [...new Set(integrated.map((p) => this.writerOf.get(p.toLowerCase())).filter((id) => id && id !== task.id))];
+        this.stats.rebased += 1;
+        this.notices.push(`${task.title}: ${integrated.join(", ")} changed meanwhile${by.length ? ` (task ${by.join(", ")})` : ""}; the changes did not meet, so both were kept.`);
+        rebasedNote = `Integrated on the newer version of ${integrated.join(", ")}${by.length ? ` (changed by task ${by.join(", ")})` : ""}: both sets of changes kept`;
       }
       if (!this.matchesTaskCapabilities(task, worker)) {
         this.set(task, "blocked", worker.id, attempt, "A required skill or tool is no longer available for this task.");
@@ -1961,7 +2008,9 @@ The user answered: ${q.answer}`);
       this.versions.set(task.id, (this.versions.get(task.id) ?? 0) + 1);
       this.failedChecks.delete(task.id);
       const approvedText = text;
-      for (const [p, v] of fileVersions(workspace, outgoing.map((f) => f.path))) seen.set(p, v);
+      this.bases.wrote(task.id, outgoing);
+      // Written now: nothing is held back for a later answer.
+      partial.clear();
       current = outgoing;
       const changes = outgoing.map((f) => {
         const before = previous.get(f.path.toLowerCase());
@@ -2013,7 +2062,7 @@ The user answered: ${q.answer}`);
       if (risk?.level === 0) {
         this.finishWorkerRouting(task.id, attempt, true);
         this.keepBrief(task, brief);
-        this.checkpoint(task, { step: "reviewed", agentId: worker.id, agentName: worker.name, attempt, files: saved.map((f) => f.path), summary: brief.summary, completed: [...(this.checkpoints.get(task.id)?.completed ?? []), `Delivered ${saved.map((f) => f.path).join(", ")}; no review needed (${risk.why}).`], pending: [], findings: [] });
+        this.checkpoint(task, { step: "reviewed", agentId: worker.id, agentName: worker.name, attempt, files: saved.map((f) => f.path), summary: brief.summary, completed: [...(this.checkpoints.get(task.id)?.completed ?? []), `Delivered ${saved.map((f) => f.path).join(", ")}; no review needed (${risk.why}).`], pending: [], findings: [], proposals: undefined });
         this.passedChecks.set(task.id, [`Delivery check: ${saved.map((f) => f.path).join(", ")} delivered, none empty`, ...(outgoing.some((f) => /\.(json|c?js)$/i.test(f.path)) ? ["Syntax check of the JSON and JavaScript files (compiled, not run)"] : []), ...(task.quick && own.ran.length ? [`The project's checks: ${own.notes.join(", ")}`] : [])]);
         this.set(task, "done", worker.id, attempt, `${NO_REVIEW_NEEDED}${risk.why}. The app's delivery check passed.`);
         const shares = parseShares(text);
@@ -2052,7 +2101,7 @@ The user answered: ${q.answer}`);
         step: "delivered", agentId: worker.id, agentName: worker.name, attempt, files: saved.map((f) => f.path), summary: brief.summary,
         decisions: [...(before?.decisions ?? []), ...brief.decisions],
         completed: [...(before?.completed ?? []), `Delivered ${saved.map((f) => f.path).join(", ")} (attempt ${attempt}, ${worker.name}); the app's checks passed.`],
-        pending: reviewNext ? ["Pass review"] : [], findings: [],
+        pending: reviewNext ? ["Pass review"] : [], findings: [], proposals: undefined,
       });
 
       this.missingReviews.set(task.id, chosen.missing.map((k) => `${k[0]!.toUpperCase()}${k.slice(1)}`));
@@ -2456,6 +2505,31 @@ The user answered: ${q.answer}`);
     this.readSeen.set(task.id, new Map(sources.map((a) => [a.path, a.version ?? fallback.get(a.path.toLowerCase()) ?? null])));
   }
 
+  // The files the task writes, as its agent is shown them now (file-bases.ts).
+  private showTargets(task: PlanTask, resolved: ResolvedHandoff): void {
+    if (task.open) return;
+    const versions = new Map(resolved.attachments.flatMap((a) => a.version ? [[a.path.toLowerCase(), a.version] as const] : []));
+    this.bases.show(task.id, [...task.deliverables, ...(task.extra ?? [])], versions);
+  }
+
+  private readsChanged(task: PlanTask): boolean {
+    const reads = [...(this.readSeen.get(task.id) ?? [])].filter(([p]) => this.writerOf.get(p.toLowerCase()) !== task.id);
+    const now = fileVersions(this.o.workspace, reads.map(([p]) => p));
+    return reads.some(([p, v]) => now.get(p.toLowerCase()) !== v);
+  }
+
+  // The handoff resolved on the files as they are now.
+  private readAgain(task: PlanTask, worker: TeamAgent, budget: number): ResolvedHandoff {
+    const resolved = resolveHandoff(this.o.plan, task, this.o.workspace, this.outputs, budget, this.o.virtualResources, this.mayReadWorkspace(worker), this.libraryReader(worker));
+    this.pictures.set(task.id, (resolved.pictures ?? []).slice(0, MAX_TASK_PICTURES));
+    this.addGraphSource(task, resolved);
+    this.addResearchedFiles(task, resolved);
+    this.addCommunication(task, resolved);
+    this.noteReads(task, resolved);
+    this.showTargets(task, resolved);
+    return resolved;
+  }
+
   // Phase 7: why a task may not start next to the running ones (execution.ts clashWith), or null.
   private clash(task: PlanTask, running: Iterable<string>, files: Set<string>): { taskId: string; file: string; kind: "file" | "dependency" } | null {
     const read = (p: string) => readFiles(this.o.workspace, [p], Number.MAX_SAFE_INTEGER)[0]?.content ?? null;
@@ -2684,7 +2758,7 @@ The user answered: ${q.answer}`);
         const own = new Set(writeSet(task));
         task.extra = [...(task.extra ?? []), ...entries.filter((e) => !own.has(e.toLowerCase())).slice(0, 3)];
         // The versions it works from now include those files.
-        this.seen.delete(task.id);
+        this.bases.forget(task.id);
         this.notices.push(`Task ${task.id} may also change ${task.extra.join(", ")}, to connect what this run built.`);
       }
       const mine = from ? entries.filter((e) => makerOf(e) === task) : task.extra!;
@@ -2738,15 +2812,14 @@ The user answered: ${q.answer}`);
     if (!["failed", "blocked"].includes(status)) return;
     const { workspace } = this.o;
     const paths = was.files.map((f) => f.path);
-    const seen = this.seen.get(task.id);
     const now = fileVersions(workspace, paths);
     const current = new Map(readFiles(workspace, paths, Number.MAX_SAFE_INTEGER).map((f) => [f.path.toLowerCase(), f.content]));
-    const back = was.files.filter((f) => { const k = f.path.toLowerCase(); return current.get(k) !== f.content && now.get(k) === seen?.get(k); });
+    const back = was.files.filter((f) => { const k = f.path.toLowerCase(); return current.get(k) !== f.content && now.get(k) === this.bases.shown(task.id, k)?.version; });
     if (back.length) {
       this.o.snapshot?.before(back.map((f) => f.path));
       const saved = writeFiles(workspace, back);
       for (const f of saved) this.written.set(f.path.toLowerCase(), f);
-      for (const [p, v] of fileVersions(workspace, back.map((f) => f.path))) seen?.set(p, v);
+      this.bases.wrote(task.id, back);
       this.versions.set(task.id, (this.versions.get(task.id) ?? 0) + 1);
       this.o.emit({ type: "files", taskId: task.id, files: saved });
       this.integrationDirty = true;
@@ -3046,6 +3119,7 @@ The user answered: ${q.answer}`);
           const reads = this.readSeen.get(task.id) ?? new Map<string, string | null>();
           if (!reads.has(r.workspaceFile.path)) reads.set(r.workspaceFile.path, r.workspaceFile.version);
           this.readSeen.set(task.id, reads);
+          if (writeSet(task).includes(r.workspaceFile.path.toLowerCase())) this.bases.show(task.id, [r.workspaceFile.path]);
         }
         // Phase 7: a project file given on request is kept for a later start of this task (while it is unchanged).
         if (need.kind === "file" && safeRelativePath(need.ref)) this.memo.add(task.id, { label: key, text: given, files: r.workspaceFile ? { [r.workspaceFile.path]: r.workspaceFile.version } : Object.fromEntries(fileVersions(workspace, [need.ref])), access: accessFingerprint(worker, this.o.computer?.describe(worker.agentKey)) });

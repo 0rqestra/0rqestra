@@ -40,6 +40,9 @@ export interface TaskCheckpoint {
   summary: string | null;
   switches: AgentSwitch[];
   updatedAt: string;
+  // An answer that could not be written because its files changed meanwhile (runner.ts), with what each was built on,
+  // so a retry, also after a restart, starts from it.
+  proposals?: { path: string; content: string; base: string | null }[] | undefined;
 }
 
 // What the runner needs to continue a run: each task's status, what finished tasks produced (for the
@@ -83,6 +86,7 @@ const ID = /^[A-Za-z0-9_-]{1,100}$/;
 const KEEP = 30;
 const MAX_ITEMS = 20;
 const MAX_TEXT = 600;
+const MAX_PROPOSAL_CHARS = 400_000;
 
 const clip = (s: string, n = MAX_TEXT) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const list = (items: string[], n = MAX_ITEMS) => [...new Set(items.map((x) => clip(String(x).trim())).filter(Boolean))].slice(0, n);
@@ -104,6 +108,8 @@ export function makeCheckpoint(task: PlanTask, patch: Partial<TaskCheckpoint>, p
     ...next,
     decisions: list(next.decisions), completed: list(next.completed), pending: list(next.pending),
     files: list(next.files, 50), findings: list(next.findings), switches: next.switches.slice(-10),
+    // Kept whole or not at all, within a limit: a cut file would be worse than none.
+    ...(next.proposals && next.proposals.reduce((n, p) => n + p.content.length + (p.base?.length ?? 0), 0) > MAX_PROPOSAL_CHARS ? { proposals: undefined } : {}),
     summary: next.summary ? clip(next.summary, 1200) : null,
   };
 }
