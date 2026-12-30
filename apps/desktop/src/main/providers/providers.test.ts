@@ -346,7 +346,8 @@ describe("signs of life and the providers' own time limits (PR 712 review)", () 
 
   it("Claude Code sends a sign for thinking, tool input and thinking or tool blocks", async () => {
     const events = await collect(claude({ FAKE_MODE: "signs" }).chat(request()));
-    expect(signs(events)).toEqual(["thinking", "tool", "thinking", "tool"]);
+    // The last: a tool's result came back and Claude Code thinks on (PR 712 integration review).
+    expect(signs(events)).toEqual(["thinking", "tool", "thinking", "tool", "thinking"]);
     expect(events.at(-1)).toMatchObject({ type: "completed", text: "Done" });
   });
 

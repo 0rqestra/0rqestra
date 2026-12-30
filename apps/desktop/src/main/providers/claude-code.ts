@@ -449,6 +449,9 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
       return quiet >= (faked ? fakeToolMs : idleMs) ? `Claude Code stopped sending its answer (nothing for ${Math.round(quiet / 1000)} seconds).` : null;
     };
     const endStalled = () => {
+      // A tool that runs (from its tool_use to its result) is a sign of life for as long as it runs, also when it
+      // prints nothing: a long test run is not a silent request (PR 712 integration review). The hard limit holds.
+      if (!finished && phase === "tool") alive("tool");
       const why = finished ? null : stalled();
       if (!why) return;
       killTree(child);
@@ -487,6 +490,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
       } else if (event.type === "user") {
         // A tool's result is back: Claude Code goes on with its next step (it thinks before it writes again).
         phase = "thinking";
+        alive("thinking");
       } else if (event.type === "stream_event") {
         const inner = event.event as { delta?: { type?: string; text?: string }; content_block?: { type?: string } } | undefined;
         const delta = inner?.delta;

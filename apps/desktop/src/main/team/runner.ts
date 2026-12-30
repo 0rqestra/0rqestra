@@ -1434,8 +1434,9 @@ The user answered: ${q.answer}`);
       const timing = { queueMs: queueMs ?? 0, firstOutputMs: firstOutputMs ?? (last?.type === "completed" ? Date.now() - sentAtMs : null), durationMs: Date.now() - sentAtMs };
       const entry = this.ledger.record(seq, { ...rest, agentId: agent.id, agentName: agent.name, role: agent.role, tool: agent.tool, model, effort: effort ?? null, outcome, promptChars: prompt.length + (stable ? stable.length + 2 : 0), ...(sections ? { sections } : {}), timing }, usage);
       if (entry) this.o.emit({ type: "usage", entry });
-      // What it really cost replaces its estimate (nothing for a request that got no answer).
-      place.settle(usage ? usage.chargedMicros ?? 0 : null);
+      // What it really cost replaces its estimate (nothing for a request that got no answer). An AI that charges and
+      // reported no charge teaches no price: its next requests keep holding a share (PR 712 integration review).
+      place.settle(usage && (usage.chargedMicros != null || !this.charges(agent.tool)) ? usage.chargedMicros ?? 0 : null);
       try {
         const routingOutcome: RoutingOutcome = {
           provider: agent.tool, model: model ?? "default",
@@ -3914,7 +3915,10 @@ The user answered: ${q.answer}`);
     if (c.route !== "minor" && c.route !== "technical") return false;
     const what = c.route === "minor" ? "a minor detail of how the product looks or is ordered" : "a technical choice about how to build it";
     const options = need.options ?? [];
-    if (options.length) {
+    // Only a minor detail is decided by the Manager on the spot (its first option, kept so every task gets the same).
+    // A technical choice with options is the asking agent's: it has the code and the plan in front of it, and the
+    // first option is no reason (PR 712 integration review).
+    if (options.length && c.route === "minor") {
       const refs = (task.handoff?.references ?? []).flatMap((ref) => (ref.file ? [ref.file] : []));
       const asker = { taskId: task.id, missionId: missionIdOf(this.o.runId ?? "run", task.id), agentId: worker.id, agentName: worker.name };
       const answer = decisions && projectId
@@ -4771,7 +4775,7 @@ The user answered: ${q.answer}`);
   // The parts that failed or are blocked for a reason of their own: not a resource limit, and not only waiting for
   // another part.
   private ownFailures(): PlanTask[] {
-    return this.o.plan.tasks.filter((t) => ["failed", "blocked"].includes(this.status.get(t.id) ?? "") && !["limit", "usage_limit", "dependency"].includes(this.reasonOf.get(t.id) ?? ""));
+    return this.o.plan.tasks.filter((t) => ["failed", "blocked"].includes(this.status.get(t.id) ?? "") && !["limit", "usage_limit", "dependency", "user_input", "access"].includes(this.reasonOf.get(t.id) ?? ""));
   }
 
   // What a resource holds: a spent budget, or tasks that only a usage limit holds. It is kept whether or not other parts

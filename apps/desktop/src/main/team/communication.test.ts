@@ -537,6 +537,21 @@ describe("who answers a question, by what it means (PR 712)", () => {
   });
 });
 
+describe("personal data, tracking and transport security are the person's (PR 712 integration review)", () => {
+  it.each([
+    "Should we log the user's IP address on the server?",
+    "Should crash reports be sent to our server?",
+    "Should player names be stored on the server or locally?",
+    "Should the server use HTTP or HTTPS?",
+    "Ska spelarnas e-post sparas på servern?",
+  ])("%s", (q) => {
+    expect(classifyQuestion(q, [], ["Yes", "No"]).stakes).not.toBeNull();
+  });
+  it("still leaves a plain technical choice to the team", () => {
+    expect(classifyQuestion("Should we use Express or Fastify for the backend?", [], ["Express", "Fastify"])).toMatchObject({ route: "technical", stakes: null });
+  });
+});
+
 describe("the project's memory answers a question once (PR 712)", () => {
   const asker = { taskId: "t1", missionId: "old:t1", agentId: "d1", agentName: "d1" };
   const none = () => new Map<string, string | null>();
@@ -550,6 +565,14 @@ describe("the project's memory answers a question once (PR 712)", () => {
     // A different choice that the earlier answer is not part of, or another question: asked.
     expect(decisions.recall("p1", "Which currency should be used for the prices?", ["USD", "GBP"], none)).toBeNull();
     expect(decisions.recall("p1", "Which language should the prices use?", [], none)).toBeNull();
+  });
+  it("never reuses the Manager's answer for a question with something at stake (PR 712 integration review)", () => {
+    const decisions = new ProjectDecisions(null);
+    const q = "Should the server use HTTP or HTTPS?";
+    const key = questionKey(q, ["HTTP", "HTTPS"]);
+    decisions.decide({ key, projectId: "p1", runId: "r", question: q, why: "", blocker: "", options: ["HTTP", "HTTPS"], route: "simple", basis: {}, asker, answer: "HTTP" });
+    expect(decisions.recall("p1", "Should the server use HTTP or HTTPS for logins?", ["HTTP", "HTTPS"], none)).toBeNull();
+    expect(decisions.recall("p1", q, ["HTTP", "HTTPS"], none)).toBeNull();
   });
   it("merges a pending question asked in other words into one card", () => {
     const decisions = new ProjectDecisions(null);
@@ -589,6 +612,18 @@ describe("questions in a run, by what they mean (PR 712)", () => {
     expect(decisions.decided("p1")).toMatchObject([{ answer: "Blå", by: "manager" }]);
     expect(allCalls(tools).some((c) => c.who === "mgr")).toBe(false);
     expect(h.sync().managerCalls).toBe(0);
+  });
+
+  it("a part waiting for the person's answer beside a budget pause is not a failure (PR 712 integration review)", async () => {
+    const decisions = new ProjectDecisions(null);
+    const tools = { claude: new Tool("claude"), codex: new Tool("codex", (p) => (isReview(p) ? APPROVE : fileOf(p) === "list.js" ? ask("Should the list show archived entries?", ["Yes", "No"]) : deliver(p))) };
+    const h = harness(planOf([task("t1", "list.js"), task("t2", "a.js"), task("t3", "b.js")]), [devs[0]!, rev], tools, { decisions, requestBudget: { mode: "fixed", planned: 3, hardLimit: null }, limits: { maxParallel: 1 } });
+    await h.run.start();
+    const end = h.events.filter((e): e is Extract<TeamEvent, { type: "run-finished" }> => e.type === "run-finished").at(-1)!;
+    expect(h.last("t1").status).toBe("blocked");
+    expect(end.pause).toMatchObject({ reason: "budget" });
+    expect(end.status).toBe("paused");
+    expect(end.summary).not.toMatch(/failed for (?:a reason|reasons) of (?:its|their) own/);
   });
 
   it("a technical choice without options is left to the agent, which delivers without asking the person", async () => {

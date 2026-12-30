@@ -121,3 +121,17 @@ describe("LifeTimer: a provider's own limits on one request", () => {
     expect(duration(12 * 60_000)).toBe("12 minutes");
   });
 });
+
+// PR 712 integration review: a step that runs long and prints (a test run) is a sign of life, not silence.
+describe("which Codex notifications are signs of life", () => {
+  it("a running step's output and progress count as a tool at work; the answer's text and approvals do not", async () => {
+    const { codexActivity } = await import("./codex.js");
+    expect(codexActivity("item/commandExecution/outputDelta", {})).toBe("tool");
+    expect(codexActivity("item/fileChange/outputDelta", {})).toBe("tool");
+    expect(codexActivity("item/started", { item: { type: "commandExecution" } })).toBe("tool");
+    expect(codexActivity("item/reasoning/textDelta", {})).toBe("thinking");
+    expect(codexActivity("item/agentMessage/delta", {})).toBeNull();
+    expect(codexActivity("item/commandExecution/requestApproval", {})).toBeNull();
+    expect(codexActivity("item/started", { item: { type: "userMessage" } })).toBeNull();
+  });
+});
