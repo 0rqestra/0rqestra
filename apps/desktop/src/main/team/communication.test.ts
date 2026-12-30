@@ -6,7 +6,7 @@ import { EventQueue, type ChatEvent, type ChatRequest, type ProviderAdapter, typ
 import { parsePlan, type Plan } from "./plan.js";
 import { TeamRun, type TeamAgent, type TeamEvent } from "./runner.js";
 import { TeamService } from "./team-service.js";
-import { admitShare, ProjectDecisions, questionKey, routeQuestion } from "./communication.js";
+import { admitShare, codeQuestion, ProjectDecisions, questionKey, routeQuestion } from "./communication.js";
 import { fileVersions } from "./workspace.js";
 // @ts-expect-error The window's code is plain JavaScript.
 import { applyTeamEvent, historyFor, markDecisionsAsked, newTeamRun, pendingDecisions, withQuestionCards } from "../../ui/live-chat.mjs";
@@ -432,3 +432,22 @@ describe("desktop-app findings (final verification)", () => {
     expect(h.sync().managerCalls).toBe(0);
   });
 });
+
+describe("a question about how the code works", () => {
+  const files = ["vildmark/game.js", "vildmark/audio.js", "README.md"];
+  it("names the project files it asks about", () => {
+    expect(codeQuestion("Hur anropar game.js createAudio och setWeather?", files)).toEqual(["vildmark/game.js"]);
+    expect(codeQuestion("What does vildmark/audio.js export?", files)).toEqual(["vildmark/audio.js"]);
+  });
+  it("is about code when it names several things from code, even without a file", () => {
+    expect(codeQuestion("Which dt does attachUnlock pass to footstepTick?", files)).toEqual([]);
+    expect(codeQuestion("Should update() run before render()?", files)).toEqual([]);
+  });
+  it("leaves the person's own questions alone", () => {
+    expect(codeQuestion("Which currency should prices be in? Options: EUR, SEK", files)).toBeNull();
+    expect(codeQuestion("Ska spelet ha dag eller natt som standard?", files)).toBeNull();
+    expect(codeQuestion("Is the game for children or adults?", files)).toBeNull();
+    expect(codeQuestion("Do you want a dark theme?", ["theme.css"])).toBeNull();
+  });
+});
+
