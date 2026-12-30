@@ -431,6 +431,22 @@ export function greeting(hour = new Date().getHours()) {
   return hour < 5 ? "Up late" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
 }
 
+// The Team button (shown only where the tree does not fit beside the chat, site.css): the tree in the chat's place, and
+// back. Without a tree panel it stays hidden.
+export function treeToggle(doc) {
+  const button = doc.querySelector("[data-tree-toggle]");
+  const view = doc.querySelector(".chat-view");
+  if (!button || !view || !doc.querySelector("[data-tree]")) return null;
+  button.hidden = false;
+  const show = (on) => {
+    view.classList.toggle("show-tree", on);
+    button.setAttribute("aria-pressed", String(on));
+    button.textContent = on ? "Chat" : "Team";
+  };
+  button.addEventListener("click", () => show(!view.classList.contains("show-tree")));
+  return show;
+}
+
 export function startPage(doc, win) {
   const form = doc.querySelector("[data-start]");
   const box = form?.querySelector("textarea");
@@ -445,6 +461,7 @@ export function startPage(doc, win) {
   if (hello) hello.textContent = greeting();
   // The tree shows whether or not guest chat is on; only guest chat makes it move.
   const tree = chatTree(doc, win);
+  treeToggle(doc);
   const submit = settings?.siteKey ? guestChat(doc, win, form, box, settings, null, tree) : go;
   form.addEventListener("submit", (e) => { e.preventDefault(); submit(); });
   // On a touch screen without a mouse (a phone) the keyboard's return key starts a new line and the arrow sends, as in

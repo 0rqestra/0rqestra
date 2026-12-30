@@ -313,6 +313,14 @@ main:has(.page:target) .chat-view{display:none}
 /* A narrower window: the chat alone, as the app shows it when the tree does not fit beside it. A phone: the menu
    behind a button and the brand in the top bar. */
 @media (max-width:1023px){.tree-panel{display:none!important}}
+/* A narrow window or a phone: the Team button in the top bar shows the tree in the chat's place, and Chat brings the chat
+   back, as the app's pane toggle does when both do not fit (App.jsx: title-pane-toggle). */
+.tree-toggle{display:none}
+@media (max-width:1023px){
+  .tree-toggle:not([hidden]){display:inline-flex;align-items:center}
+  .chat-view.show-tree .chat-col{display:none}
+  .chat-view.show-tree .tree-panel{display:flex!important;margin-left:0;min-height:calc(100dvh - 90px)}
+}
 @media (max-width:760px){
   .shell{grid-template-columns:1fr}
   .side{display:none}

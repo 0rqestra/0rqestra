@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { adoptDraft, takeDraft } from "../../desktop/src/ui/start-draft.mjs";
-import { DRAFT_MARK as SITE_MARK, TOUCH_ONLY, packDraft, startPage } from "../site/start.mjs";
+import { DRAFT_MARK as SITE_MARK, TOUCH_ONLY, packDraft, startPage, treeToggle } from "../site/start.mjs";
 import { DRAFT_MARK as APP_MARK } from "../../desktop/src/ui/start-draft.mjs";
 
 const memory = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }; };
@@ -77,6 +77,26 @@ describe("the start page", () => {
   it("shows the current logo beside the name in the side menu", () => {
     const html = fs.readFileSync(path.join(__dirname, "..", "site", "index.html"), "utf8");
     expect(/<div class="nav-brand">[\s\S]*?<\/div>/.exec(html)?.[0]).toContain('<img src="logo.png"');
+  });
+
+  // Philip, 30 December 2026: on a phone the tree never showed (site.css hides it under 1024 px). The Team button shows it
+  // in the chat's place, and Chat brings the chat back.
+  it("shows the tree in the chat's place with the Team button on a narrow screen", () => {
+    const classes = new Set();
+    const attrs = {};
+    let click;
+    const button = { hidden: true, textContent: "Team", setAttribute: (k, v) => { attrs[k] = v; }, addEventListener: (t, f) => { click = f; } };
+    const view = { classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), contains: (c) => classes.has(c) } };
+    const doc = { querySelector: (q) => ({ "[data-tree-toggle]": button, ".chat-view": view, "[data-tree]": {} })[q] ?? null };
+    expect(treeToggle(doc)).toBeTypeOf("function");
+    expect(button.hidden).toBe(false);
+    click();
+    expect([classes.has("show-tree"), button.textContent, attrs["aria-pressed"]]).toEqual([true, "Chat", "true"]);
+    click();
+    expect([classes.has("show-tree"), button.textContent, attrs["aria-pressed"]]).toEqual([false, "Team", "false"]);
+    expect(treeToggle({ querySelector: (q) => (q === "[data-tree]" ? null : button) })).toBeNull();
+    const css = fs.readFileSync(path.join(__dirname, "..", "site", "site.css"), "utf8");
+    expect(css).toContain(".chat-view.show-tree .tree-panel{display:flex!important");
   });
 
   it("puts the production website on the app origin before a draft is typed, keeping the beta gate scoped", () => {
