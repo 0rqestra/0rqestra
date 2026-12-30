@@ -373,6 +373,77 @@ describe("authors check their own work before review (fakes)", () => {
     expect((events.at(-1) as { status: string }).status).toBe("done");
   });
 
+  // Seen in a live run (30 December 2026): a red test another task had written made every task that writes tests fail,
+  // although each of their own files was right.
+  const sums = parsePlan({ goal: "Ett litet bibliotek", tasks: [
+    { id: "abs", title: "Absolutbelopp", role: "Builder", goal: "Absolutbeloppet av ett tal", dependsOn: [], deliverables: ["lib/abs.js", "test/abs.test.js"] },
+  ] }, roles);
+  const sumFiles = (test: string) => `${file("lib/abs.js", "export const abs = Math.abs;")}\n${file("test/abs.test.js", test)}`;
+  const runSums = async (failing: { file: string; times: number }, test: (prompt: string) => string) => {
+    setup();
+    let runs = 0;
+    const checks = { mode: "local" as const, async run(id: "install" | "typecheck" | "test") {
+      const bad = id === "test" && (runs += 1) <= failing.times;
+      return { id, ok: !bad, code: bad ? 1 : 0, output: bad ? `not ok 1 - fails\n  location: '/work/app/${failing.file}:24:10'` : "", ms: 1, note: bad ? "test: 1 test failed" : `${id} passed` };
+    } };
+    const answer = (p: string) => (isReview(p) ? approve : sumFiles(test(p)));
+    const claude = new Scripted("claude", answer);
+    const codex = new Scripted("codex", answer);
+    const events: TeamEvent[] = [];
+    await new TeamRun({ plan: sums, agents: [codexBuilder, claudeBuilder, reviewer], adapters: { codex, claude }, workspace: dir, cwd: dir, checks, emit: (e) => void events.push(e) }).start();
+    const prompts = [...codex.prompts, ...claude.prompts];
+    const status = events.filter((e) => e.type === "task").at(-1) as { status: string };
+    return { events, authors: prompts.filter((p) => !isReview(p)), reviews: prompts.filter(isReview), task: status.status, run: (events.at(-1) as { status: string }).status };
+  };
+
+  it("lets an author who stands by the files go on to review when the failing test is not theirs to fix", async () => {
+    // Red at both of the author's own checks, as while another task's part is not written yet, and green at the end of
+    // the run; the answer never changes.
+    const r = await runSums({ file: "test/modulo.test.js", times: 2 }, () => "// the same");
+    expect(r.authors).toHaveLength(2);
+    expect(r.authors[1]).toContain("send your files back unchanged");
+    expect(r.reviews).toHaveLength(1);
+    expect(r.reviews[0]).toContain("test: 1 test failed");
+    expect([r.task, r.run]).toEqual(["done", "done"]);
+    expect(r.events.some((e) => e.type === "task" && e.status === "failed")).toBe(false);
+  });
+
+  // Someone else's change can put a type error in the author's files between the two attempts.
+  it("still sends back a type error in the author's own files when it stands by them for the tests", async () => {
+    setup();
+    fs.writeFileSync(path.join(dir, "tsconfig.json"), "{}");
+    const runs = { test: 0, typecheck: 0 };
+    const checks = { mode: "local" as const, async run(id: "install" | "typecheck" | "test") {
+      const n = id === "install" ? 0 : (runs[id] += 1);
+      const output = id === "test" && n === 1 ? "not ok 1 - fails\n  location: '/work/app/test/abs.test.js:24:10'" : id === "typecheck" && n === 2 ? "lib/abs.js(1,14): error TS2322: broken." : "";
+      return { id, ok: !output, code: output ? 1 : 0, output, ms: 1, note: output ? `${id}: 1 error` : `${id} passed` };
+    } };
+    const answer = (p: string) => (isReview(p) ? approve : sumFiles(p.includes("TS2322") ? "// fixed" : "// first"));
+    const claude = new Scripted("claude", answer);
+    const codex = new Scripted("codex", answer);
+    const events: TeamEvent[] = [];
+    await new TeamRun({ plan: sums, agents: [codexBuilder, claudeBuilder, reviewer], adapters: { codex, claude }, workspace: dir, cwd: dir, checks, emit: (e) => void events.push(e) }).start();
+    const authors = [...codex.prompts, ...claude.prompts].filter((p) => !isReview(p));
+    expect(authors).toHaveLength(3);
+    expect(authors.some((p) => p.includes("TS2322"))).toBe(true);
+    expect((events.at(-1) as { status: string }).status).toBe("done");
+  });
+
+  it("still sends an author back when its own test fails", async () => {
+    const r = await runSums({ file: "test/abs.test.js", times: 1 }, (p) => (p.includes("checks fail on your files") ? "// fixed" : "// first"));
+    expect(r.authors).toHaveLength(2);
+    expect(r.run).toBe("done");
+  });
+
+  it("shows the reviewer the whole delivery after a fix before review, not only the fix", async () => {
+    // Long enough that only the changed lines of it would be shown.
+    const long = (last: string) => ["// DELIVERED-FIRST", ...Array.from({ length: 120 }, (_, i) => `export const v${i} = ${i};`), last].join("\n");
+    const r = await runSums({ file: "test/abs.test.js", times: 1 }, (p) => long(p.includes("checks fail on your files") ? "// fixed" : "// broken"));
+    expect(r.authors).toHaveLength(2);
+    expect(r.reviews[0]).toContain("DELIVERED-FIRST");
+    expect(r.reviews[0]).toContain("// fixed");
+  });
+
   it("runs nothing without checks (no Docker, local checks off), as before", async () => {
     setup();
     const answer = (p: string) => (isReview(p) ? approve : ts(p));

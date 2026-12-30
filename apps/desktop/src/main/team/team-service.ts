@@ -504,26 +504,31 @@ export class TeamService {
     if (this.retrying.has(v.runId) || kept.run.running) throw new Error("This task is already being retried.");
     if ([...this.runs.values()].some((r) => r.projectId === v.projectId)) throw new Error("The team is already working in this project. Stop it or wait.");
     const held = resume ? kept.run.resumable() : [];
-    if (resume && !held.length) throw new Error("Nothing in this run is waiting to continue.");
+    // Nothing left to write or review, but the app closed before the run's checks finished: the resume runs those.
+    const checksOnly = resume && !held.length && kept.run.checksPending();
+    if (resume && !held.length && !checksOnly) throw new Error("Nothing in this run is waiting to continue.");
     const task = kept.plan.tasks.find((t) => t.id === (resume ? held[0] : v.taskId));
-    if (!task) throw new Error("Unknown task.");
-    if (!["failed", "blocked", "stopped"].includes(kept.run.statusOf(task.id) ?? "")) throw new Error("Only a task that failed or is blocked can be retried.");
+    if (!task && !checksOnly) throw new Error("Unknown task.");
+    if (task && !["failed", "blocked", "stopped"].includes(kept.run.statusOf(task.id) ?? "")) throw new Error("Only a task that failed or is blocked can be retried.");
     const agents = agentsNow;
     // Retry with a backup agent the card offered after a usage limit.
     const switchTo = typeof v.switchTo === "string" && ID.test(v.switchTo) ? v.switchTo : undefined;
-    if (switchTo && !agents.some((a) => a.id === switchTo && kept.run.canReplace(task, a))) throw new Error("That backup agent is no longer in the team with this task's role.");
+    if (switchTo && !(task && agents.some((a) => a.id === switchTo && kept.run.canReplace(task, a)))) throw new Error("That backup agent is no longer in the team with this task's role.");
     this.retrying.add(v.runId);
     kept.retries += 1;
     // Coordinated under a new id: the earlier attempt's reservation and brief are final.
     const coordId = `${v.runId}-retry${kept.retries}`.slice(0, 100);
-    const ids = resume ? held : [task.id];
-    const scope: Plan = { ...kept.plan, tasks: kept.plan.tasks.filter((t) => ids.includes(t.id) || t.dependsOn.some((d) => ids.includes(d))) };
-    return { kept, runId: v.runId, taskId: task.id, ...(resume ? { taskIds: held } : {}), agents, coordId, scope, settings: runSettings(v), ...(switchTo ? { switchTo } : {}), ...(auto ? { auto } : {}) };
+    const ids = resume ? held : [task!.id];
+    // A check that fails may send any part back, so the checks alone reserve the whole run's files.
+    const scope: Plan = checksOnly ? kept.plan : { ...kept.plan, tasks: kept.plan.tasks.filter((t) => ids.includes(t.id) || t.dependsOn.some((d) => ids.includes(d))) };
+    return { kept, runId: v.runId, taskId: task?.id ?? "", ...(resume ? { taskIds: held } : {}), agents, coordId, scope, settings: runSettings(v), ...(switchTo ? { switchTo } : {}), ...(auto ? { auto } : {}) };
   }
 
   // Whether the tools the retried task needs are signed in, as a reason the card can act on.
   async retryReadiness(p: RetryPrepared): Promise<TaskReason | null> {
-    const task = p.kept.plan.tasks.find((t) => t.id === p.taskId)!;
+    const task = p.kept.plan.tasks.find((t) => t.id === p.taskId);
+    // Only the run's checks are left: no agent has to be ready for those.
+    if (!task) return null;
     // Retrying with a backup checks that backup's tool; otherwise the task's agents in priority order.
     const chosen = p.switchTo ? p.agents.filter((x) => x.id === p.switchTo) : [];
     // Phase 3: the agents qualified by capability and permission (assignment.ts), in the order they are chosen.
@@ -560,7 +565,7 @@ export class TeamService {
     kept.emit = emit;
     this.runs.set(runId, { projectId: kept.projectId, run: kept.run });
     this.liveAgents.set(kept.projectId, p.agents);
-    void kept.run.retry(p.taskIds?.length ? p.taskIds : p.taskId, p.agents, writeGuard, { ...(p.switchTo ? { switchTo: p.switchTo } : {}), ...(p.auto ? { keepBudget: true } : {}), ...(p.settings ? { settings: p.settings } : {}) }).catch((error: unknown) => {
+    void kept.run.retry(p.taskIds ?? p.taskId, p.agents, writeGuard, { ...(p.switchTo ? { switchTo: p.switchTo } : {}), ...(p.auto ? { keepBudget: true } : {}), ...(p.settings ? { settings: p.settings } : {}) }).catch((error: unknown) => {
       emit(runId, { type: "run-finished", status: "failed", summary: error instanceof Error ? error.message : String(error), files: [], calls: 0, usage: { inputTokens: 0, outputTokens: 0 } });
     }).finally(() => {
       this.runs.delete(runId);
@@ -856,6 +861,13 @@ export class TeamService {
     const projectId = v.projectId;
     if ([...this.runs.values()].some((r) => r.projectId === projectId)) throw new Error("The team is working in this project. Undo when it is done.");
     const undone = undoRun(this.workspaceFor(projectId), v.runId);
+    // What the run wrote is gone, so a resume or a retry of it has none of it to check (which would write it again).
+    const known = this.kept.get(v.runId);
+    if (known) known.run.undone();
+    else {
+      const cp = this.checkpoints?.load(v.runId);
+      if (cp && cp.projectId === projectId) this.checkpoints!.save({ ...cp, written: [], writers: {}, created: [] });
+    }
     // The run's files are back as they were, so none of them waits to be applied any more.
     accessService()?.dismissRun(projectId, v.runId);
     // Files of it that were added to the person's folder go back there too, except what the person changed since.

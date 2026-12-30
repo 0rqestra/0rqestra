@@ -29,6 +29,10 @@ describe('an undone run', () => {
     expect(read('livechat.css')).toContain('.run-undone>svg{color:var(--shell-muted)}');
   });
 
+  it('offers no Resume: the files it would continue from are gone', () => {
+    expect(read('TeamRun.jsx')).toContain("{(run.status === 'paused' || run.interrupted) && !run.undone && recovery?.onResume && <button");
+  });
+
   it('gives the plan\u2019s toggle the chevron Details has', () => {
     const css = read('livechat.css');
     expect(css).toContain('.messages .plan-actions>.show-more::after{content:"";width:5px;height:5px;border-right:1px solid currentColor;border-bottom:1px solid currentColor;transform:rotate(-45deg);margin-right:3px}');

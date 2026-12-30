@@ -270,6 +270,60 @@ describe("run route policy", () => {
     expect(done).toMatchObject({ status: "done", calls: 2 });
   });
 
+  it("resumes a run that closed during its checks by running just those", async () => {
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "p", scripts: { test: "node --test" } }));
+    fs.writeFileSync(path.join(dir, "a.test.js"), "// the project's tests\n");
+    const saved = path.join(dir, "cps", "limited.json");
+    let atTests = "";
+    let tests = 0;
+    const checks = { mode: "local" as const, async run(id: "install" | "typecheck" | "test") {
+      if (id === "test") { tests += 1; atTests = fs.readFileSync(saved, "utf8"); }
+      return { id, ok: true, code: 0, output: "", ms: 1, note: `${id} passed` };
+    } };
+    const tools = { codex: writer(), claude: new Tool("claude", () => approve) };
+    const store = new CheckpointStore(path.join(dir, "cps"));
+    const service = () => { const s = new TeamService(tools, () => dir, () => dir, undefined, () => null, store); s.useChecks(() => checks); return s; };
+    const open = { ...payload, ...limited(10) };
+    const before = service();
+    await finish((emit) => before.launch(before.prepare(open), emit));
+    // The app closed while the tests ran: the checkpoint on disk is as it was then.
+    fs.writeFileSync(saved, atTests);
+    const requests = tools.codex.prompts.length + tools.claude.prompts.length;
+    const ran = tests;
+    const after = service();
+    const prepared = after.prepareRetry({ ...open, resume: true });
+    expect(await after.retryReadiness(prepared)).toBeNull();
+    const done = await finish((emit) => after.launchRetry(prepared, emit));
+    expect(done).toMatchObject({ status: "done", verification: { tests: "passed" } });
+    expect(tests).toBe(ran + 1);
+    expect(tools.codex.prompts.length + tools.claude.prompts.length).toBe(requests);
+  });
+
+  it("resumes nothing of a run that was undone", async () => {
+    // Undo's history is kept beside the workspace, so this one has its own parent folder.
+    const ws = path.join(dir, "workspace");
+    fs.mkdirSync(ws);
+    fs.writeFileSync(path.join(ws, "package.json"), JSON.stringify({ name: "p", scripts: { test: "node --test" } }));
+    fs.writeFileSync(path.join(ws, "a.test.js"), "// the project's tests\n");
+    const saved = path.join(dir, "cps", "limited.json");
+    let atTests = "";
+    const checks = { mode: "local" as const, async run(id: "install" | "typecheck" | "test") {
+      if (id === "test") atTests = fs.readFileSync(saved, "utf8");
+      return { id, ok: true, code: 0, output: "", ms: 1, note: `${id} passed` };
+    } };
+    const tools = { codex: writer(), claude: new Tool("claude", () => approve) };
+    const store = new CheckpointStore(path.join(dir, "cps"));
+    const service = () => { const s = new TeamService(tools, () => ws, () => ws, undefined, () => null, store); s.useChecks(() => checks); return s; };
+    const open = { ...payload, ...limited(10) };
+    const before = service();
+    await finish((emit) => before.launch(before.prepare(open), emit));
+    fs.writeFileSync(saved, atTests);
+    const after = service();
+    expect(after.undo({ projectId: "project", runId: "limited" }).removed).toContain("index.html");
+    expect(() => after.prepareRetry({ ...open, resume: true })).toThrow("Nothing in this run is waiting to continue.");
+    expect(fs.existsSync(path.join(ws, "index.html"))).toBe(false);
+  });
+
   it("switches only the independent review after a usage failure", async () => {
     const codex = new Tool("codex", () => file("notes.md","ok"));
     const claude = new Tool("claude", () => approve);

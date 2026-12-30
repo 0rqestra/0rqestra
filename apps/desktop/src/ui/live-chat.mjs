@@ -1581,6 +1581,8 @@ export function logLine(entry, run, nameOf) {
     // Step 4: the run's mode and why, in one line ("Small, connected job: one builder.").
     case 'mode': return { kind: 'start', text: entry.why || (entry.mode === 'solo' ? 'One builder.' : 'A team.') };
     case 'run-resumed': {
+      // Nothing left to write or review: a resume runs the checks the closed app never finished.
+      if (!entry.taskIds.length) return { kind: 'retry', text: 'You resumed the run: only its checks were left' };
       const names = entry.taskIds.map((id) => run.tasks.find((t) => t.id === id)?.title || id);
       return { kind: 'retry', text: `You retried “${names[0]}”${names.length > 1 ? `; ${names.slice(1).map((n) => `“${n}”`).join(', ')} wait${names.length === 2 ? 's' : ''} for it` : ''}` };
     }

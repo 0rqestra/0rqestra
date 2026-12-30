@@ -1,13 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { TaskOutput } from "./handoff";
+import type { MemorySource } from "./orchestration-context";
 import type { Plan, PlanTask } from "./plan";
 import type { ReturnBrief } from "./return-brief";
 import type { ModeDecision } from "./team-mode";
 
 // A small checkpoint per task, so a backup agent can continue where the primary stopped (for example
 // when its provider's usage limit is reached), and so a run can be resumed after the app restarts.
-// It holds references, never file contents: the files themselves are in the project workspace and are
-// read again (and only the ones still valid) when the task continues. Kept on this computer only.
+// It holds references: the files themselves are in the project workspace and are read again (and only the ones
+// still valid) when the task continues. The exceptions, kept whole, are answers not written yet and the approved
+// files an unfinished connect attempt may have to put back. Kept on this computer only.
 
 export type CheckpointStep = "started" | "delivered" | "reviewed" | "switching";
 
@@ -45,6 +48,20 @@ export interface TaskCheckpoint {
   proposals?: { path: string; content: string; base: string | null; version?: string | null; kept?: boolean }[] | undefined;
 }
 
+// The one task sent back to connect new files (runner.ts connect), with what it takes to keep its approved version
+// should the attempt go wrong, also after a restart.
+export interface ConnectAttempt {
+  taskId: string;
+  status: string;
+  // The approved files, and their versions then.
+  files: { path: string; content: string }[];
+  versions: [string, string | null][];
+  // Their versions after the attempt wrote, once it has.
+  wrote?: [string, string | null][];
+  // What was known about the approved version.
+  kept: { output?: TaskOutput; passed?: string[]; blocked?: string[]; approvedBy?: string[]; basis?: MemorySource[]; missing?: string[]; by?: string };
+}
+
 // What the runner needs to continue a run: each task's status, what finished tasks produced (for the
 // handoffs of later tasks), the task checkpoints and the files written so far.
 export interface RunState {
@@ -52,6 +69,25 @@ export interface RunState {
   outputs: Record<string, { title: string; role: string; summary: string; files: string[]; brief?: ReturnBrief }>;
   tasks: Record<string, TaskCheckpoint>;
   written: { path: string; bytes: number }[];
+  // Which task wrote each file, and which of them are new to the project: what the checks at the end of the run go by,
+  // also after a restart.
+  writers?: Record<string, string>;
+  created?: string[];
+  // Whether the run has reached its end. false: a restored run whose parts are all finished still has its checks to
+  // run. Missing in states saved before it was recorded, which are taken as ended.
+  ended?: boolean;
+  // Per record name, per task: what was checked, what failed and who approved (runner.ts records), and the tasks each
+  // check at the end already sent back once, so a restart neither forgets an approval nor gives a second round.
+  records?: Record<string, Record<string, unknown>>;
+  redone?: Record<string, string[]>;
+  // The attempt to connect new files that was under way.
+  connecting?: ConnectAttempt;
+  connectTried?: boolean;
+  // Which agent worked on each task, and the one builder of a solo run.
+  holders?: Record<string, string>;
+  soloAgent?: string;
+  // Per task, each file as it was before a version no reviewer has read: what the next review is shown against.
+  unseen?: Record<string, [string, string | null][]>;
   // Phase 5 (orchestration.ts): why each task was blocked (its own problem, an earlier task, the run halting), its
   // reason's kind, and the fingerprints of the decision points the Manager was already asked about.
   causes?: Record<string, string>;
@@ -91,10 +127,12 @@ const ID = /^[A-Za-z0-9_-]{1,100}$/;
 const KEEP = 30;
 const MAX_ITEMS = 20;
 const MAX_TEXT = 600;
+// A finding can be a check's output, and its end says what failed: it is kept whole (the sandbox keeps 20 000).
+const MAX_FINDING = 24_000;
 const MAX_PROPOSAL_CHARS = 400_000;
 
 const clip = (s: string, n = MAX_TEXT) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
-const list = (items: string[], n = MAX_ITEMS) => [...new Set(items.map((x) => clip(String(x).trim())).filter(Boolean))].slice(0, n);
+const list = (items: string[], n = MAX_ITEMS, size = MAX_TEXT) => [...new Set(items.map((x) => clip(String(x).trim(), size)).filter(Boolean))].slice(0, n);
 
 export function acceptanceOf(task: PlanTask): string[] {
   const own = task.handoff?.acceptance ?? [];
@@ -112,7 +150,7 @@ export function makeCheckpoint(task: PlanTask, patch: Partial<TaskCheckpoint>, p
   return {
     ...next,
     decisions: list(next.decisions), completed: list(next.completed), pending: list(next.pending),
-    files: list(next.files, 50), findings: list(next.findings), switches: next.switches.slice(-10),
+    files: list(next.files, 50), findings: list(next.findings, MAX_ITEMS, MAX_FINDING), switches: next.switches.slice(-10),
     // Kept whole or not at all, within a limit: a cut file would be worse than none.
     ...(next.proposals && next.proposals.reduce((n, p) => n + p.content.length + (p.base?.length ?? 0), 0) > MAX_PROPOSAL_CHARS ? { proposals: undefined } : {}),
     summary: next.summary ? clip(next.summary, 1200) : null,
@@ -134,7 +172,8 @@ export function checkpointPrompt(cp: TaskCheckpoint): string {
     ...section("Completed", cp.completed),
     ...section("Still to do", cp.pending),
     ...section("Latest valid files (in the project; ask for one if you need its contents)", cp.files),
-    ...section("Review findings to fix", cp.findings),
+    // Short here: a task taken up again is sent the findings whole as its problems.
+    ...section("Review findings to fix", cp.findings.map((f) => clip(f))),
     cp.summary ? `Last summary: ${cp.summary}` : "",
     "Anything an earlier agent wrote after the last saved step was not checked and is not part of the result.",
   ].filter(Boolean).join("\n");
