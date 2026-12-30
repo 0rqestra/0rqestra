@@ -568,6 +568,24 @@ describe("a question that another agent's file answers", () => {
   });
 });
 
+// Philip, 30 December 2026: the menu designer asked the person how game.js calls createAudio, setWeather and the
+// animation module's update. The person asked for a game, not for its code: the agent gets game.js and decides.
+describe("a question about how the code works", () => {
+  it("never goes to the person: the agent gets the file it names and decides the rest itself", async () => {
+    const plan = parsePlan({ goal: "G", tasks: [{ id: "t1", title: "Sound and animation", role: "Developer", goal: "Start sound after the first input.", dependsOn: [], deliverables: ["vildmark/audio.js"] }] }, ROLES);
+    const asked = '<orqestra-need>[{"kind": "question", "ref": "How does game.js call createAudio, setWeather and the animation update, and which dt is passed?", "why": "timing"}]</orqestra-need>';
+    const codex = new Tool("codex", (p) => (isReview(p) ? APPROVE : p.includes("function loop(dt)") ? `Done.\n<orqestra-file path="vildmark/audio.js">\n// after first input\n</orqestra-file>` : asked));
+    fs.mkdirSync(path.join(dir, "ws", "vildmark"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "ws", "vildmark", "game.js"), "function loop(dt) { createAudio(); setWeather(dt); }\n");
+    const h = harness(plan, [MANAGER, dev, rev], { claude: new Tool("claude"), codex }, { decisions: new ProjectDecisions(null), projectId: "p1" });
+    await h.run.start();
+    expect(h.events.some((e) => e.type === "question")).toBe(false);
+    expect(h.last("t1").status).toBe("done");
+    const given = codex.work().map((w) => w.prompt).find((p) => p.includes("function loop(dt)"))!;
+    expect(given).toMatch(/the person does not answer questions about code/);
+  });
+});
+
 describe("a delivery in parts", () => {
   it("continues while each answer adds whole files, beyond the attempt limit, and does not count the parts as failures", async () => {
     const files = ["padel/static/index.html", "padel/static/app.js", "padel/static/style.css", "padel/static/admin.js"];
