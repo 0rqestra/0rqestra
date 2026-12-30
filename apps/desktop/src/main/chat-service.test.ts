@@ -320,7 +320,7 @@ describe("Auto picks the tool", () => {
     const claude = { id: "claude", status: async () => ({ provider: "claude", name: "Claude Code", installed: true, version: "1", signedIn: true, plan: null, subscription: true, models: [], limits: [], problem: null }), chat: (r: { workFolder?: string; text: string }) => {
       seen.push(r);
       fs.writeFileSync(path.join(repo, "fix.txt"), "fixed");
-      return { events: (async function* () { yield { type: "delta", text: "› Edited fix.txt\n" }; yield { type: "completed", text: "› Edited fix.txt\nKlart.", usage: null, limits: [] }; })(), stop() {} };
+      return { events: (async function* () { yield { type: "alive", activity: "thinking" }; yield { type: "delta", text: "› Edited fix.txt\n" }; yield { type: "alive", activity: "tool" }; yield { type: "completed", text: "› Edited fix.txt\nKlart.", usage: null, limits: [] }; })(), stop() {} };
     } };
     const { ChatService } = await import("./chat-service.js");
     const service = new ChatService({ claude, codex: claude } as never, () => "/tmp", Date.now, () => null, () => null, (id) => (id === valid.projectId ? repo : null));
@@ -330,6 +330,8 @@ describe("Auto picks the tool", () => {
     expect(seen[0]!.workFolder).toBe(repo);
     expect(events[0]).toMatchObject({ type: "routed", provider: "claude", reason: expect.stringContaining("works directly") });
     expect(events.at(-1)!.text).toMatch(/Klart\.\n\nChanged in .+ by this reply:\n- fix\.txt \(new\)/);
+    // Signs of life stay in main: an event in the window would clear a permission card that is shown.
+    expect(events.some((e) => e.type === "alive")).toBe(false);
     // A native visual is drawn in the chat: Work directly neither needs nor gets a folder (p2 has none).
     seen.length = 0;
     await new Promise<void>((resolve) => service.start({ ...valid, requestId: "req-vis-0001", projectId: "p2", provider: "auto", model: "auto", text: "Skapa en roterbar 3D-yta för z = sin(x) · cos(y)", direct: true }, (_id, e) => { if (e.type === "completed" || e.type === "failed") resolve(); }));

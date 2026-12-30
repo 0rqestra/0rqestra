@@ -974,12 +974,14 @@ export class ChatService {
     const root = folder;
     void (async () => {
       try {
+        // Signs of life ({ type: "alive" }) are for the team's watchdog only: the window never gets them (an event there
+        // clears a shown permission card, live-chat.mjs applyChatEvent).
         for await (const event of handle.events) {
           if (event.type === "completed" || event.type === "cancelled" || event.type === "failed") {
             const changed = await replyChanges(root, before);
             if (changed) emit(payload.requestId, { type: "delta", text: `\n\n${changed}` });
             emit(payload.requestId, { ...event, text: `${event.text}${changed ? `\n\n${changed}` : ""}` });
-          } else emit(payload.requestId, event);
+          } else if (event.type !== "alive") emit(payload.requestId, event);
         }
       } catch (error) {
         emit(payload.requestId, { type: "failed", reason: "crashed", message: error instanceof Error ? error.message : String(error), text: "" });
@@ -1032,7 +1034,7 @@ export class ChatService {
               if (changed) emit(payload.requestId, { type: "delta", text: `\n\n${changed}` });
               const extra = changed ? `\n\n${changed}` : "";
               emit(payload.requestId, event.type === "completed" ? { ...event, text: `${event.text}${extra}` } : { ...event, text: `${event.text}${extra}` });
-            } else emit(payload.requestId, event);
+            } else if (event.type !== "alive") emit(payload.requestId, event);
           }
           if (!retry) break;
           if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); break; }
@@ -1110,7 +1112,7 @@ export class ChatService {
               const changed = await replyChanges(root, before);
               if (changed) emit(payload.requestId, { type: "delta", text: `\n\n${changed}` });
               emit(payload.requestId, { ...event, text: `${event.text}${changed ? `\n\n${changed}` : ""}` });
-            } else emit(payload.requestId, event);
+            } else if (event.type !== "alive") emit(payload.requestId, event);
           }
           if (!retry) break;
           if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); break; }
