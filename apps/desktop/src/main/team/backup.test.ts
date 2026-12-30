@@ -17,7 +17,7 @@ let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-backup-")); });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-type Answer = string | { limit: true; partial?: string; resetsAt?: number };
+type Answer = string | { limit: true; partial?: string; resetsAt?: number } | { broken: true };
 class Tool implements ProviderAdapter {
   prompts: string[] = [];
   constructor(readonly id: ProviderId, public script: (prompt: string, n: number) => Answer) {}
@@ -30,6 +30,7 @@ class Tool implements ProviderAdapter {
     const answer = this.script(request.text, this.prompts.length);
     setTimeout(() => {
       if (typeof answer === "string") queue.push({ type: "completed", text: answer, usage: { inputTokens: 10, outputTokens: 5 } as never, limits: [] });
+      else if ("broken" in answer) queue.push({ type: "failed", reason: "provider_error", message: "The tool crashed.", text: "" });
       else {
         // The agent wrote part of an answer before the limit stopped it.
         if (answer.partial) queue.push({ type: "delta", text: answer.partial });
@@ -325,6 +326,30 @@ describe("run route policy", () => {
       expect(gemini.prompts).toHaveLength(1);
       expect(last(events,"t1").status).toBe("done");
     } finally { sharedLimits.setMetered(false); }
+  });
+
+  it("never moves work to a metered API on its own after a technical failure, even with metered use allowed", async () => {
+    const single = { ...plan, tasks: [plan.tasks[0]!] };
+    const paid: TeamAgent = { ...cleo, id: "paid", tool: "conn_abcdefghijk", toolName: "Hosted" };
+    const spend = async (agents: TeamAgent[], claude: Tool) => {
+      const api = new Tool("claude", () => file("notes.md", "paid"));
+      const codex = new Tool("codex", () => ({ broken: true }));
+      const events: TeamEvent[] = [];
+      const team = run(agents, {}, events, { plan: single, adapters: { codex, claude, gemini: new Tool("gemini", () => approve), connections: { adapter: () => api, billing: () => "api", statuses: async () => [] } } });
+      try {
+        sharedLimits.setMetered(true);
+        await team.start();
+      } finally { sharedLimits.setMetered(false); }
+      return { api, events };
+    };
+    // Only a metered agent could take over: nothing is billed, and the task does not pass.
+    const alone = await spend([bea, paid, vera], new Tool("claude", () => approve));
+    expect(alone.api.prompts).toHaveLength(0);
+    expect(["failed", "blocked"]).toContain(last(alone.events, "t1").status);
+    // With a subscription agent in the team, it takes over.
+    const other = await spend([bea, cleo, paid, vera], new Tool("claude", () => file("notes.md", "free")));
+    expect(other.api.prompts).toHaveLength(0);
+    expect(last(other.events, "t1")).toMatchObject({ status: "done", agentId: "b2" });
   });
 
   it("requires explicit selection for metered recovery and rechecks consent", async () => {

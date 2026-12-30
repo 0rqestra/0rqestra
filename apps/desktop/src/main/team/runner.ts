@@ -1300,6 +1300,12 @@ The user answered: ${q.answer}`);
     return this.o.adapters.connections?.billing?.(tool) === "local" ? "Local" : "Metered API";
   }
 
+  // An automatic change of AI never goes from what a subscription includes (or a local model) to a metered API: that
+  // would start billing the person did not ask for. A task already on a metered API may move to another.
+  private billsNothingNew(from: ToolId, to: ToolId) {
+    return this.billing(to) !== "Metered API" || this.billing(from) === "Metered API";
+  }
+
   private allowed(tool: ToolId, model?: string | null) {
     return (!this.o.plan.codexOnly || tool === "codex") &&
       (this.billing(tool) !== "Metered API" || sharedLimits.allowMetered) &&
@@ -1416,7 +1422,7 @@ The user answered: ${q.answer}`);
   // Who can take a task after a technical failure: the same agent on another AI in the pool (none of the failed ones), or
   // another agent who may do the task on an AI that has not failed it. Never when the person chose the agent on Retry.
   private standIn(task: PlanTask, agent: TeamAgent, workers: TeamAgent[], failed: Set<string>, chosen: boolean): { agent: TeamAgent | null } | null {
-    const usable = (tool: string) => this.allowed(tool as ToolId) && !this.exhausted.has(tool as ToolId) && !this.out.has(tool) && !failed.has(tool);
+    const usable = (tool: string) => this.allowed(tool as ToolId) && this.billsNothingNew(agent.tool, tool as ToolId) && !this.exhausted.has(tool as ToolId) && !this.out.has(tool) && !failed.has(tool);
     if (!task.handoff?.tools?.length && this.pooled(agent) && this.selected.get(task.id) !== agent.id && (this.o.pool ?? []).some(usable)) return { agent: null };
     if (chosen) return null;
     const now = this.team();
@@ -1455,7 +1461,10 @@ The user answered: ${q.answer}`);
     const workers = this.candidates(task);
     if (!workers.length) return { missing: missingText(this.team(), needsOf(task)) ||
       "No qualified agent has the skills or tools required by this task.", unavailable: false };
-    const able = workers.filter((a) => a.ready !== false && !this.exhausted.has(a.tool));
+    // With an AI out of usage, work does not move to a metered API by itself (unless the task is that agent's).
+    const limitedOut = workers.some((a) => this.exhausted.has(a.tool));
+    const named = (a: TeamAgent) => a.id === task.agentId || a.name.toLowerCase() === task.agent?.toLowerCase() || a.id === this.pin.get(task.id);
+    const able = workers.filter((a) => a.ready !== false && !this.exhausted.has(a.tool) && (!limitedOut || this.billing(a.tool) !== "Metered API" || named(a)));
     if (!able.length) return { missing: `${workers.map((a) => a.name).join(", ")} can do this work but cannot work now (signed out, or out of usage). Sign one in, wait for its limit to reset, or add an agent.`, unavailable: true };
     // Step 4, solo mode: the one builder takes every task it qualifies for.
     if (this.mode?.mode === "solo" && !this.pin.has(task.id)) {
@@ -1642,6 +1651,8 @@ The user answered: ${q.answer}`);
     // Agents this task already went to after a usage limit, so it never switches back and forth.
     const tried = new Set<string>();
     const primary = workers[0]!;
+    // A retry escalates among the agents that would not start billing the person did not ask for (billsNothingNew).
+    const rotation = workers.filter((w) => this.billsNothingNew(primary.tool, w.tool));
     const maxAttempts = task.panel ? Math.max(this.limits.maxAttempts, PANEL_ROUNDS) : this.limits.maxAttempts;
     // The AI of the last attempt: a retry goes to another AI when the pool has one, for a fresh look.
     let lastTool: string | null = null;
@@ -1658,7 +1669,7 @@ The user answered: ${q.answer}`);
       // A retry goes to the next agent with the same role, if there is one (escalation by priority).
       // A retry goes to the next qualified agent when it is free (escalation by priority); otherwise the same agent
       // continues. The agent is held while it works, so no other task uses it at the same time (phase 3).
-      const rotated = pinned ?? workers[(attempt - 1) % workers.length]!;
+      const rotated = pinned ?? rotation[(attempt - 1) % rotation.length]!;
       let next = pinned || attempt === 1 || !this.locks.busy(rotated.id) || this.locks.holds(rotated.id, task.id) ? rotated : agents.find((a) => a.id === (this.holder.get(task.id) ?? primary.id)) ?? primary;
       // Before every attempt (phase 5): the run still works, the budget covers a request, and the agent is still in the
       // team as it is now with the capability and permission the task needs. One that lost them is replaced by another
@@ -1666,7 +1677,7 @@ The user answered: ${q.answer}`);
       if (attempt > 1 || pinned) {
         const now = this.team();
         const fit = (a: TeamAgent) => { const cur = now.find((x) => x.id === a.id); return cur && cur.ready !== false && qualifies(cur, needsOf(task)) && this.matchesTaskCapabilities(task, cur) ? cur : null; };
-        const replacement = fit(next) ?? workers.map(fit).find((a): a is TeamAgent => Boolean(a)) ?? null;
+        const replacement = fit(next) ?? rotation.map(fit).find((a): a is TeamAgent => Boolean(a)) ?? null;
         const check = mayAttempt({ attempt, maxAttempts, callsLeft: this.outOfBudget() ? 0 : this.requests.left(this.calls), stopped: this.stopped, qualified: Boolean(replacement) });
         if (!check.ok && check.why === "stopped") throw new Stopped();
         if (!check.ok && check.why === "budget") throw new Error(this.budgetMessage());
@@ -2189,7 +2200,7 @@ The user answered: ${q.answer}`);
     if (reason && !["review_rejected", "unknown", "stale_version"].includes(reason.kind)) return false;
     if (this.outOfBudget()) return false;
     this.recovered.add(task.id);
-    const others = last ? this.candidates(task).filter((a) => a.id !== last.id) : [];
+    const others = last ? this.candidates(task).filter((a) => a.id !== last.id && this.billsNothingNew(last.tool, a.tool)) : [];
     const next = this.o.replaceAgents === false ? null : others.find((a) => a.tool !== last!.tool && !this.exhausted.has(a.tool)) ?? others.find((a) => !this.exhausted.has(a.tool)) ?? null;
     if (next && last) {
       this.pin.set(task.id, next.id);
