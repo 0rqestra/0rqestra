@@ -492,6 +492,8 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   const aiNote=flavor.commercial?(providersLoaded?notReady(chatProviders,true).note:AI_STARTING):null;
   // A shared app node or the hosting of a shared project changed (a member added or removed one, deployed, or the worker reported a new state): read the products again.
   useEffect(()=>{const off=window.orqestra?.hosting?.onChanged?.(()=>refreshProducts(activeId));return ()=>off?.();},[activeId]);
+  // Sharing a project or moving its files is done in a dialog: what its apps can do (Deploy) is read again when one closes.
+  useEffect(()=>{if(!dialog)refreshProducts(activeId);},[Boolean(dialog),linkedTeam?.project.id]);
   // Re-read local availability when a provider's announced window expires.
   useEffect(()=>{
     const resets=chatProviders.flatMap(s=>[s.exhausted,...(s.models||[]).map(m=>m.exhausted)])

@@ -39,6 +39,8 @@ describe('hosted project controls', () => {
     expect(bar).toMatch(/inCloud: Boolean\(shared\)/);
     expect(bar).toMatch(/controls\.cloudFirst && <div/);
     const app = readFileSync(new globalThis.URL('./App.jsx', import.meta.url), 'utf8');
+    // Without this the preview keeps saying the files are only on this computer until another project is opened.
+    expect(app).toMatch(/if\(!dialog\)refreshProducts\(activeId\);\},\[Boolean\(dialog\),linkedTeam\?\.project\.id\]/);
     expect(app).toMatch(/onPutInCloud=\{\(\)=>setDialog\(\{kind:linkedTeam\?'project-access':'project-share',projectId:project\.id\}\)\}/);
   });
 
