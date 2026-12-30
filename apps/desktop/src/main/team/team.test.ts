@@ -218,7 +218,7 @@ describe("team run", () => {
     const codex = new ScriptedTool("codex", () => new Error("boom"));
     const { finished } = await run(plan, [builder], codex, new ScriptedTool("claude", () => approve), { maxCalls: 2 });
     expect(codex.prompts.length).toBe(2);
-    expect(finished.status).toBe("failed");
+    expect(finished.status).toBe("paused");
     expect(finished.summary).toMatch(/limit of 2 agent requests/);
   });
 

@@ -174,7 +174,7 @@ describe('questions from the Manager', () => {
   });
 });
 
-import { applyTeamEvent, newTeamRun, nodeStates, parsePlan, planAssignments, resolveDependencies, settleTeamRun, teamAgents, teamMembers } from './live-chat.mjs';
+import { applyTeamEvent, newTeamRun, nodeStates, parsePlan, planAssignments, requestsText, resolveDependencies, settleTeamRun, teamAgents, teamMembers, usageResumeAt } from './live-chat.mjs';
 
 describe('plans and team runs', () => {
   const planJson = { goal: 'A workout log', tasks: [
@@ -241,10 +241,27 @@ describe('plans and team runs', () => {
     run = applyTeamEvent(run, { type: 'review', taskId: 't1', reviewerId: 'r9', approved: true, problems: [] });
     expect(nodeStates(run)).toEqual({ r9: 'reviewing', b1: 'queued' });
     run = applyTeamEvent(run, { type: 'task', taskId: 't1', status: 'done', agentId: 'b1', attempt: 1, note: 'Approved' });
-    run = applyTeamEvent(run, { type: 'run-finished', status: 'done', summary: '2 of 2', files: [{ path: 'index.html', bytes: 10 }], calls: 4, usage: { inputTokens: 1, outputTokens: 2 } });
-    expect(run).toMatchObject({ status: 'done', calls: 4, tasks: [{ status: 'done', review: { approved: true }, files: [{ path: 'index.html' }] }, { status: 'waiting' }] });
+    run = applyTeamEvent(run, { type: 'run-finished', status: 'done', summary: '2 of 2', files: [{ path: 'index.html', bytes: 10 }], calls: 4, usage: { inputTokens: 1, outputTokens: 2 }, verification: { build: 'passed', tests: 'unknown', reviewed: 2, unreviewed: -1 } });
+    expect(run).toMatchObject({ status: 'done', calls: 4, verification: { build: 'passed', tests: 'not_run', reviewed: 2, unreviewed: 0 }, tasks: [{ status: 'done', review: { approved: true }, files: [{ path: 'index.html' }] }, { status: 'waiting' }] });
     expect(settleTeamRun(run)).toBe(run);
     expect(settleTeamRun({ ...run, status: 'running' })).toMatchObject({ status: 'stopped', tasks: [{ status: 'done' }, { status: 'stopped' }] });
+  });
+
+  it('lets a run paused for usage resume at the reported time, and nothing else', () => {
+    const paused = (pause) => ({ kind: 'team', run: { id: 'r', status: 'paused', pause } });
+    expect(usageResumeAt(paused({ reason: 'usage', resetsAt: 1_900_000_000 }))).toBe(1_900_000_000_000);
+    expect(usageResumeAt(paused({ reason: 'usage', resetsAt: null }))).toBeNull();
+    expect(usageResumeAt(paused({ reason: 'budget', resetsAt: 1_900_000_000 }))).toBeNull();
+    expect(usageResumeAt({ kind: 'team', run: { id: 'r', status: 'failed', pause: { reason: 'usage', resetsAt: 1 } } })).toBeNull();
+    expect(usageResumeAt({ kind: 'user' })).toBeNull();
+  });
+
+  it('never resumes an undone run by itself, and a run the person resumes is no longer undone', () => {
+    const undone = { id: 'r', status: 'paused', pause: { reason: 'usage', resetsAt: 1_900_000_000 }, undone: { restored: ['a'], removed: [] }, tasks: [] };
+    expect(usageResumeAt({ kind: 'team', run: undone })).toBeNull();
+    const resumed = applyTeamEvent(undone, { type: 'run-resumed', taskIds: [] });
+    expect(resumed).toMatchObject({ status: 'running' });
+    expect(resumed.undone).toBeUndefined();
   });
 
   it('keeps what a review asked to change after a later review approves', () => {
@@ -1505,5 +1522,18 @@ describe('try again with another AI', () => {
   it('answers with the AI picked, as the picker would send it', () => {
     const [first] = retryChoices([orqestraAI]);
     expect(effectiveTarget(first.target, [orqestraAI])).toMatchObject({ provider: 'conn_orqestraai', model: 'auto', family: 'anthropic' });
+  });
+});
+
+describe('request count on the run card', () => {
+  it('shows what has been used of what is allowed now, and nothing before the first request', () => {
+    expect(requestsText({ budget: { mode: 'adaptive', used: 31, allowed: 45, hardLimit: null, segment: 3 } })).toBe('31 of 45 requests');
+    expect(requestsText({})).toBe(null);
+    // The estimate made before the start stays while later events only carry the count.
+    let started = applyTeamEvent({ status: 'running', tasks: [] }, { type: 'budget', mode: 'adaptive', used: 0, allowed: 100, hardLimit: null, segment: 1, estimate: 26 });
+    started = applyTeamEvent(started, { type: 'budget', mode: 'adaptive', used: 3, allowed: 100, hardLimit: null, segment: 1 });
+    expect(requestsText(started)).toBe('3 of 100 requests (about 26 expected)');
+    const run = applyTeamEvent({ status: 'running', tasks: [] }, { type: 'budget', mode: 'adaptive', used: 1, allowed: 100, hardLimit: null, segment: 1 });
+    expect(requestsText(run)).toBe('1 of 100 requests');
   });
 });

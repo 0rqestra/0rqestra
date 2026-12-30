@@ -32,7 +32,7 @@ import {ConductorFigure} from './ConductorFigure.jsx';
 import {ProjectTree} from './ProjectTree.jsx';
 import {addressed,chatAddress,peopleFor,taskTitle} from './project-tree.mjs';
 import {
-moveStranded,movedText,productToOpen,parsePlan,cannotSendText,keepRequirements,resolveDependencies,startChain,startRefusal,CHAIN_MICROS,requirementsFor,outstandingRequirements,autoRecovery,chainFor,withLead,isAutoManager,teamTools,readTarget,saveTarget,effectiveTarget,retryChoices,historyFor,newAssistant,applyChatEvent,settleInterrupted,parsePlanRequest,plannerOf,replanMessage,planningUsage,parseRemember,addMemory,directPlanFor,undoableRunId,placeProducts,mergeProducts,readProblem,addProblem,problemsFor,fixMessage,editMessage,isRealAgent,autoTeam,mixTeam,usesOneTool,onlyManager,starterTeam,teamNeedsSetup,teamForPlan,productProgress,readyProviders,runProblem,agentFieldsToSave,teamMembers,managerSkillRefs,teamAgents,planAssignments,newTeamRun,applyTeamEvent,nodeStates,agentTarget,nodeFieldsFor,agentBadge,TEST_PROMPT,isTerminal,greeting,teamRunText, wantsTeam, accessRequestFor, accessRequestView, isNotice,toastMs,TOAST_FADE_MS, teamChangeText, nodeActivity, hasAgentTeam, coordinationFor, splitForCoordination, busyAgents, pendingDecisions, markDecisionsAsked, decisionMessage, autoDecisionAllowed, withQuestionCards, CAPABILITIES, CAPABILITY_LABEL, PERMISSIONS, PERMISSION_LABEL, roleCapabilities, rolePermissions, quickFixMessage, TOOL_NAMES}
+moveStranded,movedText,productToOpen,parsePlan,cannotSendText,keepRequirements,resolveDependencies,startChain,startRefusal,CHAIN_MICROS,requirementsFor,outstandingRequirements,autoRecovery,chainFor,withLead,isAutoManager,teamTools,readTarget,saveTarget,effectiveTarget,retryChoices,historyFor,newAssistant,applyChatEvent,settleInterrupted,parsePlanRequest,plannerOf,replanMessage,planningUsage,parseRemember,addMemory,directPlanFor,undoableRunId,placeProducts,mergeProducts,readProblem,addProblem,problemsFor,fixMessage,editMessage,isRealAgent,autoTeam,mixTeam,usesOneTool,onlyManager,starterTeam,teamNeedsSetup,teamForPlan,productProgress,readyProviders,runProblem,agentFieldsToSave,teamMembers,managerSkillRefs,teamAgents,planAssignments,newTeamRun,applyTeamEvent,nodeStates,agentTarget,nodeFieldsFor,agentBadge,TEST_PROMPT,isTerminal,greeting,teamRunText, wantsTeam, accessRequestFor, accessRequestView, isNotice,toastMs,TOAST_FADE_MS, teamChangeText, nodeActivity, hasAgentTeam, coordinationFor, splitForCoordination, busyAgents, pendingDecisions, markDecisionsAsked, decisionMessage, autoDecisionAllowed, usageResumeAt, withQuestionCards, CAPABILITIES, CAPABILITY_LABEL, PERMISSIONS, PERMISSION_LABEL, roleCapabilities, rolePermissions, quickFixMessage, TOOL_NAMES}
  from './live-chat.mjs';
 import {AgentRunsOn,TryAgent} from './AgentRuntime.jsx';
 import {AutoStep,PlanCard,TeamRunCard,PlannerCard,noTeamText} from './TeamRun.jsx';
@@ -65,7 +65,7 @@ import {insertAtCursor} from './voice-input.mjs';
 import {arrangeTree} from './tree-layout.mjs';
 import {aiProducts,AI_BOX_HEIGHT,aiActivity,aiLayout,hasAIView,tiedToOwnAI} from './tree-ai.mjs';
 import {AddAIPage,AILogo} from './AddAI.jsx';
-import {modelsOffWith,forTeam,readAISettings,saveAISettings} from './ai-settings.mjs';
+import {modelsOffWith,forTeam,readAISettings,saveAISettings,requestBudgetOf, orchestrationOf} from './ai-settings.mjs';
 import {colorFor} from './ai-logos.mjs';
 import {flavorOf,isCustomerApp,connectFirst,agentBillingNote,notReady,AI_STARTING} from './flavor-ui.mjs';
 import {mergeStatuses} from './add-ai-ui.mjs';
@@ -1128,19 +1128,19 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   // Retry one failed or blocked task from its run card (main/team/team-service.ts prepareRetry). The
   // main process checks the tools and Teams reservations first; { ok:false, reason } means nothing started.
   // What a start sends besides the plan and the team, for a Retry or an answer: after a restart nothing else knows it.
-  function retrySettings(){return {routing:flavor.commercial?'automatic':aiSettings.mode,toolModels:Object.fromEntries(readyProviders(chatProviders).map(s=>[s.provider,(s.models||[]).map(m=>({id:m.id,efforts:m.efforts||[]}))])),budget:{maxMicros:CHAIN_MICROS,spentMicros:0}};}
+  function retrySettings(){return {requestBudget:requestBudgetOf(aiSettings),...orchestrationOf(aiSettings),routing:flavor.commercial?'automatic':aiSettings.mode,toolModels:Object.fromEntries(readyProviders(chatProviders).map(s=>[s.provider,(s.models||[]).map(m=>({id:m.id,efforts:m.efforts||[]}))])),budget:{maxMicros:CHAIN_MICROS,spentMicros:0}};}
   async function retryTask(messageId,run,taskId,opts={}){
     const team=window.orqestra?.team;if(!team?.retry){setToast('Retry works in the installed app.');return {ok:false,message:'Retry works in the installed app.'};}
     if(retrying)return {ok:false,message:'A retry is already starting.'};
     if([...teamRuns.current.values()].some(r=>r.projectId===project.id))return {ok:false,message:'The team is already working in this project. Wait for it or stop it.'};
     const projectId=project.id;setRetrying(run.id);
     teamRuns.current.set(run.id,{projectId,messageId});
-    try{const result=await team.retry({runId:run.id,projectId,taskId,agents:teamAgents(graph,chatProviders),modelsOff:modelsOffFor(projectId),...(opts.switchTo?{switchTo:opts.switchTo}:{}),...retrySettings()});if(!result||result.ok===false)teamRuns.current.delete(run.id);return result;}
+    try{const result=await team.retry({runId:run.id,projectId,...(opts.resume?{resume:true,...(opts.auto?{auto:true}:{})}:{taskId}),agents:teamAgents(graph,chatProviders),modelsOff:modelsOffFor(projectId),...(opts.switchTo?{switchTo:opts.switchTo}:{}),...retrySettings()});if(!result||result.ok===false)teamRuns.current.delete(run.id);return result;}
     catch(error){teamRuns.current.delete(run.id);throw error;}
     finally{setRetrying(null);}
   }
   function focusComposer(){setTimeout(()=>{const box=document.querySelector('textarea[aria-label="Message your Manager"]');if(box){box.focus();box.setSelectionRange(box.value.length,box.value.length);}},0);}
-  function recoveryFor(m){return {routeRequest:{projectId:project.id,runId:m.run.id,agents:teamAgents(graph,chatProviders)},busy:Boolean(retrying)||Boolean(runningTeam),providerReady:p=>readyProviders(chatProviders).some(s=>s.provider===p),onSignIn:p=>{setAccountsFocus({provider:p});setPage('accounts');},onRecheck:()=>{void refreshProviders(true);},onConfigure:(agentId,role)=>{const node=agentId&&graph.nodes.find(n=>n.id===agentId);if(node){setDialog({kind:'edit',node:node.id});return;}const sameRole=graph.nodes.find(n=>n.role===role);if(sameRole){setDialog({kind:'edit',node:sameRole.id});return;}setPage('project');setView('split');setToast(`Add an agent with the role ${role} in the team tree, then retry.`);},onRetry:(taskId,opts)=>retryTask(m.id,m.run,taskId,opts),onTellManager:text=>{setInput(text);},onAccess:()=>setDialog({kind:'project-access',projectId:project.id})};}
+  function recoveryFor(m){return {routeRequest:{projectId:project.id,runId:m.run.id,agents:teamAgents(graph,chatProviders)},busy:Boolean(retrying)||Boolean(runningTeam),providerReady:p=>readyProviders(chatProviders).some(s=>s.provider===p),onSignIn:p=>{setAccountsFocus({provider:p});setPage('accounts');},onRecheck:()=>{void refreshProviders(true);},onConfigure:(agentId,role)=>{const node=agentId&&graph.nodes.find(n=>n.id===agentId);if(node){setDialog({kind:'edit',node:node.id});return;}const sameRole=graph.nodes.find(n=>n.role===role);if(sameRole){setDialog({kind:'edit',node:sameRole.id});return;}setPage('project');setView('split');setToast(`Add an agent with the role ${role} in the team tree, then retry.`);},onRetry:(taskId,opts)=>retryTask(m.id,m.run,taskId,opts),onResume:()=>retryTask(m.id,m.run,null,{resume:true}).then(r=>{if(r&&r.ok===false)setToast(r.reason?.title||r.message||'The run could not be resumed.');return r;}).catch(e=>setToast(String(e?.message||e).replace(/^Error invoking remote method '[^']+': (Error: )?/,''))),onTellManager:text=>{setInput(text);},onAccess:()=>setDialog({kind:'project-access',projectId:project.id})};}
   // After Work directly fetched the material: the team writes the result from the project folder, reviewed by every AI.
   function continueWithTeam(m){
     const i=project.messages.findIndex(x=>x.id===m.id);const asked=[...project.messages.slice(0,i)].reverse().find(x=>x.kind==='user')?.text||'';
@@ -1241,6 +1241,24 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
     window.orqestra?.access?.finishRun?.(projectId,m.run.id).catch(()=>{});
     sendLive(replanMessage(m.run,project.messages.flatMap(x=>x.kind==='team'&&x.run&&x.run.id!==m.run.id?runFiles(x.run):[]),runChanges[m.run.id]?.held),project.messages.map(x=>x.id===m.id?{...x,run:{...markDecisionsAsked(x.run,(x.run.decisions||[]).map(d=>d.key)),autoReplan:'sent'}}:x),[],{team:true,codexOnly:m.run.codexOnly,requirements:rec.requirements,chain:rec.chain,auto:'replan'});
   },[project.id,project.messages.length,project.messages.at(-1)?.run?.status,replyingHere,toolReady]);
+  // A run paused because no AI had usage left continues by itself when the provider said it is back (Settings: resume
+  // automatically), once per reported time, with what it already used (never a new budget, never paid API).
+  const resumed=useRef(new Set());const retryRef=useRef(null);retryRef.current=retryTask;
+  useEffect(()=>{
+    if(general||aiSettings.autoResume===false)return;
+    const m=project.messages.at(-1);const due=usageResumeAt(m);if(due===null)return;
+    const key=`${project.id}:${m.run.id}:${due}`;if(resumed.current.has(key))return;
+    let timer=null;
+    const fire=()=>{
+      // Another run or retry first: try again shortly.
+      if([...teamRuns.current.values()].some(r=>r.projectId===project.id)){timer=setTimeout(fire,60_000);return;}
+      resumed.current.add(key);
+      void retryRef.current(m.id,m.run,null,{resume:true,auto:true}).then(r=>{if(r&&r.ok===false)setToast(r.reason?.title||r.message||'The run could not be resumed.');}).catch(e=>setToast(String(e?.message||e).replace(/^Error invoking remote method '[^']+': (Error: )?/,'')));
+    };
+    // A minute after the reset, and never past what a timer can hold.
+    timer=setTimeout(fire,Math.min(2_000_000_000,Math.max(0,due+60_000-Date.now())));
+    return ()=>clearTimeout(timer);
+  },[project.id,project.messages.length,project.messages.at(-1)?.run?.status,project.messages.at(-1)?.run?.pause?.resetsAt,aiSettings.autoResume]);
   const autoStarted=useRef(new Set());
   useEffect(()=>{
     if(project.autoStart===false||general)return;
@@ -1312,7 +1330,7 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
     const shaped=teamForPlan(graph,plan,forTeam(chatProviders,aiSettings).filter(s=>!codexOnlyOf(source)||s.provider==="codex"));const runGraph={...shaped.graph,nodes:shaped.graph.nodes.map(n=>shaped.added.includes(n.id)?withAgentKey(n,projectId):n)};const runPlan=shaped.plan;
     if(shaped.added.length||shaped.removed.length){const at=arrangeTree(runGraph);const placed={...runGraph,nodes:runGraph.nodes.map(n=>at[n.id]?{...n,...at[n.id]}:n)};saveProfileEdits(graph,placed);const change=teamChangeText(graph,placed,runPlan);const info=change?{id:id(),kind:'teamInfo',infoType:'team',text:change}:null;setProjects(ps=>ps.map(p=>{if(p.id!==projectId)return p;const at=p.messages.findIndex(m=>m.id===messageId);const messages=info&&at>=0?[...p.messages.slice(0,at),info,...p.messages.slice(at)]:p.messages;return {...p,graph:placed,teamBuilt:true,messages};}));setFitKey(k=>k+1);}
     const staffed=moveStranded(runGraph,chatProviders,modelsOffFor(projectId));if(staffed.moved.length)setToast(movedText(staffed.moved,chatProviders));
-    team.start({codexOnly:codexOnlyOf(source),runId,projectId,plan:about(projectId)?{...runPlan,rules:[...(runPlan.rules||[]),about(projectId)]}:runPlan,mode:aiSettings.teamSize||'auto',...(chain.spentCalls?{spentCalls:chain.spentCalls}:{}),budget:{maxMicros:CHAIN_MICROS,spentMicros:chain.spentMicros},agents:teamAgents(staffed.graph,chatProviders),modelsOff:modelsOffFor(projectId),panelTools:readyProviders(forTeam(chatProviders,aiSettings)).map(s=>s.provider),routing:flavor.commercial?'automatic':aiSettings.mode,toolModels:Object.fromEntries(readyProviders(chatProviders).map(s=>[s.provider,(s.models||[]).map(m=>({id:m.id,efforts:m.efforts||[]}))]))}).then(result=>{const refused=startRefusal(result);if(!refused)return;notStarted(refused.summary,refused.needsPerson);if(!refused.needsPerson&&linkedTeam&&!opts.queued)checkCoordination(projectId,assistantId,runPlan);}).catch(error=>notStarted(String(error?.message||error).replace(/^Error invoking remote method '[^']+': (Error: )?/,'')));
+    team.start({codexOnly:codexOnlyOf(source),runId,projectId,plan:about(projectId)?{...runPlan,rules:[...(runPlan.rules||[]),about(projectId)]}:runPlan,mode:aiSettings.teamSize||'auto',...(chain.spentCalls?{spentCalls:chain.spentCalls}:{}),budget:{maxMicros:CHAIN_MICROS,spentMicros:chain.spentMicros},agents:teamAgents(staffed.graph,chatProviders),modelsOff:modelsOffFor(projectId),requestBudget:requestBudgetOf(aiSettings),...orchestrationOf(aiSettings),panelTools:readyProviders(forTeam(chatProviders,aiSettings)).map(s=>s.provider),routing:flavor.commercial?'automatic':aiSettings.mode,toolModels:Object.fromEntries(readyProviders(chatProviders).map(s=>[s.provider,(s.models||[]).map(m=>({id:m.id,efforts:m.efforts||[]}))]))}).then(result=>{const refused=startRefusal(result);if(!refused)return;notStarted(refused.summary,refused.needsPerson);if(!refused.needsPerson&&linkedTeam&&!opts.queued)checkCoordination(projectId,assistantId,runPlan);}).catch(error=>notStarted(String(error?.message||error).replace(/^Error invoking remote method '[^']+': (Error: )?/,'')));
   }
   const runningTeam=[...project.messages].reverse().find(m=>m.kind==='team'&&m.run?.status==='running');
   // What still runs in this chat (chats.mjs chatWork): the Stop button in the message box stops all of it, as in other AI

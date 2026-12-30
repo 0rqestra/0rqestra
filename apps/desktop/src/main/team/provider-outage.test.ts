@@ -116,6 +116,19 @@ describe("an AI that cannot answer during a run (Gemini, 27 December)", () => {
     expect(JSON.stringify(events)).not.toMatch(/Fixing: Reviewer/);
   });
 
+  it("asks the other reviewer when a named reviewer's AI fails, without a pool, and stops asking the failing one first", async () => {
+    const agents = parseAgents([
+      { id: "s", name: "Stridsutvecklare", role: "Builder", priority: 1, tool: "claude", model: null, effort: null },
+      { id: "r1", name: "Rex", role: "Code Reviewer", priority: 1, tool: "codex", model: null, effort: null },
+      { id: "r2", name: "Ria", role: "Code Reviewer", priority: 2, tool: "claude", model: null, effort: null },
+    ]);
+    const { finished, codex, events } = await run({ reject: 0, broken: ["codex"], pool: [], agents });
+    expect(finished.status).toBe("done");
+    expect(events.filter((e) => e.type === "task" && (e as { status?: string }).status === "unverified")).toHaveLength(0);
+    // The first failure moves the review to Ria; after the second Rex is tried last, not first for every task.
+    expect(codex.reviews).toBeLessThanOrEqual(2);
+  });
+
   it("keeps the work, not verified, when no reviewer can answer, and the tasks after it go on", async () => {
     const { finished, gemini, events } = await run({ reject: 0, broken: ["codex"], pool: [] });
     const statuses = events.filter((e) => e.type === "task").map((e) => (e as { status?: string }).status);

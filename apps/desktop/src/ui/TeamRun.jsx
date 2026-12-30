@@ -5,7 +5,7 @@ import { runFacts } from './reply-facts.mjs';
 import { ReplyDetails, WhoLabel } from './ReplyFacts.jsx';
 // The notice under a run that did not fully finish: what is done, unverified or open, written by code (never the model's claim).
 import { autoStep, creditsStopped, fixedAfterReview, githubLine, runEndMessage, undoneText, unfinishedFiles, addedFiles } from './calm-run.mjs';
-import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention, holderName } from './live-chat.mjs';
+import { directReply, elapsed, runUsage, slowText, TEAM_ROLES, textParts, TOOL_NAMES, runNeedsAttention, holderName, requestsText } from './live-chat.mjs';
 import { resetText, switchText } from './backup-ui.mjs';
 import { errorText } from './teams-ui.mjs';
 // The plan as a live checklist while the team works.
@@ -28,7 +28,7 @@ function More({ children, label = 'Show more' }) {
 // Phase 7.1: a review waiting for a free reviewer (the runner's note) is shown as queued, not as in review.
 const queuedReview = (t) => t.status === 'reviewing' && /^Review queued/.test(t.note || '');
 
-const RUN_LABEL = { running: 'The team is working', done: 'Finished', failed: 'Did not finish', stopped: 'Stopped' };
+const RUN_LABEL = { running: 'The team is working', done: 'Finished', failed: 'Did not finish', stopped: 'Stopped', paused: 'Paused' };
 
 // Live Sync phase 3: what the shared task register said about this plan before it is assigned
 // (main/teams/task-registry.ts). blocked: a teammate holds a file, so the plan waits or changes;
@@ -385,6 +385,7 @@ export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink,
           {running && onPause && <button type="button" className="shell-button" onClick={() => onPause(!run.paused)}>{run.paused ? 'Resume' : 'Pause'}</button>}
           {/* The customer app: the Orqestra AI credits ran out during the run. Plan and usage shows what is left and when it fills up. */}
           {!running && onUsage && creditsStopped(run) && <button type="button" className="shell-button" onClick={onUsage}>Plan and usage</button>}
+          {(run.status === 'paused' || run.interrupted) && !run.undone && recovery?.onResume && <button type="button" className="shell-button" disabled={recovery.busy} onClick={() => { void recovery.onResume(); }}>Resume</button>}
           {run.status === 'failed' && onReplan && !handled && <button type="button" className="shell-button" onClick={onReplan}>Ask the Manager to fix it</button>}
           {/* After Stop: the Manager plans what is left, on top of the files the team already wrote. */}
           {run.status === 'stopped' && onReplan && !handled && !run.undone && <button type="button" className="shell-button" title="Ask the Manager to plan what is left" onClick={onReplan}>Continue</button>}
@@ -397,7 +398,7 @@ export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink,
       <details className="chat-work-disclosure">
         <summary>Details</summary>
         <div className="chat-work-details">
-          <div className="team-head"><strong>{RUN_LABEL[run.status] || run.status}</strong>{!running && run.startedAt && run.endedAt ? <span className="team-took">in {elapsed(run.endedAt - run.startedAt)}</span> : null}<span className="team-goal">{run.goal}</span></div>
+          <div className="team-head"><strong>{run.status === 'paused' && run.pause?.reason === 'usage' ? 'Waiting for usage' : run.status === 'paused' ? 'Paused – budget' : RUN_LABEL[run.status] || run.status}</strong>{!running && run.startedAt && run.endedAt ? <span className="team-took">in {elapsed(run.endedAt - run.startedAt)}</span> : null}{requestsText(run) ? <span className="team-took">{requestsText(run)}</span> : null}<span className="team-goal">{run.goal}</span></div>
       <ul className="team-tasks">
         {run.tasks.map((t) => (
           <li key={t.id} className={`team-task task-${t.status}`}>

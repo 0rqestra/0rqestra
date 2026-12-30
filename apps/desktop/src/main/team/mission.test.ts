@@ -305,7 +305,7 @@ describe("follow-ups between specialists", () => {
     const codex2 = new Tool("codex", (p) => (isReview(p) ? APPROVE : p.includes("Your name in the team: tst.") ? deliver(p, proposal({ to: "code", title: "Fix", goal: "Fix.", deliverables: ["fix.js"], why: "w" })) : deliver(p)));
     const h2 = harness(planOf([task("t1", "Tester", ["t.test.js"])]), [dev, tester, rev], { claude: new Tool("claude"), codex: codex2 }, { limits: { maxCalls: 3 } });
     await h2.run.start();
-    expect(h2.last("f1")).toMatchObject({ status: "failed", reason: { kind: "limit" } });
+    expect(h2.last("f1")).toMatchObject({ status: "blocked", reason: { kind: "limit" } });
   });
 
   it("after a restart, a follow-up already created is not created again, and its version is known", () => {

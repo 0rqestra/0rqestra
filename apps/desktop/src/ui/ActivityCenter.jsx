@@ -17,9 +17,10 @@ const answered = (questions, choices) => {
 };
 
 function Item({ item, actions }) {
-  const live = item.status === 'running' || item.status === 'approval' || item.status === 'paused';
+  // item.waiting: a run paused for lack of resources. Nothing runs, so it has no clock, Stop or Pause.
+  const live = !item.waiting && (item.status === 'running' || item.status === 'approval' || item.status === 'paused');
   const time = item.startedAt ? elapsed((live ? Date.now() : item.endedAt || item.startedAt) - item.startedAt) : null;
-  const facts = [item.who, STATUS_LABEL[item.status], item.progress, live && time].filter(Boolean).join(' · ');
+  const facts = [item.who, item.label || STATUS_LABEL[item.status], item.progress, live && time].filter(Boolean).join(' · ');
   return (
     <li className={`activity-item is-${item.status}`}>
       <div className="activity-item-head"><StatusMark status={item.status} /><strong>{item.title}</strong></div>
@@ -31,9 +32,9 @@ function Item({ item, actions }) {
       {item.type === 'reply' && item.status === 'approval' && actions.webAsk(item) && <WebSearchCard ask={actions.webAsk(item)} onAnswer={(a) => actions.answerWeb(item, a)} />}
       <div className="activity-actions">
         <button type="button" className="button" onClick={() => actions.open(item.chatId)}>Open chat</button>
-        {(item.status === 'running' || item.status === 'paused') && <button type="button" className="button" onClick={() => actions.stop(item)}>Stop</button>}
+        {!item.waiting && (item.status === 'running' || item.status === 'paused') && <button type="button" className="button" onClick={() => actions.stop(item)}>Stop</button>}
         {item.type === 'run' && item.status === 'running' && actions.pause && <button type="button" className="button" onClick={() => actions.pause(item, true)}>Pause</button>}
-        {item.type === 'run' && item.status === 'paused' && actions.pause && <button type="button" className="button" onClick={() => actions.pause(item, false)}>Resume</button>}
+        {!item.waiting && item.type === 'run' && item.status === 'paused' && actions.pause && <button type="button" className="button" onClick={() => actions.pause(item, false)}>Resume</button>}
         {item.type === 'queued' && <button type="button" className="button" onClick={() => actions.unqueue(item)}>Remove</button>}
       </div>
     </li>

@@ -7,7 +7,7 @@ import { DockerCard, useDocker } from './DockerSetup.jsx';
 import { AILogo } from './AddAI.jsx';
 import { EmptyTeams } from './EmptyTeams.jsx';
 import { accountsPageName, flavorOf, isCustomerApp, noAIYet } from './flavor-ui.mjs';
-import { MAX_INSTRUCTIONS, modelChoices, TEAM_SIZES, toggleAI, toggleModel } from './ai-settings.mjs';
+import { BUDGET_MODES, MAX_AGENTS_AT_ONCE, MAX_INSTRUCTIONS, modelChoices, TEAM_SIZES, toggleAI, toggleModel } from './ai-settings.mjs';
 import { familiesFor, familyFor } from './project-tree.mjs';
 import { modelLabel } from './reply-facts.mjs';
 import { MOTIONS, MOTION_LABEL, MOTION_HELP } from './work-pulse.mjs';
@@ -250,6 +250,25 @@ function AIModelSettings({ statuses, aiSettings, onAISettings, onAccounts, comme
         {TEAM_SIZES.map((s) => { const on = (aiSettings.teamSize || 'auto') === s.id; return <button key={s.id} type="button" role="radio" aria-checked={on} className={`shell-button motion-option ${on ? 'is-active primary' : ''}`} onClick={() => onAISettings?.({ ...aiSettings, teamSize: s.id })}>{s.name}</button>; })}
       </div>
       <p className="settings-note">{(TEAM_SIZES.find((s) => s.id === (aiSettings.teamSize || 'auto')) || TEAM_SIZES[0]).text}</p>
+    </section>
+    <section className="ai-model-group ai-team-size" aria-label="Request budget">
+      <h4>Request budget for a run</h4>
+      <div className="theme-cards motion-options" role="radiogroup" aria-label="Request budget for a run">
+        {BUDGET_MODES.map((m) => { const on = (aiSettings.budgetMode || 'adaptive') === m.id; return <button key={m.id} type="button" role="radio" aria-checked={on} className={`shell-button motion-option ${on ? 'is-active primary' : ''}`} onClick={() => onAISettings?.({ ...aiSettings, budgetMode: m.id })}>{m.name}</button>; })}
+      </div>
+      <p className="settings-note">{(BUDGET_MODES.find((m) => m.id === (aiSettings.budgetMode || 'adaptive')) || BUDGET_MODES[0]).text}</p>
+      <label className="settings-row"><span><strong>Planned requests</strong><small>One request is one question to one agent. Retries and reviews count.</small></span>
+        <input type="number" className="settings-input settings-number" min="1" max="10000" aria-label="Planned requests" placeholder="100" value={aiSettings.plannedRequests ?? 100} onChange={(e) => onAISettings?.({ ...aiSettings, plannedRequests: e.target.value === '' ? '' : Math.floor(Number(e.target.value)) || 100 })}/></label>
+      <label className="settings-row"><span><strong>Hard limit</strong><small>Optional. A run never passes it; it pauses there.</small></span>
+        <input type="number" className="settings-input settings-number" min="1" max="10000" aria-label="Hard request limit" placeholder="None" value={aiSettings.hardRequestLimit ?? ''} onChange={(e) => onAISettings?.({ ...aiSettings, hardRequestLimit: Math.floor(Number(e.target.value)) || null })}/></label>
+      <label className="settings-row"><span><strong>Resume automatically</strong><small>A run paused for usage continues when the limit resets, while the app is open. Paid API use is never turned on for it.</small></span>
+        <input type="checkbox" role="switch" aria-label="Resume automatically" checked={aiSettings.autoResume !== false} onChange={(e) => onAISettings?.({ ...aiSettings, autoResume: e.target.checked })}/></label>
+      <label className="settings-row"><span><strong>Recover automatically</strong><small>A part others wait for that did not pass gets one more round with a different approach.</small></span>
+        <input type="checkbox" role="switch" aria-label="Recover automatically" checked={aiSettings.autoRecovery !== false} onChange={(e) => onAISettings?.({ ...aiSettings, autoRecovery: e.target.checked })}/></label>
+      <label className="settings-row"><span><strong>Replace stalled agents</strong><small>A silent or crashing agent is replaced. Work never moves to a paid API by itself.</small></span>
+        <input type="checkbox" role="switch" aria-label="Replace stalled agents" checked={aiSettings.replaceAgents !== false} onChange={(e) => onAISettings?.({ ...aiSettings, replaceAgents: e.target.checked })}/></label>
+      <label className="settings-row"><span><strong>Agents working at once</strong><small>Up to {MAX_AGENTS_AT_ONCE}, plus the Manager. Empty: the app decides from the connected AIs.</small></span>
+        <input type="number" className="settings-input settings-number" min="1" max={MAX_AGENTS_AT_ONCE} aria-label="Agents working at once" placeholder="Auto" value={aiSettings.maxAgents ?? ''} onChange={(e) => onAISettings?.({ ...aiSettings, maxAgents: Math.min(MAX_AGENTS_AT_ONCE, Math.floor(Number(e.target.value)) || 0) || null })}/></label>
     </section>
     {/* Step 5 of the three-layer plan (main/team/quick-fix.ts): experimental, so only in Orqestra Dev and off by default. */}
     {!customer && <section className="ai-model-group" aria-label="Quick fixes">
