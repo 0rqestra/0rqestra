@@ -458,6 +458,10 @@ export class TeamRun {
   // teammate's sync or an editor.
   private readonly bases: FileBases;
   private readonly requests: RequestBudget;
+  private readonly requestSettings: BudgetSettings;
+  private readonly priorCalls: number;
+  // Tasks a restart found unfinished: a resume continues them (resumable).
+  private readonly interrupted = new Set<string>();
   // Finished or delivered work, only ever growing: what another budget segment is opened for.
   private readonly advanced = new Set<string>();
   // Set when a resource limit stopped work.
@@ -634,8 +638,11 @@ export class TeamRun {
     // More AIs in the pool: more tasks side by side (up to 8), unless the caller set the limit.
     const pool = options.pool?.length ?? 0;
     if (pool > 1 && !options.limits?.maxParallel) this.limits.maxParallel = Math.max(this.limits.maxParallel, Math.min(8, pool));
-    const planned = budgetSettings(options.requestBudget ?? (options.limits?.maxCalls ? { mode: "fixed" } : {}), this.limits.maxCalls);
-    this.requests = new RequestBudget(planned, Math.max(0, Math.floor(options.spentCalls ?? 0)));
+    const planned = budgetSettings(options.requestBudget ?? options.restore?.limits?.requests ?? (options.limits?.maxCalls ? { mode: "fixed" } : {}), this.limits.maxCalls);
+    // Requests earlier runs of the same work used: a re-plan's chain, or this run before a restart.
+    this.priorCalls = Math.max(0, Math.floor(options.spentCalls ?? options.restore?.spent?.calls ?? 0));
+    this.requestSettings = planned;
+    this.requests = new RequestBudget(planned, this.priorCalls);
     this.gate = new ProviderGate(options.providerLimits ?? {});
     if (options.restore) this.restoreFrom(options.restore);
   }
@@ -649,6 +656,7 @@ export class TeamRun {
       const status: TaskStatus = s === "done" || s === "unverified" || s === "failed" || s === "blocked" ? s : "stopped";
       this.status.set(t.id, status);
       this.cause.set(t.id, status === "stopped" ? "halted" : "own");
+      if (status === "stopped") this.interrupted.add(t.id);
       const out = r.outputs[t.id];
       if (out && (status === "done" || status === "unverified" || r.tasks[t.id]?.pendingReview)) this.outputs.set(t.id, out);
       const cp = r.tasks[t.id];
@@ -707,6 +715,8 @@ export class TeamRun {
         ...(this.mode ? { mode: this.mode } : {}),
         ...(this.pauseState ? { pause: this.pauseState } : {}),
         ...(this.ledger.last ? { usageSeq: this.ledger.last } : {}),
+        spent: { calls: this.priorCalls + this.calls, micros: Math.max(0, (this.o.budget?.spentMicros ?? 0) + this.micros) },
+        limits: { requests: this.requestSettings, ...(this.o.budget ? { maxMicros: this.o.budget.maxMicros } : {}) },
         ...(this.finalRounds ? { wholeJob: { rounds: this.finalRounds, notes: this.finalNotes, rejected: Object.fromEntries(this.wholeJob) } } : {}),
       });
     } catch {
@@ -2130,6 +2140,8 @@ The user answered: ${q.answer}`);
         ...(panel.length > 1 ? [`${panel.length} reviewers (${panel.map((r) => TOOL_NAME[r.tool] ?? r.tool).join(", ")}) review this at the same time; the author gets all your points together. Approve only when you would hand this in as it is.`] : []),
         ...(own.ran.length ? [`The app ran the project's checks on this version (${this.o.checks?.mode === "local" ? "on this computer" : "in a locked container"}): ${own.notes.join(", ")}.`] : ["No code was run: agents cannot run tools in this version, so any test results in the author's brief are agent-reported."]),
       ];
+      // Delivered and waiting for review: after a restart, or a stop during the review, only the review is asked for.
+      this.checkpoint(task, { pendingReview: { kinds: [...new Set(chosen.reviewers.flatMap((r) => chosen.kinds.get(r.id) ?? (["review"] as Capability[])))], versions: [...fileVersions(workspace, saved.map((f) => f.path))], checks } });
       const rejected = await this.reviewDelivery(task, worker, attempt, resolved, changes, checks, brief, chosen, approvedText, rechecking);
       if (!rejected) return;
       this.rejectedVersion.set(task.id, { files: new Map(outgoing.map((f) => [f.path.toLowerCase(), f.content])), reason: rejected.lastReason });
@@ -3960,9 +3972,16 @@ The user answered: ${q.answer}`);
     return this.o.plan.tasks.filter((t) => ["failed", "blocked"].includes(this.status.get(t.id) ?? "") && ["limit", "usage_limit"].includes(this.reasonOf.get(t.id) ?? "")).map((t) => t.id);
   }
 
+  // What a resume continues: the tasks a resource limit holds and, after a restart, the ones the closed app left
+  // unfinished.
+  resumable(): string[] {
+    const held = new Set(this.limited());
+    return this.o.plan.tasks.filter((t) => held.has(t.id) || (this.interrupted.has(t.id) && this.status.get(t.id) === "stopped")).map((t) => t.id);
+  }
+
   // Retry (run card): runs one failed or blocked task again, with the agents as they are now, and
   // then the tasks that were waiting for it. Finished tasks keep their output and never run again.
-  async retry(taskIds: string | string[], agents: TeamAgent[], writeGuard?: { authorize(paths: string[]): Promise<void> }, options: { switchTo?: string } = {}): Promise<void> {
+  async retry(taskIds: string | string[], agents: TeamAgent[], writeGuard?: { authorize(paths: string[]): Promise<void> }, options: { switchTo?: string; keepBudget?: boolean } = {}): Promise<void> {
     const { plan } = this.o;
     if (this.active_) throw new Error("The team is still working on this run.");
     // Several tasks at once: the ones an answer from the person was waiting for (phase 6).
@@ -4006,12 +4025,13 @@ The user answered: ${q.answer}`);
     if (writeGuard) this.o.writeGuard = writeGuard;
     else delete this.o.writeGuard;
     this.stopped = false;
-    // A fresh request budget for the retry; usage keeps adding up for the whole run.
-    this.requests.renew(this.calls);
+    // A fresh request budget for a retry the person asked for; usage keeps adding up for the whole run. An automatic
+    // resume continues within what is left: it never opens a new allowance.
+    if (!options.keepBudget) this.requests.renew(this.calls);
     this.budgetStop = null;
     this.pauseState = null;
     // Likewise a fresh cost budget, counted from what the run has spent so far (the person asked for the retry).
-    if (this.o.budget) this.o.budget = { maxMicros: this.o.budget.maxMicros, spentMicros: -this.micros };
+    if (this.o.budget && !options.keepBudget) this.o.budget = { maxMicros: this.o.budget.maxMicros, spentMicros: -this.micros };
     // The task, and every task that waited for it (directly or through others) or never started
     // because the run halted. Tasks blocked for their own reasons stay as they are.
     const again = new Set(ids);

@@ -71,6 +71,10 @@ export interface RunState {
   pause?: import("./runner").RunPause;
   // The number of the run's last request (usage-ledger.ts), so requests after a restart are numbered on from it.
   usageSeq?: number;
+  // What this piece of work has used and its limits (runner.ts), so a restart neither forgets them nor opens a fresh
+  // allowance past the person's hard limit.
+  spent?: { calls: number; micros: number };
+  limits?: { requests: import("./request-budget").BudgetSettings; maxMicros?: number };
   wholeJob?: { rounds: number; notes: string[]; rejected: Record<string, { fix: boolean; problems: string[]; reviewer: string }> };
 }
 

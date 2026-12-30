@@ -568,6 +568,28 @@ describe("phase 7: parallel specialists (TeamRun)", () => {
     expect(two.calls.some((c) => c.prompt.includes("PROJECT ONE ONLY"))).toBe(false);
   });
 
+  it("keeps what a run has used across a restart: an automatic resume opens no new allowance, a hard limit is never passed", async () => {
+    const tools = () => ({ claude: new Tool("claude"), codex: new Tool("codex") });
+    const plan = planOf([task("a", "a.js"), task("b", "b.js"), task("c", "c.js")]);
+    const team = [devs(1)[0]!, rev];
+    for (const [budget, resumedByPerson] of [[{ mode: "fixed", planned: 2 }, true], [{ mode: "adaptive", planned: 100, hardLimit: 2 }, false]] as const) {
+      fs.rmSync(ws, { recursive: true, force: true }); fs.mkdirSync(ws);
+      const saved: RunState[] = [];
+      const h = harness(plan, team, tools(), { requestBudget: budget, checkpoints: { save: (s: RunState) => void saved.push(JSON.parse(JSON.stringify(s))) } });
+      await h.run.start();
+      expect(h.finished().status).toBe("paused");
+      expect(saved.at(-1)!.spent!.calls).toBe(2);
+
+      const again = tools();
+      const restored = new TeamRun({ plan, agents: team, adapters: again, workspace: ws, cwd: dir, emit: () => {}, restore: saved.at(-1)! });
+      await restored.retry(restored.resumable(), team, undefined, { keepBudget: true });
+      expect([...again.claude.calls, ...again.codex.calls]).toHaveLength(0);
+      await restored.retry(restored.resumable(), team);
+      // The person's own resume opens a new segment, but never past the hard limit.
+      expect([...again.claude.calls, ...again.codex.calls].length > 0).toBe(resumedByPerson);
+    }
+  });
+
   it("an app restart during parallel work: finished tasks never run again, the others continue on Retry", async () => {
     const saved: RunState[] = [];
     const slow = new Tool("codex", (p) => (isReview(p) ? APPROVE : deliver(p)), 60);
@@ -588,7 +610,9 @@ describe("phase 7: parallel specialists (TeamRun)", () => {
     const left = ["a", "b", "c", "d"].filter((id) => !done.includes(id));
     await restored.retry(left, [devs(1)[0]!, devs(3)[2]!, rev]);
     expect(["a", "b", "c", "d"].every((id) => restored.statusOf(id) === "done")).toBe(true);
-    expect(codex.work().map((c) => c.task).sort()).toEqual(left.sort());
+    // A task that had delivered and only waited for its review is reviewed, not built again.
+    const delivered = left.filter((id) => state.tasks[id]?.pendingReview);
+    expect(codex.work().map((c) => c.task).sort()).toEqual(left.filter((id) => !delivered.includes(id)).sort());
   });
 
   it("a decision asked again after the plan's text was given goes to the person as one card with its options (found in the real app)", async () => {

@@ -153,7 +153,7 @@ export function parseToolModels(raw: unknown): ToolModels {
 const KEEP_RUNS = 12;
 
 // taskIds: several tasks at once (the ones an answer from the person was waiting for, phase 6); taskId is the first.
-export type RetryPrepared = { kept: KeptRun; runId: string; taskId: string; taskIds?: string[]; agents: TeamAgent[]; coordId: string; scope: Plan; switchTo?: string };
+export type RetryPrepared = { kept: KeptRun; runId: string; taskId: string; taskIds?: string[]; agents: TeamAgent[]; coordId: string; scope: Plan; switchTo?: string; auto?: boolean };
 
 // A start that only the person can make possible: the window says so and asks the Manager for no new plan (team-ipc.ts).
 export class NeedsPerson extends Error {}
@@ -437,7 +437,7 @@ export class TeamService {
     const store = this.checkpoints;
     const checkpoints = store ? { save: (state: RunState) => store.save({ version: 1, runId, projectId, plan, savedAt: new Date().toISOString(), ...state }) } : undefined;
     return new TeamRun({ runId, projectId, decisions: this.decisions, reviewByRisk: true, mode: kept.mode ?? "auto", ...(this.testRunner ? { tests: this.testRunner } : {}), checks: this.checksFor?.(projectId) ?? null, ...(this.webFor?.(projectId) ? { webSearch: this.webFor(projectId)! } : {}), ...(this.sharedFilesFor?.(projectId) ? { sharedFiles: this.sharedFilesFor(projectId)! } : {}), playbook: kept.playbook ?? sharedBook(this.shared?.view(projectId) ?? null) ?? this.decisions.playbook(projectId),
-      ...(this.shared ? { sharedContext: () => this.shared?.view(projectId) ?? null, refreshSharedContext: () => this.shared!.load(projectId) } : {}), ...(access && virtualResources ? { memory: (id) => access.missionMemory(id) } : {}), plan, agents, agentsNow: () => this.liveAgents.get(projectId) ?? agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.spentCalls && !restore ? { spentCalls: kept.spentCalls } : {}), ...(kept.requestBudget ? { requestBudget: kept.requestBudget } : {}), ...(kept.budget ? { budget: restore ? { maxMicros: kept.budget.maxMicros, spentMicros: 0 } : kept.budget } : {}), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(kept.routing ? { routing: kept.routing, toolModels: kept.toolModels ?? {} } : {}), ...(this.router ? { router: this.router } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(library ? { library } : {}), ...(virtualResources ? { virtualResources } : {}), ...(indexSources ? { indexSources } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
+      ...(this.shared ? { sharedContext: () => this.shared?.view(projectId) ?? null, refreshSharedContext: () => this.shared!.load(projectId) } : {}), ...(access && virtualResources ? { memory: (id) => access.missionMemory(id) } : {}), plan, agents, agentsNow: () => this.liveAgents.get(projectId) ?? agents, adapters: this.adapters, workspace, cwd: this.cwd(), snapshot, graph: CODE_GRAPH, usageLeft: () => sharedLimits.left(), ...(kept.spentCalls && !restore ? { spentCalls: kept.spentCalls } : {}), ...(kept.requestBudget ? { requestBudget: kept.requestBudget } : {}), ...(restore ? restoredBudget(kept.budget?.maxMicros ?? restore.limits?.maxMicros, restore) : kept.budget ? { budget: kept.budget } : {}), ...(kept.panelTools ? { panelTools: kept.panelTools, pool: kept.panelTools } : {}), ...(kept.routing ? { routing: kept.routing, toolModels: kept.toolModels ?? {} } : {}), ...(this.router ? { router: this.router } : {}), ...(writeGuard ? { writeGuard } : {}), ...(computer ? { computer } : {}), ...(library ? { library } : {}), ...(virtualResources ? { virtualResources } : {}), ...(indexSources ? { indexSources } : {}), ...(checkpoints ? { checkpoints } : {}), ...(restore ? { restore } : {}), emit: (event) => {
       kept.emit?.(runId, event);
       // The run's review (Manager chat → Review changes) shows what the app saw: outcomes per task.
       try {
@@ -490,16 +490,18 @@ export class TeamService {
     const v = (raw ?? {}) as Record<string, unknown>;
     if (typeof v.runId !== "string" || !ID.test(v.runId)) throw new Error("Invalid run id.");
     if (typeof v.projectId !== "string" || !ID.test(v.projectId)) throw new Error("Invalid project id.");
-    // resume: every task a resource limit holds, instead of one the person picked.
+    // resume: every task a resource limit holds (or a restart interrupted), instead of one the person picked. auto: the
+    // app resumes on its own, which continues within the budget that is left.
     const resume = v.resume === true;
+    const auto = resume && v.auto === true;
     if (!resume && (typeof v.taskId !== "string" || !ID.test(v.taskId))) throw new Error("Invalid task id.");
     const agentsNow = this.agentsIn(v);
     const kept = this.keptFor(v.runId, v.projectId, agentsNow, v);
     if (!kept || kept.projectId !== v.projectId) throw new Error("This run's details are no longer on this computer (the app was restarted and no checkpoint was kept), so its task cannot be retried here. Ask the Manager to fix it instead.");
     if (this.retrying.has(v.runId) || kept.run.running) throw new Error("This task is already being retried.");
     if ([...this.runs.values()].some((r) => r.projectId === v.projectId)) throw new Error("The team is already working in this project. Stop it or wait.");
-    const held = resume ? kept.run.limited() : [];
-    if (resume && !held.length) throw new Error("Nothing in this run is waiting for resources.");
+    const held = resume ? kept.run.resumable() : [];
+    if (resume && !held.length) throw new Error("Nothing in this run is waiting to continue.");
     const task = kept.plan.tasks.find((t) => t.id === (resume ? held[0] : v.taskId));
     if (!task) throw new Error("Unknown task.");
     if (!["failed", "blocked", "stopped"].includes(kept.run.statusOf(task.id) ?? "")) throw new Error("Only a task that failed or is blocked can be retried.");
@@ -513,7 +515,7 @@ export class TeamService {
     const coordId = `${v.runId}-retry${kept.retries}`.slice(0, 100);
     const ids = resume ? held : [task.id];
     const scope: Plan = { ...kept.plan, tasks: kept.plan.tasks.filter((t) => ids.includes(t.id) || t.dependsOn.some((d) => ids.includes(d))) };
-    return { kept, runId: v.runId, taskId: task.id, ...(resume ? { taskIds: held } : {}), agents, coordId, scope, ...(switchTo ? { switchTo } : {}) };
+    return { kept, runId: v.runId, taskId: task.id, ...(resume ? { taskIds: held } : {}), agents, coordId, scope, ...(switchTo ? { switchTo } : {}), ...(auto ? { auto } : {}) };
   }
 
   // Whether the tools the retried task needs are signed in, as a reason the card can act on.
@@ -555,7 +557,7 @@ export class TeamService {
     kept.emit = emit;
     this.runs.set(runId, { projectId: kept.projectId, run: kept.run });
     this.liveAgents.set(kept.projectId, p.agents);
-    void kept.run.retry(p.taskIds?.length ? p.taskIds : p.taskId, p.agents, writeGuard, p.switchTo ? { switchTo: p.switchTo } : {}).catch((error: unknown) => {
+    void kept.run.retry(p.taskIds?.length ? p.taskIds : p.taskId, p.agents, writeGuard, { ...(p.switchTo ? { switchTo: p.switchTo } : {}), ...(p.auto ? { keepBudget: true } : {}) }).catch((error: unknown) => {
       emit(runId, { type: "run-finished", status: "failed", summary: error instanceof Error ? error.message : String(error), files: [], calls: 0, usage: { inputTokens: 0, outputTokens: 0 } });
     }).finally(() => {
       this.runs.delete(runId);
@@ -909,6 +911,9 @@ export class TeamService {
     return { ...(routing ? { routing, toolModels: toolModelsWithModelsOff(parseToolModels(v.toolModels), this.modelsOff.get(v.projectId as string)) } : {}), ...(budget ? { budget } : {}), ...(v.requestBudget ? { requestBudget: budgetSettings(v.requestBudget, DEFAULT_LIMITS.maxCalls) } : {}) };
   }
 }
+
+// After a restart the cost budget counts what was already spent; a retry the person asks for starts it afresh.
+const restoredBudget = (maxMicros: number | undefined, restore: RunState) => (maxMicros ? { budget: { maxMicros, spentMicros: restore.spent?.micros ?? 0 } } : {});
 
 // A chain's cost budget in micro-dollars, as the window sends it (runner.ts budget): at most $100.
 function budgetOf(raw: unknown): { maxMicros: number; spentMicros: number } | null {
