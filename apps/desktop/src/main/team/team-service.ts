@@ -904,8 +904,10 @@ export class TeamService {
     return count;
   }
 
+  // The window's page went away (window-recovery.ts onPageGone) or the app quits: what the runs were doing is resumed
+  // from the run card, also without a restart (PR 712 review).
   stopAll(): void {
-    for (const entry of this.runs.values()) entry.run.stop();
+    for (const entry of this.runs.values()) entry.run.stop({ resumable: true });
     for (const handle of this.planning.values()) handle.stop();
   }
 

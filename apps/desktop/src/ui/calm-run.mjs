@@ -220,6 +220,10 @@ export function runEndMessage(run, { rest = null, published = false } = {}) {
   else if (failure) lines.push(`${/[.!?]$/.test(failure) ? failure : `${failure}.`} Ask me to continue in a moment; what is finished stays in the project.`);
   else if (kind) lines.push(REASON_HELP[kind]);
   else if (open.length) lines.push('Ask me to continue, or tell me what to change.');
+  // Some parts failed while others only wait for the budget or for usage (main/team/runner.ts finish): both are said,
+  // and the waiting ones continue with Resume (PR 712 review).
+  const held = run.status === 'failed' && run.pause ? open.filter((t) => t.reason?.kind === 'limit' || t.reason?.kind === 'usage_limit') : [];
+  if (held.length) lines.push(`${held.length === 1 ? `“${String(held[0].title).slice(0, 80)}” waits` : `${held.length} parts wait`} for ${run.pause.reason === 'usage' ? 'usage to be available again' : 'more budget'}: Resume continues ${held.length === 1 ? 'it' : 'them'}.`);
   return { tone: open.length ? 'failed' : 'unverified', text: lines.join(' ') };
 }
 

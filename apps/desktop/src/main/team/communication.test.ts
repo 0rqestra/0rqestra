@@ -449,5 +449,23 @@ describe("a question about how the code works", () => {
     expect(codeQuestion("Is the game for children or adults?", files)).toBeNull();
     expect(codeQuestion("Do you want a dark theme?", ["theme.css"])).toBeNull();
   });
+  // PR 712 review: a file name or a product's name alone does not make a question about code.
+  it("leaves a product decision that names a project file to the person", () => {
+    expect(codeQuestion("Should README.md be written in Swedish or English?", files)).toBeNull();
+    expect(codeQuestion("Ska game.js ha ljud eller inte?", files)).toBeNull();
+    expect(codeQuestion("Which logo should the README.md show?", files, ["The new one", "The old one"])).toBeNull();
+    expect(codeQuestion("Do you want vildmark/audio.js to play music at the start?", files)).toBeNull();
+  });
+  it("leaves a product decision with product names written like code to the person", () => {
+    expect(codeQuestion("Should the game support iPhone and iPad, or desktop only?", files)).toBeNull();
+    expect(codeQuestion("Do you want it on macOS and iOS?", files)).toBeNull();
+    expect(codeQuestion("Should we sell it on eBay or on YouTube?", files)).toBeNull();
+    expect(codeQuestion("Is the app for iPhone users?", files)).toBeNull();
+  });
+  it("still finds a question about code that is put as a choice", () => {
+    expect(codeQuestion("Should update() run before render()?", files)).toEqual([]);
+    expect(codeQuestion("Does game.js call createAudio before setWeather, or after?", files)).toEqual(["vildmark/game.js"]);
+    expect(codeQuestion("Which function in audio.js should startMusic call?", files)).toEqual(["vildmark/audio.js"]);
+  });
 });
 

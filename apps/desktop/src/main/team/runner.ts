@@ -35,6 +35,7 @@ import { fileVersion, fileVersions, listFiles, readFiles, writeFiles } from "./w
 import { baseOf, FileBases, textBase, type Base } from "./file-bases";
 import { conflictText, merge3 } from "./merge";
 import { isStuck, ProviderFailure, providerReason, TOOL_NAME, toolLabel, type ReservationConflict, type TaskReason } from "./recovery";
+import { RequestWatch, ResponseTimes, silenceLimit, type Activity, type WatchEnd } from "./watchdog";
 import { checkpointPrompt, makeCheckpoint, type CheckpointStep, type ConnectAttempt, type RunState, type TaskCheckpoint } from "./checkpoint";
 import { codeFiles, fileReader, graphExcerpts, graphInstructions, graphQuestion, isDiscovery, isGraphSkill, relatedTests, wantsGraph, wantsTests, type GraphProvider, type GraphStatus } from "./graph";
 import { SKIP } from "../access/folder-info";
@@ -166,7 +167,9 @@ export type TeamEvent =
   | { type: "tests"; running?: boolean; result?: TestResult }
   // Phase 7.1: a provider request with no output yet after slowMs (started: the provider's process is alive and began the
   // reply), reported once per request; nothing about the request changes.
-  | { type: "slow"; taskId: string; agentId: string; agentName: string; tool: ToolId; model: string | null; kind: "work" | "review"; afterMs: number; started: boolean };
+  // checking: silent past its limit (watchdog.ts), it gets a grace period before it is stopped; quietMs and activity say
+  // for how long and what it did last.
+  | { type: "slow"; taskId: string; agentId: string; agentName: string; tool: ToolId; model: string | null; kind: "work" | "review"; afterMs: number; started: boolean; checking?: boolean; quietMs?: number; activity?: Activity };
 
 // Why a run paused: the request or cost budget (why), or every AI that could go on is out of usage (resetsAt, when
 // the provider reported it).
@@ -418,8 +421,9 @@ const QUICK_FIX_REVIEW: ReviewRisk = { level: 0, why: "a quick fix, checked by t
 // take the task, it does, at most this often per task, and the failure does not use up one of the task's attempts.
 export const MAX_TECHNICAL_SWITCHES = 2;
 const TECHNICAL_FAILURES = new Set(["provider_error", "crashed", "timeout"]);
-// A request with no output at all after this long is stopped, and another agent or AI takes the task (the providers'
-// own limits are ten minutes and more).
+// A request with no sign of life at all for this long (no text, no thinking or tool step) gets one check and, silent
+// through its grace period too, is stopped so another agent or AI takes the task. The limit grows with the level of
+// effort, the prompt and how long the AI took before (watchdog.ts); the providers' own limits are ten minutes and more.
 export const STALL_MS = 6 * 60_000;
 // What the extra round of a failed task others wait for is told first.
 export const RECOVERY_NOTE = "Earlier attempts did not pass. Do not repeat the same approach: choose a different, simpler one that meets every acceptance criterion, and check each point below.";
@@ -449,6 +453,11 @@ export class TeamRun {
   private readonly holder = new Map<string, string>();
   private readonly limits: Limits;
   private calls = 0;
+  // How long each AI and model took to its first output in this run: a slow one gets more time before a check.
+  private readonly responseTimes = new ResponseTimes();
+  // Requests that have their place in the budget and are about to be sent (ask): taken in the same step as the check, so
+  // agents working at once can never pass the limit together (PR 712 review).
+  private reserved = 0;
   private readonly ledger = new UsageLedger();
   private stopped = false;
   private readonly active = new Set<{ stop(): void }>();
@@ -483,6 +492,7 @@ export class TeamRun {
   private readonly appParallel: number;
   // Tasks a restart found unfinished: a resume continues them (resumable).
   private readonly interrupted = new Set<string>();
+  private stopResumable = false;
   // Tasks that have had their one extra round.
   private readonly recovered = new Set<string>();
   // Finished or delivered work, only ever growing: what another budget segment is opened for.
@@ -887,7 +897,11 @@ export class TeamRun {
     return this.o.fileWait ?? { maxMs: 10 * 60_000, pollMs: 15_000 };
   }
 
-  stop(): void {
+  // resumable: the run did not stop because the person chose to, but because the window's page went away (team-service
+  // stopAll) while the app kept running. Its unfinished parts are then resumed like after a restart (PR 712 review),
+  // while a Stop the person pressed is followed by Continue, which plans what is left.
+  stop(options: { resumable?: boolean } = {}): void {
+    if (options.resumable && !this.stopped) this.stopResumable = true;
     this.stopped = true;
     // A paused run stops too: the waiting requests see the stop and end.
     this.resume();
@@ -902,6 +916,7 @@ export class TeamRun {
 
   private set(task: PlanTask, status: TaskStatus, agentId: string | null, attempt: number, note?: string, reason?: TaskReason, cause: "own" | "dependency" | "halted" = "own"): void {
     this.status.set(task.id, status);
+    if (status === "stopped" && this.stopResumable) this.interrupted.add(task.id);
     // Ready for dependents only while its delivered version is being reviewed; a fix, a failure or Stop ends that.
     if (status !== "reviewing") this.provisional.delete(task.id);
     this.cause.set(task.id, cause);
@@ -1161,11 +1176,16 @@ The user answered: ${q.answer}`);
   // Nothing more may be asked. A used-up planning segment opens the next one here when the run may have it.
   private outOfBudget(): boolean {
     if (this.costSpent()) { this.budgetStop = "cost"; return true; }
-    if (this.calls < this.requests.allowed) return false;
-    const next = this.requests.extend(this.calls, this.advanced.size);
+    if (this.committed < this.requests.allowed) return false;
+    const next = this.requests.extend(this.committed, this.advanced.size);
     if (!next.ok) { this.budgetStop = next.why; return true; }
     this.o.emit({ type: "budget", extended: true, ...this.requests.snapshot(this.calls) });
     return false;
+  }
+
+  // What the budget counts: the requests made and the ones that have their place.
+  private get committed(): number {
+    return this.calls + this.reserved;
   }
 
   private budgetMessage(): string {
@@ -1183,26 +1203,35 @@ The user answered: ${q.answer}`);
     while (this.pausedNow && !this.stopped) await this.pausedNow.wait;
     if (this.stopped) throw new Stopped();
     if (this.outOfBudget()) throw new Error(this.budgetMessage());
+    // Its place in the budget, in the same step as the check (nothing is awaited between them): released if it is never sent.
+    const place = { held: true };
+    this.reserved += 1;
+    const release = () => { if (place.held) { place.held = false; this.reserved -= 1; } };
     // Phase 7: the provider's limit of requests at once (execution.ts ProviderGate); the request waits for a place.
     // Free: taken at once, so the AI pool's load is counted before anything is awaited (a task starting right after
     // sees this AI as busy).
     let queueMs = 0;
     if (!this.gate.tryAcquire(agent.tool)) {
+      // While it waits for the provider, its place goes back: a request waiting in line holds no budget.
+      release();
       const waited = await this.gate.acquire(agent.tool);
       queueMs = waited;
       this.stats.providerWaits += 1;
       this.stats.providerWaitMs += waited;
       if (this.stopped) { this.gate.release(agent.tool); throw new Stopped(); }
       if (this.outOfBudget()) { this.gate.release(agent.tool); throw new Error(this.budgetMessage()); }
+      place.held = true;
+      this.reserved += 1;
     }
     try {
-      return await this.askNow(agent, prompt, { ...meta, queueMs });
+      return await this.askNow(agent, prompt, { ...meta, queueMs }, release);
     } finally {
+      release();
       this.gate.release(agent.tool);
     }
   }
 
-  private async askNow(agent: TeamAgent, input: string | PromptParts, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; effort?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number }): Promise<string> {
+  private async askNow(agent: TeamAgent, input: string | PromptParts, meta: { taskId: string; kind: CallKind; attempt: number; model?: string | undefined; effort?: string | undefined; sections?: Record<string, number> | undefined; queueMs?: number }, sent: () => void = () => {}): Promise<string> {
     // The fixed part first, so the provider's prompt cache can reuse it (prompts.ts PromptParts).
     const stable = typeof input === "string" ? "" : input.stable;
     let prompt = typeof input === "string" ? input : input.text;
@@ -1274,6 +1303,8 @@ The user answered: ${q.answer}`);
       ? (this.pictures.get(meta.taskId) ?? []).filter((p) => !session?.pictures.has(p.path)) : [];
     for (const p of pictures) session?.pictures.add(p.path);
     const handle = adapter.chat({ provider: agent.tool, model, effort, history: [], text: apart ? prompt : joinPrompt({ stable, text: prompt }), ...(apart ? { stable } : {}), ...(session ? { session: { id: session.id, resume: session.resume } } : {}), ...(pictures.length ? { attachments: pictures } : {}), cwd: this.o.cwd, raw: true });
+    // Its reserved place becomes a request made.
+    sent();
     this.calls += 1;
     // Every request updates the count the window shows; a checkpoint (50, 75, 90 percent) is marked once per segment.
     const passed = this.requests.checkpoint(this.calls);
@@ -1301,16 +1332,29 @@ The user answered: ${q.answer}`);
       this.slowCalls += 1;
       this.o.emit({ type: "slow", taskId: meta.taskId, agentId: agent.id, agentName: agent.name, tool: agent.tool, model, kind: meta.kind === "review" ? "review" : "work", afterMs: Date.now() - sentAtMs, started: began });
     }, this.o.slowMs ?? SLOW_FIRST_OUTPUT_MS);
-    // Nothing at all for far longer: the request is stopped, so another agent can take the task (below).
-    let stalled = false;
-    const stallMs = this.o.stallMs ?? STALL_MS;
-    const stallTimer = setTimeout(() => { if (firstOutputMs !== null || this.stopped) return; stalled = true; handle.stop(); }, stallMs);
+    // PR 712 review: the request is watched, not timed (watchdog.ts). Any sign of life keeps it going; silent past a limit
+    // that follows the request, it is checked once (reported as slow) and stopped only if it stays silent, so another
+    // agent can take the task (below). A hard upper limit holds however alive it is.
+    let stalled: WatchEnd | null = null;
+    const timesKey = `${agent.tool}:${model ?? "default"}`;
+    const stallMs = silenceLimit({ baseMs: this.o.stallMs ?? STALL_MS, effort, promptChars: prompt.length + stable.length, typicalMs: this.responseTimes.typical(timesKey) });
+    const watch = new RequestWatch({
+      limitMs: stallMs,
+      ...(this.o.stallMs !== undefined ? { graceMs: Math.max(10, Math.round(stallMs / 2)), maxMs: Math.max(stallMs * 20, 1000) } : {}),
+      onCheck: (quietMs) => {
+        if (this.stopped) return;
+        this.slowCalls += 1;
+        this.o.emit({ type: "slow", taskId: meta.taskId, agentId: agent.id, agentName: agent.name, tool: agent.tool, model, kind: meta.kind === "review" ? "review" : "work", afterMs: Date.now() - sentAtMs, started: began, checking: true, quietMs, activity: watch.activity });
+      },
+      onStop: (why) => { if (this.stopped || last?.type === "completed") return; stalled = why; handle.stop(); },
+    });
     try {
       for await (const event of handle.events) {
         last = event;
-        if (event.type === "started") began = true;
+        if (event.type === "started") { began = true; watch.sign("waiting"); }
+        if (event.type === "alive") watch.sign(event.activity);
         if (event.type === "delta") {
-          clearTimeout(stallTimer);
+          watch.sign("writing");
           if (firstOutputMs === null) firstOutputMs = Date.now() - sentAtMs;
           text += event.text;
           if (Date.now() - sentAt >= OUTPUT_EVERY_MS) { sentAt = Date.now(); output(false); }
@@ -1318,7 +1362,7 @@ The user answered: ${q.answer}`);
       }
     } finally {
       clearTimeout(slowTimer);
-      clearTimeout(stallTimer);
+      watch.end();
       if (session) this.sessionDone(session.key, last?.type === "completed", prompt.length + (last?.type === "completed" ? last.text.length : 0));
       this.load.set(agent.tool, Math.max(0, (this.load.get(agent.tool) ?? 1) - 1));
       this.active.delete(handle);
@@ -1343,10 +1387,21 @@ The user answered: ${q.answer}`);
         } else this.o.router?.record(routingOutcome);
       } catch { /* routing telemetry must never affect a run */ }
     }
-    if (last?.type === "completed") text = last.text || text;
-    const silent = stalled && !this.stopped && last?.type !== "completed" ? `No output for ${stallMs >= 60_000 ? `${Math.round(stallMs / 60_000)} minutes` : `${Math.round(stallMs / 1000)} seconds`}, so the request was stopped.` : null;
+    if (last?.type === "completed") {
+      text = last.text || text;
+      this.responseTimes.record(timesKey, firstOutputMs ?? Date.now() - sentAtMs);
+    }
+    const quietFor = (ms: number) => (ms >= 60_000 ? `${Math.round(ms / 60_000)} minutes` : `${Math.round(ms / 1000)} seconds`);
+    const silent = stalled && !this.stopped && last?.type !== "completed"
+      ? stalled === "too_long" ? `It worked for longer than any request may (${quietFor(Date.now() - sentAtMs)}), so the request was stopped.` : `No output for ${quietFor(stallMs)}, and still none after a check, so the request was stopped.`
+      : null;
     output(true, silent ?? (last?.type === "failed" ? last.message : last?.type === "completed" ? undefined : this.stopped || last?.type === "cancelled" ? "Stopped." : "No answer."));
-    if (silent) throw new ProviderFailure(`${agent.name}: ${silent}`, "timeout", agent.tool, agent.id, agent.name, model);
+    if (silent) {
+      const failure = new ProviderFailure(`${agent.name}: ${silent}`, "timeout", agent.tool, agent.id, agent.name, model);
+      // Alive but too long, or silent only after working: slow, not unreliable. Silent from the start: stuck.
+      failure.slow = stalled === "too_long" || watch.alive;
+      throw failure;
+    }
     if (this.stopped || last?.type === "cancelled") throw new Stopped();
     // An expired sign-in while working is a sign-in problem (signed_out), not a vague provider error (auth-failure.ts).
     if (last?.type === "failed" && model && isConnectionId(agent.tool) && (last.reason === "provider_error" || last.reason === "crashed") && !CONCURRENCY_ERROR.test(last.message ?? "")) {
@@ -1354,7 +1409,13 @@ The user answered: ${q.answer}`);
       if (agent.modelPinned && model === agent.model && !this.brokenModels.has(key)) this.notices.push(`${model}, the model you chose for ${agent.name}, could not answer. Choose another model for ${agent.name}, or set it to Auto so Orqestra can switch by itself.`);
       this.brokenModels.add(key);
     }
-    if (last?.type === "failed") { const f = asSignInProblem(last, agent.tool); throw new ProviderFailure(`${agent.name}: ${f.message}`, f.reason, agent.tool, agent.id, agent.name, model, f.resetsAt ?? null, f.limitModel); }
+    if (last?.type === "failed") {
+      const f = asSignInProblem(last, agent.tool);
+      const failure = new ProviderFailure(`${agent.name}: ${f.message}`, f.reason, agent.tool, agent.id, agent.name, model, f.resetsAt ?? null, f.limitModel);
+      // The provider's own time limit on a request that kept showing signs of life: slow, not unreliable.
+      if (f.reason === "timeout" && watch.alive) failure.slow = true;
+      throw failure;
+    }
     if (last?.type !== "completed") throw new Error(`${agent.name} gave no answer.`);
     return last.text;
   }
@@ -1553,6 +1614,8 @@ The user answered: ${q.answer}`);
   // second one in the run the AI is tried last, and taken out of the AI pool while others are left in it.
   private noteToolFailure(error: unknown, worker: TeamAgent): void {
     if (!(error instanceof ProviderFailure) || isConnectionId(worker.tool) || !TECHNICAL_FAILURES.has(error.reason) || CONCURRENCY_ERROR.test(error.message)) return;
+    // A slow AI is not an unreliable one (PR 712 review): the task still moves on, the AI stays in the pool.
+    if (error.slow) return;
     const count = (this.toolFailures.get(worker.tool) ?? 0) + 1;
     this.toolFailures.set(worker.tool, count);
     if (count !== UNRELIABLE_AFTER) return;
@@ -1794,7 +1857,7 @@ The user answered: ${q.answer}`);
         const now = this.team();
         const fit = (a: TeamAgent) => { const cur = now.find((x) => x.id === a.id); return cur && cur.ready !== false && qualifies(cur, needsOf(task)) && this.matchesTaskCapabilities(task, cur) ? cur : null; };
         const replacement = fit(next) ?? rotation.map(fit).find((a): a is TeamAgent => Boolean(a)) ?? null;
-        const check = mayAttempt({ attempt, maxAttempts, callsLeft: this.outOfBudget() ? 0 : this.requests.left(this.calls), stopped: this.stopped, qualified: Boolean(replacement) });
+        const check = mayAttempt({ attempt, maxAttempts, callsLeft: this.outOfBudget() ? 0 : this.requests.left(this.committed), stopped: this.stopped, qualified: Boolean(replacement) });
         if (!check.ok && check.why === "stopped") throw new Stopped();
         if (!check.ok && check.why === "budget") throw new Error(this.budgetMessage());
         if (!check.ok && check.why === "permission") {
@@ -3027,7 +3090,7 @@ The user answered: ${q.answer}`);
     const from = entries.find((e) => makerOf(e));
     const task = from ? makerOf(from) : [...plan.tasks].reverse().find((t) => makers.includes(t));
     // In a shared project a file outside the plan may be a teammate's: it is not taken here.
-    const mayAsk = task && (from || !this.o.writeGuard) && !this.connectTried && this.active_ && !this.stopped && !this.outOfBudget() && this.requests.left(this.calls) >= CONNECT_RESERVE;
+    const mayAsk = task && (from || !this.o.writeGuard) && !this.connectTried && this.active_ && !this.stopped && !this.outOfBudget() && this.requests.left(this.committed) >= CONNECT_RESERVE;
     if (task && mayAsk) {
       this.connectTried = true;
       if (!from) {
@@ -3765,7 +3828,7 @@ The user answered: ${q.answer}`);
   // Returns false when the question is not about code (or the agent may not read the project).
   private codeAnswer(task: PlanTask, worker: TeamAgent, need: ContextNeed, workspace: string, briefs: Map<string, ReturnBrief>, provided: string[]): boolean {
     if (!this.mayReadWorkspace(worker)) return false;
-    const named = codeQuestion(need.ref, this.knownFiles(2000));
+    const named = codeQuestion(need.ref, this.knownFiles(2000), need.options ?? []);
     if (!named) return false;
     for (const ref of named) {
       const f = resolveNeed(this.o.plan, task, { ...need, kind: "file", ref, options: [] }, workspace, briefs, contextBudget([worker], this.limits.contextChars), this.o.virtualResources, true);
@@ -4356,6 +4419,7 @@ The user answered: ${q.answer}`);
     if (writeGuard) this.o.writeGuard = writeGuard;
     else delete this.o.writeGuard;
     this.stopped = false;
+    this.stopResumable = false;
     this.applySettings(options.settings);
     // A fresh request budget for a retry the person asked for; usage keeps adding up for the whole run. An automatic
     // resume continues within what is left: it never opens a new allowance.
@@ -4423,7 +4487,7 @@ The user answered: ${q.answer}`);
           for (const t of startOrder(plan.tasks)) {
             if (running.size >= this.limits.maxParallel) break;
             // A budget that cannot grow keeps a request for each running task's review before another starts.
-            if (running.size && !this.requests.canGrow && this.requests.left(this.calls) < 2 * (running.size + 1)) break;
+            if (running.size && !this.requests.canGrow && this.requests.left(this.committed) < 2 * (running.size + 1)) break;
             const state = this.status.get(t.id);
             if ((state !== "waiting" && state !== "queued") || running.has(t.id)) continue;
             // Built on work a review rejected: it waits for the approval, and the card says for which task.
@@ -4436,7 +4500,7 @@ The user answered: ${q.answer}`);
             this.heldNote.delete(t.id);
             if (!t.dependsOn.every(finished)) continue;
             // Near the request limit a pending integration-check fix comes first: no other task starts until it has.
-            if (this.integrationPending.size && !this.integrationPending.has(t.id) && this.requests.left(this.calls) <= FIX_FIRST_RESERVE) continue;
+            if (this.integrationPending.size && !this.integrationPending.has(t.id) && this.requests.left(this.committed) <= FIX_FIRST_RESERVE) continue;
             // Assignment, checked again right before the start (phase 3): a free qualified agent, else the queue, else
             // the person's decision. No model is asked who should do it, and the Manager is never woken for it.
             // Phase 6: the mission is validated before an agent is chosen (goal, files, dependencies, references).
@@ -4561,7 +4625,11 @@ The user answered: ${q.answer}`);
     const pause = this.pauseOf();
     this.pauseState = pause;
     if (pause) this.persist();
-    if (pause) parts.push(pause.reason === "usage" ? "Paused: waiting for usage to be available again. Nothing failed because of this; resume continues from here" : "Paused: the budget is used up. Nothing failed because of this; resume continues from here");
+    // PR 712 review: "Nothing failed" only when nothing did. Parts a resource holds and parts that failed are both said.
+    const ownFailures = this.ownFailures();
+    if (pause) parts.push(ownFailures.length
+      ? `${pause.reason === "usage" ? "Waiting for usage" : "Budget reached"}: ${this.limited().length} part${this.limited().length === 1 ? "" : "s"} wait${this.limited().length === 1 ? "s" : ""} for ${pause.reason === "usage" ? "usage to be available again" : "more budget"}, and resume continues ${this.limited().length === 1 ? "it" : "them"}. ${ownFailures.length} part${ownFailures.length === 1 ? "" : "s"} failed for ${ownFailures.length === 1 ? "a reason of its own" : "reasons of their own"}`
+      : pause.reason === "usage" ? "Paused: waiting for usage to be available again. Nothing failed because of this; resume continues from here" : "Paused: the budget is used up. Nothing failed because of this; resume continues from here");
     if (failure) parts.push(String(failure).replace(/[.\s]+$/, ""));
     if (this.escalations.length) parts.push(`Needs the Manager or you: ${this.escalations.join("; ").replace(/[.\s]+$/, "")}`);
     if (this.notices.length) parts.push(this.notices.join(" ").replace(/[.\s]+$/, ""));
@@ -4574,17 +4642,23 @@ The user answered: ${q.answer}`);
     const codeWritten = [...this.written.values()].some((f) => isCode(f.path));
     const ran = Boolean(this.build) || this.tests?.state === "passed" || this.tests?.state === "failed";
     if (codeWritten && !ran) parts.push("Nothing was built or run by the app, so the code is not verified to work");
-    return this.finish(pause ? "paused" : ok && this.tests?.state !== "failed" && this.build?.ok !== false ? "done" : "failed", `${parts.join(". ")}.`, pause);
+    return this.finish(pause && !ownFailures.length ? "paused" : ok && this.tests?.state !== "failed" && this.build?.ok !== false ? "done" : "failed", `${parts.join(". ")}.`, pause);
   }
 
-  // Whether the run ended for lack of resources rather than because of the work: a spent budget, or tasks that only a
-  // usage limit holds (and the ones waiting for them), with nothing else failed.
+  // The parts that failed or are blocked for a reason of their own: not a resource limit, and not only waiting for
+  // another part.
+  private ownFailures(): PlanTask[] {
+    return this.o.plan.tasks.filter((t) => ["failed", "blocked"].includes(this.status.get(t.id) ?? "") && !["limit", "usage_limit", "dependency"].includes(this.reasonOf.get(t.id) ?? ""));
+  }
+
+  // What a resource holds: a spent budget, or tasks that only a usage limit holds. It is kept whether or not other parts
+  // failed (finish says which): those parts resume beside the failure, which a re-plan or the person handles.
   private pauseOf(): RunPause | null {
     const held = this.o.plan.tasks.filter((t) => ["failed", "blocked"].includes(this.status.get(t.id) ?? ""));
     const limited = held.filter((t) => this.reasonOf.get(t.id) === "limit");
     if (limited.length) return { reason: "budget", why: this.budgetStop ?? "fixed", detail: this.budgetMessage(), resetsAt: null };
     const usage = held.filter((t) => this.reasonOf.get(t.id) === "usage_limit");
-    if (!usage.length || held.some((t) => !["usage_limit", "dependency"].includes(this.reasonOf.get(t.id) ?? ""))) return null;
+    if (!usage.length) return null;
     const resets = [...this.exhausted.values()].filter((x): x is number => typeof x === "number" && x > 0);
     return { reason: "usage", detail: `Out of usage: ${[...this.exhausted.keys()].join(", ") || "the agents' subscriptions"}.`, resetsAt: resets.length ? Math.min(...resets) : null };
   }
@@ -4609,7 +4683,7 @@ The user answered: ${q.answer}`);
     const totals = this.ledger.totals();
     const decisions = status === "stopped" ? [] : this.decisions.report();
     const starts = { tasks: [...this.startsOf.values()].reduce((a, b) => a + b, 0), attempts: this.attemptsStarted, duplicates: this.duplicateStarts, repeatedDecisions: this.decisions.repeats };
-    this.o.emit({ type: "run-finished", status, ...(pause && status === "paused" ? { pause } : {}), verification: this.verification(), summary, files: [...this.written.values()], calls: this.calls + this.priorCalls - this.chainCalls, usage: { inputTokens: totals.inputTokens, outputTokens: totals.outputTokens }, totals, decisions, starts, ...(this.integration ? { integration: this.integration } : {}), connection: this.connection, parallel: { ...this.stats }, reviews: { ...this.reviewStats, reviewers: this.reviewersSeen.size }, capacity: bottlenecks({ ...this.reviewStats, reviewers: this.codeReviewersSeen.size }, { waits: this.stats.providerWaits, waitMs: this.stats.providerWaitMs }, { reviewers: [...this.codeReviewersSeen].map((id) => this.o.agents.find((a) => a.id === id)?.name ?? id) }), slowCalls: this.slowCalls });
+    this.o.emit({ type: "run-finished", status, ...(pause && status !== "stopped" ? { pause } : {}), verification: this.verification(), summary, files: [...this.written.values()], calls: this.calls + this.priorCalls - this.chainCalls, usage: { inputTokens: totals.inputTokens, outputTokens: totals.outputTokens }, totals, decisions, starts, ...(this.integration ? { integration: this.integration } : {}), connection: this.connection, parallel: { ...this.stats }, reviews: { ...this.reviewStats, reviewers: this.reviewersSeen.size }, capacity: bottlenecks({ ...this.reviewStats, reviewers: this.codeReviewersSeen.size }, { waits: this.stats.providerWaits, waitMs: this.stats.providerWaitMs }, { reviewers: [...this.codeReviewersSeen].map((id) => this.o.agents.find((a) => a.id === id)?.name ?? id) }), slowCalls: this.slowCalls });
   }
 
   // The decision points raised in this run (tests and the measurements).

@@ -23,7 +23,8 @@ let ws: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), "orq-exec-")); ws = path.join(dir, "ws"); fs.mkdirSync(ws); });
 afterEach(() => { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* temp */ } });
 
-type Answer = string | { fail: "provider_error" | "usage_limit"; message?: string } | { silent: true };
+// thinkFor: an AI that thinks (signs of life, no text) for that long before it answers.
+type Answer = string | { fail: "provider_error" | "usage_limit"; message?: string } | { silent: true } | { thinkFor: number; then: string } | { quietAfter: number };
 const APPROVE = '<orqestra-review>{"approved": true, "problems": []}</orqestra-review>';
 const reject = (...problems: string[]) => `<orqestra-review>${JSON.stringify({ approved: false, problems })}</orqestra-review>`;
 const isReview = (p: string) => p.includes("Review another agent's work");
@@ -55,6 +56,19 @@ class Tool implements ProviderAdapter {
     const answer = this.script(request.text, this.calls.length);
     // A silent request never answers: only stopping it ends it.
     if (typeof answer !== "string" && "silent" in answer) return { events: queue, stop: () => { this.active -= 1; if (isWork) work.active -= 1; queue.push({ type: "cancelled", text: "" }); queue.end(); } };
+    // Thinking: started, then a sign of life every 15 ms (providers/liveness.ts), then the answer. quietAfter: alive
+    // for a while, then silent for good (stuck after it began).
+    if (typeof answer !== "string" && ("thinkFor" in answer || "quietAfter" in answer)) {
+      queue.push({ type: "started", model: request.model });
+      const until = Date.now() + ("thinkFor" in answer ? answer.thinkFor : answer.quietAfter);
+      let over = false;
+      const end = () => { if (over) return; over = true; clearInterval(beat); this.active -= 1; if (isWork) work.active -= 1; };
+      const beat = setInterval(() => {
+        if (Date.now() < until) return void queue.push({ type: "alive", activity: "thinking" });
+        if ("thinkFor" in answer) { end(); queue.push({ type: "completed", text: answer.then, usage: { inputTokens: 1000, cachedInputTokens: 800, outputTokens: 50 } as never, limits: [] }); queue.end(); }
+      }, 15);
+      return { events: queue, stop: () => { end(); queue.push({ type: "cancelled", text: "" }); queue.end(); } };
+    }
     setTimeout(() => {
       this.active -= 1;
       if (isWork) work.active -= 1;
@@ -619,6 +633,33 @@ describe("phase 7: parallel specialists (TeamRun)", () => {
     const swap = h.events.find((e) => e.type === "switch") as Extract<TeamEvent, { type: "switch" }>;
     expect(swap).toMatchObject({ fromName: "Developer 1", toName: "Developer 2" });
     expect(swap.reason).toContain("No output");
+  });
+
+  // PR 712 review: a slow model is not a stuck one. It thinks (signs of life, no text) for far longer than the silence
+  // limit and still finishes, on the same agent, with no switch and without being marked unreliable.
+  it("lets an AI that thinks long but shows signs of life finish, without a switch", async () => {
+    const claude = new Tool("claude"), codex = new Tool("codex", (p) => (isReview(p) ? APPROVE : { thinkFor: 400, then: deliver(p) }));
+    const h = harness(planOf([task("t1", "a.js")]), [devs(1)[0]!, devs(2)[1]!, rev], { claude, codex }, { stallMs: 80, limits: { maxAttempts: 1 } });
+    await h.run.start();
+    expect(h.statusOf("t1")).toBe("done");
+    expect(codex.work()).toHaveLength(1);
+    expect(claude.work("Developer 2")).toHaveLength(0);
+    expect(h.events.some((e) => e.type === "switch")).toBe(false);
+  });
+
+  it("checks a request that goes silent after it began before it stops it, and does not count a slow AI as unreliable", async () => {
+    const claude = new Tool("claude"), codex = new Tool("codex", (p, n) => (isReview(p) ? APPROVE : n === 1 ? { quietAfter: 60 } : deliver(p)));
+    const h = harness(planOf([task("t1", "a.js")]), [devs(1)[0]!, devs(2)[1]!, rev], { claude, codex }, { stallMs: 80, limits: { maxAttempts: 1 } });
+    await h.run.start();
+    expect(h.statusOf("t1")).toBe("done");
+    // One proportional check first: reported as slow while it is given its grace period.
+    const checked = h.events.find((e) => e.type === "slow" && e.checking) as Extract<TeamEvent, { type: "slow" }>;
+    expect(checked).toMatchObject({ agentName: "Developer 1", started: true, activity: "thinking" });
+    const swap = h.events.find((e) => e.type === "switch") as Extract<TeamEvent, { type: "switch" }>;
+    expect(swap.reason).toContain("still none after a check");
+    expect(h.events.indexOf(checked)).toBeLessThan(h.events.indexOf(swap));
+    // It worked before it went quiet: not marked as unreliable.
+    expect(h.events.some((e) => e.type === "tool-unreliable" || (e.type === "log" && /unreliable/i.test(String((e as { text?: string }).text ?? ""))))).toBe(false);
   });
 
   it("gives a failed task that others wait for one more round with another agent and a different approach", async () => {

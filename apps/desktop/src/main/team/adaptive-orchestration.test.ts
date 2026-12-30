@@ -32,7 +32,7 @@ class Tool implements ProviderAdapter {
   calls: { review: boolean; task: string; at: number; prompt: string }[] = [];
   active = 0;
   maxActive = 0;
-  constructor(readonly id: ProviderId, public script: (prompt: string) => Answer = good) {}
+  constructor(readonly id: ProviderId, public script: (prompt: string) => Answer = good, public delay = 1) {}
   async status(): Promise<ProviderStatus> { return { provider: this.id, name: this.id, installed: true, version: "1", signedIn: true, plan: "pro", subscription: true, models: [], limits: [], problem: null } as ProviderStatus; }
   chat(request: ChatRequest) {
     this.calls.push({ review: isReview(request.text), task: taskOf(request.text), at: (sequence += 1), prompt: request.text });
@@ -45,7 +45,7 @@ class Tool implements ProviderAdapter {
       if (typeof answer === "string") queue.push({ type: "completed", text: answer, usage: { inputTokens: 100, outputTokens: 10 } as never, limits: [] });
       else queue.push({ type: "failed", reason: "usage_limit", message: "You've hit your usage limit.", text: "", ...(answer.resetsAt ? { resetsAt: answer.resetsAt } : {}) });
       queue.end();
-    }, 1);
+    }, this.delay);
     return { events: queue, stop: () => { queue.push({ type: "cancelled", text: "" }); queue.end(); } };
   }
   work(id?: string) { return this.calls.filter((c) => !c.review && (!id || c.task === id)); }
@@ -776,5 +776,71 @@ describe("files kept while a run waits", () => {
     expect(h.finished().status).toBe("done");
     expect(read("x.js")).toContain("module.exports = 1;");
     expect(read("y.js")).toContain("module.exports = 2;");
+  });
+});
+
+// PR 712 review: what the budget, a pause and a resume must never do, also with several agents at once.
+describe("budget, pause and resume under load", () => {
+  const many = (n: number) => planOf(Array.from({ length: n }, (_, i) => task(`t${i}`)));
+
+  it("parallel agents near the hard limit never pass it: each request has its place before it starts", async () => {
+    for (const hardLimit of [3, 5, 7]) {
+      fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir);
+      const tools = { codex: new Tool("codex", good, 15), claude: new Tool("claude", good, 15) };
+      // A shared project's documents are read again before each request: the requests wait there at the same time.
+      const shared = { sharedContext: () => ({ resources: [{ document: { kind: "doc" } }] }) as never, refreshSharedContext: () => new Promise<null>((r) => setTimeout(() => r(null), 10)), playbook: { version: 1, rules: [] } };
+      const h = start(many(8), { requestBudget: { mode: "until_done", planned: 2, hardLimit }, limits: { maxParallel: 6 }, ...shared }, tools, [dev, dev2, agent("dev3", "Developer", "codex"), rev]);
+      await h.run.start();
+      expect(h.calls()).toBeLessThanOrEqual(hardLimit);
+      expect(h.finished().status).toBe("paused");
+    }
+  });
+
+  it("a run with a task that really failed and a task the budget holds is failed, and never says nothing failed", async () => {
+    const codex = new Tool("codex", (p) => (isReview(p) ? reject("Wrong.") : good(p))), claude = new Tool("claude", (p) => (isReview(p) && taskOf(p) === "a" ? reject("Wrong.") : good(p)));
+    const h = start(planOf([task("a"), task("b"), task("c")]), { requestBudget: { mode: "fixed", planned: 3, hardLimit: null }, limits: { maxAttempts: 1, maxParallel: 1 } }, { codex, claude }, [dev, rev]);
+    await h.run.start();
+    const end = h.finished();
+    expect(end.status).toBe("failed");
+    expect(end.summary).not.toMatch(/Nothing failed/);
+    expect(end.summary).toMatch(/budget/i);
+    // The parts the budget holds can still be continued, beside the one that failed.
+    expect(end.pause).toMatchObject({ reason: "budget" });
+    expect(h.run.resumable().length).toBeGreaterThan(0);
+    expect(h.run.resumable()).not.toContain("a");
+    expect(h.run.statusOf("a")).toBe("failed");
+  });
+
+  it("only a run held by nothing but the budget says nothing failed", async () => {
+    const h = start(many(3), { requestBudget: { mode: "fixed", planned: 2, hardLimit: null }, limits: { maxParallel: 1 } });
+    await h.run.start();
+    expect(h.finished().status).toBe("paused");
+    expect(h.finished().summary).toMatch(/Nothing failed/);
+  });
+
+  it("resumes after the window went away while the app kept running, without doing finished work again", async () => {
+    const tools = { codex: new Tool("codex", good, 40), claude: new Tool("claude", good, 40) };
+    const h = start(planOf([task("a"), task("b", { dependsOn: ["a"] }), task("c", { dependsOn: ["b"] })]), { limits: { maxParallel: 1 } }, tools);
+    const running = h.run.start();
+    // a is written and reviewed, then the page goes away (team-service stopAll) while b works.
+    while (h.run.statusOf("b") !== "working") await new Promise((r) => setTimeout(r, 5));
+    h.run.stop({ resumable: true });
+    await running;
+    expect(h.finished().status).toBe("stopped");
+    expect(h.run.resumable()).toEqual(["b", "c"]);
+    const aWork = tools.codex.work("a").length + tools.claude.work("a").length;
+    await h.run.retry(h.run.resumable(), TEAM, undefined, { keepBudget: true });
+    expect(h.finished().status).toBe("done");
+    expect(tools.codex.work("a").length + tools.claude.work("a").length).toBe(aWork);
+  });
+
+  it("a Stop the person pressed is not resumed: Continue plans what is left instead", async () => {
+    const tools = { codex: new Tool("codex", good, 40), claude: new Tool("claude", good, 40) };
+    const h = start(planOf([task("a"), task("b", { dependsOn: ["a"] })]), { limits: { maxParallel: 1 } }, tools);
+    const running = h.run.start();
+    while (h.run.statusOf("b") !== "working") await new Promise((r) => setTimeout(r, 5));
+    h.run.stop();
+    await running;
+    expect(h.run.resumable()).toEqual([]);
   });
 });

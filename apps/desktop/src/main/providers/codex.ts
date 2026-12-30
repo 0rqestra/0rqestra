@@ -1,3 +1,4 @@
+import { aliveSignal } from "./liveness";
 import type { ChildProcess } from "node:child_process";
 import { codexUsage } from "./usage";
 import { buildPrompt } from "./history";
@@ -286,7 +287,13 @@ export class CodexAdapter implements ProviderAdapter {
       if (control.stopped) finish({ type: "cancelled", text });
       else finish({ type: "failed", reason: "crashed", message: `Codex stopped without an answer. ${rpc.stderr.trim().slice(-300)}`.trim(), text });
     };
+    const alive = aliveSignal((event) => queue.push(event));
     rpc.onNotification = (method, params) => {
+      // Signs of life while Codex reasons or runs a step before it writes (team/watchdog.ts).
+      if (method === "item/started" || method === "item/completed" || method.startsWith("item/reasoning") || method === "thread/tokenUsage/updated") {
+        const kind = (params.item as { type?: unknown } | undefined)?.type;
+        alive(kind === "reasoning" || method.startsWith("item/reasoning") || method === "thread/tokenUsage/updated" ? "thinking" : "tool");
+      }
       // Strict Manager role: in read-only mode Codex can still run commands that read files, search the web or call
       // tools. For the Manager any step but its own message and reasoning ends the turn at once, before its result
       // can reach an answer (manager-role.ts).

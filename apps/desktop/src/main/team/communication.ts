@@ -72,20 +72,42 @@ export function withoutOptions(question: string): string {
 
 // A question about how the code works (Philip, 30 December 2026: the menu designer asked the person "how does game.js
 // call createAudio, unlock/attachUnlock, setWeather …"). The person who asked for a game cannot answer that; the
-// project's files can. A question that names a project file, or several names from code (camelCase, snake_case or a
-// call like update()), is about code. Returns the project files it names (case-insensitive, by path or by file name),
-// or null when it is not about code.
-const CODE_NAME = /\b[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*\b|\b[a-z][a-z0-9]*_[a-z0-9_]+\b|\b[A-Za-z_][\w.]*\(\)/g;
-export function codeQuestion(question: string, files: string[]): string[] | null {
+// project's files can. What decides is what the question asks, read from its form (plain code, no model): what the code
+// does (calls, returns, exports, how a file works) with something from the code to ask it about. A file name or a word
+// written like code is never enough on its own (PR 712 review: "Should README.md be in Swedish or English?" and "Should
+// the game support iPhone and iPad?" are the person's decisions). A choice put to the person ("Should …", "Do you want …",
+// options) is a product decision unless it asks what the code does. Returns the project files it names
+// (case-insensitive, by path or by file name), or null when it is not about code.
+// What code does: these verbs, with a file or a name from code to ask it of.
+const CODE_VERB = /\b(?:calls?|called|calling|invokes?|invoked|pass(?:es|ed)?|returns?|returned|exports?|exported|imports?|imported|defines?|defined|implements?|implemented|declares?|declared|instantiates?|runs?|anrop\w*|returner\w*|exporter\w*|importer\w*|definier\w*|implementer\w*|körs)\b/i;
+// Parts of code: these words, only with a name from code (a file alone may be documentation the person decides on).
+const CODE_NOUN = /\b(?:functions?|methods?|parameters?|arguments?|variables?|signatures?|callbacks?|funktion\w*|metod\w*|variabel\w*|parameter\w*|argument\w*)\b/i;
+// "How does game.js work?"
+const HOW_IT_WORKS = /\b(?:how (?:does|do|is|are)\b[^?]*\b(?:work|works|handled|wired|structured|implemented|built)|hur (?:fungerar|hanteras|är [^?]* uppbyggd|funkar))\b/i;
+// A choice put to the person.
+const CHOICE = /^\s*(?:should|shall|do you|would you|will you|can we|may we|is it (?:ok|okay)|ska|skall|vill du|bör|föredrar)\b|\b(?:do you|would you) (?:want|like|prefer)\b|\bor\b[^?]*\?\s*$|\beller\b[^?]*\?\s*$/i;
+// Names from code: a call (update()), snake_case, `backticked`, and camelCase written as code is (two or more small
+// letters, then a capital and a small letter: createAudio, setWeather), never iPhone, iPad, macOS, iOS or eBay.
+const CALL = /\b[A-Za-z_][\w.]*\(\)|`[^`\s]{2,60}`|\b[a-z][a-z0-9]*_[a-z0-9_]+\b/g;
+const CAMEL = /\b[a-z]{2,}[a-z0-9]*[A-Z][a-z0-9]+[A-Za-z0-9]*\b/g;
+export function codeQuestion(question: string, files: string[], options: string[] = []): string[] | null {
   const text = String(question ?? "");
   const lower = text.toLowerCase();
-  const named = files.filter((f) => {
+  const named = [...new Set(files.filter((f) => {
     const path = f.replace(/\\/g, "/").toLowerCase();
     const base = path.split("/").pop() ?? path;
     return /\.[a-z0-9]{1,6}$/.test(base) && (lower.includes(path) || new RegExp(`(^|[^\\w./-])${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\w-])`).test(lower));
-  });
-  if (named.length) return [...new Set(named)].slice(0, 4);
-  return new Set(text.match(CODE_NAME) ?? []).size >= 2 ? [] : null;
+  }))].slice(0, 4);
+  const calls = new Set(text.match(CALL) ?? []).size;
+  const names = new Set(text.match(CAMEL) ?? []).size;
+  const fromCode = calls + names > 0;
+  const choice = options.length > 0 || CHOICE.test(text);
+  if (CODE_VERB.test(text) && (named.length || fromCode)) return named;
+  if (CODE_NOUN.test(text) && fromCode) return named;
+  if (HOW_IT_WORKS.test(text) && named.length) return named;
+  // Several names from code and no choice for the person: "Which dt does attachUnlock …" without a verb.
+  if (!choice && (calls >= 2 || calls + names >= 2)) return named;
+  return null;
 }
 
 export function routeQuestion(question: string, options: string[]): "simple" | "manager" {

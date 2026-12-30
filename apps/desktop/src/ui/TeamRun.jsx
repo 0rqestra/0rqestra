@@ -385,7 +385,7 @@ export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink,
           {running && onPause && <button type="button" className="shell-button" onClick={() => onPause(!run.paused)}>{run.paused ? 'Resume' : 'Pause'}</button>}
           {/* The customer app: the Orqestra AI credits ran out during the run. Plan and usage shows what is left and when it fills up. */}
           {!running && onUsage && creditsStopped(run) && <button type="button" className="shell-button" onClick={onUsage}>Plan and usage</button>}
-          {(run.status === 'paused' || run.interrupted) && !run.undone && recovery?.onResume && <button type="button" className="shell-button" disabled={recovery.busy} onClick={() => { void recovery.onResume(); }}>Resume</button>}
+          {(run.status === 'paused' || run.interrupted || (run.status === 'failed' && run.pause)) && !run.undone && recovery?.onResume && <button type="button" className="shell-button" disabled={recovery.busy} onClick={() => { void recovery.onResume(); }}>Resume</button>}
           {run.status === 'failed' && onReplan && !handled && <button type="button" className="shell-button" onClick={onReplan}>Ask the Manager to fix it</button>}
           {/* After Stop: the Manager plans what is left, on top of the files the team already wrote. */}
           {run.status === 'stopped' && onReplan && !handled && !run.undone && <button type="button" className="shell-button" title="Ask the Manager to plan what is left" onClick={onReplan}>Continue</button>}

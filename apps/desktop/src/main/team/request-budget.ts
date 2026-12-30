@@ -79,12 +79,15 @@ export class RequestBudget {
   // not raise it is a run that stopped moving, and more requests would only repeat what already failed.
   extend(used: number, progress: number): { ok: true; allowed: number } | { ok: false; why: BudgetStop } {
     if (this.settings.mode === "fixed") return { ok: false, why: "fixed" };
-    const room = this.ceiling - this.spent - this.allowedNow;
+    // From what was really used: requests that went past the segment at once count, and the next one never lifts the
+    // allowance past the most this piece of work may make (PR 712 review: 103 used of 100 gave 153 against a limit of 150).
+    const base = Math.max(this.allowedNow, used);
+    const room = this.ceiling - this.spent - base;
     if (room <= 0) return { ok: false, why: "hard_limit" };
     if (progress <= this.progressAtSegment) return { ok: false, why: "no_progress" };
     this.progressAtSegment = progress;
     this.segmentNow += 1;
-    this.allowedNow = Math.max(this.allowedNow, used) + Math.min(this.settings.planned, room);
+    this.allowedNow = Math.min(base + Math.min(this.settings.planned, room), this.ceiling - this.spent);
     this.reported = 0;
     return { ok: true, allowed: this.allowedNow };
   }

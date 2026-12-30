@@ -30,7 +30,7 @@ describe('an undone run', () => {
   });
 
   it('offers no Resume: the files it would continue from are gone', () => {
-    expect(read('TeamRun.jsx')).toContain("{(run.status === 'paused' || run.interrupted) && !run.undone && recovery?.onResume && <button");
+    expect(read('TeamRun.jsx')).toContain("{(run.status === 'paused' || run.interrupted || (run.status === 'failed' && run.pause)) && !run.undone && recovery?.onResume && <button");
   });
 
   it('gives the plan\u2019s toggle the chevron Details has', () => {

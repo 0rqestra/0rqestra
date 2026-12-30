@@ -1100,7 +1100,8 @@ export function requestsText(run) {
 export function usageResumeAt(message) {
   const run = message?.kind === 'team' ? message.run : null;
   // Not after Undo: the person took the run's changes back, so only they may start it again.
-  if (run?.status !== 'paused' || run.undone || run.pause?.reason !== 'usage' || typeof run.pause.resetsAt !== 'number') return null;
+  // Also a run where other parts failed: the parts usage holds continue, the failed ones wait for the person.
+  if (!['paused', 'failed'].includes(run?.status) || run.undone || run.pause?.reason !== 'usage' || typeof run.pause.resetsAt !== 'number') return null;
   return run.pause.resetsAt * 1000;
 }
 // A start main refused (team:start in main/team/team-ipc.ts), or null when it was not. needsPerson: only the person can
@@ -1116,6 +1117,9 @@ export function autoRecovery(run) {
   if (run.status === 'stopped') return { replan: false, why: 'stopped' };
   // Paused for lack of resources: the same run resumes; a new plan would only spend what is not there.
   if (run.status === 'paused') return { replan: false, why: 'paused' };
+  // Some parts failed and others wait for the budget or usage: a new plan now would be refused or spend what is not
+  // there. The waiting parts resume first; what still fails after that is planned again.
+  if (run.pause) return { replan: false, why: 'paused' };
   const requirements = outstandingRequirements(run);
   if (!requirements.length) return { replan: false, why: run.status === 'done' ? 'done' : 'nothing' };
   // A refused start that only the person can unblock (a folder to share): a new plan would be refused again.

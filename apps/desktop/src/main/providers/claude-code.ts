@@ -1,3 +1,4 @@
+import { aliveSignal } from "./liveness";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { CLAUDE_GITHUB_DENIED, withoutGithubSignIn } from "../github/agent-guard";
@@ -451,6 +452,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
       if (control.stopped) finish({ type: "cancelled", text });
       else finish({ type: "failed", reason: "crashed", message: `Claude Code stopped without an answer (exit ${code}). ${stderr.trim().slice(-300)}`.trim(), text });
     });
+    const alive = aliveSignal((event) => queue.push(event));
     if (child.stdout) onJsonLines(child.stdout, (event) => {
       // Any event after the answer text has begun counts as output for the stall guard.
       if (sawDelta) lastOutput = Date.now();
@@ -458,6 +460,9 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
         queue.push({ type: "started", model: typeof event.model === "string" ? event.model : null });
       } else if (event.type === "stream_event") {
         const delta = (event.event as { delta?: { type?: string; text?: string } } | undefined)?.delta;
+        // Thinking and tool input stream before the answer: signs of life (team/watchdog.ts).
+        if (delta?.type === "thinking_delta" || delta?.type === "signature_delta") alive("thinking");
+        else if (delta?.type === "input_json_delta") alive("tool");
         if (delta?.type === "text_delta" && typeof delta.text === "string") {
           sawDelta = true;
           lastOutput = Date.now();
@@ -467,6 +472,8 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
         }
       } else if (event.type === "assistant") {
         const content = (event.message as { content?: { type?: string; text?: string; name?: string; input?: Record<string, unknown> }[] } | undefined)?.content ?? [];
+        if (content.some((b) => b.type === "thinking")) alive("thinking");
+        if (content.some((b) => b.type === "tool_use" || b.type === "server_tool_use")) alive("tool");
         // Strict Manager role: the Manager's request has no tools (--tools ""); if Claude Code still reports a tool
         // step, the reply ends here and nothing of it is used (manager-role.ts).
         const tool = request.coordinatorOnly ? content.find((b) => b.type === "tool_use" || b.type === "server_tool_use") : undefined;

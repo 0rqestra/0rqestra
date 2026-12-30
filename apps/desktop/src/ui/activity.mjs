@@ -74,6 +74,8 @@ function runItem(m, latest) {
   if (run.status === 'stopped') return item(run.interrupted ? 'interrupted' : 'cancelled', { detail: line(run.summary) });
   if (run.status === 'done') return item('completed', { detail: line(run.summary) });
   const out = run.capacity?.length ? 'usage_limit' : tasks.some((t) => t.status === 'failed') ? 'failed' : tasks.some((t) => t.status === 'blocked') ? 'blocked' : 'failed';
+  // Failed parts beside parts that wait for the budget or usage: it did not finish, and Resume continues the waiting ones.
+  if (run.pause) return item(out, { label: run.pause.reason === 'usage' ? 'Did not finish · waiting for usage' : 'Did not finish · budget reached', detail: line(run.summary) });
   return item(out, { detail: line(run.summary) });
 }
 
