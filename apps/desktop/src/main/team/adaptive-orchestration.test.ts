@@ -99,6 +99,16 @@ describe("the request budget never ends a run as a failure", () => {
     expect(everFailed(h.events)).toBe(false);
   });
 
+  it("says before the first request how many it expects to need, and warns when the limit is below that", async () => {
+    const h = start(eight(), { requestBudget: { mode: "fixed", planned: 5, hardLimit: null } });
+    await h.run.start();
+    const first = h.events.find((e): e is Extract<TeamEvent, { type: "budget" }> => e.type === "budget")!;
+    expect(first).toMatchObject({ used: 0, allowed: 5 });
+    // Eight tasks: at least one request and one review each.
+    expect(first.estimate).toBeGreaterThanOrEqual(16);
+    expect(h.finished().summary).toContain("expected to need about");
+  });
+
   it("3: pauses when a fixed budget runs out during the work, and resumes without doing anything twice", async () => {
     const h = start(planOf(["a", "b", "c", "d"].map((id) => task(id))), { requestBudget: { mode: "fixed", planned: 4, hardLimit: null }, limits: { maxParallel: 2 } });
     await h.run.start();

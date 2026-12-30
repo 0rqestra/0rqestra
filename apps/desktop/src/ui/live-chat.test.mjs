@@ -1511,6 +1511,10 @@ describe('request count on the run card', () => {
   it('shows what has been used of what is allowed now, and nothing before the first request', () => {
     expect(requestsText({ budget: { mode: 'adaptive', used: 31, allowed: 45, hardLimit: null, segment: 3 } })).toBe('31 of 45 requests');
     expect(requestsText({})).toBe(null);
+    // The estimate made before the start stays while later events only carry the count.
+    let started = applyTeamEvent({ status: 'running', tasks: [] }, { type: 'budget', mode: 'adaptive', used: 0, allowed: 100, hardLimit: null, segment: 1, estimate: 26 });
+    started = applyTeamEvent(started, { type: 'budget', mode: 'adaptive', used: 3, allowed: 100, hardLimit: null, segment: 1 });
+    expect(requestsText(started)).toBe('3 of 100 requests (about 26 expected)');
     const run = applyTeamEvent({ status: 'running', tasks: [] }, { type: 'budget', mode: 'adaptive', used: 1, allowed: 100, hardLimit: null, segment: 1 });
     expect(requestsText(run)).toBe('1 of 100 requests');
   });

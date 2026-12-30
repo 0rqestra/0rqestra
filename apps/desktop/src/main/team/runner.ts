@@ -1,5 +1,5 @@
 import { asSignInProblem } from "../providers/auth-failure";
-import { budgetSettings, PLANNED_REQUESTS, RequestBudget, type BudgetSettings, type BudgetSnapshot, type BudgetStop } from "./request-budget";
+import { budgetSettings, estimateRequests, PLANNED_REQUESTS, RequestBudget, type BudgetSettings, type BudgetSnapshot, type BudgetStop } from "./request-budget";
 import { upstreamFamily } from "../quality-policy";
 import { EXPLICIT_ONLY, FRONTIER_ONLY } from "../intelligent-routing";
 import { sharedLimits } from "../providers/limits-store";
@@ -157,7 +157,7 @@ export type TeamEvent =
   // Pause (unified-conversation-plan §4.3): no new agent request starts while paused; requests already running finish.
   | { type: "paused"; paused: boolean }
   // The request planning budget (request-budget.ts): a checkpoint passed, or another segment opened.
-  | ({ type: "budget"; checkpoint?: number; extended?: boolean } & BudgetSnapshot)
+  | ({ type: "budget"; checkpoint?: number; extended?: boolean; estimate?: number } & BudgetSnapshot)
   // paused: resources ran out (never an implementation failure); the run is resumable.
   | { type: "run-finished"; status: "done" | "failed" | "stopped" | "paused"; pause?: RunPause; verification?: RunVerification; summary: string; files: { path: string; bytes: number }[]; calls: number; usage: { inputTokens: number; outputTokens: number }; totals?: UsageTotals; decisions?: (DecisionRequest & { fresh: boolean })[]; starts?: { tasks: number; attempts: number; duplicates: number; repeatedDecisions: number }; integration?: IntegrationResult; connection?: { checked: boolean; unconnected: string[]; entries: string[] }; parallel?: ParallelStats; reviews?: ReviewStats & { contextRequests: number }; capacity?: Bottleneck[]; slowCalls?: number }
   // Phase 7 (execution.ts): the run's changes checked together (imports between files), after parallel work.
@@ -4040,6 +4040,11 @@ The user answered: ${q.answer}`);
       return { id: t.id, title: t.title, role: t.role, agentId: agent?.id ?? "", agentName: agent?.name ?? "", deliverables: t.deliverables };
     });
     emit({ type: "run-started", tasks: assignments });
+    // What the plan is expected to need, counted from its tasks, before the first request; a warning when the budget
+    // cannot grow that far.
+    const estimate = estimateRequests(plan.tasks).total;
+    emit({ type: "budget", estimate, ...this.requests.snapshot(this.calls) });
+    if (estimate > this.requests.most) this.notices.push(`This plan was expected to need about ${estimate} requests and the limit is ${this.requests.most}, so it may pause before it is done.`);
     // Dependencies the engine adds itself (dependencies.ts): when the plan was parsed, and again here for a plan built
     // any other way. Each one is logged with its reason.
     for (const d of [...(plan.addedDependencies ?? []), ...enforceDependencies(plan).added]) {

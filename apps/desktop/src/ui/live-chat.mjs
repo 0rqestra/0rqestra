@@ -788,7 +788,7 @@ function applyTeamEventCore(run, event) {
     case 'decision': return event.decision && typeof event.decision.key === 'string' ? { ...run, decisions: [...(run.decisions || []).filter((d) => d.key !== event.decision.key), { ...event.decision, fresh: true }] } : run;
     // The run's end has the open decisions as the runner knows them (fresh: the Manager has not been asked yet).
     case 'paused': return { ...run, paused: event.paused === true };
-    case 'budget': return { ...run, budget: { mode: String(event.mode || ''), used: Number(event.used) || 0, allowed: Number(event.allowed) || 0, hardLimit: event.hardLimit ?? null, segment: Number(event.segment) || 1 } };
+    case 'budget': return { ...run, budget: { mode: String(event.mode || ''), used: Number(event.used) || 0, allowed: Number(event.allowed) || 0, hardLimit: event.hardLimit ?? null, segment: Number(event.segment) || 1, estimate: Number(event.estimate) || run.budget?.estimate || null } };
     // GitHub (main/github/publish.ts): the run's work branch, the question at level 1, and the pull request.
     case 'github': return githubOf(event) ? { ...run, github: githubOf(event) } : run;
     // The project's own tests, run by the app in a locked container (main/team/test-check.ts).
@@ -1083,10 +1083,13 @@ export function chainOf(run) {
   const c = run?.chain;
   return { id: typeof c?.id === 'string' && c.id ? c.id : run?.id || null, replans: Number.isInteger(c?.replans) && c.replans > 0 ? c.replans : 0, spentCalls: Number.isInteger(c?.spentCalls) && c.spentCalls > 0 ? c.spentCalls : 0, spentMicros: micros(c?.spentMicros) };
 }
-// What a run has asked of its agents so far, against what it may ask now (main/team/request-budget.ts).
+// What a run has asked of its agents so far, against what it may ask now (main/team/request-budget.ts), and while
+// it runs what the plan was expected to need.
 export function requestsText(run) {
   const budget = run?.budget;
-  return budget?.allowed > 0 ? `${budget.used} of ${budget.allowed} requests` : null;
+  if (!(budget?.allowed > 0)) return null;
+  const expected = run.status === 'running' && budget.estimate > budget.used ? ` (about ${budget.estimate} expected)` : '';
+  return `${budget.used} of ${budget.allowed} requests${expected}`;
 }
 // When a paused team run may continue by itself: the time the provider gave for more usage, in ms, else null. A
 // budget pause is the person's own limit and a time nobody reported is unknown: both are the person's to resume.
