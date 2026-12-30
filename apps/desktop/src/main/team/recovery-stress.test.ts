@@ -433,13 +433,9 @@ describe("a usage limit in the middle of parallel work", () => {
     for (const id of finished) expect(h.ledger.work(id).length, id).toBe(asked[id]);
   });
 
-  // BUG (found by this suite): a part that started on a dependency's delivered version (provisional) is thrown away
-  // when that dependency's review is only paused for usage, not rejected: runner.ts about line 4479 treats a "blocked"
-  // dependency like a failed one ("Built on Part f, which did not pass review."), and the resume builds the part again
-  // with the same, later approved, version under it. Valid work is lost and a request is used twice.
-  // Proposed fix: in that check, leave out dependencies held only by a resource (reasonOf "usage_limit" or "limit" with
-  // a pending review): the dependent waits (status "waiting", its delivery kept) and is done once the review passes.
-  it.fails("BUG: work built on a part whose review was only paused for usage is kept over the resume", async () => {
+  // Found by this suite and fixed: work built on a part whose review was only paused for usage was thrown away
+  // ("Built on Part f, which did not pass review") and built again after the resume.
+  it("work built on a part whose review was only paused for usage is kept over the resume", async () => {
     const { usage, script } = outOfUsage();
     const h = harness(complex(), script, { limits: { maxParallel: 6 } });
     await within(10_000, h.run.start(), where(h));

@@ -1387,7 +1387,7 @@ The user answered: ${q.answer}`);
     const slowTimer = setTimeout(() => {
       if (firstOutputMs !== null || this.stopped) return;
       this.slowCalls += 1;
-      this.o.emit({ type: "slow", taskId: meta.taskId, agentId: agent.id, agentName: agent.name, tool: agent.tool, model, kind: meta.kind === "review" ? "review" : "work", afterMs: Date.now() - sentAtMs, started: began, activity: watch.activity });
+      this.o.emit({ type: "slow", taskId: meta.taskId, agentId: agent.id, agentName: agent.name, tool: agent.tool, model, kind: meta.kind === "review" ? "review" : "work", afterMs: Date.now() - sentAtMs, started: began, ...(watch.activity && watch.activity !== "waiting" ? { activity: watch.activity } : {}) });
     }, this.o.slowMs ?? SLOW_FIRST_OUTPUT_MS);
     // PR 712 review: the request is watched, not timed (watchdog.ts). Any sign of life keeps it going; silent past a limit
     // that follows the request, it is checked once (reported as slow) and stopped only if it stays silent, so another
@@ -4597,9 +4597,12 @@ The user answered: ${q.answer}`);
           }
           // A dependent that finished on a version still under review, whose review then never passed: its work rests on
           // rejected work, so it is not done either (it waits for that task, like one that never started).
-          if (!this.stopped && failedDeps.length && !running.has(t.id) && this.startedOnProvisional.has(t.id) && ["done", "unverified", "failed"].includes(this.status.get(t.id) ?? "") && this.cause.get(t.id) !== "dependency") {
-            const names = failedDeps.map((d) => plan.tasks.find((x) => x.id === d)?.title ?? d);
-            this.set(t, "blocked", null, 0, `Built on ${names.join(", ")}, which did not pass review.`, { kind: "dependency", title: `Built on ${names.join(", ")}, which did not pass review. Retry that task first.`, detail: `Depends on ${failedDeps.join(", ")}.`, after: failedDeps }, "dependency");
+          // A task held only by a resource (a usage limit or the budget, its review still to come) was not rejected:
+          // the work on it is kept, and is judged once that review has run (PR 712, valid work is not thrown away).
+          const rejectedDeps = failedDeps.filter((d) => !(this.status.get(d) === "blocked" && ["limit", "usage_limit"].includes(this.reasonOf.get(d) ?? "")));
+          if (!this.stopped && rejectedDeps.length && !running.has(t.id) && this.startedOnProvisional.has(t.id) && ["done", "unverified", "failed"].includes(this.status.get(t.id) ?? "") && this.cause.get(t.id) !== "dependency") {
+            const names = rejectedDeps.map((d) => plan.tasks.find((x) => x.id === d)?.title ?? d);
+            this.set(t, "blocked", null, 0, `Built on ${names.join(", ")}, which did not pass review.`, { kind: "dependency", title: `Built on ${names.join(", ")}, which did not pass review. Retry that task first.`, detail: `Depends on ${rejectedDeps.join(", ")}.`, after: rejectedDeps }, "dependency");
           }
         }
         if (!this.stopped && !failure) {
