@@ -658,8 +658,20 @@ describe("phase 7: parallel specialists (TeamRun)", () => {
     const swap = h.events.find((e) => e.type === "switch") as Extract<TeamEvent, { type: "switch" }>;
     expect(swap.reason).toContain("still none after a check");
     expect(h.events.indexOf(checked)).toBeLessThan(h.events.indexOf(swap));
-    // It worked before it went quiet: not marked as unreliable.
-    expect(h.events.some((e) => e.type === "tool-unreliable" || (e.type === "log" && /unreliable/i.test(String((e as { text?: string }).text ?? ""))))).toBe(false);
+  });
+
+  it("counts an AI that goes silent from the start as unreliable, and one that worked first as slow", async () => {
+    const plan = planOf([task("t1", "a.js"), task("t2", "b.js")]);
+    const run = async (quiet: Answer) => {
+      fs.rmSync(ws, { recursive: true, force: true }); fs.mkdirSync(ws);
+      const codex = new Tool("codex", (p, n) => (isReview(p) ? APPROVE : n <= 2 ? quiet : deliver(p)));
+      const h = harness(plan, [devs(1)[0]!, devs(2)[1]!, rev], { claude: new Tool("claude"), codex }, { stallMs: 80, limits: { maxAttempts: 1, maxParallel: 1 } });
+      await h.run.start();
+      return JSON.stringify(h.events);
+    };
+    // Stuck twice: tried last from then on. Slow twice: stays in the pool.
+    expect(await run({ silent: true })).toMatch(/failed 2 times in this run/);
+    expect(await run({ quietAfter: 60 })).not.toMatch(/failed 2 times in this run/);
   });
 
   it("gives a failed task that others wait for one more round with another agent and a different approach", async () => {
