@@ -21,13 +21,17 @@ export const HOST_BUSY = ['queued', 'building', 'starting', 'updating'];
 
 export const HOST_ACCESS_LABEL = { private: 'Only you', shared: 'Project members', public: 'Anyone with the link' };
 
+const deployedBefore = (view) => (view?.versions?.length ?? 0) > 0 || view?.version != null;
 const state = (status) => (HOST_STATES.includes(status?.state) ? status.state : 'not_deployed');
 
 // Which controls are enabled. A project that is seen inside the app (`view.inApp`) has no address: whoever may see it opens it here, and there is nothing to
 // share. Elsewhere Share, Copy Link and Open need an address that works (running, or updating while the old version
 // still serves) and a project the person owns: links and access are the owner's. Others it is shared with can open it and, as editors, control it. Deploy is possible whenever nothing is in
 // progress; Restart and Stop only for a project that exists.
-export function hostControls(view, { where = 'remote', canEdit = true, hasFiles = false } = {}) {
+// `inCloud` false: the project is on this computer only (not shared, so no files in Orqestra Cloud). The hosting worker reads a
+// deploy's files from Orqestra Cloud, so a first deploy could only fail ("saved on your computer only", Philip, 30 December 2026):
+// Deploy is not offered, and `cloudFirst` shows the step that puts the files there instead. A project deployed before keeps its button.
+export function hostControls(view, { where = 'remote', canEdit = true, hasFiles = false, inCloud = true } = {}) {
   const s = state(view);
   const busy = HOST_BUSY.includes(s) || ['queued', 'running'].includes(view?.pending?.status);
   const owned = view?.owned !== false;
@@ -40,7 +44,8 @@ export function hostControls(view, { where = 'remote', canEdit = true, hasFiles 
     run: remote && control && !busy && (s === 'stopped' || s === 'failed') && Boolean(view?.versions?.length),
     stop: remote && control && s === 'running' && !busy,
     restart: remote && control && (s === 'running' || s === 'failed') && !busy,
-    deploy: remote && control && !busy,
+    deploy: remote && control && !busy && (inCloud || deployedBefore(view)),
+    cloudFirst: remote && control && !inCloud && !deployedBefore(view),
     share: remote && owned && live && !inApp,
     // Testers are the owner's to invite, where the app is seen in a window here.
     testers: remote && owned && live && inApp,
@@ -56,7 +61,7 @@ export function hostControls(view, { where = 'remote', canEdit = true, hasFiles 
     runtimeLog: remote && control,
     secrets: remote && control,
     // After a first deploy the same button puts the project's current files on the server again.
-    deployLabel: (view?.versions?.length ?? 0) > 0 || view?.version != null ? 'Redeploy' : 'Deploy',
+    deployLabel: deployedBefore(view) ? 'Redeploy' : 'Deploy',
   };
 }
 

@@ -17,10 +17,13 @@ export function publishState(view) {
 }
 
 // The button at the bottom. Published: Update puts the current files out again (hosting cannot tell yet whether they changed).
-export function publishAction(view, { canEdit = true } = {}) {
+// `inCloud` false: on this computer only, so publishing first needs the files in Orqestra Cloud (`cloudFirst`, hosting-ui.mjs).
+export function publishAction(view, { canEdit = true, inCloud = true } = {}) {
   const state = publishState(view);
   if (state.tone === 'busy') return { label: state.label, disabled: true };
-  if (!hostControls(view, { canEdit }).deploy) return { label: 'Publish', disabled: true, why: 'You can view this project but not change it.' };
+  const controls = hostControls(view, { canEdit, inCloud });
+  if (controls.cloudFirst) return { label: 'Publish', disabled: true, cloudFirst: true, why: 'This project is saved on your computer only. Keep its files in Orqestra Cloud first.' };
+  if (!controls.deploy) return { label: 'Publish', disabled: true, why: 'You can view this project but not change it.' };
   if (state.tone === 'error') return { label: 'Try again', disabled: false };
   return { label: state.tone === 'live' ? 'Update' : 'Publish', disabled: false };
 }

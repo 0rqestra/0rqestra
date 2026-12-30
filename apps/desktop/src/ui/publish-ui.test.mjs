@@ -23,6 +23,9 @@ describe('the Publish box', () => {
     expect(publishAction(view({ state: 'building' }))).toEqual({ label: 'Publishing…', disabled: true });
     // Someone who may only look at the project cannot put it out.
     expect(publishAction(view(), { canEdit: false })).toMatchObject({ label: 'Publish', disabled: true, why: 'You can view this project but not change it.' });
+    // On this computer only: the files must be in Orqestra Cloud first (a Publish would only fail).
+    expect(publishAction(view(), { inCloud: false })).toMatchObject({ label: 'Publish', disabled: true, cloudFirst: true, why: 'This project is saved on your computer only. Keep its files in Orqestra Cloud first.' });
+    expect(publishAction(live(), { inCloud: false })).toEqual({ label: 'Update', disabled: false });
   });
 
   it('shows the address once it works, with the name apart from the domain', () => {

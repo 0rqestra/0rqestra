@@ -11,7 +11,7 @@ import { publishAction, publishAddress, publishIntro, publishMenu, publishState,
 const message = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 const INTRO_CLOSED = 'orqestra.publish.intro-closed';
 
-export function PublishMenu({ product, hosted, Icon, notify, canEdit = true }) {
+export function PublishMenu({ product, hosted, Icon, notify, canEdit = true, onPutInCloud = null }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.hosting : null;
   const team = typeof window !== 'undefined' ? window.orqestra?.team : null;
   const { projectId, shared, root } = hosted;
@@ -69,7 +69,7 @@ export function PublishMenu({ product, hosted, Icon, notify, canEdit = true }) {
 
   if (!api || !ok) return null;
   const state = publishState(view);
-  const action = publishAction(view, { canEdit });
+  const action = publishAction(view, { canEdit, inCloud: Boolean(shared) });
   const address = publishAddress(view);
   const who = publishVisibility(view, { shared: Boolean(shared) });
   const keys = securityLine(check);
@@ -139,6 +139,7 @@ export function PublishMenu({ product, hosted, Icon, notify, canEdit = true }) {
       </div>
       {error && <div className="publish-error" role="alert">{error}</div>}
       <div className="publish-foot">
+        {action.cloudFirst && <p className="publish-why">{action.why}{onPutInCloud && <> <button type="button" className="publish-domain" onClick={() => { setOpen(false); onPutInCloud(); }}>Keep files in Orqestra Cloud…</button></>}</p>}
         <button type="button" className="publish-go" disabled={working || action.disabled} title={action.why} onClick={() => void publish()}>{action.label}</button>
       </div>
     </div>}
