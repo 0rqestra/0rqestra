@@ -1181,8 +1181,9 @@ The user answered: ${q.answer}`);
     for (const p of pictures) session?.pictures.add(p.path);
     const handle = adapter.chat({ provider: agent.tool, model, effort, history: [], text: apart ? prompt : joinPrompt({ stable, text: prompt }), ...(apart ? { stable } : {}), ...(session ? { session: { id: session.id, resume: session.resume } } : {}), ...(pictures.length ? { attachments: pictures } : {}), cwd: this.o.cwd, raw: true });
     this.calls += 1;
+    // Every request updates the count the window shows; a checkpoint (50, 75, 90 percent) is marked once per segment.
     const passed = this.requests.checkpoint(this.calls);
-    if (passed) this.o.emit({ type: "budget", checkpoint: passed, ...this.requests.snapshot(this.calls) });
+    this.o.emit({ type: "budget", ...(passed ? { checkpoint: passed } : {}), ...this.requests.snapshot(this.calls) });
     const seq = this.ledger.open();
     this.active.add(handle);
     let last: ChatEvent | null = null;

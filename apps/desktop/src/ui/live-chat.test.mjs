@@ -174,7 +174,7 @@ describe('questions from the Manager', () => {
   });
 });
 
-import { applyTeamEvent, newTeamRun, nodeStates, parsePlan, planAssignments, resolveDependencies, settleTeamRun, teamAgents, teamMembers, usageResumeAt } from './live-chat.mjs';
+import { applyTeamEvent, newTeamRun, nodeStates, parsePlan, planAssignments, requestsText, resolveDependencies, settleTeamRun, teamAgents, teamMembers, usageResumeAt } from './live-chat.mjs';
 
 describe('plans and team runs', () => {
   const planJson = { goal: 'A workout log', tasks: [
@@ -1504,5 +1504,14 @@ describe('try again with another AI', () => {
   it('answers with the AI picked, as the picker would send it', () => {
     const [first] = retryChoices([orqestraAI]);
     expect(effectiveTarget(first.target, [orqestraAI])).toMatchObject({ provider: 'conn_orqestraai', model: 'auto', family: 'anthropic' });
+  });
+});
+
+describe('request count on the run card', () => {
+  it('shows what has been used of what is allowed now, and nothing before the first request', () => {
+    expect(requestsText({ budget: { mode: 'adaptive', used: 31, allowed: 45, hardLimit: null, segment: 3 } })).toBe('31 of 45 requests');
+    expect(requestsText({})).toBe(null);
+    const run = applyTeamEvent({ status: 'running', tasks: [] }, { type: 'budget', mode: 'adaptive', used: 1, allowed: 100, hardLimit: null, segment: 1 });
+    expect(requestsText(run)).toBe('1 of 100 requests');
   });
 });

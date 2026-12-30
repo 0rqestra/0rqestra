@@ -1083,6 +1083,11 @@ export function chainOf(run) {
   const c = run?.chain;
   return { id: typeof c?.id === 'string' && c.id ? c.id : run?.id || null, replans: Number.isInteger(c?.replans) && c.replans > 0 ? c.replans : 0, spentCalls: Number.isInteger(c?.spentCalls) && c.spentCalls > 0 ? c.spentCalls : 0, spentMicros: micros(c?.spentMicros) };
 }
+// What a run has asked of its agents so far, against what it may ask now (main/team/request-budget.ts).
+export function requestsText(run) {
+  const budget = run?.budget;
+  return budget?.allowed > 0 ? `${budget.used} of ${budget.allowed} requests` : null;
+}
 // When a paused team run may continue by itself: the time the provider gave for more usage, in ms, else null. A
 // budget pause is the person's own limit and a time nobody reported is unknown: both are the person's to resume.
 export function usageResumeAt(message) {

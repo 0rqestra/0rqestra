@@ -78,6 +78,9 @@ describe("the request budget never ends a run as a failure", () => {
     const budget = h.events.filter((e): e is Extract<TeamEvent, { type: "budget" }> => e.type === "budget");
     expect(budget.some((e) => e.extended)).toBe(true);
     expect(budget.some((e) => e.checkpoint === 75)).toBe(true);
+    // The window gets the count with every request, not only at the checkpoints.
+    expect(Math.max(...budget.map((e) => e.used))).toBe(h.calls());
+    expect(budget.length).toBeGreaterThanOrEqual(h.calls());
   });
 
   it("2: goes past 100 requests while every segment moves the work forward", async () => {
