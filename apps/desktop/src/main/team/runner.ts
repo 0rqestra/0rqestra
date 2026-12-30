@@ -2528,9 +2528,13 @@ The user answered: ${q.answer}`);
       // Phase 7.1: the reviewer keeps the full context (phase 7). A compact context was measured in an A/B test and gave no
       // proven benefit (docs/manager-fas7-1-reviewer-optimization-performance.md), so it was not kept.
       const reviewResolved = resolved;
-      const results = await Promise.all(panel.map(async (planned) => {
+      type SlotResult = { reviewer: TeamAgent; kinds: Capability[]; review: ReturnType<typeof parseReview> | null; error: Error | null };
+      // skip: the AIs this review slot already found out of usage. The slot then goes to another reviewer that may do it,
+      // with the same handoff and changes (nothing is built again), until none is left.
+      const runSlot = async (planned: TeamAgent, skip: string[] = []): Promise<SlotResult> => {
         const slotKinds = chosen.kinds.get(planned.id) ?? (["review"] as Capability[]);
         let reviewer: TeamAgent = planned;
+        const may = task.panel ? [planned] : (chosen.options.get(planned.id) ?? [planned]).filter((o) => o.id === planned.id || this.billsNothingNew(planned.tool, o.tool));
         try {
           // Phase 7.1: a reviewer reviews one task at a time. The review goes to the first free reviewer that may do this
           // kind of review (in the team's order), or waits for whichever of them is given back first.
@@ -2538,9 +2542,8 @@ The user answered: ${q.answer}`);
           // A reviewer whose AI just failed this review is not asked again while another may do it, and one whose AI
           // keeps failing is left out the same way. (An agent in the AI pool is moved to another AI by seat() instead.)
           // The review never moves from a subscription (or a local model) to a metered API by itself, also after a failure.
-          const may = task.panel ? [planned] : (chosen.options.get(planned.id) ?? [planned]).filter((o) => o.id === planned.id || this.billsNothingNew(planned.tool, o.tool));
           const prefer = (list: TeamAgent[], keep: (o: TeamAgent) => boolean) => { const kept = list.filter((o) => this.pooled(o) || keep(o)); return kept.length ? kept : list; };
-          const options = prefer(prefer(may, (o) => !avoid.includes(o.tool)), (o) => !this.unreliable(o.tool));
+          const options = prefer(prefer(may.filter((o) => !skip.includes(o.tool)), (o) => !avoid.includes(o.tool)), (o) => !this.unreliable(o.tool));
           const got = this.locks.acquireAny(options.map((o) => o.id), owner);
           let id: string;
           if ("now" in got) id = got.now;
@@ -2557,7 +2560,7 @@ The user answered: ${q.answer}`);
           }
           if (this.stopped || !id) { if (id) this.locks.release(id, owner); throw new Stopped(); }
           const base = options.find((o) => o.id === id) ?? planned;
-          reviewer = task.panel ? base : this.seat(base, [worker.tool, ...avoid], task, attempt);
+          reviewer = task.panel ? base : this.seat(base, [worker.tool, ...avoid, ...skip], task, attempt);
           // A review that waited in the queue is active now: the card shows who reviews, without the queue note.
           if (!("now" in got) && panel.length === 1) this.set(task, "reviewing", base.id, attempt);
           this.reviewersSeen.add(base.id);
@@ -2651,9 +2654,21 @@ The user answered: ${q.answer}`);
           } finally { this.reviewStats.execMs += Date.now() - started; this.locks.release(base.id, owner); }
         } catch (error) {
           if (error instanceof Stopped) throw error;
+          // Out of usage: another reviewer that may do this review, on an AI with usage, takes it over. Never a metered
+          // API that the team did not already pay for (may), and only once per AI. With no one left, the review pauses.
+          if (error instanceof ProviderFailure && error.reason === "usage_limit" && !this.stopped) {
+            if (!error.limitModel) this.exhausted.set(error.provider, error.resetsAt);
+            const out = [...skip, reviewer.tool];
+            const next = may.find((o) => !out.includes(o.tool) && !this.outOfUsage(o));
+            if (next) {
+              this.notices.push(`${toolLabel(reviewer)} is out of usage; ${next.name} reviews ${task.title} instead.`);
+              return runSlot(planned, out);
+            }
+          }
           return { reviewer, kinds: slotKinds, review: null, error: error as Error };
         }
-      }));
+      };
+      const results = await Promise.all(panel.map((planned) => runSlot(planned)));
       const limited = results.find(r => r.error instanceof ProviderFailure && r.error.reason === "usage_limit");
       if (limited && limited.error instanceof ProviderFailure) {
         const error = limited.error;

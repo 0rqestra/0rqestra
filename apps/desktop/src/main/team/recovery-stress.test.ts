@@ -446,18 +446,55 @@ describe("a usage limit in the middle of parallel work", () => {
     for (const id of IDS.filter((x) => x !== "d")) expect(h.ledger.work(id).length, id).toBe(1);
   });
 
-  // BUG (found by this suite): a review refused for usage pauses the part at once (runner.ts about line 2590,
-  // "Review paused. Out of usage."), even when another reviewer who may do the review is free on an AI with usage. A
-  // technical failure of a review is asked again on another AI (about line 2616); a usage limit is not.
-  // Proposed fix: when results has a usage_limit and chosen.options has a reviewer whose tool is not in this.exhausted,
-  // call reviewDelivery again with the exhausted tool in avoid (bounded by tries, as for technical failures).
-  it.fails("BUG: a review refused for usage goes to another free reviewer with usage", async () => {
+  // Found by this suite and fixed (Philip's decision 30 Dec): a review refused for usage paused the part at once, even
+  // when another reviewer who may do the review was free on an AI with usage.
+  it("a review refused for usage goes to another free reviewer with usage", async () => {
     const script = (a: Ask): Answer => (a.review && a.tool === "codex" ? { fail: "usage_limit", message: "You've hit your usage limit." } : good(a));
     // The author is on Claude, so the review goes to the reviewer on Codex first, which is out of usage.
     const team = [agent("Dev 1", "Developer", "claude"), ...reviewers];
     const h = harness(planOf([task("x")]), script, {}, team);
     await within(5_000, h.run.start(), where(h));
     expect(h.run.statusOf("x")).toBe("done");
+    // Nothing was built again, and the reviewer who took over saw the same delivery.
+    expect(h.ledger.work("x")).toHaveLength(1);
+    const reviews = h.ledger.reviews("x");
+    expect(reviews.map((r) => r.tool)).toEqual(["codex", "claude"]);
+    expect(reviews[1]!.prompt).toContain("// x.js v");
+    expect(h.finished().summary).toMatch(/Codex is out of usage; Rev claude reviews Part x instead/);
+  });
+
+  it("the reviewer who takes over stays within the request budget", async () => {
+    const script = (a: Ask): Answer => (a.review && a.tool === "codex" ? { fail: "usage_limit", message: "You've hit your usage limit." } : good(a));
+    // Two requests in all: the work and the refused review. The review on Claude would be a third.
+    const h = harness(planOf([task("x")]), script, { requestBudget: { mode: "fixed", planned: 2, hardLimit: null } }, [agent("Dev 1", "Developer", "claude"), ...reviewers]);
+    await within(5_000, h.run.start(), where(h));
+    expect(h.ledger.calls).toHaveLength(2);
+    expect(h.finished().status).not.toBe("done");
+    expect(h.ledger.work("x")).toHaveLength(1);
+  });
+
+  it("with no other reviewer with usage the review pauses and asks the person to switch", async () => {
+    const script = (a: Ask): Answer => (a.review ? { fail: "usage_limit", message: "You've hit your usage limit." } : good(a));
+    const h = harness(planOf([task("x")]), script, {}, [agent("Dev 1", "Developer", "claude"), ...reviewers]);
+    await within(5_000, h.run.start(), where(h));
+    expect(h.run.statusOf("x")).toBe("blocked");
+    // Each reviewer's AI was asked once: no loop between the two.
+    expect(h.ledger.reviews("x").map((r) => r.tool).sort()).toEqual(["claude", "codex"]);
+    expect(h.ledger.work("x")).toHaveLength(1);
+  });
+
+  it("a review refused for usage never moves to a metered API by itself", async () => {
+    const ledger = new Ledger();
+    const script = (a: Ask): Answer => (a.review && a.tool === "codex" ? { fail: "usage_limit", message: "You've hit your usage limit." } : good(a));
+    const paid = new Tool("conn_abcdefghijk" as ProviderId, ledger, script);
+    const adapters = { codex: new Tool("codex", ledger, script), claude: new Tool("claude", ledger, script), connections: { adapter: () => paid, statuses: async () => [], billing: () => "api" as const } };
+    const team = [agent("Dev 1", "Developer", "claude"), agent("Rev codex", "Reviewer", "codex"), agent("Rev paid", "Reviewer", "conn_abcdefghijk" as ProviderId)];
+    const events: TeamEvent[] = [];
+    const run = new TeamRun({ plan: planOf([task("x")]), agents: team, adapters: adapters as never, workspace: ws, cwd: dir, emit: (e) => void events.push(e) });
+    await within(5_000, run.start(), () => JSON.stringify(ledger.calls.map((c) => [c.tool, c.review])));
+    expect(ledger.calls.filter((c) => c.tool === ("conn_abcdefghijk" as ProviderId))).toHaveLength(0);
+    expect(run.statusOf("x")).toBe("blocked");
+    expect(events.some((e) => e.type === "run-finished")).toBe(true);
   });
 });
 

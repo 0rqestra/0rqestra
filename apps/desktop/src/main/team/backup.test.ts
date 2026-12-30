@@ -324,6 +324,8 @@ describe("run route policy", () => {
     expect(fs.existsSync(path.join(ws, "index.html"))).toBe(false);
   });
 
+  // Philip's decision (30 Dec): a review refused for usage goes to another reviewer with usage by itself, with the same
+  // delivery. Only the review moves; the work is not asked for again.
   it("switches only the independent review after a usage failure", async () => {
     const codex = new Tool("codex", () => file("notes.md","ok"));
     const claude = new Tool("claude", () => approve);
@@ -332,9 +334,8 @@ describe("run route policy", () => {
     const agents: TeamAgent[] = [bea, vera, {...vera, id:"r2", priority:2, tool:"claude"}];
     const team = run(agents,{codex,claude,gemini},events,{plan:single});
     await team.start();
-    expect(last(events,"t1").reason?.suggestions?.map(s => s.id)).toEqual(["r2"]);
-    await team.retry("t1",agents,undefined,{switchTo:"r2"});
     expect(last(events,"t1").status).toBe("done");
+    expect(gemini.prompts).toHaveLength(1);
     expect(codex.prompts).toHaveLength(1);
     expect(claude.prompts).toHaveLength(1);
   });
