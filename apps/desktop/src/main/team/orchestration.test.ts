@@ -613,9 +613,11 @@ describe("the chain's cost budget", () => {
     const h = harness(plan, [MANAGER, dev, rev], { claude, codex }, { budget: { maxMicros: 1_000_000, spentMicros: 700_000 } });
     await h.run.start();
     expect(h.last("t1").status).toBe("done");
-    // t2 starts on t1's delivered files while t1 is reviewed, so both requests go out before the budget is reached;
-    // nothing starts after it.
-    expect(codex.work()).toHaveLength(2);
+    // t2 starts on t1's delivered files while t1 is reviewed. The review holds what a request costs (0.20, as the work
+    // cost), and 0.90 spent and 0.20 held leave no room for t2's request beside it (PR 712 review: requests at once never
+    // pass the budget together). t2 waits for the review, which uses the budget up, so its request is never sent.
+    expect(codex.work()).toHaveLength(1);
+    expect(claude.reviews()).toHaveLength(1);
     expect(h.last("t2").status).toBe("blocked");
     expect(h.last("t2").reason?.kind).toBe("limit");
     expect(h.last("t2").note).toMatch(/cost budget of \$1\.00 for this piece of work is used up \(\$1\.\d0 spent/);
