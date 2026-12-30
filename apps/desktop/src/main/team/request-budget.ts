@@ -36,18 +36,23 @@ export function budgetSettings(raw: unknown, planned = PLANNED_REQUESTS): Budget
   return { mode, planned: whole(v.planned) ?? planned, hardLimit: whole(v.hardLimit) };
 }
 
+// The most one piece of work may make in all.
+const ceilingOf = (settings: BudgetSettings) => {
+  const own = settings.hardLimit;
+  return settings.mode === "fixed" ? Math.min(settings.planned, own ?? settings.planned)
+    : own ?? (settings.mode === "adaptive" ? settings.planned * ADAPTIVE_SEGMENTS : Number.POSITIVE_INFINITY);
+};
+
 export class RequestBudget {
   private allowedNow: number;
   private segmentNow = 1;
   private progressAtSegment = 0;
   private reported = 0;
-  private readonly ceiling: number;
+  private ceiling: number;
 
   // spent: requests earlier runs of the same chain used (an automatic re-plan shares the budget).
-  constructor(readonly settings: BudgetSettings, private readonly spent = 0) {
-    const own = settings.hardLimit;
-    this.ceiling = settings.mode === "fixed" ? Math.min(settings.planned, own ?? settings.planned)
-      : own ?? (settings.mode === "adaptive" ? settings.planned * ADAPTIVE_SEGMENTS : Number.POSITIVE_INFINITY);
+  constructor(public settings: BudgetSettings, private readonly spent = 0) {
+    this.ceiling = ceilingOf(settings);
     this.allowedNow = Math.max(0, Math.min((Math.floor(spent / settings.planned) + 1) * settings.planned, this.ceiling) - spent);
   }
 
@@ -82,6 +87,13 @@ export class RequestBudget {
     this.allowedNow = Math.max(this.allowedNow, used) + Math.min(this.settings.planned, room);
     this.reported = 0;
     return { ok: true, allowed: this.allowedNow };
+  }
+
+  // The person changed the request settings before continuing: the limits follow, and what was used still counts.
+  update(settings: BudgetSettings): void {
+    this.settings = settings;
+    this.ceiling = ceilingOf(settings);
+    this.allowedNow = Math.max(0, Math.min(this.allowedNow, this.ceiling - this.spent));
   }
 
   // A retry or resume the person (or automatic resume) asked for: a new segment from what has been used.

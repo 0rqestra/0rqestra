@@ -27,7 +27,7 @@ const agentsAtOnce = (v: unknown): number | null => (typeof v === "number" && Nu
 const modelPattern = (tool: unknown) => (isConnectionId(tool) ? MODEL_ID : MODEL_NAME);
 import { directPlan, missingProjectFiles, parsePlan, TEAM_ROLES, type Plan } from "./plan";
 import { budgetSettings, RequestBudget, type BudgetSettings } from "./request-budget";
-import { DEFAULT_LIMITS, needsOf, reviewerFor, TeamRun, withoutManager, type RunOptions, type TeamAgent, type TeamEvent } from "./runner";
+import { DEFAULT_LIMITS, needsOf, reviewerFor, TeamRun, withoutManager, type RunOptions, type RunSettings, type TeamAgent, type TeamEvent } from "./runner";
 import { isCapability, isPermission, missingText, qualified } from "./assignment";
 import { knownReferences } from "./mission";
 import { ProjectDecisions, type UserQuestion } from "./communication";
@@ -155,7 +155,7 @@ export function parseToolModels(raw: unknown): ToolModels {
 const KEEP_RUNS = 12;
 
 // taskIds: several tasks at once (the ones an answer from the person was waiting for, phase 6); taskId is the first.
-export type RetryPrepared = { kept: KeptRun; runId: string; taskId: string; taskIds?: string[]; agents: TeamAgent[]; coordId: string; scope: Plan; switchTo?: string; auto?: boolean };
+export type RetryPrepared = { kept: KeptRun; runId: string; taskId: string; taskIds?: string[]; agents: TeamAgent[]; coordId: string; scope: Plan; switchTo?: string; auto?: boolean; settings?: RunSettings };
 
 // A start that only the person can make possible: the window says so and asks the Manager for no new plan (team-ipc.ts).
 export class NeedsPerson extends Error {}
@@ -518,7 +518,7 @@ export class TeamService {
     const coordId = `${v.runId}-retry${kept.retries}`.slice(0, 100);
     const ids = resume ? held : [task.id];
     const scope: Plan = { ...kept.plan, tasks: kept.plan.tasks.filter((t) => ids.includes(t.id) || t.dependsOn.some((d) => ids.includes(d))) };
-    return { kept, runId: v.runId, taskId: task.id, ...(resume ? { taskIds: held } : {}), agents, coordId, scope, ...(switchTo ? { switchTo } : {}), ...(auto ? { auto } : {}) };
+    return { kept, runId: v.runId, taskId: task.id, ...(resume ? { taskIds: held } : {}), agents, coordId, scope, settings: runSettings(v), ...(switchTo ? { switchTo } : {}), ...(auto ? { auto } : {}) };
   }
 
   // Whether the tools the retried task needs are signed in, as a reason the card can act on.
@@ -560,7 +560,7 @@ export class TeamService {
     kept.emit = emit;
     this.runs.set(runId, { projectId: kept.projectId, run: kept.run });
     this.liveAgents.set(kept.projectId, p.agents);
-    void kept.run.retry(p.taskIds?.length ? p.taskIds : p.taskId, p.agents, writeGuard, { ...(p.switchTo ? { switchTo: p.switchTo } : {}), ...(p.auto ? { keepBudget: true } : {}) }).catch((error: unknown) => {
+    void kept.run.retry(p.taskIds?.length ? p.taskIds : p.taskId, p.agents, writeGuard, { ...(p.switchTo ? { switchTo: p.switchTo } : {}), ...(p.auto ? { keepBudget: true } : {}), ...(p.settings ? { settings: p.settings } : {}) }).catch((error: unknown) => {
       emit(runId, { type: "run-finished", status: "failed", summary: error instanceof Error ? error.message : String(error), files: [], calls: 0, usage: { inputTokens: 0, outputTokens: 0 } });
     }).finally(() => {
       this.runs.delete(runId);
@@ -607,7 +607,7 @@ export class TeamService {
     kept.retries += 1;
     const coordId = `${q.runId}-retry${kept.retries}`.slice(0, 100);
     const tasks = kept.plan.tasks.filter((t) => ids.includes(t.id) || t.dependsOn.some((d) => ids.includes(d)));
-    return { status: "retry", prepared: { kept, runId: q.runId, taskId: ids[0]!, taskIds: ids, agents, coordId, scope: { ...kept.plan, tasks } } };
+    return { status: "retry", prepared: { kept, runId: q.runId, taskId: ids[0]!, taskIds: ids, agents, coordId, scope: { ...kept.plan, tasks }, settings: runSettings(v) } };
   }
 
   // The person's saved decisions in a project, and a change to one: a new answer (replace) or taking it back (revoke).
@@ -914,6 +914,14 @@ export class TeamService {
     return { ...(routing ? { routing, toolModels: toolModelsWithModelsOff(parseToolModels(v.toolModels), this.modelsOff.get(v.projectId as string)) } : {}), ...(budget ? { budget } : {}), ...(v.requestBudget ? { requestBudget: budgetSettings(v.requestBudget, DEFAULT_LIMITS.maxCalls) } : {}), ...(v.autoRecovery === false ? { recovery: false } : {}), ...(v.replaceAgents === false ? { replaceAgents: false } : {}), ...(agentsAtOnce(v.maxAgents) ? { maxAgents: agentsAtOnce(v.maxAgents)! } : {}) };
   }
 }
+
+// The settings a resume or a retry sends (App.jsx retrySettings), as they apply to a run already in this session. The
+// window always sends the orchestration settings together, so no agents-at-once number then means the app's own.
+const runSettings = (v: Record<string, unknown>): RunSettings => ({
+  ...(v.requestBudget ? { requestBudget: budgetSettings(v.requestBudget, DEFAULT_LIMITS.maxCalls) } : {}),
+  ...(typeof v.autoRecovery === "boolean" ? { recovery: v.autoRecovery, maxParallel: agentsAtOnce(v.maxAgents) } : {}),
+  ...(typeof v.replaceAgents === "boolean" ? { replaceAgents: v.replaceAgents } : {}),
+});
 
 // After a restart the cost budget counts what was already spent; a retry the person asks for starts it afresh.
 const restoredBudget = (maxMicros: number | undefined, restore: RunState) => (maxMicros ? { budget: { maxMicros, spentMicros: restore.spent?.micros ?? 0 } } : {});

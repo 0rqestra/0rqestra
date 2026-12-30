@@ -28,6 +28,17 @@ describe("request budget", () => {
     expect(new RequestBudget({ mode: "fixed", planned: 10, hardLimit: null }).extend(10, 5)).toEqual({ ok: false, why: "fixed" });
   });
 
+  it("follows a limit the person lowers or raises before continuing, and still counts what was used", () => {
+    const b = new RequestBudget(budgetSettings({ mode: "fixed", planned: 100, hardLimit: 50 }));
+    b.update(budgetSettings({ mode: "fixed", planned: 100, hardLimit: 20 }));
+    expect(b.left(15)).toBe(5);
+    b.renew(15);
+    expect(b.left(15)).toBe(5);
+    b.update(budgetSettings({ mode: "fixed", planned: 100, hardLimit: 200 }));
+    b.renew(20);
+    expect(b.left(20)).toBe(100);
+  });
+
   it("counts what earlier runs of the chain used", () => {
     expect(new RequestBudget({ mode: "fixed", planned: 25, hardLimit: null }, 20).allowed).toBe(5);
     expect(new RequestBudget({ mode: "fixed", planned: 25, hardLimit: null }, 30).allowed).toBe(0);

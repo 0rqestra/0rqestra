@@ -242,6 +242,34 @@ describe("run route policy", () => {
     expect(codex.prompts).toHaveLength(3);
   });
 
+  // Two small text tasks: two requests in all (the service reviews by risk, and notes and a page need none).
+  const writer = () => new Tool("codex", (p) => (isPage(p) ? file("index.html", "<h1>x</h1>") : file("notes.md", "notes")));
+  const limited = (hardLimit: number) => ({ requestBudget: { mode: "fixed", planned: 100, hardLimit } });
+  const payload = { runId: "limited", projectId: "project", agents: [bea, { ...vera, tool: "claude" }], mode: "team", plan, ...limited(1) };
+  const finish = (start: (emit: (runId: string, e: TeamEvent) => void) => void) => new Promise<Extract<TeamEvent, { type: "run-finished" }>>((resolve) => start((_, e) => { if (e.type === "run-finished") resolve(e); }));
+
+  it("applies a raised request limit when a paused run is resumed in the same session", async () => {
+    const codex = writer();
+    const claude = new Tool("claude", () => approve);
+    const service = new TeamService({ codex, claude }, () => dir, () => dir, undefined, () => null, new CheckpointStore(path.join(dir, "cps")));
+    const first = await finish((emit) => service.launch(service.prepare(payload), emit));
+    expect(first).toMatchObject({ status: "paused", calls: 1 });
+    await new Promise((r) => setTimeout(r, 20)); // the service clears the finished run right after its last event
+    const second = await finish((emit) => service.launchRetry(service.prepareRetry({ ...payload, ...limited(10), resume: true }), emit));
+    expect(second).toMatchObject({ status: "done", calls: 2 });
+  });
+
+  it("counts the requests from before a restart when the resumed run finishes", async () => {
+    const tools = { codex: writer(), claude: new Tool("claude", () => approve) };
+    const store = new CheckpointStore(path.join(dir, "cps"));
+    const service = () => new TeamService(tools, () => dir, () => dir, undefined, () => null, store);
+    const before = service();
+    await finish((emit) => before.launch(before.prepare(payload), emit));
+    const after = service();
+    const done = await finish((emit) => after.launchRetry(after.prepareRetry({ ...payload, ...limited(10), resume: true }), emit));
+    expect(done).toMatchObject({ status: "done", calls: 2 });
+  });
+
   it("switches only the independent review after a usage failure", async () => {
     const codex = new Tool("codex", () => file("notes.md","ok"));
     const claude = new Tool("claude", () => approve);

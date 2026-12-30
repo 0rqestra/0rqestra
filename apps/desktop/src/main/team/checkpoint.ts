@@ -73,7 +73,8 @@ export interface RunState {
   usageSeq?: number;
   // What this piece of work has used and its limits (runner.ts), so a restart neither forgets them nor opens a fresh
   // allowance past the person's hard limit.
-  spent?: { calls: number; micros: number };
+  // before: the calls earlier runs of the chain used when this one started, so it can still say what it made itself.
+  spent?: { calls: number; micros: number; before?: number };
   limits?: { requests: import("./request-budget").BudgetSettings; maxMicros?: number };
   wholeJob?: { rounds: number; notes: string[]; rejected: Record<string, { fix: boolean; problems: string[]; reviewer: string }> };
 }

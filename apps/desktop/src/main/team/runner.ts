@@ -199,6 +199,9 @@ const LIBRARY_NAMES = 200;
 // Web searches one task may make: each sends words outside this computer and costs Orqestra AI credits.
 export const WEB_SEARCHES_PER_TASK = 3;
 
+// The settings a person may change before continuing a run (Settings, AI).
+export interface RunSettings { requestBudget?: BudgetSettings; recovery?: boolean; replaceAgents?: boolean; maxParallel?: number | null }
+
 export interface RunOptions {
   plan: Plan;
   agents: TeamAgent[];
@@ -470,8 +473,11 @@ export class TeamRun {
   // teammate's sync or an editor.
   private readonly bases: FileBases;
   private readonly requests: RequestBudget;
-  private readonly requestSettings: BudgetSettings;
+  private requestSettings: BudgetSettings;
   private readonly priorCalls: number;
+  // Of priorCalls, what earlier runs of the chain made; the rest is this run's own from before a restart.
+  private readonly chainCalls: number;
+  private readonly appParallel: number;
   // Tasks a restart found unfinished: a resume continues them (resumable).
   private readonly interrupted = new Set<string>();
   // Tasks that have had their one extra round.
@@ -655,9 +661,11 @@ export class TeamRun {
     // More AIs in the pool: more tasks side by side (up to 8), unless the caller set the limit.
     const pool = options.pool?.length ?? 0;
     if (pool > 1 && !options.limits?.maxParallel) this.limits.maxParallel = Math.max(this.limits.maxParallel, Math.min(8, pool));
+    this.appParallel = pool > 1 ? Math.max(DEFAULT_LIMITS.maxParallel, Math.min(8, pool)) : DEFAULT_LIMITS.maxParallel;
     const planned = budgetSettings(options.requestBudget ?? options.restore?.limits?.requests ?? (options.limits?.maxCalls ? { mode: "fixed" } : {}), this.limits.maxCalls);
     // Requests earlier runs of the same work used: a re-plan's chain, or this run before a restart.
     this.priorCalls = Math.max(0, Math.floor(options.spentCalls ?? options.restore?.spent?.calls ?? 0));
+    this.chainCalls = Math.max(0, Math.floor(options.spentCalls ?? options.restore?.spent?.before ?? 0));
     this.requestSettings = planned;
     this.requests = new RequestBudget(planned, this.priorCalls);
     this.gate = new ProviderGate(options.providerLimits ?? {});
@@ -732,7 +740,7 @@ export class TeamRun {
         ...(this.mode ? { mode: this.mode } : {}),
         ...(this.pauseState ? { pause: this.pauseState } : {}),
         ...(this.ledger.last ? { usageSeq: this.ledger.last } : {}),
-        spent: { calls: this.priorCalls + this.calls, micros: Math.max(0, (this.o.budget?.spentMicros ?? 0) + this.micros) },
+        spent: { calls: this.priorCalls + this.calls, micros: Math.max(0, (this.o.budget?.spentMicros ?? 0) + this.micros), before: this.chainCalls },
         limits: { requests: this.requestSettings, ...(this.o.budget ? { maxMicros: this.o.budget.maxMicros } : {}) },
         ...(this.finalRounds ? { wholeJob: { rounds: this.finalRounds, notes: this.finalNotes, rejected: Object.fromEntries(this.wholeJob) } } : {}),
       });
@@ -1062,6 +1070,14 @@ The user answered: ${q.answer}`);
   private costSpent(): boolean {
     const b = this.o.budget;
     return Boolean(b && b.spentMicros + this.micros >= b.maxMicros);
+  }
+
+  // What the person changed in Settings applies from the next request.
+  private applySettings(s: RunSettings | undefined): void {
+    if (s?.requestBudget) { this.requestSettings = s.requestBudget; this.requests.update(s.requestBudget); }
+    if (s?.recovery !== undefined) this.o.recovery = s.recovery;
+    if (s?.replaceAgents !== undefined) this.o.replaceAgents = s.replaceAgents;
+    if (s?.maxParallel !== undefined) this.limits.maxParallel = s.maxParallel ?? this.appParallel;
   }
 
   // Nothing more may be asked. A used-up planning segment opens the next one here when the run may have it.
@@ -4103,7 +4119,7 @@ The user answered: ${q.answer}`);
 
   // Retry (run card): runs one failed or blocked task again, with the agents as they are now, and
   // then the tasks that were waiting for it. Finished tasks keep their output and never run again.
-  async retry(taskIds: string | string[], agents: TeamAgent[], writeGuard?: { authorize(paths: string[]): Promise<void> }, options: { switchTo?: string; keepBudget?: boolean } = {}): Promise<void> {
+  async retry(taskIds: string | string[], agents: TeamAgent[], writeGuard?: { authorize(paths: string[]): Promise<void> }, options: { switchTo?: string; keepBudget?: boolean; settings?: RunSettings } = {}): Promise<void> {
     const { plan } = this.o;
     if (this.active_) throw new Error("The team is still working on this run.");
     // Several tasks at once: the ones an answer from the person was waiting for (phase 6).
@@ -4147,6 +4163,7 @@ The user answered: ${q.answer}`);
     if (writeGuard) this.o.writeGuard = writeGuard;
     else delete this.o.writeGuard;
     this.stopped = false;
+    this.applySettings(options.settings);
     // A fresh request budget for a retry the person asked for; usage keeps adding up for the whole run. An automatic
     // resume continues within what is left: it never opens a new allowance.
     if (!options.keepBudget) this.requests.renew(this.calls);
@@ -4390,7 +4407,7 @@ The user answered: ${q.answer}`);
     const totals = this.ledger.totals();
     const decisions = status === "stopped" ? [] : this.decisions.report();
     const starts = { tasks: [...this.startsOf.values()].reduce((a, b) => a + b, 0), attempts: this.attemptsStarted, duplicates: this.duplicateStarts, repeatedDecisions: this.decisions.repeats };
-    this.o.emit({ type: "run-finished", status, ...(pause && status === "paused" ? { pause } : {}), verification: this.verification(), summary, files: [...this.written.values()], calls: this.calls, usage: { inputTokens: totals.inputTokens, outputTokens: totals.outputTokens }, totals, decisions, starts, ...(this.integration ? { integration: this.integration } : {}), connection: this.connection, parallel: { ...this.stats }, reviews: { ...this.reviewStats, reviewers: this.reviewersSeen.size }, capacity: bottlenecks({ ...this.reviewStats, reviewers: this.codeReviewersSeen.size }, { waits: this.stats.providerWaits, waitMs: this.stats.providerWaitMs }, { reviewers: [...this.codeReviewersSeen].map((id) => this.o.agents.find((a) => a.id === id)?.name ?? id) }), slowCalls: this.slowCalls });
+    this.o.emit({ type: "run-finished", status, ...(pause && status === "paused" ? { pause } : {}), verification: this.verification(), summary, files: [...this.written.values()], calls: this.calls + this.priorCalls - this.chainCalls, usage: { inputTokens: totals.inputTokens, outputTokens: totals.outputTokens }, totals, decisions, starts, ...(this.integration ? { integration: this.integration } : {}), connection: this.connection, parallel: { ...this.stats }, reviews: { ...this.reviewStats, reviewers: this.reviewersSeen.size }, capacity: bottlenecks({ ...this.reviewStats, reviewers: this.codeReviewersSeen.size }, { waits: this.stats.providerWaits, waitMs: this.stats.providerWaitMs }, { reviewers: [...this.codeReviewersSeen].map((id) => this.o.agents.find((a) => a.id === id)?.name ?? id) }), slowCalls: this.slowCalls });
   }
 
   // The decision points raised in this run (tests and the measurements).
