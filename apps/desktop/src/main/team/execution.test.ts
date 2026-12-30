@@ -671,6 +671,8 @@ describe("phase 7: parallel specialists (TeamRun)", () => {
     };
     // Stuck twice: tried last from then on. Slow twice: stays in the pool.
     expect(await run({ silent: true })).toMatch(/failed 2 times in this run/);
+    // Started and then nothing: the tool ran, the AI did no work. Stuck, not slow.
+    expect(await run({ quietAfter: 0 })).toMatch(/failed 2 times in this run/);
     expect(await run({ quietAfter: 60 })).not.toMatch(/failed 2 times in this run/);
   });
 
