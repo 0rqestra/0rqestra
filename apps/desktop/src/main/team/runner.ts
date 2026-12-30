@@ -36,7 +36,7 @@ import { checkpointPrompt, makeCheckpoint, type CheckpointStep, type RunState, t
 import { codeFiles, fileReader, graphExcerpts, graphInstructions, graphQuestion, isDiscovery, isGraphSkill, relatedTests, wantsGraph, wantsTests, type GraphProvider, type GraphStatus } from "./graph";
 import { SKIP } from "../access/folder-info";
 import { DecisionLog, decisionFor, failureAction, mayAttempt, teamSignature, type DecisionRequest } from "./orchestration";
-import { admitShare, fromShares, INTERFACE_TOPICS, optionsFromText, parseShares, withoutOptions, questionKey, routeQuestion, shareFormat, sharesText, type ProjectDecisions, type Share, type ShareProposal, type UserQuestion } from "./communication";
+import { admitShare, codeQuestion, fromShares, INTERFACE_TOPICS, optionsFromText, parseShares, withoutOptions, questionKey, routeQuestion, shareFormat, sharesText, type ProjectDecisions, type Share, type ShareProposal, type UserQuestion } from "./communication";
 import { readableFiles } from "./context-request";
 import { unusedFiles, type UnusedFile } from "./unused";
 import { accessFingerprint, clashWith, CONCURRENCY_ERROR, ContextMemo, exportsOf, FileClaims, integrationCheck, isCode, ProviderGate, readSet, sectionSizes, writeSet, type IntegrationResult, type PromptSection } from "./execution";
@@ -2921,6 +2921,7 @@ The user answered: ${q.answer}`);
         // A question it was told to look up itself and asks again: the granted folders did not have it, so the person is asked.
         // Phase 7 (found in the real app): likewise a decision asked again after the plan's text was given as its answer
         // (the plan only said to ask): without this it went round 8 times and then to the Manager.
+        if ((need.kind === "question" || need.kind === "decision") && this.codeAnswer(task, worker, need, workspace, briefs, resolved.provided)) continue;
         if ((need.kind === "question" || need.kind === "decision") && (need.kind === "decision" || this.lookedUp.get(task.id)?.has(key)) && this.o.decisions && this.o.projectId && routeQuestion(need.ref, need.options ?? []) === "simple") { userAsks.push(need); continue; }
         resolved.provided.push(`You asked again for ${need.ref}; it was answered above. Continue with what you have.`);
         continue;
@@ -3013,6 +3014,8 @@ The user answered: ${q.answer}`);
         // round to read them; asked again, the question goes to the person.
         this.lookedUp.set(task.id, new Set([...(this.lookedUp.get(task.id) ?? []), key]));
         resolved.provided.push(`Not given yet: no earlier task has the answer to "${need.ref.slice(0, 200)}". The project folder already has these files, made by other agents or the person: ${this.projectFilesFor(task).join(", ")}. If one of them answers it (for example the code your work calls or builds on), ask for it with kind "file" and follow it. Only if no file can answer it, ask the same question again: it then goes to the person.`);
+      } else if (r.kind === "escalate" && (need.kind === "decision" || need.kind === "question") && this.codeAnswer(task, worker, need, workspace, briefs, resolved.provided)) {
+        // How the code works is never a question for the person (codeAnswer gave the files and told the agent to decide).
       } else if (r.kind === "escalate" && (need.kind === "decision" || need.kind === "question") && this.o.decisions && this.o.projectId && routeQuestion(need.ref, need.options ?? []) === "simple" && (!this.o.computer || need.kind === "decision" || (need.options?.length ?? 0) > 0 || round > 1)) {
         // Phase 6: the person's input, as a card in the Manager chat. With computer access a plain question first gets one
         // round to look it up in the granted folders; a decision, a choice with options or a question asked again goes to
@@ -3329,6 +3332,23 @@ The user answered: ${q.answer}`);
 
   // The project files a task may read on request that it does not write itself (other agents' work and the person's
   // files; never a file a later task will write), at most 60, without installed packages.
+  // Philip, 30 December 2026: the menu designer asked the person how game.js calls createAudio and setWeather. A question
+  // about how the code works (communication.ts: codeQuestion) never goes to the person, who asked for the product and not
+  // for its code: the project files it names are given, and the agent is told to decide the rest itself from the code.
+  // Returns false when the question is not about code (or the agent may not read the project).
+  private codeAnswer(task: PlanTask, worker: TeamAgent, need: ContextNeed, workspace: string, briefs: Map<string, ReturnBrief>, provided: string[]): boolean {
+    if (!this.mayReadWorkspace(worker)) return false;
+    const named = codeQuestion(need.ref, this.knownFiles(2000));
+    if (!named) return false;
+    for (const ref of named) {
+      const f = resolveNeed(this.o.plan, task, { ...need, kind: "file", ref, options: [] }, workspace, briefs, contextBudget([worker], this.limits.contextChars), this.o.virtualResources, true);
+      if (f.kind === "provided") provided.push(`You asked about ${ref}. Here it is:\n${f.content}`);
+    }
+    const files = this.projectFilesFor(task).slice(0, 12).join(", ");
+    provided.push(`Not asked: "${need.ref.slice(0, 200)}" is about how the code works, and the person does not answer questions about code. ${named.length ? "Read the files above" : files ? `Read the project's files (${files}) with needs of kind "file"` : "Read the project's files with needs of kind \"file\""} and decide it yourself; state your assumption under "unresolved" in your brief, and deliver. Do not ask this again.`);
+    return true;
+  }
+
   private projectFilesFor(task: PlanTask): string[] {
     const own = new Set(task.deliverables.map((f) => f.toLowerCase()));
     const existing = this.knownFiles(2000).filter((f) => !own.has(f.toLowerCase()) && !/(^|\/)(node_modules|\.deps|\.git|__pycache__|\.venv|venv)(\/|$)/.test(f));
