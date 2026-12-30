@@ -119,6 +119,22 @@ describe("what the Manager is given", () => {
   });
 });
 
+describe("task counts", () => {
+  const task = (id: string, status: string) => ({ id, title: `Part ${id}`, role: "Developer", status });
+  it("are computed by the app from every task, so the Manager never counts them itself", () => {
+    const tasks = [...["a", "b", "c", "d"].map((id) => task(id, "done")), task("e", "failed"), task("f", "failed"), task("g", "blocked")];
+    const text = statusSection(parseCoordination(coordinationFor([{ id: "m", kind: "team", run: { id: "r", status: "failed", tasks } }])))!;
+    expect(text).toContain("[7 tasks: 4 done and reviewed, 1 blocked, 2 failed]");
+    expect(text).toContain("never count yourself");
+  });
+  it("cover more tasks than are listed, and say that a paused run failed at nothing", () => {
+    const tasks = Array.from({ length: 11 }, (_, i) => task(`t${i}`, i < 9 ? "done" : "blocked"));
+    const text = statusSection(parseCoordination(coordinationFor([{ id: "m", kind: "team", run: { id: "r", status: "paused", pause: { reason: "usage", resetsAt: 1_900_000_000 }, tasks } }])))!;
+    expect(text).toContain("[11 tasks: 9 done and reviewed, 2 blocked] Paused (waiting for usage, available again 2030-03-17T17:46Z)");
+    expect(text).toContain("the first 8 are listed");
+  });
+});
+
 describe("task details on request", () => {
   const coordination = parseCoordination(coordinationFor(messages(true), GRAPH))!;
   it("answers from the runs' structured results, bounded, without file contents", () => {

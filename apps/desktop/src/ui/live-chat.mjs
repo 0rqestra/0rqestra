@@ -198,6 +198,17 @@ export function historyFor(messages, max = 40) {
 // open questions, the files' names and whether the app's review approved it. Never file contents, the agents'
 // answers (run.outputs) or logs.
 const BLOCKED = new Set(['blocked', 'failed']);
+// The run's task counts, computed from every task, so the Manager quotes numbers and never counts them itself.
+function taskCounts(tasks) {
+  const c = { total: tasks.length, done: 0, unverified: 0, running: 0, waiting: 0, blocked: 0, failed: 0, stopped: 0 };
+  for (const t of tasks) {
+    const s = String(t.status || 'waiting');
+    if (s === 'done' || s === 'unverified' || s === 'blocked' || s === 'failed' || s === 'stopped') c[s] += 1;
+    else if (s === 'waiting' || s === 'queued') c.waiting += 1;
+    else c.running += 1;
+  }
+  return c;
+}
 export function coordinationFor(messages, graph = null, maxRuns = 4) {
   const nameOf = (id) => (graph?.nodes || []).find((n) => n.id === id)?.name;
   const runs = (messages || []).filter((m) => m.kind === 'team' && m.run).map((m) => m.run).slice(-maxRuns);
@@ -206,6 +217,8 @@ export function coordinationFor(messages, graph = null, maxRuns = 4) {
   return {
     runs: runs.map((run) => ({
       status: String(run.status || 'unknown'),
+      counts: taskCounts(run.tasks || []),
+      ...(run.status === 'paused' && run.pause ? { pause: String(run.pause.reason || 'budget'), ...(run.pause.resetsAt ? { resetsAt: run.pause.resetsAt } : {}) } : {}),
       ...(short(run.goal || run.plan?.goal, 160) ? { goal: short(run.goal || run.plan?.goal, 160) } : {}),
       ...(short(run.summary, 240) ? { summary: short(run.summary, 240) } : {}),
       ...(run.undone ? { undone: true } : {}),
