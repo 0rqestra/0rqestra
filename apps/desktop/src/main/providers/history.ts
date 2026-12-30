@@ -153,9 +153,22 @@ const CAPABILITY_PLAN_RULE = 'Only when the user or approved context gives the e
 // was cut off (Commercial padel test). Small tasks fit; runner.ts still keeps whole files when one is cut off.
 export const TASK_SIZE_RULE = "Keep each task small enough for one answer: at most 3 files, and a long file (a full page's script, a stylesheet, an API) with at most one other.";
 
+// A follow-up to a product that exists (Philip, 30 December 2026: "add combat, enemies, health and a scoreboard" to a
+// game was planned as five tasks through game.js, one after another, so one builder did all of them while the first build
+// had used four side by side). New parts in their own files, wired in by one last task, can be built at the same time,
+// and the app then runs a team (team-mode.ts counts the tasks that can be built at the same step).
+export const EXISTING_PRODUCT_RULE = [
+  "Changing a product that already exists: do not chain one task per feature through the same existing file. Put each new",
+  "part in its own new file (for example enemies.js, combat.js, hud.js) and pin what it exports in a top-level \"contracts\"",
+  "entry, so the parts are built side by side. Then one last task, dependsOn those parts, changes the existing shared files",
+  "(such as game.js or the renderer) to wire them in and keeps every existing feature working. A small change that touches",
+  "one place stays one task.",
+].join(" ");
+
 export const PLAN_RULES = [
   CAPABILITY_PLAN_RULE,
   TEAM_RULES,
+  EXISTING_PRODUCT_RULE,
   "Rules for a plan: never give a task to the Manager; 1 to 8 tasks; every file",
   "in deliverables belongs to exactly one task; use plain relative file names such as index.html or src/app.js; do not add",
   "review tasks, since reviews happen automatically; write each task's goal so an agent can do it without asking.",
@@ -389,6 +402,7 @@ export const COMPACT_PLAN_RULES = [
   "needs another task's result, and handoff.acceptance; add handoff references ({\"file\": ...} or {\"task\": \"t1\"}), decisions or",
   "findings only for what the agent cannot know. Do not repeat the user's message, the plan's \"rules\" or general working rules",
   "in tasks: the agents get them. To change an existing file, make it a deliverable.",
+  EXISTING_PRODUCT_RULE,
   TASK_SIZE_RULE,
   "Team (\"team\", 2 to 8 agents {role, name, why}): roles Developer, Researcher, Reviewer, Security Reviewer, Database, Tester,",
   "Debugger; always a Reviewer; one Developer per part that can be done side by side; keep agents that did well. The app gives",

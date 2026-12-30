@@ -369,6 +369,7 @@ export function TeamRunCard({ run, nameOf, onPause, onGithubApprove, onOpenLink,
       {run.direct && <DirectReply run={run} nameOf={nameOf} />}
       {attention && <p className="chat-work-notice" role="status">{runEndMessage(run, { rest })?.text || (run.status === 'failed' ? 'Work did not finish.' : run.status === 'stopped' ? 'Work stopped.' : 'Some work needs attention.')}</p>}
       <GithubLine run={run} onApprove={onGithubApprove} onOpenLink={onOpenLink}/>
+      {running && run.mode?.why && <p className="run-mode" role="note">{run.mode.why}</p>}
       {running && <RunChecklist run={run} nameOf={nameOf} />}
       {!running && !attention && !run.direct && !run.undone && !unfinished && run.status === 'done' && <RunDone run={run} rest={rest} published={published} />}
       {!running && run.undone && <p className="chat-work-notice run-done run-undone" role="status"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M6 3.5 3 6.5l3 3M3.5 6.5H10a3 3 0 0 1 0 6H8.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>{undoneText(run.undone)}</p>}
