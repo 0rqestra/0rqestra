@@ -2242,7 +2242,11 @@ The user answered: ${q.answer}`);
           // Phase 7.1: a reviewer reviews one task at a time. The review goes to the first free reviewer that may do this
           // kind of review (in the team's order), or waits for whichever of them is given back first.
           const owner = `${task.id}:review`;
-          const options = task.panel ? [planned] : (chosen.options.get(planned.id) ?? [planned]);
+          // A reviewer whose AI just failed this review is not asked again while another may do it, and one whose AI
+          // keeps failing is left out the same way. (An agent in the AI pool is moved to another AI by seat() instead.)
+          const may = task.panel ? [planned] : (chosen.options.get(planned.id) ?? [planned]);
+          const prefer = (list: TeamAgent[], keep: (o: TeamAgent) => boolean) => { const kept = list.filter((o) => this.pooled(o) || keep(o)); return kept.length ? kept : list; };
+          const options = prefer(prefer(may, (o) => !avoid.includes(o.tool)), (o) => !this.unreliable(o.tool));
           const got = this.locks.acquireAny(options.map((o) => o.id), owner);
           let id: string;
           if ("now" in got) id = got.now;
@@ -2376,6 +2380,7 @@ The user answered: ${q.answer}`);
         this.checkpoint(task, { pendingReview: { kinds: budget.kinds, versions: [...fileVersions(this.o.workspace, changes.map((c) => c.path))], checks } });
         throw budget.error!;
       }
+      for (const r of results) if (r.error) this.noteToolFailure(r.error, r.reviewer);
       const answered = results.filter((r) => r.review);
       // No reviewer could answer for a technical reason (its provider failed, its tool crashed): the work is not sent
       // back as if the review had found problems. The review is asked again on another AI where the pool has one; with
