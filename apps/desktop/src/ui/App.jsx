@@ -32,7 +32,7 @@ import {ConductorFigure} from './ConductorFigure.jsx';
 import {ProjectTree} from './ProjectTree.jsx';
 import {addressed,chatAddress,peopleFor,taskTitle} from './project-tree.mjs';
 import {
-moveStranded,movedText,productToOpen,parsePlan,cannotSendText,keepRequirements,resolveDependencies,startChain,startRefusal,CHAIN_MICROS,requirementsFor,outstandingRequirements,autoRecovery,chainFor,withLead,isAutoManager,teamTools,readTarget,saveTarget,effectiveTarget,retryChoices,historyFor,newAssistant,applyChatEvent,settleInterrupted,parsePlanRequest,plannerOf,replanMessage,planningUsage,parseRemember,addMemory,directPlanFor,undoableRunId,placeProducts,mergeProducts,readProblem,addProblem,problemsFor,fixMessage,editMessage,isRealAgent,autoTeam,mixTeam,usesOneTool,onlyManager,starterTeam,teamNeedsSetup,teamForPlan,productProgress,readyProviders,runProblem,agentFieldsToSave,teamMembers,managerSkillRefs,teamAgents,planAssignments,newTeamRun,applyTeamEvent,nodeStates,agentTarget,nodeFieldsFor,agentBadge,TEST_PROMPT,isTerminal,greeting,teamRunText, wantsTeam, accessRequestFor, accessRequestView, isNotice,toastMs,TOAST_FADE_MS, teamChangeText, nodeActivity, hasAgentTeam, coordinationFor, splitForCoordination, busyAgents, pendingDecisions, markDecisionsAsked, decisionMessage, autoDecisionAllowed, usageResumeAt, withQuestionCards, CAPABILITIES, CAPABILITY_LABEL, PERMISSIONS, PERMISSION_LABEL, roleCapabilities, rolePermissions, quickFixMessage, TOOL_NAMES}
+moveStranded,movedText,productToOpen,parsePlan,cannotSendText,keepRequirements,resolveDependencies,startChain,startRefusal,CHAIN_MICROS,requirementsFor,outstandingRequirements,autoRecovery,chainFor,withLead,isAutoManager,teamTools,readTarget,saveTarget,effectiveTarget,retryChoices,historyFor,newAssistant,applyChatEvent,settleInterrupted,parsePlanRequest,plannerOf,replanMessage,planningUsage,parseRemember,addMemory,directPlanFor,undoableRunId,placeProducts,mergeProducts,readProblem,addProblem,problemsFor,fixMessage,editMessage,isRealAgent,autoTeam,mixTeam,usesOneTool,onlyManager,starterTeam,teamNeedsSetup,teamForPlan,productProgress,readyProviders,runProblem,agentFieldsToSave,teamMembers,managerSkillRefs,teamAgents,planAssignments,newTeamRun,applyTeamEvent,nodeStates,agentTarget,nodeFieldsFor,agentBadge,TEST_PROMPT,isTerminal,greeting,teamRunText, wantsTeam, accessRequestFor, accessRequestView, isNotice,toastMs,TOAST_FADE_MS, teamChangeText, nodeActivity, hasAgentTeam, coordinationFor, splitForCoordination, busyAgents, pendingDecisions, markDecisionsAsked, decisionMessage, autoDecisionAllowed, usageResumeAt, usageResumeStill, withQuestionCards, CAPABILITIES, CAPABILITY_LABEL, PERMISSIONS, PERMISSION_LABEL, roleCapabilities, rolePermissions, quickFixMessage, TOOL_NAMES}
  from './live-chat.mjs';
 import {AgentRunsOn,TryAgent} from './AgentRuntime.jsx';
 import {AutoStep,PlanCard,TeamRunCard,PlannerCard,noTeamText} from './TeamRun.jsx';
@@ -1244,21 +1244,25 @@ const [searchOpen,setSearchOpen]=useState(false);const [friendFocus,setFriendFoc
   // A run paused because no AI had usage left continues by itself when the provider said it is back (Settings: resume
   // automatically), once per reported time, with what it already used (never a new budget, never paid API).
   const resumed=useRef(new Set());const retryRef=useRef(null);retryRef.current=retryTask;
+  // The chat's messages as they are now: the timer below reads them when it fires, not the copy it was set on.
+  const resumeMessages=useRef(project.messages);resumeMessages.current=project.messages;
   useEffect(()=>{
     if(general||aiSettings.autoResume===false)return;
     const m=project.messages.at(-1);const due=usageResumeAt(m);if(due===null)return;
     const key=`${project.id}:${m.run.id}:${due}`;if(resumed.current.has(key))return;
     let timer=null;
     const fire=()=>{
+      // Undone, resumed or changed since the timer was set: no automatic resume (usageResumeStill).
+      const now=usageResumeStill(resumeMessages.current,m.id,due);if(!now)return;
       // Another run or retry first: try again shortly.
       if([...teamRuns.current.values()].some(r=>r.projectId===project.id)){timer=setTimeout(fire,60_000);return;}
       resumed.current.add(key);
-      void retryRef.current(m.id,m.run,null,{resume:true,auto:true}).then(r=>{if(r&&r.ok===false)setToast(r.reason?.title||r.message||'The run could not be resumed.');}).catch(e=>setToast(String(e?.message||e).replace(/^Error invoking remote method '[^']+': (Error: )?/,'')));
+      void retryRef.current(now.id,now.run,null,{resume:true,auto:true}).then(r=>{if(r&&r.ok===false)setToast(r.reason?.title||r.message||'The run could not be resumed.');}).catch(e=>setToast(String(e?.message||e).replace(/^Error invoking remote method '[^']+': (Error: )?/,'')));
     };
     // A minute after the reset, and never past what a timer can hold.
     timer=setTimeout(fire,Math.min(2_000_000_000,Math.max(0,due+60_000-Date.now())));
     return ()=>clearTimeout(timer);
-  },[project.id,project.messages.length,project.messages.at(-1)?.run?.status,project.messages.at(-1)?.run?.pause?.resetsAt,aiSettings.autoResume]);
+  },[project.id,project.messages.length,project.messages.at(-1)?.run?.status,project.messages.at(-1)?.run?.pause?.resetsAt,Boolean(project.messages.at(-1)?.run?.undone),aiSettings.autoResume]);
   const autoStarted=useRef(new Set());
   useEffect(()=>{
     if(project.autoStart===false||general)return;

@@ -42,7 +42,8 @@ describe('statuses', () => {
     // Paused for lack of resources is never a failure or a block, and offers no Stop or Pause (item.waiting).
     expect(statuses([user, run({ status: 'paused', pause: { reason: 'budget' }, tasks: [{ status: 'blocked' }] })])).toEqual(['paused']);
     expect(statuses([user, run({ status: 'paused', pause: { reason: 'usage' }, tasks: [{ status: 'blocked' }] })])).toEqual(['usage_limit']);
-    expect(projectActivity(project([user, run({ status: 'paused', pause: { reason: 'usage' } })])).items[0]).toMatchObject({ waiting: true, label: 'Waiting for usage' });
+    // The same status words as the run card (live-chat.mjs runStatusText): a usage pause is "Budget reached".
+    expect(projectActivity(project([user, run({ status: 'paused', pause: { reason: 'usage' } })])).items[0]).toMatchObject({ waiting: true, label: 'Budget reached' });
     const progress = projectActivity(project([user, run({ tasks: [{ status: 'done' }, { status: 'working', title: 'API' }] })])).items[0];
     expect(progress).toMatchObject({ progress: '1 of 2 tasks done', detail: 'Working on API' });
   });

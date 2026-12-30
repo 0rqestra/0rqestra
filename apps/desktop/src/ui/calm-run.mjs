@@ -6,6 +6,7 @@
 
 import { liveModel, modelLabel } from './reply-facts.mjs';
 import { ORQESTRA_AI } from './flavor-ui.mjs';
+import { anyFailed, resumable, resumeAtText, slowLine } from './live-chat.mjs';
 
 const listOf = (items, max = 4) => {
   const names = items.slice(0, max).map((t) => `“${String(t).slice(0, 80)}”`);
@@ -150,7 +151,14 @@ export function runEndMessage(run, { rest = null, published = false } = {}) {
     // Counted from the engine's task statuses, never by a model.
     const why = run.pause?.reason === 'usage' ? 'No AI that may do the rest has usage left.' : 'The budget for this piece of work is used up.';
     const when = run.pause?.reason === 'usage' && run.pause.resetsAt ? ` It can continue after ${new Date(run.pause.resetsAt * 1000).toLocaleString()}.` : '';
-    return { tone: 'paused', text: `Paused. ${done.length} of ${total} parts are finished${unverified.length ? `, ${unverified.length} more delivered but not reviewed` : ''}. ${why}${when} Nothing failed because of this; Resume continues from here.` };
+    // "Nothing failed" only when nothing did (a run saved before the engine kept failures apart could say it falsely).
+    const failedToo = anyFailed(run);
+    return { tone: 'paused', text: `Paused. ${done.length} of ${total} parts are finished${unverified.length ? `, ${unverified.length} more delivered but not reviewed` : ''}. ${why}${when} ${failedToo ? 'Some parts also failed and need you; Resume continues the ones that wait.' : 'Nothing failed because of this; Resume continues from here.'}` };
+  }
+  // The app stopped the run by itself (the window went away or the app closed): ready to resume where it was.
+  if (resumable(run)) {
+    const left = total - done.length - unverified.length;
+    return { tone: 'stopped', text: [`Ready to resume. The app stopped the work when the window closed; ${done.length + unverified.length} of ${total} parts were finished.`, left ? `Resume continues the ${left === 1 ? 'part that was not finished' : `${left} parts that were not finished`} from where ${left === 1 ? 'it' : 'they'} stopped.` : 'Resume runs the checks that were left.'].join(' ') };
   }
   if (run.status === 'stopped') {
     // A part can have written its files and still wait for its review when the person stops: those files stay too.
@@ -223,7 +231,7 @@ export function runEndMessage(run, { rest = null, published = false } = {}) {
   // Some parts failed while others only wait for the budget or for usage (main/team/runner.ts finish): both are said,
   // and the waiting ones continue with Resume (PR 712 review).
   const held = run.status === 'failed' && run.pause ? open.filter((t) => t.reason?.kind === 'limit' || t.reason?.kind === 'usage_limit') : [];
-  if (held.length) lines.push(`${held.length === 1 ? `“${String(held[0].title).slice(0, 80)}” waits` : `${held.length} parts wait`} for ${run.pause.reason === 'usage' ? 'usage to be available again' : 'more budget'}: Resume continues ${held.length === 1 ? 'it' : 'them'}.`);
+  if (held.length) lines.push(`${held.length === 1 ? `“${String(held[0].title).slice(0, 80)}” waits` : `${held.length} parts wait`} for ${run.pause.reason === 'usage' ? 'usage to be available again' : 'more budget'}: Resume continues ${held.length === 1 ? 'it' : 'them'}.${resumeAtText(run.pause) ? ` ${resumeAtText(run.pause)}` : ''}`);
   return { tone: open.length ? 'failed' : 'unverified', text: lines.join(' ') };
 }
 
@@ -311,7 +319,10 @@ export function runChecklist(run, nameOf = () => null) {
     // The model and level of the attempt going on now (the latest unfinished output of this part).
     const now = state === 'active' ? (run.outputs || []).filter((o) => o && o.taskId === t.id && !o.done).sort((a, b) => (b.at || 0) - (a.at || 0))[0] : null;
     const model = liveModel(now)?.text || null;
-    return { id: String(t.id), title: String(t.title || t.id), state, who, ...(model ? { model } : {}), note: checkNote(t) };
+    // A slow request says what the AI is doing (thinking, running a tool) or that it is checked before it is stopped,
+    // so a long think does not look stuck.
+    const slow = state === 'active' ? (run.slow || []).filter((x) => x.taskId === t.id && (x.kind === 'review') === (t.status === 'reviewing')).at(-1) : null;
+    return { id: String(t.id), title: String(t.title || t.id), state, who, ...(model ? { model } : {}), note: slow ? slowLine(slow) : checkNote(t), ...(slow ? { slow: true } : {}) };
   });
   return { rows: rows.slice(0, CHECKLIST_MAX), more: Math.max(0, rows.length - CHECKLIST_MAX), done: rows.filter((r) => r.state === 'done').length, total: rows.length };
 }

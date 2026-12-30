@@ -1,7 +1,7 @@
 // The project's Activity Center: what every chat is doing, read from the chats' own messages. No model
 // call, no stored status: the same messages always give the same answer, so a restart or a second window
 // shows what the chats show. A chat is never "completed" while something in it is unresolved.
-import { parsePlan, parseQuestion, visibleText } from './live-chat.mjs';
+import { anyFailed, PHASE_LABEL, parsePlan, parseQuestion, partsLine, resumeAtText, runPhase, runStatusText, slowLine, visibleText } from './live-chat.mjs';
 import { allChats, spacesOf } from './spaces.mjs';
 
 // Highest first: what a chat with several things going on is summed up as.
@@ -61,22 +61,31 @@ function runItem(m, latest) {
     progress: tasks.length ? `${done} of ${tasks.length} tasks done` : null, files: (run.files || []).map((f) => f.path).slice(0, 20), ...extra,
   });
   if (run.status === 'running') {
-    if (run.coordination) return item('blocked', { detail: line(run.coordination.message) });
+    if (run.coordination) return item('blocked', { label: PHASE_LABEL.waiting_dependency, detail: line(run.coordination.message) });
     const now = tasks.find((t) => t.status === 'working' || t.status === 'reviewing');
-    return item(run.paused ? 'paused' : 'running', { detail: now ? line(`${now.status === 'reviewing' ? 'Reviewing' : 'Working on'} ${now.title}`) : null });
+    // A slow request on that part says what the AI is doing, so a long think does not read as stuck.
+    const slow = now ? (run.slow || []).filter((x) => x.taskId === now.id && (x.kind === 'review') === (now.status === 'reviewing')).at(-1) : null;
+    const doing = now ? `${now.status === 'reviewing' ? 'Reviewing' : now.attempt > 1 ? 'Fixing' : 'Working on'} ${now.title}` : null;
+    return item(run.paused ? 'paused' : 'running', { label: PHASE_LABEL[runPhase(run)], detail: doing ? line(slow ? `${doing}: ${slowLine(slow)}` : doing) : null });
   }
   if (!latest) return null;
-  // Paused because resources ran out: not a failure. It continues from the run card (or on its own when usage is back).
+  // Every part's status apart (failed, budget reached, reviewed…), so one never hides another.
+  const parts = partsLine(run) || null;
+  const status = runStatusText(run);
+  // Paused because resources ran out. "Nothing failed" only when nothing did.
   if (run.status === 'paused') {
     const usage = run.pause?.reason === 'usage';
-    return item(usage ? 'usage_limit' : 'paused', { waiting: true, label: usage ? 'Waiting for usage' : 'Paused – budget', detail: usage ? 'Nothing failed. It continues when usage is available again.' : 'Nothing failed. Resume on the run continues from here.' });
+    const failed = anyFailed(run);
+    const next = usage ? resumeAtText(run.pause) || 'It continues when usage is available again.' : 'Resume on the run continues from here.';
+    return item(usage ? 'usage_limit' : 'paused', { waiting: true, label: status.text, ...(parts ? { progress: parts } : {}), detail: `${usage ? 'The AI usage limit is reached.' : 'The budget for this work is used up.'} ${failed ? 'Some parts also failed.' : 'Nothing failed.'} ${next}` });
   }
-  if (run.status === 'stopped') return item(run.interrupted ? 'interrupted' : 'cancelled', { detail: line(run.summary) });
-  if (run.status === 'done') return item('completed', { detail: line(run.summary) });
+  // Stopped by the app (the window closed): ready to resume. Stopped by the person: cancelled, and Continue plans the rest.
+  if (run.status === 'stopped') return item(run.interrupted ? 'interrupted' : 'cancelled', { label: status.text, detail: line(run.summary) });
+  if (run.status === 'done') return item('completed', { label: status.text, detail: line(run.summary) });
   const out = run.capacity?.length ? 'usage_limit' : tasks.some((t) => t.status === 'failed') ? 'failed' : tasks.some((t) => t.status === 'blocked') ? 'blocked' : 'failed';
-  // Failed parts beside parts that wait for the budget or usage: it did not finish, and Resume continues the waiting ones.
-  if (run.pause) return item(out, { label: run.pause.reason === 'usage' ? 'Did not finish · waiting for usage' : 'Did not finish · budget reached', detail: line(run.summary) });
-  return item(out, { detail: line(run.summary) });
+  // Failed parts beside parts that wait for the budget or usage: both are said ("Failed · Budget reached"), and Resume
+  // continues the waiting ones.
+  return item(out, { label: status.text, ...(parts ? { progress: parts } : {}), detail: line(run.summary) });
 }
 
 function chatItems(chat) {
