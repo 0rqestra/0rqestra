@@ -384,3 +384,98 @@ describe("through the team service", () => {
     expect(() => t.service().prepareRetry({ runId: "run-c", projectId: "proj", agents, resume: true })).toThrow("Nothing in this run is waiting to continue.");
   });
 });
+
+// Security review of PR 712: Undo ends what the app does on its own. An automatic resume (keepBudget, auto) of a run the
+// person undid would write its files again; only a Retry or Resume the person asks for runs it again.
+describe("after Undo nothing resumes on its own", () => {
+  it("refuses the automatic resume of an undone run, also after a restart, and the person's own Resume runs it", async () => {
+    let limited = true;
+    const codex = new Tool("codex", (p) => (limited && taskOf(p) === "b" && !isReview(p) ? { limit: true } : good(p)));
+    const tools = { codex, claude: new Tool("claude") };
+    const s = session(chain(), tools, { limits: { maxParallel: 1, maxAttempts: 1 } });
+    await s.run.start();
+    expect(s.finished()?.pause).toMatchObject({ reason: "usage" });
+    // The person undoes the run while its automatic resume waits for the usage limit to reset.
+    s.run.undone();
+    limited = false;
+    const before = calls(tools);
+    await expect(s.run.retry(s.run.resumable(), TEAM, undefined, { keepBudget: true })).rejects.toThrow("undone");
+    expect(s.saved.at(-1)!.undoneAt).toEqual(expect.any(Number));
+    const after = s.restart();
+    expect(after.run.undoneAt).toEqual(expect.any(Number));
+    await expect(after.run.retry(after.run.resumable(), TEAM, undefined, { keepBudget: true })).rejects.toThrow("undone");
+    expect(calls(tools)).toBe(before);
+    // The person's own Resume is a decision to run it again: it runs, and the run is no longer undone.
+    await after.run.retry(after.run.resumable(), TEAM);
+    expect(after.finished()?.status).toBe("done");
+    expect(after.run.undoneAt).toBeNull();
+    expect(after.saved.at(-1)!.undoneAt).toBeUndefined();
+  });
+
+  it("the service refuses an automatic resume after Undo, in the same session and after a restart", async () => {
+    let limited = true;
+    const codex = new Tool("codex", (p) => (limited && !isReview(p) && taskOf(p) === "t2" ? { limit: true } : good(p)));
+    const tools = { codex, claude: new Tool("claude") };
+    const store = new CheckpointStore(path.join(dir, "checkpoints"));
+    const service = () => new TeamService(tools, () => dir, () => dir, undefined, () => null, store);
+    const agents: TeamAgent[] = [
+      { id: "b1", name: "Bea", role: "Developer", priority: 1, tool: "codex", model: null, effort: null },
+      { id: "r1", name: "Vera", role: "Code Reviewer", priority: 1, tool: "claude", model: null, effort: null },
+    ];
+    const plan = { goal: "Notes", tasks: [
+      { id: "t1", title: "Notes", role: "Developer", goal: "Write t1.js.", dependsOn: [], deliverables: ["t1.js"] },
+      { id: "t2", title: "More", role: "Developer", goal: "Write t2.js.", dependsOn: ["t1"], deliverables: ["t2.js"] },
+    ] };
+    const app = service();
+    await new Promise<void>((resolve) => app.launch(app.prepare({ runId: "run-u", projectId: "proj", agents, mode: "team", plan }), (_id, e) => { if (e.type === "run-finished") setTimeout(resolve, 5); }));
+    expect(fs.existsSync(path.join(dir, "t1.js"))).toBe(true);
+    app.undo({ runId: "run-u", projectId: "proj" });
+    expect(fs.existsSync(path.join(dir, "t1.js"))).toBe(false);
+    limited = false;
+    const auto = { runId: "run-u", projectId: "proj", agents, resume: true, auto: true };
+    expect(() => app.prepareRetry(auto)).toThrow("undone");
+    expect(() => service().prepareRetry(auto)).toThrow("undone");
+    // The person's own Resume is still offered.
+    expect(service().prepareRetry({ ...auto, auto: false }).taskIds).toContain("t2");
+  });
+
+  it("an undo after a restart, of a run only on disk, is kept too", async () => {
+    let limited = true;
+    const codex = new Tool("codex", (p) => (limited && !isReview(p) && taskOf(p) === "t2" ? { limit: true } : good(p)));
+    const tools = { codex, claude: new Tool("claude") };
+    const store = new CheckpointStore(path.join(dir, "checkpoints"));
+    const service = () => new TeamService(tools, () => dir, () => dir, undefined, () => null, store);
+    const agents: TeamAgent[] = [
+      { id: "b1", name: "Bea", role: "Developer", priority: 1, tool: "codex", model: null, effort: null },
+      { id: "r1", name: "Vera", role: "Code Reviewer", priority: 1, tool: "claude", model: null, effort: null },
+    ];
+    const plan = { goal: "Notes", tasks: [
+      { id: "t1", title: "Notes", role: "Developer", goal: "Write t1.js.", dependsOn: [], deliverables: ["t1.js"] },
+      { id: "t2", title: "More", role: "Developer", goal: "Write t2.js.", dependsOn: ["t1"], deliverables: ["t2.js"] },
+    ] };
+    const app = service();
+    await new Promise<void>((resolve) => app.launch(app.prepare({ runId: "run-v", projectId: "proj", agents, mode: "team", plan }), (_id, e) => { if (e.type === "run-finished") setTimeout(resolve, 5); }));
+    limited = false;
+    // Restarted: the run is only on disk when the person undoes it.
+    service().undo({ runId: "run-v", projectId: "proj" });
+    expect(() => service().prepareRetry({ runId: "run-v", projectId: "proj", agents, resume: true, auto: true })).toThrow("undone");
+  });
+});
+
+describe("a stop that is a decision", () => {
+  it("stopAll({ resumable: false }), as the benchmark stops, is not resumed", async () => {
+    const codex = new Tool("codex", (p) => (isReview(p) ? APPROVE : { hang: true }));
+    const service = new TeamService({ codex, claude: new Tool("claude") }, () => dir, () => dir, undefined, () => null, new CheckpointStore(path.join(dir, "checkpoints")));
+    const agents: TeamAgent[] = [
+      { id: "b1", name: "Bea", role: "Developer", priority: 1, tool: "codex", model: null, effort: null },
+      { id: "r1", name: "Vera", role: "Code Reviewer", priority: 1, tool: "claude", model: null, effort: null },
+    ];
+    const plan = { goal: "Notes", tasks: [{ id: "t1", title: "Notes", role: "Developer", goal: "Write notes.js.", dependsOn: [], deliverables: ["notes.js"] }] };
+    const done = new Promise<void>((resolve) => service.launch(service.prepare({ runId: "run-s", projectId: "proj", agents, mode: "team", plan }), (_id, e) => { if (e.type === "run-finished") setTimeout(resolve, 5); }));
+    await until(() => codex.open === 1);
+    service.stopAll({ resumable: false });
+    await done;
+    expect(() => service.prepareRetry({ runId: "run-s", projectId: "proj", agents, resume: true })).toThrow("Nothing in this run is waiting to continue.");
+    expect(fs.readFileSync(path.join(__dirname, "bench.ts"), "utf8")).toContain("service.stopAll({ resumable: false })");
+  });
+});
