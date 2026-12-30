@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { AI_SETTINGS_KEY, MAX_INSTRUCTIONS, cleanAISettings, creditsOffer, dollars, forTeam, modelsOffWith, orqestraAIView, planOffers, readAISettings, saveAISettings, toggleAI, usageSummary, withRefillDay } from './ai-settings.mjs';
+import { AI_SETTINGS_KEY, MAX_INSTRUCTIONS, cleanAISettings, orchestrationOf, creditsOffer, dollars, forTeam, modelsOffWith, orqestraAIView, planOffers, readAISettings, saveAISettings, toggleAI, usageSummary, withRefillDay } from './ai-settings.mjs';
 import { modelLabel } from './reply-facts.mjs';
 import { MAX_INSTRUCTIONS as MAIN_MAX_INSTRUCTIONS } from '../main/chat-service.ts';
 
@@ -8,17 +8,23 @@ const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ??
 
 describe('AI settings', () => {
   it('defaults to every AI on and Balanced, and keeps only known values', () => {
-    expect(readAISettings(memory())).toEqual({ off: [], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '', budgetMode: 'adaptive', plannedRequests: 100, hardRequestLimit: null, autoResume: true });
-    expect(cleanAISettings({ off: ['kimi', 'kimi', 'evil', 3], mode: 'turbo' })).toEqual({ off: ['kimi'], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '', budgetMode: 'adaptive', plannedRequests: 100, hardRequestLimit: null, autoResume: true });
+    expect(readAISettings(memory())).toEqual({ off: [], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '', budgetMode: 'adaptive', plannedRequests: 100, hardRequestLimit: null, autoResume: true, autoRecovery: true, replaceAgents: true, maxAgents: null });
+    expect(cleanAISettings({ off: ['kimi', 'kimi', 'evil', 3], mode: 'turbo' })).toEqual({ off: ['kimi'], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '', budgetMode: 'adaptive', plannedRequests: 100, hardRequestLimit: null, autoResume: true, autoRecovery: true, replaceAgents: true, maxAgents: null });
   });
   it('saves and reads back, and survives storage that throws', () => {
     const s = memory();
     expect(saveAISettings(s, { off: ['copilot'], mode: 'economy', teamSize: 'auto', noRetention: false })).toBe(true);
-    expect(JSON.parse(s.getItem(AI_SETTINGS_KEY))).toEqual({ off: ['copilot'], offModels: [], mode: 'economy', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '', budgetMode: 'adaptive', plannedRequests: 100, hardRequestLimit: null, autoResume: true });
-    expect(readAISettings(s)).toEqual({ off: ['copilot'], offModels: [], mode: 'economy', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '', budgetMode: 'adaptive', plannedRequests: 100, hardRequestLimit: null, autoResume: true });
+    expect(JSON.parse(s.getItem(AI_SETTINGS_KEY))).toEqual({ off: ['copilot'], offModels: [], mode: 'economy', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '', budgetMode: 'adaptive', plannedRequests: 100, hardRequestLimit: null, autoResume: true, autoRecovery: true, replaceAgents: true, maxAgents: null });
+    expect(readAISettings(s)).toEqual({ off: ['copilot'], offModels: [], mode: 'economy', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '', budgetMode: 'adaptive', plannedRequests: 100, hardRequestLimit: null, autoResume: true, autoRecovery: true, replaceAgents: true, maxAgents: null });
     const broken = { getItem: () => { throw new Error('no'); }, setItem: () => { throw new Error('no'); } };
-    expect(readAISettings(broken)).toEqual({ off: [], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '', budgetMode: 'adaptive', plannedRequests: 100, hardRequestLimit: null, autoResume: true });
+    expect(readAISettings(broken)).toEqual({ off: [], offModels: [], mode: 'balanced', teamSize: 'auto', noRetention: false, quickFix: false, instructions: '', budgetMode: 'adaptive', plannedRequests: 100, hardRequestLimit: null, autoResume: true, autoRecovery: true, replaceAgents: true, maxAgents: null });
     expect(saveAISettings(broken, {})).toBe(false);
+  });
+  it('keeps the orchestration settings and never allows more than nine agents besides the Manager', () => {
+    expect(cleanAISettings({ autoRecovery: false, replaceAgents: false, maxAgents: 40 })).toMatchObject({ autoRecovery: false, replaceAgents: false, maxAgents: 9 });
+    expect(cleanAISettings({ maxAgents: -1 }).maxAgents).toBeNull();
+    expect(orchestrationOf(cleanAISettings({ maxAgents: 3 }))).toEqual({ autoRecovery: true, replaceAgents: true, maxAgents: 3 });
+    expect(orchestrationOf(cleanAISettings({}))).toEqual({ autoRecovery: true, replaceAgents: true });
   });
   it('keeps the instructions for every chat as written, up to the limit, and nothing that is not text', () => {
     expect(cleanAISettings({ instructions: 'Answer in Swedish.\nKeep it short.' }).instructions).toBe('Answer in Swedish.\nKeep it short.');
