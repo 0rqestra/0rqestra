@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { hasInlineVisual, inlineVisualRequest, presentationLabel, presentationNeed, productWork, visualFormat, visualProblem, withoutVisualPlan } from "./visual-format";
-import { buildPrompt, PLAN_FORMAT } from "./providers/history";
+import { hasInlineVisual, inlineVisualRequest, presentationLabel, presentationNeed, productWork, VISUAL_IN_PROJECT, visualFormat, visualProblem, withoutVisualPlan } from "./visual-format";
+import { buildPrompt, PLAN_FORMAT, PLAN_NEEDED } from "./providers/history";
 
 describe("presentationNeed", () => {
   it("asks for nothing visual in a plain question", () => {
@@ -181,5 +181,39 @@ describe("motion in time is drawn as curves", () => {
     expect(kinds).toContain("plot");
     expect(kinds).toContain("figure");
     expect(presentationNeed("Förklara vad en pendel är")).not.toContain("plot");
+  });
+});
+
+// Philip, 30 December 2026: the follow-up in the "Nordisk vildmark" project ("Lägg till ett stridssystem … Förbättra
+// samtidigt grafiken") was answered "The requested visualization could not be completed." and nothing was built. The
+// words guessed a graph ("grafiken"); in a project the guess no longer takes the planning away, the Manager decides.
+describe("in a project, words that look like a request to see something leave the decision to the Manager", () => {
+  const team = [{ name: "Bob", role: "Builder", ready: true }];
+  const prompt = (text: string, withTeam = true) => buildPrompt([], text, withTeam ? team : undefined, null, "auto", [], undefined, false, { visual: presentationNeed(text) });
+  // Messages a word list reads as a picture, though each is a change to a game: measured on 30 December 2026.
+  const changes = [
+    "Lägg till ett stridssystem, datorstyrda motståndare, hälsa, ammunition och en poängtavla. Förbättra samtidigt grafiken avsevärt. Behåll alla befintliga funktioner.",
+    "Gör figuren snabbare när den hoppar",
+    "Gör ytan på sjön blankare",
+    "Rita om bakgrunden",
+    "Make the graphics better",
+  ];
+  it("keeps the planning and says how to choose, for each message", () => {
+    for (const text of changes) {
+      const p = prompt(text);
+      // Planning straight away, or the light way: the Manager answers that it needs to plan, and the app asks again.
+      expect(p.includes("When the user wants something built or written as files") || p.includes(PLAN_NEEDED), text).toBe(true);
+      if (presentationNeed(text).length) expect(p, text).toContain(VISUAL_IN_PROJECT);
+    }
+  });
+  it("still offers to draw it, so a chart asked for in a project is drawn", () => {
+    const p = prompt("Gör en graf av poängen: 12, 15, 19, 23 och 30");
+    expect(p).toContain("Visuals: the app can draw");
+    expect(p).toContain(VISUAL_IN_PROJECT);
+  });
+  it("outside a project there is no team to plan for, and nothing about one", () => {
+    const p = prompt("Rita en graf av y = x^2", false);
+    expect(p).toContain("Visuals: the app can draw");
+    expect(p).not.toContain(VISUAL_IN_PROJECT);
   });
 });

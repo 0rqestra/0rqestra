@@ -89,6 +89,17 @@ describe("planning by the Planner", () => {
     await expect(service(answer("")).plan({ ...request, planner: agent })).rejects.toThrow(/only be made by a Planner/);
     await expect(service(answer("")).plan({ ...request, brief: "  " })).rejects.toThrow(/brief/);
   });
+
+  it("sends no Planner request once the piece of work's cost budget is spent (a re-plan counts)", async () => {
+    let asked = 0;
+    const counting: ProviderAdapter = { ...answer(`<orqestra-plan>${JSON.stringify(plan)}</orqestra-plan>`) };
+    const chat = counting.chat.bind(counting);
+    counting.chat = (r) => { asked += 1; return chat(r); };
+    await expect(service(counting).plan({ ...request, budget: { maxMicros: 1_000_000, spentMicros: 1_000_000 } })).rejects.toThrow(/cost budget of \$1\.00 .* is used up/);
+    expect(asked).toBe(0);
+    await expect(service(counting).plan({ ...request, budget: { maxMicros: 1_000_000, spentMicros: 400_000 } })).resolves.toMatchObject({ plan: { goal: "g" } });
+    expect(asked).toBeGreaterThan(0);
+  });
 });
 
 describe("a direct request to one agent", () => {

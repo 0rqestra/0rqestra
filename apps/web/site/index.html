@@ -25,7 +25,7 @@
      conductor, ideas and message box, and the team tree beside it (start.mjs: chatTree). Sizes and colours are the app's. -->
 <div class="shell">
   <aside class="side" aria-label="Orqestra">
-    <div class="nav-brand"><a class="nav-brand-name" href="/">Orqestra</a></div>
+    <div class="nav-brand"><a class="nav-brand-name" href="/"><img src="logo.png" alt="" width="24" height="24"><span>Orqestra</span></a></div>
     <nav class="side-nav" aria-label="Main">
       <a class="nav-new-chat" href="/" data-new><span class="nav-new-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span>New chat</span></a>
       <a class="nav-new-chat" href="/app/" title="Log in to make a project"><span class="nav-new-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span>New project</span></a>
@@ -58,6 +58,7 @@
       <a class="brand bar-brand" href="/"><img src="logo.png" alt="" width="24" height="24"><span>Orqestra</span></a>
       <p class="chat-title" data-title>New chat</p>
       <div class="bar-actions">
+        <button type="button" class="btn btn-small tree-toggle" data-tree-toggle aria-pressed="false" hidden>Team</button>
         <a class="btn btn-small" href="/app/">Log in</a>
         <a class="btn btn-small btn-ghost" href="/app/">Sign up for free</a>
       </div>

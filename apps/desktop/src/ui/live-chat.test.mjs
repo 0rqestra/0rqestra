@@ -174,6 +174,8 @@ describe('questions from the Manager', () => {
   });
 });
 
+import { autoRecovery } from './live-chat.mjs';
+import { runEndMessage } from './calm-run.mjs';
 import { applyTeamEvent, newTeamRun, nodeStates, parsePlan, planAssignments, requestsText, resolveDependencies, settleTeamRun, teamAgents, teamMembers, usageResumeAt } from './live-chat.mjs';
 
 describe('plans and team runs', () => {
@@ -221,6 +223,16 @@ describe('plans and team runs', () => {
     expect(planAssignments(parsePlan(reply).plan, graph).map((t) => t.agent?.id)).toEqual(['b1', 'b1']);
   });
 
+  // Philip, 30 December 2026: a follow-up ran on one builder and looked like a team working one at a time.
+  it('keeps why the run has one builder or a team, for the run card', () => {
+    let run = newTeamRun('run-1', parsePlan(reply).plan);
+    run = applyTeamEvent(run, { type: 'mode', mode: 'solo', why: 'Small, connected job: one builder.', source: 'auto', shape: {} });
+    expect(run.mode).toEqual({ mode: 'solo', why: 'Small, connected job: one builder.' });
+    run = applyTeamEvent(run, { type: 'mode', mode: 'odd', why: 'x'.repeat(500) });
+    expect(run.mode.mode).toBe('team');
+    expect(run.mode.why).toHaveLength(200);
+  });
+
   it('follows a run and shows it in the tree', () => {
     let run = newTeamRun('run-1', parsePlan(reply).plan);
     run = applyTeamEvent(run, { type: 'run-started', tasks: [{ id: 't1', agentId: 'b1', agentName: 'Code builder' }, { id: 't2', agentId: 'b1', agentName: 'Code builder' }] });
@@ -242,8 +254,26 @@ describe('plans and team runs', () => {
     expect(usageResumeAt(paused({ reason: 'usage', resetsAt: 1_900_000_000 }))).toBe(1_900_000_000_000);
     expect(usageResumeAt(paused({ reason: 'usage', resetsAt: null }))).toBeNull();
     expect(usageResumeAt(paused({ reason: 'budget', resetsAt: 1_900_000_000 }))).toBeNull();
-    expect(usageResumeAt({ kind: 'team', run: { id: 'r', status: 'failed', pause: { reason: 'usage', resetsAt: 1 } } })).toBeNull();
+    // PR 712 review: parts usage holds beside parts that failed continue too; the failed ones wait for the person.
+    expect(usageResumeAt({ kind: 'team', run: { id: 'r', status: 'failed', pause: { reason: 'usage', resetsAt: 1 } } })).toBe(1000);
+    expect(usageResumeAt({ kind: 'team', run: { id: 'r', status: 'failed', pause: null } })).toBeNull();
+    expect(usageResumeAt({ kind: 'team', run: { id: 'r', status: 'stopped', pause: { reason: 'usage', resetsAt: 1 } } })).toBeNull();
     expect(usageResumeAt({ kind: 'user' })).toBeNull();
+  });
+
+  it('says both when some parts failed and others wait for the budget, and plans nothing new before the resume', () => {
+    const run = { id: 'r', status: 'failed', pause: { reason: 'budget', detail: '', resetsAt: null }, tasks: [
+      { id: 'a', title: 'Login', status: 'failed', reason: { kind: 'review_rejected', title: 'The review did not approve it' } },
+      { id: 'b', title: 'Profile page', status: 'blocked', reason: { kind: 'limit', title: 'The budget is used up' } },
+      { id: 'c', title: 'Settings', status: 'done' },
+    ] };
+    const end = runEndMessage(run);
+    expect(end.tone).toBe('failed');
+    expect(end.text).not.toMatch(/Nothing failed/);
+    expect(end.text).toMatch(/Login/);
+    expect(end.text).toMatch(/“Profile page” waits for more budget: Resume continues it\./);
+    expect(autoRecovery(run)).toMatchObject({ replan: false, why: 'paused' });
+    expect(autoRecovery({ ...run, pause: null })).not.toMatchObject({ why: 'paused' });
   });
 
   it('never resumes an undone run by itself, and a run the person resumes is no longer undone', () => {

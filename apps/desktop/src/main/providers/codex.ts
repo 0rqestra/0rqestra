@@ -1,3 +1,4 @@
+import { aliveSignal, duration, LifeTimer, requestScale } from "./liveness";
 import type { ChildProcess } from "node:child_process";
 import { codexUsage } from "./usage";
 import { buildPrompt } from "./history";
@@ -16,8 +17,27 @@ export interface CodexOptions {
   find?: () => ToolBinary | null;
   prefixArgs?: string[];
   env?: NodeJS.ProcessEnv;
+  // How long a turn may go without any sign of life from Codex (any notification: reasoning, a step, usage, text)
+  // for a small, low-effort request; longer for a higher level of effort and a large prompt (liveness.ts).
   timeoutMs?: number;
+  // How long a turn may take in all, however alive (default MAX_REQUEST_MS).
+  maxMs?: number;
   requestTimeoutMs?: number;
+}
+
+// Which sign of life a Codex notification is (team/watchdog.ts), or null for one that says nothing about the model's
+// work: the person's own message, and the answer's text (sent as text).
+export function codexActivity(method: string, params: Json): "thinking" | "tool" | null {
+  if (method.startsWith("item/reasoning") || method === "thread/tokenUsage/updated") return "thinking";
+  // What a running step sends while it runs (a command's output, a file change's progress) is a sign of it too.
+  if (method.startsWith("item/") && method !== "item/started" && method !== "item/completed") {
+    return /^item\/(?:agentMessage|userMessage)\b|requestApproval$/.test(method) ? null : "tool";
+  }
+  if (method !== "item/started" && method !== "item/completed") return null;
+  const kind = (params.item as { type?: unknown } | undefined)?.type;
+  if (kind === "reasoning") return "thinking";
+  if (kind === "userMessage" || kind === "agentMessage") return null;
+  return typeof kind === "string" ? "tool" : null;
 }
 
 type Json = Record<string, unknown>;
@@ -263,15 +283,27 @@ export class CodexAdapter implements ProviderAdapter {
     const finish = (event: ChatEvent) => {
       if (finished) return;
       finished = true;
-      clearTimeout(timeout);
+      life.clear();
+      clearInterval(toolBeat);
       queue.push(event);
       queue.end();
       server?.stop();
     };
-    const timeout = setTimeout(() => {
-      if (server) killTree(server.child);
-      finish({ type: "failed", reason: "timeout", message: "No answer within the time limit.", text });
-    }, this.options.timeoutMs ?? 10 * 60_000);
+    // A step that runs (a command, a file change, a search) is a sign of life for as long as it runs, also when it
+    // prints nothing: a long test run is not a silent request (PR 712 integration review). The hard upper limit holds.
+    let stepsOpen = 0;
+    const toolBeat = setInterval(() => { if (stepsOpen > 0 && !finished) alive("tool"); }, 2000);
+    toolBeat.unref?.();
+    // Not a fixed time limit (PR 712 review): a turn that keeps reasoning or running steps goes on, up to the hard
+    // upper limit; one with no sign of life at all for long is ended.
+    const life = new LifeTimer({
+      quietMs: (this.options.timeoutMs ?? 10 * 60_000) * requestScale(request.effort, request.text.length + (request.stable?.length ?? 0)),
+      maxMs: this.options.maxMs,
+      onEnd: (why) => {
+        if (server) killTree(server.child);
+        finish({ type: "failed", reason: "timeout", message: why === "max" ? "No answer within the time limit." : `No answer within the time limit (no sign of work for ${duration(life.quietMs)}).`, text });
+      },
+    });
 
     const bin = this.find();
     if (!bin) return finish({ type: "failed", reason: "not_installed", message: "Codex is not installed, or not on PATH.", text });
@@ -286,7 +318,15 @@ export class CodexAdapter implements ProviderAdapter {
       if (control.stopped) finish({ type: "cancelled", text });
       else finish({ type: "failed", reason: "crashed", message: `Codex stopped without an answer. ${rpc.stderr.trim().slice(-300)}`.trim(), text });
     };
+    const alive = aliveSignal((event) => queue.push(event));
     rpc.onNotification = (method, params) => {
+      // Any notification is a sign of life for Codex's own time limit; reasoning, a step or a token count is also sent
+      // on as one, so the team's watch sees Codex work before it writes (team/watchdog.ts).
+      life.touch();
+      const activity = codexActivity(method, params);
+      if (activity) alive(activity);
+      if (activity === "tool" && method === "item/started") stepsOpen += 1;
+      if (activity === "tool" && method === "item/completed") stepsOpen = Math.max(0, stepsOpen - 1);
       // Strict Manager role: in read-only mode Codex can still run commands that read files, search the web or call
       // tools. For the Manager any step but its own message and reasoning ends the turn at once, before its result
       // can reach an answer (manager-role.ts).

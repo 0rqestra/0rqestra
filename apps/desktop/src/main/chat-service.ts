@@ -492,7 +492,10 @@ export class ChatService {
     const withPicture = attachments.some((a) => a.kind === "image");
     const visualKinds = presentationNeed(payload.text, withPicture);
     const needsInlineVisual = visualKinds.length > 0 && inlineVisualRequest(payload.text, withPicture);
-    const holdIncompleteVisual = needsInlineVisual ? (text: string) => !hasInlineVisual(text, visualKinds) : undefined;
+    // In a project the words only guess that the person wants to see something: when the Manager plans instead, the plan
+    // runs (VISUAL_IN_PROJECT). Outside a project there is no team to plan for, so the visual is completed.
+    const plannedInstead = (text: string) => Boolean(payload.team) && (text.trim() === PLAN_NEEDED || /<orqestra-plan\b/i.test(text));
+    const holdIncompleteVisual = needsInlineVisual ? (text: string) => !hasInlineVisual(text, visualKinds) && !plannedInstead(text) : undefined;
     // Hybrid assessment: Auto with Orqestra AI asks its cheapest model how hard the message is, only when the rules are
     // unsure (chatAssessment's certainty). The answer waits for it, at most a few seconds.
     const paidByOrqestra = statuses().find((s) => s.provider === provider)?.billing === "orqestra";
@@ -796,7 +799,7 @@ export class ChatService {
             if (answer) { settle(detailAttempt, answer.usage); answeredBy = { attempt: detailAttempt, usage: answer.usage }; answer = { ...answer, usage: addUsage(before, answer.usage) }; }
             answer = await readLibrary(answer, { detail });
           }
-          if (answer && needsInlineVisual) {
+          if (answer && needsInlineVisual && !plannedInstead(answer.text)) {
             // The requested deliverable is an in-chat figure, not a plan. Give the model one corrective
             // attempt if it offered a website or omitted the actual block. Never run a team for this.
             if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); break; }
@@ -971,12 +974,14 @@ export class ChatService {
     const root = folder;
     void (async () => {
       try {
+        // Signs of life ({ type: "alive" }) are for the team's watchdog only: the window never gets them (an event there
+        // clears a shown permission card, live-chat.mjs applyChatEvent).
         for await (const event of handle.events) {
           if (event.type === "completed" || event.type === "cancelled" || event.type === "failed") {
             const changed = await replyChanges(root, before);
             if (changed) emit(payload.requestId, { type: "delta", text: `\n\n${changed}` });
             emit(payload.requestId, { ...event, text: `${event.text}${changed ? `\n\n${changed}` : ""}` });
-          } else emit(payload.requestId, event);
+          } else if (event.type !== "alive") emit(payload.requestId, event);
         }
       } catch (error) {
         emit(payload.requestId, { type: "failed", reason: "crashed", message: error instanceof Error ? error.message : String(error), text: "" });
@@ -1029,7 +1034,7 @@ export class ChatService {
               if (changed) emit(payload.requestId, { type: "delta", text: `\n\n${changed}` });
               const extra = changed ? `\n\n${changed}` : "";
               emit(payload.requestId, event.type === "completed" ? { ...event, text: `${event.text}${extra}` } : { ...event, text: `${event.text}${extra}` });
-            } else emit(payload.requestId, event);
+            } else if (event.type !== "alive") emit(payload.requestId, event);
           }
           if (!retry) break;
           if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); break; }
@@ -1107,7 +1112,7 @@ export class ChatService {
               const changed = await replyChanges(root, before);
               if (changed) emit(payload.requestId, { type: "delta", text: `\n\n${changed}` });
               emit(payload.requestId, { ...event, text: `${event.text}${changed ? `\n\n${changed}` : ""}` });
-            } else emit(payload.requestId, event);
+            } else if (event.type !== "alive") emit(payload.requestId, event);
           }
           if (!retry) break;
           if (stopped) { emit(payload.requestId, { type: "cancelled", text: "" }); break; }
@@ -1183,6 +1188,9 @@ export async function relayUntilPlanNeeded(handle: ChatHandle, emit: (event: Cha
   let open = true;
   let hidden = false;
   for await (const event of handle.events) {
+    // A sign of life is for the team's watchdog (team/watchdog.ts): it is no output, so it must not open the reply and
+    // let a held PLAN_NEEDED or an internal tag stream out.
+    if (event.type === "alive") continue;
     if (event.type === "completed" && (holdAll || event.text.trim() === PLAN_NEEDED || (details && detailRequest(event.text)) || (library && libraryRequest(event.text)) || holdCompletion?.(event.text))) return event;
     if (holdAll && (event.type === "delta" || event.type === "started")) continue;
     // A reply that must hold a visual never streams internal tags: from the first one, the rest waits for the check.

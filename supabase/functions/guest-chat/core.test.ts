@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GUEST_MODELS, MAX_ANSWER_TOKENS, MAX_MESSAGE_CHARS, guestConfig, handleGuest, parseTurns, reserveFor, type Config, type Deps } from "./core.ts";
+import { GUEST_MODELS, MAX_ANSWER_TOKENS, MAX_MESSAGE_CHARS, SYSTEM, guestConfig, handleGuest, parseTurns, reserveFor, type Config, type Deps } from "./core.ts";
 
 const GUEST = "6f1c2a4e-1b2c-4d3e-8f40-123456789abc";
 const config: Config = { enabled: true, turnstileSecret: "synthetic-secret", accountId: "a".repeat(32), token: "synthetic-token", hostnames: ["orqestra.se"] };
@@ -109,5 +109,12 @@ describe("guest chat", () => {
   it("reserves at least the answer's maximum, so three short chats fit in 6 000 tokens", () => {
     expect(reserveFor(ask as never)).toBeGreaterThan(MAX_ANSWER_TOKENS);
     expect(reserveFor(ask as never) * 3).toBeLessThan(6000);
+  });
+});
+
+describe("what a guest gets asked to build", () => {
+  it("is told what the team would build, not a page of code", () => {
+    expect(SYSTEM).toMatch(/Never write a whole program or long code/);
+    expect(SYSTEM).toMatch(/signing up for free lets the team build it/);
   });
 });

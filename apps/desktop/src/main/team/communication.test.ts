@@ -6,7 +6,7 @@ import { EventQueue, type ChatEvent, type ChatRequest, type ProviderAdapter, typ
 import { parsePlan, type Plan } from "./plan.js";
 import { TeamRun, type TeamAgent, type TeamEvent } from "./runner.js";
 import { TeamService } from "./team-service.js";
-import { admitShare, ProjectDecisions, questionKey, routeQuestion } from "./communication.js";
+import { admitShare, classifyQuestion, codeQuestion, ProjectDecisions, questionKey, routeQuestion, sameQuestion } from "./communication.js";
 import { fileVersions } from "./workspace.js";
 // @ts-expect-error The window's code is plain JavaScript.
 import { applyTeamEvent, historyFor, markDecisionsAsked, newTeamRun, pendingDecisions, withQuestionCards } from "../../ui/live-chat.mjs";
@@ -422,7 +422,8 @@ describe("desktop-app findings (final verification)", () => {
 
   it("with computer access, a plain question first gets one look in the granted folders, then goes to the person, never to the Manager", async () => {
     const decisions = new ProjectDecisions(null);
-    const tools = { claude: new Tool("claude"), codex: new Tool("codex", (p) => (isReview(p) ? APPROVE : need({ kind: "question", ref: "Vilken valuta vill du använda, EUR eller SEK?" }))) };
+    // (A question about money, such as the currency, goes to the person at once: PR 712, "questions in a run, by what they mean".)
+    const tools = { claude: new Tool("claude"), codex: new Tool("codex", (p) => (isReview(p) ? APPROVE : need({ kind: "question", ref: "Vilket namn ska spelet ha, Vildmark eller Skogen?" }))) };
     const h = harness(planOf([task("t1", "config.js")]), [devs[0]!, rev], tools, { decisions, computer });
     await h.run.start();
     expect(h.last("t1")).toMatchObject({ status: "blocked", reason: { kind: "user_input" } });
@@ -432,3 +433,244 @@ describe("desktop-app findings (final verification)", () => {
     expect(h.sync().managerCalls).toBe(0);
   });
 });
+
+describe("a question about how the code works", () => {
+  const files = ["vildmark/game.js", "vildmark/audio.js", "README.md"];
+  it("names the project files it asks about", () => {
+    expect(codeQuestion("Hur anropar game.js createAudio och setWeather?", files)).toEqual(["vildmark/game.js"]);
+    expect(codeQuestion("What does vildmark/audio.js export?", files)).toEqual(["vildmark/audio.js"]);
+  });
+  it("is about code when it names several things from code, even without a file", () => {
+    expect(codeQuestion("Which dt does attachUnlock pass to footstepTick?", files)).toEqual([]);
+  });
+  it("leaves the person's own questions alone", () => {
+    expect(codeQuestion("Which currency should prices be in? Options: EUR, SEK", files)).toBeNull();
+    expect(codeQuestion("Ska spelet ha dag eller natt som standard?", files)).toBeNull();
+    expect(codeQuestion("Is the game for children or adults?", files)).toBeNull();
+    expect(codeQuestion("Do you want a dark theme?", ["theme.css"])).toBeNull();
+  });
+  // PR 712 review: a file name or a product's name alone does not make a question about code.
+  it("leaves a product decision that names a project file to the person", () => {
+    expect(codeQuestion("Should README.md be written in Swedish or English?", files)).toBeNull();
+    expect(codeQuestion("Ska game.js ha ljud eller inte?", files)).toBeNull();
+    expect(codeQuestion("Which logo should the README.md show?", files, ["The new one", "The old one"])).toBeNull();
+    expect(codeQuestion("Do you want vildmark/audio.js to play music at the start?", files)).toBeNull();
+  });
+  it("leaves a product decision with product names written like code to the person", () => {
+    expect(codeQuestion("Should the game support iPhone and iPad, or desktop only?", files)).toBeNull();
+    expect(codeQuestion("Do you want it on macOS and iOS?", files)).toBeNull();
+    expect(codeQuestion("Should we sell it on eBay or on YouTube?", files)).toBeNull();
+    expect(codeQuestion("Is the app for iPhone users?", files)).toBeNull();
+  });
+  it("finds a question about what the code does, also as an either-or", () => {
+    expect(codeQuestion("Does game.js call createAudio before setWeather, or after?", files)).toEqual(["vildmark/game.js"]);
+    expect(codeQuestion("How does auth.js check the password?", [...files, "auth.js"])).toEqual(["auth.js"]);
+  });
+  // Security review of PR 712: a choice or a decision is never a code question the agents take themselves; who owns
+  // it is decided by what it means. A choice about how the code should be is technical (the team decides it).
+  it("never takes a choice or a decision for a code question", () => {
+    expect(codeQuestion("Should update() run before render()?", files)).toBeNull();
+    expect(classifyQuestion("Should update() run before render()?", files).route).toBe("technical");
+    expect(classifyQuestion("Which function in audio.js should startMusic call?", files).route).toBe("technical");
+    expect(codeQuestion("What does vildmark/audio.js export?", files, [], true)).toBeNull();
+  });
+});
+
+describe("who answers a question, by what it means (PR 712)", () => {
+  const files = ["src/pay.ts", "README.md", "deploy.sh", "vildmark/game.js", "vildmark/audio.js", "auth.js"];
+  const route = (q: string, options: string[] = [], decision = false) => classifyQuestion(q, files, options, decision);
+
+  it("gives money, security, access and deleted data to the person, also when the question names code", () => {
+    // The security review's probes: each was taken for a code question before.
+    expect(route("Should checkout charge 99 kr or 199 kr? The price is passed to `createPayment()`.")).toMatchObject({ route: "person", stakes: "money" });
+    expect(route("Should I use Stripe live keys or test keys? pay.ts calls `stripe.charges.create()`.", ["live keys", "test keys"])).toMatchObject({ route: "person", stakes: "security" });
+    expect(route("Do you want me to delete the users table that `cleanup()` runs against?")).toMatchObject({ route: "person", stakes: "data" });
+    expect(route("Should the API be public without login? `authMiddleware()` returns true for now.")).toMatchObject({ route: "person", stakes: "security" });
+    expect(route("Ska appen ta betalt med riktiga kort? pay.ts anropar chargeCard.")).toMatchObject({ route: "person", stakes: "money" });
+    expect(route("Which of these should we pick: apiKey or accessToken?", ["apiKey", "accessToken"])).toMatchObject({ route: "person", stakes: "security" });
+    for (const q of ["Should checkout charge 99 kr or 199 kr? The price is passed to `createPayment()`.", "Do you want me to delete the users table that `cleanup()` runs against?", "Ska appen ta betalt med riktiga kort? pay.ts anropar chargeCard."]) expect(codeQuestion(q, files)).toBeNull();
+    expect(route("Should we store passwords in plain text?")).toMatchObject({ route: "person", stakes: "security" });
+    expect(route("Should hashPassword() keep passwords in plain text?")).toMatchObject({ route: "person", stakes: "security" });
+    expect(route("Which paid plan should the app use?")).toMatchObject({ route: "person", stakes: "money" });
+    expect(route("Which license should the project use?")).toMatchObject({ route: "person", stakes: "legal" });
+    expect(route("Should we publish it on the App Store?")).toMatchObject({ route: "person", stakes: "data" });
+  });
+  it("reads names from code as code: a word inside one is not what the question is about", () => {
+    expect(route("Should deploy.js call build() before test()?")).toMatchObject({ route: "technical", stakes: null });
+    expect(route("How does auth.js check the password?")).toMatchObject({ route: "code", files: ["auth.js"] });
+  });
+  it("leaves product decisions with file names or product names to the person", () => {
+    for (const q of ["Should README.md be written in Swedish or English?", "Ska game.js ha ljud eller inte?", "Do you want vildmark/audio.js to play music at the start?",
+      "Should the game support iPhone and iPad, or desktop only?", "Do you want it on macOS and iOS?", "Should we sell it on eBay or on YouTube?",
+      "Is the app for iPhone users?", "Should the game run on Node.js or only in the browser?", "Should the app be built with React Native for iPhone and Android?",
+      "Ska datum visas som ÅÅÅÅ-MM-DD eller DD/MM?", "Which feature should we prioritize first?", "In what order should we build the features?"]) {
+      expect([q, route(q).route]).toEqual([q, "person"]);
+    }
+  });
+  it("lets the Manager take a minor detail of how the product looks or is ordered", () => {
+    for (const q of ["What colour should the Start button be?", "Ska knappen vara blå eller grön?", "In what order should the menu items be listed?",
+      "Ska listan sorteras efter datum eller namn?", "Should the score be shown on the left or the right?",
+      // A control named after something at stake is still a control.
+      "Should the delete button be red?", "Should the password field be red or blue?", "Ska betalknappen vara grön?", "Should the 'Buy now' button be green?"]) {
+      expect([q, route(q).route]).toEqual([q, "minor"]);
+    }
+    expect(route("Should the password field show the password in plain text?").route).toBe("person");
+  });
+  it("lets the team take a technical choice, unless it is about who or what the product is for", () => {
+    for (const q of ["Which library should we use for dates?", "Should the backend use REST or GraphQL?", "Which test framework should we use?",
+      "Should the server use Node.js or Deno?", "Which framework should the mobile app use, React Native or Flutter?"]) {
+      expect([q, route(q).route]).toEqual([q, "technical"]);
+    }
+    expect(route("Which framework should we use so the game is available on iPhone?").route).toBe("person");
+  });
+  it("treats an agent's decision as a choice whatever its words", () => {
+    expect(route("What does vildmark/audio.js export?").route).toBe("code");
+    expect(route("What does vildmark/audio.js export?", [], true).route).toBe("person");
+  });
+  it("knows the same question in other words, and never a question and its negation", () => {
+    expect(sameQuestion("Which currency should the prices use?", "Which currency should be used for the prices?")).toBe(true);
+    expect(sameQuestion("Should we store passwords?", "Should we not store passwords?")).toBe(false);
+    expect(sameQuestion("Should the start button be blue?", "Should the stop button be blue?")).toBe(false);
+    // Two questions about different files or names from code are two questions.
+    expect(sameQuestion("Vilken valuta ska a.js använda?", "Vilken valuta ska b.js använda?")).toBe(false);
+    expect(sameQuestion("Should score.js save the score?", "Should the score be saved by score.js?")).toBe(true);
+  });
+});
+
+describe("personal data, tracking and transport security are the person's (PR 712 integration review)", () => {
+  it.each([
+    "Should we log the user's IP address on the server?",
+    "Should crash reports be sent to our server?",
+    "Should player names be stored on the server or locally?",
+    "Should the server use HTTP or HTTPS?",
+    "Ska spelarnas e-post sparas på servern?",
+  ])("%s", (q) => {
+    expect(classifyQuestion(q, [], ["Yes", "No"]).stakes).not.toBeNull();
+  });
+  it("still leaves a plain technical choice to the team", () => {
+    expect(classifyQuestion("Should we use Express or Fastify for the backend?", [], ["Express", "Fastify"])).toMatchObject({ route: "technical", stakes: null });
+  });
+});
+
+describe("the project's memory answers a question once (PR 712)", () => {
+  const asker = { taskId: "t1", missionId: "old:t1", agentId: "d1", agentName: "d1" };
+  const none = () => new Map<string, string | null>();
+  it("recalls an answer to the same question in other words, when its choice fits", () => {
+    const decisions = new ProjectDecisions(null);
+    const q = "Which currency should the prices use?";
+    decisions.ask({ key: questionKey(q, ["EUR", "SEK"]), projectId: "p1", runId: "old", question: q, why: "", blocker: "", options: ["EUR", "SEK"], route: "simple", basis: {}, asker });
+    decisions.answer("p1", questionKey(q, ["EUR", "SEK"]), "SEK", {});
+    expect(decisions.recall("p1", "Which currency should be used for the prices?", [], none)?.answer).toBe("SEK");
+    expect(decisions.recall("p1", "Which currency should be used for the prices?", ["SEK", "EUR"], none)?.answer).toBe("SEK");
+    // A different choice that the earlier answer is not part of, or another question: asked.
+    expect(decisions.recall("p1", "Which currency should be used for the prices?", ["USD", "GBP"], none)).toBeNull();
+    expect(decisions.recall("p1", "Which language should the prices use?", [], none)).toBeNull();
+  });
+  it("never reuses the Manager's answer for a question with something at stake (PR 712 integration review)", () => {
+    const decisions = new ProjectDecisions(null);
+    const q = "Should the server use HTTP or HTTPS?";
+    const key = questionKey(q, ["HTTP", "HTTPS"]);
+    decisions.decide({ key, projectId: "p1", runId: "r", question: q, why: "", blocker: "", options: ["HTTP", "HTTPS"], route: "simple", basis: {}, asker, answer: "HTTP" });
+    expect(decisions.recall("p1", "Should the server use HTTP or HTTPS for logins?", ["HTTP", "HTTPS"], none)).toBeNull();
+    expect(decisions.recall("p1", q, ["HTTP", "HTTPS"], none)).toBeNull();
+  });
+  it("merges a pending question asked in other words into one card", () => {
+    const decisions = new ProjectDecisions(null);
+    const first = decisions.ask({ key: questionKey("Should the game save scores online?"), projectId: "p1", runId: "r", question: "Should the game save scores online?", why: "", blocker: "", options: [], route: "simple", basis: {}, asker });
+    const second = decisions.ask({ key: questionKey("Should scores be saved online by the game?"), projectId: "p1", runId: "r", question: "Should scores be saved online by the game?", why: "", blocker: "", options: [], route: "simple", basis: {}, asker: { ...asker, taskId: "t2", missionId: "r:t2" } });
+    expect(second.fresh).toBe(false);
+    expect(second.question).toBe(first.question);
+    expect(decisions.pending("p1")).toHaveLength(1);
+  });
+  it("keeps a Manager decision apart from the person's, and the person's change makes it theirs", () => {
+    const decisions = new ProjectDecisions(null);
+    const key = questionKey("Ska knappen vara blå eller grön?", ["Blå", "Grön"]);
+    const d = decisions.decide({ key, projectId: "p1", runId: "r", question: "Ska knappen vara blå eller grön?", why: "", blocker: "", options: ["Blå", "Grön"], route: "simple", basis: {}, asker, answer: "Blå" });
+    expect(d).toMatchObject({ status: "answered", answer: "Blå", by: "manager" });
+    expect(decisions.decide({ key, projectId: "p1", runId: "r", question: "Ska knappen vara blå eller grön?", why: "", blocker: "", options: ["Blå", "Grön"], route: "simple", basis: {}, asker, answer: "Grön" }).answer).toBe("Blå");
+    expect(decisions.replace("p1", key, "Grön", {})).toMatchObject({ answer: "Grön" });
+    expect(decisions.get("p1", key)?.by).toBeUndefined();
+  });
+});
+
+describe("questions in a run, by what they mean (PR 712)", () => {
+  const ask = (q: string, options: string[] = [], kind = "question") => need({ kind, ref: q, why: "The plan does not say.", options });
+  const computer = { describe: () => null, folders: () => [], read: () => ({ ok: false, message: "Nothing granted." }), search: () => ({ ok: false, message: "Nothing granted." }), check: async () => ({ ok: false, message: "Nothing granted." }), delivered: () => {} } as never;
+
+  it("the Manager decides a minor detail once, without the person or a model; every task gets the same answer", async () => {
+    const decisions = new ProjectDecisions(null);
+    const tools = { claude: new Tool("claude"), codex: new Tool("codex", (p) => (isReview(p) ? APPROVE : p.includes("The Manager decided") ? deliver(p)
+      : fileOf(p) === "menu.js" ? ask("Ska knappen vara blå eller grön?", ["Blå", "Grön"]) : ask("Ska knappen vara blå eller grön?", ["Grön", "Blå"]))) };
+    const h = harness(planOf([task("t1", "menu.js"), task("t2", "start.js", { dependsOn: ["t1"] })]), [MANAGER, devs[0]!, rev], tools, { decisions });
+    await h.run.start();
+    expect(h.last("t1").status).toBe("done");
+    expect(h.last("t2").status).toBe("done");
+    expect(h.questions()).toHaveLength(0);
+    expect(decisions.pending("p1")).toHaveLength(0);
+    const given = tools.codex.work().filter((c) => c.prompt.includes("The Manager decided"));
+    expect(given.map((c) => /The Manager decided(?: earlier)?[^:]*: (\p{L}+)/u.exec(c.prompt)?.[1])).toEqual(["Blå", "Blå"]);
+    expect(decisions.decided("p1")).toMatchObject([{ answer: "Blå", by: "manager" }]);
+    expect(allCalls(tools).some((c) => c.who === "mgr")).toBe(false);
+    expect(h.sync().managerCalls).toBe(0);
+  });
+
+  it("a part waiting for the person's answer beside a budget pause is not a failure (PR 712 integration review)", async () => {
+    const decisions = new ProjectDecisions(null);
+    const tools = { claude: new Tool("claude"), codex: new Tool("codex", (p) => (isReview(p) ? APPROVE : fileOf(p) === "list.js" ? ask("Should the list show archived entries?", ["Yes", "No"]) : deliver(p))) };
+    const h = harness(planOf([task("t1", "list.js"), task("t2", "a.js"), task("t3", "b.js")]), [devs[0]!, rev], tools, { decisions, requestBudget: { mode: "fixed", planned: 3, hardLimit: null }, limits: { maxParallel: 1 } });
+    await h.run.start();
+    const end = h.events.filter((e): e is Extract<TeamEvent, { type: "run-finished" }> => e.type === "run-finished").at(-1)!;
+    expect(h.last("t1").status).toBe("blocked");
+    expect(end.pause).toMatchObject({ reason: "budget" });
+    expect(end.status).toBe("paused");
+    expect(end.summary).not.toMatch(/failed for (?:a reason|reasons) of (?:its|their) own/);
+  });
+
+  it("a technical choice without options is left to the agent, which delivers without asking the person", async () => {
+    const decisions = new ProjectDecisions(null);
+    const tools = { claude: new Tool("claude"), codex: new Tool("codex", (p) => (isReview(p) ? APPROVE : p.includes("which the team decides") ? deliver(p) : ask("Which library should we use for dates?"))) };
+    const h = harness(planOf([task("t1", "dates.js")]), [devs[0]!, rev], tools, { decisions, computer });
+    await h.run.start();
+    expect(h.last("t1").status).toBe("done");
+    expect(h.questions()).toHaveLength(0);
+    expect(tools.codex.work()).toHaveLength(2);
+  });
+
+  it("a money decision that names code goes to the person at once, while the independent task finishes", async () => {
+    const decisions = new ProjectDecisions(null);
+    const question = "Should checkout charge 99 kr or 199 kr? The price is passed to `createPayment()`.";
+    const tools = { claude: new Tool("claude"), codex: new Tool("codex", (p) => (isReview(p) ? APPROVE : fileOf(p) === "checkout.js" && !p.includes("The user answered") ? ask(question) : deliver(p))) };
+    const h = harness(planOf([task("t1", "checkout.js"), task("t2", "about.js")]), [devs[0]!, devs[1]!, rev], tools, { decisions, computer });
+    fs.writeFileSync(path.join(h.ws, "pay.js"), "export function createPayment(price) { return price; }\n");
+    await h.run.start();
+    expect(h.last("t1")).toMatchObject({ status: "blocked", reason: { kind: "user_input" } });
+    expect(h.last("t2").status).toBe("done");
+    expect(h.questions().map((e) => e.question.question)).toEqual([question]);
+    // One work request for the checkout: no round of reading files, no code answer, no guess.
+    expect(tools.codex.work().filter((c) => fileOf(c.prompt) === "checkout.js")).toHaveLength(1);
+    expect(h.sync().managerCalls).toBe(0);
+  });
+
+  it("a security decision asked of an earlier task goes to the person, not to that task's agent", async () => {
+    const decisions = new ProjectDecisions(null);
+    const tools = { claude: new Tool("claude"), codex: new Tool("codex", (p) => (isReview(p) ? APPROVE : fileOf(p) === "login.js" ? need({ kind: "question", ref: "Should we store passwords in plain text?", task: "t1" }) : deliver(p))) };
+    const h = harness(planOf([task("t1", "db.js"), task("t2", "login.js", { dependsOn: ["t1"] })]), [devs[0]!, rev], tools, { decisions });
+    await h.run.start();
+    expect(h.last("t2")).toMatchObject({ status: "blocked", reason: { kind: "user_input" } });
+    expect(allCalls(tools).some((c) => c.prompt.includes("needs one detail from you"))).toBe(false);
+  });
+
+  it("an earlier answer in the project's memory answers the same question in other words", async () => {
+    const decisions = new ProjectDecisions(null);
+    const earlier = "Should the game save scores online?";
+    decisions.ask({ key: questionKey(earlier), projectId: "p1", runId: "old", question: earlier, why: "", blocker: "", options: [], route: "simple", basis: {}, asker: { taskId: "t1", missionId: "old:t1", agentId: "d1", agentName: "d1" } });
+    decisions.answer("p1", questionKey(earlier), "No, only on this device", {});
+    const tools = { claude: new Tool("claude"), codex: new Tool("codex", (p) => (isReview(p) ? APPROVE : p.includes("The user decided earlier") ? deliver(p) : ask("Should scores be saved online by the game?"))) };
+    const h = harness(planOf([task("t1", "score.js")]), [devs[0]!, rev], tools, { decisions });
+    await h.run.start();
+    expect(h.last("t1").status).toBe("done");
+    expect(h.questions()).toHaveLength(0);
+    expect(tools.codex.work()[1]!.prompt).toContain("No, only on this device");
+  });
+});
+

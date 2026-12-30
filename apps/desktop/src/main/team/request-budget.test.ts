@@ -28,6 +28,15 @@ describe("request budget", () => {
     expect(new RequestBudget({ mode: "fixed", planned: 10, hardLimit: null }).extend(10, 5)).toEqual({ ok: false, why: "fixed" });
   });
 
+  // PR 712 review: requests that went past a segment at once never lift the next one past the hard limit.
+  it("never grants past the hard limit after an overshoot", () => {
+    const b = new RequestBudget({ mode: "adaptive", planned: 100, hardLimit: 150 });
+    expect(b.extend(103, 1)).toEqual({ ok: true, allowed: 150 });
+    expect(b.extend(150, 2)).toEqual({ ok: false, why: "hard_limit" });
+    const chain = new RequestBudget({ mode: "until_done", planned: 10, hardLimit: 25 }, 5);
+    expect(chain.extend(12, 1)).toEqual({ ok: true, allowed: 20 });
+  });
+
   it("follows a limit the person lowers or raises before continuing, and still counts what was used", () => {
     const b = new RequestBudget(budgetSettings({ mode: "fixed", planned: 100, hardLimit: 50 }));
     b.update(budgetSettings({ mode: "fixed", planned: 100, hardLimit: 20 }));

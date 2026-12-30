@@ -236,7 +236,7 @@ function DesktopRunning({ product, Icon }) {
     <pre className="app-log" aria-label="App log">{(status.log || []).slice(-60).join('\n') || 'No output yet.'}</pre></div>;
 }
 
-export function ProductPreview({ product, host, version, nameOf, Icon, onTree, onClose, onOpenFolder, onFix, onClearProblems, onEdit, busy, onStartApp, onStopApp, onOpenFiles, canHost = true, startsHosting = false, delivery = null, notify }) {
+export function ProductPreview({ product, host, version, nameOf, Icon, onTree, onClose, onOpenFolder, onFix, onClearProblems, onEdit, busy, onStartApp, onStopApp, onOpenFiles, canHost = true, startsHosting = false, delivery = null, notify, onPutInCloud = null }) {
   const [showLog, setShowLog] = useState(false);
   const [device, setDevice] = useState('desktop');
   const [landscape, setLandscape] = useState(false);
@@ -351,12 +351,12 @@ export function ProductPreview({ product, host, version, nameOf, Icon, onTree, o
         {frameKind && <button className={`preview-select ${picking ? 'is-active' : ''}`} title="Click a part of the page to change it" aria-pressed={picking} disabled={!showFrame || Boolean(remote)} onClick={() => { setPicked(null); setPicking(!picking); }}><Icon name="cursor" size={14} />{picking ? 'Click a part…' : 'Select'}</button>}
         {frameKind && <button className="icon-button" title="Reload" aria-label="Reload the preview" onClick={reload}><Icon name="refresh" size={15} /></button>}
         {frameKind && <button className="icon-button" title="Fullscreen: the preview fills the screen. Click a game to capture the mouse; Esc releases it, Esc again leaves" aria-label="Fullscreen preview" disabled={!showFrame || Boolean(remote)} onClick={enterFull}><Icon name="expand" size={15} /></button>}
-        {hosted && <PublishMenu product={product} hosted={hosted} Icon={Icon} notify={notify} canEdit={canHost} />}
+        {hosted && <PublishMenu product={product} hosted={hosted} Icon={Icon} notify={notify} canEdit={canHost} onPutInCloud={onPutInCloud} />}
         <PreviewMore items={more} Icon={Icon} />
         <button className="icon-button" title="Close preview" aria-label="Close preview" onClick={onClose}><Icon name="close" size={16} /></button>
       </div>
     </div>
-    {hosted && <HostingBar {...hosted} name={product.name} Icon={Icon} notify={notify} canEdit={canHost} startsItself={startsHosting} onOpenFiles={onOpenFiles} onRemote={setRemote} delivery={delivery?.(hosted.projectId)} />}
+    {hosted && <HostingBar {...hosted} name={product.name} Icon={Icon} notify={notify} canEdit={canHost} startsItself={startsHosting} onOpenFiles={onOpenFiles} onRemote={setRemote} delivery={delivery?.(hosted.projectId)} onPutInCloud={onPutInCloud} />}
     {!remote && isApp && appState === 'running' && inContainer(kind) && <div className="preview-address" aria-label="Address"><span className="status-dot status-dot-live" /><code>localhost:{product.app.status.port ?? ''}</code>{product.appKindReason && <span>{product.appKindReason}</span>}</div>}
     {!remote && isApp && appState === 'running' && inContainer(kind) && product.app.status.message && <p className="app-error preview-warning" role="status">{product.app.status.message}</p>}
     <div className={`preview-stage ${remote ? 'preview-hosted' : stageClass}`}>

@@ -295,10 +295,14 @@ describe("phase 7.1: provider performance", () => {
     const h = harness(plan, [devs(1)[0]!, ...reviewers(1)], tools, { slowMs: 30 });
     await h.run.start();
     let win = newTeamRun("r1", plan) as Record<string, unknown>;
-    for (const e of h.events) win = applyTeamEvent(win, e);
+    const at = h.events.findIndex((e) => e.type === "slow");
+    for (const e of h.events.slice(0, at + 1)) win = applyTeamEvent(win, e);
     const slow = (win.slow as { taskId: string; tool: string; started: boolean }[]);
     expect(slow[0]).toMatchObject({ taskId: "a", tool: "codex", started: true });
-    expect(slowText(slow[0])).toMatch(/Dev 1 \(Codex\) has not answered for .*still working/);
+    expect(slowText(slow[0])).toMatch(/^Dev 1 \(Codex\): Working on it for .*, still busy\.$/);
+    // Once the request answers (output) or the part moves on, the line is gone.
+    for (const e of h.events.slice(at + 1)) win = applyTeamEvent(win, e);
+    expect(win.slow).toEqual([]);
     expect(win.slowCalls).toBe(1);
     expect(Array.isArray(win.capacity)).toBe(true);
   });

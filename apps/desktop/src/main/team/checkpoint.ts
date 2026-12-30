@@ -105,6 +105,13 @@ export interface RunState {
   mode?: ModeDecision;
   // Why the run is paused (runner.ts): a resume or a restart continues from here.
   pause?: import("./runner").RunPause;
+  // The stopped tasks the app stopped (a reload of the window, quitting) rather than the person: what a resume continues,
+  // also after a restart (PR 712 review). A task stopped by the person's own Stop is not listed: Continue plans it.
+  // Missing in states saved before it was recorded: every stopped task is taken as interrupted, as it was then.
+  interrupted?: string[];
+  // When the person undid the run (Undo): nothing resumes it on its own after that, also after a restart, until the
+  // person asks for it again (security review of PR 712).
+  undoneAt?: number;
   // The number of the run's last request (usage-ledger.ts), so requests after a restart are numbered on from it.
   usageSeq?: number;
   // What this piece of work has used and its limits (runner.ts), so a restart neither forgets them nor opens a fresh
