@@ -2,6 +2,8 @@
 
 ## Claude Code
 
+- At the start of every session, follow `AGENTS.md` (imported above), and do its **Start of session** steps
+  in "Branches and integration" before you change a file. End the session with its report.
 - `.claude/settings.json` is shared by everyone: put personal settings in `.claude/settings.local.json`
   (gitignored), not there.
 - When you stop with changed code, a Stop hook (`.claude/hooks/stop-check.mjs`) runs `npm run check` and
