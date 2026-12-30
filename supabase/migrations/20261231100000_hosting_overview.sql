@@ -1,5 +1,5 @@
 -- Hosting overview: every hosted project a person owns or shares in one list, a name to show it by, and the room the hosting
--- machine has. PROPOSAL, not applied anywhere. Dev only. Philip approves it before it is applied (supabase/README.md).
+-- machine has. Dev only: applied to Orqestra Dev on 2026-12-30, after Edwin's and Philip's approval. Not on Commercial.
 --
 --   private.hosting_capacity   what each worker last said about its room. It names every account that hosts something, so it is
 --                              never read directly: only hosting_overview reads it, and hands out the totals and the caller's
