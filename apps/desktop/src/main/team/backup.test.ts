@@ -1,4 +1,4 @@
-import { sharedLimits } from "../providers/limits-store.js";
+import { recordLimits, sharedLimits } from "../providers/limits-store.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -350,6 +350,40 @@ describe("run route policy", () => {
     const other = await spend([bea, cleo, paid, vera], new Tool("claude", () => file("notes.md", "free")));
     expect(other.api.prompts).toHaveLength(0);
     expect(last(other.events, "t1")).toMatchObject({ status: "done", agentId: "b2" });
+  });
+
+  it("never sends the next task to a metered API when the subscription's limit is recorded as in the app", async () => {
+    // The real adapters record the limit, so the tool also leaves the team list (team()) for the tasks after.
+    const two = parsePlan({ goal: "Two notes", tasks: [
+      { id: "t1", title: "Notes", role: "Builder", goal: "Write notes", dependsOn: [], deliverables: ["notes.md"] },
+      { id: "t2", title: "Page", role: "Builder", goal: "Write the page", dependsOn: [], deliverables: ["index.html"] },
+    ] }, roles);
+    const paid: TeamAgent = { ...cleo, id: "paid", name: "Hosted", tool: "conn_abcdefghijk", toolName: "Hosted" };
+    const api = new Tool("claude", (p) => file(isPage(p) ? "index.html" : "notes.md", "paid"));
+    const codex = recordLimits(new Tool("codex", () => ({ limit: true, resetsAt: Math.floor(Date.now() / 1000) + 3600 })), sharedLimits);
+    const events: TeamEvent[] = [];
+    const team = run([bea, paid, vera], {}, events, { plan: two, adapters: { codex, gemini: new Tool("gemini", () => approve), connections: { adapter: () => api, billing: () => "api", statuses: async () => [] } } as never });
+    try {
+      sharedLimits.setMetered(true);
+      await team.start();
+    } finally { sharedLimits.setMetered(false); sharedLimits.confirm("codex"); }
+    expect(api.prompts).toHaveLength(0);
+    expect(last(events, "t2")).toMatchObject({ status: "blocked", reason: { kind: "usage_limit" } });
+  });
+
+  it("never gives a failed reviewer's review to a metered API", async () => {
+    const rex: TeamAgent = { ...vera, id: "r2", name: "Rex", priority: 2, tool: "conn_abcdefghijk", toolName: "Hosted" };
+    const api = new Tool("claude", () => approve);
+    const codex = new Tool("codex", () => file("notes.md", "notes"));
+    const gemini = new Tool("gemini", () => ({ broken: true }));
+    const events: TeamEvent[] = [];
+    const team = run([bea, vera, rex], {}, events, { plan: single, adapters: { codex, gemini, connections: { adapter: () => api, billing: () => "api", statuses: async () => [] } } as never });
+    try {
+      sharedLimits.setMetered(true);
+      await team.start();
+    } finally { sharedLimits.setMetered(false); }
+    expect(api.prompts).toHaveLength(0);
+    expect(last(events, "t1").status).not.toBe("done");
   });
 
   it("requires explicit selection for metered recovery and rechecks consent", async () => {

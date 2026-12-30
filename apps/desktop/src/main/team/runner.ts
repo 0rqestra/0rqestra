@@ -1307,6 +1307,20 @@ The user answered: ${q.answer}`);
     return this.billing(to) !== "Metered API" || this.billing(from) === "Metered API";
   }
 
+  // Out of usage: reported in this run, or recorded for the tool (which also takes its agents out of team()).
+  private outOfUsage(agent: TeamAgent): boolean {
+    return this.exhausted.has(agent.tool as ToolId) || sharedLimits.limit(agent.tool as ToolId, agent.model) !== null;
+  }
+
+  // A metered API agent that would only take over because an agent ahead of it ran out of usage. The person did not ask
+  // for that billing, so it waits for them: the "out of usage" card offers it as an explicit switch.
+  private paidStandIn(agent: TeamAgent, needs: TaskNeeds): boolean {
+    if (this.billing(agent.tool) !== "Metered API") return false;
+    const order = qualified(this.members(), needs);
+    const at = order.findIndex((a) => a.id === agent.id);
+    return (at < 0 ? order : order.slice(0, at)).some((a) => this.billing(a.tool) !== "Metered API" && this.outOfUsage(a));
+  }
+
   private allowed(tool: ToolId, model?: string | null) {
     return (!this.o.plan.codexOnly || tool === "codex") &&
       (this.billing(tool) !== "Metered API" || sharedLimits.allowMetered) &&
@@ -1463,9 +1477,8 @@ The user answered: ${q.answer}`);
     if (!workers.length) return { missing: missingText(this.team(), needsOf(task)) ||
       "No qualified agent has the skills or tools required by this task.", unavailable: false };
     // With an AI out of usage, work does not move to a metered API by itself (unless the task is that agent's).
-    const limitedOut = workers.some((a) => this.exhausted.has(a.tool));
-    const named = (a: TeamAgent) => a.id === task.agentId || a.name.toLowerCase() === task.agent?.toLowerCase() || a.id === this.pin.get(task.id);
-    const able = workers.filter((a) => a.ready !== false && !this.exhausted.has(a.tool) && (!limitedOut || this.billing(a.tool) !== "Metered API" || named(a)));
+    const named = (a: TeamAgent) => a.id === task.agentId || a.name.toLowerCase() === task.agent?.toLowerCase() || a.id === this.pin.get(task.id) || a.id === this.selected.get(task.id);
+    const able = workers.filter((a) => a.ready !== false && !this.exhausted.has(a.tool) && (named(a) || !this.paidStandIn(a, needsOf(task))));
     if (!able.length) return { missing: `${workers.map((a) => a.name).join(", ")} can do this work but cannot work now (signed out, or out of usage). Sign one in, wait for its limit to reset, or add an agent.`, unavailable: true };
     // Step 4, solo mode: the one builder takes every task it qualifies for.
     if (this.mode?.mode === "solo" && !this.pin.has(task.id)) {
@@ -2245,7 +2258,8 @@ The user answered: ${q.answer}`);
           const owner = `${task.id}:review`;
           // A reviewer whose AI just failed this review is not asked again while another may do it, and one whose AI
           // keeps failing is left out the same way. (An agent in the AI pool is moved to another AI by seat() instead.)
-          const may = task.panel ? [planned] : (chosen.options.get(planned.id) ?? [planned]);
+          // The review never moves from a subscription (or a local model) to a metered API by itself, also after a failure.
+          const may = task.panel ? [planned] : (chosen.options.get(planned.id) ?? [planned]).filter((o) => o.id === planned.id || this.billsNothingNew(planned.tool, o.tool));
           const prefer = (list: TeamAgent[], keep: (o: TeamAgent) => boolean) => { const kept = list.filter((o) => this.pooled(o) || keep(o)); return kept.length ? kept : list; };
           const options = prefer(prefer(may, (o) => !avoid.includes(o.tool)), (o) => !this.unreliable(o.tool));
           const got = this.locks.acquireAny(options.map((o) => o.id), owner);
@@ -3008,7 +3022,9 @@ The user answered: ${q.answer}`);
   private reviewersFor(task: PlanTask, worker: TeamAgent, level: ReviewLevel | null = null): { reviewers: TeamAgent[]; kinds: Map<string, Capability[]>; missing: string[]; options: Map<string, TeamAgent[]> } {
     const agents = this.team().filter(a => this.approvedForRetry(task,a));
     const reviewSkills = task.handoff?.reviewSkills ?? [];
-    const usable = (a: TeamAgent) => a.ready !== false && !this.exhausted.has(a.tool) &&
+    // A metered API reviewer does not stand in for one that ran out of usage (unless the person chose it on Retry).
+    const paid = (a: TeamAgent) => this.selected.get(task.id) !== a.id && this.paidStandIn(a, { capabilities: ["review"], permissions: [], role: "Reviewer" });
+    const usable = (a: TeamAgent) => a.ready !== false && !this.exhausted.has(a.tool) && !paid(a) &&
       (!this.o.playbook || !this.o.virtualResources || this.mayReadWorkspace(a)) &&
       reviewSkills.every((id) => this.liveSkills(a).some((skill) => skill.id === id));
     const planned: Capability[] = task.review?.length ? task.review : ["review"];
