@@ -1,0 +1,9 @@
+{
+  "developer": "Philip",
+  "state": "ready",
+  "sha": "02e01337733d0a5836f7c4f0735b2f2c6c80b7be",
+  "round": null,
+  "updated": "2026-12-30",
+  "checks": "npm run check passed on this commit with a clean tree (Node 24, Linux cloud session): 506 test files passed, 39 skipped; 5055 tests passed, 327 skipped. npm run build:web -w @0rqestra/web passed. Not run: smoke and smoke:failures (no display here), Windows and macOS.",
+  "notes": "Two changes beyond main: agent questions about code go to the project files, not the person (team/communication.ts, runner.ts); a project saved only on this computer gets the Orqestra Cloud step instead of a failing Deploy or Publish (HostingBar, PublishMenu, hosting-ui, publish-ui). Edwin's record names a conflict in assign() in runner.ts: main's AI pool change (PR 711) touches it. No migrations. Not tried by hand in the app."
+}
