@@ -444,6 +444,12 @@
         "dev",
         "commercial"
       ]
+    },
+    "20261230120000_team_limit.sql": {
+      "environments": [
+        "dev"
+      ],
+      "reason": "The higher team limit was approved for Orqestra Dev only; the commercial database keeps 20."
     }
   }
 }

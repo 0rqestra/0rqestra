@@ -1427,7 +1427,7 @@ describe("managing a team", () => {
   });
 });
 
-describe("the 20-team limit", () => {
+describe("the team limit", () => {
   it("does not use up a second place when a failed cloud setup is retried", async () => {
     const server = new FakeSupabase();
     const real = server.fetch;
@@ -1466,7 +1466,8 @@ describe("the 20-team limit", () => {
     const b = computer("lb", server);
     await signIn(a.service, "ada@example.test");
     await signIn(b.service, "ben@example.test");
-    for (let i = 1; i <= 20; i++) await a.service.createTeam(`Team ${i}`);
+    server.teamLimit = 3; // the number is the database's: the app does not know it
+    for (let i = 1; i <= 3; i++) await a.service.createTeam(`Team ${i}`);
     const first = server.teams.find((t) => t.name === "Team 1")!;
     server.members.push({ team_id: first.id, user_id: server.users.get("ben@example.test")!, email: "ben@example.test", role: "member" });
     const view = await a.service.refresh();

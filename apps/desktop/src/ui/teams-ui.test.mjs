@@ -669,7 +669,7 @@ describe('the shared mark in the sidebar', () => {
   });
 });
 
-describe('the 20-team limit', () => {
+describe('the team limit', () => {
   const me = { userId: 'me', name: 'ada@x.test', isYou: true };
   const view = { teams: [
     { id: 't1', name: 'Old', isOwner: true, members: [me], invites: [], projects: [] },
@@ -695,7 +695,7 @@ describe('the 20-team limit', () => {
   });
 
   it('knows the refusal that removing a team answers', () => {
-    expect(isTeamLimit('You already have 20 teams, the most one account can own.')).toBe(true);
+    expect(isTeamLimit('You already have as many teams as one account can own.')).toBe(true);
     expect(isTeamLimit('That name is already used.')).toBe(false);
     expect(isTeamLimit(undefined)).toBe(false);
   });
