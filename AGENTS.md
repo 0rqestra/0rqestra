@@ -66,12 +66,53 @@ output). Do not search them for code either.
   they run on Linux servers.
 - When a check is renamed in `ci.yml`, update `.github/rulesets/main-protection.json` too.
 
+## Branches and integration
+
+Mandatory for every development session. Branch names are case-sensitive. Commands, the readiness file and
+the integration steps are in [`docs/development/integration-workflow.md`](docs/development/integration-workflow.md):
+read it before you record readiness, integrate or sync after a merge.
+
+| Branch | Use |
+|---|---|
+| `Edwin` | Edwin's development (GitHub `edwinfighter42-star`). `Edwin's` is another, old branch: leave it. |
+| `Philip` | Philip's development (GitHub `SEASTICK`). |
+| `integration/dev` | Where the two are combined and verified. Only integration work happens here. |
+| `main` | Verified and release-ready. Changes arrive by pull request, never by a direct or force push. |
+
+- Work on your developer's branch, or a task worktree on `claude/<slug>` (Codex: `chatgpt/<slug>`) based on
+  it and merged back into it. Unsure who you work for: ask. A person other than Edwin and Philip:
+  `claude/<slug>` from `main`, one pull request to `main`.
+- Never force-push any branch.
+- Change the other developer's branch only with their permission. Combine the two only in `integration/dev`,
+  never by merging one personal branch into the other.
+- **Start of session**, before editing: identify developer and branch; check repository and directory;
+  `git fetch origin`; look at uncommitted and existing work, at what `main` and the other developer changed,
+  and at likely conflicts; read both readiness files for open checkpoints (only with `git show origin/<owner>:…`
+  after the fetch: copies in a working tree or in `main` are old); say LOCAL, CLOUD or HYBRID and
+  how many agents (one unless the parts touch separate files). Keep every local change.
+- **While working:** agents own separate files; existing behaviour stays; test, review and try the change;
+  commit what is verified and push it to the developer's branch when they allow it.
+- **Readiness** is recorded per developer for one exact commit, in their own file on their own branch. Record
+  `ready` only when the checks passed on that commit and the developer says it is ready. New commits or
+  silence say nothing about the other developer.
+- **Integration** needs both developers `ready`. Then, and only then, use the Integration & Release Agent
+  (`.claude/agents/integration-release.md`). Its pull request to `main` is merged with a merge commit (no
+  squash or rebase), with green checks and a developer's explicit approval. Releases and Commercial deploys
+  need their own approval.
+- **Critical hotfix**, the only way Edwin's or Philip's new work skips integration: a security hole, data
+  loss, or something that stops users of a released or deployed app. Branch `hotfix/<slug>` from
+  `origin/main`, the smallest fix with a test, a pull request titled `Hotfix: …`, an independent review,
+  green checks, then Edwin's or Philip's explicit yes to that pull request as a hotfix, and a merge commit.
+  Its limits are in the doc's "Critical hotfix".
+- **End of session**, report: developer; branch; completed work; commit SHA; test results; blockers; your
+  readiness; the other developer's known readiness; `integration/dev` status; `main` status; the exact next
+  action. A `ready` record of the current round that is not yet in `main` is an open checkpoint: name it.
+
 ## How work is done here
 
-- One task, one branch `claude/<short-slug>` (Codex: `chatgpt/<slug>`), one pull request to `main`.
-  Never push to `main` or force-push.
-- Keep pull requests small: about 400 changed lines at most. For anything bigger, write a short plan
-  first and split it into pull requests that each pass CI on their own.
+- Keep changes small: about 400 changed lines per commit series or pull request. For anything bigger, write a
+  short plan first and split it into parts that each pass CI on their own. The `integration/dev` pull request
+  is exempt: it carries what both developers already built.
 - Commit messages and pull request titles are in Swedish, as `Område: vad som ändrats` (for example
   `Webben: inget Docker-steg när molnet är avstängt`). The body says why. Code, comments and UI text are
   in English.
