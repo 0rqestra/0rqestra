@@ -31,8 +31,11 @@ worktree based on it. If `$ME` does not exist, create it from `origin/main`.
 
 Never create a branch under `philip/` or `edwin/`: macOS and Windows ignore case in file names, so it collides
 with `Philip` or `Edwin` and `git fetch` can fail. One such branch exists, `philip/uptime-schema`. If a fetch
-says it cannot update `origin/Philip`, that is why. It ends when the branch is deleted or renamed, which needs
-Philip's permission (`philip-uptime-schema` holds the same commit), followed by `git fetch origin --prune`.
+says it cannot update `origin/Philip`, that is why, and `origin/Philip` may be old. Meanwhile run
+`git fetch origin Philip` (it still exits 1) and read from `FETCH_HEAD` instead of `origin/Philip`.
+It ends when the branch is deleted, which needs Philip's permission, followed by `git fetch origin --prune` in
+each clone. Checked 30 December 2026: `philip-uptime-schema` points at the same commit (`abe5f74a`), and pull
+request 340 merged that commit's content.
 
 ## Readiness
 
@@ -142,6 +145,43 @@ report says which of these happened.
 - Checks run, where, with results and links; what was not tested.
 - Known limitations; deploys the merge will start; release notes (what a user notices).
 
+## Critical hotfix
+
+For a fix that cannot wait for both developers: a security hole, data loss or corruption, or something that
+stops users of a released or deployed app. A feature, an ordinary bug or "the other developer is not ready" does
+not qualify.
+
+1. `git fetch origin`, then branch `hotfix/<slug>` from `origin/main` in its own worktree (a cloud session that
+   can only push `claude/*`: `claude/hotfix-<slug>`). Not from a personal branch, so no unapproved work follows.
+2. The smallest fix, with a test. `npm run check`.
+3. Pull request to `main` titled `Hotfix: …`, saying what is broken, why it cannot wait, how it was tested, what
+   was not, and which deploys the merge starts. Get an independent review.
+4. When the review is done and the four checks are green, ask Edwin or Philip: "This is a hotfix because …;
+   merge it?" Only a yes to that question counts, not auto-merge or a standing "merge when green". Write who
+   approved and where in the pull request, then merge with a merge commit. Ask the other one to look if they can
+   be reached; do not wait for them. Tell them either way.
+
+A hotfix carries no migration, workflow or ruleset change and loosens no agent guard, unless that is itself the
+fault; then it needs Philip's approval too.
+
+It does not allow bypassing the ruleset, releasing, deploying to Commercial or applying a migration: each still
+needs its own approval. Afterwards both developers merge `main` at their next session start, and an open
+`integration/dev` merges `main` and is verified again (step 9 requires it). Readiness records stay valid: `round`
+counts integration merges only.
+
+## Automation: next step (proposed, not built)
+
+One system, so that two never disagree:
+
+- `tools/integration/status.mjs` reads the two readiness files and git, and holds every rule that a machine can
+  check. It writes nothing. Agents and people run it instead of the commands above.
+- `.github/workflows/integration-check.yml` only calls that script. It reports on every pull request to `main`
+  and passes at once for one that does not come from `integration/dev`, so that it can later become a required
+  check without stranding other pull requests. It therefore validates integration pull requests only; it does
+  not stop another branch from going to `main`. Making it required is the owner's decision.
+
+Readiness stays in the two files: no labels, commit statuses or second record.
+
 ## After the merge
 
 Sync the branch of the developer you work for, with a clean tree:
@@ -154,8 +194,9 @@ start; do it for them only with their permission.
 Enforced by GitHub today (ruleset on `main`, [`docs/repo-protection.md`](../repo-protection.md)): pull request
 required, four checks green, no force push, no deletion. It requires no approvals and allows squash and rebase.
 
-Followed by people and agents only: branch ownership, readiness, the merge method, the approval, and the
-integration steps. Changing rulesets or environments needs the owner's approval.
+Claude Code sessions are told the branch and these duties at start by `.claude/hooks/session-start.mjs`; Codex
+reads `AGENTS.md`. Followed by people and agents only: branch ownership, readiness, the merge method, the
+approval, the hotfix conditions and the integration steps. Changing rulesets or environments needs the owner's approval.
 
 ## Pull requests opened before this workflow
 

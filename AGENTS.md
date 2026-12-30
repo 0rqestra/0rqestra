@@ -80,8 +80,8 @@ read it before you record readiness, integrate or sync after a merge.
 | `main` | Verified and release-ready. Changes arrive by pull request, never by a direct or force push. |
 
 - Work on your developer's branch, or a task worktree on `claude/<slug>` (Codex: `chatgpt/<slug>`) based on
-  it and merged back into it. Unsure who you work for: ask. Anyone else: `claude/<slug>` from `main`, one
-  pull request to `main`.
+  it and merged back into it. Unsure who you work for: ask. A person other than Edwin and Philip:
+  `claude/<slug>` from `main`, one pull request to `main`.
 - Never force-push any branch.
 - Change the other developer's branch only with their permission. Combine the two only in `integration/dev`,
   never by merging one personal branch into the other.
@@ -99,6 +99,11 @@ read it before you record readiness, integrate or sync after a merge.
   (`.claude/agents/integration-release.md`). Its pull request to `main` is merged with a merge commit (no
   squash or rebase), with green checks and a developer's explicit approval. Releases and Commercial deploys
   need their own approval.
+- **Critical hotfix**, the only way Edwin's or Philip's new work skips integration: a security hole, data
+  loss, or something that stops users of a released or deployed app. Branch `hotfix/<slug>` from
+  `origin/main`, the smallest fix with a test, a pull request titled `Hotfix: …`, an independent review,
+  green checks, then Edwin's or Philip's explicit yes to that pull request as a hotfix, and a merge commit.
+  Its limits are in the doc's "Critical hotfix".
 - **End of session**, report: developer; branch; completed work; commit SHA; test results; blockers; your
   readiness; the other developer's known readiness; `integration/dev` status; `main` status; the exact next
   action. A `ready` record of the current round that is not yet in `main` is an open checkpoint: name it.
