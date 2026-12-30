@@ -19,24 +19,29 @@ const db = await createDatabase(`orq_teamlimit_${process.pid}`, async (f, psql) 
 let failed = 0;
 const check = (name, ok, got = "") => { console.log(`${ok ? "PASS" : "FAIL"} ${name}${ok ? "" : ` (${got})`}`); if (!ok) failed += 1; };
 
-// Fills an account up to `total` teams, then asks the app's function for one more.
+// Fills an account up to `total` teams, then asks the app's function for one more. create_team answers a bare id, which
+// rpcAs cannot read as JSON, so what counts is the refusal and how many teams the account owns afterwards.
 const oneMoreAt = async (user, total) => {
-  await db.psql(`insert into public.teams (name, owner_id) select 'Filler', '${user}' from generate_series(1, ${total} - (select count(*)::int from public.teams where owner_id = '${user}'))`);
-  return rpcAs(db.psql, user)("create_team", { p_name: "One more" }).then(() => "made", (e) => String(e.message));
+  const owned = async () => Number(await db.psql(`select count(*) from public.teams where owner_id = '${user}'`));
+  await db.psql(`insert into public.teams (name, owner_id) select 'Filler', '${user}' from generate_series(1, ${total - (await owned())})`);
+  const answer = await rpcAs(db.psql, user)("create_team", { p_name: "One more" }).then(() => "", (e) => String(e.message));
+  return { refused: answer.includes("too_many_teams"), owned: await owned() };
 };
+const made = (r, total) => !r.refused && r.owned === total;
+const refused = (r, total) => r.refused && r.owned === total;
 
 try {
   check("the migration kept the grants", before !== "" && (await db.psql(GRANTS)) === before, before);
   const hundredth = await oneMoreAt(USERS.a, 99);
-  check("the 100th team is made", hundredth === "made", hundredth);
+  check("the 100th team is made", made(hundredth, 100), JSON.stringify(hundredth));
   const next = await oneMoreAt(USERS.a, 100);
-  check("the 101st is refused", next.includes("too_many_teams"), next);
+  check("the 101st is refused", refused(next, 100), JSON.stringify(next));
 
-  await db.psql(fs.readFileSync(path.join(root, `supabase/rollback/20261230120000_team_limit_rollback.sql`), "utf8"));
+  await db.psql(fs.readFileSync(path.join(root, "supabase/rollback/20261230120000_team_limit_rollback.sql"), "utf8"));
   const twentieth = await oneMoreAt(USERS.x, 19);
-  check("after the rollback the 20th team is made", twentieth === "made", twentieth);
+  check("after the rollback the 20th team is made", made(twentieth, 20), JSON.stringify(twentieth));
   const over = await oneMoreAt(USERS.x, 20);
-  check("after the rollback the 21st is refused", over.includes("too_many_teams"), over);
+  check("after the rollback the 21st is refused", refused(over, 20), JSON.stringify(over));
 } finally {
   await db.drop();
 }
