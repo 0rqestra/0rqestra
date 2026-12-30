@@ -350,7 +350,10 @@ describe("through the team service", () => {
     const stopped = start(app, "run-a");
     await until(() => t.codex.open === 1);
     app.stopAll();
-    expect((await stopped).at(-1)).toMatchObject({ type: "run-finished", status: "stopped" });
+    const last = (await stopped).at(-1);
+    expect(last).toMatchObject({ type: "run-finished", status: "stopped" });
+    // The window learns that the app, not the person, stopped it (ui/live-chat.mjs shows Ready to resume).
+    expect(last).toMatchObject({ interrupted: true });
     t.free();
     // A reload: the same app resumes.
     const prepared = app.prepareRetry({ runId: "run-a", projectId: "proj", agents, resume: true });
