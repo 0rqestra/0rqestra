@@ -2097,11 +2097,10 @@ export class TeamsService {
         throw new Error(friendlyError(error), { cause: error });
       }
       try {
-        const teamId = await this.call((api, token) => api.rpc<string>(token, "create_team", { p_name: name }));
-        const row = await this.call((api, token) => api.insert<{ id: string }>(token, "shared_projects", { team_id: teamId, name, repo_owner: null, repo_name: null }, "id"));
-        projectId = row.id;
+        const own = await this.createTeamProject(name);
+        projectId = own.projectId;
         teamName = name;
-        this.saveLink(localProjectId, projectId, teamId, "", "");
+        this.saveLink(localProjectId, projectId, own.teamId, "", "");
       } catch (error) {
         throw new Error(friendlyError(error), { cause: error });
       }
@@ -3115,21 +3114,25 @@ export class TeamsService {
     const kind = v.kind === "remote" ? "remote" : v.kind === "managed" ? "managed" : null;
     if (!kind) throw new Error("Choose Orqestra Cloud or a workspace server.");
     if (kind === "remote") checkEndpoint(typeof v.endpoint === "string" ? v.endpoint.trim() : "");
-    let teamId: string;
-    let projectId: string;
-    try {
-      teamId = await this.call((api, token) => api.rpc<string>(token, "create_team", { p_name: name }));
-      const row = await this.call((api, token) => api.insert<{ id: string }>(token, "shared_projects", { team_id: teamId, name, repo_owner: null, repo_name: null }, "id"));
-      projectId = row.id;
-    } catch (error) {
-      throw new Error(friendlyError(error), { cause: error });
+    // The setup can fail after the project was made. A retry then sets up that project: another one would take one
+    // more of the account's 20 places.
+    const made = () => this.teams.filter((t) => t.isOwner).flatMap((t) => t.projects).find((p) => !p.repo && p.link?.localProjectId === localProjectId);
+    if (!made() && this.myLinks().some((l) => l.localProjectId === localProjectId)) await this.load();
+    let projectId = made()?.id ?? "";
+    if (!projectId) {
+      let teamId: string;
+      try {
+        ({ teamId, projectId } = await this.createTeamProject(name));
+      } catch (error) {
+        throw new Error(friendlyError(error), { cause: error });
+      }
+      // Before the invitations: whoever joins gets it. A server that cannot keep it does not stop the project.
+      if (v.config && typeof v.config === "object" && !Array.isArray(v.config)) {
+        await this.call((api, token) => api.insert(token, "project_configs", { project_id: projectId, config: v.config }, "project_id")).catch(() => undefined);
+      }
+      this.saveLink(localProjectId, projectId, teamId, "", "");
+      await this.load();
     }
-    // Before the invitations: whoever joins gets it. A server that cannot keep it does not stop the project.
-    if (v.config && typeof v.config === "object" && !Array.isArray(v.config)) {
-      await this.call((api, token) => api.insert(token, "project_configs", { project_id: projectId, config: v.config }, "project_id")).catch(() => undefined);
-    }
-    this.saveLink(localProjectId, projectId, teamId, "", "");
-    await this.load();
     const set = await this.setupProjectWorkspace({ sharedProjectId: projectId, kind, endpoint: v.endpoint, localProjectId });
     return { view: set.view, sharedProjectId: projectId, report: set.report };
   }
@@ -3459,6 +3462,19 @@ export class TeamsService {
   // picker), or reuses a copy already there after checking it is a clone of the same repository. The
   // local project id is the link's (or "shared-<id>" the first time), so opening again, retrying or
   // restarting never makes a second project, link or clone.
+
+  // A project in a team of its own (you are the owner), without a repository.
+  private async createTeamProject(name: string): Promise<{ teamId: string; projectId: string }> {
+    const teamId = await this.call((api, token) => api.rpc<string>(token, "create_team", { p_name: name }));
+    try {
+      const row = await this.call((api, token) => api.insert<{ id: string }>(token, "shared_projects", { team_id: teamId, name, repo_owner: null, repo_name: null }, "id"));
+      return { teamId, projectId: row.id };
+    } catch (error) {
+      // Without its project the team would only hold one of the account's places. A team with a project is kept.
+      await this.call((api, token) => api.rpc(token, "delete_empty_team", { p_team_id: teamId })).catch(() => undefined);
+      throw error;
+    }
+  }
 
   private sharedProject(id: string): { team: TeamView; project: SharedProjectView } | null {
     for (const team of this.teams) {
