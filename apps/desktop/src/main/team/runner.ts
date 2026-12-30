@@ -838,7 +838,7 @@ export class TeamRun {
         interrupted: [...this.interrupted].filter((id) => this.status.get(id) === "stopped"),
         ...(this.undoneAt_ !== null ? { undoneAt: this.undoneAt_ } : {}),
         ...(this.ledger.last ? { usageSeq: this.ledger.last } : {}),
-        spent: { calls: this.priorCalls + this.calls, micros: Math.max(0, (this.o.budget?.spentMicros ?? 0) + this.micros), before: this.chainCalls },
+        spent: { calls: this.priorCalls + this.calls, micros: Math.max(0, (this.o.budget?.spentMicros ?? 0) + this.micros + this.costs.reserved), before: this.chainCalls },
         limits: { requests: this.requestSettings, ...(this.o.budget ? { maxMicros: this.o.budget.maxMicros } : {}) },
         ...(this.finalRounds ? { wholeJob: { rounds: this.finalRounds, notes: this.finalNotes, rejected: Object.fromEntries(this.wholeJob) } } : {}),
       });
@@ -1387,7 +1387,7 @@ The user answered: ${q.answer}`);
     const slowTimer = setTimeout(() => {
       if (firstOutputMs !== null || this.stopped) return;
       this.slowCalls += 1;
-      this.o.emit({ type: "slow", taskId: meta.taskId, agentId: agent.id, agentName: agent.name, tool: agent.tool, model, kind: meta.kind === "review" ? "review" : "work", afterMs: Date.now() - sentAtMs, started: began });
+      this.o.emit({ type: "slow", taskId: meta.taskId, agentId: agent.id, agentName: agent.name, tool: agent.tool, model, kind: meta.kind === "review" ? "review" : "work", afterMs: Date.now() - sentAtMs, started: began, activity: watch.activity });
     }, this.o.slowMs ?? SLOW_FIRST_OUTPUT_MS);
     // PR 712 review: the request is watched, not timed (watchdog.ts). Any sign of life keeps it going; silent past a limit
     // that follows the request, it is checked once (reported as slow) and stopped only if it stays silent, so another
@@ -1664,7 +1664,9 @@ The user answered: ${q.answer}`);
     if (!task.handoff?.tools?.length && this.pooled(agent) && this.selected.get(task.id) !== agent.id && (this.o.pool ?? []).some(usable)) return { agent: null };
     if (chosen) return null;
     const now = this.team();
-    const other = workers.find((w) => w.id !== agent.id && usable(w.tool) && now.some((m) => m.id === w.id && m.ready !== false && qualifies(m, needsOf(task))));
+    const able = workers.filter((w) => w.id !== agent.id && usable(w.tool) && now.some((m) => m.id === w.id && m.ready !== false && qualifies(m, needsOf(task))));
+    // A free agent first: a busy one makes the task wait while another that could do it stands still.
+    const other = able.find((w) => !this.locks.busy(w.id)) ?? able[0];
     return other ? { agent: other } : null;
   }
 
@@ -1743,11 +1745,13 @@ The user answered: ${q.answer}`);
     const current = this.holder.get(task.id);
     if (current === agent.id) return agent;
     if (!this.locks.claim(agent.id, task.id)) {
+      // The agent this task had is let go before it waits: two tasks that swap agents at the same moment would
+      // otherwise each hold what the other waits for, and the run would never end.
+      if (current) { this.locks.release(current, task.id); this.holder.delete(task.id); }
       this.set(task, "queued", agent.id, attempt, `Queued: waiting for ${agent.name} to be free.`);
       await this.locks.acquire(agent.id, task.id);
       if (this.stopped) { this.locks.release(agent.id, task.id); throw new Stopped(); }
-    }
-    if (current) this.locks.release(current, task.id);
+    } else if (current) this.locks.release(current, task.id);
     this.holder.set(task.id, agent.id);
     return agent;
   }

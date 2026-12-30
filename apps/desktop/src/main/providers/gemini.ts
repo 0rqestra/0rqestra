@@ -2,6 +2,7 @@ import os from "node:os";
 import { buildPrompt } from "./history";
 import { findBinary, killTree, MODEL_NAME, onJsonLines, providerEnv, runShort, spawnTool, type ToolBinary } from "./process";
 import { toolEnvironment } from "./tool-env";
+import { MAX_REQUEST_MS } from "./liveness";
 import { withTextFiles } from "../attachments";
 import { EventQueue, type ChatEvent, type ChatHandle, type ChatRequest, type ModelOption, type ProviderAdapter, type ProviderStatus, type RateLimit, type Usage } from "./types";
 
@@ -266,7 +267,7 @@ export class GeminiAdapter implements ProviderAdapter {
       killTree(child);
       finish({ type: "failed", reason, message, text });
     };
-    const timeout = setTimeout(() => stopAndFail("timeout", "No answer within the time limit."), this.options.timeoutMs ?? 10 * 60_000);
+    const timeout = setTimeout(() => stopAndFail("timeout", "No answer within the time limit."), this.options.timeoutMs ?? MAX_REQUEST_MS);
     // Thinking can take long before the first words; once the answer has begun, silence ends it.
     const watchdog = setInterval(() => {
       if (!finished && lastOutput && Date.now() - lastOutput >= idleMs) stopAndFail("provider_error", `Antigravity CLI stopped sending its answer (nothing for ${Math.round((Date.now() - lastOutput) / 1000)} seconds).`);

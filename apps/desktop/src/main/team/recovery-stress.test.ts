@@ -196,17 +196,10 @@ describe("recovery under parallel load: every failure kind in one run", () => {
     expect(end.parallel!.peakTasks).toBeLessThanOrEqual(6);
   });
 
-  // BUG (found by this suite): runner.ts hold() (about line 1680) keeps the agent a task holds while it waits for the
-  // stand-in standIn() chose (about line 1605), and standIn() picks the first other agent whether it is busy or not.
-  // Two parts whose AIs fail at the same moment each choose the other's agent, and each waits for the other for ever:
-  // the run never ends, with every part "queued" and no request running.
-  // Proposed fix (runner.ts hold): give back the agent held so far before waiting for another one:
-  //   if (!this.locks.claim(agent.id, task.id)) {
-  //     if (current) { this.locks.release(current, task.id); this.holder.delete(task.id); }
-  //     this.set(task, "queued", ...); await this.locks.acquire(agent.id, task.id); ...
-  //   } else if (current) this.locks.release(current, task.id);
-  // and in standIn prefer a free agent: workers.find((w) => ... && !this.locks.busy(w.id)) ?? workers.find(...).
-  it.fails("BUG: two parts whose AIs fail at the same moment swap agents and the run still ends", async () => {
+  // Found by this suite and fixed in runner.ts: hold() kept the agent a task held while it waited for the stand-in, and
+  // standIn() chose a busy agent over a free one. Two parts whose AIs failed at the same moment each waited for the
+  // other's agent for ever: the run never ended, every part "queued" and no request running.
+  it("two parts whose AIs fail at the same moment swap agents and the run still ends", async () => {
     const script = (a: Ask): Answer => (a.review ? APPROVE : a.n === 1 ? { fail: "provider_error", message: "Upstream returned 502." } : deliver(a.prompt));
     const team = [agent("Dev 1", "Developer", "codex"), agent("Dev 2", "Developer", "claude"), ...reviewers];
     const h = harness(planOf([task("x"), task("y")]), script, { limits: { maxParallel: 2 } }, team);
@@ -216,10 +209,8 @@ describe("recovery under parallel load: every failure kind in one run", () => {
     expect(h.finished().status).toBe("done");
   });
 
-  // Found by this suite (a lost minute, not a hang): standIn() chooses the first other agent in the team even when it is
-  // busy and another qualified agent is free, so the part waits for the busy one (here for the whole of a slow request).
-  // Proposed fix: in runner.ts standIn (about line 1605) prefer an agent that is not busy (this.locks.busy(w.id)).
-  it.fails("BUG: a part whose AI failed continues on a free agent instead of waiting for a busy one", async () => {
+  // Found by this suite and fixed: a part whose AI failed waited for a busy agent while a free one stood still.
+  it("a part whose AI failed continues on a free agent instead of waiting for a busy one", async () => {
     const script = (a: Ask): Answer => {
       if (a.review) return APPROVE;
       if (a.task === "slow") return { thinkFor: 400, then: deliver(a.prompt) };
