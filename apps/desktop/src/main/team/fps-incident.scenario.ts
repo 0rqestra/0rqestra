@@ -40,6 +40,7 @@ export interface FpsResult {
   requests: number;
   work: number;
   reviews: number;
+  workByTask: Record<string, number>;
   // Characters sent in all prompts: the input a provider would be paid in tokens for.
   promptChars: number;
   switches: { from: string; to: string }[];
@@ -57,6 +58,7 @@ export async function runFpsIncident(dir: string, options: Record<string, unknow
 
   const reviewsOf = new Map<string, number>();
   const log = { work: 0, reviews: 0, promptChars: 0 };
+  const workByTask: Record<string, number> = {};
   let version = 0;
   let silent = false;
   let edited = false;
@@ -69,7 +71,8 @@ export async function runFpsIncident(dir: string, options: Record<string, unknow
       const n = (reviewsOf.get(id) ?? 0) + 1;
       reviewsOf.set(id, n);
       if (id === "match" && n <= 3) return reject("The match never ends when one player is left.");
-      if ((id === "lobby" || id === "lobbyui") && n === 1) return reject("A player who leaves stays in the list.");
+      if (id === "lobby" && n === 1) return reject("A player who leaves stays in the list.");
+      if (id === "predator" && n === 1) return reject("The wolf still attacks players who are out.");
       return APPROVE;
     }
     if (id === "client" && !silent) { silent = true; return { silent: true }; }
@@ -92,6 +95,7 @@ export async function runFpsIncident(dir: string, options: Record<string, unknow
     chat(request: ChatRequest) {
       const review = isReview(request.text);
       log[review ? "reviews" : "work"] += 1;
+      if (!review) { const id = taskOf(request.text); workByTask[id] = (workByTask[id] ?? 0) + 1; }
       log.promptChars += request.text.length;
       const queue = new EventQueue<ChatEvent>();
       const out = answer(id, request.text);
@@ -127,6 +131,7 @@ export async function runFpsIncident(dir: string, options: Record<string, unknow
     tasks: Object.fromEntries(FPS_TASKS.map((t) => [t.id, run.statusOf(t.id) ?? "?"])),
     requests: finished.calls,
     ...log,
+    workByTask,
     switches: events.filter((e): e is Extract<TeamEvent, { type: "switch" }> => e.type === "switch").map((e) => ({ from: e.fromName, to: e.toName })),
     failedEvents: events.filter((e): e is Extract<TeamEvent, { type: "task" }> => e.type === "task" && e.status === "failed").map((e) => e.taskId),
     match: read(MATCH),
