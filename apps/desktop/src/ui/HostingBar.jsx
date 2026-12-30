@@ -18,7 +18,7 @@ const where_key = (projectId) => `orqestra.hosting.where.${projectId}`;
 // `name`: what the project is called, for the title of its window.
 const CHECK_MARK = { passed: '✓', failed: '✗', waiting: '○' };
 
-export function HostingBar({ projectId, name = '', Icon, notify, shared = null, root = null, canEdit = true, onOpenFiles = null, startsItself = false, onRemote = null, delivery = null }) {
+export function HostingBar({ projectId, name = '', Icon, notify, shared = null, root = null, canEdit = true, onOpenFiles = null, startsItself = false, onRemote = null, delivery = null, onPutInCloud = null }) {
   const api = typeof window !== 'undefined' ? window.orqestra?.hosting : null;
   const [ok, setOk] = useState(false);
   const [view, setView] = useState(null);
@@ -128,7 +128,7 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
   if (!api || !projectId || !ok) return null;
 
   const switchWhere = (next) => { setWhere(next); try { localStorage.setItem(where_key(projectId), next); } catch { /* the choice is only a convenience */ } };
-  const controls = hostControls(view, { where, canEdit, hasFiles: Boolean(onOpenFiles && shared) });
+  const controls = hostControls(view, { where, canEdit, hasFiles: Boolean(onOpenFiles && shared), inCloud: Boolean(shared) });
   const togglePanel = (name) => { setPanel(panel === name ? null : name); setLogError(''); if (name === 'secrets' && panel !== 'secrets') void loadSecrets(); if (name === 'testers' && panel !== 'testers') void loadTesters(); };
   const address = hostAddress(view, view?.url);
   const stage = view && where === 'remote' ? deliveryStage(view, { repairing: delivery?.plan?.act === 'repair' }) : null;
@@ -237,6 +237,10 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
         {controls.open && view?.inApp && <button type="button" className="preview-select" disabled={working} title="Open one more window as a separate player, with its own cookies and saved data, to test multiplayer. Orqestra still knows every window as you." onClick={() => open(true)}>Add player</button>}
       </>}
     </div>
+    {controls.cloudFirst && <div className="hosting-share" role="note">
+      <span className="hosting-note">This project is saved on your computer only. To deploy it, first keep its files in Orqestra Cloud.</span>
+      {onPutInCloud && <button type="button" className="preview-select" onClick={onPutInCloud}>Keep files in Orqestra Cloud…</button>}
+    </div>}
     {error && <div className="hosting-error" role="alert">{error}</div>}
     {refused && where === 'remote' && <div className="hosting-error" role="status">{refused}</div>}
     {repair && <div className="hosting-share" role="status">
