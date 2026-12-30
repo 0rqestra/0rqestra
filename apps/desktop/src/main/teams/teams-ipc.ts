@@ -1209,7 +1209,7 @@ export function registerTeamsIpc(isTrusted: (event: IpcMainInvokeEvent) => boole
       // The runner has stopped writing when it reports the run finished: record the outcome in the
       // register, then release the reservation (whatever is still active ends with the release).
       if (event.type === "run-finished") {
-        const outcome = event.status === "done" ? "done" : event.status === "stopped" ? "stopped" : "failed";
+        const outcome = event.status === "done" ? "done" : event.status === "stopped" || event.status === "paused" ? "stopped" : "failed";
         void registry.setStatusFor(info.localProjectId, info.runId, outcome).finally(() => coordinator.onRunFinished(info.runId));
         const pending = taskReports.get(info.runId);
         taskReports.delete(info.runId);

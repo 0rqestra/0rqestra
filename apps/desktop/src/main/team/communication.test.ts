@@ -388,7 +388,7 @@ describe("architecture checks (final verification)", () => {
     const h = harness(planOf(tasks), [devs[0]!, rev], tools, { limits: { maxCalls: 6 } });
     await h.run.start();
     expect(allCalls(tools).length).toBe(6);
-    expect(h.events.some((e) => e.type === "task" && e.status === "failed" && e.reason?.kind === "limit")).toBe(true);
+    expect(h.events.some((e) => e.type === "task" && e.status === "blocked" && e.reason?.kind === "limit")).toBe(true);
     expect(h.last("t5").status).not.toBe("done");
   });
 });

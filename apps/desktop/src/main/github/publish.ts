@@ -19,7 +19,7 @@ export function linkedRepo(config: { primary: string; locations: { id: string; k
   return loc ? { owner: loc.owner!, name: loc.name!, path: loc.path! } : null;
 }
 
-export interface FinishedRun { status: "done" | "failed" | "stopped"; files: { path: string }[] }
+export interface FinishedRun { status: "done" | "failed" | "stopped" | "paused"; files: { path: string }[] }
 
 export class GithubPublisher {
   private pending = new Map<string, { repo: string; title: string; body: string }>();

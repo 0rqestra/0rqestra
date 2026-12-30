@@ -87,7 +87,8 @@ export function repoPaths(paths: string[]): string[] {
   return out;
 }
 
-const OUTCOME: Record<"done" | "failed" | "stopped", BriefStatus> = { done: "completed", failed: "failed", stopped: "stopped" };
+// A paused run waits for resources; its brief is not failed, and a resume reports under a new one.
+const OUTCOME: Record<"done" | "failed" | "stopped" | "paused", BriefStatus> = { done: "completed", failed: "failed", stopped: "stopped", paused: "stopped" };
 
 // A request the user gave one agent directly is their own conversation with it: teammates see that
 // files may change (the paths), never the request, the answer or why it failed.

@@ -419,7 +419,7 @@ describe("phase 7: parallel specialists (TeamRun)", () => {
     const claude = new Tool("claude");
     const h = harness(planOf([task("t1", "out.js")]), [devs(1)[0]!, rev], { claude, codex });
     await h.run.start();
-    expect(h.statusOf("t1")).toBe("failed");
+    expect(h.statusOf("t1")).toBe("blocked");
     const before = codex.work().length;
     await h.run.retry("t1", [devs(1)[0]!, rev]);
     expect(h.statusOf("t1")).toBe("done");

@@ -146,6 +146,12 @@ export function runEndMessage(run, { rest = null, published = false } = {}) {
   const mark = run.autoReplan;
   // New files nothing in the product uses yet: built and approved, but the person does not see them.
   const unconnected = Array.isArray(run.connection?.unconnected) ? run.connection.unconnected : [];
+  if (run.status === 'paused') {
+    // Counted from the engine's task statuses, never by a model.
+    const why = run.pause?.reason === 'usage' ? 'No AI that may do the rest has usage left.' : 'The budget for this piece of work is used up.';
+    const when = run.pause?.reason === 'usage' && run.pause.resetsAt ? ` It can continue after ${new Date(run.pause.resetsAt * 1000).toLocaleString()}.` : '';
+    return { tone: 'paused', text: `Paused. ${done.length} of ${total} parts are finished${unverified.length ? `, ${unverified.length} more delivered but not reviewed` : ''}. ${why}${when} Nothing failed because of this; Resume continues from here.` };
+  }
   if (run.status === 'stopped') {
     // A part can have written its files and still wait for its review when the person stops: those files stay too.
     return { tone: 'stopped', text: [`Stopped. ${done.length + unverified.length} of ${total} parts were finished before the stop.`, done.length + unverified.length || runFiles(run).length ? 'Files already written stay in the project folder.' : ''].filter(Boolean).join(' ') };

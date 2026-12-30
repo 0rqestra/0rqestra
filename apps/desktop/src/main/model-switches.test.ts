@@ -107,7 +107,7 @@ describe("the team engine", () => {
     await new TeamRun({ plan: parsePlan(plan, ["Builder"]), agents: [primary, cleo], adapters: { codex, claude } as never, workspace: dir, cwd: dir, emit: (e) => void events.push(e), limits: { maxParallel: 1 } }).start();
     expect(claude.asked).toHaveLength(0);
     const last = events.filter((e): e is Extract<TeamEvent, { type: "task" }> => e.type === "task" && e.taskId === "t1").at(-1)!;
-    expect(last.status).toBe("failed");
+    expect(last.status).toBe("blocked");
     expect(last.reason?.detail).toMatch(/Cleo is not ready/);
   });
 });

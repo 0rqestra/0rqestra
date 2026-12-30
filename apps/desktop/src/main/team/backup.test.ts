@@ -126,7 +126,7 @@ describe("backup agents after a usage limit", () => {
     const events: TeamEvent[] = [];
     await run([primary, { ...cleo, ready: false }, bo, vera], { codex, claude, gemini }, events).start();
     const t1 = last(events, "t1");
-    expect(t1).toMatchObject({ status: "failed", reason: { kind: "usage_limit", resetsAt: 1_900_000_000 } });
+    expect(t1).toMatchObject({ status: "blocked", reason: { kind: "usage_limit", resetsAt: 1_900_000_000 } });
     expect(t1.reason!.title).toBe("Codex reached its usage limit, and none of Bea's backup agents can continue.");
     expect(t1.reason!.detail).toMatch(/Bo uses Codex, which reached its limit too \(same account\)/);
     expect(t1.reason!.detail).toMatch(/Codex Cleo is not ready/);
@@ -197,7 +197,7 @@ describe("checkpoints", () => {
     });
     await finished;
     expect(last(events, "t1").status).toBe("done");
-    expect(last(events, "t2")).toMatchObject({ status: "failed", reason: { kind: "usage_limit" } });
+    expect(last(events, "t2")).toMatchObject({ status: "blocked", reason: { kind: "usage_limit" } });
     const notesAsked = codex.prompts.filter(isNotes).length;
 
     // The app restarts: a new service with the same checkpoint store, and the limit has reset.

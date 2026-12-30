@@ -1,4 +1,5 @@
 import { asSignInProblem } from "../providers/auth-failure";
+import { budgetSettings, PLANNED_REQUESTS, RequestBudget, type BudgetSettings, type BudgetSnapshot, type BudgetStop } from "./request-budget";
 import { upstreamFamily } from "../quality-policy";
 import { EXPLICIT_ONLY, FRONTIER_ONLY } from "../intelligent-routing";
 import { sharedLimits } from "../providers/limits-store";
@@ -153,7 +154,10 @@ export type TeamEvent =
   // starts: how often tasks were started, for the measurements (a duplicate is a task started while it ran).
   // Pause (unified-conversation-plan §4.3): no new agent request starts while paused; requests already running finish.
   | { type: "paused"; paused: boolean }
-  | { type: "run-finished"; status: "done" | "failed" | "stopped"; summary: string; files: { path: string; bytes: number }[]; calls: number; usage: { inputTokens: number; outputTokens: number }; totals?: UsageTotals; decisions?: (DecisionRequest & { fresh: boolean })[]; starts?: { tasks: number; attempts: number; duplicates: number; repeatedDecisions: number }; integration?: IntegrationResult; connection?: { checked: boolean; unconnected: string[]; entries: string[] }; parallel?: ParallelStats; reviews?: ReviewStats & { contextRequests: number }; capacity?: Bottleneck[]; slowCalls?: number }
+  // The request planning budget (request-budget.ts): a checkpoint passed, or another segment opened.
+  | ({ type: "budget"; checkpoint?: number; extended?: boolean } & BudgetSnapshot)
+  // paused: resources ran out (never an implementation failure); the run is resumable.
+  | { type: "run-finished"; status: "done" | "failed" | "stopped" | "paused"; pause?: RunPause; summary: string; files: { path: string; bytes: number }[]; calls: number; usage: { inputTokens: number; outputTokens: number }; totals?: UsageTotals; decisions?: (DecisionRequest & { fresh: boolean })[]; starts?: { tasks: number; attempts: number; duplicates: number; repeatedDecisions: number }; integration?: IntegrationResult; connection?: { checked: boolean; unconnected: string[]; entries: string[] }; parallel?: ParallelStats; reviews?: ReviewStats & { contextRequests: number }; capacity?: Bottleneck[]; slowCalls?: number }
   // Phase 7 (execution.ts): the run's changes checked together (imports between files), after parallel work.
   | { type: "integration"; result: IntegrationResult }
   // The project's own tests, run by the app in a locked container (test-check.ts). running: they have started.
@@ -161,6 +165,10 @@ export type TeamEvent =
   // Phase 7.1: a provider request with no output yet after slowMs (started: the provider's process is alive and began the
   // reply), reported once per request; nothing about the request changes.
   | { type: "slow"; taskId: string; agentId: string; agentName: string; tool: ToolId; model: string | null; kind: "work" | "review"; afterMs: number; started: boolean };
+
+// Why a run paused: the request or cost budget (why), or every AI that could go on is out of usage (resetsAt, when
+// the provider reported it).
+export type RunPause = { reason: "budget"; why: BudgetStop | "cost"; detail: string; resetsAt: null } | { reason: "usage"; detail: string; resetsAt: number | null };
 
 // Phase 7: how the run used parallel work, for the run card and the measurements.
 export interface ParallelStats { peakTasks: number; providerWaits: number; providerWaitMs: number; claimWaits: number; clashes: number; rebased: number; contextReused: number; contextDropped: number; integrationRedos: number }
@@ -172,11 +180,11 @@ export interface Limits {
   contextChars: number;
 }
 
-// Decision A5: 25 launches per request (retries and reviews count) and 2 retries per task.
+// maxCalls: one segment of the planning budget (request-budget.ts); retries and reviews count. 2 retries per task.
 export const OUTPUT_CHARS = 12_000;
 export const OUTPUT_EVERY_MS = 400;
 
-export const DEFAULT_LIMITS: Limits = { maxCalls: 25, maxAttempts: 3, maxParallel: 4, contextChars: 60_000 };
+export const DEFAULT_LIMITS: Limits = { maxCalls: PLANNED_REQUESTS, maxAttempts: 3, maxParallel: 4, contextChars: 60_000 };
 // A panel task: more rounds, and room for every reviewer's request in each of them.
 export const PANEL_ROUNDS = 4;
 
@@ -196,6 +204,9 @@ export interface RunOptions {
   cwd: string;
   emit: (event: TeamEvent) => void;
   limits?: Partial<Limits>;
+  // Fixed, adaptive (the default) or until done, and the person's own hard limit. A caller that sets
+  // limits.maxCalls without it gets a fixed budget of that many.
+  requestBudget?: Partial<BudgetSettings>;
   // Requests that earlier runs of the same chain already used (an automatic re-plan continues the work): the chain
   // shares one request budget, so a re-plan never starts with a fresh one.
   spentCalls?: number;
@@ -402,6 +413,8 @@ const ONLY_PERSON = "Only the person can allow it, so do not ask again: deliver 
 const NEEDS_ACCESS = "orqestra:needs-access";
 // Requests left at which a pending integration-check fix starts before any other task (a fix and its review).
 export const FIX_FIRST_RESERVE = 6;
+// The messages of a spent request or cost budget (budgetMessage).
+const RESOURCE_LIMIT = /limit of \d+ agent requests|cost budget .* is used up/;
 // Requests that must be left before finished work is sent back to be connected (its fix, a review and a second round):
 // with fewer the run says what is not connected instead, so the limit never turns finished work into failed work.
 export const CONNECT_RESERVE = 4;
@@ -440,7 +453,13 @@ export class TeamRun {
   // (updated after the task's own writes). Publishing checks the files still have these versions, so an
   // answer never replaces a newer change made meanwhile by another agent, a teammate's sync or an editor.
   private readonly seen = new Map<string, Map<string, string | null>>();
-  private callLimit: number;
+  private readonly requests: RequestBudget;
+  // Finished or delivered work, only ever growing: what another budget segment is opened for.
+  private readonly advanced = new Set<string>();
+  // Set when a resource limit stopped work.
+  private budgetStop: BudgetStop | "cost" | null = null;
+  // The pause the last schedule ended in (saved with the checkpoint, so a restart still knows).
+  private pauseState: RunPause | null = null;
   // What this run's requests cost (Orqestra AI's charge; subscriptions report none).
   private micros = 0;
   private active_ = false;
@@ -610,7 +629,8 @@ export class TeamRun {
     // More AIs in the pool: more tasks side by side (up to 8), unless the caller set the limit.
     const pool = options.pool?.length ?? 0;
     if (pool > 1 && !options.limits?.maxParallel) this.limits.maxParallel = Math.max(this.limits.maxParallel, Math.min(8, pool));
-    this.callLimit = Math.max(0, this.limits.maxCalls - Math.max(0, Math.floor(options.spentCalls ?? 0)));
+    const planned = budgetSettings(options.requestBudget ?? (options.limits?.maxCalls ? { mode: "fixed" } : {}), this.limits.maxCalls);
+    this.requests = new RequestBudget(planned, Math.max(0, Math.floor(options.spentCalls ?? 0)));
     this.gate = new ProviderGate(options.providerLimits ?? {});
     if (options.restore) this.restoreFrom(options.restore);
   }
@@ -647,6 +667,7 @@ export class TeamRun {
     // Solo mode: the mode, and the tasks the one review of the whole job did not approve, with what they delivered (the
     // review reads it again when the whole job is retried).
     if (r.mode) this.mode = r.mode;
+    if (r.pause) this.pauseState = r.pause;
     if (r.usageSeq) this.ledger.continueAfter(r.usageSeq);
     if (r.wholeJob) {
       this.finalRounds = r.wholeJob.rounds;
@@ -676,6 +697,7 @@ export class TeamRun {
         shares: this.board,
         asks: Object.fromEntries(this.asksOf),
         ...(this.mode ? { mode: this.mode } : {}),
+        ...(this.pauseState ? { pause: this.pauseState } : {}),
         ...(this.ledger.last ? { usageSeq: this.ledger.last } : {}),
         ...(this.finalRounds ? { wholeJob: { rounds: this.finalRounds, notes: this.finalNotes, rejected: Object.fromEntries(this.wholeJob) } } : {}),
       });
@@ -762,6 +784,8 @@ export class TeamRun {
     // Ready for dependents only while its delivered version is being reviewed; a fix, a failure or Stop ends that.
     if (status !== "reviewing") this.provisional.delete(task.id);
     this.cause.set(task.id, cause);
+    if (status === "done" || status === "unverified") this.advanced.add(`${task.id}:finished`);
+    if (status === "reviewing") this.advanced.add(`${task.id}:delivered`);
     if (reason && (status === "blocked" || status === "failed")) this.reasonOf.set(task.id, reason.kind);
     else this.reasonOf.delete(task.id);
     const tool = agentId && ["working", "done", "unverified"].includes(status) ? this.toolNow.get(task.id) : undefined;
@@ -1000,15 +1024,26 @@ The user answered: ${q.answer}`);
   }
 
   // The chain's budget: its requests (callLimit) and, through Orqestra AI, its cost (options.budget).
-  private outOfBudget(): boolean {
+  private costSpent(): boolean {
     const b = this.o.budget;
-    return this.calls >= this.callLimit || Boolean(b && b.spentMicros + this.micros >= b.maxMicros);
+    return Boolean(b && b.spentMicros + this.micros >= b.maxMicros);
+  }
+
+  // Nothing more may be asked. A used-up planning segment opens the next one here when the run may have it.
+  private outOfBudget(): boolean {
+    if (this.costSpent()) { this.budgetStop = "cost"; return true; }
+    if (this.calls < this.requests.allowed) return false;
+    const next = this.requests.extend(this.calls, this.advanced.size);
+    if (!next.ok) { this.budgetStop = next.why; return true; }
+    this.o.emit({ type: "budget", extended: true, ...this.requests.snapshot(this.calls) });
+    return false;
   }
 
   private budgetMessage(): string {
     const b = this.o.budget;
-    if (this.calls < this.callLimit && b) return `The cost budget of $${(b.maxMicros / 1_000_000).toFixed(2)} for this piece of work is used up ($${((b.spentMicros + this.micros) / 1_000_000).toFixed(2)} spent, including earlier rounds, re-plans and reviews).`;
-    return `The limit of ${this.limits.maxCalls} agent requests for this run is reached.`;
+    if (b && this.costSpent()) return `The cost budget of $${(b.maxMicros / 1_000_000).toFixed(2)} for this piece of work is used up ($${((b.spentMicros + this.micros) / 1_000_000).toFixed(2)} spent, including earlier rounds, re-plans and reviews).`;
+    const why = this.budgetStop === "no_progress" ? " The last segment finished no new work, so more requests would only repeat what failed." : "";
+    return `The limit of ${this.requests.snapshot(this.calls).allowed} agent requests for this run is reached.${why}`;
   }
 
   // One request to one agent. Returns the full text, or throws with a message for the next attempt.
@@ -1111,6 +1146,8 @@ The user answered: ${q.answer}`);
     for (const p of pictures) session?.pictures.add(p.path);
     const handle = adapter.chat({ provider: agent.tool, model, effort, history: [], text: apart ? prompt : joinPrompt({ stable, text: prompt }), ...(apart ? { stable } : {}), ...(session ? { session: { id: session.id, resume: session.resume } } : {}), ...(pictures.length ? { attachments: pictures } : {}), cwd: this.o.cwd, raw: true });
     this.calls += 1;
+    const passed = this.requests.checkpoint(this.calls);
+    if (passed) this.o.emit({ type: "budget", checkpoint: passed, ...this.requests.snapshot(this.calls) });
     const seq = this.ledger.open();
     this.active.add(handle);
     let last: ChatEvent | null = null;
@@ -1588,7 +1625,7 @@ The user answered: ${q.answer}`);
         const now = this.team();
         const fit = (a: TeamAgent) => { const cur = now.find((x) => x.id === a.id); return cur && cur.ready !== false && qualifies(cur, needsOf(task)) && this.matchesTaskCapabilities(task, cur) ? cur : null; };
         const replacement = fit(next) ?? workers.map(fit).find((a): a is TeamAgent => Boolean(a)) ?? null;
-        const check = mayAttempt({ attempt, maxAttempts, callsLeft: this.outOfBudget() ? 0 : this.callLimit - this.calls, stopped: this.stopped, qualified: Boolean(replacement) });
+        const check = mayAttempt({ attempt, maxAttempts, callsLeft: this.outOfBudget() ? 0 : this.requests.left(this.calls), stopped: this.stopped, qualified: Boolean(replacement) });
         if (!check.ok && check.why === "stopped") throw new Stopped();
         if (!check.ok && check.why === "budget") throw new Error(this.budgetMessage());
         if (!check.ok && check.why === "permission") {
@@ -2205,8 +2242,12 @@ The user answered: ${q.answer}`);
         return;
       }
       this.checkpoint(task, {pendingReview: null});
-      const budget = results.find((r) => r.error && /limit of \d+ agent requests/.test(r.error.message));
-      if (budget) throw budget.error!;
+      const budget = results.find((r) => r.error && RESOURCE_LIMIT.test(r.error.message));
+      if (budget) {
+        // The delivery is kept: resuming asks only for the review, not for the work again.
+        this.checkpoint(task, { pendingReview: { kinds: budget.kinds, versions: [...fileVersions(this.o.workspace, changes.map((c) => c.path))], checks } });
+        throw budget.error!;
+      }
       const answered = results.filter((r) => r.review);
       // No reviewer could answer for a technical reason (its provider failed, its tool crashed): the work is not sent
       // back as if the review had found problems. The review is asked again on another AI where the pool has one; with
@@ -2332,7 +2373,7 @@ The user answered: ${q.answer}`);
       return null;
     }
     const detail = [base.detail, configured.length ? "" : "No backup agents are set for this agent.", ...skipped].filter(Boolean).join(" ");
-    this.set(task, "failed", worker.id, attempt, `${toolLabel(worker)} reached its usage limit and no backup agent can continue.`, {
+    this.set(task, "blocked", worker.id, attempt, `${toolLabel(worker)} reached its usage limit and no backup agent can continue.`, {
       ...base, suggestions, ...resets, kind: "usage_limit", detail, title: configured.length ? `${toolLabel(worker)} reached its usage limit, and none of ${primary.name}'s backup agents can continue.` : `${toolLabel(worker)} reached its usage limit, and ${primary.name} has no backup agents.`,
     });
     return null;
@@ -2493,6 +2534,15 @@ The user answered: ${q.answer}`);
   // The project's tests, run by the app (test-check.ts) after the run's tasks passed. A failing test sends the tasks
   // whose files the output names (else the ones that wrote the tests) back once, with the output; then the tests run
   // again. Returns true when a task was sent back.
+  // A fix that cannot be asked for because the budget is spent: the task waits with what was found, and a resume
+  // makes the fix. Running out of requests is not a failed task.
+  private holdForBudget(task: PlanTask, problems: string[]): void {
+    this.checkpoint(task, { findings: problems, files: this.outputs.get(task.id)?.files ?? [], pending: ["Fix the findings", "Pass review"] });
+    this.carry.set(task.id, { problems, files: readFiles(this.o.workspace, this.outputs.get(task.id)?.files ?? [], Number.MAX_SAFE_INTEGER).map((f) => ({ path: f.path, content: f.content })) });
+    const message = this.budgetMessage();
+    this.set(task, "blocked", null, 0, message, { kind: "limit", title: "Paused: the budget is used up before this task's problems could be fixed.", detail: `${message} ${problems.join(" ")}`.slice(0, 1500) }, "halted");
+  }
+
   private async checkTests(): Promise<boolean> {
     this.testsDirty = false;
     if (!this.o.tests && !this.o.checks) return false;
@@ -2540,6 +2590,7 @@ The user answered: ${q.answer}`);
         reopened = true;
         continue;
       }
+      if (this.active_ && !this.testsRedone.has(id) && !this.stopped && this.outOfBudget()) { this.holdForBudget(t, problems); continue; }
       // No redo left: the task does not pass. A failing test is never shown as finished.
       this.set(t, "failed", null, 0, `The project's tests fail: ${result.note}`.slice(0, 300), { kind: "review_rejected", title: "The project's tests fail when the app runs them.", detail: output.slice(-1500), findings: [result.note.slice(0, 300)], reviewer: "The project's tests" });
     }
@@ -2595,6 +2646,7 @@ The user answered: ${q.answer}`);
         continue;
       }
       this.failedChecks.set(id, problems);
+      if (this.active_ && !this.integrationRedone.has(id) && !this.stopped && this.outOfBudget()) { this.holdForBudget(t, problems); continue; }
       this.set(t, "failed", null, 0, mine[0], { kind: "review_rejected", title: "The app's integration check found that this task's files do not fit the project's other files.", detail: mine.join(" "), findings: mine, reviewer: "The app's integration check" });
     }
     return reopened;
@@ -2625,7 +2677,7 @@ The user answered: ${q.answer}`);
     const from = entries.find((e) => makerOf(e));
     const task = from ? makerOf(from) : [...plan.tasks].reverse().find((t) => makers.includes(t));
     // In a shared project a file outside the plan may be a teammate's: it is not taken here.
-    const mayAsk = task && (from || !this.o.writeGuard) && !this.connectTried && this.active_ && !this.stopped && !this.outOfBudget() && this.callLimit - this.calls >= CONNECT_RESERVE;
+    const mayAsk = task && (from || !this.o.writeGuard) && !this.connectTried && this.active_ && !this.stopped && !this.outOfBudget() && this.requests.left(this.calls) >= CONNECT_RESERVE;
     if (task && mayAsk) {
       this.connectTried = true;
       if (!from) {
@@ -3249,6 +3301,17 @@ The user answered: ${q.answer}`);
         }
         return false;
       }
+      if (RESOURCE_LIMIT.test((error as Error).message)) {
+        for (const t of waiting) {
+          this.soloPending.delete(t.id);
+          const delivered = this.outputs.get(t.id)?.files ?? [];
+          this.checkpoint(t, { step: "delivered", agentId: this.holderOf.get(t.id) ?? builder.id, files: delivered, attempt: 1, pendingReview: {
+            kinds: ["review"], versions: [...fileVersions(workspace, delivered)], checks: ["Delivery checks passed before the final review."],
+          } });
+          this.set(t, "blocked", null, 1, "Review paused. The budget is used up.", { kind: "limit", title: "Paused: the budget is used up before the review of the whole job.", detail: (error as Error).message }, "halted");
+        }
+        return false;
+      }
       for (const t of waiting) { this.soloPending.delete(t.id); this.set(t, "unverified", null, 0, `The review of the whole job could not run: ${(error as Error).message}`.slice(0, 300)); }
       return false;
     }
@@ -3266,7 +3329,14 @@ The user answered: ${q.answer}`);
     const named = (t: PlanTask) => (this.outputs.get(t.id)?.files ?? []).some((f) => review.problems.some((p) => p.includes(f) || p.includes(f.split("/").pop()!)));
     const owners = waiting.filter(named);
     const fix = owners.length ? owners : [last];
-    if (this.finalRounds > MAX_FINAL_ROUNDS || this.outOfBudget() || this.stopped) {
+    if (this.finalRounds <= MAX_FINAL_ROUNDS && !this.stopped && this.outOfBudget()) {
+      for (const t of waiting) {
+        this.soloPending.delete(t.id);
+        this.holdForBudget(t, wholeJobFindings(reviewer.name, review.problems));
+      }
+      return false;
+    }
+    if (this.finalRounds > MAX_FINAL_ROUNDS || this.stopped) {
       const rounds = `${this.finalRounds} review${this.finalRounds === 1 ? "" : "s"}`;
       for (const t of waiting) {
         this.soloPending.delete(t.id);
@@ -3811,6 +3881,11 @@ The user answered: ${q.answer}`);
     await this.schedule();
   }
 
+  // The tasks a resource limit holds (the budget, or a subscription's usage): what a resume runs again.
+  limited(): string[] {
+    return this.o.plan.tasks.filter((t) => ["failed", "blocked"].includes(this.status.get(t.id) ?? "") && ["limit", "usage_limit"].includes(this.reasonOf.get(t.id) ?? "")).map((t) => t.id);
+  }
+
   // Retry (run card): runs one failed or blocked task again, with the agents as they are now, and
   // then the tasks that were waiting for it. Finished tasks keep their output and never run again.
   async retry(taskIds: string | string[], agents: TeamAgent[], writeGuard?: { authorize(paths: string[]): Promise<void> }, options: { switchTo?: string } = {}): Promise<void> {
@@ -3858,7 +3933,9 @@ The user answered: ${q.answer}`);
     else delete this.o.writeGuard;
     this.stopped = false;
     // A fresh request budget for the retry; usage keeps adding up for the whole run.
-    this.callLimit = this.calls + this.limits.maxCalls;
+    this.requests.renew(this.calls);
+    this.budgetStop = null;
+    this.pauseState = null;
     // Likewise a fresh cost budget, counted from what the run has spent so far (the person asked for the retry).
     if (this.o.budget) this.o.budget = { maxMicros: this.o.budget.maxMicros, spentMicros: -this.micros };
     // The task, and every task that waited for it (directly or through others) or never started
@@ -3916,6 +3993,8 @@ The user answered: ${q.answer}`);
           const files = new Set([...listFiles(this.o.workspace, 2000), ...plan.tasks.flatMap((x) => x.deliverables)].map((f) => f.toLowerCase()));
           for (const t of plan.tasks) {
             if (running.size >= this.limits.maxParallel) break;
+            // A budget that cannot grow keeps a request for each running task's review before another starts.
+            if (running.size && !this.requests.canGrow && this.requests.left(this.calls) < 2 * (running.size + 1)) break;
             const state = this.status.get(t.id);
             if ((state !== "waiting" && state !== "queued") || running.has(t.id)) continue;
             // Built on work a review rejected: it waits for the approval, and the card says for which task.
@@ -3928,7 +4007,7 @@ The user answered: ${q.answer}`);
             this.heldNote.delete(t.id);
             if (!t.dependsOn.every(finished)) continue;
             // Near the request limit a pending integration-check fix comes first: no other task starts until it has.
-            if (this.integrationPending.size && !this.integrationPending.has(t.id) && this.callLimit - this.calls <= FIX_FIRST_RESERVE) continue;
+            if (this.integrationPending.size && !this.integrationPending.has(t.id) && this.requests.left(this.calls) <= FIX_FIRST_RESERVE) continue;
             // Assignment, checked again right before the start (phase 3): a free qualified agent, else the queue, else
             // the person's decision. No model is asked who should do it, and the Manager is never woken for it.
             // Phase 6: the mission is validated before an agent is chosen (goal, files, dependencies, references).
@@ -3992,14 +4071,14 @@ The user answered: ${q.answer}`);
               if (error instanceof Stopped) this.set(t, "stopped", null, 0);
               else {
                 const message = (error as Error).message;
-                const limit = /limit of \d+ agent requests|cost budget .* is used up/.test(message);
+                const limit = RESOURCE_LIMIT.test(message);
                 // Only the run's limits stop the whole run. Any other error fails this task alone: the tasks that do not
                 // depend on it go on (a dependent task waits for it as for any failed task).
                 // Nor does the extra work of connecting finished parts: they are kept as they were (keepApproved).
                 if (limit && this.connecting?.taskId !== t.id) failure = message;
-                this.set(t, "failed", null, 0, message, limit
-                  ? { kind: "limit", title: /cost budget/.test(message) ? "The work reached its cost budget before this task passed." : "The run reached its limit of agent requests before this task passed.", detail: message }
-                  : { kind: "unknown", title: "The task stopped with an error the app did not expect.", detail: message });
+                // Resources running out is never a failure of the task: it waits, and a resume goes on from here.
+                if (limit) this.set(t, "blocked", null, 0, message, { kind: "limit", title: /cost budget/.test(message) ? "Paused: the work reached its cost budget before this task passed." : "Paused: the run reached its limit of agent requests before this task passed.", detail: message }, "halted");
+                else this.set(t, "failed", null, 0, message, { kind: "unknown", title: "The task stopped with an error the app did not expect.", detail: message });
               }
             }).then(() => this.keepApproved(t)).finally(() => { running.delete(t.id); this.workingOn.delete(t.id); this.release(t); this.locks.releaseAll(`${t.id}:review`); this.claims.release(t.id); });
             this.claims.claim(t.id, writeSet(t));
@@ -4047,6 +4126,10 @@ The user answered: ${q.answer}`);
     const parts = [`${done + unverified} of ${plan.tasks.length} tasks finished`];
     if (unverified) parts.push(`${unverified} not reviewed`);
     if (this.unconnected.length) parts.push(`Not connected to the product yet: ${this.unconnected.slice(0, 5).map((u) => u.path).join(", ")}${this.unconnected.length > 5 ? ` and ${this.unconnected.length - 5} more` : ""}`);
+    const pause = this.pauseOf();
+    this.pauseState = pause;
+    if (pause) this.persist();
+    if (pause) parts.push(pause.reason === "usage" ? "Paused: waiting for usage to be available again. Nothing failed because of this; resume continues from here" : "Paused: the budget is used up. Nothing failed because of this; resume continues from here");
     if (failure) parts.push(String(failure).replace(/[.\s]+$/, ""));
     if (this.escalations.length) parts.push(`Needs the Manager or you: ${this.escalations.join("; ").replace(/[.\s]+$/, "")}`);
     if (this.notices.length) parts.push(this.notices.join(" ").replace(/[.\s]+$/, ""));
@@ -4054,16 +4137,28 @@ The user answered: ${q.answer}`);
     if (this.tests?.state === "failed") parts.push(`The project's tests fail (${this.tests.note.replace(/[.\s]+$/, "")})`);
     else if (this.tests?.state === "passed") parts.push(`The project's tests pass (${this.tests.note.replace(/[.\s]+$/, "")})`);
     else if (this.tests?.suites.length) parts.push(`The project's tests were not run (${this.tests.note.replace(/[.\s]+$/, "")})`);
-    return this.finish(ok && this.tests?.state !== "failed" ? "done" : "failed", `${parts.join(". ")}.`);
+    return this.finish(pause ? "paused" : ok && this.tests?.state !== "failed" ? "done" : "failed", `${parts.join(". ")}.`, pause);
   }
 
-  private finish(status: "done" | "failed" | "stopped", summary: string): void {
+  // Whether the run ended for lack of resources rather than because of the work: a spent budget, or tasks that only a
+  // usage limit holds (and the ones waiting for them), with nothing else failed.
+  private pauseOf(): RunPause | null {
+    const held = this.o.plan.tasks.filter((t) => ["failed", "blocked"].includes(this.status.get(t.id) ?? ""));
+    const limited = held.filter((t) => this.reasonOf.get(t.id) === "limit");
+    if (limited.length) return { reason: "budget", why: this.budgetStop ?? "fixed", detail: this.budgetMessage(), resetsAt: null };
+    const usage = held.filter((t) => this.reasonOf.get(t.id) === "usage_limit");
+    if (!usage.length || held.some((t) => !["usage_limit", "dependency"].includes(this.reasonOf.get(t.id) ?? ""))) return null;
+    const resets = [...this.exhausted.values()].filter((x): x is number => typeof x === "number" && x > 0);
+    return { reason: "usage", detail: `Out of usage: ${[...this.exhausted.keys()].join(", ") || "the agents' subscriptions"}.`, resetsAt: resets.length ? Math.min(...resets) : null };
+  }
+
+  private finish(status: "done" | "failed" | "stopped" | "paused", summary: string, pause: RunPause | null = null): void {
     // Step 2: the run's conversations are removed from disk when it ends.
     for (const key of [...this.sessions.keys()]) this.endSession(key);
     const totals = this.ledger.totals();
     const decisions = status === "stopped" ? [] : this.decisions.report();
     const starts = { tasks: [...this.startsOf.values()].reduce((a, b) => a + b, 0), attempts: this.attemptsStarted, duplicates: this.duplicateStarts, repeatedDecisions: this.decisions.repeats };
-    this.o.emit({ type: "run-finished", status, summary, files: [...this.written.values()], calls: this.calls, usage: { inputTokens: totals.inputTokens, outputTokens: totals.outputTokens }, totals, decisions, starts, ...(this.integration ? { integration: this.integration } : {}), connection: this.connection, parallel: { ...this.stats }, reviews: { ...this.reviewStats, reviewers: this.reviewersSeen.size }, capacity: bottlenecks({ ...this.reviewStats, reviewers: this.codeReviewersSeen.size }, { waits: this.stats.providerWaits, waitMs: this.stats.providerWaitMs }, { reviewers: [...this.codeReviewersSeen].map((id) => this.o.agents.find((a) => a.id === id)?.name ?? id) }), slowCalls: this.slowCalls });
+    this.o.emit({ type: "run-finished", status, ...(pause && status === "paused" ? { pause } : {}), summary, files: [...this.written.values()], calls: this.calls, usage: { inputTokens: totals.inputTokens, outputTokens: totals.outputTokens }, totals, decisions, starts, ...(this.integration ? { integration: this.integration } : {}), connection: this.connection, parallel: { ...this.stats }, reviews: { ...this.reviewStats, reviewers: this.reviewersSeen.size }, capacity: bottlenecks({ ...this.reviewStats, reviewers: this.codeReviewersSeen.size }, { waits: this.stats.providerWaits, waitMs: this.stats.providerWaitMs }, { reviewers: [...this.codeReviewersSeen].map((id) => this.o.agents.find((a) => a.id === id)?.name ?? id) }), slowCalls: this.slowCalls });
   }
 
   // The decision points raised in this run (tests and the measurements).
