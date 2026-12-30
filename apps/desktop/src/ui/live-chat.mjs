@@ -762,7 +762,8 @@ function applyTeamEventCore(run, event) {
     }
     case 'task': return patch(event.taskId, (t) => ({ ...t, status: event.status, agentId: event.agentId ?? t.agentId, ...(typeof event.tool === 'string' ? { tool: event.tool } : {}), attempt: event.attempt || t.attempt, note: event.note ?? null, reason: event.reason ?? null }));
     // Retry from the run card: the run works again on these tasks; finished tasks stay as they are.
-    case 'run-resumed': return { ...run, status: 'running', summary: null, interrupted: false, endedAt: null, retriedAt: Date.now(), tasks: run.tasks.map((t) => ((event.taskIds || []).includes(t.id) ? { ...t, status: 'waiting', note: null, reason: null } : t)) };
+    // A resumed run writes again, so it is no longer undone (its new changes can be undone).
+    case 'run-resumed': return { ...run, status: 'running', undone: undefined, summary: null, interrupted: false, endedAt: null, retriedAt: Date.now(), tasks: run.tasks.map((t) => ((event.taskIds || []).includes(t.id) ? { ...t, status: 'waiting', note: null, reason: null } : t)) };
     case 'review': return patch(event.taskId, (t) => {
       // Several AIs can review the same task at once (a panel): the task passes when all of them approve.
       const reviews = { ...(t.reviews || {}), [event.reviewerId]: { approved: Boolean(event.approved), problems: event.problems || [] } };
@@ -1095,7 +1096,8 @@ export function requestsText(run) {
 // budget pause is the person's own limit and a time nobody reported is unknown: both are the person's to resume.
 export function usageResumeAt(message) {
   const run = message?.kind === 'team' ? message.run : null;
-  if (run?.status !== 'paused' || run.pause?.reason !== 'usage' || typeof run.pause.resetsAt !== 'number') return null;
+  // Not after Undo: the person took the run's changes back, so only they may start it again.
+  if (run?.status !== 'paused' || run.undone || run.pause?.reason !== 'usage' || typeof run.pause.resetsAt !== 'number') return null;
   return run.pause.resetsAt * 1000;
 }
 // A start main refused (team:start in main/team/team-ipc.ts), or null when it was not. needsPerson: only the person can

@@ -246,6 +246,14 @@ describe('plans and team runs', () => {
     expect(usageResumeAt({ kind: 'user' })).toBeNull();
   });
 
+  it('never resumes an undone run by itself, and a run the person resumes is no longer undone', () => {
+    const undone = { id: 'r', status: 'paused', pause: { reason: 'usage', resetsAt: 1_900_000_000 }, undone: { restored: ['a'], removed: [] }, tasks: [] };
+    expect(usageResumeAt({ kind: 'team', run: undone })).toBeNull();
+    const resumed = applyTeamEvent(undone, { type: 'run-resumed', taskIds: [] });
+    expect(resumed).toMatchObject({ status: 'running' });
+    expect(resumed.undone).toBeUndefined();
+  });
+
   it('keeps what a review asked to change after a later review approves', () => {
     let run = newTeamRun('run-1', parsePlan(reply).plan);
     run = applyTeamEvent(run, { type: 'review', taskId: 't1', reviewerId: 'r9', approved: false, problems: ['No label on the date field.', ''] });
