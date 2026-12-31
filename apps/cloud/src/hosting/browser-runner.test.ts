@@ -2,6 +2,7 @@
 // Skipped where there is no Chromium (the runner itself only ever runs in its container on Linux).
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -59,6 +60,15 @@ afterAll(() => {
 const run = (input: Partial<BrowserInput>) => runLocally({ origin, root: null, console: false, budgetMs: 40_000, criteria: [], ...input });
 
 const step = (client: string, kind: BrowserStep["kind"], more: Partial<BrowserStep> = {}): BrowserStep => ({ client, kind, ...more });
+
+// Needs no browser: the runner gives up before it starts one.
+it("says why a run gave no result, as the worker does", async () => {
+  const closing = net.createServer((socket) => socket.destroy());
+  await new Promise<void>((r) => closing.listen(0, "127.0.0.1", r));
+  const nowhere = `http://127.0.0.1:${(closing.address() as { port: number }).port}`;
+  await expect(run({ origin: nowhere })).rejects.toThrow("the browser cannot reach the app");
+  closing.close();
+}, 30_000);
 
 describe.skipIf(!CHROME)("the browser runner", () => {
   it("plays two players through a lobby, each with their own page and storage, and a reconnect", async () => {
