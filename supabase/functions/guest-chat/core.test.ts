@@ -117,4 +117,14 @@ describe("what a guest gets asked to build", () => {
     expect(SYSTEM).toMatch(/Never write a whole program or long code/);
     expect(SYSTEM).toMatch(/signing up for free lets the team build it/);
   });
+
+  // Philip, 31 December 2026: a made-up "Claude Ultra" price, "sign up on orqestra.se" on orqestra.se, and two languages.
+  it("keeps the guest to true facts, the page they are on and their own language", () => {
+    expect(SYSTEM).toMatch(/answer only in the language of the visitor's latest message, and never mix two languages/);
+    expect(SYSTEM).toMatch(/Never state a price, a plan, a discount, a date, a feature or a product that is not written here/);
+    expect(SYSTEM).toMatch(/already on orqestra\.se: never tell them to go to orqestra\.se/);
+    expect(SYSTEM).toMatch(/press Sign up for free on this page/);
+    expect(SYSTEM).toMatch(/Free, Pro, Max and Business/);
+    expect(SYSTEM).not.toMatch(/\$\d|SEK|USD|€/);
+  });
 });
