@@ -221,6 +221,7 @@ export function HostingBar({ projectId, name = '', Icon, notify, shared = null, 
       <span className={`status-dot ${view?.state === 'running' && !view.asleep ? 'status-dot-live' : ''}`} />
       <strong>{view ? hostLine(view) : 'Hosting…'}</strong>
       {stage && <span className={`hosting-stage hosting-stage-${stage.stage}`}>{stage.label}</span>}
+      {where === 'remote' && delivery?.held && <details className="hosting-note hosting-source hosting-source-warn" role="status"><summary>{delivery.held.text}</summary><ul>{delivery.held.files.map((f) => <li key={f.path}><span className="setup-path">{f.path}</span> <small>{f.why}</small></li>)}</ul></details>}
       {(shared && view ? sourceNote(view, files) : []).map((n, i) => <span key={i} className={`hosting-note hosting-source hosting-source-${n.level}`} role={n.level === 'warn' ? 'status' : undefined}>{n.text}</span>)}
       {where === 'remote' && usageLine(view) && <span className="hosting-note">{usageLine(view)}</span>}
       {waiting && <span className="hosting-note">{view.pending.status === 'queued' ? 'Waiting for the hosting worker' : `${view.pending.action} in progress`}</span>}

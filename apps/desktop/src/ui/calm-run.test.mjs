@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addedFiles, creditsStopped, fixedAfterReview, refusedNote, restOfPlan, runEndMessage, runFiles, undoneText, unfinishedFiles } from './calm-run.mjs';
+import { addedFiles, creditsStopped, fixedAfterReview, refusedNote, restOfPlan, runEndMessage, runFiles, undoneText, unfinishedFiles, heldWarning } from './calm-run.mjs';
 import { readFileSync } from 'node:fs';
 
 const task = (id, status, more = {}) => ({ id, title: `Part ${id}`, role: 'Developer', status, agentId: 'dev', files: [], ...more });
@@ -227,5 +227,20 @@ describe('files in the person’s folder', () => {
     expect(addedFiles({ pending: 0, current: 0, applied: 1 })).toBe('1 file is in your folder.');
     expect(addedFiles({ applied: 2, saved: '/x/files' })).toBe('2 files are in your folder. The versions they replaced are saved for 30 days in /x/files.');
     expect(undoneText({ restored: ['a.js'], removed: [], kept: ['b.js'] })).toBe('Undone: 1 file is back as it was before this run. Not changed in your folder, because you may have edited it since: “b.js”.');
+  });
+});
+
+describe('files that have not reached a project kept by 0rqestra', () => {
+  it('says so for the project, not a folder', () => {
+    expect(unfinishedFiles({ project: true, held: [{ path: 'a.js', why: 'x', needsTeam: true }] }).text).toBe('Not finished: 1 file is not in the project.');
+  });
+
+  it('warns before a deploy, naming the files and why', () => {
+    const changes = { r0: { held: [{ path: 'own-folder.js', why: 'x' }] }, r1: { project: true, held: [{ path: 'server/lobby.js', why: 'It needs server/match.js.' }] }, r2: { project: true, held: [{ path: 'server/index.js', why: 'It needs server/lobby.js.' }] } };
+    expect(heldWarning(changes)).toEqual({
+      text: '2 files have not reached the project, so a deploy does not include them.',
+      files: [...changes.r1.held, ...changes.r2.held],
+    });
+    expect(heldWarning({ r1: { applied: 1 } })).toBeNull();
   });
 });

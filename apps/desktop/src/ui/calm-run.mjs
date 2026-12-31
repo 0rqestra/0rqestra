@@ -43,7 +43,15 @@ export function unfinishedFiles(changes) {
   const files = changes?.held || [];
   if (!files.length) return null;
   const n = files.length;
-  return { text: `Not finished: ${n} file${n === 1 ? ' is' : 's are'} not in your folder.`, files, needsTeam: files.some((f) => f.needsTeam) };
+  return { text: `Not finished: ${n} file${n === 1 ? ' is' : 's are'} not in ${changes.project ? 'the project' : 'your folder'}.`, files, needsTeam: files.some((f) => f.needsTeam) };
+}
+
+// Said at the hosted app, before a deploy fails on it: the files of any run that have not reached a project 0rqestra keeps.
+export function heldWarning(changesByRun) {
+  const files = Object.values(changesByRun || {}).flatMap((c) => (c.project ? c.held || [] : []));
+  if (!files.length) return null;
+  const n = files.length;
+  return { text: `${n} file${n === 1 ? ' has' : 's have'} not reached the project, so a deploy does not include ${n === 1 ? 'it' : 'them'}.`, files };
 }
 
 // A run's files that are in the person's folder, and where the versions they replaced are (main/access/run-backups.ts).

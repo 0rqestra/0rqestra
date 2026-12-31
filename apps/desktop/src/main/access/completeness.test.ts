@@ -142,3 +142,100 @@ describe("delivery into 0rqestra's own copy", () => {
     expect(inTarget()).toEqual(["gen.js", "history.js", "server.js"]);
   });
 });
+
+// The game that could not be deployed: the server imports lobby, lobby imports match, and match never passed review.
+describe("files held back from 0rqestra's own copy", () => {
+  const lobby = { "lobby.js": "require('./match');\n" };
+  const index = { "index.js": "require('./lobby');\n" };
+  const match = { "match.js": "exports.m = 1;\n" };
+  const chain = async () => {
+    setup(true);
+    run("r1", "failed", [{ id: "t3", files: match, status: "failed", approved: false }, { id: "t4", files: lobby }]);
+    run("r2", "done", [{ id: "t1", files: index }]);
+    await service.deliveries();
+    expect(inTarget()).toEqual([]);
+  };
+  const fix = async () => {
+    run("r3", "done", [{ id: "t1", files: { "match.js": "exports.m = 2;\n" } }]);
+    await service.deliveries();
+  };
+
+  it("are named with why", async () => {
+    await chain();
+    expect(service.pendingByRun("p").r1!.held).toEqual(expect.arrayContaining([
+      { path: "lobby.js", why: "It needs match.js, which is not in the project.", needsTeam: true },
+      { path: "match.js", why: expect.stringContaining("Its task did not pass"), needsTeam: true },
+    ]));
+    expect(service.pendingByRun("p").r2).toMatchObject({ project: true, held: [{ path: "index.js", why: "It needs lobby.js, which is not in the project." }] });
+  });
+
+  it("follow once a later run brings what they need", async () => {
+    await chain();
+    await fix();
+    expect(inTarget()).toEqual(["index.js", "lobby.js", "match.js"]);
+    expect(service.pendingByRun("p").r2!.held).toBeUndefined();
+  });
+
+  it("never include one that no reviewer approved, or that was stopped", async () => {
+    setup(true);
+    run("r1", "done", [{ id: "t0", files: match, status: "failed", approved: false }, { id: "t1", files: lobby, status: "unverified", approved: false }]);
+    run("r2", "stopped", [{ id: "t1", files: index }]);
+    await service.deliveries();
+    await fix();
+    expect(inTarget()).toEqual(["match.js"]);
+    expect(service.pendingByRun("p").r1!.held).toMatchObject([{ path: "lobby.js", why: "No reviewer approved it." }]);
+  });
+
+  it("never overwrite a newer file, and never carry content other than the approved", async () => {
+    await chain();
+    write(target, { "lobby.js": "// newer\n" });
+    write(workspace, { "index.js": "require('./lobby'); // changed since the review\n" });
+    await fix();
+    expect(inTarget()).toEqual(["lobby.js", "match.js"]);
+    expect(fs.readFileSync(path.join(target, "lobby.js"), "utf8")).toBe("// newer\n");
+  });
+
+  it("are tried again when the person asks, without touching the team's files", async () => {
+    await chain();
+    await service.finishRun("p", "r2");
+    expect(inTarget()).toEqual([]);
+    expect(fs.readFileSync(path.join(workspace, "index.js"), "utf8")).toBe(index["index.js"]);
+  });
+
+  const unreviewed = async () => {
+    setup(true);
+    run("r1", "done", [{ id: "t0", files: match, status: "failed", approved: false }, { id: "t1", files: lobby, status: "unverified", approved: false }]);
+    await service.deliveries();
+    await fix();
+  };
+
+  it("are not published by Finish when no reviewer approved them", async () => {
+    await unreviewed();
+    await service.finishRun("p", "r1");
+    expect(inTarget()).toEqual(["match.js"]);
+  });
+
+  it("are not published by the same run finishing again when no reviewer approved them", async () => {
+    await unreviewed();
+    service.runEvent("p", "r1", { type: "run-finished", status: "done" });
+    await service.deliveries();
+    expect(inTarget()).toEqual(["match.js"]);
+  });
+
+  it("still follow when their finished run is only rebuilt to be shown", async () => {
+    await chain();
+    service.runStarting("p", "r1"); // after a restart: no events follow
+    await fix();
+    expect(inTarget()).toEqual(["index.js", "lobby.js", "match.js"]);
+  });
+
+  it("wait while their run is at work again", async () => {
+    await chain();
+    service.runEvent("p", "r1", { type: "task", taskId: "t3", status: "working" });
+    await fix();
+    expect(inTarget()).toEqual(["match.js"]);
+    service.runEvent("p", "r1", { type: "run-finished", status: "done" });
+    await service.deliveries();
+    expect(inTarget()).toEqual(["index.js", "lobby.js", "match.js"]);
+  });
+});

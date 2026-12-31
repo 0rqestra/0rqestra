@@ -107,7 +107,7 @@ const NOT_SAVED = "It has not been saved to your folder yet.";
 // A file of a finished run that is not in the user's folder.
 export interface HeldFile { path: string; why: string; needsTeam: boolean }
 // files and folder: what the run saved, and where (for committing exactly that).
-export interface RunChanges { pending: number; current: number; applied?: number; files?: string[]; folder?: string; saved?: string; held?: HeldFile[] }
+export interface RunChanges { pending: number; current: number; applied?: number; files?: string[]; folder?: string; saved?: string; held?: HeldFile[]; project?: true }
 const fileHash = (root: string, rel: string): string | null => {
   try {
     return sha(fs.readFileSync(resolveForRead(root, rel), "utf8"));
@@ -140,6 +140,7 @@ export class AccessService {
   private readonly previews = new Map<string, Preview>();
   private delivering: Promise<unknown> = Promise.resolve();
   private readonly saving = new Set<string>(); // runs whose files are being saved now
+  private readonly working = new Set<string>(); // runs at work, also one that had finished and was taken up again
   private readonly log = new Map<string, AccessEvent[]>();
   private readonly ledger: ChangeLedger;
   private readonly git: GitRunner | null;
@@ -662,6 +663,8 @@ export class AccessService {
   runEvent(projectId: string, runId: string, event: { type: string; [key: string]: unknown }): void {
     if (!runId) return;
     if (event.type === "task" && typeof event.taskId === "string" && typeof event.status === "string") {
+      // A retry goes on in the same run without starting it again.
+      if (["waiting", "working", "reviewing"].includes(event.status)) this.working.add(`${projectId}/${runId}`);
       this.ledger.task(projectId, runId, event.taskId, { status: event.status, ...(typeof event.note === "string" ? { note: event.note } : {}) });
     } else if (event.type === "review" && typeof event.taskId === "string") {
       this.ledger.task(projectId, runId, event.taskId, { approved: event.approved === true, problems: Array.isArray(event.problems) ? event.problems.filter((p): p is string => typeof p === "string").slice(0, 5) : [] });
@@ -678,13 +681,14 @@ export class AccessService {
     } else if (event.type === "result" && event.result && typeof (event.result as { taskId?: unknown }).taskId === "string") {
       this.ledger.result(projectId, runId, (event.result as { taskId: string }).taskId, event.result);
     } else if (event.type === "run-finished" && typeof event.status === "string") {
+      this.working.delete(`${projectId}/${runId}`);
       this.ledger.finished(projectId, runId, event.status);
       this.onChanges(projectId);
       // What the team built is what gets published: in 0rqestra's own copy nobody has to press Apply. After Stop, nothing moves.
       const status = event.status;
       if (status === "done" || status === "failed") {
         void this.deliver(projectId, runId, async () => {
-          if (this.store.ownFolderFor(projectId)) return this.deliverRun(projectId, runId);
+          if (this.store.ownFolderFor(projectId)) return this.deliverOwn(projectId, runId);
           if (status !== "done") return;
           await this.deliverToFolder(projectId, runId);
           await this.deliverFollowUps(projectId, runId);
@@ -725,6 +729,12 @@ export class AccessService {
   // is newer the team gets that one, so it can redo its change. Returns what is still not in the folder.
   async finishRun(projectId: string, runId: unknown): Promise<HeldFile[]> {
     if (typeof runId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(runId)) throw new Error("Unknown run.");
+    // In 0rqestra's own copy there is no version of the person's to hand back to the team: only try again.
+    if (this.store.ownFolderFor(projectId)) {
+      const finished = this.ledger.runRecord(projectId, runId).finished;
+      if (finished === "done" || finished === "failed") await this.deliver(projectId, runId, () => this.deliverOwn(projectId, runId, true));
+      return this.pendingByRun(projectId)[runId]?.held ?? [];
+    }
     if (this.ledger.runRecord(projectId, runId).finished === "done") await this.deliver(projectId, runId, () => this.deliverToFolder(projectId, runId));
     const left = this.pendingByRun(projectId)[runId]?.held ?? [];
     const folder = this.autoFolder(projectId);
@@ -754,14 +764,13 @@ export class AccessService {
     const preview = this.previews.get(review.previewId);
     if (!preview || review.destination?.id !== folder.id) return;
     const tasks = this.ledger.runRecord(projectId, runId).tasks;
-    const needsNone = (id: string) => { const t = tasks[id]; return t?.status === "done" && t.approved === undefined && Boolean(t.note?.startsWith(NO_REVIEW_NEEDED)); };
     const held: Record<string, string> = {};
     const ready: string[] = [];
     for (const file of review.files) {
       if (file.status === "same") { this.ledger.settle(projectId, runId, file.path, "applied", folder.path); continue; }
       const item = preview.items.get(file.path.toLowerCase());
       const why = file.status !== "ready" || !item ? file.reason ?? "It cannot be saved."
-        : file.verification.state !== "reviewed" && !needsNone(file.taskId) ? (tasks[file.taskId]?.note ? `No reviewer approved it: ${tasks[file.taskId]!.note}` : "No reviewer approved it.")
+        : file.verification.state !== "reviewed" && !needsNoReview(tasks[file.taskId]) ? (tasks[file.taskId]?.note ? `No reviewer approved it: ${tasks[file.taskId]!.note}` : "No reviewer approved it.")
         : refusedPath(file.path) ?? this.secretIn(file.path, item.content) ?? this.changedByPerson(projectId, runId, folder.path, file.path, item.hash);
       if (why) held[file.path.toLowerCase()] = why;
       else ready.push(file.path);
@@ -833,28 +842,63 @@ export class AccessService {
     await this.delivering;
   }
 
+  // Into 0rqestra's own copy: this run's files, then what was held back, until nothing more goes in. A file that waited
+  // for one it imports follows once that one has arrived, from this run or a later one.
+  private async deliverOwn(projectId: string, runId: string, retry = false): Promise<void> {
+    await this.deliverRun(projectId, runId, retry);
+    for (let more = true; more;) {
+      more = false;
+      for (const id of new Set(this.ledger.entries(projectId).filter((e) => e.state === "pending").map((e) => e.runId))) {
+        const { finished } = this.ledger.runRecord(projectId, id);
+        // After Stop, nothing moves.
+        if (finished !== "done" && finished !== "failed") continue;
+        if (await this.deliverRun(projectId, id, true)) more = true;
+      }
+    }
+  }
+
   // A finished run's files into 0rqestra's own copy of the project. The same checks as Apply (the task passed, the agent may
-  // write, nobody else holds the file), and only over a file that is still as it was when the run wrote its own.
-  private async deliverRun(projectId: string, runId: string): Promise<void> {
+  // write, nobody else holds the file), and only over a file that is still as it was when the run wrote its own. retry:
+  // a file held back earlier, and all of a retry, goes in only if approved. Why a file stays out is kept. True when something went in.
+  private async deliverRun(projectId: string, runId: string, retry = false): Promise<boolean> {
     const folder = this.store.ownFolderFor(projectId);
-    if (!folder) return;
+    if (!folder || this.working.has(`${projectId}/${runId}`)) return false;
     const review = await this.reviewRun(projectId, runId, folder.id);
-    if (review.destination?.id !== folder.id) return;
+    const preview = this.previews.get(review.previewId);
+    if (!preview || review.destination?.id !== folder.id) return false;
     const entries = this.ledger.entries(projectId).filter((e) => e.runId === runId && e.state === "pending");
+    const { tasks, held: before } = this.ledger.runRecord(projectId, runId);
+    const held: Record<string, string> = {};
     const ready: string[] = [];
     for (const file of review.files) {
       const entry = entries.find((e) => e.path === file.path);
       if (!entry) continue;
-      if (file.status === "same") this.ledger.settle(projectId, runId, file.path, "applied", folder.path);
-      else if (file.status === "ready" && entry.base !== undefined && fileHash(folder.path, file.path) === entry.base) ready.push(file.path);
+      if (file.status === "same") { this.ledger.settle(projectId, runId, file.path, "applied", folder.path); continue; }
+      const why = file.status !== "ready" ? file.reason ?? "It cannot be added."
+        : entry.base === undefined || fileHash(folder.path, file.path) !== entry.base ? "The project's version changed since the team wrote this file, so it was kept."
+        : (retry || before?.[file.path.toLowerCase()]) && file.verification.state !== "reviewed" && !needsNoReview(tasks[file.taskId]) ? "No reviewer approved it."
+        : null;
+      if (why) held[file.path.toLowerCase()] = why;
+      else ready.push(file.path);
     }
     // A file that needs one still waiting stays in the review with it: half of a change is never published by itself.
-    const preview = this.previews.get(review.previewId);
-    const missing = (paths: string[]) => (preview ? this.missingFor(projectId, preview, folder.path, paths) : []);
+    const missing = (paths: string[]) => this.missingFor(projectId, preview, folder.path, paths);
     const whole = deliverable(ready, missing);
-    for (const [file, needs] of whole.held) this.record({ projectId, agent: "0rqestra", action: "apply", target: path.join(folder.path, ...file.split("/")), allowed: false, detail: `It needs ${needs}, which is not in your folder.` });
-    if (whole.ready.length) await this.applyRun(projectId, runId, review.previewId, whole.ready, missing(whole.ready).map((m) => m.path));
-    else this.onChanges(projectId);
+    for (const [file, needs] of whole.held) {
+      held[file.toLowerCase()] = `It needs ${needs}, which is not in the project.`;
+      if (!retry) this.record({ projectId, agent: "0rqestra", action: "apply", target: path.join(folder.path, ...file.split("/")), allowed: false, detail: held[file.toLowerCase()]! });
+    }
+    this.ledger.held(projectId, runId, held);
+    let applied = 0;
+    if (whole.ready.length) {
+      const result = await this.applyRun(projectId, runId, review.previewId, whole.ready, missing(whole.ready).map((m) => m.path));
+      for (const b of [...result.blocked, ...result.conflicts]) held[b.path.toLowerCase()] = b.reason;
+      this.ledger.held(projectId, runId, held);
+      applied = result.applied.length;
+    }
+    this.previews.delete(preview.id);
+    this.onChanges(projectId);
+    return applied > 0;
   }
 
   // What the chosen files of a preview need that the folder would still lack (completeness.ts).
@@ -937,8 +981,9 @@ export class AccessService {
   // saved: where the versions they replaced are kept.
   pendingByRun(projectId: string): Record<string, RunChanges> {
     const workspace = this.workspaceFor(projectId);
-    // In Orqestra's own copy nothing waits for the user.
-    const folder = this.store.ownFolderFor(projectId) ? null : this.folderFor(projectId);
+    // In 0rqestra's own copy nothing is for the user to save, but what did not get there is still said.
+    const own = Boolean(this.store.ownFolderFor(projectId));
+    const folder = own ? null : this.folderFor(projectId);
     const records = new Map<string, RunRecord>();
     const out: Record<string, RunChanges> = {};
     for (const e of this.ledger.entries(projectId)) {
@@ -955,7 +1000,10 @@ export class AccessService {
       row.current += 1;
       const record = records.get(e.runId) ?? this.ledger.runRecord(projectId, e.runId);
       records.set(e.runId, record);
-      const why = folder && record.finished ? this.whyHeld(folder, record, e.path, this.saving.has(`${projectId}/${e.runId}`)) : null;
+      const saving = this.saving.has(`${projectId}/${e.runId}`);
+      const why = !record.finished ? null : own ? record.held?.[e.path.toLowerCase()] ?? (saving ? null : record.finished === "stopped" ? "The run did not finish." : "It has not been added to the project.")
+        : folder ? this.whyHeld(folder, record, e.path, saving) : null;
+      if (why && own) row.project = true;
       if (why) row.held = [...(row.held ?? []), { path: e.path, why, needsTeam: why !== READ_ONLY && why !== NOT_SAVED }];
     }
     return out;
@@ -1332,6 +1380,8 @@ export function verificationOf(task: TaskOutcome | undefined): { state: "reviewe
   if (["failed", "blocked", "stopped"].includes(task.status)) return { state: "blocked", note: task.note ?? `The task ${task.status === "failed" ? "failed review" : `was ${task.status}`}.` };
   return { state: "blocked", note: "Its task has not finished." };
 }
+
+const needsNoReview = (task: TaskOutcome | undefined) => task?.status === "done" && task.approved === undefined && Boolean(task.note?.startsWith(NO_REVIEW_NEEDED));
 
 async function defaultBranchOf(folder: string): Promise<string | null> {
   const r = await gitRunner(() => process.env)(folder, ["branch", "--show-current"]);
