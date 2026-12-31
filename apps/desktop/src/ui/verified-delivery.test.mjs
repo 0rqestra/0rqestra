@@ -136,6 +136,16 @@ describe('what the hosting row says about it', () => {
     expect(repairStalled([run('failed')])).toBe(false);
   });
 
+  it('sees that a repair whose files were all held back published nothing', () => {
+    const asked = { kind: 'user', auto: 'repair', text: 'Repair it' };
+    const messages = [asked, { kind: 'team', run: { id: 'r1', status: 'done', files: [{ path: 'game/server.js' }] } }];
+    const held = [{ path: 'game/server.js', why: 'x' }];
+    expect(repairStalled(messages, { r1: { pending: 1, current: 1, held } })).toBe(true);
+    expect(repairStalled(messages, { r1: { pending: 1, current: 1, applied: 1, held } })).toBe(false);
+    expect(repairStalled(messages, { r1: { pending: 1, current: 1 } })).toBe(false);
+    expect(repairStalled(messages, {})).toBe(false);
+  });
+
   it('lists the checks with what was wrong, and whether they are of the version that runs', () => {
     expect(checksOf(failedChecks)).toMatchObject({ version: 2, running: false, rows: [{ id: 'app-home', status: 'passed', detail: '' }, { id: 'join-by-code', status: 'failed', detail: 'the answer was 409' }, { id: 'play-in-sync', status: 'failed' }] });
     expect(checksOf(running({ verification: { attempt: 1, state: 'passed', checks: [check('a', 'passed', 'seen')] } }))).toMatchObject({ running: true, rows: [{ detail: '' }] });

@@ -63,6 +63,7 @@ async function decide(app, ctx, view, failure) {
   if (view.pending?.mine !== true) return { act: 'wait', why: 'other' };
   if (!ctx.canEdit) return { act: 'wait', why: 'viewer' };
   if (!ctx.autoRepair) return { act: 'ask', why: 'off' };
+  if (failure.byHand) return { act: 'ask', why: 'by_hand' };
   // Putting a file back costs nothing and needs no Manager.
   const back = await lost(app, ctx, failure);
   if (!back && ctx.paid) return { act: 'ask', why: 'paid' };

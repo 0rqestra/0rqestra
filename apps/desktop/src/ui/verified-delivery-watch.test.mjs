@@ -45,6 +45,14 @@ describe('a version that failed', () => {
     expect(s.calls.filter((c) => c[0] === 'claim')).toHaveLength(1);
   });
 
+  it('is only offered for a version a person chose to run again', async () => {
+    const s = setup(failed({ failure: { ...failed().failure, byHand: true } }));
+    expect((await s.look())[APP.id].plan).toEqual({ act: 'ask', why: 'by_hand' });
+    expect(s.calls).toEqual([]);
+    await repairNow(APP, s.ctx);
+    expect(s.sent).toHaveLength(1);
+  });
+
   it('stops at the number of attempts the project chose', async () => {
     const before = { claimed: true, recent: [{ attempt: 2, signature: 'checks:join-by-code' }, { attempt: 1, signature: 'build:other' }] };
     const one = setup(failed(), { claim: before, ctx: { maxRepairs: 1 } });

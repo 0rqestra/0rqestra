@@ -421,8 +421,10 @@ export class HostingService {
       }
       case "rollback": {
         const s = await c.rollback(key);
-        if (s.lastError) throw new HostingError(s.lastError);
-        return `Back to version ${s.current?.version ?? "?"}.`;
+        // Back on a version that failed its own checks: the rollback worked, and the warning goes along with it.
+        const warned = s.failure?.kind === "checks" && s.failure.attempt === s.current?.version;
+        if (s.lastError && !warned) throw new HostingError(s.lastError);
+        return `Back to version ${s.current?.version ?? "?"}.${s.lastError ? ` ${s.lastError}` : ""}`;
       }
     }
   }

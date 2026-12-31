@@ -491,6 +491,22 @@ describe("the hosting worker's loop", () => {
     expect(Buffer.byteLength(JSON.stringify(told))).toBeLessThan(16_000);
   });
 
+  it("calls a rollback to a version that failed its checks done, and says that it failed them", async () => {
+    let status: "passed" | "failed" = "failed";
+    const controller = new HostingController({ docker, root: path.join(tmp, "hosting"), user: "1000:1000", now: () => now, sleep: () => Promise.resolve(), healthAttempts: 2, probe: () => Promise.resolve(true), check: () => Promise.resolve({ state: status, checks: [{ id: "join", title: "Join", required: true, status, detail: "nobody met" }] }) });
+    const s = serviceFor(controller);
+    backend.add(OWNER_A, "padel", "deploy");
+    await s.runOnce();
+    status = "passed";
+    backend.add(OWNER_A, "padel", "deploy");
+    await s.runOnce();
+    backend.add(OWNER_A, "padel", "rollback");
+    await s.runOnce();
+    const warning = "Version 1 is running, but it failed its checks. Join: nobody met";
+    expect(backend.last()).toMatchObject({ status: "done", message: `Back to version 1. ${warning}` });
+    expect(backend.reports.at(-1)!.status).toMatchObject({ state: "running", version: 1, lastError: warning });
+  });
+
   it("says so when a project has no criteria of its own, or something still has to be checked", async () => {
     let state: "basic" | "waiting" = "basic";
     const controller = new HostingController({ docker, root: path.join(tmp, "hosting"), user: "1000:1000", now: () => now, sleep: () => Promise.resolve(), healthAttempts: 2, probe: () => Promise.resolve(true), check: () => Promise.resolve({ state, checks: [] }) });

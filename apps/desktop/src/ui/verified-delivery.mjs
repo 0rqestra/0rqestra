@@ -20,7 +20,7 @@ export function failureOf(view) {
   const v = view.verification?.attempt === f.attempt ? view.verification : null;
   const failed = (v?.checks ?? []).filter((c) => c.status === 'failed');
   const what = f.kind === 'checks' && failed.length ? failed.map((c) => c.id).sort().join(',') : f.file || String(f.summary ?? '').slice(0, 80);
-  return { attempt: f.attempt, at: f.at, revision: f.revision ?? v?.revision ?? 0, kind: f.kind, summary: f.summary, action: f.action, file: f.file, failed, signature: `${f.kind}:${what}`.slice(0, 200) };
+  return { attempt: f.attempt, at: f.at, revision: f.revision ?? v?.revision ?? 0, kind: f.kind, summary: f.summary, action: f.action, file: f.file, byHand: f.byHand === true, failed, signature: `${f.kind}:${what}`.slice(0, 200) };
 }
 
 export const repairable = (failure) => !NOT_THE_CODE.has(failure.kind);
@@ -97,6 +97,7 @@ export function repairMessage({ name, failure, log = [], attempt, max = MAX_REPA
 
 const LINES = {
   off: ['Automatic repair is off.', 'ask'],
+  by_hand: ['Not repaired by itself: you chose to run this version.', 'ask'],
   paid: ['Not repaired by itself, because it might cost money: paid API usage is on, or no earlier run shows it is free.', 'ask'],
   same_error: ['Stopped: two repairs left the same error.', 'retry'],
   machine: ['The server could not build or start it; a change to the project would not help. Press Redeploy to try again.', null],
@@ -123,8 +124,9 @@ export function repairLine(plan) {
 
 // The answer to the last repair request will publish nothing new: the reply or its run failed or was stopped (a usage limit,
 // for example), the run changed no file, or the Manager only answered. Not while it works, when another round is planned, or
-// when the person has written since.
-export function repairStalled(messages) {
+// when the person has written since. changes: the runs' files (main/access pendingByRun); a run whose files were all
+// held back published nothing either.
+export function repairStalled(messages, changes) {
   const list = messages ?? [];
   const asked = list.findLastIndex((m) => m.kind === 'user' && m.auto === 'repair');
   if (asked < 0) return false;
@@ -133,7 +135,9 @@ export function repairStalled(messages) {
   const run = after.findLast((m) => m.kind === 'team' && m.run)?.run;
   if (run) {
     if (run.autoReplan === 'sent' || run.autoReplan === 'decision') return false;
-    return run.status === 'failed' || run.status === 'stopped' || (run.status === 'done' && runFiles(run).length === 0);
+    const row = changes?.[run.id];
+    const allHeld = Boolean(row?.held?.length) && !row.applied;
+    return run.status === 'failed' || run.status === 'stopped' || (run.status === 'done' && (runFiles(run).length === 0 || allHeld));
   }
   const reply = after.at(-1);
   return after.some((m) => m.error) || (reply?.kind === 'assistant' && reply.status === 'done' && reply.planning?.status !== 'running');

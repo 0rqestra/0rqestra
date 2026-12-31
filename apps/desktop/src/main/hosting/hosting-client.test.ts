@@ -411,11 +411,11 @@ describe("verified delivery, as the window is told it", () => {
     const v = await setup({
       hosting_status: [{ owner_id: ME, status: { state: "running", version: 1, versions: [1], lastError: "Version 2 failed its checks.", workspaceVersion: 4,
         verification: { attempt: 2, at: 5, state: "failed", revision: 6, checks: [{ id: "join-by-code", title: "Two players meet", required: true, status: "failed", detail: "409\u0007 wrong", extra: "x" }, { id: 5 }, null] },
-        failure: { kind: "checks", attempt: 2, at: 5, summary: "s".repeat(900), action: "Fix it.", file: null, revision: 6, secret: "no" } } }],
+        failure: { kind: "checks", attempt: 2, at: 5, summary: "s".repeat(900), action: "Fix it.", file: null, revision: 6, byHand: true, secret: "no" } } }],
       hosting_requests: [{ action: "deploy", status: "done", message: "m", requested_by: ME }],
     }).hosting.view(APP);
     expect(v.verification).toEqual({ attempt: 2, at: 5, state: "failed", revision: 6, checks: [{ id: "join-by-code", title: "Two players meet", required: true, status: "failed", detail: "409 wrong" }] });
-    expect(v.failure).toEqual({ kind: "checks", attempt: 2, at: 5, summary: "s".repeat(300), action: "Fix it.", file: null, revision: 6 });
+    expect(v.failure).toEqual({ kind: "checks", attempt: 2, at: 5, summary: "s".repeat(300), action: "Fix it.", file: null, revision: 6, byHand: true });
     expect(v.workspaceVersion).toBe(4);
     expect(v.pending).toMatchObject({ mine: true });
   });

@@ -273,6 +273,44 @@ describe("the Hosting Controller", () => {
       expect(s.lastError).toBe("Version 1 is running, but it failed its checks. Two players meet: Step 3 (bo POST /api/act): status 500");
     });
 
+    it("keeps the warning when a version that failed its checks is restarted, rolled back to or started again", async () => {
+      let next = own("failed");
+      const c = make({ check: () => Promise.resolve(next), restart: { maxRestarts: 3, windowMs: 60_000, baseDelayMs: 0, maxDelayMs: 0 } });
+      const first = await c.deploy("padel", src(), nodePlan);
+      const warned = { state: "running", current: { version: 1 }, lastError: first.lastError, failure: { kind: "checks", attempt: 1, summary: first.failure!.summary } };
+      // Failed as deployed: the team may repair it. Run again by a person: only the person asks for that.
+      expect(first.failure).not.toHaveProperty("byHand");
+      expect(await c.restart("padel")).toMatchObject({ ...warned, failure: { byHand: true } });
+      await c.stop("padel");
+      expect(await c.start("padel")).toMatchObject({ ...warned, failure: { byHand: true } });
+      // Started again by itself after a crash.
+      script.running = "false 1";
+      await c.tick();
+      script.running = "true 0";
+      await c.tick();
+      expect(c.status("padel")).toMatchObject(warned);
+      // The warning goes with a version that passed, and comes back with the one that did not.
+      next = own("passed");
+      expect(await c.deploy("padel", src(), nodePlan)).toMatchObject({ current: { version: 2 }, lastError: null });
+      expect(await c.restart("padel")).toMatchObject({ lastError: null });
+      const after = make();
+      expect(after.restore(JSON.parse(JSON.stringify(c.snapshot())))).toBe(1);
+      expect(await after.rollback("padel")).toMatchObject({ ...warned, failure: { byHand: true } });
+      const again = make();
+      again.restore(JSON.parse(JSON.stringify(after.snapshot())));
+      expect(again.status("padel").failure).toMatchObject({ byHand: true });
+    });
+
+    it("says that a version failed its checks also when a saved state does not say why", async () => {
+      const first = make({ check: () => Promise.resolve(own("failed")) });
+      await first.deploy("padel", src(), nodePlan);
+      const saved = JSON.parse(JSON.stringify(first.snapshot())) as { entries: { versions: Record<string, unknown>[] }[] };
+      delete saved.entries[0]!.versions[0]!.failedCheck;
+      const second = make();
+      second.restore(saved);
+      expect(await second.restart("padel")).toMatchObject({ lastError: "Version 1 is running, but it failed its checks.", failure: { kind: "checks", attempt: 1 } });
+    });
+
     it("starts a version afresh after the project's own criteria have played with it, and only then", async () => {
       await make({ check: () => Promise.resolve({ state: "basic", checks: [own("passed", "app-home").checks[0]!] }) }).deploy("padel", src(), nodePlan);
       expect(serves()).toBe(1);

@@ -90,7 +90,8 @@ export interface ProjectVerification {
 }
 
 // attempt: the version that failed.
-export type ProjectFailure = Failure & { attempt: number; at: number };
+// byHand: a person chose to run that version (rollback, start, restart), so nothing repairs it unasked.
+export type ProjectFailure = Failure & { attempt: number; at: number; byHand?: true };
 
 interface Version {
   version: number;
@@ -99,6 +100,9 @@ interface Version {
   limits: HostLimits;
   // What its checks said when it was started. A version that failed them does not protect itself from being replaced.
   verification?: VerificationState;
+  // Which required check it failed, without the project's secrets: told again each time this version runs.
+  failedCheck?: { title: string; detail: string };
+  byHand?: true;
   // Required checks that it, or a version before it, took away and no person has accepted.
   gone?: string[];
 }
@@ -189,6 +193,7 @@ const LOG_LINES = 200;
 const DELETED = "The project was deleted.";
 const SERVER_OUTPUT = "--- the server's output ---";
 const CHECKS_OUTPUT = "--- checks of the started app ---";
+const CHECKS_ACTION = "Fix what the check found, then deploy again.";
 const checkLines = (v: Verification): string[] => (v.checks.length ? [CHECKS_OUTPUT, ...v.checks.map((c) => `${c.status} ${c.id}: ${c.detail}`)] : []);
 const isVerificationState = (s: unknown): s is VerificationState => (VERIFICATION_STATES as readonly unknown[]).includes(s);
 
@@ -206,6 +211,11 @@ function savedVerification(raw: unknown): ProjectVerification | null {
     return Boolean(x) && typeof x!.id === "string" && typeof x!.title === "string" && typeof x!.detail === "string" && typeof x!.required === "boolean" && ["passed", "failed", "waiting"].includes(x!.status as string);
   });
   return { attempt: v.attempt!, at: v.at, state: v.state, checks };
+}
+
+function savedCheck(raw: unknown): { title: string; detail: string } | null {
+  const c = raw as { title?: unknown; detail?: unknown } | null | undefined;
+  return typeof c?.title === "string" && typeof c.detail === "string" ? { title: c.title.slice(0, 300), detail: c.detail.slice(0, 2000) } : null;
 }
 
 // Why the latest attempt failed, taken back only when it looks like what snapshot() writes. An older snapshot has none of it.
@@ -274,7 +284,8 @@ export class HostingController {
 
   status(project: string): HostStatus {
     const e = this.entries.get(project);
-    return { project, state: e?.state ?? "not_deployed", current: e?.current ?? null, lastError: e?.lastError == null ? null : this.redact(project, e.lastError), versions: (e?.versions ?? []).map((v) => v.version), verifiedVersion: e ? lastVerified(e) : null, buildLog: this.redactAll(project, e?.buildLog ?? []), build: e?.lastBuild ?? null, ...(e?.failure ? { failure: { ...e.failure, summary: this.redact(project, e.failure.summary) } } : {}), ...(e?.verification ? { verification: { ...e.verification, checks: e.verification.checks.map((c) => ({ ...c, detail: this.redact(project, c.detail) })) } } : {}), ...(e?.asleep ? { asleep: true } : {}) };
+    const byHand = e?.failure ? e.versions.find((v) => v.version === e.failure!.attempt)?.byHand === true : false;
+    return { project, state: e?.state ?? "not_deployed", current: e?.current ?? null, lastError: e?.lastError == null ? null : this.redact(project, e.lastError), versions: (e?.versions ?? []).map((v) => v.version), verifiedVersion: e ? lastVerified(e) : null, buildLog: this.redactAll(project, e?.buildLog ?? []), build: e?.lastBuild ?? null, ...(e?.failure ? { failure: { ...e.failure, summary: this.redact(project, e.failure.summary), ...(byHand ? { byHand: true as const } : {}) } } : {}), ...(e?.verification ? { verification: { ...e.verification, checks: e.verification.checks.map((c) => ({ ...c, detail: this.redact(project, c.detail) })) } } : {}), ...(e?.asleep ? { asleep: true } : {}) };
   }
 
   // acceptChecks: a person accepted the checks that this running version had taken away.
@@ -303,6 +314,7 @@ export class HostingController {
     return this.reserved(project, e, kindOf(target!.plan), async () => {
       const was = e.current;
       this.phase(e, "starting");
+      target!.byHand = true;
       const r = await this.tryLaunch(project, e, target!);
       if (!r.ok) return this.failed(project, e, null, r, target!.version);
       await this.retire(project, was);
@@ -351,7 +363,7 @@ export class HostingController {
     if (!under) {
       const e = this.entries.get(project);
       if (!e?.asleep || this.busy.has(project) || this.leaving.has(project)) return Promise.resolve(e?.state === "running");
-      under = this.start(project)
+      under = this.start(project, false)
         .then((s) => s.state === "running")
         .catch((error: unknown) => {
           const why = this.roomFor(project);
@@ -388,7 +400,7 @@ export class HostingController {
   }
 
   // Starts the last version that ran, after a stop.
-  async start(project: string): Promise<HostStatus> {
+  async start(project: string, byHand = true): Promise<HostStatus> {
     this.assertProject(project);
     this.assertStays(project);
     const e = this.entry(project);
@@ -396,6 +408,7 @@ export class HostingController {
     if (e.current) return this.status(project);
     const v = this.startable(project, e, e.lastGood);
     this.assertRoom(project, kindOf(v.plan));
+    if (byHand) v.byHand = true;
     return this.reserved(project, e, kindOf(v.plan), () => this.run(project, e, v));
   }
 
@@ -407,6 +420,7 @@ export class HostingController {
     if (this.busy.has(project)) this.refuse(project, "A deploy is already running for this project.");
     const v = this.startable(project, e, e.current?.version ?? e.lastGood);
     if (!e.current) this.assertRoom(project, kindOf(v.plan));
+    v.byHand = true;
     return this.reserved(project, e, kindOf(v.plan), async () => {
       const was = e.current;
       e.state = "starting";
@@ -439,15 +453,23 @@ export class HostingController {
     return this.status(project);
   }
 
-  // A kept version has taken over: nothing said about an earlier attempt or crash applies any more.
+  // A kept version has taken over: nothing said about an earlier attempt or crash applies any more, only that it failed its checks.
   private up(e: Entry, live: Live): void {
     e.current = live;
-    e.lastError = null;
-    e.failure = null;
+    this.tellChecks(e, live.version);
     e.state = "running";
     e.asleep = false;
     e.restartAt = null;
     e.crashes = [];
+  }
+
+  // What is said about the version that now runs: nothing, or that it failed its checks.
+  private tellChecks(e: Entry, version: number): void {
+    const v = e.versions.find((x) => x.version === version);
+    const failed = v?.verification === "failed";
+    const what = failed && v.failedCheck ? `${v.failedCheck.title}: ${v.failedCheck.detail}` : null;
+    e.lastError = failed ? `Version ${version} is running, but it failed its checks.${what ? ` ${what}` : ""}` : null;
+    e.failure = failed ? { kind: "checks", file: null, summary: (what ? `Check failed: ${what}` : "Check failed.").slice(0, 300), action: CHECKS_ACTION, attempt: version, at: this.now() } : null;
   }
 
   private async reserved<T>(project: string, e: Entry, kind: Kind, work: () => Promise<T>): Promise<T> {
@@ -589,7 +611,7 @@ export class HostingController {
         const v = raw as Record<string, unknown> | null;
         const dir = v && typeof v.dir === "string" ? path.resolve(v.dir) : "";
         if (!v || !Number.isInteger(v.version) || (v.version as number) < 1 || !dir.startsWith(root + path.sep) || !isHostingPlan(v.plan) || !fs.existsSync(dir)) continue;
-        versions.push({ version: v.version as number, dir, plan: v.plan, limits: clampLimits((v.limits ?? {}) as Partial<HostLimits>), ...(isVerificationState(v.verification) ? { verification: v.verification } : {}), ...(Array.isArray(v.gone) ? { gone: v.gone.filter((x): x is string => typeof x === "string" && x.length <= 64).slice(0, 20) } : {}) });
+        versions.push({ version: v.version as number, dir, plan: v.plan, limits: clampLimits((v.limits ?? {}) as Partial<HostLimits>), ...(isVerificationState(v.verification) ? { verification: v.verification } : {}), ...(v.byHand === true ? { byHand: true as const } : {}), ...(savedCheck(v.failedCheck) ? { failedCheck: savedCheck(v.failedCheck)! } : {}), ...(Array.isArray(v.gone) ? { gone: v.gone.filter((x): x is string => typeof x === "string" && x.length <= 64).slice(0, 20) } : {}) });
       }
       const c = i.current as Record<string, unknown> | null;
       let live: Live | null = c && versions.some((v) => v.version === c.version) && (c.kind === "container" || c.kind === "files") && typeof c.port === "number"
@@ -718,7 +740,10 @@ export class HostingController {
     e.lastError = d.reason;
     // Whatever its checks said, a version that keeps stopping does not work.
     const v = e.versions.find((x) => x.version === c.version);
-    if (v) v.verification = "failed";
+    if (v) {
+      v.verification = "failed";
+      v.failedCheck = { title: "It keeps running", detail: this.redact(project, why) };
+    }
     e.verification = { attempt: c.version, at: this.now(), state: "failed", checks: [{ id: "app-running", title: "It keeps running", required: true, status: "failed", detail: why }] };
     this.emit(project, "gave_up", c.version, d.reason);
   }
@@ -740,8 +765,7 @@ export class HostingController {
       }
       e.current = r.live;
       e.state = "running";
-      e.lastError = null;
-      e.failure = null;
+      this.tellChecks(e, v.version);
       this.emit(project, "restarted", v.version, "Started again.");
     })().finally(() => {
       this.busy.delete(project);
@@ -835,7 +859,7 @@ export class HostingController {
       const was = e.current;
       const old = was ? e.versions.find((x) => x.version === was.version) : undefined;
       const wrong = checked.state === "failed" ? checked.checks.find((c) => c.required && c.status === "failed") : undefined;
-      const failure: Failure | null = wrong ? { kind: "checks", file: null, summary: `Check failed: ${wrong.title}: ${wrong.detail}`.slice(0, 300), action: "Fix what the check found, then deploy again." } : null;
+      const failure: Failure | null = wrong ? { kind: "checks", file: null, summary: `Check failed: ${wrong.title}: ${wrong.detail}`.slice(0, 300), action: CHECKS_ACTION } : null;
       if (wrong && old && old.verification !== "failed") {
         await this.retire(project, r.live);
         return this.failed(project, e, v, { ok: false, error: `Version ${version} failed its checks, so version ${old.version} keeps running. ${wrong.title}: ${wrong.detail}`, failure: failure! }, version, log);
@@ -847,6 +871,7 @@ export class HostingController {
         if (!r.ok) return this.failed(project, e, v, r, version, r.log ? [...log, SERVER_OUTPUT, ...r.log] : log);
       }
       v.verification = checked.state;
+      if (wrong) v.failedCheck = { title: wrong.title, detail: this.redact(project, wrong.detail) };
       e.versions.push(v);
       e.current = r.live;
       e.lastGood = version;

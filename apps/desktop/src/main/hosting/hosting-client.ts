@@ -88,7 +88,7 @@ export interface HostingView {
 
 export interface HostingCheck { id: string; title: string; required: boolean; status: "passed" | "failed" | "waiting"; detail: string }
 export interface HostingVerification { attempt: number; at: number; state: "passed" | "failed" | "waiting" | "basic" | "running"; checks: HostingCheck[]; revision: number | null }
-export interface HostingFailure { kind: string; attempt: number; at: number; summary: string; action: string; file: string | null; revision: number | null }
+export interface HostingFailure { kind: string; attempt: number; at: number; summary: string; action: string; file: string | null; revision: number | null; byHand?: true }
 export interface RepairClaim { claimed: boolean; recent: { attempt: number; signature: string }[] }
 
 const text = (v: unknown, max: number): string => (typeof v === "string" ? v.slice(0, max) : "");
@@ -114,7 +114,7 @@ function failureOf(raw: unknown): HostingFailure | null {
   const attempt = count(f.attempt);
   const at = count(f.at);
   if (attempt === null || at === null || typeof f.kind !== "string" || !/^[a-z_]{1,40}$/.test(f.kind)) return null;
-  return { kind: f.kind, attempt, at, summary: plain(f.summary, 300), action: plain(f.action, 300), file: plain(f.file, 200) || null, revision: count(f.revision) };
+  return { kind: f.kind, attempt, at, summary: plain(f.summary, 300), action: plain(f.action, 300), file: plain(f.file, 200) || null, revision: count(f.revision), ...(f.byHand === true ? { byHand: true as const } : {}) };
 }
 
 // One line of text from the database, or null.
