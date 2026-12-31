@@ -36,7 +36,9 @@ describe("the tree on the website", () => {
     const assets = [...html.matchAll(/<(?:img|script|link)\b[^>]*\b(?:src|href)="([^"#]+)"/g)].map((m) => m[1]);
     expect(assets.length).toBeGreaterThan(4);
     for (const a of assets) {
-      const served = a.startsWith("/") ? a : `/start/${a}`;
+      // Caddy matches the path without its query (favicon.png?v=mascot is /start/favicon.png).
+      const path = a.split("?")[0];
+      const served = path.startsWith("/") ? path : `/start/${path}`;
       expect(open, `${a} would ask for a password on the production site`).toContain(served);
     }
   });

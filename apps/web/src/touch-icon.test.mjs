@@ -40,7 +40,7 @@ describe("the home screen icon", () => {
   it("is copied into the web app and named by its page", () => {
     const build = text("scripts/build.mjs");
     expect(build).toContain('fs.copyFileSync(path.join(web, "site", "apple-touch-icon.png"), path.join(out, "apple-touch-icon.png"));');
-    expect(build).toContain('<link rel="apple-touch-icon" href="apple-touch-icon.png" />');
+    expect(build).toContain('<link rel="apple-touch-icon" href="apple-touch-icon.png?v=mascot" />');
     expect(build).toContain('throw new Error("index.html changed: could not add the home screen icon.")');
   });
 });

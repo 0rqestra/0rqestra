@@ -28,7 +28,9 @@ if (!html.includes("bridge.js")) throw new Error("index.html changed: could not 
 // A phone that adds the app to its home screen shows this icon, not a picture of the page. The website keeps the same
 // file at /apple-touch-icon.png, where iOS looks for it on a page that names none.
 fs.copyFileSync(path.join(web, "site", "apple-touch-icon.png"), path.join(out, "apple-touch-icon.png"));
-html = html.replace('<link rel="icon" href="favicon.png" />', '<link rel="icon" href="favicon.png" />\n    <link rel="apple-touch-icon" href="apple-touch-icon.png" />');
+// ?v=mascot: a new address for the icons, so a browser that kept the old ones (Chrome keeps favicons apart from the
+// page) fetches them again.
+html = html.replace('<link rel="icon" href="favicon.png" />', '<link rel="icon" href="favicon.png?v=mascot" />\n    <link rel="apple-touch-icon" href="apple-touch-icon.png?v=mascot" />');
 if (!html.includes("apple-touch-icon")) throw new Error("index.html changed: could not add the home screen icon.");
 fs.writeFileSync(path.join(out, "index.html"), html);
 console.log("Built the Orqestra web app in apps/web/dist.");
