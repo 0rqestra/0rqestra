@@ -239,3 +239,32 @@ describe("files held back from 0rqestra's own copy", () => {
     expect(inTarget()).toEqual(["index.js", "lobby.js", "match.js"]);
   });
 });
+
+describe("a local project whose files were moved to 0rqestra Cloud", () => {
+  const files = { "server.js": "require('./lobby');\n", "lobby.js": "exports.l = 1;\n", "extra.js": "exports.e = 1;\n" };
+  // No folder while local: the team's files stay in its workspace. The move copies some of them into the cloud copy.
+  async function moved(copied: Record<string, string>) {
+    let cloud = false;
+    store = new AccessStore(path.join(dir, "data"), () => (cloud ? target : null));
+    service = new AccessService(store, () => workspace, () => {}, () => null, { branchOf: async () => null });
+    run("r1", "done", [{ id: "t1", files }]);
+    await service.deliveries();
+    write(target, copied);
+    const id = store.addFolder("p", target).folders[0]!.id;
+    store.setFolderWrite("p", id, true);
+    cloud = true;
+  }
+
+  it("says nothing about files the project already holds, also after they change there", async () => {
+    await moved(files);
+    expect(service.pendingByRun("p").r1!.held).toBeUndefined();
+    write(target, { "server.js": "// a teammate's later version\n" });
+    expect(service.pendingByRun("p").r1!.held).toBeUndefined();
+  });
+
+  it("still names a file that is missing there or differs, and writes nothing", async () => {
+    await moved({ "server.js": files["server.js"], "lobby.js": "// other\n" });
+    expect(service.pendingByRun("p").r1!.held!.map((h) => h.path).sort()).toEqual(["extra.js", "lobby.js"]);
+    expect(inTarget()).toEqual(["lobby.js", "server.js"]);
+  });
+});

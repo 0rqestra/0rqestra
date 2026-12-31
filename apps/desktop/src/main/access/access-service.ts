@@ -982,7 +982,8 @@ export class AccessService {
   pendingByRun(projectId: string): Record<string, RunChanges> {
     const workspace = this.workspaceFor(projectId);
     // In 0rqestra's own copy nothing is for the user to save, but what did not get there is still said.
-    const own = Boolean(this.store.ownFolderFor(projectId));
+    const ownPath = this.store.ownFolderFor(projectId)?.path;
+    const own = Boolean(ownPath);
     const folder = own ? null : this.folderFor(projectId);
     const records = new Map<string, RunRecord>();
     const out: Record<string, RunChanges> = {};
@@ -997,9 +998,19 @@ export class AccessService {
       row.pending += 1;
       out[e.runId] = row;
       if (this.replacedBy(projectId, workspace, e)) continue;
-      row.current += 1;
       const record = records.get(e.runId) ?? this.ledger.runRecord(projectId, e.runId);
       records.set(e.runId, record);
+      // Already in the project as the team wrote it (copied there when a local project moved to 0rqestra's copy):
+      // noted once, so a later change there is not taken for a file that never arrived. Nothing is written.
+      if (ownPath && record.finished && !this.working.has(`${projectId}/${e.runId}`) && e.hash !== null && fileHash(ownPath, e.path) === e.hash) {
+        this.ledger.settle(projectId, e.runId, e.path, "applied", ownPath);
+        row.pending -= 1;
+        row.applied = (row.applied ?? 0) + 1;
+        row.files = [...(row.files ?? []), e.path];
+        row.folder = ownPath;
+        continue;
+      }
+      row.current += 1;
       const saving = this.saving.has(`${projectId}/${e.runId}`);
       const why = !record.finished ? null : own ? record.held?.[e.path.toLowerCase()] ?? (saving ? null : record.finished === "stopped" ? "The run did not finish." : "It has not been added to the project.")
         : folder ? this.whyHeld(folder, record, e.path, saving) : null;
